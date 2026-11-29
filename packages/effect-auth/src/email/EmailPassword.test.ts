@@ -554,6 +554,142 @@ describe("EmailPasswordService — change and set password hooks and legacy hash
   });
 });
 
+/** The session as if it had been created `ms` earlier. */
+const aged = (session: Session, ms: number): Session => ({
+  ...session,
+  createdAt: DateTime.toDateUtc(
+    DateTime.subtract(DateTime.fromDateUnsafe(session.createdAt), { milliseconds: ms }),
+  ),
+});
+
+describe("EmailPasswordService.changePassword for an account without a password", () => {
+  beforeEach(() => {
+    MutableHashMap.clear(users);
+    MutableHashMap.clear(identifierRecords);
+    MutableHashMap.clear(passwordHashes);
+    MutableHashMap.clear(sessions);
+  });
+
+  const credentials = { email: "ada@example.com", password: "old-password-123" };
+  const NEW = "new-password-456";
+  const MINUTE = 60 * 1000;
+
+  /** Signs up, signs in a second time, then drops the password as the first proof of the address does. */
+  const passwordless = (service: typeof EmailPassword.EmailPasswordService.Service) =>
+    Effect.gen(function* () {
+      const current = yield* service.signUp(credentials);
+      const other = yield* service.signIn(credentials);
+      assert(current.session !== undefined && other.session !== undefined);
+      yield* service.clearPassword(current.user.id);
+      return { userId: current.user.id, session: current.session };
+    });
+
+  it("sets the password on a fresh session through beforeSetPassword, and revokes the other sessions", async () => {
+    const seen: Array<string> = [];
+    const outcome = await run(guard(seen, "refused-password"), (service) =>
+      Effect.gen(function* () {
+        const { userId, session } = yield* passwordless(service);
+        yield* service.changePassword({
+          userId,
+          newPassword: NEW,
+          session,
+          currentSessionId: session.id,
+        });
+        return { userId, kept: session.id };
+      }),
+    );
+    expect(seen).toEqual([`${outcome.userId}:${NEW}`]);
+    const left = Arr.filter(
+      Arr.fromIterable(MutableHashMap.values(sessions)),
+      (s) => s.userId === outcome.userId,
+    );
+    expect(left.map((s) => s.id)).toEqual([outcome.kept]);
+    await run(Hooks.Default, (service) =>
+      service.signIn({ email: credentials.email, password: NEW }),
+    );
+  });
+
+  it.each([
+    ["no session", (): Option.Option<Session> => Option.none()],
+    [
+      "a session older than reauthenticationMaxAge",
+      (s: Session) => Option.some(aged(s, 6 * MINUTE)),
+    ],
+    ["another user's session", (s: Session) => Option.some({ ...s, userId: "someone-else" })],
+    [
+      "an impersonation session",
+      (s: Session) =>
+        Option.some({ ...s, attributes: { ...s.attributes, impersonatedBy: "admin-1" } }),
+    ],
+  ])("refuses %s and stores nothing", async (_label, proofFrom) => {
+    const seen: Array<string> = [];
+    const outcome = await run(guard(seen, "refused-password"), (service) =>
+      Effect.gen(function* () {
+        const { userId, session } = yield* passwordless(service);
+        const proof = proofFrom(session);
+        const failure = yield* Effect.flip(
+          service.changePassword({
+            userId,
+            newPassword: NEW,
+            ...(Option.isSome(proof) && { session: proof.value }),
+          }),
+        );
+        return { userId, failure };
+      }),
+    );
+    expect(outcome.failure).toBeInstanceOf(Errors.ReauthenticationRequiredError);
+    expect(seen).toEqual([]);
+    expect(Option.isNone(MutableHashMap.get(passwordHashes, outcome.userId))).toBe(true);
+  });
+
+  it("honours a configured reauthenticationMaxAge", async () => {
+    const outcome = await Effect.runPromise(
+      Effect.gen(function* () {
+        const service = yield* EmailPassword.make({ reauthenticationMaxAge: 10 * MINUTE });
+        const { userId, session } = yield* passwordless(service);
+        yield* service.changePassword({
+          userId,
+          newPassword: NEW,
+          session: aged(session, 6 * MINUTE),
+        });
+        return yield* Effect.flip(
+          service.changePassword({ userId, newPassword: NEW, session: aged(session, 11 * MINUTE) }),
+        );
+      }).pipe(Effect.provide(await makeTestContext()), Effect.provide(Hooks.Default)),
+    );
+    // The first call set a password, so the second needs the current one.
+    expect(outcome).toBeInstanceOf(Errors.ReauthenticationRequiredError);
+  });
+
+  it("still requires the current password once one is set, however fresh the session", async () => {
+    const seen: Array<string> = [];
+    const error = await run(guard(seen, "refused-password"), (service) =>
+      Effect.gen(function* () {
+        const { user, session } = yield* service.signUp(credentials);
+        assert(session !== undefined);
+        return yield* Effect.flip(
+          service.changePassword({ userId: user.id, newPassword: NEW, session }),
+        );
+      }),
+    );
+    expect(error).toBeInstanceOf(Errors.ReauthenticationRequiredError);
+    expect(seen).toEqual([]);
+    await run(Hooks.Default, (service) => service.signIn(credentials));
+  });
+
+  it("rejects a current password when the account has none", async () => {
+    const error = await run(Hooks.Default, (service) =>
+      Effect.gen(function* () {
+        const { userId, session } = yield* passwordless(service);
+        return yield* Effect.flip(
+          service.changePassword({ userId, currentPassword: "guess", newPassword: NEW, session }),
+        );
+      }),
+    );
+    expect(error).toBeInstanceOf(Errors.InvalidCredentialsError);
+  });
+});
+
 describe("EmailPasswordService constant-work sign-in", () => {
   beforeEach(() => {
     MutableHashMap.clear(users);

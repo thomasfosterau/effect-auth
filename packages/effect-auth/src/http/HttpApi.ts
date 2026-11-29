@@ -170,7 +170,9 @@ export type SignUpDocument = typeof SignUpDocument.Type;
 
 /**
  * The body of `PATCH /users/me/password`: the current password, the new one,
- * and whether to revoke the user's other sessions.
+ * and whether to revoke the user's other sessions. An account without a
+ * password omits `currentPassword` to set its first one, on a session created
+ * within the last few minutes; `403` (`REAUTHENTICATION_REQUIRED`) otherwise.
  */
 export const PasswordChangeDocument = Schema.Struct({
   data: Schema.Struct({

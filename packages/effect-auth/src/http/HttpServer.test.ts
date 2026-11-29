@@ -169,6 +169,8 @@ interface Fixture {
   readonly verificationRecords: () => ReadonlyArray<EmailVerification>;
   /** Whether a user row with this id exists. */
   readonly userExists: (userId: string) => boolean;
+  /** Drop every stored password hash, as the first proof of an address does for its account. */
+  readonly clearPasswords: () => void;
 }
 
 const phoneKey = (phone: string, purpose: PhoneOtpPurpose) => `${phone}:${purpose}`;
@@ -720,6 +722,7 @@ const makeFixture = (
     sessionStoreReads: () => sessionStoreReads,
     verificationRecords: () => Arr.fromIterable(MutableHashMap.values(verifications)),
     userExists: (userId) => MutableHashMap.has(usersById, userId),
+    clearPasswords: () => MutableHashMap.clear(passwordHashes),
   };
 };
 
@@ -1753,6 +1756,33 @@ describe("change-password and update-user", () => {
     expect(res.status).toBe(400);
     expect(await res.text()).toContain("PWNED_PASSWORD");
     // Password unchanged.
+    expect(
+      (await handler(authRequest("password", { email: "a@b.com", password: PW }))).status,
+    ).toBe(201);
+  });
+
+  it("lets an account without a password set one on a fresh session", async () => {
+    const fixture = makeFixture();
+    const handler = handlerFor(fixture);
+    const sid1 = await signUp(handler, "a@b.com");
+    const sid2 = await signIn(handler, "a@b.com");
+    fixture.clearPasswords();
+
+    const res = await handler(authRequest("change-password", { newPassword: PW2 }, asCookie(sid1)));
+    expect(res.status).toBe(204);
+    expect((await handler(getRequest(CURRENT_SESSION, asCookie(sid2)))).status).toBe(401);
+    expect(
+      (await handler(authRequest("password", { email: "a@b.com", password: PW2 }))).status,
+    ).toBe(201);
+  });
+
+  it("answers 403 when the current password is omitted for an account that has one", async () => {
+    const handler = handlerFor();
+    const sid = await signUp(handler, "a@b.com");
+
+    const res = await handler(authRequest("change-password", { newPassword: PW2 }, asCookie(sid)));
+    expect(res.status).toBe(403);
+    expect(await res.text()).toContain("REAUTHENTICATION_REQUIRED");
     expect(
       (await handler(authRequest("password", { email: "a@b.com", password: PW }))).status,
     ).toBe(201);

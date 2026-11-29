@@ -234,6 +234,12 @@ export const emailPasswordLayer: Layer.Layer<
             schema: WireUser,
           })
           .pipe(Effect.mapError(toAuthError));
+        // WorkOS can't say whether the user has a password, so the current one is always required.
+        if (input.currentPassword === undefined) {
+          return yield* new Auth.Errors.ReauthenticationRequiredError({
+            message: "Enter your current password to change your password",
+          });
+        }
         // Proving the current password signs in once; that session is ended
         // straight away.
         const probe = yield* passwordGrant(user.email, input.currentPassword).pipe(
@@ -260,6 +266,7 @@ export const emailPasswordLayer: Layer.Layer<
             ? sessionService.invalidateUserSessions(input.userId)
             : sessionService.revokeOtherSessions(input.userId, input.currentSessionId);
         }
+        return yield* Effect.void;
       }),
       setPassword: () => Effect.fail(unsupported("EmailPasswordService.setPassword")),
       clearPassword: () => Effect.fail(unsupported("EmailPasswordService.clearPassword")),
