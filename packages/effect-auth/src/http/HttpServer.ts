@@ -1811,15 +1811,18 @@ export const usersGroupLayer = (
           yield* emailPassword
             .changePassword({
               userId: resolved.user.id,
-              currentPassword,
+              ...(currentPassword !== undefined && { currentPassword }),
               newPassword,
               ...(revokeOtherSessions !== undefined && { revokeOtherSessions }),
               currentSessionId: resolved.session.id,
+              session: resolved.session,
             })
             .pipe(
               Effect.catchTags({
                 InvalidCredentialsError: (e) =>
                   Effect.fail(new S.BadRequest({ message: e.message, code: e.code })),
+                ReauthenticationRequiredError: (e) =>
+                  Effect.fail(new S.Forbidden({ message: e.message, code: e.code })),
                 AuthError: (e) => internalServerError(e),
                 HashingError: (e) => internalServerError(e),
                 PasswordPolicyError: passwordPolicyFailure,

@@ -293,7 +293,11 @@ export type ResetPasswordPayload = typeof ResetPasswordPayload.Type;
 
 /** Request body for changing the authenticated user's password. */
 export const ChangePasswordPayload = Schema.Struct({
-  currentPassword: Schema.String,
+  /**
+   * The current password; required when the account has one. An account
+   * without one omits it and must have signed in recently.
+   */
+  currentPassword: Schema.optional(Schema.String),
   newPassword: Schema.String,
   /**
    * Revoke the user's other sessions and every trusted device. Default `true`;

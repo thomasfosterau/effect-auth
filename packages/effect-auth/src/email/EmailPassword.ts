@@ -1,3 +1,4 @@
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -19,6 +20,7 @@ import {
   verifyPasswordOrDecoy,
 } from "../password/DecoyVerify.ts";
 import type * as Types from "../Types.ts";
+import { isImpersonationSession } from "../Types.ts";
 import { normalizeEmail } from "../Normalize.ts";
 import { SessionService } from "../SessionService.ts";
 import {
@@ -118,6 +120,11 @@ export interface EmailPasswordConfig {
   readonly minPasswordLength?: number;
   readonly maxPasswordLength?: number;
   readonly autoSignIn?: boolean;
+  /**
+   * How recent a sign-in must be, in ms, for an account without a password
+   * to set one through `changePassword`. Default 5 minutes.
+   */
+  readonly reauthenticationMaxAge?: number;
   /**
    * Opt-in anti-enumeration mode for `signUp`. When `true`, a sign-up for an
    * address another user already holds does not fail with `EmailInUseError`.
@@ -413,8 +420,18 @@ export const answeredByStandIn = (
 /** Input to {@link EmailPasswordService.changePassword}. */
 export interface ChangePasswordInput {
   readonly userId: string;
-  readonly currentPassword: string;
+  /**
+   * The account's current password. Required when the account has one; an
+   * account without one omits it and passes a fresh `session` instead.
+   */
+  readonly currentPassword?: string;
   readonly newPassword: string;
+  /**
+   * The session the request arrives on. For an account without a password it
+   * must be the user's own, created within `reauthenticationMaxAge`, and not
+   * an impersonation.
+   */
+  readonly session?: Types.Session;
   /**
    * Revoke the user's other sessions (keeping `currentSessionId`) and every
    * trusted device after the change. Default `true`; `false` keeps them.
@@ -465,7 +482,16 @@ export class EmailPasswordService extends Context.Service<
      * Change the password of a user that already has one, verifying the current
      * password first (through `MultiAlgorithmVerifier` when present, so a hash
      * written by a previous hasher verifies), then runs the
-     * `beforeChangePassword` hooks on the new one. By default it then revokes the user's other sessions and
+     * `beforeChangePassword` hooks on the new one. Omitting `currentPassword`
+     * fails with `ReauthenticationRequiredError` for such a user.
+     *
+     * For a user without a password (cleared when an address is first
+     * confirmed, or never set), `currentPassword` is omitted and the proof is
+     * `session`: the user's own, non-impersonation session created within
+     * `reauthenticationMaxAge`, else `ReauthenticationRequiredError`. The new
+     * password then runs the `beforeSetPassword` hooks.
+     *
+     * Either way, by default it then revokes the user's other sessions and
      * every trusted device (`TrustedDeviceStore`, when present), so a session
      * or device cookie an attacker holds stops working; `revokeOtherSessions:
      * false` keeps them.
@@ -478,6 +504,7 @@ export class EmailPasswordService extends Context.Service<
       | Errors.HashingError
       | Errors.AuthError
       | Errors.PasswordPolicyError
+      | Errors.ReauthenticationRequiredError
       | HookError
       | Errors.ImpersonationForbiddenError
     >;
@@ -553,6 +580,7 @@ export const make = (
       maxPasswordLength: config.maxPasswordLength ?? 128,
       autoSignIn: config.autoSignIn ?? true,
       antiEnumeration: config.antiEnumeration ?? false,
+      reauthenticationMaxAge: config.reauthenticationMaxAge ?? 5 * 60 * 1000,
     };
 
     const store = yield* EmailPasswordStore;
@@ -839,26 +867,45 @@ export const make = (
         });
 
         const foundCurrentHash = yield* store.getPasswordHash(input.userId);
-        if (Option.isNone(foundCurrentHash)) {
-          return yield* new Errors.InvalidCredentialsError({
-            message: "Invalid password",
-          });
-        }
-        const currentHash = foundCurrentHash.value;
-
-        const isValid = yield* verifyStoredPassword(input.currentPassword, currentHash);
-        if (!isValid) {
-          return yield* new Errors.InvalidCredentialsError({
-            message: "Invalid password",
-          });
-        }
-
-        // After the current password, so a plugin that calls out (the breach
-        // check) runs only for the account holder.
-        const { newPassword } = yield* hooks.beforeChangePassword({
-          userId: input.userId,
-          newPassword: input.newPassword,
-        });
+        // After the proof, so a plugin that calls out (the breach check) runs
+        // only for the account holder.
+        const { newPassword } = Option.isSome(foundCurrentHash)
+          ? yield* Effect.gen(function* () {
+              if (input.currentPassword === undefined) {
+                return yield* new Errors.ReauthenticationRequiredError({
+                  message: "Enter your current password to change your password",
+                });
+              }
+              if (!(yield* verifyStoredPassword(input.currentPassword, foundCurrentHash.value))) {
+                return yield* new Errors.InvalidCredentialsError({ message: "Invalid password" });
+              }
+              return yield* hooks.beforeChangePassword({
+                userId: input.userId,
+                newPassword: input.newPassword,
+              });
+            })
+          : yield* Effect.gen(function* () {
+              // No password to check: the only proof is a recent sign-in.
+              if (input.currentPassword !== undefined) {
+                return yield* new Errors.InvalidCredentialsError({ message: "Invalid password" });
+              }
+              const session = input.session;
+              const now = yield* Clock.currentTimeMillis;
+              if (
+                session === undefined ||
+                session.userId !== input.userId ||
+                isImpersonationSession(session) ||
+                now - session.createdAt.getTime() > resolved.reauthenticationMaxAge
+              ) {
+                return yield* new Errors.ReauthenticationRequiredError({
+                  message: "Sign in again to set a password",
+                });
+              }
+              return yield* hooks.beforeSetPassword({
+                userId: input.userId,
+                newPassword: input.newPassword,
+              });
+            });
         yield* validatePasswordLength(newPassword, {
           minPasswordLength: resolved.minPasswordLength,
           maxPasswordLength: resolved.maxPasswordLength,
