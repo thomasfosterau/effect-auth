@@ -601,6 +601,9 @@ export default defineConfig({
         ],
       },
       "check:dist": { command: "vpx scripts/check-dist.ts", cache: false },
+      // A changeset naming a private package is never consumed, so the
+      // Release workflow would open an empty version PR on every trunk push.
+      "check:changesets": { command: "vpx scripts/release.ts changesets", cache: false },
       fallow: { command: "vp exec fallow --summary", cache: false },
       // Run by the pre-commit hook; fallow scores complexity from the coverage map.
       "fallow:audit": {
@@ -612,6 +615,7 @@ export default defineConfig({
       // `dist/`. `check:dist` and `pnpm audit` need the network.
       ci: {
         command: [
+          "vp run check:changesets",
           "vp run build",
           "vp check",
           "vp run docs",
