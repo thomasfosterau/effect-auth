@@ -4,7 +4,7 @@ BetterAuth as the backend for the core's services: `BetterAuthSessions` (the req
 
 ## Boundary
 
-Archetype **Backend adapter** (`.fallowrc.json` zone `backend-adapters`, which may import `core` and `ladder`; [ADR-0022](../../docs/adr/0022-package-boundaries.md)'s "Applied" list). It is a package because `better-auth` is a dependency the core lacks. Peers: `better-auth` (`catalogs.better-auth-peers`) and `effect` (`catalog:peers`). Depends on `@thomasfosterau/effect-auth` only. `"private": true` until the owner sets up npm, so the Release workflow skips it. `SvelteKit.test.ts` alone may import `@thomasfosterau/effect-auth-sveltekit` (a dev dependency, its own fallow zone).
+Archetype **Backend adapter** (`.fallowrc.json` zone `backend-adapters`, which may import `core` and `ladder`; [ADR-0022](../../docs/adr/0022-package-boundaries.md)'s "Applied" list). It is a package because `better-auth` is a dependency the core lacks. Peers: `better-auth` (`catalogs.better-auth-peers`) and `effect` (`catalog:peers`). Depends on `@thomasfosterau/effect-auth` only. `SvelteKit.test.ts` alone may import `@thomasfosterau/effect-auth-sveltekit` (a dev dependency, its own fallow zone).
 
 ## Invariants
 
