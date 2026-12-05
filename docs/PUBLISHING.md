@@ -6,13 +6,13 @@ Releases use [Changesets](https://github.com/changesets/changesets) and npm trus
 2. On `trunk`, the workflow opens or updates the `chore: version packages` PR, which bumps versions and writes each `CHANGELOG.md`.
 3. Merging that PR runs three jobs:
    - **Build and pack** (`contents: read`, no `id-token`) installs with `--ignore-scripts`, builds, and runs `vp run release:pack`: [scripts/release.ts](../scripts/release.ts) packs each public package whose version isn't on npm (pnpm rewrites `catalog:` and `workspace:` specifiers) and lists them, in dependency order, in `release/manifest.json`. The tarballs are uploaded as the `release` artifact.
-   - **Publish to npm**, after you approve the `release` environment, is the only job with `id-token: write`. It downloads the tarballs and publishes each with `vp pm publish <tarball>`: no install, no build, no dependency cache, nothing from the repository but the files pinning Vite+ and pnpm.
+   - **Publish to npm**, in the `release` environment, is the only job with `id-token: write`. It downloads the tarballs and publishes each with `vp pm publish <tarball>`: no install, no build, no dependency cache, nothing from the repository but the files pinning Vite+ and pnpm.
    - **Tag and release** (`contents: write`) runs `node scripts/release.ts tag`, which creates the `<name>@<version>` tag and GitHub release, with that version's CHANGELOG section, for each published package.
 
 ## One-time setup
 
 1. **Settings → Actions → General**: allow GitHub Actions to create pull requests.
-2. **Settings → Environments**: create `release` with yourself as required reviewer, limited to `trunk`.
+2. **Settings → Environments**: create `release`, limited to `trunk`, with no required reviewers (merging the version PR is the approval).
 3. On npm, give each package a trusted publisher: GitHub Actions, `thomasfosterau/effect-auth`, `release.yml`, environment `release`. The published packages are on npm with one. A new package needs a placeholder published once by hand, so its npm settings exist, before its trusted publisher can be added.
 4. Protect `trunk`: pull requests and passing CI required.
 
