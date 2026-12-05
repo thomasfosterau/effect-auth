@@ -1,5 +1,12 @@
 # @thomasfosterau/effect-auth-better-auth
 
+## 0.1.1
+
+### Patch Changes
+
+- Updated dependencies [28615db]
+  - @thomasfosterau/effect-auth@0.11.0
+
 ## 0.1.0
 
 ### Minor Changes
