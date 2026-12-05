@@ -1,5 +1,12 @@
 # @thomasfosterau/effect-auth-sveltekit
 
+## 0.4.1
+
+### Patch Changes
+
+- Updated dependencies [4ce6b39]
+  - @thomasfosterau/effect-auth@0.10.0
+
 ## 0.4.0
 
 ### Minor Changes

@@ -1,5 +1,16 @@
 # @thomasfosterau/effect-auth-drizzle
 
+## 0.7.0
+
+### Minor Changes
+
+- a37a1a3: Add `OrganizationStore` (`layer`, `domainLayer`): organizations, memberships, invitations, teams, custom roles and domain claims over seven new `effect_auth_*` tables in each dialect's `tables` and `migrationStatements`. Existing databases need the new DDL applied.
+
+### Patch Changes
+
+- Updated dependencies [4ce6b39]
+  - @thomasfosterau/effect-auth@0.10.0
+
 ## 0.6.0
 
 ### Minor Changes
