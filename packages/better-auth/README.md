@@ -1,9 +1,6 @@
 # @thomasfosterau/effect-auth-better-auth
 
-[BetterAuth](https://www.better-auth.com/) as the backend for [`@thomasfosterau/effect-auth`](https://github.com/thomasfosterau/effect-auth/tree/trunk/packages/effect-auth)'s services. The app keeps BetterAuth's runtime, tables, routes and browser client. It gains effect-auth's Effect services, authorization kernel and guards on top. This is stage 1 of the [migration from BetterAuth](../../docs/guides/better-auth-migration.md): keep BetterAuth and adopt the kernel. Moving the data comes later, if at all.
-
-> [!NOTE]
-> The package is private and not published to npm yet.
+[BetterAuth](https://www.better-auth.com/) as the backend for [`@thomasfosterau/effect-auth`](https://github.com/thomasfosterau/effect-auth/tree/trunk/packages/effect-auth)'s services. The app keeps BetterAuth's runtime, tables, routes and browser client. It gains effect-auth's Effect services, authorization kernel and guards on top. This is stage 1 of the [migration from BetterAuth](https://github.com/thomasfosterau/effect-auth/blob/trunk/docs/guides/better-auth-migration.md): keep BetterAuth and adopt the kernel. Moving the data comes later, if at all.
 
 ## Install
 
