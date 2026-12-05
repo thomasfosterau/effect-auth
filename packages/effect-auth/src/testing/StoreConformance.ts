@@ -50,9 +50,12 @@ import {
 } from "../OidcProvider.ts";
 import { type PasswordResetToken, PasswordResetStore } from "../password/PasswordReset.ts";
 import {
+  type Invitation,
   type Member,
   type OrgRole,
   type Organization,
+  type OrganizationDomain,
+  OrganizationDomainStore,
   OrganizationStore,
   type Team,
   type TeamMember,
@@ -1487,6 +1490,60 @@ const makeTeamMember = (teamId: string, userId: string): TeamMember => ({
   createdAt: at().getTime(),
 });
 
+/** Records in id order, so a case compares a list whose order the contract leaves open. */
+const byId = <A extends { readonly id: string }>(records: ReadonlyArray<A>): ReadonlyArray<A> =>
+  Arr.sort(
+    records,
+    Order.mapInput(Order.String, (record: A) => record.id),
+  );
+
+const makeInvitation = (
+  organizationId: string,
+  address: string,
+  inviterId: string,
+): Invitation => ({
+  id: uuid(),
+  organizationId,
+  email: address,
+  tokenHash: digest(),
+  role: "member",
+  status: "pending",
+  inviterId,
+  expiresAt: at(7 * 24 * 60 * 60 * 1000).getTime(),
+  createdAt: at().getTime(),
+});
+
+const makeOrgRole = (organizationId: string, role: string): OrgRole => ({
+  id: uuid(),
+  organizationId,
+  role,
+  permissions: ["team:create", "member:update"],
+  createdAt: at().getTime(),
+  updatedAt: at().getTime(),
+});
+
+/** An organization with one member, one invitation, one team with that member in it, and one custom role. */
+const populatedOrganization = (userId: string) =>
+  Effect.gen(function* () {
+    const store = yield* OrganizationStore;
+    const organization = yield* store.createOrganization(makeOrganization());
+    const member = yield* store.createMember(makeMember(organization.id, userId));
+    const invitation = yield* store.createInvitation(
+      makeInvitation(organization.id, `${uuid()}@conformance.test`, userId),
+    );
+    const now = at().getTime();
+    const team = yield* store.createTeam({
+      id: uuid(),
+      organizationId: organization.id,
+      name: "Conformance Team",
+      createdAt: now,
+      updatedAt: now,
+    });
+    const teamMember = yield* store.addTeamMember(makeTeamMember(team.id, userId));
+    const orgRole = yield* store.upsertOrgRole(makeOrgRole(organization.id, "auditor"));
+    return { organization, member, invitation, team, teamMember, orgRole };
+  });
+
 /**
  * The parts of the `OrganizationStore` contract the HTTP tier addresses by
  * id. A membership reads back by `(organizationId, userId)` and by its own id
@@ -1613,6 +1670,281 @@ export const organizationStoreConformance = <E = never, R = never>(
         }),
     },
     {
+      name: "an organization reads back by id and by slug with every optional field, through an update, and misses with null",
+      run: () =>
+        Effect.gen(function* () {
+          const store = yield* OrganizationStore;
+          const organization: Organization = {
+            ...makeOrganization(),
+            logo: "https://conformance.test/logo.png",
+            defaultRole: "viewer",
+            jitProvisioning: false,
+          };
+          yield* expectEqual(
+            "createOrganization",
+            yield* store.createOrganization(organization),
+            organization,
+          );
+          yield* expectEqual(
+            "getOrganizationById",
+            yield* store.getOrganizationById(organization.id),
+            organization,
+          );
+          yield* expectEqual(
+            "getOrganizationBySlug",
+            yield* store.getOrganizationBySlug(organization.slug),
+            organization,
+          );
+          const { logo: _logo, ...rest } = organization;
+          const updated: Organization = {
+            ...rest,
+            name: "Renamed Organization",
+            slug: `renamed-${organization.id}`,
+            metadata: { nested: { list: [1, "two", null] } },
+            jitProvisioning: true,
+          };
+          yield* expectEqual(
+            "updateOrganization",
+            yield* store.updateOrganization(updated),
+            updated,
+          );
+          yield* expectEqual(
+            "getOrganizationById after update",
+            yield* store.getOrganizationById(organization.id),
+            updated,
+          );
+          yield* expectEqual(
+            "getOrganizationBySlug of the old slug",
+            yield* store.getOrganizationBySlug(organization.slug),
+            null,
+          );
+          yield* expectEqual(
+            "getOrganizationById of an unknown id",
+            yield* store.getOrganizationById(uuid()),
+            null,
+          );
+        }),
+    },
+    {
+      name: "memberships list and count by organization and by user, each within its own scope",
+      run: (newUser) =>
+        Effect.gen(function* () {
+          const store = yield* OrganizationStore;
+          const organization = yield* store.createOrganization(makeOrganization());
+          const other = yield* store.createOrganization(makeOrganization());
+          const userId = yield* newUser();
+          const inOrganization = [
+            makeMember(organization.id, userId, "owner"),
+            makeMember(organization.id, yield* newUser()),
+          ];
+          const elsewhere = makeMember(other.id, userId);
+          yield* Effect.forEach(
+            [...inOrganization, elsewhere],
+            (member) => store.createMember(member),
+            { concurrency: 1, discard: true },
+          );
+          yield* expectEqual(
+            "listMembersByOrganization",
+            byId(yield* store.listMembersByOrganization(organization.id)),
+            byId(inOrganization),
+          );
+          yield* expectEqual(
+            "listMembersByUser",
+            byId(yield* store.listMembersByUser(userId)),
+            byId([inOrganization[0], elsewhere]),
+          );
+          yield* expectEqual(
+            "countMembersByOrganization",
+            yield* store.countMembersByOrganization(organization.id),
+            2,
+          );
+          yield* expectEqual(
+            "countMembersByOrganization of an organization with no members",
+            yield* store.countMembersByOrganization(uuid()),
+            0,
+          );
+        }),
+    },
+    {
+      name: "an invitation reads back, updates, and lists by organization and by email",
+      run: (newUser) =>
+        Effect.gen(function* () {
+          const store = yield* OrganizationStore;
+          const organization = yield* store.createOrganization(makeOrganization());
+          const other = yield* store.createOrganization(makeOrganization());
+          const inviterId = yield* newUser();
+          const address = `${uuid()}@conformance.test`;
+          const invitation = makeInvitation(organization.id, address, inviterId);
+          const elsewhere = makeInvitation(other.id, address, inviterId);
+          const toSomeoneElse = makeInvitation(
+            organization.id,
+            `${uuid()}@conformance.test`,
+            inviterId,
+          );
+          yield* expectEqual(
+            "createInvitation",
+            yield* store.createInvitation(invitation),
+            invitation,
+          );
+          yield* store.createInvitation(elsewhere);
+          yield* store.createInvitation(toSomeoneElse);
+          yield* expectEqual(
+            "getInvitation",
+            yield* store.getInvitation(invitation.id),
+            invitation,
+          );
+          const resent: Invitation = {
+            ...invitation,
+            tokenHash: digest(),
+            status: "accepted",
+            sentAt: at(60_000).getTime(),
+          };
+          yield* expectEqual("updateInvitation", yield* store.updateInvitation(resent), resent);
+          yield* expectEqual(
+            "getInvitation after update",
+            yield* store.getInvitation(invitation.id),
+            resent,
+          );
+          yield* expectEqual(
+            "listInvitationsByOrganization",
+            byId(yield* store.listInvitationsByOrganization(organization.id)),
+            byId([resent, toSomeoneElse]),
+          );
+          yield* expectEqual(
+            "listInvitationsByEmail",
+            byId(yield* store.listInvitationsByEmail(address)),
+            byId([resent, elsewhere]),
+          );
+          yield* expectEqual(
+            "getInvitation of an unknown id",
+            yield* store.getInvitation(uuid()),
+            null,
+          );
+        }),
+    },
+    {
+      name: "updateTeam answers the stored team and null for an unknown one; team lists stay within one organization",
+      run: (newUser) =>
+        Effect.gen(function* () {
+          const { store, organization, team } = yield* newTeam();
+          const now = at().getTime();
+          const second: Team = {
+            id: uuid(),
+            organizationId: organization.id,
+            name: "Second Team",
+            createdAt: now,
+            updatedAt: now,
+          };
+          yield* store.createTeam(second);
+          const { team: foreign } = yield* newTeam();
+          const userId = yield* newUser();
+          yield* store.addTeamMember(makeTeamMember(team.id, userId));
+          yield* store.addTeamMember(makeTeamMember(foreign.id, userId));
+          const renamed: Team = { ...team, name: "Renamed Team", updatedAt: at(1).getTime() };
+          yield* expectEqual("updateTeam", yield* store.updateTeam(renamed), renamed);
+          yield* expectEqual("getTeam after update", yield* store.getTeam(team.id), renamed);
+          yield* expectEqual(
+            "updateTeam of an unknown team",
+            yield* store.updateTeam({ ...renamed, id: uuid() }),
+            null,
+          );
+          yield* expectEqual(
+            "listTeams",
+            byId(yield* store.listTeams(organization.id)),
+            byId([renamed, second]),
+          );
+          yield* expectEqual(
+            "listTeamsForMember",
+            yield* store.listTeamsForMember(organization.id, userId),
+            [renamed],
+          );
+          yield* expectEqual("getTeam of an unknown id", yield* store.getTeam(uuid()), null);
+        }),
+    },
+    {
+      name: "deleteOrganization removes its members, invitations, teams, team memberships and custom roles, and nothing of another organization",
+      run: (newUser) =>
+        Effect.gen(function* () {
+          const store = yield* OrganizationStore;
+          const userId = yield* newUser();
+          const doomed = yield* populatedOrganization(userId);
+          const kept = yield* populatedOrganization(userId);
+          yield* store.deleteOrganization(doomed.organization.id);
+          yield* expectEqual(
+            "getOrganizationById",
+            yield* store.getOrganizationById(doomed.organization.id),
+            null,
+          );
+          yield* expectEqual("getMemberById", yield* store.getMemberById(doomed.member.id), null);
+          yield* expectEqual(
+            "getInvitation",
+            yield* store.getInvitation(doomed.invitation.id),
+            null,
+          );
+          yield* expectEqual("getTeam", yield* store.getTeam(doomed.team.id), null);
+          yield* expectEqual(
+            "getTeamMemberById",
+            yield* store.getTeamMemberById(doomed.teamMember.id),
+            null,
+          );
+          yield* expectEqual(
+            "getOrgRoleById",
+            yield* store.getOrgRoleById(doomed.orgRole.id),
+            null,
+          );
+          yield* expectEqual("listMembersByUser", yield* store.listMembersByUser(userId), [
+            kept.member,
+          ]);
+          yield* expectEqual(
+            "the other organization",
+            {
+              organization: yield* store.getOrganizationById(kept.organization.id),
+              invitation: yield* store.getInvitation(kept.invitation.id),
+              team: yield* store.getTeam(kept.team.id),
+              teamMember: yield* store.getTeamMemberById(kept.teamMember.id),
+              orgRole: yield* store.getOrgRoleById(kept.orgRole.id),
+            },
+            {
+              organization: kept.organization,
+              invitation: kept.invitation,
+              team: kept.team,
+              teamMember: kept.teamMember,
+              orgRole: kept.orgRole,
+            },
+          );
+        }),
+    },
+    {
+      name: "custom roles list by organization, and removes and deletes of unknown records are no-ops",
+      run: (newUser) =>
+        Effect.gen(function* () {
+          const store = yield* OrganizationStore;
+          const { organization, team, teamMember, orgRole } = yield* populatedOrganization(
+            yield* newUser(),
+          );
+          const second = makeOrgRole(organization.id, "billing");
+          yield* store.upsertOrgRole(second);
+          yield* expectEqual(
+            "listOrgRoles",
+            byId(yield* store.listOrgRoles(organization.id)),
+            byId([orgRole, second]),
+          );
+          yield* store.removeTeamMember(team.id, yield* newUser());
+          yield* store.deleteMember(uuid());
+          yield* store.deleteTeam(uuid());
+          yield* store.deleteOrgRole(organization.id, "no-such-role");
+          yield* store.deleteOrganization(uuid());
+          yield* expectEqual("listTeamMembers", yield* store.listTeamMembers(team.id), [
+            teamMember,
+          ]);
+          yield* expectEqual(
+            "listOrgRoles after the no-ops",
+            byId(yield* store.listOrgRoles(organization.id)),
+            byId([orgRole, second]),
+          );
+        }),
+    },
+    {
       name: "addTeamMember keeps the given id, and getTeamMemberById reads it back",
       run: (newUser) =>
         Effect.gen(function* () {
@@ -1700,6 +2032,107 @@ export const organizationStoreConformance = <E = never, R = never>(
             "getOrgRoleById of an unknown id",
             yield* store.getOrgRoleById(uuid()),
             null,
+          );
+        }),
+    },
+  ]);
+
+// ---------------------------------------------------------------------------
+// OrganizationDomainStore
+// ---------------------------------------------------------------------------
+
+const makeDomainClaim = (
+  organizationId: string,
+  domain: string,
+  createdAt: number,
+): OrganizationDomain => ({
+  id: uuid(),
+  organizationId,
+  domain,
+  verificationState: "pending",
+  verificationStrategy: "dns",
+  verificationToken: digest(),
+  createdAt,
+});
+
+/**
+ * The `OrganizationDomainStore` contract: a claim reads back by id through an
+ * update until it is released, `getVerifiedByDomain` answers only a verified
+ * claim, `listByDomain` answers every organization's claim on a domain oldest
+ * first, and `listByOrganization` only that organization's claims.
+ *
+ * @since 0.10.0
+ * @category suites
+ */
+export const organizationDomainStoreConformance = <E = never, R = never>(
+  options?: ConformanceOptions<E, R>,
+): ConformanceSuite<E, R | OrganizationDomainStore> =>
+  suite<E, R, OrganizationDomainStore>("OrganizationDomainStore", options, [
+    {
+      name: "a claim reads back by id through an update, and misses with null once released",
+      run: () =>
+        Effect.gen(function* () {
+          const store = yield* OrganizationDomainStore;
+          const claim = makeDomainClaim(uuid(), `${uuid()}.test`, at().getTime());
+          yield* expectEqual("create", yield* store.create(claim), claim);
+          yield* expectEqual("getById", yield* store.getById(claim.id), claim);
+          const { verificationToken: _token, ...rest } = claim;
+          const attested: OrganizationDomain = {
+            ...rest,
+            verificationState: "verified",
+            verificationStrategy: "manual",
+            verifiedAt: at(1).getTime(),
+            attestedBy: uuid(),
+          };
+          yield* expectEqual("update", yield* store.update(attested), attested);
+          yield* expectEqual("getById after update", yield* store.getById(claim.id), attested);
+          yield* store.delete(claim.id);
+          yield* expectEqual("getById after delete", yield* store.getById(claim.id), null);
+          yield* store.delete(uuid());
+        }),
+    },
+    {
+      name: "getVerifiedByDomain answers only the verified claim, and the lists stay within their scope",
+      run: () =>
+        Effect.gen(function* () {
+          const store = yield* OrganizationDomainStore;
+          const domain = `${uuid()}.test`;
+          const organizationId = uuid();
+          const pending = makeDomainClaim(organizationId, domain, at(2000).getTime());
+          const verified: OrganizationDomain = {
+            ...makeDomainClaim(uuid(), domain, at(1000).getTime()),
+            verificationState: "verified",
+            verifiedAt: at(1500).getTime(),
+          };
+          const failed: OrganizationDomain = {
+            ...makeDomainClaim(uuid(), domain, at(3000).getTime()),
+            verificationState: "failed",
+          };
+          const otherDomain = makeDomainClaim(organizationId, `${uuid()}.test`, at(500).getTime());
+          yield* Effect.forEach(
+            [pending, verified, failed, otherDomain],
+            (claim) => store.create(claim),
+            { concurrency: 1, discard: true },
+          );
+          yield* expectEqual(
+            "getVerifiedByDomain",
+            yield* store.getVerifiedByDomain(domain),
+            verified,
+          );
+          yield* expectEqual(
+            "getVerifiedByDomain of a domain with only pending claims",
+            yield* store.getVerifiedByDomain(otherDomain.domain),
+            null,
+          );
+          yield* expectEqual("listByDomain, oldest first", yield* store.listByDomain(domain), [
+            verified,
+            pending,
+            failed,
+          ]);
+          yield* expectEqual(
+            "listByOrganization, oldest first",
+            yield* store.listByOrganization(organizationId),
+            [otherDomain, pending],
           );
         }),
     },

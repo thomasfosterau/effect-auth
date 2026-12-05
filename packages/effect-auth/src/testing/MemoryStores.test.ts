@@ -27,6 +27,7 @@ import { UserStore } from "../UserStore.ts";
 import { EmailOtpStore } from "../email/EmailOtp.ts";
 import { purgeExpiredKV } from "../KeyValueStores.ts";
 import { MagicLinkStore } from "../MagicLink.ts";
+import { memoryOrganizationDomainStore, OrganizationDomainStore } from "../Organization.ts";
 import { PhoneOtpStore } from "../PhoneOtp.ts";
 import * as Testing from "./index.ts";
 import { runPromiseHttp } from "../testing/HttpClient.ts";
@@ -62,6 +63,9 @@ register(Testing.apiKeyStoreConformance(), () =>
 );
 register(Testing.identifierStoreConformance(), () =>
   Layer.succeed(IdentifierStore, memoryIdentifierStore()),
+);
+register(Testing.organizationDomainStoreConformance(), () =>
+  Layer.succeed(OrganizationDomainStore, memoryOrganizationDomainStore()),
 );
 register(Testing.pendingMultiFactorStoreConformance(), () => Testing.memoryStores);
 register(Testing.challengeStoreConformance(), () => Testing.memoryStores);

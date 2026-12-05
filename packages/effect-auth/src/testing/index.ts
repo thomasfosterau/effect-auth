@@ -59,6 +59,7 @@ export {
   oidcConsentStoreConformance,
   oidcTokenStoreConformance,
   oneTimeTokenStoreConformance,
+  organizationDomainStoreConformance,
   organizationStoreConformance,
   passwordResetStoreConformance,
   pendingMultiFactorStoreConformance,
