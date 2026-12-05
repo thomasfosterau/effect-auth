@@ -777,6 +777,7 @@ const stores = Layer.mergeAll(
   Drizzle.TokenStore.layer(tables), //                EmailVerificationStore + PasswordResetStore
   Drizzle.ApiKeyStore.layer(tables), //               ApiKeyService
   Drizzle.RateLimitStore.layer(tables), //            RateLimiter, IP/RateLimit plugins
+  Drizzle.OrganizationStore.layer(tables), //         OrganizationService
 ).pipe(Layer.provide(Drizzle.Database.databaseLayer(db)));
 ```
 
@@ -840,6 +841,26 @@ store each).
   services compute; every read and delete is scoped to the store's purpose, so
   a password-reset request never clears a pending verification. Expiry is the
   services' check: an expired row is returned as found.
+- **`OrganizationStore`** keeps organizations, memberships, invitations,
+  teams, team memberships and custom roles in seven `effect_auth_*` tables
+  with the same unique indexes as core's `/sql` (one slug per organization,
+  one membership per user and organization, one team membership per user and
+  team, one definition per role name). Lists are oldest first. MySQL has no
+  `RETURNING`, so `updateTeam` updates then re-reads, and `upsertOrgRole`
+  updates the `(organization_id, role)` row, inserts when it found none, and
+  updates again when a concurrent insert won, keeping the stored id and
+  creation time. `deleteOrganization` deletes the team memberships, teams,
+  members, invitations, roles and domain claims, then the organization; it
+  opens no transaction, so run it inside yours to make it atomic. The store
+  omits `listMembersByOrganizationPage`, so SCIM pages in memory.
+  Invitations are records, not tokens, so no purge deletes them.
+- **`OrganizationStore.domainLayer(tables)`** provides
+  `OrganizationDomainStore` over `effect_auth_organization_domains`. It is
+  not in the list above: add it only when you want domain claims, since
+  providing it turns on domain claims and JIT provisioning. On
+  PostgreSQL and SQLite a partial unique index holds one verified claim per
+  domain; MySQL has no partial indexes, so there only the service's check
+  stands.
 
 ### Your own API key, token and rate-limit tables
 

@@ -7,16 +7,18 @@ Implements the three stores every sign-in flow touches, and the five that
 sign-up, password reset, email verification, user management (`UserService`,
 account management, admin), API keys and rate limiting need:
 
-| effect-auth tag                                      | Table                     | What it holds                                          |
-| ---------------------------------------------------- | ------------------------- | ------------------------------------------------------ |
-| `SessionStore`                                       | `effect_auth_sessions`    | Sessions keyed by the SHA-256 hash of the bearer token |
-| `UserStore`                                          | `effect_auth_users`       | User records                                           |
-| `IdentifierStore`                                    | `effect_auth_identifiers` | Email / username / phone claims, unique per pair       |
-| `Email.EmailPasswordStore`, `PasswordResetUserStore` | `effect_auth_users`       | New users, and their `password_hash`                   |
-| `UserServiceStore`                                   | `effect_auth_users`       | User reads, profile / attribute updates and deletes    |
-| `ApiKeyStore`                                        | `effect_auth_api_keys`    | API keys by the SHA-256 hash of the key                |
-| `RateLimitStore`                                     | `effect_auth_rate_limits` | One fixed-window counter per rate-limit key            |
-| `EmailVerificationStore`, `PasswordResetStore`       | `effect_auth_tokens`      | Pending verification and reset tokens, by hash         |
+| effect-auth tag                                      | Table                                    | What it holds                                          |
+| ---------------------------------------------------- | ---------------------------------------- | ------------------------------------------------------ |
+| `SessionStore`                                       | `effect_auth_sessions`                   | Sessions keyed by the SHA-256 hash of the bearer token |
+| `UserStore`                                          | `effect_auth_users`                      | User records                                           |
+| `IdentifierStore`                                    | `effect_auth_identifiers`                | Email / username / phone claims, unique per pair       |
+| `Email.EmailPasswordStore`, `PasswordResetUserStore` | `effect_auth_users`                      | New users, and their `password_hash`                   |
+| `UserServiceStore`                                   | `effect_auth_users`                      | User reads, profile / attribute updates and deletes    |
+| `ApiKeyStore`                                        | `effect_auth_api_keys`                   | API keys by the SHA-256 hash of the key                |
+| `RateLimitStore`                                     | `effect_auth_rate_limits`                | One fixed-window counter per rate-limit key            |
+| `EmailVerificationStore`, `PasswordResetStore`       | `effect_auth_tokens`                     | Pending verification and reset tokens, by hash         |
+| `Organization.OrganizationStore`                     | `effect_auth_organizations` and six more | Organizations, members, invitations, teams, roles      |
+| `Organization.OrganizationDomainStore`               | `effect_auth_organization_domains`       | Domain claims, one verified claim per domain           |
 
 This package **stands alone** — it does not wrap
 [`@thomasfosterau/effect-auth/sql`](https://github.com/thomasfosterau/effect-auth/tree/trunk/packages/effect-auth/src/sql). It speaks drizzle's query builder
@@ -61,6 +63,7 @@ const stores = Drizzle.Layers.layer().pipe(Layer.provide(Drizzle.Database.databa
 | `layer(schema?)`                                                               | All three stores at once, over a dialect's `tables` or an `AuthSchema`                |
 | `databaseLayer(db)`, `effectDatabaseLayer(db)`                                 | The database seam for Promise and Effect drivers (`DrizzleDatabase`)                  |
 | `SessionStore`, `UserStore`, `IdentifierStore`                                 | One namespace per store: `make`, `layer`, requests, resolvers                         |
+| `OrganizationStore`                                                            | `layer` and `domainLayer`: organizations and domain claims over a dialect's `tables`  |
 | `SingleTableIdentifierStore`                                                   | The opt-in one-email-per-user store over your own `users` table                       |
 | `Requests`                                                                     | The batched read interface                                                            |
 | `Pg`, `Sqlite`, `MySql`                                                        | One namespace per dialect: tables, `defineTables`, DDL (`MySql` also `binaryVarchar`) |

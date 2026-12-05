@@ -6,6 +6,7 @@
  */
 
 import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { sql } from "drizzle-orm";
 import type * as Auth from "@thomasfosterau/effect-auth";
 import { sqliteDialect, renderDdl, renderScript } from "./Ddl.ts";
 import { resolveTableNames } from "./internal.ts";
@@ -93,6 +94,82 @@ const tokenColumns = () => ({
   expiresAt: instant("expires_at").notNull(),
 });
 
+// Organizations: `OrganizationStore` and `OrganizationDomainStore`.
+
+const organizationColumns = () => ({
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  slug: text("slug").notNull(),
+  logo: text("logo"),
+  metadata: text("metadata", { mode: "json" }).$type<Auth.Types.JsonObject>().notNull().default({}),
+  defaultRole: text("default_role"),
+  jitProvisioning: integer("jit_provisioning", { mode: "boolean" }),
+  createdAt: instant("created_at").notNull(),
+});
+
+const organizationMemberColumns = () => ({
+  id: text("id").primaryKey(),
+  organizationId: text("organization_id").notNull(),
+  userId: text("user_id").notNull(),
+  role: text("role").notNull(),
+  status: text("status").$type<Auth.Organization.MemberStatus>(),
+  previousRole: text("previous_role"),
+  createdAt: instant("created_at").notNull(),
+});
+
+const organizationInvitationColumns = () => ({
+  id: text("id").primaryKey(),
+  organizationId: text("organization_id").notNull(),
+  email: text("email").notNull(),
+  tokenHash: text("token_hash").notNull(),
+  role: text("role").notNull(),
+  status: text("status").$type<Auth.Organization.InvitationStatus>().notNull(),
+  inviterId: text("inviter_id").notNull(),
+  expiresAt: instant("expires_at").notNull(),
+  createdAt: instant("created_at").notNull(),
+  sentAt: instant("sent_at"),
+});
+
+const teamColumns = () => ({
+  id: text("id").primaryKey(),
+  organizationId: text("organization_id").notNull(),
+  name: text("name").notNull(),
+  createdAt: instant("created_at").notNull(),
+  updatedAt: instant("updated_at").notNull(),
+});
+
+const teamMemberColumns = () => ({
+  id: text("id").primaryKey(),
+  teamId: text("team_id").notNull(),
+  userId: text("user_id").notNull(),
+  createdAt: instant("created_at").notNull(),
+});
+
+const organizationRoleColumns = () => ({
+  id: text("id").primaryKey(),
+  organizationId: text("organization_id").notNull(),
+  role: text("role").notNull(),
+  permissions: text("permissions", { mode: "json" }).$type<ReadonlyArray<string>>().notNull(),
+  createdAt: instant("created_at").notNull(),
+  updatedAt: instant("updated_at").notNull(),
+});
+
+const organizationDomainColumns = () => ({
+  id: text("id").primaryKey(),
+  organizationId: text("organization_id").notNull(),
+  domain: text("domain").notNull(),
+  verificationState: text("verification_state")
+    .$type<Auth.Organization.DomainVerificationState>()
+    .notNull(),
+  verificationStrategy: text("verification_strategy")
+    .$type<Auth.Organization.DomainVerificationStrategy>()
+    .notNull(),
+  verificationToken: text("verification_token"),
+  createdAt: instant("created_at").notNull(),
+  verifiedAt: instant("verified_at"),
+  attestedBy: text("attested_by"),
+});
+
 // ---------------------------------------------------------------------------
 // Tables
 // ---------------------------------------------------------------------------
@@ -126,6 +203,63 @@ export const defineTables = (names?: Partial<TableNames>) => {
     tokens: sqliteTable(resolved.tokens, tokenColumns(), (table) => [
       index(`${resolved.tokens}_purpose_user_id_idx`).on(table.purpose, table.userId),
     ]),
+    organizations: sqliteTable(resolved.organizations, organizationColumns(), (table) => [
+      uniqueIndex(`${resolved.organizations}_slug_key`).on(table.slug),
+    ]),
+    organizationMembers: sqliteTable(
+      resolved.organizationMembers,
+      organizationMemberColumns(),
+      (table) => [
+        uniqueIndex(`${resolved.organizationMembers}_organization_id_user_id_key`).on(
+          table.organizationId,
+          table.userId,
+        ),
+        index(`${resolved.organizationMembers}_user_id_idx`).on(table.userId),
+        index(`${resolved.organizationMembers}_organization_id_created_at_idx`).on(
+          table.organizationId,
+          table.createdAt,
+        ),
+      ],
+    ),
+    organizationInvitations: sqliteTable(
+      resolved.organizationInvitations,
+      organizationInvitationColumns(),
+      (table) => [
+        index(`${resolved.organizationInvitations}_organization_id_idx`).on(table.organizationId),
+        index(`${resolved.organizationInvitations}_email_idx`).on(table.email),
+      ],
+    ),
+    teams: sqliteTable(resolved.teams, teamColumns(), (table) => [
+      index(`${resolved.teams}_organization_id_idx`).on(table.organizationId),
+    ]),
+    teamMembers: sqliteTable(resolved.teamMembers, teamMemberColumns(), (table) => [
+      uniqueIndex(`${resolved.teamMembers}_team_id_user_id_key`).on(table.teamId, table.userId),
+      index(`${resolved.teamMembers}_user_id_idx`).on(table.userId),
+    ]),
+    organizationRoles: sqliteTable(
+      resolved.organizationRoles,
+      organizationRoleColumns(),
+      (table) => [
+        uniqueIndex(`${resolved.organizationRoles}_organization_id_role_key`).on(
+          table.organizationId,
+          table.role,
+        ),
+      ],
+    ),
+    organizationDomains: sqliteTable(
+      resolved.organizationDomains,
+      organizationDomainColumns(),
+      (table) => [
+        uniqueIndex(`${resolved.organizationDomains}_organization_id_domain_key`).on(
+          table.organizationId,
+          table.domain,
+        ),
+        uniqueIndex(`${resolved.organizationDomains}_verified_domain_key`)
+          .on(table.domain)
+          .where(sql`verification_state = 'verified'`),
+        index(`${resolved.organizationDomains}_domain_idx`).on(table.domain, table.createdAt),
+      ],
+    ),
   };
 };
 
@@ -147,6 +281,20 @@ export const apiKeysTable = tables.apiKeys;
 export const rateLimitsTable = tables.rateLimits;
 /** `effect_auth_tokens` — pending email-verification and password-reset tokens, by digest. */
 export const tokensTable = tables.tokens;
+/** `effect_auth_organizations` — organizations, unique per slug. */
+export const organizationsTable = tables.organizations;
+/** `effect_auth_organization_members` — memberships, unique per `(organization_id, user_id)`. */
+export const organizationMembersTable = tables.organizationMembers;
+/** `effect_auth_organization_invitations` — invitations, by the digest of their token. */
+export const organizationInvitationsTable = tables.organizationInvitations;
+/** `effect_auth_teams` — teams within an organization. */
+export const teamsTable = tables.teams;
+/** `effect_auth_team_members` — team memberships, unique per `(team_id, user_id)`. */
+export const teamMembersTable = tables.teamMembers;
+/** `effect_auth_organization_roles` — custom roles, unique per `(organization_id, role)`. */
+export const organizationRolesTable = tables.organizationRoles;
+/** `effect_auth_organization_domains` — domain claims, unique per `(organization_id, domain)`. */
+export const organizationDomainsTable = tables.organizationDomains;
 
 /** Row shapes selected from each SQLite table. */
 export type SessionRow = Tables["sessions"]["$inferSelect"];

@@ -40,6 +40,11 @@ interface IndexSpec {
   readonly suffix: string;
   readonly columns: ReadonlyArray<string>;
   readonly unique?: true;
+  /**
+   * A partial index's predicate. A dialect without partial indexes (MySQL)
+   * leaves the index out, and the service's own check stands alone there.
+   */
+  readonly where?: string;
 }
 
 interface TableSpec {
@@ -166,6 +171,126 @@ const spec: ReadonlyArray<TableSpec> = [
     ],
     indexes: [{ suffix: "purpose_user_id_idx", columns: ["purpose", "user_id"] }],
   },
+  {
+    table: "organizations",
+    columns: [
+      pk("id"),
+      required("name", "key"),
+      required("slug", "key"),
+      optional("logo", "image"),
+      bag("metadata"),
+      optional("default_role", "key"),
+      optional("jit_provisioning", "boolean"),
+      required("created_at", "instant"),
+    ],
+    indexes: [{ suffix: "slug_key", columns: ["slug"], unique: true }],
+  },
+  {
+    table: "organizationMembers",
+    columns: [
+      pk("id"),
+      required("organization_id", "key"),
+      required("user_id", "key"),
+      required("role", "key"),
+      optional("status", "tag"),
+      optional("previous_role", "key"),
+      required("created_at", "instant"),
+    ],
+    indexes: [
+      {
+        suffix: "organization_id_user_id_key",
+        columns: ["organization_id", "user_id"],
+        unique: true,
+      },
+      byUser,
+      { suffix: "organization_id_created_at_idx", columns: ["organization_id", "created_at"] },
+    ],
+  },
+  {
+    table: "organizationInvitations",
+    columns: [
+      pk("id"),
+      required("organization_id", "key"),
+      required("email", "key"),
+      required("token_hash", "key"),
+      required("role", "key"),
+      required("status", "tag"),
+      required("inviter_id", "key"),
+      required("expires_at", "instant"),
+      required("created_at", "instant"),
+      optional("sent_at", "instant"),
+    ],
+    indexes: [
+      { suffix: "organization_id_idx", columns: ["organization_id"] },
+      { suffix: "email_idx", columns: ["email"] },
+    ],
+  },
+  {
+    table: "teams",
+    columns: [
+      pk("id"),
+      required("organization_id", "key"),
+      required("name", "key"),
+      required("created_at", "instant"),
+      required("updated_at", "instant"),
+    ],
+    indexes: [{ suffix: "organization_id_idx", columns: ["organization_id"] }],
+  },
+  {
+    table: "teamMembers",
+    columns: [
+      pk("id"),
+      required("team_id", "key"),
+      required("user_id", "key"),
+      required("created_at", "instant"),
+    ],
+    indexes: [
+      { suffix: "team_id_user_id_key", columns: ["team_id", "user_id"], unique: true },
+      byUser,
+    ],
+  },
+  {
+    table: "organizationRoles",
+    columns: [
+      pk("id"),
+      required("organization_id", "key"),
+      required("role", "key"),
+      required("permissions", "json"),
+      required("created_at", "instant"),
+      required("updated_at", "instant"),
+    ],
+    indexes: [
+      { suffix: "organization_id_role_key", columns: ["organization_id", "role"], unique: true },
+    ],
+  },
+  {
+    table: "organizationDomains",
+    columns: [
+      pk("id"),
+      required("organization_id", "key"),
+      required("domain", "key"),
+      required("verification_state", "tag"),
+      required("verification_strategy", "tag"),
+      optional("verification_token", "key"),
+      required("created_at", "instant"),
+      optional("verified_at", "instant"),
+      optional("attested_by", "key"),
+    ],
+    indexes: [
+      {
+        suffix: "organization_id_domain_key",
+        columns: ["organization_id", "domain"],
+        unique: true,
+      },
+      {
+        suffix: "verified_domain_key",
+        columns: ["domain"],
+        unique: true,
+        where: "verification_state = 'verified'",
+      },
+      { suffix: "domain_idx", columns: ["domain", "created_at"] },
+    ],
+  },
 ];
 
 /** PostgreSQL: text keys, `timestamptz`, `jsonb`, separate index statements. */
@@ -219,7 +344,7 @@ const inlineIndex = (table: string, index: IndexSpec): string =>
   `  ${index.unique === true ? "UNIQUE KEY" : "KEY"} ${indexName(table, index)} (${index.columns.join(", ")})`;
 
 const indexStatement = (table: string, index: IndexSpec): string =>
-  `CREATE ${index.unique === true ? "UNIQUE INDEX" : "INDEX"} IF NOT EXISTS ${indexName(table, index)} ON ${table} (${index.columns.join(", ")})`;
+  `CREATE ${index.unique === true ? "UNIQUE INDEX" : "INDEX"} IF NOT EXISTS ${indexName(table, index)} ON ${table} (${index.columns.join(", ")})${index.where === undefined ? "" : ` WHERE ${index.where}`}`;
 
 const tableStatements = (
   dialect: DdlDialect,
@@ -227,7 +352,9 @@ const tableStatements = (
   tableSpec: TableSpec,
 ): Array<string> => {
   const inline = dialect.inlineIndexes
-    ? tableSpec.indexes.map((index) => inlineIndex(table, index))
+    ? tableSpec.indexes
+        .filter((index) => index.where === undefined)
+        .map((index) => inlineIndex(table, index))
     : [];
   const lines = [...tableSpec.columns.map((column) => columnLine(dialect, column)), ...inline];
   const create = `CREATE TABLE IF NOT EXISTS ${table} (\n${lines.join(",\n")}\n)`;

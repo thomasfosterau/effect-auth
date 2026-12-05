@@ -21,6 +21,7 @@ import type { ApiKeySchema, RateLimitSchema, TokenSchema } from "../Columns.ts";
 import type { DrizzleDatabase } from "../Database.ts";
 import * as EmailPasswordStore from "../EmailPasswordStore.ts";
 import * as IdentifierStore from "../IdentifierStore.ts";
+import * as OrganizationStore from "../OrganizationStore.ts";
 import * as RateLimitStore from "../RateLimitStore.ts";
 import type { Tables } from "../Schema.ts";
 import * as SessionStore from "../SessionStore.ts";
@@ -54,7 +55,9 @@ export type AuthStores =
   | Auth.SessionStore.SessionStore
   | Auth.UserStore.UserStore
   | Auth.User.UserServiceStore
-  | Auth.Identifier.IdentifierStore;
+  | Auth.Identifier.IdentifierStore
+  | Auth.Organization.OrganizationStore
+  | Auth.Organization.OrganizationDomainStore;
 
 /** Application tables standing in for the dialect's API key, token and rate-limit tables. */
 export interface MappedTables {
@@ -81,6 +84,8 @@ export const authStoresLayer = (
     UserStore.layer(tables),
     UserServiceStore.layer(tables),
     IdentifierStore.layer(tables),
+    OrganizationStore.layer(tables),
+    OrganizationStore.domainLayer(tables),
     Layer.effect(
       PurgeRateLimits,
       Effect.map(
@@ -505,6 +510,95 @@ const rateLimitCases = (label: string, run: Run): void => {
   });
 };
 
+const organizationCases = (label: string, run: Run): void => {
+  describe(`${label}: OrganizationStore and OrganizationDomainStore`, () => {
+    it("upsertOrgRole replaces a role's permissions and keeps its stored id", async () => {
+      const organizationId = uuid();
+      const first: Auth.Organization.OrgRole = {
+        id: uuid(),
+        organizationId,
+        role: "editor",
+        permissions: ["post:read"],
+        createdAt: millis(0),
+        updatedAt: millis(0),
+      };
+      const result = await run(
+        Effect.gen(function* () {
+          const store = yield* Auth.Organization.OrganizationStore;
+          yield* store.upsertOrgRole(first);
+          const replaced = yield* store.upsertOrgRole({
+            ...first,
+            id: uuid(),
+            permissions: ["post:read", "post:write"],
+            createdAt: millis(5_000),
+            updatedAt: millis(5_000),
+          });
+          return { replaced, roles: yield* store.listOrgRoles(organizationId) };
+        }),
+      );
+      const expected = {
+        ...first,
+        permissions: ["post:read", "post:write"],
+        updatedAt: millis(5_000),
+      };
+      expect(result).toEqual({ replaced: expected, roles: [expected] });
+    });
+
+    it("refuses a second membership of one user in one organization", async () => {
+      const member: Auth.Organization.Member = {
+        id: uuid(),
+        organizationId: uuid(),
+        userId: uuid(),
+        role: "member",
+        createdAt: millis(0),
+      };
+      const exit = await run(
+        Effect.gen(function* () {
+          const store = yield* Auth.Organization.OrganizationStore;
+          yield* store.createMember(member);
+          return yield* Effect.exit(store.createMember({ ...member, id: uuid() }));
+        }),
+      );
+      expect(exit._tag).toBe("Failure");
+    });
+
+    it("holds one verified claim per domain, beside any number of pending ones", async () => {
+      const domain = `${uuid()}.test`;
+      const claim = (
+        verificationState: Auth.Organization.DomainVerificationState,
+      ): Auth.Organization.OrganizationDomain => ({
+        id: uuid(),
+        organizationId: uuid(),
+        domain,
+        verificationState,
+        verificationStrategy: "manual",
+        createdAt: millis(0),
+      });
+      const result = await run(
+        Effect.gen(function* () {
+          const store = yield* Auth.Organization.OrganizationDomainStore;
+          yield* store.create(claim("pending"));
+          yield* store.create(claim("pending"));
+          const verified = yield* store.create(claim("verified"));
+          const second = yield* Effect.exit(store.create(claim("verified")));
+          return {
+            second: second._tag,
+            found: yield* store.getVerifiedByDomain(domain),
+            claims: (yield* store.listByDomain(domain)).length,
+            verified,
+          };
+        }),
+      );
+      expect(result).toEqual({
+        second: "Failure",
+        found: Option.some(result.verified),
+        claims: 3,
+        verified: result.verified,
+      });
+    });
+  });
+};
+
 const tokenCases = (label: string, run: Run): void => {
   describe(`${label}: EmailVerificationStore and PasswordResetStore`, () => {
     it("round-trip a record by its digest, and a miss is None", async () => {
@@ -626,8 +720,15 @@ export const authStoresContract = (label: string, run: Run): void => {
   // The per-user deletes core's account deletion calls.
   conformance(`${label}: EmailVerificationStore`, Testing.emailVerificationStoreConformance(), run);
   conformance(`${label}: PasswordResetStore`, Testing.passwordResetStoreConformance(), run);
+  conformance(`${label}: OrganizationStore`, Testing.organizationStoreConformance(), run);
+  conformance(
+    `${label}: OrganizationDomainStore`,
+    Testing.organizationDomainStoreConformance(),
+    run,
+  );
   emailPasswordCases(label, run);
   userServiceCases(label, run);
   rateLimitCases(label, run);
   tokenCases(label, run);
+  organizationCases(label, run);
 };

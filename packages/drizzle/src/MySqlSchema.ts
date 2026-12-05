@@ -148,6 +148,82 @@ const tokenColumns = () => ({
   expiresAt: instant("expires_at").notNull(),
 });
 
+// Organizations: `OrganizationStore` and `OrganizationDomainStore`.
+
+const organizationColumns = () => ({
+  id: key("id").primaryKey(),
+  name: key("name").notNull(),
+  slug: key("slug").notNull(),
+  logo: varchar("logo", { length: 2048 }),
+  metadata: json("metadata").$type<Auth.Types.JsonObject>().notNull(),
+  defaultRole: key("default_role"),
+  jitProvisioning: boolean("jit_provisioning"),
+  createdAt: instant("created_at").notNull(),
+});
+
+const organizationMemberColumns = () => ({
+  id: key("id").primaryKey(),
+  organizationId: key("organization_id").notNull(),
+  userId: key("user_id").notNull(),
+  role: key("role").notNull(),
+  status: varchar("status", { length: 32 }).$type<Auth.Organization.MemberStatus>(),
+  previousRole: key("previous_role"),
+  createdAt: instant("created_at").notNull(),
+});
+
+const organizationInvitationColumns = () => ({
+  id: key("id").primaryKey(),
+  organizationId: key("organization_id").notNull(),
+  email: key("email").notNull(),
+  tokenHash: key("token_hash").notNull(),
+  role: key("role").notNull(),
+  status: varchar("status", { length: 32 }).$type<Auth.Organization.InvitationStatus>().notNull(),
+  inviterId: key("inviter_id").notNull(),
+  expiresAt: instant("expires_at").notNull(),
+  createdAt: instant("created_at").notNull(),
+  sentAt: instant("sent_at"),
+});
+
+const teamColumns = () => ({
+  id: key("id").primaryKey(),
+  organizationId: key("organization_id").notNull(),
+  name: key("name").notNull(),
+  createdAt: instant("created_at").notNull(),
+  updatedAt: instant("updated_at").notNull(),
+});
+
+const teamMemberColumns = () => ({
+  id: key("id").primaryKey(),
+  teamId: key("team_id").notNull(),
+  userId: key("user_id").notNull(),
+  createdAt: instant("created_at").notNull(),
+});
+
+const organizationRoleColumns = () => ({
+  id: key("id").primaryKey(),
+  organizationId: key("organization_id").notNull(),
+  role: key("role").notNull(),
+  permissions: json("permissions").$type<ReadonlyArray<string>>().notNull(),
+  createdAt: instant("created_at").notNull(),
+  updatedAt: instant("updated_at").notNull(),
+});
+
+const organizationDomainColumns = () => ({
+  id: key("id").primaryKey(),
+  organizationId: key("organization_id").notNull(),
+  domain: key("domain").notNull(),
+  verificationState: varchar("verification_state", { length: 32 })
+    .$type<Auth.Organization.DomainVerificationState>()
+    .notNull(),
+  verificationStrategy: varchar("verification_strategy", { length: 32 })
+    .$type<Auth.Organization.DomainVerificationStrategy>()
+    .notNull(),
+  verificationToken: key("verification_token"),
+  createdAt: instant("created_at").notNull(),
+  verifiedAt: instant("verified_at"),
+  attestedBy: key("attested_by"),
+});
+
 // ---------------------------------------------------------------------------
 // Tables
 // ---------------------------------------------------------------------------
@@ -181,6 +257,60 @@ export const defineTables = (names?: Partial<TableNames>) => {
     tokens: mysqlTable(resolved.tokens, tokenColumns(), (table) => [
       index(`${resolved.tokens}_purpose_user_id_idx`).on(table.purpose, table.userId),
     ]),
+    organizations: mysqlTable(resolved.organizations, organizationColumns(), (table) => [
+      uniqueIndex(`${resolved.organizations}_slug_key`).on(table.slug),
+    ]),
+    organizationMembers: mysqlTable(
+      resolved.organizationMembers,
+      organizationMemberColumns(),
+      (table) => [
+        uniqueIndex(`${resolved.organizationMembers}_organization_id_user_id_key`).on(
+          table.organizationId,
+          table.userId,
+        ),
+        index(`${resolved.organizationMembers}_user_id_idx`).on(table.userId),
+        index(`${resolved.organizationMembers}_organization_id_created_at_idx`).on(
+          table.organizationId,
+          table.createdAt,
+        ),
+      ],
+    ),
+    organizationInvitations: mysqlTable(
+      resolved.organizationInvitations,
+      organizationInvitationColumns(),
+      (table) => [
+        index(`${resolved.organizationInvitations}_organization_id_idx`).on(table.organizationId),
+        index(`${resolved.organizationInvitations}_email_idx`).on(table.email),
+      ],
+    ),
+    teams: mysqlTable(resolved.teams, teamColumns(), (table) => [
+      index(`${resolved.teams}_organization_id_idx`).on(table.organizationId),
+    ]),
+    teamMembers: mysqlTable(resolved.teamMembers, teamMemberColumns(), (table) => [
+      uniqueIndex(`${resolved.teamMembers}_team_id_user_id_key`).on(table.teamId, table.userId),
+      index(`${resolved.teamMembers}_user_id_idx`).on(table.userId),
+    ]),
+    organizationRoles: mysqlTable(
+      resolved.organizationRoles,
+      organizationRoleColumns(),
+      (table) => [
+        uniqueIndex(`${resolved.organizationRoles}_organization_id_role_key`).on(
+          table.organizationId,
+          table.role,
+        ),
+      ],
+    ),
+    organizationDomains: mysqlTable(
+      resolved.organizationDomains,
+      organizationDomainColumns(),
+      (table) => [
+        uniqueIndex(`${resolved.organizationDomains}_organization_id_domain_key`).on(
+          table.organizationId,
+          table.domain,
+        ),
+        index(`${resolved.organizationDomains}_domain_idx`).on(table.domain, table.createdAt),
+      ],
+    ),
   };
 };
 
@@ -202,6 +332,20 @@ export const apiKeysTable = tables.apiKeys;
 export const rateLimitsTable = tables.rateLimits;
 /** `effect_auth_tokens` — pending email-verification and password-reset tokens, by digest. */
 export const tokensTable = tables.tokens;
+/** `effect_auth_organizations` — organizations, unique per slug. */
+export const organizationsTable = tables.organizations;
+/** `effect_auth_organization_members` — memberships, unique per `(organization_id, user_id)`. */
+export const organizationMembersTable = tables.organizationMembers;
+/** `effect_auth_organization_invitations` — invitations, by the digest of their token. */
+export const organizationInvitationsTable = tables.organizationInvitations;
+/** `effect_auth_teams` — teams within an organization. */
+export const teamsTable = tables.teams;
+/** `effect_auth_team_members` — team memberships, unique per `(team_id, user_id)`. */
+export const teamMembersTable = tables.teamMembers;
+/** `effect_auth_organization_roles` — custom roles, unique per `(organization_id, role)`. */
+export const organizationRolesTable = tables.organizationRoles;
+/** `effect_auth_organization_domains` — domain claims, unique per `(organization_id, domain)`. */
+export const organizationDomainsTable = tables.organizationDomains;
 
 /** Row shapes selected from each MySQL table. */
 export type SessionRow = Tables["sessions"]["$inferSelect"];
