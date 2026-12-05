@@ -2290,6 +2290,577 @@ export const makeApiKeyStore: Effect.Effect<
 });
 
 // ---------------------------------------------------------------------------
+// OrganizationStore + OrganizationDomainStore
+// ---------------------------------------------------------------------------
+
+const decodeMemberStatus = decodeColumn<Auth.Organization.MemberStatus>(
+  Schema.Literals(["active", "inactive"]),
+);
+const decodeInvitationStatus = decodeColumn<Auth.Organization.InvitationStatus>(
+  Schema.Literals(["pending", "accepted", "rejected", "canceled"]),
+);
+const decodeVerificationState = decodeColumn<Auth.Organization.DomainVerificationState>(
+  Schema.Literals(["pending", "verified", "failed"]),
+);
+const decodeVerificationStrategy = decodeColumn<Auth.Organization.DomainVerificationStrategy>(
+  Schema.Literals(["dns", "manual"]),
+);
+
+/** A stored string-list column back to its array; a corrupt value fails as an `AuthError`. */
+const decodeStringListColumn = (
+  text: string,
+  label: string,
+): Effect.Effect<ReadonlyArray<string>, Auth.Errors.AuthError> =>
+  Effect.try({
+    try: () => decodeStringList(text),
+    catch: (cause) =>
+      new Auth.Errors.AuthError({ message: `${label}: stored list did not decode`, cause }),
+  });
+
+/** A row list decoded one row at a time. */
+const decodeRows =
+  <A, B>(decode: (row: A) => Effect.Effect<B, Auth.Errors.AuthError>) =>
+  (rows: ReadonlyArray<A>): Effect.Effect<ReadonlyArray<B>, Auth.Errors.AuthError> =>
+    Effect.forEach(rows, decode, { concurrency: 1 });
+
+interface OrganizationRow {
+  readonly id: string;
+  readonly name: string;
+  readonly slug: string;
+  readonly logo: string | null;
+  readonly metadata: string;
+  readonly default_role: string | null;
+  readonly jit_provisioning: number | null;
+  readonly created_at: number;
+}
+
+const rowToOrganization =
+  (label: string) =>
+  (row: OrganizationRow): Effect.Effect<Auth.Organization.Organization, Auth.Errors.AuthError> =>
+    decodeAttributes(row.metadata, label).pipe(
+      Effect.map((metadata) => ({
+        id: row.id,
+        name: row.name,
+        slug: row.slug,
+        metadata,
+        createdAt: row.created_at,
+        ...definedKeys({
+          logo: row.logo ?? undefined,
+          defaultRole: row.default_role ?? undefined,
+          jitProvisioning: row.jit_provisioning == null ? undefined : row.jit_provisioning !== 0,
+        }),
+      })),
+    );
+
+interface MemberRow {
+  readonly id: string;
+  readonly organization_id: string;
+  readonly user_id: string;
+  readonly role: string;
+  readonly status: string | null;
+  readonly previous_role: string | null;
+  readonly created_at: number;
+}
+
+const rowToMember =
+  (label: string) =>
+  (row: MemberRow): Effect.Effect<Auth.Organization.Member, Auth.Errors.AuthError> =>
+    Effect.transposeOption(
+      Option.map(Option.fromNullishOr(row.status), (status) => decodeMemberStatus(status, label)),
+    ).pipe(
+      Effect.map((status) => ({
+        id: row.id,
+        organizationId: row.organization_id,
+        userId: row.user_id,
+        role: row.role,
+        createdAt: row.created_at,
+        ...definedKeys({
+          status: Option.getOrUndefined(status),
+          previousRole: row.previous_role ?? undefined,
+        }),
+      })),
+    );
+
+/** Members read by `statement`, decoded. */
+const listMemberRows = (
+  label: string,
+  statement: Effect.Effect<ReadonlyArray<MemberRow>, SqlError.SqlError>,
+) => allRows(label, statement).pipe(Effect.flatMap(decodeRows(rowToMember(label))));
+
+interface InvitationRow {
+  readonly id: string;
+  readonly organization_id: string;
+  readonly email: string;
+  readonly token_hash: string;
+  readonly role: string;
+  readonly status: string;
+  readonly inviter_id: string;
+  readonly expires_at: number;
+  readonly created_at: number;
+  readonly sent_at: number | null;
+}
+
+const rowToInvitation =
+  (label: string) =>
+  (row: InvitationRow): Effect.Effect<Auth.Organization.Invitation, Auth.Errors.AuthError> =>
+    decodeInvitationStatus(row.status, label).pipe(
+      Effect.map((status) => ({
+        id: row.id,
+        organizationId: row.organization_id,
+        email: row.email,
+        tokenHash: row.token_hash,
+        role: row.role,
+        status,
+        inviterId: row.inviter_id,
+        expiresAt: row.expires_at,
+        createdAt: row.created_at,
+        ...definedKeys({ sentAt: row.sent_at ?? undefined }),
+      })),
+    );
+
+interface TeamRow {
+  readonly id: string;
+  readonly organization_id: string;
+  readonly name: string;
+  readonly created_at: number;
+  readonly updated_at: number;
+}
+
+const rowToTeam = (row: TeamRow): Auth.Organization.Team => ({
+  id: row.id,
+  organizationId: row.organization_id,
+  name: row.name,
+  createdAt: row.created_at,
+  updatedAt: row.updated_at,
+});
+
+interface TeamMemberRow {
+  readonly id: string;
+  readonly team_id: string;
+  readonly user_id: string;
+  readonly created_at: number;
+}
+
+const rowToTeamMember = (row: TeamMemberRow): Auth.Organization.TeamMember => ({
+  id: row.id,
+  teamId: row.team_id,
+  userId: row.user_id,
+  createdAt: row.created_at,
+});
+
+interface OrgRoleRow {
+  readonly id: string;
+  readonly organization_id: string;
+  readonly role: string;
+  readonly permissions: string;
+  readonly created_at: number;
+  readonly updated_at: number;
+}
+
+const rowToOrgRole =
+  (label: string) =>
+  (row: OrgRoleRow): Effect.Effect<Auth.Organization.OrgRole, Auth.Errors.AuthError> =>
+    decodeStringListColumn(row.permissions, label).pipe(
+      Effect.map((permissions) => ({
+        id: row.id,
+        organizationId: row.organization_id,
+        role: row.role,
+        permissions,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+      })),
+    );
+
+/**
+ * `Auth.Organization.OrganizationStore` over `auth_organizations`,
+ * `auth_organization_members`, `auth_organization_invitations`, `auth_teams`,
+ * `auth_team_members` and `auth_organization_roles`; requires `SqlClient`.
+ * `deleteOrganization` and `deleteTeam` delete the rows beneath first and the
+ * parent last, in one transaction, so a retry after an interrupted D1 batch
+ * finishes the cascade. `deleteOrganization` also releases the organization's
+ * `auth_organization_domains` claims.
+ */
+export const makeOrganizationStore: Effect.Effect<
+  typeof Auth.Organization.OrganizationStore.Service,
+  never,
+  SqlClient.SqlClient
+> = SqlClient.SqlClient.useSync((sql) => {
+  const tx = makeTx(sql);
+
+  const getMember = (label: string, where: Statement.Fragment) =>
+    firstRow(label, sql<MemberRow>`SELECT * FROM auth_organization_members WHERE ${where}`).pipe(
+      Effect.flatMap(decodeRow(rowToMember(label))),
+    );
+
+  const getOrganization = (label: string, where: Statement.Fragment) =>
+    firstRow(label, sql<OrganizationRow>`SELECT * FROM auth_organizations WHERE ${where}`).pipe(
+      Effect.flatMap(decodeRow(rowToOrganization(label))),
+    );
+
+  const listInvitations = (label: string, where: Statement.Fragment) =>
+    allRows(
+      label,
+      sql<InvitationRow>`SELECT * FROM auth_organization_invitations WHERE ${where} ORDER BY created_at, id`,
+    ).pipe(Effect.flatMap(decodeRows(rowToInvitation(label))));
+
+  const getOrgRole = (label: string, where: Statement.Fragment) =>
+    firstRow(label, sql<OrgRoleRow>`SELECT * FROM auth_organization_roles WHERE ${where}`).pipe(
+      Effect.flatMap(decodeRow(rowToOrgRole(label))),
+    );
+
+  return {
+    createOrganization: (organization) =>
+      asVoid(
+        "organization.createOrganization",
+        sql`INSERT INTO auth_organizations (id, name, slug, logo, metadata, default_role, jit_provisioning, created_at)
+            VALUES (${organization.id}, ${organization.name}, ${organization.slug}, ${organization.logo ?? null}, ${encodeAttributes(organization.metadata)}, ${organization.defaultRole ?? null}, ${organization.jitProvisioning === undefined ? null : organization.jitProvisioning ? 1 : 0}, ${organization.createdAt})`,
+      ).pipe(Effect.as(organization)),
+    getOrganizationById: (organizationId) =>
+      getOrganization("organization.getOrganizationById", sql`id = ${organizationId}`),
+    getOrganizationBySlug: (slug) =>
+      getOrganization("organization.getOrganizationBySlug", sql`slug = ${slug}`),
+    updateOrganization: (organization) =>
+      asVoid(
+        "organization.updateOrganization",
+        sql`UPDATE auth_organizations SET
+              name = ${organization.name},
+              slug = ${organization.slug},
+              logo = ${organization.logo ?? null},
+              metadata = ${encodeAttributes(organization.metadata)},
+              default_role = ${organization.defaultRole ?? null},
+              jit_provisioning = ${organization.jitProvisioning === undefined ? null : organization.jitProvisioning ? 1 : 0}
+            WHERE id = ${organization.id}`,
+      ).pipe(Effect.as(organization)),
+    deleteOrganization: (organizationId) =>
+      tx(
+        "organization.deleteOrganization",
+        Effect.all(
+          [
+            asVoid(
+              "organization.deleteOrganization",
+              sql`DELETE FROM auth_team_members WHERE team_id IN (SELECT id FROM auth_teams WHERE organization_id = ${organizationId})`,
+            ),
+            asVoid(
+              "organization.deleteOrganization",
+              sql`DELETE FROM auth_teams WHERE organization_id = ${organizationId}`,
+            ),
+            asVoid(
+              "organization.deleteOrganization",
+              sql`DELETE FROM auth_organization_members WHERE organization_id = ${organizationId}`,
+            ),
+            asVoid(
+              "organization.deleteOrganization",
+              sql`DELETE FROM auth_organization_invitations WHERE organization_id = ${organizationId}`,
+            ),
+            asVoid(
+              "organization.deleteOrganization",
+              sql`DELETE FROM auth_organization_roles WHERE organization_id = ${organizationId}`,
+            ),
+            asVoid(
+              "organization.deleteOrganization",
+              sql`DELETE FROM auth_organization_domains WHERE organization_id = ${organizationId}`,
+            ),
+            asVoid(
+              "organization.deleteOrganization",
+              sql`DELETE FROM auth_organizations WHERE id = ${organizationId}`,
+            ),
+          ],
+          { concurrency: 1, discard: true },
+        ),
+      ),
+
+    createMember: (member) =>
+      asVoid(
+        "organization.createMember",
+        sql`INSERT INTO auth_organization_members (id, organization_id, user_id, role, status, previous_role, created_at)
+            VALUES (${member.id}, ${member.organizationId}, ${member.userId}, ${member.role}, ${member.status ?? null}, ${member.previousRole ?? null}, ${member.createdAt})`,
+      ).pipe(Effect.as(member)),
+    getMember: (organizationId, userId) =>
+      getMember(
+        "organization.getMember",
+        sql`organization_id = ${organizationId} AND user_id = ${userId}`,
+      ),
+    getMemberById: (memberId) => getMember("organization.getMemberById", sql`id = ${memberId}`),
+    updateMember: (member) =>
+      asVoid(
+        "organization.updateMember",
+        sql`UPDATE auth_organization_members SET
+              organization_id = ${member.organizationId},
+              user_id = ${member.userId},
+              role = ${member.role},
+              status = ${member.status ?? null},
+              previous_role = ${member.previousRole ?? null}
+            WHERE id = ${member.id}`,
+      ).pipe(Effect.as(member)),
+    deleteMember: (memberId) =>
+      asVoid(
+        "organization.deleteMember",
+        sql`DELETE FROM auth_organization_members WHERE id = ${memberId}`,
+      ),
+    listMembersByOrganization: (organizationId) =>
+      listMemberRows(
+        "organization.listMembersByOrganization",
+        sql<MemberRow>`SELECT * FROM auth_organization_members WHERE organization_id = ${organizationId} ORDER BY created_at, id`,
+      ),
+    listMembersByUser: (userId) =>
+      listMemberRows(
+        "organization.listMembersByUser",
+        sql<MemberRow>`SELECT * FROM auth_organization_members WHERE user_id = ${userId} ORDER BY created_at, id`,
+      ),
+    countMembersByOrganization: (organizationId) =>
+      firstRow(
+        "organization.countMembersByOrganization",
+        sql<{
+          readonly total: number;
+        }>`SELECT CAST(COUNT(*) AS INTEGER) AS total FROM auth_organization_members WHERE organization_id = ${organizationId}`,
+      ).pipe(Effect.map(Option.match({ onNone: () => 0, onSome: (row) => row.total }))),
+    listMembersByOrganizationPage: (organizationId, page) =>
+      listMemberRows(
+        "organization.listMembersByOrganizationPage",
+        sql<MemberRow>`SELECT * FROM auth_organization_members WHERE organization_id = ${organizationId}
+          ORDER BY created_at, id
+          LIMIT ${Math.max(0, Math.trunc(page.limit))} OFFSET ${Math.max(0, Math.trunc(page.offset))}`,
+      ),
+
+    createInvitation: (invitation) =>
+      asVoid(
+        "organization.createInvitation",
+        sql`INSERT INTO auth_organization_invitations (id, organization_id, email, token_hash, role, status, inviter_id, expires_at, created_at, sent_at)
+            VALUES (${invitation.id}, ${invitation.organizationId}, ${invitation.email}, ${invitation.tokenHash}, ${invitation.role}, ${invitation.status}, ${invitation.inviterId}, ${invitation.expiresAt}, ${invitation.createdAt}, ${invitation.sentAt ?? null})`,
+      ).pipe(Effect.as(invitation)),
+    getInvitation: (invitationId) =>
+      firstRow(
+        "organization.getInvitation",
+        sql<InvitationRow>`SELECT * FROM auth_organization_invitations WHERE id = ${invitationId}`,
+      ).pipe(Effect.flatMap(decodeRow(rowToInvitation("organization.getInvitation")))),
+    updateInvitation: (invitation) =>
+      asVoid(
+        "organization.updateInvitation",
+        sql`UPDATE auth_organization_invitations SET
+              organization_id = ${invitation.organizationId},
+              email = ${invitation.email},
+              token_hash = ${invitation.tokenHash},
+              role = ${invitation.role},
+              status = ${invitation.status},
+              inviter_id = ${invitation.inviterId},
+              expires_at = ${invitation.expiresAt},
+              sent_at = ${invitation.sentAt ?? null}
+            WHERE id = ${invitation.id}`,
+      ).pipe(Effect.as(invitation)),
+    listInvitationsByOrganization: (organizationId) =>
+      listInvitations(
+        "organization.listInvitationsByOrganization",
+        sql`organization_id = ${organizationId}`,
+      ),
+    listInvitationsByEmail: (email) =>
+      listInvitations("organization.listInvitationsByEmail", sql`email = ${email}`),
+
+    createTeam: (team) =>
+      asVoid(
+        "organization.createTeam",
+        sql`INSERT INTO auth_teams (id, organization_id, name, created_at, updated_at)
+            VALUES (${team.id}, ${team.organizationId}, ${team.name}, ${team.createdAt}, ${team.updatedAt})`,
+      ).pipe(Effect.as(team)),
+    getTeam: (teamId) =>
+      firstRow(
+        "organization.getTeam",
+        sql<TeamRow>`SELECT * FROM auth_teams WHERE id = ${teamId}`,
+      ).pipe(Effect.map(Option.map(rowToTeam))),
+    updateTeam: (team) =>
+      firstRow(
+        "organization.updateTeam",
+        sql<TeamRow>`UPDATE auth_teams SET
+              organization_id = ${team.organizationId},
+              name = ${team.name},
+              created_at = ${team.createdAt},
+              updated_at = ${team.updatedAt}
+            WHERE id = ${team.id}
+            RETURNING *`,
+      ).pipe(Effect.map(Option.map(rowToTeam))),
+    deleteTeam: (teamId) =>
+      tx(
+        "organization.deleteTeam",
+        Effect.all(
+          [
+            asVoid(
+              "organization.deleteTeam",
+              sql`DELETE FROM auth_team_members WHERE team_id = ${teamId}`,
+            ),
+            asVoid("organization.deleteTeam", sql`DELETE FROM auth_teams WHERE id = ${teamId}`),
+          ],
+          { concurrency: 1, discard: true },
+        ),
+      ),
+    listTeams: (organizationId) =>
+      allRows(
+        "organization.listTeams",
+        sql<TeamRow>`SELECT * FROM auth_teams WHERE organization_id = ${organizationId} ORDER BY created_at, id`,
+      ).pipe(Effect.map(Arr.map(rowToTeam))),
+
+    addTeamMember: (teamMember) =>
+      asVoid(
+        "organization.addTeamMember",
+        sql`INSERT INTO auth_team_members (id, team_id, user_id, created_at)
+            VALUES (${teamMember.id}, ${teamMember.teamId}, ${teamMember.userId}, ${teamMember.createdAt})`,
+      ).pipe(Effect.as(teamMember)),
+    getTeamMemberById: (teamMemberId) =>
+      firstRow(
+        "organization.getTeamMemberById",
+        sql<TeamMemberRow>`SELECT * FROM auth_team_members WHERE id = ${teamMemberId}`,
+      ).pipe(Effect.map(Option.map(rowToTeamMember))),
+    removeTeamMember: (teamId, userId) =>
+      asVoid(
+        "organization.removeTeamMember",
+        sql`DELETE FROM auth_team_members WHERE team_id = ${teamId} AND user_id = ${userId}`,
+      ),
+    listTeamMembers: (teamId) =>
+      allRows(
+        "organization.listTeamMembers",
+        sql<TeamMemberRow>`SELECT * FROM auth_team_members WHERE team_id = ${teamId} ORDER BY created_at, id`,
+      ).pipe(Effect.map(Arr.map(rowToTeamMember))),
+    listTeamsForMember: (organizationId, userId) =>
+      allRows(
+        "organization.listTeamsForMember",
+        sql<TeamRow>`SELECT t.* FROM auth_teams t
+          JOIN auth_team_members tm ON tm.team_id = t.id
+          WHERE t.organization_id = ${organizationId} AND tm.user_id = ${userId}
+          ORDER BY t.created_at, t.id`,
+      ).pipe(Effect.map(Arr.map(rowToTeam))),
+
+    // One upsert on `(organization_id, role)`: a replacement keeps the stored
+    // id and creation time whatever the caller sent.
+    upsertOrgRole: (orgRole) =>
+      firstRow(
+        "organization.upsertOrgRole",
+        sql<OrgRoleRow>`INSERT INTO auth_organization_roles (id, organization_id, role, permissions, created_at, updated_at)
+            VALUES (${orgRole.id}, ${orgRole.organizationId}, ${orgRole.role}, ${encodeStringList(orgRole.permissions)}, ${orgRole.createdAt}, ${orgRole.updatedAt})
+            ON CONFLICT (organization_id, role) DO UPDATE SET
+              permissions = excluded.permissions,
+              updated_at = excluded.updated_at
+            RETURNING *`,
+      ).pipe(
+        Effect.flatMap(decodeRow(rowToOrgRole("organization.upsertOrgRole"))),
+        Effect.map(Option.getOrElse(() => orgRole)),
+      ),
+    getOrgRole: (organizationId, role) =>
+      getOrgRole(
+        "organization.getOrgRole",
+        sql`organization_id = ${organizationId} AND role = ${role}`,
+      ),
+    getOrgRoleById: (orgRoleId) =>
+      getOrgRole("organization.getOrgRoleById", sql`id = ${orgRoleId}`),
+    listOrgRoles: (organizationId) =>
+      allRows(
+        "organization.listOrgRoles",
+        sql<OrgRoleRow>`SELECT * FROM auth_organization_roles WHERE organization_id = ${organizationId} ORDER BY created_at, id`,
+      ).pipe(Effect.flatMap(decodeRows(rowToOrgRole("organization.listOrgRoles")))),
+    deleteOrgRole: (organizationId, role) =>
+      asVoid(
+        "organization.deleteOrgRole",
+        sql`DELETE FROM auth_organization_roles WHERE organization_id = ${organizationId} AND role = ${role}`,
+      ),
+  } satisfies typeof Auth.Organization.OrganizationStore.Service;
+});
+
+interface OrganizationDomainRow {
+  readonly id: string;
+  readonly organization_id: string;
+  readonly domain: string;
+  readonly verification_state: string;
+  readonly verification_strategy: string;
+  readonly verification_token: string | null;
+  readonly created_at: number;
+  readonly verified_at: number | null;
+  readonly attested_by: string | null;
+}
+
+const rowToOrganizationDomain =
+  (label: string) =>
+  (
+    row: OrganizationDomainRow,
+  ): Effect.Effect<Auth.Organization.OrganizationDomain, Auth.Errors.AuthError> =>
+    Effect.all(
+      {
+        verificationState: decodeVerificationState(row.verification_state, label),
+        verificationStrategy: decodeVerificationStrategy(row.verification_strategy, label),
+      },
+      { concurrency: 1 },
+    ).pipe(
+      Effect.map(({ verificationState, verificationStrategy }) => ({
+        id: row.id,
+        organizationId: row.organization_id,
+        domain: row.domain,
+        verificationState,
+        verificationStrategy,
+        createdAt: row.created_at,
+        ...definedKeys({
+          verificationToken: row.verification_token ?? undefined,
+          verifiedAt: row.verified_at ?? undefined,
+          attestedBy: row.attested_by ?? undefined,
+        }),
+      })),
+    );
+
+/**
+ * `Auth.Organization.OrganizationDomainStore` over `auth_organization_domains`;
+ * requires `SqlClient`. The unique indexes on `(organization_id, domain)` and
+ * on `domain` over the verified rows hold the claim rules under concurrency.
+ */
+export const makeOrganizationDomainStore: Effect.Effect<
+  typeof Auth.Organization.OrganizationDomainStore.Service,
+  never,
+  SqlClient.SqlClient
+> = SqlClient.SqlClient.useSync((sql) => {
+  const one = (label: string, where: Statement.Fragment) =>
+    firstRow(
+      label,
+      sql<OrganizationDomainRow>`SELECT * FROM auth_organization_domains WHERE ${where}`,
+    ).pipe(Effect.flatMap(decodeRow(rowToOrganizationDomain(label))));
+
+  const many = (label: string, where: Statement.Fragment) =>
+    allRows(
+      label,
+      sql<OrganizationDomainRow>`SELECT * FROM auth_organization_domains WHERE ${where} ORDER BY created_at, id`,
+    ).pipe(Effect.flatMap(decodeRows(rowToOrganizationDomain(label))));
+
+  return {
+    create: (domain) =>
+      asVoid(
+        "organizationDomain.create",
+        sql`INSERT INTO auth_organization_domains (id, organization_id, domain, verification_state, verification_strategy, verification_token, created_at, verified_at, attested_by)
+            VALUES (${domain.id}, ${domain.organizationId}, ${domain.domain}, ${domain.verificationState}, ${domain.verificationStrategy}, ${domain.verificationToken ?? null}, ${domain.createdAt}, ${domain.verifiedAt ?? null}, ${domain.attestedBy ?? null})`,
+      ).pipe(Effect.as(domain)),
+    getById: (domainId) => one("organizationDomain.getById", sql`id = ${domainId}`),
+    getVerifiedByDomain: (domain) =>
+      one(
+        "organizationDomain.getVerifiedByDomain",
+        sql`domain = ${domain} AND verification_state = 'verified'`,
+      ),
+    listByOrganization: (organizationId) =>
+      many("organizationDomain.listByOrganization", sql`organization_id = ${organizationId}`),
+    listByDomain: (domain) => many("organizationDomain.listByDomain", sql`domain = ${domain}`),
+    update: (domain) =>
+      asVoid(
+        "organizationDomain.update",
+        sql`UPDATE auth_organization_domains SET
+              organization_id = ${domain.organizationId},
+              domain = ${domain.domain},
+              verification_state = ${domain.verificationState},
+              verification_strategy = ${domain.verificationStrategy},
+              verification_token = ${domain.verificationToken ?? null},
+              verified_at = ${domain.verifiedAt ?? null},
+              attested_by = ${domain.attestedBy ?? null}
+            WHERE id = ${domain.id}`,
+      ).pipe(Effect.as(domain)),
+    delete: (domainId) =>
+      asVoid(
+        "organizationDomain.delete",
+        sql`DELETE FROM auth_organization_domains WHERE id = ${domainId}`,
+      ),
+  } satisfies typeof Auth.Organization.OrganizationDomainStore.Service;
+});
+
+// ---------------------------------------------------------------------------
 // AdminUserStore (reuses auth_users + auth_identifiers — no dedicated table)
 // ---------------------------------------------------------------------------
 
@@ -2494,6 +3065,24 @@ export const AccountLockoutStoreLayer: Layer.Layer<
 /** Provides `Auth.ApiKey.ApiKeyStore` from {@link makeApiKeyStore}; requires `SqlClient`. */
 export const ApiKeyStoreLayer: Layer.Layer<Auth.ApiKey.ApiKeyStore, never, SqlClient.SqlClient> =
   Layer.effect(Auth.ApiKey.ApiKeyStore, makeApiKeyStore);
+/** Provides `Auth.Organization.OrganizationStore` from {@link makeOrganizationStore}; requires `SqlClient`. */
+export const OrganizationStoreLayer: Layer.Layer<
+  Auth.Organization.OrganizationStore,
+  never,
+  SqlClient.SqlClient
+> = Layer.effect(Auth.Organization.OrganizationStore, makeOrganizationStore);
+/**
+ * Provides `Auth.Organization.OrganizationDomainStore` from
+ * {@link makeOrganizationDomainStore}; requires `SqlClient`.
+ *
+ * Deliberately outside {@link layer}: providing it turns on domain claims and
+ * JIT provisioning in `OrganizationService`, which an application opts into.
+ */
+export const OrganizationDomainStoreLayer: Layer.Layer<
+  Auth.Organization.OrganizationDomainStore,
+  never,
+  SqlClient.SqlClient
+> = Layer.effect(Auth.Organization.OrganizationDomainStore, makeOrganizationDomainStore);
 /** Provides `Auth.Admin.AdminUserStore` from {@link makeAdminUserStore}; requires `SqlClient`. */
 export const AdminUserStoreLayer: Layer.Layer<
   Auth.Admin.AdminUserStore,
@@ -2508,9 +3097,10 @@ export const AdminUserStoreLayer: Layer.Layer<
  * OAuth, WebAuthn, MagicLink, EmailOtp, MultiFactor, Admin, ApiKey, ...) has
  * persistence.
  *
- * Stores added to core after this package's restoration (OneTimeToken,
- * TrustedDevice, PhoneOtp, Organization, OIDC provider, SSO,
- * DeviceAuthorization, ...) are not yet covered here, and core's
+ * `OrganizationStore` is included; the domain claims store is not (see
+ * {@link OrganizationDomainStoreLayer}). Stores added to core after this
+ * package's restoration (OneTimeToken, TrustedDevice, PhoneOtp, OIDC
+ * provider, SSO, DeviceAuthorization, ...) are not yet covered here, and core's
  * `KeyValueStore`-backed layers do not cover them either: implement those
  * store interfaces yourself (over this `SqlClient` or any other backing)
  * until they land here.
@@ -2542,7 +3132,8 @@ export const layer: Layer.Layer<
   | Auth.Identifier.IdentifierStore
   | Auth.Plugins.AccountLockoutStore
   | Auth.ApiKey.ApiKeyStore
-  | Auth.Admin.AdminUserStore,
+  | Auth.Admin.AdminUserStore
+  | Auth.Organization.OrganizationStore,
   never,
   SqlClient.SqlClient
 > = Layer.mergeAll(
@@ -2569,4 +3160,5 @@ export const layer: Layer.Layer<
   AccountLockoutStoreLayer,
   ApiKeyStoreLayer,
   AdminUserStoreLayer,
+  OrganizationStoreLayer,
 );

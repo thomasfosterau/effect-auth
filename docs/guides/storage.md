@@ -173,7 +173,9 @@ export const coreStores = (SqlLive: Layer.Layer<SqlClient.SqlClient>) =>
   ).pipe(Layer.provide(SqlLive));
 ```
 
-Not covered yet: the stores added to the core later (one-time tokens, trusted devices, phone OTP, organizations, the OIDC provider, SSO, device authorization). Implement those contracts yourself for now. (The core's `KeyValueStore`-backed layers, `OAuthStateStoreKV`, `ChallengeStoreKV`, `RateLimitStoreKV` and the rest, cover only the short-lived stores, not these.)
+`layer` includes `OrganizationStore` (organizations, members, invitations, teams and custom roles, in `auth_organizations`, `auth_organization_members`, `auth_organization_invitations`, `auth_teams`, `auth_team_members` and `auth_organization_roles`). The domain claims store is `OrganizationDomainStoreLayer` (`auth_organization_domains`), outside `layer` because providing it turns on domain claims and JIT provisioning in `OrganizationService`. Invitations are records, not tokens: `purgeExpired` leaves expired ones in place, as the in-memory stores do.
+
+Not covered yet: the other stores added to the core later (one-time tokens, trusted devices, phone OTP, the OIDC provider, SSO, device authorization). Implement those contracts yourself for now. (The core's `KeyValueStore`-backed layers, `OAuthStateStoreKV`, `ChallengeStoreKV`, `RateLimitStoreKV` and the rest, cover only the short-lived stores, not these.)
 
 ### Schema and migration
 

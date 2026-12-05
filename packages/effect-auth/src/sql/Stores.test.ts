@@ -136,8 +136,11 @@ const sqlClientLayer = (): Layer.Layer<SqlClient.SqlClient> =>
 // compiler pipeline.
 // ---------------------------------------------------------------------------
 
+/** Every store layer, with the domain claims store `layer` leaves out. */
+const storesLayer = Layer.merge(layer, Sql.OrganizationDomainStoreLayer);
+
 /** Services a store test may need from the context, beyond the store layers. */
-type StoreServices = Layer.Success<typeof layer> | SqlClient.SqlClient;
+type StoreServices = Layer.Success<typeof storesLayer> | SqlClient.SqlClient;
 
 /** One SQL engine the store contract runs against. */
 interface StoreEngine {
@@ -332,6 +335,10 @@ const userEmail = (userId: string, value: string, verified = false) =>
     now: DateTime.toDateUtc(DateTime.nowUnsafe()),
   });
 
+/** The tag of the error `effect` fails with. */
+const failureTag = <A>(effect: Effect.Effect<A, Auth.Errors.AuthError>) =>
+  Effect.map(Effect.flip(effect), (error) => error._tag);
+
 const storeContract = (engine: StoreEngine): void => {
   /** Run an effect against a migrated database with every store layer. */
   const run = <A, E>(effect: Effect.Effect<A, E, StoreServices>): Promise<A> =>
@@ -339,7 +346,7 @@ const storeContract = (engine: StoreEngine): void => {
       Effect.gen(function* () {
         yield* migrate;
         return yield* effect;
-      }).pipe(Effect.provide(layer.pipe(Layer.provideMerge(engine.client())))),
+      }).pipe(Effect.provide(storesLayer.pipe(Layer.provideMerge(engine.client())))),
     );
 
   describe(`@thomasfosterau/effect-auth/sql stores over ${engine.name}`, () => {
@@ -364,12 +371,19 @@ const storeContract = (engine: StoreEngine): void => {
         "auth_multi_factor",
         "auth_oauth_accounts",
         "auth_oauth_states",
+        "auth_organization_domains",
+        "auth_organization_invitations",
+        "auth_organization_members",
+        "auth_organization_roles",
+        "auth_organizations",
         "auth_password_resets",
         "auth_pending_multi_factor",
         "auth_pending_multi_factor_attempts",
         "auth_rate_limits",
         "auth_role_permissions",
         "auth_sessions",
+        "auth_team_members",
+        "auth_teams",
         "auth_user_roles",
         "auth_users",
         "auth_webauthn_challenge_ceremonies",
@@ -545,6 +559,193 @@ const storeContract = (engine: StoreEngine): void => {
       expect(result.keys).toBe(1);
       expect(Option.isNone(result.multiFactor)).toBe(false);
       expect(result.identifiers).toBe(1);
+    });
+
+    it("the organization tables' unique indexes refuse a second slug, membership, role name and team membership", async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          const store = yield* Auth.Organization.OrganizationStore;
+          const now = yield* Clock.currentTimeMillis;
+          const organization = yield* store.createOrganization({
+            id: crypto.randomUUID(),
+            name: "Acme",
+            slug: "acme",
+            metadata: {},
+            createdAt: now,
+          });
+          const member = {
+            id: crypto.randomUUID(),
+            organizationId: organization.id,
+            userId: "user-1",
+            role: "owner",
+            createdAt: now,
+          };
+          yield* store.createMember(member);
+          const team = yield* store.createTeam({
+            id: crypto.randomUUID(),
+            organizationId: organization.id,
+            name: "Core",
+            createdAt: now,
+            updatedAt: now,
+          });
+          const teamMember = {
+            id: crypto.randomUUID(),
+            teamId: team.id,
+            userId: "user-1",
+            createdAt: now,
+          };
+          yield* store.addTeamMember(teamMember);
+          return {
+            slug: yield* failureTag(
+              store.createOrganization({ ...organization, id: crypto.randomUUID() }),
+            ),
+            member: yield* failureTag(store.createMember({ ...member, id: crypto.randomUUID() })),
+            teamMember: yield* failureTag(
+              store.addTeamMember({ ...teamMember, id: crypto.randomUUID() }),
+            ),
+            members: yield* store.countMembersByOrganization(organization.id),
+          };
+        }),
+      );
+      expect(result).toEqual({
+        slug: "AuthError",
+        member: "AuthError",
+        teamMember: "AuthError",
+        members: 1,
+      });
+    });
+
+    it("upsertOrgRole keeps the stored id and creation time of a replaced definition", async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          const store = yield* Auth.Organization.OrganizationStore;
+          const first = yield* store.upsertOrgRole({
+            id: "role-1",
+            organizationId: "org-1",
+            role: "auditor",
+            permissions: ["team:create"],
+            createdAt: 1000,
+            updatedAt: 1000,
+          });
+          const replaced = yield* store.upsertOrgRole({
+            id: "role-2",
+            organizationId: "org-1",
+            role: "auditor",
+            permissions: [],
+            createdAt: 2000,
+            updatedAt: 2000,
+          });
+          return { first, replaced, roles: yield* store.listOrgRoles("org-1") };
+        }),
+      );
+      const expected = {
+        id: "role-1",
+        organizationId: "org-1",
+        role: "auditor",
+        permissions: [],
+        createdAt: 1000,
+        updatedAt: 2000,
+      };
+      expect(result.replaced).toEqual(expected);
+      expect(result.roles).toEqual([expected]);
+    });
+
+    it("domain claims: one per organization and domain, at most one verified per domain, released with their organization", async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          const domains = yield* Auth.Organization.OrganizationDomainStore;
+          const organizations = yield* Auth.Organization.OrganizationStore;
+          const now = yield* Clock.currentTimeMillis;
+          const claim = (organizationId: string, verificationState: "pending" | "verified") => ({
+            id: crypto.randomUUID(),
+            organizationId,
+            domain: "acme.test",
+            verificationState,
+            verificationStrategy: "dns" as const,
+            verificationToken: crypto.randomUUID(),
+            createdAt: now,
+          });
+          // Two organizations' pending claims coexist: a pending claim squats nothing.
+          const pending = yield* domains.create(claim("org-1", "pending"));
+          yield* domains.create(claim("org-2", "pending"));
+          const verified = yield* domains.create(claim("org-3", "verified"));
+          return {
+            sameOrganization: yield* failureTag(domains.create(claim("org-1", "pending"))),
+            secondVerified: yield* failureTag(
+              domains.update({ ...pending, verificationState: "verified" }),
+            ),
+            claims: (yield* domains.listByDomain("acme.test")).length,
+            released: yield* organizations
+              .deleteOrganization("org-3")
+              .pipe(Effect.andThen(domains.getById(verified.id))),
+          };
+        }),
+      );
+      expect(result.sameOrganization).toBe("AuthError");
+      expect(result.secondVerified).toBe("AuthError");
+      expect(result.claims).toBe(3);
+      expect(Option.isNone(result.released)).toBe(true);
+    });
+
+    it("the user purge deletes the user's organization and team memberships and keeps the organization", async () => {
+      const result = await run(
+        Effect.gen(function* () {
+          const store = yield* Auth.Organization.OrganizationStore;
+          const user = yield* makeUser("purge-member@example.com");
+          const owner = yield* makeUser("purge-owner@example.com");
+          const now = yield* Clock.currentTimeMillis;
+          const organization = yield* store.createOrganization({
+            id: crypto.randomUUID(),
+            name: "Acme",
+            slug: "acme-purge",
+            metadata: {},
+            createdAt: now,
+          });
+          yield* store.createMember({
+            id: crypto.randomUUID(),
+            organizationId: organization.id,
+            userId: owner.id,
+            role: "owner",
+            createdAt: now,
+          });
+          yield* store.createMember({
+            id: crypto.randomUUID(),
+            organizationId: organization.id,
+            userId: user.id,
+            role: "member",
+            createdAt: now,
+          });
+          const team = yield* store.createTeam({
+            id: crypto.randomUUID(),
+            organizationId: organization.id,
+            name: "Core",
+            createdAt: now,
+            updatedAt: now,
+          });
+          yield* store.addTeamMember({
+            id: crypto.randomUUID(),
+            teamId: team.id,
+            userId: user.id,
+            createdAt: now,
+          });
+          const users = yield* Auth.User.UserServiceStore;
+          yield* purgeUser(
+            {
+              ...(yield* userPurgeStores),
+              identifiers: Option.some(yield* Auth.Identifier.IdentifierStore),
+              revokeSessions: (yield* Auth.SessionStore.SessionStore).deleteByUserId,
+              deleteUser: users.delete,
+            },
+            user.id,
+          );
+          return {
+            memberships: yield* store.listMembersByUser(user.id),
+            teams: yield* store.listTeamsForMember(organization.id, user.id),
+            remaining: yield* store.countMembersByOrganization(organization.id),
+          };
+        }),
+      );
+      expect(result).toEqual({ memberships: [], teams: [], remaining: 1 });
     });
 
     it("PasswordResetUserStore sets password hashes by user", async () => {
@@ -2120,6 +2321,9 @@ const storeContract = (engine: StoreEngine): void => {
       // The single-use consumes.
       Testing.magicLinkStoreConformance(),
       Testing.pendingMultiFactorStoreConformance({ seedUser }),
+      // Organizations and domain claims, the tables row-level security reads.
+      Testing.organizationStoreConformance({ seedUser }),
+      Testing.organizationDomainStoreConformance(),
     ];
     Arr.forEach(suites, (suite) => {
       describe(`${suite.contract} conformance`, () => {

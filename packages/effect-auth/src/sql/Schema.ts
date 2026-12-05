@@ -234,6 +234,89 @@ export const schemaStatements: readonly string[] = [
   `CREATE INDEX IF NOT EXISTS auth_account_lockouts_locked_idx ON auth_account_lockouts (locked_until)`,
   `CREATE INDEX IF NOT EXISTS auth_account_lockout_attempts_last_idx ON auth_account_lockout_attempts (last_attempt_at)`,
   `CREATE INDEX IF NOT EXISTS auth_email_otp_failures_last_idx ON auth_email_otp_failures (last_failure_at)`,
+  // Organizations and everything `OrganizationStore` keeps under one. The
+  // unique indexes hold the rules the service checks before writing (one
+  // slug, one membership per user, one definition per role name, one team
+  // membership per user) under concurrency.
+  `CREATE TABLE IF NOT EXISTS auth_organizations (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    slug TEXT NOT NULL,
+    logo TEXT,
+    metadata TEXT NOT NULL,
+    default_role TEXT,
+    jit_provisioning INTEGER,
+    created_at BIGINT NOT NULL
+  )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS auth_organizations_slug_idx ON auth_organizations (slug)`,
+  `CREATE TABLE IF NOT EXISTS auth_organization_members (
+    id TEXT PRIMARY KEY,
+    organization_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    role TEXT NOT NULL,
+    status TEXT,
+    previous_role TEXT,
+    created_at BIGINT NOT NULL
+  )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS auth_organization_members_org_user_idx ON auth_organization_members (organization_id, user_id)`,
+  `CREATE INDEX IF NOT EXISTS auth_organization_members_user_idx ON auth_organization_members (user_id)`,
+  `CREATE INDEX IF NOT EXISTS auth_organization_members_org_created_idx ON auth_organization_members (organization_id, created_at, id)`,
+  `CREATE TABLE IF NOT EXISTS auth_organization_invitations (
+    id TEXT PRIMARY KEY,
+    organization_id TEXT NOT NULL,
+    email TEXT NOT NULL,
+    token_hash TEXT NOT NULL,
+    role TEXT NOT NULL,
+    status TEXT NOT NULL,
+    inviter_id TEXT NOT NULL,
+    expires_at BIGINT NOT NULL,
+    created_at BIGINT NOT NULL,
+    sent_at BIGINT
+  )`,
+  `CREATE INDEX IF NOT EXISTS auth_organization_invitations_org_idx ON auth_organization_invitations (organization_id)`,
+  `CREATE INDEX IF NOT EXISTS auth_organization_invitations_email_idx ON auth_organization_invitations (email)`,
+  `CREATE TABLE IF NOT EXISTS auth_teams (
+    id TEXT PRIMARY KEY,
+    organization_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    created_at BIGINT NOT NULL,
+    updated_at BIGINT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS auth_teams_org_idx ON auth_teams (organization_id)`,
+  `CREATE TABLE IF NOT EXISTS auth_team_members (
+    id TEXT PRIMARY KEY,
+    team_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    created_at BIGINT NOT NULL
+  )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS auth_team_members_team_user_idx ON auth_team_members (team_id, user_id)`,
+  `CREATE INDEX IF NOT EXISTS auth_team_members_user_idx ON auth_team_members (user_id)`,
+  `CREATE TABLE IF NOT EXISTS auth_organization_roles (
+    id TEXT PRIMARY KEY,
+    organization_id TEXT NOT NULL,
+    role TEXT NOT NULL,
+    permissions TEXT NOT NULL,
+    created_at BIGINT NOT NULL,
+    updated_at BIGINT NOT NULL
+  )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS auth_organization_roles_org_role_idx ON auth_organization_roles (organization_id, role)`,
+  // Domain claims: one per organization and domain, and at most one verified
+  // claim per domain across organizations (a partial index, so a pending
+  // claim squats nothing). Never a unique index on `domain` alone.
+  `CREATE TABLE IF NOT EXISTS auth_organization_domains (
+    id TEXT PRIMARY KEY,
+    organization_id TEXT NOT NULL,
+    domain TEXT NOT NULL,
+    verification_state TEXT NOT NULL,
+    verification_strategy TEXT NOT NULL,
+    verification_token TEXT,
+    created_at BIGINT NOT NULL,
+    verified_at BIGINT,
+    attested_by TEXT
+  )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS auth_organization_domains_org_domain_idx ON auth_organization_domains (organization_id, domain)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS auth_organization_domains_verified_idx ON auth_organization_domains (domain) WHERE verification_state = 'verified'`,
+  `CREATE INDEX IF NOT EXISTS auth_organization_domains_domain_idx ON auth_organization_domains (domain, created_at)`,
 ];
 
 const CREATE_TABLE = /create\s+table\s+if\s+not\s+exists\s+(\w+)/i;
