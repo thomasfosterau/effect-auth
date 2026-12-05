@@ -219,7 +219,8 @@ export interface AuthSchema {
   readonly _tag: "AuthSchema";
   readonly sessions: SessionSchema;
   readonly users: UserSchema;
-  readonly identifiers: IdentifierSchema;
+  /** `None` when the mapping names no identifiers table (a single-table application). */
+  readonly identifiers: Option.Option<IdentifierSchema>;
 }
 
 /** What a store factory accepts: this package's tables, or a full mapping. */
@@ -245,7 +246,12 @@ export interface AuthSchemaSpec<
      */
     readonly promoted?: Readonly<Record<string, ColumnKey<TUsers, PromotedValue>>>;
   };
-  readonly identifiers: TableSpec<TIdentifiers, IdentifierColumnNames<TIdentifiers>>;
+  /**
+   * Leave it out when identifiers live on the users row
+   * (`SingleTableIdentifierStore`): every store but `IdentifierStore` (and the
+   * batched identifier reads) works without it.
+   */
+  readonly identifiers?: TableSpec<TIdentifiers, IdentifierColumnNames<TIdentifiers>>;
 }
 
 /**
@@ -280,7 +286,8 @@ export const resolveTable = <TColumns>(spec: TableSpec<Table, object>): TableSch
 /**
  * A `defineSchema` mapping the stores cannot use: a promoted attribute mapped
  * onto a column the stores already write as a fixed field (`id`, `name`,
- * `image`, `attributes`, `createdAt`, `updatedAt`, `passwordHash`).
+ * `image`, `attributes`, `createdAt`, `updatedAt`, `passwordHash`), or an
+ * `IdentifierStore` built over a mapping that names no identifiers table.
  */
 export class SchemaMappingError extends Schema.TaggedError<
   SchemaMappingError,
@@ -348,7 +355,9 @@ export const defineSchema = <
       ...resolveTable<UserColumns>(spec.users),
       promoted: R.map(spec.users.promoted ?? {}, (key) => userColumns[key]),
     },
-    identifiers: resolveTable<IdentifierColumns>(spec.identifiers),
+    identifiers: Option.map(Option.fromUndefinedOr(spec.identifiers), (identifiers) =>
+      resolveTable<IdentifierColumns>(identifiers),
+    ),
   };
 };
 
@@ -401,6 +410,22 @@ export const fromTables = (tables: Tables): AuthSchema =>
 /** Accept either shape a store factory is given. @internal */
 export const resolveSchema = (input: SchemaInput): AuthSchema =>
   "_tag" in input ? input : fromTables(input);
+
+/**
+ * The identifiers table a store reads, or a {@link SchemaMappingError} thrown
+ * when the mapping names none. @internal
+ */
+export const resolveIdentifiers = (input: SchemaInput): IdentifierSchema =>
+  Option.getOrThrowWith(
+    resolveSchema(input).identifiers,
+    () =>
+      new SchemaMappingError({
+        message:
+          "defineSchema: the mapping names no identifiers table, so the drizzle IdentifierStore " +
+          "and the batched identifier reads have nothing to query. Map `identifiers`, or provide " +
+          "SingleTableIdentifierStore for an application whose users row holds the address.",
+      }),
+  );
 
 /**
  * Re-key a logical row into the column names the target table uses, so a write

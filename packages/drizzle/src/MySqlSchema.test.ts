@@ -39,7 +39,7 @@ import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 import * as Auth from "@thomasfosterau/effect-auth";
-import { fromTables } from "./Columns.ts";
+import { fromTables, resolveIdentifiers } from "./Columns.ts";
 import { databaseLayer } from "./Database.ts";
 import { mysqlProxyConfig } from "./testing/MySqlProxy.ts";
 import { layer } from "./Layers.ts";
@@ -96,6 +96,7 @@ const makeProxy = (): Proxy => {
 
 /** Which column of each table holds each field the stores read. */
 const projection = fromTables(tables);
+const identifierProjection = resolveIdentifiers(tables);
 
 /**
  * A row in the shape the MySQL driver delivers it: positional, in the order the
@@ -205,7 +206,7 @@ describe("MySQL / statements", () => {
     // MySQL has no `RETURNING`; the store re-reads instead, on every dialect.
     const proxy = makeProxy();
     proxy.respondWith([
-      wireRow(projection.identifiers.names, {
+      wireRow(identifierProjection.names, {
         id: "identifier-1",
         userId: "user-1",
         type: "email",
@@ -302,7 +303,7 @@ describe("MySQL / statements", () => {
 
     const proxyWithRow = makeProxy();
     proxyWithRow.respondWith([
-      wireRow(projection.identifiers.names, {
+      wireRow(identifierProjection.names, {
         id: "identifier-1",
         userId: "user-1",
         type: "email",
@@ -330,7 +331,7 @@ describe("MySQL / statements", () => {
   it("never resolves the row an unmigrated case- and accent-insensitive column returns for a look-alike", async () => {
     // A table still under `utf8mb4_0900_ai_ci` answers `bob@exämple.com` with
     // Bob's row. The lookup goes out unchanged; core refuses the answer.
-    const bobRow = wireRow(projection.identifiers.names, {
+    const bobRow = wireRow(identifierProjection.names, {
       id: "identifier-bob",
       userId: "user-bob",
       type: "email",
