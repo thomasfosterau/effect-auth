@@ -81,4 +81,4 @@ Code that needs only `effect` (or a dependency the core already has) is a core s
 
 ## Changesets
 
-Every change to a published package's behaviour, or to a doc comment that reaches its `.d.ts`, needs a changeset (`vp exec changeset`) naming each package it touches. Docs-, CI- and tooling-only changes need none. Never version or publish by hand: the Release workflow opens the `chore: version packages` PR and the owner merges it ([PUBLISHING.md](PUBLISHING.md)).
+Every change to a published package's behaviour, or to a doc comment that reaches its `.d.ts`, needs a changeset (`vp exec changeset`) naming each package it touches. Docs-, CI- and tooling-only changes need none. The private packages (`effect-auth-better-auth`, `effect-auth-workos`) take none until they are published: `changeset version` never consumes a changeset naming one, so the Release workflow would open an empty version PR on every push. `vp run check:changesets`, the first step of `vp run ci`, rejects such a changeset. Never version or publish by hand: the Release workflow opens the `chore: version packages` PR and the owner merges it ([PUBLISHING.md](PUBLISHING.md)).

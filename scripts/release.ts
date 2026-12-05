@@ -2,7 +2,8 @@
  * The Release workflow's scripts (docs/PUBLISHING.md), on Node built-ins only.
  * `pack [<out>]`, after `vp run build`, packs every unpublished public package
  * into `release/` with a manifest; `tag <sha> [<out>]` tags and releases each
- * manifest entry, skipping those already released.
+ * manifest entry, skipping those already released; `changesets` fails when a
+ * pending changeset names a private or unknown package.
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -143,9 +144,40 @@ const tag = (sha: string, out: string): void => {
   }
 };
 
+/** The package names in a changeset's front matter. */
+const changesetPackages = (path: string): ReadonlyArray<string> =>
+  (/^---\n([\s\S]*?)\n---/.exec(readFileSync(path, "utf8"))?.[1] ?? "")
+    .split("\n")
+    .flatMap((line) => /^\s*["']?([^"':]+)["']?\s*:/.exec(line)?.[1] ?? []);
+
+/**
+ * `privatePackages.version` is off, so `changeset version` never consumes a
+ * changeset naming a private package: it stays pending, and every trunk push
+ * opens an empty version PR. Beside a public package it fails the job instead.
+ */
+const checkChangesets = (): void => {
+  const visibility = new Map(
+    workspacePackages().map(({ manifest }) => [manifest.name, manifest.private === true]),
+  );
+  const dir = join(root, ".changeset");
+  const problems = readdirSync(dir)
+    .filter((file) => file.endsWith(".md") && file !== "README.md")
+    .flatMap((file) =>
+      changesetPackages(join(dir, file)).flatMap((name) => {
+        const isPrivate = visibility.get(name);
+        if (isPrivate === undefined) return [`${file}: ${name} is not a workspace package`];
+        return isPrivate ? [`${file}: ${name} is private, so it never versions`] : [];
+      }),
+    );
+  if (problems.length > 0) throw new Error(`invalid changesets:\n${problems.join("\n")}`);
+  console.log("changesets: every pending changeset names only public packages");
+};
+
 const defaultOut = join(root, "release");
 const [command, ...args] = process.argv.slice(2);
 if (command === "pack") await pack(resolve(args[0] ?? defaultOut));
+else if (command === "changesets") checkChangesets();
 else if (command === "tag" && args[0] !== undefined && args[0] !== "")
   tag(args[0], resolve(args[1] ?? defaultOut));
-else throw new Error("usage: node scripts/release.ts pack [<out>] | tag <sha> [<out>]");
+else
+  throw new Error("usage: node scripts/release.ts pack [<out>] | tag <sha> [<out>] | changesets");
