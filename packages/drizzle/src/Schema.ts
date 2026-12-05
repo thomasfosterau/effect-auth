@@ -25,6 +25,20 @@ export interface TableNames {
   readonly rateLimits: string;
   /** `EmailVerificationStore`'s and `PasswordResetStore`'s pending tokens, by digest. */
   readonly tokens: string;
+  /** `OrganizationStore`'s organizations, unique per slug. */
+  readonly organizations: string;
+  /** `OrganizationStore`'s memberships, unique per `(organization_id, user_id)`. */
+  readonly organizationMembers: string;
+  /** `OrganizationStore`'s invitations, by the digest of their token. */
+  readonly organizationInvitations: string;
+  /** `OrganizationStore`'s teams. */
+  readonly teams: string;
+  /** `OrganizationStore`'s team memberships, unique per `(team_id, user_id)`. */
+  readonly teamMembers: string;
+  /** `OrganizationStore`'s custom roles, unique per `(organization_id, role)`. */
+  readonly organizationRoles: string;
+  /** `OrganizationDomainStore`'s domain claims, unique per `(organization_id, domain)`. */
+  readonly organizationDomains: string;
 }
 
 /** The default `effect_auth_*` table names, shared by every dialect. */
@@ -35,6 +49,13 @@ export const defaultTableNames: TableNames = {
   apiKeys: "effect_auth_api_keys",
   rateLimits: "effect_auth_rate_limits",
   tokens: "effect_auth_tokens",
+  organizations: "effect_auth_organizations",
+  organizationMembers: "effect_auth_organization_members",
+  organizationInvitations: "effect_auth_organization_invitations",
+  teams: "effect_auth_teams",
+  teamMembers: "effect_auth_team_members",
+  organizationRoles: "effect_auth_organization_roles",
+  organizationDomains: "effect_auth_organization_domains",
 };
 
 /** What `ApiKey.permissions` holds: resource to allowed actions. */

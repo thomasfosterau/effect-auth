@@ -70,6 +70,10 @@
       "types": "./dist/MySqlSchema.d.ts",
       "import": "./dist/MySqlSchema.js"
     },
+    "./OrganizationStore": {
+      "types": "./dist/OrganizationStore.d.ts",
+      "import": "./dist/OrganizationStore.js"
+    },
     "./OwnedListFilter": {
       "types": "./dist/OwnedListFilter.d.ts",
       "import": "./dist/OwnedListFilter.js"

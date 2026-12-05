@@ -44,6 +44,13 @@ const names: TableNames = {
   apiKeys: "app_api_keys",
   rateLimits: "app_rate_limits",
   tokens: "app_tokens",
+  organizations: "app_organizations",
+  organizationMembers: "app_organization_members",
+  organizationInvitations: "app_organization_invitations",
+  teams: "app_teams",
+  teamMembers: "app_team_members",
+  organizationRoles: "app_organization_roles",
+  organizationDomains: "app_organization_domains",
 };
 const customTables = defineTables(names);
 
@@ -189,8 +196,15 @@ describe("Schema", () => {
     expect(result.present).toEqual([
       "app_api_keys",
       "app_identifiers",
+      "app_organization_domains",
+      "app_organization_invitations",
+      "app_organization_members",
+      "app_organization_roles",
+      "app_organizations",
       "app_rate_limits",
       "app_sessions",
+      "app_team_members",
+      "app_teams",
       "app_tokens",
       "app_users",
     ]);
@@ -201,7 +215,7 @@ describe("Schema", () => {
 
   it("emits DDL matching the requested table names", () => {
     const statements = migrationStatements();
-    expect(statements).toHaveLength(12);
+    expect(statements).toHaveLength(32);
     expect(statements[0]).toContain("CREATE TABLE IF NOT EXISTS effect_auth_users");
     expect(statements[1]).toContain("CREATE TABLE IF NOT EXISTS effect_auth_sessions");
     expect(statements[3]).toContain("CREATE TABLE IF NOT EXISTS effect_auth_identifiers");
@@ -216,6 +230,11 @@ describe("Schema", () => {
     );
     expect(statements[9]).toContain("CREATE TABLE IF NOT EXISTS effect_auth_rate_limits");
     expect(statements[10]).toContain("CREATE TABLE IF NOT EXISTS effect_auth_tokens");
+    expect(statements[12]).toContain("CREATE TABLE IF NOT EXISTS effect_auth_organizations");
+    // One verified claim per domain, enforced by a partial unique index.
+    expect(statements[30]).toContain(
+      "effect_auth_organization_domains_verified_domain_key ON effect_auth_organization_domains (domain) WHERE verification_state = 'verified'",
+    );
 
     const custom = migrationSql({ users: "app_users" });
     expect(custom).toContain("CREATE TABLE IF NOT EXISTS app_users");

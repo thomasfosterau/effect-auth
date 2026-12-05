@@ -520,7 +520,14 @@ describe("SQLite / Schema", () => {
       "app_sessions",
       "app_users",
       "effect_auth_api_keys",
+      "effect_auth_organization_domains",
+      "effect_auth_organization_invitations",
+      "effect_auth_organization_members",
+      "effect_auth_organization_roles",
+      "effect_auth_organizations",
       "effect_auth_rate_limits",
+      "effect_auth_team_members",
+      "effect_auth_teams",
       "effect_auth_tokens",
     ]);
     expect(Option.getOrUndefined(result.session)?.attributes).toEqual({ via: "custom" });
@@ -530,11 +537,16 @@ describe("SQLite / Schema", () => {
 
   it("emits SQLite DDL matching the requested table names", () => {
     const statements = migrationStatements();
-    expect(statements).toHaveLength(12);
+    expect(statements).toHaveLength(32);
     expect(statements[0]).toContain("CREATE TABLE IF NOT EXISTS effect_auth_users");
     expect(statements[6]).toContain("CREATE TABLE IF NOT EXISTS effect_auth_api_keys");
     expect(statements[9]).toContain("CREATE TABLE IF NOT EXISTS effect_auth_rate_limits");
     expect(statements[10]).toContain("CREATE TABLE IF NOT EXISTS effect_auth_tokens");
+    expect(statements[12]).toContain("CREATE TABLE IF NOT EXISTS effect_auth_organizations");
+    // One verified claim per domain, enforced by a partial unique index.
+    expect(statements[30]).toContain(
+      "effect_auth_organization_domains_verified_domain_key ON effect_auth_organization_domains (domain) WHERE verification_state = 'verified'",
+    );
     // Instants are epoch-millisecond integers, bags are JSON text, flags are 0/1.
     expect(statements[0]).toContain("created_at INTEGER NOT NULL");
     expect(statements[0]).toContain("attributes TEXT NOT NULL DEFAULT '{}'");

@@ -62,6 +62,7 @@ export * as IdentifierStore from "./IdentifierStore.ts";
 export * as LadderCheck from "./LadderCheck.ts";
 export * as Layers from "./Layers.ts";
 export * as MySql from "./MySqlSchema.ts";
+export * as OrganizationStore from "./OrganizationStore.ts";
 export * as OwnedListFilter from "./OwnedListFilter.ts";
 export * as Pg from "./PgSchema.ts";
 export * as RateLimitStore from "./RateLimitStore.ts";
