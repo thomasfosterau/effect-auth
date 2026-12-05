@@ -18,17 +18,21 @@ import { drizzle, type PgliteDatabase } from "drizzle-orm/pglite";
 import { eq, getTableName } from "drizzle-orm";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Arr from "effect/Array";
 import * as P from "effect/Predicate";
 import * as R from "effect/Record";
+import * as Result from "effect/Result";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
 import * as Auth from "@thomasfosterau/effect-auth";
 import { type AuthSchema, defineSchema, SchemaMappingError } from "./Columns.ts";
 import { databaseLayer } from "./Database.ts";
+import * as IdentifierStore from "./IdentifierStore.ts";
 import { layer as storesLayer } from "./Layers.ts";
 import { migratedPglite, truncate } from "./testing/PgliteTemplate.ts";
+import * as UserStore from "./UserStore.ts";
 
 type StoreServices =
   | Auth.SessionStore.SessionStore
@@ -436,5 +440,54 @@ describe("defineSchema's promoted attributes", () => {
 
   it("accepts an attribute promoted onto a column of its own", () => {
     expect(R.keys(withPromoted({ role: "role" }).users.promoted)).toEqual(["role"]);
+  });
+});
+
+describe("a mapping with no identifiers table", () => {
+  const singleTable = defineSchema({
+    sessions: {
+      table: appSessions,
+      columns: {
+        id: "digest",
+        userId: "account",
+        expiresAt: "expires",
+        createdAt: "born",
+        lastActivityAt: "lastSeen",
+        attributes: "meta",
+      },
+    },
+    users: {
+      table: appUsers,
+      columns: {
+        id: "key",
+        name: "displayName",
+        image: "avatar",
+        attributes: "meta",
+        createdAt: "born",
+        updatedAt: "touched",
+      },
+    },
+  });
+
+  it("still serves the user store", async () => {
+    const db = drizzle({ client });
+    const user = await Effect.runPromise(
+      Effect.flatMap(Auth.UserStore.UserStore, (store) => store.get(userId)).pipe(
+        Effect.provide(UserStore.layer(singleTable).pipe(Layer.provide(databaseLayer(db)))),
+      ),
+    );
+    expect(Option.map(user, ({ name }) => name)).toEqual(Option.some("Ada"));
+  });
+
+  it("refuses to build an IdentifierStore, naming the missing mapping", async () => {
+    const db = drizzle({ client });
+    const exit = await Effect.runPromiseExit(
+      Effect.flatMap(Auth.Identifier.IdentifierStore, () => Effect.void).pipe(
+        Effect.provide(IdentifierStore.layer(singleTable).pipe(Layer.provide(databaseLayer(db)))),
+      ),
+    );
+    const defect = Result.getOrUndefined(Exit.findDefect(exit));
+    expect(defect).toBeInstanceOf(SchemaMappingError);
+    expect(String(defect)).toContain("names no identifiers table");
   });
 });

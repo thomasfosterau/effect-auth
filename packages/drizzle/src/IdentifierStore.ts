@@ -20,7 +20,7 @@ import * as Auth from "@thomasfosterau/effect-auth";
 import {
   type IdentifierColumns,
   type IdentifierSchema,
-  resolveSchema,
+  resolveIdentifiers,
   type SchemaInput,
   writeValues,
 } from "./Columns.ts";
@@ -55,7 +55,7 @@ export const make = (
 ): Effect.Effect<typeof Auth.Identifier.IdentifierStore.Service, never, DrizzleDatabase> =>
   Effect.gen(function* () {
     const query = queryRunner(yield* DrizzleDatabase);
-    const identifiers: IdentifierSchema = resolveSchema(schema).identifiers;
+    const identifiers: IdentifierSchema = resolveIdentifiers(schema);
     const column = identifiers.columns;
     const table = identifiers.table;
 
@@ -206,9 +206,7 @@ const withIdentifierTable = <A>(
   schema: SchemaInput,
   build: (query: Query, identifiers: IdentifierSchema) => A,
 ): Effect.Effect<A, never, DrizzleDatabase> =>
-  Effect.map(DrizzleDatabase, (handle) =>
-    build(queryRunner(handle), resolveSchema(schema).identifiers),
-  );
+  Effect.map(DrizzleDatabase, (handle) => build(queryRunner(handle), resolveIdentifiers(schema)));
 
 /** `${type} ${value}` — the composite key, flattened for `Map` lookups. */
 const pairKey = (type: Auth.Identifier.IdentifierType, value: string): string => `${type} ${value}`;

@@ -509,6 +509,13 @@ const identifiers = Drizzle.SingleTableIdentifierStore.layer(users).pipe(
 Column names are the table object's keys, as in `defineSchema`. The store is not
 part of `Drizzle.Layers.layer()`, so choosing it is an explicit provide.
 
+The other stores still take a `defineSchema` mapping for sessions and users.
+Leave its `identifiers` entry out: with no identifiers table to name, provide
+`SessionStore.layer(schema)` and `UserStore.layer(schema)` (and the sign-up and
+user-management stores) beside this one rather than `Layers.layer(schema)`.
+The drizzle `IdentifierStore`, and with it `Layers.layer` and the batched
+`Requests`, dies at layer build with a `SchemaMappingError` over such a mapping.
+
 ### What the table has to satisfy
 
 - **`email` has a unique index.** The index is the only thing that stops two
