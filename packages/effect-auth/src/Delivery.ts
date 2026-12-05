@@ -58,7 +58,11 @@ import * as Layer from "effect/Layer";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Arr from "effect/Array";
-import * as Connect from "@thomasfosterau/effect-connect";
+import type * as ConnectEmail from "@thomasfosterau/effect-connect/Email";
+import * as EmailService from "@thomasfosterau/effect-connect/EmailService";
+import type * as ConnectErrors from "@thomasfosterau/effect-connect/Errors";
+import type * as ConnectSms from "@thomasfosterau/effect-connect/Sms";
+import * as SmsService from "@thomasfosterau/effect-connect/SmsService";
 import * as Errors from "./Errors.ts";
 import type * as Types from "./Types.ts";
 import type { EmailOtpPurpose } from "./email/EmailOtp.ts";
@@ -201,7 +205,7 @@ export const defaultSmsRender = (message: SmsMessage): string => {
 /** Configuration for {@link EmailSender.fromConnect} and {@link EmailSender.layerConnect}. */
 export interface ConnectEmailSenderConfig {
   /** The sender every message goes out from. */
-  readonly from: Connect.Recipient;
+  readonly from: ConnectEmail.Recipient;
   /** Render a message's content. Defaults to {@link defaultEmailRender}. */
   readonly render?: (message: EmailMessage) => RenderedEmail;
 }
@@ -217,7 +221,7 @@ export interface ConnectSmsSenderConfig {
 const toConnectEmail = (
   message: EmailMessage,
   config: ConnectEmailSenderConfig,
-): Connect.EmailMessage => {
+): ConnectEmail.EmailMessage => {
   const { subject, text, html } = (config.render ?? defaultEmailRender)(message);
   return {
     from: config.from,
@@ -227,7 +231,10 @@ const toConnectEmail = (
   };
 };
 
-const toConnectSms = (message: SmsMessage, config: ConnectSmsSenderConfig): Connect.SmsMessage => ({
+const toConnectSms = (
+  message: SmsMessage,
+  config: ConnectSmsSenderConfig,
+): ConnectSms.SmsMessage => ({
   to: message.to,
   body: (config.render ?? defaultSmsRender)(message),
   ...definedKeys({ from: config.from }),
@@ -237,14 +244,14 @@ const toConnectSms = (message: SmsMessage, config: ConnectSmsSenderConfig): Conn
 // credential nor the message body), so it is carried into the AuthError.
 const deliveryFailed =
   (channel: "email" | "sms") =>
-  (cause: Connect.EmailSendError | Connect.SmsSendError): Errors.AuthError =>
+  (cause: ConnectErrors.EmailSendError | ConnectErrors.SmsSendError): Errors.AuthError =>
     new Errors.AuthError({
       message: `${channel === "email" ? "Email" : "SMS"} delivery via ${cause.provider} failed: ${cause.message}`,
       cause,
     });
 
 const connectEmailSender = (
-  email: typeof Connect.EmailService.Service,
+  email: typeof EmailService.EmailService.Service,
   config: ConnectEmailSenderConfig,
 ): typeof EmailSender.Service => ({
   send: (message) =>
@@ -258,7 +265,7 @@ const connectEmailSender = (
 });
 
 const connectSmsSender = (
-  sms: typeof Connect.SmsService.Service,
+  sms: typeof SmsService.SmsService.Service,
   config: ConnectSmsSenderConfig,
 ): typeof SmsSender.Service => ({
   send: (message) =>
@@ -301,7 +308,7 @@ export class EmailSender extends Context.Service<
    * is an `AuthError` whose `cause` is the provider's `EmailSendError`.
    */
   static readonly fromConnect: (
-    email: typeof Connect.EmailService.Service,
+    email: typeof EmailService.EmailService.Service,
     config: ConnectEmailSenderConfig,
   ) => typeof EmailSender.Service = connectEmailSender;
 
@@ -313,7 +320,8 @@ export class EmailSender extends Context.Service<
    * ```ts
    * import assert from "node:assert/strict"
    * import { Effect, Layer } from "effect"
-   * import { EmailService, type EmailMessage } from "@thomasfosterau/effect-connect"
+   * import { EmailService } from "@thomasfosterau/effect-connect/EmailService"
+   * import type { EmailMessage } from "@thomasfosterau/effect-connect/Email"
    * import { EmailSender } from "@thomasfosterau/effect-auth/Delivery"
    *
    * const sent: Array<EmailMessage> = []
@@ -331,10 +339,10 @@ export class EmailSender extends Context.Service<
    */
   static readonly layerConnect = (
     config: ConnectEmailSenderConfig,
-  ): Layer.Layer<EmailSender, never, Connect.EmailService> =>
+  ): Layer.Layer<EmailSender, never, EmailService.EmailService> =>
     Layer.effect(
       EmailSender,
-      Connect.EmailService.use((email) => Effect.succeed(connectEmailSender(email, config))),
+      EmailService.EmailService.use((email) => Effect.succeed(connectEmailSender(email, config))),
     );
 }
 
@@ -356,17 +364,17 @@ export class SmsSender extends Context.Service<
    * is an `AuthError` whose `cause` is the provider's `SmsSendError`.
    */
   static readonly fromConnect: (
-    sms: typeof Connect.SmsService.Service,
+    sms: typeof SmsService.SmsService.Service,
     config?: ConnectSmsSenderConfig,
   ) => typeof SmsSender.Service = (sms, config = {}) => connectSmsSender(sms, config);
 
   /** {@link SmsSender.fromConnect} as a layer over the `SmsService` in context. */
   static readonly layerConnect = (
     config: ConnectSmsSenderConfig = {},
-  ): Layer.Layer<SmsSender, never, Connect.SmsService> =>
+  ): Layer.Layer<SmsSender, never, SmsService.SmsService> =>
     Layer.effect(
       SmsSender,
-      Connect.SmsService.use((sms) => Effect.succeed(connectSmsSender(sms, config))),
+      SmsService.SmsService.use((sms) => Effect.succeed(connectSmsSender(sms, config))),
     );
 }
 

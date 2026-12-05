@@ -110,10 +110,19 @@ const packageManager = (() => {
  * tarball; with `autoInstallPeers: false` and `strictPeerDependencies: false`
  * pnpm installs exactly the `effect` and peers the manifest names, in range or
  * not (npm's `--legacy-peer-deps`), and the checks after the install judge it.
+ * Our own packages skip pnpm's release-age gate, as in the repository's
+ * workspace: a sibling's dependency released that day would otherwise make
+ * pnpm try to add the exclusion itself, which it cannot write into this file.
  */
 const workspaceYaml = (overrides: Record<string, string>): string =>
   JSON.stringify(
-    { packages: ["."], autoInstallPeers: false, strictPeerDependencies: false, overrides },
+    {
+      packages: ["."],
+      autoInstallPeers: false,
+      strictPeerDependencies: false,
+      minimumReleaseAgeExclude: ["@thomasfosterau/*"],
+      overrides,
+    },
     null,
     2,
   );

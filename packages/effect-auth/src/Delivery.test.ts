@@ -7,7 +7,11 @@ import * as MutableHashMap from "effect/MutableHashMap";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import * as Connect from "@thomasfosterau/effect-connect";
+import type * as ConnectEmail from "@thomasfosterau/effect-connect/Email";
+import * as EmailService from "@thomasfosterau/effect-connect/EmailService";
+import * as ConnectErrors from "@thomasfosterau/effect-connect/Errors";
+import type * as ConnectSms from "@thomasfosterau/effect-connect/Sms";
+import * as SmsService from "@thomasfosterau/effect-connect/SmsService";
 import {
   EmailSender,
   SmsSender,
@@ -273,11 +277,11 @@ describe("effect-connect bridges", () => {
   };
 
   it("renders and sends an email through the EmailService", async () => {
-    const sent: Array<Connect.EmailMessage> = [];
+    const sent: Array<ConnectEmail.EmailMessage> = [];
     const layer = EmailSender.layerConnect({
       from: { email: "noreply@example.com", name: "App" },
       render: (message) => ({ subject: message.purpose, html: "<p>hi</p>" }),
-    }).pipe(Layer.provide(Connect.EmailService.layerRecording(sent)));
+    }).pipe(Layer.provide(EmailService.EmailService.layerRecording(sent)));
 
     await Effect.runPromise(
       EmailSender.use((sender) => sender.send(magicLink)).pipe(Effect.provide(layer)),
@@ -294,7 +298,7 @@ describe("effect-connect bridges", () => {
   });
 
   it("fails a provider error as an AuthError carrying it", async () => {
-    const providerError = new Connect.EmailSendError({
+    const providerError = new ConnectErrors.EmailSendError({
       provider: "resend",
       message: "rejected",
       status: Option.some(422),
@@ -312,9 +316,9 @@ describe("effect-connect bridges", () => {
   });
 
   it("renders and sends an SMS through the SmsService, with the provider's sender by default", async () => {
-    const sent: Array<Connect.SmsMessage> = [];
+    const sent: Array<ConnectSms.SmsMessage> = [];
     const layer = SmsSender.layerConnect().pipe(
-      Layer.provide(Connect.SmsService.layerRecording(sent)),
+      Layer.provide(SmsService.SmsService.layerRecording(sent)),
     );
     const message: SmsMessage = {
       to: "+61412345678",
@@ -330,7 +334,7 @@ describe("effect-connect bridges", () => {
   });
 
   it("fails an SMS provider error as an AuthError", async () => {
-    const providerError = new Connect.SmsSendError({
+    const providerError = new ConnectErrors.SmsSendError({
       provider: "twilio",
       message: "unreachable",
       status: Option.none(),
