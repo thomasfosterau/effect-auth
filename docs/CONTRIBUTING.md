@@ -6,7 +6,6 @@ effect-auth is a pnpm workspace of nine `@thomasfosterau/effect-auth*` packages 
 
 - Branch off `trunk` and open a pull request into `trunk`. Never commit to `trunk` directly.
 - Open a draft PR as soon as you start, so others can see the work.
-- Keep a change in one PR, however large; don't split it into slices.
 - Rebase onto `origin/trunk` rather than merging it in.
 - Found something out of scope? File an issue and move on. Keep issue bodies evergreen: update the body with context, rationale and the proposed fix rather than appending comments.
 - Dependabot updates dependencies. Update one by hand only when your change needs it, or for the steps Dependabot can't do (below).
