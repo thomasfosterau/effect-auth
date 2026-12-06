@@ -1,5 +1,12 @@
 # @thomasfosterau/effect-auth
 
+## 0.11.0
+
+### Minor Changes
+
+- 28615db: Move to `@thomasfosterau/effect-connect` 0.6. `EmailSender.layerConnect` and `SmsSender.layerConnect` now require 0.6's `EmailService` and `SmsService`, so they compose with the 0.6 providers (`@thomasfosterau/effect-connect-resend` 0.6, …). An application on effect-connect 0.5 moves to 0.6 with this release.
+- 76a2188: Raise the `@thomasfosterau/effect-jsonapi` peer, which only the `/http` and `/client` subpaths use, from `^0.22.2` to `^0.24.0`. An app on effect-jsonapi 0.22 must upgrade it before taking this release. The HTTP API and the client behave as before.
+
 ## 0.10.0
 
 ### Minor Changes

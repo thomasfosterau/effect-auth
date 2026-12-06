@@ -1,5 +1,13 @@
 # @thomasfosterau/effect-auth-argon2
 
+## 0.4.2
+
+### Patch Changes
+
+- Updated dependencies [28615db]
+- Updated dependencies [76a2188]
+  - @thomasfosterau/effect-auth@0.11.0
+
 ## 0.4.1
 
 ### Patch Changes
