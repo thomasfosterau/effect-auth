@@ -1,5 +1,13 @@
 # @thomasfosterau/effect-auth-alchemy-cloudflare
 
+## 0.5.2
+
+### Patch Changes
+
+- Updated dependencies [28615db]
+- Updated dependencies [76a2188]
+  - @thomasfosterau/effect-auth@0.11.0
+
 ## 0.5.1
 
 ### Patch Changes
