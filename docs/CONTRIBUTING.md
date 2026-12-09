@@ -32,7 +32,7 @@ The alchemy runtime suites (`test:alchemy`) run last in `vp run ci`; alchemy-pos
 
 ## Before pushing
 
-Run `vp run ci` (CI runs exactly that, on Node LTS and latest). The pre-commit hook has already run the fallow audit. If a gate can't run where you are, say which and why in the PR body.
+Run `vp run ci` (CI runs exactly that on Node LTS, and `vp run ci:node`, the builds, `check:dist` and the suites, on latest; the dev container builds only when its inputs change). The pre-commit hook has already run the fallow audit. If a gate can't run where you are, say which and why in the PR body.
 
 ## Coding guidelines
 
@@ -60,7 +60,7 @@ A package README says what the package is, how to install it, one minimal exampl
 
 ### Tests
 
-Tests sit beside the source (`Foo.test.ts`) and import from `vite-plus/test`, never `vitest`. Test logic that can break: error cases and the security properties (timing, entropy, expiry, replay). Don't test what the type system already checks. Storage adapters test against real engines in-process (PGlite, better-sqlite3).
+Tests follow the shared [testing policy](https://github.com/thomasfosterau/create/blob/trunk/docs/testing.md), sit beside the source (`Foo.test.ts`) and import from `vite-plus/test`, never `vitest`. Test logic that can break: error cases and the security properties (timing, entropy, expiry, replay). Don't test what the type system already checks. Storage adapters test against real engines in-process (PGlite, better-sqlite3).
 
 ## Dependencies
 

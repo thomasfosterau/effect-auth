@@ -628,6 +628,13 @@ export default defineConfig({
         ].join(" && "),
         cache: false,
       },
+      // The `latest` CI leg: only what runs on Node, so the Node-independent
+      // gates run once (create's docs/testing.md).
+      "ci:node": {
+        command:
+          "vp run build && vp run check:dist && vp run -r test:unit && vp run --filter @thomasfosterau/effect-auth-alchemy-cloudflare --filter @thomasfosterau/effect-auth-alchemy-postgres test:alchemy",
+        cache: false,
+      },
       // One Istanbul map over every package's suite, for `fallow audit`. One
       // vitest process runs them all, so each package's `build` is listed
       // explicitly (suites import siblings through `dist/`).
