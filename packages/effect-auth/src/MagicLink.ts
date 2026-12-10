@@ -27,6 +27,7 @@ import { randomBase64UrlToken } from "./RandomToken.ts";
 import { SessionService } from "./SessionService.ts";
 import {
   EmailPasswordStore,
+  resolveSecondFactorCheck,
   sessionOrChallenge,
   type SessionOrChallenge,
 } from "./email/EmailPassword.ts";
@@ -264,6 +265,7 @@ export const make = (
     const identifiers = yield* IdentifierStore;
     const users = yield* UserStore;
     const sessionManager = yield* SessionService;
+    const checkSecondFactor = yield* resolveSecondFactorCheck;
     const passwords = yield* EmailPasswordStore;
     const firstProof = yield* firstProofServices({
       identifiers,
@@ -431,6 +433,7 @@ export const make = (
 
         const issued = yield* sessionOrChallenge(
           sessionManager,
+          checkSecondFactor,
           user,
           "magic-link",
           options?.sessionAttributes,

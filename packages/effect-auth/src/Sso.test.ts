@@ -2302,6 +2302,36 @@ describe("SSO signs in only managed users", () => {
     expect(failureOf(refused).message).toMatch(/verified email/);
   });
 
+  it("refuses an address with a second @, creating nothing and joining no organization", async () => {
+    // A tenant's own IdP, bound to its own domain, asserts an address whose
+    // first-@ domain is the victim organization's verified, JIT-enabled one.
+    const { organizationId: _organizationId, ...withoutOrganization } = ACME;
+    const stores = makeStores({ claimAcme: false });
+    stores.seedOrganization("org-victim", { jitProvisioning: true, defaultRole: "admin" });
+    stores.seedDomain("org-victim", "acme.test");
+
+    const sso = await runPromiseHttp(Sso.make().pipe(Effect.provide(stores.layer)));
+    const provider = await Effect.runPromise(
+      sso
+        .registerProvider("admin", { ...withoutOrganization, domain: "evil.example" })
+        .pipe(Effect.provide(stores.layer)),
+    );
+    const result = await withFetch(
+      userinfo({ email: "x@acme.test@evil.example", email_verified: true }),
+      () =>
+        Effect.runPromise(
+          Effect.gen(function* () {
+            const start = yield* sso.signIn({ providerId: provider.id });
+            return yield* Effect.result(sso.handleCallback(start.state, "code"));
+          }).pipe(Effect.provide(stores.layer)),
+        ),
+    );
+
+    expect(failureOf(result).message).toMatch(/invalid email/);
+    expect(MutableHashMap.size(stores.users)).toBe(0);
+    expect(stores.members).toEqual([]);
+  });
+
   it("refuses a SAML assertion off the organization's verified domains", async () => {
     const fx = makeSamlFixture();
     const result = await runPromiseHttp(

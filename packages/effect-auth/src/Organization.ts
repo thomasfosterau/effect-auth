@@ -23,7 +23,7 @@ import * as P from "effect/Predicate";
 import { Hex } from "effect/encoding";
 import { Digest, SecureRandom } from "effect/crypto";
 import { IdentifierStore } from "./Identifier.ts";
-import { isManagedUser } from "./ManagedUser.ts";
+import { emailDomain, isManagedUser } from "./ManagedUser.ts";
 import * as Errors from "./Errors.ts";
 import { EmailPasswordStore } from "./email/EmailPassword.ts";
 import { firstProofServices, proveAddress } from "./FirstProof.ts";
@@ -1528,9 +1528,6 @@ export const deleteMembershipFrom = (
     });
   });
 
-/** The domain part of an email address, normalized; `""` when there is none. */
-const domainOfEmail = (email: string): string => normalizeDomain(email.split("@")[1] ?? "");
-
 /** `input`, normalized, or a refusal when it is not a plausible domain. */
 const validDomain = (input: string): Effect.Effect<string, OrganizationError> => {
   const domain = normalizeDomain(input);
@@ -2949,7 +2946,10 @@ export const make = (
       ) {
         if (Option.isNone(domainStoreOption)) return Option.none<Member>();
 
-        const domain = yield* domainStoreOption.value.getVerifiedByDomain(domainOfEmail(email));
+        // A malformed address has no domain and so leads nowhere.
+        const emailDomainName = emailDomain(email);
+        if (emailDomainName === "") return Option.none<Member>();
+        const domain = yield* domainStoreOption.value.getVerifiedByDomain(emailDomainName);
         // Only a *verified* claim carries authority; a pending one is just a
         // request, and honoring it would let anyone absorb a domain by asking.
         if (Option.isNone(domain) || domain.value.verificationState !== "verified")

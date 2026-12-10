@@ -3304,6 +3304,18 @@ const withVerifiedDomain = (service: typeof OrganizationService.Service) =>
 describe("OrganizationService - JIT provisioning", () => {
   beforeEach(resetStores);
 
+  it("reads no domain from an address with a second @", async () => {
+    const result = await runService({}, (service) =>
+      Effect.gen(function* () {
+        const organization = yield* withVerifiedDomain(service);
+        yield* service.updateOrganization("owner-1", organization.id, { jitProvisioning: true });
+        return yield* service.provisionJitMembership("user-1", "x@acme.test@evil.example");
+      }),
+    );
+
+    expect(Option.isNone(result)).toBe(true);
+  });
+
   it("adds a member with the organization's default role, once JIT is enabled", async () => {
     const result = await runService({}, (service) =>
       Effect.gen(function* () {

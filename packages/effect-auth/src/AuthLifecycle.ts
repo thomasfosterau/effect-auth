@@ -12,6 +12,7 @@ import {
   answeredByStandIn,
   EmailPasswordService,
   type SecondFactorChallenge,
+  resolveSecondFactorCheck,
   sessionOrChallenge,
   type SignInInput,
   type SignUpInput,
@@ -229,6 +230,7 @@ export const make = (
     const verification = yield* EmailVerificationService;
     const userService = yield* UserService;
     const sessionManager = yield* SessionService;
+    const checkSecondFactor = yield* resolveSecondFactorCheck;
     const firstProof = yield* firstProofServices({
       identifiers,
       passwords: { clearPasswordHash: emailPassword.clearPassword },
@@ -454,6 +456,7 @@ export const make = (
 
         const issued = yield* sessionOrChallenge(
           sessionManager,
+          checkSecondFactor,
           verifiedUser,
           "email-verification",
           input.sessionAttributes,

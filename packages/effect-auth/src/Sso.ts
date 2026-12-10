@@ -26,6 +26,7 @@ import { constantTimeHashEqual } from "./TokenHash.ts";
 import { IdentifierStore, findIdentifierOwner } from "./Identifier.ts";
 import {
   EmailPasswordStore,
+  resolveSecondFactorCheck,
   sessionOrChallenge,
   type SessionOrChallenge,
 } from "./email/EmailPassword.ts";
@@ -43,6 +44,7 @@ import {
   type Member,
 } from "./Organization.ts";
 import {
+  emailDomain,
   isOnDomains,
   provisionedBy,
   provisionedByAttributes,
@@ -64,7 +66,7 @@ import {
 } from "./oauth/OAuth.ts";
 import * as OAuth from "./oauth/OAuth.ts";
 import type * as Types from "./Types.ts";
-import { normalizeDomain, normalizeEmail } from "./Normalize.ts";
+import { isEmailAddress, normalizeDomain, normalizeEmail } from "./Normalize.ts";
 import { lifetime } from "./Lifetime.ts";
 
 /** Failure to register, resolve, or complete an SSO sign-in. */
@@ -429,8 +431,6 @@ const browserHolds = (
     ? Effect.succeed(false)
     : Effect.zipWith(digest(browserState), digest(requestState), constantTimeHashEqual);
 
-const domainOf = (email: string): string => normalizeDomain(email.split("@")[1] ?? "");
-
 /** The `sso:`-prefixed provider name stored in OAuth state, encoding the id. */
 const stateProviderName = (id: string): string => `sso:${id}`;
 const idFromStateProvider = (name: string): string | null =>
@@ -461,9 +461,9 @@ const toOAuthConfig = (provider: OidcSsoProvider): OAuthProviderConfig => ({
  * is one). Both sources sit inside the signature, so either is IdP-attested.
  */
 const emailFromAssertion = (assertion: SamlAssertion): string | null => {
-  if (assertion.email !== undefined && assertion.email.includes("@")) return assertion.email;
+  if (assertion.email !== undefined && isEmailAddress(assertion.email)) return assertion.email;
   const format = assertion.nameIdFormat;
-  const looksLikeEmail = assertion.nameId.includes("@");
+  const looksLikeEmail = isEmailAddress(assertion.nameId);
   const emailFormat =
     format === undefined ||
     format.endsWith(":emailAddress") ||
@@ -517,6 +517,7 @@ export const make = (
     const identifiers = yield* IdentifierStore;
     const users = yield* UserStore;
     const sessionManager = yield* SessionService;
+    const checkSecondFactor = yield* resolveSecondFactorCheck;
     const passwords = yield* EmailPasswordStore;
     const firstProof = yield* firstProofServices({
       identifiers,
@@ -720,6 +721,12 @@ export const make = (
       provider: SsoProvider,
       profile: { readonly email: string; readonly name?: string; readonly image?: string },
     ) {
+      // One plain addr-spec only: an address with a second `@` reads as two
+      // different domains to two parsers, so it is refused before anything
+      // is looked up, created or proved.
+      if (!isEmailAddress(profile.email)) {
+        return yield* new SsoError({ message: "The identity provider asserted an invalid email" });
+      }
       const email = normalizeEmail(profile.email);
 
       const owned = yield* findIdentifierOwner(
@@ -789,7 +796,7 @@ export const make = (
         ),
       );
 
-      const issued = yield* sessionOrChallenge(sessionManager, user, "sso");
+      const issued = yield* sessionOrChallenge(sessionManager, checkSecondFactor, user, "sso");
       return { user, ...issued, isNewUser, provider } satisfies SsoSignInResult;
     });
 
@@ -807,7 +814,7 @@ export const make = (
           selector.domain !== undefined
             ? normalizeDomain(selector.domain)
             : selector.email !== undefined
-              ? domainOf(selector.email)
+              ? emailDomain(selector.email)
               : "";
         if (domain === "") {
           return yield* new SsoError({ message: "An email, domain, or providerId is required" });
@@ -942,7 +949,7 @@ export const make = (
       resolveProviderForEmail: Effect.fn("SsoService.resolveProviderForEmail")(function* (
         email: string,
       ) {
-        return yield* store.getByDomain(domainOf(email));
+        return yield* store.getByDomain(emailDomain(email));
       }),
 
       signIn: Effect.fn("SsoService.signIn")(function* (selector: SsoSignInSelector) {

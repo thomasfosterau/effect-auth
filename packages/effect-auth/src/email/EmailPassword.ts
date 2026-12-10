@@ -295,26 +295,63 @@ export const exemptFromSecondFactor = (
 ): Layer.Layer<never> => Layer.succeed(SecondFactorExemptMethods, methods);
 
 /**
+ * The second-factor check a sign-in runs after its first factor succeeds:
+ * the {@link SecondFactorGate}'s challenge for `user` signing in with
+ * `method`, or `undefined` when there is no gate, the method is exempt
+ * ({@link SecondFactorExemptMethods}) or the gate does not require a second
+ * factor for this user. Build one with {@link resolveSecondFactorCheck}.
+ */
+export type SecondFactorCheck = (
+  user: Types.User,
+  method: SignInMethod,
+) => Effect.Effect<SecondFactorChallenge | undefined, Errors.AuthError>;
+
+/**
+ * Resolve the {@link SecondFactorCheck} where a sign-in service is built, as
+ * every service in the core does in its `make`. The gate and the exempt
+ * methods are read twice: here, so a gate given to the service with
+ * `Layer.provide` is honoured, and again on each call, so a gate merged
+ * beside the service (`Layer.mergeAll`) is too. A gate found at construction
+ * wins; a method is exempt when either context lists it. Reading the gate only
+ * on each call would silently skip it under `Layer.provide`, since the
+ * request fiber's context does not carry what was provided to a layer.
+ */
+export const resolveSecondFactorCheck: Effect.Effect<SecondFactorCheck> = Effect.map(
+  Effect.all([Effect.serviceOption(SecondFactorGate), Effect.service(SecondFactorExemptMethods)], {
+    concurrency: 1,
+  }),
+  ([builtGate, builtExempt]): SecondFactorCheck =>
+    Effect.fnUntraced(function* (user, method) {
+      const gate = Option.isSome(builtGate)
+        ? builtGate
+        : yield* Effect.serviceOption(SecondFactorGate);
+      if (Option.isNone(gate)) return undefined;
+      if (builtExempt.includes(method) || (yield* SecondFactorExemptMethods).includes(method)) {
+        return undefined;
+      }
+      if (!(yield* gate.value.required(user))) return undefined;
+      return yield* gate.value.begin(user);
+    }),
+);
+
+/**
  * Consult the {@link SecondFactorGate} for `user` signing in with `method`,
- * after the first factor succeeded and before a session is created. Answers
- * the challenge to return instead of a session, or `undefined` when there is
- * no gate, the method is exempt ({@link SecondFactorExemptMethods}) or the
- * gate does not require a second factor for this user.
+ * after the first factor succeeded and before a session is created: the
+ * {@link SecondFactorCheck} of the calling context. Answers the challenge to
+ * return instead of a session, or `undefined` when there is no gate, the
+ * method is exempt ({@link SecondFactorExemptMethods}) or the gate does not
+ * require a second factor for this user.
  *
- * Every session-issuing sign-in in the core calls it; a host that issues a
- * session itself (a passkey sign-in, say) calls it too.
+ * It reads the gate from the context it runs in, so a host that issues a
+ * session itself (a passkey sign-in, say) runs it where the gate is
+ * provided; a host service resolves {@link resolveSecondFactorCheck} once
+ * where its layer is built instead.
  */
 export const secondFactorChallenge = (
   user: Types.User,
   method: SignInMethod,
 ): Effect.Effect<SecondFactorChallenge | undefined, Errors.AuthError> =>
-  Effect.gen(function* () {
-    const gate = yield* Effect.serviceOption(SecondFactorGate);
-    if (Option.isNone(gate)) return undefined;
-    if ((yield* SecondFactorExemptMethods).includes(method)) return undefined;
-    if (!(yield* gate.value.required(user))) return undefined;
-    return yield* gate.value.begin(user);
-  });
+  Effect.flatMap(resolveSecondFactorCheck, (check) => check(user, method));
 
 /**
  * What a gated sign-in answers: the new session and its raw token, or, when
@@ -336,17 +373,19 @@ export type SessionOrChallenge =
     };
 
 /**
- * Sign `user` in with `method`: the challenge {@link secondFactorChallenge}
- * answers when the gate requires one, else a new session.
+ * Sign `user` in with `method`: the challenge `check` (the service's
+ * {@link SecondFactorCheck}, resolved where it was built) answers when the
+ * gate requires one, else a new session.
  */
 export const sessionOrChallenge = (
   sessions: typeof SessionService.Service,
+  check: SecondFactorCheck,
   user: Types.User,
   method: SignInMethod,
   attributes?: Types.Attributes,
 ): Effect.Effect<SessionOrChallenge, Errors.AuthError | HookError> =>
   Effect.flatMap(
-    secondFactorChallenge(user, method),
+    check(user, method),
     (secondFactor): Effect.Effect<SessionOrChallenge, Errors.AuthError | HookError> =>
       secondFactor === undefined
         ? sessions.createSession(user.id, attributes)
@@ -595,6 +634,7 @@ export const make = (
     const sessionManager = yield* SessionService;
     const hooks = yield* Hooks;
     const verifyStoredPassword = yield* storedPasswordVerifier(passwordHasher);
+    const checkSecondFactor = yield* resolveSecondFactorCheck;
     const trustedDevices = Option.getOrUndefined(yield* Effect.serviceOption(TrustedDeviceStore));
     // The attributes a sign-up never stores from its input: the
     // configured server-only ones (the `UserService`'s when it is in context
@@ -818,7 +858,7 @@ export const make = (
 
           // Second factor: when a gate is present and required for this user,
           // return a challenge instead of a session.
-          const secondFactor = yield* secondFactorChallenge(user, "email-password");
+          const secondFactor = yield* checkSecondFactor(user, "email-password");
           if (secondFactor !== undefined) {
             return yield* hooks.afterSignIn({
               user,
