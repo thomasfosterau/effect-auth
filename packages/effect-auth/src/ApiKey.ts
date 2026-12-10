@@ -15,6 +15,7 @@ import * as Layer from "effect/Layer";
 import type * as Duration from "effect/Duration";
 import * as Option from "effect/Option";
 import { guardCurrentSession } from "./Impersonation.ts";
+import { guardRecentSession } from "./Reauthentication.ts";
 import { verifiedAccountGate } from "./VerifiedAccount.ts";
 import * as Arr from "effect/Array";
 import * as R from "effect/Record";
@@ -318,6 +319,7 @@ export class ApiKeyService extends Context.Service<
       | ApiKeyError
       | Errors.AuthError
       | Errors.ImpersonationForbiddenError
+      | Errors.ReauthenticationRequiredError
       | Errors.UnverifiedAccountError
     >;
 
@@ -652,6 +654,7 @@ export const make = (
         options?: ApiKeyCreateOptions,
       ) {
         yield* guardCurrentSession;
+        yield* guardRecentSession("Confirm it's you to create an API key");
         yield* requireVerifiedAccount(userId);
         const existing = yield* store.listByUserId(userId);
         if (existing.length >= maxKeysPerUser) {

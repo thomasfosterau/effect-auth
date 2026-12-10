@@ -372,6 +372,20 @@ export const ChangeEmailRequestPayload = Schema.Struct({
 });
 export type ChangeEmailRequestPayload = typeof ChangeEmailRequestPayload.Type;
 
+/**
+ * Request body for `POST /reauthentications`: a fresh proof of who the
+ * signed-in user is. An email code is one `POST /otp-challenges` (channel
+ * `email`, purpose `sign-in`) sent to the account's verified address.
+ */
+export const ReauthenticationPayload = Schema.Struct({
+  proof: Schema.Union([
+    Schema.Struct({ method: Schema.Literal("password"), password: Schema.String }),
+    Schema.Struct({ method: Schema.Literal("totp"), code: TokenInput }),
+    Schema.Struct({ method: Schema.Literal("email-otp"), code: TokenInput }),
+  ]),
+});
+export type ReauthenticationPayload = typeof ReauthenticationPayload.Type;
+
 /** Request body for confirming an email change by token. */
 export const ChangeEmailConfirmPayload = Schema.Struct({
   token: TokenInput,

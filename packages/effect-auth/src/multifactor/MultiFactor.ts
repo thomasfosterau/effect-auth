@@ -14,6 +14,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import { guardCurrentSession } from "../Impersonation.ts";
+import { stampAuthentication } from "../Reauthentication.ts";
 import { verifiedAccountGate } from "../VerifiedAccount.ts";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
@@ -392,6 +393,19 @@ export class MultiFactorService extends Context.Service<
     >;
 
     /**
+     * Check a TOTP code against the user's verified enrolment without a
+     * challenge or a session, for re-authentication
+     * (`ReauthenticationService`). It fires `beforeAuthenticate`
+     * (`second-factor`) first, so the per-account bucket bounds guesses, and
+     * spends the code's time step, so a code is accepted once whatever it
+     * was used for.
+     */
+    readonly verifyTotpCode: (
+      userId: string,
+      code: string,
+    ) => Effect.Effect<void, MultiFactorError | Errors.HashingError | Errors.AuthError | HookError>;
+
+    /**
      * Redeem a pending challenge with a backup code. The matched code is
      * removed from the record (single use) and a session is created.
      */
@@ -624,6 +638,24 @@ export const make = (
       });
 
     /**
+     * The TOTP counter `code` matches under the enrolment's sealed secret,
+     * after the gate counts the attempt; a miss fails as a wrong code.
+     */
+    const matchTotpCode = Effect.fn("MultiFactorService.matchTotpCode")(function* (
+      userId: string,
+      sealedSecret: string,
+      code: string,
+    ) {
+      yield* authenticate(userId);
+      const plainSecret = yield* sealer.open(sealedSecret, userId);
+      const matchedCounter = yield* verifyTotp(code, plainSecret, config.totp);
+      if (Option.isNone(matchedCounter)) {
+        return yield* new MultiFactorError({ message: invalidTotpCode });
+      }
+      return matchedCounter.value;
+    });
+
+    /**
      * Generate a cryptographically secure pending-challenge token
      */
     const generatePendingToken = (): Effect.Effect<string> => randomBase64UrlToken(crypto);
@@ -725,12 +757,13 @@ export const make = (
       userId: string,
       invalidCode: string,
       options: MultiFactorVerifyOptions | undefined,
+      method: "totp" | "backup-code",
     ) =>
       Effect.gen(function* () {
         yield* consumePending(pendingToken, invalidCode);
         const { session, token } = yield* sessionManager.createSession(
           userId,
-          options?.sessionAttributes,
+          stampAuthentication(options?.sessionAttributes ?? {}, [method]),
         );
         return { userId, session, token } satisfies MultiFactorVerifyResult;
       });
@@ -845,16 +878,11 @@ export const make = (
           });
         }
 
-        yield* authenticate(userId);
-        const plainSecret = yield* sealer.open(record.secret, userId);
-        const matchedCounter = yield* verifyTotp(code, plainSecret, config.totp);
-        if (Option.isNone(matchedCounter)) {
-          return yield* new MultiFactorError({ message: invalidTotpCode });
-        }
+        const matchedCounter = yield* matchTotpCode(userId, record.secret, code);
 
         // Only the enrolment the code was checked against, and only while it
         // is unverified: a concurrent re-enable or confirmation wins.
-        const confirmed = yield* store.confirm(userId, record.secret, matchedCounter.value);
+        const confirmed = yield* store.confirm(userId, record.secret, matchedCounter);
         if (!confirmed) return yield* new MultiFactorError({ message: invalidTotpCode });
         return yield* notifyAfter(hooks.afterMultiFactorChange, {
           userId,
@@ -953,9 +981,32 @@ export const make = (
               });
             }
 
-            return yield* redeemPending(pendingToken, pending.userId, invalidTotpCode, options);
+            return yield* redeemPending(
+              pendingToken,
+              pending.userId,
+              invalidTotpCode,
+              options,
+              "totp",
+            );
           }).pipe(reportFailure, observeVerification("totp")),
       ),
+
+      verifyTotpCode: Effect.fn("MultiFactorService.verifyTotpCode")(function* (
+        userId: string,
+        code: string,
+      ) {
+        const record = yield* getVerifiedRecord(userId);
+        const counter = yield* matchTotpCode(userId, record.secret, code);
+        // The time step is spent as a redemption spends it, so a code that
+        // re-authenticated never signs in, nor the reverse.
+        const fresh = record.lastUsedCounter === undefined || counter > record.lastUsedCounter;
+        if (!fresh || !(yield* store.useTotpCounter(userId, counter))) {
+          return yield* new MultiFactorError({
+            message: "Multi-factor code has already been used",
+          });
+        }
+        return yield* Effect.void;
+      }, reportFailure),
 
       verifyBackupCode: Effect.fn("MultiFactorService.verifyBackupCode")(
         (pendingToken: string, code: string, options?: MultiFactorVerifyOptions) =>
@@ -992,7 +1043,13 @@ export const make = (
               return yield* new MultiFactorError({ message: invalidBackupCode });
             }
 
-            return yield* redeemPending(pendingToken, pending.userId, invalidBackupCode, options);
+            return yield* redeemPending(
+              pendingToken,
+              pending.userId,
+              invalidBackupCode,
+              options,
+              "backup-code",
+            );
           }).pipe(reportFailure, observeVerification("backup-code")),
       ),
 

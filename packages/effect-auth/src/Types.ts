@@ -114,6 +114,20 @@ export const isImpersonationSession = (session: Session): boolean =>
  */
 export const CREDENTIAL_CLASS_ATTRIBUTE = "credentialClass";
 
+/**
+ * The session attribute recording when its holder last proved who they are,
+ * in epoch milliseconds: written by `ReauthenticationService.reauthenticate`.
+ * Absent means the session's creation, a sign-in (`Reauthentication`).
+ */
+export const AUTHENTICATED_AT_ATTRIBUTE = "authenticatedAt";
+
+/**
+ * The session attribute listing how its holder last proved who they are
+ * (`Reauthentication.AuthenticationMethod`s), written by the sign-in that
+ * issued it and by each re-authentication.
+ */
+export const AUTHENTICATION_METHODS_ATTRIBUTE = "authenticationMethods";
+
 /** The session attribute a device grant's client and scopes are recorded under. */
 export const DEVICE_GRANT_ATTRIBUTE = "deviceGrant";
 
@@ -132,9 +146,12 @@ export const IMPERSONATOR_SESSION_ATTRIBUTE = "impersonatorSessionId";
 /**
  * The session attributes fixed when the session is issued, which
  * `SessionService.setSessionAttributes` keeps whatever it is given: the
- * credential class, the device grant and the impersonation marks.
+ * credential class, the device grant, the impersonation marks and the last
+ * proof of identity (`Reauthentication`).
  */
 export const SESSION_ISSUANCE_ATTRIBUTES: ReadonlyArray<string> = [
+  AUTHENTICATED_AT_ATTRIBUTE,
+  AUTHENTICATION_METHODS_ATTRIBUTE,
   CREDENTIAL_CLASS_ATTRIBUTE,
   DEVICE_GRANT_ATTRIBUTE,
   IMPERSONATED_BY_ATTRIBUTE,

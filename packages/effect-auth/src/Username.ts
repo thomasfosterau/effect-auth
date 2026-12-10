@@ -10,6 +10,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { guardCurrentSession } from "./Impersonation.ts";
+import { stampAuthentication } from "./Reauthentication.ts";
 import * as Option from "effect/Option";
 import * as Arr from "effect/Array";
 import * as Errors from "./Errors.ts";
@@ -326,7 +327,7 @@ const make = (
 
         const { session, token } = yield* sessionManager.createSession(
           user.id,
-          input.sessionAttributes,
+          stampAuthentication(input.sessionAttributes ?? {}, ["password"]),
         );
         return yield* hooks.afterSignIn({
           user,

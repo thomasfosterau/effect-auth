@@ -546,6 +546,13 @@ export const EmailChangeRedemptionDocument = writeDocument(
 );
 export type EmailChangeRedemptionDocument = typeof EmailChangeRedemptionDocument.Type;
 
+/** The body of `POST /reauthentications`: the proof. */
+export const ReauthenticationDocument = writeDocument(
+  "reauthentications",
+  S.ReauthenticationPayload,
+);
+export type ReauthenticationDocument = typeof ReauthenticationDocument.Type;
+
 /** The body of `POST /account-deletions`: a request, with nothing to say. */
 export const AccountDeletionDocument = Schema.Struct({
   data: Schema.Struct({ type: Schema.Literal("account-deletions") }),
@@ -654,6 +661,29 @@ export const emailChangesGroup = Group.make(
     payload: jsonApiPayload(EmailChangeRedemptionDocument),
     success: HttpApiSchema.NoContent,
     error: accountErrors,
+  })
+    .middleware(Middleware.ContentNegotiation)
+    .middleware(Middleware.SchemaErrors),
+);
+
+/**
+ * `reauthentications`: the signed-in user proves who they are again, so the
+ * session may make a sensitive change for the next few minutes (ADR-0026).
+ *
+ * - `POST /reauthentications`: a password, a TOTP code or an email code;
+ *   `204`, the session's `authenticatedAt` moved to now. A wrong proof, or
+ *   one the account cannot give, `400` (`INVALID_CREDENTIALS`); an
+ *   impersonation or a device grant's session `403`.
+ *
+ * The routes it unlocks answer `403` (`REAUTHENTICATION_REQUIRED`) until
+ * then. `404` when re-authentication is not configured.
+ */
+export const reauthenticationsGroup = Group.make(
+  "reauthentications",
+  HttpApiEndpoint.post("create", "/reauthentications", {
+    payload: jsonApiPayload(ReauthenticationDocument),
+    success: HttpApiSchema.NoContent,
+    error: reauthenticatedErrors,
   })
     .middleware(Middleware.ContentNegotiation)
     .middleware(Middleware.SchemaErrors),
@@ -1445,7 +1475,7 @@ export const CurrentApiKeyDocument = Document.DataDocument(R.ApiKey, {
  * - `POST /api-keys`: mint one; `201` with the key and, in `meta.key`, the
  *   plaintext key, shown this once. Minting needs an interactive session
  *   (the class the session was issued with, whichever header carries its
- *   token) signed in within the last five minutes, else `403`
+ *   token) signed in or re-authenticated within the last five minutes, else `403`
  *   (`REAUTHENTICATION_REQUIRED`). A machine-issued session gets `403` unless
  *   its device grant carries `API_KEY_CREATE_SCOPE`.
  * - `PATCH /api-keys/:id`: change its `name`, `enabled`, `expiresAt`,
@@ -2011,6 +2041,7 @@ export const AuthApi = HttpApi.make("AuthApi")
   .add(passwordResetsGroup)
   .add(googleOneTapNoncesGroup)
   .add(emailChangesGroup)
+  .add(reauthenticationsGroup)
   .add(accountDeletionsGroup)
   .add(multiFactorEnrollmentsGroup)
   .add(backupCodeSetsGroup)

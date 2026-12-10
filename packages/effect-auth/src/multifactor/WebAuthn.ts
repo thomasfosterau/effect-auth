@@ -10,6 +10,7 @@ import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Option from "effect/Option";
 import { guardCurrentSession } from "../Impersonation.ts";
+import { guardRecentSession } from "../Reauthentication.ts";
 import { verifiedAccountGate } from "../VerifiedAccount.ts";
 import * as Arr from "effect/Array";
 import * as Schema from "effect/Schema";
@@ -680,6 +681,7 @@ export const make = (
       generateRegistrationChallenge: Effect.fn("WebAuthnService.generateRegistrationChallenge")(
         function* (user: WebAuthnUser) {
           yield* guardCurrentSession;
+          yield* guardRecentSession("Confirm it's you to change your passkeys");
           yield* requireVerifiedAccount(user.id);
           // Generate random challenge (32 bytes = 256 bits)
           const challenge: Uint8Array = yield* generateChallenge();
@@ -726,6 +728,7 @@ export const make = (
         (userId: string, challenge: Uint8Array, response: RegistrationResponse) =>
           Effect.gen(function* () {
             yield* guardCurrentSession;
+            yield* guardRecentSession("Confirm it's you to change your passkeys");
             const storedChallenge = yield* liveChallenge(challenge, "registration");
 
             // The credential is filed under the signed-in user the host passes,
@@ -882,6 +885,7 @@ export const make = (
         credentialId: string,
       ) {
         yield* guardCurrentSession;
+        yield* guardRecentSession("Confirm it's you to change your passkeys");
         const foundCredential = yield* credentialStore.get(credentialId);
         if (Option.isNone(foundCredential)) {
           return yield* new Errors.CredentialNotFoundError({
@@ -940,7 +944,10 @@ export class WebAuthnService extends Context.Service<
       user: WebAuthnUser,
     ) => Effect.Effect<
       RegistrationChallenge,
-      Errors.AuthError | Errors.ImpersonationForbiddenError | Errors.UnverifiedAccountError
+      | Errors.AuthError
+      | Errors.ImpersonationForbiddenError
+      | Errors.ReauthenticationRequiredError
+      | Errors.UnverifiedAccountError
     >;
 
     /**
@@ -961,6 +968,7 @@ export class WebAuthnService extends Context.Service<
       | Errors.ChallengeExpiredError
       | Errors.AuthError
       | Errors.ImpersonationForbiddenError
+      | Errors.ReauthenticationRequiredError
     >;
 
     /**
@@ -1009,7 +1017,10 @@ export class WebAuthnService extends Context.Service<
       credentialId: string,
     ) => Effect.Effect<
       void,
-      Errors.CredentialNotFoundError | Errors.AuthError | Errors.ImpersonationForbiddenError
+      | Errors.CredentialNotFoundError
+      | Errors.AuthError
+      | Errors.ImpersonationForbiddenError
+      | Errors.ReauthenticationRequiredError
     >;
 
     /** Rename a passkey; fails if the credential does not belong to `userId` */

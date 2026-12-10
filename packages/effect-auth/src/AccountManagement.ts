@@ -10,6 +10,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { guardCurrentSession } from "./Impersonation.ts";
+import { isRecent } from "./Reauthentication.ts";
 import * as Option from "effect/Option";
 import * as Arr from "effect/Array";
 import { type Digest, SecureRandom } from "effect/crypto";
@@ -21,7 +22,6 @@ import { storedPasswordVerifier } from "./password/DecoyVerify.ts";
 import * as Errors from "./Errors.ts";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
 import { randomBase64UrlToken } from "./RandomToken.ts";
-import { isImpersonationSession, sessionCredentialClass } from "./Types.ts";
 import type * as Types from "./Types.ts";
 import { UserServiceStore, userOrNotFound } from "./User.ts";
 import { SessionService } from "./SessionService.ts";
@@ -142,7 +142,7 @@ export interface EmailChangeReauthentication {
   /**
    * The session the request arrives on. For an account without a password it
    * must be the user's own interactive session (not a device grant's),
-   * created within `reauthenticationMaxAge`, and not an impersonation.
+   * whose last proof (a sign-in or `ReauthenticationService.reauthenticate`) is within `reauthenticationMaxAge`, and not an impersonation.
    */
   readonly session?: Types.Session;
 }
@@ -168,9 +168,10 @@ export class AccountManagementService extends Context.Service<
      *   `ReauthenticationRequiredError` when it is missing);
      * - an account without one (passwordless: magic link, one-time codes,
      *   passkeys, OAuth) gives the session it is signed in on, which must have
-     *   been created within `reauthenticationMaxAge` (default 5 minutes), by
-     *   an interactive sign-in (not a device grant) and not by impersonation, else `ReauthenticationRequiredError`: the user
-     *   signs in again, through whatever method they have, and retries. When
+     *   proved its holder within `reauthenticationMaxAge` (default 5 minutes),
+     *   by a sign-in or a re-authentication, be interactive (not a device
+     *   grant) and not an impersonation, else `ReauthenticationRequiredError`:
+     *   the user re-authenticates (`POST /reauthentications`) and retries. When
      *   the account is enrolled in a second factor, that sign-in passed it.
      *
      * Then it notifies the current address (`sendEmailChangeNotice`), runs
@@ -390,9 +391,7 @@ const make = (
       if (
         session === undefined ||
         session.userId !== userId ||
-        isImpersonationSession(session) ||
-        sessionCredentialClass(session) !== "interactive" ||
-        now - session.createdAt.getTime() > reauthenticationMaxAge
+        !isRecent(session, now, { maxAge: reauthenticationMaxAge })
       ) {
         return yield* new Errors.ReauthenticationRequiredError({
           message: "Sign in again to change your email address",

@@ -56,6 +56,7 @@ const EXPECTED_PATHS = [
   "/users/me/password",
   "/email-changes",
   "/email-changes/redemptions",
+  "/reauthentications",
   "/account-deletions",
   "/account-deletions/redemptions",
   "/multi-factor-enrollments",

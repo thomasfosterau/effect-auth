@@ -11,6 +11,7 @@ import EmailOtpForm from "./EmailOtpForm.svelte";
 import MagicLinkForm from "./MagicLinkForm.svelte";
 import PasswordResetConfirmForm from "./PasswordResetConfirmForm.svelte";
 import PasswordResetRequestForm from "./PasswordResetRequestForm.svelte";
+import ReauthenticateForm from "./ReauthenticateForm.svelte";
 import SignInForm from "./SignInForm.svelte";
 import SignUpForm from "./SignUpForm.svelte";
 import type { AuthSuccess, SecondFactorChallenge, StatusResponse } from "./internal.ts";
@@ -571,5 +572,59 @@ describe("every bundled form", () => {
   ] as const)("%s posts, so a native submit never reaches the URL", (_name, Form) => {
     const { container } = render(Form, { props: { client: stub({}), token: "t" } });
     expect(formOf(container).method).toBe("post");
+  });
+});
+
+describe("ReauthenticateForm", () => {
+  it("proves the current password and fires onSuccess", async () => {
+    const calls: unknown[] = [];
+    const seen: StatusResponse[] = [];
+    const client = stub({
+      reauthenticate: (payload) => {
+        calls.push(payload);
+        return Promise.resolve(ok);
+      },
+    });
+    const { container } = render(ReauthenticateForm, {
+      props: { onSuccess: (result: StatusResponse) => seen.push(result) },
+      context: withClient(client),
+    });
+
+    expect(inputLabelled("Current password").autocomplete).toBe("current-password");
+    await type("Current password", PW);
+    await fireEvent.submit(formOf(container));
+
+    await waitFor(() => expect(calls).toEqual([{ proof: { method: "password", password: PW } }]));
+    expect(seen).toEqual([ok]);
+  });
+
+  it('asks for a one-time code under method="totp"', async () => {
+    const calls: unknown[] = [];
+    const client = stub({
+      reauthenticate: (payload) => {
+        calls.push(payload);
+        return Promise.resolve(ok);
+      },
+    });
+    const { container } = render(ReauthenticateForm, {
+      props: { method: "totp" },
+      context: withClient(client),
+    });
+
+    expect(inputLabelled("Code").autocomplete).toBe("one-time-code");
+    await type("Code", "123456");
+    await fireEvent.submit(formOf(container));
+    await waitFor(() => expect(calls).toEqual([{ proof: { method: "totp", code: "123456" } }]));
+  });
+
+  it('reports a wrong proof through role="alert"', async () => {
+    const { container } = render(ReauthenticateForm, {
+      props: {
+        client: stub({ reauthenticate: () => Promise.reject(new Error("Invalid credentials")) }),
+      },
+    });
+
+    await fireEvent.submit(formOf(container));
+    expect((await screen.findByRole("alert")).textContent).toBe("Invalid credentials");
   });
 });

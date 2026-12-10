@@ -363,7 +363,10 @@ describe("EmailOtpService", () => {
       { type: "email", value: "fresh@example.com", verified: true, verifiedAt: expect.any(Date) },
     ]);
     expect(result.session?.userId).toBe(result.user.id);
-    expect(result.session?.attributes).toEqual({ device: "test" });
+    expect(result.session?.attributes).toEqual({
+      device: "test",
+      authenticationMethods: ["email-otp"],
+    });
     expect(MutableHashMap.size(sessions)).toBe(1);
     // One-time use: record consumed.
     expect(MutableHashMap.size(otpRecords)).toBe(0);

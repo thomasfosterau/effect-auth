@@ -20,7 +20,7 @@
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Errors from "./Errors.ts";
-import { CurrentSession, MaybeCurrentSession } from "./SessionContext.ts";
+import { sessionInContext } from "./SessionContext.ts";
 import { isImpersonationSession } from "./Types.ts";
 import type * as Types from "./Types.ts";
 
@@ -71,14 +71,6 @@ export const assertNotImpersonating = (
  */
 export const guardCurrentSession: Effect.Effect<void, Errors.ImpersonationForbiddenError> =
   Effect.flatMap(
-    Effect.all([Effect.serviceOption(CurrentSession), Effect.serviceOption(MaybeCurrentSession)], {
-      concurrency: 1,
-    }),
-    ([current, maybe]) =>
-      Option.match(
-        Option.orElse(current, () =>
-          Option.map(Option.flatten(maybe), (resolved) => resolved.session),
-        ),
-        { onNone: () => Effect.void, onSome: assertNotImpersonating },
-      ),
+    sessionInContext,
+    Option.match({ onNone: () => Effect.void, onSome: assertNotImpersonating }),
   );

@@ -14,6 +14,7 @@ import * as Formatter from "effect/Formatter";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import { guardCurrentSession } from "../Impersonation.ts";
+import { guardRecentSession } from "../Reauthentication.ts";
 import { verifiedAccountGate } from "../VerifiedAccount.ts";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
@@ -53,6 +54,7 @@ import {
   OAuthLastCredentialError,
   OAuthEmailMismatchError,
   ImpersonationForbiddenError,
+  ReauthenticationRequiredError,
   UnverifiedAccountError,
   UserNotFoundError,
 } from "../Errors.ts";
@@ -1155,6 +1157,7 @@ export class OAuthService extends Context.Service<
       | OAuthEmailMismatchError
       | UserNotFoundError
       | ImpersonationForbiddenError
+      | ReauthenticationRequiredError
       | UnverifiedAccountError
     >;
 
@@ -1164,7 +1167,11 @@ export class OAuthService extends Context.Service<
       options?: { readonly allowUnlinkingAll?: boolean },
     ) => Effect.Effect<
       void,
-      AuthError | OAuthAccountNotFoundError | OAuthLastCredentialError | ImpersonationForbiddenError
+      | AuthError
+      | OAuthAccountNotFoundError
+      | OAuthLastCredentialError
+      | ImpersonationForbiddenError
+      | ReauthenticationRequiredError
     >;
 
     readonly refreshAccessToken: (
@@ -1816,6 +1823,7 @@ export const make = (
         const stateEntry = yield* consumeState(state);
         // A refused impersonation still spends the state.
         yield* guardCurrentSession;
+        yield* guardRecentSession("Confirm it's you to change your linked accounts");
         // Only a state this user started for a link links: a sign-in state,
         // or one minted by someone else, would attach their provider account.
         yield* requireIntent(stateEntry, userId);
@@ -1912,6 +1920,7 @@ export const make = (
         opts?: { readonly allowUnlinkingAll?: boolean },
       ) {
         yield* guardCurrentSession;
+        yield* guardRecentSession("Confirm it's you to change your linked accounts");
         const accounts = yield* accountStore.getByUserId(userId);
         const account = accounts.find((a) => a.provider === providerName);
 
