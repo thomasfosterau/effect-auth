@@ -219,6 +219,7 @@ export const make = (
     const digestToken = yield* tokenHasher;
     const store = hashedStore(yield* OtpSecondFactorStore, digestToken);
     const hashOtp = yield* RootSecret.pepperHasher;
+    const otpMatches = yield* RootSecret.pepperMatcher;
     const sessionManager = yield* SessionService;
     const hooks = yield* Hooks;
     const reportFailure = reportAuthenticationFailure(hooks);
@@ -296,7 +297,7 @@ export const make = (
           return yield* new OtpSecondFactorError({ message: "Too many attempts" });
         }
 
-        if (!constantTimeHashEqual(record.otpHash, yield* hashOtp(otp))) {
+        if (!(yield* otpMatches(otp, record.otpHash))) {
           if (attempts >= maxAttempts) {
             yield* store.delete(pendingToken);
             return yield* new OtpSecondFactorError({ message: "Too many attempts" });

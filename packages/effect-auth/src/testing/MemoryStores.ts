@@ -523,16 +523,22 @@ export const memoryRateLimitStore = (
 });
 
 /**
- * `JwtKeyStore` over an array: the most recently created key is active, and
- * every key stays listed for verification.
+ * `JwtKeyStore` over an array: the most recently created key that is not
+ * retired is active, and every key stays listed for verification.
  *
  * @since 0.1.0
  * @category constructors
  */
 export const memoryJwtKeyStore = (keys: Array<JwtKeyPair> = []): typeof JwtKeyStore.Service => ({
-  getActive: Effect.sync(() => Arr.last(keys)),
+  getActive: Effect.sync(() => Arr.findLast(keys, (pair) => pair.retiredAt === undefined)),
   create: (pair) => Effect.sync(() => (keys.push(pair), pair)),
   list: Effect.sync(() => [...keys]),
+  retire: (id, retiredAt) =>
+    Effect.sync(() => {
+      const index = keys.findIndex((pair) => pair.id === id);
+      const pair = keys[index];
+      if (pair !== undefined && pair.retiredAt === undefined) keys[index] = { ...pair, retiredAt };
+    }),
 });
 
 // ---------------------------------------------------------------------------

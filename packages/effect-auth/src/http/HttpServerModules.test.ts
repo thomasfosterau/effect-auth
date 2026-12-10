@@ -1,4 +1,4 @@
-import { memoryUserUpdates } from "../testing/MemoryStores.ts";
+import { memoryJwtKeyStore, memoryUserUpdates } from "../testing/MemoryStores.ts";
 import { sha256Hex } from "../testing/Sha256.ts";
 import { testRootSecretLayer } from "../testing/RootSecret.ts";
 import { API_KEY_CREATE_SCOPE } from "../DeviceAuthorization.ts";
@@ -333,11 +333,7 @@ const makeFixture = (
 
   const apiKeyStore = memoryApiKeyStore(apiKeys);
 
-  const jwtKeyStore = {
-    getActive: Effect.sync(() => Arr.head(jwtKeys)),
-    create: (pair: JwtKeyPair) => Effect.sync(() => (jwtKeys.push(pair), pair)),
-    list: Effect.succeed(jwtKeys),
-  };
+  const jwtKeyStore = memoryJwtKeyStore(jwtKeys);
 
   // In-memory RateLimitStore: ApiKeyService resolves RateLimiter at construction
   // time even though these tests never exercise rate-limited paths.

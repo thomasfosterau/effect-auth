@@ -7,6 +7,7 @@
  * @module jwt
  */
 
+import * as Arr from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
@@ -74,6 +75,12 @@ export interface JwtKeyPair {
   /** The private key, encrypted at rest; never plaintext for keys this library writes */
   readonly privateKey: string;
   readonly createdAt: number;
+  /**
+   * Unix ms time the key stopped signing ({@link JwtService.rotateKey}). It
+   * still verifies, and stays in the JWKS, until a token it signed last has
+   * expired: `retiredAt` plus the service's `expiresIn` and clock-skew leeway.
+   */
+  readonly retiredAt?: number;
 }
 
 /**
@@ -93,11 +100,19 @@ export interface GeneratedJwtKeyPair {
 export class JwtKeyStore extends Context.Service<
   JwtKeyStore,
   {
-    /** The key pair new tokens should be signed with, or null when none exists */
+    /**
+     * The key pair new tokens should be signed with: the most recently
+     * created one that is not retired, or `None` when there is none.
+     */
     readonly getActive: Effect.Effect<Option.Option<JwtKeyPair>, Errors.AuthError>;
     readonly create: (pair: JwtKeyPair) => Effect.Effect<JwtKeyPair, Errors.AuthError>;
-    /** Every known key pair (verification matches tokens by `kid`) */
+    /** Every known key pair, retired ones included (verification matches tokens by `kid`) */
     readonly list: Effect.Effect<readonly JwtKeyPair[], Errors.AuthError>;
+    /**
+     * Record that the key `id` stopped signing at `retiredAt`. A key already
+     * retired keeps its earlier time; an unknown id changes nothing.
+     */
+    readonly retire: (id: string, retiredAt: number) => Effect.Effect<void, Errors.AuthError>;
   }
 >()("@effect-auth/JwtKeyStore") {}
 
@@ -221,11 +236,23 @@ export class JwtService extends Context.Service<
     ) => Effect.Effect<Types.JsonObject, JwtError | Errors.AuthError>;
 
     /**
-     * The JWKS document containing every stored public key (with `kid`,
-     * `alg`, and `use: "sig"`) and no private material. Serve this at
-     * `/.well-known/jwks.json`.
+     * The JWKS document containing every public key that still verifies
+     * (with `kid`, `alg`, and `use: "sig"`) and no private material: the
+     * active key and each retired key until the tokens it signed have
+     * expired. Serve this at `/.well-known/jwks.json`.
      */
     readonly getJwks: Effect.Effect<Jwks, Errors.AuthError>;
+
+    /**
+     * Start signing with a new key: generate and store one (with the
+     * configured algorithm), which becomes the active key, then retire the
+     * key that was active. The retired key keeps verifying until the tokens
+     * it signed have expired, then leaves the JWKS. A verifier that caches
+     * the JWKS refetches it on a `kid` it does not know
+     * ({@link RemoteJwksVerifier} does), so tokens from the new key verify at
+     * once.
+     */
+    readonly rotateKey: Effect.Effect<JwtKeyPair, JwtError | Errors.AuthError>;
   }
 >()("@effect-auth/JwtService") {
   /**
@@ -409,6 +436,15 @@ export const make = (
         jweKey,
       ),
     );
+    // A private key stored before a rotation of the root secret opens under
+    // the previous secret's key; an override secret has no previous ones.
+    const previousKeys = yield* Effect.cached(
+      encryption === undefined && rootSecret.previousKeys !== undefined
+        ? Effect.flatMap(rootSecret.previousKeys("jwt-private-key"), (keys) =>
+            Effect.forEach(keys, jweKey, { concurrency: "unbounded" }),
+          )
+        : Effect.succeed([]),
+    );
     const context = yield* Effect.context<
       Aead.Aead | Kdf.Kdf | SecureRandom.SecureRandom | Signature.Signature
     >();
@@ -431,7 +467,11 @@ export const make = (
     const openPrivate = (pair: JwtKeyPair): Effect.Effect<string, JwtError> =>
       Effect.gen(function* () {
         if (cipher === undefined && isCompactJwe(pair.privateKey)) {
-          const opened = yield* Jwe.decrypt(pair.privateKey, yield* key);
+          // A key that did not seal it fails authentication, so the first to open it is the one.
+          const keys = [yield* key, ...(yield* previousKeys)];
+          const opened = yield* Effect.firstSuccessOf(
+            keys.map((k) => Jwe.decrypt(pair.privateKey, k)),
+          );
           // The protected header is authenticated: a JWE moved to another key id is refused.
           if (opened.protectedHeader.kid !== pair.id) {
             return yield* new JwtError({ message: "The private key belongs to another key id" });
@@ -465,6 +505,33 @@ export const make = (
           ),
       });
 
+    /** Generate a key pair and store it, its private key sealed. */
+    const createKey = Effect.fn("JwtService.createKey")(function* (): Effect.fn.Return<
+      JwtKeyPair,
+      JwtError | Errors.AuthError
+    > {
+      const generated = yield* generateKeyPair(algorithm).pipe(Effect.provideContext(context));
+      return yield* store.create({
+        id: generated.id,
+        algorithm: generated.algorithm,
+        publicKey: generated.publicKey,
+        privateKey: yield* sealPrivate(generated),
+        createdAt: generated.createdAt,
+      });
+    });
+
+    /**
+     * The stored keys that still verify at `now`: every key not retired, and
+     * each retired one until a token it signed when it retired has expired.
+     */
+    const verifyingKeys = Effect.fn("JwtService.verifyingKeys")(function* () {
+      const now = yield* Clock.currentTimeMillis;
+      return Arr.filter(
+        yield* store.list,
+        (pair) => pair.retiredAt === undefined || now <= pair.retiredAt + expiresIn + leewayMs,
+      );
+    });
+
     // Ref holding an in-progress key-creation Deferred; null when idle.
     // Prevents duplicate active keys when concurrent fibers both call sign()
     // before any key exists (both see getActive → None).
@@ -495,16 +562,7 @@ export const make = (
         }
 
         // Leader: generate and persist the key
-        const pair = yield* Effect.gen(function* () {
-          const generated = yield* generateKeyPair(algorithm).pipe(Effect.provideContext(context));
-          return yield* store.create({
-            id: generated.id,
-            algorithm: generated.algorithm,
-            publicKey: generated.publicKey,
-            privateKey: yield* sealPrivate(generated),
-            createdAt: generated.createdAt,
-          });
-        }).pipe(
+        const pair = yield* createKey().pipe(
           Effect.onError((cause) =>
             Effect.gen(function* () {
               yield* Deferred.failCause(deferred, cause);
@@ -571,7 +629,7 @@ export const make = (
 
       verify: Effect.fn("JwtService.verify")((token: string) =>
         Effect.gen(function* () {
-          const keySet = yield* JoseJwks.makeLocal(keySetOf(yield* store.list));
+          const keySet = yield* JoseJwks.makeLocal(keySetOf(yield* verifyingKeys()));
           const verified = yield* JoseJwt.verifyWithKeySet(Claims, token, {
             typ: ACCESS_TOKEN_TYPE,
             algorithms: ["ES256", "EdDSA"],
@@ -592,9 +650,16 @@ export const make = (
         ),
       ),
 
-      getJwks: Effect.gen(function* () {
-        return keySetOf(yield* store.list);
-      }).pipe(Effect.withSpan("JwtService.getJwks")),
+      getJwks: Effect.map(verifyingKeys(), keySetOf).pipe(Effect.withSpan("JwtService.getJwks")),
+
+      rotateKey: Effect.gen(function* () {
+        const previous = yield* store.getActive;
+        const pair = yield* createKey();
+        if (Option.isSome(previous) && previous.value.id !== pair.id) {
+          yield* store.retire(previous.value.id, yield* Clock.currentTimeMillis);
+        }
+        return pair;
+      }).pipe(Effect.withSpan("JwtService.rotateKey")),
     };
   });
 

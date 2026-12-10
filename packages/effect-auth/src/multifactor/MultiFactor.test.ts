@@ -12,6 +12,8 @@ import * as Option from "effect/Option";
 import { type AuthenticateAttempt, Hooks } from "../Hooks.ts";
 import { authenticateGate } from "../testing/AuthenticateGate.ts";
 import { testCryptoContext, testPepper } from "../testing/TestCrypto.ts";
+import { testRootSecret } from "../testing/RootSecret.ts";
+import { RootSecret } from "../RootSecret.ts";
 import { SessionService, make as makeSessionService } from "../SessionService.ts";
 import { SessionStore } from "../SessionStore.ts";
 import { UserStore } from "../UserStore.ts";
@@ -758,6 +760,52 @@ describe("MultiFactorService", () => {
     expect(
       Option.getOrUndefined(MutableHashMap.get(multiFactorRecords, "user-2fa-cap2"))?.backupCodes,
     ).toHaveLength(9);
+  });
+
+  it("opens the TOTP secret and redeems backup codes enrolled before a root-secret rotation", async () => {
+    const testContext = await makeTestContext();
+    await seedUser("user-2fa-rotated", "rotated@example.com", "correct-password");
+    const config = { issuer: "TestApp", skipVerificationOnEnable: true };
+    const rotated = "fedcba9876543210".repeat(4);
+
+    await Effect.runPromise(
+      Effect.provide(
+        Effect.gen(function* () {
+          const before = yield* MultiFactor.make(config);
+          const { secret, backupCodes } = yield* before.enable(
+            "user-2fa-rotated",
+            "correct-password",
+          );
+
+          // Without the old secret listed, nothing enrolled under it works.
+          const forgotten = yield* MultiFactor.make(config).pipe(
+            Effect.provide(RootSecret.layer(rotated)),
+          );
+          const refused = yield* Effect.result(
+            forgotten.verifyBackupCode(
+              (yield* forgotten.beginChallenge("user-2fa-rotated")).token,
+              backupCodes[0] ?? "",
+            ),
+          );
+          assert(Result.isFailure(refused));
+
+          const after = yield* MultiFactor.make(config).pipe(
+            Effect.provide(RootSecret.layer(rotated, { previous: [testRootSecret] })),
+          );
+          const redeemed = yield* after.verifyBackupCode(
+            (yield* after.beginChallenge("user-2fa-rotated")).token,
+            backupCodes[0] ?? "",
+          );
+          expect(redeemed.userId).toBe("user-2fa-rotated");
+          const signedIn = yield* after.verifyTotp(
+            (yield* after.beginChallenge("user-2fa-rotated")).token,
+            yield* generateTotp(secret),
+          );
+          expect(signedIn.userId).toBe("user-2fa-rotated");
+        }),
+        testContext,
+      ).pipe(Effect.provide(Hooks.Default)),
+    );
   });
 
   it("should accept a backup code only once", async () => {

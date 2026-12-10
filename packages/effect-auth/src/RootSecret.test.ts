@@ -11,11 +11,14 @@ import * as Cipher from "./Cipher.ts";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
 import {
   MIN_ROOT_SECRET_BYTES,
+  pepperCandidates,
   pepperHasher,
+  pepperMatcher,
   pkceVerifier,
   type Encryption,
   type Purpose,
   RootSecret,
+  type RootSecretError,
   sealerFor,
 } from "./RootSecret.ts";
 import { testRootSecret } from "./testing/RootSecret.ts";
@@ -204,5 +207,117 @@ describe("sealerFor with allowLegacyPlaintext: false", () => {
       ),
     );
     expect(await openStrict(legacy, { secret: Redacted.make(secret) })).toBe("JBSWY3DPEHPK3PXP");
+  });
+});
+
+const runUnder = <A, E>(
+  layer: Layer.Layer<RootSecret, RootSecretError>,
+  effect: Effect.Effect<A, E, PlatformCrypto.Services | RootSecret>,
+) =>
+  Effect.runPromise(
+    effect.pipe(Effect.provide(Layer.merge(PlatformCrypto.layer, Layer.orDie(layer)))),
+  );
+
+describe("rotation", () => {
+  const rotated = "fedcba9876543210".repeat(4);
+  const current = RootSecret.layer(rotated, { previous: [testRootSecret] });
+  const forgotten = RootSecret.layer(rotated);
+
+  it("refuses a weak previous secret", async () => {
+    const exit = await Effect.runPromiseExit(
+      Effect.provide(
+        RootSecret.use(Effect.succeed),
+        RootSecret.layer(rotated, { previous: ["x".repeat(64)] }),
+      ),
+    );
+    assert(Exit.isFailure(exit));
+    expect(String(exit.cause)).toMatch(/AUTH_SECRET_PREVIOUS/);
+  });
+
+  it("reads the previous secrets from AUTH_SECRET_PREVIOUS, newest first", async () => {
+    const older = "00112233445566778899aabbccddeeff".repeat(2);
+    const exit = await Effect.runPromiseExit(
+      RootSecret.use((root) => root.previousKeys?.("otp-pepper") ?? Effect.succeed([])).pipe(
+        Effect.provide(
+          RootSecret.layerConfig.pipe(
+            Layer.provide(
+              ConfigProvider.layer(
+                ConfigProvider.fromEnv({
+                  env: {
+                    AUTH_SECRET: rotated,
+                    AUTH_SECRET_PREVIOUS: `${testRootSecret}, ${older}`,
+                  },
+                }),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    assert(Exit.isSuccess(exit));
+    expect(exit.value).toEqual([testKey("otp-pepper"), await keyOf(older, "otp-pepper")]);
+    const empty = await Effect.runPromiseExit(
+      RootSecret.use(Effect.succeed).pipe(
+        Effect.provide(
+          RootSecret.layerConfig.pipe(
+            Layer.provide(
+              ConfigProvider.layer(
+                ConfigProvider.fromEnv({
+                  env: { AUTH_SECRET: rotated, AUTH_SECRET_PREVIOUS: " " },
+                }),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(Exit.isFailure(empty)).toBe(true);
+  });
+
+  it("opens a value sealed under a previous secret, and seals only under the current one", async () => {
+    const sealed = await seal("totp-secret", "JBSWY3DPEHPK3PXP", "user-1");
+    const openUnder = (
+      layer: Layer.Layer<RootSecret, RootSecretError>,
+      stored: string,
+      row = "user-1",
+    ) =>
+      runUnder(
+        layer,
+        Effect.flatMap(sealerFor("totp-secret"), (sealer) => sealer.open(stored, row)),
+      );
+    expect(await openUnder(current, sealed)).toBe("JBSWY3DPEHPK3PXP");
+    await expect(openUnder(current, sealed, "user-2")).rejects.toThrow(/Decryption failed/);
+    await expect(openUnder(forgotten, sealed)).rejects.toThrow(/Decryption failed/);
+
+    const resealed = await runUnder(
+      current,
+      Effect.flatMap(sealerFor("totp-secret"), (sealer) =>
+        sealer.seal("JBSWY3DPEHPK3PXP", "user-1"),
+      ),
+    );
+    expect(await openUnder(forgotten, resealed)).toBe("JBSWY3DPEHPK3PXP");
+    await expect(open("totp-secret", resealed, "user-1")).rejects.toThrow(/Decryption failed/);
+  });
+
+  it("matches a code peppered under a previous secret only while it is listed", async () => {
+    const stored = testPepper("123456");
+    const matches = (layer: Layer.Layer<RootSecret, RootSecretError>, code: string) =>
+      runUnder(
+        layer,
+        Effect.flatMap(pepperMatcher, (match) => match(code, stored)),
+      );
+    expect(await matches(current, "123456")).toBe(true);
+    expect(await matches(current, "654321")).toBe(false);
+    expect(await matches(forgotten, "123456")).toBe(false);
+
+    const candidates = await runUnder(
+      current,
+      Effect.flatMap(pepperCandidates, (all) => all("123456")),
+    );
+    const fresh = await runUnder(
+      current,
+      Effect.flatMap(pepperHasher, (pepper) => pepper("123456")),
+    );
+    expect(candidates).toEqual([fresh, stored]);
   });
 });

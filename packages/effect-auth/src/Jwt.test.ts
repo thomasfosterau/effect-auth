@@ -25,6 +25,8 @@ import {
 import * as Jwt from "./Jwt.ts";
 import * as Cipher from "./Cipher.ts";
 import * as RootSecret from "./RootSecret.ts";
+import { memoryJwtKeyStore } from "./testing/MemoryStores.ts";
+import { testRootSecret } from "./testing/RootSecret.ts";
 import { testJwsKeyPair, testSignJws } from "./testing/TestJws.ts";
 import type { User } from "./Types.ts";
 
@@ -46,17 +48,7 @@ const keyPairs: JwtKeyPair[] = [];
 /** A generated pair as a store row for verification only: its private key is never read. */
 const verifyOnly = (pair: GeneratedJwtKeyPair): JwtKeyPair => ({ ...pair, privateKey: "" });
 
-const jwtKeyStore = {
-  getActive: Effect.sync(() => Arr.last(keyPairs)),
-
-  create: (pair: JwtKeyPair) =>
-    Effect.sync(() => {
-      keyPairs.push(pair);
-      return pair;
-    }),
-
-  list: Effect.sync(() => [...keyPairs]),
-};
+const jwtKeyStore = memoryJwtKeyStore(keyPairs);
 
 const storeContext = Context.merge(Context.make(JwtKeyStore, jwtKeyStore), testCryptoContext());
 
@@ -753,6 +745,72 @@ describe("JwtService — stored private keys", () => {
   });
 });
 
+describe("JwtService — rotation", () => {
+  beforeEach(() => {
+    keyPairs.splice(0, keyPairs.length);
+  });
+
+  const config: JwtConfig = { ...baseConfig, expiresIn: 60_000 };
+
+  it("signs with the new key, and verifies the retired key's tokens until they expire", async () => {
+    await run(
+      Effect.gen(function* () {
+        const service = yield* Jwt.make(config);
+        const { token: old } = yield* service.sign(user);
+        const oldKid = jweHeader(old)["kid"];
+
+        const rotated = yield* service.rotateKey;
+        const { token: fresh } = yield* service.sign(user);
+        expect(jweHeader(fresh)["kid"]).toBe(rotated.id);
+        expect(rotated.id).not.toBe(oldKid);
+        expect(keyPairs.find((pair) => pair.id === oldKid)?.retiredAt).toBeTypeOf("number");
+        expect((yield* service.verify(old))["sub"]).toBe("user-1");
+        expect((yield* service.getJwks).keys.map((key) => key.kid)).toEqual([oldKid, rotated.id]);
+
+        // Past the last token the retired key signed, it leaves the JWKS and verifies nothing.
+        yield* advanceClock(60_001);
+        expect((yield* service.getJwks).keys.map((key) => key.kid)).toEqual([rotated.id]);
+        const refused = yield* Effect.result(service.verify(old));
+        assert(Result.isFailure(refused));
+        expect(refused.failure.message).toBe("Unknown signing key (kid not found)");
+      }),
+    );
+  });
+
+  it("creates a first key when there is none to retire", async () => {
+    const pair = await run(
+      Effect.gen(function* () {
+        return yield* (yield* Jwt.make(config)).rotateKey;
+      }),
+    );
+    expect(keyPairs.map((stored) => stored.id)).toEqual([pair.id]);
+    expect(pair.retiredAt).toBeUndefined();
+  });
+
+  it("opens a private key stored under a previous root secret", async () => {
+    const rotated = "fedcba9876543210".repeat(4);
+    await run(
+      Effect.gen(function* () {
+        yield* (yield* Jwt.make(config)).sign(user);
+      }),
+    );
+    const signUnder = (layer: Layer.Layer<RootSecret.RootSecret, RootSecret.RootSecretError>) =>
+      run(
+        Effect.gen(function* () {
+          const service = yield* Jwt.make(config);
+          return yield* Effect.result(service.sign(user));
+        }).pipe(Effect.provide(Layer.orDie(layer))),
+      );
+    const forgotten = await signUnder(RootSecret.RootSecret.layer(rotated));
+    assert(Result.isFailure(forgotten));
+    expect(forgotten.failure.message).toBe("Failed to decrypt the private key");
+    const listed = await signUnder(
+      RootSecret.RootSecret.layer(rotated, { previous: [testRootSecret] }),
+    );
+    assert(Result.isSuccess(listed));
+  });
+});
+
 const b64 = (value: Schema.Json) => Buffer.from(encodeJson(value)).toString("base64url");
 
 const rsaClaims = () => ({
@@ -764,15 +822,7 @@ const rsaClaims = () => ({
 describe("RemoteJwksVerifier", () => {
   // Isolated key store so beforeEach on the shared store doesn't interfere.
   const remotePairs: JwtKeyPair[] = [];
-  const remoteStore = {
-    getActive: Effect.sync(() => Arr.last(remotePairs)),
-    create: (pair: JwtKeyPair) =>
-      Effect.sync(() => {
-        remotePairs.push(pair);
-        return pair;
-      }),
-    list: Effect.sync(() => [...remotePairs]),
-  };
+  const remoteStore = memoryJwtKeyStore(remotePairs);
   const remoteContext = Context.merge(Context.make(JwtKeyStore, remoteStore), testCryptoContext());
   const runRemote = <A, E>(program: Effect.Effect<A, E, JwtKeyStore | TestCryptoServices>) =>
     Effect.runPromise(Effect.provide(program, remoteContext));

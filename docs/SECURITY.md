@@ -28,6 +28,18 @@ A JWT from `POST /tokens` (`JwtService`) is valid until its `exp`, whatever happ
 
 A review against the [OWASP Cheat Sheet Series](https://cheatsheetseries.owasp.org/) (December 2026) found the authentication, session, password storage, multi-factor, forgot-password, OAuth and SAML sheets covered in full or in part by the library's defaults. Two areas are open: transaction authorization (no public guard yet that demands a fresh second factor for one sensitive action) and cookie-theft mitigation (sessions are not bound to the device that created them). Where a sheet's advice is the application's job (security headers, CORS, link origins, session lifetimes) or a deliberate departure (anti-enumeration, OAuth account linking by verified email, JWT revocation), the docs say so: [ARCHITECTURE.md → What the library provides, and what the application must](ARCHITECTURE.md#what-the-library-provides-and-what-the-application-must), [DESIGN.md → D14](DESIGN.md#d14-anti-enumeration-by-default), [ADR-0007](adr/0007-account-linking-policy.md) and [Choosing session lifetimes](guides/getting-started.md#choosing-session-lifetimes).
 
+### Rotating the root secret and the JWT signing key
+
+`AUTH_SECRET` keys the OTP and backup-code pepper, the PKCE verifier and the sealers for TOTP secrets, OAuth provider tokens, SSO client secrets and JWT private keys. To rotate it without locking anyone out:
+
+1. Generate a new secret (`openssl rand -hex 32`). Set it as `AUTH_SECRET` and move the old one to `AUTH_SECRET_PREVIOUS` (newest first, comma-separated; `RootSecret.layer(secret, { previous })` in code). Everything is sealed, signed and peppered under the new secret from then on; values written under a listed previous secret keep opening and matching.
+2. Keep the old secret listed while anything written under it matters. OTPs, magic-link codes and second-factor challenges expire within minutes. OAuth provider tokens are resealed whenever they are written again (each refresh), and an SSO connection's client secret when the connection is updated. A TOTP secret and the backup codes are written only at enrolment, so they stay under the old secret until the user enrols again or regenerates their codes; an OAuth sign-in already in flight when you rotate fails its PKCE check and has to start again.
+3. Drop the old secret from `AUTH_SECRET_PREVIOUS` once you accept that what remains under it stops working.
+
+A leaked secret is the other case: rotate without listing it, and accept that the TOTP enrolments, backup codes and sealed tokens under it are lost (users re-enrol; OAuth links sign in again).
+
+The JWT signing key rotates on its own: `JwtService.rotateKey` stores a new key, which signs from then on, and retires the active one. A retired key stays in the JWKS and keeps verifying until the last token it signed has expired (`retiredAt` plus `expiresIn` and the clock-skew leeway), then drops out. A verifier caching the JWKS refetches on an unknown `kid` (`RemoteJwksVerifier` does), so tokens from the new key verify at once. A custom `JwtKeyStore` implements `retire` and answers `getActive` with the newest key that is not retired. To withdraw a compromised key at once, delete it from the store: every token it signed stops verifying.
+
 ## Supply chain
 
 - pnpm holds new versions for 24 hours (`minimumReleaseAge`), runs dependency build scripts only for `allowBuilds`, and installs from a strict catalog with a frozen lockfile (pnpm's default in CI; the release jobs also pass `--frozen-lockfile`). CI runs `pnpm audit --audit-level high`.

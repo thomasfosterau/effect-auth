@@ -6,6 +6,7 @@
  * @module cipher
  */
 
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import {
@@ -186,13 +187,20 @@ export const SEALED_PREFIX = "v2.";
  * written as `v2.` + `base64url(iv ‖ tag ‖ ciphertext)`. A stored value
  * without the prefix predates it: `legacy` (the {@link aes256GcmCipher} of an
  * override secret) opens it when it can, and otherwise it is read as the
- * plaintext an unencrypted deployment wrote. With `allowLegacyPlaintext: false`
+ * plaintext an unencrypted deployment wrote. A `v2.` value that `key` does
+ * not open is tried under each of `previousKeys`, so a value sealed before
+ * a rotation of the root secret keeps opening. With `allowLegacyPlaintext: false`
  * that last step is refused with an {@link AuthError} instead, so a value
  * planted in the table without the key never opens; a deployment that has
  * never stored a secret unsealed should turn it off.
  */
 export const secretSealer = <RK = never, RL = never>(options: {
   readonly key: Effect.Effect<Uint8Array, never, RK>;
+  /**
+   * Keys a value may have been sealed under before a rotation, tried after
+   * `key` in order; nothing is sealed under them.
+   */
+  readonly previousKeys?: Effect.Effect<ReadonlyArray<Uint8Array>, never, RK>;
   readonly purpose: string;
   readonly legacy?: Effect.Effect<TokenCipher, AuthError, RL>;
   /** Read a value with neither format as plaintext (default `true`). */
@@ -202,6 +210,11 @@ export const secretSealer = <RK = never, RL = never>(options: {
     const context = yield* Effect.context<RK | RL>();
     const key = yield* Effect.cached(
       Effect.flatMap(options.key, aesKey).pipe(Effect.provideContext(context)),
+    );
+    const previousKeys = yield* Effect.cached(
+      Effect.flatMap(options.previousKeys ?? Effect.succeed([]), (keys) =>
+        Effect.forEach(keys, aesKey, { concurrency: "unbounded" }),
+      ).pipe(Effect.provideContext(context)),
     );
     const legacyCipher =
       options.legacy === undefined
@@ -221,10 +234,21 @@ export const secretSealer = <RK = never, RL = never>(options: {
         ),
       open: (stored, row) => {
         if (stored.startsWith(SEALED_PREFIX)) {
-          return Effect.filterOrFail(
-            Effect.flatMap(key, (k) => open(k, stored.slice(SEALED_PREFIX.length), aad(row))),
-            P.isNotUndefined,
-            () => new AuthError({ message: "Decryption failed" }),
+          const sealed = stored.slice(SEALED_PREFIX.length);
+          // GCM authenticates, so only the key a value was sealed under opens it.
+          return Effect.gen(function* () {
+            const keys = Arr.prepend(yield* previousKeys, yield* key);
+            const opened = yield* Effect.forEach(keys, (k) => open(k, sealed, aad(row)), {
+              concurrency: 1,
+            });
+            return Arr.findFirst(opened, P.isNotUndefined);
+          }).pipe(
+            Effect.flatMap(
+              Option.match({
+                onNone: () => Effect.fail(new AuthError({ message: "Decryption failed" })),
+                onSome: Effect.succeed,
+              }),
+            ),
           );
         }
         const plaintext = allowLegacyPlaintext

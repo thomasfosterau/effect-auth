@@ -155,12 +155,12 @@ export const verifyCode = <P, E>(
     readonly purpose: P;
     readonly maxAttempts: number;
     readonly reject: (purpose: P, reason: VerifyFailure) => Effect.Effect<never, E>;
-    /** The digest a code is stored as. */
-    readonly hash: (code: string) => Effect.Effect<string>;
+    /** Whether `code` is what the stored digest was computed from. */
+    readonly matches: (code: string, digest: string) => Effect.Effect<boolean>;
   },
 ): Effect.Effect<void, E | Errors.AuthError> =>
   Effect.gen(function* () {
-    const { address, code, purpose, maxAttempts, reject, hash } = options;
+    const { address, code, purpose, maxAttempts, reject, matches } = options;
     if (!address || !code) {
       return yield* reject(purpose, "missing");
     }
@@ -191,7 +191,7 @@ export const verifyCode = <P, E>(
       return yield* reject(purpose, "attempts");
     }
 
-    if (!constantTimeHashEqual(record.otpHash, yield* hash(code))) {
+    if (!(yield* matches(code, record.otpHash))) {
       if (attempts >= maxAttempts) {
         yield* store.delete(address, purpose);
         return yield* reject(purpose, "attempts");
