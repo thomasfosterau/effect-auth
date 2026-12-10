@@ -878,6 +878,46 @@ describe("EmailPasswordService second-factor gate", () => {
     expect(MutableHashMap.size(sessions)).toBe(0);
   });
 
+  it("honours a gate provided to the service's layer but absent from the request context", async () => {
+    const { SecondFactorGate } = await import("./EmailPassword.ts");
+    const testContext = await makeTestContext();
+
+    const hasher = Password.pbkdf2Hasher({ iterations: 1000 });
+    const hashResult = await Effect.runPromise(hasher.hash("built-gate-password"));
+
+    const user: User = {
+      id: "user-built-gate",
+      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      attributes: {},
+    };
+    MutableHashMap.set(users, user.id, user);
+    seedEmailIdentifier(user.id, "built-gate@example.com", true);
+    MutableHashMap.set(passwordHashes, user.id, hashResult.hash);
+
+    const gate = {
+      required: () => Effect.succeed(true),
+      begin: () => Effect.succeed({ token: "built-gate", expiresAt: 0 }),
+    };
+
+    // `Layer.provide(gate)`: the gate is in context only while the layer is built.
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const service = yield* EmailPassword.make().pipe(
+          Effect.provideService(SecondFactorGate, gate),
+        );
+        return yield* service.signIn({
+          email: "built-gate@example.com",
+          password: "built-gate-password",
+        });
+      }).pipe(Effect.provide(testContext), Effect.provide(Hooks.Default)),
+    );
+
+    expect(result.session).toBeUndefined();
+    expect(result.secondFactor).toEqual({ token: "built-gate", expiresAt: 0 });
+    expect(MutableHashMap.size(sessions)).toBe(0);
+  });
+
   it("creates a session normally when the gate does not require a second factor", async () => {
     const { SecondFactorGate } = await import("./EmailPassword.ts");
     const testContext = await makeTestContext();
