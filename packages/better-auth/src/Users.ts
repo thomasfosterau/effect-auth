@@ -16,6 +16,7 @@ import * as Auth from "@thomasfosterau/effect-auth";
 import {
   adapterCall,
   columnsOf,
+  serverOnlyColumnsOf,
   type BetterAuthContext,
   BetterAuthInstance,
   type BetterAuthUser,
@@ -299,8 +300,26 @@ export const identifierStoreLayer: Layer.Layer<
 );
 
 /**
+ * Plugin columns that carry authority but that a plugin version may not mark
+ * `input: false`; `updateUserAttributes` refuses them whatever the schema says.
+ */
+const PLUGIN_AUTHORITY_COLUMNS: ReadonlyArray<string> = [
+  "twoFactorEnabled",
+  "stripeCustomerId",
+  "role",
+  "banned",
+  "banReason",
+  "banExpires",
+];
+
+/**
  * Every layer in this file, plus `Auth.User.UserService` on top, over one
- * BetterAuth instance.
+ * BetterAuth instance. `updateUserAttributes` refuses, besides the core's
+ * server-only attributes (`serverOnlyAttributes`, default `["role"]`), every
+ * user column BetterAuth declares `input: false` and the known plugin
+ * authority columns, so it never writes what BetterAuth's own routes would
+ * refuse a client (turning `twoFactorEnabled` off, say). Trusted server code
+ * (`AdminService`, SCIM) still writes them through `UserServiceStore`.
  *
  * @since 0.1.0
  * @category layers
@@ -316,7 +335,17 @@ export const usersLayer = (config?: {
   never,
   BetterAuthInstance
 > =>
-  Auth.User.UserService.layer(config).pipe(
+  Layer.unwrap(
+    Effect.map(Effect.service(BetterAuthInstance), ({ context }) =>
+      Auth.User.UserService.layer({
+        serverOnlyAttributes: Arr.dedupe([
+          ...(config?.serverOnlyAttributes ?? Auth.User.DEFAULT_SERVER_ONLY_ATTRIBUTES),
+          ...serverOnlyColumnsOf(context, "user"),
+          ...PLUGIN_AUTHORITY_COLUMNS,
+        ]),
+      }),
+    ),
+  ).pipe(
     Layer.provideMerge(
       Layer.mergeAll(
         userServiceStoreLayer,
