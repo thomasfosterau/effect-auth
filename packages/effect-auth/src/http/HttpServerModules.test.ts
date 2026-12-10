@@ -1,5 +1,6 @@
 import { sha256Hex } from "../testing/Sha256.ts";
 import { testRootSecretLayer } from "../testing/RootSecret.ts";
+import { API_KEY_CREATE_SCOPE } from "../DeviceAuthorization.ts";
 import { assert, describe, it, expect } from "vite-plus/test";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -2253,6 +2254,31 @@ describe("HTTP api-key endpoints", () => {
       ),
     );
     expect(allowed.status).toBe(200);
+  });
+
+  it("lets a device session whose grant carries the API-key scope create a key, never widen one", async () => {
+    const fx = makeFixture();
+    fx.seedUser("u", "u@test.com");
+    const machine = (scopes: ReadonlyArray<string>) =>
+      fx.makeSession("u", {
+        credentialClass: "machine",
+        deviceGrant: { clientId: "cli", scopes: [...scopes] },
+      });
+    const minting = machine(["read", API_KEY_CREATE_SCOPE]);
+
+    expect(
+      (await fx.handler(apiReq("POST", "/api-keys", createKey, machine(["read"])))).status,
+    ).toBe(403);
+    const created = await fx.handler(apiReqBearer("/api-keys", createKey, minting));
+    expect(created.status).toBe(201);
+    const keyId = (await jsonBody(created, Schema.Struct({ data: ApiKeyResource }))).data.id;
+
+    const widen = {
+      data: { type: "api-keys", id: keyId, attributes: { permissions: { admin: ["*"] } } },
+    };
+    expect((await fx.handler(apiReq("PATCH", `/api-keys/${keyId}`, widen, minting))).status).toBe(
+      403,
+    );
   });
 
   it("creates, lists, updates, and deletes keys, the plaintext only at creation", async () => {
