@@ -36,11 +36,9 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Formatter from "effect/Formatter";
 import * as Layer from "effect/Layer";
-import * as SynchronizedRef from "effect/SynchronizedRef";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
-import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type { HttpClient } from "effect/http";
 import type { CredentialClass, CurrentCredential, CurrentPrincipal } from "./Authorizer.ts";
@@ -48,6 +46,7 @@ import { verifiesWithJwk } from "./JwsSignature.ts";
 import type { AuthError } from "./Errors.ts";
 import { IdentifierStore, lookupIdentifier } from "./Identifier.ts";
 import * as OutboundHttp from "./OutboundHttp.ts";
+import * as RemoteJwks from "./RemoteJwks.ts";
 import type { CredentialSource } from "./SessionResolution.ts";
 import { type CurrentUser, userLayer } from "./SessionContext.ts";
 import type * as Types from "./Types.ts";
@@ -262,14 +261,6 @@ const decodeSegment = (segment: string): Types.JsonObject =>
 const Jwks = Schema.Struct({ keys: Schema.Array(Schema.JsonObject) });
 const decodeJwks = Schema.decodeUnknownEffect(Jwks);
 
-interface KeyCache {
-  readonly keys: ReadonlyArray<Types.JsonObject>;
-  /** When the keys were last fetched successfully. */
-  readonly fetchedAt: number;
-  /** When a fetch was last attempted, whatever its outcome. */
-  readonly attemptedAt: number;
-}
-
 /** A JWT `NumericDate` (seconds) as a `Date`. */
 const dateOf = (seconds: number): Date => DateTime.toDateUtc(DateTime.makeUnsafe(seconds * 1000));
 
@@ -377,12 +368,6 @@ export const make = (
     const minRefreshIntervalMs = config.minRefreshIntervalMs ?? 30_000;
     const fetchTimeoutMs = config.fetchTimeoutMs ?? 5_000;
 
-    const cache = yield* SynchronizedRef.make<KeyCache>({
-      keys: [],
-      fetchedAt: Number.NEGATIVE_INFINITY,
-      attemptedAt: Number.NEGATIVE_INFINITY,
-    });
-
     const outbound = yield* OutboundHttp.resolve();
     const fetchKeys = OutboundHttp.send(outbound.client, OutboundHttp.getJson(certsUrl), {
       ...outbound.limits,
@@ -420,42 +405,14 @@ export const make = (
       Effect.map((jwks) => jwks.keys),
     );
 
+    const keySet = yield* RemoteJwks.make(fetchKeys, {
+      ttlMs: keysTtlMs,
+      minRefreshIntervalMs,
+    });
     const keyFor = (kid: string): Effect.Effect<Types.JsonObject, CloudflareAccessError> =>
-      Effect.gen(function* () {
-        const now = yield* Clock.currentTimeMillis;
-        const current = yield* SynchronizedRef.get(cache);
-        const cached = findKey(current.keys, kid);
-        if (cached !== undefined && now - current.fetchedAt < keysTtlMs) return cached;
-
-        return yield* SynchronizedRef.modifyEffect(cache, (state) =>
-          Effect.gen(function* () {
-            const known = findKey(state.keys, kid);
-            // Another fiber may have refreshed while this one waited.
-            if (known !== undefined && now - state.fetchedAt < keysTtlMs) {
-              return [known, state] as const;
-            }
-            if (now - state.attemptedAt < minRefreshIntervalMs) {
-              if (known !== undefined) return [known, state] as const;
-              return yield* missingKey();
-            }
-            const fetched = yield* Effect.result(fetchKeys);
-            if (Result.isFailure(fetched)) {
-              // Keep serving a key Cloudflare published before; a fetch fault
-              // must not sign everybody out.
-              const next = { ...state, attemptedAt: now };
-              if (known !== undefined) return [known, next] as const;
-              return yield* fetched.failure;
-            }
-            const next = { keys: fetched.success, fetchedAt: now, attemptedAt: now };
-            const key = findKey(next.keys, kid);
-            if (key === undefined) {
-              // Record the fetch even though it failed this token.
-              return [undefined, next] as const;
-            }
-            return [key, next] as const;
-          }),
-        ).pipe(Effect.filterOrFail(P.isNotUndefined, missingKey));
-      });
+      keySet
+        .key((keys) => findKey(keys, kid))
+        .pipe(Effect.filterOrFail(P.isNotUndefined, missingKey));
 
     const verify = Effect.fn("CloudflareAccessVerifier.verify")(function* (token: string) {
       const [headerSeg, payloadSeg, signatureSeg, ...rest] = token.split(".");

@@ -11,17 +11,16 @@ import * as Arr from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
-import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Match from "effect/Match";
 import * as Redacted from "effect/Redacted";
-import * as Ref from "effect/Ref";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import type * as Scope from "effect/Scope";
 import { Aead, Digest, Kdf, SecureRandom, Signature } from "effect/crypto";
 import { Base64Url } from "effect/encoding";
@@ -575,48 +574,22 @@ export const keyStoreSigner = (
       });
     });
 
-    // Ref holding an in-progress key-creation Deferred; null when idle.
-    // Prevents duplicate active keys when concurrent fibers both sign
-    // before any key exists (both see getActive → None).
-    type PendingDeferred = Deferred.Deferred<JwtKeyPair, JwtError | Errors.AuthError>;
-    const pendingCreate = yield* Ref.make<PendingDeferred | null>(null);
+    // Concurrent first signers would each see no active key and generate
+    // one; the lock makes the check-then-create a single step.
+    const createLock = yield* Semaphore.make(1);
 
     /**
      * Fetch the active key pair, lazily generating and persisting one when the
-     * store is empty. Concurrent first-call fibers are serialized through a
-     * Deferred so only one key is generated regardless of concurrency.
+     * store is empty; concurrent first calls generate one key between them.
      */
     const getOrCreateActiveKey = Effect.fn("JwtService.getOrCreateActiveKey")(
       function* (): Effect.fn.Return<JwtKeyPair, JwtError | Errors.AuthError> {
         const active = yield* store.getActive;
         if (Option.isSome(active)) return active.value;
-
-        const deferred = yield* Deferred.make<JwtKeyPair, JwtError | Errors.AuthError>();
-
-        // Atomically claim leadership or attach to an in-progress creation.
-        const existing: PendingDeferred | null = yield* Ref.modify(
-          pendingCreate,
-          (current): readonly [PendingDeferred | null, PendingDeferred | null] =>
-            current === null ? [null, deferred] : [current, current],
+        return yield* store.getActive.pipe(
+          Effect.flatMap(Option.match({ onSome: Effect.succeed, onNone: () => createKey() })),
+          Semaphore.withPermit(createLock),
         );
-
-        if (existing !== null) {
-          return yield* Deferred.await(existing);
-        }
-
-        // Leader: generate and persist the key
-        const pair = yield* createKey().pipe(
-          Effect.onError((cause) =>
-            Effect.gen(function* () {
-              yield* Deferred.failCause(deferred, cause);
-              yield* Ref.set(pendingCreate, null);
-            }),
-          ),
-        );
-
-        yield* Deferred.succeed(deferred, pair);
-        yield* Ref.set(pendingCreate, null);
-        return pair;
       },
     );
 
