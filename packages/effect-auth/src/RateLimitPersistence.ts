@@ -1,7 +1,8 @@
 /**
  * A {@link RateLimiter} over `effect/persistence`'s `RateLimiter`, in memory or
  * on Redis for several instances. A rule's `blockDurationMs` is a second fixed
- * window under `<key>:blocked`, and `resetLimit` is a no-op.
+ * window: the key's own window is stored under `window:<key>` and its block
+ * under `blocked:<key>`, so no application key can name another's block. `resetLimit` is a no-op.
  *
  * @example In memory
  * ```ts
@@ -77,7 +78,7 @@ const toError = (error: PersistenceRateLimiter.RateLimiterError): RateLimitError
 
 const consumeOptions = (key: string, config: RateLimitConfig) =>
   ({
-    key,
+    key: `window:${key}`,
     limit: config.maxRequests,
     window: Duration.millis(config.windowMs),
     algorithm: "fixed-window",
@@ -91,7 +92,7 @@ const consumeOptions = (key: string, config: RateLimitConfig) =>
  */
 const blockOptions = (key: string, blockDurationMs: number) =>
   ({
-    key: `${key}:blocked`,
+    key: `blocked:${key}`,
     limit: 1,
     window: Duration.millis(blockDurationMs),
     algorithm: "fixed-window",
