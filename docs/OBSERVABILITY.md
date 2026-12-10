@@ -206,10 +206,14 @@ hash chain over an `AuditStore`.
   log signs the head's sequence and digest with the `AuditCheckpointSigner`
   and stores the checkpoint. A writer of the database alone cannot recompute
   the chain past a checkpoint, nor delete the tail behind one, without the
-  verifier noticing. `AuditCheckpointSigner.layerRootSecret` signs with
-  HMAC-SHA256 under the root secret's `audit-checkpoint` key, so only a holder
-  of the secret can verify; for non-repudiation (AU-10) provide an asymmetric
-  signer. Each checkpoint is also logged (`audit_checkpoint`), so a copy of
+  verifier noticing. `AuditCheckpointSigner.layerSigner` signs through the
+  `Signer` (the same seam JWTs use, so a KMS or HSM can hold the key) and
+  verifies against each key's public JWK: anyone with the public keys can
+  check the anchors, which gives non-repudiation (AU-10). Keep a retired key
+  listed, or its public JWK archived, as long as the trail is kept, or its
+  checkpoints stop verifying. `AuditCheckpointSigner.layerRootSecret` instead
+  signs with HMAC-SHA256 under the root secret's `audit-checkpoint` key, so
+  only a holder of the secret can verify. Each checkpoint is also logged (`audit_checkpoint`), so a copy of
   the anchors leaves the database with the application's logs.
 - **Verifying.** `AuditLog.verify({ from, to })` (or the `verify` function)
   walks the chain and answers `Intact` (with `anchoredThrough`, the last

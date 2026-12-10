@@ -6,6 +6,7 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { Digest } from "effect/crypto";
+import { Jwk } from "effect/jose";
 import { TestClock } from "effect/testing";
 import {
   AuditCheckpointSigner,
@@ -19,6 +20,7 @@ import {
 import * as Errors from "./Errors.ts";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
 import { RootSecret, type RootSecretError } from "./RootSecret.ts";
+import * as Signer from "./Signer.ts";
 import { memoryAuditStore } from "./testing/MemoryStores.ts";
 
 const secret = "an audit test root secret, 32 bytes or more";
@@ -31,17 +33,49 @@ interface Tables {
 
 const tables = (): Tables => ({ records: [], checkpoints: [] });
 
+type SignerLayer = Layer.Layer<AuditCheckpointSigner, never, PlatformCrypto.Services>;
+
+const rootSecretSigner = (
+  rootSecret: Layer.Layer<RootSecret, RootSecretError> = RootSecret.layer(secret),
+): SignerLayer =>
+  AuditCheckpointSigner.layerRootSecret.pipe(Layer.provide(Layer.orDie(rootSecret)));
+
+/** A public-key signer over `keys`: the first one not retired is active. */
+const publicKeySigner = (keys: ReadonlyArray<SignerKeyPair>): SignerLayer =>
+  AuditCheckpointSigner.layerSigner.pipe(
+    Layer.provide(Layer.effect(Signer.Signer, Effect.orDie(Signer.fromPrivateKeys(keys)))),
+  );
+
+interface SignerKeyPair {
+  readonly key: Signer.SignerKey;
+  readonly privateKey: Jwk.PrivateKey;
+}
+
+const keyPair = (id: string, retiredAt?: number): Promise<SignerKeyPair> =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const pair = yield* Jwk.generateKeyPair({ algorithm: "ES256", kid: id });
+      return {
+        key: {
+          id,
+          algorithm: "ES256" as const,
+          publicKey: pair.publicKey,
+          ...(retiredAt !== undefined && { retiredAt }),
+        },
+        privateKey: yield* Jwk.importPrivate(pair.privateKey, "ES256"),
+      };
+    }).pipe(Effect.provide(PlatformCrypto.layer)),
+  );
+
 const logLayer = (
   state: Tables,
   options: AuditLogOptions = {},
-  rootSecret: Layer.Layer<RootSecret, RootSecretError> = RootSecret.layer(secret),
+  signer: SignerLayer = rootSecretSigner(),
   store: typeof AuditStore.Service = memoryAuditStore(state.records, state.checkpoints),
 ) =>
   AuditLog.layer({ checkpointInterval: 0, ...options }).pipe(
     Layer.provide(Layer.succeed(AuditStore, store)),
-    Layer.provide(
-      AuditCheckpointSigner.layerRootSecret.pipe(Layer.provide(Layer.orDie(rootSecret))),
-    ),
+    Layer.provide(signer),
     Layer.provide(PlatformCrypto.layer),
   );
 
@@ -49,8 +83,8 @@ const run = <A, E>(
   state: Tables,
   effect: Effect.Effect<A, E, AuditLog>,
   options?: AuditLogOptions,
-  rootSecret?: Layer.Layer<RootSecret, RootSecretError>,
-) => Effect.runPromise(effect.pipe(Effect.provide(logLayer(state, options, rootSecret))));
+  signer?: SignerLayer,
+) => Effect.runPromise(effect.pipe(Effect.provide(logLayer(state, options, signer))));
 
 const write = (count: number) =>
   AuditLog.use((log) =>
@@ -206,7 +240,12 @@ describe("AuditLog", () => {
     });
 
     const foreign = tables();
-    await run(foreign, write(2), { checkpointEvery: 2 }, RootSecret.layer(rotated));
+    await run(
+      foreign,
+      write(2),
+      { checkpointEvery: 2 },
+      rootSecretSigner(RootSecret.layer(rotated)),
+    );
     expect(await run(foreign, verified)).toEqual({
       _tag: "Broken",
       sequence: 2,
@@ -221,9 +260,47 @@ describe("AuditLog", () => {
       state,
       verified,
       {},
-      RootSecret.layer(rotated, { previous: [secret] }),
+      rootSecretSigner(RootSecret.layer(rotated, { previous: [secret] })),
     );
     expect(result).toEqual({ _tag: "Intact", records: 2, lastSequence: 2, anchoredThrough: 2 });
+  });
+
+  it("anchors with a public key, verifiable after rotation while the key is listed", async () => {
+    const state = tables();
+    const first = await keyPair("audit-1");
+    await run(state, write(2), { checkpointEvery: 2 }, publicKeySigner([first]));
+    expect(Arr.getUnsafe(state.checkpoints, 0).keyId).toBe("audit-1");
+
+    const second = await keyPair("audit-2");
+    const rotatedSigner = publicKeySigner([
+      second,
+      { ...first, key: { ...first.key, retiredAt: 1 } },
+    ]);
+    await run(state, write(2), { checkpointEvery: 2 }, rotatedSigner);
+    expect(Arr.map(state.checkpoints, (c) => c.keyId)).toEqual(["audit-1", "audit-2"]);
+    expect(await run(state, verified, {}, rotatedSigner)).toMatchObject({
+      _tag: "Intact",
+      records: 4,
+    });
+
+    // The first key dropped: its checkpoint no longer verifies.
+    expect(await run(state, verified, {}, publicKeySigner([second]))).toEqual({
+      _tag: "Broken",
+      sequence: 2,
+      reason: "checkpoint-signature",
+    });
+  });
+
+  it("refuses a public-key checkpoint whose contents were changed", async () => {
+    const state = tables();
+    const signer = publicKeySigner([await keyPair("audit-1")]);
+    await run(state, write(2), { checkpointEvery: 2 }, signer);
+    state.checkpoints[0] = { ...Arr.getUnsafe(state.checkpoints, 0), signedAt: 0 };
+    expect(await run(state, verified, {}, signer)).toEqual({
+      _tag: "Broken",
+      sequence: 2,
+      reason: "checkpoint-signature",
+    });
   });
 
   it("verifies a range, linking its first record to the one before", async () => {

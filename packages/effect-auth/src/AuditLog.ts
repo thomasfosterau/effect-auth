@@ -13,6 +13,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Option from "effect/Option";
+import * as P from "effect/Predicate";
 import * as Order from "effect/Order";
 import * as R from "effect/Record";
 import * as Ref from "effect/Ref";
@@ -20,10 +21,12 @@ import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import { Digest, Mac } from "effect/crypto";
+import { Digest, Mac, Signature } from "effect/crypto";
 import { Base64Url, Hex } from "effect/encoding";
+import { Jwk } from "effect/jose";
 import * as Errors from "./Errors.ts";
 import { RootSecret } from "./RootSecret.ts";
+import * as Signer from "./Signer.ts";
 import { timingSafeEqualBytes } from "./TokenHash.ts";
 
 /**
@@ -146,19 +149,26 @@ export class AuditStore extends Context.Service<
 >()("@effect-auth/AuditStore") {}
 
 /**
- * Signs and verifies checkpoints. {@link AuditCheckpointSigner.layerRootSecret}
- * uses HMAC-SHA256 under a key derived from the root secret: anyone holding
- * the store but not the secret cannot forge an anchor. For non-repudiation
- * (a third party verifying without the secret), provide an asymmetric signer.
+ * Signs and verifies checkpoints. {@link AuditCheckpointSigner.layerSigner}
+ * signs through the {@link Signer.Signer} with its active asymmetric key, so
+ * anyone holding the public keys can verify the anchors without a secret
+ * (non-repudiation). {@link AuditCheckpointSigner.layerRootSecret} uses
+ * HMAC-SHA256 under a key derived from the root secret instead: anyone holding
+ * the store but not the secret cannot forge an anchor, but only a holder of
+ * the secret can verify one.
  *
  * @since 0.13.0
  */
 export class AuditCheckpointSigner extends Context.Service<
   AuditCheckpointSigner,
   {
-    /** The id of the key `sign` uses, stored with each checkpoint. */
-    readonly keyId: string;
-    readonly sign: (payload: Uint8Array) => Effect.Effect<Uint8Array, Errors.AuthError>;
+    /** The id of the key new checkpoints are signed with, stored with each one. */
+    readonly activeKeyId: Effect.Effect<string, Errors.AuthError>;
+    /** Sign `payload` with the key `keyId`. */
+    readonly sign: (
+      keyId: string,
+      payload: Uint8Array,
+    ) => Effect.Effect<Uint8Array, Errors.AuthError>;
     /** Whether `signature` is valid for `payload` under the key `keyId`; an unknown key is `false`. */
     readonly verify: (
       keyId: string,
@@ -191,24 +201,74 @@ export class AuditCheckpointSigner extends Context.Service<
           { concurrency: 1 },
         );
         const [signing] = keys;
+        const find = (keyId: string) => Arr.findFirst(keys, (key) => key.id === keyId);
         return AuditCheckpointSigner.of({
-          keyId: signing.id,
-          sign: signing.sign,
+          activeKeyId: Effect.succeed(signing.id),
+          sign: (keyId, payload) =>
+            Option.match(find(keyId), {
+              onNone: () =>
+                Effect.fail(new Errors.AuthError({ message: "Unknown checkpoint key" })),
+              onSome: (key) => key.sign(payload),
+            }),
           verify: (keyId, payload, signature) =>
-            Option.match(
-              Arr.findFirst(keys, (key) => key.id === keyId),
-              {
-                onNone: () => Effect.succeed(false),
-                onSome: (key) =>
-                  Effect.map(key.sign(payload), (expected) =>
-                    timingSafeEqualBytes(expected, signature),
-                  ),
-              },
-            ),
+            Option.match(find(keyId), {
+              onNone: () => Effect.succeed(false),
+              onSome: (key) =>
+                Effect.map(key.sign(payload), (expected) =>
+                  timingSafeEqualBytes(expected, signature),
+                ),
+            }),
         });
       }),
     );
+
+  /**
+   * Signs with the {@link Signer.Signer}'s active key and verifies against
+   * the public JWK ({@link Signer.publicJwk}) of whichever of its `keys`
+   * signed. A checkpoint stays verifiable only while the signer still lists
+   * its key: keep retired keys, or archive their public JWKs, for as long as
+   * the trail is kept.
+   */
+  static readonly layerSigner: Layer.Layer<
+    AuditCheckpointSigner,
+    never,
+    Signer.Signer | Signature.Signature
+  > = Layer.effect(
+    AuditCheckpointSigner,
+    Effect.gen(function* () {
+      const signer = yield* Signer.Signer;
+      const signature = yield* Signature.Signature;
+      return AuditCheckpointSigner.of({
+        activeKeyId: Effect.map(signer.activeKey, (key) => key.id).pipe(asAuthError),
+        sign: (keyId, payload) => asAuthError(signer.sign(keyId, payload)),
+        verify: Effect.fn("AuditCheckpointSigner.verify")(function* (
+          keyId: string,
+          payload: Uint8Array,
+          bytes: Uint8Array,
+        ) {
+          const key = Arr.findFirst(yield* asAuthError(signer.keys), (k) => k.id === keyId);
+          if (Option.isNone(key)) return false;
+          return yield* Jwk.importPublic(Signer.publicJwk(key.value), key.value.algorithm).pipe(
+            Effect.flatMap((publicKey) => signature.verify(publicKey.key, bytes, payload)),
+            Effect.mapError(
+              (cause) => new Errors.AuthError({ message: "Cannot verify a checkpoint", cause }),
+            ),
+          );
+        }),
+      });
+    }),
+  );
 }
+
+/** A {@link Signer.SignerError} as the `AuthError` the audit log fails with. */
+const asAuthError = <A>(
+  self: Effect.Effect<A, Signer.SignerError | Errors.AuthError>,
+): Effect.Effect<A, Errors.AuthError> =>
+  Effect.mapError(self, (error) =>
+    P.isTagged(error, "SignerError")
+      ? new Errors.AuthError({ message: error.message, cause: error })
+      : error,
+  );
 
 const encoder = new TextEncoder();
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
@@ -525,9 +585,11 @@ const make = (options: AuditLogOptions) =>
           sequence: head.sequence,
           digest: head.digest,
           signedAt: yield* Clock.currentTimeMillis,
-          keyId: signer.keyId,
+          keyId: yield* signer.activeKeyId,
         };
-        const signature = Base64Url.encode(yield* signer.sign(checkpointPayload(unsigned)));
+        const signature = Base64Url.encode(
+          yield* signer.sign(unsigned.keyId, checkpointPayload(unsigned)),
+        );
         const checkpoint: AuditCheckpoint = { ...unsigned, signature };
         yield* store.appendCheckpoint(checkpoint);
         yield* Ref.set(anchored, head.sequence);
