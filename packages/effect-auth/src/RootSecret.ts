@@ -543,9 +543,10 @@ export const pepperHasher: Effect.Effect<
 
 /**
  * The keyed digest of a client's coarse network (`ClientIP.networkPrefix`):
- * base64url HMAC-SHA256 under the root secret's `client-network` key, so a
- * session row tells two networks apart without naming either. A /24 is only
- * 2^24 values, so a bare digest would be reversible.
+ * base64url HMAC under the root secret's `client-network` key (HMAC-SHA384
+ * in the `cnsa2` profile, HMAC-SHA256 otherwise), so a session row tells two
+ * networks apart without naming either. A /24 is only 2^24 values, so a bare
+ * digest would be reversible.
  *
  * @since 0.13.0
  */
@@ -555,7 +556,9 @@ export const networkHasher: Effect.Effect<
   RootSecret | Mac.Mac
 > = Effect.map(
   macWith("client-network"),
-  (sign) => (network: string) => Effect.map(sign(encoder.encode(network)), Base64Url.encode),
+  ({ sign }) =>
+    (network: string) =>
+      Effect.map(sign(encoder.encode(network)), Base64Url.encode),
 );
 
 /**
