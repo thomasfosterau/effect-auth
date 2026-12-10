@@ -131,7 +131,7 @@ const organizationStore = {
 
   createMember: (member: Member) =>
     Arr.some(
-      MutableHashMap.values(members),
+      Arr.fromIterable(MutableHashMap.values(members)),
       (existing) =>
         existing.organizationId === member.organizationId && existing.userId === member.userId,
     )
