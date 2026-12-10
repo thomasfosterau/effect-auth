@@ -3,6 +3,7 @@
  * deletion, each through a single-use, expiring token sent out of band and
  * confirmed to apply the change. Sensitive changes invalidate sessions.
  */
+import * as CryptoProfile from "./CryptoProfile.ts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
@@ -342,6 +343,7 @@ const make = (
     // a recent sign-in.
     const passwords = Option.getOrUndefined(yield* Effect.serviceOption(EmailPasswordStore));
     const hasher = yield* Effect.serviceOption(PasswordHasher);
+    if (Option.isSome(hasher)) yield* CryptoProfile.requirePasswordHasher(hasher.value);
     const verifyPassword = Option.isSome(hasher)
       ? yield* storedPasswordVerifier(hasher.value)
       : undefined;

@@ -24,7 +24,9 @@ export type ColumnType =
   | "json"
   | "boolean"
   | "integer"
-  | "bigint";
+  | "bigint"
+  /** Unbounded text: a signature, whose size the signer decides. */
+  | "longText";
 
 /** A column default every dialect spells its own way. */
 type DefaultValue = "emptyObject" | "true" | "false";
@@ -309,6 +311,30 @@ const spec: ReadonlyArray<TableSpec> = [
     ],
     indexes: [{ suffix: "user_code_key", columns: ["user_code"], unique: true }],
   },
+  {
+    table: "auditRecords",
+    columns: [
+      { name: "sequence", type: "bigint", primaryKey: true },
+      required("occurred_at", "instant"),
+      required("event", "short"),
+      required("level", "tag"),
+      required("fields", "json"),
+      required("previous_digest", "key"),
+      required("digest", "key"),
+    ],
+    indexes: [],
+  },
+  {
+    table: "auditCheckpoints",
+    columns: [
+      { name: "sequence", type: "bigint", primaryKey: true },
+      required("digest", "key"),
+      required("signed_at", "instant"),
+      required("key_id", "key"),
+      required("signature", "longText"),
+    ],
+    indexes: [],
+  },
 ];
 
 /** PostgreSQL: text keys, `timestamptz`, `jsonb`, separate index statements. */
@@ -326,6 +352,7 @@ export const pgDialect: DdlDialect = {
     boolean: "BOOLEAN",
     integer: "INTEGER",
     bigint: "BIGINT",
+    longText: "TEXT",
   },
   primaryKey: " PRIMARY KEY",
   defaults: { emptyObject: "'{}'::jsonb", true: "TRUE", false: "FALSE" },

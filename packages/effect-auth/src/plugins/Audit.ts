@@ -4,7 +4,8 @@
  * `authn_login_lock`, `authn_password_change`, `session_logout`,
  * `user_created`, `authz_admin`, `authz_fail`), and every write reported
  * with `recordWrite` under its acting principal. Its taps are isolated, so a
- * logging failure never aborts the operation.
+ * logging failure never aborts the operation. `AuditLogPlugin` also appends
+ * each event to the tamper-evident `AuditLog`, optionally failing closed.
  *
  * @module plugins/audit
  */
@@ -12,6 +13,7 @@ import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
+import * as AuditLog from "../AuditLog.ts";
 import { ClientIP } from "../ClientIP.ts";
 import type { AuthResult } from "../email/EmailPassword.ts";
 import * as Entity from "../Entity.ts";
@@ -42,7 +44,12 @@ export const AuditEvents = {
 type AuditEvent = (typeof AuditEvents)[keyof typeof AuditEvents];
 
 /** A log line's fields beside the event: identifiers, discriminators and flags. */
-type AuditFields = Readonly<Record<string, string | boolean>>;
+type AuditFields = AuditLog.AuditFields;
+
+/** Where an event goes besides the log: nowhere, or an `AuditLog`. */
+type Recorder = (entry: AuditLog.AuditEntry) => Effect.Effect<void, Hooks.HookError>;
+
+const notRecorded: Recorder = () => Effect.void;
 
 /** `[value]`, or nothing when it is absent: an event parameter that may be missing. */
 const present = (value?: string): ReadonlyArray<string> => (value === undefined ? [] : [value]);
@@ -67,26 +74,53 @@ const sourceIp: Effect.Effect<AuditFields> = Effect.map(
   },
 );
 
-const log = (
-  level: "info" | "warning" | "error",
-  event: AuditEvent,
-  parameters: ReadonlyArray<string>,
-  fields: AuditFields,
-): Effect.Effect<void> =>
-  Effect.flatMap(sourceIp, (address) => {
-    const annotated = {
-      event: eventField(event.name, parameters),
-      alias: event.alias,
-      ...fields,
-      ...address,
-    };
-    return Match.value(level).pipe(
-      Match.when("info", () => Effect.logInfo(event.name, annotated)),
-      Match.when("warning", () => Effect.logWarning(event.name, annotated)),
-      Match.when("error", () => Effect.logError(event.name, annotated)),
-      Match.exhaustive,
-    );
-  });
+/** A delivery failure's log line: its purpose and the free-form cause. */
+interface DeliveryFailureLine {
+  readonly purpose: string;
+  readonly cause: unknown;
+}
+
+const logLine = (
+  level: AuditLog.AuditLevel,
+  message: string,
+  fields: AuditFields | DeliveryFailureLine,
+) =>
+  Match.value(level).pipe(
+    Match.when("info", () => Effect.logInfo(message, fields)),
+    Match.when("warning", () => Effect.logWarning(message, fields)),
+    Match.when("error", () => Effect.logError(message, fields)),
+    Match.exhaustive,
+  );
+
+/** Logs one vocabulary event, then hands it to `record` (without the legacy alias). */
+const emit =
+  (record: Recorder) =>
+  (
+    level: AuditLog.AuditLevel,
+    event: AuditEvent,
+    parameters: ReadonlyArray<string>,
+    fields: AuditFields,
+  ): Effect.Effect<void, Hooks.HookError> =>
+    Effect.flatMap(sourceIp, (address) => {
+      const annotated = { event: eventField(event.name, parameters), ...fields, ...address };
+      return Effect.andThen(
+        logLine(level, event.name, { ...annotated, alias: event.alias }),
+        record({ event: event.name, level, fields: annotated }),
+      );
+    });
+
+/** Logs an event outside the vocabulary under `message`, then hands it to `record`. */
+const emitPlain =
+  (record: Recorder) =>
+  (
+    level: AuditLog.AuditLevel,
+    message: string,
+    logged: AuditFields | DeliveryFailureLine,
+    fields: AuditFields,
+  ): Effect.Effect<void, Hooks.HookError> =>
+    Effect.andThen(logLine(level, message, logged), record({ event: message, level, fields }));
+
+type Emit = ReturnType<typeof emit>;
 
 const impersonationFields = (event: Hooks.ImpersonationEvent) => ({
   impersonatorId: event.impersonatorId,
@@ -95,7 +129,7 @@ const impersonationFields = (event: Hooks.ImpersonationEvent) => ({
   expiresAt: event.expiresAt.toISOString(),
 });
 
-const logFailure = (failure: Hooks.AuthenticationFailure): Effect.Effect<void> => {
+const logFailure = (log: Emit) => (failure: Hooks.AuthenticationFailure) => {
   const fields = {
     method: failure.method,
     reason: failure.reason,
@@ -113,6 +147,72 @@ const logFailure = (failure: Hooks.AuthenticationFailure): Effect.Effect<void> =
     ),
     Match.orElse(() => log("warning", AuditEvents.signInFailed, present(failure.userId), fields)),
   );
+};
+
+/** The audit hooks, each logging its event and handing it to `record`. */
+const auditImpls = (record: Recorder): Hooks.PluginImpls => {
+  const log = emit(record);
+  const plain = emitPlain(record);
+  return {
+    afterSignUp: Hooks.Hooks.tap((result: AuthResult) =>
+      log("info", AuditEvents.signUp, [result.user.id], {
+        userId: result.user.id,
+        hasSession: result.session !== undefined,
+      }),
+    ),
+    afterSignIn: Hooks.Hooks.tap((result: AuthResult) =>
+      log("info", AuditEvents.signIn, [result.user.id], {
+        userId: result.user.id,
+        ...(result.method !== undefined && { method: result.method }),
+        ...(result.session !== undefined && { sessionId: result.session.id }),
+        ...(result.secondFactor !== undefined && { secondFactorPending: true }),
+      }),
+    ),
+    afterAuthenticationFailure: Hooks.Hooks.tap(logFailure(log)),
+    afterResetPassword: Hooks.Hooks.tap((result: PasswordResetResult) =>
+      log("info", AuditEvents.passwordChange, [result.userId], {
+        userId: result.userId,
+        via: "reset",
+      }),
+    ),
+    afterSignOut: Hooks.Hooks.tap((ref: Hooks.SessionRef) =>
+      log("info", AuditEvents.signOut, [], { sessionId: ref.sessionId }),
+    ),
+    afterWrite: Hooks.Hooks.tap((event: Hooks.WriteEvent) => {
+      const fields = {
+        principal: Entity.formatRef(event.principal),
+        system: event.principal.type === Entity.systemType,
+        action: event.action,
+        resource: Entity.formatRef(event.resource),
+      };
+      return plain("info", "auth.write", fields, fields);
+    }),
+    // The cause goes only to the log line: it is free-form and may name an address.
+    afterDeliveryFailure: Hooks.Hooks.tap((failure: Hooks.DeliveryFailure) =>
+      plain(
+        "warning",
+        "auth.deliveryFailure",
+        { purpose: failure.purpose, cause: failure.cause },
+        { purpose: failure.purpose },
+      ),
+    ),
+    afterImpersonationStart: Hooks.Hooks.tap((event: Hooks.ImpersonationEvent) =>
+      log(
+        "warning",
+        AuditEvents.impersonationStart,
+        [event.impersonatorId, "impersonation_start"],
+        impersonationFields(event),
+      ),
+    ),
+    afterImpersonationStop: Hooks.Hooks.tap((event: Hooks.ImpersonationEvent) =>
+      log(
+        "warning",
+        AuditEvents.impersonationStop,
+        [event.impersonatorId, "impersonation_stop"],
+        impersonationFields(event),
+      ),
+    ),
+  };
 };
 
 /**
@@ -143,65 +243,86 @@ const logFailure = (failure: Hooks.AuthenticationFailure): Effect.Effect<void> =
  * logger). Configured with `isolateTaps: true` so audit failures never break
  * authentication.
  */
-export const AuditPlugin = Hooks.makePlugin(
-  {
-    afterSignUp: Hooks.Hooks.tap((result: AuthResult) =>
-      log("info", AuditEvents.signUp, [result.user.id], {
-        userId: result.user.id,
-        hasSession: result.session !== undefined,
-      }),
+export const AuditPlugin = Hooks.makePlugin(auditImpls(notRecorded), { isolateTaps: true });
+
+/**
+ * Options for {@link AuditLogPlugin} and {@link auditAuthorizationDecisionTo}.
+ *
+ * @since 0.13.0
+ */
+export interface AuditLogPluginOptions {
+  /**
+   * Fail closed: when an event cannot be appended to the `AuditLog`, the
+   * audited operation fails with the `AuthError` (a denial from
+   * {@link auditAuthorizationDecisionTo} dies, which fails the check). What the
+   * operation already stored stays, so the caller sees a failure for a
+   * sign-in whose session exists. Default `false`: the failure is logged and
+   * the operation goes on, as with {@link AuditPlugin}.
+   */
+  readonly strict?: boolean;
+}
+
+/**
+ * {@link AuditPlugin}, also appending every event it logs to the
+ * {@link AuditLog.AuditLog} as a record of the chain: the vocabulary name as
+ * `event`, the line's level, and its fields (without `alias`; a delivery
+ * failure without its free-form `cause`).
+ *
+ * `Layer<Hooks, never, Hooks | AuditLog>`.
+ *
+ * @example
+ * ```ts
+ * import assert from "node:assert/strict"
+ * import { Effect, Layer } from "effect"
+ * import * as AuditLog from "@thomasfosterau/effect-auth/AuditLog"
+ * import { Hooks, recordWrite } from "@thomasfosterau/effect-auth/Hooks"
+ * import * as Entity from "@thomasfosterau/effect-auth/Entity"
+ * import * as PlatformCrypto from "@thomasfosterau/effect-auth/PlatformCrypto"
+ * import { AuditLogPlugin } from "@thomasfosterau/effect-auth/Plugins"
+ * import { RootSecret } from "@thomasfosterau/effect-auth/RootSecret"
+ * import { memoryAuditStore } from "@thomasfosterau/effect-auth/testing"
+ *
+ * const auditLog = AuditLog.AuditLog.layer({ checkpointEvery: 1 }).pipe(
+ *   Layer.provide(Layer.succeed(AuditLog.AuditStore, memoryAuditStore())),
+ *   Layer.provideMerge(AuditLog.AuditCheckpointSigner.layerRootSecret),
+ *   Layer.provide(RootSecret.layer("an example root secret of at least 32 bytes")),
+ *   Layer.provideMerge(PlatformCrypto.layer),
+ * )
+ *
+ * const verification = await Effect.runPromise(
+ *   Effect.gen(function* () {
+ *     yield* recordWrite({
+ *       principal: Entity.ref("User", "u-1"),
+ *       action: "page:write",
+ *       resource: Entity.ref("Page", "p-1"),
+ *     })
+ *     return yield* (yield* AuditLog.AuditLog).verify()
+ *   }).pipe(
+ *     Effect.provide(
+ *       AuditLogPlugin({ strict: true }).pipe(
+ *         Layer.provide(Hooks.Default),
+ *         Layer.provideMerge(auditLog),
+ *       ),
+ *     ),
+ *   ),
+ * )
+ * assert.deepEqual(verification, {
+ *   _tag: "Intact",
+ *   records: 1,
+ *   lastSequence: 1,
+ *   anchoredThrough: 1,
+ * })
+ * ```
+ *
+ * @since 0.13.0
+ */
+export const AuditLogPlugin = (options: AuditLogPluginOptions = {}) =>
+  Hooks.makePlugin(
+    AuditLog.AuditLog.useSync((auditLog) =>
+      auditImpls((entry) => Effect.asVoid(auditLog.record(entry))),
     ),
-    afterSignIn: Hooks.Hooks.tap((result: AuthResult) =>
-      log("info", AuditEvents.signIn, [result.user.id], {
-        userId: result.user.id,
-        ...(result.method !== undefined && { method: result.method }),
-        ...(result.session !== undefined && { sessionId: result.session.id }),
-        ...(result.secondFactor !== undefined && { secondFactorPending: true }),
-      }),
-    ),
-    afterAuthenticationFailure: Hooks.Hooks.tap(logFailure),
-    afterResetPassword: Hooks.Hooks.tap((result: PasswordResetResult) =>
-      log("info", AuditEvents.passwordChange, [result.userId], {
-        userId: result.userId,
-        via: "reset",
-      }),
-    ),
-    afterSignOut: Hooks.Hooks.tap((ref: Hooks.SessionRef) =>
-      log("info", AuditEvents.signOut, [], { sessionId: ref.sessionId }),
-    ),
-    afterWrite: Hooks.Hooks.tap((event: Hooks.WriteEvent) =>
-      Effect.logInfo("auth.write", {
-        principal: Entity.formatRef(event.principal),
-        system: event.principal.type === Entity.systemType,
-        action: event.action,
-        resource: Entity.formatRef(event.resource),
-      }),
-    ),
-    afterDeliveryFailure: Hooks.Hooks.tap((failure: Hooks.DeliveryFailure) =>
-      Effect.logWarning("auth.deliveryFailure", {
-        purpose: failure.purpose,
-        cause: failure.cause,
-      }),
-    ),
-    afterImpersonationStart: Hooks.Hooks.tap((event: Hooks.ImpersonationEvent) =>
-      log(
-        "warning",
-        AuditEvents.impersonationStart,
-        [event.impersonatorId, "impersonation_start"],
-        impersonationFields(event),
-      ),
-    ),
-    afterImpersonationStop: Hooks.Hooks.tap((event: Hooks.ImpersonationEvent) =>
-      log(
-        "warning",
-        AuditEvents.impersonationStop,
-        [event.impersonatorId, "impersonation_stop"],
-        impersonationFields(event),
-      ),
-    ),
-  },
-  { isolateTaps: true },
-);
+    { isolateTaps: options.strict !== true },
+  );
 
 /**
  * An `onDecision` for `Authorizer.layer` that logs every denial as
@@ -234,14 +355,47 @@ export const AuditPlugin = Hooks.makePlugin(
 export const auditAuthorizationDecision = (
   request: Policy.PolicyRequest,
   decision: Policy.Decision,
-): Effect.Effect<void> => {
+): Effect.Effect<void> => logDenial(notRecorded, request, decision).pipe(Effect.orDie);
+
+const logDenial = (
+  record: Recorder,
+  request: Policy.PolicyRequest,
+  decision: Policy.Decision,
+): Effect.Effect<void, Hooks.HookError> => {
   if (decision.allowed) return Effect.void;
   const principal = Entity.formatRef(request.principal);
   const resource = Entity.formatRef(request.resource);
-  return log("error", AuditEvents.authorizationDenied, [principal, resource], {
+  return emit(record)("error", AuditEvents.authorizationDenied, [principal, resource], {
     principal,
     action: Entity.formatRef(request.action),
     resource,
     reason: decision.reason,
   });
 };
+
+/**
+ * {@link auditAuthorizationDecision}, also appending each denial to `auditLog`.
+ * `onDecision` cannot fail, so under `strict` a failed append is a defect that
+ * fails the check; otherwise it is logged and the decision stands.
+ *
+ * @example
+ * ```ts skip-type-checking
+ * const authorizer = Layer.unwrap(
+ *   AuditLog.AuditLog.useSync((auditLog) =>
+ *     Authorizer.layer({ policies, onDecision: auditAuthorizationDecisionTo(auditLog) }),
+ *   ),
+ * )
+ * ```
+ *
+ * @since 0.13.0
+ */
+export const auditAuthorizationDecisionTo =
+  (auditLog: typeof AuditLog.AuditLog.Service, options: AuditLogPluginOptions = {}) =>
+  (request: Policy.PolicyRequest, decision: Policy.Decision): Effect.Effect<void> =>
+    logDenial((entry) => Effect.asVoid(auditLog.record(entry)), request, decision).pipe(
+      Effect.catch((error) =>
+        options.strict === true
+          ? Effect.die(error)
+          : Effect.logError("[effect-auth/audit] authz_fail not recorded", error),
+      ),
+    );

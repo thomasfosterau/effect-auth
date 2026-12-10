@@ -14,6 +14,7 @@ import {
   int,
   json,
   mysqlTable,
+  text,
   uniqueIndex,
   varchar,
 } from "drizzle-orm/mysql-core";
@@ -172,6 +173,26 @@ const deviceAuthorizationColumns = () => ({
   expiresAt: instant("expires_at").notNull(),
   lastPolledAt: instant("last_polled_at").notNull(),
   interval: int("poll_interval").notNull(),
+});
+
+// Audit trail: `AuditStore`. Insert-only.
+
+const auditRecordColumns = () => ({
+  sequence: bigint("sequence", { mode: "number" }).primaryKey(),
+  occurredAt: instant("occurred_at").notNull(),
+  event: varchar("event", { length: 64 }).notNull(),
+  level: varchar("level", { length: 32 }).$type<Auth.AuditLog.AuditLevel>().notNull(),
+  fields: json("fields").$type<Auth.AuditLog.AuditFields>().notNull(),
+  previousDigest: key("previous_digest").notNull(),
+  digest: key("digest").notNull(),
+});
+
+const auditCheckpointColumns = () => ({
+  sequence: bigint("sequence", { mode: "number" }).primaryKey(),
+  digest: key("digest").notNull(),
+  signedAt: instant("signed_at").notNull(),
+  keyId: key("key_id").notNull(),
+  signature: text("signature").notNull(),
 });
 
 // Organizations: `OrganizationStore` and `OrganizationDomainStore`.
@@ -342,6 +363,8 @@ export const defineTables = (names?: Partial<TableNames>) => {
       deviceAuthorizationColumns(),
       (table) => [uniqueIndex(`${resolved.deviceAuthorizations}_user_code_key`).on(table.userCode)],
     ),
+    auditRecords: mysqlTable(resolved.auditRecords, auditRecordColumns()),
+    auditCheckpoints: mysqlTable(resolved.auditCheckpoints, auditCheckpointColumns()),
   };
 };
 
@@ -379,6 +402,10 @@ export const organizationRolesTable = tables.organizationRoles;
 export const organizationDomainsTable = tables.organizationDomains;
 /** `effect_auth_device_authorizations` — RFC 8628 requests, by device-code digest, unique per user-code digest. */
 export const deviceAuthorizationsTable = tables.deviceAuthorizations;
+/** `effect_auth_audit_records` — the hash-chained audit records, by sequence; insert-only. */
+export const auditRecordsTable = tables.auditRecords;
+/** `effect_auth_audit_checkpoints` — signed checkpoints of the audit chain, by sequence; insert-only. */
+export const auditCheckpointsTable = tables.auditCheckpoints;
 
 /** Row shapes selected from each MySQL table. */
 export type SessionRow = Tables["sessions"]["$inferSelect"];
@@ -406,6 +433,7 @@ const dialect: DdlDialect = {
     boolean: "TINYINT",
     integer: "INT",
     bigint: "BIGINT",
+    longText: "TEXT",
   },
   primaryKey: " NOT NULL PRIMARY KEY",
   // MySQL takes no literal DEFAULT on a JSON column; every insert writes the bag.

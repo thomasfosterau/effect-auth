@@ -14,6 +14,7 @@ import * as Option from "effect/Option";
 import { KeyValueStore } from "effect/persistence";
 import * as ApiKey from "../ApiKey.ts";
 import { DeviceAuthorizationStore } from "../DeviceAuthorization.ts";
+import { AuditStore } from "../AuditLog.ts";
 import * as Errors from "../Errors.ts";
 import { type Identifier, IdentifierStore } from "../Identifier.ts";
 import { IdentifierStoreKV } from "../KeyValueStores.ts";
@@ -78,6 +79,9 @@ register(Testing.sessionStoreConformance(), () => Layer.succeed(SessionStore, se
 register(Testing.userStoreConformance({ seedUser }), () => Layer.succeed(UserStore, userStore));
 register(Testing.apiKeyStoreConformance(), () =>
   Layer.succeed(ApiKey.ApiKeyStore, Testing.memoryApiKeyStore()),
+);
+register(Testing.auditStoreConformance(), () =>
+  Layer.succeed(AuditStore, Testing.memoryAuditStore()),
 );
 register(Testing.deviceAuthorizationStoreConformance(), () =>
   Layer.succeed(DeviceAuthorizationStore, Testing.memoryDeviceAuthorizationStore()),

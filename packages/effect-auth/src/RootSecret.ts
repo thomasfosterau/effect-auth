@@ -33,7 +33,8 @@ export type Purpose =
   | "oauth-tokens"
   | "jwt-private-key"
   | "sso-client-secret"
-  | "client-network";
+  | "client-network"
+  | "audit-checkpoint";
 
 const PURPOSES: ReadonlyArray<Purpose> = [
   "otp-pepper",
@@ -44,6 +45,7 @@ const PURPOSES: ReadonlyArray<Purpose> = [
   "jwt-private-key",
   "sso-client-secret",
   "client-network",
+  "audit-checkpoint",
 ];
 
 /** The shortest root secret accepted, in UTF-8 bytes: 256 bits of hex or base64 text. */

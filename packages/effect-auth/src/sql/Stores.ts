@@ -3321,6 +3321,111 @@ export const OrganizationDomainStoreLayer: Layer.Layer<
   never,
   SqlClient.SqlClient
 > = Layer.effect(Auth.Organization.OrganizationDomainStore, makeOrganizationDomainStore);
+// ---------------------------------------------------------------------------
+// AuditStore
+// ---------------------------------------------------------------------------
+
+interface AuditRecordRow {
+  readonly sequence: number;
+  readonly occurred_at: number;
+  readonly event: string;
+  readonly level: string;
+  readonly fields: string;
+  readonly previous_digest: string;
+  readonly digest: string;
+}
+
+interface AuditCheckpointRow {
+  readonly sequence: number;
+  readonly digest: string;
+  readonly signed_at: number;
+  readonly key_id: string;
+  readonly signature: string;
+}
+
+const encodeAuditFields = Schema.encodeSync(Schema.fromJsonString(Auth.AuditLog.AuditFields));
+const decodeAuditRecord = Schema.decodeUnknownEffect(Auth.AuditLog.AuditRecord);
+const decodeAuditFields = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Auth.AuditLog.AuditFields),
+);
+
+/** A stored record back to an `AuditRecord`; a corrupt row fails as an `AuthError`. */
+const rowToAuditRecord = (row: AuditRecordRow) =>
+  Effect.flatMap(decodeAuditFields(row.fields), (fields) =>
+    decodeAuditRecord({
+      sequence: row.sequence,
+      occurredAt: row.occurred_at,
+      event: row.event,
+      level: row.level,
+      fields,
+      previousDigest: row.previous_digest,
+      digest: row.digest,
+    }),
+  ).pipe(Effect.mapError(toAuthError("audit.decode")));
+
+const rowToAuditCheckpoint = (row: AuditCheckpointRow): Auth.AuditLog.AuditCheckpoint => ({
+  sequence: row.sequence,
+  digest: row.digest,
+  signedAt: row.signed_at,
+  keyId: row.key_id,
+  signature: row.signature,
+});
+
+/**
+ * `Auth.AuditLog.AuditStore` over `auth_audit_records` and
+ * `auth_audit_checkpoints`; requires `SqlClient`. It only inserts and reads:
+ * grant the application's role `INSERT` and `SELECT` on both tables and
+ * nothing else (`docs/OBSERVABILITY.md`). An append whose sequence is taken
+ * writes nothing (`ON CONFLICT DO NOTHING … RETURNING`), so of two writers
+ * racing for one sequence exactly one lands.
+ */
+export const makeAuditStore: Effect.Effect<
+  typeof Auth.AuditLog.AuditStore.Service,
+  never,
+  SqlClient.SqlClient
+> = SqlClient.SqlClient.useSync((sql) => {
+  const records = (after: number, limit: number) =>
+    allRows(
+      "audit.records",
+      sql<AuditRecordRow>`SELECT * FROM auth_audit_records
+        WHERE sequence > ${after} ORDER BY sequence LIMIT ${limit}`,
+    ).pipe(Effect.flatMap((rows) => Effect.forEach(rows, rowToAuditRecord, { concurrency: 1 })));
+  return {
+    append: (record) =>
+      allRows(
+        "audit.append",
+        sql<{ sequence: number }>`INSERT INTO auth_audit_records
+            (sequence, occurred_at, event, level, fields, previous_digest, digest)
+          VALUES (${record.sequence}, ${record.occurredAt}, ${record.event}, ${record.level},
+            ${encodeAuditFields(record.fields)}, ${record.previousDigest}, ${record.digest})
+          ON CONFLICT (sequence) DO NOTHING
+          RETURNING sequence`,
+      ).pipe(Effect.map(Arr.isReadonlyArrayNonEmpty)),
+    head: firstRow(
+      "audit.head",
+      sql<AuditRecordRow>`SELECT * FROM auth_audit_records ORDER BY sequence DESC LIMIT 1`,
+    ).pipe(Effect.flatMap(decodeRow(rowToAuditRecord))),
+    records,
+    appendCheckpoint: (checkpoint) =>
+      asVoid(
+        "audit.appendCheckpoint",
+        sql`INSERT INTO auth_audit_checkpoints (sequence, digest, signed_at, key_id, signature)
+          VALUES (${checkpoint.sequence}, ${checkpoint.digest}, ${checkpoint.signedAt},
+            ${checkpoint.keyId}, ${checkpoint.signature})
+          ON CONFLICT (sequence) DO NOTHING`,
+      ),
+    checkpoints: (after, limit) =>
+      allRows(
+        "audit.checkpoints",
+        sql<AuditCheckpointRow>`SELECT * FROM auth_audit_checkpoints
+          WHERE sequence > ${after} ORDER BY sequence LIMIT ${limit}`,
+      ).pipe(Effect.map(Arr.map(rowToAuditCheckpoint))),
+  } satisfies typeof Auth.AuditLog.AuditStore.Service;
+});
+
+/** Provides `Auth.AuditLog.AuditStore` from {@link makeAuditStore}; requires `SqlClient`. */
+export const AuditStoreLayer: Layer.Layer<Auth.AuditLog.AuditStore, never, SqlClient.SqlClient> =
+  Layer.effect(Auth.AuditLog.AuditStore, makeAuditStore);
 /** Provides `Auth.Admin.AdminUserStore` from {@link makeAdminUserStore}; requires `SqlClient`. */
 export const AdminUserStoreLayer: Layer.Layer<
   Auth.Admin.AdminUserStore,
@@ -3371,7 +3476,8 @@ export const layer: Layer.Layer<
   | Auth.Plugins.AccountLockoutStore
   | Auth.ApiKey.ApiKeyStore
   | Auth.Admin.AdminUserStore
-  | Auth.Organization.OrganizationStore,
+  | Auth.Organization.OrganizationStore
+  | Auth.AuditLog.AuditStore,
   never,
   SqlClient.SqlClient
 > = Layer.mergeAll(
@@ -3399,4 +3505,5 @@ export const layer: Layer.Layer<
   ApiKeyStoreLayer,
   AdminUserStoreLayer,
   OrganizationStoreLayer,
+  AuditStoreLayer,
 );

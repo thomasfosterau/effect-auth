@@ -363,6 +363,8 @@ const storeContract = (engine: StoreEngine): void => {
         "auth_account_lockout_attempts",
         "auth_account_lockouts",
         "auth_api_keys",
+        "auth_audit_checkpoints",
+        "auth_audit_records",
         "auth_email_otp_failures",
         "auth_email_otps",
         "auth_email_verifications",
@@ -2352,6 +2354,7 @@ const storeContract = (engine: StoreEngine): void => {
       Testing.organizationStoreConformance({ seedUser }),
       Testing.organizationDomainStoreConformance(),
       Testing.tokenBucketStoreConformance(),
+      Testing.auditStoreConformance(),
     ];
     Arr.forEach(suites, (suite) => {
       describe(`${suite.contract} conformance`, () => {

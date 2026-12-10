@@ -98,6 +98,7 @@ export const pepperedHasher = (
 
     return {
       algorithm: PEPPERED_ALGORITHM,
+      wraps: inner.algorithm,
 
       needsRehash: (hash: string): boolean =>
         Option.match(isPeppered(hash) ? parsePeppered(hash) : Option.none(), {

@@ -33,6 +33,13 @@ single algorithm. This record states how the library meets both (audit of Decemb
    rows have expired or been rewritten. The root secret and the JWT signing key rotate without
    downtime.
 
+6. **A crypto profile (`classic`, `fips`, `cnsa2`) bounds the algorithms**, checked when each
+   service's layer is built (amended December 2026). `fips` refuses EdDSA and every password
+   hasher but PBKDF2; `cnsa2` allows ES384 JWTs (until ML-DSA-87 reaches `effect/jose`), ML-DSA-87
+   passkeys and PBKDF2-SHA512. The SHA-256 digests, HMACs and HKDF are not yet switchable; a
+   SHA-384 suite uses the markers in item 5. See the
+   [crypto profiles guide](../guides/crypto-profiles.md).
+
 ## Consequences
 
 - An ML-DSA passkey verifies only on a runtime with ML-DSA (Node 24.7 or later, or Workers with

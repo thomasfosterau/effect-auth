@@ -22,6 +22,7 @@ import * as Schema from "effect/Schema";
 import { Digest, Signature } from "effect/crypto";
 import * as Cipher from "../Cipher.ts";
 import * as PlatformCrypto from "../PlatformCrypto.ts";
+import * as CryptoProfile from "../CryptoProfile.ts";
 import {
   applyCredentialUse,
   base64UrlDecode,
@@ -2004,5 +2005,40 @@ describe("WebAuthn passkey changes reach afterMultiFactorChange", () => {
       { userId: testUser.id, kind: "passkey", change: "added" },
       { userId: testUser.id, kind: "passkey", change: "removed" },
     ]);
+  });
+});
+
+describe("WebAuthn algorithm allow-list", () => {
+  beforeEach(() => {
+    MutableHashMap.clear(mockChallengeStore.challenges);
+    MutableHashMap.clear(mockCredentialStore.credentials);
+  });
+
+  it("refuses a stored passkey of an algorithm it no longer accepts", async () => {
+    const { privateKey, credentialId } = await register(UP | UV | AT);
+    const result = await withService(
+      (service) =>
+        Effect.gen(function* () {
+          const login = yield* service.generateAuthenticationChallenge();
+          const response = yield* assertion(privateKey, credentialId, login.challenge);
+          return yield* Effect.flip(service.verifyAuthentication(login.challenge, response));
+        }),
+      { algorithms: [-257] },
+    );
+    assert.instanceOf(result, WebAuthnVerificationError);
+    expect(result.message).toContain("Unsupported algorithm: -7");
+  });
+
+  it("dies at build when the profile and the allow-list leave nothing to offer", async () => {
+    const exit = await Effect.runPromiseExit(
+      Effect.provide(
+        WebAuthn.make({ ...config, algorithms: [-8] }).pipe(
+          Effect.provideService(CryptoProfile.CryptoProfile, "fips"),
+        ),
+        dependencies,
+      ),
+    );
+    assert(Exit.isFailure(exit));
+    expect(Cause.squash(exit.cause)).toBeInstanceOf(WebAuthn.WebAuthnConfigError);
   });
 });
