@@ -56,6 +56,19 @@ export class PasswordHasher extends Context.Service<
      * on a successful login so users are migrated without any downtime.
      */
     readonly needsRehash?: (hash: string) => boolean;
+
+    /**
+     * Verify like `verify`, and also say whether the stored hash should be
+     * replaced: `needsRehash`, or the password matched only in the form it was
+     * typed, not its NFC form (a hash written before passwords were
+     * normalised). The password sign-ins read it to upgrade the stored hash.
+     * {@link normalizingHasher} provides it; without it they fall back to
+     * `verify` and `needsRehash`.
+     */
+    readonly check?: (
+      password: string,
+      hash: string,
+    ) => Effect.Effect<PasswordCheck, Errors.HashingError>;
   }
 >()("@effect-auth/PasswordHasher") {
   /**
@@ -85,6 +98,16 @@ export class MultiAlgorithmVerifier extends Context.Service<
       password: string,
       hash: string,
     ) => Effect.Effect<boolean, Errors.HashingError>;
+
+    /**
+     * `verify`, also reporting the matching hasher's {@link PasswordCheck}.
+     * Without it, a sign-in reads `rehash` as `false` and relies on the
+     * current hasher's `needsRehash`.
+     */
+    readonly check?: (
+      password: string,
+      hash: string,
+    ) => Effect.Effect<PasswordCheck, Errors.HashingError>;
   }
 >()("@effect-auth/MultiAlgorithmVerifier") {
   /**
@@ -94,6 +117,85 @@ export class MultiAlgorithmVerifier extends Context.Service<
   static readonly layer = (hashers: readonly (typeof PasswordHasher.Service)[]) =>
     Layer.succeed(MultiAlgorithmVerifier, multiAlgorithmVerifier(hashers));
 }
+
+/** What {@link checkPassword} answers: whether the password matched, and whether to rehash it. */
+export interface PasswordCheck {
+  readonly valid: boolean;
+  /** The stored hash should be replaced by a fresh `hash` of the password. */
+  readonly rehash: boolean;
+}
+
+/**
+ * The form a password is hashed in: Unicode NFC, so a password typed with
+ * composed characters (`é`) and one typed with decomposed ones (`e` and a
+ * combining accent, as some keyboards emit) are one password.
+ */
+export const normalizePassword = (password: string): string => password.normalize("NFC");
+
+/**
+ * Wrap a hasher so it hashes the NFC form of a password
+ * ({@link normalizePassword}). `verify` and `check` try the NFC form first and,
+ * when that fails and the password is not already in NFC, the form as typed,
+ * so a hash written before normalisation still verifies; `check` then reports
+ * `rehash`, and the next sign-in stores the normalised hash. Every hasher this
+ * library builds is wrapped already.
+ *
+ * @example
+ * ```ts
+ * import assert from "node:assert/strict"
+ * import { Effect } from "effect"
+ * import { Password } from "@thomasfosterau/effect-auth"
+ *
+ * const hasher = Password.pbkdf2Hasher({ iterations: 1000 })
+ *
+ * const program = Effect.gen(function* () {
+ *   const { hash } = yield* hasher.hash("caf\u00e9-latte-please")
+ *   // The same password typed with a combining accent verifies.
+ *   assert.equal(yield* hasher.verify("cafe\u0301-latte-please", hash), true)
+ * })
+ *
+ * await Effect.runPromise(program)
+ * ```
+ */
+export const normalizingHasher = (
+  inner: typeof PasswordHasher.Service,
+): typeof PasswordHasher.Service => {
+  const check = (
+    password: string,
+    hash: string,
+  ): Effect.Effect<PasswordCheck, Errors.HashingError> =>
+    Effect.gen(function* () {
+      const normalized = normalizePassword(password);
+      if (yield* inner.verify(normalized, hash)) {
+        return { valid: true, rehash: inner.needsRehash?.(hash) ?? false };
+      }
+      if (normalized === password) return { valid: false, rehash: false };
+      const valid = yield* inner.verify(password, hash);
+      return { valid, rehash: valid };
+    });
+  return {
+    ...inner,
+    hash: (password) => inner.hash(normalizePassword(password)),
+    verify: (password, hash) => Effect.map(check(password, hash), (result) => result.valid),
+    check,
+  };
+};
+
+/**
+ * Check `password` against `hash` with `hasher`: its `check` when it has one,
+ * else `verify` and `needsRehash`.
+ */
+export const checkPassword = (
+  hasher: Pick<typeof PasswordHasher.Service, "verify" | "needsRehash" | "check">,
+  password: string,
+  hash: string,
+): Effect.Effect<PasswordCheck, Errors.HashingError> =>
+  hasher.check !== undefined
+    ? hasher.check(password, hash)
+    : Effect.map(hasher.verify(password, hash), (valid) => ({
+        valid,
+        rehash: valid && (hasher.needsRehash?.(hash) ?? false),
+      }));
 
 /**
  * Parse a PHC format string to extract the algorithm identifier
@@ -149,20 +251,23 @@ export const multiAlgorithmVerifier = (
     Arr.findLast(hashers, (h) => h.algorithm === algorithm).pipe(Option.getOrUndefined);
   const available = Arr.dedupe(Arr.map(hashers, (h) => h.algorithm));
 
+  const check = (password: string, hash: string) =>
+    Effect.gen(function* () {
+      const algorithm = yield* parseAlgorithm(hash);
+      const hasher = findHasher(algorithm);
+
+      if (!hasher) {
+        return yield* new Errors.HashingError({
+          message: `Unsupported algorithm: ${algorithm}. Available: ${available.join(", ")}`,
+        });
+      }
+
+      return yield* checkPassword(hasher, password, hash);
+    });
+
   return {
-    verify: (password, hash) =>
-      Effect.gen(function* () {
-        const algorithm = yield* parseAlgorithm(hash);
-        const hasher = findHasher(algorithm);
-
-        if (!hasher) {
-          return yield* new Errors.HashingError({
-            message: `Unsupported algorithm: ${algorithm}. Available: ${available.join(", ")}`,
-          });
-        }
-
-        return yield* hasher.verify(password, hash);
-      }),
+    verify: (password, hash) => Effect.map(check(password, hash), (result) => result.valid),
+    check,
   };
 };
 
@@ -481,7 +586,7 @@ export const pbkdf2Hasher = (options?: {
         ),
       );
 
-  return {
+  return normalizingHasher({
     algorithm: ALGORITHM,
 
     needsRehash: (hash: string): boolean => {
@@ -532,5 +637,5 @@ export const pbkdf2Hasher = (options?: {
       (password, salt, keyLength, iterCount) =>
         derive(password, salt, iterCount, keyLength, "verify"),
     ),
-  };
+  });
 };

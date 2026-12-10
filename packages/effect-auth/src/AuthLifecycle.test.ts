@@ -451,7 +451,7 @@ describe("AuthLifecycleService", () => {
     const testContext = await makeTestContext({ requireEmailVerification: true });
 
     const hasher = Password.pbkdf2Hasher({ iterations: 1000 });
-    const hashResult = await Effect.runPromise(hasher.hash("password-123"));
+    const hashResult = await Effect.runPromise(hasher.hash("password-123-strong"));
 
     const user: User = {
       id: "user-sign-in-unverified",
@@ -474,7 +474,7 @@ describe("AuthLifecycleService", () => {
 
           return yield* service.signIn({
             email: "signin@example.com",
-            password: "password-123",
+            password: "password-123-strong",
           });
         }),
         testContext,
@@ -493,7 +493,7 @@ describe("AuthLifecycleService", () => {
   it("holds the sign-in and sign-up resends back inside the cooldown, answering alike", async () => {
     const testContext = await makeTestContext({ requireEmailVerification: true });
     const hashResult = await Effect.runPromise(
-      Password.pbkdf2Hasher({ iterations: 1000 }).hash("password-123"),
+      Password.pbkdf2Hasher({ iterations: 1000 }).hash("password-123-strong"),
     );
     MutableHashMap.set(users, "user-cooldown", {
       id: "user-cooldown",
@@ -513,12 +513,15 @@ describe("AuthLifecycleService", () => {
           });
           const signIn = service.signIn({
             email: "cooldown@example.com",
-            password: "password-123",
+            password: "password-123-strong",
           });
           return [
             yield* signIn,
             yield* signIn,
-            yield* service.signUp({ email: "cooldown@example.com", password: "password-456" }),
+            yield* service.signUp({
+              email: "cooldown@example.com",
+              password: "password-456-strong",
+            }),
           ];
         }),
         testContext,
@@ -538,7 +541,7 @@ describe("AuthLifecycleService", () => {
       { resendCooldown: 0 },
     );
     const hashResult = await Effect.runPromise(
-      Password.pbkdf2Hasher({ iterations: 1000 }).hash("password-123"),
+      Password.pbkdf2Hasher({ iterations: 1000 }).hash("password-123-strong"),
     );
     MutableHashMap.set(users, "user-capped", {
       id: "user-capped",
@@ -556,8 +559,14 @@ describe("AuthLifecycleService", () => {
             requireEmailVerification: true,
             sendOnSignIn: true,
           });
-          const signIn = service.signIn({ email: "capped@example.com", password: "password-123" });
-          const signUp = service.signUp({ email: "capped@example.com", password: "password-456" });
+          const signIn = service.signIn({
+            email: "capped@example.com",
+            password: "password-123-strong",
+          });
+          const signUp = service.signUp({
+            email: "capped@example.com",
+            password: "password-456-strong",
+          });
           return yield* Effect.all([signIn, signIn, signIn, signIn, signIn, signIn, signUp], {
             concurrency: 1,
           });

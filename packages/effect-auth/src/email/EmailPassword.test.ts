@@ -361,7 +361,7 @@ describe("EmailPasswordService", () => {
     const testContext = await makeTestContext();
 
     const hasher = Password.pbkdf2Hasher({ iterations: 1000 });
-    const hashResult = await Effect.runPromise(hasher.hash("password-123"));
+    const hashResult = await Effect.runPromise(hasher.hash("password-123-strong"));
 
     const user: User = {
       id: "user-unverified",
@@ -383,7 +383,7 @@ describe("EmailPasswordService", () => {
           return yield* Effect.result(
             service.signIn({
               email: "unverified@example.com",
-              password: "password-123",
+              password: "password-123-strong",
             }),
           );
         }),
@@ -1302,7 +1302,7 @@ describe("EmailPasswordService - dangling session protection", () => {
     const signUpResult = await Effect.runPromise(
       Effect.gen(function* () {
         const svc = yield* EmailPassword.make();
-        return yield* svc.signUp({ email: "alice@example.com", password: "hunter2!" });
+        return yield* svc.signUp({ email: "alice@example.com", password: "hunter2!hunter2!" });
       }).pipe(Effect.provide(ctx), Effect.provide(Hooks.Default)),
     );
     expect(signUpResult.session).toBeDefined();
@@ -1317,7 +1317,7 @@ describe("EmailPasswordService - dangling session protection", () => {
     const signInResult = await Effect.runPromise(
       Effect.gen(function* () {
         const svc = yield* EmailPassword.make();
-        return yield* svc.signIn({ email: "alice@example.com", password: "hunter2!" });
+        return yield* svc.signIn({ email: "alice@example.com", password: "hunter2!hunter2!" });
       }).pipe(
         Effect.provide(ctx),
         Effect.provide(composePlugins([failingAfterSignIn]).pipe(Layer.provide(Hooks.Default))),
@@ -1346,7 +1346,7 @@ describe("EmailPasswordService - dangling session protection", () => {
     const signUpResult = await Effect.runPromise(
       Effect.gen(function* () {
         const svc = yield* EmailPassword.make();
-        return yield* svc.signUp({ email: "bob@example.com", password: "hunter2!" });
+        return yield* svc.signUp({ email: "bob@example.com", password: "hunter2!hunter2!" });
       }).pipe(
         Effect.provide(ctx),
         Effect.provide(composePlugins([failingAfterSignUp]).pipe(Layer.provide(Hooks.Default))),
@@ -1800,5 +1800,218 @@ describe("EmailPasswordService — sign-up never stores authority-bearing attrib
 
     expect(fresh.user.attributes).toEqual({ plan: "pro" });
     expect(duplicate.user.attributes).toEqual(fresh.user.attributes);
+  });
+});
+
+/** A sign-up for `policy@example.com` under `config`. */
+const policySignUp = (password: string, config?: EmailPassword.EmailPasswordConfig) =>
+  Effect.gen(function* () {
+    const service = yield* EmailPassword.make(config);
+    return yield* service.signUp({ email: "policy@example.com", password });
+  });
+
+/** A password change for `user-policy`, whose current password is "the current password". */
+const policyChange = (newPassword: string) =>
+  Effect.gen(function* () {
+    const service = yield* EmailPassword.make();
+    return yield* service.changePassword({
+      userId: "user-policy",
+      currentPassword: "the current password",
+      newPassword,
+    });
+  });
+
+/** A gate that answers `enrolled` for every user. */
+const policyGate = (enrolled: boolean) =>
+  Context.make(EmailPassword.SecondFactorGate, {
+    required: () => Effect.succeed(enrolled),
+    begin: () => Effect.succeed({ token: "t", expiresAt: 0 }),
+  });
+
+/** Run `effect` in the test context plus `extra`, as a `Result`. */
+const inPolicyContext = async <A, E>(
+  effect: Effect.Effect<A, E, Effect.Services<ReturnType<typeof EmailPassword.make>>>,
+  extra: Context.Context<never> = Context.empty(),
+) =>
+  Effect.runPromise(
+    Effect.result(effect).pipe(
+      Effect.provide(Context.merge(await makeTestContext(), extra)),
+      Effect.provide(Hooks.Default),
+    ),
+  );
+
+/** The policy error a run failed with, if any. */
+const policyFailure = <A, E>(result: Result.Result<A, E>) =>
+  Result.isFailure(result) && result.failure instanceof Errors.PasswordPolicyError
+    ? result.failure
+    : undefined;
+
+/** Seed `user-policy` with the password "the current password". */
+const seedPolicyUser = async () => {
+  const hasher = Password.pbkdf2Hasher({ iterations: 1000 });
+  const { hash } = await Effect.runPromise(hasher.hash("the current password"));
+  const user: User = {
+    id: "user-policy",
+    createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+    updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+    attributes: {},
+  };
+  MutableHashMap.set(users, user.id, user);
+  seedEmailIdentifier(user.id, "policy@example.com", true);
+  MutableHashMap.set(passwordHashes, user.id, hash);
+};
+
+const clearStores = () => {
+  MutableHashMap.clear(users);
+  MutableHashMap.clear(identifierRecords);
+  MutableHashMap.clear(passwordHashes);
+  MutableHashMap.clear(sessions);
+};
+
+describe("EmailPasswordService — the policy for a new password", () => {
+  beforeEach(clearStores);
+
+  it("refuses a sign-up under 15 characters by default", async () => {
+    const short = policyFailure(await inPolicyContext(policySignUp("fourteen-chars")));
+    expect(short?.code).toBe("PASSWORD_TOO_SHORT");
+    expect(short?.params).toEqual({ minLength: 15 });
+    expect(Result.isSuccess(await inPolicyContext(policySignUp("fifteen-chars!!")))).toBe(true);
+  });
+
+  it("counts code points of the NFC form, not UTF-16 units", async () => {
+    // Fifteen emoji are thirty UTF-16 units: within a maximum of 20 code points.
+    const emoji = "\u{1F511}".repeat(15);
+    const signedUp = await inPolicyContext(policySignUp(emoji, { maxPasswordLength: 20 }));
+    expect(Result.isSuccess(signedUp)).toBe(true);
+    clearStores();
+    // Fourteen letters with combining accents are fourteen code points once composed.
+    const decomposed = "é".repeat(14);
+    expect(policyFailure(await inPolicyContext(policySignUp(decomposed)))?.code).toBe(
+      "PASSWORD_TOO_SHORT",
+    );
+  });
+
+  it("refuses surrounding whitespace unless turned off, and never trims", async () => {
+    expect(policyFailure(await inPolicyContext(policySignUp(" correct horse battery")))?.code).toBe(
+      "PASSWORD_SURROUNDING_WHITESPACE",
+    );
+    expect(
+      policyFailure(await inPolicyContext(policySignUp("correct horse battery\t")))?.code,
+    ).toBe("PASSWORD_SURROUNDING_WHITESPACE");
+    const allowed = await inPolicyContext(
+      policySignUp(" correct horse battery ", { rejectSurroundingWhitespace: false }),
+    );
+    assert(Result.isSuccess(allowed), "the sign-up succeeds");
+    const stored = Option.getOrElse(
+      MutableHashMap.get(passwordHashes, allowed.success.user.id),
+      () => "",
+    );
+    const hasher = Password.pbkdf2Hasher({ iterations: 1000 });
+    expect(await Effect.runPromise(hasher.verify(" correct horse battery ", stored))).toBe(true);
+    expect(await Effect.runPromise(hasher.verify("correct horse battery", stored))).toBe(false);
+  });
+
+  it("takes a number as the minimum for every account", async () => {
+    const signedUp = await inPolicyContext(policySignUp("eight-ch", { minPasswordLength: 8 }));
+    expect(Result.isSuccess(signedUp)).toBe(true);
+  });
+
+  describe("on a password change, the minimum follows the second factor", () => {
+    it("8 with a second factor", async () => {
+      await seedPolicyUser();
+      const changed = await inPolicyContext(policyChange("ten-chars!"), policyGate(true));
+      expect(Result.isSuccess(changed)).toBe(true);
+    });
+
+    it("15 without one, or without a gate", async () => {
+      await seedPolicyUser();
+      expect(
+        policyFailure(await inPolicyContext(policyChange("ten-chars!"), policyGate(false)))?.code,
+      ).toBe("PASSWORD_TOO_SHORT");
+      expect(policyFailure(await inPolicyContext(policyChange("ten-chars!")))?.code).toBe(
+        "PASSWORD_TOO_SHORT",
+      );
+    });
+
+    it("never under 8, second factor or not", async () => {
+      await seedPolicyUser();
+      expect(
+        policyFailure(await inPolicyContext(policyChange("seven-c"), policyGate(true)))?.code,
+      ).toBe("PASSWORD_TOO_SHORT");
+    });
+  });
+});
+
+/** A PBKDF2 hash of `password` exactly as given, as hashers wrote before NFC. */
+const legacyRawHash = async (password: string): Promise<string> => {
+  const salt = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  const keyMaterial = await globalThis.crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(password),
+    "PBKDF2",
+    false,
+    ["deriveBits"],
+  );
+  const bits = await globalThis.crypto.subtle.deriveBits(
+    { name: "PBKDF2", salt, iterations: 1000, hash: "SHA-256" },
+    keyMaterial,
+    256,
+  );
+  return `pbkdf2-sha256$1000$${Buffer.from(salt).toString("hex")}$${Buffer.from(bits).toString("hex")}`;
+};
+
+describe("EmailPasswordService — passwords are hashed in NFC", () => {
+  beforeEach(clearStores);
+
+  const composed = "café au lait, s'il vous plaît";
+  const decomposed = composed.normalize("NFD");
+
+  it("a password typed decomposed signs in to an account made with it composed", async () => {
+    const testContext = await makeTestContext();
+    const result = await Effect.runPromise(
+      Effect.provide(
+        Effect.gen(function* () {
+          const service = yield* EmailPassword.make();
+          yield* service.signUp({ email: "nfc@example.com", password: composed });
+          return yield* service.signIn({ email: "nfc@example.com", password: decomposed });
+        }),
+        testContext,
+      ).pipe(Effect.provide(Hooks.Default)),
+    );
+    expect(result.session).toBeDefined();
+  });
+
+  it("a hash of the password as typed, from before normalisation, verifies and is replaced", async () => {
+    const testContext = await makeTestContext();
+    const user: User = {
+      id: "user-nfc",
+      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      attributes: {},
+    };
+    MutableHashMap.set(users, user.id, user);
+    seedEmailIdentifier(user.id, "legacy@example.com", true);
+    // What a hasher wrote before it normalised: the decomposed form as typed.
+    const legacy = await legacyRawHash(decomposed);
+    MutableHashMap.set(passwordHashes, user.id, legacy);
+
+    const result = await Effect.runPromise(
+      Effect.provide(
+        Effect.gen(function* () {
+          const service = yield* EmailPassword.make();
+          return yield* service.signIn({ email: "legacy@example.com", password: decomposed });
+        }),
+        testContext,
+      ).pipe(Effect.provide(Hooks.Default)),
+    );
+    expect(result.session).toBeDefined();
+
+    const replaced = Option.getOrElse(MutableHashMap.get(passwordHashes, user.id), () => "");
+    expect(replaced).not.toBe(legacy);
+    // The new hash is of the NFC form: it matches without the raw-form fallback.
+    const check = await Effect.runPromise(
+      Password.checkPassword(Password.pbkdf2Hasher({ iterations: 1000 }), decomposed, replaced),
+    );
+    expect(check).toEqual({ valid: true, rehash: false });
   });
 });

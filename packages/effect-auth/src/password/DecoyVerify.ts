@@ -6,7 +6,12 @@
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type * as Errors from "../Errors.ts";
-import { MultiAlgorithmVerifier, type PasswordHasher } from "./Password.ts";
+import {
+  checkPassword,
+  MultiAlgorithmVerifier,
+  type PasswordCheck,
+  type PasswordHasher,
+} from "./Password.ts";
 
 /**
  * A getter for a decoy hash, computed with `passwordHasher` on first use and
@@ -31,21 +36,29 @@ export const lazyDecoyHash = (
  * there is none, so timing is constant whether or not the account exists.
  * Routes through `MultiAlgorithmVerifier` when present so a hasher switch does
  * not lock out existing users, and reads a `HashingError` from the verifier as
- * `false` so sign-in answers invalid credentials, never a 500.
+ * a mismatch so sign-in answers invalid credentials, never a 500. `rehash` is
+ * the verifying hasher's {@link PasswordCheck} or the current hasher's
+ * `needsRehash`: the caller replaces the stored hash when it is set.
  */
 export const verifyPasswordOrDecoy = (
   passwordHasher: typeof PasswordHasher.Service,
   password: string,
   passwordHash: Option.Option<string>,
   decoyHash: () => Effect.Effect<string, Errors.HashingError>,
-): Effect.Effect<boolean, Errors.HashingError> =>
+): Effect.Effect<PasswordCheck, Errors.HashingError> =>
   Effect.gen(function* () {
     const hashToVerify = Option.isSome(passwordHash) ? passwordHash.value : yield* decoyHash();
     const multiVerifier = yield* Effect.serviceOption(MultiAlgorithmVerifier);
-    const verifyEffect = Option.isSome(multiVerifier)
-      ? multiVerifier.value.verify(password, hashToVerify)
-      : passwordHasher.verify(password, hashToVerify);
-    return yield* verifyEffect.pipe(Effect.catchTag("HashingError", () => Effect.succeed(false)));
+    const checked = yield* (
+      Option.isSome(multiVerifier)
+        ? checkPassword(multiVerifier.value, password, hashToVerify)
+        : checkPassword(passwordHasher, password, hashToVerify)
+    ).pipe(Effect.catchTag("HashingError", () => Effect.succeed({ valid: false, rehash: false })));
+    return {
+      valid: checked.valid,
+      rehash:
+        checked.valid && (checked.rehash || (passwordHasher.needsRehash?.(hashToVerify) ?? false)),
+    };
   });
 
 /**

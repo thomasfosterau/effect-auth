@@ -179,7 +179,11 @@ describe("UsernameService", () => {
 
   it("signs up, normalizing and reserving the username", async () => {
     const result = await run((svc) =>
-      svc.signUp({ username: "Alice_01", email: "alice@example.com", password: "password-123" }),
+      svc.signUp({
+        username: "Alice_01",
+        email: "alice@example.com",
+        password: "password-123-strong",
+      }),
     );
     const identifier = findIdentifier("username", "alice_01");
     expect(identifier?.userId).toBe(result.user.id);
@@ -193,7 +197,7 @@ describe("UsernameService", () => {
       svc.signUp({
         username: "mallory",
         email: "mallory@example.com",
-        password: "password-123",
+        password: "password-123-strong",
         attributes: { role: "admin", banned: false, scimExternalId: "idp-1", plan: "pro" },
       }),
     );
@@ -205,11 +209,11 @@ describe("UsernameService", () => {
 
   it("rejects a duplicate username (case-insensitive)", async () => {
     await run((svc) =>
-      svc.signUp({ username: "bob", email: "bob@example.com", password: "password-123" }),
+      svc.signUp({ username: "bob", email: "bob@example.com", password: "password-123-strong" }),
     );
     const err = await run((svc) =>
       Effect.flip(
-        svc.signUp({ username: "BOB", email: "bob2@example.com", password: "password-123" }),
+        svc.signUp({ username: "BOB", email: "bob2@example.com", password: "password-123-strong" }),
       ),
     );
     expect(err).toBeInstanceOf(UsernameError);
@@ -218,21 +222,29 @@ describe("UsernameService", () => {
   it("rejects an invalid username (charset / length)", async () => {
     const bad = await run((svc) =>
       Effect.flip(
-        svc.signUp({ username: "a b!", email: "x@example.com", password: "password-123" }),
+        svc.signUp({ username: "a b!", email: "x@example.com", password: "password-123-strong" }),
       ),
     );
     expect(bad).toBeInstanceOf(UsernameError);
     const short = await run((svc) =>
-      Effect.flip(svc.signUp({ username: "ab", email: "y@example.com", password: "password-123" })),
+      Effect.flip(
+        svc.signUp({ username: "ab", email: "y@example.com", password: "password-123-strong" }),
+      ),
     );
     expect(short).toBeInstanceOf(UsernameError);
   });
 
   it("signs in with the correct password", async () => {
     await run((svc) =>
-      svc.signUp({ username: "carol", email: "carol@example.com", password: "password-123" }),
+      svc.signUp({
+        username: "carol",
+        email: "carol@example.com",
+        password: "password-123-strong",
+      }),
     );
-    const result = await run((svc) => svc.signIn({ username: "Carol", password: "password-123" }));
+    const result = await run((svc) =>
+      svc.signIn({ username: "Carol", password: "password-123-strong" }),
+    );
     expect(result.session).toBeDefined();
     expect(result.identifier).toEqual({ type: "username", value: "carol" });
     expect(result.user.id).toBe(findIdentifier("username", "carol")?.userId);
@@ -240,13 +252,13 @@ describe("UsernameService", () => {
 
   it("returns a uniform error for a wrong password or unknown username", async () => {
     await run((svc) =>
-      svc.signUp({ username: "dave", email: "dave@example.com", password: "password-123" }),
+      svc.signUp({ username: "dave", email: "dave@example.com", password: "password-123-strong" }),
     );
     const wrong = await run((svc) =>
       Effect.flip(svc.signIn({ username: "dave", password: "nope" })),
     );
     const unknown = await run((svc) =>
-      Effect.flip(svc.signIn({ username: "ghost", password: "password-123" })),
+      Effect.flip(svc.signIn({ username: "ghost", password: "password-123-strong" })),
     );
     expect(wrong._tag).toBe("InvalidCredentialsError");
     expect(unknown._tag).toBe("InvalidCredentialsError");
@@ -254,21 +266,28 @@ describe("UsernameService", () => {
 
   it("honours the second-factor gate", async () => {
     await run((svc) =>
-      svc.signUp({ username: "erin", email: "erin@example.com", password: "password-123" }),
+      svc.signUp({ username: "erin", email: "erin@example.com", password: "password-123-strong" }),
     );
-    const result = await run((svc) => svc.signIn({ username: "erin", password: "password-123" }), {
-      gate: gate(true),
-    });
+    const result = await run(
+      (svc) => svc.signIn({ username: "erin", password: "password-123-strong" }),
+      {
+        gate: gate(true),
+      },
+    );
     expect(result.secondFactor).toBeDefined();
     expect(result.session).toBeUndefined();
   });
 
   it("blocks sign-in when email is unverified and requireEmailVerification is enabled", async () => {
     await run((svc) =>
-      svc.signUp({ username: "hector", email: "hector@example.com", password: "password-123" }),
+      svc.signUp({
+        username: "hector",
+        email: "hector@example.com",
+        password: "password-123-strong",
+      }),
     );
     const err = await run(
-      (svc) => Effect.flip(svc.signIn({ username: "hector", password: "password-123" })),
+      (svc) => Effect.flip(svc.signIn({ username: "hector", password: "password-123-strong" })),
       { config: { requireEmailVerification: true } },
     );
     expect(err._tag).toBe("EmailNotVerifiedError");
@@ -282,7 +301,7 @@ describe("UsernameService", () => {
       verifiedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
     });
     const result = await run(
-      (svc) => svc.signIn({ username: "hector", password: "password-123" }),
+      (svc) => svc.signIn({ username: "hector", password: "password-123-strong" }),
       { config: { requireEmailVerification: true } },
     );
     expect(result.session).toBeDefined();
@@ -340,10 +359,18 @@ describe("UsernameService", () => {
 
   it("updates a username with uniqueness enforced", async () => {
     const a = await run((svc) =>
-      svc.signUp({ username: "frank", email: "frank@example.com", password: "password-123" }),
+      svc.signUp({
+        username: "frank",
+        email: "frank@example.com",
+        password: "password-123-strong",
+      }),
     );
     await run((svc) =>
-      svc.signUp({ username: "grace", email: "grace@example.com", password: "password-123" }),
+      svc.signUp({
+        username: "grace",
+        email: "grace@example.com",
+        password: "password-123-strong",
+      }),
     );
 
     // Taking another user's username fails.
@@ -460,7 +487,7 @@ describe("UsernameService under anti-enumeration", () => {
     seq = 0;
   });
 
-  const PASSWORD = "password-123";
+  const PASSWORD = "password-123-strong";
 
   // The ways sign-up finds the address held by another user. Each seeds the
   // owner for `victim@example.com` and returns the store sign-up runs with.

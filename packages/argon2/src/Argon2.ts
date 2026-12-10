@@ -284,7 +284,7 @@ export const argon2Hasher = (options?: Argon2Options): PasswordHasherService => 
   requireWithinCeiling(costs, limits);
   const random = options?.random ?? PlatformCrypto.instance;
 
-  return {
+  return Password.normalizingHasher({
     algorithm: ARGON2ID,
 
     needsRehash: (hash: string): boolean => {
@@ -330,7 +330,7 @@ export const argon2Hasher = (options?: Argon2Options): PasswordHasherService => 
       }
       return verdict === "match";
     }),
-  };
+  });
 };
 
 /**

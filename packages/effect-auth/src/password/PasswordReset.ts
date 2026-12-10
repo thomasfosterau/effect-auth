@@ -11,6 +11,12 @@ import { tokenHasher } from "../TokenHash.ts";
 import * as DeliveryScheduler from "../DeliveryScheduler.ts";
 import { Hooks, type HookError, type SendCodeOptions } from "../Hooks.ts";
 import { PasswordHasher } from "./Password.ts";
+import {
+  checkNewPassword,
+  type PasswordPolicyOptions,
+  resolvePasswordPolicy,
+} from "./PasswordPolicy.ts";
+import { resolveHasSecondFactor } from "../email/EmailPassword.ts";
 import * as PlatformCrypto from "../PlatformCrypto.ts";
 import type { RateLimitStore } from "../RateLimit.ts";
 import { buildRecipientSendGate } from "../RecipientSendLimit.ts";
@@ -40,10 +46,8 @@ export class PasswordResetUserStore extends Context.Service<
 /**
  * Configuration for {@link PasswordResetService}.
  */
-export interface PasswordResetConfig {
+export interface PasswordResetConfig extends PasswordPolicyOptions {
   readonly expiresIn?: number;
-  readonly minPasswordLength?: number;
-  readonly maxPasswordLength?: number;
   readonly revokeSessionsOnPasswordReset?: boolean;
   /**
    * The per-recipient send cap: at most `max` reset requests for one
@@ -104,26 +108,6 @@ export class PasswordResetService extends Context.Service<
     Layer.effect(PasswordResetService, make(config)).pipe(Layer.provide(PlatformCrypto.layer));
 }
 
-const validatePasswordLength = (
-  newPassword: string,
-  minPasswordLength: number,
-  maxPasswordLength: number,
-): Effect.Effect<void, Errors.PasswordResetError> =>
-  Effect.gen(function* () {
-    if (newPassword.length < minPasswordLength) {
-      return yield* new Errors.PasswordResetError({
-        message: `Password must be at least ${minPasswordLength} characters`,
-      });
-    }
-
-    if (newPassword.length > maxPasswordLength) {
-      return yield* new Errors.PasswordResetError({
-        message: `Password must be at most ${maxPasswordLength} characters`,
-      });
-    }
-    return yield* Effect.void;
-  });
-
 /** The prefix of a marker's owner: no user id starts with it. */
 const UNKNOWN_ADDRESS_OWNER = "password-reset-unknown-address:";
 
@@ -152,8 +136,7 @@ export const make = (
       60 * 60 * 1000,
       config.expiresIn,
     );
-    const minPasswordLength = config.minPasswordLength ?? 8;
-    const maxPasswordLength = config.maxPasswordLength ?? 128;
+    const policy = resolvePasswordPolicy(config);
     const revokeSessionsOnPasswordReset = config.revokeSessionsOnPasswordReset ?? true;
 
     const resetStore = yield* PasswordResetStore;
@@ -165,6 +148,7 @@ export const make = (
     const sessionManager = yield* SessionService;
     const hooks = yield* Hooks;
     const crypto = yield* SecureRandom.SecureRandom;
+    const hasSecondFactor = yield* resolveHasSecondFactor;
     const eviction = yield* evictionStores;
     const detached = yield* DeliveryScheduler.makeDetachedSend;
     const recipientSendGate = yield* buildRecipientSendGate(config.recipientSendLimit);
@@ -268,8 +252,6 @@ export const make = (
           });
         }
 
-        yield* validatePasswordLength(newPassword, minPasswordLength, maxPasswordLength);
-
         const tokenHash = yield* hashToken(token);
         const foundReset = yield* resetStore.get(tokenHash);
         if (
@@ -301,6 +283,20 @@ export const make = (
             message: "Invalid or expired password reset token",
           });
         }
+
+        // Checked once the account is known, since the minimum depends on
+        // whether it has a second factor; the token is not spent on a refusal.
+        yield* checkNewPassword(
+          policy,
+          newPassword,
+          Effect.flatMap(users.get(reset.userId), (user) =>
+            Option.isSome(user) ? hasSecondFactor(user.value) : Effect.succeed(false),
+          ),
+        ).pipe(
+          Effect.catchTag("PasswordPolicyError", (error) =>
+            Effect.fail(new Errors.PasswordResetError({ message: error.message })),
+          ),
+        );
 
         const hashedPassword = yield* passwordHasher.hash(newPassword);
 

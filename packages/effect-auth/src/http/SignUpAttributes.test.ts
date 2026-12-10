@@ -13,7 +13,7 @@ import { isAdmin } from "../Admin.ts";
 import { makeServerFixture, type ServerFixtureOptions } from "../client/testing/fixture.ts";
 import { SIGN_UP_ATTRIBUTES_MAX_BYTES } from "./HttpServer.ts";
 
-const PW = "password-123";
+const PW = "password-123-strong";
 
 const toJson = Schema.encodeSync(Schema.fromJsonString(Schema.Json));
 

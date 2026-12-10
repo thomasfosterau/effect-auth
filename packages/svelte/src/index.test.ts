@@ -12,7 +12,7 @@ interface Routes {
 }
 
 const EMAIL = "alice@svelte.test";
-const PW = "password-123";
+const PW = "password-123-strong";
 
 const json = (body: Schema.Json): Response =>
   new Response(JSON.stringify(body), {

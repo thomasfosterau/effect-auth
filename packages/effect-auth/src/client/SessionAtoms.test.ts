@@ -19,7 +19,7 @@ const isSessionList = (input: RequestInfo | URL, init?: RequestInit): boolean =>
   urlOf(input).pathname === "/sessions" && (init?.method ?? "GET") === "GET";
 
 const EMAIL = "alice@atoms.test";
-const PW = "password-123";
+const PW = "password-123-strong";
 
 const toJson = Schema.encodeSync(Schema.fromJsonString(Schema.Json));
 

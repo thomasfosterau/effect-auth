@@ -12,6 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Result from "effect/Result";
+import * as Errors from "../Errors.ts";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import { Hooks } from "../Hooks.ts";
@@ -482,6 +483,34 @@ describe("PasswordResetService", () => {
     expect(updatedHash).not.toBe(oldHash.hash);
     expect(MutableHashMap.size(resetTokens)).toBe(0);
     expect(MutableHashMap.size(sessions)).toBe(0);
+  });
+
+  it("refuses a new password the policy refuses, and keeps the token for a retry", async () => {
+    const testContext = await makeTestContext();
+    const user = seedUser("user-reset-policy");
+    seedEmailIdentifier(user.id, "policy-reset@example.com", true);
+    seedReset(user.id, "policy-reset@example.com", "token-policy");
+
+    const attempt = (password: string) =>
+      Effect.runPromise(
+        Effect.provide(
+          Effect.gen(function* () {
+            const service = yield* PasswordReset.make({ sendResetPassword: () => Effect.void });
+            return yield* Effect.result(service.resetPassword("token-policy", password));
+          }),
+          testContext,
+        ).pipe(Effect.provide(TestHooks)),
+      );
+
+    const short = await attempt("fourteen-chars");
+    assert(Result.isFailure(short), "a short password is refused");
+    expect(short.failure).toBeInstanceOf(Errors.PasswordResetError);
+    expect(short.failure.message).toBe("Password must be at least 15 characters");
+    const padded = await attempt(" a long enough password");
+    assert(Result.isFailure(padded), "a padded password is refused");
+    expect(padded.failure.message).toBe("Password must not start or end with a space");
+    expect(MutableHashMap.size(resetTokens)).toBe(1);
+    expect(Result.isSuccess(await attempt("a long enough password"))).toBe(true);
   });
 
   it("sets one password from concurrent resets with one token", async () => {

@@ -16,7 +16,7 @@ import SignUpForm from "./SignUpForm.svelte";
 import type { AuthSuccess, SecondFactorChallenge, StatusResponse } from "./internal.ts";
 
 const EMAIL = "alice@svelte.test";
-const PW = "password-123";
+const PW = "password-123-strong";
 
 const now = Date.now();
 const authSuccess: AuthSuccess = {

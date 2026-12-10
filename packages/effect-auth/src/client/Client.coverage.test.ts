@@ -33,7 +33,7 @@ import {
   type ServerFixtureOptions,
 } from "./testing/fixture.ts";
 
-const PW = "password-123";
+const PW = "password-123-strong";
 const BASE = "http://client.test";
 
 const toJson = Schema.encodeSync(Schema.fromJsonString(Schema.Json));

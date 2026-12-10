@@ -27,6 +27,7 @@ export const ErrorCode = {
   // Password policy
   PASSWORD_TOO_SHORT: "PASSWORD_TOO_SHORT",
   PASSWORD_TOO_LONG: "PASSWORD_TOO_LONG",
+  PASSWORD_SURROUNDING_WHITESPACE: "PASSWORD_SURROUNDING_WHITESPACE",
   PASSWORD_ALREADY_SET: "PASSWORD_ALREADY_SET",
   PWNED_PASSWORD: "PWNED_PASSWORD",
 
@@ -255,16 +256,22 @@ export class EmailVerificationError extends Schema.TaggedError<
 // ---------------------------------------------------------------------------
 
 /**
- * Password does not meet length policy requirements.
+ * Password does not meet the policy for a new password.
  *
- * `code` is `"PASSWORD_TOO_SHORT"` or `"PASSWORD_TOO_LONG"`.
+ * `code` is `"PASSWORD_TOO_SHORT"`, `"PASSWORD_TOO_LONG"` or
+ * `"PASSWORD_SURROUNDING_WHITESPACE"` (a new password that starts or ends with
+ * whitespace, refused rather than trimmed).
  * `params` carries the policy bounds for message interpolation.
  */
 export class PasswordPolicyError extends Schema.TaggedError<
   PasswordPolicyError,
   { readonly brand: unique symbol }
 >()("PasswordPolicyError", {
-  code: Schema.Literals([ErrorCode.PASSWORD_TOO_SHORT, ErrorCode.PASSWORD_TOO_LONG]),
+  code: Schema.Literals([
+    ErrorCode.PASSWORD_TOO_SHORT,
+    ErrorCode.PASSWORD_TOO_LONG,
+    ErrorCode.PASSWORD_SURROUNDING_WHITESPACE,
+  ]),
   message: Schema.String,
   params: Schema.Struct({
     minLength: Schema.optionalKey(Schema.Finite),

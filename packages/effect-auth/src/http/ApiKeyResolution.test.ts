@@ -52,7 +52,9 @@ const signUp = async (handler: Handler, email: string): Promise<string> => {
     new Request(`${BASE}/users`, {
       method: "POST",
       headers: { "content-type": JSON_API },
-      body: toJson({ data: { type: "users", attributes: { email, password: "pw-12345678" } } }),
+      body: toJson({
+        data: { type: "users", attributes: { email, password: "pw-12345678-strong" } },
+      }),
     }),
   );
   expect(res.status).toBe(201);
