@@ -1,8 +1,8 @@
 /**
  * Svelte bindings for the effect-auth client: {@link atomStore} adapts any Atom
  * to Svelte's store contract, so the session Atoms work with `$store`, and
- * unstyled form components for sign-in, sign-up, re-authentication, password reset, magic links
- * and email codes reach the client through {@link setAuthClient}.
+ * unstyled form components for sign-in, sign-up, re-authentication, password reset, magic links,
+ * email codes and passkeys reach the client through {@link setAuthClient}.
  *
  * @example The session as Svelte stores
  * ```svelte
@@ -31,6 +31,8 @@ export { default as PasswordResetConfirmForm } from "./forms/PasswordResetConfir
 export { default as MagicLinkForm } from "./forms/MagicLinkForm.svelte";
 export { default as EmailOtpForm } from "./forms/EmailOtpForm.svelte";
 export { default as ReauthenticateForm } from "./forms/ReauthenticateForm.svelte";
+export { default as PasskeySignInForm } from "./forms/PasskeySignInForm.svelte";
+export { default as PasskeyRegistrationForm } from "./forms/PasskeyRegistrationForm.svelte";
 
 export type {
   AuthFormBaseProps,
@@ -38,6 +40,7 @@ export type {
   AuthSuccess,
   EmailOtpPurpose,
   FormFailure,
+  PasskeyView,
   SecondFactorChallenge,
   StatusResponse,
 } from "./forms/internal.ts";
@@ -46,6 +49,10 @@ export type {
   EmailOtpLabels,
   MagicLinkFormProps,
   MagicLinkLabels,
+  PasskeyRegistrationFormProps,
+  PasskeyRegistrationLabels,
+  PasskeySignInFormProps,
+  PasskeySignInLabels,
   PasswordResetConfirmFormProps,
   PasswordResetConfirmLabels,
   PasswordResetRequestFormProps,

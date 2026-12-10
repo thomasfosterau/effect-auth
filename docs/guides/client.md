@@ -203,6 +203,19 @@ Full surface: `create`, `list`, `get`, `update`, `delete`, `setActive`, `setDefa
 
 **API keys** — `apiKeys.{create,list,update,delete}` over `/api-keys`. The plaintext key comes back exactly once, from `create` (the server sends it in the create's `meta.key`). Creating one needs the session cookie: over a bearer credential it is `403`.
 
+**Passkeys** — `passkeys.{list,register,rename,delete,signIn,isConditionalMediationAvailable}`. `register({ name })` and `signIn()` run the whole ceremony: the server's options, then `navigator.credentials.create()` or `get()`, then the result back to the server, every binary field converted to and from base64url. `signIn` resolves like `signIn` with a password, so a passkey that did not verify the user may still answer with `secondFactor`. Both take a `signal` to abort the browser prompt. With `mediation: "conditional"` the browser offers the passkeys in the autofill of an input marked `autocomplete="username webauthn"` and the call waits until one is picked; check `isConditionalMediationAvailable()` first. A browser without WebAuthn rejects with `PasskeyError` (`reason: "unsupported"`) before any request, and a dismissed prompt with the browser's own `DOMException` (`NotAllowedError`).
+
+```ts
+const available = await client.passkeys.isConditionalMediationAvailable();
+const controller = new AbortController();
+if (available) void client.passkeys.signIn({ mediation: "conditional", signal: controller.signal });
+// The "Sign in with a passkey" button cancels the autofill request first.
+button.onclick = () => {
+  controller.abort();
+  void client.passkeys.signIn();
+};
+```
+
 **JWT** — `jwtToken()` mints a signed token for the current session (`POST /tokens`, so the trusted-origin check covers it); `jwks()` serves the keys that verify it.
 
 **Admin** — `admin.{listUsers,setRole,banUser,unbanUser,removeUser,revokeSessions,impersonate,stopImpersonating}` over `/admin/users`, `/user-bans` and `/impersonations`, and the operator's domain calls `admin.attestDomain({ organizationId, domain })` (`POST /admin/organization-domains`, resolving with the claim, `verified`, its `attestedBy` the signed-in admin) `admin.lookupDomain(domain)` (`GET /admin/organization-domains?filter[domain]=`, every organization's claim on the domain, in any state, each with its `attestedBy`) and `admin.releaseDomain(domainId)` (`DELETE /admin/organization-domains/:id`, releasing any organization's claim, whatever its state; resolves with nothing). Only these operator calls carry `attestedBy`: a tenant's `organization.listDomains`, `addDomain` and `verifyDomain` never do. The actor must satisfy the server's admin rule (its `AdminService`'s `AdminConfig`, else role `admin`); everyone else gets `403`. `unbanUser` resolves with nothing (the lifted ban is a `204`). `impersonate`/`stopImpersonating` swap the session cookie, so the observed session refetches; `stopImpersonating` answers `404` on a session that is not an impersonation.
@@ -290,4 +303,6 @@ await client.signUp({ email, password });
 expect(Option.getOrUndefined(await client.getSession())?.user.email).toBe(email);
 ```
 
-`@thomasfosterau/effect-auth/client/testing` packages exactly this: `makeServerFixture({ features, organization, multiSession })` builds the real handler over in-memory stores, and `makeCookieJarFetch(handler)` is the cookie-jar `fetch`. It imports the core and `effect` at runtime, so keep it to tests. For groups whose server module is disproportionate to stand up (API keys, admin, …), a recording `fetch` that asserts method/path/body is enough.
+`@thomasfosterau/effect-auth/client/testing` packages exactly this: `makeServerFixture({ features, organization, multiSession, passkeys })` builds the real handler over in-memory stores, and `makeCookieJarFetch(handler)` is the cookie-jar `fetch`. It imports the core and `effect` at runtime, so keep it to tests. For groups whose server module is disproportionate to stand up (API keys, admin, …), a recording `fetch` that asserts method/path/body is enough.
+
+For passkeys, `makeSoftAuthenticator({ origin: FIXTURE_ORIGIN })` from the same subpath is an authenticator in memory (Ed25519 keys, `none` attestation): pass it as the client's `credentials` and `passkeys.register()` and `signIn()` run without a browser. `setUserVerified(false)` makes its later ceremonies skip user verification.

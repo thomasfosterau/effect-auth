@@ -9,12 +9,19 @@ import {
 import { authClientKey } from "../context.ts";
 import EmailOtpForm from "./EmailOtpForm.svelte";
 import MagicLinkForm from "./MagicLinkForm.svelte";
+import PasskeyRegistrationForm from "./PasskeyRegistrationForm.svelte";
+import PasskeySignInForm from "./PasskeySignInForm.svelte";
 import PasswordResetConfirmForm from "./PasswordResetConfirmForm.svelte";
 import PasswordResetRequestForm from "./PasswordResetRequestForm.svelte";
 import ReauthenticateForm from "./ReauthenticateForm.svelte";
 import SignInForm from "./SignInForm.svelte";
 import SignUpForm from "./SignUpForm.svelte";
-import type { AuthSuccess, SecondFactorChallenge, StatusResponse } from "./internal.ts";
+import type {
+  AuthSuccess,
+  PasskeyView,
+  SecondFactorChallenge,
+  StatusResponse,
+} from "./internal.ts";
 
 const EMAIL = "alice@svelte.test";
 const PW = "password-123-strong";
@@ -626,5 +633,180 @@ describe("ReauthenticateForm", () => {
 
     await fireEvent.submit(formOf(container));
     expect((await screen.findByRole("alert")).textContent).toBe("Invalid credentials");
+  });
+});
+
+describe("PasskeySignInForm", () => {
+  it("runs a modal passkey sign-in on submit and fires onSuccess", async () => {
+    const calls: unknown[] = [];
+    const seen: AuthSuccess[] = [];
+    const { container } = render(PasskeySignInForm, {
+      props: { onSuccess: (result: AuthSuccess) => seen.push(result) },
+      context: withClient(
+        stub({
+          passkeys: {
+            signIn: (options) => {
+              calls.push(options);
+              return Promise.resolve(authSuccess);
+            },
+          },
+        }),
+      ),
+    });
+
+    await fireEvent.submit(formOf(container));
+    await waitFor(() => expect(seen).toEqual([authSuccess]));
+    expect(calls).toEqual([undefined]);
+  });
+
+  it("hands a second-factor challenge to onSecondFactor, never onSuccess", async () => {
+    const challenge: SecondFactorChallenge = { token: "t", expiresAt: now + 60_000 };
+    const seen: unknown[] = [];
+    const { container } = render(PasskeySignInForm, {
+      props: {
+        client: stub({
+          passkeys: {
+            signIn: () =>
+              Promise.resolve({ needsEmailVerification: false, secondFactor: challenge }),
+          },
+        }),
+        onSuccess: () => seen.push("success"),
+        onSecondFactor: (next: SecondFactorChallenge) => seen.push(next),
+      },
+    });
+
+    await fireEvent.submit(formOf(container));
+    await waitFor(() => expect(seen).toEqual([challenge]));
+  });
+
+  it("starts an autofill request on mount and cancels it on unmount", async () => {
+    const signals: AbortSignal[] = [];
+    const { unmount } = render(PasskeySignInForm, {
+      props: {
+        conditional: true,
+        client: stub({
+          passkeys: {
+            isConditionalMediationAvailable: () => Promise.resolve(true),
+            signIn: (options) => {
+              expect(options?.mediation).toBe("conditional");
+              if (options?.signal !== undefined) signals.push(options.signal);
+              return new Promise(() => {});
+            },
+          },
+        }),
+      },
+    });
+
+    await waitFor(() => expect(signals).toHaveLength(1));
+    expect(signals[0]?.aborted).toBe(false);
+    unmount();
+    expect(signals[0]?.aborted).toBe(true);
+  });
+
+  it("cancels the autofill request when the button is pressed", async () => {
+    const signals: AbortSignal[] = [];
+    const { container } = render(PasskeySignInForm, {
+      props: {
+        conditional: true,
+        client: stub({
+          passkeys: {
+            isConditionalMediationAvailable: () => Promise.resolve(true),
+            signIn: (options) => {
+              if (options?.signal !== undefined) signals.push(options.signal);
+              return options?.mediation === "conditional"
+                ? new Promise(() => {})
+                : Promise.resolve(authSuccess);
+            },
+          },
+        }),
+      },
+    });
+
+    await waitFor(() => expect(signals).toHaveLength(1));
+    await fireEvent.submit(formOf(container));
+    expect(signals[0]?.aborted).toBe(true);
+  });
+
+  it("starts no autofill request where the browser has none", async () => {
+    let requests = 0;
+    render(PasskeySignInForm, {
+      props: {
+        conditional: true,
+        client: stub({
+          passkeys: {
+            isConditionalMediationAvailable: () => Promise.resolve(false),
+            signIn: () => {
+              requests += 1;
+              return Promise.resolve(authSuccess);
+            },
+          },
+        }),
+      },
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(requests).toBe(0);
+  });
+
+  it('reports a refused ceremony through role="alert"', async () => {
+    const { container } = render(PasskeySignInForm, {
+      props: {
+        client: stub({
+          passkeys: {
+            signIn: () => Promise.reject(new Error("Not allowed")),
+          },
+        }),
+      },
+    });
+
+    await fireEvent.submit(formOf(container));
+    expect((await screen.findByRole("alert")).textContent).toBe("Not allowed");
+  });
+});
+
+describe("PasskeyRegistrationForm", () => {
+  const passkey: PasskeyView = { id: "pk-1", userId: "user-1", createdAt: now };
+
+  it("registers with the trimmed name, and without one when it is blank", async () => {
+    const calls: unknown[] = [];
+    const seen: PasskeyView[] = [];
+    const { container } = render(PasskeyRegistrationForm, {
+      props: { onSuccess: (view: PasskeyView) => seen.push(view) },
+      context: withClient(
+        stub({
+          passkeys: {
+            register: (options) => {
+              calls.push(options);
+              return Promise.resolve(passkey);
+            },
+          },
+        }),
+      ),
+    });
+
+    expect(inputLabelled("Passkey name (optional)").required).toBe(false);
+    await type("Passkey name (optional)", "  Laptop ");
+    await fireEvent.submit(formOf(container));
+    await waitFor(() => expect(calls).toEqual([{ name: "Laptop" }]));
+    expect((await screen.findByRole("status")).textContent).toBe("Passkey added.");
+
+    await fireEvent.submit(formOf(container));
+    await waitFor(() => expect(calls).toEqual([{ name: "Laptop" }, {}]));
+    expect(seen).toEqual([passkey, passkey]);
+  });
+
+  it('reports a refusal through role="alert"', async () => {
+    const { container } = render(PasskeyRegistrationForm, {
+      props: {
+        showName: false,
+        client: stub({
+          passkeys: { register: () => Promise.reject(new Error("Confirm it's you")) },
+        }),
+      },
+    });
+
+    expect(screen.queryByRole("textbox")).toBeNull();
+    await fireEvent.submit(formOf(container));
+    expect((await screen.findByRole("alert")).textContent).toBe("Confirm it's you");
   });
 });

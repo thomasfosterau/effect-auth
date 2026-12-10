@@ -50,9 +50,12 @@ import {
 import { MultiFactorStore, type MultiFactorRecord } from "../multifactor/MultiFactor.ts";
 import {
   applyCredentialUse,
+  ChallengeStore,
   CredentialStore,
+  type WebAuthnChallenge,
   type WebAuthnCredential,
 } from "../multifactor/WebAuthn.ts";
+import { Base64Url } from "effect/encoding";
 import {
   OtpSecondFactorStore,
   type OtpSecondFactorRecord,
@@ -423,6 +426,30 @@ export const memoryCredentialStore = (
     Effect.sync(() => {
       removeWhere(credentials, (credential) => credential.userId === userId);
     }),
+});
+
+/**
+ * `ChallengeStore` (WebAuthn ceremony challenges) over a `MutableHashMap`
+ * keyed by the challenge's base64url.
+ *
+ * @since 0.13.0
+ * @category constructors
+ */
+export const memoryChallengeStore = (
+  challenges: MutableHashMap.MutableHashMap<string, WebAuthnChallenge> = MutableHashMap.empty(),
+): typeof ChallengeStore.Service => ({
+  create: (challenge) =>
+    Effect.sync(
+      () => (
+        MutableHashMap.set(challenges, Base64Url.encode(challenge.challenge), challenge),
+        challenge
+      ),
+    ),
+  get: (challenge) =>
+    Effect.sync(() => MutableHashMap.get(challenges, Base64Url.encode(challenge))),
+  delete: (challenge) =>
+    Effect.sync(() => void MutableHashMap.remove(challenges, Base64Url.encode(challenge))),
+  consume: (challenge) => Effect.sync(() => take(challenges, Base64Url.encode(challenge))),
 });
 
 /**

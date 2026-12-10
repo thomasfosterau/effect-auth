@@ -15,6 +15,7 @@ import { Hooks } from "../Hooks.ts";
 import { IdentifierStore, memoryIdentifierStore } from "../Identifier.ts";
 import { JwtService } from "../Jwt.ts";
 import { MultiFactorService } from "../multifactor/MultiFactor.ts";
+import { ChallengeStore } from "../multifactor/WebAuthn.ts";
 import { OtpSecondFactorService } from "../multifactor/OtpSecondFactor.ts";
 import { GoogleProvider, OAuthService } from "../oauth/index.ts";
 import { mcpProviderPreset, OidcProviderService } from "../OidcProvider.ts";
@@ -79,6 +80,9 @@ register(Testing.organizationDomainStoreConformance(), () =>
 );
 register(Testing.pendingMultiFactorStoreConformance(), () => Testing.memoryStores);
 register(Testing.challengeStoreConformance(), () => Testing.memoryStores);
+register(Testing.challengeStoreConformance(), () =>
+  Layer.succeed(ChallengeStore, Testing.memoryChallengeStore()),
+);
 // `memoryStores` serves `EmailOtpStore` from `EmailOtpStoreKV`.
 register(Testing.emailOtpStoreConformance(), () => Testing.memoryStores);
 register(Testing.phoneOtpStoreConformance(), () =>

@@ -40,6 +40,9 @@ export const routeSignInResult =
     else onSuccess?.(result);
   };
 
+/** A registered passkey, as `client.passkeys.register` resolves with it. */
+export type PasskeyView = Awaited<ReturnType<AuthClient["passkeys"]["register"]>>;
+
 /** The `{ status }` acknowledgement a "we sent you something" call resolves to. */
 export type StatusResponse = Awaited<ReturnType<AuthClient["passwordResetRequest"]>>;
 
@@ -153,6 +156,15 @@ export interface FormFailure {
 /** The message of a thrown value, or `fallback` when it has none. @internal */
 export const messageOf = (cause: unknown, fallback: string): string =>
   cause instanceof Error && cause.message.length > 0 ? cause.message : fallback;
+
+/**
+ * Whether `cause` is a cancelled request: the `AbortError` a WebAuthn
+ * ceremony rejects with once its signal aborts.
+ *
+ * @internal
+ */
+export const isAbort = (cause: unknown): boolean =>
+  cause instanceof DOMException && cause.name === "AbortError";
 
 /**
  * Whether `field` should be marked `aria-invalid`: either the failure names it,
