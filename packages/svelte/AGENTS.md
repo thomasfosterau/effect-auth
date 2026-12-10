@@ -12,6 +12,7 @@ Archetype **Framework binding** (`.fallowrc.json` zone `bindings`, which may imp
 - **The stores implement Svelte's readable-store contract directly** (`subscribe(run)` calls `run` immediately, via `registry.subscribe(atom, run, { immediate: true })`, and returns the unsubscribe), so `$store` works without importing `svelte/store`. Subscribing mounts the Atom; unsubscribing unmounts it.
 - **`atomStore` is the Svelte↔Atom binding**, kept minimal so it can move to a shared Svelte Atom binding (effect-svelte) later without changing the session stores' contract.
 - **Forms never navigate**: they report through `onSuccess` / `onError`; `SignInForm` and `EmailOtpForm` call `onSuccess` only for an answer that carries a session and hand a second-factor challenge to `onSecondFactor` (`routeSignInResult`); `EmailOtpForm` reports only the session-yielding step and marks its `<form>` `data-step="request" | "verify"`. They call the client only; the session Atoms observe those calls.
+- **Every bundled `<form>` is `method="post"`**, so a native submit (before hydration, or after a script error) never puts a password or code in the URL.
 - **No CSS ships.** Semantic markup with stable `ea-*` classes (including `ea-restart`); `class` appends, `classes` replaces defaults. Class names and default labels are public API; server messages render verbatim.
 - `getAuthClient()` throws a pointed error when nothing above called `setAuthClient`; a form's `client` prop overrides context.
 - No published file may be a compiled test: keep the postbuild step when changing the build.

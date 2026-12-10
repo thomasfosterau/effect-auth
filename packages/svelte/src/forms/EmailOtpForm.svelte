@@ -64,6 +64,7 @@
 
 {#if sent}
   <form
+    method="post"
     class={classes.form}
     data-step="verify"
     aria-busy={verify.pending ? "true" : undefined}
@@ -96,6 +97,7 @@
   </form>
 {:else}
   <form
+    method="post"
     class={classes.form}
     data-step="request"
     aria-busy={request.pending ? "true" : undefined}
