@@ -39,6 +39,8 @@ export interface TableNames {
   readonly organizationRoles: string;
   /** `OrganizationDomainStore`'s domain claims, unique per `(organization_id, domain)`. */
   readonly organizationDomains: string;
+  /** `DeviceAuthorizationStore`'s RFC 8628 requests, by device-code digest. */
+  readonly deviceAuthorizations: string;
 }
 
 /** The default `effect_auth_*` table names, shared by every dialect. */
@@ -56,6 +58,7 @@ export const defaultTableNames: TableNames = {
   teamMembers: "effect_auth_team_members",
   organizationRoles: "effect_auth_organization_roles",
   organizationDomains: "effect_auth_organization_domains",
+  deviceAuthorizations: "effect_auth_device_authorizations",
 };
 
 /** What `ApiKey.permissions` holds: resource to allowed actions. */

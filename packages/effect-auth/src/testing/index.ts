@@ -49,6 +49,7 @@ export {
   apiKeyStoreConformance,
   challengeStoreConformance,
   credentialStoreConformance,
+  deviceAuthorizationStoreConformance,
   emailOtpStoreConformance,
   emailVerificationStoreConformance,
   identifierStoreConformance,

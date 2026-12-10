@@ -16,6 +16,7 @@ import { describe, expect, it } from "vite-plus/test";
 import * as Auth from "@thomasfosterau/effect-auth";
 import * as ApiKeyStore from "./ApiKeyStore.ts";
 import { databaseLayer } from "./Database.ts";
+import * as DeviceAuthorizationStore from "./DeviceAuthorizationStore.ts";
 import { tables } from "./MySqlSchema.ts";
 import * as RateLimitStore from "./RateLimitStore.ts";
 import { mysqlProxyConfig } from "./testing/MySqlProxy.ts";
@@ -216,5 +217,71 @@ describe("MySQL / ApiKeyStore recordUse", () => {
     const proxy = recording([], 0);
     expect(Option.isNone(await recordUse(proxy, { usedAt: 2000 }))).toBe(true);
     expect(proxy.sent).toHaveLength(1);
+  });
+});
+
+/** A pending request's row, as a `SELECT` returns it. */
+const pendingRow = [
+  "device-digest",
+  "user-digest",
+  "cli",
+  '["read"]',
+  "pending",
+  null,
+  "2026-01-01 00:00:00.000",
+  "2026-01-01 00:10:00.000",
+  "2026-01-01 00:00:00.000",
+  5000,
+];
+const runDevice = <A>(
+  proxy: ReturnType<typeof recording>,
+  use: (
+    store: typeof Auth.DeviceAuthorization.DeviceAuthorizationStore.Service,
+  ) => Effect.Effect<A, Auth.Errors.AuthError>,
+) =>
+  Effect.runPromise(
+    Effect.flatMap(Auth.DeviceAuthorization.DeviceAuthorizationStore, use).pipe(
+      Effect.provide(
+        DeviceAuthorizationStore.layer(tables).pipe(Layer.provide(databaseLayer(proxy.db))),
+      ),
+    ),
+  );
+
+describe("MySQL / DeviceAuthorizationStore", () => {
+  it("settle reads the row, then makes one guarded UPDATE, with no RETURNING", async () => {
+    const proxy = recording([pendingRow]);
+    const settled = await runDevice(proxy, (store) =>
+      store.settle("user-digest", { status: "approved", userId: "user-1" }, 0),
+    );
+    expect(Option.map(settled, (record) => [record.status, record.userId])).toEqual(
+      Option.some(["approved", "user-1"]),
+    );
+    expect(proxy.sent.map((statement) => statement.sql)).toEqual([
+      "select `device_code`, `user_code`, `client_id`, `scopes`, `status`, `user_id`, `created_at`, `expires_at`, `last_polled_at`, `poll_interval` from `effect_auth_device_authorizations` where `effect_auth_device_authorizations`.`user_code` = ? limit ?",
+      "update `effect_auth_device_authorizations` set `status` = ?, `user_id` = ? where ((`effect_auth_device_authorizations`.`user_code` = ?) and (`effect_auth_device_authorizations`.`status` = ?) and (`effect_auth_device_authorizations`.`expires_at` >= ?))",
+    ]);
+  });
+
+  it("settle and claimApproval are None when the guarded write matched no row", async () => {
+    const proxy = recording(
+      [[...pendingRow.slice(0, 4), "approved", "user-1", ...pendingRow.slice(6)]],
+      0,
+    );
+    const result = await runDevice(proxy, (store) =>
+      Effect.all(
+        [
+          store.settle("user-digest", { status: "denied", userId: "user-2" }, 0),
+          store.claimApproval("device-digest"),
+        ],
+        { concurrency: 1 },
+      ),
+    );
+    expect(result).toEqual([Option.none(), Option.none()]);
+    expect(proxy.sent.map((statement) => statement.sql)).toEqual([
+      "select `device_code`, `user_code`, `client_id`, `scopes`, `status`, `user_id`, `created_at`, `expires_at`, `last_polled_at`, `poll_interval` from `effect_auth_device_authorizations` where `effect_auth_device_authorizations`.`user_code` = ? limit ?",
+      "update `effect_auth_device_authorizations` set `status` = ?, `user_id` = ? where ((`effect_auth_device_authorizations`.`user_code` = ?) and (`effect_auth_device_authorizations`.`status` = ?) and (`effect_auth_device_authorizations`.`expires_at` >= ?))",
+      "select `device_code`, `user_code`, `client_id`, `scopes`, `status`, `user_id`, `created_at`, `expires_at`, `last_polled_at`, `poll_interval` from `effect_auth_device_authorizations` where `effect_auth_device_authorizations`.`device_code` = ? limit ?",
+      "delete from `effect_auth_device_authorizations` where ((`effect_auth_device_authorizations`.`device_code` = ?) and (`effect_auth_device_authorizations`.`status` = ?))",
+    ]);
   });
 });

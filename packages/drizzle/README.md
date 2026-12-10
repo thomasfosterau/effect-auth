@@ -69,6 +69,7 @@ const stores = Drizzle.Layers.layer().pipe(Layer.provide(Drizzle.Database.databa
 | `Pg`, `Sqlite`, `MySql`                                                        | One namespace per dialect: tables, `defineTables`, DDL (`MySql` also `binaryVarchar`) |
 | `defineSchema`, `fromTables`, `AuthSchema` and column types                    | The stores pointed at tables you already have                                         |
 | `defineApiKeyTable`, `defineTokenTable`, `defineRateLimitTable`                | `ApiKeyStore`, `TokenStore`, `RateLimitStore` pointed at tables you already have      |
+| `DeviceAuthorizationStore`, `defineDeviceAuthorizationTable`                   | The RFC 8628 device grant's requests, on your database                                |
 | `TableNames`, `defaultTableNames`, `Tables`, row types                         | What the three dialects agree on                                                      |
 | `ladderCheck(column, ladder)`                                                  | A role column's `CHECK` derived from an `Auth.Ladder`                                 |
 | `ownedListFilter(columns)`, `isFollowerLayer`, `isMemberLayer`, `OwnedColumns` | `Auth.OwnedAccess` read scopes rendered as a drizzle `WHERE`                          |

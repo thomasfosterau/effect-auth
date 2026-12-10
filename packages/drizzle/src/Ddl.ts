@@ -291,6 +291,22 @@ const spec: ReadonlyArray<TableSpec> = [
       { suffix: "domain_idx", columns: ["domain", "created_at"] },
     ],
   },
+  {
+    table: "deviceAuthorizations",
+    columns: [
+      pk("device_code"),
+      required("user_code", "key"),
+      required("client_id", "key"),
+      required("scopes", "json"),
+      required("status", "tag"),
+      optional("user_id", "key"),
+      required("created_at", "instant"),
+      required("expires_at", "instant"),
+      required("last_polled_at", "instant"),
+      required("poll_interval", "integer"),
+    ],
+    indexes: [{ suffix: "user_code_key", columns: ["user_code"], unique: true }],
+  },
 ];
 
 /** PostgreSQL: text keys, `timestamptz`, `jsonb`, separate index statements. */

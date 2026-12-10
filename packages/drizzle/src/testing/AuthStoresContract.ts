@@ -17,8 +17,14 @@ import { describe, expect, it } from "vite-plus/test";
 import * as Auth from "@thomasfosterau/effect-auth";
 import * as Testing from "@thomasfosterau/effect-auth/testing";
 import * as ApiKeyStore from "../ApiKeyStore.ts";
-import type { ApiKeySchema, RateLimitSchema, TokenSchema } from "../Columns.ts";
+import type {
+  ApiKeySchema,
+  DeviceAuthorizationSchema,
+  RateLimitSchema,
+  TokenSchema,
+} from "../Columns.ts";
 import type { DrizzleDatabase } from "../Database.ts";
+import * as DeviceAuthorizationStore from "../DeviceAuthorizationStore.ts";
 import * as EmailPasswordStore from "../EmailPasswordStore.ts";
 import * as IdentifierStore from "../IdentifierStore.ts";
 import * as OrganizationStore from "../OrganizationStore.ts";
@@ -47,6 +53,7 @@ class PurgeRateLimits extends Context.Service<
 export type AuthStores =
   | PurgeRateLimits
   | Auth.ApiKey.ApiKeyStore
+  | Auth.DeviceAuthorization.DeviceAuthorizationStore
   | Auth.Email.EmailPasswordStore
   | Auth.Password.PasswordResetUserStore
   | Auth.RateLimit.RateLimitStore
@@ -64,6 +71,7 @@ export interface MappedTables {
   readonly apiKeys?: ApiKeySchema;
   readonly tokens?: TokenSchema;
   readonly rateLimits?: RateLimitSchema;
+  readonly deviceAuthorizations?: DeviceAuthorizationSchema;
 }
 
 /**
@@ -80,6 +88,7 @@ export const authStoresLayer = (
     EmailPasswordStore.passwordResetUserLayer(tables),
     RateLimitStore.layer(mapped.rateLimits ?? tables),
     TokenStore.layer(mapped.tokens ?? tables),
+    DeviceAuthorizationStore.layer(mapped.deviceAuthorizations ?? tables),
     SessionStore.layer(tables),
     UserStore.layer(tables),
     UserServiceStore.layer(tables),
@@ -720,6 +729,11 @@ export const authStoresContract = (label: string, run: Run): void => {
   // The per-user deletes core's account deletion calls.
   conformance(`${label}: EmailVerificationStore`, Testing.emailVerificationStoreConformance(), run);
   conformance(`${label}: PasswordResetStore`, Testing.passwordResetStoreConformance(), run);
+  conformance(
+    `${label}: DeviceAuthorizationStore`,
+    Testing.deviceAuthorizationStoreConformance(),
+    run,
+  );
   conformance(`${label}: OrganizationStore`, Testing.organizationStoreConformance(), run);
   conformance(
     `${label}: OrganizationDomainStore`,

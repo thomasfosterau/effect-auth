@@ -19,6 +19,11 @@ import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 import { type AccountToken, AccountManagementStore } from "../AccountManagement.ts";
 import * as ApiKey from "../ApiKey.ts";
+import {
+  type DeviceAuthorizationRecord,
+  DeviceAuthorizationStore,
+  type DeviceDecision,
+} from "../DeviceAuthorization.ts";
 import { type EmailVerification, EmailVerificationStore } from "../email/EmailVerification.ts";
 import { type EmailOtpPurpose, type EmailOtpRecord, EmailOtpStore } from "../email/EmailOtp.ts";
 import { type PhoneOtpPurpose, type PhoneOtpRecord, PhoneOtpStore } from "../PhoneOtp.ts";
@@ -3281,3 +3286,290 @@ export const oidcCodeStoreConformance = <E = never, R = never>(
       },
     ),
   );
+
+// ---------------------------------------------------------------------------
+// DeviceAuthorizationStore
+// ---------------------------------------------------------------------------
+
+/** How long a conformance device request lives. */
+const deviceLifetime = 10 * 60 * 1000;
+
+const makeDeviceRequest = (): DeviceAuthorizationRecord => ({
+  deviceCode: digest(),
+  userCode: digest(),
+  clientId: uuid(),
+  scopes: ["read", "write"],
+  status: "pending",
+  createdAt: at().getTime(),
+  expiresAt: at(deviceLifetime).getTime(),
+  lastPolledAt: at().getTime(),
+  interval: 5000,
+});
+
+/** A pending request, written. */
+const writtenDeviceRequest = Effect.fn(function* () {
+  const store = yield* DeviceAuthorizationStore;
+  return yield* store.create(makeDeviceRequest());
+});
+
+const settled = (
+  record: DeviceAuthorizationRecord,
+  decision: DeviceDecision,
+): DeviceAuthorizationRecord => ({ ...record, ...decision });
+
+/** How many callers race one `settle` or `claimApproval`. */
+const deviceRacers = 8;
+
+/**
+ * The `DeviceAuthorizationStore` contract `DeviceAuthorizationService` relies
+ * on: a request reads back by either code digest; `settle` records one
+ * decision on a pending, unexpired request and never overwrites it, so of
+ * concurrent decisions exactly one lands; `touch` writes only its poll field
+ * and reads back the current status; `claimApproval` hands an approved
+ * request to exactly one caller and leaves any other alone; `delete` of a
+ * missing request is a no-op.
+ *
+ * @since 0.12.0
+ * @category suites
+ */
+export const deviceAuthorizationStoreConformance = <E = never, R = never>(
+  options?: ConformanceOptions<E, R>,
+): ConformanceSuite<E, R | DeviceAuthorizationStore> =>
+  suite<E, R, DeviceAuthorizationStore>("DeviceAuthorizationStore", options, [
+    {
+      name: "a request reads back by its device code and its user code, and an unknown code is null",
+      run: () =>
+        Effect.gen(function* () {
+          const store = yield* DeviceAuthorizationStore;
+          const record = makeDeviceRequest();
+          yield* expectEqual("create", yield* store.create(record), record);
+          yield* expectEqual(
+            "getByDeviceCode",
+            yield* store.getByDeviceCode(record.deviceCode),
+            record,
+          );
+          yield* expectEqual("getByUserCode", yield* store.getByUserCode(record.userCode), record);
+          yield* expectEqual(
+            "getByDeviceCode of an unknown code",
+            yield* store.getByDeviceCode(digest()),
+            null,
+          );
+          yield* expectEqual(
+            "getByUserCode of an unknown code",
+            yield* store.getByUserCode(digest()),
+            null,
+          );
+        }),
+    },
+    {
+      name: "settle records one decision on a pending request and never overwrites it",
+      run: (newUser) =>
+        Effect.gen(function* () {
+          const store = yield* DeviceAuthorizationStore;
+          const record = yield* writtenDeviceRequest();
+          const approval: DeviceDecision = { status: "approved", userId: yield* newUser() };
+          const expected = settled(record, approval);
+          yield* expectEqual(
+            "settle",
+            yield* store.settle(record.userCode, approval, at().getTime()),
+            expected,
+          );
+          yield* expectEqual(
+            "the settled request",
+            yield* store.getByDeviceCode(record.deviceCode),
+            expected,
+          );
+          yield* expectEqual(
+            "a second settle",
+            yield* store.settle(
+              record.userCode,
+              { status: "denied", userId: yield* newUser() },
+              at().getTime(),
+            ),
+            null,
+          );
+          yield* expectEqual(
+            "the request after a second settle",
+            yield* store.getByDeviceCode(record.deviceCode),
+            expected,
+          );
+          yield* expectEqual(
+            "settle of an unknown user code",
+            yield* store.settle(digest(), approval, at().getTime()),
+            null,
+          );
+        }),
+    },
+    {
+      name: "settle refuses an expired request and leaves it pending",
+      run: (newUser) =>
+        Effect.gen(function* () {
+          const store = yield* DeviceAuthorizationStore;
+          const record = yield* writtenDeviceRequest();
+          const approval: DeviceDecision = { status: "approved", userId: yield* newUser() };
+          yield* expectEqual(
+            "settle after expiry",
+            yield* store.settle(record.userCode, approval, at(deviceLifetime + 1).getTime()),
+            null,
+          );
+          yield* expectEqual(
+            "the expired request",
+            yield* store.getByDeviceCode(record.deviceCode),
+            record,
+          );
+          yield* expectEqual(
+            "settle at the instant of expiry",
+            yield* store.settle(record.userCode, approval, at(deviceLifetime).getTime()),
+            settled(record, approval),
+          );
+        }),
+    },
+    {
+      name: "of concurrent settles of one request exactly one lands",
+      run: (newUser) =>
+        Effect.gen(function* () {
+          const store = yield* DeviceAuthorizationStore;
+          const record = yield* writtenDeviceRequest();
+          const userId = yield* newUser();
+          const results = yield* Effect.all(
+            Arr.makeBy(deviceRacers, (i) =>
+              store.settle(
+                record.userCode,
+                { status: i % 2 === 0 ? "approved" : "denied", userId },
+                at().getTime(),
+              ),
+            ),
+            { concurrency: "unbounded" },
+          );
+          const winners = Arr.getSomes(results);
+          yield* expectEqual("settles that landed", winners.length, 1);
+          yield* expectEqual(
+            "the stored request",
+            yield* store.getByDeviceCode(record.deviceCode),
+            winners[0],
+          );
+        }),
+    },
+    {
+      name: "touch writes only its poll field and reads back the current status",
+      run: (newUser) =>
+        Effect.gen(function* () {
+          const store = yield* DeviceAuthorizationStore;
+          const record = yield* writtenDeviceRequest();
+          const polled = { ...record, lastPolledAt: at(7000).getTime() };
+          yield* expectEqual(
+            "touch of lastPolledAt",
+            yield* store.touch(record.deviceCode, { lastPolledAt: polled.lastPolledAt }),
+            polled,
+          );
+          const slowed = { ...polled, interval: 10_000 };
+          yield* expectEqual(
+            "touch of interval",
+            yield* store.touch(record.deviceCode, { interval: slowed.interval }),
+            slowed,
+          );
+          const approval: DeviceDecision = { status: "approved", userId: yield* newUser() };
+          yield* store.settle(record.userCode, approval, at().getTime());
+          const later = { ...settled(slowed, approval), lastPolledAt: at(20_000).getTime() };
+          yield* expectEqual(
+            "touch after a decision",
+            yield* store.touch(record.deviceCode, { lastPolledAt: later.lastPolledAt }),
+            later,
+          );
+          yield* expectEqual(
+            "touch of an unknown device code",
+            yield* store.touch(digest(), { interval: 10_000 }),
+            null,
+          );
+        }),
+    },
+    {
+      name: "claimApproval hands over an approved request once, and leaves a pending or denied one",
+      run: (newUser) =>
+        Effect.gen(function* () {
+          const store = yield* DeviceAuthorizationStore;
+          const pending = yield* writtenDeviceRequest();
+          yield* expectEqual(
+            "claimApproval of a pending request",
+            yield* store.claimApproval(pending.deviceCode),
+            null,
+          );
+          yield* expectEqual(
+            "the unclaimed pending request",
+            yield* store.getByDeviceCode(pending.deviceCode),
+            pending,
+          );
+          const denial: DeviceDecision = { status: "denied", userId: yield* newUser() };
+          yield* store.settle(pending.userCode, denial, at().getTime());
+          yield* expectEqual(
+            "claimApproval of a denied request",
+            yield* store.claimApproval(pending.deviceCode),
+            null,
+          );
+          yield* expectEqual(
+            "the unclaimed denied request",
+            yield* store.getByDeviceCode(pending.deviceCode),
+            settled(pending, denial),
+          );
+          const approved = yield* writtenDeviceRequest();
+          const approval: DeviceDecision = { status: "approved", userId: yield* newUser() };
+          yield* store.settle(approved.userCode, approval, at().getTime());
+          yield* expectEqual(
+            "claimApproval",
+            yield* store.claimApproval(approved.deviceCode),
+            settled(approved, approval),
+          );
+          yield* expectEqual(
+            "the claimed request",
+            yield* store.getByDeviceCode(approved.deviceCode),
+            null,
+          );
+          yield* expectEqual(
+            "a second claimApproval",
+            yield* store.claimApproval(approved.deviceCode),
+            null,
+          );
+          yield* expectEqual(
+            "claimApproval of an unknown device code",
+            yield* store.claimApproval(digest()),
+            null,
+          );
+        }),
+    },
+    {
+      name: "concurrent claims of one approved request hand it to exactly one caller",
+      run: (newUser) =>
+        Effect.gen(function* () {
+          const store = yield* DeviceAuthorizationStore;
+          const record = yield* writtenDeviceRequest();
+          const approval: DeviceDecision = { status: "approved", userId: yield* newUser() };
+          yield* store.settle(record.userCode, approval, at().getTime());
+          const results = yield* Effect.all(
+            Arr.makeBy(deviceRacers, () => store.claimApproval(record.deviceCode)),
+            { concurrency: "unbounded" },
+          );
+          const winners = Arr.getSomes(results);
+          yield* expectEqual("callers that received the request", winners.length, 1);
+          yield* expectEqual(
+            "the request the winner received",
+            winners[0],
+            settled(record, approval),
+          );
+        }),
+    },
+    {
+      name: "delete removes the request, and is a no-op for an unknown one",
+      run: () =>
+        Effect.gen(function* () {
+          const store = yield* DeviceAuthorizationStore;
+          const record = yield* writtenDeviceRequest();
+          yield* store.delete(record.deviceCode);
+          yield* store.delete(digest());
+          yield* expectEqual(
+            "the deleted request",
+            yield* store.getByDeviceCode(record.deviceCode),
+            null,
+          );
+        }),
+    },
+  ]);
