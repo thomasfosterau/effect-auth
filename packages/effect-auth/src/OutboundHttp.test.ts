@@ -2,6 +2,7 @@ import { assert, describe, expect, it } from "vite-plus/test";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
+import * as Tracer from "effect/Tracer";
 import { FetchHttpClient, HttpClient } from "effect/http";
 import * as OutboundHttp from "./OutboundHttp.ts";
 
@@ -115,5 +116,43 @@ describe("OutboundHttp.send", () => {
   it("reports a transport failure", async () => {
     const result = await sendVia(() => Promise.reject(new TypeError("offline")), "https://a.test/");
     expect(failureReason(result)).toBe("transport");
+  });
+});
+
+const answerEmptyJson: FetchFn = () => Promise.resolve(Response.json({}));
+
+describe("OutboundHttp.send keeps query values out of traces", () => {
+  it("records url.full and url.query with every query value redacted", async () => {
+    const spans: Array<Tracer.NativeSpan> = [];
+    const tracer = Tracer.make({
+      span(options) {
+        const span = new Tracer.NativeSpan(options);
+        spans.push(span);
+        return span;
+      },
+    });
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const client = yield* HttpClient.HttpClient;
+        yield* OutboundHttp.send(
+          client,
+          OutboundHttp.getJson("https://idp.example/users?email=ada%40example.com&limit=1"),
+          OutboundHttp.defaultLimits,
+        );
+      }).pipe(
+        Effect.provide(
+          FetchHttpClient.layer.pipe(
+            Layer.provide(Layer.succeed(FetchHttpClient.Fetch, answerEmptyJson)),
+          ),
+        ),
+        Effect.provideService(Tracer.Tracer, tracer),
+      ),
+    );
+
+    const recorded = spans.flatMap((span) => [...span.attributes.values()].map(String));
+    expect(recorded.some((value) => value.includes("idp.example"))).toBe(true);
+    expect(recorded.join(" ")).not.toContain("ada");
+    expect(recorded).toContain("email=REDACTED&limit=REDACTED");
   });
 });
