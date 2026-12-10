@@ -547,6 +547,7 @@ export const make = (
     const sealer = yield* RootSecret.sealerFor("totp-secret", config.encryptSecret);
     const digestToken = yield* tokenHasher;
     const pepper = yield* RootSecret.pepperHasher;
+    const pepperCandidates = yield* RootSecret.pepperCandidates;
     const hashBackup = (code: string): Effect.Effect<string> => pepper(normalizeBackupCode(code));
     const legacyHashBackup = (code: string): Effect.Effect<string> =>
       digestToken(normalizeBackupCode(code));
@@ -933,15 +934,17 @@ export const make = (
             const record = yield* getVerifiedRecord(pending.userId);
             const attempts = yield* countAttempt(pendingToken, invalidBackupCode);
 
-            // Peppered codes first; codes stored before the pepper still redeem
-            // under their unkeyed digest. Both are computed, whichever matches.
-            const peppered = yield* hashBackup(code);
-            const legacy = yield* legacyHashBackup(code);
-            const pepperedIndex = findBackupCodeIndex(record.backupCodes, peppered);
-            const index =
-              pepperedIndex === -1
-                ? findBackupCodeIndex(record.backupCodes, legacy)
-                : pepperedIndex;
+            // Peppered under the current secret first, then under each previous
+            // one; codes stored before the pepper still redeem under their
+            // unkeyed digest. Every digest is computed, whichever matches.
+            const candidates = [
+              ...(yield* pepperCandidates(normalizeBackupCode(code))),
+              yield* legacyHashBackup(code),
+            ];
+            const index = Arr.reduce(candidates, -1, (found, candidate) => {
+              const at = findBackupCodeIndex(record.backupCodes, candidate);
+              return found === -1 ? at : found;
+            });
             if (index === -1) {
               return yield* rejectCode(pendingToken, attempts, invalidBackupCode);
             }

@@ -66,7 +66,11 @@ import * as OidcProvider from "./OidcProvider.ts";
 import { ClientAddressConfigError, RateLimiterConfigError } from "./Errors.ts";
 import type * as Types from "./Types.ts";
 import { expectSpecJson, JSON_API_MEDIA_TYPE, mediaTypeOf } from "./testing/WireFormat.ts";
-import { memorySessionStore, memoryRateLimitStore } from "./testing/MemoryStores.ts";
+import {
+  memoryJwtKeyStore,
+  memorySessionStore,
+  memoryRateLimitStore,
+} from "./testing/MemoryStores.ts";
 import type { SessionTouch } from "./SessionStore.ts";
 import { runPromiseHttp } from "./testing/HttpClient.ts";
 import { definedKeys } from "./DefinedKeys.ts";
@@ -158,11 +162,7 @@ const makeOidcStores = () => {
         );
       }),
   };
-  const jwtKeyStore: typeof JwtKeyStore.Service = {
-    getActive: Effect.sync(() => Arr.head(jwtKeys)),
-    create: (pair) => Effect.sync(() => (jwtKeys.push(pair), pair)),
-    list: Effect.sync(() => [...jwtKeys]),
-  };
+  const jwtKeyStore = memoryJwtKeyStore(jwtKeys);
 
   return { clientStore, codeStore, tokenStore, consentStore, jwtKeyStore, clients, codes, tokens };
 };

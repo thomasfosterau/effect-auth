@@ -392,6 +392,7 @@ export const make = (
     const hooks = yield* Hooks;
     const crypto = yield* SecureRandom.SecureRandom;
     const hashCode = yield* RootSecret.pepperHasher;
+    const codeMatches = yield* RootSecret.pepperMatcher;
     const detached = yield* DeliveryScheduler.makeDetachedSend;
     const recipientSendGate = yield* buildRecipientSendGate(config.recipientSendLimit);
 
@@ -420,7 +421,7 @@ export const make = (
         purpose,
         maxAttempts: codes.maxAttempts,
         reject: rejectOtp,
-        hash: hashCode,
+        matches: codeMatches,
       });
 
     return {

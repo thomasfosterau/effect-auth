@@ -15,10 +15,14 @@ import * as Option from "effect/Option";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as R from "effect/Record";
+import * as Result from "effect/Result";
+import * as Str from "effect/String";
 import { Aead, Digest, Kdf, Mac, SecureRandom } from "effect/crypto";
 import { Base64Url, Hex } from "effect/encoding";
 import * as Cipher from "./Cipher.ts";
+import { optionalSecret } from "./OptionalSecretConfig.ts";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
+import { constantTimeHashEqual } from "./TokenHash.ts";
 
 /** The purposes a key is derived for. */
 export type Purpose =
@@ -43,6 +47,13 @@ export const MIN_ROOT_SECRET_BYTES = 32;
 
 /** The environment variable {@link RootSecret.layerConfig} reads. */
 export const ROOT_SECRET_ENV = "AUTH_SECRET";
+
+/**
+ * The environment variable {@link RootSecret.layerConfig} reads the previous
+ * root secrets from, newest first and comma-separated, while a rotation is
+ * under way.
+ */
+export const PREVIOUS_ROOT_SECRETS_ENV = "AUTH_SECRET_PREVIOUS";
 
 /**
  * The root secret is missing, shorter than {@link MIN_ROOT_SECRET_BYTES} once
@@ -112,6 +123,14 @@ export interface RootSecretOptions {
    * so someone who can write the table but lacks the key cannot plant one.
    */
   readonly allowLegacyPlaintext?: boolean;
+  /**
+   * The secrets this one replaced, newest first. Everything is still sealed,
+   * signed and peppered under the current secret; a sealed value, a JWT
+   * private key, an OTP or a backup code written under a previous one keeps
+   * opening and matching until that secret is dropped from the list. Each is
+   * held to the same strength check as the current secret.
+   */
+  readonly previous?: ReadonlyArray<Redacted.Redacted | string>;
 }
 
 /** The server's root secret, as the keys derived from it. */
@@ -120,6 +139,11 @@ export class RootSecret extends Context.Service<
   {
     /** The 32-byte key for `purpose`, derived on first use and kept. */
     readonly key: (purpose: Purpose) => Effect.Effect<Uint8Array>;
+    /**
+     * The keys for `purpose` under the previous secrets, newest first: what
+     * a value written before a rotation was keyed with. Omitted means none.
+     */
+    readonly previousKeys?: (purpose: Purpose) => Effect.Effect<ReadonlyArray<Uint8Array>>;
     /**
      * Whether the sealers read a stored value that is neither sealed nor a
      * legacy ciphertext as plaintext, as a deployment that stored secrets
@@ -143,14 +167,45 @@ export class RootSecret extends Context.Service<
       make(Redacted.isRedacted(secret) ? Redacted.value(secret) : secret, options),
     );
 
-  /** The root secret from the `AUTH_SECRET` config value, which is required. */
+  /**
+   * The root secret from the `AUTH_SECRET` config value, which is required,
+   * and the previous ones from `AUTH_SECRET_PREVIOUS` (optional, newest
+   * first, comma-separated; set but empty fails).
+   */
   static readonly layerConfig: Layer.Layer<RootSecret, RootSecretError | Config.ConfigError> =
     Layer.unwrap(
       Effect.gen(function* () {
-        return RootSecret.layer(yield* Config.Redacted(ROOT_SECRET_ENV));
+        const secret = yield* Config.Redacted(ROOT_SECRET_ENV);
+        const previous = yield* optionalSecret(PREVIOUS_ROOT_SECRETS_ENV);
+        return RootSecret.layer(
+          secret,
+          previous === undefined ? undefined : { previous: splitSecrets(previous) },
+        );
       }),
     );
 }
+
+/** A comma-separated list of secrets, each trimmed, the empty entries dropped. */
+const splitSecrets = (list: Redacted.Redacted): ReadonlyArray<Redacted.Redacted> =>
+  Arr.filterMap(Str.split(Redacted.value(list), ","), (entry) => {
+    const trimmed = Str.trim(entry);
+    return Str.isNonEmpty(trimmed) ? Result.succeed(Redacted.make(trimmed)) : Result.failVoid;
+  });
+
+/** Each purpose's key under `secret`, derived on first use and kept. */
+const purposeKeys = (secret: string) =>
+  Effect.map(
+    Effect.forEach(
+      PURPOSES,
+      (purpose) =>
+        Effect.map(
+          Effect.cached(PlatformCrypto.provide(deriveKey(secret, purpose))),
+          (key) => [purpose, key] as const,
+        ),
+      { concurrency: "unbounded" },
+    ),
+    R.fromEntries,
+  );
 
 const make = (
   secret: string,
@@ -159,36 +214,72 @@ const make = (
   Effect.gen(function* () {
     const weak = weakSecretProblem(ROOT_SECRET_ENV, secret);
     if (Option.isSome(weak)) return yield* new RootSecretError({ message: weak.value });
-    const keys = R.fromEntries(
-      yield* Effect.forEach(
-        PURPOSES,
-        (purpose) =>
-          Effect.map(
-            Effect.cached(PlatformCrypto.provide(deriveKey(secret, purpose))),
-            (key) => [purpose, key] as const,
-          ),
-        { concurrency: "unbounded" },
-      ),
+    const previous = Arr.map(options?.previous ?? [], (entry) =>
+      Redacted.isRedacted(entry) ? Redacted.value(entry) : entry,
     );
+    const problem = Arr.findFirst(previous, (entry) =>
+      weakSecretProblem(PREVIOUS_ROOT_SECRETS_ENV, entry),
+    );
+    if (Option.isSome(problem)) return yield* new RootSecretError({ message: problem.value });
+    const keys = yield* purposeKeys(secret);
+    const previousKeys = yield* Effect.forEach(previous, purposeKeys, { concurrency: 1 });
     return RootSecret.of({
       key: (purpose) => keys[purpose],
+      previousKeys: (purpose) =>
+        Effect.all(
+          Arr.map(previousKeys, (set) => set[purpose]),
+          { concurrency: "unbounded" },
+        ),
       allowLegacyPlaintext: options?.allowLegacyPlaintext ?? true,
     });
   });
+
+/** HMAC-SHA256 under `bytes`, the key imported on first use. */
+const macUnder = (
+  mac: typeof Mac.Mac.Service,
+  bytes: Effect.Effect<Uint8Array>,
+): Effect.Effect<(data: Uint8Array) => Effect.Effect<Uint8Array>> =>
+  Effect.map(
+    Effect.cached(Effect.orDie(Effect.flatMap(bytes, (raw) => Mac.key(Mac.hmacSha256, raw)))),
+    (key) => (data) => Effect.orDie(Effect.flatMap(key, (k) => mac.sign(k, data))),
+  );
 
 /** HMAC-SHA256 under the key for `purpose`, imported on first use. */
 const macWith = (
   purpose: Purpose,
 ): Effect.Effect<(data: Uint8Array) => Effect.Effect<Uint8Array>, never, RootSecret | Mac.Mac> =>
   Effect.gen(function* () {
+    const rootSecret = yield* RootSecret;
+    return yield* macUnder(yield* Mac.Mac, rootSecret.key(purpose));
+  });
+
+/**
+ * HMAC-SHA256 under the key for `purpose` and then under each previous
+ * secret's, newest first; the previous keys are read on first use.
+ */
+const macsWith = (
+  purpose: Purpose,
+): Effect.Effect<
+  (data: Uint8Array) => Effect.Effect<Arr.NonEmptyReadonlyArray<Uint8Array>>,
+  never,
+  RootSecret | Mac.Mac
+> =>
+  Effect.gen(function* () {
     const mac = yield* Mac.Mac;
     const rootSecret = yield* RootSecret;
-    const key = yield* Effect.cached(
-      Effect.orDie(
-        Effect.flatMap(rootSecret.key(purpose), (bytes) => Mac.key(Mac.hmacSha256, bytes)),
+    const current = yield* macUnder(mac, rootSecret.key(purpose));
+    const previous = yield* Effect.cached(
+      Effect.flatMap(rootSecret.previousKeys?.(purpose) ?? Effect.succeed([]), (keys) =>
+        Effect.forEach(keys, (key) => macUnder(mac, Effect.succeed(key)), { concurrency: 1 }),
       ),
     );
-    return (data) => Effect.orDie(Effect.flatMap(key, (k) => mac.sign(k, data)));
+    return (data) =>
+      Effect.gen(function* () {
+        const others = yield* Effect.forEach(yield* previous, (sign) => sign(data), {
+          concurrency: "unbounded",
+        });
+        return Arr.prepend(others, yield* current(data));
+      });
   });
 
 /**
@@ -203,6 +294,43 @@ export const pepperHasher: Effect.Effect<
 > = Effect.map(
   macWith("otp-pepper"),
   (sign) => (secret: string) => Effect.map(sign(encoder.encode(secret)), Hex.encode),
+);
+
+/**
+ * Every digest a stored short secret may have been written as: the
+ * {@link pepperHasher} digest under the current secret first, then under
+ * each previous secret, newest first. A comparison checks them all.
+ */
+export const pepperCandidates: Effect.Effect<
+  (secret: string) => Effect.Effect<Arr.NonEmptyReadonlyArray<string>>,
+  never,
+  RootSecret | Mac.Mac
+> = Effect.map(
+  macsWith("otp-pepper"),
+  (sign) => (secret: string) =>
+    Effect.map(
+      sign(encoder.encode(secret)),
+      Arr.map((digest) => Hex.encode(digest)),
+    ),
+);
+
+/**
+ * Whether `secret` is what the stored `digest` was peppered from, under the
+ * current secret or any previous one. Every candidate is compared in
+ * constant time, so the answer takes as long whichever matched.
+ */
+export const pepperMatcher: Effect.Effect<
+  (secret: string, digest: string) => Effect.Effect<boolean>,
+  never,
+  RootSecret | Mac.Mac
+> = Effect.map(
+  pepperCandidates,
+  (candidates) => (secret: string, digest: string) =>
+    Effect.map(candidates(secret), (all) =>
+      Arr.reduce(all, false, (matched, candidate) =>
+        constantTimeHashEqual(digest, candidate) ? true : matched,
+      ),
+    ),
 );
 
 /**
@@ -246,6 +374,9 @@ export const sealerFor = (
     if (encryption === undefined) {
       return yield* Cipher.secretSealer({
         key: rootSecret.key(purpose),
+        ...(rootSecret.previousKeys !== undefined && {
+          previousKeys: rootSecret.previousKeys(purpose),
+        }),
         purpose,
         allowLegacyPlaintext,
       });

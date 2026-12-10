@@ -27,7 +27,7 @@ const verify = (store: typeof PhoneOtpStore.Service, guess: string) =>
     code: guess,
     purpose,
     maxAttempts: 3,
-    hash: (plain) => Effect.succeed(sha256Hex(plain)),
+    matches: (plain, digest) => Effect.succeed(sha256Hex(plain) === digest),
     reject: (_purpose, reason): Effect.Effect<never, VerifyFailure> => Effect.fail(reason),
   }).pipe(Effect.result);
 
