@@ -13,6 +13,7 @@ import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Arr from "effect/Array";
+import * as P from "effect/Predicate";
 import * as Option from "effect/Option";
 import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
@@ -856,7 +857,11 @@ describe("OidcProviderService token state", () => {
         { concurrency: 1 },
       ),
     );
-    expect(refusals.map((refusal) => refusal.error)).toEqual(Arr.replicate("invalid_client", 4));
+    expect(
+      refusals.map((refusal) =>
+        P.isTagged(refusal, "OidcTokenError") ? refusal.error : refusal._tag,
+      ),
+    ).toEqual(Arr.replicate("invalid_client", 4));
     expect(await stillValid(service, credentials, issued)).toEqual([true, true]);
   });
 
