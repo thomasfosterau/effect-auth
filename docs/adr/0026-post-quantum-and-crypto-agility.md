@@ -25,9 +25,13 @@ single algorithm. This record states how the library meets both (audit of Decemb
    algorithm allow-list and the RSA 2048-bit floor.
 5. **Every stored or signed artefact names its algorithm or format version, and every key and
    secret can rotate without downtime.** That is what lets one algorithm be replaced after an
-   unexpected break. Password hashes, passkeys, JWT keys and sealed secrets already do, and the
-   root secret and the JWT signing key rotate without downtime; signed cookies and token digests
-   are being brought in line.
+   unexpected break. Password hashes, passkeys, JWT keys and sealed secrets do, and the session
+   cache and trusted-device cookies name their signature scheme (`v1.`, HMAC-SHA256 over the
+   scheme and the body). Bearer-token digests and peppered codes are bare hex (SHA-256 and
+   HMAC-SHA256), because they are looked up by equality: a successor algorithm writes a prefixed
+   form (`<algorithm>:<hex>`), and lookups try it first and the bare form second until the bare
+   rows have expired or been rewritten. The root secret and the JWT signing key rotate without
+   downtime.
 
 ## Consequences
 

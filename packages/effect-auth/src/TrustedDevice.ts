@@ -1,7 +1,8 @@
 /**
  * Trusted-device tokens that skip second-factor challenges, off by default. The
- * cookie is `<rawToken>.<hmac>`; the HMAC is checked first and only the token's
- * digest is stored. A password change or reset and disabling multi-factor
+ * cookie is `v1.<rawToken>.<hmac>`, the HMAC-SHA256 of `v1.<rawToken>` (a cookie
+ * issued before the `v1` scheme, `<rawToken>.<hmac>`, verifies until it
+ * expires); the HMAC is checked first and only the token's digest is stored. A password change or reset and disabling multi-factor
  * revoke every device. The gate reads the cookie from {@link
  * TrustedDeviceCookieRef}.
  *
@@ -128,7 +129,7 @@ export class TrustedDeviceConfigError extends Schema.TaggedError<
 
 /** The cookie value and expiry of a newly trusted device. */
 export interface TrustedDeviceIssueResult {
-  /** Raw cookie value to set (`rawToken.hmac`). */
+  /** Raw cookie value to set (`v1.rawToken.hmac`). */
   readonly cookieValue: string;
   readonly expiresAt: number;
 }
@@ -206,19 +207,37 @@ export const trustedDeviceConfig: Config.Config<TrustedDeviceConfig> = Config.al
 // Implementation
 // ---------------------------------------------------------------------------
 
-/** Separator between rawToken and HMAC in the cookie value. */
-const COOKIE_SEPARATOR = ".";
+/**
+ * The signature scheme a cookie names first: `v1` is HMAC-SHA256 over `v1.`
+ * and the token, so the scheme is signed too. A future MAC gets a new scheme.
+ */
+const COOKIE_SCHEME = "v1";
 
 /** Constant-time comparison of two hex strings of equal expected length. */
 const timingSafeHexEqual = constantTimeHashEqual;
 
-const parseCookie = (cookieValue: string): { rawToken: string; hmac: string } | null => {
-  const idx = cookieValue.lastIndexOf(COOKIE_SEPARATOR);
-  if (idx === -1) return null;
-  const rawToken = cookieValue.slice(0, idx);
-  const hmac = cookieValue.slice(idx + 1);
-  if (!rawToken || !hmac) return null;
-  return { rawToken, hmac };
+/** A cookie split into what was signed, the raw token and the HMAC. */
+interface ParsedCookie {
+  readonly signed: string;
+  readonly rawToken: string;
+  readonly hmac: string;
+}
+
+/** Neither the base64url token nor the hex HMAC contains a `.`. */
+const parseCookie = (cookieValue: string): Option.Option<ParsedCookie> => {
+  const parts = cookieValue.split(".");
+  if (parts.length === 3 && parts[0] === COOKIE_SCHEME) {
+    const [, rawToken = "", hmac = ""] = parts;
+    return rawToken && hmac
+      ? Option.some({ signed: `${COOKIE_SCHEME}.${rawToken}`, rawToken, hmac })
+      : Option.none();
+  }
+  // Issued before the scheme: the HMAC covers the token alone.
+  if (parts.length === 2) {
+    const [rawToken = "", hmac = ""] = parts;
+    return rawToken && hmac ? Option.some({ signed: rawToken, rawToken, hmac }) : Option.none();
+  }
+  return Option.none();
 };
 
 /**
@@ -246,8 +265,8 @@ export const make = (
     const crypto = yield* SecureRandom.SecureRandom;
     const mac = yield* Mac.Mac;
 
-    const computeHmac = (rawToken: string): Effect.Effect<string, Errors.AuthError> =>
-      Cipher.hmac("sha256", Redacted.value(config.secret), rawToken).pipe(
+    const computeHmac = (signed: string): Effect.Effect<string, Errors.AuthError> =>
+      Cipher.hmac("sha256", Redacted.value(config.secret), signed).pipe(
         Effect.provideService(Mac.Mac, mac),
         Effect.map(Hex.encode),
       );
@@ -257,7 +276,8 @@ export const make = (
     return {
       issue: Effect.fn("TrustedDeviceService.issue")(function* (userId: string) {
         const rawToken = yield* generateRawToken();
-        const hmac = yield* computeHmac(rawToken);
+        const signed = `${COOKIE_SCHEME}.${rawToken}`;
+        const hmac = yield* computeHmac(signed);
         const tokenHash = yield* hashToken(rawToken);
         const now = yield* Clock.currentTimeMillis;
         const record: TrustedDeviceRecord = {
@@ -268,20 +288,21 @@ export const make = (
         };
         yield* store.upsert(record);
         return {
-          cookieValue: `${rawToken}${COOKIE_SEPARATOR}${hmac}`,
+          cookieValue: `${signed}.${hmac}`,
           expiresAt: record.expiresAt,
         };
       }),
 
       verify: Effect.fn("TrustedDeviceService.verify")(function* (cookieValue: string) {
         const parsed = parseCookie(cookieValue);
-        if (!parsed) return Option.none<string>();
+        if (Option.isNone(parsed)) return Option.none<string>();
+        const { signed, rawToken, hmac } = parsed.value;
 
         // Verify HMAC before touching the DB (forgery protection)
-        const expectedHmac = yield* computeHmac(parsed.rawToken);
-        if (!timingSafeHexEqual(expectedHmac, parsed.hmac)) return Option.none<string>();
+        const expectedHmac = yield* computeHmac(signed);
+        if (!timingSafeHexEqual(expectedHmac, hmac)) return Option.none<string>();
 
-        const tokenHash = yield* hashToken(parsed.rawToken);
+        const tokenHash = yield* hashToken(rawToken);
         const found = yield* store.getByTokenHash(tokenHash);
         if (Option.isNone(found)) return Option.none<string>();
         const record = found.value;
@@ -296,8 +317,8 @@ export const make = (
 
       revoke: Effect.fn("TrustedDeviceService.revoke")(function* (cookieValue: string) {
         const parsed = parseCookie(cookieValue);
-        if (!parsed) return;
-        yield* store.delete(yield* hashToken(parsed.rawToken));
+        if (Option.isNone(parsed)) return;
+        yield* store.delete(yield* hashToken(parsed.value.rawToken));
       }),
 
       revokeAll: Effect.fn("TrustedDeviceService.revokeAll")((userId: string) =>

@@ -1,7 +1,8 @@
 /**
  * Token hashing: bearer secrets are stored as their SHA-256 digest and looked
  * up by it, so a stolen database cannot replay them. The raw token goes only to
- * the user.
+ * the user. The digest is bare hex; a successor hash would be written as
+ * `<algorithm>:<hex>` and looked up before the bare form (ADR-0026).
  *
  * @module token-hash
  */

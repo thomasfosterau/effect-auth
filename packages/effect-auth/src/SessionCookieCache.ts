@@ -140,6 +140,39 @@ const SerializedPayload = Schema.Struct({
 /** Marks an encrypted payload; base64url never contains it. */
 const ENCRYPTED_PREFIX = "~";
 
+/**
+ * The signature scheme a cookie names before its body: `v1` is HMAC-SHA256
+ * over `v1.` and the body, so the scheme is signed too. A cookie without one
+ * predates it and is HMAC-SHA256 over the body alone; it is accepted until it
+ * expires. A future MAC gets a new scheme beside this one.
+ */
+const SIGNATURE_SCHEME = "v1";
+
+/** A cookie split into what was signed, the body and the signature. */
+interface SignedCookie {
+  readonly signed: string;
+  readonly encoded: string;
+  readonly signature: string;
+}
+
+/** Neither the body (base64url, or `~` and base64url) nor a signature contains a `.`. */
+const splitCookie = (cookie: string): Option.Option<SignedCookie> => {
+  const parts = cookie.split(".");
+  if (parts.length === 3 && parts[0] === SIGNATURE_SCHEME) {
+    const [, encoded = "", signature = ""] = parts;
+    return encoded && signature
+      ? Option.some({ signed: `${SIGNATURE_SCHEME}.${encoded}`, encoded, signature })
+      : Option.none();
+  }
+  if (parts.length === 2) {
+    const [encoded = "", signature = ""] = parts;
+    return encoded && signature
+      ? Option.some({ signed: encoded, encoded, signature })
+      : Option.none();
+  }
+  return Option.none();
+};
+
 const gateOf = (serverOnly: ReadonlyArray<string>): HashSet.HashSet<string> =>
   HashSet.fromIterable([...serverOnly, ...STANDING_ATTRIBUTES]);
 
@@ -207,7 +240,8 @@ export const encodeSessionCacheCookie = (
     const encoded = cache.encrypt
       ? `${ENCRYPTED_PREFIX}${yield* Cipher.aes256GcmSeal(yield* encryptionKey(cache.secret), json)}`
       : b64url(new TextEncoder().encode(json));
-    return `${encoded}.${yield* sign(encoded, cache.secret)}`;
+    const signed = `${SIGNATURE_SCHEME}.${encoded}`;
+    return `${signed}.${yield* sign(signed, cache.secret)}`;
   });
 
 /**
@@ -226,11 +260,10 @@ export const decodeSessionCacheCookie = (
   gateAttributes: HashSet.HashSet<string> = defaultGate,
 ): Effect.Effect<Option.Option<Types.SessionWithUser>, never, Mac.Mac | Aead.Aead> =>
   Effect.gen(function* () {
-    const dot = cookie.lastIndexOf(".");
-    if (dot <= 0) return Option.none();
-    const encoded = cookie.slice(0, dot);
-    const signature = cookie.slice(dot + 1);
-    const expected = yield* Effect.option(sign(encoded, cache.secret));
+    const split = splitCookie(cookie);
+    if (Option.isNone(split)) return Option.none();
+    const { signed, encoded, signature } = split.value;
+    const expected = yield* Effect.option(sign(signed, cache.secret));
     if (Option.isNone(expected) || !timingSafeEqualStr(signature, expected.value))
       return Option.none();
 
