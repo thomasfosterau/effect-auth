@@ -3356,7 +3356,14 @@ describe("HTTP account management (change email / delete user)", () => {
     assert(sent !== undefined);
     const token = sent.token;
 
-    const confRes = await handler(authRequest("confirm-email-change", { token }));
+    // The link alone confirms nothing: not signed out, and not as another account.
+    expect((await handler(authRequest("confirm-email-change", { token }))).status).toBe(401);
+    const holder = await signUp(handler, "holder@example.com");
+    expect(
+      (await handler(authRequest("confirm-email-change", { token }, asCookie(holder)))).status,
+    ).toBe(400);
+
+    const confRes = await handler(authRequest("confirm-email-change", { token }, asCookie(sid)));
     expect(confRes.status).toBe(204);
 
     // Email change revoked the old session; sign in with the new address.
@@ -3417,7 +3424,10 @@ describe("HTTP account management (change email / delete user)", () => {
 
   it("rejects an invalid change-email confirm token with 400", async () => {
     const handler = handlerFor(makeFixture(), { features: true });
-    const res = await handler(authRequest("confirm-email-change", { token: "nope" }));
+    const sid = await signUp(handler, "alice@example.com");
+    const res = await handler(
+      authRequest("confirm-email-change", { token: "nope" }, asCookie(sid)),
+    );
     expect(res.status).toBe(400);
   });
 

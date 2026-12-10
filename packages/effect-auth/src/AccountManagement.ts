@@ -202,7 +202,14 @@ export class AccountManagementService extends Context.Service<
     >;
 
     /**
-     * Confirm an email change by token: replaces the user's email of record
+     * Confirm an email change by token, for `requesterId`, the signed-in user
+     * who asked for it: a token issued to another account fails with
+     * `AccountTokenError` exactly as an unknown one does, and is kept. The
+     * link proves only that someone reads the new address; the requester's
+     * own session is what ties the address to their account, so the holder
+     * of an address can never be made to attach it to someone else's.
+     *
+     * It replaces the user's email of record
      * with the new address, verified, through `IdentifierStore.replace`, then
      * releases any other email the user holds. If the replacement fails (the
      * address was taken meanwhile, or the store failed) the previous address
@@ -224,6 +231,7 @@ export class AccountManagementService extends Context.Service<
      */
     readonly confirmEmailChange: (
       token: string,
+      requesterId: string,
     ) => Effect.Effect<
       EmailChangeResult,
       Errors.AuthError | Errors.UserNotFoundError | AccountTokenError
@@ -426,9 +434,18 @@ const make = (
 
       confirmEmailChange: Effect.fn("AccountManagementService.confirmEmailChange")(function* (
         token: string,
+        requesterId: string,
       ) {
         const foundRecord = yield* store.get(token);
-        if (Option.isNone(foundRecord) || foundRecord.value.purpose !== "change-email") {
+        // Only the account that asked for the change may confirm it: whoever
+        // else follows the link (the new address's holder, a mail scanner)
+        // proves nothing about that account. The token stays, so the
+        // requester can still confirm.
+        if (
+          Option.isNone(foundRecord) ||
+          foundRecord.value.purpose !== "change-email" ||
+          foundRecord.value.userId !== requesterId
+        ) {
           return yield* new AccountTokenError({ message: "Invalid or expired token" });
         }
         const record = foundRecord.value;
