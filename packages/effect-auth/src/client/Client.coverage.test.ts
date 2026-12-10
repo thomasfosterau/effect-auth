@@ -1231,6 +1231,7 @@ describe("api keys, JWT, admin, SSO and OIDC wiring", () => {
       state: "xyz",
     });
     await client.sso.callback({ code: "abc", state: "xyz" });
+    await client.sso.remove("p1");
     expect(
       await client.oidc.registerClient({
         name: "App",
@@ -1247,6 +1248,7 @@ describe("api keys, JWT, admin, SSO and OIDC wiring", () => {
       "POST /sso-providers",
       "POST /sso-authorizations",
       "POST /sso/callback",
+      "DELETE /sso-providers/p1",
       "POST /oauth-clients",
       "GET /oauth-clients",
       "PATCH /oauth-clients/c1",
@@ -1254,7 +1256,7 @@ describe("api keys, JWT, admin, SSO and OIDC wiring", () => {
       "POST /oauth2/consent",
     ]);
     // JSON:API reserves `type`: the client's own type travels as `clientType`.
-    expect(calls[3]?.body).toEqual({
+    expect(calls[4]?.body).toEqual({
       data: {
         type: "oauth-clients",
         attributes: { name: "App", redirectUris: ["https://app.test/cb"], clientType: "web" },

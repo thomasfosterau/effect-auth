@@ -2060,7 +2060,7 @@ const ssoRegistration = {
 
 /**
  * The statuses of `GET /oauth-clients`, `POST /sso-providers`,
- * `POST /admin/organization-domains`, `DELETE /admin/organization-domains/nope`
+ * `DELETE /sso-providers/nope`, `POST /admin/organization-domains`, `DELETE /admin/organization-domains/nope`
  * and `GET /admin/users`, as `sid`'s user.
  */
 const gateStatuses = (fx: ReturnType<typeof makeFixture>, sid: string) =>
@@ -2068,6 +2068,7 @@ const gateStatuses = (fx: ReturnType<typeof makeFixture>, sid: string) =>
     [
       apiReq("GET", "/oauth-clients", undefined, sid),
       apiReq("POST", "/sso-providers", ssoRegistration, sid),
+      apiReq("DELETE", "/sso-providers/nope", undefined, sid),
       apiReq("POST", "/admin/organization-domains", attestation, sid),
       apiReq("DELETE", "/admin/organization-domains/nope", undefined, sid),
       apiReq("GET", "/admin/users", undefined, sid),
@@ -2081,13 +2082,13 @@ describe("HTTP platform-admin endpoints under a custom AdminConfig", () => {
     // mounts neither the OIDC provider nor SSO (404), nor a domain store (the
     // organization service's refusal, 400); `/admin/users` applies the same
     // rule through the AdminService itself.
-    expect(await gateStatuses(fx, opsSid)).toEqual([404, 404, 400, 400, 200]);
-    expect(await gateStatuses(fx, rootSid)).toEqual([404, 404, 400, 400, 200]);
+    expect(await gateStatuses(fx, opsSid)).toEqual([404, 404, 404, 400, 400, 200]);
+    expect(await gateStatuses(fx, rootSid)).toEqual([404, 404, 404, 400, 400, 200]);
   });
 
   it("refuses a role-`admin` user the custom configuration does not name", async () => {
     const { fx, legacySid } = customAdminFixture();
-    expect(await gateStatuses(fx, legacySid)).toEqual([403, 403, 403, 403, 403]);
+    expect(await gateStatuses(fx, legacySid)).toEqual([403, 403, 403, 403, 403, 403]);
   });
 });
 

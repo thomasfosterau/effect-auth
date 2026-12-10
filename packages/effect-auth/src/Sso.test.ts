@@ -175,6 +175,13 @@ const makeStores = (
     getByDomain: (domain) =>
       Effect.succeed(Arr.findFirst(MutableHashMap.values(providers), (p) => p.domain === domain)),
     list: Effect.sync(() => Arr.fromIterable(MutableHashMap.values(providers))),
+    update: (p) =>
+      Effect.sync(() =>
+        MutableHashMap.has(providers, p.id)
+          ? (MutableHashMap.set(providers, p.id, p), Option.some(p))
+          : Option.none(),
+      ),
+    delete: (id) => Effect.sync(() => void MutableHashMap.remove(providers, id)),
   };
 
   const userStore = {
@@ -1472,6 +1479,13 @@ const makeHttpFixture = (
     getByDomain: (domain) =>
       Effect.succeed(Arr.findFirst(MutableHashMap.values(providers), (p) => p.domain === domain)),
     list: Effect.sync(() => Arr.fromIterable(MutableHashMap.values(providers))),
+    update: (p) =>
+      Effect.sync(() =>
+        MutableHashMap.has(providers, p.id)
+          ? (MutableHashMap.set(providers, p.id, p), Option.some(p))
+          : Option.none(),
+      ),
+    delete: (id) => Effect.sync(() => void MutableHashMap.remove(providers, id)),
   };
   const stateStore = kvStateStore();
   // SSO only ever calls getMember/createMember plus the organization read that
@@ -2174,6 +2188,134 @@ const signInAs = async (
   );
 };
 
+/** Build the service over `stores` and register `input` through it. */
+const registerWith = async (stores: ReturnType<typeof makeStores>, input = ACME) => {
+  const sso = await runPromiseHttp(Sso.make().pipe(Effect.provide(stores.layer)));
+  const provider = await Effect.runPromise(
+    sso.registerProvider("admin", input).pipe(Effect.provide(stores.layer)),
+  );
+  return { sso, provider };
+};
+
+/** The value `option` holds, failing the test when it holds none. */
+const present = <A>(option: Option.Option<A>): A => {
+  assert(Option.isSome(option), "expected a value");
+  return option.value;
+};
+
+describe("SSO connection secrets and lifecycle", () => {
+  it("hands the store only a sealed client secret, and opens it again", async () => {
+    const stores = makeStores();
+    const { sso, provider } = await registerWith(stores);
+
+    const stored = present(MutableHashMap.get(stores.providers, provider.id));
+    assert(stored.protocol === "oidc");
+    expect(stored.clientSecret.startsWith("v2.")).toBe(true);
+    expect(stored.clientSecret).not.toContain(ACME.clientSecret);
+    expect(provider.clientSecret).toBe(ACME.clientSecret);
+    const read = await Effect.runPromise(
+      sso.resolveProviderForEmail("worker@acme.test").pipe(Effect.provide(stores.layer)),
+    );
+    expect(present(read)).toMatchObject({ clientSecret: ACME.clientSecret });
+
+    // Sealed for this row: moved to another connection, it no longer opens.
+    MutableHashMap.set(stores.providers, "moved", { ...stored, id: "moved" });
+    const moved = await Effect.runPromiseExit(
+      sso.signIn({ providerId: "moved" }).pipe(Effect.provide(stores.layer)),
+    );
+    expect(Exit.isFailure(moved)).toBe(true);
+  });
+
+  it("reads a plaintext secret a deployment stored before sealing", async () => {
+    const stores = makeStores();
+    const { sso, provider } = await registerWith(stores);
+    MutableHashMap.set(stores.providers, provider.id, provider);
+
+    const read = await Effect.runPromise(
+      sso.resolveProviderForEmail("worker@acme.test").pipe(Effect.provide(stores.layer)),
+    );
+    expect(present(read)).toMatchObject({ clientSecret: ACME.clientSecret });
+  });
+
+  it("rotates a client secret, refuses the other protocol's field, and deletes a connection", async () => {
+    const stores = makeStores();
+    const { sso, provider } = await registerWith(stores);
+
+    const rotated = await Effect.runPromise(
+      sso.updateProvider(provider.id, { clientSecret: "secret-2" }),
+    );
+    expect(rotated).toMatchObject({ clientSecret: "secret-2" });
+    const wrongField = await Effect.runPromiseExit(
+      sso.updateProvider(provider.id, { idpCertificates: ["pem"] }),
+    );
+    expect(Exit.isFailure(wrongField)).toBe(true);
+
+    await Effect.runPromise(sso.deleteProvider(provider.id));
+    expect(MutableHashMap.size(stores.providers)).toBe(0);
+    const signIn = await Effect.runPromiseExit(sso.signIn({ providerId: provider.id }));
+    expect(Exit.isFailure(signIn)).toBe(true);
+    const again = await Effect.runPromiseExit(sso.deleteProvider(provider.id));
+    expect(Exit.isFailure(again)).toBe(true);
+  });
+
+  it("refuses a browser-facing authorization endpoint the IdP URL policy refuses", async () => {
+    const stores = makeStores();
+    const sso = await runPromiseHttp(Sso.make().pipe(Effect.provide(stores.layer)));
+    const refused = await Effect.runPromise(
+      sso
+        .registerProvider("admin", {
+          ...ACME,
+          authorizationEndpoint: "http://idp.acme.test/authorize",
+        })
+        .pipe(Effect.flip, Effect.provide(stores.layer)),
+    );
+    expect(refused.message).toMatch(/^IdP URL must be https/);
+
+    // A record written around registration is held to it at sign-in.
+    const { provider } = await registerWith(stores);
+    assert(provider.protocol === "oidc");
+    const stored = present(MutableHashMap.get(stores.providers, provider.id));
+    assert(stored.protocol === "oidc");
+    MutableHashMap.set(stores.providers, provider.id, {
+      ...stored,
+      authorizationEndpoint: "https://169.254.169.254/authorize",
+    });
+    const signIn = await Effect.runPromise(
+      sso.signIn({ providerId: provider.id }).pipe(Effect.flip, Effect.provide(stores.layer)),
+    );
+    expect(signIn.message).toMatch(/^IdP URL names/);
+  });
+
+  it("refuses a discovery document that names another issuer", async () => {
+    const stores = makeStores();
+    const sso = await runPromiseHttp(Sso.make().pipe(Effect.provide(stores.layer)));
+    const refused = await withFetch(
+      {
+        "https://idp.acme.test/.well-known/openid-configuration": {
+          issuer: "https://idp.other.test",
+          authorization_endpoint: "https://idp.acme.test/auth",
+          token_endpoint: "https://idp.acme.test/tok",
+        },
+      },
+      () =>
+        Effect.runPromise(
+          sso
+            .registerProvider("admin", {
+              issuer: "https://idp.acme.test/",
+              domain: "acme.test",
+              clientId: "c",
+              clientSecret: "s",
+              redirectUri: "https://app/cb",
+              discover: true,
+            })
+            .pipe(Effect.flip, Effect.provide(stores.layer)),
+        ),
+    );
+    expect(refused.message).toMatch(/names another issuer/);
+    expect(MutableHashMap.size(stores.providers)).toBe(0);
+  });
+});
+
 describe("SSO signs in only managed users", () => {
   it("refuses an asserted address off the organization's verified domains, touching nothing", async () => {
     const stores = makeStores();
@@ -2237,6 +2379,28 @@ describe("SSO signs in only managed users", () => {
     const again = await signInAs(stores, { email: "worker@personal.test", email_verified: true });
     assert(Result.isSuccess(again));
     expect(again.success.user.id).toBe(first.success.user.id);
+  });
+
+  it("stops honouring its stamp once the user's membership is gone", async () => {
+    const stores = makeStores();
+    const first = await signInAs(stores, { email: "worker@acme.test", email_verified: true });
+    assert(Result.isSuccess(first));
+    await Effect.runPromise(
+      stores.identifiers.create(
+        makeIdentifier({
+          userId: first.success.user.id,
+          type: "email",
+          value: "worker@personal.test",
+          verified: true,
+          now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+        }),
+      ),
+    );
+    // The user leaves the organization (or it is deleted with its members).
+    stores.members.splice(0, stores.members.length);
+
+    const after = await signInAs(stores, { email: "worker@personal.test", email_verified: true });
+    expect(failureOf(after).message).toMatch(/does not manage/);
   });
 
   it("signs in a user another organization provisioned only on this one's domains", async () => {

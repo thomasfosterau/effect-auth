@@ -427,6 +427,13 @@ const cases: ReadonlyArray<Case> = [
               Arr.findFirst(MutableHashMap.values(providers), (p) => p.domain === domain),
             ),
           list: Effect.sync(() => Arr.fromIterable(MutableHashMap.values(providers))),
+          update: (p) =>
+            Effect.sync(() =>
+              MutableHashMap.has(providers, p.id)
+                ? (MutableHashMap.set(providers, p.id, p), Option.some(p))
+                : Option.none(),
+            ),
+          delete: (id) => Effect.sync(() => void MutableHashMap.remove(providers, id)),
         }),
         Layer.succeed(OAuthStateStore)({
           create: (state) =>

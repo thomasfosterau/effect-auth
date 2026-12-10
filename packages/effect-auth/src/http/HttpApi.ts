@@ -1533,9 +1533,11 @@ export type SsoProviderCreateDocument = typeof SsoProviderCreateDocument.Type;
 
 /**
  * `sso-providers`: `POST /sso-providers` registers an enterprise SSO
- * connection (OIDC or SAML); `201` with it. Needs the server's admin rule,
- * as `oauth-clients` does (`403` otherwise); a refused registration answers `400`, and `404` means SSO
- * is not enabled.
+ * connection (OIDC or SAML); `201` with it. `DELETE /sso-providers/:id`
+ * removes one, so it signs nobody in again; `204`, and `400` for an unknown
+ * id. Both need the server's admin rule, as `oauth-clients` does (`403`
+ * otherwise); a refused registration answers `400`, and `404` means SSO is
+ * not enabled.
  */
 export const ssoProvidersGroup = Group.make(
   R.SsoProvider,
@@ -1543,6 +1545,7 @@ export const ssoProvidersGroup = Group.make(
     payload: SsoProviderCreateDocument,
     errors: resourceErrors,
   }),
+  Endpoint.delete(R.SsoProvider, { errors: resourceErrors }),
 );
 
 /**

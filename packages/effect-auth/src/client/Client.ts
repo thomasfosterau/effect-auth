@@ -798,6 +798,8 @@ export interface AuthClient {
   readonly sso: {
     /** Register a connection (admin-gated). */
     readonly register: (payload: Http.SsoRegisterPayload) => Promise<Http.SsoProviderView>;
+    /** Remove a connection, so it signs nobody in again (admin-gated). */
+    readonly remove: (providerId: string) => Promise<void>;
     /** Resolve the IdP authorization URL to redirect the browser to. */
     readonly signIn: (payload: Http.SsoSignInPayload) => Promise<Http.SsoUrlView>;
     /** Complete the callback and issue a session. */
@@ -1569,6 +1571,8 @@ export const createAuthClient = (options: AuthClientOptions): AuthClient => {
             }),
           },
         }).then((document) => ssoProviderView(document.data)),
+      remove: (providerId) =>
+        jsonApi<void>("DELETE", `/sso-providers/${encodeURIComponent(providerId)}`),
       signIn: (attributes) =>
         jsonApi<DataDocument<{ readonly url: string }>>("POST", "/sso-authorizations", {
           data: { type: "sso-authorizations", attributes },
