@@ -13,14 +13,14 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
 import * as Errors from "./Errors.ts";
 import { sessionInContext } from "./SessionContext.ts";
 import type * as Types from "./Types.ts";
 import {
   AUTHENTICATED_AT_ATTRIBUTE,
   AUTHENTICATION_METHODS_ATTRIBUTE,
-  isImpersonationSession,
+  holderAuthentication,
+  sessionAuthentication,
   sessionCredentialClass,
 } from "./Types.ts";
 import type { SignInMethod } from "./email/EmailPassword.ts";
@@ -70,12 +70,7 @@ export const authenticationMethodOf = (method: SignInMethod): ProofMethod =>
  * @since 0.13.0
  * @category models
  */
-export interface Authentication {
-  /** The last proof (epoch milliseconds); the session's creation when it records none. */
-  readonly at: number;
-  /** The methods of that proof; empty when the session records none. */
-  readonly methods: ReadonlyArray<string>;
-}
+export type Authentication = Types.SessionAuthentication;
 
 /**
  * The session's last proof of identity: {@link AUTHENTICATED_AT_ATTRIBUTE}
@@ -105,14 +100,8 @@ export interface Authentication {
  * @since 0.13.0
  * @category getters
  */
-export const authenticationOf = (session: Types.Session): Authentication => {
-  const at = session.attributes[AUTHENTICATED_AT_ATTRIBUTE];
-  const methods = session.attributes[AUTHENTICATION_METHODS_ATTRIBUTE];
-  return {
-    at: P.isNumber(at) && Number.isFinite(at) ? at : session.createdAt.getTime(),
-    methods: Arr.isArray(methods) ? methods.filter(P.isString) : [],
-  };
-};
+export const authenticationOf = (session: Types.Session): Authentication =>
+  sessionAuthentication(session);
 
 /**
  * The attributes a session issued by a proof with `methods` carries:
@@ -177,9 +166,9 @@ export const isRecent = (
   now: number,
   options: RecentOptions & { readonly maxAge: number },
 ): boolean => {
-  if (sessionCredentialClass(session) !== "interactive") return false;
-  if (isImpersonationSession(session)) return false;
-  const { at, methods } = authenticationOf(session);
+  const proof = holderAuthentication(session);
+  if (Option.isNone(proof)) return false;
+  const { at, methods } = proof.value;
   if (now - at > options.maxAge) return false;
   const proved = (wanted: ReadonlyArray<string>) => methods.some((m) => wanted.includes(m));
   if (options.secondFactor === true && !proved(SECOND_FACTOR_METHODS)) return false;

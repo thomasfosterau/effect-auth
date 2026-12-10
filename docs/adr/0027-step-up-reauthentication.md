@@ -28,6 +28,12 @@ signed in an hour ago had to sign out and in again, and nothing recorded how a s
    server-side call) it passes, and machine sessions are left to the HTTP tier's scopes. The HTTP
    tier also gates signing out other sessions. Calls that already take the current password
    (`changePassword`, the multi-factor changes) keep it as their proof.
+5. **The policy kernel reads the same proof**: `Authorizer` merges `Authorizer.CurrentAuthentication`
+   (provided from the session by the session middlewares and `SessionContext.authenticatedLayer`)
+   into the decision context as `authenticationMethods`, `authenticatedAt` and
+   `authenticationAge`, so a declarative policy can require a method or a recent proof. As in
+   `isRecent`, a machine session and an impersonation carry none, and a call site cannot supply
+   them.
 
 ## Consequences
 

@@ -133,6 +133,68 @@ otherwise; `requireSystem`'s docs have the full example. After the write, report
 `Auth.Hooks.recordWrite({ principal, action, resource })`, naming whichever principal passed:
 `AuditPlugin` logs it as `auth.write`, so unattended writes are audited alongside a person's.
 
+### How and when the caller proved who they are
+
+`Authorizer.authorize` / `check` put the caller's credential and last proof of identity in the
+decision's context, so a stored policy can ask for step-up or a stronger authenticator
+([ADR 0027](https://github.com/thomasfosterau/effect-auth/blob/trunk/docs/adr/0027-step-up-reauthentication.md)):
+
+| Context attribute       | Value                                                                                 |
+| ----------------------- | ------------------------------------------------------------------------------------- |
+| `credentialClass`       | `"interactive"` or `"machine"` (`CurrentCredential`)                                  |
+| `authenticationMethods` | the methods of the last proof: `"password"`, `"passkey"`, `"totp"`, `"magic-link"`, … |
+| `authenticatedAt`       | when it happened, in epoch milliseconds (the session's creation when it records none) |
+| `authenticationAge`     | milliseconds since then, read from the `Clock` as the request is built                |
+
+The last three come from `Auth.Authorizer.CurrentAuthentication`, which the session middlewares
+and `SessionContext.authenticatedLayer` provide from the session (`Types.holderAuthentication`).
+They are the authorizer's alone: a call site's `context` cannot set them. A machine credential (a
+device grant's session, an API key) and an impersonation carry no proof, and nor does a caller
+with no session, so the attributes are absent and a permit that reads one errors and grants
+nothing. A worker that knows the proof provides it with `Auth.Authorizer.provideAuthentication`.
+
+"A passkey, within the last 15 minutes":
+
+```typescript
+import { Effect, Option } from "effect";
+import * as Auth from "@thomasfosterau/effect-auth";
+
+const { attr, lit } = Auth.Condition;
+
+const ExportLive = Auth.Authorizer.Authorizer.layer({
+  policies: [
+    Auth.Policy.permit({
+      id: "export-needs-recent-passkey",
+      action: Auth.Policy.eq(Auth.Entity.ref("Action", "document:export")),
+      when: Auth.Condition.and(
+        Auth.Condition.contains(attr("context", "authenticationMethods"), lit("passkey")),
+        Auth.Condition.lte(attr("context", "authenticationAge"), lit(15 * 60 * 1000)),
+      ),
+    }),
+  ],
+});
+
+const mayExport = Effect.gen(function* () {
+  const authorizer = yield* Auth.Authorizer.Authorizer;
+  return yield* authorizer.check({
+    action: "document:export",
+    resource: Auth.Entity.ref("Document", "d-1"),
+  });
+}).pipe(
+  Auth.Authorizer.provideAuthentication(Option.some({ at: Date.now(), methods: ["passkey"] })),
+  Auth.Authorizer.CurrentPrincipal.provide(Auth.Entity.ref("User", "ada")),
+  Effect.provide(ExportLive),
+);
+
+console.log(await Effect.runPromise(mayExport)); // true
+```
+
+"Requires a passkey" alone is the `contains` condition; "proved within N minutes" alone is the
+`lte` on `authenticationAge`. A second factor is any of `"totp"`, `"backup-code"` or
+`"otp-second-factor"` among the methods (`Reauthentication.SECOND_FACTOR_METHODS`). The kernel
+decides whether the request may proceed; to send the user back to prove themselves, answer a
+deny with `Reauthentication.requireRecent`'s `ReauthenticationRequiredError` (or call it first).
+
 ### Owned and reference material
 
 `Auth.OwnedAccess.make({ guards, viewPrivate })` decides reads of a member's own material: a

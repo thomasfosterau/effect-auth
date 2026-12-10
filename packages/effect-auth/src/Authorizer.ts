@@ -6,6 +6,7 @@
  *
  * @module authorizer
  */
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
@@ -17,6 +18,7 @@ import * as Result from "effect/Result";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
+import * as R from "effect/Record";
 import * as Errors from "./Errors.ts";
 import * as Condition from "./Condition.ts";
 import * as Entity from "./Entity.ts";
@@ -24,6 +26,7 @@ import * as AuthorizationModel from "./AuthorizationModel.ts";
 import * as Policy from "./Policy.ts";
 import * as PolicyStore from "./PolicyStore.ts";
 import { definedKeys } from "./DefinedKeys.ts";
+import type { SessionAuthentication } from "./Types.ts";
 
 // ---------------------------------------------------------------------------
 // Principal context
@@ -83,6 +86,73 @@ export class CurrentCredential extends Context.Service<CurrentCredential, Creden
     <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, Exclude<R, CurrentCredential>> =>
       Effect.provideService(effect, CurrentCredential, credentialClass);
 }
+
+/**
+ * When and how the holder of the credential behind {@link CurrentPrincipal}
+ * last proved who they are (ADR-0027): the session's `authenticatedAt` and
+ * `authenticationMethods`, as `Types.holderAuthentication` reads them.
+ * `None` (the default) when no proof is known, and always for a machine
+ * credential or an impersonation, whose proof is not the holder's.
+ *
+ * The session middlewares and `SessionContext.authenticatedLayer` provide it
+ * beside {@link CurrentCredential}. `Authorizer.authorize` / `check` merge it
+ * into the decision's context as {@link AUTHENTICATION_CONTEXT_KEYS}, so a
+ * declarative policy can ask how and when the caller proved who they are.
+ *
+ * @since 0.13.0
+ * @category principal context
+ */
+export const CurrentAuthentication: Context.Reference<Option.Option<SessionAuthentication>> =
+  Context.Reference<Option.Option<SessionAuthentication>>("@effect-auth/CurrentAuthentication", {
+    defaultValue: Option.none,
+  });
+
+/**
+ * The context attributes `Authorizer` fills from {@link CurrentAuthentication}:
+ *
+ * - `authenticationMethods`: the methods of the last proof (`"password"`,
+ *   `"passkey"`, `"totp"`, …), a string array;
+ * - `authenticatedAt`: when it happened, in epoch milliseconds;
+ * - `authenticationAge`: milliseconds since then, read from the `Clock` when
+ *   the request is built, so a stored policy can say "within 15 minutes"
+ *   (`context.authenticationAge <= 900000`).
+ *
+ * They are the authorizer's alone: a call site's `context` cannot set them,
+ * and with no proof they are absent, so a permit that reads one errors and
+ * grants nothing.
+ *
+ * @since 0.13.0
+ * @category principal context
+ */
+export const AUTHENTICATION_CONTEXT_KEYS: ReadonlyArray<string> = [
+  "authenticationMethods",
+  "authenticatedAt",
+  "authenticationAge",
+];
+
+/**
+ * Provide {@link CurrentAuthentication} for a scoped effect.
+ *
+ * @since 0.13.0
+ * @category principal context
+ */
+export const provideAuthentication =
+  (authentication: Option.Option<SessionAuthentication>) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+    Effect.provideService(effect, CurrentAuthentication, authentication);
+
+const authenticationContext = (
+  authentication: Option.Option<SessionAuthentication>,
+  now: number,
+): Readonly<Record<string, Entity.AttributeValue>> =>
+  Option.match(authentication, {
+    onNone: () => ({}),
+    onSome: ({ at, methods }) => ({
+      authenticationMethods: [...methods],
+      authenticatedAt: at,
+      authenticationAge: Math.max(0, now - at),
+    }),
+  });
 
 // ---------------------------------------------------------------------------
 // Slice resolution
@@ -210,7 +280,9 @@ const toActionRef = (action: Entity.EntityRef | string): Entity.EntityRef =>
  * the same principal, action, resource and context. The resource defaults to
  * the principal itself. `CurrentCredential`, when present, is authoritative
  * over a caller's own `context.credentialClass`: it is spread last, so a call
- * site cannot spoof its credential class.
+ * site cannot spoof its credential class. The
+ * {@link AUTHENTICATION_CONTEXT_KEYS} come only from
+ * {@link CurrentAuthentication}: a call site's own are dropped.
  *
  * @internal
  */
@@ -222,15 +294,18 @@ export const requestForCurrent = (input: {
   Effect.gen(function* () {
     const principal = yield* CurrentPrincipal;
     const credentialClass = yield* Effect.serviceOption(CurrentCredential);
+    const authentication = yield* CurrentAuthentication;
+    const now = yield* Clock.currentTimeMillis;
     return Policy.request({
       principal,
       action: toActionRef(input.action),
       resource: input.resource ?? principal,
       context: {
-        ...input.context,
+        ...R.filter(input.context ?? {}, (_, key) => !AUTHENTICATION_CONTEXT_KEYS.includes(key)),
         ...definedKeys({
           credentialClass: Option.getOrUndefined(credentialClass),
         }),
+        ...authenticationContext(authentication, now),
       },
     });
   });
