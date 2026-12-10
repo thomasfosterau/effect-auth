@@ -263,7 +263,11 @@ describe("passkey sign-in", () => {
 
   it("asks for the second factor after a passkey that did not verify the user", async () => {
     const challenged: Array<string> = [];
-    const { server, browser } = withServer({ passkeys: true, layer: enrolledGate(challenged) });
+    const { server, browser } = withServer({
+      passkeys: true,
+      webAuthn: { userVerification: "preferred" },
+      layer: enrolledGate(challenged),
+    });
     const authenticator = makeSoftAuthenticator({ origin: FIXTURE_ORIGIN });
     const user = await withPasskey(server, browser(authenticator), "up@client.test");
     authenticator.setUserVerified(false);

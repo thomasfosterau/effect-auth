@@ -399,6 +399,7 @@ const creationOptions = (
   authenticatorSelection: options.authenticatorSelection,
   attestation: options.attestation,
   timeout: options.timeout,
+  ...(options.extensions !== undefined && { extensions: options.extensions }),
 });
 
 const requestOptions = (

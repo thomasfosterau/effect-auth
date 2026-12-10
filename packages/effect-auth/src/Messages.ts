@@ -158,6 +158,7 @@ const catalog: Catalog = {
   [ErrorCode.CHALLENGE_EXPIRED]: "WebAuthn challenge has expired",
   [ErrorCode.CREDENTIAL_NOT_FOUND]: "WebAuthn credential not found",
   [ErrorCode.WEBAUTHN_VERIFICATION_ERROR]: "WebAuthn verification failed",
+  [ErrorCode.PASSKEY_LIMIT_REACHED]: "You have too many passkeys; remove one to add another",
 
   [ErrorCode.OAUTH_STATE_NOT_FOUND]: "OAuth state not found or expired",
   [ErrorCode.OAUTH_STATE_EXPIRED]: "OAuth state has expired",

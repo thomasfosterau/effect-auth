@@ -119,6 +119,14 @@ export interface ServerFixtureOptions {
    * (`true` for its defaults). Drive them with `makeSoftAuthenticator`.
    */
   readonly passkeys?: boolean | Auth.MultiFactor.PasskeySignInConfig;
+  /**
+   * `WebAuthnConfig` fields for the `passkeys` service, over its defaults,
+   * such as `userVerification: "preferred"`.
+   */
+  readonly webAuthn?: Omit<
+    Auth.MultiFactor.WebAuthnConfig,
+    "relyingPartyId" | "relyingPartyName" | "expectedOrigin"
+  >;
 }
 
 /** The replay store `sessionDpop` and `deviceBoundSessions` need, when the fixture is asked for either. */
@@ -588,6 +596,7 @@ export const makeServerFixture = (options: ServerFixtureOptions = {}) => {
     relyingPartyId: new URL(FIXTURE_ORIGIN).hostname,
     relyingPartyName: "Fixture",
     expectedOrigin: FIXTURE_ORIGIN,
+    ...options.webAuthn,
   }).pipe(
     Layer.provide(
       Layer.mergeAll(

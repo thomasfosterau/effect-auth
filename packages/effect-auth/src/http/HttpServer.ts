@@ -4616,6 +4616,7 @@ const passkeyRegistrationResource = (
         authenticatorSelection: registration.authenticatorSelection,
         attestation: registration.attestation,
         timeout: registration.timeout,
+        ...definedKeys({ extensions: registration.extensions }),
       },
       expiresAt: DateTime.toDateUtc(DateTime.makeUnsafe(registration.expiresAt)),
     },
@@ -4669,6 +4670,7 @@ type PasskeyOwnerError =
   | Errors.ChallengeNotFoundError
   | Errors.ChallengeExpiredError
   | Errors.CredentialNotFoundError
+  | Errors.PasskeyLimitError
   | AuthError
   | ImpersonationForbiddenError
   | Errors.ReauthenticationRequiredError
@@ -4676,9 +4678,14 @@ type PasskeyOwnerError =
 
 const asPasskeyOwner = <A, R>(
   self: Effect.Effect<A, PasskeyOwnerError, R>,
-): Effect.Effect<A, S.BadRequest | S.Forbidden | S.NotFound | S.InternalServerError, R> =>
+): Effect.Effect<
+  A,
+  S.BadRequest | S.Forbidden | S.NotFound | S.Conflict | S.InternalServerError,
+  R
+> =>
   Effect.catchTags(self, {
     WebAuthnVerificationError: (e) => Effect.fail(new S.BadRequest({ message: e.message })),
+    PasskeyLimitError: (e) => Effect.fail(new S.Conflict({ message: e.message, code: e.code })),
     ChallengeNotFoundError: (e) => Effect.fail(new S.BadRequest({ message: e.message })),
     ChallengeExpiredError: (e) => Effect.fail(new S.BadRequest({ message: e.message })),
     CredentialNotFoundError: () => Effect.fail(new S.NotFound({ message: "Passkey not found" })),

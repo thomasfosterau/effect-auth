@@ -140,6 +140,15 @@ export const webauthnAuthentications = Metric.counter(
   },
 );
 
+/** Passkey sign-ins whose signature counter did not advance. No attributes. */
+export const webauthnCounterRegressions = Metric.counter(
+  "effect_auth_webauthn_counter_regressions_total",
+  {
+    description: "Passkey sign-ins whose signature counter did not advance",
+    incremental: true,
+  },
+);
+
 /** OIDC token endpoint requests. Attributes: `{ grant, outcome }`. */
 export const oidcTokenRequests = Metric.counter("effect_auth_oidc_token_requests_total", {
   description: "OIDC token endpoint requests — tagged by grant type and outcome",
@@ -271,6 +280,12 @@ export const recordWebAuthnRegistration = (outcome: "success" | "failure"): Effe
 /** Count a passkey authentication on `effect_auth_webauthn_authentications_total`, by outcome. */
 export const recordWebAuthnAuthentication = (outcome: "success" | "failure"): Effect.Effect<void> =>
   Metric.update(Metric.withAttributes(webauthnAuthentications, { outcome }), 1);
+
+/** Count a passkey counter regression on `effect_auth_webauthn_counter_regressions_total`. */
+export const recordWebAuthnCounterRegression: Effect.Effect<void> = Metric.update(
+  webauthnCounterRegressions,
+  1,
+);
 
 /**
  * Count an OIDC token-endpoint request on `effect_auth_oidc_token_requests_total`, by grant and outcome.

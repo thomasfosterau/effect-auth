@@ -157,8 +157,6 @@ const PasswordlessLive = Layer.mergeAll(
       relyingPartyId: "app.example.com",
       relyingPartyName: "Example",
       expectedOrigin: "https://app.example.com",
-      // Lets a security key hold a passkey the browser can offer without a username.
-      residentKey: "preferred",
     }),
   ),
 ).pipe(Layer.provideMerge(StoresAndSessionsLive));
