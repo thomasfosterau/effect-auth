@@ -104,6 +104,23 @@ const tokenColumns = () => ({
   expiresAt: instant("expires_at").notNull(),
 });
 
+// Device authorization: `DeviceAuthorizationStore`.
+
+const deviceAuthorizationColumns = () => ({
+  /** SHA-256 hex digest of the device code — never the code itself. */
+  deviceCode: text("device_code").primaryKey(),
+  /** SHA-256 hex digest of the user code. */
+  userCode: text("user_code").notNull(),
+  clientId: text("client_id").notNull(),
+  scopes: jsonb("scopes").$type<ReadonlyArray<string>>().notNull(),
+  status: text("status").$type<Auth.DeviceAuthorization.DeviceAuthorizationStatus>().notNull(),
+  userId: text("user_id"),
+  createdAt: instant("created_at").notNull(),
+  expiresAt: instant("expires_at").notNull(),
+  lastPolledAt: instant("last_polled_at").notNull(),
+  interval: integer("poll_interval").notNull(),
+});
+
 // Organizations: `OrganizationStore` and `OrganizationDomainStore`.
 
 const organizationColumns = () => ({
@@ -266,6 +283,11 @@ export const defineTables = (names?: Partial<TableNames>) => {
         index(`${resolved.organizationDomains}_domain_idx`).on(table.domain, table.createdAt),
       ],
     ),
+    deviceAuthorizations: pgTable(
+      resolved.deviceAuthorizations,
+      deviceAuthorizationColumns(),
+      (table) => [uniqueIndex(`${resolved.deviceAuthorizations}_user_code_key`).on(table.userCode)],
+    ),
   };
 };
 
@@ -301,6 +323,8 @@ export const teamMembersTable = tables.teamMembers;
 export const organizationRolesTable = tables.organizationRoles;
 /** `effect_auth_organization_domains` — domain claims, unique per `(organization_id, domain)`. */
 export const organizationDomainsTable = tables.organizationDomains;
+/** `effect_auth_device_authorizations` — RFC 8628 requests, by device-code digest, unique per user-code digest. */
+export const deviceAuthorizationsTable = tables.deviceAuthorizations;
 
 /** Row shapes selected from each PostgreSQL table. */
 export type SessionRow = Tables["sessions"]["$inferSelect"];

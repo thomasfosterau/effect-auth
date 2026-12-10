@@ -520,6 +520,7 @@ describe("SQLite / Schema", () => {
       "app_sessions",
       "app_users",
       "effect_auth_api_keys",
+      "effect_auth_device_authorizations",
       "effect_auth_organization_domains",
       "effect_auth_organization_invitations",
       "effect_auth_organization_members",
@@ -537,7 +538,7 @@ describe("SQLite / Schema", () => {
 
   it("emits SQLite DDL matching the requested table names", () => {
     const statements = migrationStatements();
-    expect(statements).toHaveLength(32);
+    expect(statements).toHaveLength(34);
     expect(statements[0]).toContain("CREATE TABLE IF NOT EXISTS effect_auth_users");
     expect(statements[6]).toContain("CREATE TABLE IF NOT EXISTS effect_auth_api_keys");
     expect(statements[9]).toContain("CREATE TABLE IF NOT EXISTS effect_auth_rate_limits");

@@ -770,7 +770,7 @@ address.
 
 ## Sign-up, user management, API keys, rate limits and tokens
 
-Five more stores run on the same `DrizzleDatabase` and the same dialect
+Six more stores run on the same `DrizzleDatabase` and the same dialect
 `tables` (each defaults to `Pg.tables`; pass `Sqlite.tables`, `MySql.tables` or
 a `defineTables(...)` result to match your handle). They are not part of
 `Drizzle.Layers.layer()`: merge the ones your application uses.
@@ -785,6 +785,7 @@ const stores = Layer.mergeAll(
   Drizzle.ApiKeyStore.layer(tables), //               ApiKeyService
   Drizzle.RateLimitStore.layer(tables), //            RateLimiter, IP/RateLimit plugins
   Drizzle.OrganizationStore.layer(tables), //         OrganizationService
+  Drizzle.DeviceAuthorizationStore.layer(tables), //  DeviceAuthorizationService
 ).pipe(Layer.provide(Drizzle.Database.databaseLayer(db)));
 ```
 
@@ -848,6 +849,19 @@ store each).
   services compute; every read and delete is scoped to the store's purpose, so
   a password-reset request never clears a pending verification. Expiry is the
   services' check: an expired row is returned as found.
+- **`DeviceAuthorizationStore`** keeps RFC 8628 requests in
+  `effect_auth_device_authorizations`, keyed by the device-code digest with a
+  unique index on the user-code digest. The polling interval is
+  `poll_interval` (`interval` is reserved on MySQL). With no `RETURNING`,
+  `settle` reads the request, then runs one
+  `UPDATE … WHERE user_code = ? AND status = 'pending' AND expires_at >= ?`
+  and returns the decided request only when the driver reports an affected
+  row, so of concurrent decisions exactly one lands; `claimApproval` reads,
+  then `DELETE … WHERE device_code = ? AND status = 'approved'`, and hands the
+  request to the one caller whose delete hit. Like the token stores, it
+  fails with `AuthError` on a driver that reports no affected-row count.
+  `defineDeviceAuthorizationTable` maps it onto your own table. Nothing purges
+  a request nobody polls again, so expired rows stay until you delete them.
 - **`OrganizationStore`** keeps organizations, memberships, invitations,
   teams, team memberships and custom roles in seven `effect_auth_*` tables
   with the same unique indexes as core's `/sql` (one slug per organization,

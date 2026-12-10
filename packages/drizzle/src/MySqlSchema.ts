@@ -148,6 +148,25 @@ const tokenColumns = () => ({
   expiresAt: instant("expires_at").notNull(),
 });
 
+// Device authorization: `DeviceAuthorizationStore`.
+
+const deviceAuthorizationColumns = () => ({
+  /** SHA-256 hex digest of the device code — never the code itself. */
+  deviceCode: key("device_code").primaryKey(),
+  /** SHA-256 hex digest of the user code. */
+  userCode: key("user_code").notNull(),
+  clientId: key("client_id").notNull(),
+  scopes: json("scopes").$type<ReadonlyArray<string>>().notNull(),
+  status: varchar("status", { length: 32 })
+    .$type<Auth.DeviceAuthorization.DeviceAuthorizationStatus>()
+    .notNull(),
+  userId: key("user_id"),
+  createdAt: instant("created_at").notNull(),
+  expiresAt: instant("expires_at").notNull(),
+  lastPolledAt: instant("last_polled_at").notNull(),
+  interval: int("poll_interval").notNull(),
+});
+
 // Organizations: `OrganizationStore` and `OrganizationDomainStore`.
 
 const organizationColumns = () => ({
@@ -311,6 +330,11 @@ export const defineTables = (names?: Partial<TableNames>) => {
         index(`${resolved.organizationDomains}_domain_idx`).on(table.domain, table.createdAt),
       ],
     ),
+    deviceAuthorizations: mysqlTable(
+      resolved.deviceAuthorizations,
+      deviceAuthorizationColumns(),
+      (table) => [uniqueIndex(`${resolved.deviceAuthorizations}_user_code_key`).on(table.userCode)],
+    ),
   };
 };
 
@@ -346,6 +370,8 @@ export const teamMembersTable = tables.teamMembers;
 export const organizationRolesTable = tables.organizationRoles;
 /** `effect_auth_organization_domains` — domain claims, unique per `(organization_id, domain)`. */
 export const organizationDomainsTable = tables.organizationDomains;
+/** `effect_auth_device_authorizations` — RFC 8628 requests, by device-code digest, unique per user-code digest. */
+export const deviceAuthorizationsTable = tables.deviceAuthorizations;
 
 /** Row shapes selected from each MySQL table. */
 export type SessionRow = Tables["sessions"]["$inferSelect"];

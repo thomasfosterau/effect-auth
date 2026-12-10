@@ -671,3 +671,87 @@ export const resolveRateLimitTable = (input: RateLimitTableInput): RateLimitSche
         table: input.rateLimits,
         columns: { key: "key", count: "count", resetAt: "resetAt", blockedUntil: "blockedUntil" },
       });
+
+// ---------------------------------------------------------------------------
+// Device authorization
+// ---------------------------------------------------------------------------
+
+/** Which of `TTable`'s columns hold each field of an RFC 8628 device request. */
+export interface DeviceAuthorizationColumnNames<TTable extends Table> {
+  /** SHA-256 hex digest of the device code, never the code; the primary key. */
+  readonly deviceCode: ColumnKey<TTable, string>;
+  /** SHA-256 hex digest of the user code; give it a unique index. */
+  readonly userCode: ColumnKey<TTable, string>;
+  readonly clientId: ColumnKey<TTable, string>;
+  /** A JSON array of the requested scopes. */
+  readonly scopes: ColumnKey<TTable, ReadonlyArray<string>>;
+  /** `"pending"`, `"approved"` or `"denied"`. A plain `text` column maps fine. */
+  readonly status: ColumnKey<TTable, string>;
+  /** The deciding user, `NULL` while pending. */
+  readonly userId: ColumnKey<TTable, string | null>;
+  readonly createdAt: ColumnKey<TTable, Date>;
+  readonly expiresAt: ColumnKey<TTable, Date>;
+  readonly lastPolledAt: ColumnKey<TTable, Date>;
+  /** The polling interval in milliseconds (`poll_interval` in the default tables). */
+  readonly interval: ColumnKey<TTable, number>;
+}
+
+/** The device request columns, resolved to drizzle column objects. */
+export type DeviceAuthorizationColumns = {
+  readonly deviceCode: StoreColumn<string>;
+  readonly userCode: StoreColumn<string>;
+  readonly clientId: StoreColumn<string>;
+  readonly scopes: StoreColumn<ReadonlyArray<string>>;
+  /** Read back as a `DeviceAuthorizationStatus`; the store writes no other value. */
+  readonly status: StoreColumn<Auth.DeviceAuthorization.DeviceAuthorizationStatus>;
+  readonly userId: NullableColumn<string>;
+  readonly createdAt: StoreColumn<Date>;
+  readonly expiresAt: StoreColumn<Date>;
+  readonly lastPolledAt: StoreColumn<Date>;
+  readonly interval: StoreColumn<number>;
+};
+
+/** What `DeviceAuthorizationStore` addresses: one table and its mapping. */
+export type DeviceAuthorizationSchema = TableSchema<DeviceAuthorizationColumns> & {
+  readonly _tag: "DeviceAuthorizationSchema";
+};
+
+/**
+ * Point `DeviceAuthorizationStore` at an application's own table, so the
+ * application owns its migration and can point `user_id` at its users (with
+ * `ON DELETE CASCADE`, deleting a user drops the requests they decided).
+ *
+ * Every field is mapped, since the store writes every one. `deviceCode` is the
+ * primary key and `userCode` needs a unique index.
+ */
+export const defineDeviceAuthorizationTable = <TTable extends Table>(
+  spec: TableSpec<TTable, DeviceAuthorizationColumnNames<TTable>>,
+): DeviceAuthorizationSchema => ({
+  _tag: "DeviceAuthorizationSchema",
+  ...resolveTable<DeviceAuthorizationColumns>(spec),
+});
+
+/** What `DeviceAuthorizationStore` accepts: a dialect's tables, or a mapped table. */
+export type DeviceAuthorizationTableInput = Tables | DeviceAuthorizationSchema;
+
+/** The identity mapping over a dialect's device authorizations table. @internal */
+export const resolveDeviceAuthorizationTable = (
+  input: DeviceAuthorizationTableInput,
+): DeviceAuthorizationSchema =>
+  "_tag" in input
+    ? input
+    : defineDeviceAuthorizationTable({
+        table: input.deviceAuthorizations,
+        columns: {
+          deviceCode: "deviceCode",
+          userCode: "userCode",
+          clientId: "clientId",
+          scopes: "scopes",
+          status: "status",
+          userId: "userId",
+          createdAt: "createdAt",
+          expiresAt: "expiresAt",
+          lastPolledAt: "lastPolledAt",
+          interval: "interval",
+        },
+      });

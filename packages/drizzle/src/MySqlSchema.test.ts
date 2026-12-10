@@ -416,7 +416,7 @@ describe("MySQL / Schema", () => {
   it("emits MySQL DDL with the indexes inline", () => {
     const statements = migrationStatements();
     // One per table: MySQL has no `CREATE INDEX IF NOT EXISTS`.
-    expect(statements).toHaveLength(13);
+    expect(statements).toHaveLength(14);
     expect(statements[0]).toContain("CREATE TABLE IF NOT EXISTS effect_auth_users");
     expect(statements[0]).toContain("id VARCHAR(255) NOT NULL PRIMARY KEY");
     expect(statements[0]).toContain("attributes JSON NOT NULL");
@@ -434,6 +434,11 @@ describe("MySQL / Schema", () => {
       "UNIQUE KEY effect_auth_organization_domains_organization_id_domain_key (organization_id, domain)",
     );
     expect(statements[12]).not.toContain("verified_domain_key");
+    // `interval` is reserved on MySQL, so the column is `poll_interval`.
+    expect(statements[13]).toContain("poll_interval INT NOT NULL");
+    expect(statements[13]).toContain(
+      "UNIQUE KEY effect_auth_device_authorizations_user_code_key (user_code)",
+    );
   });
 
   it("declares identifier values under a binary collation, in the table and the DDL", () => {

@@ -50,6 +50,10 @@
       "types": "./dist/Database.d.ts",
       "import": "./dist/Database.js"
     },
+    "./DeviceAuthorizationStore": {
+      "types": "./dist/DeviceAuthorizationStore.d.ts",
+      "import": "./dist/DeviceAuthorizationStore.js"
+    },
     "./EmailPasswordStore": {
       "types": "./dist/EmailPasswordStore.d.ts",
       "import": "./dist/EmailPasswordStore.js"
