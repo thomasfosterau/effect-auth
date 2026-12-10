@@ -61,6 +61,14 @@ export interface Argon2Options {
   readonly maxParallelism?: number;
   /** Where salts are drawn from. Default the core's `PlatformCrypto.instance` (Web Crypto). */
   readonly random?: typeof SecureRandom.SecureRandom.Service;
+  /**
+   * How many hashes and verifies `argon2HasherLayer` runs at once (the core's
+   * `Password.withConcurrency`); the rest wait. Default the runtime's reported
+   * parallelism (`Password.defaultHashingConcurrency()`); `false` leaves them
+   * unbounded. The WebAssembly kernel runs one call at a time per isolate
+   * anyway, so this matters only where calls would otherwise pile up.
+   */
+  readonly concurrency?: number | false;
 }
 
 /** A fully-resolved set of Argon2id cost parameters — an {@link Argon2Options} with no holes. */

@@ -17,6 +17,8 @@ import { Digest, Kdf, SecureRandom } from "effect/crypto";
 import { Hex } from "effect/encoding";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
+import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import type * as Types from "../Types.ts";
 import * as Errors from "../Errors.ts";
 import * as PlatformCrypto from "../PlatformCrypto.ts";
@@ -79,6 +81,76 @@ export class PasswordHasher extends Context.Service<
   static readonly layer = (options?: { readonly iterations?: number }) =>
     Layer.succeed(PasswordHasher, pbkdf2Hasher(options));
 }
+
+/**
+ * A {@link withConcurrency} bound that is not a positive integer. Thrown when
+ * the hasher is built.
+ */
+export class HashingConcurrencyConfigError extends Schema.TaggedError<
+  HashingConcurrencyConfigError,
+  { readonly brand: unique symbol }
+>()("HashingConcurrencyConfigError", {
+  message: Schema.String,
+}) {}
+
+/**
+ * How many hashes {@link withConcurrency} lets run at once by default: the
+ * parallelism the runtime reports (`navigator.hardwareConcurrency`, which
+ * Node.js 21+, Bun, Deno and Workers define; Workers report 1), or 4 where it
+ * reports none.
+ */
+export const defaultHashingConcurrency = (): number => {
+  const reported: unknown = globalThis.navigator?.hardwareConcurrency;
+  return P.isNumber(reported) && Number.isSafeInteger(reported) && reported > 0 ? reported : 4;
+};
+
+/**
+ * Bound how many `hash`, `verify` and `check` calls of `hasher` run at once: each
+ * waits for one of `permits` permits (an `effect/Semaphore`), so a burst of
+ * sign-ins queues rather than holding a memory-hard KDF's memory for every
+ * attempt at once. The decoy verify an unknown account's sign-in runs goes
+ * through the same `verify`, so it waits its turn too. `needsRehash` is not
+ * bounded. Each call makes a new semaphore: share one wrapped hasher.
+ *
+ * `permits` defaults to {@link defaultHashingConcurrency}. Throws a
+ * {@link HashingConcurrencyConfigError} when it is not a positive integer.
+ *
+ * @example
+ * ```ts
+ * import assert from "node:assert/strict"
+ * import { Effect } from "effect"
+ * import { Password } from "@thomasfosterau/effect-auth"
+ *
+ * const hasher = Password.withConcurrency(Password.pbkdf2Hasher({ iterations: 1000 }), 2)
+ *
+ * const program = Effect.gen(function* () {
+ *   const { hash } = yield* hasher.hash("correct horse battery staple")
+ *   assert.equal(yield* hasher.verify("correct horse battery staple", hash), true)
+ * })
+ *
+ * await Effect.runPromise(program)
+ * ```
+ */
+export const withConcurrency = (
+  hasher: typeof PasswordHasher.Service,
+  permits: number = defaultHashingConcurrency(),
+): typeof PasswordHasher.Service => {
+  if (!Number.isSafeInteger(permits) || permits < 1) {
+    throw new HashingConcurrencyConfigError({
+      message: `Hashing concurrency must be a positive integer, got ${permits}`,
+    });
+  }
+  const semaphore = Semaphore.makeUnsafe(permits);
+  const check = hasher.check;
+  return {
+    ...hasher,
+    hash: (password) => semaphore.withPermit(hasher.hash(password)),
+    verify: (password, hash) => semaphore.withPermit(hasher.verify(password, hash)),
+    ...(check !== undefined && {
+      check: (password: string, hash: string) => semaphore.withPermit(check(password, hash)),
+    }),
+  };
+};
 
 /**
  * Tag for MultiAlgorithmVerifier service
