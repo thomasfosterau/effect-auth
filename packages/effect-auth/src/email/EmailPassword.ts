@@ -35,7 +35,7 @@ import {
   UserStore,
 } from "../UserStore.ts";
 import * as Obs from "../Observability.ts";
-import { TrustedDeviceStore } from "../TrustedDeviceStore.ts";
+import { evictionStores, revokePendingGrants, revokeStandingAccess } from "../Eviction.ts";
 import { definedKeys } from "../DefinedKeys.ts";
 import * as PlatformCrypto from "../PlatformCrypto.ts";
 import { lifetime } from "../Lifetime.ts";
@@ -534,7 +534,11 @@ export class EmailPasswordService extends Context.Service<
      * Either way, by default it then revokes the user's other sessions and
      * every trusted device (`TrustedDeviceStore`, when present), so a session
      * or device cookie an attacker holds stops working; `revokeOtherSessions:
-     * false` keeps them.
+     * false` keeps them. Whatever it says, a change also revokes the user's
+     * API keys, the OIDC provider's tokens and consents and every pending
+     * grant (reset links, email-change and deletion tokens, unexchanged OIDC
+     * codes, device grants, one-time tokens); setting a first password
+     * revokes the pending grants.
      */
     readonly changePassword: (
       input: ChangePasswordInput,
@@ -552,7 +556,9 @@ export class EmailPasswordService extends Context.Service<
     /**
      * Set a password for a user that does not have one yet (e.g. an account
      * created via OAuth), after the `beforeSetPassword` hooks. Fails if a
-     * password is already set.
+     * password is already set. Revokes every pending grant (reset links,
+     * email-change and deletion tokens, unexchanged OIDC codes, device grants,
+     * one-time tokens).
      */
     readonly setPassword: (
       userId: string,
@@ -635,7 +641,7 @@ export const make = (
     const hooks = yield* Hooks;
     const verifyStoredPassword = yield* storedPasswordVerifier(passwordHasher);
     const checkSecondFactor = yield* resolveSecondFactorCheck;
-    const trustedDevices = Option.getOrUndefined(yield* Effect.serviceOption(TrustedDeviceStore));
+    const eviction = yield* evictionStores;
     // The attributes a sign-up never stores from its input: the
     // configured server-only ones (the `UserService`'s when it is in context
     // as this layer is built, else the default `["role"]`) and the ban, SCIM
@@ -960,13 +966,21 @@ export const make = (
         const hashedPassword = yield* passwordHasher.hash(newPassword);
         yield* store.setPasswordHash(input.userId, hashedPassword.hash);
 
+        // Whatever the earlier password let someone mint dies with it; setting
+        // a first password ends only the pending grants.
+        yield* (Option.isSome(foundCurrentHash) ? revokeStandingAccess : revokePendingGrants)(
+          eviction,
+          input.userId,
+        );
         if (input.revokeOtherSessions ?? true) {
           if (input.currentSessionId !== undefined) {
             yield* sessionManager.revokeOtherSessions(input.userId, input.currentSessionId);
           } else {
             yield* sessionManager.invalidateUserSessions(input.userId);
           }
-          if (trustedDevices !== undefined) yield* trustedDevices.deleteByUserId(input.userId);
+          if (eviction.trustedDevices !== undefined) {
+            yield* eviction.trustedDevices.deleteByUserId(input.userId);
+          }
         }
         return yield* Effect.void;
       }),
@@ -993,7 +1007,8 @@ export const make = (
         });
 
         const hashedPassword = yield* passwordHasher.hash(newPassword);
-        return yield* store.setPasswordHash(userId, hashedPassword.hash);
+        yield* store.setPasswordHash(userId, hashedPassword.hash);
+        return yield* revokePendingGrants(eviction, userId);
       }),
 
       clearPassword: Effect.fn("EmailPasswordService.clearPassword")(function* (userId: string) {

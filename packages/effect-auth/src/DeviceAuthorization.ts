@@ -97,6 +97,13 @@ export class DeviceAuthorizationStore extends Context.Service<
     ) => Effect.Effect<Option.Option<DeviceAuthorizationRecord>, Errors.AuthError>;
     readonly delete: (deviceCode: string) => Effect.Effect<void, Errors.AuthError>;
     /**
+     * Delete every request `userId` decided, approved or denied, so an
+     * approved code nobody has polled yet mints no session once its approver
+     * is evicted (a first proof of their address, a password reset, a ban).
+     * Pending requests name no user and stay.
+     */
+    readonly deleteByUserId: (userId: string) => Effect.Effect<void, Errors.AuthError>;
+    /**
      * Atomically consume an approved record: if the record exists and its status
      * is `"approved"`, delete it and return it; otherwise return `None`.
      * Implementations must make the read-then-delete atomic (e.g. a conditional

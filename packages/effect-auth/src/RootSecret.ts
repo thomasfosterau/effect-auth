@@ -26,7 +26,8 @@ export type Purpose =
   | "pkce-verifier"
   | "totp-secret"
   | "oauth-tokens"
-  | "jwt-private-key";
+  | "jwt-private-key"
+  | "sso-client-secret";
 
 const PURPOSES: ReadonlyArray<Purpose> = [
   "otp-pepper",
@@ -34,6 +35,7 @@ const PURPOSES: ReadonlyArray<Purpose> = [
   "totp-secret",
   "oauth-tokens",
   "jwt-private-key",
+  "sso-client-secret",
 ];
 
 /** The shortest root secret accepted, in UTF-8 bytes: 256 bits of hex or base64 text. */

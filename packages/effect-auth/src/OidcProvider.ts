@@ -178,6 +178,12 @@ export class OidcCodeStore extends Context.Service<
       codeHash: string,
     ) => Effect.Effect<Option.Option<OidcAuthorizationCode>, AuthError>;
     readonly delete: (codeHash: string) => Effect.Effect<void, AuthError>;
+    /**
+     * Delete every authorization code and pending consent request issued to
+     * `userId`, so a code not yet exchanged mints no tokens once the user's
+     * old holder is evicted.
+     */
+    readonly deleteByUserId: (userId: string) => Effect.Effect<void, AuthError>;
   }
 >()("@effect-auth/OidcCodeStore") {}
 

@@ -1,4 +1,5 @@
 import { memoryUserUpdates } from "./testing/MemoryStores.ts";
+import { type DeviceAuthorizationRecord, DeviceAuthorizationStore } from "./DeviceAuthorization.ts";
 import { sha256Hex } from "./testing/Sha256.ts";
 import { assert, describe, it, expect, beforeEach } from "vite-plus/test";
 import { TestClock } from "effect/testing";
@@ -40,6 +41,7 @@ import type { Attributes, Session, SessionConfig, User } from "./Types.ts";
 import { UserServiceStore } from "./User.ts";
 import {
   memoryApiKeyStore,
+  memoryDeviceAuthorizationStore,
   memoryOidcConsentStore,
   memoryOidcTokenStore,
   memorySessionStore,
@@ -577,7 +579,7 @@ describe("AdminService", () => {
     expect(result.lapsed._tag).toBe("Success");
   });
 
-  it("a ban revokes the user's API keys and OIDC tokens and consents, and no one else's", async () => {
+  it("a ban revokes the user's API keys, OIDC tokens and consents and approved device grants, and no one else's", async () => {
     const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
     seedUser("user-1", "user@example.com");
     seedUser("user-2", "other@example.com");
@@ -587,7 +589,20 @@ describe("AdminService", () => {
     const apiKeyStore = memoryApiKeyStore(keys);
     const tokenStore = memoryOidcTokenStore(tokens);
     const consentStore = memoryOidcConsentStore(consents);
+    const grants = MutableHashMap.empty<string, DeviceAuthorizationRecord>();
     const seedGrants = (userId: string) => {
+      MutableHashMap.set(grants, `device-${userId}`, {
+        deviceCode: `device-${userId}`,
+        userCode: `code-${userId}`,
+        clientId: "client",
+        scopes: [],
+        status: "approved",
+        userId,
+        createdAt: 0,
+        expiresAt: Number.MAX_SAFE_INTEGER,
+        lastPolledAt: 0,
+        interval: 5,
+      });
       MutableHashMap.set(keys, `key-${userId}`, {
         id: `key-${userId}`,
         start: "abcdef",
@@ -623,6 +638,7 @@ describe("AdminService", () => {
       Context.add(ApiKeyStore, apiKeyStore),
       Context.add(OidcTokenStore, tokenStore),
       Context.add(OidcConsentStore, consentStore),
+      Context.add(DeviceAuthorizationStore, memoryDeviceAuthorizationStore(grants)),
     );
 
     await Effect.runPromise(
@@ -639,6 +655,7 @@ describe("AdminService", () => {
     expect(Arr.fromIterable(MutableHashMap.keys(tokens))).toEqual(["token-user-2"]);
     expect(Option.isNone(Effect.runSync(consentStore.get("user-1", "client")))).toBe(true);
     expect(Option.isNone(Effect.runSync(consentStore.get("user-2", "client")))).toBe(false);
+    expect(Arr.fromIterable(MutableHashMap.keys(grants))).toEqual(["device-user-2"]);
   });
 
   it("removes a user along with their sessions, but never the actor", async () => {

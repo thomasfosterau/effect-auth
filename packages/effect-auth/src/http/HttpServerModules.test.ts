@@ -115,7 +115,11 @@ const makeFixture = (
     return user;
   };
 
-  const makeSession = (userId: string, attributes: Types.Attributes = {}): string => {
+  const makeSession = (
+    userId: string,
+    attributes: Types.Attributes = {},
+    signedInMinutesAgo = 0,
+  ): string => {
     const rawToken = Buffer.from(globalThis.crypto.getRandomValues(new Uint8Array(16))).toString(
       "hex",
     );
@@ -125,7 +129,9 @@ const makeFixture = (
       id: tokenHash,
       userId,
       expiresAt: DateTime.toDateUtc(DateTime.add(DateTime.nowUnsafe(), { milliseconds: HOUR })),
-      createdAt: now,
+      createdAt: DateTime.toDateUtc(
+        DateTime.subtract(DateTime.nowUnsafe(), { minutes: signedInMinutesAgo }),
+      ),
       lastActivityAt: now,
       attributes,
     });
@@ -2060,7 +2066,7 @@ const ssoRegistration = {
 
 /**
  * The statuses of `GET /oauth-clients`, `POST /sso-providers`,
- * `POST /admin/organization-domains`, `DELETE /admin/organization-domains/nope`
+ * `DELETE /sso-providers/nope`, `POST /admin/organization-domains`, `DELETE /admin/organization-domains/nope`
  * and `GET /admin/users`, as `sid`'s user.
  */
 const gateStatuses = (fx: ReturnType<typeof makeFixture>, sid: string) =>
@@ -2068,6 +2074,7 @@ const gateStatuses = (fx: ReturnType<typeof makeFixture>, sid: string) =>
     [
       apiReq("GET", "/oauth-clients", undefined, sid),
       apiReq("POST", "/sso-providers", ssoRegistration, sid),
+      apiReq("DELETE", "/sso-providers/nope", undefined, sid),
       apiReq("POST", "/admin/organization-domains", attestation, sid),
       apiReq("DELETE", "/admin/organization-domains/nope", undefined, sid),
       apiReq("GET", "/admin/users", undefined, sid),
@@ -2081,13 +2088,13 @@ describe("HTTP platform-admin endpoints under a custom AdminConfig", () => {
     // mounts neither the OIDC provider nor SSO (404), nor a domain store (the
     // organization service's refusal, 400); `/admin/users` applies the same
     // rule through the AdminService itself.
-    expect(await gateStatuses(fx, opsSid)).toEqual([404, 404, 400, 400, 200]);
-    expect(await gateStatuses(fx, rootSid)).toEqual([404, 404, 400, 400, 200]);
+    expect(await gateStatuses(fx, opsSid)).toEqual([404, 404, 404, 400, 400, 200]);
+    expect(await gateStatuses(fx, rootSid)).toEqual([404, 404, 404, 400, 400, 200]);
   });
 
   it("refuses a role-`admin` user the custom configuration does not name", async () => {
     const { fx, legacySid } = customAdminFixture();
-    expect(await gateStatuses(fx, legacySid)).toEqual([403, 403, 403, 403, 403]);
+    expect(await gateStatuses(fx, legacySid)).toEqual([403, 403, 403, 403, 403, 403]);
   });
 });
 
@@ -2342,6 +2349,18 @@ describe("HTTP api-key endpoints", () => {
       ),
     );
     expect(allowed.status).toBe(200);
+  });
+
+  it("mints a key only within minutes of the session's sign-in", async () => {
+    const fx = makeFixture();
+    fx.seedUser("u", "u@test.com");
+    const stale = fx.makeSession("u", {}, 30);
+
+    const refused = await fx.handler(apiReq("POST", "/api-keys", createKey, stale));
+    expect(refused.status).toBe(403);
+    expect(
+      (await fx.handler(apiReq("POST", "/api-keys", createKey, fx.makeSession("u")))).status,
+    ).toBe(201);
   });
 
   it("lets a device session whose grant carries the API-key scope create a key, never widen one", async () => {

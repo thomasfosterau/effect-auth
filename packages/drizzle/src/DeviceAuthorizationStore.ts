@@ -133,6 +133,11 @@ export const make = (
           db.delete(table).where(byDeviceCode(deviceCode)).execute(),
         ).pipe(Effect.asVoid),
 
+      deleteByUserId: (userId) =>
+        query("deviceAuthorization.deleteByUserId", (db) =>
+          db.delete(table).where(eq(column.userId, userId)).execute(),
+        ).pipe(Effect.asVoid),
+
       claimApproval: (deviceCode) =>
         Effect.gen(function* () {
           const found = Option.filter(

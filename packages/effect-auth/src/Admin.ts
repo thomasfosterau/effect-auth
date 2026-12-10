@@ -24,11 +24,10 @@ import { constantTimeHashEqual, tokenHasher } from "./TokenHash.ts";
 import { IdentifierStore, type IdentifierType, refusalAuthError } from "./Identifier.ts";
 import { PasswordHasher } from "./password/Password.ts";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
-import { AccountManagementStore } from "./AccountManagement.ts";
 import { SessionService } from "./SessionService.ts";
 import * as Types from "./Types.ts";
 import { BAN_ATTRIBUTES, UserServiceStore, userOrNotFound } from "./User.ts";
-import { revokeStandingAccess } from "./UserCredentials.ts";
+import { revokeStandingAccess } from "./Eviction.ts";
 import { purgeUser, userPurgeStores } from "./UserPurge.ts";
 import { isBanned } from "./UserStanding.ts";
 import { normalizeEmail, normalizeUsername } from "./Normalize.ts";
@@ -455,10 +454,8 @@ export const make = (
     const hasher = yield* PasswordHasher;
     const crypto = yield* SecureRandom.SecureRandom;
     const hooks = yield* Hooks.Hooks;
-    const accountTokens = yield* Effect.serviceOption(AccountManagementStore);
     const purgeServices = definedKeys({
       ...(yield* userPurgeStores),
-      accountTokens: Option.getOrUndefined(accountTokens),
       identifiers: Option.some(identifierStore),
       revokeSessions: sessionManager.invalidateUserSessions,
       deleteUser: userStore.delete,

@@ -275,6 +275,8 @@ export const ssoLayer: Layer.Layer<
     return Auth.Sso.SsoService.of({
       registerProvider: () => ssoUnsupported("Registering an SSO connection"),
       registerSamlProvider: () => ssoUnsupported("Registering a SAML connection"),
+      updateProvider: () => ssoUnsupported("Updating an SSO connection"),
+      deleteProvider: () => ssoUnsupported("Removing an SSO connection"),
       resolveProviderForEmail: () => Effect.succeedNone,
       samlMetadata: () => ssoUnsupported("SAML metadata"),
       handleSamlCallback: () => ssoUnsupported("The SAML callback"),

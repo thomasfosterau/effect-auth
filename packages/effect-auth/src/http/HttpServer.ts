@@ -30,7 +30,6 @@ import type {
   ResendTooSoonError,
   UserNotFoundError,
 } from "../Errors.ts";
-import { ErrorCode } from "../Errors.ts";
 import * as Impersonation from "../Impersonation.ts";
 import { CurrentSession } from "../SessionContext.ts";
 import { HttpApiBuilder } from "effect/http-api";
@@ -153,6 +152,7 @@ import {
 import type * as Errors from "../Errors.ts";
 import {
   ClientAddressConfigError,
+  ErrorCode,
   RateLimiterConfigError,
   ServicesBuildPendingError,
   SignUpAttributesConfigError,
@@ -4091,9 +4091,12 @@ export const apiKeysGroupLayer = (config?: CookieConfig, multiSession?: MultiSes
         Effect.gen(function* () {
           const { resolved } = yield* resolveAnySession(request, cfg);
           // A machine-issued session mints a key only when its device grant
-          // carries the API-key scope the user approved.
+          // carries the API-key scope the user approved; a browser session
+          // only within minutes of its sign-in, so a stolen or long-lived
+          // session cannot turn itself into a key that never expires.
           if (!mayCreateApiKey(resolved.session)) {
             yield* requireInteractiveCredential(resolved.session);
+            yield* requireRecentSignIn(resolved.session, "Sign in again to create an API key");
           }
           yield* refuseWhileImpersonating(resolved.session);
           yield* refuseOperatorAttributes(payload.data.attributes);
@@ -4204,8 +4207,8 @@ const asSsoRequest = <A, R>(
   });
 
 /**
- * Layer implementing the `sso-providers` group: register an enterprise SSO
- * connection (see `ssoProvidersGroup` in `HttpApi.ts`).
+ * Layer implementing the `sso-providers` group: register or remove an
+ * enterprise SSO connection (see `ssoProvidersGroup` in `HttpApi.ts`).
  */
 export const ssoProvidersGroupLayer = (
   config?: CookieConfig,
@@ -4214,28 +4217,39 @@ export const ssoProvidersGroupLayer = (
   const cfg = resolveCookieConfig(config, multiSession);
 
   return HttpApiBuilder.group(AuthApi, "sso-providers", (handlers) =>
-    handlers.handle("create", ({ payload, request }) =>
-      Effect.gen(function* () {
-        const user = yield* requireAdminCaller(request, cfg);
-        const sso = yield* resolveSso;
-        // The attributes are a union discriminated on `protocol`; without one
-        // they are an OIDC registration.
-        const attributes = payload.data.attributes;
-        const organizationId = payload.data.relationships?.organization?.data?.id;
-        const provider =
-          attributes.protocol === "saml"
-            ? yield* asSsoRequest(
-                sso.service.registerSamlProvider(
-                  user.id,
-                  samlRegistration(attributes, organizationId),
-                ),
-              )
-            : yield* asSsoRequest(
-                sso.service.registerProvider(user.id, oidcRegistration(attributes, organizationId)),
-              );
-        return Handlers.data(ssoProviderResource(provider));
-      }).pipe(JsonApiErrors.mapHttpErrors),
-    ),
+    handlers
+      .handle("create", ({ payload, request }) =>
+        Effect.gen(function* () {
+          const user = yield* requireAdminCaller(request, cfg);
+          const sso = yield* resolveSso;
+          // The attributes are a union discriminated on `protocol`; without one
+          // they are an OIDC registration.
+          const attributes = payload.data.attributes;
+          const organizationId = payload.data.relationships?.organization?.data?.id;
+          const provider =
+            attributes.protocol === "saml"
+              ? yield* asSsoRequest(
+                  sso.service.registerSamlProvider(
+                    user.id,
+                    samlRegistration(attributes, organizationId),
+                  ),
+                )
+              : yield* asSsoRequest(
+                  sso.service.registerProvider(
+                    user.id,
+                    oidcRegistration(attributes, organizationId),
+                  ),
+                );
+          return Handlers.data(ssoProviderResource(provider));
+        }).pipe(JsonApiErrors.mapHttpErrors),
+      )
+      .handle("delete", ({ params, request }) =>
+        Effect.gen(function* () {
+          yield* requireAdminCaller(request, cfg);
+          const sso = yield* resolveSso;
+          yield* asSsoRequest(sso.service.deleteProvider(params.id));
+        }).pipe(JsonApiErrors.mapHttpErrors),
+      ),
   );
 };
 
@@ -5512,6 +5526,19 @@ const requireSession = (
   S.Unauthorized | S.Forbidden | S.InternalServerError,
   SessionService | Hooks | HttpServerRequest.HttpServerRequest
 > => resolveSession(request, cfg).pipe(Effect.map((r) => r.resolved));
+
+/** How recent a sign-in must be for an operation that mints a standing credential. */
+const REAUTHENTICATION_MAX_AGE_MS = 5 * 60 * 1000;
+
+const requireRecentSignIn = (
+  session: Types.Session,
+  message: string,
+): Effect.Effect<void, S.Forbidden> =>
+  Effect.flatMap(Clock.currentTimeMillis, (now) =>
+    now - session.createdAt.getTime() <= REAUTHENTICATION_MAX_AGE_MS
+      ? Effect.void
+      : Effect.fail(new S.Forbidden({ message, code: ErrorCode.REAUTHENTICATION_REQUIRED })),
+  );
 
 /**
  * Fail with `Forbidden` unless the caller's session is `"interactive"`: the

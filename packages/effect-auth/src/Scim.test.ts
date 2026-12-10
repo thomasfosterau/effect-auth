@@ -363,6 +363,9 @@ const makeStores = (
     MutableHashMap.set(organizations, organization.id, organization);
     return organization;
   };
+  // A connection authenticates only while its organization exists.
+  seedOrganization(ORG_A);
+  seedOrganization(ORG_B);
 
   return {
     layer,
@@ -421,6 +424,14 @@ describe("ScimService — connections", () => {
     ).toBeTypeOf("number");
 
     await fx.run(fx.service.revokeConnection(fx.a.connection.id));
+    const err = await fx.run(Effect.flip(fx.service.authenticate(fx.a.token)));
+    assert.instanceOf(err, ScimError);
+    expect(err.status).toBe(401);
+  });
+
+  it("stops resolving a connection whose organization was deleted", async () => {
+    const fx = await makeFixture();
+    MutableHashMap.remove(fx.organizations, ORG_A);
     const err = await fx.run(Effect.flip(fx.service.authenticate(fx.a.token)));
     assert.instanceOf(err, ScimError);
     expect(err.status).toBe(401);
@@ -1669,6 +1680,23 @@ const failure = async <A, E>(
 };
 
 describe("ScimService — managed users", () => {
+  it("answers an off-domain address alike whether or not another tenant holds it", async () => {
+    const fx = await makeFixture();
+    const ada = await fx.run(fx.service.createUser(fx.a.connection, ADA));
+    fx.seedUser(ORG_B, "held@b.test");
+    const addEmail = (value: string) =>
+      failure(
+        fx,
+        fx.service.patchUser(fx.a.connection, ada.id, [{ op: "add", path: "emails", value }]),
+      );
+
+    const held = await addEmail("held@b.test");
+    const free = await addEmail("free@b.test");
+    expect(held).toMatchObject({ status: 400, scimType: "invalidValue" });
+    expect(free).toMatchObject({ status: 400, scimType: "invalidValue" });
+    expect(held.message.replace("held", "free")).toBe(free.message);
+  });
+
   it("stamps the users it creates with the connection and its organization", async () => {
     const fx = await makeFixture();
     const ada = await fx.run(fx.service.createUser(fx.a.connection, ADA));
