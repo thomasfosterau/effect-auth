@@ -3646,6 +3646,18 @@ describe("every response carrying Set-Cookie is no-store", () => {
     expect(cacheControl(codes)).toBe("no-store");
   });
 
+  it.each(["/sessions", "/identifiers", "/device-sessions"])(
+    "an authenticated read of %s is no-store, though it sets no cookie",
+    async (path) => {
+      const handler = handlerFor(makeFixture(), { multiSession: { maximumSessions: 5 } });
+      const sid = await signUp(handler, "ns@test.com");
+      const res = await handler(getRequest(path, asCookie(sid)));
+      expect(res.status).toBe(200);
+      expect(res.headers.getSetCookie()).toStrictEqual([]);
+      expect(cacheControl(res)).toBe("no-store");
+    },
+  );
+
   it("leaves a response with neither a cookie nor a credential alone", async () => {
     const handler = handlerFor();
     const res = await handler(authRequest("send-magic-link", { email: "ns@test.com" }));
@@ -4562,6 +4574,8 @@ const LIMITED_ENDPOINTS: ReadonlyArray<readonly [method: string, path: string, m
   ["POST", "/email-verifications", 5],
   ["POST", "/password-resets/redemptions", 10],
   ["POST", "/email-verifications/redemptions", 10],
+  ["POST", "/email-changes/redemptions", 10],
+  ["POST", "/account-deletions/redemptions", 10],
   ["POST", "/second-factor-challenges/verifications", 10],
   ["PATCH", "/users/me/password", 10],
   ["POST", "/multi-factor-enrollments", 10],
@@ -4579,7 +4593,10 @@ const LIMITED_ENDPOINTS: ReadonlyArray<readonly [method: string, path: string, m
   ["POST", "/sso/saml/acs/acme", 20],
   ["POST", "/oauth2/token", 60],
   ["POST", "/register", 10],
+  ["GET", "/register/client-1", 20],
+  ["GET", "/oauth2/userinfo", 60],
   ["GET", "/api-keys/current", 300],
+  ["GET", "/scim/v2/Users", 600],
 ];
 
 /**

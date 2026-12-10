@@ -83,6 +83,12 @@ export interface ServerFixtureOptions {
    * `/api-keys` and `GET /api-keys/current` answer instead of `404`.
    */
   readonly apiKeys?: boolean;
+  /**
+   * The API-key authority attributes a key's owner may set (`Http.make`'s
+   * `apiKeyClientAttributes`). Default none: as in production, `permissions`,
+   * `remaining` and `rateLimit` are the server's.
+   */
+  readonly apiKeyClientAttributes?: ReadonlyArray<Http.ApiKeyAuthorityAttribute>;
   /** A layer merged into the server's services, such as `Logger.layer([...])` to capture its log. */
   readonly layer?: Layer.Layer<never>;
   /** The server's cookie settings beyond `secure: false` (`apiKeyHeaders`, …). */
@@ -570,6 +576,9 @@ export const makeServerFixture = (options: ServerFixtureOptions = {}) => {
     ipRateLimit: false,
     ...(options.multiSession !== undefined && { multiSession: options.multiSession }),
     ...(options.signUpAttributes !== undefined && { signUpAttributes: options.signUpAttributes }),
+    ...(options.apiKeyClientAttributes !== undefined && {
+      apiKeyClientAttributes: options.apiKeyClientAttributes,
+    }),
   });
 
   /**
