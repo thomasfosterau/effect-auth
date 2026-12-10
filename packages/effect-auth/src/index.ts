@@ -70,6 +70,8 @@ export * as SessionResolution from "./SessionResolution.ts";
  * computed `__Host-` name has exactly one derivation.
  */
 export * as SessionCookies from "./SessionCookies.ts";
+/** Sessions bound to a key the client holds (RFC 9449 DPoP). */
+export * as SessionBinding from "./SessionBinding.ts";
 /** A signed, optionally encrypted snapshot of the session in a cookie. */
 export * as SessionCookieCache from "./SessionCookieCache.ts";
 /** Trusted-proxy aware client IP resolution. */
