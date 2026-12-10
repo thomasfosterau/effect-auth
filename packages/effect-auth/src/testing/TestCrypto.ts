@@ -18,6 +18,7 @@ export type TestCryptoServices = PlatformCrypto.Services | RootSecret;
 
 const purposes: ReadonlyArray<Purpose> = [
   "otp-pepper",
+  "password-pepper",
   "pkce-verifier",
   "totp-secret",
   "oauth-tokens",
