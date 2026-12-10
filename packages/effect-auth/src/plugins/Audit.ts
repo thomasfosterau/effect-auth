@@ -34,6 +34,7 @@ export const AuditEvents = {
   rateLimited: { name: "excess_rate_limit_exceeded", alias: "auth.rateLimited" },
   passwordChange: { name: "authn_password_change", alias: "auth.passwordReset" },
   signOut: { name: "session_logout", alias: "auth.signOut" },
+  sessionEvicted: { name: "session_expired", alias: "auth.sessionEvicted" },
   impersonationStart: { name: "authz_admin", alias: "auth.impersonationStart" },
   impersonationStop: { name: "authz_admin", alias: "auth.impersonationStop" },
   authorizationDenied: { name: "authz_fail", alias: "authorization.denied" },
@@ -129,6 +130,7 @@ const logFailure = (failure: Hooks.AuthenticationFailure): Effect.Effect<void> =
  * | `afterAuthenticationFailure`           | `authn_login_fail`, `authn_login_lock` (locked), `excess_rate_limit_exceeded` (rate-limited) | warning |
  * | `afterResetPassword`                   | `authn_password_change`                         | info    |
  * | `afterSignOut`                         | `session_logout`                                | info    |
+ * | `afterSessionEvicted`                  | `session_expired` (`session_limit`)             | info    |
  * | `afterImpersonationStart` / `Stop`     | `authz_admin` (`impersonation_start` / `_stop`) | warning |
  * | `afterWrite`                           | `auth.write`                                    | info    |
  * | `afterDeliveryFailure`                 | `auth.deliveryFailure`                          | warning |
@@ -168,6 +170,13 @@ export const AuditPlugin = Hooks.makePlugin(
     ),
     afterSignOut: Hooks.Hooks.tap((ref: Hooks.SessionRef) =>
       log("info", AuditEvents.signOut, [], { sessionId: ref.sessionId }),
+    ),
+    afterSessionEvicted: Hooks.Hooks.tap((event: Hooks.SessionEvictionEvent) =>
+      log("info", AuditEvents.sessionEvicted, [event.userId, "session_limit"], {
+        userId: event.userId,
+        sessionId: event.sessionId,
+        replacedBy: event.replacedBy,
+      }),
     ),
     afterWrite: Hooks.Hooks.tap((event: Hooks.WriteEvent) =>
       Effect.logInfo("auth.write", {

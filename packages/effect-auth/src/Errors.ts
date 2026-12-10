@@ -40,6 +40,7 @@ export const ErrorCode = {
   // Account access
   ACCOUNT_LOCKED: "ACCOUNT_LOCKED",
   USER_BANNED: "USER_BANNED",
+  SESSION_LIMIT_REACHED: "SESSION_LIMIT_REACHED",
   REAUTHENTICATION_REQUIRED: "REAUTHENTICATION_REQUIRED",
   SECOND_FACTOR_REQUIRED: "SECOND_FACTOR_REQUIRED",
 
@@ -429,6 +430,21 @@ export class UserBannedError extends Schema.TaggedError<
 }) {
   get code(): typeof ErrorCode.USER_BANNED {
     return ErrorCode.USER_BANNED;
+  }
+}
+
+/**
+ * The user already holds `SessionConfig.maxSessionsPerUser`'s `max` sessions
+ * and its policy is `"refuse"`: `SessionService.createSession` issued none.
+ */
+export class SessionLimitError extends Schema.TaggedError<
+  SessionLimitError,
+  { readonly brand: unique symbol }
+>()("SessionLimitError", {
+  message: Schema.String,
+}) {
+  get code(): typeof ErrorCode.SESSION_LIMIT_REACHED {
+    return ErrorCode.SESSION_LIMIT_REACHED;
   }
 }
 

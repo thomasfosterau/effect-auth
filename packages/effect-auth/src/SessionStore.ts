@@ -1,6 +1,8 @@
+import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Order from "effect/Order";
 import type * as Types from "./Types.ts";
 import * as Errors from "./Errors.ts";
 
@@ -12,6 +14,61 @@ export interface SessionTouch {
   readonly lastActivityAt: Date;
   readonly expiresAt: Date;
 }
+
+/**
+ * The cap {@link SessionStore}'s `createWithinLimit` holds a user to: of the
+ * user's sessions that `counts` picks and that have not expired at `now`, at
+ * most `max` may exist once the new one is stored.
+ *
+ * @since 0.13.0
+ * @category models
+ */
+export interface SessionLimit {
+  readonly max: number;
+  /** `"evictOldest"` deletes the oldest counted sessions to make room; `"refuse"` stores nothing. */
+  readonly policy: "evictOldest" | "refuse";
+  /** Whether a held session counts against the cap (the new session's own pool). */
+  readonly counts: (session: Types.Session) => boolean;
+  readonly now: Date;
+}
+
+/**
+ * What {@link SessionStore}'s `createWithinLimit` did: `Some` of the sessions
+ * it deleted to store the new one (often none), or `None` when it refused and
+ * wrote nothing.
+ *
+ * @since 0.13.0
+ * @category models
+ */
+export type SessionLimitOutcome = Option.Option<ReadonlyArray<Types.Session>>;
+
+const oldestFirst: Order.Order<Types.Session> = Order.combine(
+  Order.mapInput(Order.Number, (session: Types.Session) => session.createdAt.getTime()),
+  Order.mapInput(Order.String, (session: Types.Session) => session.id),
+);
+
+/**
+ * `createWithinLimit`'s decision as a pure function over the user's `held`
+ * sessions: refused (`None`), or created after evicting the oldest counted live
+ * sessions (by `createdAt`, then id) past `max - 1`.
+ *
+ * @since 0.13.0
+ * @category utils
+ */
+export const planSessionLimit = (
+  held: ReadonlyArray<Types.Session>,
+  limit: SessionLimit,
+): SessionLimitOutcome => {
+  const live = Arr.sort(
+    held.filter(
+      (session) => session.expiresAt.getTime() >= limit.now.getTime() && limit.counts(session),
+    ),
+    oldestFirst,
+  );
+  const excess = live.length - (limit.max - 1);
+  if (excess <= 0) return Option.some([]);
+  return limit.policy === "refuse" ? Option.none() : Option.some(live.slice(0, excess));
+};
 
 /**
  * Tag for SessionStore service
@@ -34,6 +91,18 @@ export class SessionStore extends Context.Service<
      * bearer token.
      */
     readonly create: (session: Types.Session) => Effect.Effect<Types.Session, Errors.AuthError>;
+
+    /**
+     * Create `session` within `limit` as one atomic step per user: read the
+     * user's sessions, decide with {@link planSessionLimit}, delete the
+     * sessions it evicts and store the new one, so two concurrent sign-ins
+     * cannot both slip under the cap. Optional: `SessionService` needs it
+     * only when `maxSessionsPerUser` is set, and its layer dies without it.
+     */
+    readonly createWithinLimit?: (
+      session: Types.Session,
+      limit: SessionLimit,
+    ) => Effect.Effect<SessionLimitOutcome, Errors.AuthError>;
 
     /**
      * Get a session by its token hash, or `None` when no such session exists.

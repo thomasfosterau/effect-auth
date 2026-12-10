@@ -104,6 +104,31 @@ describe("AuditPlugin under the OWASP Logging Vocabulary", () => {
     ]);
   });
 
+  it("logs a session evicted by the per-user cap as session_expired, naming its replacement", async () => {
+    const records = await captureLogs(
+      Effect.gen(function* () {
+        const hooks = yield* Hooks;
+        yield* hooks.afterSessionEvicted({
+          userId: "u-1",
+          sessionId: "old-digest",
+          replacedBy: "new-digest",
+          reason: "session-limit",
+        });
+      }),
+    );
+    expect(records).toEqual([
+      [
+        "session_expired",
+        expect.objectContaining({
+          event: "session_expired:u-1,session_limit",
+          alias: "auth.sessionEvicted",
+          sessionId: "old-digest",
+          replacedBy: "new-digest",
+        }),
+      ],
+    ]);
+  });
+
   it("logs a lock as authn_login_lock and an unknown handle with no user", async () => {
     const records = await captureLogs(
       Effect.gen(function* () {

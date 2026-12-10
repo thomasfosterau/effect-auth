@@ -291,6 +291,36 @@ export interface SessionConfig {
      */
     readonly updateAge?: number;
   };
+  /**
+   * Cap each user's concurrent sessions (SP 800-53 AC-10). Unset (the
+   * default), a user may hold any number. Set, the `SessionStore` must
+   * implement `createWithinLimit`, or the layer dies.
+   */
+  readonly maxSessionsPerUser?: SessionLimitConfig;
+}
+
+/**
+ * {@link SessionConfig.maxSessionsPerUser}: how many sessions of one kind a
+ * user may hold at once, and what a sign-in past it does.
+ *
+ * Sessions fall into three pools: interactive (every sign-in), machine (a
+ * device grant's) and impersonation (an administrator's). The interactive
+ * pool is always capped; the other two are exempt unless set to `"capped"`,
+ * when each is capped at `max` on its own.
+ */
+export interface SessionLimitConfig {
+  /** The most live sessions a user may hold in a capped pool; a positive integer. */
+  readonly max: number;
+  /**
+   * `"evictOldest"` (the default) signs out the user's oldest sessions in the
+   * pool to make room, firing `afterSessionEvicted` for each; `"refuse"` fails
+   * the sign-in with `SessionLimitError` and changes nothing.
+   */
+  readonly policy?: "evictOldest" | "refuse";
+  /** Device-grant sessions: `"exempt"` (the default) or `"capped"`. */
+  readonly machine?: "exempt" | "capped";
+  /** Impersonation sessions: `"exempt"` (the default) or `"capped"`. */
+  readonly impersonation?: "exempt" | "capped";
 }
 
 /**

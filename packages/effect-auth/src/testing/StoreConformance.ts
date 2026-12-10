@@ -73,7 +73,7 @@ import {
   type TeamMember,
 } from "../Organization.ts";
 import { RateLimitStore, type TokenBucketConfig } from "../RateLimit.ts";
-import { SessionStore } from "../SessionStore.ts";
+import { type SessionLimit, SessionStore } from "../SessionStore.ts";
 import { type TrustedDeviceRecord, TrustedDeviceStore } from "../TrustedDevice.ts";
 import type * as Types from "../Types.ts";
 import { UserServiceStore } from "../User.ts";
@@ -275,6 +275,17 @@ const makeSession = (userId: string, offset = 0): Types.Session => ({
   attributes: { device: "laptop", nested: { trusted: true, scopes: ["a", "b"] } },
 });
 
+/** Run `body` against the store's optional `createWithinLimit`; a store without one passes. */
+const withinLimit = <E2, R2>(
+  body: (
+    store: typeof SessionStore.Service,
+    createWithinLimit: NonNullable<(typeof SessionStore.Service)["createWithinLimit"]>,
+  ) => Effect.Effect<void, E2, R2>,
+): Effect.Effect<void, E2, R2 | SessionStore> =>
+  Effect.flatMap(SessionStore, (store) =>
+    store.createWithinLimit === undefined ? Effect.void : body(store, store.createWithinLimit),
+  );
+
 const sessionIds = (sessions: ReadonlyArray<Types.Session>): ReadonlyArray<string> =>
   Arr.sort(
     sessions.map((session) => session.id),
@@ -397,6 +408,72 @@ export const sessionStoreConformance = <E = never, R = never>(
           yield* expectEqual("touch", yield* store.touch(session.id, late), null);
           yield* expectEqual("get after touch", yield* store.get(session.id), session);
         }),
+    },
+    {
+      name: "createWithinLimit evicts the oldest counted sessions to make room, or refuses and writes nothing",
+      run: (newUser) =>
+        withinLimit((store, createWithinLimit) =>
+          Effect.gen(function* () {
+            const userId = yield* newUser();
+            const oldest = makeSession(userId);
+            const middle = makeSession(userId, 1);
+            const exempt = { ...makeSession(userId, -1), attributes: { exempt: true } };
+            const expired = { ...makeSession(userId, -2), expiresAt: at(-1) };
+            yield* Effect.forEach([oldest, middle, exempt, expired], store.create, {
+              concurrency: 1,
+              discard: true,
+            });
+            const limit: SessionLimit = {
+              max: 2,
+              policy: "evictOldest",
+              counts: (session) => session.attributes["exempt"] !== true,
+              now: at(2),
+            };
+            const next = makeSession(userId, 2);
+            const evicted = yield* createWithinLimit(next, limit);
+            yield* expectEqual(
+              "evicted",
+              Option.map(evicted, sessionIds),
+              Option.some([oldest.id]),
+            );
+            yield* expectEqual(
+              "held after eviction",
+              sessionIds(yield* store.listByUserId(userId)),
+              sessionIds([middle, exempt, expired, next]),
+            );
+            const refused = yield* createWithinLimit(makeSession(userId, 3), {
+              ...limit,
+              policy: "refuse",
+            });
+            yield* expectEqual("refused", refused, Option.none());
+            yield* expectEqual(
+              "held after a refusal",
+              sessionIds(yield* store.listByUserId(userId)),
+              sessionIds([middle, exempt, expired, next]),
+            );
+          }),
+        ),
+    },
+    {
+      name: "concurrent createWithinLimit calls for one user never pass the cap",
+      run: (newUser) =>
+        withinLimit((store, createWithinLimit) =>
+          Effect.gen(function* () {
+            const userId = yield* newUser();
+            const limit: SessionLimit = {
+              max: 3,
+              policy: "refuse",
+              counts: () => true,
+              now: at(),
+            };
+            const outcomes = yield* Effect.all(
+              Arr.makeBy(8, (index) => createWithinLimit(makeSession(userId, index), limit)),
+              { concurrency: "unbounded" },
+            );
+            yield* expectEqual("issued", Arr.getSomes(outcomes).length, 3);
+            yield* expectEqual("held", (yield* store.listByUserId(userId)).length, 3);
+          }),
+        ),
     },
     {
       name: "delete removes one session, and is a no-op for an unknown id",
