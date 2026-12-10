@@ -251,7 +251,7 @@ describe("AccountManagement — change email", () => {
     expect(h.changeEmails).toHaveLength(1);
     expect(h.changeEmails[0]?.newEmail).toBe("alice-new@example.com");
 
-    const { user } = await run(h, (svc) => svc.confirmEmailChange(token));
+    const { user } = await run(h, (svc) => svc.confirmEmailChange(token, "user-1"));
     expect(user.id).toBe("user-1");
     // The old email identifier is gone; the new one belongs to the user and is verified.
     const userEmails = Arr.fromIterable(MutableHashMap.values(h.identifiers)).filter(
@@ -283,13 +283,31 @@ describe("AccountManagement — change email", () => {
     expect(MutableHashMap.size(h.tokens)).toBe(0);
   });
 
+  it("refuses a confirmation by any account but the requester's, and keeps the token", async () => {
+    const h = makeHarness();
+    const { token } = await run(h, (svc) =>
+      svc.requestEmailChange("user-1", "victim@example.com", signedIn("user-1")),
+    );
+
+    const err = await run(h, (svc) => Effect.flip(svc.confirmEmailChange(token, "user-2")));
+
+    expect(err).toBeInstanceOf(AccountTokenError);
+    expect(err.message).toBe("Invalid or expired token");
+    expect(MutableHashMap.size(h.tokens)).toBe(1);
+    expect(
+      Arr.fromIterable(MutableHashMap.values(h.identifiers)).some(
+        (identifier) => identifier.value === "victim@example.com",
+      ),
+    ).toBe(false);
+  });
+
   it("consumes the token on first confirm (single use)", async () => {
     const h = makeHarness();
     const { token } = await run(h, (svc) =>
       svc.requestEmailChange("user-1", "alice2@example.com", signedIn("user-1")),
     );
-    await run(h, (svc) => svc.confirmEmailChange(token));
-    const err = await run(h, (svc) => Effect.flip(svc.confirmEmailChange(token)));
+    await run(h, (svc) => svc.confirmEmailChange(token, "user-1"));
+    const err = await run(h, (svc) => Effect.flip(svc.confirmEmailChange(token, "user-1")));
     expect(err).toBeInstanceOf(AccountTokenError);
   });
 
@@ -315,7 +333,7 @@ describe("AccountManagement — change email", () => {
       ...rec,
       expiresAt: DateTime.toEpochMillis(DateTime.nowUnsafe()) - 1,
     });
-    const err = await run(h, (svc) => Effect.flip(svc.confirmEmailChange(token)));
+    const err = await run(h, (svc) => Effect.flip(svc.confirmEmailChange(token, "user-1")));
     expect(err).toBeInstanceOf(AccountTokenError);
   });
 });
@@ -521,7 +539,7 @@ describe("AccountManagement — change email: failed claims keep the previous ad
       svc.requestEmailChange("user-1", NEW_EMAIL, signedIn("user-1")),
     );
 
-    const err = await run(h, (svc) => Effect.flip(svc.confirmEmailChange(token)));
+    const err = await run(h, (svc) => Effect.flip(svc.confirmEmailChange(token, "user-1")));
 
     expect(err).toBeInstanceOf(AccountTokenError);
     expect(err.message).toBe("Email already in use");
@@ -551,13 +569,13 @@ describe("AccountManagement — change email: failed claims keep the previous ad
       svc.requestEmailChange("user-1", NEW_EMAIL, signedIn("user-1")),
     );
 
-    const err = await run(h, (svc) => Effect.flip(svc.confirmEmailChange(token)));
+    const err = await run(h, (svc) => Effect.flip(svc.confirmEmailChange(token, "user-1")));
 
     expect(err).toBeInstanceOf(AuthError);
     expect(userEmails(h, "user-1")).toEqual([{ value: "alice@example.com", verified: true }]);
 
     // The token was not consumed, so the same confirm now succeeds.
-    const { user } = await run(h, (svc) => svc.confirmEmailChange(token));
+    const { user } = await run(h, (svc) => svc.confirmEmailChange(token, "user-1"));
     expect(user.id).toBe("user-1");
     expect(userEmails(h, "user-1")).toEqual([{ value: NEW_EMAIL, verified: true }]);
     expect(h.notifiedOld).toEqual([
@@ -586,7 +604,7 @@ describe("AccountManagement — change email: failed claims keep the previous ad
       svc.requestEmailChange("user-1", NEW_EMAIL, signedIn("user-1")),
     );
 
-    const err = await run(h, (svc) => Effect.flip(svc.confirmEmailChange(token)));
+    const err = await run(h, (svc) => Effect.flip(svc.confirmEmailChange(token, "user-1")));
     expect(err).toBeInstanceOf(AuthError);
     expect(userEmails(h, "user-1")).toEqual([
       { value: "alice@example.com", verified: true },
@@ -595,7 +613,7 @@ describe("AccountManagement — change email: failed claims keep the previous ad
     expect(MutableHashMap.has(h.tokens, sha256Hex(token))).toBe(true);
 
     // The retry sees the new address as this user's own and releases the old one.
-    await run(h, (svc) => svc.confirmEmailChange(token));
+    await run(h, (svc) => svc.confirmEmailChange(token, "user-1"));
     expect(userEmails(h, "user-1")).toEqual([{ value: NEW_EMAIL, verified: true }]);
   });
 
@@ -625,7 +643,7 @@ describe("AccountManagement — change email: failed claims keep the previous ad
       svc.requestEmailChange("user-1", NEW_EMAIL, signedIn("user-1")),
     );
 
-    const err = await run(h, (svc) => Effect.flip(svc.confirmEmailChange(token)));
+    const err = await run(h, (svc) => Effect.flip(svc.confirmEmailChange(token, "user-1")));
     expect(err).toBeInstanceOf(AuthError);
     // The email of record was replaced; the second address is still to release.
     expect(
@@ -635,7 +653,7 @@ describe("AccountManagement — change email: failed claims keep the previous ad
       ),
     ).toEqual([NEW_EMAIL, "alice@work.example.com"]);
 
-    await run(h, (svc) => svc.confirmEmailChange(token));
+    await run(h, (svc) => svc.confirmEmailChange(token, "user-1"));
     expect(userEmails(h, "user-1")).toEqual([{ value: NEW_EMAIL, verified: true }]);
   });
 
@@ -650,7 +668,7 @@ describe("AccountManagement — change email: failed claims keep the previous ad
       svc.requestEmailChange("user-1", NEW_EMAIL, signedIn("user-1")),
     );
 
-    const err = await run(h, (svc) => Effect.flip(svc.confirmEmailChange(token)));
+    const err = await run(h, (svc) => Effect.flip(svc.confirmEmailChange(token, "user-1")));
 
     expect(err).toBeInstanceOf(AccountTokenError);
     expect(err.message).toContain("changed during the confirmation");
@@ -672,7 +690,7 @@ describe("AccountManagement — change email: failed claims keep the previous ad
           svc.requestEmailChange("user-1", NEW_EMAIL, signedIn("user-1")),
         );
 
-        const { user } = await run(h, (svc) => svc.confirmEmailChange(token));
+        const { user } = await run(h, (svc) => svc.confirmEmailChange(token, "user-1"));
 
         expect(user.id).toBe("user-1");
         expect(userEmails(h, "user-1")).toEqual([{ value: NEW_EMAIL, verified: true }]);
@@ -689,7 +707,7 @@ describe("AccountManagement — change email: failed claims keep the previous ad
           svc.requestEmailChange("user-1", NEW_EMAIL, signedIn("user-1")),
         );
 
-        await run(h, (svc) => svc.confirmEmailChange(token));
+        await run(h, (svc) => svc.confirmEmailChange(token, "user-1"));
 
         expect(userEmails(h, "user-1")).toEqual([{ value: NEW_EMAIL, verified: true }]);
         expect(MutableHashMap.has(h.tokens, sha256Hex(token))).toBe(false);
@@ -720,7 +738,7 @@ describe("AccountManagement — change email: failed claims keep the previous ad
       svc.requestEmailChange("user-1", NEW_EMAIL, signedIn("user-1")),
     );
 
-    await run(h, (svc) => svc.confirmEmailChange(token));
+    await run(h, (svc) => svc.confirmEmailChange(token, "user-1"));
 
     expect(userEmails(h, "user-1")).toEqual([{ value: NEW_EMAIL, verified: true }]);
     expect(MutableHashMap.has(h.tokens, sha256Hex(token))).toBe(false);
@@ -739,7 +757,7 @@ describe("AccountManagement — change email: failed claims keep the previous ad
     });
     MutableHashMap.set(h.identifiers, held.id, held);
 
-    await run(h, (svc) => svc.confirmEmailChange(token));
+    await run(h, (svc) => svc.confirmEmailChange(token, "user-1"));
 
     expect(userEmails(h, "user-1")).toEqual([{ value: NEW_EMAIL, verified: true }]);
     expect(MutableHashMap.has(h.tokens, sha256Hex(token))).toBe(false);
@@ -761,13 +779,13 @@ describe("AccountManagement — change email: failed claims keep the previous ad
       svc.requestEmailChange("user-1", NEW_EMAIL, signedIn("user-1")),
     );
 
-    const err = await run(h, (svc) => Effect.flip(svc.confirmEmailChange(token)));
+    const err = await run(h, (svc) => Effect.flip(svc.confirmEmailChange(token, "user-1")));
 
     expect(err).toBeInstanceOf(AuthError);
     expect(MutableHashMap.has(h.tokens, sha256Hex(token))).toBe(true);
     expect(h.revoked).toEqual([]);
 
-    await run(h, (svc) => svc.confirmEmailChange(token));
+    await run(h, (svc) => svc.confirmEmailChange(token, "user-1"));
     expect(userEmails(h, "user-1")).toEqual([{ value: NEW_EMAIL, verified: true }]);
     expect(MutableHashMap.has(h.tokens, sha256Hex(token))).toBe(false);
   });
@@ -784,7 +802,7 @@ describe("AccountManagement — change email: failed claims keep the previous ad
       svc.requestEmailChange("user-1", NEW_EMAIL, signedIn("user-1")),
     );
 
-    const err = await run(h, (svc) => Effect.flip(svc.confirmEmailChange(token)));
+    const err = await run(h, (svc) => Effect.flip(svc.confirmEmailChange(token, "user-1")));
 
     expect(err).toBeInstanceOf(AccountTokenError);
     expect(err.message).toBe("The account's email changed during the confirmation; try again");
@@ -804,7 +822,7 @@ describe("AccountManagement — change email: failed claims keep the previous ad
     // No current address to tell.
     expect(h.notices).toEqual([]);
 
-    await run(h, (svc) => svc.confirmEmailChange(token));
+    await run(h, (svc) => svc.confirmEmailChange(token, "user-1"));
 
     expect(userEmails(h, "user-1")).toEqual([{ value: NEW_EMAIL, verified: true }]);
     expect(h.notifiedOld).toEqual([{ oldEmail: Option.none(), newEmail: NEW_EMAIL }]);
@@ -816,7 +834,7 @@ describe("AccountManagement — change email: failed claims keep the previous ad
       svc.requestEmailChange("user-1", NEW_EMAIL, signedIn("user-1")),
     );
 
-    const { user } = await run(h, (svc) => svc.confirmEmailChange(token));
+    const { user } = await run(h, (svc) => svc.confirmEmailChange(token, "user-1"));
 
     expect(user.id).toBe("user-1");
     expect(userEmails(h, "user-1")).toEqual([{ value: NEW_EMAIL, verified: true }]);
@@ -831,7 +849,7 @@ describe("AccountManagement — change email: failed claims keep the previous ad
       svc.requestEmailChange("user-1", NEW_EMAIL, signedIn("user-1")),
     );
 
-    const err = await run(h, (svc) => Effect.flip(svc.confirmEmailChange(token)));
+    const err = await run(h, (svc) => Effect.flip(svc.confirmEmailChange(token, "user-1")));
 
     expect(err).toBeInstanceOf(AccountTokenError);
     expect(err.message).toBe("Email already in use");

@@ -625,7 +625,9 @@ const accountErrors = [
  *   created in the last few minutes; `403` (`REAUTHENTICATION_REQUIRED`)
  *   without it. Notifies the current address, then answers `202` whether or
  *   not the new address is taken (anti-enumeration).
- * - `POST /email-changes/redemptions`: the link's token; `204`.
+ * - `POST /email-changes/redemptions`: the link's token, from a session of
+ *   the account that asked for the change; `204`. Without a session `401`; a
+ *   token another account asked for is refused as an unknown one (`400`).
  *
  * `404` when account management is not configured.
  */

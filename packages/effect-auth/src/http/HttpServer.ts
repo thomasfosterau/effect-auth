@@ -2552,32 +2552,6 @@ const accountTokenRefusals = {
   AuthError: (e: AuthError) => internalServerError(e),
 };
 
-/**
- * The `redeem` handler of an emailed account token: confirm it with the
- * service's `confirm`, then clear the session-data cookie. A token that does
- * not verify is a `400`.
- */
-const redeemAccountToken =
-  (
-    cfg: ResolvedCookieConfig,
-    confirm: (
-      service: typeof AccountManagementService.Service,
-      token: string,
-    ) => Effect.Effect<unknown, AccountTokenError | UserNotFoundError | AuthError>,
-  ) =>
-  ({
-    payload,
-  }: {
-    readonly payload: { readonly data: { readonly attributes: { readonly token: string } } };
-  }) =>
-    Effect.gen(function* () {
-      const account = yield* resolveAccountManagement;
-      yield* confirm(account.service, payload.data.attributes.token).pipe(
-        Effect.catchTags(accountTokenRefusals),
-      );
-      yield* clearDataCookie(cfg);
-    }).pipe(JsonApiErrors.mapHttpErrors);
-
 /** Layer implementing the `email-changes` group. */
 export const emailChangesGroupLayer = (
   config?: CookieConfig,
@@ -2619,9 +2593,17 @@ export const emailChangesGroupLayer = (
             );
         }).pipe(JsonApiErrors.mapHttpErrors),
       )
-      .handle(
-        "redeem",
-        redeemAccountToken(cfg, (service, token) => service.confirmEmailChange(token)),
+      .handle("redeem", ({ payload, request }) =>
+        Effect.gen(function* () {
+          // Bound to the requester: the link alone proves nothing about the
+          // account it would change.
+          const account = yield* resolveAccountManagement;
+          const resolved = yield* requireSession(request, cfg);
+          yield* account.service
+            .confirmEmailChange(payload.data.attributes.token, resolved.user.id)
+            .pipe(Effect.catchTags(accountTokenRefusals));
+          yield* clearDataCookie(cfg);
+        }).pipe(JsonApiErrors.mapHttpErrors),
       ),
   );
 };
