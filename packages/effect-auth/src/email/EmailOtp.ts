@@ -10,6 +10,7 @@
  */
 import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -200,7 +201,7 @@ export interface EmailOtpConfig {
    * checked without its attempt id counts as a wrong code.
    */
   readonly requesterBinding?: boolean;
-  readonly expiresIn?: number; // Default: 5 minutes
+  readonly expiresIn?: Duration.Input; // Default: 5 minutes
   /**
    * Wrong codes one OTP accepts before it is deleted. Default 3. A resend
    * issues a new OTP with its own attempts; what bounds the guesses at an
@@ -235,10 +236,10 @@ export interface EmailOtpConfig {
    * record, so if that email gains an account within the window, its first
    * send for that purpose is delayed by up to the cooldown.
    */
-  readonly resendCooldown?: number;
+  readonly resendCooldown?: Duration.Input;
   /**
    * The per-recipient send cap: at most `max` sends to one email for
-   * one purpose within `windowMs`, counted through the `RateLimitStore`.
+   * one purpose within `window`, counted through the `RateLimitStore`.
    * Default 5 an hour; `false` turns it off. A send past it fails with
    * {@link Errors.RateLimitError}. It counts every send the resend cooldown
    * lets through, for an email with and without an account

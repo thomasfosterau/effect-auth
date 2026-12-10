@@ -8,6 +8,7 @@
  */
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import type * as Duration from "effect/Duration";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as MutableHashMap from "effect/MutableHashMap";
@@ -64,8 +65,8 @@ export interface SamlVerifyInput {
   readonly acsUrl: string;
   /** AuthnRequest id this response must answer. Omit for IdP-initiated flows. */
   readonly expectedInResponseTo?: string;
-  /** Clock-drift tolerance. Default {@link defaultClockSkewMs}. */
-  readonly clockSkewMs?: number;
+  /** Clock-drift tolerance (a number is milliseconds). Default {@link defaultClockSkewMs}. */
+  readonly clockSkew?: Duration.Input;
   /** Require a signature over the `Assertion`. Default `true`. */
   readonly wantAssertionsSigned?: boolean;
   /** Require a signature over the whole `Response`. Default `false`. */
@@ -174,7 +175,7 @@ export interface SamlMetadataInput {
  * 4. the document is well-formed XML with no document type declaration and
  *    bounded nesting, checked before it is parsed;
  * 5. `NotBefore` / `NotOnOrAfter` hold within
- *    {@link SamlVerifyInput.clockSkewMs}, and `InResponseTo` equals
+ *    {@link SamlVerifyInput.clockSkew}, and `InResponseTo` equals
  *    {@link SamlVerifyInput.expectedInResponseTo} when one is given;
  * 6. the algorithms are allow-listed (no SHA-1 by default, never HMAC), and
  *    the assertion is not encrypted.

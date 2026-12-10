@@ -11,11 +11,13 @@
 import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import type * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import { decodeMillis, describeDuration } from "./Lifetime.ts";
 import { AccountActivityStore } from "./AccountActivityStore.ts";
 import * as Errors from "./Errors.ts";
 import { evictionStores, revokeStandingAccess } from "./Eviction.ts";
@@ -53,11 +55,11 @@ export class AccountHygieneConfigError extends Schema.TaggedError<
  */
 export interface AccountHygieneConfig {
   /**
-   * How long an account may go without a sign-in before the sweep acts on it,
-   * in milliseconds (ISM-1404 and ISM-1648 ask for 45 days). A value that is
-   * not finite and positive fails the layer at build.
+   * How long an account may go without a sign-in before the sweep acts on it
+   * (`"45 days"`; a number is milliseconds; ISM-1404 and ISM-1648 ask for 45
+   * days). A value that is not finite and positive fails the layer at build.
    */
-  readonly idlePeriod: number;
+  readonly idlePeriod: Duration.Input;
   /**
    * `"disable"` (the default) bans each idle account with
    * {@link IDLE_BAN_REASON} and revokes its sessions, API keys, OIDC tokens
@@ -147,14 +149,15 @@ const make = (
   AccountActivityStore | UserServiceStore | SessionService
 > =>
   Effect.gen(function* () {
-    const { idlePeriod } = config;
-    if (!(Number.isFinite(idlePeriod) && idlePeriod > 0)) {
+    const decodedIdlePeriod = decodeMillis(config.idlePeriod).pipe(Option.filter((ms) => ms > 0));
+    if (Option.isNone(decodedIdlePeriod)) {
       return yield* Effect.die(
         new AccountHygieneConfigError({
-          message: `AccountHygieneConfig.idlePeriod must be a finite, positive number of milliseconds (got ${String(idlePeriod)})`,
+          message: `AccountHygieneConfig.idlePeriod must be a finite, positive duration (got ${describeDuration(config.idlePeriod)})`,
         }),
       );
     }
+    const idlePeriod = decodedIdlePeriod.value;
     const batchSize = config.batchSize ?? 100;
     if (!(Number.isSafeInteger(batchSize) && batchSize > 0)) {
       return yield* Effect.die(

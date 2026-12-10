@@ -4165,7 +4165,7 @@ export const deviceAuthorizationStoreConformance = <E = never, R = never>(
 // RateLimitStore token buckets
 // ---------------------------------------------------------------------------
 
-const bucket: TokenBucketConfig = { capacity: 3, refillIntervalMs: 60 * 1000 };
+const bucket: TokenBucketConfig = { capacity: 3, refillInterval: "1 minute" };
 
 /** Take one token from `key` at `offset` ms past the base instant, answering whether it was granted. */
 const takeAt = Effect.fn(function* (key: string, offset: number) {
@@ -4194,7 +4194,7 @@ export const tokenBucketStoreConformance = <E = never, R = never>(
       run: () =>
         Effect.gen(function* () {
           const key = uuid();
-          const minute = bucket.refillIntervalMs;
+          const minute = 60 * 1000;
           const burst = yield* Effect.forEach([0, 1, 2, 3, 4], (i) => takeAt(key, i), {
             concurrency: 1,
           });

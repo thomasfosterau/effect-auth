@@ -3,9 +3,11 @@
  * Following Copenhagen/Oslo guidelines for WebAuthn implementation.
  */
 
+import { lifetime } from "../Lifetime.ts";
 import * as CryptoProfile from "../CryptoProfile.ts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
@@ -153,8 +155,8 @@ export interface WebAuthnConfig {
   relyingPartyName: string;
   /** Expected origin(s) for WebAuthn requests */
   expectedOrigin: string | readonly string[];
-  /** Challenge expiration time in milliseconds (default: 5 minutes) */
-  challengeExpiresIn?: number;
+  /** Challenge lifetime (a number is milliseconds; default `"5 minutes"`) */
+  challengeExpiresIn?: Duration.Input;
   /**
    * Discoverable-credential (passkey) requirement advertised during
    * registration (default `"required"`, with `requireResidentKey: true`), so
@@ -279,7 +281,7 @@ const AAGUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
  * @since 0.13.0
  */
 export const WEBAUTHN_DEFAULTS = {
-  challengeExpiresIn: 5 * 60 * 1000,
+  challengeExpiresIn: "5 minutes",
   userVerification: "required",
   residentKey: "required",
   onCounterRegression: "log",
@@ -779,7 +781,11 @@ export const make = (
     const refuseUnkeyed = <E>(error: E): Effect.Effect<never, E | HookError> =>
       hooks.beforeAuthenticate({ method: "passkey" }).pipe(Effect.andThen(Effect.fail(error)));
 
-    const challengeExpiresIn = config.challengeExpiresIn ?? WEBAUTHN_DEFAULTS.challengeExpiresIn;
+    const challengeExpiresIn = yield* lifetime(
+      "WebAuthnConfig.challengeExpiresIn",
+      WEBAUTHN_DEFAULTS.challengeExpiresIn,
+      config.challengeExpiresIn,
+    );
 
     const generateChallenge = (): Effect.Effect<Uint8Array> => crypto.randomBytes(32);
 

@@ -248,7 +248,7 @@ describe("HTTP device-bound sessions (W3C DBSC)", () => {
 
   describe("required", () => {
     it("accepts an unbound session only while the browser has time to register", async () => {
-      const server = fixture({ required: true, registrationWindow: 60 });
+      const server = fixture({ required: true, registrationWindow: "60 seconds" });
       const { session } = await signUp(server.handler);
       expect((await current(server.handler, session)).status).toBe(200);
       age(server, 61);
@@ -256,14 +256,14 @@ describe("HTTP device-bound sessions (W3C DBSC)", () => {
     });
 
     it("keeps a bound session working past the window", async () => {
-      const server = fixture({ required: true, registrationWindow: 60 });
+      const server = fixture({ required: true, registrationWindow: "60 seconds" });
       const { session, boundCookie } = await bound(server.handler, dbscKey());
       age(server, 61);
       expect((await current(server.handler, `${session}; ${boundCookie}`)).status).toBe(200);
     });
 
     it("never holds a bearer presentation to it", async () => {
-      const server = fixture({ required: true, registrationWindow: 60 });
+      const server = fixture({ required: true, registrationWindow: "60 seconds" });
       const { token } = await signUp(server.handler);
       age(server, 61);
       const res = await server.handler(

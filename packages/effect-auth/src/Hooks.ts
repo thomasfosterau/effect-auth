@@ -44,6 +44,7 @@ import { RateLimitError } from "./Errors.ts";
 import {
   RATE_LIMIT_EXCEEDED_MESSAGE,
   RateLimiter,
+  refillIntervalMillis,
   takeFromBucket,
   type TokenBucketConfig,
   type TokenBucketState,
@@ -688,7 +689,7 @@ export interface AuthenticationThrottleConfig {
  */
 export const defaultAuthenticationBucket: TokenBucketConfig = {
   capacity: 5,
-  refillIntervalMs: 60 * 1000,
+  refillInterval: "1 minute",
 };
 
 /** The bucket key and config `attempt` draws from, or `undefined` when it draws none. */
@@ -783,7 +784,7 @@ const memoryTakeToken = (): TakeToken => {
               message: RATE_LIMIT_EXCEEDED_MESSAGE,
               key,
               retryAfter: Duration.millis(
-                Math.max(0, take.state.refilledAt + bucket.refillIntervalMs - now),
+                Math.max(0, take.state.refilledAt + refillIntervalMillis(bucket) - now),
               ),
             }),
           );

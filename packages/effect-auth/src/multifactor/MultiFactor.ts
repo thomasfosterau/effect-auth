@@ -11,6 +11,7 @@ import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -249,8 +250,8 @@ export interface MultiFactorConfig {
   readonly totp?: TotpConfig;
   /** Number of backup codes to generate (default: 10) */
   readonly backupCodeCount?: number;
-  /** Lifetime of a pending challenge in milliseconds (default: 5 minutes) */
-  readonly pendingExpiresIn?: number;
+  /** Lifetime of a pending challenge (a number is milliseconds; default `"5 minutes"`) */
+  readonly pendingExpiresIn?: Duration.Input;
   /**
    * Wrong codes (TOTP and backup codes together) one pending challenge
    * accepts before it is deleted (default: 5). The attempt that reaches the
@@ -578,7 +579,7 @@ export const make = (
     const backupCodeCount = config.backupCodeCount ?? 10;
     const pendingExpiresIn = yield* lifetime(
       "MultiFactorConfig.pendingExpiresIn",
-      5 * 60 * 1000,
+      "5 minutes",
       config.pendingExpiresIn,
     );
     const skipVerificationOnEnable = config.skipVerificationOnEnable ?? false;

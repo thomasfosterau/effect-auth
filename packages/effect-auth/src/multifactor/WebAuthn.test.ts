@@ -138,7 +138,7 @@ const config: WebAuthnConfig = {
   relyingPartyId: "example.com",
   relyingPartyName: "Example Corp",
   expectedOrigin: "https://example.com",
-  challengeExpiresIn: 5 * 60 * 1000, // 5 minutes
+  challengeExpiresIn: "5 minutes",
 };
 
 const testUser: WebAuthnUser = {
@@ -260,7 +260,7 @@ describe("WebAuthn Service", () => {
   it("should fail to verify with expired challenge", async () => {
     const expiredConfig: WebAuthnConfig = {
       ...config,
-      challengeExpiresIn: -1000, // Expired 1 second ago
+      challengeExpiresIn: "1 millis", // Expired by the time it is verified
     };
 
     const result = await Effect.runPromise(
@@ -268,6 +268,7 @@ describe("WebAuthn Service", () => {
         Effect.gen(function* () {
           const service = yield* WebAuthn.make(expiredConfig);
           const { challenge } = yield* service.generateRegistrationChallenge(testUser);
+          yield* Effect.sleep("10 millis");
 
           // Try to verify with expired challenge
           const mockResponse: RegistrationResponse = {
@@ -322,7 +323,7 @@ describe("WebAuthn Service", () => {
   it("should handle challenge cleanup after expiration", async () => {
     const expiredConfig: WebAuthnConfig = {
       ...config,
-      challengeExpiresIn: -1000,
+      challengeExpiresIn: "1 millis",
     };
 
     await Effect.runPromise(
@@ -330,6 +331,7 @@ describe("WebAuthn Service", () => {
         Effect.gen(function* () {
           const service = yield* WebAuthn.make(expiredConfig);
           const { challenge } = yield* service.generateRegistrationChallenge(testUser);
+          yield* Effect.sleep("10 millis");
 
           expect(MutableHashMap.size(mockChallengeStore.challenges)).toBe(1);
 

@@ -6,6 +6,7 @@
  * type, runtime validation, and JSON serialization used by stores and the
  * HTTP protocol layer. Configuration shapes remain plain interfaces.
  */
+import type * as Duration from "effect/Duration";
 import type * as Effect from "effect/Effect";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
@@ -361,18 +362,18 @@ export interface SessionConfig {
     /**
      * Initial `expiresAt` at session creation, and the **absolute maximum
      * lifetime** — sessions whose `now − createdAt > activePeriod` are always
-     * rejected. In milliseconds.
+     * rejected. A number is milliseconds.
      */
-    readonly activePeriod: number;
+    readonly activePeriod: Duration.Input;
     /**
      * Idle timeout — sessions whose `now − lastActivityAt > idlePeriod` are
      * rejected. Also the **renewal window**: on each valid request `expiresAt`
-     * is extended by `idlePeriod` (capped at `createdAt + activePeriod`). In
-     * milliseconds.
+     * is extended by `idlePeriod` (capped at `createdAt + activePeriod`). A
+     * number is milliseconds.
      */
-    readonly idlePeriod: number;
+    readonly idlePeriod: Duration.Input;
     /**
-     * Minimum age (in milliseconds) of a session's `lastActivityAt` before
+     * Minimum age of a session's `lastActivityAt` before
      * `validateSession` writes a refreshed record to the store. When the
      * session was updated more recently than `updateAge` ago, the store write
      * is skipped (saving one DB write per request for active users).
@@ -382,7 +383,7 @@ export interface SessionConfig {
      *
      * Default `min(idlePeriod / 2, 1 day)`. `0` writes on every request.
      */
-    readonly updateAge?: number;
+    readonly updateAge?: Duration.Input;
   };
   /**
    * Cap each user's concurrent sessions (SP 800-53 AC-10). Unset (the
@@ -492,15 +493,15 @@ export interface OtpFailureBudget<P> {
 export interface OtpBackoffConfig {
   /** Wrong codes allowed before sends are delayed. Default `5`. */
   readonly freeFailures?: number;
-  /** The first delay, in ms, doubled for each further wrong code. Default 60 000 (one minute). */
-  readonly baseDelay?: number;
-  /** The longest delay, in ms. Default 86 400 000 (one day). */
-  readonly maxDelay?: number;
+  /** The first delay, doubled for each further wrong code. Default `"1 minute"`. */
+  readonly baseDelay?: Duration.Input;
+  /** The longest delay. Default `"1 day"`. */
+  readonly maxDelay?: Duration.Input;
 }
 
 /**
  * The per-recipient send cap: at most `max` messages to one address or
- * phone number for one purpose within `windowMs`, counted through the
+ * phone number for one purpose within `window`, counted through the
  * `RateLimitStore`. A send past it fails with `RateLimitError` (`429` over
  * HTTP). It counts every request that reaches it, whether or not the address
  * has an account, so a capped request reveals nothing about which addresses
@@ -510,6 +511,6 @@ export interface OtpBackoffConfig {
 export interface RecipientSendLimit {
   /** The sends one recipient may get for one purpose in a window. */
   readonly max: number;
-  /** The window, in ms, from the first send counted in it. */
-  readonly windowMs: number;
+  /** The window from the first send counted in it (a number is milliseconds). */
+  readonly window: Duration.Input;
 }

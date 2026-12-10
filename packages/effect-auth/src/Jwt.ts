@@ -136,8 +136,8 @@ export interface JwtConfig {
   readonly issuer: string;
   /** Value of the `aud` claim; when set, verification requires it */
   readonly audience?: string;
-  /** Token lifetime in milliseconds (default: 15 minutes) */
-  readonly expiresIn?: number;
+  /** Token lifetime (default `"15 minutes"`; a number is milliseconds) */
+  readonly expiresIn?: Duration.Input;
   /**
    * Signing algorithm for newly generated keys (default: "ES256"). Ignored
    * with {@link JwtService.layerWithSigner}, whose signer owns its keys.
@@ -148,12 +148,12 @@ export interface JwtConfig {
   /** Extra claims merged into every token's payload */
   readonly definePayload?: (user: Types.User) => Types.JsonObject;
   /**
-   * Clock-skew tolerance in milliseconds applied to `exp` and `nbf` checks.
-   * A token expired by less than `clockSkewLeeway` ms is still accepted;
-   * a not-yet-valid token whose `nbf` is within `clockSkewLeeway` ms in the
-   * future is also accepted. Default: 0 (zero tolerance).
+   * Clock-skew tolerance applied to `exp` and `nbf` checks (a number is
+   * milliseconds). A token expired by less than `clockSkewLeeway` is still
+   * accepted; a not-yet-valid token whose `nbf` is within `clockSkewLeeway`
+   * in the future is also accepted. Default: 0 (zero tolerance).
    */
-  readonly clockSkewLeeway?: number;
+  readonly clockSkewLeeway?: Duration.Input;
   /**
    * How the private key in {@link JwtKeyStore} is encrypted at rest; it
    * always is. By default it is a JWE under a key derived from the
@@ -643,11 +643,18 @@ export const makeWithSigner = (
   Effect.gen(function* () {
     const expiresIn = yield* Lifetime.lifetime(
       "JwtConfig.expiresIn",
-      15 * 60 * 1000,
+      "15 minutes",
       config.expiresIn,
     );
     const getSubject = config.getSubject ?? ((user: Types.User) => user.id);
-    const leewayMs = config.clockSkewLeeway ?? 0;
+    const leewayMs = yield* Lifetime.lifetime(
+      "JwtConfig.clockSkewLeeway",
+      0,
+      config.clockSkewLeeway,
+      {
+        allowZero: true,
+      },
+    );
     const signer = yield* Signer.Signer;
     const context = yield* Effect.context<Signature.Signature>();
     const profile = yield* CryptoProfile.CryptoProfile;
@@ -802,13 +809,13 @@ export interface RemoteJwksConfig {
   readonly issuer: string;
   /** Expected `aud` claim; when set, verification requires it */
   readonly audience?: string;
-  /** How long to cache a fetched JWKS in milliseconds (default: 5 minutes) */
-  readonly cacheTtlMs?: number;
+  /** How long to cache a fetched JWKS (default `"5 minutes"`; a number is milliseconds) */
+  readonly cacheTtl?: Duration.Input;
   /**
-   * Clock-skew tolerance in milliseconds applied to `exp` and `nbf` checks
-   * (default: 0).
+   * Clock-skew tolerance applied to `exp` and `nbf` checks (default: 0; a
+   * number is milliseconds).
    */
-  readonly clockSkewLeeway?: number;
+  readonly clockSkewLeeway?: Duration.Input;
   /**
    * The algorithms a token may be signed with (default: `RS256` and every
    * {@link JWT_ALGORITHMS} entry).
@@ -832,7 +839,7 @@ export class RemoteJwksVerifier extends Context.Service<
   {
     /**
      * Verify a compact JWS against the remote JWKS. The key set is fetched on
-     * first use and cached for `cacheTtlMs`; a `kid` the cached set lacks
+     * first use and cached for `cacheTtl`; a `kid` the cached set lacks
      * refetches it (at most once per cooldown) to follow a key rotation.
      */
     readonly verify: (token: string) => Effect.Effect<Types.JsonObject, JwtError>;
@@ -854,7 +861,7 @@ export class RemoteJwksVerifier extends Context.Service<
 /**
  * Create a {@link RemoteJwksVerifier} over `effect/jose`'s remote key set:
  * the JWKS at `config.jwksUri`, fetched through the `HttpClient`, cached for
- * `cacheTtlMs`, with concurrent fetches shared.
+ * `cacheTtl`, with concurrent fetches shared.
  */
 export const remoteJwksVerifier = (
   config: RemoteJwksConfig,
@@ -864,10 +871,21 @@ export const remoteJwksVerifier = (
   HttpClient.HttpClient | Scope.Scope | Signature.Signature
 > =>
   Effect.gen(function* () {
+    const cacheTtl = yield* Lifetime.lifetime(
+      "RemoteJwksConfig.cacheTtl",
+      "5 minutes",
+      config.cacheTtl,
+    );
+    const leewayMs = yield* Lifetime.lifetime(
+      "RemoteJwksConfig.clockSkewLeeway",
+      0,
+      config.clockSkewLeeway,
+      { allowZero: true },
+    );
     const client = yield* HttpClient.HttpClient;
     const keySet = yield* JoseJwks.makeRemote({
       url: config.jwksUri,
-      timeToLive: Duration.millis(config.cacheTtlMs ?? 5 * 60 * 1000),
+      timeToLive: Duration.millis(cacheTtl),
     }).pipe(
       Effect.mapError(toJwtError),
       Effect.provideService(HttpClient.HttpClient, OutboundHttp.withoutRedirects(client)),
@@ -882,7 +900,7 @@ export const remoteJwksVerifier = (
       algorithms,
       issuer: config.issuer,
       ...(config.audience !== undefined && { audience: config.audience }),
-      clockTolerance: Duration.millis(config.clockSkewLeeway ?? 0),
+      clockTolerance: Duration.millis(leewayMs),
       requiredClaims: ["exp"],
     };
     return {

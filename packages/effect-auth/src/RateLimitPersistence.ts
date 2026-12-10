@@ -1,6 +1,6 @@
 /**
  * A {@link RateLimiter} over `effect/persistence`'s `RateLimiter`, in memory or
- * on Redis for several instances. A rule's `blockDurationMs` is a second fixed
+ * on Redis for several instances. A rule's `blockDuration` is a second fixed
  * window: the key's own window is stored under `window:<key>` and its block
  * under `blocked:<key>`, so no application key can name another's block. `resetLimit` is a no-op.
  *
@@ -18,7 +18,7 @@
  * )
  *
  * // The facade keeps the RateLimiter contract: two attempts pass, the third is refused.
- * const limit = { maxRequests: 2, windowMs: 60_000 }
+ * const limit = { maxRequests: 2, window: "1 minute" } as const
  *
  * const program = Effect.gen(function* () {
  *   const limiter = yield* RateLimiter
@@ -61,6 +61,8 @@ import {
   RateLimiter,
   type RateLimitConfig,
   type TokenBucketConfig,
+  blockMillis,
+  refillIntervalMillis,
 } from "./RateLimit.ts";
 
 /** Map the persistence limiter's error onto effect-auth's error channel. */
@@ -80,13 +82,13 @@ const consumeOptions = (key: string, config: RateLimitConfig) =>
   ({
     key: `window:${key}`,
     limit: config.maxRequests,
-    window: Duration.millis(config.windowMs),
+    window: Duration.fromInputUnsafe(config.window),
     algorithm: "fixed-window",
   }) as const;
 
 /**
  * A block is a second fixed window beside the key's: one admission of
- * `blockDurationMs`, opened when the key's window is exceeded and read with
+ * `blockDuration`, opened when the key's window is exceeded and read with
  * a zero-token consume, so it lasts its own duration however the key's
  * window turns over.
  */
@@ -99,10 +101,10 @@ const blockOptions = (key: string, blockDurationMs: number) =>
   }) as const;
 
 /** The block duration a rule carries, or `undefined` when it sets none. */
-const blockDuration = (config: RateLimitConfig): number | undefined =>
-  config.blockDurationMs !== undefined && config.blockDurationMs > 0
-    ? config.blockDurationMs
-    : undefined;
+const blockDuration = (config: RateLimitConfig): number | undefined => {
+  const millis = blockMillis(config);
+  return millis > 0 ? millis : undefined;
+};
 
 const exceeded = (key: string, retryAfter: Duration.Duration): RateLimitError =>
   new RateLimitError({ message: RATE_LIMIT_EXCEEDED_MESSAGE, key, retryAfter });
@@ -113,7 +115,7 @@ const exceeded = (key: string, retryAfter: Duration.Duration): RateLimitError =>
  * (`RateLimitStoreTag`) requirement satisfiable without touching the legacy
  * store.
  *
- * A rule's `blockDurationMs` is applied: once a key exceeds its window it is
+ * A rule's `blockDuration` is applied: once a key exceeds its window it is
  * refused for the whole block, even after its window has reset.
  */
 export const rateLimiterPersistence: Effect.Effect<
@@ -159,7 +161,7 @@ export const rateLimiterPersistence: Effect.Effect<
           Effect.mapError(toError),
           Effect.asVoid,
           Effect.catchTag("RateLimitError", (error) =>
-            refuse(key, config, error.retryAfter ?? Duration.millis(config.windowMs)),
+            refuse(key, config, error.retryAfter ?? Duration.fromInputUnsafe(config.window)),
           ),
         );
       }),
@@ -189,14 +191,14 @@ export const rateLimiterPersistence: Effect.Effect<
       }).pipe(Effect.orElseSucceed(() => 0)),
 
     // The backend's token bucket refills continuously at `capacity` tokens a
-    // `capacity * refillIntervalMs` window: one token an interval, as the
+    // `capacity * refillInterval` window: one token an interval, as the
     // core's whole-interval refill, without the rounding.
     takeToken: (key: string, config: TokenBucketConfig) =>
       limiter
         .consume({
           key: `${key}:bucket`,
           limit: config.capacity,
-          window: Duration.millis(config.capacity * config.refillIntervalMs),
+          window: Duration.millis(config.capacity * refillIntervalMillis(config)),
           algorithm: "token-bucket",
           onExceeded: "fail",
         })

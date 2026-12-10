@@ -2,6 +2,7 @@ import * as CryptoProfile from "../CryptoProfile.ts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { guardCurrentSession } from "../Impersonation.ts";
@@ -126,10 +127,10 @@ export interface EmailPasswordConfig extends PasswordPolicyOptions {
   readonly requireEmailVerification?: boolean;
   readonly autoSignIn?: boolean;
   /**
-   * How recent a sign-in must be, in ms, for an account without a password
+   * How recent a sign-in must be (a number is milliseconds) for an account without a password
    * to set one through `changePassword`. Default 5 minutes.
    */
-  readonly reauthenticationMaxAge?: number;
+  readonly reauthenticationMaxAge?: Duration.Input;
   /**
    * Opt-in anti-enumeration mode for `signUp`. When `true`, a sign-up for an
    * address another user already holds does not fail with `EmailInUseError`.
@@ -634,7 +635,7 @@ export const make = (
       antiEnumeration: config.antiEnumeration ?? false,
       reauthenticationMaxAge: yield* lifetime(
         "EmailPasswordConfig.reauthenticationMaxAge",
-        5 * 60 * 1000,
+        "5 minutes",
         config.reauthenticationMaxAge,
       ),
     };

@@ -11,6 +11,7 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
 import * as DateTime from "effect/DateTime";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -326,23 +327,24 @@ export interface SsoConfig {
    */
   readonly defaultRole?: string;
   /**
-   * How long a minted SAML `AuthnRequest` id stays spendable. Default 10
-   * minutes — long enough for a password prompt and an MFA challenge, short
+   * How long a minted SAML `AuthnRequest` id stays spendable. Default `"10
+   * minutes"` — long enough for a password prompt and an MFA challenge, short
    * enough that abandoned requests do not accumulate.
    */
-  readonly samlRequestTtl?: number;
+  readonly samlRequestTtl?: Duration.Input;
   /**
    * Clock drift tolerated between the IdP and this SP when checking assertion
-   * validity windows. Default {@link defaultClockSkewMs} (3 minutes).
+   * validity windows. Default {@link defaultClockSkewMs} (3 minutes); `0`
+   * tolerates none.
    */
-  readonly samlClockSkewMs?: number;
+  readonly samlClockSkew?: Duration.Input;
   /**
    * Fallback replay window for an assertion that carries no `NotOnOrAfter`.
-   * Default 10 minutes. When the assertion does declare an expiry, the id is
-   * remembered until that expiry plus `samlClockSkewMs`, as long as the
+   * Default `"10 minutes"`. When the assertion does declare an expiry, the id
+   * is remembered until that expiry plus `samlClockSkew`, as long as the
    * verifier would still accept it.
    */
-  readonly samlAssertionReplayTtl?: number;
+  readonly samlAssertionReplayTtl?: Duration.Input;
   /**
    * Accept assertions with no `InResponseTo` (IdP-initiated sign-on). Off by
    * default. An unsolicited response answers no request this SP made, so the
@@ -562,13 +564,18 @@ export const make = (
     const defaultScopes = config.defaultScopes ?? ["openid", "email", "profile"];
     const samlRequestTtl = yield* lifetime(
       "SsoConfig.samlRequestTtl",
-      10 * 60 * 1000,
+      "10 minutes",
       config.samlRequestTtl,
     );
-    const samlClockSkewMs = config.samlClockSkewMs ?? defaultClockSkewMs;
+    const samlClockSkewMs = yield* lifetime(
+      "SsoConfig.samlClockSkew",
+      defaultClockSkewMs,
+      config.samlClockSkew,
+      { allowZero: true },
+    );
     const samlAssertionReplayTtl = yield* lifetime(
       "SsoConfig.samlAssertionReplayTtl",
-      10 * 60 * 1000,
+      "10 minutes",
       config.samlAssertionReplayTtl,
     );
     const allowIdpInitiated = config.allowIdpInitiated ?? false;
@@ -1372,7 +1379,7 @@ export const make = (
             idpEntityId: provider.entityId,
             spEntityId: provider.spEntityId,
             acsUrl: provider.acsUrl,
-            clockSkewMs: samlClockSkewMs,
+            clockSkew: samlClockSkewMs,
             ...(provider.signatureAlgorithms !== undefined && {
               allowedSignatureAlgorithms: provider.signatureAlgorithms,
             }),

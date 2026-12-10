@@ -8,6 +8,7 @@
  */
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -38,8 +39,8 @@ export { type OneTimeTokenRecord, OneTimeTokenStore } from "./OneTimeTokenStore.
 
 /** Configuration for {@link OneTimeTokenService}. */
 export interface OneTimeTokenConfig {
-  /** Default TTL in milliseconds for generated tokens. Defaults to 15 minutes. */
-  readonly expiresIn?: number;
+  /** Default TTL for generated tokens (a number is milliseconds). Defaults to `"15 minutes"`. */
+  readonly expiresIn?: Duration.Input;
 }
 
 // ---------------------------------------------------------------------------
@@ -48,8 +49,8 @@ export interface OneTimeTokenConfig {
 
 /** Per-token options for {@link OneTimeTokenService.generate}. */
 export interface OneTimeTokenGenerateOptions {
-  /** Per-token TTL override in milliseconds. Falls back to `OneTimeTokenConfig.expiresIn`. */
-  readonly expiresIn?: number;
+  /** Per-token TTL override (a number is milliseconds). Falls back to `OneTimeTokenConfig.expiresIn`. */
+  readonly expiresIn?: Duration.Input;
   /** Arbitrary metadata stored alongside the token (e.g. purpose, redirect URL, scopes). */
   readonly metadata?: Types.JsonObject;
 }
@@ -124,7 +125,7 @@ export const make = (
   Effect.gen(function* () {
     const defaultExpiresIn = yield* lifetime(
       "OneTimeTokenConfig.expiresIn",
-      15 * 60 * 1000,
+      "15 minutes",
       config.expiresIn,
     );
     const store = yield* OneTimeTokenStore;

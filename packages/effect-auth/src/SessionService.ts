@@ -8,6 +8,8 @@ import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import { Digest, SecureRandom } from "effect/crypto";
 import * as R from "effect/Record";
+import * as Result from "effect/Result";
+import { decodeMillis, describeDuration } from "./Lifetime.ts";
 import type * as Types from "./Types.ts";
 import {
   AUTHENTICATION_METHODS_ATTRIBUTE,
@@ -32,37 +34,53 @@ import { UserStore } from "./UserStore.ts";
 import { requireGoodStanding, requirePermittedMethods } from "./UserStanding.ts";
 import { AccountActivityStore } from "./AccountActivityStore.ts";
 
-/**
- * The first problem with `sessionExpiresIn`, or `undefined` when it is sound:
- * `activePeriod` and `idlePeriod` must be finite and positive, and
- * `updateAge`, when set, finite and not negative. A `NaN` period (an unset
- * `Number(env)`) would make every expiry comparison false, so sessions would
- * never expire.
- */
-const sessionConfigProblem = (
-  config: Types.SessionConfig["sessionExpiresIn"],
-): string | undefined => {
-  if (!isPositivePeriod(config.activePeriod)) {
-    return `sessionExpiresIn.activePeriod must be a finite, positive number of milliseconds (got ${String(config.activePeriod)})`;
-  }
-  if (!isPositivePeriod(config.idlePeriod)) {
-    return `sessionExpiresIn.idlePeriod must be a finite, positive number of milliseconds (got ${String(config.idlePeriod)})`;
-  }
-  const { updateAge } = config;
-  if (updateAge !== undefined && !(Number.isFinite(updateAge) && updateAge >= 0)) {
-    return `sessionExpiresIn.updateAge must be a finite number of milliseconds, 0 or more (got ${String(updateAge)})`;
-  }
-  return undefined;
-};
+/** `sessionExpiresIn` decoded to milliseconds, `updateAge` defaulted. */
+interface SessionPeriods {
+  readonly activePeriod: number;
+  readonly idlePeriod: number;
+  readonly updateAge: number;
+}
 
 const DAY_MILLIS = 24 * 60 * 60 * 1000;
 
 /**
- * The refresh write throttle: `updateAge` when set, else half the idle period
- * capped at one day, so an active session is written at most daily.
+ * `sessionExpiresIn` in milliseconds, or its first problem: `activePeriod`
+ * and `idlePeriod` must be finite and positive, and `updateAge`, when set,
+ * finite and not negative. A `NaN` period (an unset `Number(env)`) would make
+ * every expiry comparison false, so sessions would never expire. The refresh
+ * write throttle defaults to half the idle period capped at one day, so an
+ * active session is written at most daily.
  */
-const refreshUpdateAge = (config: Types.SessionConfig["sessionExpiresIn"]): number =>
-  config.updateAge ?? Math.min(config.idlePeriod / 2, DAY_MILLIS);
+const resolveSessionPeriods = (
+  config: Types.SessionConfig["sessionExpiresIn"],
+): Result.Result<SessionPeriods, string> => {
+  const activePeriod = decodeMillis(config.activePeriod).pipe(Option.filter((ms) => ms > 0));
+  if (Option.isNone(activePeriod)) {
+    return Result.fail(
+      `sessionExpiresIn.activePeriod must be a finite, positive duration (got ${describeDuration(config.activePeriod)})`,
+    );
+  }
+  const idlePeriod = decodeMillis(config.idlePeriod).pipe(Option.filter((ms) => ms > 0));
+  if (Option.isNone(idlePeriod)) {
+    return Result.fail(
+      `sessionExpiresIn.idlePeriod must be a finite, positive duration (got ${describeDuration(config.idlePeriod)})`,
+    );
+  }
+  const updateAge =
+    config.updateAge === undefined
+      ? Option.some(Math.min(idlePeriod.value / 2, DAY_MILLIS))
+      : decodeMillis(config.updateAge).pipe(Option.filter((ms) => ms >= 0));
+  if (Option.isNone(updateAge)) {
+    return Result.fail(
+      `sessionExpiresIn.updateAge must be a finite duration, 0 or more (got ${describeDuration(config.updateAge)})`,
+    );
+  }
+  return Result.succeed({
+    activePeriod: activePeriod.value,
+    idlePeriod: idlePeriod.value,
+    updateAge: updateAge.value,
+  });
+};
 
 /** The first problem with `maxSessionsPerUser`, or `undefined` when it is sound. */
 const sessionLimitProblem = (
@@ -91,9 +109,6 @@ const poolOf = (attributes: Types.Attributes): SessionPool =>
 /** Whether `limit` caps `pool`: the interactive pool always, the others when set to `"capped"`. */
 const isCapped = (limit: Types.SessionLimitConfig, pool: SessionPool): boolean =>
   pool === "interactive" || (limit[pool] ?? "exempt") === "capped";
-
-/** A period in milliseconds that can bound a session: finite and above zero. */
-const isPositivePeriod = (millis: number): boolean => Number.isFinite(millis) && millis > 0;
 
 /**
  * The absolute deadline (epoch ms) an impersonation session carries in
@@ -150,10 +165,11 @@ export const make = (
   SessionStore | UserStore | Hooks | SecureRandom.SecureRandom | Digest.Digest
 > =>
   Effect.gen(function* () {
-    const problem = sessionConfigProblem(config.sessionExpiresIn);
-    if (problem !== undefined) {
-      return yield* Effect.die(new Errors.SessionConfigError({ message: problem }));
+    const resolvedPeriods = resolveSessionPeriods(config.sessionExpiresIn);
+    if (Result.isFailure(resolvedPeriods)) {
+      return yield* Effect.die(new Errors.SessionConfigError({ message: resolvedPeriods.failure }));
     }
+    const periods = resolvedPeriods.success;
     const sessionStore = yield* SessionStore;
     const limitProblem = sessionLimitProblem(config.maxSessionsPerUser, sessionStore);
     if (limitProblem !== undefined) {
@@ -249,10 +265,7 @@ export const make = (
             const now = DateTime.toDateUtc(nowUtc);
             const expiresAt = DateTime.toDateUtc(
               DateTime.mapEpochMillis(nowUtc, (millis) =>
-                capAt(
-                  millis + config.sessionExpiresIn.activePeriod,
-                  impersonationDeadline(attributes),
-                ),
+                capAt(millis + periods.activePeriod, impersonationDeadline(attributes)),
               ),
             );
 
@@ -317,7 +330,7 @@ export const make = (
 
           // Check if session has been idle for too long
           const timeSinceLastActivity = now.getTime() - session.lastActivityAt.getTime();
-          if (timeSinceLastActivity > config.sessionExpiresIn.idlePeriod) {
+          if (timeSinceLastActivity > periods.idlePeriod) {
             yield* bestEffort(sessionStore.delete(tokenHash), "deleting an expired session");
             return yield* new Errors.SessionExpiredError({
               message: "Session expired due to inactivity",
@@ -327,7 +340,7 @@ export const make = (
 
           // Check if session has exceeded its absolute maximum lifetime
           const sessionLifetime = now.getTime() - session.createdAt.getTime();
-          if (sessionLifetime > config.sessionExpiresIn.activePeriod) {
+          if (sessionLifetime > periods.activePeriod) {
             yield* bestEffort(sessionStore.delete(tokenHash), "deleting an expired session");
             return yield* new Errors.SessionExpiredError({
               message: "Session exceeded maximum lifetime",
@@ -368,8 +381,8 @@ export const make = (
             DateTime.mapEpochMillis(nowUtc, (millis) =>
               capAt(
                 Math.min(
-                  millis + config.sessionExpiresIn.idlePeriod,
-                  session.createdAt.getTime() + config.sessionExpiresIn.activePeriod,
+                  millis + periods.idlePeriod,
+                  session.createdAt.getTime() + periods.activePeriod,
                 ),
                 deadline,
               ),
@@ -388,7 +401,7 @@ export const make = (
           // attribute write is never undone, and never recreates a session
           // revoked since the read: its `None` is a revoked session. A failed
           // write is logged and the request goes on with the refreshed copy.
-          const updateAge = refreshUpdateAge(config.sessionExpiresIn);
+          const updateAge = periods.updateAge;
           const timeSinceUpdate = now.getTime() - session.lastActivityAt.getTime();
           const stored =
             timeSinceUpdate < updateAge

@@ -166,7 +166,7 @@ Http.make({
   trustedProxy: ClientIP.cloudflare,
   ipRateLimit: {
     rules: [
-      { path: "/api-keys/current", methods: ["GET"], maxRequests: 1_200, windowMs: 60_000 },
+      { path: "/api-keys/current", methods: ["GET"], maxRequests: 1_200, window: "1 minute" },
       ...Http.defaultEndpointRules,
     ],
   },

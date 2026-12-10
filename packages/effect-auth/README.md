@@ -24,7 +24,7 @@ import * as Testing from "@thomasfosterau/effect-auth/testing";
 
 // In-memory stores to start with; use `/sql`, an adapter or your own stores in production.
 const AuthLive = Auth.SessionService.SessionService.layer({
-  sessionExpiresIn: { activePeriod: 30 * 86_400_000, idlePeriod: 14 * 86_400_000 },
+  sessionExpiresIn: { activePeriod: "30 days", idlePeriod: "14 days" },
 }).pipe(Layer.provideMerge(Layer.merge(Testing.memoryStores, Auth.Hooks.Hooks.Default)));
 
 const program = Effect.gen(function* () {

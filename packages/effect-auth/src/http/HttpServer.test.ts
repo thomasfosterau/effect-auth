@@ -14,6 +14,7 @@ import {
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -4890,7 +4891,7 @@ const attempt = (handler: Handler, cfConnectingIp: string, xForwardedFor: string
 describe("client IP at the HTTP boundary", () => {
   // One sign-in attempt per window per resolved client address.
   const signInOncePerHour = {
-    rules: [{ path: "/sessions", methods: ["POST"], maxRequests: 1, windowMs: HOUR }],
+    rules: [{ path: "/sessions", methods: ["POST"], maxRequests: 1, window: HOUR }],
   };
 
   // Builds the limited handler and returns every limiter key it touched, so a
@@ -5059,9 +5060,7 @@ describe("client IP at the HTTP boundary", () => {
     const { handler, keys } = limitedHandler({
       trustedProxy: ClientIP.cloudflare,
       ipRateLimit: {
-        rules: [
-          { path: /^\/(sessions|users)$/, methods: ["POST"], maxRequests: 1, windowMs: HOUR },
-        ],
+        rules: [{ path: /^\/(sessions|users)$/, methods: ["POST"], maxRequests: 1, window: HOUR }],
       },
     });
     const from = { "cf-connecting-ip": "203.0.113.30" };
@@ -5247,7 +5246,7 @@ const ipLimitedHandler = (ipRateLimit?: HttpServer.HttpIPRateLimitConfig): Handl
 
 const signInOnce = (ipv6PrefixLength?: number) =>
   ipLimitedHandler({
-    rules: [{ path: "/sessions", methods: ["POST"], maxRequests: 1, windowMs: HOUR }],
+    rules: [{ path: "/sessions", methods: ["POST"], maxRequests: 1, window: HOUR }],
     ...(ipv6PrefixLength !== undefined && { ipv6PrefixLength }),
   });
 
@@ -5276,6 +5275,35 @@ describe("the IP limit groups IPv6 clients by prefix", () => {
   it("refuses to start with an ipv6PrefixLength outside 1 to 128", () => {
     expect(() => signInOnce(0)).toThrow(RateLimiterConfigError);
     expect(() => signInOnce(129)).toThrow(RateLimiterConfigError);
+  });
+});
+
+const ruleWith = (window: Duration.Input, blockDuration?: Duration.Input) => () =>
+  ipLimitedHandler({
+    rules: [
+      {
+        path: "/sessions",
+        methods: ["POST"],
+        maxRequests: 1,
+        window,
+        ...(blockDuration !== undefined && { blockDuration }),
+      },
+    ],
+  });
+
+describe("an IP limit rule's durations", () => {
+  it("refuses to start with a window or block that is not finite and positive", () => {
+    expect(ruleWith(Number.NaN)).toThrow(RateLimiterConfigError);
+    expect(ruleWith(0)).toThrow(RateLimiterConfigError);
+    expect(ruleWith(-1)).toThrow(RateLimiterConfigError);
+    expect(ruleWith("Infinity")).toThrow(RateLimiterConfigError);
+    expect(ruleWith("1 hour", Number.NaN)).toThrow(RateLimiterConfigError);
+  });
+
+  it("reads a duration string as the same window as its milliseconds", async () => {
+    const handler = ruleWith("1 hour")();
+    expect((await handler(fromAddress("POST", "/sessions", "203.0.113.7"))).status).not.toBe(429);
+    expect((await handler(fromAddress("POST", "/sessions", "203.0.113.7"))).status).toBe(429);
   });
 });
 
@@ -5355,7 +5383,7 @@ describe("the IP limit holds for every spelling of a limited path", () => {
     // bucket counts them all, whatever the provider id or its spelling.
     const handler = ipLimitedHandler({
       rules: [
-        { path: "/sso/saml/acs/{providerId}", methods: ["POST"], maxRequests: 1, windowMs: HOUR },
+        { path: "/sso/saml/acs/{providerId}", methods: ["POST"], maxRequests: 1, window: HOUR },
       ],
     });
     const ip = "198.51.100.77";
@@ -5365,7 +5393,7 @@ describe("the IP limit holds for every spelling of a limited path", () => {
     // The router's `:providerId` form names the same endpoint.
     const routerForm = ipLimitedHandler({
       rules: [
-        { path: "/sso/saml/acs/:providerId", methods: ["POST"], maxRequests: 1, windowMs: HOUR },
+        { path: "/sso/saml/acs/:providerId", methods: ["POST"], maxRequests: 1, window: HOUR },
       ],
     });
     expect((await routerForm(fromAddress("POST", "/sso/saml/acs/acme", ip))).status).not.toBe(429);
@@ -5460,7 +5488,7 @@ describe("Http.make refuses to start without the IP limit's dependencies", () =>
   it("lets a rules override placed ahead of the defaults replace one endpoint's limit", async () => {
     const handler = ipLimitedHandler({
       rules: [
-        { path: "/oauth2/token", methods: ["POST"], maxRequests: 100, windowMs: 60_000 },
+        { path: "/oauth2/token", methods: ["POST"], maxRequests: 100, window: 60_000 },
         ...HttpServer.defaultEndpointRules,
       ],
     });
@@ -5495,7 +5523,7 @@ describe("Http.make refuses to start without the IP limit's dependencies", () =>
     "marks a rate-limited %s 429 no-store",
     async (path) => {
       const handler = ipLimitedHandler({
-        rules: [{ path, methods: ["POST"], maxRequests: 1, windowMs: HOUR }],
+        rules: [{ path, methods: ["POST"], maxRequests: 1, window: HOUR }],
       });
       await handler(fromAddress("POST", path, "203.0.113.60"));
       const refused = await handler(fromAddress("POST", path, "203.0.113.60"));
@@ -5556,7 +5584,7 @@ const handBuiltHandler = (services: Layer.Layer<AuthServices>): Handler => {
 const ipRateLimitHooks = (): Layer.Layer<Hooks> =>
   // NormalizeEmailPlugin runs after it, so the check sees through the stack.
   composePlugins([
-    IPRateLimitPlugin({ signIn: { maxRequests: 1, windowMs: HOUR } }),
+    IPRateLimitPlugin({ signIn: { maxRequests: 1, window: HOUR } }),
     NormalizeEmailPlugin,
   ]).pipe(
     Layer.provide(Hooks.Default),

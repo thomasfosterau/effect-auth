@@ -10,6 +10,7 @@
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as HashMap from "effect/HashMap";
 import * as Layer from "effect/Layer";
@@ -472,8 +473,8 @@ export type OidcInitialAccessTokenVerifier = (token: string) => Effect.Effect<bo
 /** Rate limit applied to `POST {issuer}/register` per client IP. */
 export const DEFAULT_OIDC_REGISTRATION_RATE_LIMIT: RateLimitConfig = {
   maxRequests: 10,
-  windowMs: 60 * 60 * 1000,
-  blockDurationMs: 60 * 60 * 1000,
+  window: "1 hour",
+  blockDuration: "1 hour",
 };
 
 /**
@@ -751,12 +752,12 @@ export interface OidcProviderConfig {
    * an `error=consent_required` redirect.
    */
   readonly consentPage?: string;
-  /** Authorization code lifetime in ms (default: 10 minutes). */
-  readonly codeExpiresIn?: number;
-  /** Access token lifetime in ms (default: 1 hour). */
-  readonly accessTokenExpiresIn?: number;
-  /** Refresh token lifetime in ms (default: 30 days). */
-  readonly refreshTokenExpiresIn?: number;
+  /** Authorization code lifetime (a number is milliseconds; default `"10 minutes"`). */
+  readonly codeExpiresIn?: Duration.Input;
+  /** Access token lifetime (a number is milliseconds; default `"1 hour"`). */
+  readonly accessTokenExpiresIn?: Duration.Input;
+  /** Refresh token lifetime (a number is milliseconds; default `"30 days"`). */
+  readonly refreshTokenExpiresIn?: Duration.Input;
   /** Scopes clients may request (default: `openid profile email offline_access`). */
   readonly allowedScopes?: readonly string[];
   /**
@@ -1188,17 +1189,17 @@ export const make = (
     const knownResource = (resource: string) => resources.includes(resource);
     const codeExpiresIn = yield* lifetime(
       "OidcProviderConfig.codeExpiresIn",
-      10 * 60 * 1000,
+      "10 minutes",
       config.codeExpiresIn,
     );
     const accessTokenExpiresIn = yield* lifetime(
       "OidcProviderConfig.accessTokenExpiresIn",
-      60 * 60 * 1000,
+      "1 hour",
       config.accessTokenExpiresIn,
     );
     const refreshTokenExpiresIn = yield* lifetime(
       "OidcProviderConfig.refreshTokenExpiresIn",
-      30 * 24 * 60 * 60 * 1000,
+      "30 days",
       config.refreshTokenExpiresIn,
     );
     const allowedScopes = config.allowedScopes ?? DEFAULT_OIDC_SCOPES;

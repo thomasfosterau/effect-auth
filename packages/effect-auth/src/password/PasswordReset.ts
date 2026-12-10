@@ -1,6 +1,7 @@
 import * as CryptoProfile from "../CryptoProfile.ts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -48,11 +49,11 @@ export class PasswordResetUserStore extends Context.Service<
  * Configuration for {@link PasswordResetService}.
  */
 export interface PasswordResetConfig extends PasswordPolicyOptions {
-  readonly expiresIn?: number;
+  readonly expiresIn?: Duration.Input;
   readonly revokeSessionsOnPasswordReset?: boolean;
   /**
    * The per-recipient send cap: at most `max` reset requests for one
-   * email within `windowMs`, counted through the `RateLimitStore` before the
+   * email within `window`, counted through the `RateLimitStore` before the
    * email is looked up. Default 5 an hour; `false` turns it off. A request
    * past it fails with `RateLimitError`, for an email with and without an
    * account alike, so the refusal reveals nothing about which emails are
@@ -135,11 +136,7 @@ export const make = (
   | Digest.Digest
 > =>
   Effect.gen(function* () {
-    const expiresIn = yield* lifetime(
-      "PasswordResetConfig.expiresIn",
-      60 * 60 * 1000,
-      config.expiresIn,
-    );
+    const expiresIn = yield* lifetime("PasswordResetConfig.expiresIn", "1 hour", config.expiresIn);
     const policy = resolvePasswordPolicy(config);
     const revokeSessionsOnPasswordReset = config.revokeSessionsOnPasswordReset ?? true;
 

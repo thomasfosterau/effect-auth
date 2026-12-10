@@ -1129,7 +1129,7 @@ describe("RemoteJwksVerifier", () => {
           jwksUri: jwksUrl,
           issuer: baseConfig.issuer,
           ...(baseConfig.audience !== undefined && { audience: baseConfig.audience }),
-          cacheTtlMs: 60_000,
+          cacheTtl: "1 minute",
         });
         const r1 = yield* verifier.verify(signedToken);
         const r2 = yield* verifier.verify(signedToken);

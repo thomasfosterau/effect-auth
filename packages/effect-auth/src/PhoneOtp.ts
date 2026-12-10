@@ -6,6 +6,7 @@
 import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
 import * as DateTime from "effect/DateTime";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Order from "effect/Order";
@@ -190,7 +191,7 @@ export interface PhoneOtpConfig {
    * A code checked without its attempt id counts as a wrong code.
    */
   readonly requesterBinding?: boolean;
-  readonly expiresIn?: number; // Default: 5 minutes
+  readonly expiresIn?: Duration.Input; // Default: 5 minutes
   /**
    * Wrong codes one OTP accepts before it is deleted. Default 3. A resend
    * issues a new OTP with its own attempts; what bounds the guesses at a
@@ -225,10 +226,10 @@ export interface PhoneOtpConfig {
    * marker record, so if that number gains an account within the window,
    * its first `sign-in` send is delayed by up to the cooldown.
    */
-  readonly resendCooldown?: number;
+  readonly resendCooldown?: Duration.Input;
   /**
    * The per-recipient send cap: at most `max` sends to one number for
-   * one purpose within `windowMs`, counted through the `RateLimitStore`,
+   * one purpose within `window`, counted through the `RateLimitStore`,
    * which bounds SMS toll fraud against one number from many clients.
    * Default 5 an hour; `false` turns it off. A send past it fails with
    * {@link Errors.RateLimitError}. It counts every send the resend cooldown

@@ -34,6 +34,7 @@
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -109,10 +110,10 @@ export const TrustedDeviceCookieRef: Context.Reference<string | undefined> = Con
  */
 export interface TrustedDeviceConfig {
   /**
-   * Max age for trusted-device tokens in milliseconds.
+   * Max age for trusted-device tokens (a number is milliseconds).
    * Default: 30 days.
    */
-  readonly maxAge?: number;
+  readonly maxAge?: Duration.Input;
   /**
    * HMAC-SHA256 signing secret. Keep server-side and rotate periodically.
    * Rotating the secret automatically invalidates all outstanding device tokens.
@@ -279,11 +280,7 @@ export const make = (
     if (Option.isSome(weak)) {
       return yield* Effect.die(new TrustedDeviceConfigError({ message: weak.value }));
     }
-    const maxAge = yield* lifetime(
-      "TrustedDeviceConfig.maxAge",
-      30 * 24 * 60 * 60 * 1000,
-      config.maxAge,
-    );
+    const maxAge = yield* lifetime("TrustedDeviceConfig.maxAge", "30 days", config.maxAge);
     const store = yield* TrustedDeviceStore;
     const hashToken = yield* tokenHasher;
     const digests = yield* tokenDigests;

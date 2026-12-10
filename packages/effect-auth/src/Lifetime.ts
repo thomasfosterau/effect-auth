@@ -1,43 +1,107 @@
 /**
- * Lifetime options (`expiresIn`, `maxAge`, TTLs) are milliseconds, often read
- * from the environment: a `NaN` from an unset `Number(env)` would make every
- * `now > expiresAt` false and the token permanent. Each service checks its
- * lifetimes here when it is built.
+ * Lifetime options (`expiresIn`, `maxAge`, TTLs) are `Duration.Input`s, often
+ * read from the environment: a `NaN` from an unset `Number(env)` would decode
+ * to zero and an unparsable string to nothing. Each service decodes its
+ * lifetimes here, once, when it is built, into milliseconds.
  *
  * @internal
  */
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as P from "effect/Predicate";
 import { LifetimeConfigError } from "./Errors.ts";
 
-const isLifetime = (millis: number): boolean => Number.isFinite(millis) && millis > 0;
+interface LifetimeOptions {
+  /** Accept a zero duration. */
+  readonly allowZero?: boolean;
+  /** Accept only whole seconds (for wire fields counted in seconds). */
+  readonly wholeSeconds?: boolean;
+}
+
+/** A duration as a configuration error prints it. */
+export const describeDuration = (input?: Duration.Input): string =>
+  P.isString(input) || P.isNumber(input) || P.isBigInt(input)
+    ? String(input)
+    : input === undefined
+      ? "nothing"
+      : Duration.isDuration(input)
+        ? Duration.format(input)
+        : "a duration object";
+
+/** A finite `Duration.Input` in milliseconds; `None` for `NaN`, an infinite or an unparsable one. */
+export const decodeMillis = (input: Duration.Input): Option.Option<number> =>
+  P.isNumber(input) && !Number.isFinite(input)
+    ? Option.none()
+    : Option.filter(Duration.fromInput(input), Duration.isFinite).pipe(
+        Option.map(Duration.toMillis),
+      );
+
+const isAccepted = (millis: number, options?: LifetimeOptions): boolean =>
+  (millis > 0 || (options?.allowZero === true && millis === 0)) &&
+  (options?.wholeSeconds !== true || millis % 1000 === 0);
+
+const requirement = (options?: LifetimeOptions): string =>
+  `${options?.allowZero === true ? "a finite duration, 0 or more" : "a finite, positive duration"}${options?.wholeSeconds === true ? " of whole seconds" : ""}`;
 
 /**
- * `value` (or `fallback` when it is omitted), after checking that it is a
- * finite, positive number of milliseconds (or 0, with `allowZero`). Throws {@link LifetimeConfigError}
- * naming `option` otherwise; inside a layer's build the throw is a defect, so
- * the app fails to start.
+ * `value` (or `fallback` when it is omitted) in milliseconds, after checking
+ * that it is a finite, positive duration (or 0, with `allowZero`). A number is
+ * read as milliseconds, as `Duration.Input` does. Throws
+ * {@link LifetimeConfigError} naming `option` otherwise; inside a layer's build
+ * the throw is a defect, so the app fails to start.
  */
 export const lifetimeOrThrow = (
   option: string,
-  fallback: number,
-  value?: number,
-  options?: { readonly allowZero?: boolean },
+  fallback: Duration.Input,
+  value?: Duration.Input,
+  options?: LifetimeOptions,
 ): number => {
-  const millis = value ?? fallback;
-  const allowZero = options?.allowZero === true;
-  if (!(isLifetime(millis) || (allowZero && millis === 0))) {
+  const input = value ?? fallback;
+  const millis = decodeMillis(input).pipe(Option.filter((ms) => isAccepted(ms, options)));
+  if (Option.isNone(millis)) {
     throw new LifetimeConfigError({
       option,
-      message: `${option} must be a finite${allowZero ? ", 0 or more" : ", positive"} number of milliseconds (got ${String(millis)})`,
+      message: `${option} must be ${requirement(options)} (got ${describeDuration(input)})`,
     });
   }
-  return millis;
+  return millis.value;
 };
 
 /** {@link lifetimeOrThrow} as an Effect that dies with the error. */
-export const lifetime = (option: string, fallback: number, value?: number): Effect.Effect<number> =>
-  Effect.sync(() => lifetimeOrThrow(option, fallback, value));
+export const lifetime = (
+  option: string,
+  fallback: Duration.Input,
+  value?: Duration.Input,
+  options?: LifetimeOptions,
+): Effect.Effect<number> => Effect.sync(() => lifetimeOrThrow(option, fallback, value, options));
 
-/** Check a lifetime whose absence means "no expiry": omitted passes, any other value is checked as {@link lifetime}. */
-export const checkOptionalLifetime = (option: string, value?: number): Effect.Effect<void> =>
-  value === undefined ? Effect.void : Effect.asVoid(lifetime(option, value, value));
+/** A lifetime whose absence means "no expiry": omitted is `None`, any other value is decoded as {@link lifetime}. */
+export const optionalLifetime = (
+  option: string,
+  value?: Duration.Input,
+): Effect.Effect<Option.Option<number>> =>
+  value === undefined ? Effect.succeedNone : Effect.asSome(lifetime(option, value, value));
+
+/**
+ * A per-call offset from now (`expiresIn` on one key or ban): omitted stays
+ * `undefined`; any finite duration is accepted, a negative one too (a record
+ * that is already expired, as an import may write). Dies on `NaN`, an infinite
+ * or an unparsable one.
+ */
+export const optionalOffset = (
+  option: string,
+  value?: Duration.Input,
+): Effect.Effect<Option.Option<number>> =>
+  value === undefined
+    ? Effect.succeedNone
+    : Option.match(decodeMillis(value), {
+        onNone: () =>
+          Effect.die(
+            new LifetimeConfigError({
+              option,
+              message: `${option} must be a finite duration (got ${describeDuration(value)})`,
+            }),
+          ),
+        onSome: Effect.succeedSome,
+      });

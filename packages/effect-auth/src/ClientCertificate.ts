@@ -48,6 +48,7 @@ import * as Arr from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Match from "effect/Match";
@@ -77,6 +78,7 @@ import { IdentifierStore, lookupIdentifier } from "./Identifier.ts";
 import { guardCurrentSession } from "./Impersonation.ts";
 import { MIN_RSA_MODULUS_BITS } from "./IdpCertificate.ts";
 import { normalizeEmail } from "./Normalize.ts";
+import { lifetime } from "./Lifetime.ts";
 import { guardRecentSession } from "./Reauthentication.ts";
 import { SessionService } from "./SessionService.ts";
 import type { CredentialSource } from "./SessionResolution.ts";
@@ -227,7 +229,7 @@ export interface RevocationSubject {
  * - `{ crls }`: an offline CRL set, or an Effect that loads it on each
  *   verification (the application caches). A certificate needs a CRL from its
  *   issuer, signed with the issuer's key, current (`thisUpdate` passed,
- *   `nextUpdate` present and not more than `gracePeriodMs` past) and covering
+ *   `nextUpdate` present and not more than `gracePeriod` past) and covering
  *   it; with none, the certificate is refused as `revocation-unknown`.
  * - `{ check }`: the application's own answer, an OCSP client say.
  * - `"none"`: no revocation check, for tests and for a proxy that already
@@ -241,7 +243,8 @@ export type RevocationConfig =
       readonly crls:
         | ReadonlyArray<DerInput>
         | Effect.Effect<ReadonlyArray<DerInput>, Errors.AuthError>;
-      readonly gracePeriodMs?: number;
+      /** How long past `nextUpdate` a CRL still counts (a number is milliseconds). Default 0. */
+      readonly gracePeriod?: Duration.Input;
     }
   | {
       readonly check: (
@@ -303,8 +306,8 @@ export interface ClientCertificateConfig {
   readonly extendedKeyUsages?: ReadonlyArray<string>;
   /** Refuse a leaf with no `extendedKeyUsage`. Default `false`. */
   readonly requireExtendedKeyUsage?: boolean;
-  /** Clock skew allowed on every validity period and CRL time, in milliseconds. Default 60 000. */
-  readonly clockToleranceMs?: number;
+  /** Clock skew allowed on every validity period and CRL time (a number is milliseconds). Default 1 minute. */
+  readonly clockTolerance?: Duration.Input;
   /** Default 6. */
   readonly maxPathLength?: number;
 }
@@ -519,7 +522,20 @@ export const make = (
     const signer = yield* Effect.context<Signature.Signature>();
     const header = (forwarded.header ?? DEFAULT_CERTIFICATE_HEADER).toLowerCase();
     const format = forwarded.format ?? "pem";
-    const tolerance = config.clockToleranceMs ?? 60_000;
+    const tolerance = yield* lifetime(
+      "ClientCertificateConfig.clockTolerance",
+      "1 minute",
+      config.clockTolerance,
+      {
+        allowZero: true,
+      },
+    );
+    const crlGraceMs =
+      revocation !== "none" && "crls" in revocation
+        ? yield* lifetime("RevocationConfig.gracePeriod", 0, revocation.gracePeriod, {
+            allowZero: true,
+          })
+        : 0;
     const maxPathLength = config.maxPathLength ?? DEFAULT_MAX_PATH_LENGTH;
     const acceptedPolicies = config.acceptedPolicies ?? [];
     const extendedKeyUsages = config.extendedKeyUsages ?? DEFAULT_EXTENDED_KEY_USAGES;
@@ -728,9 +744,8 @@ export const make = (
           issuer: issuer.der,
         });
       }
-      const graceMs = revocation.gracePeriodMs ?? 0;
       return Effect.map(
-        Effect.filter(crls, (crl) => covers(crl, certificate, issuer, now, graceMs)),
+        Effect.filter(crls, (crl) => covers(crl, certificate, issuer, now, crlGraceMs)),
         (covering): RevocationStatus =>
           !Arr.isReadonlyArrayNonEmpty(covering)
             ? "unknown"

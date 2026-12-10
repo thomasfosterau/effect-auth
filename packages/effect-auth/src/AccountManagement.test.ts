@@ -318,7 +318,7 @@ describe("AccountManagement — change email", () => {
   });
 
   it("caps change requests per new address, taken or free alike", async () => {
-    const h = makeHarness(undefined, { recipientSendLimit: { max: 2, windowMs: 60_000 } });
+    const h = makeHarness(undefined, { recipientSendLimit: { max: 2, window: 60_000 } });
     const request = (address: string) =>
       run(h, (svc) =>
         Effect.flip(svc.requestEmailChange("user-1", address, signedIn("user-1"))).pipe(

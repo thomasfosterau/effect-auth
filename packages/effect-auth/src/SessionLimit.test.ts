@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -109,7 +110,9 @@ describe("maxSessionsPerUser", () => {
     const result = await Effect.runPromise(
       Effect.gen(function* () {
         yield* signIn();
-        yield* TestClock.adjust(defaultSessionConfig.sessionExpiresIn.activePeriod + 1);
+        yield* TestClock.adjust(
+          Duration.toMillis(defaultSessionConfig.sessionExpiresIn.activePeriod) + 1,
+        );
         yield* signIn();
         return (yield* held).length;
       }).pipe(Effect.provide(capped({ max: 1, policy: "refuse" }))),
