@@ -10,14 +10,117 @@ import { AccountDeletion } from "./AccountDeletion.ts";
 import * as Errors from "./Errors.ts";
 import type * as Types from "./Types.ts";
 
-/** The user-store contract {@link UserService} reads, updates and deletes users through. */
+/**
+ * A write of a user's first-class profile fields: each field given replaces
+ * the stored one, an omitted field is left alone, and `updatedAt` is always
+ * written. The attribute bag is never touched.
+ *
+ * @since 0.13.0
+ * @category models
+ */
+export interface UserProfileUpdate {
+  readonly name?: string;
+  readonly image?: string;
+  readonly updatedAt: Date;
+}
+
+/**
+ * A per-key write to a user's attribute bag: the keys `remove` names are
+ * dropped, then the keys of `set` are written over what is stored; every
+ * other key keeps its stored value, whatever a caller read earlier.
+ *
+ * @since 0.13.0
+ * @category models
+ */
+export interface UserAttributesUpdate {
+  readonly set?: Types.Attributes;
+  readonly remove?: ReadonlyArray<string>;
+  readonly updatedAt: Date;
+}
+
+/**
+ * {@link UserServiceStore}'s `updateProfile` as a pure function over the
+ * stored user: what a store answers after the write.
+ *
+ * @since 0.13.0
+ * @category utils
+ */
+export const applyProfileUpdate = (user: Types.User, update: UserProfileUpdate): Types.User => ({
+  ...user,
+  ...(update.name !== undefined && { name: update.name }),
+  ...(update.image !== undefined && { image: update.image }),
+  updatedAt: update.updatedAt,
+});
+
+/**
+ * {@link UserServiceStore}'s `updateAttributes` as a pure function over the
+ * stored user: what a store answers after the write.
+ *
+ * @since 0.13.0
+ * @category utils
+ */
+export const applyAttributesUpdate = (
+  user: Types.User,
+  update: UserAttributesUpdate,
+): Types.User => {
+  const remove = update.remove ?? [];
+  return {
+    ...user,
+    attributes: {
+      ...R.filter(user.attributes, (_, key) => !remove.includes(key)),
+      ...update.set,
+    },
+    updatedAt: update.updatedAt,
+  };
+};
+
+/**
+ * The user-store contract {@link UserService}, `AdminService`, `ScimService`
+ * and `AccountManagementService` read, update and delete users through.
+ *
+ * The services write through `updateProfile` and `updateAttributes`, never
+ * `update`: each writes only what it names, against the row as it is when the
+ * write lands, so a profile edit that read the user before an admin's ban
+ * cannot write the old attribute bag back over it.
+ */
 export class UserServiceStore extends Context.Service<
   UserServiceStore,
   {
-    /** Get a user by ID, or `null` when no such user exists. */
+    /** Get a user by ID, or `None` when no such user exists. */
     readonly get: (userId: string) => Effect.Effect<Option.Option<Types.User>, Errors.AuthError>;
 
+    /**
+     * Write the user whole, attribute bag included. For seeding and imports:
+     * a service never writes a user it read back through this, since a write
+     * landing between the read and this one would be undone.
+     */
     readonly update: (user: Types.User) => Effect.Effect<Types.User, Errors.AuthError>;
+
+    /**
+     * Write only the profile fields {@link UserProfileUpdate} names, and
+     * `updatedAt`. Answers the user as stored after the write, or `None` when
+     * no such user exists. `applyProfileUpdate` is the contract as a pure
+     * function.
+     */
+    readonly updateProfile: (
+      userId: string,
+      update: UserProfileUpdate,
+    ) => Effect.Effect<Option.Option<Types.User>, Errors.AuthError>;
+
+    /**
+     * Write only the attribute keys {@link UserAttributesUpdate} names, and
+     * `updatedAt`, merged into the bag as it is when the write lands: a key
+     * another writer changed meanwhile keeps that writer's value. A store
+     * that keeps the bag in one column re-reads and retries when the row
+     * changed under it (a compare-and-set), never writes a bag it read
+     * before. Answers the user as stored after the write, or `None` when no
+     * such user exists. `applyAttributesUpdate` is the contract as a pure
+     * function.
+     */
+    readonly updateAttributes: (
+      userId: string,
+      update: UserAttributesUpdate,
+    ) => Effect.Effect<Option.Option<Types.User>, Errors.AuthError>;
 
     readonly delete: (userId: string) => Effect.Effect<void, Errors.AuthError>;
   }
@@ -199,19 +302,32 @@ export class UserService extends Context.Service<
   static readonly layer = (config?: UserServiceConfig) => Layer.effect(UserService, make(config));
 }
 
+/**
+ * Turn a user-store answer's `None` into `UserNotFoundError`: how a service
+ * reads `get`, `updateProfile` and `updateAttributes`.
+ *
+ * @internal
+ */
+export const userOrNotFound =
+  (userId: string) =>
+  <E>(
+    answer: Effect.Effect<Option.Option<Types.User>, E>,
+  ): Effect.Effect<Types.User, E | Errors.UserNotFoundError> =>
+    Effect.flatMap(
+      answer,
+      Option.match({
+        onNone: () =>
+          Effect.fail(new Errors.UserNotFoundError({ message: "User not found", userId })),
+        onSome: Effect.succeed,
+      }),
+    );
+
 /** Fetch a user from the store, failing with `UserNotFoundError` on a miss. */
 const getUserOrFail = (
   store: typeof UserServiceStore.Service,
   userId: string,
 ): Effect.Effect<Types.User, Errors.AuthError | Errors.UserNotFoundError> =>
-  Effect.flatMap(
-    store.get(userId),
-    Option.match({
-      onNone: () =>
-        Effect.fail(new Errors.UserNotFoundError({ message: "User not found", userId })),
-      onSome: Effect.succeed,
-    }),
-  );
+  userOrNotFound(userId)(store.get(userId));
 
 export const make = (
   config?: UserServiceConfig,
@@ -247,34 +363,24 @@ export const make = (
             field: refused,
           });
         }
-        const existing = yield* getUserOrFail(store, userId);
-
-        const updated: Types.User = {
-          ...existing,
-          updatedAt: yield* DateTime.nowAsDate,
-          attributes: {
-            ...existing.attributes,
-            ...attributes,
-          },
-        };
-
-        return yield* store.update(updated);
+        return yield* userOrNotFound(userId)(
+          store.updateAttributes(userId, {
+            set: attributes,
+            updatedAt: yield* DateTime.nowAsDate,
+          }),
+        );
       }),
 
       updateUser: Effect.fn("UserService.updateUser")(function* (
         userId: string,
         updates: UpdateUserInput,
       ) {
-        const existing = yield* getUserOrFail(store, userId);
-
-        const updated: Types.User = {
-          ...existing,
-          ...(updates.name !== undefined && { name: updates.name }),
-          ...(updates.image !== undefined && { image: updates.image }),
-          updatedAt: yield* DateTime.nowAsDate,
-        };
-
-        return yield* store.update(updated);
+        return yield* userOrNotFound(userId)(
+          store.updateProfile(userId, {
+            ...updates,
+            updatedAt: yield* DateTime.nowAsDate,
+          }),
+        );
       }),
 
       deleteUser: Effect.fn("UserService.deleteUser")((userId: string) =>

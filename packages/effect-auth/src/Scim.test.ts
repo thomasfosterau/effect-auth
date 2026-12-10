@@ -1,3 +1,4 @@
+import { memoryUserUpdates } from "./testing/MemoryStores.ts";
 import { assert, describe, it, expect } from "vite-plus/test";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -136,7 +137,7 @@ const makeStores = (
         reads.users++;
         return MutableHashMap.get(usersById, userId);
       }),
-    update: (user) => Effect.sync(() => (MutableHashMap.set(usersById, user.id, user), user)),
+    ...memoryUserUpdates(usersById),
   };
 
   const coreUserStore: typeof UserStore.Service = {
@@ -145,7 +146,10 @@ const makeStores = (
 
   const userServiceStore: typeof UserServiceStore.Service = {
     get: coreUserStore.get,
-    update: userStore.update,
+    // The services write through the targeted updates: a whole-record write
+    // from a read would undo a concurrent ban or role change.
+    update: (user) => Effect.die(`unexpected whole-record write of ${user.id}`),
+    ...memoryUserUpdates(usersById),
     delete: (userId) => Effect.sync(() => void MutableHashMap.remove(usersById, userId)),
   };
 

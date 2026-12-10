@@ -1551,18 +1551,23 @@ const makeTestProvider = (name: string) =>
     false,
   );
 
-const makeState = (provider: string, stateValue = "state-123"): OAuthState => ({
+const makeState = (
+  provider: string,
+  stateValue = "state-123",
+  linkUserId?: string,
+): OAuthState => ({
   state: stateValue,
   provider,
+  ...(linkUserId !== undefined && { linkUserId }),
   expiresAt: DateTime.toEpochMillis(DateTime.nowUnsafe()) + 60_000,
   createdAt: DateTime.toEpochMillis(DateTime.nowUnsafe()),
 });
 
-const makeStateLayer = (state: OAuthState) =>
+/** A store answering each of `states` on every consume (not single-use). */
+const makeStateLayer = (...states: ReadonlyArray<OAuthState>) =>
   Layer.succeed(OAuthStateStore, {
     create: (s) => Effect.succeed(s),
-    consume: (k) =>
-      Effect.succeed(Option.fromNullishOr(k === stateKey(state.state) ? state : null)),
+    consume: (k) => Effect.succeed(Arr.findFirst(states, (state) => k === stateKey(state.state))),
   });
 
 const makeAccountLayer = (
@@ -1732,7 +1737,7 @@ describe("OAuthService linking controls", () => {
       OAuth.make({ github: makeTestProvider("github") }).pipe(
         Effect.provide(
           Layer.mergeAll(
-            makeStateLayer(makeState("github")),
+            makeStateLayer(makeState("github", "state-123", "u1")),
             makeAccountLayer(),
             makeUserLayer(user),
             identifiers.layer,
@@ -1759,7 +1764,7 @@ describe("OAuthService linking controls", () => {
       OAuth.make({ github: makeTestProvider("github") }, { allowDifferentEmails: true }).pipe(
         Effect.provide(
           Layer.mergeAll(
-            makeStateLayer(makeState("github")),
+            makeStateLayer(makeState("github", "state-123", "u1")),
             makeAccountLayer(),
             makeUserLayer(user),
             identifiers.layer,
@@ -1788,7 +1793,7 @@ describe("OAuthService linking controls", () => {
     const stored = MutableHashMap.empty<string, OAuthAccount>();
     const minted: Array<string> = [];
     const layer = Layer.mergeAll(
-      makeStateLayer(makeState("reddit")),
+      makeStateLayer(makeState("reddit"), makeState("reddit", "link-state", "u1")),
       makeAccountLayer(undefined, stored),
       makeUserLayer(user),
       identifiers.layer,
@@ -1808,7 +1813,7 @@ describe("OAuthService linking controls", () => {
     expect(minted).toEqual([]);
 
     const linked = await withFetch(noEmail("snoo-1"), () =>
-      Effect.runPromise(service.linkAccount(user.id, "reddit", "code", "state-123")),
+      Effect.runPromise(service.linkAccount(user.id, "reddit", "code", "link-state")),
     );
     expect(linked.userId).toBe(user.id);
 
@@ -1826,7 +1831,7 @@ describe("OAuthService linking controls", () => {
       OAuth.make({ github: makeTestProvider("github") }).pipe(
         Effect.provide(
           Layer.mergeAll(
-            makeStateLayer(makeState("github")),
+            makeStateLayer(makeState("github", "state-123", "u1")),
             makeAccountLayer(),
             makeUserLayer(user),
             identifiers.layer,
@@ -2284,7 +2289,7 @@ describe("OAuthService linking controls", () => {
       OAuth.make({ github: makeTestProvider("github") }, { allowDifferentEmails: true }).pipe(
         Effect.provide(
           Layer.mergeAll(
-            makeStateLayer(makeState("github")),
+            makeStateLayer(makeState("github", "state-123", "u1")),
             makeAccountLayer(),
             makeUserLayer(user, () => {
               updateCalled = true;
@@ -2317,7 +2322,7 @@ describe("OAuthService linking controls", () => {
       ).pipe(
         Effect.provide(
           Layer.mergeAll(
-            makeStateLayer(makeState("github")),
+            makeStateLayer(makeState("github", "state-123", "u1")),
             makeAccountLayer(),
             makeUserLayer(user, (_, u) => updates.push(u)),
             makeIdentifiers({ userId: user.id, email: "user@example.com" }).layer,
@@ -2413,9 +2418,9 @@ const providerFetch = <A>(
 ) => withFetch((url) => (url.includes("/token") ? json(tokens) : json(userInfo)), thunk);
 
 /** The real `KeyValueStore`-backed store, holding one live state. */
-const kvStateStore = (): typeof OAuthStateStore.Service => {
+const kvStateStore = (overrides?: Partial<OAuthState>): typeof OAuthStateStore.Service => {
   const store = Effect.runSync(oauthStateStoreKV.pipe(Effect.provide(KeyValueStore.layerMemory)));
-  Effect.runSync(store.create({ ...liveState(), state: stateKey("st-1") }));
+  Effect.runSync(store.create({ ...liveState(overrides), state: stateKey("st-1") }));
   return store;
 };
 
@@ -2520,7 +2525,7 @@ describe("OAuthService handleCallback and generateAuthorizationUrl", () => {
     });
 
     it("reports a provider account linked concurrently as OAuthAccountConflictError and keeps its user", async () => {
-      const { store } = makeStateStore(liveState());
+      const { store } = makeStateStore(liveState({ linkUserId: "u-7" }));
       const rival: OAuthAccount = {
         id: "acc-rival",
         userId: "u-rival",
@@ -2555,7 +2560,7 @@ describe("OAuthService handleCallback and generateAuthorizationUrl", () => {
     });
 
     it("links a new account to linkToUserId and reports the user", async () => {
-      const { store } = makeStateStore(liveState());
+      const { store } = makeStateStore(liveState({ linkUserId: "u-7" }));
       const service = await makeService(store);
 
       const result = await providerFetch(
@@ -2612,6 +2617,99 @@ describe("OAuthService handleCallback and generateAuthorizationUrl", () => {
     });
   });
 
+  describe("the callback is bound to its provider and its flow", () => {
+    const tokens = { access_token: "at-1", token_type: "bearer" };
+
+    it("refuses a callback on another provider's route before the exchange", async () => {
+      const { states, store } = makeStateStore(liveState());
+      const service = await makeService(store);
+      let exchanged = false;
+      const err = await withFetch(
+        () => {
+          exchanged = true;
+          return json(tokens);
+        },
+        () =>
+          Effect.runPromise(
+            Effect.flip(service.signInWithCallback("st-1", "code", { provider: "evil" })),
+          ),
+      );
+      expect(err._tag).toBe("OAuthProviderError");
+      expect(exchanged).toBe(false);
+      // The state is spent all the same.
+      expect(MutableHashMap.has(states, stateKey("st-1"))).toBe(false);
+    });
+
+    it("refuses an iss that is not the provider's issuer (RFC 9207)", async () => {
+      const service = await makeService(makeStateStore(liveState()).store);
+      const err = await providerFetch(tokens, { id: "gh-9" }, () =>
+        Effect.runPromise(
+          Effect.flip(
+            service.handleCallback("st-1", "code", {
+              provider: "github",
+              iss: "https://evil.example",
+            }),
+          ),
+        ),
+      );
+      expect(err._tag).toBe("OAuthProviderError");
+    });
+
+    it("accepts the provider's own route", async () => {
+      const service = await makeService(makeStateStore(liveState()).store);
+      const result = await providerFetch(tokens, { id: "gh-9" }, () =>
+        Effect.runPromise(service.handleCallback("st-1", "code", { provider: "github" })),
+      );
+      expect(result.account.providerId).toBe("gh-9");
+    });
+
+    it("records the link intent on the state", async () => {
+      const { states, store } = makeStateStore();
+      const service = await makeService(store);
+      const { state } = await Effect.runPromise(
+        service.generateAuthorizationUrl("github", { linkUserId: "u-1" }),
+      );
+      const stored = Option.getOrUndefined(MutableHashMap.get(states, stateKey(state)));
+      expect(stored?.linkUserId).toBe("u-1");
+    });
+
+    it("refuses to link with a sign-in state, before the exchange", async () => {
+      const service = await makeService(makeStateStore(liveState()).store);
+      const err = await failingIdp(() =>
+        Effect.runPromise(Effect.flip(service.linkAccount("u-1", "github", "code", "st-1"))),
+      );
+      expect(err._tag).toBe("OAuthStateNotFoundError");
+    });
+
+    it("refuses to link with another user's link state", async () => {
+      const service = await makeService(
+        makeStateStore(liveState({ linkUserId: "attacker" })).store,
+      );
+      const err = await failingIdp(() =>
+        Effect.runPromise(Effect.flip(service.linkAccount("victim", "github", "code", "st-1"))),
+      );
+      expect(err._tag).toBe("OAuthStateNotFoundError");
+    });
+
+    it("refuses to sign in with a link state", async () => {
+      const service = await makeService(makeStateStore(liveState({ linkUserId: "u-1" })).store);
+      const err = await failingIdp(() =>
+        Effect.runPromise(Effect.flip(service.signInWithCallback("st-1", "code"))),
+      );
+      expect(err._tag).toBe("OAuthStateNotFoundError");
+    });
+
+    it("handleCallback links only with a link state for that user", async () => {
+      const service = await makeService(makeStateStore(liveState()).store);
+      const err = await failingIdp(() =>
+        Effect.runPromise(
+          Effect.flip(service.handleCallback("st-1", "code", { linkToUserId: "u-7" })),
+        ),
+      );
+      expect(err._tag).toBe("OAuthStateNotFoundError");
+    });
+  });
+
   describe("the callback state is single-use", () => {
     it("refuses handleCallback replayed after the first exchange failed", async () => {
       const service = await makeService(kvStateStore());
@@ -2656,7 +2754,7 @@ describe("OAuthService handleCallback and generateAuthorizationUrl", () => {
     });
 
     it("refuses linkAccount replayed after the first exchange failed", async () => {
-      const service = await makeService(kvStateStore());
+      const service = await makeService(kvStateStore({ linkUserId: "u-1" }));
       const failed = await failingIdp(() =>
         Effect.runPromise(Effect.flip(service.linkAccount("u-1", "github", "code-1", "st-1"))),
       );

@@ -370,6 +370,7 @@ const storeContract = (engine: StoreEngine): void => {
         "auth_magic_links",
         "auth_multi_factor",
         "auth_oauth_accounts",
+        "auth_oauth_state_links",
         "auth_oauth_states",
         "auth_organization_domains",
         "auth_organization_invitations",
@@ -1059,6 +1060,31 @@ const storeContract = (engine: StoreEngine): void => {
       );
       expect(result.loaded).toEqual(Option.some({ ...state, returnTo: "/dashboard" }));
       expect(Option.isNone(result.missing)).toBe(true);
+    });
+
+    it("OAuthStateStore keeps a link state's user, and a replaced state loses it", async () => {
+      const now = DateTime.toEpochMillis(DateTime.nowUnsafe());
+      const state: Auth.OAuth.OAuthState = {
+        state: "st-link",
+        provider: "github",
+        linkUserId: "user-1",
+        createdAt: now,
+        expiresAt: now + 600_000,
+      };
+      const result = await run(
+        Effect.gen(function* () {
+          const store = yield* Auth.OAuth.OAuthStateStore;
+          yield* store.create(state);
+          const link = yield* store.consume("st-link");
+          yield* store.create(state);
+          const { linkUserId: _, ...signIn } = state;
+          yield* store.create(signIn);
+          const replaced = yield* store.consume("st-link");
+          return { link, replaced, signIn };
+        }),
+      );
+      expect(result.link).toEqual(Option.some(state));
+      expect(result.replaced).toEqual(Option.some(result.signIn));
     });
 
     it("OAuthStateStore.consume hands a state to one of several concurrent callers", async () => {
@@ -2308,6 +2334,7 @@ const storeContract = (engine: StoreEngine): void => {
     const suites: ReadonlyArray<Testing.ConformanceSuite<SqlError.SqlError, StoreServices>> = [
       Testing.sessionStoreConformance({ seedUser }),
       Testing.userStoreConformance({ seedUser }),
+      Testing.userServiceStoreConformance({ seedUser }),
       Testing.identifierStoreConformance({ seedUser }),
       Testing.apiKeyStoreConformance({ seedUser }),
       Testing.challengeStoreConformance(),
@@ -2444,7 +2471,7 @@ describe("purgeExpiredWith's capped DELETE", () => {
     // the subquery is the one inside it.
     const capped =
       /^DELETE FROM (\w+) WHERE \(([\s\S]+)\) AND \(([\w, ]+)\) IN \(SELECT \3 FROM \1 WHERE ([\s\S]+) LIMIT \?\) RETURNING \3$/;
-    expect(deletes.length).toBe(14);
+    expect(deletes.length).toBe(15);
     const kinds = Arr.map(deletes, (statement) => {
       const match = capped.exec(statement);
       return match !== null && match[2] === match[4] ? "capped" : statement;

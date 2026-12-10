@@ -491,6 +491,13 @@ export class OrganizationStore extends Context.Service<
     ) => Effect.Effect<Organization, Errors.AuthError>;
     readonly deleteOrganization: (organizationId: string) => Effect.Effect<void, Errors.AuthError>;
 
+    /**
+     * Create a membership. Memberships are unique per `(organizationId,
+     * userId)`: a second one for the same pair fails with `AuthError` and
+     * writes nothing, so of two concurrent invitation accepts (or JIT and an
+     * accept) only one creates a membership. `organizationStoreConformance`
+     * pins it.
+     */
     readonly createMember: (member: Member) => Effect.Effect<Member, Errors.AuthError>;
     readonly getMember: (
       organizationId: string,
@@ -624,7 +631,13 @@ export const OrganizationOwnerRole: Context.Reference<string> = Context.Referenc
 );
 
 /**
- * Organization service configuration
+ * Organization service configuration.
+ *
+ * The limits (`organizationLimit`, `membershipLimit`,
+ * `pendingInvitationLimit`) and the slug check read a count and then write, so
+ * requests that run concurrently can each pass the same remaining slot: they
+ * bound ordinary use, not a determined burst. The guarantee that holds under
+ * concurrency is the store's unique `(organizationId, userId)` membership.
  */
 export interface OrganizationConfig {
   /** Whether users may create organizations at all (default: true) */
@@ -2524,16 +2537,20 @@ export const make = (
         const actor = yield* requireMemberPermission(actorId, organizationId, "member:delete");
 
         const target = yield* getMemberOrFail(organizationId, memberUserId);
-        yield* requireOutranks(organizationId, actor, target.role);
+        // A deactivated member holds the default role only until reactivated;
+        // removing them ends the role they would return to.
+        const rank = isActiveMember(target) ? target.role : (target.previousRole ?? target.role);
+        yield* requireOutranks(organizationId, actor, rank);
 
-        if (target.role === creatorRole) {
+        if (rank === creatorRole) {
           if (actor.role !== creatorRole) {
             return yield* new OrganizationError({
               message: "Only an owner can remove another owner",
             });
           }
+          // A deactivated owner is not among the active owners counted here.
           const owners = yield* countOwners(organizationId);
-          if (owners <= 1) {
+          if (isActiveMember(target) && owners <= 1) {
             return yield* new OrganizationError({
               message: "The last owner of an organization cannot be removed",
             });
@@ -2663,12 +2680,14 @@ export const make = (
         organizationId: string,
         role: string,
       ) {
-        yield* requireMemberPermission(actorUserId, organizationId, "role:manage");
+        const actor = yield* requireMemberPermission(actorUserId, organizationId, "role:manage");
         const organization = yield* getOrganizationOrFail(organizationId);
 
-        // Fail closed on a role nothing defines: a default nobody can resolve
+        // The default role is granted to every member JIT or SCIM adds, so
+        // setting it is granting it: the actor must hold all it carries. A
+        // role nothing defines is refused too: a default nobody can resolve
         // would hand every new member an empty permission set silently.
-        yield* requireDefinedRole(organizationId, role);
+        yield* requireGrantable(organizationId, actor, role);
 
         return yield* store.updateOrganization({ ...organization, defaultRole: role });
       }),

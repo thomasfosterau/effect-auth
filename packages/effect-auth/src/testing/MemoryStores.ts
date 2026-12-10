@@ -64,7 +64,7 @@ import { type PhoneOtpPurpose, type PhoneOtpRecord, PhoneOtpStore } from "../Pho
 import { SessionStore } from "../SessionStore.ts";
 import { TrustedDeviceStore, type TrustedDeviceRecord } from "../TrustedDevice.ts";
 import type * as Types from "../Types.ts";
-import { UserServiceStore } from "../User.ts";
+import { UserServiceStore, applyAttributesUpdate, applyProfileUpdate } from "../User.ts";
 import { type CreateUserResult, UserStore } from "../UserStore.ts";
 import { definedKeys } from "../DefinedKeys.ts";
 
@@ -144,6 +144,32 @@ export const memoryUserStore = (
 });
 
 /**
+ * `UserServiceStore`'s targeted writes over a map of users keyed by id: each
+ * rewrites the stored user in one synchronous step, so a write never lands on
+ * a user read before it. For a hand-built store or test double.
+ *
+ * @since 0.13.0
+ * @category constructors
+ */
+export const memoryUserUpdates = (
+  users: MutableHashMap.MutableHashMap<string, Types.User>,
+): Pick<typeof UserServiceStore.Service, "updateProfile" | "updateAttributes"> => {
+  const modify = (userId: string, f: (user: Types.User) => Types.User) =>
+    Effect.sync(() =>
+      Option.map(MutableHashMap.get(users, userId), (user) => {
+        const updated = f(user);
+        MutableHashMap.set(users, userId, updated);
+        return updated;
+      }),
+    );
+  return {
+    updateProfile: (userId, update) => modify(userId, (user) => applyProfileUpdate(user, update)),
+    updateAttributes: (userId, update) =>
+      modify(userId, (user) => applyAttributesUpdate(user, update)),
+  };
+};
+
+/**
  * `UserServiceStore` over a {@link MemoryUserTable}: `delete` removes the
  * user row and its password hash, and nothing else, as the contract says;
  * the services that delete an account purge the rest first.
@@ -156,6 +182,7 @@ export const memoryUserServiceStore = (
 ): typeof UserServiceStore.Service => ({
   get: (userId) => Effect.sync(() => MutableHashMap.get(table.users, userId)),
   update: (user) => Effect.sync(() => (MutableHashMap.set(table.users, user.id, user), user)),
+  ...memoryUserUpdates(table.users),
   delete: (userId) =>
     Effect.sync(() => {
       MutableHashMap.remove(table.users, userId);

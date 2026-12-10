@@ -9,6 +9,7 @@
  */
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
 import * as Layer from "effect/Layer";
 import * as P from "effect/Predicate";
@@ -94,6 +95,17 @@ const found = (userId: string) => (user: Option.Option<WireUser>) =>
       Effect.fail(new Auth.Errors.UserNotFoundError({ message: "User not found", userId })),
     onSome: (wire) => Effect.succeed(toUser(wire)),
   });
+
+/**
+ * The keys `updateUserAttributes` refuses, as the core's `UserService` does:
+ * its default server-only attributes and the sign-up-protected set (ban,
+ * SCIM, `provisionedBy`, `isAnonymous`), plus the impersonation flag.
+ */
+const REFUSED_ATTRIBUTES = HashSet.fromIterable([
+  ...Auth.User.DEFAULT_SERVER_ONLY_ATTRIBUTES,
+  ...Auth.User.SIGN_UP_PROTECTED_ATTRIBUTES,
+  "impersonatedBy",
+]);
 
 /**
  * Reads and writes of WorkOS users.
@@ -241,6 +253,15 @@ export const userServiceLayer: Layer.Layer<Auth.User.UserService, never, WorkOSC
           userId: string,
           attributes: Auth.Types.Attributes,
         ) {
+          const refused = Arr.findFirst(R.keys(attributes), (key) =>
+            HashSet.has(REFUSED_ATTRIBUTES, key),
+          );
+          if (Option.isSome(refused)) {
+            return yield* new Auth.Errors.InvalidInputError({
+              message: `"${refused.value}" is a server-only attribute and cannot be set here`,
+              field: refused.value,
+            });
+          }
           const entries = R.toEntries(attributes);
           const invalid = entries.find(([, value]) => !P.isString(value));
           if (invalid !== undefined) {

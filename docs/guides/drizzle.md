@@ -829,7 +829,12 @@ store each).
   returns the user it was given; an update of a missing user writes nothing.
   Promoted attributes go to their columns (`NULL` when the user no longer has
   one) and the rest replace the bag; attributes a table with no mapped bag
-  cannot hold fail with `AuthError`. `delete` removes the user row only:
+  cannot hold fail with `AuthError`. The services write through
+  `updateProfile` (only the named columns) and `updateAttributes` (only the
+  named promoted columns, and the bag when a key in it is named, under a
+  compare-and-set on `updatedAt` that each bag write moves forward by at least
+  a millisecond). If your application writes the bag itself, move
+  `updatedAt` too, and keep the column's precision at a millisecond or finer. `delete` removes the user row only:
   core's account deletion (`AdminService.removeUser`, the confirmed
   `AccountManagementService` deletion) deletes the user's credentials,
   sessions and identifiers through their stores first. These are the semantics

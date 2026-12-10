@@ -1604,6 +1604,8 @@ const userServiceLayer = (serverOnly: ReadonlyArray<string>) =>
       Layer.succeed(UserServiceStore)({
         get: () => Effect.succeedNone,
         update: (user) => Effect.succeed(user),
+        updateProfile: () => Effect.succeedNone,
+        updateAttributes: () => Effect.succeedNone,
         delete: () => Effect.void,
       }),
     ),

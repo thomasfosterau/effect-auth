@@ -1,3 +1,4 @@
+import { memoryUserUpdates } from "../testing/MemoryStores.ts";
 import { sha256Hex } from "../testing/Sha256.ts";
 import { testRootSecretLayer } from "../testing/RootSecret.ts";
 import { API_KEY_CREATE_SCOPE } from "../DeviceAuthorization.ts";
@@ -142,6 +143,7 @@ const makeFixture = (
         MutableHashMap.set(usersById, user.id, user);
         return user;
       }),
+    ...memoryUserUpdates(usersById),
     delete: (userId: string) => Effect.sync(() => void MutableHashMap.remove(usersById, userId)),
   };
 

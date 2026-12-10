@@ -107,6 +107,7 @@ const OAuthStateRecord: Schema.Codec<OAuthState> = Schema.Struct({
   codeVerifier: Schema.optionalKey(Schema.String),
   nonce: Schema.optionalKey(Schema.String),
   returnTo: Schema.optionalKey(Schema.String),
+  linkUserId: Schema.optionalKey(Schema.String),
   createdAt: Millis,
   expiresAt: Millis,
 });

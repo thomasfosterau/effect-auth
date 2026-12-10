@@ -8,6 +8,7 @@
  *
  * @since 0.1.0
  */
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as HashSet from "effect/HashSet";
@@ -17,7 +18,7 @@ import * as Schema from "effect/Schema";
 import { Base64Url } from "effect/encoding";
 import * as Auth from "@thomasfosterau/effect-auth";
 import { WorkOSAuthenticate, WorkOSSessions } from "./Session.ts";
-import { WireUser } from "./Schemas.ts";
+import { List, WireUser } from "./Schemas.ts";
 import { toUser } from "./Users.ts";
 import { toAuthError, unsupported, WorkOSClient, path, type WorkOSError } from "./WorkOS.ts";
 
@@ -141,6 +142,21 @@ export const emailPasswordLayer: Layer.Layer<
     const sessionService = yield* Auth.SessionService.SessionService;
     const hooks = yield* Auth.Hooks.Hooks;
 
+    /** The WorkOS user holding `email`, so the gate keys on the account, as the core's does. */
+    const userIdByEmail = (email: string) =>
+      workos
+        .request({
+          method: "GET",
+          path: "/user_management/users",
+          route: "/user_management/users",
+          query: { email, limit: "1" },
+          schema: List(WireUser),
+        })
+        .pipe(
+          Effect.map((page) => Option.map(Arr.head(page.data), (user) => user.id)),
+          Effect.mapError(toAuthError),
+        );
+
     const passwordGrant = (email: string, password: string) =>
       authenticate({ grant_type: "password", email, password }).pipe(
         Effect.mapError((error) => passwordGrantError(email, error)),
@@ -151,9 +167,11 @@ export const emailPasswordLayer: Layer.Layer<
     ) {
       const input = yield* hooks.beforeSignIn(raw);
       const email = Auth.Normalize.normalizeEmail(input.email);
+      const userId = yield* userIdByEmail(email);
       yield* hooks.beforeAuthenticate({
         method: "email-password",
         identifier: { type: "email", value: email },
+        ...Option.match(userId, { onNone: () => ({}), onSome: (id) => ({ userId: id }) }),
         ...(input.captchaToken !== undefined && { captchaToken: input.captchaToken }),
       });
       const auth = yield* passwordGrant(email, input.password);

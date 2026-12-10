@@ -17,6 +17,7 @@ import * as Arr from "effect/Array";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
+import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
 import type { HttpClient } from "effect/http";
 import { KeyValueStore } from "effect/persistence";
@@ -141,8 +142,20 @@ export class RevokedSessions extends Context.Service<
     RevokedSessions.layerKeyValueStore.pipe(Layer.provide(KeyValueStore.layerMemory));
 }
 
-/** How long a revocation is remembered: past any access token's lifetime. */
-const REVOCATION_TTL_MS = 60 * 60 * 1000;
+/** The most pages of a user's sessions read before the list is refused as incomplete. */
+const MAX_SESSION_PAGES = 50;
+
+/**
+ * Whether a caller-chosen session attribute names one this package derives
+ * (a `workos.*` claim or the core's impersonation flag), which only WorkOS's
+ * own answer may set.
+ */
+const isReservedAttribute = (key: string): boolean =>
+  key.startsWith("workos.") || key === "impersonatedBy";
+
+/** `attributes` without the keys only WorkOS's answer may set. */
+const callerAttributes = (attributes: Auth.Types.Attributes): Auth.Types.Attributes =>
+  R.filter(attributes, (_, key) => !isReservedAttribute(key));
 
 /** How long one refresh's answer is shared with concurrent requests holding the same refresh token. */
 const REFRESH_SHARE_MS = 30_000;
@@ -205,7 +218,7 @@ export class WorkOSSessions extends Context.Service<
 const sessionAttributes = (sealed: Sealed): Auth.Types.Attributes => {
   const { claims } = sealed;
   return {
-    ...sealed.attributes,
+    ...callerAttributes(sealed.attributes),
     ...(claims.org_id !== undefined && { [SessionAttribute.organizationId]: claims.org_id }),
     ...(claims.role !== undefined && { [SessionAttribute.role]: claims.role }),
     ...(claims.roles !== undefined && { [SessionAttribute.roles]: [...claims.roles] }),
@@ -248,7 +261,7 @@ const sealedFrom = (
   auth: AuthenticationResponse,
   claims: AccessTokenClaims,
   now: number,
-  previous?: Pick<Sealed, "startedAt" | "attributes">,
+  previous?: Pick<Sealed, "startedAt" | "attributes" | "impersonator">,
 ): Sealed => ({
   v: 1,
   refreshToken: auth.refresh_token,
@@ -259,7 +272,11 @@ const sealedFrom = (
   ...(auth.authentication_method != null && {
     authenticationMethod: auth.authentication_method,
   }),
-  ...(auth.impersonator != null && { impersonator: auth.impersonator }),
+  // A refresh whose answer omits the impersonator keeps the one the session
+  // began with, so an impersonation never turns into an ordinary session.
+  ...(auth.impersonator != null
+    ? { impersonator: auth.impersonator }
+    : previous?.impersonator !== undefined && { impersonator: previous.impersonator }),
 });
 
 const notFound = (sessionId = "") =>
@@ -373,10 +390,13 @@ export const make = Effect.fn("WorkOS.Session.make")(function* () {
           message: "WorkOS access token names another user",
         });
       }
-      const args = yield* hooks.beforeCreateSession({ userId: auth.user.id, attributes });
+      const args = yield* hooks.beforeCreateSession({
+        userId: auth.user.id,
+        attributes: callerAttributes(attributes),
+      });
       const now = yield* Clock.currentTimeMillis;
       const base = sealedFrom(auth, claims, now);
-      const sealed: Sealed = { ...base, attributes: args.attributes ?? {} };
+      const sealed: Sealed = { ...base, attributes: callerAttributes(args.attributes ?? {}) };
       const token = yield* seal(sealed);
       const session = yield* hooks.afterCreateSession(toSession(sealed, config.sessionMaxAge));
       return { session, token, user: toUser(sealed.user) };
@@ -424,23 +444,54 @@ export const make = Effect.fn("WorkOS.Session.make")(function* () {
           error.status === 404 ? Effect.void : Effect.fail(toAuthError(error)),
         ),
         Effect.andThen(
-          revoked === undefined ? Effect.void : revoked.revoke(sessionId, REVOCATION_TTL_MS),
+          revoked === undefined ? Effect.void : revoked.revoke(sessionId, config.sessionMaxAge),
         ),
       );
 
-  const listWorkOSSessions = (userId: string) =>
-    workos
-      .request({
-        method: "GET",
-        path: path`/user_management/users/${userId}/sessions`,
-        route: "/user_management/users/{id}/sessions",
-        query: { limit: "100" },
-        schema: List(WireSession),
-      })
-      .pipe(
-        Effect.map((page) => page.data.filter((s) => s.status === "active")),
-        Effect.mapError(toAuthError),
-      );
+  /**
+   * Every active WorkOS session of a user, following `list_metadata.after`
+   * to the last page. Ended sessions share the pages, so one page is not the
+   * active list; a list longer than {@link MAX_SESSION_PAGES} pages fails
+   * rather than be read as complete, since a revocation must reach them all.
+   */
+  const listWorkOSSessions = (userId: string) => {
+    const fromPage = (
+      after: Option.Option<string>,
+      pagesRead: number,
+      active: ReadonlyArray<WireSession>,
+    ): Effect.Effect<ReadonlyArray<WireSession>, Auth.Errors.AuthError> =>
+      workos
+        .request({
+          method: "GET",
+          path: path`/user_management/users/${userId}/sessions`,
+          route: "/user_management/users/{id}/sessions",
+          query: {
+            limit: "100",
+            ...Option.match(after, { onNone: () => ({}), onSome: (cursor) => ({ after: cursor }) }),
+          },
+          schema: List(WireSession),
+        })
+        .pipe(
+          Effect.mapError(toAuthError),
+          Effect.flatMap((page) => {
+            const all = Arr.appendAll(
+              active,
+              page.data.filter((s) => s.status === "active"),
+            );
+            const next = Option.fromNullishOr(page.list_metadata?.after);
+            if (Option.isNone(next)) return Effect.succeed(all);
+            if (pagesRead + 1 >= MAX_SESSION_PAGES) {
+              return Effect.fail(
+                new Auth.Errors.AuthError({
+                  message: `WorkOS listed more than ${MAX_SESSION_PAGES} pages of sessions; refusing to treat the list as complete`,
+                }),
+              );
+            }
+            return fromPage(next, pagesRead + 1, all);
+          }),
+        );
+    return fromPage(Option.none(), 0, []);
+  };
 
   const validateSession = Effect.fn("WorkOS.validateSession")(function* (token: string) {
     const opened = yield* open(token);

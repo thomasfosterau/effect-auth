@@ -27,6 +27,7 @@ import * as Layer from "effect/Layer";
 import * as MutableHashMap from "effect/MutableHashMap";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
 import * as Auth from "@thomasfosterau/effect-auth";
+import * as Testing from "@thomasfosterau/effect-auth/testing";
 import { databaseLayer } from "./Database.ts";
 import {
   defineUsers,
@@ -149,6 +150,7 @@ const makeHarness = (
         MutableHashMap.set(userMap, user.id, user);
         return user;
       }),
+    ...Testing.memoryUserUpdates(userMap),
     delete: (userId) =>
       Effect.orDie(
         Effect.tryPromise({

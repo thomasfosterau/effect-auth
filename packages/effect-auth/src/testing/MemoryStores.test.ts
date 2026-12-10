@@ -24,6 +24,7 @@ import { SessionStore } from "../SessionStore.ts";
 import { TrustedDeviceService } from "../TrustedDevice.ts";
 import type * as Types from "../Types.ts";
 import { UserStore } from "../UserStore.ts";
+import { UserServiceStore } from "../User.ts";
 import { EmailOtpStore } from "../email/EmailOtp.ts";
 import { GoogleOneTapNonceStoreKV, purgeExpiredKV } from "../KeyValueStores.ts";
 import { KeyValueStore } from "effect/persistence";
@@ -58,6 +59,13 @@ register(
       Effect.sync(() => void MutableHashMap.set(table.users, user.id, user)),
   }),
   () => Layer.succeed(UserStore, Testing.memoryUserStore(table)),
+);
+register(
+  Testing.userServiceStoreConformance({
+    seedUser: (user: Types.User) =>
+      Effect.sync(() => void MutableHashMap.set(table.users, user.id, user)),
+  }),
+  () => Layer.succeed(UserServiceStore, Testing.memoryUserServiceStore(table)),
 );
 register(Testing.apiKeyStoreConformance(), () =>
   Layer.succeed(ApiKeyStore, Testing.memoryApiKeyStore()),

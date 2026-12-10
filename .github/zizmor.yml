@@ -1,4 +1,4 @@
-# Run with `uvx zizmor --offline .github`.
+# CI runs it (the `zizmor` job in ci.yml); locally, `uvx zizmor --offline .github`.
 rules:
   dependabot-cooldown:
     config:
