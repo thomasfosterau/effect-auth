@@ -99,7 +99,7 @@ describe("crypto profiles: password hashers", () => {
     ).toBe(true);
   });
 
-  it("cnsa2 accepts only PBKDF2-SHA512, never under the HMAC-SHA256 pepper", async () => {
+  it("cnsa2 accepts only PBKDF2-SHA512, peppered or not", async () => {
     expect(
       Option.isSome(
         profileError(await emailPasswordUnder("cnsa2", pbkdf2Hasher({ iterations: 1 }))),
@@ -107,8 +107,11 @@ describe("crypto profiles: password hashers", () => {
     ).toBe(true);
     expect(
       Option.isSome(
-        profileError(await emailPasswordUnder("cnsa2", named("pepper-v1", "pbkdf2-sha512"))),
+        profileError(await emailPasswordUnder("cnsa2", named("pepper-v1", "pbkdf2-sha256"))),
       ),
+    ).toBe(true);
+    expect(
+      Exit.isSuccess(await emailPasswordUnder("cnsa2", named("pepper-v1", "pbkdf2-sha512"))),
     ).toBe(true);
     expect(
       Exit.isSuccess(

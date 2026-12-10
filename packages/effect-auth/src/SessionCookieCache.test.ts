@@ -392,3 +392,29 @@ describe("encryption", () => {
     ).toBe(true);
   });
 });
+
+describe("HMAC-SHA384 cache cookies", () => {
+  const sha384: ResolvedSessionCache = { ...cache, hmac: "sha384" };
+
+  it("signs under the v2 scheme, and either setting reads both schemes", async () => {
+    const v2 = await mustEncode(value, sha384, now, SESSION_ID);
+    expect(v2.startsWith("v2.")).toBe(true);
+    const v1 = await mustEncode(value, cache, now, SESSION_ID);
+    expect(v1.startsWith("v1.")).toBe(true);
+    expect(Option.isSome(await decode(v2, cache, now, SESSION_ID))).toBe(true);
+    expect(Option.isSome(await decode(v1, sha384, now, SESSION_ID))).toBe(true);
+  });
+
+  it("refuses a cookie relabelled to the other scheme", async () => {
+    const v2 = await mustEncode(value, sha384, now, SESSION_ID);
+    const v1 = await mustEncode(value, cache, now, SESSION_ID);
+    expect(Option.isNone(await decode(`v1.${v2.slice(3)}`, cache, now, SESSION_ID))).toBe(true);
+    expect(Option.isNone(await decode(`v2.${v1.slice(3)}`, sha384, now, SESSION_ID))).toBe(true);
+  });
+
+  it("opens an encrypted v2 cookie under the key of its own HMAC", async () => {
+    const sealed = await mustEncode(value, { ...sha384, encrypt: true }, now, SESSION_ID);
+    const opened = await decode(sealed, { ...cache, encrypt: true }, now, SESSION_ID);
+    expect(Option.map(opened, (snapshot) => snapshot.user.id)).toEqual(Option.some(value.user.id));
+  });
+});

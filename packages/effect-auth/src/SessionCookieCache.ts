@@ -50,6 +50,15 @@ export interface SessionCacheConfig {
    * every outstanding cache cookie.
    */
   readonly encrypt?: boolean;
+  /**
+   * The HMAC new cookies are signed with: `"sha256"` (the `v1` scheme, the
+   * default) or `"sha384"` (`v2`, which a `cnsa2` deployment sets, since the
+   * HTTP tier does not read the crypto profile). Cookies of either scheme are
+   * read, so changing it invalidates nothing.
+   *
+   * @since 0.13.0
+   */
+  readonly hmac?: "sha256" | "sha384";
 }
 
 /** Resolved cache config used internally by the HTTP layer. */
@@ -61,6 +70,8 @@ export interface ResolvedSessionCache {
   readonly version: string;
   /** {@link SessionCacheConfig.encrypt}: the payload is sealed under a key derived from `secret`. */
   readonly encrypt: boolean;
+  /** {@link SessionCacheConfig.hmac}; omitted means `"sha256"`. */
+  readonly hmac?: "sha256" | "sha384";
 }
 
 /** The session cache is enabled with an HMAC secret that is too weak. */
@@ -89,6 +100,7 @@ export const resolveSessionCache = (
     secret: config.secret,
     version: config.version ?? "",
     encrypt: config.encrypt === true,
+    hmac: config.hmac ?? "sha256",
   };
 };
 
@@ -96,13 +108,25 @@ const PAYLOAD_VERSION = 1;
 
 const b64url = (data: Uint8Array): string => Base64Url.encode(data);
 
-const sign = (data: string, secret: Redacted.Redacted): Effect.Effect<string, AuthError, Mac.Mac> =>
-  Effect.map(Cipher.hmac("sha256", Redacted.value(secret), data), b64url);
+type CacheHmac = "sha256" | "sha384";
+
+const sign = (
+  algorithm: CacheHmac,
+  data: string,
+  secret: Redacted.Redacted,
+): Effect.Effect<string, AuthError, Mac.Mac> =>
+  Effect.map(Cipher.hmac(algorithm, Redacted.value(secret), data), b64url);
 
 // A key of its own, derived from the secret, so the HMAC key is never also the
-// encryption key.
-const encryptionKey = (secret: Redacted.Redacted): Effect.Effect<Uint8Array, AuthError, Mac.Mac> =>
-  Cipher.hmac("sha256", Redacted.value(secret), "effect-auth/session-cache/encrypt");
+// encryption key; under HMAC-SHA384, its first 32 bytes.
+const encryptionKey = (
+  algorithm: CacheHmac,
+  secret: Redacted.Redacted,
+): Effect.Effect<Uint8Array, AuthError, Mac.Mac> =>
+  Effect.map(
+    Cipher.hmac(algorithm, Redacted.value(secret), "effect-auth/session-cache/encrypt"),
+    (key) => key.subarray(0, 32),
+  );
 
 const timingSafeEqualStr = (a: string, b: string): boolean =>
   timingSafeEqualBytes(new TextEncoder().encode(a), new TextEncoder().encode(b));
@@ -140,15 +164,23 @@ const SerializedPayload = Schema.Struct({
 const ENCRYPTED_PREFIX = "~";
 
 /**
- * The signature scheme a cookie names before its body: `v1` is HMAC-SHA256
- * over `v1.` and the body, so the scheme is signed too. A cookie without one
- * predates it and is HMAC-SHA256 over the body alone; it is accepted until it
- * expires. A future MAC gets a new scheme beside this one.
+ * The signature scheme a cookie names before its body, and its HMAC: `v1` is
+ * HMAC-SHA256 over `v1.` and the body, so the scheme is signed too, and `v2`
+ * HMAC-SHA384 over `v2.` and the body. A cookie without one predates them and
+ * is HMAC-SHA256 over the body alone; it is accepted until it expires. A
+ * future MAC gets a new scheme beside these.
  */
-const SIGNATURE_SCHEME = "v1";
+const SIGNATURE_SCHEMES = { v1: "sha256", v2: "sha384" } as const;
 
-/** A cookie split into what was signed, the body and the signature. */
+const schemeFor = (algorithm: CacheHmac): keyof typeof SIGNATURE_SCHEMES =>
+  algorithm === "sha384" ? "v2" : "v1";
+
+const isSignatureScheme = (scheme: string | undefined): scheme is keyof typeof SIGNATURE_SCHEMES =>
+  scheme === "v1" || scheme === "v2";
+
+/** A cookie split into its HMAC, what was signed, the body and the signature. */
 interface SignedCookie {
+  readonly algorithm: CacheHmac;
   readonly signed: string;
   readonly encoded: string;
   readonly signature: string;
@@ -157,16 +189,22 @@ interface SignedCookie {
 /** Neither the body (base64url, or `~` and base64url) nor a signature contains a `.`. */
 const splitCookie = (cookie: string): Option.Option<SignedCookie> => {
   const parts = cookie.split(".");
-  if (parts.length === 3 && parts[0] === SIGNATURE_SCHEME) {
+  const [scheme] = parts;
+  if (parts.length === 3 && isSignatureScheme(scheme)) {
     const [, encoded = "", signature = ""] = parts;
     return encoded && signature
-      ? Option.some({ signed: `${SIGNATURE_SCHEME}.${encoded}`, encoded, signature })
+      ? Option.some({
+          algorithm: SIGNATURE_SCHEMES[scheme],
+          signed: `${scheme}.${encoded}`,
+          encoded,
+          signature,
+        })
       : Option.none();
   }
   if (parts.length === 2) {
     const [encoded = "", signature = ""] = parts;
     return encoded && signature
-      ? Option.some({ signed: encoded, encoded, signature })
+      ? Option.some({ algorithm: "sha256", signed: encoded, encoded, signature })
       : Option.none();
   }
   return Option.none();
@@ -244,10 +282,11 @@ export const encodeSessionCacheCookie = (
     };
     const json = encodeJson(payload);
     const encoded = cache.encrypt
-      ? `${ENCRYPTED_PREFIX}${yield* Cipher.aes256GcmSeal(yield* encryptionKey(cache.secret), json)}`
+      ? `${ENCRYPTED_PREFIX}${yield* Cipher.aes256GcmSeal(yield* encryptionKey(cache.hmac ?? "sha256", cache.secret), json)}`
       : b64url(new TextEncoder().encode(json));
-    const signed = `${SIGNATURE_SCHEME}.${encoded}`;
-    return `${signed}.${yield* sign(signed, cache.secret)}`;
+    const hmac = cache.hmac ?? "sha256";
+    const signed = `${schemeFor(hmac)}.${encoded}`;
+    return `${signed}.${yield* sign(hmac, signed, cache.secret)}`;
   });
 
 /**
@@ -269,26 +308,27 @@ export const decodeSessionCacheCookie = (
   Effect.gen(function* () {
     const split = splitCookie(cookie);
     if (Option.isNone(split)) return Option.none();
-    const { signed, encoded, signature } = split.value;
-    const expected = yield* Effect.option(sign(signed, cache.secret));
+    const { algorithm, signed, encoded, signature } = split.value;
+    const expected = yield* Effect.option(sign(algorithm, signed, cache.secret));
     if (Option.isNone(expected) || !timingSafeEqualStr(signature, expected.value))
       return Option.none();
 
-    const json = yield* payloadJson(encoded, cache);
+    const json = yield* payloadJson(encoded, cache, algorithm);
     return Option.flatMap(Option.flatMap(json, decodePayloadJson), (payload) =>
       restoreSnapshot(payload, cache, now, primarySessionId, gateAttributes),
     );
   });
 
-/** The signed body's JSON: decrypted under `cache.encrypt`, else base64url-decoded. */
+/** The signed body's JSON: decrypted under `cache.encrypt` (the key of the cookie's HMAC), else base64url-decoded. */
 const payloadJson = (
   encoded: string,
   cache: ResolvedSessionCache,
+  algorithm: CacheHmac,
 ): Effect.Effect<Option.Option<string>, never, Aead.Aead | Mac.Mac> =>
   Effect.gen(function* () {
     if (encoded.startsWith(ENCRYPTED_PREFIX) !== cache.encrypt) return Option.none();
     if (!cache.encrypt) return Result.getSuccess(Base64Url.decodeString(encoded));
-    const key = yield* Effect.option(encryptionKey(cache.secret));
+    const key = yield* Effect.option(encryptionKey(algorithm, cache.secret));
     if (Option.isNone(key)) return Option.none();
     return yield* Cipher.aes256GcmOpen(key.value, encoded.slice(ENCRYPTED_PREFIX.length));
   });
