@@ -5094,6 +5094,7 @@ export const authGroupLayer = (
               }),
               ...(query.nonce !== undefined && { nonce: query.nonce }),
               ...(query.prompt !== undefined && { prompt: query.prompt }),
+              ...(query.resource !== undefined && { resource: query.resource }),
             })
             .pipe(actingAs(session.resolved.session), oidcCallerFailures);
           return HttpServerResponse.redirect(result.redirectTo, { status: 302 });
@@ -5134,6 +5135,7 @@ export const authGroupLayer = (
                 refreshToken: payload.refresh_token,
               }),
               ...(payload.scope !== undefined && { scope: payload.scope }),
+              ...(payload.resource !== undefined && { resource: payload.resource }),
               ...client,
               ...dpop,
             })

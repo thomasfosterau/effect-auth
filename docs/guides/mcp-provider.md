@@ -223,6 +223,29 @@ DPoP: <proof>
 
 A bound token sent as `Bearer` is refused, and so is an unbound one sent as `DPoP`. A public client's refresh token is bound too, and is refused with another key before it is rotated, so whoever holds the token without the key cannot revoke its family; a confidential client's refresh token stays unbound, its client authentication being the binding. Proofs are signed with ES256, RS256 or EdDSA, must be at most five minutes old, and are each accepted once. A client registered with `dpop_bound_access_tokens: true` (or a trusted client with `dpopBoundAccessTokens`) is refused any token without a proof. Discovery lists `dpop_signing_alg_values_supported` only while the store is provided; without it a proof is ignored and the tokens are bearer tokens. The `dpop_jkt` authorization parameter and server-issued proof nonces (RFC 9449 §10 and §8) are not implemented.
 
+### Restricting a token to one resource (RFC 8707)
+
+An MCP client names the server it wants a token for with `resource` (the MCP authorization spec requires it). List the protected resources the provider issues tokens for, and each token asked for one is restricted to it:
+
+```ts
+OidcProviderService.layer({ ...config, resources: ["https://mcp.example.com/mcp"] });
+```
+
+`resource` may be sent on the authorization request, on the token request, or both; a token request may not move a code or a refresh token to another resource than it was granted for, and a resource not listed is `invalid_target`. The MCP server, running beside the provider, checks each request's token with `verifyAccessToken`, which accepts only a token for that resource (and, for a DPoP-bound token, a proof naming the request's method and URL):
+
+```ts
+const caller =
+  yield *
+  oidc.verifyAccessToken(accessToken, {
+    resource: "https://mcp.example.com/mcp",
+    method: request.method,
+    url: "https://mcp.example.com/mcp",
+    presentation: { scheme: "Bearer" },
+  });
+```
+
+Userinfo is a resource of its own: it refuses a token restricted to another one, so a token stolen from one MCP server works nowhere else. Without `resources` the parameter is ignored, as before, and tokens are for userinfo alone. One `resource` per request is supported; there is no introspection endpoint (RFC 7662) for a resource server elsewhere.
+
 ## 4. Guardrails
 
 Open registration means an anonymous caller can create a `client_id`. Three independent controls apply, and they compose:
@@ -269,4 +292,4 @@ Two deliberate deviations from RFC 7592 §3.1: the read response omits `client_s
 
 ## 6. Storage
 
-Dynamic registration writes through the existing `OidcClientStore` — no new store. Clients created this way carry a few extra optional fields (`registrationAccessTokenHash`, `tokenEndpointAuthMethod`, `grantTypes`, `responseTypes`, `scope`, `dynamicallyRegistered`, `jwks` or `jwksUri` for a `private_key_jwt` client, and `dpopBoundAccessTokens`), and a DPoP-bound token record carries `jkt`, so a custom store implementation must round-trip them for RFC 7592 and the per-client grant/scope checks to work.
+Dynamic registration writes through the existing `OidcClientStore` — no new store. Clients created this way carry a few extra optional fields (`registrationAccessTokenHash`, `tokenEndpointAuthMethod`, `grantTypes`, `responseTypes`, `scope`, `dynamicallyRegistered`, `jwks` or `jwksUri` for a `private_key_jwt` client, and `dpopBoundAccessTokens`), and a token record carries `jkt` when DPoP-bound and `audience` when restricted to a resource, and a code `resource`, so a custom store implementation must round-trip them for RFC 7592 and the per-client grant/scope checks to work.

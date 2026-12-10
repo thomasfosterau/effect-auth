@@ -1,6 +1,8 @@
 import { assert, describe, it, expect } from "vite-plus/test";
 import * as DateTime from "effect/DateTime";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Layer from "effect/Layer";
 import * as MutableHashSet from "effect/MutableHashSet";
 import * as Order from "effect/Order";
@@ -374,6 +376,91 @@ describe("Authorizer + CurrentCredential", () => {
       Authorizer.CurrentCredential.provide("machine"),
     );
     expect(await Effect.runPromise(Effect.provide(program, layer))).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// CurrentAuthentication
+// ---------------------------------------------------------------------------
+
+describe("Authorizer + CurrentAuthentication", () => {
+  const exportDoc = Entity.ref("Action", "Document.export");
+  const doc = Entity.ref("Document", "d-1");
+  // "A passkey proof within the last 15 minutes", as stored policy data.
+  const recentPasskey = Policy.permit({
+    id: "export-needs-recent-passkey",
+    action: Policy.eq(exportDoc),
+    when: Condition.and(
+      Condition.contains(
+        Condition.attr("context", "authenticationMethods"),
+        Condition.lit("passkey"),
+      ),
+      Condition.lte(Condition.attr("context", "authenticationAge"), Condition.lit(15 * 60 * 1000)),
+    ),
+  });
+  const layer = Authorizer.Authorizer.layer({ policies: [recentPasskey] });
+
+  /** Decide with a proof by `methods` made `ago` milliseconds before now, or none. */
+  const decide = (
+    proof: Option.Option<{ readonly ago: number; readonly methods: ReadonlyArray<string> }>,
+    context?: Readonly<Record<string, Entity.AttributeValue>>,
+  ) =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis;
+        const authorizer = yield* Authorizer.Authorizer;
+        return yield* authorizer
+          .check({ action: exportDoc, resource: doc, ...(context !== undefined && { context }) })
+          .pipe(
+            Authorizer.provideAuthentication(
+              Option.map(proof, ({ ago, methods }) => ({ at: now - ago, methods })),
+            ),
+          );
+      }).pipe(Authorizer.CurrentPrincipal.provide(alice), Effect.provide(layer)),
+    );
+
+  it("permits a passkey proof within the window", async () => {
+    expect(await decide(Option.some({ ago: 60_000, methods: ["passkey"] }))).toBe(true);
+  });
+
+  it("denies a proof by another method", async () => {
+    expect(await decide(Option.some({ ago: 60_000, methods: ["password", "totp"] }))).toBe(false);
+  });
+
+  it("denies a passkey proof older than the window", async () => {
+    expect(await decide(Option.some({ ago: 60 * 60 * 1000, methods: ["passkey"] }))).toBe(false);
+  });
+
+  it("denies when no proof is known (machine, impersonation, no session)", async () => {
+    expect(await decide(Option.none())).toBe(false);
+  });
+
+  it("a call site cannot supply the proof itself", async () => {
+    const spoofed = { authenticationMethods: ["passkey"], authenticationAge: 0 };
+    expect(await decide(Option.none(), spoofed)).toBe(false);
+    expect(await decide(Option.some({ ago: 60 * 60 * 1000, methods: ["password"] }), spoofed)).toBe(
+      false,
+    );
+  });
+
+  it("puts the proof in the request context", async () => {
+    const { at, request } = await Effect.runPromise(
+      Effect.gen(function* () {
+        const provedAt = (yield* Clock.currentTimeMillis) - 1_000;
+        const built = yield* Authorizer.requestForCurrent({
+          action: exportDoc,
+          resource: doc,
+        }).pipe(
+          Authorizer.provideAuthentication(
+            Option.some({ at: provedAt, methods: ["passkey", "totp"] }),
+          ),
+        );
+        return { at: provedAt, request: built };
+      }).pipe(Authorizer.CurrentPrincipal.provide(alice)),
+    );
+    expect(request.context["authenticationMethods"]).toEqual(["passkey", "totp"]);
+    expect(request.context["authenticatedAt"]).toBe(at);
+    expect(request.context["authenticationAge"]).toBeGreaterThanOrEqual(1_000);
   });
 });
 

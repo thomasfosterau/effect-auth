@@ -121,6 +121,7 @@ export default defineConfig({
           "packages/effect-auth/src/Types.ts",
           "packages/effect-auth/src/Entity.ts",
           "packages/effect-auth/src/sql/Stores.ts",
+          "packages/effect-auth/src/sql/ReadScopeArrays.test.ts",
           "packages/effect-auth/src/saml/Verifier.ts",
           "packages/effect-auth/src/client/Wire.ts",
           "packages/effect-auth/src/password/ScryptDefaults.test.ts",
@@ -354,11 +355,12 @@ export default defineConfig({
       {
         // Plain Node tooling that runs no Effect (the dist smoke test and the
         // task-graph builders, the release script): native loops, `.length`,
-        // `JSON`, `Error`, `try`/`catch`, synchronous `fs` and `fetch` are the
-        // idiom there.
+        // `JSON`, `Error`, `try`/`catch`, synchronous `fs`, `fetch` and
+        // `process.env` are the idiom there.
         files: ["**/scripts/**", "vite.tasks.ts", "**/vite.config.ts"],
         rules: {
           "effect/avoid-direct-json": "off",
+          "effect/avoid-process-env": "off",
           "effect/avoid-native-fetch": "off",
           "effect/avoid-native-object-helpers": "off",
           "effect/avoid-sync-fs": "off",
@@ -571,8 +573,9 @@ export default defineConfig({
       build: { command: "vp run -r build" },
       // The Release workflow's `build` job (.github/workflows/release.yml):
       // packs each public package whose version is not on npm into
-      // `release/` (pnpm rewrites `catalog:` and `workspace:` specifiers) and
-      // lists them in `release/manifest.json`. It publishes nothing, so it is
+      // `release/` (pnpm rewrites `catalog:` and `workspace:` specifiers),
+      // writes each one's CycloneDX SBOM beside it and lists them in
+      // `release/manifest.json`. It publishes nothing, so it is
       // also the dry run.
       "release:pack": {
         command: "vpx scripts/release.ts pack",

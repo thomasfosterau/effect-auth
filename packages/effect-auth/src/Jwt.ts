@@ -20,6 +20,7 @@ import * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Option from "effect/Option";
+import * as P from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import { Aead, Digest, Kdf, SecureRandom, Signature } from "effect/crypto";
@@ -28,11 +29,12 @@ import { FetchHttpClient, HttpClient } from "effect/http";
 import { JoseError, Jwe, Jwk, Jwks as JoseJwks, Jwt as JoseJwt } from "effect/jose";
 import { optionalSecret } from "./OptionalSecretConfig.ts";
 import type { TokenCipher } from "./Cipher.ts";
-import type * as Errors from "./Errors.ts";
+import * as Errors from "./Errors.ts";
 import { guardCurrentSession } from "./Impersonation.ts";
 import * as OutboundHttp from "./OutboundHttp.ts";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
 import * as RootSecret from "./RootSecret.ts";
+import * as Signer from "./Signer.ts";
 import * as Types from "./Types.ts";
 import * as Obs from "./Observability.ts";
 import * as Lifetime from "./Lifetime.ts";
@@ -136,7 +138,10 @@ export interface JwtConfig {
   readonly audience?: string;
   /** Token lifetime in milliseconds (default: 15 minutes) */
   readonly expiresIn?: number;
-  /** Signing algorithm for newly generated keys (default: "ES256") */
+  /**
+   * Signing algorithm for newly generated keys (default: "ES256"). Ignored
+   * with {@link JwtService.layerWithSigner}, whose signer owns its keys.
+   */
   readonly algorithm?: JwtAlgorithm;
   /** Derive the `sub` claim from the user (default: `user.id`) */
   readonly getSubject?: (user: Types.User) => string;
@@ -254,15 +259,15 @@ export class JwtService extends Context.Service<
     readonly getJwks: Effect.Effect<Jwks, Errors.AuthError>;
 
     /**
-     * Start signing with a new key: generate and store one (with the
-     * configured algorithm), which becomes the active key, then retire the
-     * key that was active. The retired key keeps verifying until the tokens
+     * Start signing with a new key: the signer makes one (the default
+     * generates and stores one with the configured algorithm), which becomes
+     * the active key, and retires the key that was active. The retired key keeps verifying until the tokens
      * it signed have expired, then leaves the JWKS. A verifier that caches
      * the JWKS refetches it on a `kid` it does not know
      * ({@link RemoteJwksVerifier} does), so tokens from the new key verify at
      * once.
      */
-    readonly rotateKey: Effect.Effect<JwtKeyPair, JwtError | Errors.AuthError>;
+    readonly rotateKey: Effect.Effect<Signer.SignerKey, JwtError | Errors.AuthError>;
   }
 >()("@effect-auth/JwtService") {
   /**
@@ -270,6 +275,15 @@ export class JwtService extends Context.Service<
    */
   static readonly layer = (config: JwtConfig) =>
     Layer.effect(JwtService, make(config)).pipe(Layer.provide(PlatformCrypto.layer));
+
+  /**
+   * A Layer signing through the {@link Signer.Signer} in context, such as one
+   * over a KMS or HSM, instead of keys in a {@link JwtKeyStore}. The signer
+   * owns the keys, so `algorithm` and `encryptPrivateKey` are ignored. The
+   * OIDC provider's `id_token`s sign through it too.
+   */
+  static readonly layerWithSigner = (config: JwtConfig) =>
+    Layer.effect(JwtService, makeWithSigner(config)).pipe(Layer.provide(PlatformCrypto.layer));
 
   /**
    * Construct a Layer from environment variables via {@link jwtServiceConfig}.
@@ -387,10 +401,21 @@ export const generateKeyPair = (
     };
   });
 
-/** The key set {@link JwtService.getJwks} serves for `pairs`. */
-const keySetOf = (pairs: ReadonlyArray<JwtKeyPair>): Jwks => ({
-  keys: pairs.map((pair) => ({ ...pair.publicKey, kid: pair.id, alg: pair.algorithm, use: "sig" })),
+/** The key set {@link JwtService.getJwks} serves for `keys`. */
+const keySetOf = (keys: ReadonlyArray<Signer.SignerKey>): Jwks => ({
+  keys: Arr.map(keys, Signer.publicJwk),
 });
+
+/**
+ * The algorithms a token may name: the verifying keys' own, so a signer's key
+ * outside {@link JWT_ALGORITHMS} still verifies, and nothing else does.
+ */
+const verifyingAlgorithms = (
+  keys: ReadonlyArray<Signer.SignerKey>,
+): ReadonlyArray<Jwk.AsymmetricAlgorithm> =>
+  Arr.isReadonlyArrayNonEmpty(keys)
+    ? Arr.dedupe(Arr.map(keys, (key) => key.algorithm))
+    : JWT_ALGORITHMS;
 
 /** The JWE key for stored private keys: the purpose's key, as a `dir` secret. */
 const jweKey = (bytes: Uint8Array): Effect.Effect<Jwk.SecretKey<"dir">> =>
@@ -407,13 +432,31 @@ const encryptionFailed = (cause: unknown) =>
 const decryptionFailed = (cause: unknown) =>
   new JwtError({ message: "Failed to decrypt the private key", cause });
 
+/** The {@link Signer.SignerKey} a stored key pair is. */
+const signerKeyOf = (pair: JwtKeyPair): Signer.SignerKey => ({
+  id: pair.id,
+  algorithm: pair.algorithm,
+  publicKey: pair.publicKey,
+  ...(pair.retiredAt !== undefined && { retiredAt: pair.retiredAt }),
+});
+
+const toSignerError = (error: JwtError): Signer.SignerError =>
+  new Signer.SignerError({ message: error.message, cause: error });
+
+/** Options for {@link keyStoreSigner}: the key fields of {@link JwtConfig}. */
+export type KeyStoreSignerOptions = Pick<JwtConfig, "algorithm" | "encryptPrivateKey">;
+
 /**
- * Create a JWT service
+ * The default {@link Signer.Signer}: key pairs in the {@link JwtKeyStore},
+ * their private keys sealed at rest and opened in this process to sign. It
+ * generates and stores the first key on first use, and `rotate` generates a
+ * new one and retires the old. {@link JwtService.layer} builds one; build it
+ * yourself only to share one signer between services.
  */
-export const make = (
-  config: JwtConfig,
+export const keyStoreSigner = (
+  options: KeyStoreSignerOptions = {},
 ): Effect.Effect<
-  typeof JwtService.Service,
+  typeof Signer.Signer.Service,
   never,
   | JwtKeyStore
   | SecureRandom.SecureRandom
@@ -424,15 +467,8 @@ export const make = (
   | RootSecret.RootSecret
 > =>
   Effect.gen(function* () {
-    const expiresIn = yield* Lifetime.lifetime(
-      "JwtConfig.expiresIn",
-      15 * 60 * 1000,
-      config.expiresIn,
-    );
-    const algorithm = config.algorithm ?? "ES256";
-    const getSubject = config.getSubject ?? ((user: Types.User) => user.id);
-    const leewayMs = config.clockSkewLeeway ?? 0;
-    const encryption = config.encryptPrivateKey;
+    const algorithm = options.algorithm ?? "ES256";
+    const encryption = options.encryptPrivateKey;
     const cipher =
       encryption !== undefined && "cipher" in encryption ? encryption.cipher : undefined;
 
@@ -459,6 +495,7 @@ export const make = (
     const context = yield* Effect.context<
       Aead.Aead | Kdf.Kdf | SecureRandom.SecureRandom | Signature.Signature
     >();
+    const signature = yield* Signature.Signature;
 
     const store = yield* JwtKeyStore;
 
@@ -503,17 +540,26 @@ export const make = (
         return yield* Jwk.importPkcs8(Redacted.make(text), pair.algorithm, { kid: pair.id });
       }).pipe(
         Effect.mapError((cause) => (cause instanceof JwtError ? cause : decryptionFailed(cause))),
+        Effect.provideContext(context),
       );
 
-    // Imported signing keys by key id: a key is opened once per service.
+    // Imported signing keys by key id: a key is opened once per signer.
     const signingKeys = MutableHashMap.empty<string, Jwk.PrivateKey>();
-    const signingKeyOf = (pair: JwtKeyPair): Effect.Effect<Jwk.PrivateKey, JwtError> =>
-      Option.match(MutableHashMap.get(signingKeys, pair.id), {
+    const signingKeyOf = (
+      keyId: string,
+    ): Effect.Effect<Jwk.PrivateKey, JwtError | Errors.AuthError> =>
+      Option.match(MutableHashMap.get(signingKeys, keyId), {
         onSome: Effect.succeed,
         onNone: () =>
-          Effect.tap(importSigningKey(pair), (imported) =>
-            Effect.sync(() => MutableHashMap.set(signingKeys, pair.id, imported)),
-          ),
+          Effect.gen(function* () {
+            const pair = Arr.findFirst(yield* store.list, (stored) => stored.id === keyId);
+            if (Option.isNone(pair)) {
+              return yield* new JwtError({ message: "Unknown signing key" });
+            }
+            const imported = yield* importSigningKey(pair.value);
+            MutableHashMap.set(signingKeys, keyId, imported);
+            return imported;
+          }),
       });
 
     /** Generate a key pair and store it, its private key sealed. */
@@ -531,20 +577,8 @@ export const make = (
       });
     });
 
-    /**
-     * The stored keys that still verify at `now`: every key not retired, and
-     * each retired one until a token it signed when it retired has expired.
-     */
-    const verifyingKeys = Effect.fn("JwtService.verifyingKeys")(function* () {
-      const now = yield* Clock.currentTimeMillis;
-      return Arr.filter(
-        yield* store.list,
-        (pair) => pair.retiredAt === undefined || now <= pair.retiredAt + expiresIn + leewayMs,
-      );
-    });
-
     // Ref holding an in-progress key-creation Deferred; null when idle.
-    // Prevents duplicate active keys when concurrent fibers both call sign()
+    // Prevents duplicate active keys when concurrent fibers both sign
     // before any key exists (both see getActive → None).
     type PendingDeferred = Deferred.Deferred<JwtKeyPair, JwtError | Errors.AuthError>;
     const pendingCreate = yield* Ref.make<PendingDeferred | null>(null);
@@ -588,6 +622,80 @@ export const make = (
       },
     );
 
+    return Signer.Signer.of({
+      activeKey: getOrCreateActiveKey().pipe(Effect.map(signerKeyOf), asSignerError),
+      keys: Effect.map(store.list, Arr.map(signerKeyOf)),
+      sign: (keyId, data) =>
+        Effect.gen(function* () {
+          const signingKey = yield* signingKeyOf(keyId);
+          return yield* signature
+            .sign(signingKey.key, data)
+            .pipe(
+              Effect.mapError((cause) => new JwtError({ message: "Failed to sign token", cause })),
+            );
+        }).pipe(asSignerError),
+      rotate: Effect.gen(function* () {
+        const previous = yield* store.getActive;
+        const pair = yield* createKey();
+        if (Option.isSome(previous) && previous.value.id !== pair.id) {
+          yield* store.retire(previous.value.id, yield* Clock.currentTimeMillis);
+        }
+        return signerKeyOf(pair);
+      }).pipe(asSignerError),
+    });
+  });
+
+/** A {@link Signer.SignerError} as the {@link JwtError} the service has always failed with. */
+const asJwtError = <A, R>(
+  self: Effect.Effect<A, Signer.SignerError | Errors.AuthError, R>,
+): Effect.Effect<A, JwtError | Errors.AuthError, R> =>
+  Effect.mapError(self, (error) =>
+    P.isTagged(error, "SignerError")
+      ? new JwtError({ message: error.message, cause: error })
+      : error,
+  );
+
+/** A {@link JwtError} raised inside the key-store signer as its {@link Signer.SignerError}. */
+const asSignerError = <A, R>(
+  self: Effect.Effect<A, JwtError | Errors.AuthError, R>,
+): Effect.Effect<A, Signer.SignerError | Errors.AuthError, R> =>
+  Effect.mapError(self, (error) => (P.isTagged(error, "JwtError") ? toSignerError(error) : error));
+
+/**
+ * Create a JWT service over the {@link Signer.Signer} in context: the keys,
+ * and where they sign, are the signer's, so `algorithm` and
+ * `encryptPrivateKey` are ignored.
+ */
+export const makeWithSigner = (
+  config: JwtConfig,
+): Effect.Effect<typeof JwtService.Service, never, Signer.Signer | Signature.Signature> =>
+  Effect.gen(function* () {
+    const expiresIn = yield* Lifetime.lifetime(
+      "JwtConfig.expiresIn",
+      15 * 60 * 1000,
+      config.expiresIn,
+    );
+    const getSubject = config.getSubject ?? ((user: Types.User) => user.id);
+    const leewayMs = config.clockSkewLeeway ?? 0;
+    const signer = yield* Signer.Signer;
+    const context = yield* Effect.context<Signature.Signature>();
+
+    /**
+     * The signer's keys that still verify at `now`: every key not retired, and
+     * each retired one until a token it signed when it retired has expired.
+     */
+    const verifyingKeys = Effect.fn("JwtService.verifyingKeys")(function* () {
+      const now = yield* Clock.currentTimeMillis;
+      return Arr.filter(
+        yield* Effect.mapError(signer.keys, (error) =>
+          P.isTagged(error, "SignerError")
+            ? new Errors.AuthError({ message: error.message, cause: error })
+            : error,
+        ),
+        (key) => key.retiredAt === undefined || now <= key.retiredAt + expiresIn + leewayMs,
+      );
+    });
+
     const lifetime = (now: number) => ({
       iat: Math.floor(now / 1000),
       exp: Math.floor((now + expiresIn) / 1000),
@@ -599,16 +707,10 @@ export const make = (
       payload: Types.JsonObject,
       exp: number,
     ) {
-      const pair = yield* getOrCreateActiveKey();
-      const signingKey = yield* signingKeyOf(pair);
-      const token = yield* JoseJwt.sign(Claims, payload, signingKey, {
-        kid: pair.id,
-        typ,
-      }).pipe(
-        Effect.mapError((cause) => new JwtError({ message: "Failed to sign token", cause })),
-        Effect.provideContext(context),
-      );
-      return { token: Redacted.value(token), expiresAt: exp * 1000 } satisfies JwtSignResult;
+      const token = yield* Effect.flatMap(signer.activeKey, (key) =>
+        Signer.signCompact(signer, key, payload, typ),
+      ).pipe(asJwtError);
+      return { token, expiresAt: exp * 1000 } satisfies JwtSignResult;
     });
 
     return {
@@ -640,10 +742,11 @@ export const make = (
 
       verify: Effect.fn("JwtService.verify")((token: string) =>
         Effect.gen(function* () {
-          const keySet = yield* JoseJwks.makeLocal(keySetOf(yield* verifyingKeys()));
+          const keys = yield* verifyingKeys();
+          const keySet = yield* JoseJwks.makeLocal(keySetOf(keys));
           const verified = yield* JoseJwt.verifyWithKeySet(Claims, token, {
             typ: ACCESS_TOKEN_TYPE,
-            algorithms: JWT_ALGORITHMS,
+            algorithms: verifyingAlgorithms(keys),
             issuer: config.issuer,
             ...(config.audience !== undefined && { audience: config.audience }),
             clockTolerance: Duration.millis(leewayMs),
@@ -663,16 +766,30 @@ export const make = (
 
       getJwks: Effect.map(verifyingKeys(), keySetOf).pipe(Effect.withSpan("JwtService.getJwks")),
 
-      rotateKey: Effect.gen(function* () {
-        const previous = yield* store.getActive;
-        const pair = yield* createKey();
-        if (Option.isSome(previous) && previous.value.id !== pair.id) {
-          yield* store.retire(previous.value.id, yield* Clock.currentTimeMillis);
-        }
-        return pair;
-      }).pipe(Effect.withSpan("JwtService.rotateKey")),
+      rotateKey: asJwtError(signer.rotate).pipe(Effect.withSpan("JwtService.rotateKey")),
     };
   });
+
+/**
+ * Create a JWT service over the default signer ({@link keyStoreSigner}): keys
+ * in the {@link JwtKeyStore}, sealed at rest.
+ */
+export const make = (
+  config: JwtConfig,
+): Effect.Effect<
+  typeof JwtService.Service,
+  never,
+  | JwtKeyStore
+  | SecureRandom.SecureRandom
+  | Signature.Signature
+  | Aead.Aead
+  | Digest.Digest
+  | Kdf.Kdf
+  | RootSecret.RootSecret
+> =>
+  Effect.flatMap(keyStoreSigner(config), (signer) =>
+    makeWithSigner(config).pipe(Effect.provideService(Signer.Signer, signer)),
+  );
 
 // ---------------------------------------------------------------------------
 // Remote JWKS verification

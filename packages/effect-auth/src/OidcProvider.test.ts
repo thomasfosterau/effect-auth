@@ -1628,6 +1628,8 @@ const makeHttpFixture = (
     readonly connectAsynchronously?: boolean;
     /** Provide an `OidcJwtReplayStore`, turning `private_key_jwt` on. */
     readonly clientAssertions?: boolean;
+    /** `OidcProviderConfig.resources`: the RFC 8707 resources tokens may be for. */
+    readonly resources?: readonly string[];
   } = {},
 ) => {
   const usersById = MutableHashMap.empty<string, Types.User>();
@@ -1770,6 +1772,7 @@ const makeHttpFixture = (
     ...(options.dynamicRegistration !== undefined && {
       dynamicRegistration: options.dynamicRegistration,
     }),
+    ...(options.resources !== undefined && { resources: options.resources }),
   }).pipe(Layer.provide(oidcDeps));
 
   const oidcLayer = Layer.mergeAll(oidcDeps, oidcServiceLayer);
@@ -3185,6 +3188,73 @@ describe("HTTP dynamic client registration (RFC 7591 / 7592)", () => {
     );
     expect(claims.status).toBe(200);
     expect(claims.headers.get("cache-control")).toBe("no-store");
+  });
+
+  it("restricts a token to the resource its authorization named (RFC 8707)", async () => {
+    const mcp = "https://mcp.test/mcp";
+    const fx = makeHttpFixture({
+      dynamicRegistration: { skipConsent: true },
+      resources: [mcp, "https://other.test/api"],
+    });
+    const userSid = fx.makeSession(fx.seedUser("resource@idp.test"));
+    const client = await jsonBody(
+      await fx.handler(
+        post("/register", {
+          redirect_uris: ["https://rp.test/cb"],
+          token_endpoint_auth_method: "none",
+          scope: "openid",
+        }),
+      ),
+      RegistrationResponse,
+    );
+    const pkce = await Effect.runPromise(generatePKCE.pipe(Effect.provide(testCryptoLayer)));
+    const authorize = (resource: string) =>
+      fx.handler(
+        get(
+          "/oauth2/authorize",
+          {
+            response_type: "code",
+            client_id: client.client_id,
+            redirect_uri: "https://rp.test/cb",
+            scope: "openid",
+            code_challenge: pkce.codeChallenge,
+            code_challenge_method: "S256",
+            resource,
+          },
+          { sessionId: userSid },
+        ),
+      );
+    expect(searchParam(locationOf(await authorize("https://unknown.test/")), "error")).toBe(
+      "invalid_target",
+    );
+    const code = searchParam(locationOf(await authorize(mcp)), "code");
+    const token = (resource?: string) =>
+      fx.handler(
+        new Request("http://idp.test/oauth2/token", {
+          method: "POST",
+          headers: {
+            ...FIXTURE_CLIENT_HEADERS,
+            "content-type": "application/x-www-form-urlencoded",
+          },
+          body: new URLSearchParams({
+            grant_type: "authorization_code",
+            code,
+            redirect_uri: "https://rp.test/cb",
+            code_verifier: pkce.codeVerifier,
+            client_id: client.client_id,
+            ...definedKeys({ resource }),
+          }).toString(),
+        }),
+      );
+    const moved = await token("https://other.test/api");
+    expect(moved.status).toBe(400);
+    expect((await jsonBody(moved, OAuthErrorBody)).error).toBe("invalid_target");
+    const issued = await token();
+    expect(issued.status).toBe(200);
+    const tokens = await jsonBody(issued, Schema.Struct({ access_token: Schema.String }));
+    expect(
+      (await fx.handler(get("/oauth2/userinfo", {}, { bearer: tokens.access_token }))).status,
+    ).toBe(401);
   });
 
   it("registers an MCP client and runs authorization_code + PKCE S256 to a token", async () => {

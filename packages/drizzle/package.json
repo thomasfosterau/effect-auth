@@ -94,6 +94,10 @@
       "types": "./dist/RateLimitStore.d.ts",
       "import": "./dist/RateLimitStore.js"
     },
+    "./ReadScopeFilter": {
+      "types": "./dist/ReadScopeFilter.d.ts",
+      "import": "./dist/ReadScopeFilter.js"
+    },
     "./Requests": {
       "types": "./dist/Requests.d.ts",
       "import": "./dist/Requests.js"

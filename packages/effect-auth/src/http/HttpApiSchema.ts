@@ -1219,6 +1219,8 @@ export const OidcTokenPayload = Schema.Struct({
   client_assertion_type: Schema.optional(TokenInput),
   client_assertion: Schema.optional(TokenInput),
   scope: Schema.optional(TokenInput),
+  /** RFC 8707: the protected resource the access token is for. */
+  resource: Schema.optional(UrlInput),
 });
 export type OidcTokenPayload = typeof OidcTokenPayload.Type;
 

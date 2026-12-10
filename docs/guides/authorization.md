@@ -133,6 +133,68 @@ otherwise; `requireSystem`'s docs have the full example. After the write, report
 `Auth.Hooks.recordWrite({ principal, action, resource })`, naming whichever principal passed:
 `AuditPlugin` logs it as `auth.write`, so unattended writes are audited alongside a person's.
 
+### How and when the caller proved who they are
+
+`Authorizer.authorize` / `check` put the caller's credential and last proof of identity in the
+decision's context, so a stored policy can ask for step-up or a stronger authenticator
+([ADR 0027](https://github.com/thomasfosterau/effect-auth/blob/trunk/docs/adr/0027-step-up-reauthentication.md)):
+
+| Context attribute       | Value                                                                                 |
+| ----------------------- | ------------------------------------------------------------------------------------- |
+| `credentialClass`       | `"interactive"` or `"machine"` (`CurrentCredential`)                                  |
+| `authenticationMethods` | the methods of the last proof: `"password"`, `"passkey"`, `"totp"`, `"magic-link"`, … |
+| `authenticatedAt`       | when it happened, in epoch milliseconds (the session's creation when it records none) |
+| `authenticationAge`     | milliseconds since then, read from the `Clock` as the request is built                |
+
+The last three come from `Auth.Authorizer.CurrentAuthentication`, which the session middlewares
+and `SessionContext.authenticatedLayer` provide from the session (`Types.holderAuthentication`).
+They are the authorizer's alone: a call site's `context` cannot set them. A machine credential (a
+device grant's session, an API key) and an impersonation carry no proof, and nor does a caller
+with no session, so the attributes are absent and a permit that reads one errors and grants
+nothing. A worker that knows the proof provides it with `Auth.Authorizer.provideAuthentication`.
+
+"A passkey, within the last 15 minutes":
+
+```typescript
+import { Effect, Option } from "effect";
+import * as Auth from "@thomasfosterau/effect-auth";
+
+const { attr, lit } = Auth.Condition;
+
+const ExportLive = Auth.Authorizer.Authorizer.layer({
+  policies: [
+    Auth.Policy.permit({
+      id: "export-needs-recent-passkey",
+      action: Auth.Policy.eq(Auth.Entity.ref("Action", "document:export")),
+      when: Auth.Condition.and(
+        Auth.Condition.contains(attr("context", "authenticationMethods"), lit("passkey")),
+        Auth.Condition.lte(attr("context", "authenticationAge"), lit(15 * 60 * 1000)),
+      ),
+    }),
+  ],
+});
+
+const mayExport = Effect.gen(function* () {
+  const authorizer = yield* Auth.Authorizer.Authorizer;
+  return yield* authorizer.check({
+    action: "document:export",
+    resource: Auth.Entity.ref("Document", "d-1"),
+  });
+}).pipe(
+  Auth.Authorizer.provideAuthentication(Option.some({ at: Date.now(), methods: ["passkey"] })),
+  Auth.Authorizer.CurrentPrincipal.provide(Auth.Entity.ref("User", "ada")),
+  Effect.provide(ExportLive),
+);
+
+console.log(await Effect.runPromise(mayExport)); // true
+```
+
+"Requires a passkey" alone is the `contains` condition; "proved within N minutes" alone is the
+`lte` on `authenticationAge`. A second factor is any of `"totp"`, `"backup-code"` or
+`"otp-second-factor"` among the methods (`Reauthentication.SECOND_FACTOR_METHODS`). The kernel
+decides whether the request may proceed; to send the user back to prove themselves, answer a
+deny with `Reauthentication.requireRecent`'s `ReauthenticationRequiredError` (or call it first).
+
 ### Owned and reference material
 
 `Auth.OwnedAccess.make({ guards, viewPrivate })` decides reads of a member's own material: a
@@ -166,3 +228,60 @@ representation may sit in a viewer-less cache: `visibility` must be `public`, `d
 view deleted rows, moderate, write the corpus — are `Ladder` axes handed to `Guard`'s gates and
 predicates, and each fails closed on a role outside the ladder; the `OwnedAccess.make` example shows
 the pattern.
+
+### Clearance, compartments and releasability
+
+Classified material is read under three rules at once, and the kernel expresses each as an
+attribute test on the principal and the resource, so one policy set decides a single read and
+compiles to a list filter:
+
+| Rule                                                     | Condition                                                                          |
+| -------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Cleared to the classification (a number, higher is more) | `lte(attr("resource", "classification"), attr("principal", "clearance"))`          |
+| Holds every compartment or caveat on the resource        | `containsAll(attr("principal", "compartments"), attr("resource", "compartments"))` |
+| A citizen of a country it is releasable to (REL TO)      | `containsAny(attr("resource", "releasableTo"), attr("principal", "citizenships"))` |
+
+`Condition.containsAll(collection, values)` holds when every element of `values` is in
+`collection`, and `Condition.containsAny` when some element is (Cedar's `containsAll` and
+`containsAny`); both need two arrays and otherwise error, so a permit grants nothing and a forbid
+denies. `Condition.contains(collection, value)` tests one value. An empty compartment list is held
+by everyone; an empty releasability list is releasable to no one.
+
+```typescript
+import * as Auth from "@thomasfosterau/effect-auth";
+
+const { and, attr, containsAll, containsAny, contains, lit, lte } = Auth.Condition;
+
+const ClassifiedLive = Auth.Authorizer.Authorizer.layer({
+  policies: [
+    Auth.Policy.permit({
+      id: "need-to-know",
+      action: Auth.Policy.eq(Auth.Entity.ref("Action", "document:read")),
+      resource: Auth.Policy.isType("Document"),
+      when: and(
+        lte(attr("resource", "classification"), attr("principal", "clearance")),
+        containsAll(attr("principal", "compartments"), attr("resource", "compartments")),
+        containsAny(attr("resource", "releasableTo"), attr("principal", "citizenships")),
+      ),
+    }),
+    // A caveat that overrides everything: forbid wins.
+    Auth.Policy.forbid({
+      id: "quarantine",
+      resource: Auth.Policy.isType("Document"),
+      when: contains(attr("resource", "compartments"), lit("QUARANTINE")),
+    }),
+  ],
+});
+```
+
+The principal's clearance, compartments and citizenships come from the `EntityResolver` (the
+user's entity attributes), the resource's from the slice. `Auth.ReadScope.compile` turns the same
+policies into a list filter when the binding declares the array columns as
+`{ array: "Text" }` (or another element kind): a containment between a principal's known set and a
+row's array compiles to an `ArrayOp` (`containsAll`, `containsAny`, or `within`, the row's elements
+a subset of a known set), and `contains(lit([...]), resource.x)` over a scalar column compiles to
+equality with one of the values. `readScopeWhere` in `./sql` renders it for PostgreSQL (`jsonb`
+`@>`, which a GIN index on the column serves) and SQLite (`json_each`), and effect-auth-drizzle's
+`ReadScopeFilter.readScopeFilter` for PostgreSQL, SQLite and MySQL (`JSON_CONTAINS`,
+`JSON_OVERLAPS`). An array column holds a JSON array. A containment between two row values, or
+equality on an array column, does not compile: `compile` answers `Inexact` rather than guess.

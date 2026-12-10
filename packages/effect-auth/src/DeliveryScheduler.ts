@@ -7,7 +7,9 @@
  * @module deliveryScheduler
  */
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as FiberSet from "effect/FiberSet";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import type { DeliveryPurpose } from "./Delivery.ts";
@@ -32,9 +34,10 @@ import * as Obs from "./Observability.ts";
  * `schedule` receives a task that never fails and needs no services; it must
  * return once the task is handed off, not when it finishes. Without this
  * service the detached sends fork a detached fiber ({@link DeliveryScheduler.forkDetach}),
- * which a long-lived server runs to completion but which Workers can drop
- * once the response is returned: on Workers, provide
- * {@link DeliveryScheduler.waitUntil}.
+ * which a long-lived server runs to completion but cannot await on shutdown,
+ * and which Workers can drop once the response is returned. On a long-lived
+ * server, provide {@link DeliveryScheduler.layer} so shutdown waits for the
+ * sends in flight; on Workers, provide {@link DeliveryScheduler.waitUntil}.
  */
 /**
  * `forkDetach` rather than `forkChild`: a child fiber is interrupted when its
@@ -44,13 +47,57 @@ import * as Obs from "./Observability.ts";
 const forkDetachSchedule = (task: Effect.Effect<void>): Effect.Effect<void> =>
   Effect.asVoid(Effect.forkDetach(task));
 
+/** Options for {@link DeliveryScheduler.layer}. */
+export interface DeliverySchedulerOptions {
+  /**
+   * How long closing the layer waits for the sends still in flight before it
+   * interrupts them. Default 10 seconds.
+   */
+  readonly shutdownTimeout?: Duration.Input;
+}
+
+const DEFAULT_SHUTDOWN_TIMEOUT = Duration.seconds(10);
+
 export class DeliveryScheduler extends Context.Service<
   DeliveryScheduler,
   {
     readonly schedule: (task: Effect.Effect<void>) => Effect.Effect<void>;
   }
 >()("@effect-auth/DeliveryScheduler") {
-  /** Run each task on a detached fiber: the default, for long-lived servers. */
+  /**
+   * Run each task on a fiber held in the layer's scope, for long-lived
+   * servers. The fiber outlives the request, as with {@link forkDetach}, but
+   * closing the layer (the server shutting down) waits up to
+   * `shutdownTimeout` for the sends in flight, then interrupts the rest.
+   */
+  static readonly layer = (
+    options: DeliverySchedulerOptions = {},
+  ): Layer.Layer<DeliveryScheduler> =>
+    Layer.effect(
+      DeliveryScheduler,
+      Effect.gen(function* () {
+        const fibers = yield* FiberSet.make<void>();
+        // Added after the set, so it runs before the set's own finalizer,
+        // which interrupts whatever is still running.
+        yield* Effect.addFinalizer(() =>
+          FiberSet.awaitEmpty(fibers).pipe(
+            Effect.timeoutOption(options.shutdownTimeout ?? DEFAULT_SHUTDOWN_TIMEOUT),
+          ),
+        );
+        return {
+          // Started later, as `forkDetach` is, so none of the send runs on
+          // the response path.
+          schedule: (task) =>
+            Effect.asVoid(FiberSet.run(fibers, task, { startImmediately: false })),
+        };
+      }),
+    );
+
+  /**
+   * Run each task on a detached fiber, which nothing can await or interrupt:
+   * what happens with no scheduler. Prefer {@link layer} on a long-lived
+   * server.
+   */
   static readonly forkDetach: Layer.Layer<DeliveryScheduler> = Layer.succeed(DeliveryScheduler, {
     schedule: forkDetachSchedule,
   });

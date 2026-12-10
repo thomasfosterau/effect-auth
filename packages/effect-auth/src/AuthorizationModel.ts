@@ -154,6 +154,8 @@ const conditionOperands = (condition: Condition.Condition): ReadonlyArray<Condit
     Compare: ({ left, right }): ReadonlyArray<Condition.Operand> => [left, right],
     In: ({ left, right }): ReadonlyArray<Condition.Operand> => [left, right],
     Contains: ({ collection, value }): ReadonlyArray<Condition.Operand> => [collection, value],
+    ContainsAll: ({ collection, values }): ReadonlyArray<Condition.Operand> => [collection, values],
+    ContainsAny: ({ collection, values }): ReadonlyArray<Condition.Operand> => [collection, values],
     Has: (): ReadonlyArray<Condition.Operand> => [],
   });
 
