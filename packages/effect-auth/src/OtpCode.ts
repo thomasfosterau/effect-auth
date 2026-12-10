@@ -1,9 +1,8 @@
 /**
- * The steps `EmailOtp` and `PhoneOtp` share: defaults, the send gate (resend
- * cooldown and failure backoff) and verification. Each wrong code counts
- * against the (address, purpose) pair, apart from the code, until a success
- * clears it; past `freeFailures`, sends back off exponentially, never refused
- * for good. Internal.
+ * The steps `EmailOtp` and `PhoneOtp` share: defaults, the send gate (the
+ * resend cooldown) and verification. Guesses across codes are bounded by the
+ * `Hooks` base's per-address token bucket, which the flows draw from through
+ * `beforeAuthenticate`, never by delaying sends. Internal.
  */
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
@@ -13,7 +12,7 @@ import type { SecureRandom } from "effect/crypto";
 import * as Errors from "./Errors.ts";
 import { randomBase64UrlToken } from "./RandomToken.ts";
 import { constantTimeHashEqual } from "./TokenHash.ts";
-import type { OtpBackoffConfig, OtpFailureBudget, OtpFailures } from "./Types.ts";
+import type { OtpBackoffConfig, OtpFailureBudget } from "./Types.ts";
 import { lifetimeOrThrow } from "./Lifetime.ts";
 
 /** The fields of a stored code the shared steps read. */
@@ -48,6 +47,7 @@ export interface CodeConfig {
   readonly maxAttempts?: number;
   readonly disableSignUp?: boolean;
   readonly resendCooldown?: number;
+  /** @deprecated Ignored; see `EmailOtpConfig.backoff`. */
   readonly backoff?: OtpBackoffConfig;
 }
 
@@ -58,51 +58,31 @@ export interface ResolvedCodeConfig {
   readonly maxAttempts: number;
   readonly disableSignUp: boolean;
   readonly resendCooldown: number;
-  readonly backoff: { readonly [K in keyof OtpBackoffConfig]-?: number };
 }
 
-/** Apply the defaults: 6 digits, 5 minutes, 3 attempts, a 60 s cooldown, backoff after 5 wrong codes from 1 minute up to 1 day. */
+/** Apply the defaults: 6 digits, 5 minutes, 3 attempts, a 60 s cooldown. */
 export const resolveCodeConfig = (config: CodeConfig): ResolvedCodeConfig => ({
   otpLength: config.otpLength ?? 6,
   expiresIn: lifetimeOrThrow("expiresIn", 5 * 60 * 1000, config.expiresIn),
   maxAttempts: config.maxAttempts ?? 3,
   disableSignUp: config.disableSignUp ?? false,
   resendCooldown: config.resendCooldown ?? 60 * 1000,
-  backoff: {
-    freeFailures: config.backoff?.freeFailures ?? 5,
-    baseDelay: config.backoff?.baseDelay ?? 60 * 1000,
-    maxDelay: config.backoff?.maxDelay ?? 24 * 60 * 60 * 1000,
-  },
 });
 
-/** How long after its latest wrong code a pair with `count` wrong codes waits to send. */
-const backoffDelay = (backoff: ResolvedCodeConfig["backoff"], count: number): number =>
-  count < backoff.freeFailures
-    ? 0
-    : Math.min(backoff.maxDelay, backoff.baseDelay * 2 ** (count - backoff.freeFailures));
-
 /**
- * How long a send must still wait, in ms (`0`: it may go now): the longer of
- * what is left of the resend cooldown on the outstanding record and of the
- * backoff on the pair's wrong codes.
+ * How long a send must still wait, in ms (`0`: it may go now): what is left
+ * of the resend cooldown on the outstanding record.
  */
 const sendWait = (options: {
   readonly now: number;
   readonly config: ResolvedCodeConfig;
   readonly existing: Option.Option<CodeRecord>;
-  readonly failures: Option.Option<OtpFailures>;
-}): number => {
-  const cooldown = Option.match(options.existing, {
+}): number =>
+  Option.match(options.existing, {
     onNone: () => 0,
-    onSome: (existing) => existing.createdAt + options.config.resendCooldown - options.now,
+    onSome: (existing) =>
+      Math.max(0, existing.createdAt + options.config.resendCooldown - options.now),
   });
-  const backoff = Option.match(options.failures, {
-    onNone: () => 0,
-    onSome: (failures) =>
-      failures.lastFailureAt + backoffDelay(options.config.backoff, failures.count) - options.now,
-  });
-  return Math.max(0, cooldown, backoff);
-};
 
 /**
  * Refuse a send with {@link Errors.ResendTooSoonError} while {@link sendWait}
@@ -118,8 +98,7 @@ export const gateSend = <P>(
 ): Effect.Effect<void, Errors.AuthError | Errors.ResendTooSoonError> =>
   Effect.gen(function* () {
     const existing = yield* store.get(address, purpose);
-    const failures = yield* store.getFailures(address, purpose);
-    const wait = sendWait({ now: yield* Clock.currentTimeMillis, config, existing, failures });
+    const wait = sendWait({ now: yield* Clock.currentTimeMillis, config, existing });
     if (wait > 0) {
       return yield* new Errors.ResendTooSoonError({
         message: "Please wait before requesting another OTP",
@@ -213,8 +192,6 @@ export const verifyCode = <P, E>(
     }
 
     if (!constantTimeHashEqual(record.otpHash, yield* hash(code))) {
-      // Counted against the pair too, where a resend cannot reset it.
-      yield* store.recordFailure(address, purpose, now);
       if (attempts >= maxAttempts) {
         yield* store.delete(address, purpose);
         return yield* reject(purpose, "attempts");
@@ -229,7 +206,7 @@ export const verifyCode = <P, E>(
     if (Option.isNone(spent) || !constantTimeHashEqual(spent.value.otpHash, record.otpHash)) {
       return yield* reject(purpose, "missing");
     }
-    return yield* store.clearFailures(address, purpose);
+    return yield* Effect.void;
   });
 
 /**

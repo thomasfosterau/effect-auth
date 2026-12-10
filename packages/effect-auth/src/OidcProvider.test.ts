@@ -67,7 +67,7 @@ import * as OidcProvider from "./OidcProvider.ts";
 import { ClientAddressConfigError, RateLimiterConfigError } from "./Errors.ts";
 import type * as Types from "./Types.ts";
 import { expectSpecJson, JSON_API_MEDIA_TYPE, mediaTypeOf } from "./testing/WireFormat.ts";
-import { memorySessionStore } from "./testing/MemoryStores.ts";
+import { memorySessionStore, memoryRateLimitStore } from "./testing/MemoryStores.ts";
 import type { SessionTouch } from "./SessionStore.ts";
 import { runPromiseHttp } from "./testing/HttpClient.ts";
 import { definedKeys } from "./DefinedKeys.ts";
@@ -1695,6 +1695,7 @@ const makeHttpFixture = (
         MutableHashSet.add(rateLimitKeys, key);
         MutableHashMap.set(rateLimitEntries, key, entry);
       }),
+    takeToken: memoryRateLimitStore().takeToken,
     increment: (key: string, ttl: number) =>
       // Starts a new window when there is none or it has expired, as the
       // RateLimitStore contract requires.

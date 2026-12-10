@@ -417,6 +417,7 @@ describe("GET /api-keys/current", () => {
       set: (key, entry, ttl) => (failing.on ? broken() : inner.set(key, entry, ttl)),
       increment: (key, ttl) => (failing.on ? broken() : inner.increment(key, ttl)),
       delete: (key) => (failing.on ? broken() : inner.delete(key)),
+      takeToken: (key, bucket, now) => (failing.on ? broken() : inner.takeToken(key, bucket, now)),
     };
     const { handler } = server({ rateLimitStore });
     const token = await signUp(handler, "ada@example.com");

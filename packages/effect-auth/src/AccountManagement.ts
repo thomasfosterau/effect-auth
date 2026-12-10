@@ -32,6 +32,9 @@ import * as Identifier from "./Identifier.ts";
 import { definedKeys } from "./DefinedKeys.ts";
 import { lifetime } from "./Lifetime.ts";
 import { evictionStores, revokePendingGrants } from "./Eviction.ts";
+import * as DeliveryScheduler from "./DeliveryScheduler.ts";
+import type { RateLimitStore } from "./RateLimit.ts";
+import { buildRecipientSendGate } from "./RecipientSendLimit.ts";
 
 import { AccountManagementStore } from "./AccountManagementStore.ts";
 
@@ -57,7 +60,12 @@ export interface AccountManagementConfig {
   readonly changeEmailExpiresIn?: number;
   /** Lifetime of a delete-account token in ms. Default 1 hour. */
   readonly deleteAccountExpiresIn?: number;
-  /** Deliver the change-email confirmation token to the NEW address. */
+  /**
+   * Deliver the change-email confirmation token to the NEW address. Sent off
+   * the response path (`DeliveryScheduler`), so whether the address is free
+   * never shows in the answer's timing; a failure reaches the
+   * `afterDeliveryFailure` hook, not the caller.
+   */
   readonly sendChangeEmailVerification: (params: {
     readonly user: Types.User;
     readonly newEmail: string;
@@ -93,6 +101,14 @@ export interface AccountManagementConfig {
    * {@link AccountManagementService.requestEmailChange}). Default 5 minutes.
    */
   readonly reauthenticationMaxAge?: number;
+  /**
+   * The per-recipient send cap on change requests: at most `max` for one new
+   * address within `windowMs`, counted through the `RateLimitStore` before
+   * the address is looked up, so a taken address is capped exactly as a free
+   * one. Default 5 an hour; `false` turns it off. A request past it fails
+   * with `RateLimitError`.
+   */
+  readonly recipientSendLimit?: Types.RecipientSendLimit | false;
   /**
    * Optional notice to the OLD address once an email change is confirmed. A
    * confirmation submitted twice concurrently may send this notice twice.
@@ -139,7 +155,7 @@ export interface EmailChangeResult {
 /**
  * Self-service account changes: a verification-gated email change and account deletion, each confirmed by a single-use token.
  *
- * Requires `AccountManagementStore`, `UserServiceStore`, `IdentifierStore` and `SessionService`; account deletion also clears the user-keyed credential stores present where the layer is built. Re-authenticating an email change reads the password through `EmailPasswordStore` and `PasswordHasher` (and `MultiAlgorithmVerifier`) when they are present where the layer is built; without `EmailPasswordStore`, every account re-authenticates by a recent sign-in.
+ * Requires `AccountManagementStore`, `UserServiceStore`, `IdentifierStore`, `SessionService` and `RateLimitStore` (the per-recipient cap on change requests); account deletion also clears the user-keyed credential stores present where the layer is built. Re-authenticating an email change reads the password through `EmailPasswordStore` and `PasswordHasher` (and `MultiAlgorithmVerifier`) when they are present where the layer is built; without `EmailPasswordStore`, every account re-authenticates by a recent sign-in.
  */
 export class AccountManagementService extends Context.Service<
   AccountManagementService,
@@ -158,10 +174,12 @@ export class AccountManagementService extends Context.Service<
      *   the account is enrolled in a second factor, that sign-in passed it.
      *
      * Then it notifies the current address (`sendEmailChangeNotice`), runs
-     * the `beforeClaimEmail` hook (when a `Hooks` layer is present), checks
-     * the new address is free, and issues a token delivered to the new
-     * address. Returns the token (for the caller to decide delivery and
-     * anti-enumeration; the HTTP layer answers `202` either way).
+     * the `beforeClaimEmail` hook (when a `Hooks` layer is present), counts
+     * the request against the new address's send cap (`recipientSendLimit`),
+     * writes a token, and checks the new address is free. A taken address
+     * fails with `EmailInUseError` after the same write, with a token nobody
+     * is sent; a free one has its token sent off the response path. Returns
+     * the token (the HTTP layer answers `202` either way).
      */
     readonly requestEmailChange: (
       userId: string,
@@ -176,6 +194,7 @@ export class AccountManagementService extends Context.Service<
       | Errors.ReauthenticationRequiredError
       | Errors.HashingError
       | Errors.ImpersonationForbiddenError
+      | Errors.RateLimitError
       | HookError
     >;
 
@@ -282,6 +301,7 @@ const make = (
   | UserServiceStore
   | Identifier.IdentifierStore
   | SessionService
+  | RateLimitStore
   | SecureRandom.SecureRandom
   | Digest.Digest
 > =>
@@ -309,6 +329,8 @@ const make = (
     const eviction = yield* evictionStores;
     const sessions = yield* SessionService;
     const crypto = yield* SecureRandom.SecureRandom;
+    const detached = yield* DeliveryScheduler.makeDetachedSend;
+    const recipientSendGate = yield* buildRecipientSendGate(config.recipientSendLimit);
     // Optional, so an app that wires no plugins needs no `Hooks` layer.
     const hooks = yield* Effect.serviceOption(Hooks);
     // Optional: an app without passwords re-authenticates every account by
@@ -343,6 +365,15 @@ const make = (
         if (verifyPassword === undefined) {
           return yield* new Errors.AuthError({
             message: "A PasswordHasher is required to verify the current password",
+          });
+        }
+        // A guess at the password like any sign-in: the lockout, captcha and
+        // rate-limit plugins see it.
+        if (Option.isSome(hooks)) {
+          yield* hooks.value.beforeAuthenticate({
+            method: "email-password",
+            identifier: { type: "user", value: userId },
+            userId,
           });
         }
         if (!(yield* verifyPassword(proof.currentPassword, passwordHash))) {
@@ -391,15 +422,13 @@ const make = (
           yield* hooks.value.beforeClaimEmail({ email: newEmail, flow: "email-change", userId });
         }
 
-        // Uniqueness: reject if another account already owns the address.
-        const existing = yield* Identifier.lookupIdentifier(identifiers, "email", newEmail);
-        if (Option.exists(existing, (held) => held.userId !== userId)) {
-          return yield* new Errors.EmailInUseError({
-            message: "Email already in use",
-            email: newEmail,
-          });
-        }
+        yield* recipientSendGate("change-email", newEmail);
 
+        // The same writes whether or not the address is taken, and the send
+        // off the response path, so neither the answer nor its timing tells
+        // a taken address from a free one. A taken address's token is never
+        // sent, and its confirmation would fail on the claim.
+        const existing = yield* Identifier.lookupIdentifier(identifiers, "email", newEmail);
         const token = yield* generateToken();
         const now = yield* Clock.currentTimeMillis;
         yield* store.create({
@@ -410,8 +439,17 @@ const make = (
           createdAt: now,
           expiresAt: now + changeEmailExpiresIn,
         });
+        if (Option.exists(existing, (held) => held.userId !== userId)) {
+          return yield* new Errors.EmailInUseError({
+            message: "Email already in use",
+            email: newEmail,
+          });
+        }
 
-        yield* config.sendChangeEmailVerification({ user, newEmail, token });
+        yield* detached(
+          "change-email",
+          config.sendChangeEmailVerification({ user, newEmail, token }),
+        );
 
         return { token, expiresAt: now + changeEmailExpiresIn };
       }),

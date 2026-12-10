@@ -782,6 +782,7 @@ describe("KeyValueStores", () => {
       emailOtps: 0,
       emailOtpFailures: 0,
       rateLimits: 0,
+      tokenBuckets: 0,
       googleOneTapNonces: 0,
     };
 
@@ -956,6 +957,7 @@ describe("KeyValueStores", () => {
             remaining: Arr.sort(yield* (yield* KeyValueStoreKeys).list(""), Order.String),
             verificationIndex: yield* kv.get("email-verification:user:u"),
             resetIndex: yield* kv.get("password-reset:user:u"),
+            pendingIndex: yield* kv.get("pending-multi-factor-user:u"),
           };
         }).pipe(
           Effect.provide(
@@ -980,11 +982,12 @@ describe("KeyValueStores", () => {
       });
       expect(result.again).toEqual(nothingPurged);
       // The live record of each of the six stores (a challenge's key is its
-      // bytes in base64), and the two user indexes.
-      expect(result.remaining.length).toBe(8);
+      // bytes in base64), and the three user indexes.
+      expect(result.remaining.length).toBe(9);
       expect(result.remaining.every((key) => !key.includes("stale"))).toBe(true);
       expect(result.verificationIndex).toBe('["verify-live"]');
       expect(result.resetIndex).toBe('["reset-live"]');
+      expect(result.pendingIndex).toBe('["pending-live"]');
     });
 
     it("keeps a rate-limit entry until the TTL it was set with has passed", async () => {
@@ -1141,3 +1144,4 @@ const registerYielding = <E, R>(
 registerYielding(Testing.challengeStoreConformance(), ChallengeStoreKV);
 registerYielding(Testing.emailOtpStoreConformance(), EmailOtpStoreKV);
 registerYielding(Testing.googleOneTapNonceStoreConformance(), GoogleOneTapNonceStoreKV);
+registerYielding(Testing.tokenBucketStoreConformance(), RateLimitStoreKV);

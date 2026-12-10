@@ -72,6 +72,7 @@ import {
   type Team,
   type TeamMember,
 } from "../Organization.ts";
+import { RateLimitStore, type TokenBucketConfig } from "../RateLimit.ts";
 import { SessionStore } from "../SessionStore.ts";
 import { type TrustedDeviceRecord, TrustedDeviceStore } from "../TrustedDevice.ts";
 import type * as Types from "../Types.ts";
@@ -1341,9 +1342,10 @@ const makePending = (userId: string): PendingMultiFactor => ({
  * The `PendingMultiFactorStore` contract: challenges round-trip, a miss is
  * `None`, `recordFailedAttempt` counts each challenge's wrong codes from 1
  * without touching the challenge or another challenge's count, `delete`
- * removes the challenge with its count (a no-op for an unknown token), and
+ * removes the challenge with its count (a no-op for an unknown token),
  * `consume` hands a challenge out once, with its count dropped, to
- * exactly one of concurrent callers.
+ * exactly one of concurrent callers, and `deleteByUserId` removes that user's
+ * challenges only.
  *
  * @since 0.1.0
  * @category suites
@@ -1438,6 +1440,20 @@ export const pendingMultiFactorStoreConformance = <E = never, R = never>(
           );
         }),
     },
+    perUserDeleteCase<
+      PendingMultiFactorStore,
+      typeof PendingMultiFactorStore.Service,
+      PendingMultiFactor,
+      E,
+      R
+    >(PendingMultiFactorStore, {
+      records: "challenge",
+      method: "deleteByUserId",
+      make: makePending,
+      write: (store, pending) => store.create(pending),
+      read: (store, pending) => store.get(pending.token),
+      purge: (store, userId) => store.deleteByUserId(userId),
+    }),
     ...consumeCases<
       PendingMultiFactorStore,
       typeof PendingMultiFactorStore.Service,
@@ -3081,7 +3097,9 @@ const makeEnrolment = (userId: string): MultiFactorRecord => ({
  * id, so `delete(userId)` removes that user's enrolment, and only theirs. And
  * its compare-and-set spends: `useTotpCounter` and `useBackupCode`
  * accept each TOTP step and each backup code once, to exactly one of
- * concurrent callers, and never recreate a record that is gone.
+ * concurrent callers, and never recreate a record that is gone; `confirm`
+ * verifies only an unverified record holding the secret it names, and
+ * `replaceBackupCodes` writes only the codes of a verified one.
  *
  * @since 0.5.0
  * @category suites
@@ -3213,6 +3231,80 @@ export const multiFactorStoreConformance = <E = never, R = never>(
             Option.map(yield* store.get(record.userId), (found) => found.backupCodes),
             [],
           );
+        }),
+    },
+    {
+      name: "confirm verifies only an unverified record that still holds the secret",
+      run: (newUser) =>
+        Effect.gen(function* () {
+          const store = yield* MultiFactorStore;
+          const record = { ...makeEnrolment(yield* newUser()), verified: false };
+          yield* store.upsert(record);
+          yield* expectEqual(
+            "another secret",
+            yield* store.confirm(record.userId, "OTHERSECRET", 7),
+            false,
+          );
+          yield* expectEqual(
+            "confirm",
+            yield* store.confirm(record.userId, record.secret, 7),
+            true,
+          );
+          yield* expectEqual(
+            "the record",
+            Option.map(yield* store.get(record.userId), (found) => [
+              found.verified,
+              found.lastUsedCounter,
+              found.backupCodes,
+            ]),
+            [true, 7, record.backupCodes],
+          );
+          yield* expectEqual(
+            "again, once verified",
+            yield* store.confirm(record.userId, record.secret, 3),
+            false,
+          );
+          yield* expectEqual(
+            "the counter after the refused confirm",
+            Option.map(yield* store.get(record.userId), (found) => found.lastUsedCounter),
+            7,
+          );
+          const absent = yield* newUser();
+          yield* expectEqual("no record", yield* store.confirm(absent, record.secret, 1), false);
+          yield* expectEqual("no record recreated", yield* store.get(absent), null);
+        }),
+    },
+    {
+      name: "replaceBackupCodes writes only the codes, and only of a verified record",
+      run: (newUser) =>
+        Effect.gen(function* () {
+          const store = yield* MultiFactorStore;
+          const record = { ...makeEnrolment(yield* newUser()), lastUsedCounter: 5 };
+          yield* store.upsert(record);
+          const fresh = [digest(), digest(), digest()];
+          yield* expectEqual(
+            "replace",
+            yield* store.replaceBackupCodes(record.userId, fresh),
+            true,
+          );
+          yield* expectEqual(
+            "the record",
+            Option.map(yield* store.get(record.userId), (found) => ({
+              ...found,
+              backupCodes: [...found.backupCodes],
+            })),
+            { ...record, backupCodes: fresh },
+          );
+          const unverified = { ...makeEnrolment(yield* newUser()), verified: false };
+          yield* store.upsert(unverified);
+          yield* expectEqual(
+            "an unverified record",
+            yield* store.replaceBackupCodes(unverified.userId, fresh),
+            false,
+          );
+          const absent = yield* newUser();
+          yield* expectEqual("no record", yield* store.replaceBackupCodes(absent, fresh), false);
+          yield* expectEqual("no record recreated", yield* store.get(absent), null);
         }),
     },
   ]);
@@ -3909,6 +4001,88 @@ export const deviceAuthorizationStoreConformance = <E = never, R = never>(
             "the deleted request",
             yield* store.getByDeviceCode(record.deviceCode),
             null,
+          );
+        }),
+    },
+  ]);
+
+// ---------------------------------------------------------------------------
+// RateLimitStore token buckets
+// ---------------------------------------------------------------------------
+
+const bucket: TokenBucketConfig = { capacity: 3, refillIntervalMs: 60 * 1000 };
+
+/** Take one token from `key` at `offset` ms past the base instant, answering whether it was granted. */
+const takeAt = Effect.fn(function* (key: string, offset: number) {
+  const store = yield* RateLimitStore;
+  const take = yield* store.takeToken(key, bucket, at(offset).getTime());
+  return take.granted;
+});
+
+/**
+ * The `RateLimitStore.takeToken` contract `RateLimiter.takeToken` relies on
+ * (`RateLimit.takeFromBucket`): a new bucket grants `capacity` takes and then
+ * refuses; one token comes back per whole interval and a refusal costs
+ * nothing; a bucket is apart from other keys and from the fixed-window entry
+ * of its own key; and of concurrent takes on one bucket exactly `capacity`
+ * are granted.
+ *
+ * @since 0.13.0
+ * @category suites
+ */
+export const tokenBucketStoreConformance = <E = never, R = never>(
+  options?: ConformanceOptions<E, R>,
+): ConformanceSuite<E, R | RateLimitStore> =>
+  suite<E, R, RateLimitStore>("RateLimitStore token buckets", options, [
+    {
+      name: "a bucket grants its capacity, refills one token an interval and refusals cost nothing",
+      run: () =>
+        Effect.gen(function* () {
+          const key = uuid();
+          const minute = bucket.refillIntervalMs;
+          const burst = yield* Effect.forEach([0, 1, 2, 3, 4], (i) => takeAt(key, i), {
+            concurrency: 1,
+          });
+          yield* expectEqual("a burst on a new bucket", burst, [true, true, true, false, false]);
+          // Two refusals did not push the next token back.
+          yield* expectEqual("one interval after the first take", yield* takeAt(key, minute), true);
+          yield* expectEqual("no second token yet", yield* takeAt(key, minute + 1), false);
+          yield* expectEqual(
+            "a full bucket again, long after",
+            yield* Effect.forEach([0, 1, 2, 3], (i) => takeAt(key, 10 * minute + i), {
+              concurrency: 1,
+            }),
+            [true, true, true, false],
+          );
+        }),
+    },
+    {
+      name: "a bucket is apart from other buckets and from its key's fixed-window entry",
+      run: () =>
+        Effect.gen(function* () {
+          const store = yield* RateLimitStore;
+          const key = uuid();
+          const other = uuid();
+          yield* Effect.forEach([0, 1, 2], (i) => takeAt(key, i), { concurrency: 1 });
+          yield* expectEqual("another bucket", yield* takeAt(other, 3), true);
+          yield* expectEqual("the key's window entry", yield* store.get(key), null);
+          yield* store.increment(key, 60);
+          yield* expectEqual("the bucket, after a window count", yield* takeAt(key, 4), false);
+        }),
+    },
+    {
+      name: "of concurrent takes on one bucket, exactly its capacity are granted",
+      run: () =>
+        Effect.gen(function* () {
+          const key = uuid();
+          const granted = yield* Effect.all(
+            Arr.makeBy(bucket.capacity + 5, () => takeAt(key, 0)),
+            { concurrency: "unbounded" },
+          );
+          yield* expectEqual(
+            "takes granted",
+            Arr.filter(granted, (g) => g).length,
+            bucket.capacity,
           );
         }),
     },

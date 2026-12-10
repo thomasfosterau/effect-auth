@@ -798,6 +798,14 @@ export interface AuthClient {
   readonly sso: {
     /** Register a connection (admin-gated). */
     readonly register: (payload: Http.SsoRegisterPayload) => Promise<Http.SsoProviderView>;
+    /**
+     * Rotate a connection's credentials: an OIDC `clientSecret`, or a SAML
+     * connection's whole `idpCertificates` set (admin-gated).
+     */
+    readonly update: (
+      providerId: string,
+      attributes: Http.SsoUpdateAttributes,
+    ) => Promise<Http.SsoProviderView>;
     /** Remove a connection, so it signs nobody in again (admin-gated). */
     readonly remove: (providerId: string) => Promise<void>;
     /** Resolve the IdP authorization URL to redirect the browser to. */
@@ -1571,6 +1579,12 @@ export const createAuthClient = (options: AuthClientOptions): AuthClient => {
             }),
           },
         }).then((document) => ssoProviderView(document.data)),
+      update: (providerId, attributes) =>
+        jsonApi<DataDocument<WireSsoProvider>>(
+          "PATCH",
+          `/sso-providers/${encodeURIComponent(providerId)}`,
+          { data: { type: "sso-providers", id: providerId, attributes } },
+        ).then((document) => ssoProviderView(document.data)),
       remove: (providerId) =>
         jsonApi<void>("DELETE", `/sso-providers/${encodeURIComponent(providerId)}`),
       signIn: (attributes) =>

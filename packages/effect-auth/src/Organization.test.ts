@@ -46,6 +46,8 @@ import { SessionService } from "./SessionService.ts";
 import { type ApiKey, ApiKeyStore } from "./ApiKey.ts";
 import { provisionedByAttributes } from "./ManagedUser.ts";
 import { UserStore } from "./UserStore.ts";
+import { type ScimConnection, ScimConnectionStore, memoryScimConnectionStore } from "./Scim.ts";
+import { type SsoProvider, SsoProviderStore } from "./Sso.ts";
 
 const organizations = MutableHashMap.empty<string, Organization>();
 const members = MutableHashMap.empty<string, Member>();
@@ -464,6 +466,21 @@ const runServiceWithVerifier = <A, E>(
   ) => Effect.Effect<A, E, OrganizationStore | IdentifierStore | ProofServices>,
 ): Promise<A> =>
   runServiceIn(Context.merge(testContext, Context.make(DomainVerifier, verifier)), config, program);
+/** A SAML connection `id` of `organizationId`. */
+const ssoConnection = (id: string, organizationId: string): SsoProvider => ({
+  id,
+  protocol: "saml",
+  domain: `${id}.test`,
+  entityId: "https://idp.test",
+  ssoUrl: "https://idp.test/sso",
+  idpCertificates: ["PEM"],
+  spEntityId: "https://app.test",
+  acsUrl: "https://app.test/acs",
+  organizationId,
+  userId: "owner-1",
+  createdAt: 0,
+});
+
 /** Empty every in-memory table between tests. */
 const resetStores = (): void => {
   MutableHashMap.clear(organizations);
@@ -2911,6 +2928,55 @@ describe("OrganizationService - domains", () => {
       ),
     );
     expect(Option.getOrUndefined(jit)?.organizationId).toBe(claims.owner.id);
+  });
+
+  it("removes the organization's SSO and SCIM connections when it is deleted", async () => {
+    const ssoRows = MutableHashMap.empty<string, SsoProvider>();
+    const ssoStore: typeof SsoProviderStore.Service = {
+      create: (provider) =>
+        Effect.sync(() => (MutableHashMap.set(ssoRows, provider.id, provider), provider)),
+      getById: (id) => Effect.sync(() => MutableHashMap.get(ssoRows, id)),
+      getByDomain: () => Effect.succeed(Option.none()),
+      list: Effect.sync(() => Arr.fromIterable(MutableHashMap.values(ssoRows))),
+      update: () => Effect.succeed(Option.none()),
+      delete: (id) => Effect.sync(() => void MutableHashMap.remove(ssoRows, id)),
+    };
+    const scimRows = MutableHashMap.empty<string, ScimConnection>();
+
+    await runServiceIn(
+      Context.merge(
+        testContext,
+        Context.make(SsoProviderStore, ssoStore).pipe(
+          Context.add(ScimConnectionStore, memoryScimConnectionStore(scimRows)),
+        ),
+      ),
+      {},
+      (service) =>
+        Effect.gen(function* () {
+          const acme = yield* service.createOrganization("owner-1", { name: "Acme", slug: "acme" });
+          const kept = yield* service.createOrganization("owner-1", { name: "Keep", slug: "keep" });
+          yield* ssoStore.create(ssoConnection("acme-sso", acme.id));
+          yield* ssoStore.create(ssoConnection("keep-sso", kept.id));
+          MutableHashMap.set(scimRows, "acme-scim", {
+            id: "acme-scim",
+            organizationId: acme.id,
+            tokenHash: "a",
+            createdAt: 0,
+          });
+          MutableHashMap.set(scimRows, "keep-scim", {
+            id: "keep-scim",
+            organizationId: kept.id,
+            tokenHash: "k",
+            createdAt: 0,
+          });
+
+          yield* service.deleteOrganization("owner-1", acme.id);
+        }),
+    );
+
+    // No IdP keeps a binding to the deleted id; the other tenant's stay.
+    expect(Arr.fromIterable(MutableHashMap.keys(ssoRows))).toEqual(["keep-sso"]);
+    expect(Arr.fromIterable(MutableHashMap.keys(scimRows))).toEqual(["keep-scim"]);
   });
 
   it("releases the organization's domain claims when it is deleted", async () => {

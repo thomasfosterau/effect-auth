@@ -927,6 +927,13 @@ export const make = (
                   message: "Enter your current password to change your password",
                 });
               }
+              // A guess at the password like any sign-in: the lockout,
+              // captcha and rate-limit plugins see it.
+              yield* hooks.beforeAuthenticate({
+                method: "email-password",
+                identifier: { type: "user", value: input.userId },
+                userId: input.userId,
+              });
               if (!(yield* verifyStoredPassword(input.currentPassword, foundCurrentHash.value))) {
                 return yield* new Errors.InvalidCredentialsError({ message: "Invalid password" });
               }

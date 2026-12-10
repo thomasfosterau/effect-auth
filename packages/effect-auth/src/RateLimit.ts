@@ -32,6 +32,75 @@ export interface RateLimitEntry {
 }
 
 /**
+ * A token bucket: `capacity` tokens, one added every `refillIntervalMs`
+ * until it is full again. Each attempt takes one; an attempt that finds none
+ * is refused, and nothing piles up for later. Unlike a fixed window with a
+ * block, a caller who keeps trying gets one attempt per interval, never a
+ * lockout.
+ *
+ * @since 0.13.0
+ */
+export interface TokenBucketConfig {
+  readonly capacity: number;
+  readonly refillIntervalMs: number;
+}
+
+/**
+ * A bucket as stored: its tokens as of `refilledAt` (epoch milliseconds),
+ * the last instant a token was added, or the bucket was found full.
+ *
+ * @since 0.13.0
+ */
+export interface TokenBucketState {
+  readonly tokens: number;
+  readonly refilledAt: number;
+}
+
+/**
+ * The outcome of taking a token: whether one was granted, and the bucket as
+ * it stands afterwards.
+ *
+ * @since 0.13.0
+ */
+export interface TokenTake {
+  readonly granted: boolean;
+  readonly state: TokenBucketState;
+}
+
+/**
+ * Take one token from `bucket` (`None` is a full bucket) at `now`: the
+ * contract {@link RateLimitStore}'s `takeToken` implements, as a pure
+ * function. Whole intervals since `refilledAt` are added first, up to
+ * `capacity`; `refilledAt` moves on by those intervals, or to `now` when the
+ * bucket is full.
+ *
+ * @since 0.13.0
+ */
+export const takeFromBucket = (
+  bucket: Option.Option<TokenBucketState>,
+  config: TokenBucketConfig,
+  now: number,
+): TokenTake => {
+  const { capacity, refillIntervalMs } = config;
+  const current = Option.getOrElse(bucket, () => ({ tokens: capacity, refilledAt: now }));
+  const refills = Math.max(0, Math.floor((now - current.refilledAt) / refillIntervalMs));
+  const available = Math.min(capacity, current.tokens + refills);
+  const refilledAt = available >= capacity ? now : current.refilledAt + refills * refillIntervalMs;
+  return available >= 1
+    ? { granted: true, state: { tokens: available - 1, refilledAt } }
+    : { granted: false, state: { tokens: 0, refilledAt } };
+};
+
+/**
+ * When `state` is full again (epoch milliseconds): a bucket that has been
+ * full since then is the same as no bucket, so a store may forget it.
+ *
+ * @since 0.13.0
+ */
+export const bucketFullAt = (state: TokenBucketState, config: TokenBucketConfig): number =>
+  state.refilledAt + Math.max(0, config.capacity - state.tokens) * config.refillIntervalMs;
+
+/**
  * Rate limiting implementation
  *
  * Provides fixed-window counter-based rate limiting with configurable
@@ -65,6 +134,21 @@ export class RateLimitStore extends Context.Service<
      */
     readonly increment: (key: string, ttl: number) => Effect.Effect<number, AuthError>;
     readonly delete: (key: string) => Effect.Effect<void, AuthError>;
+    /**
+     * Take one token from the bucket `key` at `now`, in one atomic step, as
+     * {@link takeFromBucket} does over the stored state (no state is a full
+     * bucket), store the bucket it answers and return the take. Concurrent
+     * calls must each see the other's take, or a burst would be granted more
+     * than `capacity`. A bucket lives apart from the fixed-window entry of
+     * the same `key`.
+     *
+     * @since 0.13.0
+     */
+    readonly takeToken: (
+      key: string,
+      config: TokenBucketConfig,
+      now: number,
+    ) => Effect.Effect<TokenTake, AuthError>;
   }
 >()("@effect-auth/RateLimitStore") {}
 
@@ -90,6 +174,17 @@ export class RateLimiter extends Context.Service<
       key: string,
       config: RateLimitConfig,
     ) => Effect.Effect<number, AuthError>;
+
+    /**
+     * Take one token from the token bucket `key`, or fail with
+     * `RateLimitError` whose `retryAfter` is the wait for the next token.
+     *
+     * @since 0.13.0
+     */
+    readonly takeToken: (
+      key: string,
+      config: TokenBucketConfig,
+    ) => Effect.Effect<void, RateLimitError | AuthError>;
   }
 >()("@effect-auth/RateLimiter") {
   /**
@@ -245,6 +340,22 @@ export const make: Effect.Effect<typeof RateLimiter.Service, never, RateLimitSto
 
       return Math.max(0, config.maxRequests - entry.value.count);
     }),
+
+    takeToken: Effect.fn("RateLimiter.takeToken")((key: string, config: TokenBucketConfig) =>
+      Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis;
+        const take = yield* store.takeToken(key, config, now);
+        return yield* take.granted
+          ? Effect.void
+          : Effect.fail(
+              new RateLimitError({
+                message: RATE_LIMIT_EXCEEDED_MESSAGE,
+                key,
+                retryAfter: retryAfter(take.state.refilledAt + config.refillIntervalMs, now),
+              }),
+            );
+      }).pipe(recordRateLimitHit(key)),
+    ),
   }));
 
 /**
