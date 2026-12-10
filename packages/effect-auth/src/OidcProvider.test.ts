@@ -53,6 +53,8 @@ import {
   OidcCodeStore,
   OidcTokenStore,
   OidcConsentStore,
+  OidcClientAssertionStore,
+  memoryOidcClientAssertionStore,
   OidcProviderError,
   OidcRegistrationError,
   mcpProviderPreset,
@@ -76,6 +78,8 @@ import {
 import type { SessionTouch } from "./SessionStore.ts";
 import { runPromiseHttp } from "./testing/HttpClient.ts";
 import { definedKeys } from "./DefinedKeys.ts";
+import { testJwsKeyPair, testSignJws } from "./testing/TestJws.ts";
+import { Base64Url } from "effect/encoding";
 
 const ISSUER = "http://idp.test/api/auth";
 
@@ -1621,6 +1625,8 @@ const makeHttpFixture = (
      * so the services finish building only after `Http.make` returns.
      */
     readonly connectAsynchronously?: boolean;
+    /** Provide an `OidcClientAssertionStore`, turning `private_key_jwt` on. */
+    readonly clientAssertions?: boolean;
   } = {},
 ) => {
   const usersById = MutableHashMap.empty<string, Types.User>();
@@ -1741,6 +1747,9 @@ const makeHttpFixture = (
     // resolveOidcProvider needs the core user store in the ambient context.
     Layer.succeed(UserStore)(userStore),
     Layer.succeed(IdentifierStore)(identifierStore),
+    options.clientAssertions === true
+      ? Layer.succeed(OidcClientAssertionStore)(memoryOidcClientAssertionStore())
+      : Layer.empty,
   );
 
   // Registration is rate limited per client address and needs a RateLimiter,
@@ -2964,8 +2973,106 @@ const RegistrationResponse = Schema.Struct({
   registration_client_uri: Schema.optional(Schema.String),
 });
 
+const jwsSegment = (value: Schema.Json) =>
+  Base64Url.encode(new TextEncoder().encode(encodeJson(value)));
+
+/** A compact ES256 JWS over `claims`, for a `client_assertion`. */
+const es256Assertion = (privateKeyPem: string, claims: Schema.Json): string => {
+  const input = `${jwsSegment({ alg: "ES256", kid: "rp-1" })}.${jwsSegment(claims)}`;
+  const signature = testSignJws("ES256", new TextEncoder().encode(input), privateKeyPem);
+  return `${input}.${Base64Url.encode(signature)}`;
+};
+
 describe("HTTP dynamic client registration (RFC 7591 / 7592)", () => {
   const MCP_REDIRECT = "http://127.0.0.1:33418/callback";
+
+  it("registers a private_key_jwt client with its jwks and takes its form-encoded assertion (RFC 7523)", async () => {
+    const fx = makeHttpFixture({
+      dynamicRegistration: { skipConsent: true },
+      clientAssertions: true,
+    });
+    const userSid = fx.makeSession(fx.seedUser("pkjwt@idp.test"));
+    const key = testJwsKeyPair("ES256");
+    const jwks = { keys: [{ ...key.publicKeyJwk, kid: "rp-1" }] };
+
+    const registered = await fx.handler(
+      post("/register", {
+        redirect_uris: ["https://rp.test/cb"],
+        token_endpoint_auth_method: "private_key_jwt",
+        jwks,
+        scope: "openid",
+      }),
+    );
+    expect(registered.status).toBe(201);
+    const client = await jsonBody(
+      registered,
+      Schema.Struct({ ...RegistrationResponse.fields, jwks: Schema.optional(JsonFields) }),
+    );
+    expect(client.client_secret).toBeUndefined();
+    expect(client.token_endpoint_auth_method).toBe("private_key_jwt");
+    expect(client.jwks).toEqual(jwks);
+
+    const metadata = await jsonBody(
+      await fx.handler(get("/.well-known/oauth-authorization-server")),
+      JsonFields,
+    );
+    expect(metadata["token_endpoint_auth_methods_supported"]).toContain("private_key_jwt");
+    expect(metadata["token_endpoint_auth_signing_alg_values_supported"]).toContain("ES256");
+
+    const pkce = await Effect.runPromise(generatePKCE.pipe(Effect.provide(testCryptoLayer)));
+    const authorize = await fx.handler(
+      get(
+        "/oauth2/authorize",
+        {
+          response_type: "code",
+          client_id: client.client_id,
+          redirect_uri: "https://rp.test/cb",
+          scope: "openid",
+          code_challenge: pkce.codeChallenge,
+          code_challenge_method: "S256",
+        },
+        { sessionId: userSid },
+      ),
+    );
+    const now = Math.floor(DateTime.toEpochMillis(DateTime.nowUnsafe()) / 1000);
+    const assertion = es256Assertion(key.privateKeyPem, {
+      iss: client.client_id,
+      sub: client.client_id,
+      aud: `${ISSUER}/oauth2/token`,
+      exp: now + 60,
+      jti: "assertion-1",
+    });
+    const token = (form: Record<string, string>) =>
+      fx.handler(
+        new Request("http://idp.test/oauth2/token", {
+          method: "POST",
+          headers: {
+            ...FIXTURE_CLIENT_HEADERS,
+            "content-type": "application/x-www-form-urlencoded",
+          },
+          body: new URLSearchParams(form).toString(),
+        }),
+      );
+    const form = {
+      grant_type: "authorization_code",
+      code: searchParam(locationOf(authorize), "code"),
+      redirect_uri: "https://rp.test/cb",
+      code_verifier: pkce.codeVerifier,
+      client_assertion_type: "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+      client_assertion: assertion,
+    };
+    // Without the assertion the key-holding client is not let in as public.
+    const { client_assertion_type: _type, client_assertion: _assertion, ...bareForm } = form;
+    const bare = await token({ ...bareForm, client_id: client.client_id });
+    expect(bare.status).toBe(401);
+    expect((await jsonBody(bare, OAuthErrorBody)).error).toBe("invalid_client");
+    const issued = await token(form);
+    expect(issued.status).toBe(200);
+    expect(issued.headers.get("cache-control")).toBe("no-store");
+    const replayed = await token(form);
+    expect(replayed.status).toBe(401);
+    expect((await jsonBody(replayed, OAuthErrorBody)).error).toBe("invalid_client");
+  });
 
   it("registers an MCP client and runs authorization_code + PKCE S256 to a token", async () => {
     const fx = makeHttpFixture({ dynamicRegistration: { skipConsent: true } });

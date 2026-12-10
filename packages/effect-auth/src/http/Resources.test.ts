@@ -163,6 +163,8 @@ const oidcClientKeys = {
   responseTypes: false,
   scope: false,
   dynamicallyRegistered: false,
+  jwks: false,
+  jwksUri: false,
 } satisfies Record<keyof OidcClient, boolean>;
 
 const ssoProviderKeys = {

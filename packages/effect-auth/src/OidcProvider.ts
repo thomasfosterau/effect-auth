@@ -19,6 +19,8 @@ import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as R from "effect/Record";
 import * as Str from "effect/String";
+import * as MutableHashMap from "effect/MutableHashMap";
+import { HttpClient } from "effect/http";
 import { Digest, SecureRandom } from "effect/crypto";
 import { Base64Url, Hex } from "effect/encoding";
 import { AuthError, type ImpersonationForbiddenError } from "./Errors.ts";
@@ -34,6 +36,10 @@ import { constantTimeHashEqual, hashToken, tokenHasher } from "./TokenHash.ts";
 import { isInGoodStanding } from "./UserStanding.ts";
 import type * as Types from "./Types.ts";
 import { lifetime } from "./Lifetime.ts";
+import { amortizedPrune } from "./AmortizedPrune.ts";
+import { idpUrlPolicy } from "./IdpUrlPolicy.ts";
+import * as ClientAssertion from "./OidcClientAssertion.ts";
+import * as OutboundHttp from "./OutboundHttp.ts";
 
 /** Failure to register a client or process an authorization request. */
 export class OidcProviderError extends Schema.TaggedError<
@@ -102,6 +108,13 @@ export interface OidcClient {
   readonly registrationAccessTokenHash?: string;
   /** RFC 7591 `token_endpoint_auth_method`. `none` marks a public client. */
   readonly tokenEndpointAuthMethod?: OidcTokenEndpointAuthMethod;
+  /**
+   * RFC 7591 `jwks`: the public keys a `private_key_jwt` client signs its
+   * assertions with. At most one of `jwks` and `jwksUri` is set.
+   */
+  readonly jwks?: Types.JsonObject;
+  /** RFC 7591 `jwks_uri`: where a `private_key_jwt` client publishes its keys. */
+  readonly jwksUri?: string;
   /**
    * RFC 7591 `grant_types` the client registered for. When present the token
    * endpoint refuses any other grant with `unauthorized_client`; when absent
@@ -323,6 +336,7 @@ export interface UpdateOidcClientInput {
 export const OIDC_TOKEN_ENDPOINT_AUTH_METHODS = [
   "client_secret_basic",
   "client_secret_post",
+  "private_key_jwt",
   "none",
 ] as const;
 /** How a client authenticates at the token endpoint: one of `OIDC_TOKEN_ENDPOINT_AUTH_METHODS`. */
@@ -337,12 +351,16 @@ export const OIDC_DYNAMIC_RESPONSE_TYPES = ["code"] as const;
 /**
  * RFC 7591 §2 client metadata, camelCase (the HTTP layer decodes the
  * snake_case wire form). Members the provider does not implement
- * (`jwks`, `software_statement`, ...) are ignored rather than rejected.
+ * (`software_statement`, ...) are ignored rather than rejected.
  */
 export interface OidcClientMetadata {
   /** Required. Exact-match redirect URIs; https or loopback http by default. */
   readonly redirectUris: readonly string[];
-  /** Default `client_secret_basic` per RFC 7591 §2; `none` = public client. */
+  /**
+   * Default `client_secret_basic` per RFC 7591 §2; `none` = public client;
+   * `private_key_jwt` (RFC 7523) needs an {@link OidcClientAssertionStore}
+   * and exactly one of `jwks` and `jwksUri`.
+   */
   readonly tokenEndpointAuthMethod?: string;
   /** Default `["authorization_code"]`. */
   readonly grantTypes?: readonly string[];
@@ -351,6 +369,10 @@ export interface OidcClientMetadata {
   readonly clientName?: string;
   /** Space-separated scope list. */
   readonly scope?: string;
+  /** A JWK Set of public signing keys, for `private_key_jwt`. */
+  readonly jwks?: Types.JsonObject;
+  /** An https URL serving the client's JWK Set, for `private_key_jwt`. */
+  readonly jwksUri?: string;
 }
 
 /** {@link OidcClientMetadata} after validation, with every RFC default applied. */
@@ -361,6 +383,10 @@ export interface NormalizedOidcClientMetadata {
   readonly responseTypes: readonly string[];
   readonly clientName: string;
   readonly scope: string;
+  /** Kept only for `private_key_jwt`. */
+  readonly jwks?: Types.JsonObject;
+  /** Kept only for `private_key_jwt`. */
+  readonly jwksUri?: string;
 }
 
 /**
@@ -515,6 +541,10 @@ export interface OidcTokenRequest {
   /** Client credentials from the request body or the Basic Authorization header. */
   readonly clientId?: string;
   readonly clientSecret?: string;
+  /** RFC 7523 §2.2 `client_assertion_type`, for `private_key_jwt`. */
+  readonly clientAssertionType?: string;
+  /** RFC 7523 §2.2 `client_assertion`: a JWT signed with one of the client's keys. */
+  readonly clientAssertion?: string;
   /** Optional down-scoped scope list for the refresh_token grant (RFC 6749 §6). */
   readonly scope?: string;
 }
@@ -529,6 +559,10 @@ export interface OidcRevocationRequest {
   /** Client credentials from the request body or the Basic Authorization header. */
   readonly clientId?: string;
   readonly clientSecret?: string;
+  /** RFC 7523 §2.2 `client_assertion_type`, for `private_key_jwt`. */
+  readonly clientAssertionType?: string;
+  /** RFC 7523 §2.2 `client_assertion`. */
+  readonly clientAssertion?: string;
 }
 
 /** A successful token response (camelCase; the HTTP layer encodes snake_case). */
@@ -551,7 +585,55 @@ export interface TrustedOidcClient {
   readonly redirectUris: readonly string[];
   readonly type?: "web" | "native";
   readonly skipConsent?: boolean;
+  /**
+   * A JWK Set of public signing keys: the client authenticates with
+   * `private_key_jwt` (RFC 7523) instead of a secret. Needs an
+   * {@link OidcClientAssertionStore}; give no `clientSecret` beside it.
+   */
+  readonly jwks?: Types.JsonObject;
 }
+
+/**
+ * The `jti`s of spent `private_key_jwt` client assertions (RFC 7523 §3), each
+ * kept until its assertion expires. Providing it turns `private_key_jwt` on.
+ *
+ * `claim` is insert-if-absent: `true` when the key was not yet recorded,
+ * `false` for a replay. Implement it as one `INSERT ... ON CONFLICT DO
+ * NOTHING` (or a conditional put), never a read followed by a write; a
+ * record past its `expiresAt` counts as absent.
+ */
+export class OidcClientAssertionStore extends Context.Service<
+  OidcClientAssertionStore,
+  {
+    readonly claim: (record: {
+      readonly key: string;
+      /** Epoch milliseconds. */
+      readonly expiresAt: number;
+    }) => Effect.Effect<boolean, AuthError>;
+  }
+>()("@effect-auth/OidcClientAssertionStore") {}
+
+/**
+ * In-memory {@link OidcClientAssertionStore}. Single-process only: behind a
+ * load balancer a replay could land on another instance.
+ */
+export const memoryOidcClientAssertionStore = (): typeof OidcClientAssertionStore.Service => {
+  const records = MutableHashMap.empty<string, number>();
+  const prune = amortizedPrune(records);
+  return {
+    claim: ({ key, expiresAt }) =>
+      Effect.flatMap(Clock.currentTimeMillis, (now) =>
+        Effect.sync(() => {
+          prune((stored) => now > stored);
+          if (Option.exists(MutableHashMap.get(records, key), (stored) => now <= stored)) {
+            return false;
+          }
+          MutableHashMap.set(records, key, expiresAt);
+          return true;
+        }),
+      ),
+  };
+};
 
 /** Configuration for {@link make}. */
 export interface OidcProviderConfig {
@@ -600,7 +682,7 @@ export interface OidcProviderConfig {
 /**
  * Acts as an OpenID Connect identity provider: client registration (including RFC 7591 dynamic registration), the authorization-code flow with PKCE and consent, the token and userinfo endpoints, and discovery metadata.
  *
- * Requires `OidcClientStore`, `OidcCodeStore`, `OidcConsentStore`, `OidcTokenStore`, `JwtService`, `UserStore` and `IdentifierStore`.
+ * Requires `OidcClientStore`, `OidcCodeStore`, `OidcConsentStore`, `OidcTokenStore`, `JwtService`, `UserStore` and `IdentifierStore`. An `OidcClientAssertionStore` turns on `private_key_jwt` client authentication, and an `HttpClient` lets such a client register a `jwks_uri`.
  */
 export class OidcProviderService extends Context.Service<
   OidcProviderService,
@@ -787,6 +869,16 @@ const isTokenEndpointAuthMethod = (method: string): method is OidcTokenEndpointA
   OIDC_TOKEN_ENDPOINT_AUTH_METHODS.some((supported) => supported === method);
 
 const allowRegistration: OidcRegistrationDisposition = { allow: true };
+
+const invalidClient = (description: string) =>
+  new OidcTokenError({ error: "invalid_client", description });
+
+/** The most keys a client may register inline. */
+const MAX_CLIENT_KEYS = 10;
+
+/** A client that authenticates itself: by a secret or by `private_key_jwt`. */
+const isConfidential = (client: OidcClient): boolean =>
+  client.clientSecretHash !== undefined || client.tokenEndpointAuthMethod === "private_key_jwt";
 
 /** `new URL(uri)`, or `None` when the URL constructor throws. */
 const parseUrl: (uri: string) => Option.Option<URL> = Option.liftThrowable(
@@ -986,6 +1078,10 @@ export const make = (
                 metadata: {},
                 createdAt: 0,
                 updatedAt: 0,
+                ...(c.jwks !== undefined && {
+                  jwks: c.jwks,
+                  tokenEndpointAuthMethod: "private_key_jwt" as const,
+                }),
               } satisfies OidcClient,
             ] as const;
           }),
@@ -1002,6 +1098,25 @@ export const make = (
     const jwt = yield* JwtService;
     const crypto = yield* SecureRandom.SecureRandom;
     const digest = yield* Digest.Digest;
+    const assertionStore = yield* Effect.serviceOption(OidcClientAssertionStore);
+    // `jwks_uri` needs a client to fetch it; without one only inline `jwks` registers.
+    const outbound = yield* Effect.serviceOption(HttpClient.HttpClient).pipe(
+      Effect.flatMap(
+        Option.match({
+          onNone: () => Effect.succeedNone,
+          onSome: (client) =>
+            OutboundHttp.resolve(idpUrlPolicy(false)).pipe(
+              Effect.provideService(HttpClient.HttpClient, client),
+              Effect.asSome,
+            ),
+        }),
+      ),
+    );
+    const authMethodsSupported = OIDC_TOKEN_ENDPOINT_AUTH_METHODS.filter(
+      (method) => method !== "private_key_jwt" || Option.isSome(assertionStore),
+    );
+    const tokenEndpoint = `${config.issuer}/oauth2/token`;
+    const revocationEndpoint = `${config.issuer}/oauth2/revoke`;
 
     const randomToken = (): Effect.Effect<string> => randomBase64UrlToken(crypto);
 
@@ -1216,36 +1331,117 @@ export const make = (
         } satisfies OidcTokenResult;
       });
 
+    /** The client's key for an assertion's header, from its `jwks` or its `jwks_uri`. */
+    const assertionKey = (client: OidcClient, header: Types.JsonObject) => {
+      const pick = ClientAssertion.pickKey(header);
+      if (client.jwks !== undefined) {
+        return Effect.succeed(Option.flatMap(ClientAssertion.publicJwkSetKeys(client.jwks), pick));
+      }
+      const jwksUri = client.jwksUri;
+      if (jwksUri === undefined || Option.isNone(outbound)) return Effect.succeedNone;
+      const remote = outbound.value;
+      return remote.keySets.forUrl(jwksUri, ClientAssertion.fetchClientJwks(remote, jwksUri)).pipe(
+        Effect.flatMap((set) => set.key((keys) => Option.getOrUndefined(pick(keys)))),
+        Effect.map(Option.fromUndefinedOr),
+        Effect.mapError(() => invalidClient("Could not read the client's JWK Set")),
+      );
+    };
+
     /**
-     * Authenticate the client for a token request: confidential clients must
-     * present their secret; public clients authenticate via PKCE (checked by
-     * the grant handling).
+     * RFC 7523 §3 `private_key_jwt`: the assertion's signature under one of the
+     * client's keys, its claims, and then its `jti`, spent once.
      */
-    const authenticateClient = (request: Pick<OidcTokenRequest, "clientId" | "clientSecret">) =>
+    const authenticateAssertion = (
+      request: Pick<OidcTokenRequest, "clientId" | "clientAssertionType" | "clientAssertion">,
+    ) =>
       Effect.gen(function* () {
-        if (request.clientId === undefined) {
+        if (Option.isNone(assertionStore)) {
+          return yield* invalidClient("private_key_jwt is not supported");
+        }
+        if (
+          request.clientAssertionType !== ClientAssertion.CLIENT_ASSERTION_TYPE ||
+          request.clientAssertion === undefined
+        ) {
           return yield* new OidcTokenError({
-            error: "invalid_client",
-            description: "Missing client_id",
+            error: "invalid_request",
+            description: `client_assertion_type must be ${ClientAssertion.CLIENT_ASSERTION_TYPE}, with a client_assertion`,
           });
         }
+        const assertion = request.clientAssertion;
+        const read = ClientAssertion.readAssertion(assertion);
+        if (Option.isNone(read)) return yield* invalidClient("Malformed client_assertion");
+        const { header, claims } = read.value;
+        const subject = claims["sub"];
+        const clientId = request.clientId ?? (P.isString(subject) ? subject : undefined);
+        if (clientId === undefined) return yield* invalidClient("Missing client_id");
+        const found = yield* getClient(clientId);
+        if (
+          Option.isNone(found) ||
+          found.value.disabled ||
+          found.value.tokenEndpointAuthMethod !== "private_key_jwt"
+        ) {
+          return yield* invalidClient("Invalid client credentials");
+        }
+        const client = found.value;
+        const key = yield* assertionKey(client, header);
+        if (
+          Option.isNone(key) ||
+          !(yield* ClientAssertion.signatureVerifies(assertion, header, key.value))
+        ) {
+          return yield* invalidClient("Invalid client credentials");
+        }
+        const checked = ClientAssertion.checkClaims(claims, {
+          clientId,
+          audiences: [config.issuer, tokenEndpoint, revocationEndpoint],
+          now: yield* Clock.currentTimeMillis,
+        });
+        if ("failure" in checked) return yield* invalidClient(checked.failure);
+        const fresh = yield* assertionStore.value.claim({
+          key: yield* hashSecret(`client-assertion:${clientId}:${checked.jti}`),
+          expiresAt: checked.expiresAt,
+        });
+        if (!fresh) return yield* invalidClient("client_assertion was already used");
+        return client;
+      });
+
+    /**
+     * Authenticate the client for a token or revocation request: a
+     * `private_key_jwt` client by its assertion, any other confidential client
+     * by its secret; public clients authenticate via PKCE (checked by the
+     * grant handling).
+     */
+    const authenticateClient = (
+      request: Pick<
+        OidcTokenRequest,
+        "clientId" | "clientSecret" | "clientAssertionType" | "clientAssertion"
+      >,
+    ) =>
+      Effect.gen(function* () {
+        if (request.clientAssertion !== undefined || request.clientAssertionType !== undefined) {
+          if (request.clientSecret !== undefined) {
+            return yield* new OidcTokenError({
+              error: "invalid_request",
+              description: "Use one client authentication method",
+            });
+          }
+          return yield* authenticateAssertion(request);
+        }
+        if (request.clientId === undefined) return yield* invalidClient("Missing client_id");
         const foundClient = yield* getClient(request.clientId);
         if (Option.isNone(foundClient) || foundClient.value.disabled) {
-          return yield* new OidcTokenError({
-            error: "invalid_client",
-            description: "Unknown client",
-          });
+          return yield* invalidClient("Unknown client");
         }
         const client = foundClient.value;
+        // A key-holding client never passes as public for want of a secret.
+        if (client.tokenEndpointAuthMethod === "private_key_jwt") {
+          return yield* invalidClient("Invalid client credentials");
+        }
         if (client.clientSecretHash !== undefined) {
           if (
             request.clientSecret === undefined ||
             !(yield* secretEquals(yield* hashSecret(request.clientSecret), client.clientSecretHash))
           ) {
-            return yield* new OidcTokenError({
-              error: "invalid_client",
-              description: "Invalid client credentials",
-            });
+            return yield* invalidClient("Invalid client credentials");
           }
         }
         return client;
@@ -1283,6 +1479,41 @@ export const make = (
       });
 
     /**
+     * A `private_key_jwt` client's keys: exactly one of an inline JWK Set of
+     * public signing keys and a `jwks_uri` the outbound URL policy accepts.
+     */
+    const clientKeySource = (
+      metadata: OidcClientMetadata,
+    ): Effect.Effect<Pick<OidcClient, "jwks" | "jwksUri">, OidcRegistrationError> => {
+      const { jwks, jwksUri } = metadata;
+      if ((jwks === undefined) === (jwksUri === undefined)) {
+        return Effect.fail(
+          invalidMetadata("private_key_jwt needs exactly one of jwks and jwks_uri"),
+        );
+      }
+      if (jwks !== undefined) {
+        return Option.match(ClientAssertion.publicJwkSetKeys(jwks), {
+          onNone: () => Effect.fail(invalidMetadata("jwks must be a JWK Set of public keys")),
+          onSome: (keys) =>
+            keys.length <= MAX_CLIENT_KEYS && Arr.every(keys, ClientAssertion.isSigningKey)
+              ? Effect.succeed({ jwks })
+              : Effect.fail(
+                  invalidMetadata(
+                    `jwks must hold at most ${MAX_CLIENT_KEYS} RS256, ES256 or EdDSA public keys`,
+                  ),
+                ),
+        });
+      }
+      if (jwksUri === undefined || Option.isNone(outbound)) {
+        return Effect.fail(invalidMetadata("jwks_uri is not supported; register jwks instead"));
+      }
+      const refusal = outbound.value.urlPolicy(jwksUri);
+      return refusal === undefined
+        ? Effect.succeed({ jwksUri })
+        : Effect.fail(invalidMetadata(`Unacceptable jwks_uri: ${refusal}`));
+    };
+
+    /**
      * Validate RFC 7591 metadata and fill in the spec defaults. Anything the
      * provider cannot honour is rejected rather than silently narrowed, so a
      * client never believes it registered for a grant it will not receive.
@@ -1311,9 +1542,13 @@ export const make = (
 
         // RFC 7591 §2: omitted `token_endpoint_auth_method` means client_secret_basic.
         const authMethod = metadata.tokenEndpointAuthMethod ?? "client_secret_basic";
-        if (!isTokenEndpointAuthMethod(authMethod)) {
+        if (
+          !isTokenEndpointAuthMethod(authMethod) ||
+          (authMethod === "private_key_jwt" && Option.isNone(assertionStore))
+        ) {
           return yield* invalidMetadata(`Unsupported token_endpoint_auth_method: ${authMethod}`);
         }
+        const keys = authMethod === "private_key_jwt" ? yield* clientKeySource(metadata) : {};
 
         const grantTypes = metadata.grantTypes ?? ["authorization_code"];
         const badGrant = Arr.findFirst(
@@ -1363,6 +1598,7 @@ export const make = (
           responseTypes,
           clientName: metadata.clientName ?? "Dynamic Client",
           scope: scopes.join(" "),
+          ...keys,
         } satisfies NormalizedOidcClientMetadata;
       });
 
@@ -1425,7 +1661,7 @@ export const make = (
     const authorizationServerMetadata = (): Types.JsonObject => ({
       issuer: config.issuer,
       authorization_endpoint: `${config.issuer}/oauth2/authorize`,
-      token_endpoint: `${config.issuer}/oauth2/token`,
+      token_endpoint: tokenEndpoint,
       jwks_uri: `${config.issuer}/.well-known/jwks.json`,
       ...(dynamicRegistration.enabled && {
         registration_endpoint: `${config.issuer}/register`,
@@ -1434,9 +1670,17 @@ export const make = (
       response_types_supported: ["code"],
       response_modes_supported: ["query"],
       grant_types_supported: ["authorization_code", "refresh_token"],
-      token_endpoint_auth_methods_supported: [...OIDC_TOKEN_ENDPOINT_AUTH_METHODS],
-      revocation_endpoint: `${config.issuer}/oauth2/revoke`,
-      revocation_endpoint_auth_methods_supported: [...OIDC_TOKEN_ENDPOINT_AUTH_METHODS],
+      token_endpoint_auth_methods_supported: [...authMethodsSupported],
+      revocation_endpoint: revocationEndpoint,
+      revocation_endpoint_auth_methods_supported: [...authMethodsSupported],
+      ...(Option.isSome(assertionStore) && {
+        token_endpoint_auth_signing_alg_values_supported: [
+          ...ClientAssertion.CLIENT_ASSERTION_ALGORITHMS,
+        ],
+        revocation_endpoint_auth_signing_alg_values_supported: [
+          ...ClientAssertion.CLIENT_ASSERTION_ALGORITHMS,
+        ],
+      }),
       code_challenge_methods_supported: ["S256"],
     });
 
@@ -1452,7 +1696,9 @@ export const make = (
             const disposition = yield* applyRegistrationPolicy(normalized);
 
             const isPublic = normalized.tokenEndpointAuthMethod === "none";
-            const clientSecret = isPublic ? undefined : yield* randomToken();
+            const usesSecret =
+              !isPublic && normalized.tokenEndpointAuthMethod !== "private_key_jwt";
+            const clientSecret = usesSecret ? yield* randomToken() : undefined;
             const registrationAccessToken = yield* randomToken();
             const clientId = yield* randomClientId();
             const now = yield* Clock.currentTimeMillis;
@@ -1476,6 +1722,8 @@ export const make = (
               grantTypes: normalized.grantTypes,
               responseTypes: normalized.responseTypes,
               scope: normalized.scope,
+              ...(normalized.jwks !== undefined && { jwks: normalized.jwks }),
+              ...(normalized.jwksUri !== undefined && { jwksUri: normalized.jwksUri }),
               dynamicallyRegistered: true,
             });
             return {
@@ -1515,8 +1763,11 @@ export const make = (
             description: "token_endpoint_auth_method cannot be changed after registration",
           });
         }
+        const { jwks: _jwks, jwksUri: _jwksUri, ...kept } = existing;
         return yield* clientStore.update({
-          ...existing,
+          ...kept,
+          ...(normalized.jwks !== undefined && { jwks: normalized.jwks }),
+          ...(normalized.jwksUri !== undefined && { jwksUri: normalized.jwksUri }),
           name: normalized.clientName,
           redirectUris: normalized.redirectUris,
           grantTypes: normalized.grantTypes,
@@ -1882,7 +2133,7 @@ export const make = (
                 error: "invalid_grant",
                 description: "PKCE verification failed",
               });
-            } else if (client.clientSecretHash === undefined) {
+            } else if (!isConfidential(client)) {
               // Public client without PKCE: never issue tokens.
               return yield* new OidcTokenError({
                 error: "invalid_grant",

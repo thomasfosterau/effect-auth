@@ -183,6 +183,27 @@ token=<the refresh or access token>
 
 The answer is `200` with an empty body. Revoking either token ends its whole grant family, every access and refresh token issued from the same authorization code, and a refresh in flight is refused too. `token_type_hint` is accepted and ignored. A token the provider does not know, one already revoked, and one issued to another client all answer the same `200` and revoke nothing, so the endpoint never confirms that someone else's token exists (RFC 7009 §2.1 lets a server refuse that last case instead). Client authentication failures are the token endpoint's `invalid_client` `401`, and every answer is `Cache-Control: no-store`.
 
+### Signing with a key instead of a secret (`private_key_jwt`)
+
+A confidential client can authenticate with a key pair rather than a shared secret (RFC 7523, the method RFC 9700 prefers). Provide an `OidcClientAssertionStore`, which turns the method on; `memoryOidcClientAssertionStore()` serves a single instance:
+
+```ts
+OidcProviderService.layer(config).pipe(
+  Layer.provide(Layer.succeed(OidcClientAssertionStore, memoryOidcClientAssertionStore())),
+);
+```
+
+The client then registers with `token_endpoint_auth_method: "private_key_jwt"` and exactly one of `jwks` (at most ten RS256, ES256 or EdDSA public keys) or `jwks_uri`. A `jwks_uri` needs an `HttpClient` where the provider's layer is built; it is fetched through the outbound client (an `https` URL on a public host, the same rule as an SSO IdP's URLs), cached, and refetched for an unknown `kid`. No secret is issued. A first-party client in `trustedClients` takes `jwks` the same way.
+
+At the token and revocation endpoints the client sends, instead of a secret:
+
+```http
+client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer
+&client_assertion=<a JWT signed with one of its keys>
+```
+
+The assertion's `iss` and `sub` are the `client_id`, its `aud` names the issuer or the endpoint, `exp` is at most five minutes away, and `jti` is required: each assertion is accepted once, and a replay is `invalid_client`. Discovery advertises `private_key_jwt` and `token_endpoint_auth_signing_alg_values_supported` only while the store is provided. A `private_key_jwt` client that sends a secret, or nothing, is refused; it never passes as a public client.
+
 ## 4. Guardrails
 
 Open registration means an anonymous caller can create a `client_id`. Three independent controls apply, and they compose:
@@ -229,4 +250,4 @@ Two deliberate deviations from RFC 7592 §3.1: the read response omits `client_s
 
 ## 6. Storage
 
-Dynamic registration writes through the existing `OidcClientStore` — no new store. Clients created this way carry a few extra optional fields (`registrationAccessTokenHash`, `tokenEndpointAuthMethod`, `grantTypes`, `responseTypes`, `scope`, `dynamicallyRegistered`), so a custom store implementation must round-trip them for RFC 7592 and the per-client grant/scope checks to work.
+Dynamic registration writes through the existing `OidcClientStore` — no new store. Clients created this way carry a few extra optional fields (`registrationAccessTokenHash`, `tokenEndpointAuthMethod`, `grantTypes`, `responseTypes`, `scope`, `dynamicallyRegistered`, and `jwks` or `jwksUri` for a `private_key_jwt` client), so a custom store implementation must round-trip them for RFC 7592 and the per-client grant/scope checks to work.

@@ -1202,6 +1202,8 @@ export const OidcTokenPayload = Schema.Struct({
   refresh_token: Schema.optional(TokenInput),
   client_id: Schema.optional(TokenInput),
   client_secret: Schema.optional(TokenInput),
+  client_assertion_type: Schema.optional(TokenInput),
+  client_assertion: Schema.optional(TokenInput),
   scope: Schema.optional(TokenInput),
 });
 export type OidcTokenPayload = typeof OidcTokenPayload.Type;
@@ -1215,6 +1217,8 @@ export const OidcRevocationPayload = Schema.Struct({
   token_type_hint: Schema.optional(TokenInput),
   client_id: Schema.optional(TokenInput),
   client_secret: Schema.optional(TokenInput),
+  client_assertion_type: Schema.optional(TokenInput),
+  client_assertion: Schema.optional(TokenInput),
 });
 export type OidcRevocationPayload = typeof OidcRevocationPayload.Type;
 
@@ -1246,6 +1250,9 @@ export const OidcRegistrationPayload = Schema.Struct({
   response_types: Schema.optional(Schema.Array(Schema.String)),
   client_name: Schema.optional(NameInput),
   scope: Schema.optional(TokenInput),
+  /** A JWK Set of public signing keys, for `private_key_jwt`. */
+  jwks: Schema.optional(Types.JsonObject),
+  jwks_uri: Schema.optional(UrlInput),
 });
 export type OidcRegistrationPayload = typeof OidcRegistrationPayload.Type;
 
@@ -1267,6 +1274,8 @@ export const OidcRegistrationView = Schema.Struct({
   response_types: Schema.Array(Schema.String),
   token_endpoint_auth_method: Schema.String,
   scope: Schema.String,
+  jwks: Schema.optional(Types.JsonObject),
+  jwks_uri: Schema.optional(Schema.String),
   registration_access_token: Schema.optional(Schema.String),
   registration_client_uri: Schema.optional(Schema.String),
 });
