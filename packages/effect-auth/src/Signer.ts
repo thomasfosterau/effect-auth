@@ -5,7 +5,7 @@
  * by a KMS or HSM keeps the private keys there, so they never enter the
  * process (SP 800-53 SC-12).
  *
- * @since 0.1.0
+ * @since 0.13.0
  */
 import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
@@ -23,7 +23,7 @@ import type * as Types from "./Types.ts";
  * will not use, or a signature in the wrong form. An infrastructure fault
  * (the KMS is unreachable) is an `AuthError` instead.
  *
- * @since 0.1.0
+ * @since 0.13.0
  */
 export class SignerError extends Schema.TaggedError<
   SignerError,
@@ -36,7 +36,7 @@ export class SignerError extends Schema.TaggedError<
 /**
  * A key a {@link Signer} holds, by its public half.
  *
- * @since 0.1.0
+ * @since 0.13.0
  */
 export interface SignerKey {
   /** The key id, written as the JWS `kid` and published in the JWKS. */
@@ -58,7 +58,7 @@ export interface SignerKey {
  * keep the private keys out of the process; the library then sees only key
  * ids, public keys and signatures.
  *
- * @since 0.1.0
+ * @since 0.13.0
  */
 export class Signer extends Context.Service<
   Signer,
@@ -93,7 +93,7 @@ export class Signer extends Context.Service<
 /**
  * The JWKS entry for `key`: its public JWK with `kid`, `alg` and `use: "sig"`.
  *
- * @since 0.1.0
+ * @since 0.13.0
  */
 export const publicJwk = (key: SignerKey): Jwk.PublicJwk => ({
   ...key.publicKey,
@@ -109,7 +109,7 @@ const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Json));
  * Sign `payload` as a compact JWS under `key`, through `signer`. The
  * protected header is `{ alg, kid, typ? }`.
  *
- * @since 0.1.0
+ * @since 0.13.0
  */
 export const signCompact = (
   signer: typeof Signer.Service,
@@ -185,7 +185,7 @@ const parseEcdsaDer = (der: Uint8Array, size: number): Option.Option<Uint8Array>
  * PKCS#11 modules return) to the JWS form, `r || s` at the curve's width.
  * Fails with {@link SignerError} on anything that is not one.
  *
- * @since 0.1.0
+ * @since 0.13.0
  */
 export const ecdsaDerToJose = (
   der: Uint8Array,
@@ -206,7 +206,7 @@ export const ecdsaDerToJose = (
  * hands over at startup. Prefer a KMS-backed signer where the key may not
  * leave the module.
  *
- * @since 0.1.0
+ * @since 0.13.0
  */
 export const fromPrivateKeys = (
   keys: ReadonlyArray<{
