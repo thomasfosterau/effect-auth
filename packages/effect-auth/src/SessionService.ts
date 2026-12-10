@@ -1,3 +1,4 @@
+import * as Arr from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -8,7 +9,13 @@ import * as P from "effect/Predicate";
 import { Digest, SecureRandom } from "effect/crypto";
 import * as R from "effect/Record";
 import type * as Types from "./Types.ts";
-import { IMPERSONATOR_SESSION_ATTRIBUTE, SESSION_ISSUANCE_ATTRIBUTES } from "./Types.ts";
+import {
+  AUTHENTICATION_METHODS_ATTRIBUTE,
+  CREDENTIAL_CLASS_ATTRIBUTE,
+  IMPERSONATED_BY_ATTRIBUTE,
+  IMPERSONATOR_SESSION_ATTRIBUTE,
+  SESSION_ISSUANCE_ATTRIBUTES,
+} from "./Types.ts";
 import * as Errors from "./Errors.ts";
 import { Hooks, type HookError } from "./Hooks.ts";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
@@ -17,7 +24,8 @@ import { randomBase64UrlToken } from "./RandomToken.ts";
 import * as Obs from "./Observability.ts";
 import { SessionStore } from "./SessionStore.ts";
 import { UserStore } from "./UserStore.ts";
-import { requireGoodStanding } from "./UserStanding.ts";
+import { requireGoodStanding, requirePermittedMethods } from "./UserStanding.ts";
+import { AccountActivityStore } from "./AccountActivityStore.ts";
 
 /**
  * The first problem with `sessionExpiresIn`, or `undefined` when it is sound:
@@ -72,6 +80,21 @@ const bestEffort = (
     Effect.catch((error) => Effect.logWarning(`[effect-auth] ${what} failed`, error)),
   );
 
+/** The proof methods a session's attributes record (`authenticationMethods`). */
+const recordedMethods = (attributes: Types.Attributes): ReadonlyArray<string> => {
+  const methods = attributes[AUTHENTICATION_METHODS_ATTRIBUTE];
+  return Arr.isArray(methods) ? methods.filter(P.isString) : [];
+};
+
+/**
+ * Whether a session with these attributes is one its user signed in to:
+ * neither a machine session (a device grant's) nor an administrator's
+ * impersonation.
+ */
+const isUserSignIn = (attributes: Types.Attributes): boolean =>
+  attributes[CREDENTIAL_CLASS_ATTRIBUTE] !== "machine" &&
+  !P.isString(attributes[IMPERSONATED_BY_ATTRIBUTE]);
+
 /**
  * Create a SessionService implementation. Dies at layer build when
  * `sessionExpiresIn` is not sound, so a misconfigured app fails to
@@ -94,6 +117,7 @@ export const make = (
     const userStore = yield* UserStore;
     const hooks = yield* Hooks;
     const crypto = yield* SecureRandom.SecureRandom;
+    const activity = yield* Effect.serviceOption(AccountActivityStore);
 
     const generateSessionId = (): Effect.Effect<string> => randomBase64UrlToken(crypto);
 
@@ -106,15 +130,20 @@ export const make = (
               attributes: rawAttributes,
             });
 
+            const attributes = args.attributes ?? {};
             // A banned or SCIM-deactivated user gets no session, whichever
-            // sign-in method asked for it.
+            // sign-in method asked for it; a phishing-resistant-only user
+            // gets one only from a proof that resists phishing.
             const user = yield* userStore.get(args.userId);
-            if (Option.isSome(user)) yield* requireGoodStanding(user.value);
+            const signIn = isUserSignIn(attributes);
+            if (Option.isSome(user)) {
+              yield* requireGoodStanding(user.value);
+              if (signIn) yield* requirePermittedMethods(user.value, recordedMethods(attributes));
+            }
 
             const rawToken = yield* generateSessionId();
             const nowUtc = yield* DateTime.now;
             const now = DateTime.toDateUtc(nowUtc);
-            const attributes = args.attributes ?? {};
             const expiresAt = DateTime.toDateUtc(
               DateTime.mapEpochMillis(nowUtc, (millis) =>
                 capAt(
@@ -134,6 +163,14 @@ export const make = (
             };
 
             yield* sessionStore.create(session);
+            // The idle-account sweep reads the last sign-in; a failed write
+            // must not fail the sign-in it records.
+            if (signIn && Option.isSome(activity)) {
+              yield* bestEffort(
+                activity.value.recordSignIn(args.userId, now),
+                "recording a sign-in",
+              );
+            }
             // The raw token travels beside the record, never as its id.
             const created = yield* hooks.afterCreateSession(session);
             return { session: created, token: rawToken } satisfies Types.IssuedSession;

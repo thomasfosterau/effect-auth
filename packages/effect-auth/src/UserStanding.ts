@@ -27,6 +27,51 @@ export const STANDING_ATTRIBUTES: ReadonlyArray<string> = [
 ];
 
 /**
+ * `User.attributes` key set to `true` on a user who may only authenticate
+ * with a phishing-resistant method (ISM-2011): `SessionService.createSession`
+ * refuses them an interactive session whose proof names no
+ * {@link PHISHING_RESISTANT_METHOD}, and `ReauthenticationService` refuses
+ * them any other step-up. `AdminService.setPhishingResistantOnly` writes it.
+ */
+export const PHISHING_RESISTANT_ONLY_ATTRIBUTE = "phishingResistantOnly";
+
+/**
+ * The proof method a {@link PHISHING_RESISTANT_ONLY_ATTRIBUTE} user may sign
+ * in or step up with: a passkey, whose signature is bound to the origin.
+ */
+const PHISHING_RESISTANT_METHOD = "passkey";
+
+/**
+ * `User.attributes` key holding the instant (epoch milliseconds) by which an
+ * administrator's role must be revalidated (ISM-1647). Past it,
+ * `AdminService.requireAdmin` refuses the administrator until another one
+ * revalidates the grant.
+ */
+export const ROLE_REVALIDATE_BY_ATTRIBUTE = "roleRevalidateBy";
+
+/** Whether `user` may only authenticate with a phishing-resistant method. */
+const isPhishingResistantOnly = (user: Types.User): boolean =>
+  user.attributes[PHISHING_RESISTANT_ONLY_ATTRIBUTE] === true;
+
+/**
+ * Succeed when `user` may authenticate with a proof naming `methods`: always,
+ * unless {@link isPhishingResistantOnly}, when one of `methods` must be
+ * {@link PHISHING_RESISTANT_METHOD}. Otherwise fail with
+ * `PhishingResistantRequiredError`.
+ */
+export const requirePermittedMethods = (
+  user: Types.User,
+  methods: ReadonlyArray<string>,
+): Effect.Effect<void, Errors.PhishingResistantRequiredError> =>
+  !isPhishingResistantOnly(user) || methods.some((method) => method === PHISHING_RESISTANT_METHOD)
+    ? Effect.void
+    : Effect.fail(
+        new Errors.PhishingResistantRequiredError({
+          message: "This account must sign in with a passkey",
+        }),
+      );
+
+/**
  * Whether a user is currently deactivated by SCIM — the inverse of the SCIM
  * `active` attribute.
  *

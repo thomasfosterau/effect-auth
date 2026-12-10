@@ -16,6 +16,8 @@ import * as Layer from "effect/Layer";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
+import * as Order from "effect/Order";
+import * as Result from "effect/Result";
 import type { KeyValueStore } from "effect/persistence";
 import { type AccountToken, AccountManagementStore } from "../AccountManagement.ts";
 import { type ApiKey, ApiKeyStore, applyApiKeyUse } from "../ApiKey.ts";
@@ -67,6 +69,7 @@ import {
 } from "../OidcProvider.ts";
 import { type PhoneOtpPurpose, type PhoneOtpRecord, PhoneOtpStore } from "../PhoneOtp.ts";
 import { SessionStore } from "../SessionStore.ts";
+import { AccountActivityStore, type IdleAccount } from "../AccountActivityStore.ts";
 import { TrustedDeviceStore, type TrustedDeviceRecord } from "../TrustedDevice.ts";
 import type * as Types from "../Types.ts";
 import { UserServiceStore, applyAttributesUpdate, applyProfileUpdate } from "../User.ts";
@@ -292,6 +295,41 @@ export const memorySessionStore = (
         (session) => session.userId === userId,
       ),
     ),
+});
+
+/**
+ * `AccountActivityStore` over a `MutableHashMap` of last sign-ins, reading
+ * the users of `table` for `listIdle` (pass the table the user stores share).
+ *
+ * @since 0.13.0
+ * @category constructors
+ */
+export const memoryAccountActivityStore = (
+  table: MemoryUserTable,
+  signIns: MutableHashMap.MutableHashMap<string, Date> = MutableHashMap.empty(),
+): typeof AccountActivityStore.Service => ({
+  recordSignIn: (userId, at) =>
+    Effect.sync(() => {
+      const kept = MutableHashMap.get(signIns, userId);
+      if (Option.isNone(kept) || kept.value.getTime() < at.getTime()) {
+        MutableHashMap.set(signIns, userId, at);
+      }
+    }),
+  lastSignIn: (userId) => Effect.sync(() => MutableHashMap.get(signIns, userId)),
+  listIdle: ({ before, after, limit }) =>
+    Effect.sync(() =>
+      Arr.sort(
+        Arr.filterMap(Arr.fromIterable(MutableHashMap.values(table.users)), (user) => {
+          const lastSignInAt = MutableHashMap.get(signIns, user.id);
+          const used = Option.getOrElse(lastSignInAt, () => user.createdAt);
+          return (after === undefined || user.id > after) && used.getTime() < before.getTime()
+            ? Result.succeed({ userId: user.id, lastSignInAt })
+            : Result.failVoid;
+        }),
+        Order.mapInput(Order.String, (account: IdleAccount) => account.userId),
+      ).slice(0, limit),
+    ),
+  deleteByUserId: (userId) => Effect.sync(() => void MutableHashMap.remove(signIns, userId)),
 });
 
 /**

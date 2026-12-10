@@ -77,6 +77,7 @@ export {
   type MemoryStores,
   type MemoryUserTable,
   layer as memoryStores,
+  memoryAccountActivityStore,
   memoryAccountManagementStore,
   memoryApiKeyStore,
   memoryCredentialStore,

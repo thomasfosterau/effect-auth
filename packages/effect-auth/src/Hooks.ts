@@ -71,6 +71,7 @@ export type HookError =
   | Errors.RateLimitError
   | Errors.AccountLockedError
   | Errors.UserBannedError
+  | Errors.PhishingResistantRequiredError
   | Errors.CaptchaError
   | Errors.PwnedPasswordError
   | Errors.ConfusableEmailError;

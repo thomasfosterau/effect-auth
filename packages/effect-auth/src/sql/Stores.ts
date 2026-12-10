@@ -335,6 +335,74 @@ export const makeSessionStore: Effect.Effect<
   } satisfies typeof Auth.SessionStore.SessionStore.Service;
 });
 
+interface IdleAccountRow {
+  readonly user_id: string;
+  readonly last_sign_in_at: number | null;
+}
+
+/**
+ * `Auth.AccountActivityStore.AccountActivityStore` over the
+ * `auth_account_activity` table, read beside `auth_users`; requires
+ * `SqlClient`. `recordSignIn` is one upsert that keeps the later instant.
+ */
+export const makeAccountActivityStore: Effect.Effect<
+  typeof Auth.AccountActivityStore.AccountActivityStore.Service,
+  never,
+  SqlClient.SqlClient
+> = SqlClient.SqlClient.useSync((sql) => ({
+  recordSignIn: (userId, at) =>
+    asVoid(
+      "accountActivity.recordSignIn",
+      sql`INSERT INTO auth_account_activity (user_id, last_sign_in_at) VALUES (${userId}, ${dateToMs(at)})
+          ON CONFLICT (user_id) DO UPDATE SET last_sign_in_at = CASE
+            WHEN excluded.last_sign_in_at > auth_account_activity.last_sign_in_at
+            THEN excluded.last_sign_in_at
+            ELSE auth_account_activity.last_sign_in_at END`,
+    ),
+  lastSignIn: (userId) =>
+    firstRow(
+      "accountActivity.lastSignIn",
+      sql<{
+        readonly last_sign_in_at: number;
+      }>`SELECT last_sign_in_at FROM auth_account_activity WHERE user_id = ${userId}`,
+    ).pipe(
+      Effect.flatMap(
+        decodeRow((row) => msToDate(row.last_sign_in_at, "accountActivity.lastSignIn")),
+      ),
+    ),
+  listIdle: ({ before, after, limit }) =>
+    allRows(
+      "accountActivity.listIdle",
+      sql<IdleAccountRow>`SELECT u.id AS user_id, a.last_sign_in_at
+          FROM auth_users u LEFT JOIN auth_account_activity a ON a.user_id = u.id
+          WHERE COALESCE(a.last_sign_in_at, u.created_at) < ${dateToMs(before)}
+            AND u.id > ${after ?? ""}
+          ORDER BY u.id
+          LIMIT ${limit}`,
+    ).pipe(
+      Effect.flatMap((rows) =>
+        Effect.forEach(
+          rows,
+          (row) =>
+            Effect.map(
+              Effect.transposeOption(
+                Option.map(Option.fromNullishOr(row.last_sign_in_at), (ms) =>
+                  msToDate(ms, "accountActivity.listIdle"),
+                ),
+              ),
+              (lastSignInAt) => ({ userId: row.user_id, lastSignInAt }),
+            ),
+          { concurrency: 1 },
+        ),
+      ),
+    ),
+  deleteByUserId: (userId) =>
+    asVoid(
+      "accountActivity.deleteByUserId",
+      sql`DELETE FROM auth_account_activity WHERE user_id = ${userId}`,
+    ),
+}));
+
 /** `Auth.UserStore.UserStore` over the `auth_users` table; requires `SqlClient`. */
 export const makeUserStore: Effect.Effect<
   typeof Auth.UserStore.UserStore.Service,
@@ -3168,6 +3236,13 @@ export const makeAdminUserStore: Effect.Effect<
 // Layers
 // ---------------------------------------------------------------------------
 
+/** Provides `Auth.AccountActivityStore.AccountActivityStore` from {@link makeAccountActivityStore}; requires `SqlClient`. */
+export const AccountActivityStoreLayer: Layer.Layer<
+  Auth.AccountActivityStore.AccountActivityStore,
+  never,
+  SqlClient.SqlClient
+> = Layer.effect(Auth.AccountActivityStore.AccountActivityStore, makeAccountActivityStore);
+
 /** Provides `Auth.SessionStore.SessionStore` from {@link makeSessionStore}; requires `SqlClient`. */
 export const SessionStoreLayer: Layer.Layer<
   Auth.SessionStore.SessionStore,
@@ -3371,7 +3446,8 @@ export const layer: Layer.Layer<
   | Auth.Plugins.AccountLockoutStore
   | Auth.ApiKey.ApiKeyStore
   | Auth.Admin.AdminUserStore
-  | Auth.Organization.OrganizationStore,
+  | Auth.Organization.OrganizationStore
+  | Auth.AccountActivityStore.AccountActivityStore,
   never,
   SqlClient.SqlClient
 > = Layer.mergeAll(
@@ -3399,4 +3475,5 @@ export const layer: Layer.Layer<
   ApiKeyStoreLayer,
   AdminUserStoreLayer,
   OrganizationStoreLayer,
+  AccountActivityStoreLayer,
 );

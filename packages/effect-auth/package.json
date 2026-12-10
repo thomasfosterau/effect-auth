@@ -301,6 +301,14 @@
       "types": "./dist/SessionStore.d.ts",
       "import": "./dist/SessionStore.js"
     },
+    "./AccountActivityStore": {
+      "types": "./dist/AccountActivityStore.d.ts",
+      "import": "./dist/AccountActivityStore.js"
+    },
+    "./AccountHygiene": {
+      "types": "./dist/AccountHygiene.d.ts",
+      "import": "./dist/AccountHygiene.js"
+    },
     "./Sso": {
       "types": "./dist/Sso.d.ts",
       "import": "./dist/Sso.js"

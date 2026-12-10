@@ -43,6 +43,8 @@ export * as Normalize from "./Normalize.ts";
 export * as SessionService from "./SessionService.ts";
 /** The session store contract. */
 export * as SessionStore from "./SessionStore.ts";
+export * as AccountActivityStore from "./AccountActivityStore.ts";
+export * as AccountHygiene from "./AccountHygiene.ts";
 /** The user store contract. */
 export * as UserStore from "./UserStore.ts";
 /** Trusted devices that skip the second factor. */
