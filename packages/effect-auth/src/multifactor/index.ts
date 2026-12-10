@@ -38,6 +38,8 @@ export {
   applyCredentialUse,
   counterAdvances,
   type WebAuthnConfig,
+  type AuthenticatorPolicy,
+  type CredentialProtectionExtension,
   type AttestationConveyancePreference,
   WebAuthnConfigError,
   type PublicKeyCredentialParameter,

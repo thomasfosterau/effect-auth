@@ -734,6 +734,11 @@ export class AuthenticatorData {
     readonly backupState: boolean,
     readonly signatureCounter: number,
     readonly credential: AttestedCredential | null,
+    /**
+     * The authenticator extension outputs (ED, bit 7), keyed by extension
+     * identifier, such as `credProtect`. `None` when the flag is clear.
+     */
+    readonly extensions: Option.Option<CBORMap> = Option.none(),
   ) {}
 
   /**
@@ -750,10 +755,13 @@ export class AuthenticatorData {
 const view = (data: Uint8Array): DataView =>
   new DataView(data.buffer, data.byteOffset, data.byteLength);
 
-/** The attested credential data that starts at byte 37 (WebAuthn §6.5.2). */
+/**
+ * The attested credential data that starts at byte 37 (WebAuthn §6.5.2), and
+ * the offset just past it.
+ */
 const attestedCredentialData = (
   encoded: Uint8Array,
-): Result.Result<AttestedCredential, AuthenticatorDataParseError> => {
+): Result.Result<readonly [AttestedCredential, number], AuthenticatorDataParseError> => {
   if (encoded.byteLength < 37 + 18) {
     return authenticatorDataFailure("Invalid credential data");
   }
@@ -765,9 +773,28 @@ const attestedCredentialData = (
   const id = encoded.slice(55, 55 + credentialIdLength);
   return Result.mapBoth(decodeCOSEPublicKey(encoded.slice(55 + credentialIdLength)), {
     onFailure: () => AuthenticatorDataParseError.withDetail("Failed to parse public key"),
-    onSuccess: ([publicKey]) => ({ authenticatorAAGUID, id, publicKey }),
+    onSuccess: ([publicKey, size]) =>
+      [{ authenticatorAAGUID, id, publicKey }, 55 + credentialIdLength + size] as const,
   });
 };
+
+/**
+ * The extension outputs from `offset` to the end, which must be exactly one
+ * CBOR map with text keys (WebAuthn §6.1, ED); nothing may follow them.
+ */
+const extensionOutputs = (
+  encoded: Uint8Array,
+  offset: number,
+): Result.Result<CBORMap, AuthenticatorDataParseError> =>
+  Result.flatMap(
+    Result.mapError(decodeCBORNoLeftoverBytes(encoded.slice(offset)), () =>
+      AuthenticatorDataParseError.withDetail("Invalid extension data"),
+    ),
+    (decoded) =>
+      decoded instanceof Map && Arr.every([...decoded.keys()], P.isString)
+        ? Result.succeed(decoded)
+        : authenticatorDataFailure("Invalid extension data"),
+  );
 
 /** Parse the authenticator data blob returned by an authenticator. */
 export const parseAuthenticatorData = (
@@ -776,22 +803,29 @@ export const parseAuthenticatorData = (
   if (encoded.byteLength < 37) return authenticatorDataFailure("Insufficient bytes");
   const flags = view(encoded).getUint8(32);
   const includesAttestedCredentialData = ((flags >> 6) & 0x01) === 1;
-  const credential = includesAttestedCredentialData
-    ? Result.map(attestedCredentialData(encoded), (attested): AttestedCredential | null => attested)
-    : Result.succeed(null);
-  return Result.map(
-    credential,
-    (attested) =>
-      new AuthenticatorData(
-        encoded.slice(0, 32),
-        (flags & 0x01) === 1,
-        ((flags >> 2) & 0x01) === 1,
-        ((flags >> 3) & 0x01) === 1,
-        ((flags >> 4) & 0x01) === 1,
-        view(encoded).getUint32(33),
-        attested,
-      ),
-  );
+  const includesExtensionData = ((flags >> 7) & 0x01) === 1;
+  return Result.gen(function* () {
+    const [attested, end] = includesAttestedCredentialData
+      ? yield* attestedCredentialData(encoded)
+      : ([null, 37] as const);
+    const extensions = includesExtensionData
+      ? Option.some(yield* extensionOutputs(encoded, end))
+      : Option.none<CBORMap>();
+    // Nothing may follow what the flags announce.
+    if (!includesExtensionData && end !== encoded.byteLength) {
+      return yield* authenticatorDataFailure(`${encoded.byteLength - end} leftover bytes`);
+    }
+    return new AuthenticatorData(
+      encoded.slice(0, 32),
+      (flags & 0x01) === 1,
+      ((flags >> 2) & 0x01) === 1,
+      ((flags >> 3) & 0x01) === 1,
+      ((flags >> 4) & 0x01) === 1,
+      view(encoded).getUint32(33),
+      attested,
+      extensions,
+    );
+  });
 };
 
 // ---------------------------------------------------------------------------

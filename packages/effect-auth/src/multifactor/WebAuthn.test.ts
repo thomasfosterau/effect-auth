@@ -2280,3 +2280,190 @@ describe("WebAuthn passkey defaults", () => {
     expect(MutableHashMap.size(mockCredentialStore.credentials)).toBe(0);
   });
 });
+
+const ED = 0x80;
+const extensionMap = (name: string) => new Uint8Array(cborMap([[cborText(name), cborUint(2)]]));
+
+/** An attestation object whose authenticator data carries `extensions`. */
+const attestationWithExtensions = async (
+  cose: number[],
+  credentialId: Uint8Array,
+  extensions: Uint8Array,
+) => {
+  const authData = concatBytes(
+    await getRpIdHash(),
+    new Uint8Array([UP | UV | AT | ED]),
+    new Uint8Array([0, 0, 0, 0]),
+    new Uint8Array(16),
+    new Uint8Array([(credentialId.length >> 8) & 0xff, credentialId.length & 0xff]),
+    credentialId,
+    new Uint8Array(cose),
+    extensions,
+  );
+  return new Uint8Array(
+    cborMap([
+      [cborText("fmt"), cborText("none")],
+      [cborText("attStmt"), cborMap([])],
+      [cborText("authData"), cborBytes(authData)],
+    ]),
+  );
+};
+
+const registerWith = (
+  attestationObj: Uint8Array,
+  credentialId: Uint8Array,
+  overrides: Partial<WebAuthnConfig> = {},
+) =>
+  withService(
+    (service) =>
+      Effect.gen(function* () {
+        const reg = yield* service.generateRegistrationChallenge(testUser);
+        return yield* Effect.result(
+          service.verifyRegistration(testUser.id, reg.challenge, {
+            credentialId,
+            attestationObject: attestationObj,
+            clientDataJSON: clientDataJSON("webauthn.create", reg.challenge),
+          }),
+        );
+      }),
+    overrides,
+  );
+
+describe("WebAuthn extension outputs and authenticator policy", () => {
+  beforeEach(() => {
+    MutableHashMap.clear(mockChallengeStore.challenges);
+    MutableHashMap.clear(mockCredentialStore.credentials);
+  });
+
+  it("registers a passkey that answers credProtect", async () => {
+    const { cose } = await buildKey(-7);
+    const credentialId = globalThis.crypto.getRandomValues(new Uint8Array(20));
+    const attestationObj = await attestationWithExtensions(
+      cose,
+      credentialId,
+      extensionMap("credProtect"),
+    );
+    expect(Result.isSuccess(await registerWith(attestationObj, credentialId))).toBe(true);
+  });
+
+  it("refuses a registration carrying an extension output it did not ask for", async () => {
+    const { cose } = await buildKey(-7);
+    const credentialId = globalThis.crypto.getRandomValues(new Uint8Array(20));
+    const attestationObj = await attestationWithExtensions(
+      cose,
+      credentialId,
+      extensionMap("hmac-secret"),
+    );
+    const result = await registerWith(attestationObj, credentialId);
+    assert(Result.isFailure(result));
+    expect(result.failure.message).toBe("Unrequested authenticator extension output: hmac-secret");
+    expect(MutableHashMap.size(mockCredentialStore.credentials)).toBe(0);
+  });
+
+  it("refuses an assertion carrying any extension output", async () => {
+    const { privateKey, credentialId } = await register(UP | UV | AT);
+    const result = await withService((service) =>
+      Effect.gen(function* () {
+        const login = yield* service.generateAuthenticationChallenge();
+        const response = yield* assertion(privateKey, credentialId, login.challenge, {
+          flags: UP | UV | ED,
+        });
+        // Append the extension map after the counter, then sign over it.
+        const authenticatorData = concatBytes(
+          response.authenticatorData,
+          extensionMap("credProtect"),
+        );
+        const signed = yield* Effect.tryPromise({
+          try: () => signAssertion(-7, privateKey, authenticatorData, response.clientDataJSON),
+          catch: (cause) => new SignAssertionError({ cause }),
+        }).pipe(Effect.orDie);
+        return yield* Effect.result(
+          service.verifyAuthentication(login.challenge, {
+            ...response,
+            authenticatorData,
+            signature: signed,
+          }),
+        );
+      }),
+    );
+    assert(Result.isFailure(result));
+    expect(result.failure.message).toBe("Unrequested authenticator extension output: credProtect");
+  });
+
+  it("refuses a synced passkey under allowBackupEligible: false, at registration and sign-in", async () => {
+    const { cose } = await buildKey(-7);
+    const credentialId = globalThis.crypto.getRandomValues(new Uint8Array(20));
+    const attestationObj = await attestationObject(cose, credentialId, UP | UV | BE | AT);
+    const policy = { authenticatorPolicy: { allowBackupEligible: false } };
+    const refused = await registerWith(attestationObj, credentialId, policy);
+    assert(Result.isFailure(refused));
+    expect(refused.failure.message).toBe("Synced passkeys are not accepted");
+
+    // A synced passkey registered before the policy is shut out too.
+    const { privateKey, credentialId: syncedId } = await register(UP | UV | BE | AT);
+    const syncedSignIn = await withService(
+      (service) =>
+        Effect.gen(function* () {
+          const login = yield* service.generateAuthenticationChallenge();
+          const response = yield* assertion(privateKey, syncedId, login.challenge, {
+            flags: UP | UV | BE,
+          });
+          return yield* Effect.result(service.verifyAuthentication(login.challenge, response));
+        }),
+      policy,
+    );
+    assert(Result.isFailure(syncedSignIn));
+    expect(syncedSignIn.failure.message).toBe("Synced passkeys are not accepted");
+
+    // A device-bound one still registers.
+    const bound = await buildKey(-7);
+    const boundId = globalThis.crypto.getRandomValues(new Uint8Array(20));
+    const boundObj = await attestationObject(bound.cose, boundId, UP | UV | AT);
+    expect(Result.isSuccess(await registerWith(boundObj, boundId, policy))).toBe(true);
+  });
+
+  const MODEL = "abababab-abab-abab-abab-abababababab";
+  const ZERO_AAGUID = "00000000-0000-0000-0000-000000000000";
+  const modelAaguid = new Uint8Array(16).fill(0xab);
+
+  it.for([
+    ["admits a listed AAGUID", { allowedAaguids: [MODEL] }, true],
+    ["refuses an AAGUID off the allow-list", { allowedAaguids: [ZERO_AAGUID] }, false],
+    ["refuses a denied AAGUID", { deniedAaguids: [MODEL] }, false],
+    ["denies over allows", { allowedAaguids: [MODEL], deniedAaguids: [MODEL] }, false],
+  ] as const)("%s", async ([, authenticatorPolicy, admitted]) => {
+    const { cose } = await buildKey(-7);
+    const credentialId = globalThis.crypto.getRandomValues(new Uint8Array(20));
+    const attestationObj = await attestationObject(cose, credentialId, UP | UV | AT, modelAaguid);
+    const result = await registerWith(attestationObj, credentialId, { authenticatorPolicy });
+    expect(Result.isFailure(result) ? result.failure.message : "admitted").toBe(
+      admitted ? "admitted" : "This authenticator is not accepted",
+    );
+  });
+
+  it("refuses a passkey stored without an AAGUID under an allow-list", async () => {
+    const { privateKey, credentialId, registration } = await register(UP | UV | AT);
+    const legacy = Struct.omit(registration.credential, ["aaguid"]);
+    MutableHashMap.set(mockCredentialStore.credentials, legacy.id, legacy);
+    const result = await withService(
+      (service) => signInWithCounter(service, privateKey, credentialId, 1),
+      { authenticatorPolicy: { allowedAaguids: [ZERO_AAGUID] } },
+    );
+    assert(Result.isFailure(result));
+    expect(result.failure.message).toBe("This authenticator is not accepted");
+  });
+
+  it("dies at build for an AAGUID that is not a lowercase hyphenated UUID", async () => {
+    const exit = await Effect.runPromiseExit(
+      Effect.provide(
+        WebAuthn.make({
+          ...config,
+          authenticatorPolicy: { deniedAaguids: ["ABABABAB-ABAB-ABAB-ABAB-ABABABABABAB"] },
+        }),
+        dependencies,
+      ),
+    );
+    assert(Exit.isFailure(exit));
+    expect(Cause.squash(exit.cause)).toBeInstanceOf(WebAuthn.WebAuthnConfigError);
+  });
+});
