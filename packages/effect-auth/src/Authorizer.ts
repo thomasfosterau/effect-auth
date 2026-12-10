@@ -151,6 +151,8 @@ const conditionRefs = (condition: Condition.Condition): ReadonlyArray<Entity.Ent
     Compare: ({ left, right }) => [...operandRefs(left), ...operandRefs(right)],
     In: ({ left, right }) => [...operandRefs(left), ...operandRefs(right)],
     Contains: ({ collection, value }) => [...operandRefs(collection), ...operandRefs(value)],
+    ContainsAll: ({ collection, values }) => [...operandRefs(collection), ...operandRefs(values)],
+    ContainsAny: ({ collection, values }) => [...operandRefs(collection), ...operandRefs(values)],
     Has: (): ReadonlyArray<Entity.EntityRef> => [],
   });
 

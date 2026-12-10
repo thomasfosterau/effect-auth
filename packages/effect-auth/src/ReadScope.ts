@@ -171,13 +171,33 @@ export interface InSet {
 }
 
 /**
+ * Holds when the array `attribute` is present and, by `op`:
+ *
+ * - `containsAll`: holds every scalar of `values`;
+ * - `containsAny`: holds at least one of them;
+ * - `within`: holds nothing that is not among them (its elements are a
+ *   subset of `values`; an empty array is within anything).
+ *
+ * Elements compare as {@link Eq} does: an element equal to a scalar's value.
+ *
+ * @since 0.13.0
+ * @category models
+ */
+export interface ArrayOp {
+  readonly _tag: "ArrayOp";
+  readonly op: "containsAll" | "containsAny" | "within";
+  readonly attribute: string;
+  readonly values: ReadonlyArray<Scalar>;
+}
+
+/**
  * A two-valued boolean expression over one resource's attributes, comparing
  * them only with {@link Scalar}s and named sets.
  *
  * @since 0.1.0
  * @category models
  */
-export type Predicate = And | Or | Not | Eq | Compare | IsNull | InSet;
+export type Predicate = And | Or | Not | Eq | Compare | IsNull | InSet | ArrayOp;
 
 // ---------------------------------------------------------------------------
 // Read scope
@@ -292,6 +312,7 @@ const setsOf = (predicate: Predicate): ReadonlyArray<string> =>
     Compare: () => [],
     IsNull: () => [],
     InSet: ({ set }) => [set],
+    ArrayOp: () => [],
   });
 
 /**
@@ -311,6 +332,7 @@ export const attributes = (predicate: Predicate): ReadonlyArray<string> => {
       Compare: ({ attribute }) => [attribute],
       IsNull: ({ attribute }) => [attribute],
       InSet: ({ attribute }) => [attribute],
+      ArrayOp: ({ attribute }) => [attribute],
     });
   return Arr.dedupe(Arr.sort(read(predicate), Order.String));
 };
@@ -327,14 +349,26 @@ const toScope = (expr: Expr): ReadScope =>
 // ---------------------------------------------------------------------------
 
 /**
+ * What one element of an array attribute holds: a {@link ScalarKind}, or
+ * `{ entity: type }` for entity references of one type, bound as their ids.
+ *
+ * @since 0.13.0
+ * @category models
+ */
+export type ElementKind = ScalarKind | { readonly entity: string };
+
+/**
  * What a resource attribute holds, as the compiler needs to know it: one of
- * the {@link ScalarKind}s, or `{ entity: type }` for an attribute whose value
- * is an entity reference of one type, bound as that entity's id (text).
+ * the {@link ScalarKind}s, `{ entity: type }` for an attribute whose value is
+ * an entity reference of one type, bound as that entity's id (text), or
+ * `{ array: element }` for an array of such values (a set of compartments or
+ * caveats), which `contains`, `containsAll` and `containsAny` compile over
+ * as {@link ArrayOp}s.
  *
  * @since 0.1.0
  * @category models
  */
-export type AttributeKind = ScalarKind | { readonly entity: string };
+export type AttributeKind = ElementKind | { readonly array: ElementKind };
 
 /**
  * A context fact that is a set membership rather than a value: while
@@ -429,9 +463,8 @@ const member = (fact: SetFact): Predicate => ({
   set: fact.set,
 });
 
-/** The atom "`name` is present and equals `value`", or `false` when no value of `kind` can. */
-const equalsAtom = (name: string, kind: AttributeKind, value: Entity.AttributeValue): Expr => {
-  const atom = (scalar: Scalar): Expr => ({ _tag: "Eq", attribute: name, value: scalar });
+/** The scalar a value of `kind` binds as, or `null` when `value` is no value of `kind`. */
+const scalarOf = (kind: ElementKind, value: Entity.AttributeValue): Scalar | null => {
   if (!P.isString(kind)) {
     // An empty id or type names no entity, so it equals no row,
     // as in the kernel.
@@ -439,19 +472,35 @@ const equalsAtom = (name: string, kind: AttributeKind, value: Entity.AttributeVa
       Entity.isEntityValue(value) &&
       value.__entity.type === kind.entity &&
       Entity.namesEntity(value.__entity)
-      ? atom(text(value.__entity.id))
-      : false;
+      ? text(value.__entity.id)
+      : null;
   }
   return Match.value(kind).pipe(
-    Match.when("Text", () => (P.isString(value) ? atom(text(value)) : false)),
-    Match.when("Boolean", () => (P.isBoolean(value) ? atom(boolean(value)) : false)),
+    Match.when("Text", () => (P.isString(value) ? text(value) : null)),
+    Match.when("Boolean", () => (P.isBoolean(value) ? boolean(value) : null)),
     Match.when("Integer", () =>
-      P.isNumber(value) && Number.isInteger(value) ? atom(integer(value)) : false,
+      P.isNumber(value) && Number.isInteger(value) ? integer(value) : null,
     ),
-    Match.when("Double", () => (P.isNumber(value) ? atom(double(value)) : false)),
-    Match.when("Instant", () => (P.isNumber(value) ? atom(instant(value)) : false)),
+    Match.when("Double", () => (P.isNumber(value) ? double(value) : null)),
+    Match.when("Instant", () => (P.isNumber(value) ? instant(value) : null)),
     Match.exhaustive,
   );
+};
+
+const isValueArray = (
+  value: Entity.AttributeValue,
+): value is ReadonlyArray<Entity.AttributeValue> => Array.isArray(value);
+
+const isRowArray = (value: Row[string]): value is ReadonlyArray<string | number | boolean> =>
+  Array.isArray(value);
+
+const isArrayKind = (kind: AttributeKind): kind is { readonly array: ElementKind } =>
+  P.isObject(kind) && P.hasProperty(kind, "array");
+
+/** The atom "`name` is present and equals `value`", or `false` when no value of `kind` can. */
+const equalsAtom = (name: string, kind: ElementKind, value: Entity.AttributeValue): Expr => {
+  const scalar = scalarOf(kind, value);
+  return scalar === null ? false : { _tag: "Eq", attribute: name, value: scalar };
 };
 
 const numericScalar = (kind: AttributeKind, value: number): Scalar | null =>
@@ -522,6 +571,7 @@ const equalsRow = (row: Operand, value: Entity.AttributeValue): Partial => {
         : constant(false);
   }
   if (!P.isTagged(row, "Attribute")) return unsupported("internal: not a row operand");
+  if (isArrayKind(row.kind)) return unsupported(`equality on the array resource.${row.name}`);
   const atom = equalsAtom(row.name, row.kind, value);
   return decided({
     t: atom,
@@ -564,6 +614,64 @@ const binary = (
   return unsupported("a comparison between two row values");
 };
 
+/** True, false and error over a row attribute whose present value satisfies `atom`. */
+const presentAtom = (name: string, atom: Expr): Partial =>
+  decided({
+    t: conjunction([present(name), atom]),
+    f: conjunction([present(name), negation(atom)]),
+    e: isNull(name),
+  });
+
+/** The row array `row` tested against known values by `op`; `known` must be an array. */
+const arrayOpRow = (row: Operand, op: ArrayOp["op"], known: Entity.AttributeValue): Partial => {
+  // A set fact is a boolean and a scalar attribute is no array: either errors.
+  if (!P.isTagged(row, "Attribute") || !isArrayKind(row.kind)) return errored;
+  if (!isValueArray(known)) return errored;
+  const element = row.kind.array;
+  const scalars = Arr.map(known, (value) => scalarOf(element, value));
+  const bound = Arr.filter(scalars, (scalar): scalar is Scalar => scalar !== null);
+  // A value no element of the row can equal: `containsAll` cannot hold, and
+  // `containsAny` and `within` simply never match it.
+  if (op === "containsAll" && bound.length < scalars.length) return presentAtom(row.name, false);
+  const atom: Predicate = { _tag: "ArrayOp", op, attribute: row.name, values: bound };
+  return presentAtom(row.name, atom);
+};
+
+/** `contains(collection, value)` with one side bound to a row. */
+const containsRow = (collection: Operand, value: Operand): Partial => {
+  const failed = failing(collection, value);
+  if (failed !== null) return failed;
+  if (P.isTagged(value, "Known")) return arrayOpRow(collection, "containsAll", [value.value]);
+  if (!P.isTagged(collection, "Known")) return unsupported("a containment between two row values");
+  // A known array and a row scalar: the row equals one of its elements.
+  if (!isValueArray(collection.value)) return errored;
+  if (!P.isTagged(value, "Attribute") || isArrayKind(value.kind)) {
+    return unsupported("`contains` of a row array or set fact");
+  }
+  const { name, kind } = value;
+  return presentAtom(
+    name,
+    disjunction(Arr.map(collection.value, (item) => equalsAtom(name, kind, item))),
+  );
+};
+
+/** `containsAll` / `containsAny` with one side bound to a row. */
+const setOpRow = (
+  op: "containsAll" | "containsAny",
+  collection: Operand,
+  values: Operand,
+): Partial => {
+  const failed = failing(collection, values);
+  if (failed !== null) return failed;
+  if (P.isTagged(values, "Known")) return arrayOpRow(collection, op, values.value);
+  if (P.isTagged(collection, "Known")) {
+    // The row's values against a known collection: "all of the row's are in
+    // it" is the row within it; overlap is symmetric.
+    return arrayOpRow(values, op === "containsAll" ? "within" : "containsAny", collection.value);
+  }
+  return unsupported("a containment between two row values");
+};
+
 /** Whether a condition reads anything of the row (a resource attribute or a set fact). */
 const readsRow = (binding: Binding, condition: Condition.Condition): boolean => {
   const operandReads = (operand: Condition.Operand): boolean =>
@@ -581,6 +689,8 @@ const readsRow = (binding: Binding, condition: Condition.Condition): boolean => 
     Eq: ({ left, right }) => operandReads(left) || operandReads(right),
     Compare: ({ left, right }) => operandReads(left) || operandReads(right),
     Contains: ({ collection, value }) => operandReads(collection) || operandReads(value),
+    ContainsAll: ({ collection, values }) => operandReads(collection) || operandReads(values),
+    ContainsAny: ({ collection, values }) => operandReads(collection) || operandReads(values),
     In: ({ left, right }) => operandReads(left) || operandReads(right),
     Has: ({ of, path }) =>
       of === "resource" ||
@@ -650,7 +760,12 @@ const partial = (env: Env, condition: Condition.Condition): Partial => {
       binary(resolveOperand(env, left), resolveOperand(env, right), (row, value, rowOnLeft) =>
         compareRow(row, rowOnLeft ? op : flip(op), value),
       ),
-    Contains: () => unsupported("array `contains` over a row value"),
+    Contains: ({ collection, value }) =>
+      containsRow(resolveOperand(env, collection), resolveOperand(env, value)),
+    ContainsAll: ({ collection, values }) =>
+      setOpRow("containsAll", resolveOperand(env, collection), resolveOperand(env, values)),
+    ContainsAny: ({ collection, values }) =>
+      setOpRow("containsAny", resolveOperand(env, collection), resolveOperand(env, values)),
     In: () => unsupported("entity-hierarchy `in` over a row value"),
     Has: ({ of, path }): Partial => {
       const [head, ...rest] = path;
@@ -772,14 +887,19 @@ export const compile = (
 // ---------------------------------------------------------------------------
 
 /**
- * One row's attribute values, as a renderer binds them: a scalar's value, or
- * `null` / `undefined` for an absent attribute. An entity-valued attribute
- * holds the entity's id.
+ * One row's attribute values, as a renderer binds them: a scalar's value, an
+ * array of them for an array attribute, or `null` / `undefined` for an absent
+ * attribute. An entity-valued attribute (or element) holds the entity's id.
  *
  * @since 0.1.0
  * @category models
  */
-export type Row = Readonly<Record<string, string | number | boolean | null | undefined>>;
+export type Row = Readonly<
+  Record<
+    string,
+    string | number | boolean | ReadonlyArray<string | number | boolean> | null | undefined
+  >
+>;
 
 const holds = (
   predicate: Predicate,
@@ -792,6 +912,16 @@ const holds = (
     Not: ({ predicate: inner }) => !holds(inner, row, inSet),
     IsNull: ({ attribute }) => row[attribute] === null || row[attribute] === undefined,
     Eq: ({ attribute, value }) => row[attribute] === value.value,
+    ArrayOp: ({ op, attribute, values }) => {
+      const actual = row[attribute];
+      if (!isRowArray(actual)) return false;
+      const wanted = Arr.map(values, (scalar) => scalar.value);
+      return op === "containsAll"
+        ? wanted.every((value) => actual.includes(value))
+        : op === "containsAny"
+          ? wanted.some((value) => actual.includes(value))
+          : actual.every((element) => wanted.includes(element));
+    },
     Compare: ({ op, attribute, value }) => {
       const actual = row[attribute];
       if (!P.isNumber(actual) || !P.isNumber(value.value)) return false;
@@ -805,7 +935,7 @@ const holds = (
     },
     InSet: ({ attribute, set }) => {
       const actual = row[attribute];
-      return actual !== null && actual !== undefined && inSet(set, actual);
+      return actual !== null && actual !== undefined && !isRowArray(actual) && inSet(set, actual);
     },
   });
 
@@ -846,6 +976,7 @@ export const withoutSets = (scope: ReadScope, isAvailable: (set: string) => bool
       Eq: (atom): Expr => atom,
       Compare: (atom): Expr => atom,
       IsNull: (atom): Expr => atom,
+      ArrayOp: (atom): Expr => atom,
       InSet: (atom): Expr => (isAvailable(atom.set) ? atom : !positive),
     });
   return P.isTagged(scope, "Filter") ? toScope(narrow(scope.predicate, true)) : scope;

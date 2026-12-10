@@ -108,7 +108,9 @@ const principalOf = (viewer: CorpusViewer | null): Entity.Entity =>
 /** The entity type a binding gives the owner column. */
 const ownerTypeOf = (scoped: ReadScope.Binding): string => {
   const kind = scoped.attributes["owner"];
-  return kind !== undefined && !P.isString(kind) ? kind.entity : guards.principalType;
+  return kind !== undefined && !P.isString(kind) && "entity" in kind
+    ? kind.entity
+    : guards.principalType;
 };
 
 /** A row's present columns as entity attributes: a NULL column is an absent attribute. */
@@ -231,6 +233,11 @@ const literalTexts = (predicate: ReadScope.Predicate): ReadonlyArray<string> =>
     Compare: ({ value }) => (P.isString(value.value) ? [value.value] : []),
     IsNull: () => [],
     InSet: () => [],
+    ArrayOp: ({ values }) =>
+      Arr.filter(
+        Arr.map(values, (scalar) => scalar.value),
+        P.isString,
+      ),
   });
 
 describe("ReadScope.compile", () => {
@@ -359,6 +366,57 @@ describe("ReadScope.compile", () => {
       { id: "u-member", role: "user" },
     );
     expect(compiled._tag).toBe("Exact");
+  });
+});
+
+describe("ReadScope.compile over array attributes", () => {
+  const arrays: ReadScope.Binding = {
+    resourceType: "Doc",
+    attributes: {
+      tags: { array: "Text" },
+      owners: { array: { entity: "User" } },
+      level: "Integer",
+    },
+  };
+  const viewer = Entity.entity(Entity.ref("User", "u-1"), { attributes: { tags: ["a", "b"] } });
+  const compileOne = (when: Condition.Condition) =>
+    ReadScope.compile([Policy.permit({ id: "p", resource: Policy.isType("Doc"), when })], arrays, {
+      principal: viewer.ref,
+      action: Entity.ref("Action", "read"),
+      slice: Entity.slice([viewer]),
+    });
+  const tags = Condition.attr("resource", "tags");
+
+  it("compiles contains over a row array to containsAll of one value", () => {
+    const compiled = compileOne(Condition.contains(tags, Condition.lit("a")));
+    assert(P.isTagged(compiled, "Exact") && P.isTagged(compiled.scope, "Filter"));
+    expect(ReadScope.matches(compiled.scope, { tags: ["a", "z"] })).toBe(true);
+    expect(ReadScope.matches(compiled.scope, { tags: ["z"] })).toBe(false);
+    expect(ReadScope.matches(compiled.scope, { tags: null })).toBe(false);
+  });
+
+  it("binds entity elements as their ids, and only of the bound type", () => {
+    const owners = Condition.attr("resource", "owners");
+    const own = compileOne(Condition.contains(owners, Condition.principal));
+    assert(P.isTagged(own, "Exact"));
+    expect(ReadScope.matches(own.scope, { owners: ["u-1"] })).toBe(true);
+    const other = compileOne(
+      Condition.contains(owners, Condition.entityLit(Entity.ref("Group", "u-1"))),
+    );
+    assert(P.isTagged(other, "Exact"));
+    expect(ReadScope.matches(other.scope, { owners: ["u-1"] })).toBe(false);
+  });
+
+  it("refuses what a predicate cannot say, and errors where the kernel would", () => {
+    const both = compileOne(Condition.containsAll(tags, tags));
+    expect(both._tag).toBe("Inexact");
+    const equality = compileOne(Condition.eq(tags, Condition.lit(["a"])));
+    expect(equality._tag).toBe("Inexact");
+    // A scalar where an array belongs errors on every row: a permit grants nothing.
+    const scalar = compileOne(
+      Condition.contains(Condition.attr("resource", "level"), Condition.lit(1)),
+    );
+    expect(scalar).toEqual({ _tag: "Exact", scope: ReadScope.deny });
   });
 });
 
