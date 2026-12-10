@@ -298,6 +298,27 @@ describe("rotation", () => {
     expect(Exit.isFailure(empty)).toBe(true);
   });
 
+  it("takes the secrets from an effect run at layer build, held to the same checks", async () => {
+    const fetched = RootSecret.layerEffect(
+      Effect.succeed({ secret: Redacted.make(rotated), previous: [testRootSecret] }),
+    );
+    const sealed = await seal("totp-secret", "JBSWY3DPEHPK3PXP", "user-1");
+    expect(
+      await runUnder(
+        fetched,
+        Effect.flatMap(sealerFor("totp-secret"), (sealer) => sealer.open(sealed, "user-1")),
+      ),
+    ).toBe("JBSWY3DPEHPK3PXP");
+    const weak = await Effect.runPromiseExit(
+      Effect.provide(
+        RootSecret.use(Effect.succeed),
+        RootSecret.layerEffect(Effect.succeed({ secret: "x".repeat(64) })),
+      ),
+    );
+    assert(Exit.isFailure(weak));
+    expect(String(weak.cause)).toMatch(/AUTH_SECRET/);
+  });
+
   it("opens a value sealed under a previous secret, and seals only under the current one", async () => {
     const sealed = await seal("totp-secret", "JBSWY3DPEHPK3PXP", "user-1");
     const openUnder = (
