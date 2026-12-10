@@ -55,6 +55,15 @@ const sessionConfigProblem = (
   return undefined;
 };
 
+const DAY_MILLIS = 24 * 60 * 60 * 1000;
+
+/**
+ * The refresh write throttle: `updateAge` when set, else half the idle period
+ * capped at one day, so an active session is written at most daily.
+ */
+const refreshUpdateAge = (config: Types.SessionConfig["sessionExpiresIn"]): number =>
+  config.updateAge ?? Math.min(config.idlePeriod / 2, DAY_MILLIS);
+
 /** The first problem with `maxSessionsPerUser`, or `undefined` when it is sound. */
 const sessionLimitProblem = (
   limit: Types.SessionConfig["maxSessionsPerUser"],
@@ -374,12 +383,12 @@ export const make = (
           };
 
           // Throttle store writes: skip the refresh when the session was
-          // refreshed within the last `updateAge` ms (default: always write).
+          // refreshed within the last `updateAge` ms.
           // `touch` moves only the two expiry columns, so a concurrent
           // attribute write is never undone, and never recreates a session
           // revoked since the read: its `None` is a revoked session. A failed
           // write is logged and the request goes on with the refreshed copy.
-          const updateAge = config.sessionExpiresIn.updateAge ?? 0;
+          const updateAge = refreshUpdateAge(config.sessionExpiresIn);
           const timeSinceUpdate = now.getTime() - session.lastActivityAt.getTime();
           const stored =
             timeSinceUpdate < updateAge

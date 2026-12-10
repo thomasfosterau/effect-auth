@@ -29,7 +29,8 @@ import {
 /**
  * The {@link sessionServiceLayer} default: a session lives at most 24 hours
  * (`activePeriod`) and is rejected after 1 hour without activity
- * (`idlePeriod`); the refresh write is not throttled (`updateAge` unset).
+ * (`idlePeriod`); the refresh write is throttled to once every 30 minutes
+ * (the `updateAge` default, half the idle period).
  *
  * @since 0.1.0
  * @category constants
