@@ -15,8 +15,10 @@ import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as R from "effect/Record";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
+import { Base64 } from "effect/encoding";
 import { type AccountToken, AccountManagementStore } from "../AccountManagement.ts";
 import * as ApiKey from "../ApiKey.ts";
 import {
@@ -42,6 +44,11 @@ import {
   type WebAuthnChallenge,
   type WebAuthnCredential,
 } from "../multifactor/WebAuthn.ts";
+import {
+  type OtpSecondFactorRecord,
+  OtpSecondFactorStore,
+} from "../multifactor/OtpSecondFactor.ts";
+import { GoogleOneTapNonceStore } from "../GoogleOneTap.ts";
 import { type OAuthAccount, OAuthAccountStore } from "../oauth/OAuthAccount.ts";
 import { MagicLinkStore, type MagicLinkToken } from "../MagicLink.ts";
 import { type OneTimeTokenRecord, OneTimeTokenStore } from "../OneTimeToken.ts";
@@ -1334,9 +1341,10 @@ const challengeView = (found: Option.Option<WebAuthnChallenge> | WebAuthnChallen
  * bytes, its ceremony, its expiry and its user (absent for a discoverable
  * authentication challenge), a miss is `None`, `create` under bytes already
  * stored replaces that challenge (ceremony and user included), and `delete`
- * removes it (a no-op for unknown bytes). The ceremony is what keeps an
- * authentication challenge from being redeemed as a registration, so a
- * store that drops or defaults it fails here.
+ * removes it (a no-op for unknown bytes), and `consume` hands a challenge out
+ * once, with its ceremony, to exactly one of concurrent callers. The ceremony
+ * is what keeps an authentication challenge from being redeemed as a
+ * registration, so a store that drops or defaults it fails here.
  *
  * @since 0.3.0
  * @category suites
@@ -1436,6 +1444,137 @@ export const challengeStoreConformance = <E = never, R = never>(
           );
         }),
     },
+    ...consumeCases<ChallengeStore, typeof ChallengeStore.Service, WebAuthnChallenge, E, R>(
+      ChallengeStore,
+      {
+        record: "challenge",
+        make: (userId) => ({
+          challenge: challengeBytes(),
+          ceremony: "authentication",
+          expiresAt: at(60_000).getTime(),
+          userId,
+        }),
+        write: (store, challenge) => store.create(challenge),
+        read: (store, challenge) => store.get(challenge.challenge),
+        key: (challenge) => Base64.encode(challenge.challenge),
+        consume: (store, key) =>
+          store.consume(Result.getOrElse(Base64.decode(key), () => new Uint8Array(0))),
+      },
+    ),
+  ]);
+
+// ---------------------------------------------------------------------------
+// OtpSecondFactorStore
+// ---------------------------------------------------------------------------
+
+const makeOtpSecondFactor = (userId: string): OtpSecondFactorRecord => ({
+  pendingToken: digest(),
+  userId,
+  otpHash: digest(),
+  attempts: 0,
+  createdAt: at().getTime(),
+  expiresAt: at(5 * 60 * 1000).getTime(),
+});
+
+/**
+ * The `OtpSecondFactorStore` contract: a challenge round-trips, a miss is
+ * `None`, `incrementAttempts` gives each of concurrent callers its own count,
+ * and `consume` hands a challenge out once, to exactly one of concurrent
+ * callers.
+ *
+ * @since 0.13.0
+ * @category suites
+ */
+export const otpSecondFactorStoreConformance = <E = never, R = never>(
+  options?: ConformanceOptions<E, R>,
+): ConformanceSuite<E, R | OtpSecondFactorStore> =>
+  suite<E, R, OtpSecondFactorStore>("OtpSecondFactorStore", options, [
+    {
+      name: "create returns the challenge, get reads it back, and an unknown token is null",
+      run: (newUser) =>
+        Effect.gen(function* () {
+          const store = yield* OtpSecondFactorStore;
+          const record = makeOtpSecondFactor(yield* newUser());
+          yield* expectEqual("create", yield* store.create(record), record);
+          yield* expectEqual("get", yield* store.get(record.pendingToken), record);
+          yield* expectEqual("get of an unknown token", yield* store.get(digest()), null);
+        }),
+    },
+    {
+      name: "concurrent incrementAttempts calls on one challenge each get their own count",
+      run: (newUser) =>
+        Effect.gen(function* () {
+          const store = yield* OtpSecondFactorStore;
+          const record = makeOtpSecondFactor(yield* newUser());
+          yield* store.create(record);
+          const counts = yield* Effect.all(
+            Arr.makeBy(attemptRacers, () => store.incrementAttempts(record.pendingToken)),
+            { concurrency: "unbounded" },
+          );
+          yield* expectEqual(
+            "the counts, sorted",
+            Arr.sort(counts.map(Option.getOrElse(() => 0)), Order.Number),
+            Arr.makeBy(attemptRacers, (i) => i + 1),
+          );
+        }),
+    },
+    ...consumeCases<
+      OtpSecondFactorStore,
+      typeof OtpSecondFactorStore.Service,
+      OtpSecondFactorRecord,
+      E,
+      R
+    >(OtpSecondFactorStore, {
+      record: "challenge",
+      make: makeOtpSecondFactor,
+      write: (store, record) => store.create(record),
+      read: (store, record) => store.get(record.pendingToken),
+      key: (record) => record.pendingToken,
+      consume: (store, token) => store.consume(token),
+    }),
+  ]);
+
+// ---------------------------------------------------------------------------
+// GoogleOneTapNonceStore
+// ---------------------------------------------------------------------------
+
+/** A stored nonce: its digest and its entry. */
+interface StoredNonce {
+  readonly nonceHash: string;
+  readonly expiresAt: number;
+}
+
+/**
+ * The `GoogleOneTapNonceStore` contract: `consume` hands a nonce's entry out
+ * once and removes it, a spent or unknown digest is `None`, and of concurrent
+ * callers passing one digest exactly one receives it.
+ *
+ * @since 0.13.0
+ * @category suites
+ */
+export const googleOneTapNonceStoreConformance = <E = never, R = never>(
+  options?: ConformanceOptions<E, R>,
+): ConformanceSuite<E, R | GoogleOneTapNonceStore> =>
+  suite<E, R, GoogleOneTapNonceStore>("GoogleOneTapNonceStore", options, [
+    ...consumeCases<
+      GoogleOneTapNonceStore,
+      typeof GoogleOneTapNonceStore.Service,
+      StoredNonce,
+      E,
+      R
+    >(GoogleOneTapNonceStore, {
+      record: "nonce",
+      make: () => ({ nonceHash: digest(), expiresAt: at(60_000).getTime() }),
+      write: (store, nonce) => store.create(nonce.nonceHash, nonce.expiresAt),
+      // The contract has no read: a second consume is the read.
+      read: () => Effect.succeedNone,
+      key: (nonce) => nonce.nonceHash,
+      consume: (store, nonceHash) =>
+        Effect.map(
+          store.consume(nonceHash),
+          Option.map((entry) => ({ nonceHash, expiresAt: entry.expiresAt })),
+        ),
+    }),
   ]);
 
 // ---------------------------------------------------------------------------
@@ -2178,6 +2317,7 @@ const codeStoreSuite = <P, A extends CodeRecord, S, E, R>(
     readonly purposes: readonly [P, P];
     readonly newAddress: () => string;
     readonly makeRecord: (address: string, purpose: P) => A;
+    readonly addressOf: (record: A) => string;
   },
 ): ConformanceSuite<E, R | S> => {
   const [purpose, other] = spec.purposes;
@@ -2323,12 +2463,21 @@ const codeStoreSuite = <P, A extends CodeRecord, S, E, R>(
           );
         }),
     },
+    ...consumeCases<S, CodeStoreMethods<P, A>, A, E, R>(spec.store, {
+      record: "code",
+      make: () => spec.makeRecord(spec.newAddress(), purpose),
+      write: (store, record) => store.upsert(record),
+      read: (store, record) => store.get(spec.addressOf(record), purpose),
+      key: spec.addressOf,
+      consume: (store, address) => store.consume(address, purpose),
+    }),
   ]);
 };
 
 /**
  * The `EmailOtpStore` contract: one record per email and purpose (`upsert`
- * replaces it, `incrementAttempts` counts from 1, `delete` removes it, a miss
+ * replaces it, `incrementAttempts` counts from 1, `delete` removes it,
+ * `consume` hands it out once, to exactly one of concurrent callers, a miss
  * is `None`), and a failure budget per pair that counts wrong codes
  * from 1 at the time given, outlives every write to the pair's record, and is
  * forgotten only by `clearFailures`.
@@ -2344,6 +2493,7 @@ export const emailOtpStoreConformance = <E = never, R = never>(
     purposes: ["sign-in", "forget-password"],
     newAddress: () => `${uuid()}@example.com`,
     makeRecord: (address, purpose) => ({ email: address, purpose, ...codeFields() }),
+    addressOf: (record) => record.email,
   });
 
 /**
@@ -2361,6 +2511,7 @@ export const phoneOtpStoreConformance = <E = never, R = never>(
     purposes: ["sign-in", "phone-verification"],
     newAddress: () => `+${uuid()}`,
     makeRecord: (phoneNumber, purpose) => ({ phoneNumber, purpose, ...codeFields() }),
+    addressOf: (record) => record.phoneNumber,
   });
 // ---------------------------------------------------------------------------
 // Single-use consumes
@@ -2387,7 +2538,7 @@ const consumeRacers = 8;
  * record back once and removes it, answers `None` for a spent or unknown key,
  * and of concurrent callers passing one key exactly one receives the record.
  */
-const consumeCases = <I, S, A, E, R>(store: Context.Key<I, S>, spec: SingleUse<S, A>) => [
+const consumeCases = <I, S, A, E, R>(store: Effect.Effect<S, never, I>, spec: SingleUse<S, A>) => [
   {
     name: `consume returns the ${spec.record} once and removes it, and is null for an unknown ${spec.record}`,
     run: (newUser: () => Effect.Effect<string, E, R>) =>

@@ -719,6 +719,27 @@ export const makeChallengeStore: Effect.Effect<
       ),
     delete: (challenge) =>
       withTx("challenge.delete", remove("challenge.delete", toBase64(challenge))),
+    // The ceremony row's `DELETE ... RETURNING` is the spend: of concurrent
+    // consumers one gets it, and a challenge without it reads as missing.
+    consume: (challenge) =>
+      withTx(
+        "challenge.consume",
+        Effect.gen(function* () {
+          const encoded = toBase64(challenge);
+          const ceremony = yield* firstRow(
+            "challenge.consume",
+            sql<{ readonly ceremony: string }>`DELETE FROM auth_webauthn_challenge_ceremonies
+              WHERE challenge = ${encoded} RETURNING ceremony`,
+          );
+          const row = yield* firstRow(
+            "challenge.consume",
+            sql<Omit<ChallengeRow, "ceremony">>`DELETE FROM auth_webauthn_challenges
+              WHERE challenge = ${encoded} RETURNING challenge, expires_at, user_id`,
+          );
+          if (Option.isNone(ceremony) || Option.isNone(row)) return Option.none();
+          return yield* rowToChallenge({ ...row.value, ceremony: ceremony.value.ceremony });
+        }),
+      ),
   } satisfies typeof Auth.MultiFactor.ChallengeStore.Service;
 });
 
@@ -831,6 +852,33 @@ export const makeCredentialStore: Effect.Effect<
             yield* writeFlags("credential.update", credential);
           }
           return credential;
+        }),
+      ),
+    // The counter's compare-and-set is one `UPDATE ... WHERE ... RETURNING`
+    // (the condition is `counterAdvances`); the flags follow only when it
+    // landed, keeping the stored AAGUID.
+    recordAuthentication: (credentialId, use) =>
+      withTx(
+        "credential.recordAuthentication",
+        Effect.gen(function* () {
+          const updated = yield* allRows(
+            "credential.recordAuthentication",
+            sql<{ readonly id: string }>`UPDATE auth_webauthn_credentials
+                  SET counter = ${use.counter}
+                  WHERE id = ${credentialId}
+                    AND (counter < ${use.counter} OR (counter = 0 AND ${use.counter} = 0))
+                  RETURNING id`,
+          );
+          if (!Arr.isReadonlyArrayNonEmpty(updated)) return Option.none();
+          yield* asVoid(
+            "credential.recordAuthentication",
+            sql`INSERT INTO auth_webauthn_credential_flags (credential_id, backup_eligible, backup_state, aaguid)
+                  VALUES (${credentialId}, ${optionalFlag(use.backupEligible)}, ${optionalFlag(use.backupState)}, NULL)
+                  ON CONFLICT (credential_id) DO UPDATE SET
+                    backup_eligible = excluded.backup_eligible,
+                    backup_state = excluded.backup_state`,
+          );
+          return yield* getById(credentialId, "credential.recordAuthentication");
         }),
       ),
     // The credential row goes first: a delete interrupted between the
@@ -1309,6 +1357,20 @@ export const makeEmailOtpStore: Effect.Effect<
       asVoid(
         "emailOtp.delete",
         sql`DELETE FROM auth_email_otps WHERE email = ${email} AND purpose = ${purpose}`,
+      ),
+    // One `DELETE ... RETURNING`.
+    consume: (email, purpose) =>
+      firstRow(
+        "emailOtp.consume",
+        sql<EmailOtpRow>`DELETE FROM auth_email_otps
+          WHERE email = ${email} AND purpose = ${purpose} RETURNING *`,
+      ).pipe(
+        Effect.flatMap((row) =>
+          Option.match(row, {
+            onNone: () => Effect.succeedNone,
+            onSome: (found) => Effect.map(rowToEmailOtp(found, "emailOtp.consume"), Option.some),
+          }),
+        ),
       ),
     incrementAttempts: (email, purpose) =>
       Effect.gen(function* () {

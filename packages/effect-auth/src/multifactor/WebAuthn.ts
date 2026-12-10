@@ -291,6 +291,39 @@ export const SUPPORTED_COSE_ALGORITHMS = [
   coseAlgorithmEdDSA,
 ] as const;
 
+/** What a passkey sign-in writes to its credential: the new counter and the backup flags. */
+export interface WebAuthnCredentialUse {
+  readonly counter: number;
+  readonly backupEligible: boolean;
+  readonly backupState: boolean;
+}
+
+/**
+ * Whether a sign-in reporting `next` may follow a credential stored with
+ * `stored`: the counter must grow, unless both are 0 (an authenticator that
+ * keeps no counter, WebAuthn §6.1.1).
+ */
+export const counterAdvances = (stored: number, next: number): boolean =>
+  stored < next || (stored === 0 && next === 0);
+
+/**
+ * `credential` after the sign-in `use`, or `None` when its counter does not
+ * advance: the `CredentialStore.recordAuthentication` contract as a pure
+ * function.
+ */
+export const applyCredentialUse = (
+  credential: WebAuthnCredential,
+  use: WebAuthnCredentialUse,
+): Option.Option<WebAuthnCredential> =>
+  counterAdvances(credential.counter, use.counter)
+    ? Option.some({
+        ...credential,
+        counter: use.counter,
+        backupEligible: use.backupEligible,
+        backupState: use.backupState,
+      })
+    : Option.none();
+
 /**
  * WebAuthn challenge store interface
  * Implement this to store challenges in your database
@@ -312,6 +345,15 @@ export class ChallengeStore extends Context.Service<
     ) => Effect.Effect<Option.Option<WebAuthnChallenge>, Errors.AuthError>;
     /** Delete a challenge */
     delete: (challenge: Uint8Array) => Effect.Effect<void, Errors.AuthError>;
+    /**
+     * Spend a challenge: delete it and return it, as one atomic step, or
+     * `None` when there is none (a challenge with no known ceremony reads as
+     * `None`, as in `get`). Of concurrent calls with one challenge, at most
+     * one receives it (`DELETE … RETURNING` on SQL).
+     */
+    consume: (
+      challenge: Uint8Array,
+    ) => Effect.Effect<Option.Option<WebAuthnChallenge>, Errors.AuthError>;
   }
 >()("@effect-auth/ChallengeStore") {}
 
@@ -339,8 +381,20 @@ export class CredentialStore extends Context.Service<
     getByCredentialId: (
       credentialId: string,
     ) => Effect.Effect<Option.Option<WebAuthnCredential>, Errors.AuthError>;
-    /** Update a credential (e.g., counter) */
+    /** Update a credential (e.g., its name). A sign-in writes through `recordAuthentication`. */
     update: (credential: WebAuthnCredential) => Effect.Effect<WebAuthnCredential, Errors.AuthError>;
+    /**
+     * Record a sign-in as one compare-and-set: write only the counter and
+     * the backup flags, and only while {@link counterAdvances} holds against
+     * the stored counter. Answers the updated credential, or `None` when the
+     * credential is gone or its counter no longer advances (a concurrent
+     * sign-in or a cloned authenticator got there first). On SQL this is one
+     * `UPDATE … WHERE counter < ? … RETURNING`.
+     */
+    recordAuthentication: (
+      credentialId: string,
+      use: WebAuthnCredentialUse,
+    ) => Effect.Effect<Option.Option<WebAuthnCredential>, Errors.AuthError>;
     /** Delete a credential */
     delete: (credentialId: string) => Effect.Effect<void, Errors.AuthError>;
     /** List all credentials for a user */
@@ -370,6 +424,9 @@ export function base64UrlDecode(str: string): Uint8Array {
 
 /** A ceremony response that fails a verification step. */
 const verificationError = (message: string) => new Errors.WebAuthnVerificationError({ message });
+
+const clonedAuthenticator = () =>
+  verificationError("Invalid counter value (possible cloned authenticator)");
 
 // Reading the COSE key throws on a malformed one.
 const invalidKey = (cause: unknown) =>
@@ -451,6 +508,22 @@ export const make = (
         return yield* new Errors.ChallengeExpiredError({ message: "Challenge has expired" });
       }
       return stored;
+    });
+
+    /**
+     * Spend the challenge `liveChallenge` answered, atomically, before its
+     * response is verified, so of concurrent ceremonies with one challenge
+     * only one goes on, and a failed verification cannot be retried with it.
+     */
+    const spendChallenge = Effect.fnUntraced(function* (
+      challenge: Uint8Array,
+      ceremony: WebAuthnCeremony,
+    ) {
+      const spent = yield* challengeStore.consume(challenge);
+      if (Option.isNone(spent) || spent.value.ceremony !== ceremony) {
+        return yield* new Errors.ChallengeNotFoundError({ message: "Challenge not found" });
+      }
+      return spent.value;
     });
 
     /**
@@ -656,6 +729,7 @@ export const make = (
             if (storedChallenge.userId !== userId) {
               return yield* verificationError("Challenge was not issued to this user");
             }
+            yield* spendChallenge(challenge, "registration");
 
             yield* verifyClientData(response.clientDataJSON, ClientDataType.Create, challenge);
 
@@ -689,8 +763,6 @@ export const make = (
               aaguid: attested.aaguid,
             };
 
-            // Spend the challenge, then store the credential.
-            yield* challengeStore.delete(challenge);
             yield* credentialStore.create(credential);
 
             return { credential, ...flags };
@@ -721,6 +793,7 @@ export const make = (
         (challenge: Uint8Array, response: AuthenticationResponse) =>
           Effect.gen(function* () {
             const credential = yield* resolveAssertion(challenge, response);
+            yield* spendChallenge(challenge, "authentication");
 
             yield* verifyClientData(response.clientDataJSON, ClientDataType.Get, challenge);
 
@@ -744,15 +817,10 @@ export const make = (
               return yield* verificationError("Backup eligibility changed for this credential");
             }
 
-            // Verify counter (anti-replay protection)
-            // If both counters are 0, the authenticator does not support counter-based replay protection
-            // and the counter check must be skipped per WebAuthn specification.
-            if (!(authenticatorData.signatureCounter === 0 && credential.counter === 0)) {
-              if (authenticatorData.signatureCounter <= credential.counter) {
-                return yield* verificationError(
-                  "Invalid counter value (possible cloned authenticator)",
-                );
-              }
+            // Anti-replay: the counter must grow, unless the authenticator
+            // keeps none. Checked again by the store's compare-and-set below.
+            if (!counterAdvances(credential.counter, authenticatorData.signatureCounter)) {
+              return yield* clonedAuthenticator();
             }
 
             // Verify signature
@@ -771,20 +839,20 @@ export const make = (
             }
 
             // Record the counter and the backup state (and the eligibility of a
-            // credential stored before it was recorded).
-            const updatedCredential: WebAuthnCredential = {
-              ...credential,
+            // credential stored before it was recorded), only while the counter
+            // still advances: a concurrent sign-in reporting the same counter
+            // loses here.
+            const recorded = yield* credentialStore.recordAuthentication(credential.id, {
               counter: authenticatorData.signatureCounter,
               backupEligible: flags.backupEligible,
               backupState: flags.backupState,
-            };
-            yield* credentialStore.update(updatedCredential);
-
-            // Delete used challenge
-            yield* challengeStore.delete(challenge);
+            });
+            if (Option.isNone(recorded)) {
+              return yield* clonedAuthenticator();
+            }
 
             return {
-              credential: updatedCredential,
+              credential: recorded.value,
               newCounter: authenticatorData.signatureCounter,
               ...flags,
             };

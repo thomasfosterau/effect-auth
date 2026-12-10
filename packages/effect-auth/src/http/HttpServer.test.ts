@@ -500,6 +500,12 @@ const makeFixture = (
       Effect.sync(() => MutableHashMap.get(emailOtps, otpKey(email, purpose))),
     delete: (email, purpose) =>
       Effect.sync(() => void MutableHashMap.remove(emailOtps, otpKey(email, purpose))),
+    consume: (email, purpose) =>
+      Effect.sync(() => {
+        const found = MutableHashMap.get(emailOtps, otpKey(email, purpose));
+        MutableHashMap.remove(emailOtps, otpKey(email, purpose));
+        return found;
+      }),
     incrementAttempts: (email, purpose) =>
       Effect.sync(() => {
         const record = Option.getOrUndefined(MutableHashMap.get(emailOtps, otpKey(email, purpose)));
@@ -575,6 +581,12 @@ const makeFixture = (
       Effect.sync(() => MutableHashMap.get(phoneRecords, phoneKey(phone, purpose))),
     delete: (phone, purpose) =>
       Effect.sync(() => void MutableHashMap.remove(phoneRecords, phoneKey(phone, purpose))),
+    consume: (phone, purpose) =>
+      Effect.sync(() => {
+        const found = MutableHashMap.get(phoneRecords, phoneKey(phone, purpose));
+        MutableHashMap.remove(phoneRecords, phoneKey(phone, purpose));
+        return found;
+      }),
     incrementAttempts: (phone, purpose) =>
       Effect.sync(() => {
         const record = Option.getOrUndefined(

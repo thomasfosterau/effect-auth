@@ -451,13 +451,19 @@ const decodeChallenge = (stored: StoredChallenge): Option.Option<WebAuthnChallen
 
 /**
  * Build a WebAuthn {@link ChallengeStore} over the ambient `KeyValueStore`.
+ *
+ * `consume` takes the challenge with one {@link KeyValueStoreTake} call when
+ * that service is provided where the store is built, else it reads and
+ * removes it under a semaphore this store owns (atomic within one process),
+ * as {@link oauthStateStoreKV} does.
  */
 export const challengeStoreKV: Effect.Effect<
   typeof ChallengeStore.Service,
   never,
   KeyValueStore.KeyValueStore
-> = KeyValueStore.KeyValueStore.useSync((store) => {
+> = Effect.map(singleUseContext, ({ store, take }) => {
   const kv = jsonKv(store);
+  const takeRecord = makeTakeRecord(store, take);
   return {
     create: (challenge) =>
       kv
@@ -478,6 +484,10 @@ export const challengeStoreKV: Effect.Effect<
         .read(StoredChallengeRecord, challengeKey(challenge), "challenge.get")
         .pipe(Effect.map(Option.flatMap(decodeChallenge))),
     delete: (challenge) => kv.remove(challengeKey(challenge), "challenge.delete"),
+    consume: (challenge) =>
+      takeRecord(StoredChallengeRecord, challengeKey(challenge), "challenge.consume").pipe(
+        Effect.map(Option.flatMap(decodeChallenge)),
+      ),
   } satisfies typeof ChallengeStore.Service;
 });
 
@@ -895,6 +905,20 @@ export const emailOtpStoreKV: Effect.Effect<
     get: (email, purpose) =>
       kv.read(EmailOtpStoredRecord, emailOtpKey(email, purpose), "emailOtp.get"),
     delete: (email, purpose) => kv.remove(emailOtpKey(email, purpose), "emailOtp.delete"),
+    // Under the counter's lock: a take between an increment's read and its
+    // write would otherwise be undone by that write, and the code spent twice.
+    consume: (email, purpose) =>
+      attemptsLock.withPermit(
+        kv
+          .read(EmailOtpStoredRecord, emailOtpKey(email, purpose), "emailOtp.consume")
+          .pipe(
+            Effect.tap((found) =>
+              Option.isNone(found)
+                ? Effect.void
+                : kv.remove(emailOtpKey(email, purpose), "emailOtp.consume"),
+            ),
+          ),
+      ),
     incrementAttempts: (email, purpose) =>
       attemptsLock.withPermit(
         Effect.gen(function* () {
@@ -1631,31 +1655,35 @@ export const IdentifierStoreKV: Layer.Layer<IdentifierStore, never, KeyValueStor
 // GoogleOneTapNonceStore
 // ---------------------------------------------------------------------------
 
-const googleOneTapNonceKey = (nonce: string) => `google-one-tap-nonce:${nonce}`;
+const googleOneTapNonceKey = (nonceHash: string) => `google-one-tap-nonce:${nonceHash}`;
 
 /**
  * Build a {@link GoogleOneTapNonceStore} over the ambient `KeyValueStore`.
  *
- * Nonce entries are stored as JSON objects with an `expiresAt` epoch-ms field.
- * Expiry is enforced logically in `GoogleOneTap.signIn` (the entry is deleted
- * on first access regardless of validity, making every nonce single-use).
+ * Entries are keyed by the nonce's digest and hold its `expiresAt` (epoch
+ * ms), which `GoogleOneTap.signIn` checks after spending the entry, so every
+ * nonce is single-use whether or not it is still valid. `consume` takes the
+ * entry with one {@link KeyValueStoreTake} call when that service is provided
+ * where the store is built, else under a semaphore this store owns (atomic
+ * within one process).
  */
 export const googleOneTapNonceStoreKV: Effect.Effect<
   typeof GoogleOneTapNonceStore.Service,
   never,
   KeyValueStore.KeyValueStore
-> = KeyValueStore.KeyValueStore.useSync((store) => {
+> = Effect.map(singleUseContext, ({ store, take }) => {
   const kv = jsonKv(store);
+  const takeRecord = makeTakeRecord(store, take);
   return {
-    create: (nonce, expiresAt) =>
+    create: (nonceHash, expiresAt) =>
       kv.writeExpiring(
-        googleOneTapNonceKey(nonce),
+        googleOneTapNonceKey(nonceHash),
         { expiresAt } satisfies GoogleOneTapNonceEntry,
         expiresAt,
         "googleOneTapNonce.create",
       ),
-    get: (nonce) => kv.read(NonceRecord, googleOneTapNonceKey(nonce), "googleOneTapNonce.get"),
-    delete: (nonce) => kv.remove(googleOneTapNonceKey(nonce), "googleOneTapNonce.delete"),
+    consume: (nonceHash) =>
+      takeRecord(NonceRecord, googleOneTapNonceKey(nonceHash), "googleOneTapNonce.consume"),
   } satisfies typeof GoogleOneTapNonceStore.Service;
 });
 

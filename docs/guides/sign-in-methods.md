@@ -110,6 +110,14 @@ const challengeStore: typeof Auth.MultiFactor.ChallengeStore.Service = {
   create: (c) => Effect.sync(() => (challenges.set(key(c.challenge), c), c)),
   get: (challenge) => Effect.sync(() => Option.fromUndefinedOr(challenges.get(key(challenge)))),
   delete: (challenge) => Effect.sync(() => void challenges.delete(key(challenge))),
+  // The spend: an atomic get-and-delete (one synchronous step here; `DELETE …
+  // RETURNING` or Redis `GETDEL` elsewhere).
+  consume: (challenge) =>
+    Effect.sync(() => {
+      const found = Option.fromUndefinedOr(challenges.get(key(challenge)));
+      challenges.delete(key(challenge));
+      return found;
+    }),
 };
 const credentials = new Map<string, Auth.MultiFactor.WebAuthnCredential>();
 const credentialStore: typeof Auth.MultiFactor.CredentialStore.Service = {
@@ -119,6 +127,16 @@ const credentialStore: typeof Auth.MultiFactor.CredentialStore.Service = {
   getByCredentialId: (credentialId) =>
     Effect.sync(() => Option.fromUndefinedOr(credentials.get(credentialId))),
   update: (c) => Effect.sync(() => (credentials.set(c.id, c), c)),
+  // A sign-in's compare-and-set: written only while the counter advances.
+  recordAuthentication: (id, use) =>
+    Effect.sync(() =>
+      Option.flatMap(Option.fromUndefinedOr(credentials.get(id)), (c) =>
+        Option.map(Auth.MultiFactor.applyCredentialUse(c, use), (updated) => {
+          credentials.set(id, updated);
+          return updated;
+        }),
+      ),
+    ),
   delete: (id) => Effect.sync(() => void credentials.delete(id)),
   listByUserId: (userId) =>
     Effect.sync(() => [...credentials.values()].filter((c) => c.userId === userId)),
