@@ -2311,6 +2311,7 @@ const hookFailures = {
     Effect.fail(new S.TooManyRequests({ message: e.message, code: e.code })),
   AccountLockedError: forbiddenFor,
   UserBannedError: forbiddenFor,
+  PhishingResistantRequiredError: forbiddenFor,
   CaptchaError: badRequestFor,
   PwnedPasswordError: badRequestFor,
   ConfusableEmailError: badRequestFor,
@@ -2327,6 +2328,7 @@ const hookRefusals = <A, E, R>(
 ) => ({
   AccountLockedError: refuse,
   UserBannedError: refuse,
+  PhishingResistantRequiredError: refuse,
   CaptchaError: refuse,
   PwnedPasswordError: refuse,
   ConfusableEmailError: refuse,

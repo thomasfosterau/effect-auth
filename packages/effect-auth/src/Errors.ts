@@ -40,8 +40,10 @@ export const ErrorCode = {
   // Account access
   ACCOUNT_LOCKED: "ACCOUNT_LOCKED",
   USER_BANNED: "USER_BANNED",
+  PHISHING_RESISTANT_REQUIRED: "PHISHING_RESISTANT_REQUIRED",
   REAUTHENTICATION_REQUIRED: "REAUTHENTICATION_REQUIRED",
   SECOND_FACTOR_REQUIRED: "SECOND_FACTOR_REQUIRED",
+  ROLE_REVALIDATION_REQUIRED: "ROLE_REVALIDATION_REQUIRED",
   SESSION_LOCATION_CHANGED: "SESSION_LOCATION_CHANGED",
 
   // Permissions / scopes
@@ -448,6 +450,23 @@ export class UserBannedError extends Schema.TaggedError<
 }) {
   get code(): typeof ErrorCode.USER_BANNED {
     return ErrorCode.USER_BANNED;
+  }
+}
+
+/**
+ * The account may only authenticate with a phishing-resistant method (a
+ * passkey), and the proof offered was another. `SessionService` raises it
+ * before it issues such a session, and `ReauthenticationService` before it
+ * checks such a step-up.
+ */
+export class PhishingResistantRequiredError extends Schema.TaggedError<
+  PhishingResistantRequiredError,
+  { readonly brand: unique symbol }
+>()("PhishingResistantRequiredError", {
+  message: Schema.String,
+}) {
+  get code(): typeof ErrorCode.PHISHING_RESISTANT_REQUIRED {
+    return ErrorCode.PHISHING_RESISTANT_REQUIRED;
   }
 }
 
