@@ -345,6 +345,23 @@ export const currentSessionOption: Effect.Effect<
 > = MaybeCurrentSession.useSync(Option.map((resolved) => resolved.session));
 
 /**
+ * The session in context, whichever way it was provided: `CurrentSession`,
+ * else the one in `MaybeCurrentSession`; `None` with neither (a background
+ * job, a server-side call outside any request). It requires neither, so the
+ * service guards that read it run anywhere.
+ *
+ * @since 0.13.0
+ * @category accessors
+ */
+export const sessionInContext: Effect.Effect<Option.Option<Types.Session>> = Effect.map(
+  Effect.all([Effect.serviceOption(CurrentSession), Effect.serviceOption(MaybeCurrentSession)], {
+    concurrency: 1,
+  }),
+  ([current, maybe]) =>
+    Option.orElse(current, () => Option.map(Option.flatten(maybe), (resolved) => resolved.session)),
+);
+
+/**
  * Whether a session resolved for the current execution.
  *
  * @since 0.1.0

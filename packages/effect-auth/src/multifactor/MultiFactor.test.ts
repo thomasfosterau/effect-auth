@@ -4,6 +4,7 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
@@ -537,10 +538,48 @@ describe("MultiFactorService", () => {
 
     expect(result.userId).toBe("user-2fa-5");
     expect(result.session.userId).toBe("user-2fa-5");
-    expect(result.session.attributes).toEqual({ device: "test" });
+    expect(result.session.attributes).toEqual({ device: "test", authenticationMethods: ["totp"] });
     expect(MutableHashMap.size(sessions)).toBe(1);
     // Pending token is consumed on success
     expect(MutableHashMap.size(pendingChallenges)).toBe(0);
+  });
+
+  it("verifyTotpCode accepts a fresh code once and refuses a wrong code and its replay", async () => {
+    const testContext = await makeTestContext();
+    await seedUser("user-2fa-reauth", "reauth@example.com", "correct-password");
+
+    const outcomes = await Effect.runPromise(
+      Effect.provide(
+        Effect.gen(function* () {
+          const service = yield* MultiFactor.make({
+            issuer: "TestApp",
+            skipVerificationOnEnable: true,
+          });
+          const notEnrolled = yield* Effect.exit(
+            service.verifyTotpCode("user-2fa-reauth", "000000"),
+          );
+          const { secret } = yield* service.enable("user-2fa-reauth", "correct-password");
+          const code = yield* generateTotp(secret);
+          const wrong = yield* Effect.exit(
+            service.verifyTotpCode("user-2fa-reauth", code === "000000" ? "111111" : "000000"),
+          );
+          const first = yield* Effect.exit(service.verifyTotpCode("user-2fa-reauth", code));
+          const replay = yield* Effect.exit(service.verifyTotpCode("user-2fa-reauth", code));
+          return { notEnrolled, wrong, first, replay };
+        }),
+        testContext,
+      ).pipe(Effect.provide(Hooks.Default)),
+    );
+
+    expect(Exit.isFailure(outcomes.notEnrolled)).toBe(true);
+    expect(Exit.isFailure(outcomes.wrong)).toBe(true);
+    expect(Exit.isSuccess(outcomes.first)).toBe(true);
+    expect(Exit.isFailure(outcomes.replay)).toBe(true);
+    // A code spent re-authenticating never redeems a sign-in challenge either.
+    expect(
+      Option.getOrUndefined(MutableHashMap.get(multiFactorRecords, "user-2fa-reauth"))
+        ?.lastUsedCounter,
+    ).toBeDefined();
   });
 
   it("should reject an expired pending token", async () => {

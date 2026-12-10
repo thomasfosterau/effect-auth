@@ -74,6 +74,8 @@ import { IdentifierStore, lookupIdentifier, type Identifier } from "../Identifie
 import { EmailSender, SmsSender } from "../Delivery.ts";
 import { MagicLinkService } from "../MagicLink.ts";
 import { AccountManagementService, type AccountTokenError } from "../AccountManagement.ts";
+import * as Reauthentication from "../Reauthentication.ts";
+import { type ReauthenticationProof, ReauthenticationService } from "../ReauthenticationService.ts";
 import { AnonymousService } from "../Anonymous.ts";
 import { PhoneOtpService } from "../PhoneOtp.ts";
 import { UsernameService } from "../Username.ts";
@@ -1897,6 +1899,12 @@ export const sessionsGroupLayer = (config?: CookieConfig, multiSession?: MultiSe
             return yield* clearSessionCookies(request, cfg, presented);
           }
           const resolved = yield* requireSession(request, cfg);
+          // Signing another session out is itself a high-privilege change:
+          // a stolen cookie must not be able to evict the owner.
+          yield* requireRecentSignIn(
+            resolved.session,
+            "Confirm it's you to sign out another session",
+          );
           const revoked = yield* sessionManager
             .revokeSessionById(resolved.user.id, params.id)
             .pipe(Effect.catch(internalServerError));
@@ -1908,6 +1916,10 @@ export const sessionsGroupLayer = (config?: CookieConfig, multiSession?: MultiSe
       .handle("deleteOthers", ({ request }) =>
         Effect.gen(function* () {
           const resolved = yield* requireSession(request, cfg);
+          yield* requireRecentSignIn(
+            resolved.session,
+            "Confirm it's you to sign out your other sessions",
+          );
           const sessionManager = yield* SessionService;
           yield* sessionManager
             .revokeOtherSessions(resolved.user.id, resolved.session.id)
@@ -2801,6 +2813,55 @@ export const emailChangesGroupLayer = (
           yield* clearDataCookie(cfg);
         }).pipe(JsonApiErrors.mapHttpErrors),
       ),
+  );
+};
+
+/** Resolve the re-authentication service, or fail with 404. */
+const resolveReauthentication = resolveOptional(
+  ReauthenticationService,
+  "Re-authentication is not enabled",
+);
+
+/** The proof a `POST /reauthentications` carries, as the service takes it. */
+const reauthenticationProof = (proof: S.ReauthenticationPayload["proof"]): ReauthenticationProof =>
+  proof.method === "password"
+    ? { method: "password", password: proof.password }
+    : { method: proof.method, code: proof.code };
+
+/**
+ * Layer implementing the `reauthentications` group: the signed-in user
+ * proves who they are again, and the session records it.
+ */
+export const reauthenticationsGroupLayer = (
+  config?: CookieConfig,
+  multiSession?: MultiSessionConfig,
+) => {
+  const cfg = resolveCookieConfig(config, multiSession);
+  return HttpApiBuilder.group(AuthApi, "reauthentications", (handlers) =>
+    handlers.handle("create", ({ payload, request }) =>
+      Effect.gen(function* () {
+        // A deployment without the service answers 404 before any session is read.
+        const reauthentication = yield* resolveReauthentication;
+        const resolved = yield* requireSession(request, cfg);
+        yield* refuseWhileImpersonating(resolved.session);
+        yield* reauthentication.service
+          .reauthenticate(resolved.session, reauthenticationProof(payload.data.attributes.proof))
+          .pipe(
+            Effect.catchTags({
+              InvalidCredentialsError: badRequestFor,
+              SessionNotFoundError: () =>
+                Effect.fail(new S.Unauthorized({ message: "Not authenticated" })),
+              ImpersonationForbiddenError: forbiddenFor,
+              InteractiveSessionRequiredError: forbiddenFor,
+              ...hookFailures,
+              AuthError: (e) => internalServerError(e),
+              HashingError: (e) => internalServerError(e),
+            }),
+          );
+        // The cached session data still holds the old proof.
+        yield* clearDataCookie(cfg);
+      }).pipe(JsonApiErrors.mapHttpErrors),
+    ),
   );
 };
 
@@ -4147,7 +4208,11 @@ export const impersonationsGroupLayer = (
 const asApiKeyOwner = <A, R>(
   self: Effect.Effect<
     A,
-    ApiKeyError | AuthError | ImpersonationForbiddenError | UnverifiedAccountError,
+    | ApiKeyError
+    | AuthError
+    | ImpersonationForbiddenError
+    | Errors.ReauthenticationRequiredError
+    | UnverifiedAccountError,
     R
   >,
 ): Effect.Effect<A, S.BadRequest | S.Forbidden | S.InternalServerError, R> =>
@@ -4155,6 +4220,7 @@ const asApiKeyOwner = <A, R>(
     ApiKeyError: (e) => Effect.fail(new S.BadRequest({ message: e.message })),
     AuthError: (e) => internalServerError(e),
     ImpersonationForbiddenError: forbiddenFor,
+    ReauthenticationRequiredError: forbiddenFor,
     UnverifiedAccountError: forbiddenFor,
   });
 
@@ -4620,6 +4686,7 @@ export const groupLayers = (
     passwordResetsGroupLayer,
     googleOneTapNoncesGroupLayer,
     emailChangesGroupLayer(config, multiSession),
+    reauthenticationsGroupLayer(config, multiSession),
     accountDeletionsGroupLayer(config, multiSession),
     multiFactorEnrollmentsGroupLayer(config, multiSession),
     backupCodeSetsGroupLayer(config, multiSession),
@@ -5741,18 +5808,25 @@ const requireSession = (
   SessionService | Hooks | HttpServerRequest.HttpServerRequest
 > => resolveSession(request, cfg).pipe(Effect.map((r) => r.resolved));
 
-/** How recent a sign-in must be for an operation that mints a standing credential. */
-const REAUTHENTICATION_MAX_AGE_MS = 5 * 60 * 1000;
-
+/**
+ * `403` (`REAUTHENTICATION_REQUIRED`) unless `session` signed in or
+ * re-authenticated (`POST /reauthentications`) within
+ * `Reauthentication.ReauthenticationMaxAge` (five minutes by default). The
+ * caller has already settled the session's class and impersonation, so
+ * this asks only when.
+ */
 const requireRecentSignIn = (
   session: Types.Session,
   message: string,
 ): Effect.Effect<void, S.Forbidden> =>
-  Effect.flatMap(Clock.currentTimeMillis, (now) =>
-    now - session.createdAt.getTime() <= REAUTHENTICATION_MAX_AGE_MS
-      ? Effect.void
-      : Effect.fail(new S.Forbidden({ message, code: ErrorCode.REAUTHENTICATION_REQUIRED })),
-  );
+  Effect.gen(function* () {
+    const maxAge = yield* Reauthentication.ReauthenticationMaxAge;
+    const now = yield* Clock.currentTimeMillis;
+    if (now - Reauthentication.authenticationOf(session).at > maxAge) {
+      return yield* new S.Forbidden({ message, code: ErrorCode.REAUTHENTICATION_REQUIRED });
+    }
+    return yield* Effect.void;
+  });
 
 /**
  * Fail with `Forbidden` unless the caller's session is `"interactive"`: the
@@ -6064,6 +6138,7 @@ const postRule = (
  * | `POST /second-factor-challenges/verifications`                 | 10 req  | 5 min  | 30 min |
  * | `PATCH /users/me/password` (change password)                   | 10 req  | 15 min | 30 min |
  * | `POST /email-changes` (re-authenticates with the password)     | 10 req  | 15 min | 30 min |
+ * | `POST /reauthentications` (password or code)                   | 10 req  | 15 min | 30 min |
  * | `POST`, `PATCH`, `DELETE /multi-factor-enrollments[/current]`  | 10 req  | 15 min | 30 min |
  * | `POST /backup-code-sets` (regenerate backup codes)             | 10 req  | 15 min | 30 min |
  * | `POST /google-one-tap-nonces`                                  | 20 req  | 10 min | 30 min |
@@ -6111,6 +6186,7 @@ export const defaultEndpointRules: ReadonlyArray<EndpointRateLimitRule> = [
   },
   postRule("/backup-code-sets", 10, 15 * MINUTE_MS, 30 * MINUTE_MS),
   postRule("/email-changes", 10, 15 * MINUTE_MS, 30 * MINUTE_MS),
+  postRule("/reauthentications", 10, 15 * MINUTE_MS, 30 * MINUTE_MS),
   // Unauthenticated endpoints that write a store row or call out.
   postRule("/google-one-tap-nonces", 20, 10 * MINUTE_MS, 30 * MINUTE_MS),
   postRule("/device/code", 10, 10 * MINUTE_MS, 30 * MINUTE_MS),

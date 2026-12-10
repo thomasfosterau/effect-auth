@@ -55,6 +55,10 @@ export * as ManagedUser from "./ManagedUser.ts";
 export * as SessionContext from "./SessionContext.ts";
 /** The guards that keep an administrator's impersonation from changing the account's credentials. */
 export * as Impersonation from "./Impersonation.ts";
+/** Step-up: when a session last proved its holder, and the guard that asks again. */
+export * as Reauthentication from "./Reauthentication.ts";
+/** Re-authenticate a signed-in user with a password, a code or a passkey. */
+export * as ReauthenticationService from "./ReauthenticationService.ts";
 /**
  * Session resolution at an application's own edge: credential-presence
  * predicates over a raw `Request`, fail-open and fail-closed resolution, and

@@ -142,6 +142,38 @@ export interface PasswordResetConfirmFormProps extends AuthFormBaseProps<StatusR
   readonly labels?: Partial<PasswordResetConfirmLabels>;
 }
 
+/** Every visible string `ReauthenticateForm` renders. */
+export interface ReauthenticateLabels extends Record<string, string> {
+  readonly password: string;
+  /** The label of the code input, for `method` `"totp"` or `"email-otp"`. */
+  readonly code: string;
+  readonly submit: string;
+  readonly submitPending: string;
+  readonly success: string;
+  readonly error: string;
+}
+
+/** @internal */
+export const REAUTHENTICATE_LABELS: ReauthenticateLabels = {
+  password: "Current password",
+  code: "Code",
+  submit: "Confirm it's you",
+  submitPending: "Checking…",
+  success: "Thanks, you can continue.",
+  error: "That didn't match. Please try again.",
+};
+
+/** Props for `ReauthenticateForm`. */
+export interface ReauthenticateFormProps extends AuthFormBaseProps<StatusResponse> {
+  /**
+   * The proof to ask for: the current password (the default), a code from
+   * the user's authenticator app (`"totp"`), or an email code the app has
+   * sent with `client.emailOtp.send({ email, purpose: "sign-in" })` (`"email-otp"`).
+   */
+  readonly method?: "password" | "totp" | "email-otp";
+  readonly labels?: Partial<ReauthenticateLabels>;
+}
+
 /** Every visible string `MagicLinkForm` renders. */
 export interface MagicLinkLabels extends Record<string, string> {
   readonly email: string;

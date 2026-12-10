@@ -26,6 +26,7 @@ import * as TrustedDevice from "../TrustedDevice.ts";
 import type * as Types from "../Types.ts";
 import { randomBase64UrlToken } from "../RandomToken.ts";
 import { lifetime } from "../Lifetime.ts";
+import { stampAuthentication } from "../Reauthentication.ts";
 
 // ---------------------------------------------------------------------------
 // Error
@@ -321,7 +322,7 @@ export const make = (
 
         const { session, token } = yield* sessionManager.createSession(
           record.userId,
-          options?.sessionAttributes,
+          stampAuthentication(options?.sessionAttributes ?? {}, ["otp-second-factor"]),
         );
 
         return {

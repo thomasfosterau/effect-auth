@@ -106,13 +106,13 @@ The Svelte binding is its own package, depends on the core for its `/client` and
 
 ## 4. Form components
 
-The Svelte package ships six headless form components out of the box: `SignInForm` (email or `variant="username"`), `SignUpForm`, `PasswordResetRequestForm`, `PasswordResetConfirmForm`, `MagicLinkForm`, and `EmailOtpForm` (request + verify in one). Each owns its submit/pending/error state, calls the typed client from context (`setAuthClient`, overridable with a `client` prop), reports through `onSuccess`/`onError`, never navigates, and renders semantic, unstyled markup addressable through stable `ea-*` classes (`ea-form`, `ea-field`, `ea-label`, `ea-input`, `ea-submit`, `ea-error`, ...) with every visible string overridable via a `labels` prop. The [Svelte guide](./svelte.md) documents context setup and a styling example.
+The Svelte package ships seven headless form components out of the box: `SignInForm` (email or `variant="username"`), `SignUpForm`, `PasswordResetRequestForm`, `PasswordResetConfirmForm`, `MagicLinkForm`, `EmailOtpForm` (request + verify in one) and `ReauthenticateForm` (password, TOTP or emailed code; see §6). Each owns its submit/pending/error state, calls the typed client from context (`setAuthClient`, overridable with a `client` prop), reports through `onSuccess`/`onError`, never navigates, and renders semantic, unstyled markup addressable through stable `ea-*` classes (`ea-form`, `ea-field`, `ea-label`, `ea-input`, `ea-submit`, `ea-error`, ...) with every visible string overridable via a `labels` prop. The [Svelte guide](./svelte.md) documents context setup and a styling example.
 
 ## 5. Endpoint coverage
 
 Methods mirror the contract's endpoint names and are grouped by feature. Their payload and view types are the contract's own — import them from the `@thomasfosterau/effect-auth/http` subpath (`import type * as Http from "@thomasfosterau/effect-auth/http"`, then `Http.SignUpPayload`); being type-only, they cost the browser bundle nothing. The endpoint each one calls is in the [endpoint reference](./http-api.md#http-endpoint-reference); a client from before the JSON:API conversion is mapped onto the current methods in the [migration guide](./jsonapi-migration.md).
 
-**Core** — `signUp`, `signIn`, `signOut`, `getSession`, `sendVerificationEmail`, `verifyEmail`, `passwordResetRequest`, `passwordResetConfirm`, `changePassword`, `updateUser`, `listSessions`, `revokeSession`, `revokeOtherSessions`.
+**Core** — `signUp`, `signIn`, `signOut`, `getSession`, `sendVerificationEmail`, `verifyEmail`, `passwordResetRequest`, `passwordResetConfirm`, `changePassword`, `updateUser`, `listSessions`, `revokeSession`, `revokeOtherSessions`, `reauthenticate`.
 
 **Identifiers** — the login handles (email / username / phone) behind an account. Deleting the last one is refused by the server (`403`), so an account is never orphaned.
 
@@ -232,6 +232,24 @@ Failure modes are typed as `SecondFactorChallengeError`:
 - `reason: "expired"` — the verify calls reject with this _without issuing a request_ once `expiresAt` has passed on the device's clock. The server enforces expiry as well; this just saves a doomed round trip.
 
 A wrong code is a server-side rejection (`AuthClientError`, status `401`) and leaves the challenge redeemable until it expires. Already holding a `SecondFactorChallengeView` (e.g. restored from component state)? `client.multiFactor.challenge(view)` returns the same object.
+
+### Re-authenticating before a sensitive change
+
+Adding a passkey or an API key, linking or unlinking an OAuth account, removing an identifier and signing out other sessions need a session that proved its holder within five minutes. A stale one is refused with `403` and the code `REAUTHENTICATION_REQUIRED`; `isReauthenticationRequired(error)` recognises it. Prove it again on the same session and retry, without signing out:
+
+```ts
+import { isReauthenticationRequired } from "@thomasfosterau/effect-auth/client";
+
+try {
+  await client.revokeOtherSessions();
+} catch (error) {
+  if (!isReauthenticationRequired(error)) throw error;
+  await client.reauthenticate({ proof: { method: "password", password } });
+  await client.revokeOtherSessions();
+}
+```
+
+The proof is `{ method: "password", password }`, `{ method: "totp", code }`, or `{ method: "email-otp", code }` with a code from `client.emailOtp.send({ email, purpose: "sign-in" })` to the account's verified address.
 
 ## 7. Plugins
 
