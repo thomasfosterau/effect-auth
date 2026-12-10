@@ -209,7 +209,7 @@ can collide (`Auth.Types.Session` is the record, and no module is called
   `AccountDeletion.ts` (the tag `UserService.deleteUser` delegates to; its
   layer is `AccountManagement.ts`'s `accountDeletionLayer`).
 - **Platform features** (root): `Organization.ts`, `Admin.ts`, `ApiKey.ts`,
-  `Jwt.ts` (ES256/EdDSA + JWKS over `effect/jose`), `OidcProvider.ts` (act as an OIDC identity
+  `Jwt.ts` (ES256, ES384, PS256 or EdDSA + JWKS over `effect/jose`), `OidcProvider.ts` (act as an OIDC identity
   provider), `RateLimit.ts`/`RateLimitPersistence.ts`, `ClientIP.ts`,
   `OneTimeToken.ts`, `Scim.ts` (SCIM 2.0, see
   [guides/scim.md](guides/scim.md)), `Saml.ts` (the `SamlVerifier` seam that

@@ -27,7 +27,7 @@ import * as Cipher from "./Cipher.ts";
 import * as RootSecret from "./RootSecret.ts";
 import { memoryJwtKeyStore } from "./testing/MemoryStores.ts";
 import { testRootSecret } from "./testing/RootSecret.ts";
-import { testJwsKeyPair, testSignJws } from "./testing/TestJws.ts";
+import { testJwsKeyPair, testSignJws, testVerifyJws } from "./testing/TestJws.ts";
 import type { User } from "./Types.ts";
 
 /** JSON text to and from a JSON object (a JOSE header or claims set). */
@@ -140,6 +140,47 @@ describe("JwtService", () => {
 
     expect(result.payload["sub"]).toBe("user-1");
     expect(keyPairs[0]?.algorithm).toBe("EdDSA");
+  });
+
+  it.each(["ES384", "PS256"] as const)(
+    "signs with %s, which Node verifies and the service accepts",
+    async (algorithm) => {
+      const { token, payload } = await run(
+        Effect.gen(function* () {
+          const service = yield* Jwt.make({ ...baseConfig, algorithm });
+          const signed = yield* service.sign(user);
+          return { token: signed.token, payload: yield* service.verify(signed.token) };
+        }),
+      );
+      expect(payload["sub"]).toBe("user-1");
+      expect(jweHeader(token)["alg"]).toBe(algorithm);
+      const [header = "", body = "", signature = ""] = token.split(".");
+      const stored = keyPairs[0];
+      assert(stored !== undefined, "a key pair is stored");
+      expect(stored.algorithm).toBe(algorithm);
+      expect(
+        testVerifyJws(
+          algorithm,
+          new TextEncoder().encode(`${header}.${body}`),
+          Buffer.from(signature, "base64url"),
+          stored.publicKey,
+        ),
+      ).toBe(true);
+    },
+  );
+
+  it("verifies an ES256 key's tokens after new keys switch to ES384", async () => {
+    await run(
+      Effect.gen(function* () {
+        const before = yield* Jwt.make({ ...baseConfig, algorithm: "ES256" });
+        const { token } = yield* before.sign(user);
+        // A later key in another algorithm becomes active; the old key still verifies.
+        yield* (yield* JwtKeyStore).create(verifyOnly(yield* generateKeyPair("ES384")));
+        const after = yield* Jwt.make({ ...baseConfig, algorithm: "ES384" });
+        expect((yield* after.verify(token))["sub"]).toBe("user-1");
+        expect((yield* after.getJwks).keys.map((key) => key["alg"])).toEqual(["ES256", "ES384"]);
+      }),
+    );
   });
 
   it("should lazily create a key pair on first sign", async () => {

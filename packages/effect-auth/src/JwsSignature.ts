@@ -13,22 +13,37 @@ import type * as Types from "./Types.ts";
 
 const decodePublicJwk = Schema.decodeUnknownEffect(Jwk.PublicJwk);
 
+/** The JWS algorithms an `id_token` from a third-party issuer may be signed with. */
+const ID_TOKEN_ALGORITHMS = ["RS256", "PS256", "ES256", "ES384", "EdDSA"] as const;
+
+/** One of {@link ID_TOKEN_ALGORITHMS}. */
+export type IdTokenAlgorithm = (typeof ID_TOKEN_ALGORITHMS)[number];
+
+/** Whether `alg`, read from a token header, is one of {@link ID_TOKEN_ALGORITHMS}. */
+export const isIdTokenAlgorithm = (alg: unknown): alg is IdTokenAlgorithm =>
+  ID_TOKEN_ALGORITHMS.some((known) => known === alg);
+
+/** The `kty` (and `crv`, for curve keys) a key for each algorithm has. */
+const KEY_TYPES: Record<IdTokenAlgorithm, { readonly kty: string; readonly crv?: string }> = {
+  RS256: { kty: "RSA" },
+  PS256: { kty: "RSA" },
+  ES256: { kty: "EC", crv: "P-256" },
+  ES384: { kty: "EC", crv: "P-384" },
+  EdDSA: { kty: "OKP", crv: "Ed25519" },
+};
+
 /**
- * Whether `jwk` is a key for `algorithm`: `kty` `RSA` for RS256, `EC` on
- * `P-256` for ES256, `OKP` on `Ed25519` for EdDSA, and a declared `alg`, when
- * present, equal to it. A key of another type must never verify a token
- * whose header names this algorithm; callers that take a key from a set check
- * this first.
+ * Whether `jwk` is a key for `algorithm`: `kty` `RSA` for RS256 and PS256,
+ * `EC` on `P-256` for ES256 and on `P-384` for ES384, `OKP` on `Ed25519` for
+ * EdDSA, and a declared `alg`, when present, equal to it. A key of another
+ * type must never verify a token whose header names this algorithm; callers
+ * that take a key from a set check this first.
  */
-export const jwkSuitsAlgorithm = (
-  algorithm: "RS256" | "ES256" | "EdDSA",
-  jwk: Types.JsonObject,
-): boolean => {
+export const jwkSuitsAlgorithm = (algorithm: IdTokenAlgorithm, jwk: Types.JsonObject): boolean => {
   const declared = jwk["alg"];
   if (declared !== undefined && declared !== algorithm) return false;
-  if (algorithm === "RS256") return jwk["kty"] === "RSA";
-  if (algorithm === "ES256") return jwk["kty"] === "EC" && jwk["crv"] === "P-256";
-  return jwk["kty"] === "OKP" && jwk["crv"] === "Ed25519";
+  const keyType = KEY_TYPES[algorithm];
+  return jwk["kty"] === keyType.kty && (keyType.crv === undefined || jwk["crv"] === keyType.crv);
 };
 
 /**

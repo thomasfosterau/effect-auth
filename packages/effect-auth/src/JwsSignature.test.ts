@@ -27,8 +27,10 @@ type Algorithm = TestJwsAlgorithm;
 
 const keyPairs = {
   ES256: testJwsKeyPair("ES256"),
+  ES384: testJwsKeyPair("ES384"),
   EdDSA: testJwsKeyPair("EdDSA"),
   RS256: testJwsKeyPair("RS256"),
+  PS256: testJwsKeyPair("PS256"),
 };
 
 const publicJwk = (algorithm: Algorithm) => keyPairs[algorithm].publicKeyJwk;
@@ -56,7 +58,7 @@ const tamper = (token: string): string => {
   return `${header}.${b64(encodeJson({ sub: "attacker" }))}.${signature}`;
 };
 
-const ALGORITHMS: ReadonlyArray<Algorithm> = ["ES256", "EdDSA", "RS256"];
+const ALGORITHMS: ReadonlyArray<Algorithm> = ["ES256", "ES384", "EdDSA", "RS256", "PS256"];
 
 describe("verifiesWithJwk", () => {
   it("verifies RFC 7515 Appendix A.3's ES256 JWS with its published public JWK", async () => {
@@ -143,6 +145,8 @@ describe("jwkSuitsAlgorithm", () => {
     expect(jwkSuitsAlgorithm("ES256", ec)).toBe(true);
     expect(jwkSuitsAlgorithm("EdDSA", ed)).toBe(true);
     expect(jwkSuitsAlgorithm("RS256", rsa)).toBe(true);
+    expect(jwkSuitsAlgorithm("ES384", publicJwk("ES384"))).toBe(true);
+    expect(jwkSuitsAlgorithm("PS256", rsa)).toBe(true);
   });
 
   it.each([
@@ -151,6 +155,10 @@ describe("jwkSuitsAlgorithm", () => {
     ["ES256", rsa],
     ["ES256", ed],
     ["ES256", { ...ec, crv: "P-384" }],
+    ["ES384", ec],
+    ["ES384", rsa],
+    ["PS256", ec],
+    ["PS256", { ...rsa, alg: "RS256" }],
     ["EdDSA", ec],
     ["EdDSA", { ...ed, crv: "X25519" }],
     ["ES256", { ...ec, alg: "RS256" }],
