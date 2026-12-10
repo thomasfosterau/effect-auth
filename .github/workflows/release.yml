@@ -3,8 +3,8 @@ name: Release
 # `select` picks the Changesets mode; `version` opens the version PR. To
 # release, `build` packs the unpublished packages without `id-token`; `publish`,
 # in the protected `release` environment, only publishes those tarballs (npm
-# trusted publishing); `tag` creates the tags and GitHub releases. See
-# docs/PUBLISHING.md.
+# trusted publishing); `tag` signs the tags and creates the GitHub releases,
+# each with its package's SBOM. See docs/PUBLISHING.md.
 
 on:
   push:
@@ -117,7 +117,8 @@ jobs:
       - name: Patch the toolchain
         run: pnpm run prepare
       # Builds, then packs each public package whose version is not on npm
-      # into release/, with release/manifest.json listing them in dependency order.
+      # into release/ beside its CycloneDX SBOM, with release/manifest.json
+      # listing them in dependency order.
       # The SHA-256 of every file leaves as a job output, so the jobs that
       # download the artifact can tell whether it changed after this step.
       - name: Build and pack
@@ -127,7 +128,7 @@ jobs:
           echo "count=$(jq length release/manifest.json)" >> "$GITHUB_OUTPUT"
           {
             echo "sums<<EOF"
-            (cd release && sha256sum manifest.json $(jq -r '.[].tarball' manifest.json))
+            (cd release && sha256sum manifest.json $(jq -r '.[] | .tarball, .sbom' manifest.json))
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
       # Only the version PR publishes: a merged PR that edits a `version` by
@@ -200,8 +201,8 @@ jobs:
           set -euo pipefail
           cd "$RUNNER_TEMP/release"
           printf '%s\n' "$SUMS" | sha256sum --check --strict
-          # Nothing but the manifest and the tarballs it lists.
-          expected=$( (echo manifest.json; jq -r '.[].tarball' manifest.json) | sort)
+          # Nothing but the manifest and the tarballs and SBOMs it lists.
+          expected=$( (echo manifest.json; jq -r '.[] | .tarball, .sbom' manifest.json) | sort)
           actual=$(find . -mindepth 1 -printf '%P\n' | sort)
           if [ "$expected" != "$actual" ]; then
             echo "::error::the artifact holds files the manifest doesn't list"
@@ -212,9 +213,11 @@ jobs:
             name=$(jq -r .name <<<"$entry")
             version=$(jq -r .version <<<"$entry")
             tarball=$(jq -r .tarball <<<"$entry")
+            sbom=$(jq -r .sbom <<<"$entry")
             [[ "$name" =~ ^@thomasfosterau/effect-auth(-[a-z0-9]+)*$ ]] || { echo "::error::$name is not one of this repository's packages"; exit 1; }
             [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::$name has version $version"; exit 1; }
             [ "$tarball" = "thomasfosterau-${name#@thomasfosterau/}-$version.tgz" ] || { echo "::error::$name@$version is in $tarball"; exit 1; }
+            [ "$sbom" = "${tarball%.tgz}.cdx.json" ] || { echo "::error::$name@$version has SBOM $sbom"; exit 1; }
             packed=$(tar -xzOf "$tarball" package/package.json | jq -r '"\(.name)@\(.version)"')
             [ "$packed" = "$name@$version" ] || { echo "::error::$tarball holds $packed"; exit 1; }
           done
@@ -236,6 +239,9 @@ jobs:
             esac
           done
 
+  # `id-token` lets gitsign sign each tag with a short-lived Sigstore
+  # certificate for this workflow's identity, logged in Rekor. The job has no
+  # `environment`, so npm's trusted publisher refuses its token.
   tag:
     name: Tag and release
     needs: [build, publish]
@@ -243,6 +249,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -264,9 +271,26 @@ jobs:
         env:
           SUMS: ${{ needs.build.outputs.sums }}
         run: printf '%s\n' "$SUMS" | sha256sum --check --strict
+      # The gitsign release binary, checked against its pinned SHA-256; git
+      # calls it by absolute path to sign.
+      - name: Set up gitsign
+        env:
+          GITSIGN_VERSION: 0.18.0
+          GITSIGN_SHA256: 2bc625472a08fea3bb6a57982c7d8b4978d1032251d305ceef3bf2ded0ca4483
+        run: |
+          set -euo pipefail
+          bin="$RUNNER_TEMP/gitsign"
+          curl -fsSL -o "$bin" "https://github.com/sigstore/gitsign/releases/download/v$GITSIGN_VERSION/gitsign_${GITSIGN_VERSION}_linux_amd64"
+          echo "$GITSIGN_SHA256  $bin" | sha256sum --check --strict
+          chmod +x "$bin"
+          git config --global gpg.format x509
+          git config --global gpg.x509.program "$bin"
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
       # Node built-ins only, with Node's own type stripping.
-      - name: Create the tags and GitHub releases
+      - name: Sign the tags and create the GitHub releases
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          GITSIGN_TOKEN_PROVIDER: github-actions
         run: node scripts/release.ts tag "$GITHUB_SHA"
