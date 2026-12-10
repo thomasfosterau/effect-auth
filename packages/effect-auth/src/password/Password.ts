@@ -346,8 +346,12 @@ export const kdfVerify = <Fields extends ReadonlyArray<string>, Params>(
     if (salt === undefined || expectedHash === undefined) {
       return yield* new Errors.HashingError({ message: "Invalid hash format" });
     }
+    if (expectedHash.byteLength === 0) {
+      return yield* new Errors.HashingError({ message: "Invalid hash format" });
+    }
     const derivedKey = yield* deriveKey(password, salt, expectedHash.length, stored.params);
-    return derivedKeyMatches(derivedKey, expectedHash);
+    // A substituted KDF that answers a shorter (or empty) key never verifies.
+    return derivedKey.length === expectedHash.length && derivedKeyMatches(derivedKey, expectedHash);
   });
 
 export type {
@@ -362,6 +366,30 @@ const PBKDF2_MAX_ITERATIONS = 2 ** 31 - 1;
 // hash (about 8x the 600,000 default). The effective cap is this or the
 // hasher's configured count, whichever is higher (see pbkdf2Hasher).
 const PBKDF2_ITERATIONS_CAP = 5000000;
+// Bounds on what `verify` reads from a stored hash, checked before the KDF:
+// PBKDF2's cost grows with the digest length (one pass per 32 bytes), and a
+// short digest is guessable, so the digest is held to 16 to 64 bytes. The
+// hasher writes 32-byte digests and 16-byte salts.
+const PBKDF2_MAX_STORED_HASH_LENGTH = 512;
+const PBKDF2_MIN_SALT_BYTES = 8;
+const PBKDF2_MAX_SALT_BYTES = 64;
+const PBKDF2_MIN_HASH_BYTES = 16;
+const PBKDF2_MAX_HASH_BYTES = 64;
+
+/** Why a stored PBKDF2 salt or digest is refused, or `undefined` when its length is within bounds. */
+const refusedPbkdf2Lengths = (saltHex: string, hashHex: string): string | undefined => {
+  if (saltHex.length < 2 * PBKDF2_MIN_SALT_BYTES || saltHex.length > 2 * PBKDF2_MAX_SALT_BYTES) {
+    return `salt must be ${PBKDF2_MIN_SALT_BYTES} to ${PBKDF2_MAX_SALT_BYTES} bytes`;
+  }
+  if (hashHex.length < 2 * PBKDF2_MIN_HASH_BYTES || hashHex.length > 2 * PBKDF2_MAX_HASH_BYTES) {
+    return `digest must be ${PBKDF2_MIN_HASH_BYTES} to ${PBKDF2_MAX_HASH_BYTES} bytes`;
+  }
+  return undefined;
+};
+
+/** The stored hash's four fields, or `undefined` when it is longer than any hash `verify` accepts. */
+const pbkdf2Fields = (hash: string): readonly [string, string, string, string] | undefined =>
+  hash.length > PBKDF2_MAX_STORED_HASH_LENGTH ? undefined : hashFields4(hash);
 
 /**
  * PBKDF2 Password Hasher implementing the PasswordHasher trait.
@@ -386,6 +414,9 @@ const PBKDF2_ITERATIONS_CAP = 5000000;
  * option does not raise the cap. A hash written at more than 5,000,000
  * iterations verifies only on a hasher configured at that count or higher, so
  * lowering `iterations` below such a count makes those hashes unverifiable.
+ * It also refuses, before the KDF, a stored digest outside 16 to 64 bytes (the
+ * digest length multiplies PBKDF2's work, and a short one is guessable), a salt
+ * outside 8 to 64 bytes and a stored hash longer than 512 characters.
  *
  * `needsRehash` returns true for a stored hash with fewer iterations than the
  * configured count, so a hash made at a lower count is upgraded on the next
@@ -454,13 +485,14 @@ export const pbkdf2Hasher = (options?: {
     algorithm: ALGORITHM,
 
     needsRehash: (hash: string): boolean => {
-      const fields = hashFields4(hash);
+      const fields = pbkdf2Fields(hash);
       if (fields === undefined) return true;
-      const [algorithm, iterationsStr, , hashHex] = fields;
+      const [algorithm, iterationsStr, saltHex, hashHex] = fields;
       if (algorithm !== ALGORITHM) return true;
       const iters = parseStoredParam(iterationsStr);
       // verify refuses this hash, so it has to be replaced.
       if (refusedIterations(iters) !== undefined || iters < ITERATIONS) return true;
+      if (refusedPbkdf2Lengths(saltHex, hashHex) !== undefined) return true;
       // Stored key length must match current KEY_LENGTH.
       const storedKeyLen = hexBytes(hashHex)?.length;
       if (storedKeyLen !== KEY_LENGTH) return true;
@@ -486,12 +518,13 @@ export const pbkdf2Hasher = (options?: {
 
     verify: kdfVerify(
       ALGORITHM,
-      hashFields4,
+      pbkdf2Fields,
       ([, iterationsStr, saltHex, hashHex]) => {
         // Strict decimal parse, as for scrypt's N, r and p: `parseInt` would read
         // "1e9" as 1 and "600000abc" as 600000. Refused before the KDF, above the cap.
         const iterCount = parseStoredParam(iterationsStr);
-        return { params: iterCount, refused: refusedIterations(iterCount), saltHex, hashHex };
+        const refused = refusedIterations(iterCount) ?? refusedPbkdf2Lengths(saltHex, hashHex);
+        return { params: iterCount, refused, saltHex, hashHex };
       },
       // Derive using the stored key length so hashes produced with an older
       // KEY_LENGTH value still verify correctly (needsRehash detects and

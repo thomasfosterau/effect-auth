@@ -32,6 +32,7 @@ import { UserStore } from "./UserStore.ts";
 import { tokenHasher } from "./TokenHash.ts";
 import type * as Types from "./Types.ts";
 import { normalizeEmail } from "./Normalize.ts";
+import { lifetime } from "./Lifetime.ts";
 
 /** Failure to verify a One Tap credential or complete the sign-in. */
 export class GoogleOneTapError extends Schema.TaggedError<
@@ -60,19 +61,22 @@ export interface GoogleOneTapNonceEntry {
 
 /**
  * Operations on the server-side nonce store used for One Tap replay
- * protection.
+ * protection. The service keys it on the nonce's SHA-256 digest (the value
+ * Google puts in the `id_token`'s `nonce` claim), never the raw nonce.
  */
 export class GoogleOneTapNonceStore extends Context.Service<
   GoogleOneTapNonceStore,
   {
-    /** Persist a nonce until `expiresAt` (epoch-ms). */
-    readonly create: (nonce: string, expiresAt: number) => Effect.Effect<void, AuthError>;
-    /** Return the stored entry, or `None` if absent. */
-    readonly get: (
-      nonce: string,
+    /** Persist a nonce digest until `expiresAt` (epoch-ms). */
+    readonly create: (nonceHash: string, expiresAt: number) => Effect.Effect<void, AuthError>;
+    /**
+     * Spend a nonce: delete its entry and return it, as one atomic step, or
+     * `None` when there is none. Of concurrent calls with one digest, at most
+     * one receives it.
+     */
+    readonly consume: (
+      nonceHash: string,
     ) => Effect.Effect<Option.Option<GoogleOneTapNonceEntry>, AuthError>;
-    /** Remove a nonce (called after a successful or failed consume). */
-    readonly delete: (nonce: string) => Effect.Effect<void, AuthError>;
   }
 >()("@effect-auth/GoogleOneTapNonceStore") {}
 
@@ -170,7 +174,7 @@ export const make = (
     const outbound = yield* OutboundHttp.resolve();
     const jwksEndpoint = config.jwksEndpoint ?? GOOGLE_JWKS_ENDPOINT;
     const issuers = config.issuers ?? GOOGLE_ISSUERS;
-    const nonceTtlMs = config.nonceTtlMs ?? 600_000;
+    const nonceTtlMs = yield* lifetime("GoogleOneTapConfig.nonceTtlMs", 600_000, config.nonceTtlMs);
 
     const nonceStore = yield* GoogleOneTapNonceStore;
     const userStore = yield* OAuthUserStore;
@@ -194,7 +198,7 @@ export const make = (
           Effect.provideService(SecureRandom.SecureRandom, crypto),
         );
         yield* nonceStore
-          .create(nonce, (yield* Clock.currentTimeMillis) + nonceTtlMs)
+          .create(yield* hashNonce(nonce), (yield* Clock.currentTimeMillis) + nonceTtlMs)
           .pipe(Effect.mapError((e) => new GoogleOneTapError({ message: e.message, cause: e })));
         return nonce;
       }).pipe(Effect.withSpan("GoogleOneTapService.createNonce")),
@@ -203,29 +207,25 @@ export const make = (
         credential: string,
         nonce: string,
       ) {
-        // --- Nonce lifecycle: verify present, unexpired, then consume --------
+        // --- Nonce: spent atomically first, so it cannot be reused even if
+        // verification fails, and of concurrent sign-ins only one goes on ---
+        const nonceHash = yield* hashNonce(nonce);
         const entry = yield* nonceStore
-          .get(nonce)
+          .consume(nonceHash)
           .pipe(Effect.mapError((e) => new GoogleOneTapError({ message: e.message, cause: e })));
         if (Option.isNone(entry)) {
           return yield* new GoogleOneTapError({ message: "Unknown or already-used nonce" });
         }
         if ((yield* Clock.currentTimeMillis) > entry.value.expiresAt) {
-          yield* Effect.ignore(nonceStore.delete(nonce));
           return yield* new GoogleOneTapError({ message: "Nonce has expired" });
         }
-        // Consume before verifying the token so the nonce cannot be reused
-        // even if verification fails.
-        yield* nonceStore
-          .delete(nonce)
-          .pipe(Effect.mapError((e) => new GoogleOneTapError({ message: e.message, cause: e })));
 
         // --- Signature / aud / exp / nonce via the shared verifier -----------
         const claims = yield* verifyIdToken(credential, {
           provider: "google-one-tap",
           jwksEndpoint,
           audience: config.clientId,
-          nonce: yield* hashNonce(nonce),
+          nonce: nonceHash,
         }).pipe(
           OutboundHttp.provide(outbound),
           Effect.mapError((e) => new GoogleOneTapError({ message: e.message, cause: e })),

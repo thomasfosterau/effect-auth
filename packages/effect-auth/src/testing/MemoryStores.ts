@@ -35,7 +35,11 @@ import {
 } from "../DeviceAuthorization.ts";
 import { type RateLimitEntry, RateLimitStore } from "../RateLimit.ts";
 import { MultiFactorStore, type MultiFactorRecord } from "../multifactor/MultiFactor.ts";
-import { CredentialStore, type WebAuthnCredential } from "../multifactor/WebAuthn.ts";
+import {
+  applyCredentialUse,
+  CredentialStore,
+  type WebAuthnCredential,
+} from "../multifactor/WebAuthn.ts";
 import {
   OtpSecondFactorStore,
   type OtpSecondFactorRecord,
@@ -312,6 +316,15 @@ export const memoryCredentialStore = (
     Effect.sync(() => MutableHashMap.get(credentials, credentialId)),
   update: (credential) =>
     Effect.sync(() => (MutableHashMap.set(credentials, credential.id, credential), credential)),
+  recordAuthentication: (credentialId, use) =>
+    Effect.sync(() =>
+      Option.flatMap(MutableHashMap.get(credentials, credentialId), (credential) =>
+        Option.map(applyCredentialUse(credential, use), (updated) => {
+          MutableHashMap.set(credentials, credentialId, updated);
+          return updated;
+        }),
+      ),
+    ),
   delete: (credentialId) =>
     Effect.sync(() => void MutableHashMap.remove(credentials, credentialId)),
   listByUserId: (userId) =>
@@ -423,6 +436,7 @@ export const memoryOtpSecondFactorStore = (
       });
     }),
   delete: (pendingToken) => Effect.sync(() => void MutableHashMap.remove(records, pendingToken)),
+  consume: (pendingToken) => Effect.sync(() => take(records, pendingToken)),
 });
 
 /**
@@ -522,6 +536,8 @@ export const memoryPhoneOtpStore = (
     Effect.sync(() => MutableHashMap.get(records, codeKey(phoneNumber, purpose))),
   delete: (phoneNumber, purpose) =>
     Effect.sync(() => void MutableHashMap.remove(records, codeKey(phoneNumber, purpose))),
+  consume: (phoneNumber, purpose) =>
+    Effect.sync(() => take(records, codeKey(phoneNumber, purpose))),
   incrementAttempts: (phoneNumber, purpose) =>
     Effect.sync(() =>
       Option.map(MutableHashMap.get(records, codeKey(phoneNumber, purpose)), (record) => {

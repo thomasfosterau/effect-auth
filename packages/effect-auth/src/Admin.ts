@@ -39,6 +39,7 @@ import {
   type NewUserIdentifier,
 } from "./UserStore.ts";
 import { definedKeys } from "./DefinedKeys.ts";
+import { checkOptionalLifetime } from "./Lifetime.ts";
 
 /**
  * Admin error
@@ -413,6 +414,7 @@ export const make = (
   Effect.gen(function* () {
     const hashToken = yield* tokenHasher;
     const defaultBanReason = config.defaultBanReason ?? "No reason";
+    yield* checkOptionalLifetime("AdminConfig.defaultBanExpiresIn", config.defaultBanExpiresIn);
     const impersonationSessionDuration = config.impersonationSessionDuration ?? 60 * 60 * 1000; // 1 hour
     if (!(Number.isFinite(impersonationSessionDuration) && impersonationSessionDuration > 0)) {
       return yield* Effect.die(

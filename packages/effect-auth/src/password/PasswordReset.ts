@@ -20,6 +20,7 @@ import { normalizeEmail } from "../Normalize.ts";
 import { randomBase64UrlToken } from "../RandomToken.ts";
 import { TrustedDeviceStore } from "../TrustedDeviceStore.ts";
 import { definedKeys } from "../DefinedKeys.ts";
+import { lifetime } from "../Lifetime.ts";
 
 /** A pending password reset, keyed by the SHA-256 digest of its token. */
 export interface PasswordResetToken {
@@ -177,7 +178,11 @@ export const make = (
   | Digest.Digest
 > =>
   Effect.gen(function* () {
-    const expiresIn = config.expiresIn ?? 60 * 60 * 1000;
+    const expiresIn = yield* lifetime(
+      "PasswordResetConfig.expiresIn",
+      60 * 60 * 1000,
+      config.expiresIn,
+    );
     const minPasswordLength = config.minPasswordLength ?? 8;
     const maxPasswordLength = config.maxPasswordLength ?? 128;
     const revokeSessionsOnPasswordReset = config.revokeSessionsOnPasswordReset ?? true;

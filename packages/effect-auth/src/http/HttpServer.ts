@@ -966,13 +966,15 @@ const registrationEndpointOf = (service: typeof OidcProviderService.Service): st
 const requireRegistrationAccessToken = (
   service: typeof OidcProviderService.Service,
   request: HttpServerRequest.HttpServerRequest,
-): Effect.Effect<string, S.NotFound | S.Unauthorized> =>
+): Effect.Effect<string, S.NotFound | S.Unauthorized, HttpServerRequest.HttpServerRequest> =>
   Effect.gen(function* () {
     if (!service.dynamicRegistration.management) {
       return yield* new S.NotFound({
         message: "Dynamic client registration management is not enabled",
       });
     }
+    // The registration view is one client's, read with its own token.
+    yield* noStore;
     const token = bearerToken(request);
     if (token === undefined) {
       return yield* new S.Unauthorized({
@@ -1512,6 +1514,67 @@ export const CLIENT_HIDDEN_ATTRIBUTES: ReadonlyArray<string> = [
 export const ClientHiddenAttributes: Context.Reference<ReadonlyArray<string>> = Context.Reference<
   ReadonlyArray<string>
 >("@effect-auth/http/ClientHiddenAttributes", { defaultValue: () => CLIENT_HIDDEN_ATTRIBUTES });
+
+/**
+ * The API-key attributes that carry authority: what a key may do
+ * (`permissions`), how often (`rateLimit`) and how many times (`remaining`).
+ *
+ * @since 0.13.0
+ * @category models
+ */
+export type ApiKeyAuthorityAttribute = "permissions" | "remaining" | "rateLimit";
+
+/**
+ * Every {@link ApiKeyAuthorityAttribute}: pass it as
+ * {@link AuthWebHandlerOptions.apiKeyClientAttributes} to let a key's owner
+ * set all three.
+ *
+ * @since 0.13.0
+ * @category constants
+ */
+export const API_KEY_AUTHORITY_ATTRIBUTES: ReadonlyArray<ApiKeyAuthorityAttribute> = [
+  "permissions",
+  "remaining",
+  "rateLimit",
+];
+
+/**
+ * The {@link ApiKeyAuthorityAttribute}s a key's owner may set through
+ * `POST /api-keys` and `PATCH /api-keys/:id`. `Http.make` provides
+ * {@link AuthWebHandlerOptions.apiKeyClientAttributes} here per request; the
+ * exported group layers, served some other way, read the default: none.
+ *
+ * @since 0.13.0
+ * @category services
+ */
+export const ApiKeyClientAttributes: Context.Reference<ReadonlyArray<ApiKeyAuthorityAttribute>> =
+  Context.Reference<ReadonlyArray<ApiKeyAuthorityAttribute>>(
+    "@effect-auth/http/ApiKeyClientAttributes",
+    { defaultValue: () => [] },
+  );
+
+/**
+ * Fail with `403` when a key's owner sets an authority attribute the server
+ * keeps for the operator, naming it: a key is never quietly broader or longer
+ * lived than its owner asked for.
+ */
+const refuseOperatorAttributes = (attributes: {
+  readonly permissions?: unknown;
+  readonly remaining?: unknown;
+  readonly rateLimit?: unknown;
+}) =>
+  Effect.gen(function* () {
+    const allowed = yield* ApiKeyClientAttributes;
+    const refused = Arr.filter(
+      API_KEY_AUTHORITY_ATTRIBUTES,
+      (key) => attributes[key] !== undefined && !Arr.contains(allowed, key),
+    );
+    return Arr.isReadonlyArrayNonEmpty(refused)
+      ? yield* new S.Forbidden({
+          message: `An API key's ${refused.join(", ")} can be set only by the server`,
+        })
+      : undefined;
+  });
 
 /** `user` without the attribute keys `hidden` names. */
 const withoutHiddenAttributes = (user: Types.User, hidden: ReadonlyArray<string>): Types.User =>
@@ -2893,6 +2956,8 @@ export const deviceSessionsGroupLayer = (
       if (cfg.multiSession === undefined) {
         return yield* new S.NotFound({ message: "Multi-session is not enabled" });
       }
+      // The device's own sessions, validated here rather than in `resolveSession`.
+      yield* noStore;
       const active = sessionIdFromRequest(request, cfg);
       const listed = readDeviceSessionIds(request, cfg);
       const tokens = Arr.dedupe(active === undefined ? listed : [...listed, active]);
@@ -4041,6 +4106,7 @@ export const apiKeysGroupLayer = (config?: CookieConfig, multiSession?: MultiSes
             yield* requireInteractiveCredential(resolved.session);
           }
           yield* refuseWhileImpersonating(resolved.session);
+          yield* refuseOperatorAttributes(payload.data.attributes);
           const apiKey = yield* resolveApiKey;
           // The answer carries the raw key, shown this once.
           yield* noStore;
@@ -4060,6 +4126,7 @@ export const apiKeysGroupLayer = (config?: CookieConfig, multiSession?: MultiSes
           // other), whatever the grant's scopes.
           const { apiKey, userId, session } = yield* owner(request);
           yield* refuseWhileImpersonating(session);
+          yield* refuseOperatorAttributes(payload.data.attributes ?? {});
           const updated = yield* asApiKeyOwner(
             apiKey
               .update(userId, params.id, apiKeyUpdate(payload.data.attributes ?? {}))
@@ -4933,6 +5000,7 @@ const requireScim = Effect.fn("requireScim")(function* (
   if (Option.isNone(service)) {
     return yield* scimNotFound("SCIM provisioning is not enabled");
   }
+  yield* noStore;
   const token = bearerToken(request);
   if (token === undefined) {
     return yield* scimUnauthorized("Missing SCIM provisioning token");
@@ -5417,6 +5485,9 @@ const resolveAnySession = (
   SessionService | Hooks | HttpServerRequest.HttpServerRequest
 > =>
   Effect.gen(function* () {
+    // Whatever a handler renders after this is the caller's own (RFC 9111
+    // protects only requests carrying `Authorization`, not a cookie).
+    yield* noStore;
     const token = sessionIdFromRequest(request, cfg);
     if (token === undefined) {
       return yield* new S.Unauthorized({ message: "Not authenticated" });
@@ -5757,6 +5828,8 @@ const postRule = (
  * | `POST /email-verifications`                                    | 5 req   | 1 hr   | 2 hr   |
  * | `POST /password-resets/redemptions`                            | 10 req  | 15 min | 30 min |
  * | `POST /email-verifications/redemptions`                        | 10 req  | 15 min | 30 min |
+ * | `POST /email-changes/redemptions`                              | 10 req  | 15 min | 30 min |
+ * | `POST /account-deletions/redemptions`                          | 10 req  | 15 min | 30 min |
  * | `POST /second-factor-challenges/verifications`                 | 10 req  | 5 min  | 30 min |
  * | `PATCH /users/me/password` (change password)                   | 10 req  | 15 min | 30 min |
  * | `POST /email-changes` (re-authenticates with the password)     | 10 req  | 15 min | 30 min |
@@ -5771,7 +5844,10 @@ const postRule = (
  * | `POST /sso/callback`, `POST /sso/saml/acs/{providerId}`        | 20 req  | 10 min | 30 min |
  * | `POST /oauth2/token`                                           | 60 req  | 1 min  | 5 min  |
  * | `POST /register` (dynamic client registration)                 | 10 req  | 1 hr   | 1 hr   |
- * | `GET /api-keys/current` (API-key resolution)             | 300 req | 1 min  | 5 min  |
+ * | `GET`, `PUT`, `DELETE /register/{clientId}` (RFC 7592)         | 20 req  | 10 min | 30 min |
+ * | `GET /oauth2/userinfo`                                         | 60 req  | 1 min  | 5 min  |
+ * | `GET /api-keys/current` (API-key resolution)                   | 300 req | 1 min  | 5 min  |
+ * | every `/scim/v2/…` route (SCIM provisioning)                   | 600 req | 1 min  | 5 min  |
  *
  * Endpoints named on one row share one bucket.
  */
@@ -5783,6 +5859,8 @@ export const defaultEndpointRules: ReadonlyArray<EndpointRateLimitRule> = [
   postRule("/email-verifications", 5, HOUR_MS, 2 * HOUR_MS),
   postRule("/password-resets/redemptions", 10, 15 * MINUTE_MS, 30 * MINUTE_MS),
   postRule("/email-verifications/redemptions", 10, 15 * MINUTE_MS, 30 * MINUTE_MS),
+  postRule("/email-changes/redemptions", 10, 15 * MINUTE_MS, 30 * MINUTE_MS),
+  postRule("/account-deletions/redemptions", 10, 15 * MINUTE_MS, 30 * MINUTE_MS),
   postRule("/second-factor-challenges/verifications", 10, 5 * MINUTE_MS, 30 * MINUTE_MS),
   // The authenticated endpoints that hash a password or check a second factor.
   {
@@ -5819,6 +5897,22 @@ export const defaultEndpointRules: ReadonlyArray<EndpointRateLimitRule> = [
   postRule("/oauth2/token", 60, MINUTE_MS, 5 * MINUTE_MS),
   // RFC 7591 dynamic client registration is open to anonymous callers.
   postRule("/register", 10, HOUR_MS, HOUR_MS),
+  // RFC 7592 management verifies the registration access token on each call.
+  {
+    path: /^\/register\/\{clientId\}$/,
+    methods: ["GET", "PUT", "DELETE"],
+    maxRequests: 20,
+    windowMs: 10 * MINUTE_MS,
+    blockDurationMs: 30 * MINUTE_MS,
+  },
+  // Verifies an access token; a relying party calls it once per sign-in.
+  {
+    path: "/oauth2/userinfo",
+    methods: ["GET"],
+    maxRequests: 60,
+    windowMs: MINUTE_MS,
+    blockDurationMs: 5 * MINUTE_MS,
+  },
   // Verifies a secret on every call; a machine caller resolves its key per
   // request, so the window is short and generous. Like every rule it counts
   // each request before the handler runs, refused and resolved alike, and a
@@ -5827,6 +5921,14 @@ export const defaultEndpointRules: ReadonlyArray<EndpointRateLimitRule> = [
     path: "/api-keys/current",
     methods: ["GET"],
     maxRequests: 300,
+    windowMs: MINUTE_MS,
+    blockDurationMs: 5 * MINUTE_MS,
+  },
+  // Every SCIM route verifies the connection's token. An IdP's sync arrives
+  // in bursts from a few addresses, so the window is short and generous.
+  {
+    path: /^\/scim\/v2\//,
+    maxRequests: 600,
     windowMs: MINUTE_MS,
     blockDurationMs: 5 * MINUTE_MS,
   },
@@ -6064,6 +6166,22 @@ export interface AuthWebHandlerOptions<E = never> {
    * needs that key left visible here.
    */
   readonly clientHiddenAttributes?: ReadonlyArray<string>;
+  /**
+   * The {@link ApiKeyAuthorityAttribute}s (`permissions`, `remaining`,
+   * `rateLimit`) a signed-in user may set on their own keys through
+   * `POST /api-keys` and `PATCH /api-keys/:id`. Default none: a request that
+   * sets one is refused with `403`, so these are granted by the server
+   * (`ApiKeyService`'s `create` / `update` options, or its config defaults)
+   * and an application may treat them as authority, checking
+   * `ApiKeyService.verify(key, { billing: ["write"] })` or metering on
+   * `remaining`. The owner may always set the key's name, prefix, metadata,
+   * `enabled` and expiry.
+   *
+   * Name an attribute here (or pass {@link API_KEY_AUTHORITY_ATTRIBUTES} for
+   * all three) to let owners narrow their own keys. Then the attribute is the
+   * owner's choice, not a grant: never treat it as authority.
+   */
+  readonly apiKeyClientAttributes?: ReadonlyArray<ApiKeyAuthorityAttribute>;
   /**
    * Where the SAML assertion consumer service (`POST /sso/saml/acs/:providerId`)
    * redirects the browser after a sign-in (default `"/"`) or a refused
@@ -6492,6 +6610,7 @@ const serve = <E>(
   const appLayer = apiLayer.pipe(Layer.provideMerge(services));
 
   const clientHiddenAttributes = options.clientHiddenAttributes ?? CLIENT_HIDDEN_ATTRIBUTES;
+  const apiKeyClientAttributes = options.apiKeyClientAttributes ?? [];
   const web = HttpRouter.toWebHandler(appLayer, {
     middleware: (effect) =>
       Effect.gen(function* () {
@@ -6502,6 +6621,7 @@ const serve = <E>(
         return yield* effect.pipe(
           Effect.provideService(ClientIP, { ip }),
           Effect.provideService(ClientHiddenAttributes, clientHiddenAttributes),
+          Effect.provideService(ApiKeyClientAttributes, apiKeyClientAttributes),
         );
       }),
   });

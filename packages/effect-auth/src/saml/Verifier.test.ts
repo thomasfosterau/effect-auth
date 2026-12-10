@@ -140,6 +140,18 @@ const run = <A>(effect: Effect.Effect<A, SamlError>): Promise<A> => Effect.runPr
 const flip = (xml: string, overrides: Partial<SamlVerifyInput> = {}): Promise<SamlError> =>
   Effect.runPromise(Effect.flip(verifier.verify(input(xml, overrides))));
 
+/** A valid response whose assertion carries an `email` attribute with these values. */
+const withEmailValues = (...values: ReadonlyArray<string>): string =>
+  sign(
+    responseXml(
+      assertionXml().replace(
+        "</saml:AttributeStatement>",
+        `<saml:Attribute Name="email">${values.map((v) => `<saml:AttributeValue>${v}</saml:AttributeValue>`).join("")}</saml:Attribute></saml:AttributeStatement>`,
+      ),
+    ),
+    ASSERTION_XPATH,
+  );
+
 describe("SamlVerifier.verify — happy path", () => {
   it("accepts a SAMLResponse whose base64 the IdP line-wrapped", async () => {
     const wrapped = encode(validResponse()).replace(/(.{76})/gu, "$1\r\n");
@@ -160,6 +172,20 @@ describe("SamlVerifier.verify — happy path", () => {
     expect(assertion.inResponseTo).toBe(REQUEST_ID);
     expect(assertion.id).toBe("_assertion0000000000000000000001");
     expect(assertion.notOnOrAfter).toBeGreaterThan(DateTime.toEpochMillis(DateTime.nowUnsafe()));
+  });
+
+  it("reads an email attribute as one address, whether or not the IdP lists it twice", async () => {
+    const once = await run(verifier.verify(input(withEmailValues("ada@acme.test"))));
+    expect(once.email).toBe("ada@acme.test");
+    const twice = await run(
+      verifier.verify(input(withEmailValues("ada@acme.test", "ada@acme.test"))),
+    );
+    expect(twice.email).toBe("ada@acme.test");
+  });
+
+  it("refuses an email attribute naming more than one address", async () => {
+    const err = await flip(withEmailValues("ada@acme.test", "eve@evil.test"));
+    expect(err.message).toMatch(/more than one email address/);
   });
 
   it("honours expectedInResponseTo when the caller supplies one", async () => {
@@ -248,6 +274,49 @@ describe("SamlVerifier.verify — addressing and validity", () => {
   it("rejects a bearer assertion addressed to another ACS URL", async () => {
     const err = await flip(validResponse({ recipient: "https://evil.test/acs" }));
     expect(err.message).toMatch(/issued for/i);
+  });
+
+  it("requires a bearer SubjectConfirmation with a Recipient and a NotOnOrAfter", async () => {
+    const withoutRecipient = sign(
+      responseXml(assertionXml().replace(` Recipient="${ACS}"`, "")),
+      ASSERTION_XPATH,
+    );
+    expect((await flip(withoutRecipient)).message).toMatch(/no Recipient/);
+
+    const withoutExpiry = sign(
+      responseXml(
+        assertionXml().replace(/(<saml:SubjectConfirmationData) NotOnOrAfter="[^"]*"/u, "$1"),
+      ),
+      ASSERTION_XPATH,
+    );
+    expect((await flip(withoutExpiry)).message).toMatch(/NotOnOrAfter/);
+
+    const withoutConfirmation = sign(
+      responseXml(
+        assertionXml().replace(
+          /<saml:SubjectConfirmation [\s\S]*<\/saml:SubjectConfirmation>/u,
+          "",
+        ),
+      ),
+      ASSERTION_XPATH,
+    );
+    expect((await flip(withoutConfirmation)).message).toMatch(
+      /SubjectConfirmation|subject confirmation/,
+    );
+
+    const holderOfKey = sign(
+      responseXml(assertionXml().replace(":cm:bearer", ":cm:holder-of-key")),
+      ASSERTION_XPATH,
+    );
+    expect((await flip(holderOfKey)).message).toMatch(/SubjectConfirmation|subject confirmation/);
+  });
+
+  it("requires the Response to name its Destination", async () => {
+    const withoutDestination = sign(
+      responseXml(assertionXml()).replace(` Destination="${ACS}"`, ""),
+      ASSERTION_XPATH,
+    );
+    expect((await flip(withoutDestination)).message).toMatch(/names no Destination/);
   });
 
   it("rejects a response whose Destination is not this ACS URL", async () => {
@@ -389,6 +458,19 @@ describe("SamlVerifier.verify — algorithms and encryption", () => {
       Effect.flip(verifier.verify({ ...input(""), samlResponse: "not*base64!" })),
     );
     expect(err.message).toMatch(/not valid base64/);
+  });
+
+  it("refuses nested open tags before the parser spends seconds recovering from them", async () => {
+    const started = performance.now();
+    const err = await flip("<a>".repeat(16_000));
+    expect(err.message).toMatch(/not well-formed/);
+    // node-saml's parser took about 5 s on this body; the scan takes well under 1 ms.
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
+  it("refuses a document type declaration, even one that defines no entity it uses", async () => {
+    const doctype = `<!DOCTYPE samlp:Response [<!ENTITY x "y">]>${validResponse()}`;
+    expect((await flip(doctype)).message).toMatch(/document type declarations/);
   });
 
   it("rejects input that is not a SAML response at all", async () => {

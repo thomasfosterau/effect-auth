@@ -38,6 +38,7 @@ import * as Obs from "../Observability.ts";
 import { TrustedDeviceStore } from "../TrustedDeviceStore.ts";
 import { definedKeys } from "../DefinedKeys.ts";
 import * as PlatformCrypto from "../PlatformCrypto.ts";
+import { lifetime } from "../Lifetime.ts";
 
 /**
  * Fields for a new user record. Services record the login handle as an
@@ -580,7 +581,11 @@ export const make = (
       maxPasswordLength: config.maxPasswordLength ?? 128,
       autoSignIn: config.autoSignIn ?? true,
       antiEnumeration: config.antiEnumeration ?? false,
-      reauthenticationMaxAge: config.reauthenticationMaxAge ?? 5 * 60 * 1000,
+      reauthenticationMaxAge: yield* lifetime(
+        "EmailPasswordConfig.reauthenticationMaxAge",
+        5 * 60 * 1000,
+        config.reauthenticationMaxAge,
+      ),
     };
 
     const store = yield* EmailPasswordStore;

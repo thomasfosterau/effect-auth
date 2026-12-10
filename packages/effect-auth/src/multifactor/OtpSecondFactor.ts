@@ -25,6 +25,7 @@ import { TrustedDeviceService } from "../TrustedDevice.ts";
 import * as TrustedDevice from "../TrustedDevice.ts";
 import type * as Types from "../Types.ts";
 import { randomBase64UrlToken } from "../RandomToken.ts";
+import { lifetime } from "../Lifetime.ts";
 
 // ---------------------------------------------------------------------------
 // Error
@@ -85,6 +86,14 @@ export class OtpSecondFactorStore extends Context.Service<
       pendingToken: string,
     ) => Effect.Effect<Option.Option<number>, Errors.AuthError>;
     readonly delete: (pendingToken: string) => Effect.Effect<void, Errors.AuthError>;
+    /**
+     * Spend the challenge: delete it and return it, as one atomic step, or
+     * `None` when there is none. Of concurrent calls with one token, at
+     * most one receives it (`DELETE … RETURNING` on SQL).
+     */
+    readonly consume: (
+      pendingToken: string,
+    ) => Effect.Effect<Option.Option<OtpSecondFactorRecord>, Errors.AuthError>;
   }
 >()("@effect-auth/OtpSecondFactorStore") {}
 
@@ -140,6 +149,7 @@ const hashedStore = (
     ),
   incrementAttempts: (token) => Effect.flatMap(hash(token), store.incrementAttempts),
   delete: (token) => Effect.flatMap(hash(token), store.delete),
+  consume: (token) => Effect.flatMap(hash(token), store.consume),
 });
 
 /**
@@ -199,7 +209,11 @@ export const make = (
 > =>
   Effect.gen(function* () {
     const otpLength = config.otpLength ?? 6;
-    const expiresIn = config.expiresIn ?? 5 * 60 * 1000;
+    const expiresIn = yield* lifetime(
+      "OtpSecondFactorConfig.expiresIn",
+      5 * 60 * 1000,
+      config.expiresIn,
+    );
     const maxAttempts = config.maxAttempts ?? 3;
 
     const digestToken = yield* tokenHasher;
@@ -289,8 +303,12 @@ export const make = (
           return yield* invalidOtp();
         }
 
-        // Consume the pending challenge (one-time use)
-        yield* store.delete(pendingToken);
+        // Spend the challenge atomically: of concurrent requests that all
+        // matched, only the one that takes the record gets a session.
+        const spent = yield* store.consume(pendingToken);
+        if (Option.isNone(spent) || !constantTimeHashEqual(spent.value.otpHash, record.otpHash)) {
+          return yield* invalidOtp();
+        }
 
         const { session, token } = yield* sessionManager.createSession(
           record.userId,
@@ -439,7 +457,7 @@ export const OtpSecondFactorGateLayer: Layer.Layer<
  *     EmailPasswordService.layer(),
  *     TrustedDeviceWithOtpSecondFactorGateLayer.pipe(
  *       Layer.provide(
- *         TrustedDeviceService.layer({ secret: Redacted.make("example-trusted-device-secret") }).pipe(
+ *         TrustedDeviceService.layer({ secret: Redacted.make("example-trusted-device-secret-0123456789") }).pipe(
  *           Layer.provide(trustedDeviceStore),
  *         ),
  *       ),

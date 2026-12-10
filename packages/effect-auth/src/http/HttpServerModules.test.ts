@@ -65,7 +65,10 @@ const HOUR = 60 * 60 * 1000;
 const makeFixture = (
   admin?: AdminConfig,
   clientHiddenAttributes?: ReadonlyArray<string>,
-  options: { readonly invitationResendCooldown?: number } = {},
+  options: {
+    readonly invitationResendCooldown?: number;
+    readonly apiKeyClientAttributes?: ReadonlyArray<HttpServer.ApiKeyAuthorityAttribute>;
+  } = {},
 ) => {
   const usersById = MutableHashMap.empty<string, Types.User>();
   const identifierRecords = MutableHashMap.empty<string, Identifier>();
@@ -453,6 +456,9 @@ const makeFixture = (
     cookie: { secure: false },
     ipRateLimit: false,
     ...(clientHiddenAttributes !== undefined && { clientHiddenAttributes }),
+    ...(options.apiKeyClientAttributes !== undefined && {
+      apiKeyClientAttributes: options.apiKeyClientAttributes,
+    }),
   });
 
   /** The token the invitation's latest email carried. */
@@ -2270,6 +2276,11 @@ const ApiKeyResource = Schema.Struct({
   }),
 });
 
+/** A `POST /api-keys` body named `CI`, with `attributes` beside the name. */
+const keyWith = (attributes: Readonly<Record<string, Schema.Json>>) => ({
+  data: { type: "api-keys", attributes: { name: "CI", ...attributes } },
+});
+
 describe("HTTP api-key endpoints", () => {
   const createKey = { data: { type: "api-keys", attributes: { name: "CI" } } };
 
@@ -2340,6 +2351,66 @@ describe("HTTP api-key endpoints", () => {
     expect((await fx.handler(apiReq("PATCH", `/api-keys/${keyId}`, widen, minting))).status).toBe(
       403,
     );
+  });
+
+  describe("authority attributes are the operator's by default", () => {
+    const authority = [
+      ["permissions", { permissions: { billing: ["write"] } }],
+      ["remaining", { remaining: 1_000_000 }],
+      ["rateLimit", { rateLimit: { maxRequests: 1_000_000, windowMs: 1000 } }],
+    ] as const;
+
+    it.each(authority)("an owner may not set %s on create or update", async (_name, attrs) => {
+      const fx = makeFixture();
+      fx.seedUser("u", "u@test.com");
+      const sid = fx.makeSession("u");
+
+      const refused = await fx.handler(apiReq("POST", "/api-keys", keyWith(attrs), sid));
+      expect(refused.status).toBe(403);
+      const created = await fx.handler(apiReq("POST", "/api-keys", createKey, sid));
+      expect(created.status).toBe(201);
+      const keyId = (await jsonBody(created, Schema.Struct({ data: ApiKeyResource }))).data.id;
+      const patch = { data: { type: "api-keys", id: keyId, attributes: attrs } };
+      const update = await fx.handler(apiReq("PATCH", `/api-keys/${keyId}`, patch, sid));
+      expect(update.status).toBe(403);
+    });
+
+    it.each(authority)("apiKeyClientAttributes lets the owner set %s", async (name, attrs) => {
+      const fx = makeFixture(undefined, undefined, { apiKeyClientAttributes: [name] });
+      fx.seedUser("u", "u@test.com");
+      const sid = fx.makeSession("u");
+
+      const created = await fx.handler(apiReq("POST", "/api-keys", keyWith(attrs), sid));
+      expect(created.status).toBe(201);
+      // The other two stay the operator's.
+      const others = authority.filter(([other]) => other !== name);
+      const statuses = await Promise.all(
+        others.map(
+          async ([, other]) =>
+            (await fx.handler(apiReq("POST", "/api-keys", keyWith(other), sid))).status,
+        ),
+      );
+      expect(statuses).toEqual([403, 403]);
+    });
+
+    it("refuses a permissions map over the request bound with 400", async () => {
+      const fx = makeFixture(undefined, undefined, { apiKeyClientAttributes: ["permissions"] });
+      fx.seedUser("u", "u@test.com");
+      const sid = fx.makeSession("u");
+      const huge = { permissions: { billing: Arr.makeBy(2000, (i) => `action-${i}`) } };
+
+      const refused = await fx.handler(apiReq("POST", "/api-keys", keyWith(huge), sid));
+      expect(refused.status).toBe(400);
+    });
+
+    it("the list of the owner's keys is no-store", async () => {
+      const fx = makeFixture();
+      fx.seedUser("u", "u@test.com");
+      const sid = fx.makeSession("u");
+      const list = await fx.handler(apiReq("GET", "/api-keys", undefined, sid));
+      expect(list.status).toBe(200);
+      expect(list.headers.get("cache-control")).toBe("no-store");
+    });
   });
 
   it("creates, lists, updates, and deletes keys, the plaintext only at creation", async () => {

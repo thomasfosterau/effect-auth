@@ -14,6 +14,7 @@ import * as Errors from "./Errors.ts";
 import { randomBase64UrlToken } from "./RandomToken.ts";
 import { constantTimeHashEqual } from "./TokenHash.ts";
 import type { OtpBackoffConfig, OtpFailureBudget, OtpFailures } from "./Types.ts";
+import { lifetimeOrThrow } from "./Lifetime.ts";
 
 /** The fields of a stored code the shared steps read. */
 export interface CodeRecord {
@@ -30,6 +31,10 @@ export interface CodeRecord {
 export interface CodeStore<P, A extends CodeRecord = CodeRecord> extends OtpFailureBudget<P> {
   readonly get: (address: string, purpose: P) => Effect.Effect<Option.Option<A>, Errors.AuthError>;
   readonly delete: (address: string, purpose: P) => Effect.Effect<void, Errors.AuthError>;
+  readonly consume: (
+    address: string,
+    purpose: P,
+  ) => Effect.Effect<Option.Option<A>, Errors.AuthError>;
   readonly incrementAttempts: (
     address: string,
     purpose: P,
@@ -59,7 +64,7 @@ export interface ResolvedCodeConfig {
 /** Apply the defaults: 6 digits, 5 minutes, 3 attempts, a 60 s cooldown, backoff after 5 wrong codes from 1 minute up to 1 day. */
 export const resolveCodeConfig = (config: CodeConfig): ResolvedCodeConfig => ({
   otpLength: config.otpLength ?? 6,
-  expiresIn: config.expiresIn ?? 5 * 60 * 1000,
+  expiresIn: lifetimeOrThrow("expiresIn", 5 * 60 * 1000, config.expiresIn),
   maxAttempts: config.maxAttempts ?? 3,
   disableSignUp: config.disableSignUp ?? false,
   resendCooldown: config.resendCooldown ?? 60 * 1000,
@@ -158,7 +163,7 @@ export const makeReject =
 /**
  * Verify `code` against the stored record for (address, purpose): expiry,
  * the per-code attempt limit, a constant-time hash comparison, and one-time
- * use on success. Every attempt is counted against the code before the
+ * use on success through the store's atomic `consume`. Every attempt is counted against the code before the
  * comparison, and one past `maxAttempts` is refused uncompared; a
  * wrong code is also counted against the pair's failure budget, and a
  * correct one clears the budget.
@@ -217,8 +222,13 @@ export const verifyCode = <P, E>(
       return yield* reject(purpose, "mismatch");
     }
 
-    // Consume the code (one-time use) and reset the pair's failure budget.
-    yield* store.delete(address, purpose);
+    // Spend the code atomically: of concurrent requests that all matched,
+    // only the one that takes the record passes. A record that is not the
+    // one compared (a resend replaced it meanwhile) is refused too.
+    const spent = yield* store.consume(address, purpose);
+    if (Option.isNone(spent) || !constantTimeHashEqual(spent.value.otpHash, record.otpHash)) {
+      return yield* reject(purpose, "missing");
+    }
     return yield* store.clearFailures(address, purpose);
   });
 

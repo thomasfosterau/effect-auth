@@ -60,6 +60,13 @@ const otpStore = {
     Effect.sync(() => {
       MutableHashMap.remove(otpRecords, pendingToken);
     }),
+
+  consume: (pendingToken: string) =>
+    Effect.sync(() => {
+      const found = MutableHashMap.get(otpRecords, pendingToken);
+      MutableHashMap.remove(otpRecords, pendingToken);
+      return found;
+    }),
 };
 
 const sessionStore = {
@@ -326,6 +333,37 @@ describe("OtpSecondFactorService", () => {
 
     // The right guess came after the cap, so it was refused uncompared.
     expect(outcomes.filter(Result.isSuccess)).toHaveLength(0);
+    expect(MutableHashMap.size(otpRecords)).toBe(0);
+  });
+
+  it("issues one session for concurrent submissions of the right code", async () => {
+    const sentOtps: Array<{ user: User; otp: string }> = [];
+    const testContext = await makeTestContext();
+    const slowStore: typeof OtpSecondFactorStore.Service = {
+      ...otpStore,
+      get: (token) => Effect.tap(otpStore.get(token), () => Effect.yieldNow),
+    };
+
+    const outcomes = await Effect.runPromise(
+      Effect.provide(
+        Effect.gen(function* () {
+          const service = yield* OtpSecondFactor.make({
+            maxAttempts: 3,
+            sendOtp: (user, otp) => Effect.sync(() => void sentOtps.push({ user, otp })),
+          }).pipe(Effect.provideService(OtpSecondFactorStore, slowStore));
+          const challenge = yield* service.begin(testUser);
+          const otp = recorded(sentOtps).otp;
+          return yield* Effect.forEach(
+            [otp, otp, otp],
+            (guess) => Effect.result(service.verify(challenge.token, guess)),
+            { concurrency: "unbounded" },
+          );
+        }),
+        testContext,
+      ).pipe(Effect.provide(Hooks.Default)),
+    );
+
+    expect(outcomes.filter(Result.isSuccess)).toHaveLength(1);
     expect(MutableHashMap.size(otpRecords)).toBe(0);
   });
 

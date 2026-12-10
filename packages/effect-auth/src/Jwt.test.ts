@@ -1,4 +1,4 @@
-import { assert, describe, it, expect, beforeEach, beforeAll } from "vite-plus/test";
+import { afterEach, assert, describe, it, expect, beforeEach, beforeAll, vi } from "vite-plus/test";
 import { testCryptoContext, type TestCryptoServices } from "./testing/TestCrypto.ts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -73,6 +73,19 @@ const baseConfig: JwtConfig = {
   issuer: "https://auth.example.com",
   audience: "https://api.example.com",
 };
+
+/** Move the wall clock forward `millis`; only `Date` is faked, so Web Crypto's promises still settle. */
+const advanceClock = (millis: number) =>
+  Effect.flatMap(Clock.currentTimeMillis, (now) =>
+    Effect.sync(() => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(now + millis);
+    }),
+  );
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 const run = <A, E>(program: Effect.Effect<A, E, JwtKeyStore | TestCryptoServices>) =>
   Effect.runPromise(Effect.provide(program, storeContext));
@@ -191,8 +204,9 @@ describe("JwtService", () => {
   it("should reject expired tokens", async () => {
     const result = await run(
       Effect.gen(function* () {
-        const service = yield* Jwt.make({ ...baseConfig, expiresIn: -1000 });
+        const service = yield* Jwt.make({ ...baseConfig, expiresIn: 1000 });
         const { token } = yield* service.sign(user);
+        yield* advanceClock(3000);
         return yield* Effect.result(service.verify(token));
       }),
     );
@@ -469,10 +483,10 @@ describe("JwtService — clock-skew leeway", () => {
     // Token expired 2 s ago; leeway of 5 s should accept it.
     const payload = await run(
       Effect.gen(function* () {
-        // Sign with a negative expiresIn so exp is 2 s in the past
-        const signer = yield* Jwt.make({ ...baseConfig, expiresIn: -2000 });
+        const signer = yield* Jwt.make({ ...baseConfig, expiresIn: 1000 });
         const verifier = yield* Jwt.make({ ...baseConfig, clockSkewLeeway: 5000 });
         const { token } = yield* signer.sign(user);
+        yield* advanceClock(3000);
         return yield* verifier.verify(token);
       }),
     );
@@ -484,9 +498,10 @@ describe("JwtService — clock-skew leeway", () => {
     // Token expired 10 s ago; leeway of 5 s is not enough.
     const result = await run(
       Effect.gen(function* () {
-        const signer = yield* Jwt.make({ ...baseConfig, expiresIn: -10000 });
+        const signer = yield* Jwt.make({ ...baseConfig, expiresIn: 1000 });
         const verifier = yield* Jwt.make({ ...baseConfig, clockSkewLeeway: 5000 });
         const { token } = yield* signer.sign(user);
+        yield* advanceClock(11000);
         return yield* Effect.result(verifier.verify(token));
       }),
     );

@@ -43,6 +43,7 @@ import { EmailOtpStore, type EmailOtpRecord } from "./email/EmailOtp.ts";
 import { PendingMultiFactorStore, type PendingMultiFactor } from "./multifactor/MultiFactor.ts";
 import { Hooks } from "./Hooks.ts";
 import { GoogleOneTapNonceStore } from "./GoogleOneTap.ts";
+import * as Testing from "./testing/index.ts";
 import * as Errors from "./Errors.ts";
 
 /** Fresh in-memory KV per invocation so tests are isolated. */
@@ -1119,3 +1120,24 @@ describe("KeyValueStores", () => {
     });
   });
 });
+
+// The single-use stores' contracts over a backend whose reads suspend, so a
+// read-then-remove `consume` without its lock would hand one record out twice.
+const registerYielding = <E, R>(
+  suite: Testing.ConformanceSuite<E, R>,
+  layer: Layer.Layer<R, never, KeyValueStore.KeyValueStore>,
+): void => {
+  describe(`${suite.contract} conformance over a yielding KeyValueStore`, () => {
+    it.for(suite.cases)("$name", (testCase) =>
+      expect(
+        Effect.runPromise(
+          testCase.run.pipe(Effect.provide(layer.pipe(Layer.provide(sharedBackend().store)))),
+        ),
+      ).resolves.toBeUndefined(),
+    );
+  });
+};
+
+registerYielding(Testing.challengeStoreConformance(), ChallengeStoreKV);
+registerYielding(Testing.emailOtpStoreConformance(), EmailOtpStoreKV);
+registerYielding(Testing.googleOneTapNonceStoreConformance(), GoogleOneTapNonceStoreKV);

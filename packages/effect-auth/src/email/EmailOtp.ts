@@ -102,6 +102,15 @@ export class EmailOtpStore extends Context.Service<
       purpose: EmailOtpPurpose,
     ) => Effect.Effect<void, Errors.AuthError>;
     /**
+     * Spend the pair's code: delete it and return it, as one atomic step, or
+     * `None` when there is none. Of concurrent calls with one pair, at
+     * most one receives it (`DELETE … RETURNING` on SQL).
+     */
+    readonly consume: (
+      email: string,
+      purpose: EmailOtpPurpose,
+    ) => Effect.Effect<Option.Option<EmailOtpRecord>, Errors.AuthError>;
+    /**
      * Count one attempt against the pair's code, atomically, and return the
      * new count, or `None` when the pair has no code. The service
      * counts before it compares, so of concurrent guesses each gets its own

@@ -33,6 +33,7 @@ import { anyEmail, IdentifierStore } from "./Identifier.ts";
 import { constantTimeHashEqual, hashToken, tokenHasher } from "./TokenHash.ts";
 import { isInGoodStanding } from "./UserStanding.ts";
 import type * as Types from "./Types.ts";
+import { lifetime } from "./Lifetime.ts";
 
 /** Failure to register a client or process an authorization request. */
 export class OidcProviderError extends Schema.TaggedError<
@@ -883,9 +884,21 @@ export const make = (
     /** Constant-time equality of two strings via their SHA-256 digests. */
     const secretEquals = (a: string, b: string): Effect.Effect<boolean> =>
       Effect.zipWith(hashSecret(a), hashSecret(b), constantTimeHashEqual);
-    const codeExpiresIn = config.codeExpiresIn ?? 10 * 60 * 1000;
-    const accessTokenExpiresIn = config.accessTokenExpiresIn ?? 60 * 60 * 1000;
-    const refreshTokenExpiresIn = config.refreshTokenExpiresIn ?? 30 * 24 * 60 * 60 * 1000;
+    const codeExpiresIn = yield* lifetime(
+      "OidcProviderConfig.codeExpiresIn",
+      10 * 60 * 1000,
+      config.codeExpiresIn,
+    );
+    const accessTokenExpiresIn = yield* lifetime(
+      "OidcProviderConfig.accessTokenExpiresIn",
+      60 * 60 * 1000,
+      config.accessTokenExpiresIn,
+    );
+    const refreshTokenExpiresIn = yield* lifetime(
+      "OidcProviderConfig.refreshTokenExpiresIn",
+      30 * 24 * 60 * 60 * 1000,
+      config.refreshTokenExpiresIn,
+    );
     const allowedScopes = config.allowedScopes ?? DEFAULT_OIDC_SCOPES;
     const dcr = config.dynamicRegistration;
     const dynamicRegistration: OidcDynamicRegistrationInfo = {

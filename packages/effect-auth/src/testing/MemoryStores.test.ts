@@ -25,7 +25,8 @@ import { TrustedDeviceService } from "../TrustedDevice.ts";
 import type * as Types from "../Types.ts";
 import { UserStore } from "../UserStore.ts";
 import { EmailOtpStore } from "../email/EmailOtp.ts";
-import { purgeExpiredKV } from "../KeyValueStores.ts";
+import { GoogleOneTapNonceStoreKV, purgeExpiredKV } from "../KeyValueStores.ts";
+import { KeyValueStore } from "effect/persistence";
 import { MagicLinkStore } from "../MagicLink.ts";
 import { memoryOrganizationDomainStore, OrganizationDomainStore } from "../Organization.ts";
 import { PhoneOtpStore } from "../PhoneOtp.ts";
@@ -88,6 +89,10 @@ register(Testing.accountManagementStoreConformance(), () => Testing.memoryStores
 // The single-use consumes; `memoryStores` serves `MagicLinkStore` from `layerKVSingleProcess`.
 register(Testing.magicLinkStoreConformance(), () => Testing.memoryStores);
 register(Testing.oidcCodeStoreConformance(), () => Testing.memoryStores);
+register(Testing.otpSecondFactorStoreConformance(), () => Testing.memoryStores);
+register(Testing.googleOneTapNonceStoreConformance(), () =>
+  GoogleOneTapNonceStoreKV.pipe(Layer.provide(KeyValueStore.layerMemory)),
+);
 
 const sessionConfig: Types.SessionConfig = {
   sessionExpiresIn: { activePeriod: 24 * 60 * 60 * 1000, idlePeriod: 60 * 60 * 1000 },
@@ -97,7 +102,7 @@ const services = Layer.mergeAll(
   EmailPasswordService.layer(),
   MultiFactorService.layer({ issuer: "Test" }),
   OtpSecondFactorService.layer({ sendOtp: () => Effect.void }),
-  TrustedDeviceService.layer({ secret: Redacted.make("trusted-device-secret") }),
+  TrustedDeviceService.layer({ secret: Redacted.make("trusted-device-secret-0123456789abcdef") }),
   OAuthService.layer({
     google: GoogleProvider({
       clientId: "client",

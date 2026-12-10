@@ -75,6 +75,15 @@ export class PhoneOtpStore extends Context.Service<
       purpose: PhoneOtpPurpose,
     ) => Effect.Effect<void, Errors.AuthError>;
     /**
+     * Spend the pair's code: delete it and return it, as one atomic step, or
+     * `None` when there is none. Of concurrent calls with one pair, at
+     * most one receives it (`DELETE … RETURNING` on SQL).
+     */
+    readonly consume: (
+      phoneNumber: string,
+      purpose: PhoneOtpPurpose,
+    ) => Effect.Effect<Option.Option<PhoneOtpRecord>, Errors.AuthError>;
+    /**
      * Count one attempt against the pair's code, atomically, and return the
      * new count, or `None` when the pair has no code. The service
      * counts before it compares, so of concurrent guesses each gets its own
