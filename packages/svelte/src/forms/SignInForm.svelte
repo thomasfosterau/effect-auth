@@ -53,6 +53,7 @@
 </script>
 
 <form
+  method="post"
   class={classes.form}
   data-variant={variant}
   aria-busy={submission.pending ? "true" : undefined}

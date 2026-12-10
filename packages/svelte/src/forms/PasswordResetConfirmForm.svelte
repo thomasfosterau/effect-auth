@@ -50,6 +50,7 @@
 </script>
 
 <form
+  method="post"
   class={classes.form}
   aria-busy={submission.pending ? "true" : undefined}
   onsubmit={handleSubmit}
