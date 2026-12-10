@@ -124,7 +124,7 @@ import { HttpApiMiddleware, HttpApiSecurity } from "effect/http-api";
 import { HttpServerRequest } from "effect/http";
 import { Hooks } from "../Hooks.ts";
 import { SessionService } from "../SessionService.ts";
-import { CurrentPrincipal, CurrentCredential } from "../Authorizer.ts";
+import { CurrentAuthentication, CurrentPrincipal, CurrentCredential } from "../Authorizer.ts";
 import {
   CurrentSession,
   CurrentUser,
@@ -133,7 +133,7 @@ import {
 } from "../SessionContext.ts";
 import * as S from "./HttpApiSchema.ts";
 import type * as Types from "../Types.ts";
-import { sessionCredentialClass } from "../Types.ts";
+import { holderAuthentication, sessionCredentialClass } from "../Types.ts";
 import {
   carryReissued,
   dataCookieName,
@@ -217,7 +217,8 @@ const _authSecurity = {
  * (honoring the signed cookie cache), and provides `CurrentSession`,
  * `CurrentUser`, `CurrentPrincipal` (`User::"<user.id>"`) and
  * `CurrentCredential` (the class the session was issued with,
- * `sessionCredentialClass`, whichever carrier presented the token) to the
+ * `sessionCredentialClass`, whichever carrier presented the token) and
+ * `CurrentAuthentication` (its last proof, `holderAuthentication`) to the
  * downstream handler.
  *
  * Fails with `Unauthorized` (HTTP 401) when the session is absent, expired, or
@@ -549,6 +550,7 @@ export const layer = (config?: CookieConfig): Layer.Layer<AuthMiddleware> => {
         Effect.provideService(MaybeCurrentSession, maybeResolved),
         Effect.provideService(CurrentPrincipal, principalOf(user)),
         Effect.provideService(CurrentCredential, sessionCredentialClass(session)),
+        Effect.provideService(CurrentAuthentication, holderAuthentication(session)),
       );
     }),
 
@@ -580,6 +582,7 @@ export const layer = (config?: CookieConfig): Layer.Layer<AuthMiddleware> => {
         Effect.provideService(MaybeCurrentSession, Option.some(resolved)),
         Effect.provideService(CurrentPrincipal, principalOf(resolved.user)),
         Effect.provideService(CurrentCredential, sessionCredentialClass(resolved.session)),
+        Effect.provideService(CurrentAuthentication, holderAuthentication(resolved.session)),
       );
     }),
   });
@@ -739,14 +742,16 @@ export const optionalLayer = (
       const withPrincipal = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
         Option.isNone(maybeResolved)
           ? effect
-          : Effect.provideService(
+          : effect.pipe(
+              Effect.provideService(CurrentPrincipal, principalOf(maybeResolved.value.user)),
               Effect.provideService(
-                effect,
-                CurrentPrincipal,
-                principalOf(maybeResolved.value.user),
+                CurrentCredential,
+                sessionCredentialClass(maybeResolved.value.session),
               ),
-              CurrentCredential,
-              sessionCredentialClass(maybeResolved.value.session),
+              Effect.provideService(
+                CurrentAuthentication,
+                holderAuthentication(maybeResolved.value.session),
+              ),
             );
 
       return yield* withPrincipal(

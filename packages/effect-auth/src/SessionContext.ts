@@ -48,11 +48,16 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
-import { CurrentCredential, CurrentPrincipal, type CredentialClass } from "./Authorizer.ts";
+import {
+  CurrentAuthentication,
+  CurrentCredential,
+  CurrentPrincipal,
+  type CredentialClass,
+} from "./Authorizer.ts";
 import * as Entity from "./Entity.ts";
 import * as Errors from "./Errors.ts";
 import type * as Types from "./Types.ts";
-import { sessionCredentialClass } from "./Types.ts";
+import { holderAuthentication, sessionCredentialClass } from "./Types.ts";
 
 // ---------------------------------------------------------------------------
 // Context services
@@ -150,7 +155,10 @@ export interface CredentialOptions {
 /**
  * Provide the full authenticated context from an already-resolved session:
  * {@link CurrentSession}, {@link CurrentUser}, {@link MaybeCurrentSession}
- * (as `Option.some`), `CurrentPrincipal` and `CurrentCredential`.
+ * (as `Option.some`), `CurrentPrincipal`, `CurrentCredential` and
+ * `CurrentAuthentication` (the session's last proof, which policies read as
+ * `context.authenticationMethods` / `authenticatedAt` / `authenticationAge`;
+ * none for a machine credential or an impersonation).
  *
  * This is the constructor for "I resolved the session at my own edge and want
  * to run gated code as that viewer" — a SvelteKit load reading
@@ -179,6 +187,12 @@ export const authenticatedLayer = (
     Layer.succeed(
       CurrentCredential,
       options?.credentialClass ?? sessionCredentialClass(resolved.session),
+    ),
+    Layer.succeed(
+      CurrentAuthentication,
+      options?.credentialClass === "machine"
+        ? Option.none()
+        : holderAuthentication(resolved.session),
     ),
   );
 

@@ -7,7 +7,8 @@
  * HTTP protocol layer. Configuration shapes remain plain interfaces.
  */
 import type * as Effect from "effect/Effect";
-import type * as Option from "effect/Option";
+import * as Arr from "effect/Array";
+import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import type * as Errors from "./Errors.ts";
@@ -188,6 +189,73 @@ export const SESSION_ISSUANCE_ATTRIBUTES: ReadonlyArray<string> = [
  */
 export const sessionCredentialClass = (session: Session): "interactive" | "machine" =>
   session.attributes[CREDENTIAL_CLASS_ATTRIBUTE] === "machine" ? "machine" : "interactive";
+
+/**
+ * When and how a session's holder last proved who they are.
+ *
+ * @since 0.13.0
+ * @category models
+ */
+export interface SessionAuthentication {
+  /** The last proof (epoch milliseconds); the session's creation when it records none. */
+  readonly at: number;
+  /** The methods of that proof; empty when the session records none. */
+  readonly methods: ReadonlyArray<string>;
+}
+
+/**
+ * The session's last proof of identity: {@link AUTHENTICATED_AT_ATTRIBUTE}
+ * (epoch milliseconds), else its creation (a session from before the
+ * attribute existed was issued by a sign-in), and
+ * {@link AUTHENTICATION_METHODS_ATTRIBUTE}.
+ *
+ * @since 0.13.0
+ * @category getters
+ */
+export const sessionAuthentication = (session: Session): SessionAuthentication => {
+  const at = session.attributes[AUTHENTICATED_AT_ATTRIBUTE];
+  const methods = session.attributes[AUTHENTICATION_METHODS_ATTRIBUTE];
+  return {
+    at: P.isNumber(at) && Number.isFinite(at) ? at : session.createdAt.getTime(),
+    methods: Arr.isArray(methods) ? methods.filter(P.isString) : [],
+  };
+};
+
+/**
+ * {@link sessionAuthentication} when the proof is the holder's own, else
+ * `None`: a machine session (a device grant's) and an impersonation were not
+ * earned by the account holder in front of this device, so they carry no
+ * proof a policy may read.
+ *
+ * @example
+ * ```ts
+ * import assert from "node:assert/strict"
+ * import { Option } from "effect"
+ * import { holderAuthentication } from "@thomasfosterau/effect-auth/Types"
+ *
+ * const at = new Date(0)
+ * const session = {
+ *   id: "digest",
+ *   userId: "u-1",
+ *   expiresAt: at,
+ *   createdAt: at,
+ *   lastActivityAt: at,
+ *   attributes: { authenticationMethods: ["passkey"] },
+ * }
+ * assert.deepEqual(holderAuthentication(session), Option.some({ at: 0, methods: ["passkey"] }))
+ * assert.equal(
+ *   Option.isNone(holderAuthentication({ ...session, attributes: { impersonatedBy: "admin-1" } })),
+ *   true,
+ * )
+ * ```
+ *
+ * @since 0.13.0
+ * @category getters
+ */
+export const holderAuthentication = (session: Session): Option.Option<SessionAuthentication> =>
+  sessionCredentialClass(session) === "interactive" && !isImpersonationSession(session)
+    ? Option.some(sessionAuthentication(session))
+    : Option.none();
 
 /**
  * Represents a session with its associated user.
