@@ -176,6 +176,19 @@ export interface SecretSealer {
    * unless the sealer refuses it (`allowLegacyPlaintext: false`).
    */
   readonly open: (stored: string, row: string) => Effect.Effect<string, AuthError>;
+  /**
+   * {@link open}, and whether the value is stale: opened under a previous
+   * key or in an earlier format, so writing `seal`'s answer back would move
+   * it to the current key. Omitted means no value is ever stale.
+   */
+  readonly openWithStatus?: (stored: string, row: string) => Effect.Effect<OpenedSecret, AuthError>;
+}
+
+/** What {@link SecretSealer.openWithStatus} answers. */
+export interface OpenedSecret {
+  readonly plaintext: string;
+  /** Opened under a previous key or in an earlier format. */
+  readonly stale: boolean;
 }
 
 /** The prefix of a value {@link secretSealer} sealed. */
@@ -232,34 +245,46 @@ export const secretSealer = <RK = never, RL = never>(options: {
             (cause) => new AuthError({ message: `Encryption failed: ${cause.message}`, cause }),
           ),
         ),
-      open: (stored, row) => {
-        if (stored.startsWith(SEALED_PREFIX)) {
-          const sealed = stored.slice(SEALED_PREFIX.length);
-          // GCM authenticates, so only the key a value was sealed under opens it.
-          return Effect.gen(function* () {
-            const keys = Arr.prepend(yield* previousKeys, yield* key);
-            const opened = yield* Effect.forEach(keys, (k) => open(k, sealed, aad(row)), {
-              concurrency: 1,
-            });
-            return Arr.findFirst(opened, P.isNotUndefined);
-          }).pipe(
-            Effect.flatMap(
-              Option.match({
-                onNone: () => Effect.fail(new AuthError({ message: "Decryption failed" })),
-                onSome: Effect.succeed,
-              }),
+      open: (stored, row) => Effect.map(openWithStatus(stored, row), (opened) => opened.plaintext),
+      openWithStatus: (stored, row) => openWithStatus(stored, row),
+    };
+
+    function openWithStatus(stored: string, row: string): Effect.Effect<OpenedSecret, AuthError> {
+      if (stored.startsWith(SEALED_PREFIX)) {
+        const sealed = stored.slice(SEALED_PREFIX.length);
+        // GCM authenticates, so only the key a value was sealed under opens it.
+        return Effect.gen(function* () {
+          const keys = Arr.prepend(yield* previousKeys, yield* key);
+          const opened = yield* Effect.forEach(keys, (k) => open(k, sealed, aad(row)), {
+            concurrency: 1,
+          });
+          return Arr.findFirstIndex(opened, P.isNotUndefined).pipe(
+            Option.flatMap((index) =>
+              Option.map(Option.fromUndefinedOr(opened[index]), (plaintext) => ({
+                plaintext,
+                stale: index > 0,
+              })),
             ),
           );
-        }
-        const plaintext = allowLegacyPlaintext
-          ? Effect.succeed(stored)
-          : Effect.fail(new AuthError({ message: "Decryption failed: the value is not sealed" }));
-        if (legacyCipher === undefined) return plaintext;
-        return Effect.flatMap(legacyCipher, (cipher) => cipher.decrypt(stored)).pipe(
-          Effect.catch(() => plaintext),
+        }).pipe(
+          Effect.flatMap(
+            Option.match({
+              onNone: () => Effect.fail(new AuthError({ message: "Decryption failed" })),
+              onSome: Effect.succeed,
+            }),
+          ),
         );
-      },
-    };
+      }
+      // Neither form is the current one, so whatever opens it is stale.
+      const plaintext = allowLegacyPlaintext
+        ? Effect.succeed({ plaintext: stored, stale: true })
+        : Effect.fail(new AuthError({ message: "Decryption failed: the value is not sealed" }));
+      if (legacyCipher === undefined) return plaintext;
+      return Effect.flatMap(legacyCipher, (cipher) => cipher.decrypt(stored)).pipe(
+        Effect.map((decrypted) => ({ plaintext: decrypted, stale: true })),
+        Effect.catch(() => plaintext),
+      );
+    }
   });
 
 /** A {@link SecretSealer} over a custom {@link TokenCipher}, which keeps its own format. */

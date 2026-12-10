@@ -439,6 +439,13 @@ export const memoryMultiFactorStore = (
       MutableHashMap.set(records, userId, { ...record, backupCodes: [...codeHashes] });
       return true;
     }),
+  resealSecret: (userId, expected, secret) =>
+    Effect.sync(() => {
+      const record = Option.getOrNull(MutableHashMap.get(records, userId));
+      if (record === null || !record.verified || record.secret !== expected) return false;
+      MutableHashMap.set(records, userId, { ...record, secret });
+      return true;
+    }),
 });
 
 /**

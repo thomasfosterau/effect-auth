@@ -299,6 +299,31 @@ describe("rotation", () => {
     await expect(open("totp-secret", resealed, "user-1")).rejects.toThrow(/Decryption failed/);
   });
 
+  it("reports a value as stale unless the current key opened it", async () => {
+    const underPrevious = await seal("totp-secret", "JBSWY3DPEHPK3PXP", "user-1");
+    const status = (stored: string) =>
+      runUnder(
+        current,
+        Effect.flatMap(sealerFor("totp-secret"), (sealer) =>
+          Effect.flatMap(Effect.fromNullishOr(sealer.openWithStatus), (openWithStatus) =>
+            openWithStatus(stored, "user-1"),
+          ),
+        ),
+      );
+    const underCurrent = await runUnder(
+      current,
+      Effect.flatMap(sealerFor("totp-secret"), (sealer) =>
+        sealer.seal("JBSWY3DPEHPK3PXP", "user-1"),
+      ),
+    );
+    expect(await status(underCurrent)).toEqual({ plaintext: "JBSWY3DPEHPK3PXP", stale: false });
+    expect(await status(underPrevious)).toEqual({ plaintext: "JBSWY3DPEHPK3PXP", stale: true });
+    expect(await status("JBSWY3DPEHPK3PXP")).toEqual({
+      plaintext: "JBSWY3DPEHPK3PXP",
+      stale: true,
+    });
+  });
+
   it("matches a code peppered under a previous secret only while it is listed", async () => {
     const stored = testPepper("123456");
     const matches = (layer: Layer.Layer<RootSecret, RootSecretError>, code: string) =>

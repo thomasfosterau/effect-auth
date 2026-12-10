@@ -156,6 +156,19 @@ export class MultiFactorStore extends Context.Service<
       userId: string,
       codeHashes: ReadonlyArray<string>,
     ) => Effect.Effect<boolean, Errors.AuthError>;
+    /**
+     * Replace the sealed TOTP secret of `userId`'s _verified_ record with
+     * `secret`, but only while it still holds `expected`, touching no other
+     * field, and resolve to whether it did. One compare-and-set
+     * (`UPDATE … WHERE verified = 1 AND secret = ? RETURNING`), so resealing
+     * a secret after a rotation of the root secret never overwrites a
+     * re-enrolment and never recreates a deleted enrolment.
+     */
+    readonly resealSecret: (
+      userId: string,
+      expected: string,
+      secret: string,
+    ) => Effect.Effect<boolean, Errors.AuthError>;
   }
 >()("@effect-auth/MultiFactorStore") {}
 
@@ -545,6 +558,20 @@ export const make = (
     const skipVerificationOnEnable = config.skipVerificationOnEnable ?? false;
 
     const sealer = yield* RootSecret.sealerFor("totp-secret", config.encryptSecret);
+    const openSecret = (stored: string, userId: string) =>
+      sealer.openWithStatus?.(stored, userId) ??
+      Effect.map(sealer.open(stored, userId), (plaintext) => ({ plaintext, stale: false }));
+    // A secret that opened under a previous root secret (or in an older
+    // format) moves to the current key once its owner has proved a code. The
+    // sign-in never waits on it: a failure is logged and the next one retries.
+    const resealStale = (userId: string, stored: string, plaintext: string) =>
+      sealer.seal(plaintext, userId).pipe(
+        Effect.flatMap((sealed) => store.resealSecret(userId, stored, sealed)),
+        Effect.tapError((error) =>
+          Effect.logWarning("Resealing a TOTP secret failed", error.message),
+        ),
+        Effect.ignore,
+      );
     const digestToken = yield* tokenHasher;
     const pepper = yield* RootSecret.pepperHasher;
     const pepperCandidates = yield* RootSecret.pepperCandidates;
@@ -925,8 +952,8 @@ export const make = (
             const record = yield* getVerifiedRecord(pending.userId);
             const attempts = yield* countAttempt(pendingToken, invalidTotpCode);
 
-            const plainSecret = yield* sealer.open(record.secret, pending.userId);
-            const matchedCounter = yield* verifyTotp(code, plainSecret, config.totp);
+            const opened = yield* openSecret(record.secret, pending.userId);
+            const matchedCounter = yield* verifyTotp(code, opened.plaintext, config.totp);
             if (Option.isNone(matchedCounter)) {
               yield* secondFactorFailed(pending.userId, "totp");
               return yield* rejectCode(pendingToken, attempts, invalidTotpCode);
@@ -951,6 +978,10 @@ export const make = (
               return yield* new MultiFactorError({
                 message: "Multi-factor code has already been used",
               });
+            }
+
+            if (opened.stale) {
+              yield* resealStale(pending.userId, record.secret, opened.plaintext);
             }
 
             return yield* redeemPending(pendingToken, pending.userId, invalidTotpCode, options);
