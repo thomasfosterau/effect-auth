@@ -25,6 +25,7 @@ import type {
 } from "../Columns.ts";
 import { DrizzleDatabase } from "../Database.ts";
 import { resolveSchema, writeValues } from "../Columns.ts";
+import * as AuditStore from "../AuditStore.ts";
 import * as DeviceAuthorizationStore from "../DeviceAuthorizationStore.ts";
 import * as EmailPasswordStore from "../EmailPasswordStore.ts";
 import * as IdentifierStore from "../IdentifierStore.ts";
@@ -61,6 +62,7 @@ export type AuthStores =
   | PurgeRateLimits
   | SeedUser
   | Auth.ApiKey.ApiKeyStore
+  | Auth.AuditLog.AuditStore
   | Auth.DeviceAuthorization.DeviceAuthorizationStore
   | Auth.Email.EmailPasswordStore
   | Auth.Password.PasswordResetUserStore
@@ -92,6 +94,7 @@ export const authStoresLayer = (
 ): Layer.Layer<AuthStores, never, DrizzleDatabase> =>
   Layer.mergeAll(
     ApiKeyStore.layer(mapped.apiKeys ?? tables),
+    AuditStore.layer(tables),
     EmailPasswordStore.layer(tables),
     EmailPasswordStore.passwordResetUserLayer(tables),
     RateLimitStore.layer(mapped.rateLimits ?? tables),
@@ -772,6 +775,7 @@ export const authStoresContract = (label: string, run: Run): void => {
     run,
   );
   conformance(`${label}: OrganizationStore`, Testing.organizationStoreConformance(), run);
+  conformance(`${label}: AuditStore`, Testing.auditStoreConformance(), run);
   conformance(
     `${label}: OrganizationDomainStore`,
     Testing.organizationDomainStoreConformance(),

@@ -1,3 +1,4 @@
+import * as CryptoProfile from "../CryptoProfile.ts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -640,6 +641,7 @@ export const make = (
     const identifiers = yield* IdentifierStore;
     const users = yield* UserStore;
     const passwordHasher = yield* PasswordHasher;
+    yield* CryptoProfile.requirePasswordHasher(passwordHasher);
     const sessionManager = yield* SessionService;
     const hooks = yield* Hooks;
     const reportFailure = reportAuthenticationFailure(hooks);

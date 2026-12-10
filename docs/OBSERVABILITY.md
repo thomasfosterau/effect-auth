@@ -189,6 +189,79 @@ nothing. Authorization decisions are not hooks: pass
 `auditAuthorizationDecision` as `Authorizer.layer`'s `onDecision` to log the
 denials.
 
+### Tamper-evident audit trail
+
+A log line can be deleted or edited by whoever holds the log store. For an
+audit trail that must show tampering (SP 800-53 AU-9 and AU-9(3), the ISM's
+event-log protection), use `AuditLogPlugin` instead of `AuditPlugin`: it logs
+the same lines and also appends each event to `AuditLog` (`./AuditLog`), a
+hash chain over an `AuditStore`.
+
+- **The chain.** Each record holds its `sequence` (from 1, no gaps), the event,
+  level and fields, the `previousDigest` of the record before, and its own
+  `digest`: SHA-256 over a canonical encoding of all of it. Editing or
+  deleting a record breaks the next link.
+- **Checkpoints.** Every `checkpointEvery` records (default 100) and every
+  `checkpointInterval` (default a minute, when there is something new), the
+  log signs the head's sequence and digest with the `AuditCheckpointSigner`
+  and stores the checkpoint. A writer of the database alone cannot recompute
+  the chain past a checkpoint, nor delete the tail behind one, without the
+  verifier noticing. `AuditCheckpointSigner.layerSigner` signs through the
+  `Signer` (the same seam JWTs use, so a KMS or HSM can hold the key) and
+  verifies against each key's public JWK: anyone with the public keys can
+  check the anchors, which gives non-repudiation (AU-10). Keep a retired key
+  listed, or its public JWK archived, as long as the trail is kept, or its
+  checkpoints stop verifying. `AuditCheckpointSigner.layerRootSecret` instead
+  signs with HMAC-SHA256 under the root secret's `audit-checkpoint` key, so
+  only a holder of the secret can verify. Each checkpoint is also logged (`audit_checkpoint`), so a copy of
+  the anchors leaves the database with the application's logs.
+- **Verifying.** `AuditLog.verify({ from, to })` (or the `verify` function)
+  walks the chain and answers `Intact` (with `anchoredThrough`, the last
+  record a checkpoint covers) or `Broken` with the first sequence and a
+  reason: `gap`, `link`, `digest`, `checkpoint-signature`,
+  `checkpoint-mismatch` or `truncated`. Records after the last checkpoint are
+  protected only by the chain: deleting them alone goes unnoticed until the
+  next checkpoint, so keep the interval short, or compare the head with the
+  last `audit_checkpoint` line in the external log.
+- **Several processes** may append to one store: its unique sequence lets one
+  writer win each race, and the loser re-reads the head and retries.
+- **Failing closed** (AU-5). By default an audit failure is logged and the
+  operation goes on. `AuditLogPlugin({ strict: true })` fails the audited
+  operation with the store's `AuthError` instead (after what it already
+  stored: a sign-in whose record cannot be written answers an error though
+  its session exists). For denials, pass
+  `auditAuthorizationDecisionTo(auditLog, { strict: true })` as `onDecision`;
+  a failed append then dies, which fails the check.
+
+`./sql` stores the chain in `auth_audit_records` and `auth_audit_checkpoints`
+(`AuditStoreLayer`, in `layer`), and effect-auth-drizzle in
+`effect_auth_audit_records` and `effect_auth_audit_checkpoints`
+(`AuditStore.layer(tables)`, on PostgreSQL, SQLite and MySQL); both only ever
+insert and select there.
+Make the tables append-only in the database too, so a compromised application
+cannot rewrite them:
+
+```sql
+-- PostgreSQL: the application's role may read and add, never change or remove.
+REVOKE ALL ON auth_audit_records, auth_audit_checkpoints FROM app_role;
+GRANT SELECT, INSERT ON auth_audit_records, auth_audit_checkpoints TO app_role;
+```
+
+On SQLite and D1, which have no grants, a trigger refuses the change:
+
+```sql
+CREATE TRIGGER IF NOT EXISTS auth_audit_records_append_only
+  BEFORE UPDATE ON auth_audit_records
+  BEGIN SELECT RAISE(ABORT, 'auth_audit_records is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS auth_audit_records_no_delete
+  BEFORE DELETE ON auth_audit_records
+  BEGIN SELECT RAISE(ABORT, 'auth_audit_records is append-only'); END;
+```
+
+(and the same pair on `auth_audit_checkpoints`). Retention is then the
+database owner's job: archive and drop whole ranges under a role the
+application does not hold, and verify from the first sequence you keep.
+
 ---
 
 ## Security note

@@ -55,6 +55,7 @@
  */
 
 export * as ApiKeyStore from "./ApiKeyStore.ts";
+export * as AuditStore from "./AuditStore.ts";
 export * as Columns from "./Columns.ts";
 export * as Database from "./Database.ts";
 export * as DeviceAuthorizationStore from "./DeviceAuthorizationStore.ts";

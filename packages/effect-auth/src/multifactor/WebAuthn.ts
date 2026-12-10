@@ -3,6 +3,7 @@
  * Following Copenhagen/Oslo guidelines for WebAuthn implementation.
  */
 
+import * as CryptoProfile from "../CryptoProfile.ts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -188,6 +189,14 @@ export interface WebAuthnConfig {
    * stored ML-DSA passkeys must stay on such a runtime to verify them.
    */
   readonly postQuantum?: boolean;
+  /**
+   * The COSE algorithms this service may register and sign in with, such as
+   * `[-50, -7]` for ML-DSA-87 and ES256. Omitted means every supported one.
+   * It narrows what `postQuantum` and the crypto profile allow, never widens
+   * it, and a passkey of another algorithm is refused at sign-in too. An
+   * allow-list that leaves nothing dies with {@link WebAuthnConfigError}.
+   */
+  readonly algorithms?: ReadonlyArray<number>;
 }
 
 /** A `PublicKeyCredentialParameters` entry advertised to the authenticator. */
@@ -353,22 +362,45 @@ const spkiAlgorithmOf = (alg: number): Option.Option<Cipher.SpkiAlgorithm> =>
   R.get(SPKI_ALGORITHM_BY_COSE, String(alg));
 
 /**
+ * The COSE algorithms a service accepts: the supported ones the crypto
+ * profile allows, narrowed to `algorithms` when given.
+ */
+export const acceptedCoseAlgorithms = (config: {
+  readonly algorithms?: ReadonlyArray<number>;
+}): Effect.Effect<ReadonlyArray<number>> =>
+  Effect.map(CryptoProfile.CryptoProfile, (profile) =>
+    Arr.filter(
+      SUPPORTED_COSE_ALGORITHMS,
+      (alg) =>
+        Arr.contains(CryptoProfile.COSE_ALGORITHMS[profile], alg) &&
+        (config.algorithms === undefined || Arr.contains(config.algorithms, alg)),
+    ),
+  );
+
+/**
  * The COSE algorithms a service offers, in order: the post-quantum ones
  * first when `postQuantum` is on (the default) and the runtime verifies
- * ML-DSA, then the classical ones.
+ * ML-DSA, then the classical ones; only those {@link acceptedCoseAlgorithms}
+ * accepts.
  */
 export const offeredCoseAlgorithms = (config: {
   readonly postQuantum?: boolean;
+  readonly algorithms?: ReadonlyArray<number>;
 }): Effect.Effect<ReadonlyArray<number>, never, Signature.Signature> =>
   Effect.gen(function* () {
-    if (config.postQuantum === false) return CLASSICAL_COSE_ALGORITHMS;
-    const available = yield* Effect.filter(POST_QUANTUM_COSE_ALGORITHMS, (alg) =>
-      Option.match(mlDsaOf(alg), {
-        onNone: () => Effect.succeed(false),
-        onSome: Cipher.supportsMlDsa,
-      }),
+    const accepted = yield* acceptedCoseAlgorithms(config);
+    const postQuantum =
+      config.postQuantum === false
+        ? []
+        : yield* Effect.filter(POST_QUANTUM_COSE_ALGORITHMS, (alg) =>
+            Option.match(mlDsaOf(alg), {
+              onNone: () => Effect.succeed(false),
+              onSome: Cipher.supportsMlDsa,
+            }),
+          );
+    return Arr.filter([...postQuantum, ...CLASSICAL_COSE_ALGORITHMS], (alg) =>
+      Arr.contains(accepted, alg),
     );
-    return [...available, ...CLASSICAL_COSE_ALGORITHMS];
   });
 
 /** What a passkey sign-in writes to its credential: the new counter and the backup flags. */
@@ -544,7 +576,15 @@ export const make = (
     const crypto = yield* SecureRandom.SecureRandom;
     const digest = yield* Digest.Digest;
     const signature = yield* Signature.Signature;
+    const acceptedAlgorithms = yield* acceptedCoseAlgorithms(config);
     const offeredAlgorithms = yield* offeredCoseAlgorithms(config);
+    if (!Arr.isReadonlyArrayNonEmpty(offeredAlgorithms)) {
+      return yield* Effect.die(
+        new WebAuthnConfigError({
+          message: `No passkey algorithm is left to offer: the ${yield* CryptoProfile.CryptoProfile} crypto profile, postQuantum and algorithms together allow none this runtime verifies`,
+        }),
+      );
+    }
     const offeredNames = offeredAlgorithms
       .map((alg) => `${Option.getOrElse(spkiAlgorithmOf(alg), () => "unknown")} (${alg})`)
       .join(", ");
@@ -917,6 +957,14 @@ export const make = (
             // keeps none. Checked again by the store's compare-and-set below.
             if (!counterAdvances(credential.counter, authenticatorData.signatureCounter)) {
               return yield* clonedAuthenticator();
+            }
+
+            // A passkey of an algorithm the service no longer accepts (the
+            // crypto profile or the allow-list) does not sign in.
+            if (!Arr.contains(acceptedAlgorithms, credential.algorithm)) {
+              return yield* verificationError(
+                `Unsupported algorithm: ${credential.algorithm}. Supported: ${offeredNames}.`,
+              );
             }
 
             // Verify signature

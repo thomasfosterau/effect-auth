@@ -6,6 +6,7 @@
  * @module multi-factor
  */
 
+import * as CryptoProfile from "../CryptoProfile.ts";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
@@ -598,7 +599,9 @@ export const make = (
     const emailPasswordStore = yield* EmailPasswordStore;
     // Through `MultiAlgorithmVerifier` when present, so a hash written by a
     // previous hasher still verifies after a switch.
-    const verifyStoredPassword = yield* storedPasswordVerifier(yield* PasswordHasher);
+    const passwordHasher = yield* PasswordHasher;
+    yield* CryptoProfile.requirePasswordHasher(passwordHasher);
+    const verifyStoredPassword = yield* storedPasswordVerifier(passwordHasher);
     const userStore = yield* UserStore;
     const identifierStore = yield* IdentifierStore;
     const requireVerifiedAccount = yield* verifiedAccountGate;

@@ -6,6 +6,7 @@
  * @since 0.13.0
  * @module reauthentication-service
  */
+import * as CryptoProfile from "./CryptoProfile.ts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -108,6 +109,7 @@ const make = (): Effect.Effect<typeof ReauthenticationService.Service, never, Se
     const hooks = yield* Effect.serviceOption(Hooks);
     const passwords = yield* Effect.serviceOption(EmailPasswordStore);
     const hasher = yield* Effect.serviceOption(PasswordHasher);
+    if (Option.isSome(hasher)) yield* CryptoProfile.requirePasswordHasher(hasher.value);
     const verifyPassword = Option.isSome(hasher)
       ? Option.some(yield* storedPasswordVerifier(hasher.value))
       : Option.none();

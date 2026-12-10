@@ -57,6 +57,10 @@
       "types": "./dist/ApiKey.d.ts",
       "import": "./dist/ApiKey.js"
     },
+    "./AuditLog": {
+      "types": "./dist/AuditLog.d.ts",
+      "import": "./dist/AuditLog.js"
+    },
     "./AuthLifecycle": {
       "types": "./dist/AuthLifecycle.d.ts",
       "import": "./dist/AuthLifecycle.js"
@@ -132,6 +136,10 @@
     "./Impersonation": {
       "types": "./dist/Impersonation.d.ts",
       "import": "./dist/Impersonation.js"
+    },
+    "./CryptoProfile": {
+      "types": "./dist/CryptoProfile.d.ts",
+      "import": "./dist/CryptoProfile.js"
     },
     "./Jwt": {
       "types": "./dist/Jwt.d.ts",
