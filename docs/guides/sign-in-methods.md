@@ -403,6 +403,8 @@ export const StrictEmails = Layer.succeed(Auth.Normalize.EmailPolicy, "strict");
 
 Addresses an identity provider asserts (OAuth, SSO, SCIM, Google One Tap, Cloudflare Access) and those an admin or an invitation names are normalised under either policy. Don't pair `"strict"` with `NormalizeEmailPlugin`, which rewrites the input before the check.
 
+**Case-sensitive mailboxes.** RFC 5321 lets a mail server treat the local part case-sensitively, so `Ada@example.com` and `ada@example.com` may be different mailboxes. Under `"normalize"`, an address is both compared and delivered to in its lower-cased form, so mail for a mailbox whose name has capitals on such a server is lost without an error. Under `"strict"`, the address is never rewritten: a lower-case address is delivered to exactly as typed, and one with capitals in the local part is refused when it is entered, so the user learns at once instead of never receiving the mail. If your users may have such mailboxes, use `"strict"`. Neither policy stores a mixed-case form beside the comparison key; that would need a new column in every store, and such servers are rare.
+
 ## Email verification
 
 ```typescript
