@@ -544,6 +544,7 @@ export interface RemoteSessionClient {
   /**
    * Read the session over the transport. Always makes the call; use
    * {@link resolveAtEdge} to get the skip, the fault posture and the outcome.
+   * A redirect is never followed: a `3xx` is a {@link RemoteSessionError}.
    */
   readonly read: (
     request: Request,
@@ -556,7 +557,8 @@ export interface RemoteSessionClient {
    * service's `401` (an unknown, disabled, expired or exhausted key). Any
    * other answer (`404` when the auth service mounts no `ApiKeyService`,
    * `429` for a key over its own limit, a `5xx`) is a
-   * {@link RemoteSessionError}. Only the API-key headers ride along, never the
+   * {@link RemoteSessionError}, a `3xx` included (a redirect is never
+   * followed). Only the API-key headers ride along, never the
    * cookie, so the key cannot fall back to a session.
    *
    * Each call consumes one use of the key: `remaining` decrements and
@@ -571,9 +573,11 @@ export interface RemoteSessionClient {
   ) => Effect.Effect<RemoteSessionResult, RemoteSessionError>;
   /**
    * Forward a request to the auth service and return its response verbatim —
-   * status, body and `Set-Cookie` — subject to the machine-caller rule.
+   * status, body and `Set-Cookie` — subject to the machine-caller rule. A
+   * redirect is never followed: a `3xx` reaches the caller as it was sent,
+   * `Location` and `Set-Cookie` included.
    *
-   * Without `path`, the request's own pathname is forwarded. A target that
+   * Without `path`, the request's own pathname and query are forwarded. A target that
    * would leave the auth service's origin (a pathname starting `//` or `/\`)
    * is answered `400` without a call, since the forwarded headers carry the
    * caller's credentials.
@@ -696,6 +700,7 @@ export const make = (options: RemoteSessionOptions): RemoteSessionClient => {
       const outbound = new Request(url("/sessions/current?include=user"), {
         method: "GET",
         headers,
+        redirect: "manual",
       });
 
       const response = yield* promiseOrDie(() => send(outbound));
@@ -745,7 +750,11 @@ export const make = (options: RemoteSessionOptions): RemoteSessionClient => {
         headers.delete("authorization");
       }
       headers.set("accept", MEDIA_TYPE);
-      const outbound = new Request(url("/api-keys/current"), { method: "GET", headers });
+      const outbound = new Request(url("/api-keys/current"), {
+        method: "GET",
+        headers,
+        redirect: "manual",
+      });
 
       const response = yield* promiseOrDie(() => send(outbound));
 
@@ -788,8 +797,9 @@ export const make = (options: RemoteSessionOptions): RemoteSessionClient => {
     context?: RequestContext,
   ): Effect.Effect<Response> =>
     Effect.gen(function* () {
+      const inboundUrl = new URL(request.url);
       const target = new URL(
-        path === undefined ? new URL(request.url).pathname : `${prefix}${path}`,
+        path === undefined ? `${inboundUrl.pathname}${inboundUrl.search}` : `${prefix}${path}`,
         baseUrl,
       );
       // `//host/…` (or `/\host/…`) is a network-path reference: it would
@@ -809,9 +819,13 @@ export const make = (options: RemoteSessionOptions): RemoteSessionClient => {
 
       const response = yield* promiseOrDie(() =>
         send(
+          // A redirect goes back to the browser untouched: followed here, it
+          // would carry the forwarded credentials to wherever it points and
+          // serve that body from the app's origin.
           new Request(target.toString(), {
             method: request.method,
             headers,
+            redirect: "manual",
             ...definedKeys({ body }),
           }),
         ),
