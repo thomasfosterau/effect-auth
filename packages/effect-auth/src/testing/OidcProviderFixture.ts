@@ -1,0 +1,149 @@
+/**
+ * An `OidcProviderService` over in-memory stores and one user, with helpers to
+ * register a client and run the authorization-code flow. Test support only,
+ * so excluded from the build.
+ */
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as P from "effect/Predicate";
+import { IdentifierStore, memoryIdentifierStore } from "../Identifier.ts";
+import { JwtKeyStore, JwtService } from "../Jwt.ts";
+import { generatePKCE } from "../oauth/OAuth.ts";
+import * as OidcProvider from "../OidcProvider.ts";
+import {
+  memoryJwtKeyStore,
+  memoryOidcClientStore,
+  memoryOidcCodeStore,
+  memoryOidcConsentStore,
+  memoryOidcTokenStore,
+} from "./MemoryStores.ts";
+import { testCryptoLayer } from "./TestCrypto.ts";
+import { UserStore } from "../UserStore.ts";
+import type * as Types from "../Types.ts";
+
+export const ISSUER = "https://idp.test/api/auth";
+export const TOKEN_ENDPOINT = `${ISSUER}/oauth2/token`;
+export const USERINFO_ENDPOINT = `${ISSUER}/oauth2/userinfo`;
+export const REDIRECT_URI = "https://rp.test/cb";
+
+export const user: Types.User = {
+  id: "u1",
+  name: "Ada",
+  createdAt: DateTime.toDateUtc(DateTime.makeUnsafe(0)),
+  updatedAt: DateTime.toDateUtc(DateTime.makeUnsafe(0)),
+  attributes: {},
+};
+
+export type Service = typeof OidcProvider.OidcProviderService.Service;
+
+/**
+ * The provider, with an `OidcJwtReplayStore` unless `replayStore` is `false`,
+ * dynamic registration on and `config` merged over the defaults.
+ */
+export const oidcProvider = (
+  options: {
+    readonly replayStore?: boolean;
+    readonly config?: Partial<OidcProvider.OidcProviderConfig>;
+  } = {},
+): Service => {
+  const stores = Layer.mergeAll(
+    Layer.succeed(OidcProvider.OidcClientStore, memoryOidcClientStore()),
+    Layer.succeed(OidcProvider.OidcCodeStore, memoryOidcCodeStore()),
+    Layer.succeed(OidcProvider.OidcTokenStore, memoryOidcTokenStore()),
+    Layer.succeed(OidcProvider.OidcConsentStore, memoryOidcConsentStore()),
+    Layer.succeed(UserStore, {
+      get: (id) => Effect.succeed(Option.liftPredicate(user, () => id === user.id)),
+    }),
+    Layer.succeed(IdentifierStore, memoryIdentifierStore()),
+    JwtService.layer({ issuer: ISSUER }).pipe(
+      Layer.provide(Layer.merge(Layer.succeed(JwtKeyStore, memoryJwtKeyStore()), testCryptoLayer)),
+    ),
+    testCryptoLayer,
+    options.replayStore === false
+      ? Layer.empty
+      : Layer.succeed(OidcProvider.OidcJwtReplayStore, OidcProvider.memoryOidcJwtReplayStore()),
+  );
+  return Effect.runSync(
+    OidcProvider.make({
+      issuer: ISSUER,
+      loginPage: "https://idp.test/login",
+      dynamicRegistration: { skipConsent: true },
+      ...options.config,
+    }).pipe(Effect.provide(stores)),
+  );
+};
+
+/** Register a public client (unless `metadata` says otherwise) for codes and refreshes. */
+export const registerClient = (
+  service: Service,
+  metadata: Partial<OidcProvider.OidcClientMetadata> = {},
+) =>
+  Effect.runPromise(
+    service.registerDynamicClient({
+      redirectUris: [REDIRECT_URI],
+      tokenEndpointAuthMethod: "none",
+      grantTypes: ["authorization_code", "refresh_token"],
+      scope: "openid offline_access",
+      ...metadata,
+    }),
+  );
+
+/**
+ * Authorize `clientId` with PKCE (`authorize` adds to the request) and hand
+ * back the redirect and a token request for its code (`request`, then the
+ * call's own fields, add to it), which may be sent more than once.
+ */
+export const exchangeCode = (
+  service: Service,
+  clientId: string,
+  request: Partial<OidcProvider.OidcTokenRequest>,
+  authorize: Partial<OidcProvider.OidcAuthorizeRequest> = {},
+) =>
+  Effect.gen(function* () {
+    const pkce = yield* generatePKCE.pipe(Effect.provide(testCryptoLayer));
+    const authorized = yield* service.authorize(user, {
+      responseType: "code",
+      clientId,
+      redirectUri: REDIRECT_URI,
+      scope: "openid offline_access",
+      codeChallenge: pkce.codeChallenge,
+      codeChallengeMethod: "S256",
+      ...authorize,
+    });
+    const redirect = new URL(authorized.redirectTo);
+    const token = (more: Partial<OidcProvider.OidcTokenRequest>) =>
+      service.token({
+        grantType: "authorization_code",
+        code: redirect.searchParams.get("code") ?? "",
+        redirectUri: REDIRECT_URI,
+        codeVerifier: pkce.codeVerifier,
+        clientId,
+        ...request,
+        ...more,
+      });
+    return { redirect, token };
+  });
+
+/** Exchange a fresh code once, with `request` added to the token request. */
+export const exchange = (
+  service: Service,
+  clientId: string,
+  request: Partial<OidcProvider.OidcTokenRequest>,
+  authorize: Partial<OidcProvider.OidcAuthorizeRequest> = {},
+) => Effect.flatMap(exchangeCode(service, clientId, request, authorize), ({ token }) => token({}));
+
+/** The OAuth error code (or provider message) a refused call fails with, or `succeeded`. */
+export const outcome = <A, E>(effect: Effect.Effect<A, E>) =>
+  Effect.runPromise(
+    Effect.match(effect, {
+      onSuccess: () => "succeeded",
+      onFailure: (error) =>
+        P.hasProperty(error, "error") && P.isString(error.error)
+          ? error.error
+          : P.hasProperty(error, "message") && P.isString(error.message)
+            ? error.message
+            : "other",
+    }),
+  );

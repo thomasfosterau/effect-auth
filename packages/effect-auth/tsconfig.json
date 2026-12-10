@@ -11,6 +11,7 @@
     "dist",
     "**/*.test.ts",
     "src/testing/HttpClient.ts",
+    "src/testing/OidcProviderFixture.ts",
     "src/testing/LooseCollation.ts",
     "src/testing/Passwordless.ts",
     "src/testing/Rfc7515.ts",

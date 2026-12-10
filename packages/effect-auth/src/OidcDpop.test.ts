@@ -1,57 +1,25 @@
 import { assert, describe, expect, it } from "vite-plus/test";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { Digest } from "effect/crypto";
 import { Base64Url } from "effect/encoding";
-import { IdentifierStore, memoryIdentifierStore } from "./Identifier.ts";
-import { JwtKeyStore, JwtService } from "./Jwt.ts";
-import { generatePKCE } from "./oauth/OAuth.ts";
 import {
-  memoryOidcJwtReplayStore,
-  OidcClientStore,
-  OidcCodeStore,
-  OidcConsentStore,
-  OidcJwtReplayStore,
-  OidcTokenStore,
-  type OidcProviderConfig,
-  type OidcProviderService,
-  type OidcTokenRequest,
-} from "./OidcProvider.ts";
-import * as OidcProvider from "./OidcProvider.ts";
-import {
-  memoryJwtKeyStore,
-  memoryOidcClientStore,
-  memoryOidcCodeStore,
-  memoryOidcConsentStore,
-  memoryOidcTokenStore,
-} from "./testing/MemoryStores.ts";
+  exchange as exchangeWith,
+  ISSUER,
+  oidcProvider,
+  outcome,
+  REDIRECT_URI,
+  registerClient as register,
+  TOKEN_ENDPOINT,
+  USERINFO_ENDPOINT,
+  type Service,
+} from "./testing/OidcProviderFixture.ts";
 import { testCryptoLayer } from "./testing/TestCrypto.ts";
 import { testJwsKeyPair, testSignJws, type TestJwsAlgorithm } from "./testing/TestJws.ts";
-import { UserStore } from "./UserStore.ts";
+import type { OidcTokenRequest } from "./OidcProvider.ts";
 import type * as Types from "./Types.ts";
-
-const ISSUER = "https://idp.test/api/auth";
-const TOKEN_ENDPOINT = `${ISSUER}/oauth2/token`;
-const USERINFO_ENDPOINT = `${ISSUER}/oauth2/userinfo`;
-const REDIRECT_URI = "https://rp.test/cb";
-
-const config: OidcProviderConfig = {
-  issuer: ISSUER,
-  loginPage: "https://idp.test/login",
-  dynamicRegistration: { skipConsent: true },
-};
-
-const user: Types.User = {
-  id: "u1",
-  name: "Ada",
-  createdAt: DateTime.toDateUtc(DateTime.makeUnsafe(0)),
-  updatedAt: DateTime.toDateUtc(DateTime.makeUnsafe(0)),
-  attributes: {},
-};
 
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Json));
 const segment = (value: Schema.Json) =>
@@ -104,75 +72,11 @@ const userinfoProof = async (key: ProofKey, accessToken: string, claims: Types.J
     ...claims,
   });
 
-const provider = (options: { readonly dpop?: boolean } = {}) => {
-  const stores = Layer.mergeAll(
-    Layer.succeed(OidcClientStore, memoryOidcClientStore()),
-    Layer.succeed(OidcCodeStore, memoryOidcCodeStore()),
-    Layer.succeed(OidcTokenStore, memoryOidcTokenStore()),
-    Layer.succeed(OidcConsentStore, memoryOidcConsentStore()),
-    Layer.succeed(UserStore, {
-      get: (id) => Effect.succeed(Option.liftPredicate(user, () => id === user.id)),
-    }),
-    Layer.succeed(IdentifierStore, memoryIdentifierStore()),
-    JwtService.layer({ issuer: ISSUER }).pipe(
-      Layer.provide(Layer.merge(Layer.succeed(JwtKeyStore, memoryJwtKeyStore()), testCryptoLayer)),
-    ),
-    testCryptoLayer,
-    options.dpop === false
-      ? Layer.empty
-      : Layer.succeed(OidcJwtReplayStore, memoryOidcJwtReplayStore()),
-  );
-  return Effect.runSync(OidcProvider.make(config).pipe(Effect.provide(stores)));
-};
+const provider = (options: { readonly dpop?: boolean } = {}) =>
+  oidcProvider({ replayStore: options.dpop !== false });
 
-type Service = typeof OidcProviderService.Service;
-
-const register = (service: Service, metadata: Partial<OidcProvider.OidcClientMetadata> = {}) =>
-  Effect.runPromise(
-    service.registerDynamicClient({
-      redirectUris: [REDIRECT_URI],
-      tokenEndpointAuthMethod: "none",
-      grantTypes: ["authorization_code", "refresh_token"],
-      scope: "openid offline_access",
-      ...metadata,
-    }),
-  );
-
-/** Exchange a fresh PKCE-protected code for `clientId`'s tokens. */
 const exchange = (service: Service, clientId: string, request: Partial<OidcTokenRequest>) =>
-  Effect.gen(function* () {
-    const pkce = yield* generatePKCE.pipe(Effect.provide(testCryptoLayer));
-    const authorized = yield* service.authorize(user, {
-      responseType: "code",
-      clientId,
-      redirectUri: REDIRECT_URI,
-      scope: "openid offline_access",
-      codeChallenge: pkce.codeChallenge,
-      codeChallengeMethod: "S256",
-    });
-    return yield* service.token({
-      grantType: "authorization_code",
-      code: new URL(authorized.redirectTo).searchParams.get("code") ?? "",
-      redirectUri: REDIRECT_URI,
-      codeVerifier: pkce.codeVerifier,
-      clientId,
-      ...request,
-    });
-  });
-
-/** The OAuth error code (or provider message) a refused call fails with, or `succeeded`. */
-const outcome = <A, E>(effect: Effect.Effect<A, E>) =>
-  Effect.runPromise(
-    Effect.match(effect, {
-      onSuccess: () => "succeeded",
-      onFailure: (error) =>
-        P.hasProperty(error, "error") && P.isString(error.error)
-          ? error.error
-          : P.hasProperty(error, "message") && P.isString(error.message)
-            ? error.message
-            : "other",
-    }),
-  );
+  exchangeWith(service, clientId, request);
 
 describe("DPoP-bound tokens (RFC 9449)", () => {
   it("is advertised, and registrable, only with an OidcJwtReplayStore", async () => {
