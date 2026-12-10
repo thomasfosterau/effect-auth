@@ -1621,6 +1621,23 @@ export const organizationStoreConformance = <E = never, R = never>(
         }),
     },
     {
+      name: "createMember refuses a second membership for one (organization, user)",
+      run: (newUser) =>
+        Effect.gen(function* () {
+          const { store, organization, member } = yield* newMembership(newUser);
+          yield* expectFailure(
+            "createMember of a user already in the organization",
+            store.createMember({ ...makeMember(organization.id, member.userId), role: "admin" }),
+            "AuthError",
+          );
+          yield* expectEqual(
+            "the first membership stands",
+            yield* store.getMember(organization.id, member.userId),
+            member,
+          );
+        }),
+    },
+    {
       name: "getMemberById tells one user's memberships of two organizations apart",
       run: (newUser) =>
         Effect.gen(function* () {

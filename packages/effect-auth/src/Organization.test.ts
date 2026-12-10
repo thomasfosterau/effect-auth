@@ -40,7 +40,7 @@ import {
 } from "./Organization.ts";
 import * as OrganizationModule from "./Organization.ts";
 import * as Testing from "./testing/index.ts";
-import type { AuthError, ResendTooSoonError } from "./Errors.ts";
+import { AuthError, type ResendTooSoonError } from "./Errors.ts";
 import { EmailPasswordStore } from "./email/EmailPassword.ts";
 import { SessionService } from "./SessionService.ts";
 import { type ApiKey, ApiKeyStore } from "./ApiKey.ts";
@@ -130,10 +130,16 @@ const organizationStore = {
     }),
 
   createMember: (member: Member) =>
-    Effect.sync(() => {
-      MutableHashMap.set(members, member.id, member);
-      return member;
-    }),
+    Arr.some(
+      MutableHashMap.values(members),
+      (existing) =>
+        existing.organizationId === member.organizationId && existing.userId === member.userId,
+    )
+      ? Effect.fail(new AuthError({ message: "membership already exists" }))
+      : Effect.sync(() => {
+          MutableHashMap.set(members, member.id, member);
+          return member;
+        }),
 
   getMember: (organizationId: string, userId: string) =>
     Effect.sync(() =>
@@ -2368,6 +2374,53 @@ describe("OrganizationService - default role", () => {
     assert(Result.isFailure(result.undefinedRole));
     expect(result.undefinedRole.failure._tag).toBe("OrganizationError");
     expect(result.staticRole.defaultRole).toBe("admin");
+  });
+});
+
+describe("OrganizationService - the default role follows the grant rule", () => {
+  beforeEach(resetStores);
+
+  it("refuses a role:manage holder a default role beyond its own permissions", async () => {
+    const result = await withManager((service, organization) =>
+      Effect.gen(function* () {
+        const owner = yield* refusal(service.setDefaultRole("manager-1", organization.id, "owner"));
+        const publisher = yield* refusal(
+          service.setDefaultRole("manager-1", organization.id, "publisher"),
+        );
+        const within = yield* service.setDefaultRole("manager-1", organization.id, "manager");
+        return { owner, publisher, within };
+      }),
+    );
+
+    expect(result.owner).toBe("The 'owner' role carries '*:*', which your role does not grant");
+    expect(result.publisher).toBe(
+      "The 'publisher' role carries 'posts:write', which your role does not grant",
+    );
+    expect(result.within.defaultRole).toBe("manager");
+  });
+});
+
+describe("OrganizationService - a deactivated member keeps their rank", () => {
+  beforeEach(resetStores);
+
+  it("refuses an admin removing a deactivated owner, and lets an owner do it", async () => {
+    const result = await withAdmin({}, (service, organization) =>
+      Effect.gen(function* () {
+        yield* service.addMember("owner-1", organization.id, "owner-2", "owner");
+        yield* service.deactivateMember("owner-1", organization.id, "owner-2");
+        const byAdmin = yield* refusal(service.removeMember("admin-1", organization.id, "owner-2"));
+        // The deactivated owner is not an active one, so the last active
+        // owner may still remove them.
+        yield* service.removeMember("owner-1", organization.id, "owner-2");
+        const full = yield* service.getFullOrganization("owner-1", organization.id);
+        return { byAdmin, members: full.members.map((member) => member.userId) };
+      }),
+    );
+
+    expect(result.byAdmin).toBe(
+      "This member's 'owner' role carries '*:*', which your role does not grant",
+    );
+    expect(result.members).not.toContain("owner-2");
   });
 });
 
