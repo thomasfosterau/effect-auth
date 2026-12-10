@@ -156,18 +156,49 @@ export interface WebAuthnConfig {
   challengeExpiresIn?: number;
   /**
    * Discoverable-credential (passkey) requirement advertised during
-   * registration. `"required"` requests a resident key; omit to leave it to
-   * the authenticator.
+   * registration (default `"required"`, with `requireResidentKey: true`), so
+   * a usernameless sign-in finds every passkey. An app that uses security
+   * keys as a second factor and does not need them discoverable sets
+   * `"preferred"` or `"discouraged"`.
    */
   residentKey?: "required" | "preferred" | "discouraged";
   /**
-   * User-verification requirement (default `"preferred"`), advertised in both
+   * User-verification requirement (default `"required"`), advertised in both
    * ceremonies. `"required"` is also enforced: a registration or assertion
-   * whose authenticator data lacks the UV flag is refused. Under
-   * `"preferred"` or `"discouraged"` the flag is reported (`userVerified` on
-   * the results) for the host to act on.
+   * whose authenticator data lacks the UV flag is refused, and registration
+   * asks the authenticator to protect the credential with UV (the
+   * `credProtect` extension, not enforced, so an authenticator without it
+   * still registers). Under `"preferred"` or `"discouraged"` the flag is
+   * reported (`userVerified` on the results) for the host to act on: set one
+   * of them for security keys without a PIN used as a second factor.
    */
   userVerification?: "required" | "preferred" | "discouraged";
+  /**
+   * What a sign-in whose signature counter does not advance past the stored
+   * one does (default `"log"`). `"log"` signs in, logs a warning naming the
+   * credential and counts it on `effect_auth_webauthn_counter_regressions_total`
+   * for review: counters go backwards for ordinary reasons (an authenticator
+   * reset, a synced passkey reporting from another device), and the
+   * single-use challenge already stops a replayed assertion. `"refuse"`
+   * fails the sign-in as a possible cloned authenticator. The stored counter
+   * only ever grows either way.
+   */
+  readonly onCounterRegression?: "log" | "refuse";
+  /**
+   * The most passkeys one user may hold (default 10); a registration past it
+   * is refused with `PasskeyLimitError`, both when the challenge is issued
+   * and when the response is verified. `false` sets no limit. Anything else
+   * than a positive integer or `false` dies with {@link WebAuthnConfigError}.
+   */
+  readonly maxCredentialsPerUser?: number | false;
+  /**
+   * Names a new passkey from its authenticator's AAGUID (a lowercase
+   * hyphenated UUID), such as from a list of known authenticator models,
+   * when the registration gives no name. `None` leaves it unnamed. Under
+   * `none` attestation the AAGUID is the authenticator's claim, so the name
+   * is a label, never proof of the model.
+   */
+  readonly aaguidName?: (aaguid: string) => Option.Option<string>;
   /**
    * Attestation conveyance advertised during registration. Only `"none"` (the
    * default) is supported: the service parses the attestation object for the
@@ -201,15 +232,38 @@ export interface WebAuthnConfig {
 
 /**
  * The values the {@link WebAuthnConfig} fields take when left out, in one
- * place. `residentKey` has none: the options omit it, and the authenticator
- * decides.
+ * place.
  *
  * @since 0.13.0
  */
 export const WEBAUTHN_DEFAULTS = {
   challengeExpiresIn: 5 * 60 * 1000,
-  userVerification: "preferred",
-} as const satisfies Required<Pick<WebAuthnConfig, "challengeExpiresIn" | "userVerification">>;
+  userVerification: "required",
+  residentKey: "required",
+  onCounterRegression: "log",
+  maxCredentialsPerUser: 10,
+} as const satisfies Required<
+  Pick<
+    WebAuthnConfig,
+    | "challengeExpiresIn"
+    | "userVerification"
+    | "residentKey"
+    | "onCounterRegression"
+    | "maxCredentialsPerUser"
+  >
+>;
+
+/**
+ * The `credProtect` registration extension inputs (CTAP 2.1 §12.1) as
+ * `navigator.credentials.create()` takes them: protect the credential with
+ * user verification, but register it on an authenticator that cannot.
+ *
+ * @since 0.13.0
+ */
+export interface CredentialProtectionExtension {
+  readonly credentialProtectionPolicy: "userVerificationRequired";
+  readonly enforceCredentialProtectionPolicy: false;
+}
 
 /** A `PublicKeyCredentialParameters` entry advertised to the authenticator. */
 export interface PublicKeyCredentialParameter {
@@ -255,6 +309,11 @@ export interface RegistrationChallenge {
   readonly user: { readonly id: string; readonly name: string; readonly displayName: string };
   /** How long the ceremony may take, in milliseconds: until the challenge expires. */
   readonly timeout: number;
+  /**
+   * Registration extensions: `credProtect` when `userVerification` is
+   * `"required"`, else absent.
+   */
+  readonly extensions?: CredentialProtectionExtension;
 }
 
 /**
@@ -581,6 +640,17 @@ const verificationError = (message: string) => new Errors.WebAuthnVerificationEr
 const clonedAuthenticator = () =>
   verificationError("Invalid counter value (possible cloned authenticator)");
 
+const CREDENTIAL_PROTECTION: CredentialProtectionExtension = {
+  credentialProtectionPolicy: "userVerificationRequired",
+  enforceCredentialProtectionPolicy: false,
+};
+
+const passkeyLimit = (limit: number) =>
+  new Errors.PasskeyLimitError({
+    message: `You can hold at most ${limit} passkeys; remove one to add another`,
+    limit,
+  });
+
 // Reading the COSE key throws on a malformed one.
 const invalidKey = (cause: unknown) =>
   new Errors.WebAuthnVerificationError({ message: "Invalid credential public key", cause });
@@ -609,6 +679,16 @@ export const make = (
         }),
       );
     }
+    const maxCredentials = config.maxCredentialsPerUser ?? WEBAUTHN_DEFAULTS.maxCredentialsPerUser;
+    if (maxCredentials !== false && !(Number.isSafeInteger(maxCredentials) && maxCredentials > 0)) {
+      return yield* Effect.die(
+        new WebAuthnConfigError({
+          message: `WebAuthn maxCredentialsPerUser must be a positive integer or false, not ${maxCredentials}`,
+        }),
+      );
+    }
+    const onCounterRegression = config.onCounterRegression ?? WEBAUTHN_DEFAULTS.onCounterRegression;
+    const residentKey = config.residentKey ?? WEBAUTHN_DEFAULTS.residentKey;
     const challengeStore = yield* ChallengeStore;
     const credentialStore = yield* CredentialStore;
     const requireVerifiedAccount = yield* verifiedAccountGate;
@@ -658,6 +738,33 @@ export const make = (
       );
 
     const userVerification = config.userVerification ?? WEBAUTHN_DEFAULTS.userVerification;
+
+    /** Refuse a registration for a user who already holds the most passkeys allowed. */
+    const requireRoomForPasskey = (userId: string) =>
+      maxCredentials === false
+        ? Effect.void
+        : Effect.flatMap(credentialStore.listByUserId(userId), (credentials) =>
+            credentials.length >= maxCredentials
+              ? Effect.fail(passkeyLimit(maxCredentials))
+              : Effect.void,
+          );
+
+    /**
+     * A counter that did not advance: refused under `"refuse"`, else logged and
+     * counted, and the sign-in goes on.
+     */
+    const counterRegressed = (credential: WebAuthnCredential, reported: number) =>
+      onCounterRegression === "refuse"
+        ? Effect.fail(clonedAuthenticator())
+        : Effect.logWarning("Passkey signature counter did not advance").pipe(
+            Effect.annotateLogs({
+              credentialId: credential.id,
+              storedCounter: credential.counter,
+              reportedCounter: reported,
+            }),
+            Effect.andThen(Obs.recordWebAuthnCounterRegression),
+          );
+
     const origins: readonly string[] = Arr.ensure(config.expectedOrigin);
 
     /**
@@ -748,6 +855,27 @@ export const make = (
         userId: credential.userId,
       });
       return credential;
+    });
+
+    /**
+     * The credential after a sign-in whose counter write did not happen (a
+     * regression, or a concurrent sign-in that advanced it first): refused
+     * under `"refuse"`, and when the credential is gone, else re-read, logged
+     * and counted.
+     */
+    const regressedCredential = Effect.fnUntraced(function* (
+      credential: WebAuthnCredential,
+      reported: number,
+    ) {
+      const current = yield* credentialStore.get(credential.id);
+      if (Option.isNone(current)) {
+        return yield* new Errors.CredentialNotFoundError({
+          message: "Credential not found",
+          credentialId: credential.id,
+        });
+      }
+      yield* counterRegressed(current.value, reported);
+      return current.value;
     });
 
     /** The `clientDataJSON` checks (WebAuthn §7.1 steps 7-10, §7.2 steps 11-14). */
@@ -857,6 +985,7 @@ export const make = (
           yield* guardCurrentSession;
           yield* guardRecentSession("Confirm it's you to change your passkeys");
           yield* requireVerifiedAccount(user.id);
+          yield* requireRoomForPasskey(user.id);
           // Generate random challenge (32 bytes = 256 bits)
           const challenge: Uint8Array = yield* generateChallenge();
           const expiresAt = (yield* Clock.currentTimeMillis) + challengeExpiresIn;
@@ -873,10 +1002,8 @@ export const make = (
           const excludeCredentials = yield* descriptorsOf(user.id);
 
           const authenticatorSelection: AuthenticatorSelectionCriteria = {
-            ...(config.residentKey && {
-              residentKey: config.residentKey,
-              requireResidentKey: config.residentKey === "required",
-            }),
+            residentKey,
+            requireResidentKey: residentKey === "required",
             userVerification,
           };
 
@@ -897,6 +1024,7 @@ export const make = (
               displayName: user.displayName,
             },
             timeout: challengeExpiresIn,
+            ...(userVerification === "required" && { extensions: CREDENTIAL_PROTECTION }),
           };
         },
       ),
@@ -914,6 +1042,7 @@ export const make = (
               return yield* verificationError("Challenge was not issued to this user");
             }
             yield* spendChallenge(challenge, "registration");
+            yield* requireRoomForPasskey(userId);
 
             yield* verifyClientData(response.clientDataJSON, ClientDataType.Create, challenge);
 
@@ -945,6 +1074,12 @@ export const make = (
               backupEligible: flags.backupEligible,
               backupState: flags.backupState,
               aaguid: attested.aaguid,
+              ...Option.match(
+                Option.flatMap(Option.fromNullishOr(config.aaguidName), (name) =>
+                  name(attested.aaguid),
+                ),
+                { onNone: () => ({}), onSome: (name) => ({ name }) },
+              ),
             };
 
             yield* credentialStore.create(credential);
@@ -1013,9 +1148,14 @@ export const make = (
               return yield* verificationError("Backup eligibility changed for this credential");
             }
 
-            // Anti-replay: the counter must grow, unless the authenticator
-            // keeps none. Checked again by the store's compare-and-set below.
-            if (!counterAdvances(credential.counter, authenticatorData.signatureCounter)) {
+            // The counter should grow, unless the authenticator keeps none.
+            // The single-use challenge already stops a replayed assertion, so
+            // a regression is refused only under `onCounterRegression: "refuse"`.
+            const counterRegression = !counterAdvances(
+              credential.counter,
+              authenticatorData.signatureCounter,
+            );
+            if (counterRegression && onCounterRegression === "refuse") {
               return yield* clonedAuthenticator();
             }
 
@@ -1045,18 +1185,21 @@ export const make = (
             // Record the counter and the backup state (and the eligibility of a
             // credential stored before it was recorded), only while the counter
             // still advances: a concurrent sign-in reporting the same counter
-            // loses here.
-            const recorded = yield* credentialStore.recordAuthentication(credential.id, {
-              counter: authenticatorData.signatureCounter,
-              backupEligible: flags.backupEligible,
-              backupState: flags.backupState,
-            });
-            if (Option.isNone(recorded)) {
-              return yield* clonedAuthenticator();
-            }
+            // loses here. A regression writes nothing, so the stored counter
+            // never moves back.
+            const recorded = counterRegression
+              ? Option.none()
+              : yield* credentialStore.recordAuthentication(credential.id, {
+                  counter: authenticatorData.signatureCounter,
+                  backupEligible: flags.backupEligible,
+                  backupState: flags.backupState,
+                });
+            const used = Option.isSome(recorded)
+              ? recorded.value
+              : yield* regressedCredential(credential, authenticatorData.signatureCounter);
 
             return {
-              credential: recorded.value,
+              credential: used,
               newCounter: authenticatorData.signatureCounter,
               ...flags,
             };
@@ -1140,6 +1283,7 @@ export class WebAuthnService extends Context.Service<
       | Errors.ImpersonationForbiddenError
       | Errors.ReauthenticationRequiredError
       | Errors.UnverifiedAccountError
+      | Errors.PasskeyLimitError
     >;
 
     /**
@@ -1161,6 +1305,7 @@ export class WebAuthnService extends Context.Service<
       | Errors.AuthError
       | Errors.ImpersonationForbiddenError
       | Errors.ReauthenticationRequiredError
+      | Errors.PasskeyLimitError
     >;
 
     /**
@@ -1251,6 +1396,8 @@ const formatAaguid = (aaguid: Uint8Array): string => {
  * EdDSA and ML-DSA credentials share one storage format and one verification
  * path.
  */
+const RSA_PUBLIC_EXPONENT = 65537n;
+
 function serializePublicKey(
   publicKey: COSEPublicKey,
   algorithm: number,
@@ -1280,6 +1427,12 @@ function serializePublicKey(
     };
   } else if (algorithm === coseAlgorithmRS256) {
     const rsa = publicKey.rsa();
+    // Every RSA authenticator key uses the F4 exponent; refuse anything else.
+    if (rsa.e !== RSA_PUBLIC_EXPONENT) {
+      return Effect.fail(
+        new UnsupportedAlgorithmError({ message: `RS256 key with exponent ${rsa.e}, not 65537` }),
+      );
+    }
     spkiAlgorithm = "RS256";
     jwk = {
       kty: "RSA",

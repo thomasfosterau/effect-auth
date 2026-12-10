@@ -44,7 +44,10 @@ import {
   WebAuthnVerificationError,
   CredentialNotFoundError,
   AuthError,
+  PasskeyLimitError,
 } from "../Errors.ts";
+import * as Metric from "effect/Metric";
+import * as Obs from "../Observability.ts";
 import { definedKeys } from "../DefinedKeys.ts";
 
 // Mock implementations for testing
@@ -444,7 +447,7 @@ describe("WebAuthn Service", () => {
     await Effect.runPromise(
       Effect.provide(
         Effect.gen(function* () {
-          const service = yield* WebAuthn.make({ ...config, residentKey: "required" });
+          const service = yield* WebAuthn.make(config);
           const result = yield* service.generateRegistrationChallenge(testUser);
           expect(result.pubKeyCredParams.map((p) => p.alg)).toEqual(
             mlDsaAvailable ? [-49, -48, -50, -7, -257, -8] : [-7, -257, -8],
@@ -452,7 +455,11 @@ describe("WebAuthn Service", () => {
           expect(result.authenticatorSelection).toEqual({
             residentKey: "required",
             requireResidentKey: true,
-            userVerification: "preferred",
+            userVerification: "required",
+          });
+          expect(result.extensions).toEqual({
+            credentialProtectionPolicy: "userVerificationRequired",
+            enforceCredentialProtectionPolicy: false,
           });
           expect(result.excludeCredentials).toEqual([]);
           expect(result.attestation).toBe("none");
@@ -1486,21 +1493,23 @@ describe("WebAuthn user verification", () => {
     const credentialId = globalThis.crypto.getRandomValues(new Uint8Array(20));
     const attestationObj = await attestationObject(cose, credentialId, UP | BE | AT);
 
-    const result = await withService((service) =>
-      Effect.gen(function* () {
-        const reg = yield* service.generateRegistrationChallenge(testUser);
-        const registration = yield* service.verifyRegistration(testUser.id, reg.challenge, {
-          credentialId,
-          attestationObject: attestationObj,
-          clientDataJSON: clientDataJSON("webauthn.create", reg.challenge),
-        });
-        const login = yield* service.generateAuthenticationChallenge();
-        const response = yield* assertion(privateKey, credentialId, login.challenge, {
-          flags: UP | UV | BE | BS,
-        });
-        const authentication = yield* service.verifyAuthentication(login.challenge, response);
-        return { registration, authentication };
-      }),
+    const result = await withService(
+      (service) =>
+        Effect.gen(function* () {
+          const reg = yield* service.generateRegistrationChallenge(testUser);
+          const registration = yield* service.verifyRegistration(testUser.id, reg.challenge, {
+            credentialId,
+            attestationObject: attestationObj,
+            clientDataJSON: clientDataJSON("webauthn.create", reg.challenge),
+          });
+          const login = yield* service.generateAuthenticationChallenge();
+          const response = yield* assertion(privateKey, credentialId, login.challenge, {
+            flags: UP | UV | BE | BS,
+          });
+          const authentication = yield* service.verifyAuthentication(login.challenge, response);
+          return { registration, authentication };
+        }),
+      { userVerification: "preferred" },
     );
     expect(result.registration).toMatchObject({
       userVerified: false,
@@ -1678,11 +1687,12 @@ describe("WebAuthn spends each challenge and counter once", () => {
     credentialId: Uint8Array,
     signIns: number,
     sharedChallenge: boolean,
+    overrides: Partial<WebAuthnConfig> = {},
   ) =>
     Effect.runPromise(
       Effect.provide(
         Effect.gen(function* () {
-          const service = yield* WebAuthn.make(config);
+          const service = yield* WebAuthn.make({ ...config, ...overrides });
           const shared = yield* service.generateAuthenticationChallenge();
           const attempts = yield* Effect.forEach(
             Arr.range(1, signIns),
@@ -1718,15 +1728,28 @@ describe("WebAuthn spends each challenge and counter once", () => {
     ).toEqual(Arr.makeBy(4, () => "ChallengeNotFoundError"));
   });
 
-  it("signs in exactly one of concurrent assertions reporting one counter", async () => {
+  it('signs in exactly one of concurrent assertions reporting one counter under "refuse"', async () => {
     // A cloned authenticator: two challenges, one counter value.
     const { privateKey, credentialId, registration } = await register(UP | UV | AT);
-    const results = await raceSignIns(privateKey, credentialId, 2, false);
+    const results = await raceSignIns(privateKey, credentialId, 2, false, {
+      onCounterRegression: "refuse",
+    });
     expect(results.filter(Result.isSuccess)).toHaveLength(1);
     const failure = results.find(Result.isFailure);
     assert(failure !== undefined);
     assert.instanceOf(failure.failure, WebAuthnVerificationError);
     expect(failure.failure.message).toBe("Invalid counter value (possible cloned authenticator)");
+    expect(
+      Option.getOrNull(
+        MutableHashMap.get(mockCredentialStore.credentials, registration.credential.id),
+      ),
+    ).toMatchObject({ counter: 1 });
+  });
+
+  it("signs in concurrent assertions reporting one counter, and records it once", async () => {
+    const { privateKey, credentialId, registration } = await register(UP | UV | AT);
+    const results = await raceSignIns(privateKey, credentialId, 2, false);
+    expect(results.filter(Result.isSuccess)).toHaveLength(2);
     expect(
       Option.getOrNull(
         MutableHashMap.get(mockCredentialStore.credentials, registration.credential.id),
@@ -2040,5 +2063,220 @@ describe("WebAuthn algorithm allow-list", () => {
     );
     assert(Exit.isFailure(exit));
     expect(Cause.squash(exit.cause)).toBeInstanceOf(WebAuthn.WebAuthnConfigError);
+  });
+});
+
+/** One usernameless passkey sign-in whose assertion reports `counter`. */
+const signInWithCounter = (
+  service: typeof WebAuthn.WebAuthnService.Service,
+  privateKey: CryptoKey,
+  credentialId: Uint8Array,
+  counter: number,
+) =>
+  Effect.gen(function* () {
+    const login = yield* service.generateAuthenticationChallenge();
+    const response = yield* assertion(privateKey, credentialId, login.challenge, { counter });
+    return yield* Effect.result(service.verifyAuthentication(login.challenge, response));
+  });
+
+describe("WebAuthn passkey defaults", () => {
+  beforeEach(() => {
+    MutableHashMap.clear(mockChallengeStore.challenges);
+    MutableHashMap.clear(mockCredentialStore.credentials);
+  });
+
+  const regressions = Effect.map(
+    Metric.value(Obs.webauthnCounterRegressions),
+    (state) => state.count,
+  );
+
+  /** Signs in with `counter` after a sign-in at `first`, answering the second result and the metric's growth. */
+  const signInAfter =
+    (first: number, counter: number, overrides: Partial<WebAuthnConfig> = {}) =>
+    async (privateKey: CryptoKey, credentialId: Uint8Array) =>
+      withService(
+        (service) =>
+          Effect.gen(function* () {
+            assert(
+              Result.isSuccess(yield* signInWithCounter(service, privateKey, credentialId, first)),
+            );
+            const before = yield* regressions;
+            const result = yield* signInWithCounter(service, privateKey, credentialId, counter);
+            return { result, counted: (yield* regressions) - before };
+          }),
+        overrides,
+      );
+
+  it("signs in a counter that went backwards, logs it and keeps the higher counter", async () => {
+    const { privateKey, credentialId, registration } = await register(UP | UV | AT);
+    const { result, counted } = await signInAfter(5, 3)(privateKey, credentialId);
+    assert(Result.isSuccess(result));
+    expect(result.success.credential.counter).toBe(5);
+    expect(counted).toBe(1);
+    expect(
+      Option.getOrNull(
+        MutableHashMap.get(mockCredentialStore.credentials, registration.credential.id),
+      ),
+    ).toMatchObject({ counter: 5 });
+  });
+
+  it('refuses a counter that went backwards under onCounterRegression: "refuse"', async () => {
+    const { privateKey, credentialId } = await register(UP | UV | AT);
+    const { result, counted } = await signInAfter(5, 3, { onCounterRegression: "refuse" })(
+      privateKey,
+      credentialId,
+    );
+    assert(Result.isFailure(result));
+    assert.instanceOf(result.failure, WebAuthnVerificationError);
+    expect(result.failure.message).toBe("Invalid counter value (possible cloned authenticator)");
+    expect(counted).toBe(0);
+  });
+
+  it("refuses a user verification-less registration by default", async () => {
+    const { cose } = await buildKey(-7);
+    const credentialId = globalThis.crypto.getRandomValues(new Uint8Array(20));
+    const attestationObj = await attestationObject(cose, credentialId, UP | AT);
+    const err = await withService((service) =>
+      Effect.gen(function* () {
+        const reg = yield* service.generateRegistrationChallenge(testUser);
+        return yield* Effect.flip(
+          service.verifyRegistration(testUser.id, reg.challenge, {
+            credentialId,
+            attestationObject: attestationObj,
+            clientDataJSON: clientDataJSON("webauthn.create", reg.challenge),
+          }),
+        );
+      }),
+    );
+    assert.instanceOf(err, WebAuthnVerificationError);
+    expect(err.message).toBe("User verification is required");
+  });
+
+  it("leaves credProtect out unless user verification is required", async () => {
+    const reg = await withService((service) => service.generateRegistrationChallenge(testUser), {
+      userVerification: "preferred",
+      residentKey: "preferred",
+    });
+    expect(reg.extensions).toBeUndefined();
+    expect(reg.authenticatorSelection).toEqual({
+      residentKey: "preferred",
+      requireResidentKey: false,
+      userVerification: "preferred",
+    });
+  });
+
+  it("refuses a registration challenge for a user at the passkey limit", async () => {
+    await register(UP | UV | AT);
+    const err = await withService(
+      (service) => Effect.flip(service.generateRegistrationChallenge(testUser)),
+      { maxCredentialsPerUser: 1 },
+    );
+    assert.instanceOf(err, PasskeyLimitError);
+    expect(err.limit).toBe(1);
+    expect(err.code).toBe("PASSKEY_LIMIT_REACHED");
+  });
+
+  it("refuses a registration that reaches the limit after its challenge was issued", async () => {
+    const keys = await Promise.all([buildKey(-7), buildKey(-7)]);
+    const ids = keys.map(() => globalThis.crypto.getRandomValues(new Uint8Array(20)));
+    const attestations = await Promise.all(
+      keys.map(({ cose }, i) => attestationObject(cose, Arr.getUnsafe(ids, i))),
+    );
+    const results = await withService(
+      (service) =>
+        Effect.gen(function* () {
+          const challenges = [
+            yield* service.generateRegistrationChallenge(testUser),
+            yield* service.generateRegistrationChallenge(testUser),
+          ];
+          return yield* Effect.forEach(
+            Arr.zip(challenges, Arr.zip(ids, attestations)),
+            ([reg, [credentialId, attestationObj]]) =>
+              Effect.result(
+                service.verifyRegistration(testUser.id, reg.challenge, {
+                  credentialId,
+                  attestationObject: attestationObj,
+                  clientDataJSON: clientDataJSON("webauthn.create", reg.challenge),
+                }),
+              ),
+            { concurrency: 1 },
+          );
+        }),
+      { maxCredentialsPerUser: 1 },
+    );
+    assert(Result.isSuccess(Arr.getUnsafe(results, 0)));
+    const second = Arr.getUnsafe(results, 1);
+    assert(Result.isFailure(second));
+    assert.instanceOf(second.failure, PasskeyLimitError);
+    expect(MutableHashMap.size(mockCredentialStore.credentials)).toBe(1);
+  });
+
+  it.for([0, -1, 1.5, Number.POSITIVE_INFINITY])(
+    "dies at build with WebAuthnConfigError for maxCredentialsPerUser %s",
+    async (maxCredentialsPerUser) => {
+      const exit = await Effect.runPromiseExit(
+        Effect.provide(WebAuthn.make({ ...config, maxCredentialsPerUser }), dependencies),
+      );
+      assert(Exit.isFailure(exit));
+      expect(Cause.squash(exit.cause)).toBeInstanceOf(WebAuthn.WebAuthnConfigError);
+    },
+  );
+
+  it("sets no limit under maxCredentialsPerUser: false", async () => {
+    await register(UP | UV | AT);
+    const reg = await withService((service) => service.generateRegistrationChallenge(testUser), {
+      maxCredentialsPerUser: false,
+    });
+    expect(reg.excludeCredentials).toHaveLength(1);
+  });
+
+  it("names a new passkey from its AAGUID", async () => {
+    const aaguid = new Uint8Array(16).fill(0xab);
+    const { cose } = await buildKey(-7);
+    const credentialId = globalThis.crypto.getRandomValues(new Uint8Array(20));
+    const attestationObj = await attestationObject(cose, credentialId, UP | UV | AT, aaguid);
+    const seen: Array<string> = [];
+    const registration = await withService(
+      (service) =>
+        Effect.gen(function* () {
+          const reg = yield* service.generateRegistrationChallenge(testUser);
+          return yield* service.verifyRegistration(testUser.id, reg.challenge, {
+            credentialId,
+            attestationObject: attestationObj,
+            clientDataJSON: clientDataJSON("webauthn.create", reg.challenge),
+          });
+        }),
+      {
+        aaguidName: (id) => {
+          seen.push(id);
+          return Option.some("Test Key");
+        },
+      },
+    );
+    expect(seen).toEqual(["abababab-abab-abab-abab-abababababab"]);
+    expect(registration.credential.name).toBe("Test Key");
+  });
+
+  it("refuses an RS256 key whose exponent is not 65537", async () => {
+    const { cose } = await buildKey(-257);
+    // The key ends with its 3-byte exponent 01 00 01; make it 3.
+    const weak = [...cose.slice(0, -3), 0, 0, 3];
+    const credentialId = globalThis.crypto.getRandomValues(new Uint8Array(20));
+    const attestationObj = await attestationObject(weak, credentialId);
+    const err = await withService((service) =>
+      Effect.gen(function* () {
+        const reg = yield* service.generateRegistrationChallenge(testUser);
+        return yield* Effect.flip(
+          service.verifyRegistration(testUser.id, reg.challenge, {
+            credentialId,
+            attestationObject: attestationObj,
+            clientDataJSON: clientDataJSON("webauthn.create", reg.challenge),
+          }),
+        );
+      }),
+    );
+    assert.instanceOf(err, WebAuthnVerificationError);
+    expect(err.message).toBe("Invalid credential public key");
+    expect(MutableHashMap.size(mockCredentialStore.credentials)).toBe(0);
   });
 });

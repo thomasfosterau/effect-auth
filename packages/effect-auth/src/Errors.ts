@@ -57,6 +57,7 @@ export const ErrorCode = {
   CHALLENGE_EXPIRED: "CHALLENGE_EXPIRED",
   CREDENTIAL_NOT_FOUND: "CREDENTIAL_NOT_FOUND",
   WEBAUTHN_VERIFICATION_ERROR: "WEBAUTHN_VERIFICATION_ERROR",
+  PASSKEY_LIMIT_REACHED: "PASSKEY_LIMIT_REACHED",
 
   // OAuth
   OAUTH_STATE_NOT_FOUND: "OAUTH_STATE_NOT_FOUND",
@@ -635,6 +636,24 @@ export class WebAuthnVerificationError extends Schema.TaggedError<
 }) {
   get code(): typeof ErrorCode.WEBAUTHN_VERIFICATION_ERROR {
     return ErrorCode.WEBAUTHN_VERIFICATION_ERROR;
+  }
+}
+
+/**
+ * The user already holds `WebAuthnConfig.maxCredentialsPerUser` passkeys, so
+ * another is not registered until they remove one.
+ *
+ * @since 0.13.0
+ */
+export class PasskeyLimitError extends Schema.TaggedError<
+  PasskeyLimitError,
+  { readonly brand: unique symbol }
+>()("PasskeyLimitError", {
+  message: Schema.String,
+  limit: Schema.Finite,
+}) {
+  get code(): typeof ErrorCode.PASSKEY_LIMIT_REACHED {
+    return ErrorCode.PASSKEY_LIMIT_REACHED;
   }
 }
 

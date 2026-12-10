@@ -43,6 +43,7 @@ describe("Observability", () => {
         oauthRefreshes: "effect_auth_oauth_refreshes_total",
         webauthnRegistrations: "effect_auth_webauthn_registrations_total",
         webauthnAuthentications: "effect_auth_webauthn_authentications_total",
+        webauthnCounterRegressions: "effect_auth_webauthn_counter_regressions_total",
         oidcTokenRequests: "effect_auth_oidc_token_requests_total",
         deliverySends: "effect_auth_delivery_sends_total",
       });

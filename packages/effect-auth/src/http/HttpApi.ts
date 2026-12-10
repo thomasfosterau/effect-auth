@@ -1565,6 +1565,7 @@ const passkeyErrors = [
   E.Unauthorized,
   E.Forbidden,
   E.NotFound,
+  E.Conflict,
   E.InternalServerError,
 ] as const;
 
@@ -1574,8 +1575,9 @@ const passkeyErrors = [
  * `navigator.credentials.create()`, the challenge as the id. Like every
  * credential change it needs a session signed in or re-authenticated within
  * five minutes (`403` `REAUTHENTICATION_REQUIRED`), refuses an impersonation
- * and an account with no verified identifier (`403`), and answers `404` when
- * passkeys are not enabled.
+ * and an account with no verified identifier (`403`), refuses a user who
+ * already holds `WebAuthnConfig.maxCredentialsPerUser` passkeys (`409`
+ * `PASSKEY_LIMIT_REACHED`), and answers `404` when passkeys are not enabled.
  */
 export const passkeyRegistrationsGroup = Group.make(
   R.PasskeyRegistration,
@@ -1593,7 +1595,8 @@ export const passkeyRegistrationsGroup = Group.make(
  * - `GET /passkeys`: the list.
  * - `POST /passkeys`: completes a registration with the new credential;
  *   `201`. A response that does not verify, or a registration that is
- *   unknown, expired or another user's, `400`.
+ *   unknown, expired or another user's, `400`; a user at the passkey limit,
+ *   `409`. With no `name`, `WebAuthnConfig.aaguidName` may name it.
  * - `PATCH /passkeys/:id`: renames one.
  * - `DELETE /passkeys/:id`: removes one; re-authentication as for adding.
  *

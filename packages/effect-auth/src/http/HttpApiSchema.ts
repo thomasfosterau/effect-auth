@@ -442,6 +442,12 @@ export const PasskeyCreationOptions = Schema.Struct({
   }),
   attestation: Schema.Literal("none"),
   timeout: Schema.Finite,
+  extensions: Schema.optionalKey(
+    Schema.Struct({
+      credentialProtectionPolicy: Schema.Literal("userVerificationRequired"),
+      enforceCredentialProtectionPolicy: Schema.Boolean,
+    }),
+  ),
 });
 export type PasskeyCreationOptions = typeof PasskeyCreationOptions.Type;
 
