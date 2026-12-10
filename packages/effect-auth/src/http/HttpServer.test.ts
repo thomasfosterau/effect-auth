@@ -94,6 +94,7 @@ import {
   type AccountToken,
   AccountManagementService,
 } from "../AccountManagement.ts";
+import { ReauthenticationService } from "../ReauthenticationService.ts";
 import { AnonymousUserStore, AnonymousService } from "../Anonymous.ts";
 import {
   PhoneOtpStore,
@@ -741,6 +742,9 @@ const makeFixture = (
         Effect.sync(() => void sentOtps.push({ email, otp, purpose })),
     }).pipe(Layer.provide(featureBase)),
     multiFactorServiceLayer,
+    ReauthenticationService.layer.pipe(
+      Layer.provide(Layer.merge(featureBase, multiFactorServiceLayer)),
+    ),
     // The gate makes password sign-in return `secondFactor` for enrolled users.
     MultiFactorGateLayer.pipe(Layer.provide(multiFactorServiceLayer)),
   );
@@ -2888,6 +2892,22 @@ const oauthError = async (res: Response) => {
   return (await jsonBody(res, OAuthErrorBody)).error;
 };
 
+/** Push every stored session's sign-in past the five-minute window. */
+const ageSessions = (fixture: Fixture) =>
+  fixture.editSessions((session) => ({
+    ...session,
+    createdAt: DateTime.toDateUtc(
+      DateTime.subtract(DateTime.fromDateUnsafe(session.createdAt), { minutes: 10 }),
+    ),
+  }));
+const reauthenticate = (proof: Schema.Json, headers: Record<string, string>) =>
+  writeRequest(
+    "POST",
+    "/reauthentications",
+    { data: { type: "reauthentications", attributes: { proof } } },
+    headers,
+  );
+
 describe("HTTP device authorization (RFC 8628)", () => {
   it("runs the full device flow: code -> approve -> token", async () => {
     const handler = handlerFor(makeFixture(), { features: true });
@@ -3001,6 +3021,85 @@ describe("HTTP device authorization (RFC 8628)", () => {
     expect(await oauthError(nonString)).toBe("invalid_request");
     // An unknown code has expired, as far as the device can tell.
     expect(await oauthError(await poll(handler, "not-a-code"))).toBe("expired_token");
+  });
+
+  describe("step-up: re-authentication before signing out other sessions", () => {
+    it("refuses a stale session until it proves the password again", async () => {
+      const fixture = makeFixture();
+      const handler = handlerFor(fixture, { features: true });
+      const sid1 = await signUp(handler, "a@b.com");
+      const sid2 = await signIn(handler, "a@b.com");
+      ageSessions(fixture);
+
+      const stale = await handler(deleteRequest(`/sessions/${sha256Hex(sid2)}`, asCookie(sid1)));
+      expect(stale.status).toBe(403);
+      expect(await stale.text()).toContain("REAUTHENTICATION_REQUIRED");
+      const others = await handler(
+        deleteRequest("/sessions?filter[current]=false", asCookie(sid1)),
+      );
+      expect(others.status).toBe(403);
+      // Nothing was revoked.
+      expect((await handler(getRequest(CURRENT_SESSION, asCookie(sid2)))).status).toBe(200);
+
+      const wrong = await handler(
+        reauthenticate({ method: "password", password: "not-the-password" }, asCookie(sid1)),
+      );
+      expect(wrong.status).toBe(400);
+      expect(
+        (await handler(deleteRequest(`/sessions/${sha256Hex(sid2)}`, asCookie(sid1)))).status,
+      ).toBe(403);
+
+      const proved = await handler(
+        reauthenticate({ method: "password", password: PW }, asCookie(sid1)),
+      );
+      expect(proved.status).toBe(204);
+      const revoked = await handler(deleteRequest(`/sessions/${sha256Hex(sid2)}`, asCookie(sid1)));
+      expect(revoked.status).toBe(204);
+      expect((await handler(getRequest(CURRENT_SESSION, asCookie(sid2)))).status).toBe(401);
+    });
+
+    it("proves only the session that re-authenticated", async () => {
+      const fixture = makeFixture();
+      const handler = handlerFor(fixture, { features: true });
+      const sid1 = await signUp(handler, "a@b.com");
+      const sid2 = await signIn(handler, "a@b.com");
+      ageSessions(fixture);
+      expect(
+        (await handler(reauthenticate({ method: "password", password: PW }, asCookie(sid1))))
+          .status,
+      ).toBe(204);
+      // The other session is still stale.
+      expect(
+        (await handler(deleteRequest("/sessions?filter[current]=false", asCookie(sid2)))).status,
+      ).toBe(403);
+    });
+
+    it("needs a session, and answers 404 when the service is not configured", async () => {
+      const featured = handlerFor(makeFixture(), { features: true });
+      expect(
+        (await featured(reauthenticate({ method: "password", password: PW }, {}))).status,
+      ).toBe(401);
+
+      const plain = handlerFor();
+      const sid = await signUp(plain, "a@b.com");
+      expect(
+        (await plain(reauthenticate({ method: "password", password: PW }, asCookie(sid)))).status,
+      ).toBe(404);
+    });
+
+    it("refuses an impersonation, which never proves the account holder", async () => {
+      const fixture = makeFixture();
+      const handler = handlerFor(fixture, { features: true });
+      const sid = await signUp(handler, "a@b.com");
+      fixture.editSessions((session) => ({
+        ...session,
+        attributes: { ...session.attributes, impersonatedBy: "admin-1" },
+      }));
+      const res = await handler(
+        reauthenticate({ method: "password", password: PW }, asCookie(sid)),
+      );
+      expect(res.status).toBe(403);
+    });
   });
 
   it("a device session is no fresh sign-in: a stale passwordless account stays locked", async () => {
@@ -4890,6 +4989,7 @@ const LIMITED_ENDPOINTS: ReadonlyArray<readonly [method: string, path: string, m
   ["DELETE", "/multi-factor-enrollments/current", 10],
   ["POST", "/backup-code-sets", 10],
   ["POST", "/email-changes", 10],
+  ["POST", "/reauthentications", 10],
   ["POST", "/google-one-tap-nonces", 20],
   ["POST", "/device/code", 10],
   ["POST", "/device/token", 300],

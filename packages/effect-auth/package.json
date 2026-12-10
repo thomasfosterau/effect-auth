@@ -249,6 +249,14 @@
       "types": "./dist/ReadScope.d.ts",
       "import": "./dist/ReadScope.js"
     },
+    "./Reauthentication": {
+      "types": "./dist/Reauthentication.d.ts",
+      "import": "./dist/Reauthentication.js"
+    },
+    "./ReauthenticationService": {
+      "types": "./dist/ReauthenticationService.d.ts",
+      "import": "./dist/ReauthenticationService.js"
+    },
     "./Redirect": {
       "types": "./dist/Redirect.d.ts",
       "import": "./dist/Redirect.js"

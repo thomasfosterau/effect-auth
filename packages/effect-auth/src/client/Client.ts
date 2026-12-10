@@ -15,12 +15,25 @@ import type { ToOneRelationship } from "./Wire.ts";
 export class AuthClientError extends Error {
   override readonly name = "AuthClientError";
   readonly status: number;
+  /** The server's stable error `code` (`REAUTHENTICATION_REQUIRED`, …), when it sent one. */
+  readonly code: Option.Option<string>;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, code: Option.Option<string> = Option.none()) {
     super(message);
     this.status = status;
+    this.code = code;
   }
 }
+
+/**
+ * Whether `error` is the server asking the user to prove who they are again
+ * (`403`, code `REAUTHENTICATION_REQUIRED`): call `reauthenticate`, then
+ * retry the call that failed.
+ */
+export const isReauthenticationRequired = (error: unknown): boolean =>
+  error instanceof AuthClientError &&
+  error.status === 403 &&
+  Option.contains(error.code, "REAUTHENTICATION_REQUIRED");
 
 /**
  * A pending second-factor challenge could not be continued: either the
@@ -421,6 +434,19 @@ const errorMessage = (body: unknown): Option.Option<string> => {
     : Option.none();
 };
 
+/** The first JSON:API error object's `code`, when it has one. */
+const errorCode = (body: unknown): Option.Option<string> => {
+  if (typeof body !== "object" || body === null || !("errors" in body)) return Option.none();
+  if (!Array.isArray(body.errors)) return Option.none();
+  const first: unknown = body.errors[0];
+  return typeof first === "object" &&
+    first !== null &&
+    "code" in first &&
+    typeof first.code === "string"
+    ? Option.some(first.code)
+    : Option.none();
+};
+
 /** The auth client: typed methods over the contract, plus session-change notification. */
 export interface AuthClient {
   /**
@@ -486,6 +512,16 @@ export interface AuthClient {
     readonly list: () => Promise<Http.IdentifierListView>;
     readonly delete: (identifierId: string) => Promise<void>;
   };
+
+  /**
+   * Prove who you are again (`POST /reauthentications`) with a password, a
+   * TOTP code or an email code, so the session may make a sensitive change
+   * (a passkey, an API key, signing out other sessions) for the next few
+   * minutes. Call it when one of those rejects with status `403` and code
+   * `REAUTHENTICATION_REQUIRED`, then retry. A wrong proof rejects with
+   * `400`. 404 when unconfigured.
+   */
+  readonly reauthenticate: (payload: Http.ReauthenticationPayload) => Promise<Http.StatusResponse>;
 
   /** Verification-gated email change. 404 when unconfigured. */
   readonly changeEmail: {
@@ -892,12 +928,14 @@ export const createAuthClient = (options: AuthClientOptions): AuthClient => {
     });
     if (!response.ok) {
       let message = response.statusText || `HTTP ${response.status}`;
+      let code = Option.none<string>();
       if (isJson(response)) {
         // A body that fails to parse leaves the status text as the message.
         const parsed: unknown = await response.json().catch(() => null);
         message = Option.getOrElse(errorMessage(parsed), () => message);
+        code = errorCode(parsed);
       }
-      throw new AuthClientError(response.status, message);
+      throw new AuthClientError(response.status, message, code);
     }
     if (response.status === 204 || !isJson(response)) return Option.none();
     // SAFETY: each call site names as `T` the success type the HTTP contract
@@ -1206,6 +1244,13 @@ export const createAuthClient = (options: AuthClientOptions): AuthClient => {
       delete: (identifierId) =>
         jsonApi<void>("DELETE", `/identifiers/${encodeURIComponent(identifierId)}`),
     },
+
+    reauthenticate: (payload) =>
+      mutating(() =>
+        jsonApi<void>("POST", "/reauthentications", {
+          data: { type: "reauthentications", attributes: payload },
+        }).then(() => ({ status: true })),
+      ),
 
     changeEmail: {
       request: (payload) =>

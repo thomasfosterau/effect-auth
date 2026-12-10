@@ -4,6 +4,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { guardCurrentSession } from "../Impersonation.ts";
+import { authenticationMethodOf, isRecent, stampAuthentication } from "../Reauthentication.ts";
 import * as Option from "effect/Option";
 import * as Errors from "../Errors.ts";
 import { Hooks, notifyAfter, reportAuthenticationFailure, type HookError } from "../Hooks.ts";
@@ -20,7 +21,6 @@ import {
   verifyPasswordOrDecoy,
 } from "../password/DecoyVerify.ts";
 import type * as Types from "../Types.ts";
-import { isImpersonationSession, sessionCredentialClass } from "../Types.ts";
 import { EmailPolicy, normalizeEmail, parseEmail } from "../Normalize.ts";
 import { SessionService } from "../SessionService.ts";
 import {
@@ -412,7 +412,10 @@ export const sessionOrChallenge = (
     check(user, method),
     (secondFactor): Effect.Effect<SessionOrChallenge, Errors.AuthError | HookError> =>
       secondFactor === undefined
-        ? sessions.createSession(user.id, attributes)
+        ? sessions.createSession(
+            user.id,
+            stampAuthentication(attributes ?? {}, [authenticationMethodOf(method)]),
+          )
         : Effect.succeed({ secondFactor }),
   );
 
@@ -493,7 +496,7 @@ export interface ChangePasswordInput {
   /**
    * The session the request arrives on. For an account without a password it
    * must be the user's own interactive session (not a device grant's),
-   * created within `reauthenticationMaxAge`, and not an impersonation.
+   * whose last proof (a sign-in or `ReauthenticationService.reauthenticate`) is within `reauthenticationMaxAge`, and not an impersonation.
    */
   readonly session?: Types.Session;
   /**
@@ -552,8 +555,8 @@ export class EmailPasswordService extends Context.Service<
      *
      * For a user without a password (cleared when an address is first
      * confirmed, or never set), `currentPassword` is omitted and the proof is
-     * `session`: the user's own interactive, non-impersonation session created within
-     * `reauthenticationMaxAge`, else `ReauthenticationRequiredError`. The new
+     * `session`: the user's own interactive, non-impersonation session whose
+     * last proof is within `reauthenticationMaxAge`, else `ReauthenticationRequiredError`. The new
      * password then runs the `beforeSetPassword` hooks.
      *
      * Either way, by default it then revokes the user's other sessions and
@@ -774,7 +777,7 @@ export const make = (
 
           const { session, token } = yield* sessionManager.createSession(
             user.id,
-            input.sessionAttributes,
+            stampAuthentication(input.sessionAttributes ?? {}, ["password"]),
           );
           const signUpResult = {
             user,
@@ -886,7 +889,7 @@ export const make = (
 
           const { session, token } = yield* sessionManager.createSession(
             user.id,
-            input.sessionAttributes,
+            stampAuthentication(input.sessionAttributes ?? {}, ["password"]),
           );
           const signInResult = {
             user,
@@ -960,9 +963,7 @@ export const make = (
               if (
                 session === undefined ||
                 session.userId !== input.userId ||
-                isImpersonationSession(session) ||
-                sessionCredentialClass(session) !== "interactive" ||
-                now - session.createdAt.getTime() > resolved.reauthenticationMaxAge
+                !isRecent(session, now, { maxAge: resolved.reauthenticationMaxAge })
               ) {
                 return yield* new Errors.ReauthenticationRequiredError({
                   message: "Sign in again to set a password",

@@ -453,7 +453,10 @@ describe("MagicLinkService", () => {
       { type: "email", value: "fresh@example.com", verified: true, verifiedAt: expect.any(Date) },
     ]);
     expect(result.session?.userId).toBe(result.user.id);
-    expect(result.session?.attributes).toEqual({ device: "test" });
+    expect(result.session?.attributes).toEqual({
+      device: "test",
+      authenticationMethods: ["magic-link"],
+    });
     expect(MutableHashMap.size(sessions)).toBe(1);
     // One-time use: token consumed.
     expect(MutableHashMap.size(magicLinkTokens)).toBe(0);
