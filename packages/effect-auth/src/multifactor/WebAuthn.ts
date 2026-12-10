@@ -30,7 +30,7 @@ import {
 } from "./WebAuthnCodec.ts";
 import * as Cipher from "../Cipher.ts";
 import * as Errors from "../Errors.ts";
-import { type HookError, Hooks } from "../Hooks.ts";
+import { type HookError, Hooks, reportAuthenticationFailure } from "../Hooks.ts";
 import * as Obs from "../Observability.ts";
 import * as PlatformCrypto from "../PlatformCrypto.ts";
 import { timingSafeEqualBytes } from "../TokenHash.ts";
@@ -461,6 +461,7 @@ export const make = (
     const credentialStore = yield* CredentialStore;
     const requireVerifiedAccount = yield* verifiedAccountGate;
     const hooks = yield* Hooks;
+    const reportFailure = reportAuthenticationFailure(hooks);
     const crypto = yield* SecureRandom.SecureRandom;
     const digest = yield* Digest.Digest;
     const signature = yield* Signature.Signature;
@@ -860,6 +861,7 @@ export const make = (
               ...flags,
             };
           }).pipe(
+            reportFailure,
             Effect.withSpan(Obs.spanNames.webauthnAuthenticate),
             Effect.tap(() => Obs.recordWebAuthnAuthentication("success")),
             Effect.tapError(() => Obs.recordWebAuthnAuthentication("failure")),

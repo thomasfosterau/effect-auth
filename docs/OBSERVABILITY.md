@@ -153,10 +153,49 @@ const snapshot = await Effect.runPromise(Metric.value(signInTotal));
 
 ---
 
+## Audit log
+
+Spans and metrics count outcomes; the audit log records who did what. It is
+the one place a subject id goes. `AuditPlugin` (`./Plugins`) logs the security
+events through Effect's logger under the [OWASP Logging
+Vocabulary](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Vocabulary_Cheat_Sheet.html)
+names, each as the line's message with the vocabulary's `event` field:
+
+| Event                        | When                                                            | Level   |
+| ---------------------------- | --------------------------------------------------------------- | ------- |
+| `user_created`               | a sign-up (`afterSignUp`)                                       | info    |
+| `authn_login_success`        | a sign-in (`afterSignIn`; `secondFactorPending` on a challenge) | info    |
+| `authn_login_fail`           | a failed attempt (`afterAuthenticationFailure`)                 | warning |
+| `authn_login_lock`           | an attempt the account lock refused                             | warning |
+| `excess_rate_limit_exceeded` | an attempt a bucket or rate limit refused                       | warning |
+| `authn_password_change`      | a password reset (`afterResetPassword`)                         | info    |
+| `session_logout`             | a sign-out (`afterSignOut`)                                     | info    |
+| `authz_admin`                | an impersonation starting or stopping                           | warning |
+| `authz_fail`                 | an authorization denial (`auditAuthorizationDecision`)          | error   |
+
+Each line carries the user id where there is one, the session's stored id
+(never the token), the method and the failure's `reason`
+(`invalid-credentials`, `second-factor-failed`, `locked`, `rate-limited`,
+`captcha-failed`, `banned`, `unverified`), and `sourceIp` when a `ClientIP` is
+in scope. A failed attempt names the handle's type only, never the address or
+username. Until 0.14 each line also carries `alias`, the message it had before
+0.13 (`auth.signIn`, ...).
+
+Every flow that fires `beforeAuthenticate` reports its failure through
+`afterAuthenticationFailure` (`Hooks.reportAuthenticationFailure`), whether a
+plugin refused the attempt or the credential did not check out; an
+infrastructure fault (`AuthError`) is not an authentication failure and reports
+nothing. Authorization decisions are not hooks: pass
+`auditAuthorizationDecision` as `Authorizer.layer`'s `onDecision` to log the
+denials.
+
+---
+
 ## Security note
 
 **No PII is ever placed in a span attribute or metric label.** The rule is
 enforced at the call site in every instrumented function — only opaque
 discriminators (`method`, `outcome`, `type`, `grant`, `provider`, `operation`)
 are allowed. Emails, passwords, tokens, session IDs, and user IDs are never
-included.
+included. User ids and stored session ids belong in the [audit log](#audit-log)
+only, which never carries a credential, an address or a username.

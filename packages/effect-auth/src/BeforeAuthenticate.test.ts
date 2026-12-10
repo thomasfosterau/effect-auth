@@ -28,7 +28,7 @@ import type * as Types from "./Types.ts";
 import { UserServiceStore } from "./User.ts";
 import { UserStore } from "./UserStore.ts";
 import * as Errors from "./Errors.ts";
-import { composePlugins, Hooks } from "./Hooks.ts";
+import { type AuthenticationFailure, composePlugins, Hooks, makePlugin } from "./Hooks.ts";
 import {
   MultiFactorGateLayer,
   MultiFactorService,
@@ -722,5 +722,154 @@ describe("an impersonation leaves the target's lockout standing", () => {
     expect(result.impersonatedBy).toBe("admin-1");
     expect(Option.getOrUndefined(result.lock)?.lockedUntil).toBeDefined();
     expect(result.password).toBe("AccountLockedError");
+  });
+});
+
+/** A plugin recording every reported failure into `seen`. */
+const failureSpy = (seen: Array<AuthenticationFailure>) =>
+  makePlugin({
+    afterAuthenticationFailure: Hooks.tap((failure) =>
+      Effect.sync(() => {
+        seen.push(failure);
+      }),
+    ),
+  });
+
+/** `failureSpy` alone, or behind `first`. */
+const withSpy = (seen: Array<AuthenticationFailure>, first?: PluginLayer) =>
+  first === undefined
+    ? failureSpy(seen)
+    : composePlugins<AccountLockoutStore | RateLimiter | RateLimitStore | HttpClient.HttpClient>([
+        first,
+        failureSpy(seen),
+      ]);
+
+describe("afterAuthenticationFailure reports every failed attempt", () => {
+  it("reports a wrong password with the attempt's handle and user, never the captcha token", async () => {
+    const seen: Array<AuthenticationFailure> = [];
+    const userId = await Effect.runPromise(
+      Effect.gen(function* () {
+        const user = yield* signUpAda();
+        const emailPassword = yield* EmailPasswordService;
+        yield* Effect.flip(
+          emailPassword.signIn({ email, password: "wrong password", captchaToken: "token" }),
+        );
+        yield* emailPassword.signIn({ email, password });
+        return user.id;
+      }).pipe(Effect.provide(services(withSpy(seen)))),
+    );
+    // The successful sign-in reports nothing.
+    expect(seen).toEqual([
+      {
+        method: "email-password",
+        identifier: { type: "email", value: email },
+        userId,
+        reason: "invalid-credentials",
+      },
+    ]);
+  });
+
+  it("reports an unknown address without a user", async () => {
+    const seen: Array<AuthenticationFailure> = [];
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const emailPassword = yield* EmailPasswordService;
+        yield* Effect.flip(emailPassword.signIn({ email: "nobody@example.com", password }));
+      }).pipe(Effect.provide(services(withSpy(seen)))),
+    );
+    expect(seen).toEqual([
+      {
+        method: "email-password",
+        identifier: { type: "email", value: "nobody@example.com" },
+        reason: "invalid-credentials",
+      },
+    ]);
+  });
+
+  it("reports a refusal by a plugin with its reason", async () => {
+    const seen: Array<AuthenticationFailure> = [];
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        yield* signUpAda();
+        yield* signInByUsername("wrong password");
+        yield* signInByUsername("wrong password");
+      }).pipe(Effect.provide(services(withSpy(seen, lockout({ maxAttempts: 1 }))))),
+    );
+    expect(seen.map((failure) => [failure.method, failure.reason])).toEqual([
+      ["username", "invalid-credentials"],
+      ["username", "locked"],
+    ]);
+  });
+
+  it("reports a throttled attempt, which the base refuses before any plugin", async () => {
+    const seen: Array<AuthenticationFailure> = [];
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        yield* signUpAda();
+        yield* Effect.forEach([1, 2], () => signInByUsername("wrong password"), {
+          concurrency: 1,
+        });
+      }).pipe(
+        Effect.provide(
+          services(withSpy(seen), {
+            base: Hooks.layer({ password: { capacity: 1, refillIntervalMs: 60_000 } }),
+          }),
+        ),
+      ),
+    );
+    expect(seen.map((failure) => failure.reason)).toEqual(["invalid-credentials", "rate-limited"]);
+  });
+
+  it("reports second-factor failures, unkeyed for an unknown challenge", async () => {
+    const seen: Array<AuthenticationFailure> = [];
+    const userId = await Effect.runPromise(
+      Effect.gen(function* () {
+        const user = yield* signUpAda();
+        const multiFactor = yield* MultiFactorService;
+        yield* multiFactor.enable(user.id, password);
+        const emailPassword = yield* EmailPasswordService;
+        const { secondFactor } = yield* emailPassword.signIn({ email, password });
+        assert(secondFactor !== undefined, "a second factor is required");
+        yield* Effect.flip(multiFactor.verifyTotp(secondFactor.token, "000000x"));
+        yield* Effect.flip(multiFactor.verifyTotp("no-such-challenge", "123456"));
+        return user.id;
+      }).pipe(Effect.provide(services(withSpy(seen)))),
+    );
+    expect(seen).toEqual([
+      {
+        method: "second-factor",
+        identifier: { type: "user", value: userId },
+        userId,
+        reason: "second-factor-failed",
+      },
+      { method: "second-factor", reason: "second-factor-failed" },
+    ]);
+  });
+
+  it("reports an unknown magic-link token unkeyed", async () => {
+    const seen: Array<AuthenticationFailure> = [];
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const magicLink = yield* MagicLinkService;
+        yield* Effect.flip(magicLink.verify("guess"));
+      }).pipe(Effect.provide(passwordless(withSpy(seen)))),
+    );
+    expect(seen).toEqual([{ method: "magic-link", reason: "invalid-credentials" }]);
+  });
+
+  it("keeps the flow's own error when the hook fails", async () => {
+    const failingHook = makePlugin({
+      afterAuthenticationFailure: Hooks.tap(() =>
+        Effect.fail(new Errors.AuthError({ message: "the audit sink is down" })),
+      ),
+    });
+    const error = await Effect.runPromise(
+      Effect.gen(function* () {
+        yield* signUpAda();
+        const emailPassword = yield* EmailPasswordService;
+        return yield* Effect.flip(emailPassword.signIn({ email, password: "wrong password" }));
+      }).pipe(Effect.provide(services(failingHook))),
+    );
+    expect(error).toBeInstanceOf(Errors.InvalidCredentialsError);
   });
 });

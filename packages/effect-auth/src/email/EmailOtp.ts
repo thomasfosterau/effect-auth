@@ -19,7 +19,12 @@ import { IdentifierStore, findIdentifierOwner, lookupIdentifier } from "../Ident
 import { type CreateUserResult, type NewUserIdentifier, UserStore } from "../UserStore.ts";
 import * as DeliveryScheduler from "../DeliveryScheduler.ts";
 import { deliverCode } from "../CodeDelivery.ts";
-import { Hooks, type HookError, type SendCodeOptions } from "../Hooks.ts";
+import {
+  Hooks,
+  reportAuthenticationFailure,
+  type HookError,
+  type SendCodeOptions,
+} from "../Hooks.ts";
 import * as OtpCode from "../OtpCode.ts";
 import * as PlatformCrypto from "../PlatformCrypto.ts";
 import * as RootSecret from "../RootSecret.ts";
@@ -390,6 +395,7 @@ export const make = (
       sessions: sessionManager,
     });
     const hooks = yield* Hooks;
+    const reportFailure = reportAuthenticationFailure(hooks);
     const crypto = yield* SecureRandom.SecureRandom;
     const hashCode = yield* RootSecret.pepperHasher;
     const detached = yield* DeliveryScheduler.makeDetachedSend;
@@ -536,7 +542,7 @@ export const make = (
           options?.sessionAttributes,
         );
         return { user, ...issued } satisfies EmailOtpAuthResult;
-      }),
+      }, reportFailure),
 
       check: Effect.fn("EmailOtpService.check")(function* (
         rawEmail: string,
@@ -562,6 +568,6 @@ export const make = (
           email,
           verified: true,
         } satisfies EmailOtpCheckResult;
-      }),
+      }, reportFailure),
     };
   });

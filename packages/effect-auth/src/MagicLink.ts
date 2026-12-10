@@ -19,7 +19,12 @@ import * as Errors from "./Errors.ts";
 import { IdentifierStore, findIdentifierOwner, lookupIdentifier } from "./Identifier.ts";
 import { type CreateUserResult, type NewUserIdentifier, UserStore } from "./UserStore.ts";
 import * as DeliveryScheduler from "./DeliveryScheduler.ts";
-import { Hooks, type HookError, type SendCodeOptions } from "./Hooks.ts";
+import {
+  Hooks,
+  reportAuthenticationFailure,
+  type HookError,
+  type SendCodeOptions,
+} from "./Hooks.ts";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
 import type { RateLimitStore } from "./RateLimit.ts";
 import { buildRecipientSendGate } from "./RecipientSendLimit.ts";
@@ -273,6 +278,7 @@ export const make = (
       sessions: sessionManager,
     });
     const hooks = yield* Hooks;
+    const reportFailure = reportAuthenticationFailure(hooks);
     const crypto = yield* SecureRandom.SecureRandom;
     const detached = yield* DeliveryScheduler.makeDetachedSend;
 
@@ -439,6 +445,6 @@ export const make = (
           options?.sessionAttributes,
         );
         return { user, ...issued } satisfies MagicLinkResult;
-      }),
+      }, reportFailure),
     };
   });

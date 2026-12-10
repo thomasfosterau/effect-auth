@@ -26,7 +26,7 @@ import { PasswordHasher } from "./password/Password.ts";
 import { lazyDecoyHash, verifyPasswordOrDecoy } from "./password/DecoyVerify.ts";
 import { normalizeUsername } from "./Normalize.ts";
 import { SessionService } from "./SessionService.ts";
-import { Hooks, type HookError } from "./Hooks.ts";
+import { Hooks, reportAuthenticationFailure, type HookError } from "./Hooks.ts";
 import type * as Types from "./Types.ts";
 import { definedKeys } from "./DefinedKeys.ts";
 
@@ -174,6 +174,7 @@ const make = (
     const sessionManager = yield* SessionService;
     const checkSecondFactor = yield* resolveSecondFactorCheck;
     const hooks = yield* Hooks;
+    const reportFailure = reportAuthenticationFailure(hooks);
 
     // Cached decoy hash — computed on first signIn call so that unknown-username
     // attempts always perform the same hashing work as known-username ones.
@@ -335,7 +336,7 @@ const make = (
           method: "username",
           ...(input.rememberMe !== undefined && { rememberMe: input.rememberMe }),
         });
-      }),
+      }, reportFailure),
 
       updateUsername: Effect.fn("UsernameService.updateUsername")(function* (
         userId: string,
