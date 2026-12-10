@@ -77,6 +77,7 @@ import {
   type DeviceAuthorizationRequest,
   type DeviceCodeError,
   DeviceAuthorizationService,
+  mayCreateApiKey,
 } from "../DeviceAuthorization.ts";
 import { EmailOtpService } from "../email/EmailOtp.ts";
 import { MultiFactorService } from "../multifactor/MultiFactor.ts";
@@ -3998,8 +3999,11 @@ export const apiKeysGroupLayer = (config?: CookieConfig, multiSession?: MultiSes
       .handle("create", ({ payload, request }) =>
         Effect.gen(function* () {
           const resolved = yield* requireSession(request, cfg);
-          // A key is never minted from a machine-issued session.
-          yield* requireInteractiveCredential(resolved.session);
+          // A machine-issued session mints a key only when its device grant
+          // carries the API-key scope the user approved.
+          if (!mayCreateApiKey(resolved.session)) {
+            yield* requireInteractiveCredential(resolved.session);
+          }
           yield* refuseWhileImpersonating(resolved.session);
           const apiKey = yield* resolveApiKey;
           // The answer carries the raw key, shown this once.

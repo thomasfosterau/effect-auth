@@ -232,6 +232,19 @@ export interface DevicePollResult {
   readonly grant: DeviceGrant;
 }
 
+/**
+ * The device scope that lets a device session create an API key, which the
+ * HTTP API otherwise allows only an interactive session. A client asks for it
+ * only when registered for it (`DeviceClient.scopes`), and the user sees it on
+ * the verification page before approving, so a CLI can sign in through the
+ * device grant and trade its session for a key. It never lets the session
+ * update a key: widening one still takes an interactive session.
+ *
+ * @since 0.12.0
+ * @category constants
+ */
+export const API_KEY_CREATE_SCOPE = "api-keys:create";
+
 /** The client and scopes a device session was granted to. */
 export interface DeviceGrant {
   readonly clientId: string;
@@ -266,6 +279,16 @@ const decodeDeviceGrant = Schema.decodeUnknownOption(
  */
 export const deviceGrantOf = (session: Types.Session): Option.Option<DeviceGrant> =>
   decodeDeviceGrant(session.attributes[DEVICE_GRANT_ATTRIBUTE]);
+
+/**
+ * Whether `session` was issued by a device grant that includes
+ * {@link API_KEY_CREATE_SCOPE}.
+ *
+ * @since 0.12.0
+ * @category predicates
+ */
+export const mayCreateApiKey = (session: Types.Session): boolean =>
+  Option.exists(deviceGrantOf(session), (grant) => grant.scopes.includes(API_KEY_CREATE_SCOPE));
 
 /**
  * The RFC 8628 device authorization grant: a registered client begins a
