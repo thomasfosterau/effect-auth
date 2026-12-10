@@ -53,8 +53,8 @@ import {
   OidcCodeStore,
   OidcTokenStore,
   OidcConsentStore,
-  OidcClientAssertionStore,
-  memoryOidcClientAssertionStore,
+  OidcJwtReplayStore,
+  memoryOidcJwtReplayStore,
   OidcProviderError,
   OidcRegistrationError,
   mcpProviderPreset,
@@ -1625,7 +1625,7 @@ const makeHttpFixture = (
      * so the services finish building only after `Http.make` returns.
      */
     readonly connectAsynchronously?: boolean;
-    /** Provide an `OidcClientAssertionStore`, turning `private_key_jwt` on. */
+    /** Provide an `OidcJwtReplayStore`, turning `private_key_jwt` on. */
     readonly clientAssertions?: boolean;
   } = {},
 ) => {
@@ -1748,7 +1748,7 @@ const makeHttpFixture = (
     Layer.succeed(UserStore)(userStore),
     Layer.succeed(IdentifierStore)(identifierStore),
     options.clientAssertions === true
-      ? Layer.succeed(OidcClientAssertionStore)(memoryOidcClientAssertionStore())
+      ? Layer.succeed(OidcJwtReplayStore)(memoryOidcJwtReplayStore())
       : Layer.empty,
   );
 

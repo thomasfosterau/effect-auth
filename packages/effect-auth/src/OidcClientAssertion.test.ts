@@ -12,8 +12,8 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 import { IdentifierStore, memoryIdentifierStore } from "./Identifier.ts";
 import { JwtKeyStore, JwtService } from "./Jwt.ts";
 import {
-  memoryOidcClientAssertionStore,
-  OidcClientAssertionStore,
+  memoryOidcJwtReplayStore,
+  OidcJwtReplayStore,
   OidcClientStore,
   OidcCodeStore,
   OidcConsentStore,
@@ -135,7 +135,7 @@ const provider = (
     testCryptoLayer,
     options.assertions === false
       ? Layer.empty
-      : Layer.succeed(OidcClientAssertionStore, memoryOidcClientAssertionStore()),
+      : Layer.succeed(OidcJwtReplayStore, memoryOidcJwtReplayStore()),
     options.http ?? Layer.empty,
   );
   return Effect.runSync(OidcProvider.make(options.config ?? config).pipe(Effect.provide(stores)));
@@ -200,7 +200,7 @@ const outcomes = <A, E>(effects: ReadonlyArray<Effect.Effect<A, E>>) =>
   Effect.runPromise(Effect.forEach(effects, outcome, { concurrency: 1 }));
 
 describe("private_key_jwt client authentication (RFC 7523)", () => {
-  it("is advertised only when an OidcClientAssertionStore is provided", async () => {
+  it("is advertised only when an OidcJwtReplayStore is provided", async () => {
     const enabled = provider().getMetadata();
     expect(enabled["token_endpoint_auth_methods_supported"]).toContain("private_key_jwt");
     expect(enabled["revocation_endpoint_auth_methods_supported"]).toContain("private_key_jwt");

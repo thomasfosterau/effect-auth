@@ -185,11 +185,11 @@ The answer is `200` with an empty body. Revoking either token ends its whole gra
 
 ### Signing with a key instead of a secret (`private_key_jwt`)
 
-A confidential client can authenticate with a key pair rather than a shared secret (RFC 7523, the method RFC 9700 prefers). Provide an `OidcClientAssertionStore`, which turns the method on; `memoryOidcClientAssertionStore()` serves a single instance:
+A confidential client can authenticate with a key pair rather than a shared secret (RFC 7523, the method RFC 9700 prefers). Provide an `OidcJwtReplayStore`, which turns the method on; `memoryOidcJwtReplayStore()` serves a single instance:
 
 ```ts
 OidcProviderService.layer(config).pipe(
-  Layer.provide(Layer.succeed(OidcClientAssertionStore, memoryOidcClientAssertionStore())),
+  Layer.provide(Layer.succeed(OidcJwtReplayStore, memoryOidcJwtReplayStore())),
 );
 ```
 

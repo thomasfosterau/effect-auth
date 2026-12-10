@@ -358,7 +358,7 @@ export interface OidcClientMetadata {
   readonly redirectUris: readonly string[];
   /**
    * Default `client_secret_basic` per RFC 7591 §2; `none` = public client;
-   * `private_key_jwt` (RFC 7523) needs an {@link OidcClientAssertionStore}
+   * `private_key_jwt` (RFC 7523) needs an {@link OidcJwtReplayStore}
    * and exactly one of `jwks` and `jwksUri`.
    */
   readonly tokenEndpointAuthMethod?: string;
@@ -588,22 +588,23 @@ export interface TrustedOidcClient {
   /**
    * A JWK Set of public signing keys: the client authenticates with
    * `private_key_jwt` (RFC 7523) instead of a secret. Needs an
-   * {@link OidcClientAssertionStore}; give no `clientSecret` beside it.
+   * {@link OidcJwtReplayStore}; give no `clientSecret` beside it.
    */
   readonly jwks?: Types.JsonObject;
 }
 
 /**
- * The `jti`s of spent `private_key_jwt` client assertions (RFC 7523 §3), each
- * kept until its assertion expires. Providing it turns `private_key_jwt` on.
+ * The `jti`s of single-use JWTs the provider has accepted (the `private_key_jwt`
+ * client assertions of RFC 7523 §3), each kept until its JWT expires, under a
+ * digest key. Providing it turns `private_key_jwt` on.
  *
  * `claim` is insert-if-absent: `true` when the key was not yet recorded,
  * `false` for a replay. Implement it as one `INSERT ... ON CONFLICT DO
  * NOTHING` (or a conditional put), never a read followed by a write; a
  * record past its `expiresAt` counts as absent.
  */
-export class OidcClientAssertionStore extends Context.Service<
-  OidcClientAssertionStore,
+export class OidcJwtReplayStore extends Context.Service<
+  OidcJwtReplayStore,
   {
     readonly claim: (record: {
       readonly key: string;
@@ -611,13 +612,13 @@ export class OidcClientAssertionStore extends Context.Service<
       readonly expiresAt: number;
     }) => Effect.Effect<boolean, AuthError>;
   }
->()("@effect-auth/OidcClientAssertionStore") {}
+>()("@effect-auth/OidcJwtReplayStore") {}
 
 /**
- * In-memory {@link OidcClientAssertionStore}. Single-process only: behind a
+ * In-memory {@link OidcJwtReplayStore}. Single-process only: behind a
  * load balancer a replay could land on another instance.
  */
-export const memoryOidcClientAssertionStore = (): typeof OidcClientAssertionStore.Service => {
+export const memoryOidcJwtReplayStore = (): typeof OidcJwtReplayStore.Service => {
   const records = MutableHashMap.empty<string, number>();
   const prune = amortizedPrune(records);
   return {
@@ -682,7 +683,7 @@ export interface OidcProviderConfig {
 /**
  * Acts as an OpenID Connect identity provider: client registration (including RFC 7591 dynamic registration), the authorization-code flow with PKCE and consent, the token and userinfo endpoints, and discovery metadata.
  *
- * Requires `OidcClientStore`, `OidcCodeStore`, `OidcConsentStore`, `OidcTokenStore`, `JwtService`, `UserStore` and `IdentifierStore`. An `OidcClientAssertionStore` turns on `private_key_jwt` client authentication, and an `HttpClient` lets such a client register a `jwks_uri`.
+ * Requires `OidcClientStore`, `OidcCodeStore`, `OidcConsentStore`, `OidcTokenStore`, `JwtService`, `UserStore` and `IdentifierStore`. An `OidcJwtReplayStore` turns on `private_key_jwt` client authentication, and an `HttpClient` lets such a client register a `jwks_uri`.
  */
 export class OidcProviderService extends Context.Service<
   OidcProviderService,
@@ -1098,7 +1099,7 @@ export const make = (
     const jwt = yield* JwtService;
     const crypto = yield* SecureRandom.SecureRandom;
     const digest = yield* Digest.Digest;
-    const assertionStore = yield* Effect.serviceOption(OidcClientAssertionStore);
+    const replayStore = yield* Effect.serviceOption(OidcJwtReplayStore);
     // `jwks_uri` needs a client to fetch it; without one only inline `jwks` registers.
     const outbound = yield* Effect.serviceOption(HttpClient.HttpClient).pipe(
       Effect.flatMap(
@@ -1113,7 +1114,7 @@ export const make = (
       ),
     );
     const authMethodsSupported = OIDC_TOKEN_ENDPOINT_AUTH_METHODS.filter(
-      (method) => method !== "private_key_jwt" || Option.isSome(assertionStore),
+      (method) => method !== "private_key_jwt" || Option.isSome(replayStore),
     );
     const tokenEndpoint = `${config.issuer}/oauth2/token`;
     const revocationEndpoint = `${config.issuer}/oauth2/revoke`;
@@ -1355,7 +1356,7 @@ export const make = (
       request: Pick<OidcTokenRequest, "clientId" | "clientAssertionType" | "clientAssertion">,
     ) =>
       Effect.gen(function* () {
-        if (Option.isNone(assertionStore)) {
+        if (Option.isNone(replayStore)) {
           return yield* invalidClient("private_key_jwt is not supported");
         }
         if (
@@ -1396,7 +1397,7 @@ export const make = (
           now: yield* Clock.currentTimeMillis,
         });
         if ("failure" in checked) return yield* invalidClient(checked.failure);
-        const fresh = yield* assertionStore.value.claim({
+        const fresh = yield* replayStore.value.claim({
           key: yield* hashSecret(`client-assertion:${clientId}:${checked.jti}`),
           expiresAt: checked.expiresAt,
         });
@@ -1544,7 +1545,7 @@ export const make = (
         const authMethod = metadata.tokenEndpointAuthMethod ?? "client_secret_basic";
         if (
           !isTokenEndpointAuthMethod(authMethod) ||
-          (authMethod === "private_key_jwt" && Option.isNone(assertionStore))
+          (authMethod === "private_key_jwt" && Option.isNone(replayStore))
         ) {
           return yield* invalidMetadata(`Unsupported token_endpoint_auth_method: ${authMethod}`);
         }
@@ -1673,7 +1674,7 @@ export const make = (
       token_endpoint_auth_methods_supported: [...authMethodsSupported],
       revocation_endpoint: revocationEndpoint,
       revocation_endpoint_auth_methods_supported: [...authMethodsSupported],
-      ...(Option.isSome(assertionStore) && {
+      ...(Option.isSome(replayStore) && {
         token_endpoint_auth_signing_alg_values_supported: [
           ...ClientAssertion.CLIENT_ASSERTION_ALGORITHMS,
         ],
