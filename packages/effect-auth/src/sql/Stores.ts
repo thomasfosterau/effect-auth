@@ -606,6 +606,54 @@ export const makeRateLimitStore: Effect.Effect<
       }),
     delete: (key) =>
       asVoid("rateLimit.delete", sql`DELETE FROM auth_rate_limits WHERE key = ${key}`),
+    // A bucket is a row of the same table under its own key: `count` holds
+    // its tokens (`-1` once its latest take was refused, which `RETURNING`
+    // could not otherwise tell from a take of the last token), `reset_at` its
+    // `refilledAt` and `blocked_until` when it is full again, so the purge
+    // drops it then. One upsert computes `takeFromBucket` over the old row
+    // (every SET expression reads the row as it was), so concurrent takes
+    // queue on the row and each sees the last.
+    takeToken: (key, config, now) => {
+      // Every number is cast, so PostgreSQL knows its type and SQLite divides
+      // integers (better-sqlite3 binds a number as a REAL).
+      const int = (value: number) => sql`CAST(${value} AS BIGINT)`;
+      const capacity = int(config.capacity);
+      const interval = int(config.refillIntervalMs);
+      const at = int(now);
+      const tokens = sql`(CASE WHEN auth_rate_limits.count < 0 THEN 0 ELSE auth_rate_limits.count END)`;
+      const refills = sql`(CASE WHEN ${at} > auth_rate_limits.reset_at
+        THEN (${at} - auth_rate_limits.reset_at) / ${interval} ELSE 0 END)`;
+      const available = sql`(CASE WHEN ${tokens} + ${refills} >= ${capacity}
+        THEN ${capacity} ELSE ${tokens} + ${refills} END)`;
+      const base = sql`(auth_rate_limits.reset_at + ${refills} * ${interval})`;
+      const fullFromNow = int(now + config.refillIntervalMs);
+      return firstRow(
+        "rateLimit.takeToken",
+        sql<{ count: number; reset_at: number }>`
+          INSERT INTO auth_rate_limits (key, count, reset_at, blocked_until)
+            VALUES (${`${key}#bucket`}, ${config.capacity - 1}, ${now}, ${now + config.refillIntervalMs})
+            ON CONFLICT(key) DO UPDATE SET
+              count = CASE WHEN ${available} >= 1 THEN ${available} - 1 ELSE -1 END,
+              reset_at = CASE WHEN ${available} >= ${capacity} THEN ${at} ELSE ${base} END,
+              blocked_until = CASE
+                WHEN ${available} >= ${capacity} THEN ${fullFromNow}
+                WHEN ${available} >= 1 THEN ${base} + (${capacity} - ${available} + 1) * ${interval}
+                ELSE ${base} + ${capacity} * ${interval} END
+            RETURNING count, reset_at`,
+      ).pipe(
+        Effect.flatMap(
+          Option.match({
+            onNone: () =>
+              Effect.fail(new Auth.Errors.AuthError({ message: "Token bucket not returned" })),
+            onSome: (row) =>
+              Effect.succeed({
+                granted: row.count >= 0,
+                state: { tokens: Math.max(0, row.count), refilledAt: row.reset_at },
+              }),
+          }),
+        ),
+      );
+    },
   } satisfies typeof Auth.RateLimit.RateLimitStore.Service;
 });
 
@@ -1558,6 +1606,8 @@ export interface PurgeExpiredResult {
  * - A rate-limit row goes once its `reset_at` is not after now and its
  *   `blocked_until` is unset or not after now: the limiter then treats the key
  *   as one it has never seen.
+ * - A token bucket (a row keyed `<key>#bucket`) goes the same way, once it
+ *   would be full again: a full bucket and none are the same.
  * - An account-lockout row goes once its lock has ended (the next attempt would
  *   start again from 1), or, never locked, once its key has had no attempt for
  *   `accountLockoutRetention`. A row from before attempt times were recorded
@@ -1966,6 +2016,26 @@ export const makeMultiFactorStore: Effect.Effect<
         );
       return attempt(backupCodeRetries);
     },
+    // One compare-and-set: only the unverified enrolment the code was
+    // checked against.
+    confirm: (userId, secret, counter) =>
+      firstRow(
+        "multiFactor.confirm",
+        sql<{
+          user_id: string;
+        }>`UPDATE auth_multi_factor SET verified = 1, last_used_counter = ${counter}
+            WHERE user_id = ${userId} AND verified = 0 AND secret = ${secret}
+            RETURNING user_id`,
+      ).pipe(Effect.map(Option.isSome)),
+    replaceBackupCodes: (userId, codeHashes) =>
+      firstRow(
+        "multiFactor.replaceBackupCodes",
+        sql<{
+          user_id: string;
+        }>`UPDATE auth_multi_factor SET backup_codes = ${encodeStringList(codeHashes)}
+            WHERE user_id = ${userId} AND verified = 1
+            RETURNING user_id`,
+      ).pipe(Effect.map(Option.isSome)),
   } satisfies typeof Auth.MultiFactor.MultiFactorStore.Service;
 });
 
@@ -2039,6 +2109,29 @@ export const makePendingMultiFactorStore: Effect.Effect<
             asVoid(
               "pendingMultiFactor.consume",
               sql`DELETE FROM auth_pending_multi_factor_attempts WHERE token = ${token}`,
+            ),
+        ),
+      ),
+    // The challenges go first, as in `delete`.
+    deleteByUserId: (userId) =>
+      tx(
+        "pendingMultiFactor.deleteByUserId",
+        Effect.flatMap(
+          allRows(
+            "pendingMultiFactor.deleteByUserId",
+            sql<{
+              token: string;
+            }>`DELETE FROM auth_pending_multi_factor WHERE user_id = ${userId} RETURNING token`,
+          ),
+          (rows) =>
+            Effect.forEach(
+              rows,
+              (row) =>
+                asVoid(
+                  "pendingMultiFactor.deleteByUserId",
+                  sql`DELETE FROM auth_pending_multi_factor_attempts WHERE token = ${row.token}`,
+                ),
+              { concurrency: 1, discard: true },
             ),
         ),
       ),

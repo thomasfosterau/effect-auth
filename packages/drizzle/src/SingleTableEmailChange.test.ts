@@ -197,6 +197,7 @@ const makeHarness = (
     set: () => Effect.die("unused"),
     increment: () => Effect.die("unused"),
     delete: () => Effect.die("unused"),
+    takeToken: () => Effect.die("unused"),
   };
 
   const layer = Auth.AccountManagement.AccountManagementService.layer({

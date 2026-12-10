@@ -44,10 +44,7 @@ import * as Errors from "../Errors.ts";
 import {
   observable,
   advanceTime,
-  bruteForce,
   sendTwice,
-  day,
-  defaultBackoffDay,
   type RecordState,
   recordingOtpFailures,
   runVerifySequence,
@@ -1371,7 +1368,7 @@ describe("EmailOtpService verification where send hides the account", () => {
       );
 
       expect(unknownOps).toEqual(knownOps);
-      expect(knownOps).toEqual(["get", "getFailures", "upsert"]);
+      expect(knownOps).toEqual(["get", "upsert"]);
       expect(recordOf("missing@example.com", purpose)()).toEqual(
         recordOf("member@example.com", purpose)(),
       );
@@ -1481,34 +1478,54 @@ const runInContext = <A, E>(
     Effect.runPromise(Effect.provide(program, context).pipe(Effect.provide(TestHooks))),
   );
 
-/** The repeated-send attack against `email` for `horizon` ms, with the default policy. */
+/** Run `effect` and answer with `"ok"` or the tag it failed with. */
+const outcomeOf = <A, E extends { readonly _tag: string }, R>(effect: Effect.Effect<A, E, R>) =>
+  Effect.match(effect, { onSuccess: () => "ok", onFailure: (error) => error._tag });
+
+/**
+ * Three rounds against `email`, with no time passing: request a code, then
+ * guess three wrong codes. The per-recipient cap is off, so the run shows
+ * what wrong codes alone do.
+ */
 const attackEmail = (
   email: string,
-  options: {
-    readonly purpose?: EmailOtpPurpose;
-    readonly disableSignUp?: boolean;
-    readonly horizon?: number;
-  } = {},
+  options: { readonly purpose?: EmailOtpPurpose; readonly disableSignUp?: boolean } = {},
 ) =>
   Effect.gen(function* () {
     const purpose = options.purpose ?? "sign-in";
     const service = yield* EmailOtp.make({
       disableSignUp: options.disableSignUp ?? false,
       sendVerificationOtp: recordingSend,
+      recipientSendLimit: false,
     });
-    return yield* bruteForce({
-      send: service.send(email, purpose),
-      guess:
-        purpose === "sign-in"
-          ? service.signIn(email, wrongCode)
-          : service.check(email, wrongCode, purpose),
-      maxAttempts: 3,
-      horizon: options.horizon ?? day,
-      maxSends: 1000,
-    });
+    const guess: Effect.Effect<unknown, { readonly _tag: string }> =
+      purpose === "sign-in"
+        ? service.signIn(email, wrongCode)
+        : service.check(email, wrongCode, purpose);
+    return yield* Effect.forEach(
+      [1, 2, 3],
+      () =>
+        Effect.gen(function* () {
+          const sent = yield* outcomeOf(service.send(email, purpose));
+          const guesses = yield* Effect.forEach([1, 2, 3], () => outcomeOf(guess), {
+            concurrency: 1,
+          });
+          return { sent, guesses };
+        }),
+      { concurrency: 1 },
+    );
   });
 
-describe("EmailOtpService failure backoff across resends", () => {
+/** What {@link attackEmail} gets under the default `Hooks` base: five guesses, then none. */
+const throttledAttack = [
+  { sent: "ok", guesses: ["EmailOtpError", "EmailOtpError", "EmailOtpError"] },
+  { sent: "ok", guesses: ["EmailOtpError", "EmailOtpError", "RateLimitError"] },
+  // The last guess was refused uncompared, so its code is still out and the
+  // resend cooldown holds the next one: a minute at most.
+  { sent: "ResendTooSoonError", guesses: ["RateLimitError", "RateLimitError", "RateLimitError"] },
+];
+
+describe("EmailOtpService wrong codes across resends", () => {
   const member = "member@example.com";
 
   beforeEach(() => {
@@ -1534,35 +1551,20 @@ describe("EmailOtpService failure backoff across resends", () => {
     vi.useRealTimers();
   });
 
-  it("bounds the wrong codes at one email in a day, however often it resends", async () => {
-    const result = await runInContext(attackEmail(member));
-
-    // Without the cross-send budget, all 1000 sends issued a code at once: 3000 guesses.
-    expect(result).toEqual(defaultBackoffDay);
-    expect(Option.getOrUndefined(MutableHashMap.get(otpFailures, `sign-in:${member}`))).toEqual({
-      count: 18,
-      lastFailureAt: expect.any(Number),
-    });
-  });
-
-  it("holds the backoff at its one-day cap after the first day", async () => {
-    const result = await runInContext(attackEmail(member, { horizon: 7 * day }));
-
-    // The first day's 6 codes, then one code a day for the other six.
-    expect(result.sends).toBe(12);
-    expect(result.guesses).toBe(36);
-    expect(result.waits.slice(defaultBackoffDay.waits.length)).toEqual(Arr.makeBy(6, () => day));
+  it("never holds the owner's next code back, and draws every guess from the email's bucket", async () => {
+    expect(await runInContext(attackEmail(member))).toEqual(throttledAttack);
+    expect(sentOtps).toHaveLength(2);
   });
 
   it.each([
     { purpose: "sign-in", disableSignUp: true },
     { purpose: "forget-password", disableSignUp: false },
   ] as const)(
-    "delays a known and an unknown email alike ($purpose, disableSignUp: $disableSignUp)",
+    "answers a known and an unknown email alike ($purpose, disableSignUp: $disableSignUp)",
     async ({ purpose, disableSignUp }) => {
       const { known, unknown } = await runInContext(
         Effect.gen(function* () {
-          // Each address has its own count, so the second run starts afresh.
+          // Each address has its own bucket, so the second run starts afresh.
           return {
             known: yield* attackEmail(member, { purpose, disableSignUp }),
             unknown: yield* attackEmail("missing@example.com", { purpose, disableSignUp }),
@@ -1571,49 +1573,26 @@ describe("EmailOtpService failure backoff across resends", () => {
       );
 
       expect(unknown).toEqual(known);
-      expect(known).toEqual(defaultBackoffDay);
+      expect(known).toEqual(throttledAttack);
       expect(sentOtps.every((sent) => sent.email === member)).toBe(true);
     },
   );
 
-  it("never locks the owner out: after the delay a code signs in and resets the count", async () => {
-    const { first, afterSignIn } = await runInContext(
+  it("never locks the owner out: a minute after the bucket ran dry, the right code signs in", async () => {
+    const user = await runInContext(
       Effect.gen(function* () {
-        // Six sends inside the hour: the per-recipient cap is off so
-        // the run measures the backoff alone.
+        yield* attackEmail(member);
         const service = yield* EmailOtp.make({
           sendVerificationOtp: recordingSend,
           recipientSendLimit: false,
         });
-        // Three codes' worth of wrong guesses puts the email in the backoff.
-        const spent = yield* bruteForce({
-          send: service.send(member, "sign-in"),
-          guess: service.signIn(member, wrongCode),
-          maxAttempts: 3,
-          horizon: 10 * 60_000,
-          maxSends: 3,
-        });
-        const refused = yield* Effect.flip(service.send(member, "sign-in"));
-        assert(P.isTagged(refused, "ResendTooSoonError"));
-        yield* advanceTime(Duration.toMillis(refused.retryAfter));
-
-        // The owner's send now goes through, and the right code signs in.
-        yield* service.send(member, "sign-in");
-        const { user } = yield* service.signIn(member, recorded(sentOtps, 3).otp);
-        expect(user.id).toBe("user-member");
-        const budget = Option.getOrNull(MutableHashMap.get(otpFailures, `sign-in:${member}`));
-
-        // With the count reset, one wrong code waits only the cooldown.
-        yield* service.send(member, "sign-in");
-        yield* Effect.flip(service.signIn(member, wrongCode));
         yield* advanceTime(60_000);
         yield* service.send(member, "sign-in");
-        return { first: spent, afterSignIn: budget };
+        const signedIn = yield* service.signIn(member, recorded(sentOtps, 2).otp);
+        return signedIn.user.id;
       }),
     );
 
-    expect(first.guesses).toBe(9);
-    expect(afterSignIn).toBeNull();
-    expect(sentOtps).toHaveLength(6);
+    expect(user).toBe("user-member");
   });
 });

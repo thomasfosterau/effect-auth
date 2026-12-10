@@ -64,7 +64,7 @@ import * as S from "./HttpApiSchema.ts";
 import * as JsonApiErrors from "./JsonApiErrors.ts";
 import * as R from "./Resources.ts";
 import { AuthLifecycleService } from "../AuthLifecycle.ts";
-import { Hooks } from "../Hooks.ts";
+import { AuthenticationBucketStore, Hooks } from "../Hooks.ts";
 import { clientAddressKeyedPlugins } from "../HooksClientAddress.ts";
 import { SessionService } from "../SessionService.ts";
 import { EmailPasswordService, type SessionOrChallenge } from "../email/EmailPassword.ts";
@@ -2686,9 +2686,12 @@ export const accountDeletionsGroupLayer = (
 
 /**
  * A multi-factor change the caller's password guards: a wrong password is a
- * `400`, a hashing or store fault a `500`.
+ * `400`, a hashing or store fault a `500`, and a refusal from the
+ * `beforeAuthenticate` plugins (lockout, rate limit, captcha) answers as it
+ * does at sign-in.
  */
 const passwordGuardFailures = {
+  ...hookFailures,
   InvalidCredentialsError: (e: { readonly message: string }) =>
     Effect.fail(new S.BadRequest({ message: e.message })),
   HashingError: internalServerError,
@@ -2746,7 +2749,10 @@ export const multiFactorEnrollmentsGroupLayer = (
             .confirmEnable(resolved.user.id, payload.data.attributes.code)
             .pipe(
               Effect.catchTags({
+                ...hookFailures,
                 MultiFactorError: (e) => Effect.fail(new S.BadRequest({ message: e.message })),
+                MultiFactorAlreadyEnabledError: (e) =>
+                  Effect.fail(new S.BadRequest({ message: e.message })),
                 HashingError: (e) => internalServerError(e),
                 AuthError: (e) => internalServerError(e),
                 ImpersonationForbiddenError: forbiddenFor,
@@ -6588,10 +6594,21 @@ const serve = <E>(
       Effect.gen(function* () {
         const req = yield* HttpServerRequest.HttpServerRequest;
         const ip = resolveClientIP(req, options.trustedProxy);
+        // The default Hooks' per-account buckets go to the RateLimiter's store
+        // when there is one, so every process shares them.
+        const limiter = yield* Effect.serviceOption(RateLimiter);
+        const bucketStore = yield* AuthenticationBucketStore;
         // Provide the resolved ClientIP to all downstream effects (the IP
         // limit, hooks, handlers).
         return yield* effect.pipe(
           Effect.provideService(ClientIP, { ip }),
+          Effect.provideService(
+            AuthenticationBucketStore,
+            Option.orElse(
+              Option.map(limiter, (rateLimiter) => rateLimiter.takeToken),
+              () => bucketStore,
+            ),
+          ),
           Effect.provideService(ClientHiddenAttributes, clientHiddenAttributes),
           Effect.provideService(ApiKeyClientAttributes, apiKeyClientAttributes),
         );

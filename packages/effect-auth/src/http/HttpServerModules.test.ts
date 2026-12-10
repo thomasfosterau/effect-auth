@@ -51,7 +51,7 @@ import type * as Types from "../Types.ts";
 import { provisionedByAttributes } from "../ManagedUser.ts";
 import * as OrganizationModule from "../Organization.ts";
 import * as PlatformCrypto from "../PlatformCrypto.ts";
-import { memoryApiKeyStore } from "../testing/MemoryStores.ts";
+import { memoryApiKeyStore, memoryRateLimitStore } from "../testing/MemoryStores.ts";
 import { expectSpecJson } from "../testing/WireFormat.ts";
 import { memorySessionStore } from "../testing/MemoryStores.ts";
 import type { SessionTouch } from "../SessionStore.ts";
@@ -346,6 +346,7 @@ const makeFixture = (
     get: (key: string) => Effect.sync(() => MutableHashMap.get(rateLimitEntries, key)),
     set: (key: string, entry: RateLimitEntry, _ttl: number) =>
       Effect.sync(() => void MutableHashMap.set(rateLimitEntries, key, entry)),
+    takeToken: memoryRateLimitStore().takeToken,
     increment: (key: string, ttl: number) =>
       // Starts a new window when there is none or it has expired, as the
       // RateLimitStore contract requires.

@@ -15,6 +15,7 @@ import {
   RateLimitStore,
 } from "./RateLimit.ts";
 import { RateLimitError } from "./Errors.ts";
+import { memoryRateLimitStore } from "./testing/MemoryStores.ts";
 
 /**
  * A `RateLimitStore` over a plain map, seeded with `entries`. Every operation
@@ -39,6 +40,7 @@ const makeStore = (...entries: ReadonlyArray<RateLimitEntry>) => {
           MutableHashMap.set(stored, key, entry);
         }),
       ),
+    takeToken: memoryRateLimitStore().takeToken,
     increment: (key, ttlSeconds) =>
       Effect.andThen(
         Effect.yieldNow,

@@ -6,15 +6,12 @@
  * is the public `./testing` subpath).
  */
 import * as DateTime from "effect/DateTime";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import type * as MutableHashMap from "effect/MutableHashMap";
-import * as Result from "effect/Result";
 import * as Arr from "effect/Array";
 import * as P from "effect/Predicate";
 import { SecureRandom } from "effect/crypto";
 import { vi } from "vite-plus/test";
-import * as Errors from "../Errors.ts";
 import type * as Types from "../Types.ts";
 import { memoryOtpFailures } from "./MemoryStores.ts";
 
@@ -136,82 +133,3 @@ const nowMillis = (): number => DateTime.toEpochMillis(DateTime.nowUnsafe());
 /** Move the faked `Date` forward by `ms`. */
 export const advanceTime = (ms: number): Effect.Effect<void> =>
   Effect.sync(() => vi.setSystemTime(nowMillis() + ms));
-
-/** A day, in ms: the {@link bruteForce} horizon the repeated-send tests use. */
-export const day = 24 * 60 * 60 * 1000;
-
-/**
- * What {@link bruteForce} manages against one address in a day under the
- * default policy (3 attempts per code, a 60 s cooldown, backoff after 5 wrong
- * codes from one minute, doubling, capped at a day): six codes, 18 guesses.
- * A code spent on its last attempt is deleted, so the cooldown never holds
- * the next send; the backoff does, after 6, 9, 12 and 15 wrong codes: 2, 16,
- * 128 and 1 024 minutes. The next wait would be the one-day cap. Without the cross-send budget
- * every send issued a fresh code at once, so the run reached `maxSends`.
- */
-export const defaultBackoffDay: BruteForceResult = {
-  guesses: 18,
-  sends: 6,
-  waits: [2 * 60_000, 16 * 60_000, 128 * 60_000, 1024 * 60_000],
-};
-
-/** What one {@link bruteForce} run managed. */
-export interface BruteForceResult {
-  /** Wrong codes tried. */
-  readonly guesses: number;
-  /** Sends that issued a code. */
-  readonly sends: number;
-  /** Each `retryAfter` (ms) the attacker waited out, in order. */
-  readonly waits: ReadonlyArray<number>;
-}
-
-/**
- * The repeated-send attack against one address: request a code, spend its
- * `maxAttempts` wrong guesses, request again, for as long as `horizon` ms of
- * (faked) time allows or until `maxSends` codes were issued. A send refused
- * with `ResendTooSoonError` is waited out by moving the faked `Date` forward
- * by its `retryAfter`, unless that would pass the horizon. Any other send
- * failure is a defect. The suite must fake `Date`
- * (`vi.useFakeTimers({ toFake: ["Date"] })`).
- */
-export const bruteForce = <E1, E2>(options: {
-  readonly send: Effect.Effect<void, E1>;
-  readonly guess: Effect.Effect<unknown, E2>;
-  readonly maxAttempts: number;
-  readonly horizon: number;
-  readonly maxSends: number;
-}): Effect.Effect<BruteForceResult> => {
-  const end = nowMillis() + options.horizon;
-  const guesses = Effect.replicateEffect(Effect.ignore(options.guess), options.maxAttempts, {
-    concurrency: 1,
-  });
-  const step = (state: BruteForceResult): Effect.Effect<BruteForceResult> =>
-    state.sends >= options.maxSends
-      ? Effect.succeed(state)
-      : Effect.flatMap(Effect.result(options.send), (sent) => {
-          if (Result.isSuccess(sent)) {
-            return Effect.andThen(
-              guesses,
-              Effect.suspend(() =>
-                step({
-                  ...state,
-                  sends: state.sends + 1,
-                  guesses: state.guesses + options.maxAttempts,
-                }),
-              ),
-            );
-          }
-          const refused = sent.failure;
-          if (!(refused instanceof Errors.ResendTooSoonError)) {
-            return Effect.die(refused);
-          }
-          const wait = Duration.toMillis(refused.retryAfter);
-          return nowMillis() + wait > end
-            ? Effect.succeed(state)
-            : Effect.andThen(
-                advanceTime(wait),
-                Effect.suspend(() => step({ ...state, waits: [...state.waits, wait] })),
-              );
-        });
-  return Effect.suspend(() => step({ guesses: 0, sends: 0, waits: [] }));
-};

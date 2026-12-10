@@ -393,8 +393,10 @@ describe("email and password", () => {
   });
 
   it("keys the lockout on the account, so correct sign-ins never lock it", async () => {
+    // Unthrottled: the default per-account bucket would refuse the sixth
+    // sign-in within the minute, which is not the lockout under test.
     const lockout = Auth.Plugins.AccountLockoutPlugin({ maxAttempts: 5 }).pipe(
-      Layer.provide(Auth.Hooks.Hooks.Default),
+      Layer.provide(Auth.Hooks.Hooks.Unthrottled),
       Layer.provide(
         Layer.succeed(Auth.Plugins.AccountLockoutStore)(Auth.Plugins.memoryAccountLockoutStore()),
       ),

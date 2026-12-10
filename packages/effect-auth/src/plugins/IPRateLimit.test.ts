@@ -12,6 +12,7 @@ import type { SignUpInput } from "../email/EmailPassword.ts";
 import { RateLimitError } from "../Errors.ts";
 import { RateLimiter, RateLimitStore, type RateLimitEntry } from "../RateLimit.ts";
 import { IPRateLimitPlugin } from "./IPRateLimit.ts";
+import { memoryRateLimitStore } from "../testing/MemoryStores.ts";
 
 // ---------------------------------------------------------------------------
 // Test harness
@@ -27,6 +28,7 @@ const makeMemStore = (
       Effect.sync(() => {
         MutableHashMap.set(store, key, entry);
       }),
+    takeToken: memoryRateLimitStore().takeToken,
     increment: (key, ttlSec) =>
       Effect.sync(() => {
         const now = DateTime.toEpochMillis(DateTime.nowUnsafe());
@@ -59,7 +61,8 @@ const makeHooksLayer = (
   const storeLayer = Layer.succeed(RateLimitStore, storeImpl);
   const limiterLayer = RateLimiter.layer().pipe(Layer.provide(storeLayer));
   return IPRateLimitPlugin(cfg).pipe(
-    Layer.provide(Hooks.Default),
+    // The IP limit alone: the base's per-account buckets would refuse first.
+    Layer.provide(Hooks.Unthrottled),
     Layer.provide(limiterLayer),
     Layer.provide(storeLayer),
   );

@@ -35,7 +35,13 @@ import { type EmailVerification, EmailVerificationStore } from "./email/EmailVer
 import { MagicLinkStore, type MagicLinkToken } from "./MagicLink.ts";
 import { type OAuthState, OAuthStateStore } from "./oauth/OAuth.ts";
 import { PasswordResetStore, type PasswordResetToken } from "./password/PasswordReset.ts";
-import { type RateLimitEntry, RateLimitStore } from "./RateLimit.ts";
+import {
+  bucketFullAt,
+  type RateLimitEntry,
+  RateLimitStore,
+  takeFromBucket,
+  type TokenBucketState,
+} from "./RateLimit.ts";
 import { type PendingMultiFactor, PendingMultiFactorStore } from "./multifactor/MultiFactor.ts";
 import {
   ChallengeStore,
@@ -122,6 +128,10 @@ const RateLimitRecord: Schema.Codec<RateLimitEntry> = Schema.Struct({
   count: Schema.Finite,
   resetAt: Millis,
   blockedUntil: Schema.optionalKey(Millis),
+});
+const TokenBucketRecord: Schema.Codec<TokenBucketState> = Schema.Struct({
+  tokens: Schema.Finite,
+  refilledAt: Millis,
 });
 const EmailVerificationRecord: Schema.Codec<EmailVerification> = Schema.Struct({
   token: Schema.String,
@@ -503,6 +513,7 @@ export const ChallengeStoreKV: Layer.Layer<ChallengeStore, never, KeyValueStore.
 // ---------------------------------------------------------------------------
 
 const rateLimitKey = (key: string) => `rate-limit:${key}`;
+const tokenBucketKey = (key: string) => `token-bucket:${key}`;
 
 /** When an entry stops counting: its window, its block and `until`, whichever ends last. */
 const rateLimitExpiry = (entry: RateLimitEntry, until: number): number =>
@@ -520,7 +531,9 @@ const rateLimitExpiry = (entry: RateLimitEntry, until: number): number =>
  * rather than by backend-level expiry, since `KeyValueStore` has no TTL API:
  * `set` takes a key and a value only. An entry therefore stays until
  * {@link purgeExpiredKV} deletes it once its window and block have both
- * passed.
+ * passed. A token bucket is its own `token-bucket:` entry, taken from under a
+ * store-owned semaphore (atomic per process only) and kept until it would be
+ * full again.
  */
 export const rateLimitStoreKV: Effect.Effect<
   typeof RateLimitStore.Service,
@@ -529,6 +542,7 @@ export const rateLimitStoreKV: Effect.Effect<
 > = KeyValueStore.KeyValueStore.useSync((store) => {
   const kv = jsonKv(store);
   const readEntry = (key: string) => kv.read(RateLimitRecord, rateLimitKey(key), "rateLimit.get");
+  const bucketLock = Semaphore.makeUnsafe(1);
   return {
     get: readEntry,
     set: (key, entry, ttl) =>
@@ -559,6 +573,24 @@ export const rateLimitStoreKV: Effect.Effect<
         return updated.count;
       }),
     delete: (key) => kv.remove(rateLimitKey(key), "rateLimit.delete"),
+    takeToken: (key, config, now) =>
+      bucketLock.withPermit(
+        Effect.gen(function* () {
+          const stored = yield* kv.read(
+            TokenBucketRecord,
+            tokenBucketKey(key),
+            "rateLimit.takeToken",
+          );
+          const take = takeFromBucket(stored, config, now);
+          yield* kv.writeExpiring(
+            tokenBucketKey(key),
+            take.state,
+            bucketFullAt(take.state, config),
+            "rateLimit.takeToken",
+          );
+          return take;
+        }),
+      ),
   } satisfies typeof RateLimitStore.Service;
 });
 
@@ -1079,6 +1111,8 @@ export interface PurgeExpiredKVResult {
   readonly emailOtpFailures: number;
   /** Rate-limit entries deleted (`RateLimitStoreKV`): their window, block and TTL have all passed. */
   readonly rateLimits: number;
+  /** Token buckets deleted (`RateLimitStoreKV`): full again, so the same as none. */
+  readonly tokenBuckets: number;
   /** Google One Tap nonces deleted (`GoogleOneTapNonceStoreKV`). */
   readonly googleOneTapNonces: number;
 }
@@ -1177,6 +1211,8 @@ const purgeExpiredRecords = <A>(options: {
  * - A rate-limit entry goes once its `resetAt`, its `blockedUntil` and the TTL
  *   it was `set` with are all not after now: the limiter then treats the key as
  *   one it has never seen.
+ * - A token bucket goes once it would be full again: a full bucket and none
+ *   are the same.
  * - An email-OTP failure budget goes once its latest wrong code is
  *   `otpFailureRetention` old ({@link purgeExpiredKVWith}): past the backoff
  *   cap the delay has fully decayed.
@@ -1284,6 +1320,12 @@ export const purgeExpiredKVWith = (
           "pendingMultiFactor",
           pendingMultiFactorKey(""),
           expired,
+          (pending) =>
+            kv.indexRemove(
+              pendingMultiFactorUserKey(pending.userId),
+              pending.token,
+              "purgeExpired.pendingMultiFactor",
+            ),
         ),
         emailVerifications: yield* purge(
           EmailVerificationRecord,
@@ -1330,6 +1372,12 @@ export const purgeExpiredKVWith = (
           rateLimitKey(""),
           isSpentRateLimit(now),
         ),
+        tokenBuckets: yield* purge(
+          TokenBucketRecord,
+          "tokenBuckets",
+          tokenBucketKey(""),
+          (entry) => entry.expiresAt !== undefined && entry.expiresAt <= now,
+        ),
         googleOneTapNonces: yield* purge(
           NonceRecord,
           "googleOneTapNonces",
@@ -1346,6 +1394,7 @@ export const purgeExpiredKVWith = (
 // ---------------------------------------------------------------------------
 
 const pendingMultiFactorKey = (token: string) => `pending-multi-factor:${token}`;
+const pendingMultiFactorUserKey = (userId: string) => `pending-multi-factor-user:${userId}`;
 
 /**
  * A pending challenge as stored: the record plus its failed-attempt count, so
@@ -1361,6 +1410,10 @@ const withoutAttempts = (stored: StoredPendingMultiFactor): PendingMultiFactor =
 
 /**
  * Build a {@link PendingMultiFactorStore} over the ambient `KeyValueStore`.
+ *
+ * `deleteByUserId` is served by a secondary index key per user holding the
+ * user's live challenges, which {@link purgeExpiredKV} prunes as it deletes
+ * them.
  *
  * **Development and single-process use only**: its
  * counts are read-modify-write, so across processes parallel attempts share
@@ -1378,14 +1431,20 @@ export const pendingMultiFactorStoreKV: Effect.Effect<
     kv.read(PendingMultiFactorRecord, pendingMultiFactorKey(token), label);
   const self = {
     create: (pending) =>
-      kv
-        .writeExpiring(
+      Effect.gen(function* () {
+        yield* kv.writeExpiring(
           pendingMultiFactorKey(pending.token),
           { ...pending, failedAttempts: 0 } satisfies StoredPendingMultiFactor,
           pending.expiresAt,
           "pendingMultiFactor.create",
-        )
-        .pipe(Effect.as(pending)),
+        );
+        yield* kv.indexAdd(
+          pendingMultiFactorUserKey(pending.userId),
+          pending.token,
+          "pendingMultiFactor.create",
+        );
+        return pending;
+      }),
     get: (token) =>
       read(token, "pendingMultiFactor.get").pipe(Effect.map(Option.map(withoutAttempts))),
     recordFailedAttempt: (token) =>
@@ -1408,7 +1467,31 @@ export const pendingMultiFactorStoreKV: Effect.Effect<
           return failedAttempts;
         }),
       ),
-    delete: (token) => kv.remove(pendingMultiFactorKey(token), "pendingMultiFactor.delete"),
+    delete: (token) =>
+      Effect.gen(function* () {
+        const existing = yield* read(token, "pendingMultiFactor.delete");
+        yield* kv.remove(pendingMultiFactorKey(token), "pendingMultiFactor.delete");
+        if (Option.isSome(existing)) {
+          yield* kv.indexRemove(
+            pendingMultiFactorUserKey(existing.value.userId),
+            token,
+            "pendingMultiFactor.delete",
+          );
+        }
+      }),
+    deleteByUserId: (userId) =>
+      Effect.gen(function* () {
+        const tokens = yield* kv.readIndex(
+          pendingMultiFactorUserKey(userId),
+          "pendingMultiFactor.deleteByUserId",
+        );
+        yield* Effect.forEach(
+          tokens,
+          (token) => kv.remove(pendingMultiFactorKey(token), "pendingMultiFactor.deleteByUserId"),
+          { concurrency: 1, discard: true },
+        );
+        yield* kv.remove(pendingMultiFactorUserKey(userId), "pendingMultiFactor.deleteByUserId");
+      }),
   } satisfies Omit<typeof PendingMultiFactorStore.Service, "consume">;
   return {
     ...self,
@@ -1417,7 +1500,18 @@ export const pendingMultiFactorStoreKV: Effect.Effect<
         PendingMultiFactorRecord,
         pendingMultiFactorKey(token),
         "pendingMultiFactor.consume",
-      ).pipe(Effect.map(Option.map(withoutAttempts))),
+      ).pipe(
+        Effect.tap((taken) =>
+          Option.isSome(taken)
+            ? kv.indexRemove(
+                pendingMultiFactorUserKey(taken.value.userId),
+                token,
+                "pendingMultiFactor.consume",
+              )
+            : Effect.void,
+        ),
+        Effect.map(Option.map(withoutAttempts)),
+      ),
   } satisfies typeof PendingMultiFactorStore.Service;
 });
 
