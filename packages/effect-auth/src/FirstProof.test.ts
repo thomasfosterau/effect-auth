@@ -55,8 +55,8 @@ const oidcToken = (userId: string, kind: OidcToken["kind"]): OidcToken => ({
   clientId: "client",
   userId,
   scopes: ["openid"],
-  expiresAt: Number.MAX_SAFE_INTEGER,
-  createdAt: 0,
+  expiresAt: DateTime.makeUnsafe(4_102_444_800_000),
+  createdAt: DateTime.makeUnsafe(0),
   familyId: `family-${userId}`,
 });
 
@@ -199,8 +199,8 @@ const fixture = (verified: boolean) => {
                 userId,
                 clientId: "rp",
                 scopes: ["openid"],
-                createdAt: 0,
-                updatedAt: 0,
+                createdAt: DateTime.makeUnsafe(0),
+                updatedAt: DateTime.makeUnsafe(0),
               }),
             ],
             { concurrency: 1, discard: true },

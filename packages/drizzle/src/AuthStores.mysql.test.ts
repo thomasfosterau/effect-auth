@@ -256,7 +256,7 @@ describe("MySQL / DeviceAuthorizationStore", () => {
   it("settle reads the row, then makes one guarded UPDATE, with no RETURNING", async () => {
     const proxy = recording([pendingRow]);
     const settled = await runDevice(proxy, (store) =>
-      store.settle("user-digest", { status: "approved", userId: "user-1" }, 0),
+      store.settle("user-digest", { status: "approved", userId: "user-1" }, DateTime.makeUnsafe(0)),
     );
     expect(Option.map(settled, (record) => [record.status, record.userId])).toEqual(
       Option.some(["approved", "user-1"]),
@@ -275,7 +275,11 @@ describe("MySQL / DeviceAuthorizationStore", () => {
     const result = await runDevice(proxy, (store) =>
       Effect.all(
         [
-          store.settle("user-digest", { status: "denied", userId: "user-2" }, 0),
+          store.settle(
+            "user-digest",
+            { status: "denied", userId: "user-2" },
+            DateTime.makeUnsafe(0),
+          ),
           store.claimApproval("device-digest"),
         ],
         { concurrency: 1 },

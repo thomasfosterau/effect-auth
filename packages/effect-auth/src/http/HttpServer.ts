@@ -1035,8 +1035,8 @@ const oauthClientResource = (c: OidcClient): R.OAuthClient =>
       skipConsent: c.skipConsent,
       disabled: c.disabled,
       metadata: c.metadata,
-      createdAt: c.createdAt,
-      updatedAt: c.updatedAt,
+      createdAt: DateTime.toEpochMillis(c.createdAt),
+      updatedAt: DateTime.toEpochMillis(c.updatedAt),
     },
   });
 
@@ -1050,7 +1050,7 @@ const encodeOidcRegistration = (
   registrationEndpoint: string,
 ): S.OidcRegistrationView => ({
   client_id: c.clientId,
-  client_id_issued_at: Math.floor(c.createdAt / 1000),
+  client_id_issued_at: Math.floor(DateTime.toEpochMillis(c.createdAt) / 1000),
   client_name: c.name,
   redirect_uris: c.redirectUris,
   grant_types: c.grantTypes ?? ["authorization_code"],
@@ -5167,7 +5167,7 @@ const deviceAuthorizationResource = (request: DeviceAuthorizationRequest): R.Dev
       clientName: request.clientName,
       scopes: [...request.scopes],
       status: request.status,
-      expiresAt: request.expiresAt,
+      expiresAt: DateTime.toEpochMillis(request.expiresAt),
     },
   });
 
@@ -8001,7 +8001,7 @@ const spendDeviceProof = (
     if (Option.isNone(verified)) return verified;
     const fresh = yield* deps.replayStore.claim({
       key: yield* hashToken(`dbsc:${sessionId}:${verified.value.jti}`).pipe(PlatformCrypto.provide),
-      expiresAt: verified.value.expiresAt,
+      expiresAt: DateTime.makeUnsafe(verified.value.expiresAt),
     });
     return fresh ? verified : Option.none();
   });

@@ -499,8 +499,8 @@ describe("OidcProviderService", () => {
           userId: user.id,
           clientId: client.clientId,
           scopes: ["openid"],
-          createdAt: yield* Clock.currentTimeMillis,
-          updatedAt: yield* Clock.currentTimeMillis,
+          createdAt: yield* DateTime.now,
+          updatedAt: yield* DateTime.now,
         });
         return yield* service.authorize(user, {
           responseType: "code",
@@ -2810,8 +2810,8 @@ describe("HTTP OIDC provider endpoints", () => {
     assert(stored !== undefined, "the refresh token is stored");
     MutableHashMap.set(fx.oidcTokenStore, hash, {
       ...stored,
-      absoluteExpiresAt: DateTime.toEpochMillis(DateTime.nowUnsafe()) - 1000,
-      expiresAt: DateTime.toEpochMillis(DateTime.nowUnsafe()) - 1000,
+      absoluteExpiresAt: DateTime.subtract(DateTime.nowUnsafe(), { milliseconds: 1000 }),
+      expiresAt: DateTime.subtract(DateTime.nowUnsafe(), { milliseconds: 1000 }),
     });
 
     const expired = await fx.handler(

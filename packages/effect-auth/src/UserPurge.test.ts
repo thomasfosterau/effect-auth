@@ -387,15 +387,15 @@ const seed = (user: Types.User, email: string, outbox: Outbox) =>
       clientId: "client",
       userId: user.id,
       scopes: ["openid"],
-      expiresAt: at + 60_000,
-      createdAt: at,
+      expiresAt: DateTime.makeUnsafe(at + 60_000),
+      createdAt: DateTime.makeUnsafe(at),
     });
     yield* (yield* OidcConsentStore).upsert({
       userId: user.id,
       clientId: "client",
       scopes: ["openid"],
-      createdAt: at,
-      updatedAt: at,
+      createdAt: DateTime.makeUnsafe(at),
+      updatedAt: DateTime.makeUnsafe(at),
     });
     const oidcCodeHash = `oidc-code-${user.id}`;
     yield* (yield* OidcCodeStore).create({
@@ -405,8 +405,8 @@ const seed = (user: Types.User, email: string, outbox: Outbox) =>
       userId: user.id,
       scopes: ["openid"],
       redirectUri: "https://client.example.com/callback",
-      expiresAt: at + 60_000,
-      createdAt: at,
+      expiresAt: DateTime.makeUnsafe(at + 60_000),
+      createdAt: DateTime.makeUnsafe(at),
     });
     const deviceCode = `device-code-${user.id}`;
     yield* (yield* DeviceAuthorizationStore).create({
@@ -416,9 +416,9 @@ const seed = (user: Types.User, email: string, outbox: Outbox) =>
       scopes: [],
       status: "approved",
       userId: user.id,
-      createdAt: at,
-      expiresAt: at + 60_000,
-      lastPolledAt: at,
+      createdAt: DateTime.makeUnsafe(at),
+      expiresAt: DateTime.makeUnsafe(at + 60_000),
+      lastPolledAt: DateTime.makeUnsafe(at),
       interval: 5,
     });
     yield* (yield* AccountManagementStore).create({

@@ -1018,7 +1018,8 @@ export const memoryDeviceAuthorizationStore = (
         const found = byUserCode(userCode);
         if (Option.isNone(found)) return Option.none();
         const record = found.value;
-        if (record.status !== "pending" || record.expiresAt < now) return Option.none();
+        if (record.status !== "pending" || DateTime.isLessThan(record.expiresAt, now))
+          return Option.none();
         const settled: DeviceAuthorizationRecord = {
           ...record,
           status: decision.status,
@@ -1091,9 +1092,11 @@ export const memoryDualAuthorizationStore = (
         Arr.sort(
           Arr.filter(
             Arr.fromIterable(MutableHashMap.values(requests)),
-            (request) => request.status === "pending" && request.expiresAt >= now,
+            (request) =>
+              request.status === "pending" &&
+              DateTime.isGreaterThanOrEqualTo(request.expiresAt, now),
           ),
-          Order.mapInput(Order.Number, (request: DualAuthorizationRequest) => request.createdAt),
+          Order.mapInput(DateTime.Order, (request: DualAuthorizationRequest) => request.createdAt),
         ),
       ),
     addApproval: (id, approval, now) =>

@@ -218,7 +218,7 @@ describe("DeviceAuthorizationService", () => {
     assert(record !== undefined, "begin stored the request");
     MutableHashMap.set(records, deviceHash, {
       ...record,
-      expiresAt: DateTime.toEpochMillis(DateTime.nowUnsafe()) - 1,
+      expiresAt: DateTime.subtract(DateTime.nowUnsafe(), { milliseconds: 1 }),
     });
     const expired = await run((svc) => Effect.flip(svc.poll(begun.deviceCode)));
     assert.instanceOf(expired, DevicePollError);
@@ -271,7 +271,7 @@ describe("DeviceAuthorizationService", () => {
     // Seed lastPolledAt to 1 second ago — within the 5 s interval.
     const record = Option.getOrUndefined(MutableHashMap.get(records, hash));
     assert(record !== undefined, "begin stored the request");
-    const lastPolled = DateTime.toEpochMillis(DateTime.nowUnsafe()) - 1000;
+    const lastPolled = DateTime.subtract(DateTime.nowUnsafe(), { milliseconds: 1000 });
     MutableHashMap.set(records, hash, { ...record, lastPolledAt: lastPolled });
 
     const err = await run((svc) => Effect.flip(svc.poll(begun.deviceCode)));
@@ -368,7 +368,7 @@ describe("DeviceAuthorizationService", () => {
               status: "denied",
               userId: "user-1",
             },
-            0,
+            DateTime.makeUnsafe(0),
           )
           .pipe(Effect.andThen(store.touch(deviceCode, touch))),
     };

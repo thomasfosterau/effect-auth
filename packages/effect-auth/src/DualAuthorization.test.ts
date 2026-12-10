@@ -308,7 +308,7 @@ describe("DualAuthorizationService", () => {
       }),
     );
     expect(approval?.authenticationMethods).toEqual(["passkey"]);
-    expect(approval?.authenticatedAt).toBe(42);
+    expect(approval?.authenticatedAt).toEqual(DateTime.makeUnsafe(42));
   });
 
   it("lets an approval policy require the approver's own recent passkey", async () => {

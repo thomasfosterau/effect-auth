@@ -1031,7 +1031,7 @@ describe("SsoService — SAML", () => {
     const record = Option.getOrUndefined(
       MutableHashMap.get(fx.replayRecords, samlReplayKey("assertion", SAML_IDP, "_skewed")),
     );
-    expect(record?.expiresAt).toBe(notOnOrAfter + skew);
+    expect(record?.expiresAt).toEqual(DateTime.makeUnsafe(notOnOrAfter + skew));
   });
 
   it("never lets a response name a spent assertion's id as its request", async () => {
@@ -1361,58 +1361,34 @@ describe("SsoService — SAML", () => {
   });
 });
 
-const record = (id: string, expiresAt: number): SamlReplayRecord => ({
+const record = (id: string, expiresInMs: number): SamlReplayRecord => ({
   id,
   kind: "assertion",
   providerId: "p1",
-  createdAt: DateTime.toEpochMillis(DateTime.nowUnsafe()),
-  expiresAt,
+  createdAt: DateTime.nowUnsafe(),
+  expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: expiresInMs }),
 });
 
 describe("memorySamlReplayStore", () => {
   it("inserts if absent and reports a duplicate as null", async () => {
     const store = memorySamlReplayStore();
-    expect(
-      Option.isNone(
-        await Effect.runPromise(
-          store.create(record("a", DateTime.toEpochMillis(DateTime.nowUnsafe()) + 60_000)),
-        ),
-      ),
-    ).toBe(false);
-    expect(
-      Option.isNone(
-        await Effect.runPromise(
-          store.create(record("a", DateTime.toEpochMillis(DateTime.nowUnsafe()) + 60_000)),
-        ),
-      ),
-    ).toBe(true);
+    expect(Option.isNone(await Effect.runPromise(store.create(record("a", 60_000))))).toBe(false);
+    expect(Option.isNone(await Effect.runPromise(store.create(record("a", 60_000))))).toBe(true);
   });
 
   it("lets an expired id be re-used, since the window it guarded has passed", async () => {
     const store = memorySamlReplayStore();
-    await Effect.runPromise(
-      store.create(record("a", DateTime.toEpochMillis(DateTime.nowUnsafe()) - 1)),
-    );
-    expect(
-      Option.isNone(
-        await Effect.runPromise(
-          store.create(record("a", DateTime.toEpochMillis(DateTime.nowUnsafe()) + 60_000)),
-        ),
-      ),
-    ).toBe(false);
+    await Effect.runPromise(store.create(record("a", -1)));
+    expect(Option.isNone(await Effect.runPromise(store.create(record("a", 60_000))))).toBe(false);
   });
 
   it("consumes exactly once, and treats an expired record as absent", async () => {
     const store = memorySamlReplayStore();
-    await Effect.runPromise(
-      store.create(record("a", DateTime.toEpochMillis(DateTime.nowUnsafe()) + 60_000)),
-    );
+    await Effect.runPromise(store.create(record("a", 60_000)));
     expect(Option.isNone(await Effect.runPromise(store.consume("a")))).toBe(false);
     expect(Option.isNone(await Effect.runPromise(store.consume("a")))).toBe(true);
 
-    await Effect.runPromise(
-      store.create(record("b", DateTime.toEpochMillis(DateTime.nowUnsafe()) - 1)),
-    );
+    await Effect.runPromise(store.create(record("b", -1)));
     expect(Option.isNone(await Effect.runPromise(store.consume("b")))).toBe(true);
     expect(Option.isNone(await Effect.runPromise(store.consume("missing")))).toBe(true);
   });

@@ -6,7 +6,7 @@
  *
  * @module saml
  */
-import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import type * as Duration from "effect/Duration";
 import * as Schema from "effect/Schema";
@@ -214,7 +214,7 @@ export type SamlReplayKind =
 export const samlReplayKey = (kind: SamlReplayKind, scope: string, samlId: string): string =>
   `${kind}:${scope.length}:${scope}:${samlId}`;
 
-/** A one-time SAML record. Timestamps are epoch ms. */
+/** A one-time SAML record. */
 export interface SamlReplayRecord {
   /** The store key, {@link samlReplayKey} of the `AuthnRequest/@ID` or `Assertion/@ID`. */
   readonly id: string;
@@ -223,8 +223,8 @@ export interface SamlReplayRecord {
   readonly providerId: string;
   /** `RelayState` minted with an `AuthnRequest`, to match on the way back. */
   readonly relayState?: string;
-  readonly createdAt: number;
-  readonly expiresAt: number;
+  readonly createdAt: DateTime.Utc;
+  readonly expiresAt: DateTime.Utc;
 }
 
 /**
@@ -272,23 +272,28 @@ export const memorySamlReplayStore = (
   const prune = amortizedPrune(records);
   return {
     create: (record) =>
-      Effect.flatMap(Clock.currentTimeMillis, (now) =>
+      Effect.flatMap(DateTime.now, (now) =>
         Effect.sync(() => {
           // Every unauthenticated sign-in adds a record; expired ones go once
           // the map has doubled, so it stays bounded by its live records.
-          prune((stored) => now > stored.expiresAt);
+          prune((stored) => DateTime.isGreaterThan(now, stored.expiresAt));
           const existing = MutableHashMap.get(records, record.id);
-          if (Option.exists(existing, (stored) => now <= stored.expiresAt)) return Option.none();
+          if (
+            Option.exists(existing, (stored) => DateTime.isLessThanOrEqualTo(now, stored.expiresAt))
+          )
+            return Option.none();
           MutableHashMap.set(records, record.id, record);
           return Option.some(record);
         }),
       ),
     consume: (id) =>
-      Effect.flatMap(Clock.currentTimeMillis, (now) =>
+      Effect.flatMap(DateTime.now, (now) =>
         Effect.sync(() => {
           const existing = MutableHashMap.get(records, id);
           if (Option.isSome(existing)) MutableHashMap.remove(records, id);
-          return Option.filter(existing, (stored) => now <= stored.expiresAt);
+          return Option.filter(existing, (stored) =>
+            DateTime.isLessThanOrEqualTo(now, stored.expiresAt),
+          );
         }),
       ),
   };
