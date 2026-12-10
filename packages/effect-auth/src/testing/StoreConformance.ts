@@ -841,6 +841,22 @@ export const identifierStoreConformance = <E = never, R = never>(
         }),
     },
     {
+      name: "of two concurrent replaces of one identifier, at most one succeeds and the user holds one value",
+      run: (newUser) =>
+        Effect.gen(function* () {
+          const store = yield* Identifier.IdentifierStore;
+          const userId = yield* newUser();
+          const current = yield* store.create(email(userId));
+          const answers = yield* Effect.all(
+            [store.replace(current, email(userId)), store.replace(current, email(userId))],
+            { concurrency: "unbounded" },
+          );
+          const won = Arr.filter(answers, Option.isSome).length;
+          yield* expectThat(`at most one replace succeeds, got ${won}`, won <= 1);
+          yield* expectEqual("values the user holds", (yield* store.listByUser(userId)).length, 1);
+        }),
+    },
+    {
       name: "replace refuses a replacement for another user, of another type, with the same id, or of the same value",
       run: (newUser) =>
         Effect.gen(function* () {

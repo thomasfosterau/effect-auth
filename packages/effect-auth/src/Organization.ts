@@ -1619,6 +1619,27 @@ export const make = (
       crypto.randomBytes(16).pipe(Effect.map(Hex.encode));
 
     /**
+     * The invitations addressed to exactly `email`. A store that compares
+     * loosely (a MySQL `_ai_ci` collation) returns `josé@…`'s for `jose@…`;
+     * those are another address's, so they are dropped here, as
+     * `lookupIdentifier` drops a loose identifier match.
+     */
+    const invitationsTo = (email: string) =>
+      Effect.map(store.listInvitationsByEmail(email), (invitations) =>
+        invitations.filter((invitation) => invitation.email === email),
+      );
+
+    /**
+     * The organization's custom definition of exactly `role`, never one a
+     * loosely comparing store matched (`Owner` or `owner ` for `owner`).
+     */
+    const customRole = (organizationId: string, role: string) =>
+      Effect.map(
+        store.getOrgRole(organizationId, role),
+        Option.filter((found) => found.role === role),
+      );
+
+    /**
      * The permissions a role name resolves to in an organization: the custom
      * {@link OrgRole} when one exists (it *replaces* the static entry - no
      * merging), else the static `config.roles` entry, else `null` for an
@@ -1629,7 +1650,7 @@ export const make = (
       role: string,
     ): Effect.Effect<ReadonlyArray<string> | null, Errors.AuthError> =>
       Effect.gen(function* () {
-        const custom = yield* store.getOrgRole(organizationId, role);
+        const custom = yield* customRole(organizationId, role);
         if (Option.isSome(custom)) return custom.value.permissions;
         return staticRolePermissions(role);
       });
@@ -1894,7 +1915,7 @@ export const make = (
         const emails = Arr.filterMap(yield* identifiers.listByUser(userId), (identifier) =>
           identifier.type === "email" ? Result.succeed(identifier.value) : Result.failVoid,
         );
-        const invitations = yield* Effect.forEach(emails, store.listInvitationsByEmail, {
+        const invitations = yield* Effect.forEach(emails, invitationsTo, {
           concurrency: 1,
         });
         const accepted = Arr.filterMap(invitations.flat(), (invitation) =>
@@ -2060,7 +2081,7 @@ export const make = (
     /** The pending, unexpired invitations addressed to `email`. */
     const pendingInvitationsTo = (email: string) =>
       Effect.gen(function* () {
-        const invitations = yield* store.listInvitationsByEmail(email);
+        const invitations = yield* invitationsTo(email);
         const now = yield* Clock.currentTimeMillis;
         return invitations.filter(
           (invitation) => invitation.status === "pending" && invitation.expiresAt > now,
@@ -2288,7 +2309,7 @@ export const make = (
 
         const email = normalizeEmail(input.email);
 
-        const existingInvitations = yield* store.listInvitationsByEmail(email);
+        const existingInvitations = yield* invitationsTo(email);
         const now = yield* Clock.currentTimeMillis;
         const duplicate = existingInvitations.find(
           (invitation) =>
@@ -2404,7 +2425,7 @@ export const make = (
           yield* ensureInvitationCapacity(invitation.organizationId, now);
         }
         yield* ensureInvitationCooldown(
-          yield* store.listInvitationsByEmail(invitation.email),
+          yield* invitationsTo(invitation.email),
           invitation.organizationId,
           now,
         );
@@ -2944,7 +2965,7 @@ export const make = (
         yield* requireHoldsCurrent(organizationId, actor, input.role);
 
         const now = yield* Clock.currentTimeMillis;
-        const existing = yield* store.getOrgRole(organizationId, input.role);
+        const existing = yield* customRole(organizationId, input.role);
         return yield* store.upsertOrgRole({
           id: Option.isSome(existing) ? existing.value.id : yield* generateId(),
           organizationId,
@@ -2963,7 +2984,7 @@ export const make = (
         const actor = yield* requireMemberPermission(actorUserId, organizationId, "role:manage");
         yield* ensureNotOwnerRole(role);
         yield* ensureNotOwnRole(actor, role, "delete");
-        const existing = yield* store.getOrgRole(organizationId, role);
+        const existing = yield* customRole(organizationId, role);
         if (Option.isNone(existing)) return;
         // Deleting takes away the custom definition and brings back the
         // static entry, if any: the actor must hold both.
