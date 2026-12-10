@@ -92,6 +92,7 @@ import { EmailVerificationService } from "../email/EmailVerification.ts";
 import { PasswordResetService } from "../password/PasswordReset.ts";
 import {
   BAN_ATTRIBUTES,
+  PASSWORD_COMPROMISED_ATTRIBUTE,
   onlyAttributes,
   SIGN_UP_PROTECTED_ATTRIBUTES,
   UserService,
@@ -138,6 +139,7 @@ import {
 import {
   type RegisterProviderInput,
   type RegisterSamlProviderInput,
+  samlCertificateWarnings,
   SsoService,
   type SsoError,
   type SsoProvider,
@@ -827,9 +829,13 @@ const samlConnection = <Algorithm extends string>(p: {
  * the `protocol` union at a time. Neither arm carries a secret: the OIDC arm
  * drops `clientSecret`, and both drop the registrar's `userId`.
  */
-const ssoProviderAttributes = (p: SsoProvider): R.SsoProvider["attributes"] =>
+const ssoProviderAttributes = (p: SsoProvider, now: number): R.SsoProvider["attributes"] =>
   p.protocol === "saml"
-    ? { ...samlConnection(p), createdAt: p.createdAt }
+    ? {
+        ...samlConnection(p),
+        certificateWarnings: samlCertificateWarnings(p, now),
+        createdAt: p.createdAt,
+      }
     : {
         issuer: p.issuer,
         domain: p.domain,
@@ -845,10 +851,10 @@ const ssoProviderAttributes = (p: SsoProvider): R.SsoProvider["attributes"] =>
       };
 
 /** The `sso-providers` resource of a connection, its `organizationId` as a relationship. */
-const ssoProviderResource = (provider: SsoProvider): R.SsoProvider =>
+const ssoProviderResource = (provider: SsoProvider, now: number): R.SsoProvider =>
   R.SsoProvider.make({
     id: provider.id,
-    attributes: ssoProviderAttributes(provider),
+    attributes: ssoProviderAttributes(provider, now),
     relationships: {
       organization: {
         data:
@@ -1500,7 +1506,8 @@ const setResponseCookie = (
 /**
  * The attribute keys a user's `users` resource leaves out by default: the ban
  * state (`banned`, `banReason`, `banExpires`) and the SCIM provisioning keys
- * (`scimUserName`, `scimExternalId`, `scimDeactivated`). Server-side state the
+ * (`scimUserName`, `scimExternalId`, `scimDeactivated`) and the breached-password
+ * mark (`passwordCompromised`). Server-side state the
  * account holder has no use for, which an admin reads through `/admin/users`
  * and `/user-bans`. `isAnonymous` and `role` stay visible: the client and the
  * browser `Ladder` read them.
@@ -1510,6 +1517,7 @@ const setResponseCookie = (
  */
 export const CLIENT_HIDDEN_ATTRIBUTES: ReadonlyArray<string> = [
   ...BAN_ATTRIBUTES,
+  PASSWORD_COMPROMISED_ATTRIBUTE,
   "scimUserName",
   "scimExternalId",
   "scimDeactivated",
@@ -2618,21 +2626,39 @@ export const emailVerificationsGroupLayer = (
           }
         }).pipe(JsonApiErrors.mapHttpErrors),
       )
-      .handle("redeem", ({ payload }) =>
+      .handle("redeem", ({ payload, request }) =>
         Effect.gen(function* () {
           yield* noReferrer;
           const lifecycle = yield* AuthLifecycleService;
-          const result = yield* lifecycle
-            .verifyEmail({ token: payload.data.attributes.token })
-            .pipe(
-              Effect.catchTags({
-                EmailVerificationError: (e) =>
-                  Effect.fail(new S.BadRequest({ message: e.message })),
-                UserNotFoundError: (e) => Effect.fail(new S.BadRequest({ message: e.message })),
-                AuthError: (e) => internalServerError(e),
-                ...hookFailures,
-              }),
-            );
+          const redemption = payload.data.attributes;
+          const result = yield* (
+            "token" in redemption
+              ? lifecycle.verifyEmail({ token: redemption.token })
+              : Effect.gen(function* () {
+                  // A code entered in a session verifies only that user's
+                  // address; without one (or with one no longer valid) it is
+                  // bound to the address alone.
+                  const requester = yield* requireSession(request, cfg).pipe(
+                    Effect.map(Option.some),
+                    Effect.catchTag("Unauthorized", () => Effect.succeedNone),
+                  );
+                  return yield* lifecycle.verifyEmailCode({
+                    email: redemption.email,
+                    code: redemption.code,
+                    ...Option.match(requester, {
+                      onNone: () => ({}),
+                      onSome: ({ user }) => ({ requesterId: user.id }),
+                    }),
+                  });
+                })
+          ).pipe(
+            Effect.catchTags({
+              EmailVerificationError: (e) => Effect.fail(new S.BadRequest({ message: e.message })),
+              UserNotFoundError: (e) => Effect.fail(new S.BadRequest({ message: e.message })),
+              AuthError: (e) => internalServerError(e),
+              ...hookFailures,
+            }),
+          );
           // `201` with the session when verification signs the user in, `202`
           // with the challenge when the second-factor gate stops it.
           if (result.session === undefined && result.secondFactor === undefined) {
@@ -3952,7 +3978,10 @@ const asAdmin = <A, R>(
 
 /** The `catchTags` cases of {@link asAdmin}. */
 const adminFailures = {
-  AdminError: (e: AdminError) => Effect.fail(new S.Forbidden({ message: e.message })),
+  AdminError: (e: AdminError) =>
+    Effect.fail(
+      new S.Forbidden({ message: e.message, ...(e.code !== undefined && { code: e.code }) }),
+    ),
   UserNotFoundError: accountTokenRefusals.UserNotFoundError,
   AuthError: accountTokenRefusals.AuthError,
 };
@@ -3972,7 +4001,8 @@ const adminActor = (request: HttpServerRequest.HttpServerRequest, cfg: ResolvedC
  * The signed-in caller, when they are an administrator (what the OAuth-client,
  * SSO-provider and domain attestation and release endpoints gate on): `401`
  * without a session, `403` otherwise. The rule is the mounted
- * `AdminService`'s, so its `AdminConfig` (`adminRoles`, `adminUserIds`)
+ * `AdminService`'s `requireAdmin`, so its `AdminConfig` (`adminRoles`,
+ * `adminUserIds`, `requireSecondFactor`)
  * governs these endpoints as it does `/admin/users`; without an
  * `AdminService`, the default `isAdmin` rule (role `admin`).
  */
@@ -3983,11 +4013,9 @@ const requireAdminCaller = (
   Effect.gen(function* () {
     const resolved = yield* requireSession(request, cfg);
     const admin = yield* Effect.serviceOption(AdminService);
-    const allowed = Option.match(admin, {
-      onNone: () => isAdmin(resolved.user),
-      onSome: (service) => service.isAdmin(resolved.user),
-    });
-    if (!allowed) {
+    if (Option.isSome(admin)) {
+      yield* asAdmin(admin.value.requireAdmin(resolved.user));
+    } else if (!isAdmin(resolved.user)) {
       return yield* new S.Forbidden({ message: "Admin privileges required" });
     }
     return resolved.user;
@@ -4453,7 +4481,7 @@ export const ssoProvidersGroupLayer = (
                     oidcRegistration(attributes, organizationId),
                   ),
                 );
-          return Handlers.data(ssoProviderResource(provider));
+          return Handlers.data(ssoProviderResource(provider, yield* Clock.currentTimeMillis));
         }).pipe(JsonApiErrors.mapHttpErrors),
       )
       .handle("update", ({ params, payload, request }) =>
@@ -4467,7 +4495,7 @@ export const ssoProvidersGroupLayer = (
               ...(idpCertificates !== undefined && { idpCertificates }),
             }),
           );
-          return Handlers.data(ssoProviderResource(provider));
+          return Handlers.data(ssoProviderResource(provider, yield* Clock.currentTimeMillis));
         }).pipe(JsonApiErrors.mapHttpErrors),
       )
       .handle("delete", ({ params, request }) =>
@@ -5045,6 +5073,31 @@ export const authGroupLayer = (
             ...(result.idToken !== undefined && { id_token: result.idToken }),
             scope: result.scope,
           };
+        }),
+      )
+      .handle("oidcRevoke", ({ payload, request }) =>
+        Effect.gen(function* () {
+          const oidc = yield* resolveOidcProvider;
+          yield* noStore;
+          const { clientId, clientSecret } = yield* tokenClientCredentials(
+            request.headers["authorization"],
+            payload,
+          );
+          yield* oidc.service
+            .revoke({
+              token: payload.token,
+              ...(payload.token_type_hint !== undefined && {
+                tokenTypeHint: payload.token_type_hint,
+              }),
+              ...(clientId !== undefined && { clientId }),
+              ...(clientSecret !== undefined && { clientSecret }),
+            })
+            .pipe(
+              Effect.catchTags({
+                OidcTokenError: (e) => tokenError(e.error, e.description),
+                AuthError: (e) => internalServerError(e),
+              }),
+            );
         }),
       )
       .handle("oidcUserInfo", ({ request }) =>
@@ -6096,6 +6149,7 @@ const postRule = (
  * | `POST /sso-authorizations` (SSO sign-in)                       | 20 req  | 10 min | 30 min |
  * | `POST /sso/callback`, `POST /sso/saml/acs/{providerId}`        | 20 req  | 10 min | 30 min |
  * | `POST /oauth2/token`                                           | 60 req  | 1 min  | 5 min  |
+ * | `POST /oauth2/revoke`                                          | 60 req  | 1 min  | 5 min  |
  * | `POST /register` (dynamic client registration)                 | 10 req  | 1 hr   | 1 hr   |
  * | `GET`, `PUT`, `DELETE /register/{clientId}` (RFC 7592)         | 20 req  | 10 min | 30 min |
  * | `GET /oauth2/userinfo`                                         | 60 req  | 1 min  | 5 min  |
@@ -6149,6 +6203,8 @@ export const defaultEndpointRules: ReadonlyArray<EndpointRateLimitRule> = [
     blockDurationMs: 30 * MINUTE_MS,
   },
   postRule("/oauth2/token", 60, MINUTE_MS, 5 * MINUTE_MS),
+  // RFC 7009 revocation verifies the client's secret on each call.
+  postRule("/oauth2/revoke", 60, MINUTE_MS, 5 * MINUTE_MS),
   // RFC 7591 dynamic client registration is open to anonymous callers.
   postRule("/register", 10, HOUR_MS, HOUR_MS),
   // RFC 7592 management verifies the registration access token on each call.
@@ -6305,8 +6361,11 @@ const endpointRateLimit = (
     }),
   ).layer;
 
-/** The token endpoints, by path template: RFC 6749 §5.1 / §5.2 and RFC 8628 §3.5. */
-const TOKEN_ENDPOINTS: ReadonlyArray<string> = ["/oauth2/token", "/device/token"];
+/**
+ * The token endpoints, by path template: RFC 6749 §5.1 / §5.2 and RFC 8628
+ * §3.5, and RFC 7009 revocation, whose request carries a token too.
+ */
+const TOKEN_ENDPOINTS: ReadonlyArray<string> = ["/oauth2/token", "/oauth2/revoke", "/device/token"];
 
 /**
  * A token endpoint's every answer is `no-store`, an error included (RFC 6749
@@ -6473,9 +6532,9 @@ export interface AuthWebHandlerOptions<E = never> {
    * fallback. Requests with neither header (curl, server-to-server) are
    * allowed through.
    *
-   * Three protocol endpoints skip the check, since cross-site callers post to
+   * Four protocol endpoints skip the check, since cross-site callers post to
    * them by design and each carries its own proof: `POST /oauth2/token`,
-   * `POST /register` and the SAML ACS (`POST /sso/saml/acs/:providerId`),
+   * `POST /oauth2/revoke`, `POST /register` and the SAML ACS (`POST /sso/saml/acs/:providerId`),
    * which needs the pre-login cookie `POST /sso-authorizations` sets. Don't
    * list an IdP's origin here: that would trust it on every endpoint.
    *
@@ -6692,8 +6751,9 @@ const isTrustedRequest = (request: Request, trustedOrigins: ReadonlyArray<string
 /**
  * The protocol endpoints a cross-site caller posts to by design, which the
  * Origin gate leaves alone (paths inside the mount `prefix`). Each carries its
- * own proof and never acts on the session cookie: the token endpoint and
- * dynamic registration authenticate the client in the request itself, and the
+ * own proof and never acts on the session cookie: the token and revocation
+ * endpoints and dynamic registration authenticate the client in the request
+ * itself, and the
  * SAML ACS, which the IdP's page form-POSTs from the IdP's origin, needs the
  * pre-login cookie (`SameSite=None`) and a signed response. Listing the IdP in
  * `trustedOrigins` instead would open every endpoint to it.
@@ -6703,7 +6763,10 @@ const isTrustedRequest = (request: Request, trustedOrigins: ReadonlyArray<string
  */
 const isOriginExempt = (method: string, path: string): boolean =>
   method.toUpperCase() === "POST" &&
-  (path === "/oauth2/token" || path === "/register" || /^\/sso\/saml\/acs\/[^/]+$/.test(path));
+  (path === "/oauth2/token" ||
+    path === "/oauth2/revoke" ||
+    path === "/register" ||
+    /^\/sso\/saml\/acs\/[^/]+$/.test(path));
 
 /** The Origin gate: an exempt protocol endpoint, or a trusted request. */
 const isOriginAllowed = (

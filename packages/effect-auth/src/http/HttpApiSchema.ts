@@ -605,6 +605,18 @@ export const OidcSsoProviderView = Schema.Struct({
 export type OidcSsoProviderView = typeof OidcSsoProviderView.Type;
 
 /**
+ * A note on one of a SAML connection's pinned certificates
+ * (`Sso.samlCertificateWarnings`): `index` is its position in
+ * `idpCertificates`.
+ */
+export const SamlCertificateWarningView = Schema.Struct({
+  index: Schema.Int,
+  code: Schema.Literals(["expired", "expires-soon", "no-digital-signature"]),
+  message: Schema.String,
+});
+export type SamlCertificateWarningView = typeof SamlCertificateWarningView.Type;
+
+/**
  * Public view of a **SAML 2.0** SSO connection.
  *
  * `idpCertificates` is echoed deliberately: they are public certificates, and
@@ -618,6 +630,8 @@ export const SamlSsoProviderView = Schema.Struct({
   entityId: Schema.String,
   ssoUrl: Schema.String,
   idpCertificates: Schema.Array(Schema.String),
+  /** What the pinned certificates warn of when the connection was answered; empty when nothing. */
+  certificateWarnings: Schema.optional(Schema.Array(SamlCertificateWarningView)),
   spEntityId: Schema.String,
   acsUrl: Schema.String,
   signatureAlgorithms: Schema.optional(Schema.Array(Schema.String)),
@@ -1205,6 +1219,18 @@ export const OidcTokenPayload = Schema.Struct({
   scope: Schema.optional(TokenInput),
 });
 export type OidcTokenPayload = typeof OidcTokenPayload.Type;
+
+/**
+ * RFC 7009 §2.1 revocation request, form-encoded (or JSON), with the same
+ * client authentication as the token endpoint.
+ */
+export const OidcRevocationPayload = Schema.Struct({
+  token: TokenInput,
+  token_type_hint: Schema.optional(TokenInput),
+  client_id: Schema.optional(TokenInput),
+  client_secret: Schema.optional(TokenInput),
+});
+export type OidcRevocationPayload = typeof OidcRevocationPayload.Type;
 
 /** Token endpoint success response (RFC 6749 snake_case). */
 export const OidcTokenView = Schema.Struct({

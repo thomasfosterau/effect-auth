@@ -10,7 +10,7 @@
 import * as Schema from "effect/Schema";
 import { Relationship, Resource } from "@thomasfosterau/effect-jsonapi";
 import { Attributes } from "../Types.ts";
-import { ApiKeyRateLimit } from "./HttpApiSchema.ts";
+import { ApiKeyRateLimit, SamlCertificateWarningView } from "./HttpApiSchema.ts";
 
 /** An instant on the wire: epoch milliseconds, a `Date` in code. */
 const Instant = Schema.DateFromMillis;
@@ -711,7 +711,9 @@ const protocolFlag = Resource.attribute(Schema.Boolean, {
  * arms', each present only on the arm that has it; its `organizationId` is the
  * `organization` relationship (`null` when the connection provisions no
  * membership). The OIDC client secret, the PKCE switch and the registrar are
- * never on the wire, as before. A connection is created through
+ * never on the wire, as before. A SAML connection also carries the derived
+ * `certificateWarnings` (`Sso.samlCertificateWarnings` when it was answered).
+ * A connection is created through
  * `POST /sso-providers` (admin-gated), whose document carries one protocol's
  * registration fields.
  *
@@ -734,6 +736,11 @@ export const SsoProvider = Resource.make("sso-providers", {
     entityId: protocolString,
     ssoUrl: protocolString,
     idpCertificates: protocolStrings,
+    certificateWarnings: Resource.attribute(Schema.Array(SamlCertificateWarningView), {
+      resource: "optional",
+      create: false,
+      update: false,
+    }),
     spEntityId: protocolString,
     acsUrl: protocolString,
     signatureAlgorithms: protocolStrings,

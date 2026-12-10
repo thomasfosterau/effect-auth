@@ -10,6 +10,7 @@
  * session.
  */
 import { sha256Hex } from "./testing/Sha256.ts";
+import { GOOD_CERTIFICATE } from "./testing/IdpCertificates.ts";
 import { describe, expect, it } from "vite-plus/test";
 import { EmailPasswordStore } from "./email/EmailPassword.ts";
 import {
@@ -457,7 +458,7 @@ const cases: ReadonlyArray<Case> = [
             domain: "acme.test",
             entityId: "https://idp.acme.test/metadata",
             ssoUrl: "https://idp.acme.test/sso",
-            idpCertificates: ["-----BEGIN CERTIFICATE-----\nZmFrZQ==\n-----END CERTIFICATE-----"],
+            idpCertificates: [GOOD_CERTIFICATE],
             spEntityId: "https://app.test/saml/metadata",
             acsUrl: "https://app.test/api/auth/sso/saml/acs",
           });

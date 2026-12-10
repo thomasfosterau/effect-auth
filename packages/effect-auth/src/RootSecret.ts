@@ -27,6 +27,7 @@ import { constantTimeHashEqual } from "./TokenHash.ts";
 /** The purposes a key is derived for. */
 export type Purpose =
   | "otp-pepper"
+  | "password-pepper"
   | "pkce-verifier"
   | "totp-secret"
   | "oauth-tokens"
@@ -35,6 +36,7 @@ export type Purpose =
 
 const PURPOSES: ReadonlyArray<Purpose> = [
   "otp-pepper",
+  "password-pepper",
   "pkce-verifier",
   "totp-secret",
   "oauth-tokens",
@@ -313,6 +315,59 @@ export const pepperCandidates: Effect.Effect<
       Arr.map((digest) => Hex.encode(digest)),
     ),
 );
+
+/** One password pepper key: its public id and HMAC-SHA256 under it. */
+export interface PasswordPepperKey {
+  /** Eight hex characters naming the key, written beside a peppered hash. */
+  readonly id: string;
+  /** HMAC-SHA256 of `data` under the key. */
+  readonly mac: (data: Uint8Array) => Effect.Effect<Uint8Array>;
+}
+
+const PEPPER_KEY_ID_LABEL = encoder.encode("effect-auth/password-pepper/key-id");
+
+const pepperKey = (
+  mac: typeof Mac.Mac.Service,
+  bytes: Effect.Effect<Uint8Array>,
+): Effect.Effect<Effect.Effect<PasswordPepperKey>> =>
+  Effect.flatMap(macUnder(mac, bytes), (sign) =>
+    Effect.cached(
+      Effect.map(sign(PEPPER_KEY_ID_LABEL), (label) => ({
+        id: Hex.encode(label.subarray(0, 4)),
+        mac: sign,
+      })),
+    ),
+  );
+
+const pepperKeysUnder = Effect.fn("RootSecret.passwordPepperKeys")(function* (
+  mac: typeof Mac.Mac.Service,
+  rootSecret: typeof RootSecret.Service,
+) {
+  const current = yield* pepperKey(mac, rootSecret.key("password-pepper"));
+  return yield* Effect.cached(
+    Effect.gen(function* () {
+      const keys = yield* rootSecret.previousKeys?.("password-pepper") ?? Effect.succeed([]);
+      const previous = yield* Effect.forEach(
+        keys,
+        (key) => Effect.flatten(pepperKey(mac, Effect.succeed(key))),
+        { concurrency: 1 },
+      );
+      return Arr.prepend(previous, yield* current);
+    }),
+  );
+});
+
+/**
+ * The password pepper keys (the root secret's `password-pepper` purpose):
+ * the current secret's first, then each previous secret's, newest first,
+ * each derived on first use. A key's id is a MAC of a fixed label under it,
+ * so a stored hash names the key it was peppered under without revealing it.
+ */
+export const passwordPepperKeys: Effect.Effect<
+  Effect.Effect<Arr.NonEmptyReadonlyArray<PasswordPepperKey>>,
+  never,
+  RootSecret | Mac.Mac
+> = Mac.Mac.use((mac) => RootSecret.use((rootSecret) => pepperKeysUnder(mac, rootSecret)));
 
 /**
  * Whether `secret` is what the stored `digest` was peppered from, under the

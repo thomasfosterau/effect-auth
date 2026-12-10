@@ -1,8 +1,10 @@
 import { sha256Hex } from "../testing/Sha256.ts";
+import { testCryptoLayer } from "../testing/TestCrypto.ts";
 import { describe, it, expect, beforeEach, assert } from "vite-plus/test";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Order from "effect/Order";
@@ -26,7 +28,7 @@ import { make, SessionService } from "../SessionService.ts";
 import { SessionStore } from "../SessionStore.ts";
 import { UserStore } from "../UserStore.ts";
 import { MultiAlgorithmVerifier, PasswordHasher } from "../password/Password.ts";
-import * as Password from "../password/Password.ts";
+import * as Password from "../password/index.ts";
 import * as Scrypt from "../password/Scrypt.ts";
 import type { Session, User, SessionConfig } from "../Types.ts";
 import { UserService, UserServiceStore } from "../User.ts";
@@ -587,6 +589,34 @@ describe("EmailPasswordService — change and set password hooks and legacy hash
     expect(Option.isSome(MutableHashMap.get(passwordHashes, userId))).toBe(true);
   });
 
+  it("signIn fires afterPasswordVerified only for a correct password, before any session", async () => {
+    const seen: Array<string> = [];
+    const refuseAll = composePlugins([
+      makePlugin({
+        afterPasswordVerified: (args) =>
+          Effect.sync(() => void seen.push(`${args.method}:${args.password}`)).pipe(
+            Effect.andThen(Effect.fail(new Errors.PwnedPasswordError({ message: "breached" }))),
+          ),
+      }),
+    ]).pipe(Layer.provide(Hooks.Default));
+    await run(Hooks.Default, (service) => service.signUp(credentials));
+    MutableHashMap.clear(sessions);
+    const outcome = await run(refuseAll, (service) =>
+      Effect.gen(function* () {
+        const wrong = yield* Effect.flip(
+          service.signIn({ email: credentials.email, password: "not-the-password" }),
+        );
+        const refused = yield* Effect.flip(service.signIn(credentials));
+        return { wrong, refused };
+      }),
+    );
+    expect(outcome.wrong).toBeInstanceOf(Errors.InvalidCredentialsError);
+    expect(outcome.refused).toBeInstanceOf(Errors.PwnedPasswordError);
+    // The wrong password never reached the hook, and the refusal issued no session.
+    expect(seen).toEqual([`email-password:${credentials.password}`]);
+    expect(MutableHashMap.size(sessions)).toBe(0);
+  });
+
   it("changePassword verifies a hash written by a previous hasher through MultiAlgorithmVerifier", async () => {
     const legacy = Password.pbkdf2Hasher({ iterations: 1000 });
     const current = Scrypt.scryptHasher({ cost: 16384 });
@@ -1113,6 +1143,45 @@ describe("EmailPasswordService — migration and security hardening", () => {
     const key = updatedHash.split("$")[3];
     assert(key !== undefined, "the hash encodes a key");
     expect(Buffer.from(key, "hex").length).toBe(32);
+  });
+
+  it("peppers an unpeppered hash on sign-in once the pepper is turned on", async () => {
+    const plain = Password.pbkdf2Hasher({ iterations: OLD_PBKDF2_ITERATIONS });
+    const peppered = await Effect.runPromise(
+      Effect.provide(Password.pepperedHasher(plain), testCryptoLayer),
+    );
+    const testContext = Context.merge(
+      await makeTestContext(),
+      Context.make(PasswordHasher, peppered),
+    );
+    const oldHash = (await Effect.runPromise(plain.hash("pepper-password"))).hash;
+    const user: User = {
+      id: "user-pepper",
+      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      attributes: {},
+    };
+    MutableHashMap.set(users, user.id, user);
+    seedEmailIdentifier(user.id, "pepper@example.com", true);
+    MutableHashMap.set(passwordHashes, user.id, oldHash);
+
+    const signIn = (password: string) =>
+      Effect.runPromiseExit(
+        Effect.provide(
+          Effect.gen(function* () {
+            const service = yield* EmailPassword.make();
+            return yield* service.signIn({ email: "pepper@example.com", password });
+          }),
+          testContext,
+        ).pipe(Effect.provide(Hooks.Default)),
+      );
+
+    expect(Exit.isSuccess(await signIn("pepper-password"))).toBe(true);
+    const updatedHash = Option.getOrUndefined(MutableHashMap.get(passwordHashes, user.id));
+    assert(updatedHash !== undefined, "the user has a password hash");
+    expect(updatedHash.startsWith(`$${Password.PEPPERED_ALGORITHM}$`)).toBe(true);
+    expect(Exit.isSuccess(await signIn("pepper-password"))).toBe(true);
+    expect(Exit.isFailure(await signIn("wrong-password"))).toBe(true);
   });
 
   it("signs in with old PBKDF2 hash after switching default hasher to scrypt via MultiAlgorithmVerifier", async () => {

@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Option from "effect/Option";
+import * as R from "effect/Record";
 import { guardCurrentSession } from "../Impersonation.ts";
 import { guardRecentSession } from "../Reauthentication.ts";
 import { verifiedAccountGate } from "../VerifiedAccount.ts";
@@ -23,6 +24,9 @@ import {
   coseAlgorithmES256,
   coseAlgorithmRS256,
   coseAlgorithmEdDSA,
+  coseAlgorithmMLDSA44,
+  coseAlgorithmMLDSA65,
+  coseAlgorithmMLDSA87,
   coseEllipticCurveP256,
   COSEPublicKey,
   ClientDataType,
@@ -173,6 +177,17 @@ export interface WebAuthnConfig {
    * {@link WebAuthnConfigError}.
    */
   readonly attestation?: AttestationConveyancePreference;
+  /**
+   * Offer post-quantum (ML-DSA, RFC 9964) passkeys ahead of the classical
+   * algorithms when the runtime can verify them (default `true`). An
+   * authenticator takes the first algorithm it supports, so one that has
+   * ML-DSA creates a post-quantum passkey and every other one still gets
+   * ES256, EdDSA or RS256. The runtime check runs once, when the layer is
+   * built: ML-DSA needs Node 24.7 or later, or Cloudflare Workers with the
+   * `webcrypto_modern_algorithms` compatibility flag. A deployment that has
+   * stored ML-DSA passkeys must stay on such a runtime to verify them.
+   */
+  readonly postQuantum?: boolean;
 }
 
 /** A `PublicKeyCredentialParameters` entry advertised to the authenticator. */
@@ -283,15 +298,78 @@ export interface AuthenticationResult extends AuthenticatorFlags {
 }
 
 /**
- * COSE algorithm identifiers this service can register and verify:
- * ES256 (-7, ECDSA P-256), RS256 (-257, RSASSA-PKCS1-v1_5), and EdDSA (-8,
- * Ed25519). Advertised to authenticators via `pubKeyCredParams`.
+ * The classical COSE algorithm identifiers this service registers and
+ * verifies: ES256 (-7, ECDSA P-256), RS256 (-257, RSASSA-PKCS1-v1_5), and
+ * EdDSA (-8, Ed25519), in the order they are advertised.
  */
-export const SUPPORTED_COSE_ALGORITHMS = [
+export const CLASSICAL_COSE_ALGORITHMS = [
   coseAlgorithmES256,
   coseAlgorithmRS256,
   coseAlgorithmEdDSA,
 ] as const;
+
+/**
+ * The post-quantum COSE algorithm identifiers (RFC 9964): ML-DSA-65 (-49),
+ * ML-DSA-44 (-48) and ML-DSA-87 (-50), in the order they are advertised.
+ * ML-DSA-65 leads for its security margin (NIST category 3); ML-DSA-44 has
+ * the smallest keys and signatures. Advertised before the classical
+ * algorithms when {@link WebAuthnConfig.postQuantum} is on and the runtime
+ * supports ML-DSA.
+ */
+export const POST_QUANTUM_COSE_ALGORITHMS = [
+  coseAlgorithmMLDSA65,
+  coseAlgorithmMLDSA44,
+  coseAlgorithmMLDSA87,
+] as const;
+
+/**
+ * Every COSE algorithm identifier this service can register and verify. The
+ * ones advertised in `pubKeyCredParams`, and accepted at registration, are
+ * the classical ones, led by the post-quantum ones where they are on.
+ */
+export const SUPPORTED_COSE_ALGORITHMS = [
+  ...POST_QUANTUM_COSE_ALGORITHMS,
+  ...CLASSICAL_COSE_ALGORITHMS,
+] as const;
+
+/** The `Cipher` name of each supported COSE algorithm. */
+const ML_DSA_BY_COSE: R.ReadonlyRecord<string, Cipher.MlDsaAlgorithm> = {
+  [coseAlgorithmMLDSA44]: "ML-DSA-44",
+  [coseAlgorithmMLDSA65]: "ML-DSA-65",
+  [coseAlgorithmMLDSA87]: "ML-DSA-87",
+};
+
+const SPKI_ALGORITHM_BY_COSE: R.ReadonlyRecord<string, Cipher.SpkiAlgorithm> = {
+  [coseAlgorithmES256]: "ES256",
+  [coseAlgorithmRS256]: "RS256",
+  [coseAlgorithmEdDSA]: "EdDSA",
+  ...ML_DSA_BY_COSE,
+};
+
+const mlDsaOf = (alg: number): Option.Option<Cipher.MlDsaAlgorithm> =>
+  R.get(ML_DSA_BY_COSE, String(alg));
+
+const spkiAlgorithmOf = (alg: number): Option.Option<Cipher.SpkiAlgorithm> =>
+  R.get(SPKI_ALGORITHM_BY_COSE, String(alg));
+
+/**
+ * The COSE algorithms a service offers, in order: the post-quantum ones
+ * first when `postQuantum` is on (the default) and the runtime verifies
+ * ML-DSA, then the classical ones.
+ */
+export const offeredCoseAlgorithms = (config: {
+  readonly postQuantum?: boolean;
+}): Effect.Effect<ReadonlyArray<number>, never, Signature.Signature> =>
+  Effect.gen(function* () {
+    if (config.postQuantum === false) return CLASSICAL_COSE_ALGORITHMS;
+    const available = yield* Effect.filter(POST_QUANTUM_COSE_ALGORITHMS, (alg) =>
+      Option.match(mlDsaOf(alg), {
+        onNone: () => Effect.succeed(false),
+        onSome: Cipher.supportsMlDsa,
+      }),
+    );
+    return [...available, ...CLASSICAL_COSE_ALGORITHMS];
+  });
 
 /** What a passkey sign-in writes to its credential: the new counter and the backup flags. */
 export interface WebAuthnCredentialUse {
@@ -466,6 +544,10 @@ export const make = (
     const crypto = yield* SecureRandom.SecureRandom;
     const digest = yield* Digest.Digest;
     const signature = yield* Signature.Signature;
+    const offeredAlgorithms = yield* offeredCoseAlgorithms(config);
+    const offeredNames = offeredAlgorithms
+      .map((alg) => `${Option.getOrElse(spkiAlgorithmOf(alg), () => "unknown")} (${alg})`)
+      .join(", ");
     const relyingPartyIdHash = yield* digest.digest(
       Digest.sha256,
       new TextEncoder().encode(config.relyingPartyId),
@@ -659,10 +741,11 @@ export const make = (
             cause: error,
           }),
       });
-      // ES256, RS256, and EdDSA are supported.
-      if (!Arr.some(SUPPORTED_COSE_ALGORITHMS, (supported) => supported === algorithm)) {
+      // Only an algorithm this service offered: an authenticator must pick
+      // one of `pubKeyCredParams`.
+      if (!Arr.some(offeredAlgorithms, (offered) => offered === algorithm)) {
         return yield* verificationError(
-          `Unsupported algorithm: ${algorithm}. Supported: ES256 (-7), RS256 (-257), EdDSA (-8).`,
+          `Unsupported algorithm: ${algorithm}. Supported: ${offeredNames}.`,
         );
       }
       const publicKey = yield* Effect.try({
@@ -714,9 +797,10 @@ export const make = (
           return {
             challenge,
             expiresAt,
-            pubKeyCredParams: SUPPORTED_COSE_ALGORITHMS.map(
-              (alg): PublicKeyCredentialParameter => ({ type: "public-key", alg }),
-            ),
+            pubKeyCredParams: offeredAlgorithms.map((alg): PublicKeyCredentialParameter => ({
+              type: "public-key",
+              alg,
+            })),
             excludeCredentials,
             authenticatorSelection,
             attestation,
@@ -1059,15 +1143,20 @@ const formatAaguid = (aaguid: Uint8Array): string => {
 
 /**
  * Serialize a COSE public key to SPKI DER for storage. Using a single
- * key-independent encoding (rather than a raw EC point) lets ES256, RS256, and
- * EdDSA credentials share one storage format and one verification path.
+ * key-independent encoding (rather than a raw EC point) lets ES256, RS256,
+ * EdDSA and ML-DSA credentials share one storage format and one verification
+ * path.
  */
 function serializePublicKey(
   publicKey: COSEPublicKey,
   algorithm: number,
 ): Effect.Effect<Uint8Array, UnsupportedAlgorithmError | CryptoError.CryptoError> {
+  const mlDsa = mlDsaOf(algorithm);
+  if (Option.isSome(mlDsa)) {
+    return Cipher.mlDsaPublicKeyToSpkiDer(mlDsa.value, publicKey.akp().pub);
+  }
   let jwk: KeyFormat.JsonWebKey;
-  let spkiAlgorithm: Cipher.SpkiAlgorithm;
+  let spkiAlgorithm: Cipher.ClassicalSpkiAlgorithm;
   if (algorithm === coseAlgorithmES256) {
     const ec2 = publicKey.ec2();
     // ES256 is ECDSA over P-256 only (RFC 9053 §2.1).
@@ -1139,21 +1228,19 @@ function verifySignature(
     message.set(authenticatorData, 0);
     message.set(clientDataHash, authenticatorData.length);
 
-    const spkiAlgorithm: Cipher.SpkiAlgorithm | undefined =
-      algorithm === coseAlgorithmES256
-        ? "ES256"
-        : algorithm === coseAlgorithmRS256
-          ? "RS256"
-          : algorithm === coseAlgorithmEdDSA
-            ? "EdDSA"
-            : undefined;
-    if (spkiAlgorithm === undefined) {
+    const spkiAlgorithm = spkiAlgorithmOf(algorithm);
+    if (Option.isNone(spkiAlgorithm)) {
       return yield* new Errors.WebAuthnVerificationError({
         message: "Failed to verify signature",
         cause: new UnsupportedAlgorithmError({ message: `Unsupported algorithm: ${algorithm}` }),
       });
     }
-    return yield* Cipher.verifySpkiSignature(spkiAlgorithm, publicKeyDer, message, signature).pipe(
+    return yield* Cipher.verifySpkiSignature(
+      spkiAlgorithm.value,
+      publicKeyDer,
+      message,
+      signature,
+    ).pipe(
       Effect.provideService(Signature.Signature, signer),
       Effect.mapError(
         (cause) =>

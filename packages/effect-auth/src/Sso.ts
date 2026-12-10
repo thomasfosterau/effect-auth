@@ -20,6 +20,7 @@ import * as P from "effect/Predicate";
 import { Aead, Digest, Kdf, Mac, SecureRandom } from "effect/crypto";
 import type { HttpClient } from "effect/http";
 import { idpUrlPolicy } from "./IdpUrlPolicy.ts";
+import { assessPinnedCertificates, type SamlCertificateWarning } from "./IdpCertificate.ts";
 import * as OutboundHttp from "./OutboundHttp.ts";
 import { AuthError } from "./Errors.ts";
 import { constantTimeHashEqual } from "./TokenHash.ts";
@@ -80,6 +81,26 @@ export class SsoError extends Schema.TaggedError<SsoError, { readonly brand: uni
     cause: Schema.optionalKey(Schema.Unknown),
   },
 ) {}
+
+export {
+  CERTIFICATE_EXPIRY_WARNING_MS,
+  MIN_RSA_MODULUS_BITS,
+  type SamlCertificateWarning,
+} from "./IdpCertificate.ts";
+
+/**
+ * What an operator should know about a SAML connection's pinned certificates
+ * at `now` (epoch milliseconds): each one expired, expiring within
+ * {@link CERTIFICATE_EXPIRY_WARNING_MS}, or whose `keyUsage` leaves out
+ * `digitalSignature`. Registration and rotation refuse the rest (a key under
+ * RSA 2048, a CA certificate, an entry that does not parse) and log these.
+ * Verification ignores them: a pinned key is trusted as pinned.
+ */
+export const samlCertificateWarnings = (
+  provider: SamlSsoProvider,
+  now: number,
+): ReadonlyArray<SamlCertificateWarning> =>
+  assessPinnedCertificates(provider.idpCertificates, now).warnings;
 
 export {
   type OidcSsoProvider,
@@ -461,6 +482,41 @@ const toOAuthConfig = (provider: OidcSsoProvider): OAuthProviderConfig => ({
         ...(provider.jwksEndpoint !== undefined && { jwksEndpoint: provider.jwksEndpoint }),
         issuer: provider.issuer,
       }),
+});
+
+/**
+ * Refuses a pinned set that is empty or holds an entry the SAML cheat sheet
+ * rules out: one that does not parse, a key under RSA 2048, a CA certificate.
+ */
+const checkPinnedCertificates = Effect.fn("SsoService.checkPinnedCertificates")(function* (
+  idpCertificates: ReadonlyArray<string>,
+) {
+  if (Arr.isReadonlyArrayEmpty(idpCertificates)) {
+    return yield* new SsoError({
+      message:
+        "idpCertificates must not be empty: the IdP's signing certificate is the only trust anchor for a SAML connection",
+    });
+  }
+  const { refusals } = assessPinnedCertificates(idpCertificates, yield* Clock.currentTimeMillis);
+  return Arr.isReadonlyArrayNonEmpty(refusals)
+    ? yield* new SsoError({ message: refusals.join("; ") })
+    : undefined;
+});
+
+/** Logs what a SAML connection's pinned certificates warn of; nothing for OIDC. */
+const logCertificateWarnings = Effect.fn("SsoService.logCertificateWarnings")(function* (
+  provider: SsoProvider,
+) {
+  if (provider.protocol !== "saml") return;
+  const warnings = samlCertificateWarnings(provider, yield* Clock.currentTimeMillis);
+  yield* Effect.forEach(
+    warnings,
+    (warning) =>
+      Effect.logWarning(`SAML connection certificate: ${warning.message}`).pipe(
+        Effect.annotateLogs({ ssoProviderId: provider.id, code: warning.code }),
+      ),
+    { concurrency: 1, discard: true },
+  );
 });
 
 /**
@@ -1046,12 +1102,7 @@ export const make = (
         registrarUserId: string,
         input: RegisterSamlProviderInput,
       ) {
-        if (Arr.isReadonlyArrayEmpty(input.idpCertificates)) {
-          return yield* new SsoError({
-            message:
-              "idpCertificates must not be empty: the IdP's signing certificate is the only trust anchor for a SAML connection",
-          });
-        }
+        yield* checkPinnedCertificates(input.idpCertificates);
         const invalidUrl = Arr.findFirst(
           [
             ["ssoUrl", input.ssoUrl],
@@ -1099,6 +1150,7 @@ export const make = (
             message: "SSO provider store returned a record for the wrong protocol",
           });
         }
+        yield* logCertificateWarnings(created);
         return created;
       }),
 
@@ -1126,14 +1178,8 @@ export const make = (
               message: "clientSecret applies only to an OIDC connection",
             });
           }
-          if (
-            input.idpCertificates !== undefined &&
-            Arr.isReadonlyArrayEmpty(input.idpCertificates)
-          ) {
-            return yield* new SsoError({
-              message:
-                "idpCertificates must not be empty: the IdP's signing certificate is the only trust anchor for a SAML connection",
-            });
+          if (input.idpCertificates !== undefined) {
+            yield* checkPinnedCertificates(input.idpCertificates);
           }
           updated =
             input.idpCertificates === undefined
@@ -1144,6 +1190,7 @@ export const make = (
         if (Option.isNone(written)) {
           return yield* new SsoError({ message: "SSO provider not found" });
         }
+        yield* logCertificateWarnings(written.value);
         return written.value;
       }),
 

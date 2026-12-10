@@ -211,6 +211,7 @@ What the service enforces:
 - **The backup flags and AAGUID are stored.** A registered `WebAuthnCredential` carries `backupEligible` (BE), `backupState` (BS) and the authenticator's `aaguid` (a lowercase hyphenated UUID; under `none` attestation it is the authenticator's claim). BE never changes for a credential (WebAuthn Level 3 §6.1.3), so an assertion reporting another BE is refused; each sign-in records BS. A credential stored before the flags were has them absent, and its next sign-in records them. A `CredentialStore` must persist all three (`Testing.credentialStoreConformance` pins it).
 - **Only `none` attestation is supported.** The attestation object is parsed for the credential, but its attestation statement (`packed`, `tpm`, `fido-u2f`, …) is never verified, so a registration says nothing about the authenticator's make or model. The registration options always carry `attestation: "none"`, and a `WebAuthnConfig` asking for `"indirect"`, `"direct"` or `"enterprise"` makes the layer build die with `WebAuthnConfigError`.
 - **The stored credential is the attested one.** Its id is the credential id inside the attestation, which must equal `response.credentialId`; an id already registered, to any user, is refused rather than overwritten. ES256 keys must be on P-256, and a `clientDataJSON` with `crossOrigin: true` is refused.
+- **Post-quantum passkeys are offered first where the runtime can verify them.** `pubKeyCredParams` lists ML-DSA-65, ML-DSA-44 and ML-DSA-87 (RFC 9964; COSE -49, -48, -50) ahead of ES256, RS256 and EdDSA, so an authenticator that supports ML-DSA creates a post-quantum passkey and every other one still gets a classical passkey. The service checks once, when its layer is built, that the `Signature` service can sign and verify ML-DSA: Node 24.7 or later does (with an `ExperimentalWarning` on first use), as does Cloudflare Workers with the `webcrypto_modern_algorithms` compatibility flag; elsewhere only the classical algorithms are offered. A registration may use only an algorithm the service offered. An ML-DSA passkey verifies only on such a runtime, so a deployment that has stored one must not move off it. `postQuantum: false` offers only the classical algorithms. Existing passkeys keep their algorithm; a user gets a post-quantum one by registering a new passkey.
 
 ## OAuth 2.0 social login
 
@@ -404,7 +405,7 @@ const emailVerificationStore: typeof Auth.Email.EmailVerificationStore.Service =
 };
 
 const EmailVerificationLive = Auth.Email.EmailVerificationService.layer({
-  expiresIn: 24 * 60 * 60 * 1000, // 24 hours
+  expiresIn: 60 * 60 * 1000, // 1 hour, the default
   sendEmail: (to, token) =>
     Effect.tryPromise({
       try: () =>
@@ -441,6 +442,8 @@ const verifyEmail = (token: string) =>
 
 export { EmailVerificationLive, sendVerification, verifyEmail };
 ```
+
+A link is valid for an hour by default (`expiresIn`; it was 24 hours before). To verify with a one-time code instead, build `AuthLifecycleService.layer({ verification: "code" })` beside an `EmailOtpService`: sign-up and the sign-in resend then send a code (purpose `"email-verification"`, with the OTP's cooldown, per-recipient cap and per-address guess budget), and `verifyEmailCode({ email, code, requesterId? })` redeems it, running the same first proof and sign-in as `verifyEmail`. Pass `requesterId`, the user of the session the code was entered in, to bind the code to that session: in another user's session it is refused as a wrong code and stays usable. `POST /email-verifications/redemptions` takes `{ email, code }` for it and passes the caller's session when there is one; resend a code with `POST /otp-challenges` (`channel: "email"`, `purpose: "email-verification"`). The layer dies with `AuthLifecycleConfigError` when the service its mode needs is missing.
 
 `resendVerification` (the resend `POST /email-verifications` and the `AuthLifecycleService` sign-in and sign-up flows use) waits out `resendCooldown`, 60 s by default from the user's newest token, as the OTPs and the magic link do; `0` turns it off. Inside it, the call fails with `ResendTooSoonError` and the outstanding link stays usable. The HTTP tier and `AuthLifecycleService` answer such a resend as they answer any other, so the refusal never tells an unverified account from an unknown address. A custom `EmailVerificationStore` implements `getLatestByUserId`, which the cooldown reads: the user's verification with the greatest `createdAt`, or `null`.
 

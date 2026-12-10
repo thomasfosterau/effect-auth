@@ -255,11 +255,16 @@ export type PasswordResetRequestDocument = typeof PasswordResetRequestDocument.T
 
 /**
  * The body of `POST /email-verifications/redemptions`: the token from a
- * verification link. It travels in the body, never in the URL.
+ * verification link, or, with `AuthLifecycleConfig.verification: "code"`, the
+ * address and the code sent to it. Either travels in the body, never in the
+ * URL.
  */
 export const EmailVerificationRedemptionDocument = writeDocument(
   "email-verification-redemptions",
-  Schema.Struct({ token: S.TokenInput }),
+  Schema.Union([
+    Schema.Struct({ token: S.TokenInput }),
+    Schema.Struct({ email: S.IdentifierInput, code: S.TokenInput }),
+  ]),
 );
 export type EmailVerificationRedemptionDocument = typeof EmailVerificationRedemptionDocument.Type;
 
@@ -1816,6 +1821,17 @@ export const authGroup = HttpApiGroup.make("auth").add(
   HttpApiEndpoint.post("oidcToken", "/oauth2/token", {
     payload: [S.OidcTokenPayload, S.OidcTokenPayload.pipe(HttpApiSchema.asFormUrlEncoded())],
     success: S.OidcTokenView,
+    error: [S.NotFoundError, S.OAuthInvalidClientError, S.OAuthBadRequestError, S.InternalError],
+  }).middleware(S.OAuthTokenSchemaErrors),
+  // Revocation endpoint (RFC 7009): `200` with an empty body, an unknown token
+  // included; refusals are RFC 6749 §5.2 error responses, like the token
+  // endpoint's.
+  HttpApiEndpoint.post("oidcRevoke", "/oauth2/revoke", {
+    payload: [
+      S.OidcRevocationPayload,
+      S.OidcRevocationPayload.pipe(HttpApiSchema.asFormUrlEncoded()),
+    ],
+    success: HttpApiSchema.Empty(200),
     error: [S.NotFoundError, S.OAuthInvalidClientError, S.OAuthBadRequestError, S.InternalError],
   }).middleware(S.OAuthTokenSchemaErrors),
   // UserInfo endpoint: bearer access token -> standard claims.

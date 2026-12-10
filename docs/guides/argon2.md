@@ -128,3 +128,26 @@ const verifier = Password.multiAlgorithmVerifier([argon2Hasher(), Password.pbkdf
 ```
 
 Moving off this package onto the core hasher needs no migration: both write and read the same `$argon2id$v=19$…` strings, and the core's tests verify hashes this package wrote. Stored `argon2i` and `argon2d` hashes are the exception, since the core hasher reads only argon2id; keep this package in the verifier until they have been re-hashed.
+
+## Peppering
+
+A pepper is a secret mixed into every password before it is hashed and kept apart from the database. With one, a leak of the database alone gives an attacker nothing to crack offline; they need `AUTH_SECRET` too. It is off by default. Wrap any hasher in `Password.pepperedHasher` (or `pepperedHasherLayer`) to turn it on:
+
+```ts
+import { Layer } from "effect";
+import { Password, PlatformCrypto, RootSecret } from "@thomasfosterau/effect-auth";
+import { argon2Hasher } from "@thomasfosterau/effect-auth-argon2/Argon2";
+
+const hasherLayer = Password.pepperedHasherLayer(argon2Hasher()).pipe(
+  Layer.provide(Layer.merge(RootSecret.RootSecret.layerConfig, PlatformCrypto.layer)),
+);
+```
+
+The wrapper hashes `HMAC-SHA256(key, password)`, with the key derived from the root secret's `password-pepper` purpose, and stores `$pepper-v1$<key id>$<inner hash>`. The key id names the secret the hash was peppered under, so after a [rotation](../SECURITY.md#rotating-the-root-secret-and-the-jwt-signing-key) a hash is checked under that one previous secret, never every listed one. It also means:
+
+- **Turning it on needs no migration.** A hash without the prefix goes to the inner hasher as it is, and `needsRehash` is true for it, so each user is peppered on their next sign-in. Users who never sign in again keep their unpeppered hash; force a reset if that matters.
+- **Rotating `AUTH_SECRET` moves users over as they sign in.** A hash peppered under a secret in `AUTH_SECRET_PREVIOUS` still verifies, and is re-peppered under the current secret on the next sign-in. Drop a previous secret only when you accept that whoever has not signed in since must reset their password: their hash fails with a `HashingError`, which sign-in answers as invalid credentials.
+- **Losing `AUTH_SECRET` loses every peppered password.** There is no recovery without it: every user resets. Keep it backed up apart from the database, which is the point of the pepper.
+- **Turning it off is not a rehash.** The plain hasher cannot read `$pepper-v1$` hashes, so keep the wrapper while any remain.
+
+Put the peppered hasher in `multiAlgorithmVerifier` too when you use one: its algorithm id is `pepper-v1` (`Password.PEPPERED_ALGORITHM`), and it reads the unpeppered hashes of its inner hasher itself.

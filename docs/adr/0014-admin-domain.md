@@ -61,3 +61,14 @@ The broader trade-off in this ADR: shipping impersonation at all. We considered 
 "power tool with abuse potential" argument) and rejected that on the grounds that consumers will
 build it themselves — almost certainly worse, almost certainly without the marker, and almost
 certainly without the destructive-op guards.
+
+**Amendment (December 2026): a second factor for administrators.** The OWASP Multifactor
+Authentication cheat sheet asks for MFA on privileged accounts. `AdminConfig.requireSecondFactor`
+(off by default) makes every `AdminService` method, through `requireAdmin`, and every
+platform-admin HTTP gate refuse an administrator who holds no verified second factor, with
+`AdminError` `code: "SECOND_FACTOR_REQUIRED"` so the app can prompt enrolment rather than show a
+bare `403`. A factor is a verified TOTP enrolment by default, or whatever
+`AdminConfig.hasSecondFactor` reports. The check is enrolment, not this session's use of it: the
+`SecondFactorGate` already challenges an enrolled admin at sign-in. `isAdmin` stays the role-and-id
+rule, so an unenrolled administrator is still protected from impersonation and still loses their
+impersonations when demoted. Impersonation and SCIM are otherwise unchanged.

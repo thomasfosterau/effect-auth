@@ -1,5 +1,11 @@
 import { memoryUserUpdates } from "./testing/MemoryStores.ts";
 import { sha256Hex } from "./testing/Sha256.ts";
+import {
+  CA_CERTIFICATE,
+  GOOD_CERTIFICATE,
+  KEY_ENCIPHERMENT_CERTIFICATE,
+  WEAK_RSA_CERTIFICATE,
+} from "./testing/IdpCertificates.ts";
 import { assert, describe, it, expect } from "vite-plus/test";
 import { enrolledGate, testChallenge } from "./testing/SecondFactor.ts";
 import {
@@ -809,7 +815,7 @@ const ACME_SAML = {
   domain: "acme.test",
   entityId: SAML_IDP,
   ssoUrl: "https://idp.acme.test/sso",
-  idpCertificates: ["-----BEGIN CERTIFICATE-----\nZmFrZQ==\n-----END CERTIFICATE-----"],
+  idpCertificates: [GOOD_CERTIFICATE],
   spEntityId: SAML_SP,
   acsUrl: SAML_ACS,
   organizationId: "org-1",
@@ -1304,6 +1310,42 @@ describe("SsoService — SAML", () => {
     expect(MutableHashMap.size(fx.providers)).toBe(0);
   });
 
+  it("refuses a weak or CA pinned certificate at registration and at rotation", async () => {
+    const fx = makeSamlFixture();
+    const sso = await runPromiseHttp(Sso.make().pipe(Effect.provide(fx.layer)));
+
+    const errors = await Effect.runPromise(
+      Effect.gen(function* () {
+        const weak = yield* Effect.flip(
+          sso.registerSamlProvider("admin", {
+            ...ACME_SAML,
+            idpCertificates: [GOOD_CERTIFICATE, WEAK_RSA_CERTIFICATE],
+          }),
+        );
+        const garbage = yield* Effect.flip(
+          sso.registerSamlProvider("admin", { ...ACME_SAML, idpCertificates: ["PEM"] }),
+        );
+        const provider = yield* sso.registerSamlProvider("admin", ACME_SAML);
+        const ca = yield* Effect.flip(
+          sso.updateProvider(provider.id, { idpCertificates: [GOOD_CERTIFICATE, CA_CERTIFICATE] }),
+        );
+        return { weak, garbage, ca };
+      }).pipe(Effect.provide(fx.layer)),
+    );
+
+    assert.instanceOf(errors.weak, SsoError);
+    expect(errors.weak.message).toMatch(/idpCertificates\[1\] holds an RSA 1024-bit key/);
+    assert.instanceOf(errors.garbage, SsoError);
+    expect(errors.garbage.message).toMatch(/idpCertificates\[0\]/);
+    assert.instanceOf(errors.ca, SsoError);
+    expect(errors.ca.message).toMatch(/idpCertificates\[1\] is a CA certificate/);
+    // Only the good registration was stored, and the rotation left it alone.
+    const stored = Arr.fromIterable(MutableHashMap.values(fx.providers));
+    expect(stored.map((p) => p.protocol === "saml" && p.idpCertificates)).toStrictEqual([
+      [GOOD_CERTIFICATE],
+    ]);
+  });
+
   it("renders SP metadata for a connection", async () => {
     const fx = makeSamlFixture();
     const sso = await runPromiseHttp(Sso.make().pipe(Effect.provide(fx.layer)));
@@ -1795,7 +1837,7 @@ const SAML_REGISTER_BODY = {
   domain: "acme.test",
   entityId: SAML_IDP,
   ssoUrl: "https://idp.acme.test/sso",
-  idpCertificates: ["-----BEGIN CERTIFICATE-----\nZmFrZQ==\n-----END CERTIFICATE-----"],
+  idpCertificates: [GOOD_CERTIFICATE],
   spEntityId: SAML_SP,
   acsUrl: SAML_ACS,
 };
@@ -1832,6 +1874,35 @@ describe("HTTP SSO endpoints — SAML", () => {
     expect(provider).not.toHaveProperty("clientSecret");
     expect(provider).not.toHaveProperty("userId");
     expect(MutableHashMap.size(fx.providers)).toBe(1);
+  });
+
+  it("answers what a pinned certificate warns of beside the connection", async () => {
+    const fx = makeHttpFixture();
+    const adminSid = fx.makeSession(fx.seedUser("admin@acme.test", { role: "admin" }));
+
+    const clean = await providerAttributes(
+      await fx.handler(registerProvider(SAML_REGISTER_BODY, adminSid)),
+    );
+    expect(clean["certificateWarnings"]).toStrictEqual([]);
+
+    const registered = await fx.handler(
+      registerProvider(
+        {
+          ...SAML_REGISTER_BODY,
+          domain: "beta.test",
+          idpCertificates: [GOOD_CERTIFICATE, KEY_ENCIPHERMENT_CERTIFICATE],
+        },
+        adminSid,
+      ),
+    );
+    expect(registered.status).toBe(201);
+    expect((await providerAttributes(registered))["certificateWarnings"]).toStrictEqual([
+      {
+        index: 1,
+        code: "no-digital-signature",
+        message: expect.stringContaining("digitalSignature"),
+      },
+    ]);
   });
 
   it("still registers an OIDC connection when the body carries no protocol", async () => {
