@@ -2036,6 +2036,16 @@ export const makeMultiFactorStore: Effect.Effect<
             WHERE user_id = ${userId} AND verified = 1
             RETURNING user_id`,
       ).pipe(Effect.map(Option.isSome)),
+    // One compare-and-set on the sealed value the service opened.
+    resealSecret: (userId, expected, secret) =>
+      firstRow(
+        "multiFactor.resealSecret",
+        sql<{
+          user_id: string;
+        }>`UPDATE auth_multi_factor SET secret = ${secret}
+            WHERE user_id = ${userId} AND verified = 1 AND secret = ${expected}
+            RETURNING user_id`,
+      ).pipe(Effect.map(Option.isSome)),
   } satisfies typeof Auth.MultiFactor.MultiFactorStore.Service;
 });
 

@@ -14,7 +14,7 @@ import { type AuthenticateAttempt, Hooks } from "../Hooks.ts";
 import { authenticateGate } from "../testing/AuthenticateGate.ts";
 import { testCryptoContext, testPepper } from "../testing/TestCrypto.ts";
 import { testRootSecret } from "../testing/RootSecret.ts";
-import { RootSecret } from "../RootSecret.ts";
+import { RootSecret, sealerFor } from "../RootSecret.ts";
 import { SessionService, make as makeSessionService } from "../SessionService.ts";
 import { SessionStore } from "../SessionStore.ts";
 import { UserStore } from "../UserStore.ts";
@@ -48,6 +48,9 @@ const users = MutableHashMap.empty<string, User>();
 const identifiers = MutableHashMap.empty<string, Identifier>();
 const passwordHashes = MutableHashMap.empty<string, string>();
 const multiFactorRecords = MutableHashMap.empty<string, MultiFactorRecord>();
+/** The sealed TOTP secret stored for `userId`. */
+const storedSecret = (userId: string) =>
+  Option.getOrUndefined(MutableHashMap.get(multiFactorRecords, userId))?.secret;
 const pendingChallenges = MutableHashMap.empty<string, PendingMultiFactor>();
 const pendingAttempts = MutableHashMap.empty<string, number>();
 const sessions = MutableHashMap.empty<string, Session>();
@@ -841,6 +844,49 @@ describe("MultiFactorService", () => {
             yield* generateTotp(secret),
           );
           expect(signedIn.userId).toBe("user-2fa-rotated");
+        }),
+        testContext,
+      ).pipe(Effect.provide(Hooks.Default)),
+    );
+  });
+
+  it("reseals a TOTP secret under the current root secret once its owner signs in", async () => {
+    const testContext = await makeTestContext();
+    await seedUser("user-2fa-reseal", "reseal@example.com", "correct-password");
+    const config = { issuer: "TestApp", skipVerificationOnEnable: true };
+    const rotated = "fedcba9876543210".repeat(4);
+    // The stored secret as the sealer over `rotated` alone opens it.
+    const openUnderRotated = (value: string) =>
+      Effect.flatMap(sealerFor("totp-secret"), (sealer) =>
+        Effect.result(sealer.open(value, "user-2fa-reseal")),
+      ).pipe(Effect.provide(RootSecret.layer(rotated)));
+
+    await Effect.runPromise(
+      Effect.provide(
+        Effect.gen(function* () {
+          const before = yield* MultiFactor.make(config);
+          const { secret } = yield* before.enable("user-2fa-reseal", "correct-password");
+          const original = storedSecret("user-2fa-reseal");
+          assert(original !== undefined);
+
+          const after = yield* MultiFactor.make(config).pipe(
+            Effect.provide(RootSecret.layer(rotated, { previous: [testRootSecret] })),
+          );
+          // A wrong code proves nothing, so the secret stays where it is.
+          yield* Effect.flip(
+            after.verifyTotp((yield* after.beginChallenge("user-2fa-reseal")).token, "000000"),
+          );
+          expect(storedSecret("user-2fa-reseal")).toBe(original);
+          assert(Result.isFailure(yield* openUnderRotated(original)));
+
+          yield* after.verifyTotp(
+            (yield* after.beginChallenge("user-2fa-reseal")).token,
+            yield* generateTotp(secret),
+          );
+          const resealed = storedSecret("user-2fa-reseal");
+          assert(resealed !== undefined);
+          expect(resealed).not.toBe(original);
+          expect(yield* openUnderRotated(resealed)).toEqual(Result.succeed(secret));
         }),
         testContext,
       ).pipe(Effect.provide(Hooks.Default)),

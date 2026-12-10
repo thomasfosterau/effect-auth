@@ -3092,6 +3092,33 @@ const makeEnrolment = (userId: string): MultiFactorRecord => ({
   createdAt: at().getTime(),
 });
 
+/** `userId`'s stored enrolment, its backup codes as a plain array. */
+const storedEnrolment = (userId: string) =>
+  Effect.flatMap(MultiFactorStore, (store) =>
+    Effect.map(
+      store.get(userId),
+      Option.map((found) => ({ ...found, backupCodes: [...found.backupCodes] })),
+    ),
+  );
+
+/**
+ * `write` refuses an unverified enrolment and a user with none, and
+ * creates no record for the latter.
+ */
+const refusesUnverifiedAndAbsent = <E, R>(
+  newUser: () => Effect.Effect<string, E, R>,
+  write: (record: MultiFactorRecord) => Effect.Effect<boolean, Errors.AuthError, MultiFactorStore>,
+) =>
+  Effect.gen(function* () {
+    const store = yield* MultiFactorStore;
+    const unverified = { ...makeEnrolment(yield* newUser()), verified: false };
+    yield* store.upsert(unverified);
+    yield* expectEqual("an unverified record", yield* write(unverified), false);
+    const absent = makeEnrolment(yield* newUser());
+    yield* expectEqual("no record", yield* write(absent), false);
+    yield* expectEqual("no record recreated", yield* store.get(absent.userId), null);
+  });
+
 /**
  * The `MultiFactorStore` per-user delete: the record is keyed by user
  * id, so `delete(userId)` removes that user's enrolment, and only theirs. And
@@ -3287,24 +3314,40 @@ export const multiFactorStoreConformance = <E = never, R = never>(
             yield* store.replaceBackupCodes(record.userId, fresh),
             true,
           );
-          yield* expectEqual(
-            "the record",
-            Option.map(yield* store.get(record.userId), (found) => ({
-              ...found,
-              backupCodes: [...found.backupCodes],
-            })),
-            { ...record, backupCodes: fresh },
+          yield* expectEqual("the record", yield* storedEnrolment(record.userId), {
+            ...record,
+            backupCodes: fresh,
+          });
+          yield* refusesUnverifiedAndAbsent(newUser, (target) =>
+            store.replaceBackupCodes(target.userId, fresh),
           );
-          const unverified = { ...makeEnrolment(yield* newUser()), verified: false };
-          yield* store.upsert(unverified);
+        }),
+    },
+    {
+      name: "resealSecret writes only the secret, and only over the value it expects",
+      run: (newUser) =>
+        Effect.gen(function* () {
+          const store = yield* MultiFactorStore;
+          const record = { ...makeEnrolment(yield* newUser()), lastUsedCounter: 5 };
+          yield* store.upsert(record);
           yield* expectEqual(
-            "an unverified record",
-            yield* store.replaceBackupCodes(unverified.userId, fresh),
+            "a stale expectation",
+            yield* store.resealSecret(record.userId, "v2.not-the-stored-value", "v2.resealed"),
             false,
           );
-          const absent = yield* newUser();
-          yield* expectEqual("no record", yield* store.replaceBackupCodes(absent, fresh), false);
-          yield* expectEqual("no record recreated", yield* store.get(absent), null);
+          yield* expectEqual(
+            "reseal",
+            yield* store.resealSecret(record.userId, record.secret, "v2.resealed"),
+            true,
+          );
+          yield* expectEqual("the record", yield* storedEnrolment(record.userId), {
+            ...record,
+            backupCodes: [...record.backupCodes],
+            secret: "v2.resealed",
+          });
+          yield* refusesUnverifiedAndAbsent(newUser, (target) =>
+            store.resealSecret(target.userId, target.secret, "v2.resealed"),
+          );
         }),
     },
   ]);
