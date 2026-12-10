@@ -362,6 +362,15 @@ const make = (
             message: "A PasswordHasher is required to verify the current password",
           });
         }
+        // A guess at the password like any sign-in: the lockout, captcha and
+        // rate-limit plugins see it.
+        if (Option.isSome(hooks)) {
+          yield* hooks.value.beforeAuthenticate({
+            method: "email-password",
+            identifier: { type: "user", value: userId },
+            userId,
+          });
+        }
         if (!(yield* verifyPassword(proof.currentPassword, passwordHash))) {
           return yield* new Errors.InvalidCredentialsError({ message: "Invalid password" });
         }

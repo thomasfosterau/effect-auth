@@ -1284,6 +1284,12 @@ export const purgeExpiredKVWith = (
           "pendingMultiFactor",
           pendingMultiFactorKey(""),
           expired,
+          (pending) =>
+            kv.indexRemove(
+              pendingMultiFactorUserKey(pending.userId),
+              pending.token,
+              "purgeExpired.pendingMultiFactor",
+            ),
         ),
         emailVerifications: yield* purge(
           EmailVerificationRecord,
@@ -1346,6 +1352,7 @@ export const purgeExpiredKVWith = (
 // ---------------------------------------------------------------------------
 
 const pendingMultiFactorKey = (token: string) => `pending-multi-factor:${token}`;
+const pendingMultiFactorUserKey = (userId: string) => `pending-multi-factor-user:${userId}`;
 
 /**
  * A pending challenge as stored: the record plus its failed-attempt count, so
@@ -1361,6 +1368,10 @@ const withoutAttempts = (stored: StoredPendingMultiFactor): PendingMultiFactor =
 
 /**
  * Build a {@link PendingMultiFactorStore} over the ambient `KeyValueStore`.
+ *
+ * `deleteByUserId` is served by a secondary index key per user holding the
+ * user's live challenges, which {@link purgeExpiredKV} prunes as it deletes
+ * them.
  *
  * **Development and single-process use only**: its
  * counts are read-modify-write, so across processes parallel attempts share
@@ -1378,14 +1389,20 @@ export const pendingMultiFactorStoreKV: Effect.Effect<
     kv.read(PendingMultiFactorRecord, pendingMultiFactorKey(token), label);
   const self = {
     create: (pending) =>
-      kv
-        .writeExpiring(
+      Effect.gen(function* () {
+        yield* kv.writeExpiring(
           pendingMultiFactorKey(pending.token),
           { ...pending, failedAttempts: 0 } satisfies StoredPendingMultiFactor,
           pending.expiresAt,
           "pendingMultiFactor.create",
-        )
-        .pipe(Effect.as(pending)),
+        );
+        yield* kv.indexAdd(
+          pendingMultiFactorUserKey(pending.userId),
+          pending.token,
+          "pendingMultiFactor.create",
+        );
+        return pending;
+      }),
     get: (token) =>
       read(token, "pendingMultiFactor.get").pipe(Effect.map(Option.map(withoutAttempts))),
     recordFailedAttempt: (token) =>
@@ -1408,7 +1425,31 @@ export const pendingMultiFactorStoreKV: Effect.Effect<
           return failedAttempts;
         }),
       ),
-    delete: (token) => kv.remove(pendingMultiFactorKey(token), "pendingMultiFactor.delete"),
+    delete: (token) =>
+      Effect.gen(function* () {
+        const existing = yield* read(token, "pendingMultiFactor.delete");
+        yield* kv.remove(pendingMultiFactorKey(token), "pendingMultiFactor.delete");
+        if (Option.isSome(existing)) {
+          yield* kv.indexRemove(
+            pendingMultiFactorUserKey(existing.value.userId),
+            token,
+            "pendingMultiFactor.delete",
+          );
+        }
+      }),
+    deleteByUserId: (userId) =>
+      Effect.gen(function* () {
+        const tokens = yield* kv.readIndex(
+          pendingMultiFactorUserKey(userId),
+          "pendingMultiFactor.deleteByUserId",
+        );
+        yield* Effect.forEach(
+          tokens,
+          (token) => kv.remove(pendingMultiFactorKey(token), "pendingMultiFactor.deleteByUserId"),
+          { concurrency: 1, discard: true },
+        );
+        yield* kv.remove(pendingMultiFactorUserKey(userId), "pendingMultiFactor.deleteByUserId");
+      }),
   } satisfies Omit<typeof PendingMultiFactorStore.Service, "consume">;
   return {
     ...self,
@@ -1417,7 +1458,18 @@ export const pendingMultiFactorStoreKV: Effect.Effect<
         PendingMultiFactorRecord,
         pendingMultiFactorKey(token),
         "pendingMultiFactor.consume",
-      ).pipe(Effect.map(Option.map(withoutAttempts))),
+      ).pipe(
+        Effect.tap((taken) =>
+          Option.isSome(taken)
+            ? kv.indexRemove(
+                pendingMultiFactorUserKey(taken.value.userId),
+                token,
+                "pendingMultiFactor.consume",
+              )
+            : Effect.void,
+        ),
+        Effect.map(Option.map(withoutAttempts)),
+      ),
   } satisfies typeof PendingMultiFactorStore.Service;
 });
 

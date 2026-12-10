@@ -1341,9 +1341,10 @@ const makePending = (userId: string): PendingMultiFactor => ({
  * The `PendingMultiFactorStore` contract: challenges round-trip, a miss is
  * `None`, `recordFailedAttempt` counts each challenge's wrong codes from 1
  * without touching the challenge or another challenge's count, `delete`
- * removes the challenge with its count (a no-op for an unknown token), and
+ * removes the challenge with its count (a no-op for an unknown token),
  * `consume` hands a challenge out once, with its count dropped, to
- * exactly one of concurrent callers.
+ * exactly one of concurrent callers, and `deleteByUserId` removes that user's
+ * challenges only.
  *
  * @since 0.1.0
  * @category suites
@@ -1438,6 +1439,20 @@ export const pendingMultiFactorStoreConformance = <E = never, R = never>(
           );
         }),
     },
+    perUserDeleteCase<
+      PendingMultiFactorStore,
+      typeof PendingMultiFactorStore.Service,
+      PendingMultiFactor,
+      E,
+      R
+    >(PendingMultiFactorStore, {
+      records: "challenge",
+      method: "deleteByUserId",
+      make: makePending,
+      write: (store, pending) => store.create(pending),
+      read: (store, pending) => store.get(pending.token),
+      purge: (store, userId) => store.deleteByUserId(userId),
+    }),
     ...consumeCases<
       PendingMultiFactorStore,
       typeof PendingMultiFactorStore.Service,
@@ -3081,7 +3096,9 @@ const makeEnrolment = (userId: string): MultiFactorRecord => ({
  * id, so `delete(userId)` removes that user's enrolment, and only theirs. And
  * its compare-and-set spends: `useTotpCounter` and `useBackupCode`
  * accept each TOTP step and each backup code once, to exactly one of
- * concurrent callers, and never recreate a record that is gone.
+ * concurrent callers, and never recreate a record that is gone; `confirm`
+ * verifies only an unverified record holding the secret it names, and
+ * `replaceBackupCodes` writes only the codes of a verified one.
  *
  * @since 0.5.0
  * @category suites
@@ -3213,6 +3230,80 @@ export const multiFactorStoreConformance = <E = never, R = never>(
             Option.map(yield* store.get(record.userId), (found) => found.backupCodes),
             [],
           );
+        }),
+    },
+    {
+      name: "confirm verifies only an unverified record that still holds the secret",
+      run: (newUser) =>
+        Effect.gen(function* () {
+          const store = yield* MultiFactorStore;
+          const record = { ...makeEnrolment(yield* newUser()), verified: false };
+          yield* store.upsert(record);
+          yield* expectEqual(
+            "another secret",
+            yield* store.confirm(record.userId, "OTHERSECRET", 7),
+            false,
+          );
+          yield* expectEqual(
+            "confirm",
+            yield* store.confirm(record.userId, record.secret, 7),
+            true,
+          );
+          yield* expectEqual(
+            "the record",
+            Option.map(yield* store.get(record.userId), (found) => [
+              found.verified,
+              found.lastUsedCounter,
+              found.backupCodes,
+            ]),
+            [true, 7, record.backupCodes],
+          );
+          yield* expectEqual(
+            "again, once verified",
+            yield* store.confirm(record.userId, record.secret, 3),
+            false,
+          );
+          yield* expectEqual(
+            "the counter after the refused confirm",
+            Option.map(yield* store.get(record.userId), (found) => found.lastUsedCounter),
+            7,
+          );
+          const absent = yield* newUser();
+          yield* expectEqual("no record", yield* store.confirm(absent, record.secret, 1), false);
+          yield* expectEqual("no record recreated", yield* store.get(absent), null);
+        }),
+    },
+    {
+      name: "replaceBackupCodes writes only the codes, and only of a verified record",
+      run: (newUser) =>
+        Effect.gen(function* () {
+          const store = yield* MultiFactorStore;
+          const record = { ...makeEnrolment(yield* newUser()), lastUsedCounter: 5 };
+          yield* store.upsert(record);
+          const fresh = [digest(), digest(), digest()];
+          yield* expectEqual(
+            "replace",
+            yield* store.replaceBackupCodes(record.userId, fresh),
+            true,
+          );
+          yield* expectEqual(
+            "the record",
+            Option.map(yield* store.get(record.userId), (found) => ({
+              ...found,
+              backupCodes: [...found.backupCodes],
+            })),
+            { ...record, backupCodes: fresh },
+          );
+          const unverified = { ...makeEnrolment(yield* newUser()), verified: false };
+          yield* store.upsert(unverified);
+          yield* expectEqual(
+            "an unverified record",
+            yield* store.replaceBackupCodes(unverified.userId, fresh),
+            false,
+          );
+          const absent = yield* newUser();
+          yield* expectEqual("no record", yield* store.replaceBackupCodes(absent, fresh), false);
+          yield* expectEqual("no record recreated", yield* store.get(absent), null);
         }),
     },
   ]);

@@ -325,6 +325,8 @@ export const schemaStatements: readonly string[] = [
     state TEXT PRIMARY KEY,
     user_id TEXT NOT NULL
   )`,
+  // `PendingMultiFactorStore.deleteByUserId`, which each new challenge runs.
+  `CREATE INDEX IF NOT EXISTS auth_pending_multi_factor_user_idx ON auth_pending_multi_factor (user_id)`,
 ];
 
 const CREATE_TABLE = /create\s+table\s+if\s+not\s+exists\s+(\w+)/i;

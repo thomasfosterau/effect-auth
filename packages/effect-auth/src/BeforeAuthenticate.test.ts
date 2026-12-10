@@ -228,6 +228,7 @@ describe("lockout clears only when a session is issued", () => {
   });
 
   it("keeps counting across correct passwords that only earn a challenge", async () => {
+    // Four attempts allowed: the enrolment's password check counts too.
     const outcome = await Effect.runPromise(
       Effect.gen(function* () {
         yield* enrolAda();
@@ -236,7 +237,7 @@ describe("lockout clears only when a session is issued", () => {
         yield* challenge();
         const emailPassword = yield* EmailPasswordService;
         return yield* Effect.flip(emailPassword.signIn({ email, password }));
-      }).pipe(Effect.provide(services(lockout({ maxAttempts: 3 })))),
+      }).pipe(Effect.provide(services(lockout({ maxAttempts: 4 })))),
     );
     expect(outcome).toBeInstanceOf(Errors.AccountLockedError);
   });

@@ -420,6 +420,20 @@ export const memoryMultiFactorStore = (
       });
       return true;
     }),
+  confirm: (userId, secret, counter) =>
+    Effect.sync(() => {
+      const record = Option.getOrNull(MutableHashMap.get(records, userId));
+      if (record === null || record.verified || record.secret !== secret) return false;
+      MutableHashMap.set(records, userId, { ...record, verified: true, lastUsedCounter: counter });
+      return true;
+    }),
+  replaceBackupCodes: (userId, codeHashes) =>
+    Effect.sync(() => {
+      const record = Option.getOrNull(MutableHashMap.get(records, userId));
+      if (record === null || !record.verified) return false;
+      MutableHashMap.set(records, userId, { ...record, backupCodes: [...codeHashes] });
+      return true;
+    }),
 });
 
 /**

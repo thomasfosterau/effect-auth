@@ -2648,9 +2648,12 @@ export const accountDeletionsGroupLayer = (
 
 /**
  * A multi-factor change the caller's password guards: a wrong password is a
- * `400`, a hashing or store fault a `500`.
+ * `400`, a hashing or store fault a `500`, and a refusal from the
+ * `beforeAuthenticate` plugins (lockout, rate limit, captcha) answers as it
+ * does at sign-in.
  */
 const passwordGuardFailures = {
+  ...hookFailures,
   InvalidCredentialsError: (e: { readonly message: string }) =>
     Effect.fail(new S.BadRequest({ message: e.message })),
   HashingError: internalServerError,
@@ -2708,7 +2711,10 @@ export const multiFactorEnrollmentsGroupLayer = (
             .confirmEnable(resolved.user.id, payload.data.attributes.code)
             .pipe(
               Effect.catchTags({
+                ...hookFailures,
                 MultiFactorError: (e) => Effect.fail(new S.BadRequest({ message: e.message })),
+                MultiFactorAlreadyEnabledError: (e) =>
+                  Effect.fail(new S.BadRequest({ message: e.message })),
                 HashingError: (e) => internalServerError(e),
                 AuthError: (e) => internalServerError(e),
                 ImpersonationForbiddenError: forbiddenFor,

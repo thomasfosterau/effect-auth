@@ -9,7 +9,8 @@ import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
-import { Hooks } from "../Hooks.ts";
+import { type AuthenticateAttempt, Hooks } from "../Hooks.ts";
+import { authenticateGate } from "../testing/AuthenticateGate.ts";
 import { testCryptoContext, testPepper } from "../testing/TestCrypto.ts";
 import { SessionService, make as makeSessionService } from "../SessionService.ts";
 import { SessionStore } from "../SessionStore.ts";
@@ -152,6 +153,15 @@ const pendingMultiFactorStore = {
     Effect.sync(() => {
       MutableHashMap.remove(pendingChallenges, token);
       MutableHashMap.remove(pendingAttempts, token);
+    }),
+
+  deleteByUserId: (userId: string) =>
+    Effect.sync(() => {
+      MutableHashMap.forEach(pendingChallenges, (pending, token) => {
+        if (pending.userId !== userId) return;
+        MutableHashMap.remove(pendingChallenges, token);
+        MutableHashMap.remove(pendingAttempts, token);
+      });
     }),
 };
 
@@ -1071,5 +1081,141 @@ describe("MultiFactorService with TOTP secret encryption", () => {
 
     expect(result.userId).toBe("user-enc-4");
     expect(MutableHashMap.size(sessions)).toBe(1);
+  });
+});
+
+/** Run `program` with a fresh service over the shared stores, with `hooks`. */
+const run = async <A, E>(
+  program: (service: typeof MultiFactor.MultiFactorService.Service) => Effect.Effect<A, E>,
+  hooks = Hooks.Default,
+) => {
+  const testContext = await makeTestContext();
+  return Effect.runPromise(
+    Effect.provide(
+      Effect.flatMap(MultiFactor.make({ issuer: "TestApp" }), program),
+      testContext,
+    ).pipe(Effect.provide(hooks)),
+  );
+};
+
+/** The outcome of a call: its error's tag, or "ok". */
+const outcome = <A, E extends { readonly _tag: string }>(effect: Effect.Effect<A, E>) =>
+  Effect.match(effect, { onSuccess: () => "ok", onFailure: (error) => error._tag });
+
+/** A right code for the time step after the current one, which confirming did not spend. */
+const nextCode = (secret: string) =>
+  Effect.flatMap(Clock.currentTimeMillis, (now) =>
+    generateHotp(secret, Math.floor(now / 30_000) + 1),
+  );
+
+/** Enrol and confirm `userId`, answering the plaintext secret and backup codes. */
+const enrol = (service: typeof MultiFactor.MultiFactorService.Service, userId: string) =>
+  Effect.gen(function* () {
+    const enabled = yield* service.enable(userId, "correct-password");
+    yield* service.confirmEnable(userId, yield* generateTotp(enabled.secret));
+    return enabled;
+  });
+
+describe("MultiFactorService enrolment and re-authentication", () => {
+  beforeEach(() => {
+    MutableHashMap.clear(users);
+    MutableHashMap.clear(identifiers);
+    MutableHashMap.clear(passwordHashes);
+    MutableHashMap.clear(multiFactorRecords);
+    MutableHashMap.clear(pendingChallenges);
+    MutableHashMap.clear(pendingAttempts);
+    MutableHashMap.clear(sessions);
+  });
+
+  it("keeps only the newest pending challenge redeemable", async () => {
+    await seedUser("mfa-4", "mfa-4@example.com", "correct-password");
+    const outcomes = await run((service) =>
+      Effect.gen(function* () {
+        const { secret } = yield* enrol(service, "mfa-4");
+        const older = yield* service.beginChallenge("mfa-4");
+        const newer = yield* service.beginChallenge("mfa-4");
+        const code = yield* nextCode(secret);
+        return [
+          yield* outcome(service.verifyTotp(older.token, code)),
+          yield* outcome(service.verifyTotp(newer.token, code)),
+        ];
+      }),
+    );
+    expect(outcomes).toEqual(["MultiFactorError", "ok"]);
+  });
+
+  it("refuses confirmEnable on a verified enrolment, without reopening its time step", async () => {
+    await seedUser("mfa-5", "mfa-5@example.com", "correct-password");
+    const outcomes = await run((service) =>
+      Effect.gen(function* () {
+        const { secret } = yield* enrol(service, "mfa-5");
+        const before = Option.map(
+          MutableHashMap.get(multiFactorRecords, "mfa-5"),
+          (record) => record.lastUsedCounter,
+        );
+        const again = yield* outcome(service.confirmEnable("mfa-5", yield* generateTotp(secret)));
+        const wrong = yield* outcome(service.confirmEnable("mfa-5", "000000"));
+        const after = Option.map(
+          MutableHashMap.get(multiFactorRecords, "mfa-5"),
+          (record) => record.lastUsedCounter,
+        );
+        return { again, wrong, before, after };
+      }),
+    );
+    expect(outcomes.again).toBe("MultiFactorAlreadyEnabledError");
+    expect(outcomes.wrong).toBe("MultiFactorAlreadyEnabledError");
+    expect(outcomes.after).toEqual(outcomes.before);
+  });
+
+  it("gates every confirmEnable code on beforeAuthenticate", async () => {
+    await seedUser("mfa-6", "mfa-6@example.com", "correct-password");
+    const seen: Array<AuthenticateAttempt> = [];
+    const outcomes = await run(
+      (service) =>
+        Effect.gen(function* () {
+          const { secret } = yield* service.enable("mfa-6", "correct-password");
+          const wrong = yield* Effect.forEach(
+            Arr.makeBy(2, () => undefined),
+            () => outcome(service.confirmEnable("mfa-6", "000000")),
+            { concurrency: 1 },
+          );
+          const right = yield* outcome(service.confirmEnable("mfa-6", yield* generateTotp(secret)));
+          return { wrong, right, enabled: yield* service.isEnabled("mfa-6") };
+        }),
+      authenticateGate(seen, false),
+    );
+    expect(outcomes.wrong).toEqual(Arr.makeBy(2, () => "MultiFactorError"));
+    expect(outcomes.right).toBe("ok");
+    expect(outcomes.enabled).toBe(true);
+    // The enable's password check, then each of the three codes.
+    expect(seen.map((attempt) => attempt.method)).toEqual([
+      "email-password",
+      ...Arr.makeBy(3, () => "second-factor"),
+    ]);
+  });
+
+  it("gates every password re-authentication on beforeAuthenticate, before comparing", async () => {
+    await seedUser("mfa-7", "mfa-7@example.com", "correct-password");
+    const seen: Array<AuthenticateAttempt> = [];
+    const outcomes = await run(
+      (service) =>
+        Effect.all(
+          [
+            outcome(service.enable("mfa-7", "wrong-password")),
+            outcome(service.regenerateBackupCodes("mfa-7", "wrong-password")),
+            outcome(service.disable("mfa-7", "wrong-password")),
+          ],
+          { concurrency: 1 },
+        ),
+      authenticateGate(seen, true),
+    );
+    expect(outcomes).toEqual(["RateLimitError", "RateLimitError", "RateLimitError"]);
+    expect(seen).toEqual(
+      Arr.makeBy(3, () => ({
+        method: "email-password",
+        identifier: { type: "user", value: "mfa-7" },
+        userId: "mfa-7",
+      })),
+    );
   });
 });

@@ -17,6 +17,7 @@ import {
   memoryRateLimitStore,
   memorySessionStore,
   memoryUserUpdates,
+  memoryMultiFactorStore,
 } from "../../testing/MemoryStores.ts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -274,38 +275,7 @@ export const makeServerFixture = (options: ServerFixtureOptions = {}) => {
   };
 
   const multiFactorRecords = MutableHashMap.empty<string, Auth.MultiFactor.MultiFactorRecord>();
-  const multiFactorStore: typeof Auth.MultiFactor.MultiFactorStore.Service = {
-    get: (userId) => Effect.sync(() => MutableHashMap.get(multiFactorRecords, userId)),
-    upsert: (record) =>
-      Effect.sync(() => (MutableHashMap.set(multiFactorRecords, record.userId, record), record)),
-    delete: (userId) => Effect.sync(() => void MutableHashMap.remove(multiFactorRecords, userId)),
-    useTotpCounter: (userId, counter) =>
-      Effect.sync(() => {
-        const found = MutableHashMap.get(multiFactorRecords, userId);
-        if (Option.isNone(found) || !found.value.verified) return false;
-        const record = found.value;
-        if (record.lastUsedCounter !== undefined && record.lastUsedCounter >= counter) return false;
-        MutableHashMap.set(multiFactorRecords, userId, { ...record, lastUsedCounter: counter });
-        return true;
-      }),
-    useBackupCode: (userId, codeHash) =>
-      Effect.sync(() => {
-        const found = MutableHashMap.get(multiFactorRecords, userId);
-        if (
-          Option.isNone(found) ||
-          !found.value.verified ||
-          !found.value.backupCodes.includes(codeHash)
-        ) {
-          return false;
-        }
-        const record = found.value;
-        MutableHashMap.set(multiFactorRecords, userId, {
-          ...record,
-          backupCodes: record.backupCodes.filter((code) => code !== codeHash),
-        });
-        return true;
-      }),
-  };
+  const multiFactorStore = memoryMultiFactorStore(multiFactorRecords);
 
   const pendingMultiFactors = MutableHashMap.empty<string, Auth.MultiFactor.PendingMultiFactor>();
   const pendingMultiFactorAttempts = MutableHashMap.empty<string, number>();
@@ -329,6 +299,14 @@ export const makeServerFixture = (options: ServerFixtureOptions = {}) => {
       Effect.sync(() => {
         MutableHashMap.remove(pendingMultiFactors, token);
         MutableHashMap.remove(pendingMultiFactorAttempts, token);
+      }),
+    deleteByUserId: (userId) =>
+      Effect.sync(() => {
+        MutableHashMap.forEach(pendingMultiFactors, (pending, token) => {
+          if (pending.userId !== userId) return;
+          MutableHashMap.remove(pendingMultiFactors, token);
+          MutableHashMap.remove(pendingMultiFactorAttempts, token);
+        });
       }),
   };
 

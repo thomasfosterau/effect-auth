@@ -555,6 +555,14 @@ const makeFixture = (
         MutableHashMap.remove(pendingMultiFactors, token);
         MutableHashMap.remove(pendingMultiFactorAttempts, token);
       }),
+    deleteByUserId: (userId) =>
+      Effect.sync(() => {
+        MutableHashMap.forEach(pendingMultiFactors, (pending, token) => {
+          if (pending.userId !== userId) return;
+          MutableHashMap.remove(pendingMultiFactors, token);
+          MutableHashMap.remove(pendingMultiFactorAttempts, token);
+        });
+      }),
   };
 
   const accountTokens = MutableHashMap.empty<string, AccountToken>();

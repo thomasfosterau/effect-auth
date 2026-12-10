@@ -617,6 +617,13 @@ const accountErrors = [
 ];
 
 /**
+ * The errors of an account change guarded by the password or a code, which
+ * the per-endpoint limit and the `beforeAuthenticate` plugins can refuse too:
+ * `429` for a rate limit, `403` for a locked account.
+ */
+const reauthenticatedErrors = [...accountErrors, E.TooManyRequests.wire];
+
+/**
  * `email-changes`: move the account to a new address, proved by a link sent
  * there.
  *
@@ -696,21 +703,21 @@ export const multiFactorEnrollmentsGroup = Group.make(
   HttpApiEndpoint.post("create", "/multi-factor-enrollments", {
     payload: jsonApiPayload(MultiFactorEnrollmentDocument),
     success: MediaType.asJsonApi(EnrolledDocument, 201),
-    error: accountErrors,
+    error: reauthenticatedErrors,
   })
     .middleware(Middleware.ContentNegotiation)
     .middleware(Middleware.SchemaErrors),
   HttpApiEndpoint.patch("confirm", "/multi-factor-enrollments/current", {
     payload: jsonApiPayload(MultiFactorConfirmationDocument),
     success: MediaType.asJsonApi(Document.DataDocument(R.MultiFactorEnrollment), 200),
-    error: accountErrors,
+    error: reauthenticatedErrors,
   })
     .middleware(Middleware.ContentNegotiation)
     .middleware(Middleware.SchemaErrors),
   HttpApiEndpoint.delete("remove", "/multi-factor-enrollments/current", {
     payload: jsonApiPayload(MultiFactorRemovalDocument),
     success: HttpApiSchema.NoContent,
-    error: accountErrors,
+    error: reauthenticatedErrors,
   })
     .middleware(Middleware.ContentNegotiation)
     .middleware(Middleware.SchemaErrors),
@@ -726,7 +733,7 @@ export const backupCodeSetsGroup = Group.make(
   HttpApiEndpoint.post("create", "/backup-code-sets", {
     payload: jsonApiPayload(BackupCodeSetDocument),
     success: MediaType.asJsonApi(BackupCodesDocument, 201),
-    error: accountErrors,
+    error: reauthenticatedErrors,
   })
     .middleware(Middleware.ContentNegotiation)
     .middleware(Middleware.SchemaErrors),

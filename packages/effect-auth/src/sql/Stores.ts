@@ -1966,6 +1966,26 @@ export const makeMultiFactorStore: Effect.Effect<
         );
       return attempt(backupCodeRetries);
     },
+    // One compare-and-set: only the unverified enrolment the code was
+    // checked against.
+    confirm: (userId, secret, counter) =>
+      firstRow(
+        "multiFactor.confirm",
+        sql<{
+          user_id: string;
+        }>`UPDATE auth_multi_factor SET verified = 1, last_used_counter = ${counter}
+            WHERE user_id = ${userId} AND verified = 0 AND secret = ${secret}
+            RETURNING user_id`,
+      ).pipe(Effect.map(Option.isSome)),
+    replaceBackupCodes: (userId, codeHashes) =>
+      firstRow(
+        "multiFactor.replaceBackupCodes",
+        sql<{
+          user_id: string;
+        }>`UPDATE auth_multi_factor SET backup_codes = ${encodeStringList(codeHashes)}
+            WHERE user_id = ${userId} AND verified = 1
+            RETURNING user_id`,
+      ).pipe(Effect.map(Option.isSome)),
   } satisfies typeof Auth.MultiFactor.MultiFactorStore.Service;
 });
 
@@ -2039,6 +2059,29 @@ export const makePendingMultiFactorStore: Effect.Effect<
             asVoid(
               "pendingMultiFactor.consume",
               sql`DELETE FROM auth_pending_multi_factor_attempts WHERE token = ${token}`,
+            ),
+        ),
+      ),
+    // The challenges go first, as in `delete`.
+    deleteByUserId: (userId) =>
+      tx(
+        "pendingMultiFactor.deleteByUserId",
+        Effect.flatMap(
+          allRows(
+            "pendingMultiFactor.deleteByUserId",
+            sql<{
+              token: string;
+            }>`DELETE FROM auth_pending_multi_factor WHERE user_id = ${userId} RETURNING token`,
+          ),
+          (rows) =>
+            Effect.forEach(
+              rows,
+              (row) =>
+                asVoid(
+                  "pendingMultiFactor.deleteByUserId",
+                  sql`DELETE FROM auth_pending_multi_factor_attempts WHERE token = ${row.token}`,
+                ),
+              { concurrency: 1, discard: true },
             ),
         ),
       ),
