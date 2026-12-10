@@ -177,7 +177,7 @@ export type CredentialKind =
   | "session-cookie"
   /** The signed session-data cache cookie. */
   | "session-cache-cookie"
-  /** `Authorization: Bearer <token>` or `Authorization: Token <token>`. */
+  /** `Authorization: Bearer <token>`, `Token <token>` or `DPoP <token>`. */
   | "bearer"
   /** A machine API key header. */
   | "api-key";
@@ -219,9 +219,11 @@ const bearerToken = (source: CredentialSource): string | undefined => {
   if (space === -1) return undefined;
   const scheme = auth.slice(0, space);
   const value = auth.slice(space + 1).trim();
-  // Matches the middleware's own read: `Bearer` and `Token` both carry a
-  // session token in effect-auth.
-  return (scheme === "Bearer" || scheme === "Token") && value !== "" ? value : undefined;
+  // Matches the middleware's own read: `Bearer`, `Token` and `DPoP` (a
+  // DPoP-bound session, RFC 9449 §7.1) all carry a session token.
+  return (scheme === "Bearer" || scheme === "Token" || scheme === "DPoP") && value !== ""
+    ? value
+    : undefined;
 };
 
 /**

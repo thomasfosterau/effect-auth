@@ -22,6 +22,7 @@ import {
   sessionCredentialClass,
 } from "./Types.ts";
 import { SessionService } from "./SessionService.ts";
+import { PresentedDpopKey } from "./SessionBinding.ts";
 import type { HookError } from "./Hooks.ts";
 import { tokenHasher } from "./TokenHash.ts";
 import { randomBase64UrlToken } from "./RandomToken.ts";
@@ -676,7 +677,17 @@ const make = (
           [CREDENTIAL_CLASS_ATTRIBUTE]: "machine",
           [DEVICE_GRANT_ATTRIBUTE]: { clientId: grant.clientId, scopes: [...grant.scopes] },
         });
-        const { user } = yield* sessionManager.validateSession(token);
+        // The session was just bound to this request's proof key, if any, so
+        // reading it back presents that key for this session.
+        const { user } = yield* sessionManager.validateSession(token).pipe(
+          Effect.provideService(
+            PresentedDpopKey,
+            Option.map(yield* PresentedDpopKey, (key) => ({
+              ...key,
+              sessionId: Option.some(session.id),
+            })),
+          ),
+        );
 
         return { user, session, token, grant };
       }),

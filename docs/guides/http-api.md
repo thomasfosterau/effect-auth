@@ -51,6 +51,27 @@ const { handler } = Http.make({
 
 A key the list doesn't name is dropped without an error, so a client that sends one still signs up, and the answer doesn't tell a caller which keys the server guards; the user in a `201` shows what was kept. Naming a server-only, ban or SCIM key here has no effect. The kept attributes may take at most `Http.SIGN_UP_ATTRIBUTES_MAX_BYTES` (4096) bytes as UTF-8 JSON; a larger bag is refused with `400`. Dropped keys don't count, and the whole request body stays under `maxBodySize` (default 64 KiB). `groupLayers(cookie, multiSession, signUpAttributes)` takes the same list when you compose the contract yourself.
 
+## Sessions bound to a client key (DPoP)
+
+A bearer session token works for whoever holds it. A native client that keeps its token in `set-auth-token` mode, or a device that polled `/device/token`, can instead bind its session to a key it holds ([RFC 9449](https://www.rfc-editor.org/rfc/rfc9449)), so a stolen token is useless without the key. It is off by default. Turn it on with `sessionDpop`, and give `services` an `OidcJwtReplayStore` to spend each proof's `jti`; without one, `make` throws `SessionConfigError`:
+
+```typescript
+const { handler } = Http.make({
+  services: Layer.merge(
+    services,
+    Layer.succeed(
+      Auth.OidcProvider.OidcJwtReplayStore,
+      Auth.OidcProvider.memoryOidcJwtReplayStore(),
+    ),
+  ),
+  sessionDpop: true,
+});
+```
+
+A sign-in (`POST /sessions`, `POST /users`) or device-token request that carries a `DPoP` header gets a session bound to that proof's key, and the device grant answers `token_type: "DPoP"`. From then on the token works only as `Authorization: DPoP <token>`, with a fresh proof by the same key whose `ath` covers the token. A `Bearer` presentation, the session cookie, another key, a missing proof and a replayed proof are all refused with `401` and `WWW-Authenticate: DPoP error="invalid_dpop_proof"`. The session cookie cache never holds a bound session. A request without a proof gets an ordinary bearer session, so browsers are unaffected.
+
+A proof's `htu` names the URL the client called. Behind a proxy that rewrites the origin, set the public one with `sessionDpop: { origin: "https://auth.example.com" }`. The in-memory replay store is good for one process only: behind several, use a shared store. A host that serves the HTTP groups without `Http.make` checks proofs with `SessionBinding.verifyDpopProof` and provides `SessionBinding.PresentedDpopKey` itself.
+
 ## HTTP endpoint reference
 
 The included HTTP API speaks [JSON:API](https://jsonapi.org/) through `@thomasfosterau/effect-jsonapi`, an optional peer that only the `./http` subpath needs. Every endpoint is one of two tiers ([ADR-0024](https://github.com/thomasfosterau/effect-auth/blob/trunk/docs/adr/0024-json-api-http-tier.md)): a JSON:API resource operation, or an endpoint whose wire format another specification fixes. The paths below are relative to the mount prefix (`/api/auth` by default). Upgrading from routes that are gone: the [migration guide](https://github.com/thomasfosterau/effect-auth/blob/trunk/docs/guides/jsonapi-migration.md) maps every old endpoint to its replacement.

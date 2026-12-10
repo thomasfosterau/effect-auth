@@ -10,10 +10,12 @@ import * as R from "effect/Record";
 import type * as Types from "./Types.ts";
 import {
   CLIENT_CONTEXT_ATTRIBUTE,
+  DPOP_JKT_ATTRIBUTE,
   IMPERSONATOR_SESSION_ATTRIBUTE,
   SESSION_ISSUANCE_ATTRIBUTES,
 } from "./Types.ts";
 import { CurrentClientRequest, summarizer } from "./ClientContext.ts";
+import { PresentedDpopKey, requirePresentedKey } from "./SessionBinding.ts";
 import * as Errors from "./Errors.ts";
 import { Hooks, type HookError } from "./Hooks.ts";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
@@ -123,10 +125,19 @@ export const make = (
             // Where the session was issued from, coarsely; never a raw
             // address or a full user agent (`ClientContext`).
             const client = yield* summarizeClient(yield* CurrentClientRequest);
-            const attributes: Types.Attributes = Option.match(client, {
-              onNone: () => args.attributes ?? {},
-              onSome: (context) => ({ ...args.attributes, [CLIENT_CONTEXT_ATTRIBUTE]: context }),
-            });
+            // A request that proved a DPoP key binds what it is issued to it.
+            const presentedKey = yield* PresentedDpopKey;
+            const attributes: Types.Attributes = {
+              ...args.attributes,
+              ...Option.match(client, {
+                onNone: () => ({}),
+                onSome: (context) => ({ [CLIENT_CONTEXT_ATTRIBUTE]: context }),
+              }),
+              ...Option.match(presentedKey, {
+                onNone: () => ({}),
+                onSome: (key) => ({ [DPOP_JKT_ATTRIBUTE]: key.thumbprint }),
+              }),
+            };
             const expiresAt = DateTime.toDateUtc(
               DateTime.mapEpochMillis(nowUtc, (millis) =>
                 capAt(
@@ -170,6 +181,8 @@ export const make = (
             });
           }
           const session = foundSession.value;
+          // A DPoP-bound session answers only a proof by its key.
+          yield* requirePresentedKey(session);
 
           // Check if session is expired
           const nowUtc = yield* DateTime.now;

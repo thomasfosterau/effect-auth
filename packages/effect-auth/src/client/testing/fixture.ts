@@ -101,7 +101,24 @@ export interface ServerFixtureOptions {
   readonly hooks?: Layer.Layer<Auth.Hooks.Hooks>;
   /** Where a request's country comes from (`Http.make`'s `clientGeo`). */
   readonly clientGeo?: Auth.ClientContext.ClientGeo;
+  /**
+   * `Http.make`'s `sessionDpop`, with an in-memory `OidcJwtReplayStore` to
+   * spend each proof's `jti`.
+   */
+  readonly sessionDpop?: Http.AuthWebHandlerOptions["sessionDpop"];
 }
+
+/** The replay store `sessionDpop` needs, when the fixture is asked for it. */
+const sessionDpopLayer = (options: ServerFixtureOptions) =>
+  options.sessionDpop === undefined
+    ? Layer.empty
+    : Layer.succeed(
+        Auth.OidcProvider.OidcJwtReplayStore,
+        Auth.OidcProvider.memoryOidcJwtReplayStore(),
+      );
+
+const sessionDpopOptions = (options: ServerFixtureOptions) =>
+  options.sessionDpop === undefined ? {} : { sessionDpop: options.sessionDpop };
 
 export const makeServerFixture = (options: ServerFixtureOptions = {}) => {
   const usersById = MutableHashMap.empty<string, Auth.Types.User>();
@@ -549,6 +566,7 @@ export const makeServerFixture = (options: ServerFixtureOptions = {}) => {
     options.organization === true ? organizationLayer : Layer.empty,
     options.apiKeys === true ? apiKeyLayer : Layer.empty,
     options.layer ?? Layer.empty,
+    sessionDpopLayer(options),
   ).pipe(Layer.provide(Layer.merge(rateLimitStoreLayer, testRootSecretLayer)));
 
   // The fixture runs one in-process client, with no client address, so the
@@ -564,6 +582,7 @@ export const makeServerFixture = (options: ServerFixtureOptions = {}) => {
       apiKeyClientAttributes: options.apiKeyClientAttributes,
     }),
     ...(options.clientGeo !== undefined && { clientGeo: options.clientGeo }),
+    ...sessionDpopOptions(options),
   });
 
   /**

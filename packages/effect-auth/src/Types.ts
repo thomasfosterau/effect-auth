@@ -153,11 +153,20 @@ export const IMPERSONATION_EXPIRES_AT_ATTRIBUTE = "impersonationExpiresAt";
 export const IMPERSONATOR_SESSION_ATTRIBUTE = "impersonatorSessionId";
 
 /**
+ * The session attribute holding the RFC 7638 SHA-256 thumbprint (base64url)
+ * of the key the session is bound to (RFC 9449 DPoP). `SessionService`
+ * stamps it when the issuing request carried a DPoP proof
+ * (`SessionBinding.PresentedDpopKey`), and then validates the session only
+ * for a request whose proof is by that key.
+ */
+export const DPOP_JKT_ATTRIBUTE = "dpopJkt";
+
+/**
  * The session attributes fixed when the session is issued, which
  * `SessionService.setSessionAttributes` keeps whatever it is given: the
  * credential class, the device grant, the impersonation marks, the last
- * proof of identity (`Reauthentication`) and where it was issued from
- * (`ClientContext`).
+ * proof of identity (`Reauthentication`), where it was issued from
+ * (`ClientContext`) and the DPoP key binding.
  */
 export const SESSION_ISSUANCE_ATTRIBUTES: ReadonlyArray<string> = [
   AUTHENTICATED_AT_ATTRIBUTE,
@@ -165,6 +174,7 @@ export const SESSION_ISSUANCE_ATTRIBUTES: ReadonlyArray<string> = [
   CLIENT_CONTEXT_ATTRIBUTE,
   CREDENTIAL_CLASS_ATTRIBUTE,
   DEVICE_GRANT_ATTRIBUTE,
+  DPOP_JKT_ATTRIBUTE,
   IMPERSONATED_BY_ATTRIBUTE,
   IMPERSONATION_EXPIRES_AT_ATTRIBUTE,
   IMPERSONATOR_SESSION_ATTRIBUTE,
