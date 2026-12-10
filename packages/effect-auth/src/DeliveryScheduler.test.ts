@@ -144,3 +144,38 @@ describe("DeliveryScheduler.forkDetach", () => {
     expect(sent).toBe(true);
   });
 });
+
+describe("DeliveryScheduler.layer", () => {
+  it("returns before the send runs, and closing the layer awaits the send", async () => {
+    let sent = false;
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const detached = yield* makeDetachedSend;
+        yield* detached(
+          "password-reset",
+          Effect.sleep("20 millis").pipe(Effect.andThen(Effect.sync(() => void (sent = true)))),
+        );
+        expect(sent).toBe(false);
+      }).pipe(Effect.provide(DeliveryScheduler.layer())),
+    );
+
+    expect(sent).toBe(true);
+  });
+
+  it("interrupts a send still running when the shutdown timeout passes", async () => {
+    let interrupted = false;
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const detached = yield* makeDetachedSend;
+        yield* detached(
+          "magic-link",
+          Effect.never.pipe(Effect.onInterrupt(() => Effect.sync(() => void (interrupted = true)))),
+        );
+      }).pipe(Effect.provide(DeliveryScheduler.layer({ shutdownTimeout: "10 millis" }))),
+    );
+
+    expect(interrupted).toBe(true);
+  });
+});
