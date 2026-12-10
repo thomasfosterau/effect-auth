@@ -149,6 +149,7 @@ import {
 import type * as Errors from "../Errors.ts";
 import {
   ClientAddressConfigError,
+  ErrorCode,
   RateLimiterConfigError,
   ServicesBuildPendingError,
   SignUpAttributesConfigError,
@@ -4065,9 +4066,12 @@ export const apiKeysGroupLayer = (config?: CookieConfig, multiSession?: MultiSes
         Effect.gen(function* () {
           const resolved = yield* requireSession(request, cfg);
           // A machine-issued session mints a key only when its device grant
-          // carries the API-key scope the user approved.
+          // carries the API-key scope the user approved; a browser session
+          // only within minutes of its sign-in, so a stolen or long-lived
+          // session cannot turn itself into a key that never expires.
           if (!mayCreateApiKey(resolved.session)) {
             yield* requireInteractiveCredential(resolved.session);
+            yield* requireRecentSignIn(resolved.session, "Sign in again to create an API key");
           }
           yield* refuseWhileImpersonating(resolved.session);
           yield* refuseOperatorAttributes(payload.data.attributes);
@@ -5430,6 +5434,19 @@ const requireSession = (
   S.Unauthorized | S.InternalServerError,
   SessionService | Hooks | HttpServerRequest.HttpServerRequest
 > => resolveSession(request, cfg).pipe(Effect.map((r) => r.resolved));
+
+/** How recent a sign-in must be for an operation that mints a standing credential. */
+const REAUTHENTICATION_MAX_AGE_MS = 5 * 60 * 1000;
+
+const requireRecentSignIn = (
+  session: Types.Session,
+  message: string,
+): Effect.Effect<void, S.Forbidden> =>
+  Effect.flatMap(Clock.currentTimeMillis, (now) =>
+    now - session.createdAt.getTime() <= REAUTHENTICATION_MAX_AGE_MS
+      ? Effect.void
+      : Effect.fail(new S.Forbidden({ message, code: ErrorCode.REAUTHENTICATION_REQUIRED })),
+  );
 
 /**
  * Fail with `Forbidden` unless the caller's session is `"interactive"`: the

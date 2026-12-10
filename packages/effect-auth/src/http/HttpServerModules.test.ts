@@ -114,7 +114,11 @@ const makeFixture = (
     return user;
   };
 
-  const makeSession = (userId: string, attributes: Types.Attributes = {}): string => {
+  const makeSession = (
+    userId: string,
+    attributes: Types.Attributes = {},
+    signedInMinutesAgo = 0,
+  ): string => {
     const rawToken = Buffer.from(globalThis.crypto.getRandomValues(new Uint8Array(16))).toString(
       "hex",
     );
@@ -124,7 +128,9 @@ const makeFixture = (
       id: tokenHash,
       userId,
       expiresAt: DateTime.toDateUtc(DateTime.add(DateTime.nowUnsafe(), { milliseconds: HOUR })),
-      createdAt: now,
+      createdAt: DateTime.toDateUtc(
+        DateTime.subtract(DateTime.nowUnsafe(), { minutes: signedInMinutesAgo }),
+      ),
       lastActivityAt: now,
       attributes,
     });
@@ -2265,6 +2271,18 @@ describe("HTTP api-key endpoints", () => {
       ),
     );
     expect(allowed.status).toBe(200);
+  });
+
+  it("mints a key only within minutes of the session's sign-in", async () => {
+    const fx = makeFixture();
+    fx.seedUser("u", "u@test.com");
+    const stale = fx.makeSession("u", {}, 30);
+
+    const refused = await fx.handler(apiReq("POST", "/api-keys", createKey, stale));
+    expect(refused.status).toBe(403);
+    expect(
+      (await fx.handler(apiReq("POST", "/api-keys", createKey, fx.makeSession("u")))).status,
+    ).toBe(201);
   });
 
   it("lets a device session whose grant carries the API-key scope create a key, never widen one", async () => {

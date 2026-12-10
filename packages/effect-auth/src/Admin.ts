@@ -28,7 +28,7 @@ import * as PlatformCrypto from "./PlatformCrypto.ts";
 import { SessionService } from "./SessionService.ts";
 import * as Types from "./Types.ts";
 import { BAN_ATTRIBUTES, UserServiceStore } from "./User.ts";
-import { revokeStandingAccess } from "./UserCredentials.ts";
+import { revokeStandingAccess } from "./Eviction.ts";
 import { purgeUser, userPurgeStores } from "./UserPurge.ts";
 import { isBanned } from "./UserStanding.ts";
 import { normalizeEmail, normalizeUsername } from "./Normalize.ts";

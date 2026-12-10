@@ -1433,7 +1433,9 @@ export const CurrentApiKeyDocument = Document.DataDocument(R.ApiKey, {
  * - `POST /api-keys`: mint one; `201` with the key and, in `meta.key`, the
  *   plaintext key, shown this once. Minting needs an interactive session
  *   (the class the session was issued with, whichever header carries its
- *   token): a machine-issued session, such as the device grant's, gets `403`.
+ *   token) signed in within the last five minutes, else `403`
+ *   (`REAUTHENTICATION_REQUIRED`). A machine-issued session gets `403` unless
+ *   its device grant carries `API_KEY_CREATE_SCOPE`.
  * - `PATCH /api-keys/:id`: change its `name`, `enabled`, `expiresAt`,
  *   `permissions`, `metadata`, `remaining` or `rateLimit`; it needs an
  *   interactive session too (`403`).

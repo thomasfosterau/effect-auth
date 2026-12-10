@@ -630,7 +630,7 @@ describe("PasswordResetService", () => {
       expect(proven?.verified).toBe(true);
     });
 
-    it("leaves a verified address's account alone beyond the reset itself", async () => {
+    it("ends the old holder's pending grants on a verified address too", async () => {
       const owner = seedUser("user-reset-owner");
       seedEmailIdentifier(owner.id, "owned@example.com", true);
       seedReset(owner.id, "owned@example.com", "token-owned");
@@ -640,7 +640,7 @@ describe("PasswordResetService", () => {
       const result = await redeem("token-owned", grants);
 
       assert(Result.isSuccess(result));
-      expect(MutableHashMap.size(grants)).toBe(1);
+      expect(MutableHashMap.size(grants)).toBe(0);
     });
 
     it("refuses a link once the account no longer holds the address", async () => {

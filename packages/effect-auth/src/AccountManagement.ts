@@ -31,6 +31,7 @@ import { normalizeEmail } from "./Normalize.ts";
 import * as Identifier from "./Identifier.ts";
 import { definedKeys } from "./DefinedKeys.ts";
 import { lifetime } from "./Lifetime.ts";
+import { evictionStores, revokePendingGrants } from "./Eviction.ts";
 
 import { AccountManagementStore } from "./AccountManagementStore.ts";
 
@@ -194,6 +195,11 @@ export class AccountManagementService extends Context.Service<
      * whose claim finds the address already theirs converges the same way.
      * Either way the new address ends verified.
      *
+     * A confirmed change revokes the user's trusted devices and every pending
+     * grant (reset links, other email-change and deletion tokens, unexchanged
+     * OIDC codes, device grants, one-time tokens), so nothing minted for the
+     * previous address outlives it.
+     *
      * Every identifier store supports it, including one that holds a single
      * email per user (the single-table store in
      * `@thomasfosterau/effect-auth-drizzle`), whose `replace` rewrites that
@@ -292,6 +298,7 @@ const make = (
     const users = yield* UserServiceStore;
     const identifiers = yield* Identifier.IdentifierStore;
     const store = hashedAccountTokens(yield* AccountManagementStore, yield* tokenHasher);
+    const eviction = yield* evictionStores;
     const sessions = yield* SessionService;
     const crypto = yield* SecureRandom.SecureRandom;
     // Optional, so an app that wires no plugins needs no `Hooks` layer.
@@ -540,6 +547,13 @@ const make = (
 
         // Single-use.
         yield* store.delete(token);
+        // A link, code or trusted device minted for the previous address of
+        // record (a reset link, another change or a deletion token, a device
+        // grant) must not outlive the change.
+        yield* revokePendingGrants(eviction, user.id);
+        if (eviction.trustedDevices !== undefined) {
+          yield* eviction.trustedDevices.deleteByUserId(user.id);
+        }
 
         if (revokeSessionsOnEmailChange) {
           yield* sessions.invalidateUserSessions(user.id);

@@ -46,7 +46,8 @@ import {
 import * as PlatformCrypto from "./PlatformCrypto.ts";
 import { SessionService } from "./SessionService.ts";
 import { tokenHasher } from "./TokenHash.ts";
-import { revokeStandingAccess, userCredentialStores } from "./UserCredentials.ts";
+import { revokeStandingAccess } from "./Eviction.ts";
+import { userCredentialStores } from "./UserCredentials.ts";
 import { isScimDeactivated, SCIM_DEACTIVATED_ATTRIBUTE } from "./UserStanding.ts";
 import type * as Types from "./Types.ts";
 import { normalizeEmail } from "./Normalize.ts";

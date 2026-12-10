@@ -29,7 +29,13 @@ import * as Password from "../password/Password.ts";
 import * as Scrypt from "../password/Scrypt.ts";
 import type { Session, User, SessionConfig } from "../Types.ts";
 import { UserService, UserServiceStore } from "../User.ts";
-import { memorySessionStore } from "../testing/MemoryStores.ts";
+import {
+  memoryAccountManagementStore,
+  memoryApiKeyStore,
+  memorySessionStore,
+} from "../testing/MemoryStores.ts";
+import { AccountManagementStore } from "../AccountManagementStore.ts";
+import { ApiKeyStore } from "../ApiKey.ts";
 import type { SessionTouch } from "../SessionStore.ts";
 import { TrustedDeviceStore } from "../TrustedDevice.ts";
 
@@ -409,7 +415,19 @@ describe("EmailPasswordService.changePassword revokes sessions and trusted devic
       delete: () => Effect.void,
       deleteByUserId: (userId) => Effect.sync(() => void revokedDevices.push(userId)),
     };
-    const context = Context.add(await makeTestContext(), TrustedDeviceStore, devices);
+    // Each store records the users whose rows it was asked to delete.
+    const revokedKeys: string[] = [];
+    const revokedTokens: string[] = [];
+    const context = Context.add(await makeTestContext(), TrustedDeviceStore, devices).pipe(
+      Context.add(ApiKeyStore, {
+        ...memoryApiKeyStore(),
+        deleteByUserId: (userId) => Effect.sync(() => void revokedKeys.push(userId)),
+      }),
+      Context.add(AccountManagementStore, {
+        ...memoryAccountManagementStore(),
+        deleteByUserId: (userId) => Effect.sync(() => void revokedTokens.push(userId)),
+      }),
+    );
     const remaining = await Effect.runPromise(
       Effect.gen(function* () {
         const service = yield* EmailPassword.make();
@@ -432,7 +450,7 @@ describe("EmailPasswordService.changePassword revokes sessions and trusted devic
         };
       }).pipe(Effect.provide(context), Effect.provide(Hooks.Default)),
     );
-    return { ...remaining, revokedDevices };
+    return { ...remaining, revokedDevices, revokedKeys, revokedTokens };
   };
 
   it("by default keeps only the current session and revokes every trusted device", async () => {
@@ -445,6 +463,12 @@ describe("EmailPasswordService.changePassword revokes sessions and trusted devic
     const { ids, revokedDevices } = await changeWith(false);
     expect(ids).toHaveLength(2);
     expect(revokedDevices).toEqual([]);
+  });
+
+  it("revokes API keys and pending email-change tokens whatever revokeOtherSessions says", async () => {
+    const { userId, revokedKeys, revokedTokens } = await changeWith(false);
+    expect(revokedKeys).toEqual([userId]);
+    expect(revokedTokens).toEqual([userId]);
   });
 });
 
