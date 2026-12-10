@@ -231,8 +231,21 @@ export const coseAlgorithmES256 = -7;
 export const coseAlgorithmEdDSA = -8;
 /** COSE algorithm identifier for RSASSA-PKCS1-v1_5 w/ SHA-256. */
 export const coseAlgorithmRS256 = -257;
+/** COSE algorithm identifier for ML-DSA-44 (RFC 9964), a post-quantum signature. */
+export const coseAlgorithmMLDSA44 = -48;
+/** COSE algorithm identifier for ML-DSA-65 (RFC 9964), a post-quantum signature. */
+export const coseAlgorithmMLDSA65 = -49;
+/** COSE algorithm identifier for ML-DSA-87 (RFC 9964), a post-quantum signature. */
+export const coseAlgorithmMLDSA87 = -50;
 /** COSE elliptic curve identifier (`crv`) for P-256, the only curve ES256 signs on. */
 export const coseEllipticCurveP256 = 1;
+
+/** The FIPS 204 public key size of each ML-DSA COSE algorithm, in bytes. */
+const ML_DSA_PUBLIC_KEY_BYTES: ReadonlyMap<number, number> = new Map([
+  [coseAlgorithmMLDSA44, 1312],
+  [coseAlgorithmMLDSA65, 1952],
+  [coseAlgorithmMLDSA87, 2592],
+]);
 
 /** COSE key types (`kty`), as their registered integer values. */
 const COSEKeyType = {
@@ -240,6 +253,7 @@ const COSEKeyType = {
   EC2: 2,
   RSA: 3,
   Symmetric: 4,
+  AKP: 7,
 } as const;
 
 /** An EC2 (elliptic curve) COSE public key. */
@@ -261,6 +275,13 @@ export interface COSEOKPPublicKey {
   readonly x: Uint8Array;
 }
 
+/** An AKP (algorithm key pair, RFC 9964) COSE public key: an ML-DSA public key. */
+export interface COSEAKPPublicKey {
+  readonly algorithm: number;
+  /** The raw FIPS 204 public key. */
+  readonly pub: Uint8Array;
+}
+
 /**
  * A COSE_Key map, validated lazily: each accessor checks only the parameters
  * that key type requires and throws otherwise.
@@ -274,7 +295,7 @@ export class COSEPublicKey {
     if (!P.isNumber(value)) {
       throw new CodecError({ message: "Invalid or missing parameter 'kty'" });
     }
-    if (value !== 1 && value !== 2 && value !== 3 && value !== 4 && value !== 5 && value !== 6) {
+    if (value < 1 || value > 7 || !Number.isInteger(value)) {
       throw new CodecError({ message: `Unknown 'kty' value '${value}'` });
     }
     return value;
@@ -351,6 +372,30 @@ export class COSEPublicKey {
       throw new CodecError({ message: "Unexpected parameter 'd'" });
     }
     return { curve, x };
+  }
+
+  /**
+   * Interpret the key as an AKP (ML-DSA) public key: `alg` must name an
+   * ML-DSA algorithm and `pub` (label -1) must be its FIPS 204 size. A key
+   * carrying private material (`priv`, label -2) is refused.
+   */
+  akp(): COSEAKPPublicKey {
+    if (this.type() !== COSEKeyType.AKP) {
+      throw new CodecError({ message: "Expected an algorithm key pair public key" });
+    }
+    const algorithm = this.algorithm();
+    const size = ML_DSA_PUBLIC_KEY_BYTES.get(algorithm);
+    if (size === undefined) {
+      throw new CodecError({ message: `Unsupported AKP algorithm '${algorithm}'` });
+    }
+    const pub = this.decoded.get("-1");
+    if (!(pub instanceof Uint8Array) || pub.byteLength !== size) {
+      throw new CodecError({ message: "Invalid or missing parameter 'pub'" });
+    }
+    if (this.decoded.has("-2")) {
+      throw new CodecError({ message: "Unexpected parameter 'priv'" });
+    }
+    return { algorithm, pub };
   }
 }
 

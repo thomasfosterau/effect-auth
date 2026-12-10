@@ -346,27 +346,70 @@ export const aes256GcmOpen = (
 
 // ---------------------------------------------------------------------------
 // SPKI primitives for WebAuthn. Authenticators produce algorithm-native
-// signature encodings (DER ECDSA, PKCS1-v1.5 RSA, raw EdDSA); ECDSA is
-// converted to the IEEE P1363 `r || s` form WebCrypto verifies.
+// signature encodings (DER ECDSA, PKCS1-v1.5 RSA, raw EdDSA and ML-DSA); ECDSA
+// is converted to the IEEE P1363 `r || s` form WebCrypto verifies.
 // ---------------------------------------------------------------------------
 
-/** The signature algorithms a stored SPKI public key is verified under. */
-export type SpkiAlgorithm = "ES256" | "RS256" | "EdDSA";
+/** The classical signature algorithms, whose public keys have a JWK form. */
+export type ClassicalSpkiAlgorithm = "ES256" | "RS256" | "EdDSA";
 
-const SPKI_ALGORITHMS = {
+/** The ML-DSA (FIPS 204, post-quantum) parameter sets, named as RFC 9964 names them. */
+export type MlDsaAlgorithm = "ML-DSA-44" | "ML-DSA-65" | "ML-DSA-87";
+
+/** The signature algorithms a stored SPKI public key is verified under. */
+export type SpkiAlgorithm = ClassicalSpkiAlgorithm | MlDsaAlgorithm;
+
+const CLASSICAL_SPKI_ALGORITHMS = {
   ES256: Signature.ecdsaP256,
   RS256: Signature.rsaPkcs1v15Sha256,
   EdDSA: Signature.ed25519,
 } as const;
 
+const ML_DSA_ALGORITHMS = {
+  "ML-DSA-44": Signature.mlDsa44,
+  "ML-DSA-65": Signature.mlDsa65,
+  "ML-DSA-87": Signature.mlDsa87,
+} as const;
+
+const SPKI_ALGORITHMS = { ...CLASSICAL_SPKI_ALGORITHMS, ...ML_DSA_ALGORITHMS } as const;
+
 /** Convert a public JWK to SPKI DER, for compact storage. */
 export const jwkToSpkiDer = (
-  algorithm: SpkiAlgorithm,
+  algorithm: ClassicalSpkiAlgorithm,
   jwk: KeyFormat.JsonWebKey,
 ): Effect.Effect<Uint8Array, CryptoError.CryptoError> =>
-  KeyFormat.decodePublic(KeyFormat.jwk, SPKI_ALGORITHMS[algorithm], jwk).pipe(
+  KeyFormat.decodePublic(KeyFormat.jwk, CLASSICAL_SPKI_ALGORITHMS[algorithm], jwk).pipe(
     Effect.flatMap((key) => KeyFormat.encode(KeyFormat.spki, key)),
   );
+
+/**
+ * Convert a raw FIPS 204 ML-DSA public key to SPKI DER, for storage beside the
+ * classical keys. ML-DSA keys have no JWK form in `effect/crypto`.
+ */
+export const mlDsaPublicKeyToSpkiDer = (
+  algorithm: MlDsaAlgorithm,
+  publicKey: Uint8Array,
+): Effect.Effect<Uint8Array, CryptoError.CryptoError> =>
+  Signature.publicKey(ML_DSA_ALGORITHMS[algorithm], publicKey).pipe(
+    Effect.flatMap((key) => KeyFormat.encode(KeyFormat.spki, key)),
+  );
+
+/**
+ * Whether the `Signature` service can sign and verify with `algorithm`: ML-DSA
+ * needs Node 24.7 or later, or Cloudflare Workers with the
+ * `webcrypto_modern_algorithms` compatibility flag. Generates a throwaway key
+ * pair and checks one signature.
+ */
+export const supportsMlDsa = (
+  algorithm: MlDsaAlgorithm,
+): Effect.Effect<boolean, never, Signature.Signature> =>
+  Effect.gen(function* () {
+    const signer = yield* Signature.Signature;
+    const pair = yield* signer.generateKeyPair(ML_DSA_ALGORITHMS[algorithm]);
+    const message = encoder.encode("effect-auth/ml-dsa-probe");
+    const signature = yield* signer.sign(pair.privateKey, message);
+    return yield* signer.verify(pair.publicKey, signature, message);
+  }).pipe(Effect.orElseSucceed(() => false));
 
 /**
  * The DER `INTEGER` at `offset`, as `size` big-endian bytes, and the offset
@@ -417,8 +460,9 @@ export const derToP1363 = (der: Uint8Array, size: number): Uint8Array | undefine
 /**
  * Verify `signature` over `message` against an SPKI DER public key: ES256
  * takes a DER-encoded ECDSA signature (a malformed one verifies `false`),
- * RS256 RSASSA-PKCS1-v1_5 over SHA-256, EdDSA a raw Ed25519 signature. Fails
- * only when the key itself cannot be imported.
+ * RS256 RSASSA-PKCS1-v1_5 over SHA-256, EdDSA a raw Ed25519 signature, and
+ * ML-DSA a raw FIPS 204 signature with an empty context. Fails only when the
+ * key itself cannot be imported, or the runtime lacks the algorithm.
  */
 export const verifySpkiSignature = (
   algorithm: SpkiAlgorithm,
