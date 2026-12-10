@@ -3,6 +3,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as Errors from "./Errors.ts";
 import { normalizeEmail } from "./Normalize.ts";
 import * as DeliveryScheduler from "./DeliveryScheduler.ts";
@@ -18,12 +19,18 @@ import {
   type SignInInput,
   type SignUpInput,
 } from "./email/EmailPassword.ts";
-import { IdentifierStore, lookupIdentifier, type IdentifierType } from "./Identifier.ts";
+import {
+  type Identifier,
+  IdentifierStore,
+  lookupIdentifier,
+  type IdentifierType,
+} from "./Identifier.ts";
 import { UserStore } from "./UserStore.ts";
 import {
   type EmailVerificationResult,
   EmailVerificationService,
 } from "./email/EmailVerification.ts";
+import { EmailOtpService } from "./email/EmailOtp.ts";
 import { SessionService } from "./SessionService.ts";
 import { firstProofServices, proveAddress } from "./FirstProof.ts";
 import {
@@ -50,6 +57,15 @@ export interface AuthLifecycleConfig {
   readonly sendOnSignUp?: boolean;
   readonly sendOnSignIn?: boolean;
   readonly autoSignInAfterVerification?: boolean;
+  /**
+   * How an address is verified: `"link"` (the default) sends a single-use
+   * link through `EmailVerificationService`, redeemed with `verifyEmail`;
+   * `"code"` sends a one-time code through `EmailOtpService` (purpose
+   * `"email-verification"`), redeemed with `verifyEmailCode`. The layer needs
+   * the service its mode names, and dies with {@link AuthLifecycleConfigError}
+   * without it.
+   */
+  readonly verification?: "link" | "code";
   /**
    * Sends an address's holder a notice that someone tried to sign up with
    * it, in place of the verification email a fresh sign-up gets, when
@@ -151,6 +167,32 @@ export interface VerifyEmailInput {
 }
 
 /**
+ * Input to {@link AuthLifecycleService.verifyEmailCode}: the address, the code
+ * sent to it, and the attributes for the session it may issue.
+ */
+export interface VerifyEmailCodeInput {
+  readonly email: string;
+  readonly code: string;
+  /**
+   * The user of the session the request came with, when it came with one. The
+   * code then verifies only an address that user holds: a code entered in
+   * someone else's session is refused as a wrong one, unspent.
+   */
+  readonly requesterId?: string;
+  readonly sessionAttributes?: Types.Attributes;
+}
+
+/**
+ * {@link AuthLifecycleService.layer} was built without the service its
+ * `verification` mode needs (`EmailVerificationService` for `"link"`,
+ * `EmailOtpService` for `"code"`).
+ */
+export class AuthLifecycleConfigError extends Schema.TaggedError<
+  AuthLifecycleConfigError,
+  { readonly brand: unique symbol }
+>()("AuthLifecycleConfigError", { message: Schema.String }) {}
+
+/**
  * Email-and-password sign-up and sign-in orchestrated with email verification: sends verification emails, gates sign-in on a verified address when configured, and can sign the user in on verification.
  *
  * Requires `EmailPasswordService`, `EmailVerificationService`, `SessionService`, `UserService`, `UserStore`, `IdentifierStore` and `Hooks`.
@@ -204,6 +246,23 @@ export class AuthLifecycleService extends Context.Service<
       AuthLifecycleResult,
       Errors.AuthError | Errors.EmailVerificationError | Errors.UserNotFoundError | HookError
     >;
+
+    /**
+     * Verify an address from the code `verification: "code"` sent it
+     * (`EmailOtpService.check`, purpose `"email-verification"`: single use,
+     * every guess counted against the address first), then, as
+     * {@link verifyEmail} does, run the address's first proof and, with
+     * `autoSignInAfterVerification`, sign its holder in. A wrong, expired or
+     * spent code, a code for an address no account holds, and one entered in
+     * another user's session (`requesterId`) all fail with
+     * `EmailVerificationError`.
+     */
+    readonly verifyEmailCode: (
+      input: VerifyEmailCodeInput,
+    ) => Effect.Effect<
+      AuthLifecycleResult,
+      Errors.AuthError | Errors.EmailVerificationError | Errors.UserNotFoundError | HookError
+    >;
   }
 >()("@effect-auth/AuthLifecycleService") {
   /**
@@ -212,6 +271,9 @@ export class AuthLifecycleService extends Context.Service<
   static readonly layer = (config: AuthLifecycleConfig = {}) =>
     Layer.effect(AuthLifecycleService, make(config)).pipe(Layer.provide(PlatformCrypto.layer));
 }
+
+const notConfigured = (what: string) =>
+  new Errors.EmailVerificationError({ message: `${what} are not configured` });
 
 export const make = (
   config: AuthLifecycleConfig = {},
@@ -222,7 +284,6 @@ export const make = (
   | IdentifierStore
   | UserStore
   | SessionService
-  | EmailVerificationService
   | UserService
   | Hooks
   | RateLimitStore
@@ -240,8 +301,33 @@ export const make = (
     const emailPassword = yield* EmailPasswordService;
     const identifiers = yield* IdentifierStore;
     const userStore = yield* UserStore;
-    const verification = yield* EmailVerificationService;
+    const verificationMode = config.verification ?? "link";
+    const links = yield* Effect.serviceOption(EmailVerificationService);
+    const codes = yield* Effect.serviceOption(EmailOtpService);
+    if (verificationMode === "link" && Option.isNone(links)) {
+      return yield* Effect.die(
+        new AuthLifecycleConfigError({
+          message: 'verification: "link" needs EmailVerificationService in context',
+        }),
+      );
+    }
+    if (verificationMode === "code" && Option.isNone(codes)) {
+      return yield* Effect.die(
+        new AuthLifecycleConfigError({
+          message: 'verification: "code" needs EmailOtpService in context',
+        }),
+      );
+    }
+    const requireLinks = Option.match(links, {
+      onNone: () => Effect.fail(notConfigured("Verification links")),
+      onSome: Effect.succeed,
+    });
+    const requireCodes = Option.match(codes, {
+      onNone: () => Effect.fail(notConfigured("Verification codes")),
+      onSome: Effect.succeed,
+    });
     const userService = yield* UserService;
+    const hooks = yield* Hooks;
     const sessionManager = yield* SessionService;
     const checkSecondFactor = yield* resolveSecondFactorCheck;
     const firstProof = yield* firstProofServices({
@@ -262,6 +348,60 @@ export const make = (
             Effect.catchIf(isRecipientSendCapped, () => Effect.void),
           );
     const serverOnly = userService.serverOnlyAttributes ?? DEFAULT_SERVER_ONLY_ATTRIBUTES;
+
+    // The answer once an address is proved: the user, signed in with
+    // `autoSignInAfterVerification` unless the second-factor gate stops it.
+    const answerVerified = (user: Types.User, sessionAttributes?: Types.Attributes) =>
+      autoSignInAfterVerification
+        ? Effect.map(
+            sessionOrChallenge(
+              sessionManager,
+              checkSecondFactor,
+              user,
+              "email-verification",
+              sessionAttributes,
+            ),
+            (issued): AuthLifecycleResult => ({
+              user,
+              ...issued,
+              needsEmailVerification: false,
+            }),
+          )
+        : Effect.succeed<AuthLifecycleResult>({ user, needsEmailVerification: false });
+
+    // The address's verification, as the mode sends it: a fresh link (or, on
+    // a resend, one that replaces the outstanding links), or a code, which
+    // always replaces the outstanding one.
+    const sendVerification = (
+      userId: string,
+      email: string,
+      { resend, offResponsePath }: { readonly resend: boolean; readonly offResponsePath: boolean },
+    ): Effect.Effect<
+      void,
+      | Errors.AuthError
+      | Errors.RateLimitError
+      | Errors.ResendTooSoonError
+      | Errors.EmailVerificationError
+      | HookError
+    > => {
+      if (verificationMode === "link") {
+        return Effect.flatMap(requireLinks, (service) =>
+          resend
+            ? service.resendVerification(userId, email, { offResponsePath })
+            : Effect.asVoid(service.createVerification(userId, email, { offResponsePath })),
+        );
+      }
+      const send = Effect.flatMap(requireCodes, (service) =>
+        service.send(email, "email-verification"),
+      ).pipe(
+        Effect.catchTag("EmailOtpError", (error) =>
+          Effect.fail(new Errors.EmailVerificationError({ message: error.message, cause: error })),
+        ),
+      );
+      // Off the response path the code send is detached as the link's is,
+      // its failure going to `afterDeliveryFailure`.
+      return offResponsePath ? detached("email-verification", send) : send;
+    };
 
     return {
       signUp: Effect.fn("AuthLifecycleService.signUp")(function* (rawInput: SignUpInput) {
@@ -308,12 +448,13 @@ export const make = (
               // Inside the resend cooldown, or past the send cap, the holder's
               // outstanding link stands, and the answer is the same.
               if (sendOnSignUp) {
-                yield* verification
-                  .resendVerification(existing.id, identifier.value, { offResponsePath: true })
-                  .pipe(
-                    Effect.catchTag("ResendTooSoonError", () => Effect.void),
-                    Effect.catchIf(isRecipientSendCapped, () => Effect.void),
-                  );
+                yield* sendVerification(existing.id, identifier.value, {
+                  resend: true,
+                  offResponsePath: true,
+                }).pipe(
+                  Effect.catchTag("ResendTooSoonError", () => Effect.void),
+                  Effect.catchIf(isRecipientSendCapped, () => Effect.void),
+                );
               }
 
               // The caller has proven nothing about the address, so the answer
@@ -359,9 +500,12 @@ export const make = (
           if (yield* answeredByStandIn(identifiers, userStore, result, input.email)) {
             yield* sendExistingAccountNotice(email);
           } else {
-            yield* verification.createVerification(result.user.id, email, {
+            // A first link is never held back, and a detached code send
+            // never fails the caller.
+            yield* sendVerification(result.user.id, email, {
+              resend: false,
               offResponsePath: true,
-            });
+            }).pipe(Effect.catchTag("ResendTooSoonError", () => Effect.void));
           }
         }
 
@@ -398,7 +542,10 @@ export const make = (
               // Inside the resend cooldown, or past the send cap, the
               // outstanding link stands.
               if (sendOnSignIn) {
-                yield* verification.resendVerification(user.id, identifier.value).pipe(
+                yield* sendVerification(user.id, identifier.value, {
+                  resend: true,
+                  offResponsePath: false,
+                }).pipe(
                   Effect.catchTag("ResendTooSoonError", () => Effect.void),
                   Effect.catchIf(isRecipientSendCapped, () => Effect.void),
                 );
@@ -434,6 +581,7 @@ export const make = (
       ) {
         // FIX 4: peekToken validates and returns the record without burning it,
         // so a failure in setVerified leaves the token valid for retry.
+        const verification = yield* requireLinks;
         const verificationRecord = yield* verification.peekToken(input.token);
 
         // FIX 2: reject unless the token's email is still one of this user's
@@ -469,26 +617,56 @@ export const make = (
         } satisfies EmailVerificationResult;
         yield* verification.burnToken(verificationRecord.token, verificationResult);
 
-        if (!autoSignInAfterVerification) {
-          return {
-            user: verifiedUser,
-            needsEmailVerification: false,
-          } satisfies AuthLifecycleResult;
+        return yield* answerVerified(verifiedUser, input.sessionAttributes);
+      }),
+
+      verifyEmailCode: Effect.fn("AuthLifecycleService.verifyEmailCode")(function* (
+        input: VerifyEmailCodeInput,
+      ) {
+        const otp = yield* requireCodes;
+        const email = normalizeEmail(input.email);
+        const wrongCode = new Errors.EmailVerificationError({
+          message: "Invalid or expired verification code",
+        });
+        const heldByRequester = (holder: Option.Option<Identifier>) =>
+          input.requesterId === undefined ||
+          Option.exists(holder, (found) => found.userId === input.requesterId);
+        // Bound to the session it is entered in: another user's code is
+        // refused as a wrong one, before it is checked, so it stays usable
+        // by its holder and the answer says nothing about the address.
+        if (
+          input.requesterId !== undefined &&
+          !heldByRequester(yield* lookupIdentifier(identifiers, "email", email))
+        ) {
+          return yield* wrongCode;
         }
-
-        const issued = yield* sessionOrChallenge(
-          sessionManager,
-          checkSecondFactor,
-          verifiedUser,
-          "email-verification",
-          input.sessionAttributes,
-        );
-
-        return {
-          user: verifiedUser,
-          ...issued,
-          needsEmailVerification: false,
-        } satisfies AuthLifecycleResult;
+        // Counts the guess against the address and spends the code once it
+        // matches. Unlike a link, the code is spent before the proof below,
+        // so a failure there needs a new code.
+        yield* otp
+          .check(email, input.code, "email-verification")
+          .pipe(
+            Effect.catchTag("EmailOtpError", (error) =>
+              Effect.fail(
+                new Errors.EmailVerificationError({ message: error.message, cause: error }),
+              ),
+            ),
+          );
+        // Read again after the check: the address may have changed hands
+        // while the code was outstanding.
+        const found = yield* lookupIdentifier(identifiers, "email", email);
+        if (Option.isNone(found) || !heldByRequester(found)) {
+          return yield* wrongCode;
+        }
+        const identifier = found.value;
+        yield* proveAddress(firstProof, identifier);
+        const verifiedUser = yield* userService.getUser(identifier.userId);
+        yield* hooks.afterVerifyEmail({
+          userId: identifier.userId,
+          email: identifier.value,
+          verified: true,
+        });
+        return yield* answerVerified(verifiedUser, input.sessionAttributes);
       }),
     };
   });

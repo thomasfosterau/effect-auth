@@ -404,7 +404,7 @@ const emailVerificationStore: typeof Auth.Email.EmailVerificationStore.Service =
 };
 
 const EmailVerificationLive = Auth.Email.EmailVerificationService.layer({
-  expiresIn: 24 * 60 * 60 * 1000, // 24 hours
+  expiresIn: 60 * 60 * 1000, // 1 hour, the default
   sendEmail: (to, token) =>
     Effect.tryPromise({
       try: () =>
@@ -441,6 +441,8 @@ const verifyEmail = (token: string) =>
 
 export { EmailVerificationLive, sendVerification, verifyEmail };
 ```
+
+A link is valid for an hour by default (`expiresIn`; it was 24 hours before). To verify with a one-time code instead, build `AuthLifecycleService.layer({ verification: "code" })` beside an `EmailOtpService`: sign-up and the sign-in resend then send a code (purpose `"email-verification"`, with the OTP's cooldown, per-recipient cap and per-address guess budget), and `verifyEmailCode({ email, code, requesterId? })` redeems it, running the same first proof and sign-in as `verifyEmail`. Pass `requesterId`, the user of the session the code was entered in, to bind the code to that session: in another user's session it is refused as a wrong code and stays usable. `POST /email-verifications/redemptions` takes `{ email, code }` for it and passes the caller's session when there is one; resend a code with `POST /otp-challenges` (`channel: "email"`, `purpose: "email-verification"`). The layer dies with `AuthLifecycleConfigError` when the service its mode needs is missing.
 
 `resendVerification` (the resend `POST /email-verifications` and the `AuthLifecycleService` sign-in and sign-up flows use) waits out `resendCooldown`, 60 s by default from the user's newest token, as the OTPs and the magic link do; `0` turns it off. Inside it, the call fails with `ResendTooSoonError` and the outstanding link stays usable. The HTTP tier and `AuthLifecycleService` answer such a resend as they answer any other, so the refusal never tells an unverified account from an unknown address. A custom `EmailVerificationStore` implements `getLatestByUserId`, which the cooldown reads: the user's verification with the greatest `createdAt`, or `null`.
 
