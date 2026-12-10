@@ -165,6 +165,7 @@ const oidcClientKeys = {
   dynamicallyRegistered: false,
   jwks: false,
   jwksUri: false,
+  dpopBoundAccessTokens: false,
 } satisfies Record<keyof OidcClient, boolean>;
 
 const ssoProviderKeys = {

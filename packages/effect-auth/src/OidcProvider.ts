@@ -39,6 +39,7 @@ import { lifetime } from "./Lifetime.ts";
 import { amortizedPrune } from "./AmortizedPrune.ts";
 import { idpUrlPolicy } from "./IdpUrlPolicy.ts";
 import * as ClientAssertion from "./OidcClientAssertion.ts";
+import * as Dpop from "./OidcDpop.ts";
 import * as OutboundHttp from "./OutboundHttp.ts";
 
 /** Failure to register a client or process an authorization request. */
@@ -53,7 +54,8 @@ export class OidcProviderError extends Schema.TaggedError<
 /**
  * Token endpoint failure carrying an RFC 6749 error code
  * (`invalid_request`, `invalid_client`, `invalid_grant`,
- * `unsupported_grant_type`, `invalid_scope`, `server_error`).
+ * `unsupported_grant_type`, `invalid_scope`, `server_error`), or RFC 9449's
+ * `invalid_dpop_proof`.
  */
 export class OidcTokenError extends Schema.TaggedError<
   OidcTokenError,
@@ -115,6 +117,12 @@ export interface OidcClient {
   readonly jwks?: Types.JsonObject;
   /** RFC 7591 `jwks_uri`: where a `private_key_jwt` client publishes its keys. */
   readonly jwksUri?: string;
+  /**
+   * RFC 9449 §5.2 `dpop_bound_access_tokens`: the token endpoint refuses a
+   * request from this client that carries no DPoP proof, so every access
+   * token it holds is bound to a key.
+   */
+  readonly dpopBoundAccessTokens?: boolean;
   /**
    * RFC 7591 `grant_types` the client registered for. When present the token
    * endpoint refuses any other grant with `unauthorized_client`; when absent
@@ -229,6 +237,12 @@ export interface OidcToken {
   readonly familyId?: string;
   /** Absolute (non-sliding) expiry for the whole refresh family. Epoch milliseconds. */
   readonly absoluteExpiresAt?: number;
+  /**
+   * RFC 9449 §6: the SHA-256 thumbprint of the key a DPoP-bound token is
+   * bound to. A token carrying one is accepted only with a proof signed by
+   * that key.
+   */
+  readonly jkt?: string;
 }
 
 /** Store for issued access and refresh tokens. */
@@ -373,6 +387,11 @@ export interface OidcClientMetadata {
   readonly jwks?: Types.JsonObject;
   /** An https URL serving the client's JWK Set, for `private_key_jwt`. */
   readonly jwksUri?: string;
+  /**
+   * RFC 9449 §5.2: require a DPoP proof on every token request. Needs an
+   * {@link OidcJwtReplayStore}.
+   */
+  readonly dpopBoundAccessTokens?: boolean;
 }
 
 /** {@link OidcClientMetadata} after validation, with every RFC default applied. */
@@ -387,6 +406,8 @@ export interface NormalizedOidcClientMetadata {
   readonly jwks?: Types.JsonObject;
   /** Kept only for `private_key_jwt`. */
   readonly jwksUri?: string;
+  /** Set only when the client asked for DPoP-bound access tokens. */
+  readonly dpopBoundAccessTokens?: true;
 }
 
 /**
@@ -547,6 +568,8 @@ export interface OidcTokenRequest {
   readonly clientAssertion?: string;
   /** Optional down-scoped scope list for the refresh_token grant (RFC 6749 §6). */
   readonly scope?: string;
+  /** The request's RFC 9449 `DPoP` header: a proof binding the tokens to its key. */
+  readonly dpopProof?: string;
 }
 
 /**
@@ -568,7 +591,8 @@ export interface OidcRevocationRequest {
 /** A successful token response (camelCase; the HTTP layer encodes snake_case). */
 export interface OidcTokenResult {
   readonly accessToken: string;
-  readonly tokenType: "Bearer";
+  /** `DPoP` when the access token is bound to the request's proof key (RFC 9449 §5.1). */
+  readonly tokenType: "Bearer" | "DPoP";
   /** Seconds until the access token expires. */
   readonly expiresIn: number;
   readonly refreshToken?: string;
@@ -591,12 +615,28 @@ export interface TrustedOidcClient {
    * {@link OidcJwtReplayStore}; give no `clientSecret` beside it.
    */
   readonly jwks?: Types.JsonObject;
+  /**
+   * Require a DPoP proof on this client's token requests (RFC 9449 §5.2).
+   * Needs an {@link OidcJwtReplayStore}.
+   */
+  readonly dpopBoundAccessTokens?: boolean;
+}
+
+/**
+ * How an access token reached a protected resource: its `Authorization`
+ * scheme and, under `DPoP`, the request's proof (RFC 9449 §7).
+ */
+export interface OidcTokenPresentation {
+  readonly scheme: "Bearer" | "DPoP";
+  /** The request's `DPoP` header. */
+  readonly dpopProof?: string;
 }
 
 /**
  * The `jti`s of single-use JWTs the provider has accepted (the `private_key_jwt`
- * client assertions of RFC 7523 §3), each kept until its JWT expires, under a
- * digest key. Providing it turns `private_key_jwt` on.
+ * client assertions of RFC 7523 §3 and the DPoP proofs of RFC 9449 §11.1),
+ * each kept until its JWT expires, under a digest key. Providing it turns
+ * `private_key_jwt` and DPoP on.
  *
  * `claim` is insert-if-absent: `true` when the key was not yet recorded,
  * `false` for a replay. Implement it as one `INSERT ... ON CONFLICT DO
@@ -808,12 +848,16 @@ export class OidcProviderService extends Context.Service<
     ) => Effect.Effect<void, OidcTokenError | AuthError>;
 
     /**
-     * Resolve the standard claims for a bearer access token
+     * Resolve the standard claims for an access token
      * (`sub` always; `email`/`email_verified` with the `email` scope;
-     * `name`/`picture` with the `profile` scope).
+     * `name`/`picture` with the `profile` scope). A DPoP-bound token is
+     * accepted only under the `DPoP` scheme with a fresh proof by its key,
+     * and an unbound one only as a bearer token (RFC 9449 §7.1); the
+     * presentation defaults to `Bearer`.
      */
     readonly userinfo: (
       accessToken: string,
+      presentation?: OidcTokenPresentation,
     ) => Effect.Effect<Types.JsonObject, OidcProviderError | AuthError>;
 
     /** The OpenID Provider Metadata document (OIDC Discovery). */
@@ -870,6 +914,9 @@ const isTokenEndpointAuthMethod = (method: string): method is OidcTokenEndpointA
   OIDC_TOKEN_ENDPOINT_AUTH_METHODS.some((supported) => supported === method);
 
 const allowRegistration: OidcRegistrationDisposition = { allow: true };
+
+const invalidDpopProof = (description: string) =>
+  new OidcTokenError({ error: "invalid_dpop_proof", description });
 
 const invalidClient = (description: string) =>
   new OidcTokenError({ error: "invalid_client", description });
@@ -1083,6 +1130,7 @@ export const make = (
                   jwks: c.jwks,
                   tokenEndpointAuthMethod: "private_key_jwt" as const,
                 }),
+                ...(c.dpopBoundAccessTokens === true && { dpopBoundAccessTokens: true }),
               } satisfies OidcClient,
             ] as const;
           }),
@@ -1118,6 +1166,7 @@ export const make = (
     );
     const tokenEndpoint = `${config.issuer}/oauth2/token`;
     const revocationEndpoint = `${config.issuer}/oauth2/revoke`;
+    const userinfoEndpoint = `${config.issuer}/oauth2/userinfo`;
 
     const randomToken = (): Effect.Effect<string> => randomBase64UrlToken(crypto);
 
@@ -1251,6 +1300,10 @@ export const make = (
       readonly familyId?: string;
       /** Absolute (non-sliding) expiry for the whole refresh family. */
       readonly absoluteExpiresAt?: number;
+      /** The DPoP key the access token is bound to (RFC 9449 §6). */
+      readonly jkt: Option.Option<string>;
+      /** Bind the refresh token to `jkt` too: a public client's (RFC 9449 §5). */
+      readonly bindRefreshToken: boolean;
     }) =>
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
@@ -1302,6 +1355,7 @@ export const make = (
           expiresAt: now + accessTokenExpiresIn,
           createdAt: now,
           familyId,
+          ...(Option.isSome(grant.jkt) && { jkt: grant.jkt.value }),
         });
 
         let refreshToken: string | undefined;
@@ -1319,17 +1373,95 @@ export const make = (
             createdAt: now,
             familyId,
             absoluteExpiresAt,
+            ...(grant.bindRefreshToken && Option.isSome(grant.jkt) && { jkt: grant.jkt.value }),
           });
         }
 
         return {
           accessToken,
-          tokenType: "Bearer",
+          tokenType: Option.isSome(grant.jkt) ? "DPoP" : "Bearer",
           expiresIn: Math.floor(accessTokenExpiresIn / 1000),
           ...(refreshToken !== undefined && { refreshToken }),
           ...(idToken !== undefined && { idToken }),
           scope: grant.scopes.join(" "),
         } satisfies OidcTokenResult;
+      });
+
+    /**
+     * Check a DPoP proof and spend its `jti` (RFC 9449 §11.1), answering the
+     * key it binds to or the reason it is refused.
+     */
+    const spendProof = (
+      store: typeof OidcJwtReplayStore.Service,
+      proof: string,
+      expected: Omit<Dpop.ProofExpectations, "now">,
+    ) =>
+      Effect.gen(function* () {
+        const checked = yield* Dpop.checkProof(proof, {
+          ...expected,
+          now: yield* Clock.currentTimeMillis,
+        });
+        if ("failure" in checked) return checked;
+        const fresh = yield* store.claim({
+          key: yield* hashSecret(`dpop:${checked.jkt}:${checked.jti}`),
+          expiresAt: checked.expiresAt,
+        });
+        return fresh ? { jkt: checked.jkt } : { failure: "DPoP proof was already used" };
+      });
+
+    /**
+     * The key a token request's DPoP proof binds its tokens to (RFC 9449 §5),
+     * or `None` for a request without one. Without DPoP support a proof is
+     * ignored and the tokens are bearer tokens, as §5.1 allows; a client
+     * registered for bound tokens then gets none.
+     */
+    const tokenRequestKey = (client: OidcClient, proof: string | undefined) =>
+      Effect.gen(function* () {
+        if (proof === undefined || Option.isNone(replayStore)) {
+          if (client.dpopBoundAccessTokens === true) {
+            return yield* invalidDpopProof("This client must present a DPoP proof");
+          }
+          return Option.none<string>();
+        }
+        const spent = yield* spendProof(replayStore.value, proof, {
+          method: "POST",
+          url: tokenEndpoint,
+        });
+        if ("failure" in spent) return yield* invalidDpopProof(spent.failure);
+        return Option.some(spent.jkt);
+      });
+
+    /**
+     * Why an access token's presentation is refused (RFC 9449 §7.1), if it
+     * is: a bound token needs the `DPoP` scheme and a proof by its key, and
+     * an unbound one the `Bearer` scheme.
+     */
+    const presentationFailure = (
+      record: OidcToken,
+      accessToken: string,
+      presentation: OidcTokenPresentation,
+    ): Effect.Effect<Option.Option<string>, AuthError> =>
+      Effect.gen(function* () {
+        if (presentation.scheme === "Bearer") {
+          return record.jkt === undefined
+            ? Option.none()
+            : Option.some("A DPoP-bound access token must be presented with a DPoP proof");
+        }
+        if (record.jkt === undefined) {
+          return Option.some("The access token is not DPoP-bound");
+        }
+        if (presentation.dpopProof === undefined || Option.isNone(replayStore)) {
+          return Option.some("Missing DPoP proof");
+        }
+        const spent = yield* spendProof(replayStore.value, presentation.dpopProof, {
+          method: "GET",
+          url: userinfoEndpoint,
+          accessToken,
+        });
+        if ("failure" in spent) return Option.some(spent.failure);
+        return spent.jkt === record.jkt
+          ? Option.none()
+          : Option.some("DPoP proof is signed by another key than the token is bound to");
       });
 
     /** The client's key for an assertion's header, from its `jwks` or its `jwks_uri`. */
@@ -1550,6 +1682,9 @@ export const make = (
           return yield* invalidMetadata(`Unsupported token_endpoint_auth_method: ${authMethod}`);
         }
         const keys = authMethod === "private_key_jwt" ? yield* clientKeySource(metadata) : {};
+        if (metadata.dpopBoundAccessTokens === true && Option.isNone(replayStore)) {
+          return yield* invalidMetadata("dpop_bound_access_tokens is not supported");
+        }
 
         const grantTypes = metadata.grantTypes ?? ["authorization_code"];
         const badGrant = Arr.findFirst(
@@ -1600,6 +1735,7 @@ export const make = (
           clientName: metadata.clientName ?? "Dynamic Client",
           scope: scopes.join(" "),
           ...keys,
+          ...(metadata.dpopBoundAccessTokens === true && { dpopBoundAccessTokens: true }),
         } satisfies NormalizedOidcClientMetadata;
       });
 
@@ -1681,6 +1817,7 @@ export const make = (
         revocation_endpoint_auth_signing_alg_values_supported: [
           ...ClientAssertion.CLIENT_ASSERTION_ALGORITHMS,
         ],
+        dpop_signing_alg_values_supported: [...Dpop.DPOP_ALGORITHMS],
       }),
       code_challenge_methods_supported: ["S256"],
     });
@@ -1725,6 +1862,7 @@ export const make = (
               scope: normalized.scope,
               ...(normalized.jwks !== undefined && { jwks: normalized.jwks }),
               ...(normalized.jwksUri !== undefined && { jwksUri: normalized.jwksUri }),
+              ...(normalized.dpopBoundAccessTokens === true && { dpopBoundAccessTokens: true }),
               dynamicallyRegistered: true,
             });
             return {
@@ -1764,11 +1902,17 @@ export const make = (
             description: "token_endpoint_auth_method cannot be changed after registration",
           });
         }
-        const { jwks: _jwks, jwksUri: _jwksUri, ...kept } = existing;
+        const {
+          jwks: _jwks,
+          jwksUri: _jwksUri,
+          dpopBoundAccessTokens: _dpopBoundAccessTokens,
+          ...kept
+        } = existing;
         return yield* clientStore.update({
           ...kept,
           ...(normalized.jwks !== undefined && { jwks: normalized.jwks }),
           ...(normalized.jwksUri !== undefined && { jwksUri: normalized.jwksUri }),
+          ...(normalized.dpopBoundAccessTokens === true && { dpopBoundAccessTokens: true }),
           name: normalized.clientName,
           redirectUris: normalized.redirectUris,
           grantTypes: normalized.grantTypes,
@@ -2055,6 +2199,10 @@ export const make = (
               description: `The client is not registered for the ${request.grantType} grant`,
             });
           }
+          // Checked before a code or refresh token is spent, so a bad proof
+          // leaves the grant for a retry.
+          const jkt = yield* tokenRequestKey(client, request.dpopProof);
+          const bindRefreshToken = !isConfidential(client);
 
           if (request.grantType === "authorization_code") {
             if (request.code === undefined) {
@@ -2147,6 +2295,8 @@ export const make = (
               scopes: record.scopes,
               familyId,
               ...(record.nonce !== undefined && { nonce: record.nonce }),
+              jkt,
+              bindRefreshToken,
             });
             // A replay of this code arrived meanwhile and revoked the family;
             // these tokens belong to it too.
@@ -2175,6 +2325,12 @@ export const make = (
             const record = foundRecord.value;
             if (record.kind !== "refresh" || record.clientId !== client.clientId) {
               return yield* new OidcTokenError({ error: "invalid_grant" });
+            }
+            // RFC 9449 §5: a bound refresh token is used only with its key.
+            // Refused before the rotation, so whoever holds the token without
+            // the key cannot revoke its family.
+            if (record.jkt !== undefined && !Option.contains(jkt, record.jkt)) {
+              return yield* invalidDpopProof("The refresh token is bound to another DPoP key");
             }
 
             // Carry the family lineage and absolute lifetime through all rotations.
@@ -2236,6 +2392,8 @@ export const make = (
               scopes: effectiveScopes,
               familyId,
               absoluteExpiresAt,
+              jkt,
+              bindRefreshToken,
             });
             // A concurrent refresh with the same token lost the race and
             // revoked the family; these tokens belong to it too.
@@ -2274,32 +2432,37 @@ export const make = (
           : revokeFamily(record.familyId, record);
       }),
 
-      userinfo: Effect.fn("OidcProviderService.userinfo")((accessToken: string) =>
-        Effect.gen(function* () {
-          const foundRecord = yield* tokenStore.get(yield* hashSecret(accessToken));
-          if (
-            Option.isNone(foundRecord) ||
-            foundRecord.value.kind !== "access" ||
-            (yield* Clock.currentTimeMillis) > foundRecord.value.expiresAt
-          ) {
-            return yield* new OidcProviderError({ message: "Invalid or expired access token" });
-          }
-          const record = foundRecord.value;
-          // A disabled or deleted client's tokens, and a user's who is gone,
-          // banned or deactivated, answer as an invalid token.
-          const user = (yield* clientActive(record.clientId))
-            ? yield* activeUser(record.userId)
-            : Option.none();
-          if (Option.isNone(user)) {
-            return yield* new OidcProviderError({ message: "Invalid or expired access token" });
-          }
-          return yield* claimsFor(user.value, record.scopes);
-        }).pipe(Effect.withSpan(Obs.spanNames.oidcUserinfo)),
+      userinfo: Effect.fn("OidcProviderService.userinfo")(
+        (accessToken: string, presentation: OidcTokenPresentation = { scheme: "Bearer" }) =>
+          Effect.gen(function* () {
+            const foundRecord = yield* tokenStore.get(yield* hashSecret(accessToken));
+            if (
+              Option.isNone(foundRecord) ||
+              foundRecord.value.kind !== "access" ||
+              (yield* Clock.currentTimeMillis) > foundRecord.value.expiresAt
+            ) {
+              return yield* new OidcProviderError({ message: "Invalid or expired access token" });
+            }
+            const record = foundRecord.value;
+            const refusal = yield* presentationFailure(record, accessToken, presentation);
+            if (Option.isSome(refusal)) {
+              return yield* new OidcProviderError({ message: refusal.value });
+            }
+            // A disabled or deleted client's tokens, and a user's who is gone,
+            // banned or deactivated, answer as an invalid token.
+            const user = (yield* clientActive(record.clientId))
+              ? yield* activeUser(record.userId)
+              : Option.none();
+            if (Option.isNone(user)) {
+              return yield* new OidcProviderError({ message: "Invalid or expired access token" });
+            }
+            return yield* claimsFor(user.value, record.scopes);
+          }).pipe(Effect.withSpan(Obs.spanNames.oidcUserinfo)),
       ),
 
       getMetadata: () => ({
         ...authorizationServerMetadata(),
-        userinfo_endpoint: `${config.issuer}/oauth2/userinfo`,
+        userinfo_endpoint: userinfoEndpoint,
         subject_types_supported: ["public"],
         id_token_signing_alg_values_supported: ["ES256", "EdDSA"],
         claims_supported: ["sub", "email", "email_verified", "name", "picture", "updated_at"],

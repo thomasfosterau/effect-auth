@@ -80,6 +80,7 @@ import { runPromiseHttp } from "./testing/HttpClient.ts";
 import { definedKeys } from "./DefinedKeys.ts";
 import { testJwsKeyPair, testSignJws } from "./testing/TestJws.ts";
 import { Base64Url } from "effect/encoding";
+import { Digest } from "effect/crypto";
 
 const ISSUER = "http://idp.test/api/auth";
 
@@ -3072,6 +3073,118 @@ describe("HTTP dynamic client registration (RFC 7591 / 7592)", () => {
     const replayed = await token(form);
     expect(replayed.status).toBe(401);
     expect((await jsonBody(replayed, OAuthErrorBody)).error).toBe("invalid_client");
+  });
+
+  it("binds a client's tokens to the key of its DPoP header and takes them only under that scheme (RFC 9449)", async () => {
+    const fx = makeHttpFixture({
+      dynamicRegistration: { skipConsent: true },
+      clientAssertions: true,
+    });
+    const userSid = fx.makeSession(fx.seedUser("dpop@idp.test"));
+    const registered = await fx.handler(
+      post("/register", {
+        redirect_uris: ["https://rp.test/cb"],
+        token_endpoint_auth_method: "none",
+        dpop_bound_access_tokens: true,
+        scope: "openid",
+      }),
+    );
+    expect(registered.status).toBe(201);
+    const client = await jsonBody(
+      registered,
+      Schema.Struct({
+        ...RegistrationResponse.fields,
+        dpop_bound_access_tokens: Schema.optional(Schema.Boolean),
+      }),
+    );
+    expect(client.dpop_bound_access_tokens).toBe(true);
+    const metadata = await jsonBody(
+      await fx.handler(get("/.well-known/oauth-authorization-server")),
+      JsonFields,
+    );
+    expect(metadata["dpop_signing_alg_values_supported"]).toContain("ES256");
+
+    const key = testJwsKeyPair("ES256");
+    let proofs = 0;
+    const dpopProof = (claims: Types.JsonObject) => {
+      proofs += 1;
+      const input = `${jwsSegment({ typ: "dpop+jwt", alg: "ES256", jwk: key.publicKeyJwk })}.${jwsSegment(
+        {
+          jti: `proof-${proofs}`,
+          iat: Math.floor(DateTime.toEpochMillis(DateTime.nowUnsafe()) / 1000),
+          ...claims,
+        },
+      )}`;
+      const signature = testSignJws("ES256", new TextEncoder().encode(input), key.privateKeyPem);
+      return `${input}.${Base64Url.encode(signature)}`;
+    };
+    const pkce = await Effect.runPromise(generatePKCE.pipe(Effect.provide(testCryptoLayer)));
+    const authorize = await fx.handler(
+      get(
+        "/oauth2/authorize",
+        {
+          response_type: "code",
+          client_id: client.client_id,
+          redirect_uri: "https://rp.test/cb",
+          scope: "openid",
+          code_challenge: pkce.codeChallenge,
+          code_challenge_method: "S256",
+        },
+        { sessionId: userSid },
+      ),
+    );
+    const token = (dpop: string | undefined) =>
+      fx.handler(
+        new Request("http://idp.test/oauth2/token", {
+          method: "POST",
+          headers: {
+            ...FIXTURE_CLIENT_HEADERS,
+            "content-type": "application/x-www-form-urlencoded",
+            ...definedKeys({ dpop }),
+          },
+          body: new URLSearchParams({
+            grant_type: "authorization_code",
+            code: searchParam(locationOf(authorize), "code"),
+            redirect_uri: "https://rp.test/cb",
+            code_verifier: pkce.codeVerifier,
+            client_id: client.client_id,
+          }).toString(),
+        }),
+      );
+    const tokenProof = () => dpopProof({ htm: "POST", htu: `${ISSUER}/oauth2/token` });
+    // No proof, and two proofs, are refused before the code is spent.
+    const refusals = [await token(undefined), await token(`${tokenProof()}, ${tokenProof()}`)];
+    expect(refusals.map((res) => res.status)).toEqual([400, 400]);
+    const errors = await Promise.all(refusals.map((res) => jsonBody(res, OAuthErrorBody)));
+    expect(errors.map((body) => body.error)).toEqual(["invalid_dpop_proof", "invalid_dpop_proof"]);
+    const issued = await token(tokenProof());
+    expect(issued.status).toBe(200);
+    const tokens = await jsonBody(
+      issued,
+      Schema.Struct({ access_token: Schema.String, token_type: Schema.String }),
+    );
+    expect(tokens.token_type).toBe("DPoP");
+
+    const ath = Base64Url.encode(
+      await Effect.runPromise(
+        Effect.flatMap(Digest.Digest, (digest) =>
+          digest.digest(Digest.sha256, new TextEncoder().encode(tokens.access_token)),
+        ).pipe(Effect.provide(testCryptoLayer)),
+      ),
+    );
+    const userinfo = (authorization: string, dpop?: string) =>
+      fx.handler(
+        new Request("http://idp.test/oauth2/userinfo", {
+          headers: { authorization, ...definedKeys({ dpop }) },
+        }),
+      );
+    expect((await userinfo(`Bearer ${tokens.access_token}`)).status).toBe(401);
+    const claims = await userinfo(
+      `DPoP ${tokens.access_token}`,
+      dpopProof({ htm: "GET", htu: `${ISSUER}/oauth2/userinfo`, ath }),
+    );
+    expect(claims.status).toBe(200);
+    expect(claims.headers.get("cache-control")).toBe("no-store");
   });
 
   it("registers an MCP client and runs authorization_code + PKCE S256 to a token", async () => {

@@ -1267,6 +1267,8 @@ export const OidcRegistrationPayload = Schema.Struct({
   /** A JWK Set of public signing keys, for `private_key_jwt`. */
   jwks: Schema.optional(Types.JsonObject),
   jwks_uri: Schema.optional(UrlInput),
+  /** RFC 9449 §5.2: require a DPoP proof on every token request. */
+  dpop_bound_access_tokens: Schema.optional(Schema.Boolean),
 });
 export type OidcRegistrationPayload = typeof OidcRegistrationPayload.Type;
 
@@ -1290,6 +1292,7 @@ export const OidcRegistrationView = Schema.Struct({
   scope: Schema.String,
   jwks: Schema.optional(Types.JsonObject),
   jwks_uri: Schema.optional(Schema.String),
+  dpop_bound_access_tokens: Schema.optional(Schema.Boolean),
   registration_access_token: Schema.optional(Schema.String),
   registration_client_uri: Schema.optional(Schema.String),
 });
