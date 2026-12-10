@@ -2,6 +2,17 @@
 
 The detail of `@thomasfosterau/effect-auth-argon2`: using the hasher directly, cost profiles, Workers, verify limits, rehashing and migration. Install it as its [README](https://github.com/thomasfosterau/effect-auth/blob/trunk/packages/argon2/README.md) shows.
 
+## Which hasher
+
+The core's default `PasswordHasher` is PBKDF2-SHA256 at 600,000 iterations, because it runs everywhere the core does, the browser and Workers included, with nothing to install. It is the portable default, not the recommendation: PBKDF2 costs an attacker no memory, so GPUs and ASICs crack it far faster than Argon2id. Use **Argon2id** wherever it runs:
+
+| Runtime                           | Argon2id hasher                                                      |
+| --------------------------------- | -------------------------------------------------------------------- |
+| Node.js 24.7+, Bun 1.4+           | the core's `Password.argon2idHasherLayer` with `NodeCrypto.layerKdf` |
+| Cloudflare Workers, Deno, browser | this package's `argon2HasherLayer`                                   |
+
+Existing PBKDF2 hashes keep verifying behind `multiAlgorithmVerifier` ([migrating](#migrating-from-another-hasher)) and are rewritten as Argon2id at each user's next sign-in.
+
 ## The hasher on its own
 
 Or use the hasher directly:
@@ -35,6 +46,16 @@ const layer = argon2HasherLayer(serverProfile);
 // or tune individual parameters
 const custom = argon2HasherLayer({ memoryCost: 32768, timeCost: 3 });
 ```
+
+### Why `t = 2`
+
+OWASP's [Password Storage cheat sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html#argon2id) lists five Argon2id configurations it rates as equally strong, trading memory for passes: m = 47 MiB with t = 1, m = 19 MiB with t = 2, m = 12 MiB with t = 3, m = 9 MiB with t = 4 and m = 7 MiB with t = 5, all with p = 1. `defaultProfile` is the second. Other guidance (RFC 9106, [pilcrow's auth guide](https://auth.pilcrowonpaper.com/argon2)) asks for at least 3 passes; the advice they share is to raise memory before passes, since memory is what makes Argon2 expensive to attack on GPUs and ASICs. The default stays at t = 2 because:
+
+- it is an OWASP minimum, not below one, and it keeps the two hashers' defaults identical;
+- on Workers, where this package exists, CPU time is the binding limit, and a third pass adds about half again to every sign-in;
+- changing it would rewrite every user's hash on their next sign-in, for no gain in OWASP's own terms.
+
+Where you have the headroom, raise memory first: `serverProfile` (64 MiB, t = 3) is above both bars. Raising either cost never locks anyone out, and each user moves to the new costs at their next sign-in ([rehashing](#rehashing)).
 
 `serverProfile` costs roughly 5× the work of the default; measure it against your own latency budget before adopting it. Do **not** use it on Cloudflare Workers — a Workers isolate has a 128 MiB memory limit, and Argon2 allocates `memoryCost` KiB for the duration of each hash.
 
