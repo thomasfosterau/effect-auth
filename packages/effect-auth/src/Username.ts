@@ -281,13 +281,13 @@ const make = (
           : Option.none<string>();
         // Always verify against a real or decoy hash so timing is constant
         // regardless of whether the account exists.
-        const isValid = yield* verifyPasswordOrDecoy(
+        const checked = yield* verifyPasswordOrDecoy(
           passwordHasher,
           input.password,
           passwordHash,
           getDecoyHash,
         );
-        if (Option.isNone(found) || Option.isNone(passwordHash) || !isValid) {
+        if (Option.isNone(found) || Option.isNone(passwordHash) || !checked.valid) {
           return yield* invalid();
         }
         const user = found.value;
@@ -304,8 +304,8 @@ const make = (
 
         const handle = { type: "username" as const, value: username };
 
-        // Silently upgrade the stored hash when the current hasher considers it outdated.
-        if (passwordHasher.needsRehash?.(passwordHash.value)) {
+        // Silently upgrade the stored hash when it is outdated or not of the NFC form.
+        if (checked.rehash) {
           yield* passwordHasher.hash(input.password).pipe(
             Effect.flatMap((newHash) => emailPasswordStore.setPasswordHash(user.id, newHash.hash)),
             Effect.ignore,

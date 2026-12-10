@@ -39,6 +39,11 @@ import { evictionStores, revokePendingGrants, revokeStandingAccess } from "../Ev
 import { definedKeys } from "../DefinedKeys.ts";
 import * as PlatformCrypto from "../PlatformCrypto.ts";
 import { lifetime } from "../Lifetime.ts";
+import {
+  checkNewPassword,
+  type PasswordPolicyOptions,
+  resolvePasswordPolicy,
+} from "../password/PasswordPolicy.ts";
 
 /**
  * Fields for a new user record. Services record the login handle as an
@@ -115,11 +120,9 @@ export class EmailPasswordStore extends Context.Service<
 /**
  * Configuration for {@link EmailPasswordService}.
  */
-export interface EmailPasswordConfig {
+export interface EmailPasswordConfig extends PasswordPolicyOptions {
   readonly disableSignUp?: boolean;
   readonly requireEmailVerification?: boolean;
-  readonly minPasswordLength?: number;
-  readonly maxPasswordLength?: number;
   readonly autoSignIn?: boolean;
   /**
    * How recent a sign-in must be, in ms, for an account without a password
@@ -332,6 +335,27 @@ export const resolveSecondFactorCheck: Effect.Effect<SecondFactorCheck> = Effect
       if (!(yield* gate.value.required(user))) return undefined;
       return yield* gate.value.begin(user);
     }),
+);
+
+/**
+ * Whether `user` has a second factor: the {@link SecondFactorGate}'s
+ * `required`, `false` without a gate. Resolved where a service is built, the
+ * gate read there and, failing that, on each call, as
+ * {@link resolveSecondFactorCheck} does. The password policy reads it to pick
+ * its minimum length.
+ *
+ * @internal
+ */
+export const resolveHasSecondFactor: Effect.Effect<
+  (user: Types.User) => Effect.Effect<boolean, Errors.AuthError>
+> = Effect.map(Effect.serviceOption(SecondFactorGate), (builtGate) =>
+  Effect.fnUntraced(function* (user: Types.User) {
+    const gate = Option.isSome(builtGate)
+      ? builtGate
+      : yield* Effect.serviceOption(SecondFactorGate);
+    if (Option.isNone(gate)) return false;
+    return yield* gate.value.required(user);
+  }),
 );
 
 /**
@@ -588,29 +612,6 @@ export class EmailPasswordService extends Context.Service<
     Layer.effect(EmailPasswordService, make(config));
 }
 
-const validatePasswordLength = (
-  password: string,
-  config: Required<Pick<EmailPasswordConfig, "minPasswordLength" | "maxPasswordLength">>,
-): Effect.Effect<void, Errors.PasswordPolicyError> =>
-  Effect.gen(function* () {
-    if (password.length < config.minPasswordLength) {
-      return yield* new Errors.PasswordPolicyError({
-        code: Errors.ErrorCode.PASSWORD_TOO_SHORT,
-        message: `Password must be at least ${config.minPasswordLength} characters`,
-        params: { minLength: config.minPasswordLength },
-      });
-    }
-
-    if (password.length > config.maxPasswordLength) {
-      return yield* new Errors.PasswordPolicyError({
-        code: Errors.ErrorCode.PASSWORD_TOO_LONG,
-        message: `Password must be at most ${config.maxPasswordLength} characters`,
-        params: { maxLength: config.maxPasswordLength },
-      });
-    }
-    return yield* Effect.void;
-  });
-
 export const make = (
   config: EmailPasswordConfig = {},
 ): Effect.Effect<
@@ -622,8 +623,6 @@ export const make = (
     const resolved = {
       disableSignUp: config.disableSignUp ?? false,
       requireEmailVerification: config.requireEmailVerification ?? false,
-      minPasswordLength: config.minPasswordLength ?? 8,
-      maxPasswordLength: config.maxPasswordLength ?? 128,
       autoSignIn: config.autoSignIn ?? true,
       antiEnumeration: config.antiEnumeration ?? false,
       reauthenticationMaxAge: yield* lifetime(
@@ -641,6 +640,18 @@ export const make = (
     const hooks = yield* Hooks;
     const verifyStoredPassword = yield* storedPasswordVerifier(passwordHasher);
     const checkSecondFactor = yield* resolveSecondFactorCheck;
+    const hasSecondFactor = yield* resolveHasSecondFactor;
+    const policy = resolvePasswordPolicy(config);
+    // A new password for an existing account: the minimum depends on whether
+    // the account has a second factor now.
+    const checkPasswordFor = (userId: string, password: string) =>
+      checkNewPassword(
+        policy,
+        password,
+        Effect.flatMap(users.get(userId), (user) =>
+          Option.isSome(user) ? hasSecondFactor(user.value) : Effect.succeed(false),
+        ),
+      );
     const eviction = yield* evictionStores;
     // The attributes a sign-up never stores from its input: the
     // configured server-only ones (the `UserService`'s when it is in context
@@ -721,10 +732,8 @@ export const make = (
           }
           yield* hooks.beforeClaimEmail({ email, flow: "sign-up" });
 
-          yield* validatePasswordLength(input.password, {
-            minPasswordLength: resolved.minPasswordLength,
-            maxPasswordLength: resolved.maxPasswordLength,
-          });
+          // A new account has no second factor yet.
+          yield* checkNewPassword(policy, input.password, Effect.succeed(false));
 
           const taken = yield* lookupIdentifier(identifiers, "email", email);
           if (Option.isSome(taken)) return yield* addressTaken(input, email);
@@ -829,13 +838,13 @@ export const make = (
             : Option.none<string>();
           // Always verify against a real or decoy hash so timing is constant
           // regardless of whether the account exists.
-          const isValid = yield* verifyPasswordOrDecoy(
+          const checked = yield* verifyPasswordOrDecoy(
             passwordHasher,
             input.password,
             passwordHash,
             getDecoyHash,
           );
-          if (Option.isNone(resolvedUser) || Option.isNone(passwordHash) || !isValid) {
+          if (Option.isNone(resolvedUser) || Option.isNone(passwordHash) || !checked.valid) {
             return yield* new Errors.InvalidCredentialsError({
               message: "Invalid email or password",
             });
@@ -843,10 +852,11 @@ export const make = (
           const { user, identifier: signInIdentifier } = resolvedUser.value;
 
           // Silently upgrade the stored hash when the current hasher considers
-          // it outdated (e.g. iteration count raised, algorithm switched).  A
+          // it outdated (e.g. iteration count raised, algorithm switched, or a
+          // hash of the password as typed rather than its NFC form).  A
           // failure here must never abort sign-in — the user is already
           // authenticated at this point.
-          if (passwordHasher.needsRehash?.(passwordHash.value)) {
+          if (checked.rehash) {
             yield* passwordHasher.hash(input.password).pipe(
               Effect.flatMap((newHash) => store.setPasswordHash(user.id, newHash.hash)),
               Effect.ignore,
@@ -912,10 +922,7 @@ export const make = (
         input: ChangePasswordInput,
       ) {
         yield* guardCurrentSession;
-        yield* validatePasswordLength(input.newPassword, {
-          minPasswordLength: resolved.minPasswordLength,
-          maxPasswordLength: resolved.maxPasswordLength,
-        });
+        yield* checkPasswordFor(input.userId, input.newPassword);
 
         const foundCurrentHash = yield* store.getPasswordHash(input.userId);
         // After the proof, so a plugin that calls out (the breach check) runs
@@ -965,10 +972,7 @@ export const make = (
                 newPassword: input.newPassword,
               });
             });
-        yield* validatePasswordLength(newPassword, {
-          minPasswordLength: resolved.minPasswordLength,
-          maxPasswordLength: resolved.maxPasswordLength,
-        });
+        yield* checkPasswordFor(input.userId, newPassword);
 
         const hashedPassword = yield* passwordHasher.hash(newPassword);
         yield* store.setPasswordHash(input.userId, hashedPassword.hash);
@@ -1008,10 +1012,7 @@ export const make = (
           userId,
           newPassword: rawNewPassword,
         });
-        yield* validatePasswordLength(newPassword, {
-          minPasswordLength: resolved.minPasswordLength,
-          maxPasswordLength: resolved.maxPasswordLength,
-        });
+        yield* checkPasswordFor(userId, newPassword);
 
         const hashedPassword = yield* passwordHasher.hash(newPassword);
         yield* store.setPasswordHash(userId, hashedPassword.hash);

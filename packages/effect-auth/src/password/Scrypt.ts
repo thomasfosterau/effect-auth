@@ -13,7 +13,14 @@ import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import { Hex } from "effect/encoding";
 import * as Errors from "../Errors.ts";
-import { hashFields6, kdfHash, kdfVerify, parseStoredParam, PasswordHasher } from "./Password.ts";
+import {
+  hashFields6,
+  kdfHash,
+  kdfVerify,
+  normalizingHasher,
+  parseStoredParam,
+  PasswordHasher,
+} from "./Password.ts";
 
 // Floors of the caps `verify` enforces on the N, r and p read from a stored
 // hash. The effective caps are these or the hasher's own configured values,
@@ -144,7 +151,7 @@ export const scryptHasher = (options?: {
       }
     });
 
-  return {
+  return normalizingHasher({
     algorithm: ALGORITHM,
 
     needsRehash: (hash: string): boolean => {
@@ -193,7 +200,7 @@ export const scryptHasher = (options?: {
       },
       (password, salt, _keyLength, { N, r, p }) => scrypt(password, salt, N, r, p),
     ),
-  };
+  });
 };
 
 /**

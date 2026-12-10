@@ -20,7 +20,7 @@ const isSessionRead = (input: RequestInfo | URL, init?: RequestInit): boolean =>
 const toJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 const EMAIL = "alice@refresh.test";
-const PW = "password-123";
+const PW = "password-123-strong";
 
 // ---------------------------------------------------------------------------
 // Minimal in-process BroadcastChannel mock: messages are delivered

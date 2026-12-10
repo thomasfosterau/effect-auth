@@ -1095,7 +1095,7 @@ describe("RemoteSession over a real Http.make handler", () => {
         body: toJson({
           data: {
             type: "users",
-            attributes: { email: "edge@example.com", password: "pw-12345678" },
+            attributes: { email: "edge@example.com", password: "pw-12345678-strong" },
           },
         }),
       }),

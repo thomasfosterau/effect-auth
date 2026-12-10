@@ -663,7 +663,7 @@ describe("against the real auth handler", () => {
         body: encodeJson({
           data: {
             type: "users",
-            attributes: { email: "ada@example.com", password: "password-123" },
+            attributes: { email: "ada@example.com", password: "password-123-strong" },
           },
         }),
       }),
@@ -691,7 +691,7 @@ describe("against the real auth handler", () => {
             credential: {
               method: "password",
               email: formText(form, "email"),
-              password: "password-123",
+              password: "password-123-strong",
             },
           },
         },

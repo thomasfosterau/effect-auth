@@ -142,7 +142,7 @@ const HOUR = 60 * 60 * 1000;
 const SESSION_CONFIG: Types.SessionConfig = {
   sessionExpiresIn: { activePeriod: HOUR, idlePeriod: HOUR },
 };
-const PW = "password-123";
+const PW = "password-123-strong";
 const PW2 = "new-password-456";
 
 // One shared (stateless) hasher; low scrypt cost keeps the suite fast while

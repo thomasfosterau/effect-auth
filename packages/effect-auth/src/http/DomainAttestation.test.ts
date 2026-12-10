@@ -15,7 +15,7 @@ import { makeCookieJarFetch, makeServerFixture } from "../client/testing/fixture
 import { provisionedByAttributes } from "../ManagedUser.ts";
 
 const BASE = "http://domains.test";
-const PW = "password-123";
+const PW = "password-123-strong";
 
 /** A server with the organization module, and a browser factory over it. */
 const withServer = () => {

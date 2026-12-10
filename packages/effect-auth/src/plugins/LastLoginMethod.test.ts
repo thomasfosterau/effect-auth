@@ -95,11 +95,11 @@ describe("LastLoginMethodPlugin", () => {
         const service = yield* EmailPassword.make();
         const signedUp = yield* service.signUp({
           email: "alice@test.dev",
-          password: "password-123",
+          password: "password-123-strong",
         });
         const signedIn = yield* service.signIn({
           email: "alice@test.dev",
-          password: "password-123",
+          password: "password-123-strong",
         });
 
         // The hooks see the discriminator...

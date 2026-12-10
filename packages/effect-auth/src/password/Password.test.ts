@@ -389,3 +389,76 @@ describe("PBKDF2 iterations option", () => {
     expect(await Effect.runPromise(other.verify("pw-cheap", hashed.hash))).toBe(true);
   });
 });
+
+/** A hasher that records the passwords it verifies and matches one exact string. */
+const recording = (accepts: string) => {
+  const seen: Array<string> = [];
+  const inner: typeof PasswordHasher.Service = {
+    algorithm: "test",
+    hash: (password) => Effect.succeed({ hash: `test$${password}`, algorithm: "test" }),
+    verify: (password) =>
+      Effect.sync(() => {
+        seen.push(password);
+        return password === accepts;
+      }),
+    needsRehash: () => false,
+  };
+  return { seen, hasher: Password.normalizingHasher(inner) };
+};
+
+describe("normalizingHasher", () => {
+  const composed = "Grüße aus Köln";
+  const decomposed = composed.normalize("NFD");
+
+  it("hashes the NFC form", async () => {
+    const { hasher } = recording("");
+    const { hash } = await Effect.runPromise(hasher.hash(decomposed));
+    expect(hash).toBe(`test$${composed}`);
+  });
+
+  it("matches on the NFC form without a rehash", async () => {
+    const { hasher, seen } = recording(composed);
+    expect(await Effect.runPromise(Password.checkPassword(hasher, decomposed, "h"))).toEqual({
+      valid: true,
+      rehash: false,
+    });
+    expect(seen).toEqual([composed]);
+  });
+
+  it("falls back to the form as typed, and asks for a rehash", async () => {
+    const { hasher, seen } = recording(decomposed);
+    expect(await Effect.runPromise(Password.checkPassword(hasher, decomposed, "h"))).toEqual({
+      valid: true,
+      rehash: true,
+    });
+    expect(seen).toEqual([composed, decomposed]);
+  });
+
+  it("runs the KDF once for a password already in NFC", async () => {
+    const { hasher, seen } = recording("something else");
+    expect(await Effect.runPromise(hasher.verify(composed, "h"))).toBe(false);
+    expect(seen).toEqual([composed]);
+  });
+
+  it("wraps every built-in hasher", async () => {
+    const verified = await Effect.runPromise(
+      Effect.forEach(
+        [Password.pbkdf2Hasher({ iterations: 1000 }), scryptHasher({ cost: 1024 })],
+        (hasher) =>
+          Effect.flatMap(hasher.hash(composed), ({ hash }) => hasher.verify(decomposed, hash)),
+        { concurrency: 1 },
+      ),
+    );
+    expect(verified).toEqual([true, true]);
+  });
+
+  it("MultiAlgorithmVerifier reports the matching hasher's rehash", async () => {
+    const { hasher } = recording(decomposed);
+    const verifier = Password.multiAlgorithmVerifier([hasher]);
+    assert(verifier.check !== undefined, "the built-in verifier checks");
+    expect(await Effect.runPromise(verifier.check(decomposed, "test$x"))).toEqual({
+      valid: true,
+      rehash: true,
+    });
+  });
+});

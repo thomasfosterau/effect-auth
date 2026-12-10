@@ -8,7 +8,7 @@ import { type AuthResult, createAuthClient, AuthClientError, definePlugin } from
 import { makeCookieJarFetch, makeServerFixture } from "./testing/fixture.ts";
 
 const EMAIL = "alice@client.test";
-const PW = "password-123";
+const PW = "password-123-strong";
 
 const toJson = Schema.encodeSync(Schema.fromJsonString(Schema.Json));
 

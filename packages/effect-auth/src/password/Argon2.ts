@@ -14,7 +14,7 @@ import * as P from "effect/Predicate";
 import * as Str from "effect/String";
 import * as Errors from "../Errors.ts";
 import * as PlatformCrypto from "../PlatformCrypto.ts";
-import { PasswordHasher } from "./Password.ts";
+import { normalizingHasher, PasswordHasher } from "./Password.ts";
 
 /** The PHC identifier of the hashes {@link argon2idHasher} writes and verifies. */
 export const ARGON2ID = "argon2id";
@@ -234,7 +234,7 @@ export const argon2idHasher = (
   const refused = (hash: string): boolean =>
     Exit.isFailure(Effect.runSyncExit(readStored(hash, limits)));
 
-  return {
+  return normalizingHasher({
     algorithm: ARGON2ID,
 
     needsRehash: (hash: string): boolean =>
@@ -273,7 +273,7 @@ export const argon2idHasher = (
           .pipe(Effect.catchTag("CryptoError", kdfFailure("verify")));
       },
     ),
-  };
+  });
 };
 
 /**
