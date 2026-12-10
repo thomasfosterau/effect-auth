@@ -24,6 +24,7 @@ import { resolveMessage } from "../Messages.ts";
 import type {
   AuthError,
   ImpersonationForbiddenError,
+  UnverifiedAccountError,
   LastOrganizationOwnerError,
   ResendTooSoonError,
   UserNotFoundError,
@@ -2640,6 +2641,7 @@ export const multiFactorEnrollmentsGroupLayer = (
                 MultiFactorError: (e) => internalServerError(e),
                 UserNotFoundError: (e) => internalServerError(e),
                 ImpersonationForbiddenError: forbiddenFor,
+                UnverifiedAccountError: forbiddenFor,
               }),
             );
           // The secret and backup codes are shown this once, in `meta`.
@@ -3881,15 +3883,21 @@ export const impersonationsGroupLayer = (
 
 /**
  * An API-key call's failures: a refusal (or a key the caller does not own) is
- * `400`, a change from an impersonation session `403`.
+ * `400`, a change from an impersonation session or a creation on an account
+ * with no verified identifier `403`.
  */
 const asApiKeyOwner = <A, R>(
-  self: Effect.Effect<A, ApiKeyError | AuthError | ImpersonationForbiddenError, R>,
+  self: Effect.Effect<
+    A,
+    ApiKeyError | AuthError | ImpersonationForbiddenError | UnverifiedAccountError,
+    R
+  >,
 ): Effect.Effect<A, S.BadRequest | S.Forbidden | S.InternalServerError, R> =>
   Effect.catchTags(self, {
     ApiKeyError: (e) => Effect.fail(new S.BadRequest({ message: e.message })),
     AuthError: (e) => internalServerError(e),
     ImpersonationForbiddenError: forbiddenFor,
+    UnverifiedAccountError: forbiddenFor,
   });
 
 /**

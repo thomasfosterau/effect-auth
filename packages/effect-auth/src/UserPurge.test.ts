@@ -318,7 +318,7 @@ const seed = (user: Types.User, email: string, outbox: Outbox) =>
     yield* (yield* UserServiceStore).update(user);
     const identifiers = yield* IdentifierStore;
     yield* identifiers.create(
-      makeIdentifier({ userId: user.id, type: "email", value: email, now }),
+      makeIdentifier({ userId: user.id, type: "email", value: email, verified: true, now }),
     );
     yield* identifiers.create(
       makeIdentifier({ userId: user.id, type: "phone", value: phone, now }),
