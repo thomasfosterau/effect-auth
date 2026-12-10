@@ -1,6 +1,7 @@
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as SessionBinding from "../SessionBinding.ts";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -128,6 +129,7 @@ import {
 import { extractApiKey, fromHeaders } from "../SessionResolution.ts";
 import { JwtService } from "../Jwt.ts";
 import {
+  OidcJwtReplayStore,
   OidcProviderService,
   type OidcClient,
   type OidcClientMetadata,
@@ -157,6 +159,7 @@ import {
   type ScimUserResource,
 } from "../Scim.ts";
 import type * as Errors from "../Errors.ts";
+import { SessionConfigError } from "../Errors.ts";
 import {
   ClientAddressConfigError,
   ErrorCode,
@@ -506,7 +509,7 @@ const clearCookieOptions = (cfg: ResolvedCookieConfig) =>
 // -----------------------------------------------------------------------------
 
 /**
- * Read the raw session token from a request's `Authorization: Bearer` (or `Token`) header or session cookie.
+ * Read the raw session token from a request's `Authorization: Bearer` (or `Token`, or `DPoP`) header or session cookie.
  *
  * @internal
  */
@@ -517,7 +520,7 @@ export const sessionIdFromRequest = (
   const auth = request.headers["authorization"];
   if (auth) {
     const [scheme, value] = auth.split(" ");
-    if ((scheme === "Token" || scheme === "Bearer") && value) return value;
+    if ((scheme === "Token" || scheme === "Bearer" || scheme === "DPoP") && value) return value;
   }
   return request.cookies[cfg.name];
 };
@@ -1364,10 +1367,30 @@ const rateLimiterError = (
 const servicesConfigError = (
   services: Context.Context<never>,
   options: AuthWebHandlerOptions<unknown>,
-): ClientAddressConfigError | RateLimiterConfigError | undefined =>
+): ClientAddressConfigError | RateLimiterConfigError | SessionConfigError | undefined =>
   (options.trustedProxy === undefined
     ? (keyedPluginAddressError(services) ?? registrationAddressError(services))
-    : undefined) ?? rateLimiterError(services, options);
+    : undefined) ??
+  rateLimiterError(services, options) ??
+  sessionDpopError(services, options);
+
+/**
+ * `sessionDpop` with no `OidcJwtReplayStore` in `services`: no proof's `jti`
+ * could be spent, so a replayed proof would bind or present a session.
+ */
+const sessionDpopError = (
+  services: Context.Context<never>,
+  options: AuthWebHandlerOptions<unknown>,
+): SessionConfigError | undefined =>
+  options.sessionDpop === undefined ||
+  options.sessionDpop === false ||
+  Option.isSome(Context.getOption(services, OidcJwtReplayStore))
+    ? undefined
+    : new SessionConfigError({
+        message:
+          "sessionDpop needs an OidcJwtReplayStore in services to spend each proof's jti. " +
+          "Compose one (OidcProvider.memoryOidcJwtReplayStore for a single process) into services, or leave sessionDpop off.",
+      });
 
 /**
  * The same check as a layer, for `services` that finish building only after
@@ -4946,7 +4969,9 @@ export const authGroupLayer = (
           const now = yield* Clock.currentTimeMillis;
           return {
             access_token: result.token,
-            token_type: "Bearer" as const,
+            token_type: P.hasProperty(result.session.attributes, Types.DPOP_JKT_ATTRIBUTE)
+              ? ("DPoP" as const)
+              : ("Bearer" as const),
             expires_in: Math.max(0, Math.floor((result.session.expiresAt.getTime() - now) / 1000)),
             scope: Arr.join(result.grant.scopes, " "),
           };
@@ -6575,6 +6600,22 @@ export interface AuthWebHandlerOptions<E = never> {
    */
   readonly signOutClearSiteData?: ReadonlyArray<ClearSiteDataDirective> | false;
   /**
+   * Bind sessions to a key the client holds (RFC 9449 DPoP). Off by default.
+   * On, it needs an `OidcJwtReplayStore` in `services` to spend each proof's
+   * `jti` (without one `make` throws `SessionConfigError`). A sign-in or
+   * device-token request carrying a `DPoP` proof then gets a session bound to
+   * the proof's key (`Types.DPOP_JKT_ATTRIBUTE`; the device grant answers
+   * `token_type: "DPoP"`), and the token works only as
+   * `Authorization: DPoP <token>` with a fresh proof by that key on every
+   * request (never from the session cookie or the cookie cache). A request
+   * without a proof gets a bearer session as before.
+   *
+   * A proof's `htu` names the URL the client called. `origin` replaces the
+   * origin of the URL the handler sees, for a deployment behind a proxy that
+   * rewrites it.
+   */
+  readonly sessionDpop?: boolean | { readonly origin?: string };
+  /**
    * Where the SAML assertion consumer service (`POST /sso/saml/acs/:providerId`)
    * redirects the browser after a sign-in (default `"/"`) or a refused
    * response (default the same, with an `error` query parameter).
@@ -6977,7 +7018,10 @@ const logPendingBuildFailure = (fiber: Fiber.Fiber<unknown, unknown>): Effect.Ef
  */
 const serve = <E>(
   options: AuthWebHandlerOptions<E>,
-  services: Layer.Layer<AuthServices, E | ClientAddressConfigError | RateLimiterConfigError>,
+  services: Layer.Layer<
+    AuthServices,
+    E | ClientAddressConfigError | RateLimiterConfigError | SessionConfigError
+  >,
   release: Effect.Effect<void>,
 ): AuthWebHandler => {
   // The IP limit is router middleware on every auth route, so it sees the
@@ -7011,6 +7055,14 @@ const serve = <E>(
     options.signOutClearSiteData === false
       ? []
       : (options.signOutClearSiteData ?? DEFAULT_SIGN_OUT_CLEAR_SITE_DATA);
+  const sessionDpop = options.sessionDpop !== undefined && options.sessionDpop !== false;
+  const dpopOriginOption = P.isObject(options.sessionDpop)
+    ? Option.fromUndefinedOr(options.sessionDpop.origin)
+    : Option.none<string>();
+  if (Option.exists(dpopOriginOption, (origin) => !URL.canParse(origin))) {
+    throw new SessionConfigError({ message: "sessionDpop.origin must be an absolute URL" });
+  }
+  const dpopOrigin = Option.map(dpopOriginOption, (origin) => new URL(origin).origin);
   const web = HttpRouter.toWebHandler(appLayer, {
     middleware: (effect) =>
       Effect.gen(function* () {
@@ -7020,9 +7072,16 @@ const serve = <E>(
         // when there is one, so every process shares them.
         const limiter = yield* Effect.serviceOption(RateLimiter);
         const bucketStore = yield* AuthenticationBucketStore;
+        // A DPoP proof is checked and spent once per request; its key binds a
+        // session issued now and is what a bound session is checked against.
+        const dpopKey = sessionDpop
+          ? yield* presentedDpopKey(req)
+          : Result.succeed(Option.none<SessionBinding.PresentedKey>());
+        if (Result.isFailure(dpopKey)) return dpopKey.failure;
         // Provide the resolved ClientIP to all downstream effects (the IP
         // limit, hooks, handlers).
         return yield* effect.pipe(
+          Effect.provideService(SessionBinding.PresentedDpopKey, dpopKey.success),
           Effect.provideService(ClientIP, { ip }),
           Effect.provideService(
             AuthenticationBucketStore,
@@ -7053,6 +7112,11 @@ const serve = <E>(
 
   const handler = (request: Request, context?: Context.Context<never>): Promise<Response> => {
     const url = new URL(request.url);
+    const withPublicUrl = Context.add(
+      context ?? Context.empty(),
+      PublicRequestUrl,
+      Option.some(`${Option.getOrElse(dpopOrigin, () => url.origin)}${url.pathname}`),
+    );
     const inner = innerPath(url.pathname);
 
     // When a non-empty prefix is configured, reject requests that fall outside
@@ -7092,9 +7156,11 @@ const serve = <E>(
       // for the whole handler.
       if (inner !== null && prefix !== "") {
         url.pathname = inner || "/";
-        return web.handler(new Request(url, read.success), context).then(noStoreWithSetCookie);
+        return web
+          .handler(new Request(url, read.success), withPublicUrl)
+          .then(noStoreWithSetCookie);
       }
-      return web.handler(read.success, context).then(noStoreWithSetCookie);
+      return web.handler(read.success, withPublicUrl).then(noStoreWithSetCookie);
     });
   };
   const dispose = (): Promise<void> => web.dispose().then(() => Effect.runPromise(release));
@@ -7213,6 +7279,92 @@ const tooManyRequests = (
 };
 
 /**
+ * The URL the request was made to, as `Http.make`'s handler received it
+ * (before the mount prefix is stripped): what a DPoP proof's `htu` names.
+ */
+const PublicRequestUrl: Context.Reference<Option.Option<string>> = Context.Reference<
+  Option.Option<string>
+>("@effect-auth/http/PublicRequestUrl", { defaultValue: () => Option.none() });
+
+/** `401` (presenting a token) or `400` (issuing one) for a refused DPoP proof (RFC 9449 §7.1). */
+const dpopRefusal = (message: string, presenting: boolean): HttpServerResponse.HttpServerResponse =>
+  HttpServerResponse.jsonUnsafe(
+    { message },
+    {
+      status: presenting ? 401 : 400,
+      headers: { "www-authenticate": 'DPoP error="invalid_dpop_proof"' },
+    },
+  );
+
+/**
+ * The key of the request's DPoP proof, checked and spent, or the response
+ * refusing it. A request without a proof presents no key, unless it sends a
+ * token under the `DPoP` scheme, which needs one. `make` refuses to start
+ * without an `OidcJwtReplayStore` ({@link sessionDpopError}).
+ */
+const presentedDpopKey = (
+  request: HttpServerRequest.HttpServerRequest,
+): Effect.Effect<
+  Result.Result<Option.Option<SessionBinding.PresentedKey>, HttpServerResponse.HttpServerResponse>
+> =>
+  Effect.gen(function* () {
+    const proof = request.headers["dpop"];
+    const authorization = request.headers["authorization"];
+    const presented =
+      authorization !== undefined && authorization.startsWith("DPoP ")
+        ? Option.some(authorization.slice("DPoP ".length).trim())
+        : Option.none<string>();
+    const presenting = Option.isSome(presented);
+    if (proof === undefined) {
+      return presenting
+        ? Result.fail(dpopRefusal("A DPoP-bound token needs a DPoP proof", true))
+        : Result.succeed(Option.none<SessionBinding.PresentedKey>());
+    }
+    // One proof only (RFC 9449 §4.3); a compact JWS has no comma.
+    if (proof.includes(",")) {
+      return Result.fail(dpopRefusal("A request carries one DPoP proof", presenting));
+    }
+    const replayStore = yield* Effect.serviceOption(OidcJwtReplayStore);
+    if (Option.isNone(replayStore)) {
+      return Result.fail(dpopRefusal("DPoP is not enabled", presenting));
+    }
+    const url = Option.orElse(yield* PublicRequestUrl, () =>
+      Option.map(HttpServerRequest.toURL(request), (parsed) => parsed.href),
+    );
+    if (Option.isNone(url)) {
+      return Result.fail(dpopRefusal("The request URL is unknown", presenting));
+    }
+    return yield* SessionBinding.verifyDpopProof(replayStore.value, {
+      proof,
+      method: request.method,
+      url: url.value,
+      ...(Option.isSome(presented) && { accessToken: presented.value }),
+    }).pipe(
+      Effect.zipWith(
+        Effect.transposeOption(
+          Option.map(presented, (token) => PlatformCrypto.provide(hashToken(token))),
+        ),
+        (thumbprint, sessionId) => Result.succeed(Option.some({ thumbprint, sessionId })),
+      ),
+      Effect.catchTags({
+        DpopProofError: (error) =>
+          Effect.succeed(Result.fail(dpopRefusal(error.message, presenting))),
+        AuthError: (error) =>
+          Effect.logError("[effect-auth] spending a DPoP proof failed", error).pipe(
+            Effect.as(
+              Result.fail(
+                HttpServerResponse.jsonUnsafe(
+                  { message: "Internal server error" },
+                  { status: 500 },
+                ),
+              ),
+            ),
+          ),
+      }),
+    );
+  });
+
+/**
  * Build a standard Web `Request => Response` handler for the auth API.
  *
  * Mount the returned `handler` in any framework (SvelteKit/Next/Hono/...).
@@ -7229,6 +7381,8 @@ const tooManyRequests = (
  * - `RateLimiterConfigError`: `ipRateLimit` (unless it is `false`), dynamic
  *   client registration or a `DeviceAuthorizationService` (without
  *   `allowMissingRateLimiter: true`) with no `RateLimiter` in `services`.
+ * - `SessionConfigError`: `sessionDpop` with no `OidcJwtReplayStore` in
+ *   `services`.
  * - Any failure of the `services` build itself: the failure's error, or for a
  *   defect the defect itself, as `Effect.runSync` throws.
  * - {@link ServicesBuildPendingError}, only with `strict: true`: the build had
@@ -7341,6 +7495,8 @@ export const make = <E = never>(options: AuthWebHandlerOptions<E>): AuthWebHandl
  * - `RateLimiterConfigError`: `ipRateLimit` (unless it is `false`), dynamic
  *   client registration or a `DeviceAuthorizationService` (without
  *   `allowMissingRateLimiter: true`) with no `RateLimiter` in `services`.
+ * - `SessionConfigError`: `sessionDpop` with no `OidcJwtReplayStore` in
+ *   `services`.
  * - Any failure of the `services` build itself: the failure's error, or for a
  *   defect the defect itself, as `Effect.runPromise` rejects.
  * - {@link SignUpAttributesConfigError}, only with `strict: true`, as `make`

@@ -285,6 +285,10 @@
       "types": "./dist/Scim.d.ts",
       "import": "./dist/Scim.js"
     },
+    "./SessionBinding": {
+      "types": "./dist/SessionBinding.d.ts",
+      "import": "./dist/SessionBinding.js"
+    },
     "./SessionContext": {
       "types": "./dist/SessionContext.d.ts",
       "import": "./dist/SessionContext.js"

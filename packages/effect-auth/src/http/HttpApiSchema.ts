@@ -481,12 +481,14 @@ export type DeviceTokenPayload = typeof DeviceTokenPayload.Type;
 
 /**
  * The device grant's token response (RFC 6749 §5.1). `access_token` is the
- * session token, presented as `Authorization: Bearer`; `expires_in` is the
+ * session token, presented as `Authorization: Bearer`, or as
+ * `Authorization: DPoP` with a proof when the grant bound it to a key
+ * (`token_type: "DPoP"`, RFC 9449 §5); `expires_in` is the
  * session's remaining lifetime in seconds, and `scope` the granted scopes.
  */
 export const DeviceTokenView = Schema.Struct({
   access_token: Schema.String,
-  token_type: Schema.Literal("Bearer"),
+  token_type: Schema.Literals(["Bearer", "DPoP"]),
   expires_in: Schema.Finite,
   scope: Schema.String,
 });
