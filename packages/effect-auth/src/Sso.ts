@@ -516,8 +516,6 @@ const sealedProviderStore = (
   });
 };
 
-const withoutTrailingSlash = (url: string): string => url.replace(/\/+$/, "");
-
 /** The `sso:`-prefixed provider name stored in OAuth state, encoding the id. */
 const stateProviderName = (id: string): string => `sso:${id}`;
 const idFromStateProvider = (name: string): string | null =>
@@ -940,22 +938,11 @@ export const make = (
         return p;
       });
 
-    /**
-     * The issuer's discovery document. OpenID Connect Discovery 1.0 §4.3: the
-     * document's issuer must be the one it was fetched for, or its endpoints
-     * speak for someone else.
-     */
+    /** The issuer's discovery document; `discoverOAuthEndpoints` refuses one naming another issuer. */
     const discover = (issuer: string) =>
       discoverOAuthEndpoints(issuer).pipe(
         OutboundHttp.provide(outbound),
         Effect.mapError((e) => new SsoError({ message: e.message, cause: e })),
-        Effect.filterOrFail(
-          (document) => withoutTrailingSlash(document.issuer) === withoutTrailingSlash(issuer),
-          () =>
-            new SsoError({
-              message: "The discovery document names a different issuer than the one registered",
-            }),
-        ),
       );
 
     return {

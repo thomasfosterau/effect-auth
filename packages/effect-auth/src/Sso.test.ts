@@ -2311,7 +2311,7 @@ describe("SSO connection secrets and lifecycle", () => {
             .pipe(Effect.flip, Effect.provide(stores.layer)),
         ),
     );
-    expect(refused.message).toMatch(/different issuer/);
+    expect(refused.message).toMatch(/names another issuer/);
     expect(MutableHashMap.size(stores.providers)).toBe(0);
   });
 });
