@@ -32,6 +32,9 @@ import {
 import { UserServiceStore } from "./User.ts";
 import { SessionService } from "./SessionService.ts";
 import type * as Types from "./Types.ts";
+import { RateLimitStore } from "./RateLimit.ts";
+import { memoryRateLimitStore } from "./testing/MemoryStores.ts";
+import { inlineDeliveryScheduler } from "./testing/Delivery.ts";
 
 interface Harness {
   readonly layer: Layer.Layer<
@@ -58,6 +61,8 @@ interface HarnessOptions {
   /** Hashers a `MultiAlgorithmVerifier` accepts, beside the `PasswordHasher`. */
   readonly legacyHashers?: ReadonlyArray<typeof PasswordHasher.Service>;
   readonly sendEmailChangeNotice?: () => Effect.Effect<void, AuthError>;
+  readonly recipientSendLimit?: Types.RecipientSendLimit | false;
+  readonly changeEmailSendFails?: boolean;
 }
 
 /** A session of `userId` created `minutesAgo` minutes ago. */
@@ -185,7 +190,9 @@ const makeHarness = (wrap?: WrapIdentifiers, options: HarnessOptions = {}): Harn
 
   const layer = AccountManagementService.layer({
     sendChangeEmailVerification: ({ newEmail, token }) =>
-      Effect.sync(() => void changeEmails.push({ newEmail, token })),
+      options.changeEmailSendFails === true
+        ? Effect.fail(new AuthError({ message: "provider down" }))
+        : Effect.sync(() => void changeEmails.push({ newEmail, token })),
     sendEmailChangeNotice: ({ oldEmail, newEmail }) =>
       (options.sendEmailChangeNotice?.() ?? Effect.void).pipe(
         Effect.tap(() => Effect.sync(() => void notices.push({ oldEmail, newEmail }))),
@@ -195,6 +202,9 @@ const makeHarness = (wrap?: WrapIdentifiers, options: HarnessOptions = {}): Harn
     beforeDelete: (user) => Effect.sync(() => void beforeDeleteCalls.push(user.id)),
     notifyEmailChanged: ({ oldEmail, newEmail }) =>
       Effect.sync(() => void notifiedOld.push({ oldEmail, newEmail })),
+    ...(options.recipientSendLimit !== undefined && {
+      recipientSendLimit: options.recipientSendLimit,
+    }),
   }).pipe(
     Layer.provideMerge(
       Layer.mergeAll(
@@ -206,6 +216,8 @@ const makeHarness = (wrap?: WrapIdentifiers, options: HarnessOptions = {}): Harn
         ),
         Layer.succeed(AccountManagementStore)(tokenStore),
         Layer.succeed(SessionService)(sessionManager),
+        Layer.succeed(RateLimitStore)(memoryRateLimitStore()),
+        inlineDeliveryScheduler,
         passwordLayer(options),
       ),
     ),
@@ -291,14 +303,51 @@ describe("AccountManagement — change email", () => {
     expect(err).toBeInstanceOf(AccountTokenError);
   });
 
-  it("rejects a target email already in use by another account", async () => {
+  it("rejects a target email already in use, after the same token write and with nothing sent", async () => {
     const h = makeHarness();
     const err = await run(h, (svc) =>
       Effect.flip(svc.requestEmailChange("user-1", "bob@example.com", signedIn("user-1"))),
     );
     expect(err).toBeInstanceOf(EmailInUseError);
     expect(h.changeEmails).toHaveLength(0);
-    expect(MutableHashMap.size(h.tokens)).toBe(0);
+    // The store sees the write a free address gets, so the work does not differ.
+    const written = Arr.fromIterable(MutableHashMap.values(h.tokens));
+    expect(written.map(({ userId, newEmail }) => ({ userId, newEmail }))).toEqual([
+      { userId: "user-1", newEmail: "bob@example.com" },
+    ]);
+  });
+
+  it("caps change requests per new address, taken or free alike", async () => {
+    const h = makeHarness(undefined, { recipientSendLimit: { max: 2, windowMs: 60_000 } });
+    const request = (address: string) =>
+      run(h, (svc) =>
+        Effect.flip(svc.requestEmailChange("user-1", address, signedIn("user-1"))).pipe(
+          Effect.map((error) => error._tag),
+          Effect.orElseSucceed(() => "sent"),
+        ),
+      );
+    const free = [
+      await request("fresh@example.com"),
+      await request("FRESH@example.com"),
+      await request("fresh@example.com"),
+    ];
+    const taken = [
+      await request("bob@example.com"),
+      await request("bob@example.com"),
+      await request("bob@example.com"),
+    ];
+    expect(free).toEqual(["sent", "sent", "RateLimitError"]);
+    expect(taken).toEqual(["EmailInUseError", "EmailInUseError", "RateLimitError"]);
+    expect(h.changeEmails).toHaveLength(2);
+  });
+
+  it("a failed confirmation send does not fail the request", async () => {
+    const h = makeHarness(undefined, { changeEmailSendFails: true });
+    const result = await run(h, (svc) =>
+      svc.requestEmailChange("user-1", "new@example.com", signedIn("user-1")),
+    );
+    expect(result.token).toEqual(expect.any(String));
+    expect(h.changeEmails).toHaveLength(0);
   });
 
   it("refuses a confirmation by any account but the requester's, and keeps the token", async () => {

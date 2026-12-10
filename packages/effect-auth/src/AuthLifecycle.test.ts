@@ -287,7 +287,7 @@ const makeTestContext = async (
   );
 
   return Context.merge(
-    cryptoContext,
+    Context.add(cryptoContext, RateLimitStore, memoryRateLimitStore()),
     Context.merge(
       Context.make(SessionService, sessionManager),
       Context.merge(
@@ -798,6 +798,30 @@ describe("AuthLifecycleService.signUp for a held address under antiEnumeration",
       expect(verifiedResult.user.id).toBe(fresh.user.id);
     },
   );
+
+  it("caps the existing-account notice per address and answers a capped sign-up as any other", async () => {
+    seedHolder(true);
+    const context = await makeTestContext({ antiEnumeration: true });
+    const notices: string[] = [];
+
+    const answers = await Effect.runPromise(
+      Effect.gen(function* () {
+        const service = yield* AuthLifecycle.make({
+          requireEmailVerification: true,
+          sendExistingAccountNotice: (email) => Effect.sync(() => void notices.push(email)),
+          recipientSendLimit: { max: 2, windowMs: 60_000 },
+        });
+        return yield* Effect.forEach(
+          Arr.range(1, 3),
+          () => service.signUp({ email: HELD, password: PASSWORD, name: "Probe" }),
+          { concurrency: 1 },
+        );
+      }).pipe(Effect.provide(context), Effect.provide(TestHooks)),
+    );
+
+    expect(notices).toEqual([HELD, HELD]);
+    expect(answers.map((answer) => answer.needsEmailVerification)).toEqual([true, true, true]);
+  });
 
   it("without sendExistingAccountNotice, the holder is sent nothing", async () => {
     seedHolder(true);

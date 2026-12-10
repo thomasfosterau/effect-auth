@@ -191,16 +191,27 @@ const makeHarness = (
     setSessionAttributes: () => Effect.die("unused"),
   };
 
+  // The send cap is off, so the limiter's store is never reached.
+  const rateLimits: typeof Auth.RateLimit.RateLimitStore.Service = {
+    get: () => Effect.die("unused"),
+    set: () => Effect.die("unused"),
+    increment: () => Effect.die("unused"),
+    delete: () => Effect.die("unused"),
+    takeToken: () => Effect.die("unused"),
+  };
+
   const layer = Auth.AccountManagement.AccountManagementService.layer({
     sendChangeEmailVerification: () => Effect.void,
     sendEmailChangeNotice: () => Effect.void,
     sendDeleteAccountVerification: () => Effect.void,
+    recipientSendLimit: false,
   }).pipe(
     Layer.provideMerge(
       Layer.mergeAll(
         Layer.succeed(Auth.User.UserServiceStore)(userStore),
         Layer.succeed(Auth.AccountManagement.AccountManagementStore)(tokenStore),
         Layer.succeed(Auth.SessionService.SessionService)(sessions),
+        Layer.succeed(Auth.RateLimit.RateLimitStore)(rateLimits),
         Layer.effect(
           Auth.Identifier.IdentifierStore,
           Effect.gen(function* () {
