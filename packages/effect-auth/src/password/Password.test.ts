@@ -537,3 +537,39 @@ describe("withConcurrency", () => {
     expect(Number.isSafeInteger(permits) && permits > 0).toBe(true);
   });
 });
+
+describe("pbkdf2Hasher over SHA-512", () => {
+  const sha512 = Password.pbkdf2Hasher({ iterations: 1000, hash: "sha512" });
+  const sha256 = Password.pbkdf2Hasher({ iterations: 1000 });
+
+  it("writes a 64-byte pbkdf2-sha512 hash that only its own algorithm verifies", async () => {
+    const { hash, sameKind, otherKind, wrong } = await Effect.runPromise(
+      Effect.gen(function* () {
+        const hashed = yield* sha512.hash("correct horse battery staple");
+        return {
+          hash: hashed.hash,
+          sameKind: yield* sha512.verify("correct horse battery staple", hashed.hash),
+          wrong: yield* sha512.verify("wrong horse battery staple", hashed.hash),
+          otherKind: yield* Effect.result(
+            sha256.verify("correct horse battery staple", hashed.hash),
+          ),
+        };
+      }),
+    );
+    const [algorithm, iterations, , digest] = hash.split("$");
+    expect(algorithm).toBe("pbkdf2-sha512");
+    expect(iterations).toBe("1000");
+    expect(digest).toHaveLength(128);
+    expect(sameKind).toBe(true);
+    expect(wrong).toBe(false);
+    expect(Result.isFailure(otherKind) || !otherKind.success).toBe(true);
+    expect(sha512.needsRehash?.(hash)).toBe(false);
+  });
+
+  it("defaults to OWASP's 210,000 iterations for SHA-512", async () => {
+    const { hash } = await Effect.runPromise(
+      Password.pbkdf2Hasher({ hash: "sha512" }).hash("correct horse battery staple"),
+    );
+    expect(hash.split("$")[1]).toBe("210000");
+  });
+});

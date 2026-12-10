@@ -32,6 +32,7 @@ import type { TokenCipher } from "./Cipher.ts";
 import * as Errors from "./Errors.ts";
 import { guardCurrentSession } from "./Impersonation.ts";
 import * as OutboundHttp from "./OutboundHttp.ts";
+import * as CryptoProfile from "./CryptoProfile.ts";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
 import * as RootSecret from "./RootSecret.ts";
 import * as Signer from "./Signer.ts";
@@ -468,6 +469,7 @@ export const keyStoreSigner = (
 > =>
   Effect.gen(function* () {
     const algorithm = options.algorithm ?? "ES256";
+    yield* CryptoProfile.requireJwsAlgorithm("JwtConfig.algorithm", algorithm);
     const encryption = options.encryptPrivateKey;
     const cipher =
       encryption !== undefined && "cipher" in encryption ? encryption.cipher : undefined;
@@ -679,6 +681,24 @@ export const makeWithSigner = (
     const leewayMs = config.clockSkewLeeway ?? 0;
     const signer = yield* Signer.Signer;
     const context = yield* Effect.context<Signature.Signature>();
+    const profile = yield* CryptoProfile.CryptoProfile;
+
+    /**
+     * The crypto profile is checked here at use, not at build: the signer's
+     * keys (in a KMS, say) are known only when asked for.
+     */
+    const profileAlgorithms = (algorithms: ReadonlyArray<Jwk.AsymmetricAlgorithm>) => {
+      const allowed = Arr.filter(algorithms, (algorithm) =>
+        CryptoProfile.allowsJwsAlgorithm(profile, algorithm),
+      );
+      return Arr.isReadonlyArrayNonEmpty(allowed)
+        ? Effect.succeed(allowed)
+        : Effect.fail(
+            new JwtError({
+              message: `No verifying key's algorithm is allowed by the ${profile} crypto profile`,
+            }),
+          );
+    };
 
     /**
      * The signer's keys that still verify at `now`: every key not retired, and
@@ -708,7 +728,13 @@ export const makeWithSigner = (
       exp: number,
     ) {
       const token = yield* Effect.flatMap(signer.activeKey, (key) =>
-        Signer.signCompact(signer, key, payload, typ),
+        CryptoProfile.allowsJwsAlgorithm(profile, key.algorithm)
+          ? Signer.signCompact(signer, key, payload, typ)
+          : Effect.fail(
+              new Signer.SignerError({
+                message: `The signing key is ${key.algorithm}, which the ${profile} crypto profile does not allow`,
+              }),
+            ),
       ).pipe(asJwtError);
       return { token, expiresAt: exp * 1000 } satisfies JwtSignResult;
     });
@@ -746,7 +772,7 @@ export const makeWithSigner = (
           const keySet = yield* JoseJwks.makeLocal(keySetOf(keys));
           const verified = yield* JoseJwt.verifyWithKeySet(Claims, token, {
             typ: ACCESS_TOKEN_TYPE,
-            algorithms: verifyingAlgorithms(keys),
+            algorithms: yield* profileAlgorithms(verifyingAlgorithms(keys)),
             issuer: config.issuer,
             ...(config.audience !== undefined && { audience: config.audience }),
             clockTolerance: Duration.millis(leewayMs),
@@ -878,9 +904,13 @@ export const remoteJwksVerifier = (
       Effect.provideService(HttpClient.HttpClient, OutboundHttp.withoutRedirects(client)),
     );
     const signature = yield* Signature.Signature;
+    const algorithms = yield* CryptoProfile.allowedJwsAlgorithms(
+      "RemoteJwksConfig.algorithms",
+      config.algorithms ?? ["RS256", ...JWT_ALGORITHMS],
+    );
     const options: JoseJwt.VerifyWithKeySetOptions = {
       ...(config.tokenType !== null && { typ: config.tokenType ?? ACCESS_TOKEN_TYPE }),
-      algorithms: config.algorithms ?? ["RS256", ...JWT_ALGORITHMS],
+      algorithms,
       issuer: config.issuer,
       ...(config.audience !== undefined && { audience: config.audience }),
       clockTolerance: Duration.millis(config.clockSkewLeeway ?? 0),

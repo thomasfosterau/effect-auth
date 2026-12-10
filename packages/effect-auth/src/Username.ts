@@ -4,6 +4,7 @@
  * EmailPasswordService}; sign-in resolves it and verifies the password with
  * email sign-in's error, `beforeAuthenticate` hook and `SecondFactorGate`.
  */
+import * as CryptoProfile from "./CryptoProfile.ts";
 import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
 import * as DateTime from "effect/DateTime";
@@ -172,6 +173,7 @@ const make = (
     const emailPassword = yield* EmailPasswordService;
     const emailPasswordStore = yield* EmailPasswordStore;
     const passwordHasher = yield* PasswordHasher;
+    yield* CryptoProfile.requirePasswordHasher(passwordHasher);
     const sessionManager = yield* SessionService;
     const checkSecondFactor = yield* resolveSecondFactorCheck;
     const hooks = yield* Hooks;
