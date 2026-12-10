@@ -957,7 +957,14 @@ const rowToOAuthState = (row: OAuthStateRow): Auth.OAuth.OAuthState => ({
   }),
 });
 
-/** `Auth.OAuth.OAuthStateStore` over the `auth_oauth_states` table; requires `SqlClient`. */
+interface OAuthStateLinkRow {
+  readonly user_id: string;
+}
+
+/**
+ * `Auth.OAuth.OAuthStateStore` over the `auth_oauth_states` table, with a link
+ * state's user in `auth_oauth_state_links`; requires `SqlClient`.
+ */
 export const makeOAuthStateStore: Effect.Effect<
   typeof Auth.OAuth.OAuthStateStore.Service,
   never,
@@ -975,20 +982,47 @@ export const makeOAuthStateStore: Effect.Effect<
           );
           yield* asVoid(
             "oauthState.create",
+            sql`DELETE FROM auth_oauth_state_links WHERE state = ${state.state}`,
+          );
+          // The link row goes first, so the state is never live without it.
+          if (state.linkUserId !== undefined) {
+            yield* asVoid(
+              "oauthState.create",
+              sql`INSERT INTO auth_oauth_state_links (state, user_id)
+                    VALUES (${state.state}, ${state.linkUserId})`,
+            );
+          }
+          yield* asVoid(
+            "oauthState.create",
             sql`INSERT INTO auth_oauth_states (state, provider, code_verifier, nonce, return_to, created_at, expires_at)
                   VALUES (${state.state}, ${state.provider}, ${state.codeVerifier ?? null}, ${state.nonce ?? null}, ${state.returnTo ?? null}, ${state.createdAt}, ${state.expiresAt})`,
           );
           return state;
         }),
       ),
-    // One `DELETE ... RETURNING` statement: of two concurrent callers
-    // passing the same state, only the one whose delete removed the row gets
-    // it back, on SQLite, D1 and PostgreSQL alike.
+    // The spend is one `DELETE ... RETURNING` statement: of two concurrent
+    // callers passing the same state, only the one whose delete removed the
+    // row gets it back, on SQLite, D1 and PostgreSQL alike. Only that caller
+    // then takes the link row.
     consume: (state) =>
-      firstRow(
+      withTx(
         "oauthState.consume",
-        sql<OAuthStateRow>`DELETE FROM auth_oauth_states WHERE state = ${state} RETURNING *`,
-      ).pipe(Effect.map(Option.map(rowToOAuthState))),
+        Effect.gen(function* () {
+          const row = yield* firstRow(
+            "oauthState.consume",
+            sql<OAuthStateRow>`DELETE FROM auth_oauth_states WHERE state = ${state} RETURNING *`,
+          );
+          if (Option.isNone(row)) return Option.none();
+          const link = yield* firstRow(
+            "oauthState.consume",
+            sql<OAuthStateLinkRow>`DELETE FROM auth_oauth_state_links WHERE state = ${state} RETURNING user_id`,
+          );
+          return Option.some({
+            ...rowToOAuthState(row.value),
+            ...(Option.isSome(link) && { linkUserId: link.value.user_id }),
+          });
+        }),
+      ),
   } satisfies typeof Auth.OAuth.OAuthStateStore.Service;
 });
 
@@ -1436,7 +1470,7 @@ export const makeEmailOtpUserStore: Effect.Effect<
 
 /**
  * How many expired rows one {@link purgeExpired} run deleted, per table. The
- * companion tables (WebAuthn ceremonies, second-factor attempt counts,
+ * companion tables (OAuth link states, WebAuthn ceremonies, second-factor attempt counts,
  * lockout attempt times) lose their orphaned rows in the same run, uncounted.
  */
 export interface PurgeExpiredResult {
@@ -1684,6 +1718,7 @@ const purgeTables = (
   return Effect.gen(function* () {
     const sessions = yield* purgeByExpiresAt(sql, "auth_sessions", "id", now, limit);
     const oauthStates = yield* purgeByExpiresAt(sql, "auth_oauth_states", "state", now, limit);
+    yield* purgeOrphans(sql, "auth_oauth_state_links", "auth_oauth_states", "state", limit);
     const webauthnChallenges = yield* purgeByExpiresAt(
       sql,
       "auth_webauthn_challenges",

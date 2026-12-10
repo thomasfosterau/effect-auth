@@ -317,6 +317,14 @@ export const schemaStatements: readonly string[] = [
   `CREATE UNIQUE INDEX IF NOT EXISTS auth_organization_domains_org_domain_idx ON auth_organization_domains (organization_id, domain)`,
   `CREATE UNIQUE INDEX IF NOT EXISTS auth_organization_domains_verified_idx ON auth_organization_domains (domain) WHERE verification_state = 'verified'`,
   `CREATE INDEX IF NOT EXISTS auth_organization_domains_domain_idx ON auth_organization_domains (domain, created_at)`,
+  // The user each OAuth link state was started for, a table of its own
+  // because the DDL is append-only. A state with no row here is a sign-in
+  // state; the row goes before the state on create and after it on consume,
+  // so a live link state never reads as a sign-in one.
+  `CREATE TABLE IF NOT EXISTS auth_oauth_state_links (
+    state TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL
+  )`,
 ];
 
 const CREATE_TABLE = /create\s+table\s+if\s+not\s+exists\s+(\w+)/i;
