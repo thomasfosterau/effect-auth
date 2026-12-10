@@ -58,6 +58,7 @@ import * as ManagedUser from "./ManagedUser.ts";
 import {
   memorySamlReplayStore,
   SamlReplayStore,
+  samlReplayKey,
   SamlVerifier,
   type SamlAssertion,
   type SamlAuthnRequestInput,
@@ -896,10 +897,11 @@ describe("SsoService — SAML", () => {
     // banked so the response can be matched against it exactly once.
     const requestId = fx.requests[0]?.requestId ?? "";
     expect(requestId).toMatch(/^_[0-9a-f]{32}$/);
-    const banked = await Effect.runPromise(fx.replay.consume(requestId));
+    const key = samlReplayKey("authn-request", provider.id, requestId);
+    const banked = await Effect.runPromise(fx.replay.consume(key));
     expect(Option.getOrUndefined(banked)?.kind).toBe("authn-request");
     expect(Option.getOrUndefined(banked)?.relayState).toBe(start.state);
-    expect(Option.isNone(await Effect.runPromise(fx.replay.consume(requestId)))).toBe(true);
+    expect(Option.isNone(await Effect.runPromise(fx.replay.consume(key)))).toBe(true);
   });
 
   it("provisions through the same tail as OIDC, then reuses the user", async () => {
@@ -1005,8 +1007,87 @@ describe("SsoService — SAML", () => {
     expect(outcome.first.isNewUser).toBe(true);
     assert.instanceOf(outcome.replayed, SsoError);
     expect(outcome.replayed.message).toMatch(/already been used/);
-    const record = Option.getOrUndefined(MutableHashMap.get(fx.replayRecords, "_skewed"));
+    const record = Option.getOrUndefined(
+      MutableHashMap.get(fx.replayRecords, samlReplayKey("assertion", SAML_IDP, "_skewed")),
+    );
     expect(record?.expiresAt).toBe(notOnOrAfter + skew);
+  });
+
+  it("never lets a response name a spent assertion's id as its request", async () => {
+    const fx = makeSamlFixture();
+    const sso = await runPromiseHttp(
+      Sso.make({ allowIdpInitiated: true }).pipe(Effect.provide(fx.layer)),
+    );
+
+    const outcome = await Effect.runPromise(
+      Effect.gen(function* () {
+        const victim = yield* sso.registerSamlProvider("admin", ACME_SAML);
+        // A tenant with an IdP of their own, on another connection.
+        const attacker = yield* sso.registerSamlProvider("admin", {
+          ...ACME_SAML,
+          domain: "evil.test",
+          entityId: "https://idp.evil.test/metadata",
+          organizationId: "org-2",
+        });
+        const captured = samlResponse({ id: "_victim" });
+        yield* sso.handleSamlCallback(victim.id, captured);
+        // The attacker's own signed response, naming the spent assertion's id
+        // as the request it answers: before keys were namespaced, spending it
+        // deleted the assertion's record.
+        const probe = yield* Effect.flip(
+          sso.handleSamlCallback(
+            attacker.id,
+            samlResponse({
+              id: "_attacker",
+              issuer: "https://idp.evil.test/metadata",
+              inResponseTo: "_victim",
+            }),
+          ),
+        );
+        const replayed = yield* Effect.flip(sso.handleSamlCallback(victim.id, captured));
+        return { probe, replayed };
+      }).pipe(Effect.provide(fx.layer)),
+    );
+
+    assert.instanceOf(outcome.probe, SsoError);
+    expect(outcome.probe.message).toMatch(/unknown, expired, or already-used/);
+    assert.instanceOf(outcome.replayed, SsoError);
+    expect(outcome.replayed.message).toMatch(/already been used/);
+  });
+
+  it("refuses a request issued for another connection without spending it", async () => {
+    const fx = makeSamlFixture();
+    const sso = await runPromiseHttp(Sso.make().pipe(Effect.provide(fx.layer)));
+
+    const outcome = await Effect.runPromise(
+      Effect.gen(function* () {
+        const victim = yield* sso.registerSamlProvider("admin", ACME_SAML);
+        const other = yield* sso.registerSamlProvider("admin", {
+          ...ACME_SAML,
+          domain: "evil.test",
+          entityId: "https://idp.evil.test/metadata",
+          organizationId: "org-2",
+        });
+        const start = yield* sso.signIn({ email: "worker@acme.test" });
+        const requestId = fx.requests[0]?.requestId ?? "";
+        const crossed = yield* Effect.flip(
+          sso.handleSamlCallback(
+            other.id,
+            samlResponse({ issuer: "https://idp.evil.test/metadata", inResponseTo: requestId }),
+            start.state,
+          ),
+        );
+        const answered = yield* sso.handleSamlCallback(
+          victim.id,
+          samlResponse({ inResponseTo: requestId }),
+          start.state,
+        );
+        return { crossed, answered };
+      }).pipe(Effect.provide(fx.layer)),
+    );
+
+    assert.instanceOf(outcome.crossed, SsoError);
+    expect(outcome.answered.isNewUser).toBe(true);
   });
 
   it("rejects a response answering an unknown or already-spent request", async () => {

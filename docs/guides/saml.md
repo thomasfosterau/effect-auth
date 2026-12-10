@@ -104,26 +104,29 @@ must be atomic; the tag's docs spell out what that means.
 `verify` refuses a response unless all of the following hold. Every one is a
 rejection, not a warning:
 
-| Check                                                                 | Enforced by                 |
-| --------------------------------------------------------------------- | --------------------------- |
-| Signature verifies against a **pinned** certificate (never `KeyInfo`) | node-saml + xml-crypto      |
-| Profile data read only from signature-covered bytes                   | node-saml `getVerifiedXml`  |
-| At most one `Assertion` per `Response`                                | node-saml                   |
-| No `ID` referring to more than one element                            | node-saml                   |
-| `Assertion` signed (or the whole `Response`, if you disable that)     | node-saml                   |
-| `Issuer` matches the connection's IdP entity id                       | node-saml + `/saml`         |
-| `AudienceRestriction` contains the SP entity id                       | node-saml                   |
-| `Conditions` `NotBefore`/`NotOnOrAfter`, within the clock-skew window | node-saml                   |
-| `SubjectConfirmationData` `Recipient` equals the ACS URL              | `/saml`                     |
-| `SubjectConfirmationData` `NotOnOrAfter`                              | `/saml`                     |
-| `Destination` equals the ACS URL                                      | `/saml`                     |
-| Signed `InResponseTo` agrees with the `Response` attribute            | `/saml`                     |
-| `InResponseTo` read only from signed content                          | `/saml`                     |
-| Signature/digest algorithms on an allow-list (SHA-256+ by default)    | `/saml`                     |
-| HMAC signature methods refused outright                               | `/saml`                     |
-| Encrypted assertions refused with an actionable message               | `/saml`                     |
-| `AuthnRequest` and `Assertion` ids each spendable once                | core `SsoService`           |
-| An SP-initiated response finishes only in the browser that started it | core `SsoService` + `/http` |
+| Check                                                                   | Enforced by                 |
+| ----------------------------------------------------------------------- | --------------------------- |
+| Well-formed XML, nested at most 64 deep, no `DOCTYPE`, before parsing   | `/saml`                     |
+| Signature verifies against a **pinned** certificate (never `KeyInfo`)   | node-saml + xml-crypto      |
+| Profile data read only from signature-covered bytes                     | node-saml `getVerifiedXml`  |
+| At most one `Assertion` per `Response`                                  | node-saml                   |
+| No `ID` referring to more than one element                              | node-saml                   |
+| `Assertion` signed (or the whole `Response`, if you disable that)       | node-saml                   |
+| `Issuer` matches the connection's IdP entity id                         | node-saml + `/saml`         |
+| `AudienceRestriction` contains the SP entity id                         | node-saml                   |
+| `Conditions` `NotBefore`/`NotOnOrAfter`, within the clock-skew window   | node-saml                   |
+| A bearer `SubjectConfirmation` whose `Recipient` equals the ACS URL     | `/saml`                     |
+| `SubjectConfirmationData` `NotOnOrAfter` present and not passed         | `/saml`                     |
+| `Response` `Destination` present and equal to the ACS URL               | `/saml`                     |
+| One email address at most in the email claim                            | `/saml`                     |
+| Signed `InResponseTo` agrees with the `Response` attribute              | `/saml`                     |
+| `InResponseTo` read only from signed content                            | `/saml`                     |
+| Signature/digest algorithms on an allow-list (SHA-256+ by default)      | `/saml`                     |
+| HMAC signature methods refused outright                                 | `/saml`                     |
+| Encrypted assertions refused with an actionable message                 | `/saml`                     |
+| `AuthnRequest` and `Assertion` ids each spendable once                  | core `SsoService`           |
+| Replay records keyed by kind and connection or issuer (`samlReplayKey`) | core `SsoService`           |
+| An SP-initiated response finishes only in the browser that started it   | core `SsoService` + `/http` |
 
 `src/saml/Verifier.test.ts` reproduces the corresponding attack shapes against
 hand-built, signed XML fixtures.
