@@ -25,7 +25,7 @@ import { isImpersonationSession } from "./Types.ts";
 import type * as Types from "./Types.ts";
 import { UserServiceStore, userOrNotFound } from "./User.ts";
 import { SessionService } from "./SessionService.ts";
-import { type HookError, Hooks } from "./Hooks.ts";
+import { type HookError, Hooks, reportAuthenticationFailure } from "./Hooks.ts";
 import { ensureUserRemovable, purgeUser, userPurgeStores } from "./UserPurge.ts";
 import { normalizeEmail } from "./Normalize.ts";
 import * as Identifier from "./Identifier.ts";
@@ -333,6 +333,8 @@ const make = (
     const recipientSendGate = yield* buildRecipientSendGate(config.recipientSendLimit);
     // Optional, so an app that wires no plugins needs no `Hooks` layer.
     const hooks = yield* Effect.serviceOption(Hooks);
+    const reportFailure = <A, E, R>(flow: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+      Option.isSome(hooks) ? reportAuthenticationFailure(hooks.value)(flow) : flow;
     // Optional: an app without passwords re-authenticates every account by
     // a recent sign-in.
     const passwords = Option.getOrUndefined(yield* Effect.serviceOption(EmailPasswordStore));
@@ -394,7 +396,7 @@ const make = (
         });
       }
       return yield* Effect.void;
-    });
+    }, reportFailure);
 
     return {
       requestEmailChange: Effect.fn("AccountManagementService.requestEmailChange")(function* (

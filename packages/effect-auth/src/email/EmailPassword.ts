@@ -6,7 +6,7 @@ import * as Layer from "effect/Layer";
 import { guardCurrentSession } from "../Impersonation.ts";
 import * as Option from "effect/Option";
 import * as Errors from "../Errors.ts";
-import { Hooks, type HookError } from "../Hooks.ts";
+import { Hooks, reportAuthenticationFailure, type HookError } from "../Hooks.ts";
 import {
   IdentifierStore,
   lookupIdentifier,
@@ -639,6 +639,7 @@ export const make = (
     const passwordHasher = yield* PasswordHasher;
     const sessionManager = yield* SessionService;
     const hooks = yield* Hooks;
+    const reportFailure = reportAuthenticationFailure(hooks);
     const verifyStoredPassword = yield* storedPasswordVerifier(passwordHasher);
     const checkSecondFactor = yield* resolveSecondFactorCheck;
     const eviction = yield* evictionStores;
@@ -902,6 +903,7 @@ export const make = (
               ),
             );
         }).pipe(
+          reportFailure,
           Effect.withSpan(Obs.spanNames.signIn, { attributes: { method: "email-password" } }),
           Effect.tap(() => Obs.recordSignIn("email-password", "success")),
           Effect.tapError(() => Obs.recordSignIn("email-password", "failure")),
@@ -989,7 +991,7 @@ export const make = (
           }
         }
         return yield* Effect.void;
-      }),
+      }, reportFailure),
 
       setPassword: Effect.fn("EmailPasswordService.setPassword")(function* (
         userId: string,

@@ -16,7 +16,7 @@ import { Digest, Mac, SecureRandom } from "effect/crypto";
 import * as Errors from "../Errors.ts";
 import { generateOtp } from "../email/EmailOtp.ts";
 import { SecondFactorGate, type SecondFactorChallenge } from "../email/EmailPassword.ts";
-import { Hooks, type HookError } from "../Hooks.ts";
+import { Hooks, reportAuthenticationFailure, type HookError } from "../Hooks.ts";
 import * as PlatformCrypto from "../PlatformCrypto.ts";
 import * as RootSecret from "../RootSecret.ts";
 import { SessionService } from "../SessionService.ts";
@@ -221,6 +221,7 @@ export const make = (
     const hashOtp = yield* RootSecret.pepperHasher;
     const sessionManager = yield* SessionService;
     const hooks = yield* Hooks;
+    const reportFailure = reportAuthenticationFailure(hooks);
     const crypto = yield* SecureRandom.SecureRandom;
 
     const generatePendingToken = (): Effect.Effect<string> => randomBase64UrlToken(crypto);
@@ -320,7 +321,7 @@ export const make = (
           session,
           token,
         } satisfies OtpSecondFactorVerifyResult;
-      }),
+      }, reportFailure),
     };
   });
 

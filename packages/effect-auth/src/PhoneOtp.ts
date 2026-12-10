@@ -33,7 +33,12 @@ import { buildRecipientSendGate } from "./RecipientSendLimit.ts";
 import type * as Types from "./Types.ts";
 import * as DeliveryScheduler from "./DeliveryScheduler.ts";
 import { deliverCode } from "./CodeDelivery.ts";
-import { Hooks, type HookError, type SendCodeOptions } from "./Hooks.ts";
+import {
+  Hooks,
+  reportAuthenticationFailure,
+  type HookError,
+  type SendCodeOptions,
+} from "./Hooks.ts";
 import { SessionService } from "./SessionService.ts";
 import { definedKeys } from "./DefinedKeys.ts";
 import { normalizePhoneNumber } from "./Normalize.ts";
@@ -383,6 +388,7 @@ export const make = (
     const sessionManager = yield* SessionService;
     const checkSecondFactor = yield* resolveSecondFactorCheck;
     const hooks = yield* Hooks;
+    const reportFailure = reportAuthenticationFailure(hooks);
     const crypto = yield* SecureRandom.SecureRandom;
     const hashCode = yield* RootSecret.pepperHasher;
     const detached = yield* DeliveryScheduler.makeDetachedSend;
@@ -543,7 +549,7 @@ export const make = (
           options?.sessionAttributes,
         );
         return { user, ...issued } satisfies PhoneOtpAuthResult;
-      }),
+      }, reportFailure),
 
       verifyPhoneNumber: Effect.fn("PhoneOtpService.verifyPhoneNumber")(function* (
         userId: string,
@@ -594,6 +600,6 @@ export const make = (
         }
         const user = foundUser.value;
         return user;
-      }),
+      }, reportFailure),
     };
   });

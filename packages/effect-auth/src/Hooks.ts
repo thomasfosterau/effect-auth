@@ -35,8 +35,11 @@ import * as Layer from "effect/Layer";
 import * as Match from "effect/Match";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Option from "effect/Option";
+import * as P from "effect/Predicate";
+import * as Ref from "effect/Ref";
 import * as Arr from "effect/Array";
 import * as Duration from "effect/Duration";
+import { definedKeys } from "./DefinedKeys.ts";
 import { RateLimitError } from "./Errors.ts";
 import {
   RATE_LIMIT_EXCEEDED_MESSAGE,
@@ -292,6 +295,152 @@ export const authenticationSubject = (attempt: AuthenticateAttempt): string | un
 };
 
 /**
+ * Why an authentication attempt failed, as `afterAuthenticationFailure`
+ * reports it: a stable code, never the error's message.
+ *
+ * - `"invalid-credentials"`: a wrong or unknown password, code, link or
+ *   passkey, or any other refusal of a first factor.
+ * - `"second-factor-failed"`: a second-factor redemption that did not pass
+ *   (a wrong, expired, reused or unknown code or challenge).
+ * - `"locked"`: an account lock refused the attempt (`AccountLockedError`).
+ * - `"rate-limited"`: a token bucket or rate limit refused it.
+ * - `"captcha-failed"`: the captcha refused it.
+ * - `"banned"`: the account is banned or deactivated.
+ * - `"unverified"`: the credential was right, but the address must be
+ *   verified first.
+ *
+ * @since 0.13.0
+ */
+export type AuthenticationFailureReason =
+  | "invalid-credentials"
+  | "second-factor-failed"
+  | "locked"
+  | "rate-limited"
+  | "captcha-failed"
+  | "banned"
+  | "unverified";
+
+/**
+ * Named arguments for the `afterAuthenticationFailure` hook: an attempt that
+ * fired `beforeAuthenticate` and then failed, whether a plugin denied it or
+ * the credential did not check out. It carries the attempt's method, handle
+ * and user as `beforeAuthenticate` saw them, never the credential or the
+ * captcha token. An infrastructure fault (`AuthError`) is not an
+ * authentication failure and fires nothing.
+ *
+ * @since 0.13.0
+ */
+export interface AuthenticationFailure {
+  readonly method: AuthenticationMethod;
+  /** The handle the attempt named, normalized; absent for an unkeyed attempt. */
+  readonly identifier?: AuthenticationIdentifier;
+  /** The user the handle resolved to, when one did. */
+  readonly userId?: string;
+  readonly reason: AuthenticationFailureReason;
+}
+
+/**
+ * The stable reason for an error, named by its `_tag`, that failed an
+ * authentication attempt, or `Option.none()` for an infrastructure fault
+ * (`AuthError`), which is not one.
+ *
+ * @example
+ * ```ts
+ * import assert from "node:assert/strict"
+ * import { Duration, Option } from "effect"
+ * import { AccountLockedError, AuthError, InvalidCredentialsError } from "@thomasfosterau/effect-auth/Errors"
+ * import { authenticationFailureReason } from "@thomasfosterau/effect-auth/Hooks"
+ *
+ * const locked = new AccountLockedError({ message: "locked", retryAfter: Duration.minutes(15) })
+ * assert.deepEqual(authenticationFailureReason("email-password", locked._tag), Option.some("locked"))
+ * assert.deepEqual(
+ *   authenticationFailureReason("second-factor", new InvalidCredentialsError({ message: "no" })._tag),
+ *   Option.some("second-factor-failed"),
+ * )
+ * const fault = new AuthError({ message: "down" })
+ * assert.ok(Option.isNone(authenticationFailureReason("email-password", fault._tag)))
+ * ```
+ *
+ * @since 0.13.0
+ */
+export const authenticationFailureReason = (
+  method: AuthenticationMethod,
+  errorTag: string,
+): Option.Option<AuthenticationFailureReason> =>
+  Match.value(errorTag).pipe(
+    Match.when("AuthError", () => Option.none()),
+    Match.when("AccountLockedError", () => Option.some("locked" as const)),
+    Match.when("RateLimitError", () => Option.some("rate-limited" as const)),
+    Match.when("CaptchaError", () => Option.some("captcha-failed" as const)),
+    Match.when("UserBannedError", () => Option.some("banned" as const)),
+    Match.when("EmailNotVerifiedError", () => Option.some("unverified" as const)),
+    Match.orElse(() =>
+      Option.some(
+        method === "second-factor"
+          ? ("second-factor-failed" as const)
+          : ("invalid-credentials" as const),
+      ),
+    ),
+  );
+
+/**
+ * The attempt the current flow last handed to `beforeAuthenticate`, for
+ * {@link reportAuthenticationFailure}; `Option.none()` outside one.
+ */
+const CurrentAuthenticationAttempt: Context.Reference<
+  Option.Option<Ref.Ref<Option.Option<AuthenticateAttempt>>>
+> = Context.Reference<Option.Option<Ref.Ref<Option.Option<AuthenticateAttempt>>>>(
+  "@effect-auth/Hooks/CurrentAuthenticationAttempt",
+  { defaultValue: Option.none },
+);
+
+/** Remember `attempt` for the enclosing {@link reportAuthenticationFailure}, if any. */
+const recordAttempt = (attempt: AuthenticateAttempt): Effect.Effect<void> =>
+  Effect.flatMap(CurrentAuthenticationAttempt, (current) =>
+    Option.match(current, {
+      onNone: () => Effect.void,
+      onSome: (ref) => Ref.set(ref, Option.some(attempt)),
+    }),
+  );
+
+/**
+ * Wrap one credential-verifying flow so that, when it fails after firing
+ * `beforeAuthenticate`, `hooks.afterAuthenticationFailure` hears of it,
+ * with the attempt the flow named and the reason
+ * ({@link authenticationFailureReason}). A failure before the gate (a
+ * malformed input) fires nothing, nor does an infrastructure fault. The
+ * hook's own failure is logged and never replaces the flow's error. Every
+ * flow that fires `beforeAuthenticate` runs inside it; a flow nested in
+ * another reports once, from the inner one.
+ *
+ * @since 0.13.0
+ */
+export const reportAuthenticationFailure =
+  (hooks: typeof Hooks.Service) =>
+  <A, E, R>(flow: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+    Effect.flatMap(Ref.make(Option.none<AuthenticateAttempt>()), (attempted) =>
+      flow.pipe(
+        Effect.provideService(CurrentAuthenticationAttempt, Option.some(attempted)),
+        Effect.tapError((error) =>
+          Effect.flatMap(Ref.get(attempted), (attempt) => {
+            if (Option.isNone(attempt)) return Effect.void;
+            const reason =
+              P.hasProperty(error, "_tag") && P.isString(error._tag)
+                ? authenticationFailureReason(attempt.value.method, error._tag)
+                : Option.none();
+            if (Option.isNone(reason)) return Effect.void;
+            const { method, identifier, userId } = attempt.value;
+            return hooks
+              .afterAuthenticationFailure(
+                definedKeys({ method, identifier, userId, reason: reason.value }),
+              )
+              .pipe(Effect.asVoid, Effect.ignore({ log: "Error" }));
+          }),
+        ),
+      ),
+    );
+
+/**
  * What a `beforeSendCode` send delivers: a one-time code or a magic link
  * (a {@link PossessionMethod}), or a password-reset link.
  *
@@ -494,9 +643,12 @@ const throttled = (
   ...hooks,
   beforeAuthenticate: (attempt) => {
     const drawn = authenticationBucket(attempt, config);
-    return drawn === undefined
-      ? hooks.beforeAuthenticate(attempt)
-      : Effect.andThen(take(drawn.key, drawn.bucket), hooks.beforeAuthenticate(attempt));
+    return Effect.andThen(
+      recordAttempt(attempt),
+      drawn === undefined
+        ? hooks.beforeAuthenticate(attempt)
+        : Effect.andThen(take(drawn.key, drawn.bucket), hooks.beforeAuthenticate(attempt)),
+    );
   },
 });
 
@@ -548,7 +700,8 @@ const makeNoopHooks = (): typeof Hooks.Service => ({
   afterSignUp: identity,
   beforeSignIn: identity,
   afterSignIn: identity,
-  beforeAuthenticate: identity,
+  beforeAuthenticate: (attempt) => Effect.as(recordAttempt(attempt), attempt),
+  afterAuthenticationFailure: identity,
   beforeSendCode: identity,
   beforeSignOut: identity,
   afterSignOut: identity,
@@ -632,6 +785,16 @@ export class Hooks extends Context.Service<
      * it unkeyed, with no `identifier`.
      */
     readonly beforeAuthenticate: Transform<AuthenticateAttempt>;
+    /**
+     * An attempt that fired `beforeAuthenticate` failed: a plugin denied it
+     * or the credential did not check out; see {@link AuthenticationFailure}.
+     * Fired after the failure, through {@link reportAuthenticationFailure};
+     * its own failure is logged and never changes the flow's error.
+     * `AuditPlugin` logs it.
+     *
+     * @since 0.13.0
+     */
+    readonly afterAuthenticationFailure: Tap<AuthenticationFailure>;
     /**
      * Fired by every one-time-code, magic-link and password-reset send
      * before it looks the address up; see {@link SendCodeAttempt}. Failing refuses the send.
@@ -845,6 +1008,12 @@ const wrapHooks = (
       inner.beforeAuthenticate,
       impls.beforeAuthenticate,
       false,
+    ),
+    afterAuthenticationFailure: wrapHook(
+      "afterAuthenticationFailure",
+      inner.afterAuthenticationFailure,
+      impls.afterAuthenticationFailure,
+      isolateTaps,
     ),
     beforeSendCode: wrapHook("beforeSendCode", inner.beforeSendCode, impls.beforeSendCode, false),
     beforeSignOut: wrapHook("beforeSignOut", inner.beforeSignOut, impls.beforeSignOut, false),

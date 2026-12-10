@@ -295,6 +295,21 @@ export interface AuthorizerConfig<E = unknown> {
    * with `AuthorizationModel.validatePolicies` / `validateTemplates`.
    */
   readonly useStore?: boolean;
+  /**
+   * Called with every decision `decideRequest` reaches (and so every
+   * `authorize` and `check`), after the decision and before it is acted on,
+   * so denials can be audited without wrapping each call. It cannot change
+   * the decision; a failure inside it is the caller's to handle, so keep it
+   * infallible. `auditAuthorizationDecision` (`./Plugins`) logs denials as
+   * the OWASP `authz_fail` event. A decision that fails to resolve
+   * (`AuthError`) is not reported.
+   *
+   * @since 0.13.0
+   */
+  readonly onDecision?: (
+    request: Policy.PolicyRequest,
+    decision: Policy.Decision,
+  ) => Effect.Effect<void>;
 }
 
 /**
@@ -399,6 +414,7 @@ const make = <E = unknown>(
       const slice = yield* sliceFor(policies, request);
       const decision = yield* Policy.decide(policies, request, slice);
       yield* auditSystemDecision(request, decision);
+      if (config.onDecision !== undefined) yield* config.onDecision(request, decision);
       return decision;
     });
 

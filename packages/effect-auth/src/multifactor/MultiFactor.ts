@@ -24,7 +24,7 @@ import type { TokenCipher } from "../Cipher.ts";
 import * as Errors from "../Errors.ts";
 import * as Obs from "../Observability.ts";
 import { EmailPasswordStore, SecondFactorGate } from "../email/EmailPassword.ts";
-import { Hooks, type HookError } from "../Hooks.ts";
+import { Hooks, reportAuthenticationFailure, type HookError } from "../Hooks.ts";
 import { generateBase32Secret, generateOtpUri, verifyTotp, type TotpConfig } from "./Otp.ts";
 import { PasswordHasher } from "../password/Password.ts";
 import { storedPasswordVerifier } from "../password/DecoyVerify.ts";
@@ -562,6 +562,7 @@ export const make = (
     const requireVerifiedAccount = yield* verifiedAccountGate;
     const sessionManager = yield* SessionService;
     const hooks = yield* Hooks;
+    const reportFailure = reportAuthenticationFailure(hooks);
     const crypto = yield* SecureRandom.SecureRandom;
     const eviction = yield* evictionStores;
     const maxFailedAttempts = config.maxFailedAttempts ?? 5;
@@ -804,7 +805,7 @@ export const make = (
           totpUri,
           backupCodes,
         } satisfies MultiFactorEnableResult;
-      }),
+      }, reportFailure),
 
       confirmEnable: Effect.fn("MultiFactorService.confirmEnable")(function* (
         userId: string,
@@ -837,7 +838,7 @@ export const make = (
         return yield* confirmed
           ? Effect.void
           : Effect.fail(new MultiFactorError({ message: invalidTotpCode }));
-      }),
+      }, reportFailure),
 
       disable: Effect.fn("MultiFactorService.disable")(function* (
         userId: string,
@@ -853,7 +854,7 @@ export const make = (
         // A link or code minted while the factor guarded the account would
         // otherwise outlive it.
         yield* revokePendingGrants(eviction, userId);
-      }),
+      }, reportFailure),
 
       isEnabled: Effect.fn("MultiFactorService.isEnabled")(function* (userId: string) {
         const record = yield* store.get(userId);
@@ -922,7 +923,7 @@ export const make = (
             }
 
             return yield* redeemPending(pendingToken, pending.userId, invalidTotpCode, options);
-          }).pipe(observeVerification("totp")),
+          }).pipe(reportFailure, observeVerification("totp")),
       ),
 
       verifyBackupCode: Effect.fn("MultiFactorService.verifyBackupCode")(
@@ -957,7 +958,7 @@ export const make = (
             }
 
             return yield* redeemPending(pendingToken, pending.userId, invalidBackupCode, options);
-          }).pipe(observeVerification("backup-code")),
+          }).pipe(reportFailure, observeVerification("backup-code")),
       ),
 
       regenerateBackupCodes: Effect.fn("MultiFactorService.regenerateBackupCodes")(function* (
@@ -986,7 +987,7 @@ export const make = (
         }
 
         return backupCodes;
-      }),
+      }, reportFailure),
     };
   });
 
