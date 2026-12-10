@@ -4,6 +4,7 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import { CurrentSession } from "./SessionContext.ts";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
@@ -98,6 +99,28 @@ describe("JwtService", () => {
     expect(result.payload["aud"]).toBe("https://api.example.com");
     expect(result.payload["iat"]).toBeTypeOf("number");
     expect(result.payload["exp"]).toBeTypeOf("number");
+  });
+
+  it("refuses to sign for an impersonation session in context", async () => {
+    const now = DateTime.toDateUtc(DateTime.nowUnsafe());
+    const impersonation = {
+      id: "digest",
+      userId: user.id,
+      expiresAt: now,
+      createdAt: now,
+      lastActivityAt: now,
+      attributes: { impersonatedBy: "admin-1" },
+    };
+    const refused = await run(
+      Effect.gen(function* () {
+        const service = yield* Jwt.make(baseConfig);
+        return yield* Effect.flip(
+          service.sign(user).pipe(Effect.provideService(CurrentSession, impersonation)),
+        );
+      }),
+    );
+    expect(refused._tag).toBe("ImpersonationForbiddenError");
+    expect(keyPairs).toHaveLength(0);
   });
 
   it("should sign and verify a token with EdDSA", async () => {

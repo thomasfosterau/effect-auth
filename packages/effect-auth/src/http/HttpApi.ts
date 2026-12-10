@@ -1731,7 +1731,7 @@ export const authGroup = HttpApiGroup.make("auth").add(
       prompt: Schema.optional(Schema.String),
     },
     success: HttpApiSchema.NoContent,
-    error: [S.NotFoundError, S.BadRequestError, S.InternalError],
+    error: [S.NotFoundError, S.BadRequestError, S.ForbiddenError, S.InternalError],
   }),
   // Consent decision (session-authenticated; posted by the consent page).
   HttpApiEndpoint.post("oidcConsent", "/oauth2/consent", {

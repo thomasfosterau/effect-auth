@@ -28,6 +28,7 @@ import { JoseError, Jwe, Jwk, Jwks as JoseJwks, Jwt as JoseJwt } from "effect/jo
 import { optionalSecret } from "./OptionalSecretConfig.ts";
 import type { TokenCipher } from "./Cipher.ts";
 import type * as Errors from "./Errors.ts";
+import { guardCurrentSession } from "./Impersonation.ts";
 import * as OutboundHttp from "./OutboundHttp.ts";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
 import * as RootSecret from "./RootSecret.ts";
@@ -184,11 +185,18 @@ export class JwtService extends Context.Service<
      * payload carries `iss`/`aud?`/`sub`/`iat`/`exp` plus `definePayload(user)`
      * and any `extraClaims`. Lazily generates and persists a key pair on first
      * use when the store is empty.
+     *
+     * A token cannot be revoked before it expires, so an impersonation
+     * session in context (`Impersonation.guardCurrentSession`) is refused with
+     * `ImpersonationForbiddenError`.
      */
     readonly sign: (
       user: Types.User,
       extraClaims?: Types.JsonObject,
-    ) => Effect.Effect<JwtSignResult, JwtError | Errors.AuthError>;
+    ) => Effect.Effect<
+      JwtSignResult,
+      JwtError | Errors.AuthError | Errors.ImpersonationForbiddenError
+    >;
 
     /**
      * Sign an OIDC `id_token` with the same keys. The header is
@@ -532,6 +540,7 @@ export const make = (
     return {
       sign: Effect.fn("JwtService.sign")((user: Types.User, extraClaims?: Types.JsonObject) =>
         Effect.gen(function* () {
+          yield* guardCurrentSession;
           const times = lifetime(yield* Clock.currentTimeMillis);
           return yield* signToken(
             ACCESS_TOKEN_TYPE,
