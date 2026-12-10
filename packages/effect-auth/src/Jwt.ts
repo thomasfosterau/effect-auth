@@ -476,23 +476,20 @@ export const keyStoreSigner = (
 
     // Opens the formats written before the JWE one (sealed or plaintext PEM).
     const legacy = yield* RootSecret.sealerFor("jwt-private-key", encryption);
-    const rootSecret = yield* RootSecret.RootSecret;
-    const key = yield* Effect.cached(
-      Effect.flatMap(
-        encryption !== undefined && "secret" in encryption
-          ? RootSecret.deriveKey(Redacted.value(encryption.secret), "jwt-private-key")
-          : rootSecret.key("jwt-private-key"),
-        jweKey,
+    // The key the profile writes under first; a private key stored before a
+    // rotation of the root secret, or before the profile changed, opens under
+    // one of the others.
+    const sets =
+      encryption !== undefined && "secret" in encryption
+        ? yield* RootSecret.overrideKeySets(Redacted.value(encryption.secret), "jwt-private-key", {
+            readAll: true,
+          })
+        : yield* RootSecret.keySets("jwt-private-key", { readAll: true });
+    const key = yield* Effect.cached(Effect.flatMap(sets[0].key, jweKey));
+    const keys = yield* Effect.cached(
+      Effect.flatMap(RootSecret.everyKey(sets), (all) =>
+        Effect.forEach(all, (entry) => jweKey(entry.key), { concurrency: "unbounded" }),
       ),
-    );
-    // A private key stored before a rotation of the root secret opens under
-    // the previous secret's key; an override secret has no previous ones.
-    const previousKeys = yield* Effect.cached(
-      encryption === undefined && rootSecret.previousKeys !== undefined
-        ? Effect.flatMap(rootSecret.previousKeys("jwt-private-key"), (keys) =>
-            Effect.forEach(keys, jweKey, { concurrency: "unbounded" }),
-          )
-        : Effect.succeed([]),
     );
     const context = yield* Effect.context<
       Aead.Aead | Kdf.Kdf | SecureRandom.SecureRandom | Signature.Signature
@@ -518,9 +515,8 @@ export const keyStoreSigner = (
       Effect.gen(function* () {
         if (cipher === undefined && isCompactJwe(pair.privateKey)) {
           // A key that did not seal it fails authentication, so the first to open it is the one.
-          const keys = [yield* key, ...(yield* previousKeys)];
           const opened = yield* Effect.firstSuccessOf(
-            keys.map((k) => Jwe.decrypt(pair.privateKey, k)),
+            (yield* keys).map((k) => Jwe.decrypt(pair.privateKey, k)),
           );
           // The protected header is authenticated: a JWE moved to another key id is refused.
           if (opened.protectedHeader.kid !== pair.id) {

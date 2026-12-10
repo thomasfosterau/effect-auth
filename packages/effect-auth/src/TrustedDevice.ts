@@ -1,7 +1,8 @@
 /**
  * Trusted-device tokens that skip second-factor challenges, off by default. The
- * cookie is `v1.<rawToken>.<hmac>`, the HMAC-SHA256 of `v1.<rawToken>` (a cookie
- * issued before the `v1` scheme, `<rawToken>.<hmac>`, verifies until it
+ * cookie is `v1.<rawToken>.<hmac>`, the HMAC-SHA256 of `v1.<rawToken>`, or
+ * under the `cnsa2` crypto profile `v2.<rawToken>.<hmac>` with HMAC-SHA384 (a
+ * cookie issued before the `v1` scheme, `<rawToken>.<hmac>`, verifies until it
  * expires); the HMAC is checked first and only the token's digest is stored. A password change or reset and disabling multi-factor
  * revoke every device. The gate reads the cookie from {@link
  * TrustedDeviceCookieRef}.
@@ -41,6 +42,7 @@ import * as Schema from "effect/Schema";
 import { Digest, Mac, SecureRandom } from "effect/crypto";
 import { Hex } from "effect/encoding";
 import * as Cipher from "./Cipher.ts";
+import * as CryptoProfile from "./CryptoProfile.ts";
 import * as Errors from "./Errors.ts";
 import { SecondFactorGate } from "./email/EmailPassword.ts";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
@@ -129,7 +131,7 @@ export class TrustedDeviceConfigError extends Schema.TaggedError<
 
 /** The cookie value and expiry of a newly trusted device. */
 export interface TrustedDeviceIssueResult {
-  /** Raw cookie value to set (`v1.rawToken.hmac`). */
+  /** Raw cookie value to set (`v1.rawToken.hmac`, or `v2.` under `cnsa2`). */
   readonly cookieValue: string;
   readonly expiresAt: number;
 }
@@ -208,16 +210,24 @@ export const trustedDeviceConfig: Config.Config<TrustedDeviceConfig> = Config.al
 // ---------------------------------------------------------------------------
 
 /**
- * The signature scheme a cookie names first: `v1` is HMAC-SHA256 over `v1.`
- * and the token, so the scheme is signed too. A future MAC gets a new scheme.
+ * The signature scheme a cookie names first, and the HMAC it names: `v1` is
+ * HMAC-SHA256 over `v1.` and the token, so the scheme is signed too, and `v2`
+ * HMAC-SHA384 over `v2.` and the token, which the `cnsa2` crypto profile
+ * issues. Both are read under any profile.
  */
-const COOKIE_SCHEME = "v1";
+const COOKIE_SCHEMES = { v1: "sha256", v2: "sha384" } as const;
+
+type CookieScheme = keyof typeof COOKIE_SCHEMES;
+
+const isCookieScheme = (scheme: string | undefined): scheme is CookieScheme =>
+  scheme === "v1" || scheme === "v2";
 
 /** Constant-time comparison of two hex strings of equal expected length. */
 const timingSafeHexEqual = constantTimeHashEqual;
 
 /** A cookie split into what was signed, the raw token and the HMAC. */
 interface ParsedCookie {
+  readonly algorithm: "sha256" | "sha384";
   readonly signed: string;
   readonly rawToken: string;
   readonly hmac: string;
@@ -226,16 +236,24 @@ interface ParsedCookie {
 /** Neither the base64url token nor the hex HMAC contains a `.`. */
 const parseCookie = (cookieValue: string): Option.Option<ParsedCookie> => {
   const parts = cookieValue.split(".");
-  if (parts.length === 3 && parts[0] === COOKIE_SCHEME) {
+  const [scheme] = parts;
+  if (parts.length === 3 && isCookieScheme(scheme)) {
     const [, rawToken = "", hmac = ""] = parts;
     return rawToken && hmac
-      ? Option.some({ signed: `${COOKIE_SCHEME}.${rawToken}`, rawToken, hmac })
+      ? Option.some({
+          algorithm: COOKIE_SCHEMES[scheme],
+          signed: `${scheme}.${rawToken}`,
+          rawToken,
+          hmac,
+        })
       : Option.none();
   }
-  // Issued before the scheme: the HMAC covers the token alone.
+  // Issued before the scheme: HMAC-SHA256 over the token alone.
   if (parts.length === 2) {
     const [rawToken = "", hmac = ""] = parts;
-    return rawToken && hmac ? Option.some({ signed: rawToken, rawToken, hmac }) : Option.none();
+    return rawToken && hmac
+      ? Option.some({ algorithm: "sha256", signed: rawToken, rawToken, hmac })
+      : Option.none();
   }
   return Option.none();
 };
@@ -265,8 +283,13 @@ export const make = (
     const crypto = yield* SecureRandom.SecureRandom;
     const mac = yield* Mac.Mac;
 
-    const computeHmac = (signed: string): Effect.Effect<string, Errors.AuthError> =>
-      Cipher.hmac("sha256", Redacted.value(config.secret), signed).pipe(
+    const scheme: CookieScheme = (yield* CryptoProfile.CryptoProfile) === "cnsa2" ? "v2" : "v1";
+
+    const computeHmac = (
+      algorithm: "sha256" | "sha384",
+      signed: string,
+    ): Effect.Effect<string, Errors.AuthError> =>
+      Cipher.hmac(algorithm, Redacted.value(config.secret), signed).pipe(
         Effect.provideService(Mac.Mac, mac),
         Effect.map(Hex.encode),
       );
@@ -276,8 +299,8 @@ export const make = (
     return {
       issue: Effect.fn("TrustedDeviceService.issue")(function* (userId: string) {
         const rawToken = yield* generateRawToken();
-        const signed = `${COOKIE_SCHEME}.${rawToken}`;
-        const hmac = yield* computeHmac(signed);
+        const signed = `${scheme}.${rawToken}`;
+        const hmac = yield* computeHmac(COOKIE_SCHEMES[scheme], signed);
         const tokenHash = yield* hashToken(rawToken);
         const now = yield* Clock.currentTimeMillis;
         const record: TrustedDeviceRecord = {
@@ -296,10 +319,10 @@ export const make = (
       verify: Effect.fn("TrustedDeviceService.verify")(function* (cookieValue: string) {
         const parsed = parseCookie(cookieValue);
         if (Option.isNone(parsed)) return Option.none<string>();
-        const { signed, rawToken, hmac } = parsed.value;
+        const { algorithm, signed, rawToken, hmac } = parsed.value;
 
         // Verify HMAC before touching the DB (forgery protection)
-        const expectedHmac = yield* computeHmac(signed);
+        const expectedHmac = yield* computeHmac(algorithm, signed);
         if (!timingSafeHexEqual(expectedHmac, hmac)) return Option.none<string>();
 
         const tokenHash = yield* hashToken(rawToken);

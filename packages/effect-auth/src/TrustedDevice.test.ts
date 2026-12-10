@@ -12,6 +12,7 @@ import { AuthError } from "./Errors.ts";
 import type { SecondFactorGate } from "./email/EmailPassword.ts";
 import { Hooks } from "./Hooks.ts";
 import * as Cipher from "./Cipher.ts";
+import * as CryptoProfile from "./CryptoProfile.ts";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
 import {
   TrustedDeviceCookieRef,
@@ -329,5 +330,44 @@ describe("TrustedDevice.gate", () => {
 
     const result = await Effect.runPromise(Effect.provide(program, Hooks.Default));
     expect(result).toBe(true);
+  });
+});
+
+/** An HMAC-SHA256 of `signed` under the test secret. */
+const forge = (signed: string) =>
+  Cipher.hmac("sha256", Redacted.value(testConfig.secret), signed).pipe(
+    Effect.map(Hex.encode),
+    Effect.provide(PlatformCrypto.context()),
+  );
+
+describe("TrustedDeviceService under the cnsa2 profile", () => {
+  it("signs with HMAC-SHA384 under v2, and either profile reads both schemes", async () => {
+    const program = Effect.gen(function* () {
+      const classic = yield* TrustedDevice.make(testConfig);
+      const cnsa2 = yield* Effect.provideService(
+        TrustedDevice.make(testConfig),
+        CryptoProfile.CryptoProfile,
+        "cnsa2",
+      );
+      const v1 = (yield* classic.issue(testUser.id)).cookieValue;
+      const v2 = (yield* cnsa2.issue(testUser.id)).cookieValue;
+      // A v2 cookie carrying an HMAC-SHA256 is a downgrade, not a v2 cookie.
+      const [, token = ""] = v2.split(".");
+      const downgraded = `v2.${token}.${yield* forge(`v2.${token}`)}`;
+      return {
+        v1,
+        v2,
+        v2ByClassic: yield* classic.verify(v2),
+        v1ByCnsa2: yield* cnsa2.verify(v1),
+        downgraded: yield* cnsa2.verify(downgraded),
+      };
+    }).pipe(Effect.provide(storeCtx));
+
+    const result = await Effect.runPromise(Effect.provide(program, Hooks.Default));
+    expect(result.v1).toMatch(/^v1\.[^.]+\.[0-9a-f]{64}$/);
+    expect(result.v2).toMatch(/^v2\.[^.]+\.[0-9a-f]{96}$/);
+    expect(result.v2ByClassic).toEqual(Option.some(testUser.id));
+    expect(result.v1ByCnsa2).toEqual(Option.some(testUser.id));
+    expect(result.downgraded).toEqual(Option.none());
   });
 });

@@ -193,8 +193,16 @@ export interface OpenedSecret {
   readonly stale: boolean;
 }
 
-/** The prefix of a value {@link secretSealer} sealed. */
+/** The prefix of a value {@link secretSealer} sealed under a key derived with HKDF-SHA256. */
 export const SEALED_PREFIX = "v2.";
+
+/**
+ * The prefix of a value {@link secretSealer} sealed under a key derived with
+ * HKDF-SHA384 (`sealIn: "sha384"`, the `cnsa2` crypto profile).
+ *
+ * @since 0.13.0
+ */
+export const SEALED_SHA384_PREFIX = "v3.";
 
 /**
  * The default {@link SecretSealer}: AES-256-GCM under `key` (a 32-byte key
@@ -204,7 +212,10 @@ export const SEALED_PREFIX = "v2.";
  * override secret) opens it when it can, and otherwise it is read as the
  * plaintext an unencrypted deployment wrote. A `v2.` value that `key` does
  * not open is tried under each of `previousKeys`, so a value sealed before
- * a rotation of the root secret keeps opening. With `allowLegacyPlaintext: false`
+ * a rotation of the root secret keeps opening. With `sealIn: "sha384"` it seals
+ * under `sha384.key` instead, written `v3.`, and a `v2.` value it opens is
+ * stale; a `v3.` value opens under `sha384`'s keys whatever `sealIn` says.
+ * With `allowLegacyPlaintext: false`
  * that last step is refused with an {@link AuthError} instead, so a value
  * planted in the table without the key never opens; a deployment that has
  * never stored a secret unsealed should turn it off.
@@ -216,6 +227,13 @@ export const secretSealer = <RK = never, RL = never>(options: {
    * `key` in order; nothing is sealed under them.
    */
   readonly previousKeys?: Effect.Effect<ReadonlyArray<Uint8Array>, never, RK>;
+  /** The keys derived with HKDF-SHA384, which `v3.` values are sealed under. */
+  readonly sha384?: {
+    readonly key: Effect.Effect<Uint8Array, never, RK>;
+    readonly previousKeys?: Effect.Effect<ReadonlyArray<Uint8Array>, never, RK>;
+  };
+  /** The keys new values are sealed under: `sha256` (`v2.`, the default) or `sha384` (`v3.`). */
+  readonly sealIn?: "sha256" | "sha384";
   readonly purpose: string;
   readonly legacy?: Effect.Effect<TokenCipher, AuthError, RL>;
   /** Read a value with neither format as plaintext (default `true`). */
@@ -223,14 +241,31 @@ export const secretSealer = <RK = never, RL = never>(options: {
 }): Effect.Effect<SecretSealer, never, Aead.Aead | SecureRandom.SecureRandom | RK | RL> =>
   Effect.gen(function* () {
     const context = yield* Effect.context<RK | RL>();
-    const key = yield* Effect.cached(
-      Effect.flatMap(options.key, aesKey).pipe(Effect.provideContext(context)),
-    );
-    const previousKeys = yield* Effect.cached(
-      Effect.flatMap(options.previousKeys ?? Effect.succeed([]), (keys) =>
-        Effect.forEach(keys, aesKey, { concurrency: "unbounded" }),
-      ).pipe(Effect.provideContext(context)),
-    );
+    /** A suite's keys, imported on first use, its current key first. */
+    const keyring = (
+      current: Effect.Effect<Uint8Array, never, RK>,
+      previous: Effect.Effect<ReadonlyArray<Uint8Array>, never, RK> | undefined,
+    ) =>
+      Effect.cached(
+        Effect.gen(function* () {
+          const first = yield* Effect.flatMap(current, aesKey);
+          const rest = yield* Effect.forEach(yield* previous ?? Effect.succeed([]), aesKey, {
+            concurrency: "unbounded",
+          });
+          return Arr.prepend(rest, first);
+        }).pipe(Effect.provideContext(context)),
+      );
+    const sha256Keys = yield* keyring(options.key, options.previousKeys);
+    const sha384Keys =
+      options.sha384 === undefined
+        ? undefined
+        : yield* keyring(options.sha384.key, options.sha384.previousKeys);
+    const sealIn = options.sealIn ?? "sha256";
+    if (sealIn === "sha384" && sha384Keys === undefined) {
+      return yield* Effect.die(new AuthError({ message: "sealIn sha384 needs sha384 keys" }));
+    }
+    const writeKeys = sealIn === "sha384" && sha384Keys !== undefined ? sha384Keys : sha256Keys;
+    const writePrefix = sealIn === "sha384" ? SEALED_SHA384_PREFIX : SEALED_PREFIX;
     const legacyCipher =
       options.legacy === undefined
         ? undefined
@@ -241,8 +276,8 @@ export const secretSealer = <RK = never, RL = never>(options: {
     const aad = (row: string) => encoder.encode(`effect-auth/${options.purpose}\u0000${row}`);
     return {
       seal: (plaintext, row) =>
-        Effect.flatMap(key, (k) => seal(k, plaintext, aad(row))).pipe(
-          Effect.map((sealed) => SEALED_PREFIX + sealed),
+        Effect.flatMap(writeKeys, ([k]) => seal(k, plaintext, aad(row))).pipe(
+          Effect.map((sealed) => writePrefix + sealed),
           Effect.mapError(
             (cause) => new AuthError({ message: `Encryption failed: ${cause.message}`, cause }),
           ),
@@ -252,11 +287,17 @@ export const secretSealer = <RK = never, RL = never>(options: {
     };
 
     function openWithStatus(stored: string, row: string): Effect.Effect<OpenedSecret, AuthError> {
-      if (stored.startsWith(SEALED_PREFIX)) {
-        const sealed = stored.slice(SEALED_PREFIX.length);
+      const prefix = stored.startsWith(SEALED_SHA384_PREFIX)
+        ? SEALED_SHA384_PREFIX
+        : stored.startsWith(SEALED_PREFIX)
+          ? SEALED_PREFIX
+          : undefined;
+      if (prefix !== undefined) {
+        const sealed = stored.slice(prefix.length);
+        const ring = prefix === SEALED_SHA384_PREFIX ? sha384Keys : sha256Keys;
         // GCM authenticates, so only the key a value was sealed under opens it.
         return Effect.gen(function* () {
-          const keys = Arr.prepend(yield* previousKeys, yield* key);
+          const keys = ring === undefined ? [] : yield* ring;
           const opened = yield* Effect.forEach(keys, (k) => open(k, sealed, aad(row)), {
             concurrency: 1,
           });
@@ -264,7 +305,7 @@ export const secretSealer = <RK = never, RL = never>(options: {
             Option.flatMap((index) =>
               Option.map(Option.fromUndefinedOr(opened[index]), (plaintext) => ({
                 plaintext,
-                stale: index > 0,
+                stale: index > 0 || prefix !== writePrefix,
               })),
             ),
           );
@@ -312,6 +353,7 @@ export const sha256 = (
 const MAC_ALGORITHMS = {
   sha1: Mac.hmacSha1,
   sha256: Mac.hmacSha256,
+  sha384: Mac.hmacSha384,
   sha512: Mac.hmacSha512,
 } as const;
 
@@ -321,7 +363,7 @@ const MAC_ALGORITHMS = {
  * refused with an {@link AuthError}.
  */
 export const hmac = (
-  algorithm: "sha1" | "sha256" | "sha512",
+  algorithm: "sha1" | "sha256" | "sha384" | "sha512",
   secret: Uint8Array | string,
   data: Uint8Array | string,
 ): Effect.Effect<Uint8Array, AuthError, Mac.Mac> =>

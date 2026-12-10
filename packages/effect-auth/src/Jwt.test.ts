@@ -24,6 +24,7 @@ import {
 } from "./Jwt.ts";
 import * as Jwt from "./Jwt.ts";
 import * as Cipher from "./Cipher.ts";
+import * as CryptoProfile from "./CryptoProfile.ts";
 import * as RootSecret from "./RootSecret.ts";
 import { memoryJwtKeyStore } from "./testing/MemoryStores.ts";
 import { testRootSecret } from "./testing/RootSecret.ts";
@@ -849,6 +850,24 @@ describe("JwtService — rotation", () => {
       RootSecret.RootSecret.layer(rotated, { previous: [testRootSecret] }),
     );
     assert(Result.isSuccess(listed));
+  });
+
+  it("opens a private key sealed under either crypto profile's key", async () => {
+    const root = Layer.orDie(RootSecret.RootSecret.layer(testRootSecret));
+    const signUnder = (profile: CryptoProfile.Profile) =>
+      run(
+        Effect.gen(function* () {
+          const service = yield* Jwt.make({ ...config, algorithm: "ES384" });
+          return yield* Effect.result(service.sign(user));
+        }).pipe(Effect.provideService(CryptoProfile.CryptoProfile, profile), Effect.provide(root)),
+      );
+    // A key generated under cnsa2 is sealed under the HKDF-SHA384 key ...
+    expect(Result.isSuccess(await signUnder("cnsa2"))).toBe(true);
+    // ... which the other profiles still open, as cnsa2 opens theirs.
+    expect(Result.isSuccess(await signUnder("classic"))).toBe(true);
+    keyPairs.splice(0, keyPairs.length);
+    expect(Result.isSuccess(await signUnder("classic"))).toBe(true);
+    expect(Result.isSuccess(await signUnder("cnsa2"))).toBe(true);
   });
 });
 

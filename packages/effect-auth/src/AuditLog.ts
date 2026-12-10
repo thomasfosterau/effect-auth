@@ -25,7 +25,7 @@ import { Digest, Mac, Signature } from "effect/crypto";
 import { Base64Url, Hex } from "effect/encoding";
 import { Jwk } from "effect/jose";
 import * as Errors from "./Errors.ts";
-import { RootSecret } from "./RootSecret.ts";
+import { everyKey, keySets, macAlgorithm, RootSecret, type KeySuite } from "./RootSecret.ts";
 import * as Signer from "./Signer.ts";
 import { timingSafeEqualBytes } from "./TokenHash.ts";
 
@@ -178,7 +178,9 @@ export class AuditCheckpointSigner extends Context.Service<
   }
 >()("@effect-auth/AuditCheckpointSigner") {
   /**
-   * HMAC-SHA256 under the root secret's `audit-checkpoint` key; checkpoints
+   * HMAC-SHA256 under the root secret's `audit-checkpoint` key (HMAC-SHA384
+   * under its `sha384` key in the `cnsa2` crypto profile, checkpoints signed
+   * under the SHA-256 one still verifying); checkpoints
    * signed under a previous secret (`RootSecretOptions.previous`) still
    * verify until it is dropped.
    */
@@ -187,13 +189,14 @@ export class AuditCheckpointSigner extends Context.Service<
       AuditCheckpointSigner,
       Effect.gen(function* () {
         const mac = yield* Mac.Mac;
-        const rootSecret = yield* RootSecret;
-        const current = yield* rootSecret.key("audit-checkpoint");
-        const previous = yield* rootSecret.previousKeys?.("audit-checkpoint") ?? Effect.succeed([]);
+        const all = yield* everyKey(yield* keySets("audit-checkpoint", { readAll: true }));
         const keys = yield* Effect.forEach(
-          [current, ...previous],
-          Effect.fn("AuditCheckpointSigner.importKey")(function* (raw: Uint8Array) {
-            const key = yield* Effect.orDie(Mac.key(Mac.hmacSha256, raw));
+          all,
+          Effect.fn("AuditCheckpointSigner.importKey")(function* (entry: {
+            readonly suite: KeySuite;
+            readonly key: Uint8Array;
+          }) {
+            const key = yield* Effect.orDie(Mac.key(macAlgorithm[entry.suite], entry.key));
             const sign = (data: Uint8Array) => Effect.orDie(mac.sign(key, data));
             const id = Hex.encode((yield* sign(keyIdLabel)).subarray(0, 8));
             return { id, sign } as const;

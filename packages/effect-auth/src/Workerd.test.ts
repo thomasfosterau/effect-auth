@@ -266,6 +266,8 @@ const run = async (probe) => ({
   hmac: await attempt(async () => ({
     sha1: b64(await runCrypto(hmac("sha1", "key", "data"))),
     sha256: b64(await runCrypto(sha256("data"))),
+    sha384: b64(await runCrypto(hmac("sha384", "key", "data"))),
+    hkdfSha384: b64(await runCrypto(RootSecret.deriveKeyIn("sha384", "0123456789abcdef".repeat(4), "otp-pepper"))),
   })),
   aes: await attempt(aes),
   der: await attempt(der),
@@ -448,7 +450,14 @@ const Run = Schema.Struct({
   tokenHash: Attempt(
     Schema.Struct({ digest: Schema.String, isEqual: Schema.Boolean, isUnequal: Schema.Boolean }),
   ),
-  hmac: Attempt(Schema.Struct({ sha1: Schema.String, sha256: Schema.String })),
+  hmac: Attempt(
+    Schema.Struct({
+      sha1: Schema.String,
+      sha256: Schema.String,
+      sha384: Schema.String,
+      hkdfSha384: Schema.String,
+    }),
+  ),
   aes: Attempt(
     Schema.Struct({
       sealed: Schema.String,
@@ -653,7 +662,7 @@ describe.each(DATE_NAMES)("workerd at its %s compatibility date", (date) => {
     expect(result.isWrongRejected).toBe(true);
   });
 
-  it("hashes tokens, HMACs and digests as Node does", () => {
+  it("hashes tokens, HMACs, digests and HKDF-SHA384 keys as Node does", () => {
     const tokenHash = valueOf(run.tokenHash);
     expect(tokenHash).toEqual({ digest: sha256Hex("raw-token"), isEqual: true, isUnequal: true });
     expect(valueOf(run.hmac)).toEqual({
@@ -661,6 +670,20 @@ describe.each(DATE_NAMES)("workerd at its %s compatibility date", (date) => {
         new Uint8Array(crypto.createHmac("sha1", "key").update("data").digest()),
       ),
       sha256: Base64Url.encode(new Uint8Array(crypto.createHash("sha256").update("data").digest())),
+      sha384: Base64Url.encode(
+        new Uint8Array(crypto.createHmac("sha384", "key").update("data").digest()),
+      ),
+      hkdfSha384: Base64Url.encode(
+        new Uint8Array(
+          crypto.hkdfSync(
+            "sha384",
+            "0123456789abcdef".repeat(4),
+            new Uint8Array(0),
+            "effect-auth/otp-pepper/v2",
+            32,
+          ),
+        ),
+      ),
     });
   });
 

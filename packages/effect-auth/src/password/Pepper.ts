@@ -23,31 +23,60 @@ import { exceedsPasswordCap, PasswordHasher, refuseUnhashablePassword } from "./
  */
 export const PEPPERED_ALGORITHM = "pepper-v1";
 
-const PREFIX = `$${PEPPERED_ALGORITHM}$`;
+/**
+ * The algorithm id of a hash peppered with HMAC-SHA384 under a `sha384` key
+ * (the `cnsa2` crypto profile): `$pepper-v2$<key id>$<inner hash>`.
+ *
+ * @since 0.13.0
+ */
+export const PEPPERED_SHA384_ALGORITHM = "pepper-v2";
+
+const PREFIXES: Record<RootSecret.KeySuite, string> = {
+  sha256: `$${PEPPERED_ALGORITHM}$`,
+  sha384: `$${PEPPERED_SHA384_ALGORITHM}$`,
+};
 
 const encoder = new TextEncoder();
 
-/** The key id and inner hash of a peppered hash, or `None` when it is malformed. */
-const parsePeppered = (
-  hash: string,
-): Option.Option<{ readonly keyId: string; readonly inner: string }> => {
-  const rest = hash.slice(PREFIX.length);
+interface Peppered {
+  readonly suite: RootSecret.KeySuite;
+  readonly keyId: string;
+  readonly inner: string;
+}
+
+/** The suite a peppered hash names, or `None` for a hash without the prefix. */
+const pepperedSuite = (hash: string): Option.Option<RootSecret.KeySuite> =>
+  !P.isString(hash)
+    ? Option.none()
+    : Str.startsWith(PREFIXES.sha384)(hash)
+      ? Option.some("sha384")
+      : Str.startsWith(PREFIXES.sha256)(hash)
+        ? Option.some("sha256")
+        : Option.none();
+
+/** The suite, key id and inner hash of a peppered hash, or `None` when it is malformed. */
+const parsePeppered = (suite: RootSecret.KeySuite, hash: string): Option.Option<Peppered> => {
+  const rest = hash.slice(PREFIXES[suite].length);
   const end = rest.indexOf("$");
   return end > 0
-    ? Option.some({ keyId: rest.slice(0, end), inner: rest.slice(end + 1) })
+    ? Option.some({ suite, keyId: rest.slice(0, end), inner: rest.slice(end + 1) })
     : Option.none();
 };
+
+/** A peppered hash's suite, key id and inner hash, or `None` for any other hash. */
+const parse = (hash: string): Option.Option<Peppered> =>
+  Option.flatMap(pepperedSuite(hash), (suite) => parsePeppered(suite, hash));
 
 /** What the inner hasher hashes: the base64url HMAC of `password` under `key`. */
 const pepper = (key: RootSecret.PasswordPepperKey, password: string) =>
   Effect.map(key.mac(encoder.encode(password)), (digest) => Base64Url.encode(digest));
 
-const isPeppered = (hash: string): boolean => P.isString(hash) && Str.startsWith(PREFIX)(hash);
-
 /**
  * Wrap `inner` so it hashes `HMAC-SHA256(pepperKey, password)` instead of the
  * password, the key derived from the root secret's `password-pepper`
- * purpose. A peppered hash is `$pepper-v1$<key id>$<inner hash>`; the id
+ * purpose. A peppered hash is `$pepper-v1$<key id>$<inner hash>`, or under
+ * the `cnsa2` crypto profile `$pepper-v2$…`, over HMAC-SHA384 and the
+ * HKDF-SHA384 key (a `pepper-v1` hash still verifies and is rehashed); the id
  * names which secret peppered it, so a hash written before a rotation is
  * checked under that previous secret (`AUTH_SECRET_PREVIOUS`) alone.
  *
@@ -91,9 +120,9 @@ export const pepperedHasher = (
   Effect.map(RootSecret.passwordPepperKeys, (pepperKeys) => {
     // The current key's id, known once the keys were first read; a sign-in
     // verifies before it asks `needsRehash`, so it is known by then.
-    const currentId = MutableRef.make(Option.none<string>());
+    const current = MutableRef.make(Option.none<RootSecret.PasswordPepperKey>());
     const keys = Effect.tap(pepperKeys, (all) =>
-      Effect.sync(() => MutableRef.set(currentId, Option.some(Arr.headNonEmpty(all).id))),
+      Effect.sync(() => MutableRef.set(current, Option.some(Arr.headNonEmpty(all)))),
     );
 
     return {
@@ -101,10 +130,13 @@ export const pepperedHasher = (
       wraps: inner.algorithm,
 
       needsRehash: (hash: string): boolean =>
-        Option.match(isPeppered(hash) ? parsePeppered(hash) : Option.none(), {
+        Option.match(parse(hash), {
           onNone: () => true,
           onSome: (peppered) =>
-            Option.exists(MutableRef.get(currentId), (id) => id !== peppered.keyId) ||
+            Option.exists(
+              MutableRef.get(current),
+              (key) => key.id !== peppered.keyId || key.suite !== peppered.suite,
+            ) ||
             (inner.needsRehash?.(peppered.inner) ?? false),
         }),
 
@@ -112,14 +144,18 @@ export const pepperedHasher = (
         yield* refuseUnhashablePassword(password);
         const key = Arr.headNonEmpty(yield* keys);
         const hashed = yield* inner.hash(yield* pepper(key, password));
-        return { hash: `${PREFIX}${key.id}$${hashed.hash}`, algorithm: PEPPERED_ALGORITHM };
+        return {
+          hash: `${PREFIXES[key.suite]}${key.id}$${hashed.hash}`,
+          algorithm: PEPPERED_ALGORITHM,
+        };
       }),
 
       verify: Effect.fn("effect-auth.password.pepper.verify")(function* (
         password: string,
         hash: string,
       ) {
-        if (!isPeppered(hash)) return yield* inner.verify(password, hash);
+        const suite = pepperedSuite(hash);
+        if (Option.isNone(suite)) return yield* inner.verify(password, hash);
         if (!password || !P.isString(password)) {
           return yield* new Errors.HashingError({
             message: "Password must be a non-empty string",
@@ -127,12 +163,15 @@ export const pepperedHasher = (
         }
         // Anti-DoS, as in the hashers themselves: no KDF for an absurdly long input.
         if (exceedsPasswordCap(password)) return false;
-        const peppered = parsePeppered(hash);
+        const peppered = parsePeppered(suite.value, hash);
         if (Option.isNone(peppered)) {
           return yield* new Errors.HashingError({ message: "Invalid hash format" });
         }
-        const keyId = peppered.value.keyId;
-        const key = Arr.findFirst(yield* keys, (candidate) => candidate.id === keyId);
+        const { keyId } = peppered.value;
+        const key = Arr.findFirst(
+          yield* keys,
+          (candidate) => candidate.id === keyId && candidate.suite === suite.value,
+        );
         if (Option.isNone(key)) {
           return yield* new Errors.HashingError({
             message: "Password peppered under a root secret that is no longer configured",

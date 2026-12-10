@@ -161,8 +161,8 @@ export const allowedJwsAlgorithms = (
 
 /**
  * Die with {@link CryptoProfileError} unless the profile in force allows
- * `hasher`: its `algorithm`, or for a peppered hasher the one it wraps. The
- * pepper is HMAC-SHA256, so `cnsa2` refuses a peppered hasher.
+ * `hasher`: its `algorithm`, or for a peppered hasher the one it wraps (the
+ * pepper itself is HMAC-SHA384 under `cnsa2`).
  *
  * @since 0.13.0
  */
@@ -173,12 +173,6 @@ export const requirePasswordHasher = (hasher: {
   Effect.flatMap(CryptoProfile, (profile) => {
     if (profile === "classic") return Effect.void;
     const allowed = PASSWORD_ALGORITHMS[profile];
-    if (hasher.wraps !== undefined && profile === "cnsa2") {
-      return refuse(
-        profile,
-        "The password pepper is HMAC-SHA256, which the cnsa2 crypto profile does not allow",
-      );
-    }
     const algorithm = hasher.wraps ?? hasher.algorithm;
     return Arr.contains(allowed, algorithm)
       ? Effect.void
