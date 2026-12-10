@@ -16,6 +16,7 @@ import { TestClock } from "effect/testing";
 import { describe, expect, it } from "vite-plus/test";
 import * as Auth from "@thomasfosterau/effect-auth";
 import * as Testing from "@thomasfosterau/effect-auth/testing";
+import * as AccountActivityStore from "../AccountActivityStore.ts";
 import * as ApiKeyStore from "../ApiKeyStore.ts";
 import type {
   ApiKeySchema,
@@ -61,6 +62,7 @@ class SeedUser extends Context.Service<
 export type AuthStores =
   | PurgeRateLimits
   | SeedUser
+  | Auth.AccountActivityStore.AccountActivityStore
   | Auth.ApiKey.ApiKeyStore
   | Auth.AuditLog.AuditStore
   | Auth.DeviceAuthorization.DeviceAuthorizationStore
@@ -93,6 +95,7 @@ export const authStoresLayer = (
   mapped: MappedTables = {},
 ): Layer.Layer<AuthStores, never, DrizzleDatabase> =>
   Layer.mergeAll(
+    AccountActivityStore.layer(tables),
     ApiKeyStore.layer(mapped.apiKeys ?? tables),
     AuditStore.layer(tables),
     EmailPasswordStore.layer(tables),
@@ -757,12 +760,18 @@ const tokenCases = (label: string, run: Run): void => {
   });
 };
 
+/** Write `user` through the suite's {@link SeedUser}. */
+const seedUser = (user: Auth.Types.User) => SeedUser.use((seed) => seed(user));
+
 /** Register every case, `label` naming the engine and driver. */
 export const authStoresContract = (label: string, run: Run): void => {
   conformance(`${label}: ApiKeyStore`, Testing.apiKeyStoreConformance(), run);
+  conformance(`${label}: UserServiceStore`, Testing.userServiceStoreConformance({ seedUser }), run);
+  // With the users seeded, so `createWithinLimit` locks the user's row.
+  conformance(`${label}: SessionStore`, Testing.sessionStoreConformance({ seedUser }), run);
   conformance(
-    `${label}: UserServiceStore`,
-    Testing.userServiceStoreConformance({ seedUser: (user) => SeedUser.use((seed) => seed(user)) }),
+    `${label}: AccountActivityStore`,
+    Testing.accountActivityStoreConformance({ seedUser }),
     run,
   );
   conformance(`${label}: RateLimitStore`, Testing.tokenBucketStoreConformance(), run);

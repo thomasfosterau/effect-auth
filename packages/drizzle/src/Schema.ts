@@ -45,6 +45,8 @@ export interface TableNames {
   readonly auditRecords: string;
   /** `AuditStore`'s signed checkpoints, by sequence; insert-only. */
   readonly auditCheckpoints: string;
+  /** `AccountActivityStore`'s last sign-in per user, by user id. */
+  readonly accountActivity: string;
 }
 
 /** The default `effect_auth_*` table names, shared by every dialect. */
@@ -65,6 +67,7 @@ export const defaultTableNames: TableNames = {
   deviceAuthorizations: "effect_auth_device_authorizations",
   auditRecords: "effect_auth_audit_records",
   auditCheckpoints: "effect_auth_audit_checkpoints",
+  accountActivity: "effect_auth_account_activity",
 };
 
 /** What `ApiKey.permissions` holds: resource to allowed actions. */

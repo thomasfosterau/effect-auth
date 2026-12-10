@@ -19,6 +19,7 @@ account management, admin), API keys and rate limiting need:
 | `EmailVerificationStore`, `PasswordResetStore`       | `effect_auth_tokens`                     | Pending verification and reset tokens, by hash         |
 | `Organization.OrganizationStore`                     | `effect_auth_organizations` and six more | Organizations, members, invitations, teams, roles      |
 | `Organization.OrganizationDomainStore`               | `effect_auth_organization_domains`       | Domain claims, one verified claim per domain           |
+| `AccountActivityStore`                               | `effect_auth_account_activity`           | Each user's last sign-in, for the idle-account sweep   |
 
 This package **stands alone** — it does not wrap
 [`@thomasfosterau/effect-auth/sql`](https://github.com/thomasfosterau/effect-auth/tree/trunk/packages/effect-auth/src/sql). It speaks drizzle's query builder
@@ -70,6 +71,7 @@ const stores = Drizzle.Layers.layer().pipe(Layer.provide(Drizzle.Database.databa
 | `defineSchema`, `fromTables`, `AuthSchema` and column types                    | The stores pointed at tables you already have                                         |
 | `defineApiKeyTable`, `defineTokenTable`, `defineRateLimitTable`                | `ApiKeyStore`, `TokenStore`, `RateLimitStore` pointed at tables you already have      |
 | `DeviceAuthorizationStore`, `defineDeviceAuthorizationTable`                   | The RFC 8628 device grant's requests, on your database                                |
+| `AccountActivityStore`                                                         | Last sign-ins for `AccountHygieneService`, over a dialect's `tables`                  |
 | `TableNames`, `defaultTableNames`, `Tables`, row types                         | What the three dialects agree on                                                      |
 | `ladderCheck(column, ladder)`                                                  | A role column's `CHECK` derived from an `Auth.Ladder`                                 |
 | `ownedListFilter(columns)`, `isFollowerLayer`, `isMemberLayer`, `OwnedColumns` | `Auth.OwnedAccess` read scopes rendered as a drizzle `WHERE`                          |

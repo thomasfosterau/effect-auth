@@ -335,6 +335,11 @@ const spec: ReadonlyArray<TableSpec> = [
     ],
     indexes: [],
   },
+  {
+    table: "accountActivity",
+    columns: [pk("user_id"), required("last_sign_in_at", "instant")],
+    indexes: [],
+  },
 ];
 
 /** PostgreSQL: text keys, `timestamptz`, `jsonb`, separate index statements. */

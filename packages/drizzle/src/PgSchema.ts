@@ -141,6 +141,13 @@ const auditCheckpointColumns = () => ({
   signature: text("signature").notNull(),
 });
 
+// Account hygiene: `AccountActivityStore`, one row per user who signed in.
+
+const accountActivityColumns = () => ({
+  userId: text("user_id").primaryKey(),
+  lastSignInAt: instant("last_sign_in_at").notNull(),
+});
+
 // Organizations: `OrganizationStore` and `OrganizationDomainStore`.
 
 const organizationColumns = () => ({
@@ -310,6 +317,7 @@ export const defineTables = (names?: Partial<TableNames>) => {
     ),
     auditRecords: pgTable(resolved.auditRecords, auditRecordColumns()),
     auditCheckpoints: pgTable(resolved.auditCheckpoints, auditCheckpointColumns()),
+    accountActivity: pgTable(resolved.accountActivity, accountActivityColumns()),
   };
 };
 
@@ -351,6 +359,8 @@ export const deviceAuthorizationsTable = tables.deviceAuthorizations;
 export const auditRecordsTable = tables.auditRecords;
 /** `effect_auth_audit_checkpoints` — signed checkpoints of the audit chain, by sequence; insert-only. */
 export const auditCheckpointsTable = tables.auditCheckpoints;
+/** `effect_auth_account_activity` — each user's last sign-in, for the idle-account sweep. */
+export const accountActivityTable = tables.accountActivity;
 
 /** Row shapes selected from each PostgreSQL table. */
 export type SessionRow = Tables["sessions"]["$inferSelect"];

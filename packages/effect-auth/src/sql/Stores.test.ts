@@ -2398,6 +2398,7 @@ const storeContract = (engine: StoreEngine): void => {
       Testing.sessionStoreConformance({ seedUser }),
       Testing.userStoreConformance({ seedUser }),
       Testing.userServiceStoreConformance({ seedUser }),
+      Testing.accountActivityStoreConformance({ seedUser }),
       Testing.identifierStoreConformance({ seedUser }),
       Testing.apiKeyStoreConformance({ seedUser }),
       Testing.challengeStoreConformance(),

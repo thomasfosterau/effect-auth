@@ -16,12 +16,14 @@ import * as Schema from "effect/Schema";
 import { TestClock } from "effect/testing";
 import { describe, expect, it } from "vite-plus/test";
 import * as Auth from "@thomasfosterau/effect-auth";
+import * as AccountActivityStore from "./AccountActivityStore.ts";
 import * as ApiKeyStore from "./ApiKeyStore.ts";
 import * as AuditStore from "./AuditStore.ts";
 import { databaseLayer } from "./Database.ts";
 import * as DeviceAuthorizationStore from "./DeviceAuthorizationStore.ts";
 import { tables } from "./MySqlSchema.ts";
 import * as RateLimitStore from "./RateLimitStore.ts";
+import * as SessionStore from "./SessionStore.ts";
 import { mysqlProxyConfig } from "./testing/MySqlProxy.ts";
 import * as TokenStore from "./TokenStore.ts";
 import * as UserServiceStore from "./UserServiceStore.ts";
@@ -377,6 +379,114 @@ describe("MySQL / AuditStore", () => {
     );
     expect(proxy.sent.map((statement) => statement.sql)).toEqual([
       "select `sequence`, `occurred_at`, `event`, `level`, `fields`, `previous_digest`, `digest` from `effect_auth_audit_records` where `effect_auth_audit_records`.`sequence` > ? order by `effect_auth_audit_records`.`sequence` asc limit ?",
+    ]);
+  });
+});
+
+/**
+ * drizzle's mysql-proxy has no transactions: this handle runs the body on the
+ * proxy itself, so the statements a server would receive inside one show.
+ */
+const inTransaction = (db: ReturnType<typeof recording>["db"]): typeof db =>
+  Object.assign(Object.create(db), {
+    transaction: <T>(body: (tx: typeof db) => T): T => body(db),
+  });
+
+const limitedSession = (id: string, createdAt: number): Auth.Types.Session => ({
+  id,
+  userId: "u-1",
+  expiresAt: DateTime.toDateUtc(DateTime.makeUnsafe(createdAt + 60_000)),
+  createdAt: DateTime.toDateUtc(DateTime.makeUnsafe(createdAt)),
+  lastActivityAt: DateTime.toDateUtc(DateTime.makeUnsafe(createdAt)),
+  attributes: {},
+});
+
+describe("MySQL / SessionStore.createWithinLimit", () => {
+  it("locks the user's row, lists, evicts the oldest and inserts", async () => {
+    const proxy = recording([
+      [
+        "s-old",
+        "u-1",
+        "2030-01-01 00:01:00.000",
+        "2030-01-01 00:00:00.000",
+        "2030-01-01 00:00:00.000",
+        {},
+      ],
+    ]);
+    const now = DateTime.toEpochMillis(DateTime.makeUnsafe("2030-01-01T00:00:30.000Z"));
+    const outcome = await Effect.runPromise(
+      Effect.gen(function* () {
+        const store = yield* Auth.SessionStore.SessionStore;
+        const createWithinLimit = store.createWithinLimit;
+        if (createWithinLimit === undefined) return Option.none();
+        return yield* createWithinLimit(limitedSession("s-new", now), {
+          max: 1,
+          policy: "evictOldest",
+          counts: () => true,
+          now: DateTime.toDateUtc(DateTime.makeUnsafe(now)),
+        });
+      }).pipe(
+        Effect.provide(
+          SessionStore.layer(tables).pipe(Layer.provide(databaseLayer(inTransaction(proxy.db)))),
+        ),
+      ),
+    );
+    expect(Option.map(outcome, (evicted) => evicted.map((s) => s.id))).toEqual(
+      Option.some(["s-old"]),
+    );
+    expect(proxy.sent.map((statement) => statement.sql)).toEqual([
+      "update `effect_auth_users` set `updated_at` = `effect_auth_users`.`updated_at` where `effect_auth_users`.`id` = ?",
+      "select `id`, `user_id`, `expires_at`, `created_at`, `last_activity_at`, `attributes` from `effect_auth_sessions` where `effect_auth_sessions`.`user_id` = ? order by `effect_auth_sessions`.`created_at` asc",
+      "delete from `effect_auth_sessions` where `effect_auth_sessions`.`id` in (?)",
+      "insert into `effect_auth_sessions` (`id`, `user_id`, `expires_at`, `created_at`, `last_activity_at`, `attributes`) values (?, ?, ?, ?, ?, ?)",
+    ]);
+  });
+});
+
+const withActivity = <A>(
+  db: ReturnType<typeof recording>["db"],
+  use: (
+    store: typeof Auth.AccountActivityStore.AccountActivityStore.Service,
+  ) => Effect.Effect<A, Auth.Errors.AuthError>,
+) =>
+  Effect.runPromise(
+    Auth.AccountActivityStore.AccountActivityStore.use(use).pipe(
+      Effect.provide(AccountActivityStore.layer(tables).pipe(Layer.provide(databaseLayer(db)))),
+    ),
+  );
+
+describe("MySQL / AccountActivityStore", () => {
+  it("records a sign-in as one upsert that keeps the later instant", async () => {
+    const proxy = recording([]);
+    await withActivity(proxy.db, (store) =>
+      store.recordSignIn(
+        "u-1",
+        DateTime.toDateUtc(DateTime.makeUnsafe("2030-01-01T00:00:00.000Z")),
+      ),
+    );
+    expect(proxy.sent.map((statement) => statement.sql)).toEqual([
+      "insert into `effect_auth_account_activity` (`user_id`, `last_sign_in_at`) values (?, ?) on duplicate key update `last_sign_in_at` = case when `effect_auth_account_activity`.`last_sign_in_at` < ? then ? else `effect_auth_account_activity`.`last_sign_in_at` end",
+    ]);
+    // The instant is encoded as the `datetime(3)` column encodes it.
+    expect(proxy.sent[0]?.params).toEqual([
+      "u-1",
+      "2030-01-01 00:00:00.000",
+      "2030-01-01 00:00:00.000",
+      "2030-01-01 00:00:00.000",
+    ]);
+  });
+
+  it("lists idle users through two subqueries, then reads their sign-ins", async () => {
+    const proxy = recording([["u-1", "2030-01-01 00:00:00.000"]]);
+    await withActivity(proxy.db, (store) =>
+      store.listIdle({
+        before: DateTime.toDateUtc(DateTime.makeUnsafe("2030-01-02T00:00:00.000Z")),
+        limit: 10,
+      }),
+    );
+    expect(proxy.sent.map((statement) => statement.sql)).toEqual([
+      "select `id` from `effect_auth_users` where ((`effect_auth_users`.`id` > ?) and (((`effect_auth_users`.`id` in (select `effect_auth_account_activity`.`user_id` from `effect_auth_account_activity` where `effect_auth_account_activity`.`last_sign_in_at` < ?)) or (((`effect_auth_users`.`created_at` < ?) and (`effect_auth_users`.`id` not in (select `effect_auth_account_activity`.`user_id` from `effect_auth_account_activity`))))))) order by `effect_auth_users`.`id` asc limit ?",
+      "select `user_id`, `last_sign_in_at` from `effect_auth_account_activity` where `effect_auth_account_activity`.`user_id` in (?)",
     ]);
   });
 });
