@@ -1195,6 +1195,13 @@ describe("api keys, JWT, admin, SSO and OIDC wiring", () => {
           relationships: { organization: linkTo("organizations", "o1") },
         },
       },
+      "PATCH /sso-providers/p1": {
+        data: {
+          type: "sso-providers",
+          id: "p1",
+          attributes: { protocol: "saml", domain: "corp.test", createdAt: 2 },
+        },
+      },
       "POST /sso-authorizations": {
         data: {
           type: "sso-authorizations",
@@ -1232,6 +1239,10 @@ describe("api keys, JWT, admin, SSO and OIDC wiring", () => {
       state: "xyz",
     });
     await client.sso.callback({ code: "abc", state: "xyz" });
+    expect(await client.sso.update("p1", { idpCertificates: ["PEM"] })).toMatchObject({
+      id: "p1",
+      createdAt: 2,
+    });
     await client.sso.remove("p1");
     expect(
       await client.oidc.registerClient({
@@ -1249,6 +1260,7 @@ describe("api keys, JWT, admin, SSO and OIDC wiring", () => {
       "POST /sso-providers",
       "POST /sso-authorizations",
       "POST /sso/callback",
+      "PATCH /sso-providers/p1",
       "DELETE /sso-providers/p1",
       "POST /oauth-clients",
       "GET /oauth-clients",
@@ -1257,7 +1269,10 @@ describe("api keys, JWT, admin, SSO and OIDC wiring", () => {
       "POST /oauth2/consent",
     ]);
     // JSON:API reserves `type`: the client's own type travels as `clientType`.
-    expect(calls[4]?.body).toEqual({
+    expect(calls[3]?.body).toEqual({
+      data: { type: "sso-providers", id: "p1", attributes: { idpCertificates: ["PEM"] } },
+    });
+    expect(calls[5]?.body).toEqual({
       data: {
         type: "oauth-clients",
         attributes: { name: "App", redirectUris: ["https://app.test/cb"], clientType: "web" },

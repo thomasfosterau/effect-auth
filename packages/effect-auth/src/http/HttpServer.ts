@@ -4205,7 +4205,7 @@ const asSsoRequest = <A, R>(
   });
 
 /**
- * Layer implementing the `sso-providers` group: register or remove an
+ * Layer implementing the `sso-providers` group: register, rotate or remove an
  * enterprise SSO connection (see `ssoProvidersGroup` in `HttpApi.ts`).
  */
 export const ssoProvidersGroupLayer = (
@@ -4238,6 +4238,20 @@ export const ssoProvidersGroupLayer = (
                     oidcRegistration(attributes, organizationId),
                   ),
                 );
+          return Handlers.data(ssoProviderResource(provider));
+        }).pipe(JsonApiErrors.mapHttpErrors),
+      )
+      .handle("update", ({ params, payload, request }) =>
+        Effect.gen(function* () {
+          yield* requireAdminCaller(request, cfg);
+          const sso = yield* resolveSso;
+          const { clientSecret, idpCertificates } = payload.data.attributes;
+          const provider = yield* asSsoRequest(
+            sso.service.updateProvider(params.id, {
+              ...(clientSecret !== undefined && { clientSecret }),
+              ...(idpCertificates !== undefined && { idpCertificates }),
+            }),
+          );
           return Handlers.data(ssoProviderResource(provider));
         }).pipe(JsonApiErrors.mapHttpErrors),
       )

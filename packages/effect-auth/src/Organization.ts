@@ -36,6 +36,8 @@ import { constantTimeHashEqual, tokenHasher } from "./TokenHash.ts";
 import type * as Types from "./Types.ts";
 import { normalizeDomain, normalizeEmail } from "./Normalize.ts";
 import { lifetime } from "./Lifetime.ts";
+import { ScimConnectionStore } from "./ScimConnectionStore.ts";
+import { SsoProviderStore } from "./SsoProviderStore.ts";
 
 /**
  * Organization error
@@ -896,8 +898,10 @@ export class OrganizationService extends Context.Service<
     /**
      * Delete an organization. Requires the `organization:delete` permission.
      * Its domain claims are released first (they are globally unique, so
-     * leaving them behind would squat those domains forever); the store
-     * cascades members, invitations, teams and custom roles.
+     * leaving them behind would squat those domains forever), then its SSO
+     * and SCIM connections are removed (when their stores are provided), so
+     * no IdP keeps a binding to the deleted id; the store cascades members,
+     * invitations, teams and custom roles.
      */
     readonly deleteOrganization: (
       userId: string,
@@ -1628,6 +1632,8 @@ export const make = (
      */
     const domainStoreOption = yield* Effect.serviceOption(OrganizationDomainStore);
     const domainVerifierOption = yield* Effect.serviceOption(DomainVerifier);
+    const ssoProviderStoreOption = yield* Effect.serviceOption(SsoProviderStore);
+    const scimConnectionStoreOption = yield* Effect.serviceOption(ScimConnectionStore);
 
     /** Generate a random identifier for the module's records. */
     const generateId = (): Effect.Effect<string> =>
@@ -1788,6 +1794,29 @@ export const make = (
      * Resolve the actor's membership and enforce a permission, returning the
      * membership so callers can inspect the actor's role.
      */
+    /** Remove the organization's SSO and SCIM connections, where those stores are provided. */
+    const removeConnections = Effect.fn("OrganizationService.removeConnections")(function* (
+      organizationId: string,
+    ) {
+      if (Option.isSome(ssoProviderStoreOption)) {
+        const providers = yield* ssoProviderStoreOption.value.list;
+        yield* Effect.forEach(
+          Arr.filter(providers, (provider) => provider.organizationId === organizationId),
+          (provider) => ssoProviderStoreOption.value.delete(provider.id),
+          { concurrency: 1, discard: true },
+        );
+      }
+      if (Option.isSome(scimConnectionStoreOption)) {
+        const connections =
+          yield* scimConnectionStoreOption.value.listByOrganization(organizationId);
+        yield* Effect.forEach(
+          connections,
+          (connection) => scimConnectionStoreOption.value.delete(connection.id),
+          { concurrency: 1, discard: true },
+        );
+      }
+    });
+
     const requireMemberPermission = (userId: string, organizationId: string, permission: string) =>
       Effect.gen(function* () {
         const member = yield* getActiveMember(organizationId, userId);
@@ -2258,6 +2287,7 @@ export const make = (
           });
         }
 
+        yield* removeConnections(organizationId);
         yield* store.deleteOrganization(organizationId);
       }),
 
