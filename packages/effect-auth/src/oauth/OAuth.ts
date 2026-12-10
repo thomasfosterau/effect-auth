@@ -92,6 +92,15 @@ export interface OAuthProviderConfig {
    * either, every sign-in fails.
    */
   readonly getUserInfoFromIdToken?: boolean;
+  /**
+   * With a {@link userInfoEndpoint}: send a `nonce`, and when the token
+   * response carries an OIDC `id_token`, verify it in full (signature, `iss`,
+   * `aud`, `exp`, the `nonce`) before calling the endpoint, then refuse a
+   * userinfo answer whose `sub` differs from the token's (OpenID Connect Core
+   * 5.3.2). Needs {@link jwksEndpoint} and {@link issuer} once an `id_token`
+   * arrives. A token response without one is read from the endpoint alone.
+   */
+  readonly verifyReturnedIdToken?: boolean;
   /** JWKS URL used to verify the OIDC `id_token` signature. */
   readonly jwksEndpoint?: string;
   /** Expected `iss` claim when verifying an OIDC `id_token`. */
@@ -922,7 +931,10 @@ export const provider = (
         // PKCE, with the verifier derived from the state rather than stored.
         const pkce = usePKCE ? yield* derivedPKCE(state) : undefined;
         // OIDC id_token flows carry a nonce for replay protection.
-        const nonce = config.getUserInfoFromIdToken ? yield* generateNonce : undefined;
+        const nonce =
+          config.getUserInfoFromIdToken === true || config.verifyReturnedIdToken === true
+            ? yield* generateNonce
+            : undefined;
 
         // Create state entry
         const stateEntry: OAuthState = {
@@ -993,6 +1005,22 @@ export const provider = (
 
     getProfile: (tokens, options) =>
       Effect.gen(function* () {
+        const verifyReturned = (idToken: string) =>
+          !config.jwksEndpoint || config.issuer === undefined
+            ? Effect.fail(
+                new OAuthProviderError({
+                  message: `Provider ${name} needs a jwksEndpoint and an issuer for id_token verification`,
+                  provider: name,
+                }),
+              )
+            : verifyIdTokenClaims(idToken, {
+                provider: name,
+                jwksEndpoint: config.jwksEndpoint,
+                issuer: config.issuer,
+                audience: config.clientId,
+                ...(options?.expectedNonce !== undefined && { nonce: options.expectedNonce }),
+              });
+
         if (config.getUserInfoFromIdToken) {
           if (!tokens.id_token) {
             return yield* new OAuthProviderError({
@@ -1000,20 +1028,19 @@ export const provider = (
               provider: name,
             });
           }
-          if (!config.jwksEndpoint || config.issuer === undefined) {
+          return yield* mapProfile(yield* verifyReturned(tokens.id_token));
+        }
+
+        if (config.verifyReturnedIdToken === true && tokens.id_token) {
+          const claims = yield* verifyReturned(tokens.id_token);
+          const profile = yield* getUserInfo(tokens.access_token);
+          if (idString(claims["sub"]) !== profile.id) {
             return yield* new OAuthProviderError({
-              message: `Provider ${name} needs a jwksEndpoint and an issuer for id_token verification`,
+              message: `User info from ${name} names another subject than its id_token`,
               provider: name,
             });
           }
-          const claims = yield* verifyIdTokenClaims(tokens.id_token, {
-            provider: name,
-            jwksEndpoint: config.jwksEndpoint,
-            issuer: config.issuer,
-            audience: config.clientId,
-            ...(options?.expectedNonce !== undefined && { nonce: options.expectedNonce }),
-          });
-          return yield* mapProfile(claims);
+          return profile;
         }
 
         return yield* getUserInfo(tokens.access_token);
