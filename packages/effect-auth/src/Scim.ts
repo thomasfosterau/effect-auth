@@ -50,7 +50,7 @@ import { tokenHasher } from "./TokenHash.ts";
 import { revokeStandingAccess, userCredentialStores } from "./UserCredentials.ts";
 import { isScimDeactivated, SCIM_DEACTIVATED_ATTRIBUTE } from "./UserStanding.ts";
 import type * as Types from "./Types.ts";
-import { normalizeEmail } from "./Normalize.ts";
+import { isEmailAddress, normalizeEmail } from "./Normalize.ts";
 import { definedKeys } from "./DefinedKeys.ts";
 
 // ---------------------------------------------------------------------------
@@ -701,19 +701,24 @@ const requireManaged = (target: ScimTarget): Effect.Effect<void, ScimError> =>
         ),
       );
 
-/** Refuse an address outside the organization's verified domains. */
+/**
+ * Refuse a malformed address (see `Normalize.isEmailAddress`) and an address
+ * outside the organization's verified domains.
+ */
 const requireOnDomains = (
   email: string,
   domains: ReadonlyArray<string>,
 ): Effect.Effect<void, ScimError> =>
-  isOnDomains(email, domains)
-    ? Effect.void
-    : Effect.fail(
-        badRequest(
-          `The email "${email}" is not on a verified domain of this organization`,
-          "invalidValue",
-        ),
-      );
+  !isEmailAddress(email)
+    ? Effect.fail(badRequest(`"${email}" is not a valid email address`, "invalidValue"))
+    : isOnDomains(email, domains)
+      ? Effect.void
+      : Effect.fail(
+          badRequest(
+            `The email "${email}" is not on a verified domain of this organization`,
+            "invalidValue",
+          ),
+        );
 
 /** Replace the target's user, keeping the rest. */
 const withUser = (target: ScimTarget, user: Types.User): ScimTarget => ({ ...target, user });

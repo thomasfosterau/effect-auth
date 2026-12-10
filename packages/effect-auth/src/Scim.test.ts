@@ -1700,6 +1700,14 @@ describe("ScimService — managed users", () => {
       }),
     );
     expect(extra.scimType).toBe("invalidValue");
+
+    // An address with a second @ reads as no address at all.
+    const doubled = await failure(
+      fx,
+      fx.service.createUser(fx.a.connection, { userName: "ada@evil.test@acme.test" }),
+    );
+    expect(doubled.scimType).toBe("invalidValue");
+    expect(doubled.message).toMatch(/not a valid email address/);
     expect(MutableHashMap.size(fx.usersById)).toBe(0);
 
     // A pending claim is no claim.
