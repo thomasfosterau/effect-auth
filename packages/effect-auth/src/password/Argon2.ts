@@ -14,7 +14,7 @@ import * as P from "effect/Predicate";
 import * as Str from "effect/String";
 import * as Errors from "../Errors.ts";
 import * as PlatformCrypto from "../PlatformCrypto.ts";
-import { normalizingHasher, PasswordHasher } from "./Password.ts";
+import { normalizingHasher, PasswordHasher, withConcurrency } from "./Password.ts";
 
 /** The PHC identifier of the hashes {@link argon2idHasher} writes and verifies. */
 export const ARGON2ID = "argon2id";
@@ -44,7 +44,15 @@ export interface Argon2VerifyLimits {
  * {@link argon2DefaultProfile}) and the verify ceiling (unset ones from
  * {@link argon2DefaultVerifyLimits}).
  */
-export interface Argon2Options extends Partial<Argon2Profile>, Partial<Argon2VerifyLimits> {}
+export interface Argon2Options extends Partial<Argon2Profile>, Partial<Argon2VerifyLimits> {
+  /**
+   * How many hashes and verifies {@link argon2idHasherLayer} runs at once
+   * (`Password.withConcurrency`); the rest wait. Default
+   * `defaultHashingConcurrency()`, the runtime's reported parallelism; `false`
+   * leaves them unbounded. Each one holds `memoryCost` KiB while it runs.
+   */
+  readonly concurrency?: number | false;
+}
 
 /** OWASP's low-memory Argon2id profile: m = 19 MiB, t = 2, p = 1. */
 export const argon2DefaultProfile: Argon2Profile = {
@@ -281,6 +289,8 @@ export const argon2idHasher = (
  * `effect/crypto` `Password` service hashing with `Kdf.argon2id` at the
  * configured costs, over the `Kdf` the application provides
  * (`NodeCrypto.layerKdf` from `@effect/platform-node` or `@effect/platform-bun`).
+ * At most `options.concurrency` hashes and verifies run at once (default the
+ * runtime's reported parallelism; see {@link Argon2Options.concurrency}).
  *
  * @example
  * ```ts
@@ -306,7 +316,12 @@ export const argon2idHasherLayer = (
   return Layer.effect(
     PasswordHasher,
     Effect.gen(function* () {
-      return argon2idHasher(yield* CryptoPassword.Password, options);
+      const hasher = argon2idHasher(yield* CryptoPassword.Password, options);
+      const concurrency = options?.concurrency;
+      if (concurrency === false) return hasher;
+      return concurrency === undefined
+        ? withConcurrency(hasher)
+        : withConcurrency(hasher, concurrency);
     }),
   ).pipe(
     Layer.provide(

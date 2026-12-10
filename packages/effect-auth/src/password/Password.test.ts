@@ -462,3 +462,78 @@ describe("normalizingHasher", () => {
     });
   });
 });
+
+/** A hasher whose calls yield a few times while they run, counting how many overlap. */
+const overlapping = () => {
+  const counts = { inFlight: 0, peak: 0 };
+  const busy = <A>(value: A) =>
+    Effect.gen(function* () {
+      counts.inFlight += 1;
+      counts.peak = Math.max(counts.peak, counts.inFlight);
+      yield* Effect.yieldNow;
+      yield* Effect.yieldNow;
+      yield* Effect.yieldNow;
+      counts.inFlight -= 1;
+      return value;
+    });
+  const hasher: typeof PasswordHasher.Service = {
+    algorithm: "test",
+    hash: (password) => busy({ hash: `test$${password}`, algorithm: "test" }),
+    verify: () => busy(true),
+  };
+  return { counts, hasher };
+};
+
+describe("withConcurrency", () => {
+  it("never runs more than `permits` hashes and verifies at once", async () => {
+    const { counts, hasher } = overlapping();
+    const bounded = Password.withConcurrency(hasher, 2);
+    await Effect.runPromise(
+      Effect.forEach(
+        Arr.range(1, 10),
+        (i) => (i % 2 === 0 ? bounded.verify("pw", "test$pw") : Effect.asVoid(bounded.hash("pw"))),
+        { concurrency: "unbounded", discard: true },
+      ),
+    );
+    expect(counts.peak).toBe(2);
+    expect(counts.inFlight).toBe(0);
+  });
+
+  it("bounds `check` as well, so the sign-ins' verify waits its turn", async () => {
+    const { counts, hasher } = overlapping();
+    const bounded = Password.withConcurrency(Password.normalizingHasher(hasher), 3);
+    await Effect.runPromise(
+      Effect.forEach(Arr.range(1, 10), () => Password.checkPassword(bounded, "pw", "test$pw"), {
+        concurrency: "unbounded",
+        discard: true,
+      }),
+    );
+    expect(counts.peak).toBe(3);
+  });
+
+  it("lets every call through unbounded without it", async () => {
+    const { counts, hasher } = overlapping();
+    await Effect.runPromise(
+      Effect.forEach(Arr.range(1, 10), () => hasher.verify("pw", "test$pw"), {
+        concurrency: "unbounded",
+        discard: true,
+      }),
+    );
+    expect(counts.peak).toBe(10);
+  });
+
+  it("refuses a bound that is not a positive integer", () => {
+    const { hasher } = overlapping();
+    expect(() => Password.withConcurrency(hasher, 0)).toThrow(
+      Password.HashingConcurrencyConfigError,
+    );
+    expect(() => Password.withConcurrency(hasher, 1.5)).toThrow(
+      Password.HashingConcurrencyConfigError,
+    );
+  });
+
+  it("defaults to a positive integer", () => {
+    const permits = Password.defaultHashingConcurrency();
+    expect(Number.isSafeInteger(permits) && permits > 0).toBe(true);
+  });
+});

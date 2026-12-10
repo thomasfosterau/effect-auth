@@ -163,6 +163,12 @@ describe("layer", () => {
     );
     expect(result).toEqual({ algorithm: ARGON2ID, verified: true });
   });
+
+  it("refuses a concurrency bound that is not a positive integer", () => {
+    expect(() => Argon2.Argon2.argon2HasherLayer({ ...cheap, concurrency: 0 })).toThrow(
+      Password.HashingConcurrencyConfigError,
+    );
+  });
 });
 
 const hex = (bytes: Uint8Array) =>

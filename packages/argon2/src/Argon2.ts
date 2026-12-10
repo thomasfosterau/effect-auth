@@ -338,6 +338,19 @@ export const argon2Hasher = (options?: Argon2Options): PasswordHasherService => 
  * Argon2id hasher. Use in place of `PasswordHasher.layer()` to make Argon2id
  * the default hasher for new passwords. Like {@link argon2Hasher}, it throws
  * an {@link Argon2ConfigError} when the configured costs exceed the verify ceiling.
+ * At most `options.concurrency` calls run at once (see {@link Argon2Options}).
  */
-export const argon2HasherLayer = (options?: Argon2Options): Layer.Layer<Password.PasswordHasher> =>
-  Layer.succeed(PasswordHasher, argon2Hasher(options));
+export const argon2HasherLayer = (
+  options?: Argon2Options,
+): Layer.Layer<Password.PasswordHasher> => {
+  const hasher = argon2Hasher(options);
+  const concurrency = options?.concurrency;
+  return Layer.succeed(
+    PasswordHasher,
+    concurrency === false
+      ? hasher
+      : concurrency === undefined
+        ? Password.withConcurrency(hasher)
+        : Password.withConcurrency(hasher, concurrency),
+  );
+};
