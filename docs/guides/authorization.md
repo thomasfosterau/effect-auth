@@ -285,3 +285,69 @@ equality with one of the values. `readScopeWhere` in `./sql` renders it for Post
 `ReadScopeFilter.readScopeFilter` for PostgreSQL, SQLite and MySQL (`JSON_CONTAINS`,
 `JSON_OVERLAPS`). An array column holds a JSON array. A containment between two row values, or
 equality on an array column, does not compile: `compile` answers `Inexact` rather than guess.
+
+### Dual authorization
+
+Some actions need a second person: a transfer over a limit, a change to who can read classified
+material, a deletion that cannot be undone. `Auth.DualAuthorization.DualAuthorizationService`
+holds such an action until other principals approve it, and the `Authorizer` decides each step,
+so the rule for "enough approvals" is a policy like any other.
+
+| Step                  | Who                            | Decided as                                            |
+| --------------------- | ------------------------------ | ----------------------------------------------------- |
+| `request`             | anyone                         | not decided: a held request grants nothing            |
+| `approve(id)`         | anyone but the requester, once | `approveAction` (`Action::"approve"`) on the resource |
+| `reject(id, reason?)` | anyone but the requester       | `rejectAction` (`Action::"reject"`) on the resource   |
+| `cancel(id)`          | the requester                  | not decided                                           |
+| `execute(id, run)`    | whoever the policy allows      | the held action itself, on the resource               |
+
+Each decision about a held request carries the request's context plus `requester`,
+`requestedAction`, `approvers` (entity values), `approvals` (each approver, `approvedAt`, and the
+`authenticationMethods` / `authenticatedAt` of the session they approved from) and
+`approvalCount`. `Authorizer.authorize` and `check` drop those keys from a call site's own context,
+so a caller cannot claim approvals it does not hold.
+
+Approval conditions belong on the approve action, the quorum on the action itself:
+
+```typescript
+import * as Auth from "@thomasfosterau/effect-auth";
+
+const { Condition, Entity, Policy } = Auth;
+const requester = Condition.attr("context", "requester");
+
+const policies = [
+  // An approver is cleared to the account's level and is not the requester.
+  Policy.permit({
+    id: "approve-transfer",
+    action: Policy.eq(Entity.ref("Action", "approve")),
+    resource: Policy.isType("Account"),
+    when: Condition.and(
+      Condition.gte(
+        Condition.attr("principal", "clearance"),
+        Condition.attr("resource", "classification"),
+      ),
+      Condition.ne(Condition.principal, requester),
+    ),
+  }),
+  // The transfer runs for its requester once two have approved.
+  Policy.permit({
+    id: "transfer",
+    action: Policy.eq(Entity.ref("Action", "transfer")),
+    resource: Policy.isType("Account"),
+    when: Condition.and(
+      Condition.eq(Condition.principal, requester),
+      Condition.gte(Condition.attr("context", "approvalCount"), Condition.lit(2)),
+    ),
+  }),
+];
+```
+
+`execute` refuses a request with fewer than `minimumApprovals` approvals (default 1) before it asks
+the policies, so no policy can make a held action run unapproved. Once the action is allowed it
+settles the request as executed and only then runs it, so it runs at most once; a failed run is not
+retried. Every step refuses an impersonation and a machine-class credential, expires after
+`expiresIn` (default a day), and is logged as `dual_authorization` with its step, request,
+principal, action and resource; pass `onEvent` to keep the trail somewhere durable. The store is
+`DualAuthorizationStore`: `Testing.memoryDualAuthorizationStore` in memory, and `./sql`'s
+`DualAuthorizationStoreLayer`, which `Sql.layer` leaves out. Held requests are records: nothing
+purges them.
