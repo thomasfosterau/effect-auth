@@ -87,6 +87,7 @@ export interface EmailVerificationConfig {
  */
 import { tokenHasher } from "../TokenHash.ts";
 import { randomBase64UrlToken } from "../RandomToken.ts";
+import { lifetime } from "../Lifetime.ts";
 
 /**
  * Storage interface for email verifications
@@ -221,7 +222,11 @@ export const make = (
   EmailVerificationStore | Hooks | RateLimitStore | SecureRandom.SecureRandom | Digest.Digest
 > =>
   Effect.gen(function* () {
-    const expiresIn = config.expiresIn ?? 24 * 60 * 60 * 1000; // 24 hours default
+    const expiresIn = yield* lifetime(
+      "EmailVerificationConfig.expiresIn",
+      24 * 60 * 60 * 1000,
+      config.expiresIn,
+    );
     const resendCooldown = config.resendCooldown ?? 60 * 1000; // 60 s default; 0 turns it off
     const store = yield* EmailVerificationStore;
     const hashToken = yield* tokenHasher;

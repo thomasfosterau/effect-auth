@@ -1,5 +1,7 @@
 import { assert, describe, expect, it } from "vite-plus/test";
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Option from "effect/Option";
@@ -30,13 +32,22 @@ const run = <A, E>(
   program: (
     fake: Fake.FakeWorkOS,
   ) => Effect.Effect<A, E, Backend.Services | Layer.Success<typeof appLayer>>,
-  options: { readonly fake?: Fake.FakeOptions; readonly config?: Partial<WorkOSConfig> } = {},
+  options: {
+    readonly fake?: Fake.FakeOptions;
+    readonly config?: Partial<WorkOSConfig>;
+    readonly hooks?: Layer.Layer<Auth.Hooks.Hooks>;
+  } = {},
 ) =>
   Effect.runPromise(
     Effect.gen(function* () {
       const fake = yield* Fake.make(options.fake);
       const backend = Backend.layerHttpClient(Fake.testConfig(options.config)).pipe(
-        Layer.provideMerge(Layer.mergeAll(fake.layer, appLayer)),
+        Layer.provideMerge(
+          Layer.mergeAll(
+            fake.layer,
+            options.hooks === undefined ? appLayer : Layer.merge(appLayer, options.hooks),
+          ),
+        ),
       );
       return yield* program(fake).pipe(Effect.provide(backend));
     }).pipe(Effect.provide(TestClock.layer())),
@@ -239,6 +250,82 @@ describe("sessions", () => {
     );
   });
 
+  it("revokes every session on every page of the user's list", async () => {
+    await run(
+      () =>
+        Effect.gen(function* () {
+          const auth = yield* Auth.Email.EmailPasswordService;
+          const first = yield* signUpAndIn();
+          const more = yield* Effect.forEach(
+            Arr.range(1, 4),
+            () => Effect.map(auth.signIn({ email, password }), (result) => result.token),
+            { concurrency: 1 },
+          );
+          const tokens = [first.token, ...more];
+          const sessions = yield* Auth.SessionService.SessionService;
+          expect((yield* sessions.listSessions(first.user.id)).length).toBeGreaterThan(4);
+          yield* sessions.invalidateUserSessions(first.user.id);
+          expect(yield* sessions.listSessions(first.user.id)).toHaveLength(0);
+          const exits = yield* Effect.forEach(
+            tokens,
+            (token) => Effect.exit(sessions.validateSession(token ?? "")),
+            { concurrency: 1 },
+          );
+          expect(exits.every(Exit.isFailure)).toBe(true);
+        }),
+      { fake: { sessionPageSize: 2 } },
+    );
+  });
+
+  it("drops caller-chosen workos.* and impersonation attributes at sign-in", async () => {
+    await run(() =>
+      Effect.gen(function* () {
+        const auth = yield* Auth.Email.EmailPasswordService;
+        yield* auth.signUp({ email, password });
+        const { token } = yield* auth.signIn({
+          email,
+          password,
+          sessionAttributes: {
+            [SessionAttribute.role]: "admin",
+            [SessionAttribute.roles]: ["owner"],
+            impersonatedBy: "someone@example.com",
+            theme: "dark",
+          },
+        });
+        assert(token !== undefined);
+        const { session } = yield* (yield* Auth.SessionService.SessionService).validateSession(
+          token,
+        );
+        expect(session.attributes[SessionAttribute.role]).toBeUndefined();
+        expect(session.attributes[SessionAttribute.roles]).toBeUndefined();
+        expect(session.attributes.impersonatedBy).toBeUndefined();
+        expect(session.attributes["theme"]).toBe("dark");
+      }),
+    );
+  });
+
+  it("keeps an impersonation across a refresh whose answer omits the impersonator", async () => {
+    await run(
+      (fake) =>
+        Effect.gen(function* () {
+          yield* (yield* Auth.Email.EmailPasswordService).signUp({ email, password });
+          fake.impersonateNext("admin@example.com", null);
+          const { token } = yield* (yield* Auth.Email.EmailPasswordService).signIn({
+            email,
+            password,
+          });
+          assert(token !== undefined);
+          yield* TestClock.adjust(10 * MINUTE);
+          const validated = yield* (yield* Auth.SessionService.SessionService).validateSession(
+            token,
+          );
+          assert(validated.reissued !== undefined);
+          expect(validated.session.attributes.impersonatedBy).toBe("admin@example.com");
+        }),
+      { fake: { omitImpersonatorOnRefresh: true } },
+    );
+  });
+
   it("refuses an access token from another issuer or for another user", async () => {
     await run((fake) =>
       Effect.gen(function* () {
@@ -301,6 +388,46 @@ describe("email and password", () => {
         const taken = yield* Effect.result(auth.signUp({ email, password }));
         assert(Result.isFailure(taken));
         expect(taken.failure._tag).toBe("EmailInUseError");
+      }),
+    );
+  });
+
+  it("keys the lockout on the account, so correct sign-ins never lock it", async () => {
+    // Unthrottled: the default per-account bucket would refuse the sixth
+    // sign-in within the minute, which is not the lockout under test.
+    const lockout = Auth.Plugins.AccountLockoutPlugin({ maxAttempts: 5 }).pipe(
+      Layer.provide(Auth.Hooks.Hooks.Unthrottled),
+      Layer.provide(
+        Layer.succeed(Auth.Plugins.AccountLockoutStore)(Auth.Plugins.memoryAccountLockoutStore()),
+      ),
+    );
+    await run(
+      () =>
+        Effect.gen(function* () {
+          const auth = yield* Auth.Email.EmailPasswordService;
+          yield* auth.signUp({ email, password });
+          const results = yield* Effect.forEach(
+            Arr.range(1, 7),
+            () => auth.signIn({ email, password }),
+            { concurrency: 1 },
+          );
+          expect(results.every((result) => result.session !== undefined)).toBe(true);
+        }),
+      { hooks: lockout },
+    );
+  });
+
+  it("refuses server-only user attributes, as the core does", async () => {
+    await run(() =>
+      Effect.gen(function* () {
+        const { user } = yield* signUpAndIn();
+        const users = yield* Auth.User.UserService;
+        const exits = yield* Effect.forEach(
+          ["role", "banned", "provisionedBy", "impersonatedBy"],
+          (key) => Effect.exit(users.updateUserAttributes(user.id, { [key]: "x" })),
+          { concurrency: 1 },
+        );
+        expect(exits.every(Exit.isFailure)).toBe(true);
       }),
     );
   });

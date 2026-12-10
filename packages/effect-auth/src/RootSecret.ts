@@ -9,7 +9,9 @@
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as R from "effect/Record";
@@ -24,7 +26,8 @@ export type Purpose =
   | "pkce-verifier"
   | "totp-secret"
   | "oauth-tokens"
-  | "jwt-private-key";
+  | "jwt-private-key"
+  | "sso-client-secret";
 
 const PURPOSES: ReadonlyArray<Purpose> = [
   "otp-pepper",
@@ -32,6 +35,7 @@ const PURPOSES: ReadonlyArray<Purpose> = [
   "totp-secret",
   "oauth-tokens",
   "jwt-private-key",
+  "sso-client-secret",
 ];
 
 /** The shortest root secret accepted, in UTF-8 bytes: 256 bits of hex or base64 text. */
@@ -40,7 +44,10 @@ export const MIN_ROOT_SECRET_BYTES = 32;
 /** The environment variable {@link RootSecret.layerConfig} reads. */
 export const ROOT_SECRET_ENV = "AUTH_SECRET";
 
-/** The root secret is missing or shorter than {@link MIN_ROOT_SECRET_BYTES}. */
+/**
+ * The root secret is missing, shorter than {@link MIN_ROOT_SECRET_BYTES} once
+ * trimmed, or has fewer than eight distinct characters.
+ */
 export class RootSecretError extends Schema.TaggedError<
   RootSecretError,
   { readonly brand: unique symbol }
@@ -49,6 +56,32 @@ export class RootSecretError extends Schema.TaggedError<
 }) {}
 
 const encoder = new TextEncoder();
+
+/** The fewest distinct characters a secret may have: random hex has 16, a repeated character 1. */
+const MIN_DISTINCT_CHARACTERS = 8;
+
+/**
+ * Why `secret` is too weak to key anything, or `None` when it is not:
+ * fewer than {@link MIN_ROOT_SECRET_BYTES} UTF-8 bytes once surrounding
+ * whitespace is trimmed, or fewer than eight distinct characters (thirty-two
+ * spaces, one character repeated). A sanity check against placeholders and
+ * empty-looking values, not an entropy estimate.
+ *
+ * @internal
+ */
+export const weakSecretProblem = (name: string, secret: string): Option.Option<string> => {
+  if (encoder.encode(secret.trim()).length < MIN_ROOT_SECRET_BYTES) {
+    return Option.some(
+      `${name} must be at least ${MIN_ROOT_SECRET_BYTES} bytes; generate one with \`openssl rand -hex 32\``,
+    );
+  }
+  if (Arr.dedupe(Arr.fromIterable(secret)).length < MIN_DISTINCT_CHARACTERS) {
+    return Option.some(
+      `${name} must not be one character repeated; generate one with \`openssl rand -hex 32\``,
+    );
+  }
+  return Option.none();
+};
 
 /** The HKDF info string for `purpose`; the version names the derivation, not the data. */
 const info = (purpose: Purpose): Uint8Array => encoder.encode(`effect-auth/${purpose}/v1`);
@@ -69,23 +102,46 @@ export const deriveKey = (
     }),
   ).pipe(Effect.orDie);
 
+/** Options for {@link RootSecret.layer}. */
+export interface RootSecretOptions {
+  /**
+   * Read a stored TOTP secret, OAuth token or JWT private key that is neither
+   * sealed (`v2.`) nor a legacy ciphertext as plaintext, as rows written before
+   * the deployment encrypted them are (default `true`). Set it to `false` once
+   * no such row remains, or from the start: an unsealed value is then refused,
+   * so someone who can write the table but lacks the key cannot plant one.
+   */
+  readonly allowLegacyPlaintext?: boolean;
+}
+
 /** The server's root secret, as the keys derived from it. */
 export class RootSecret extends Context.Service<
   RootSecret,
   {
     /** The 32-byte key for `purpose`, derived on first use and kept. */
     readonly key: (purpose: Purpose) => Effect.Effect<Uint8Array>;
+    /**
+     * Whether the sealers read a stored value that is neither sealed nor a
+     * legacy ciphertext as plaintext, as a deployment that stored secrets
+     * before it encrypted them needs. Omitted means `true`.
+     */
+    readonly allowLegacyPlaintext?: boolean;
   }
 >()("@effect-auth/RootSecret") {
   /**
    * The root secret from a value. Fails with {@link RootSecretError} when it
-   * is shorter than {@link MIN_ROOT_SECRET_BYTES} UTF-8 bytes. It builds
+   * is shorter than {@link MIN_ROOT_SECRET_BYTES} UTF-8 bytes once trimmed, or
+   * has fewer than eight distinct characters. It builds
    * synchronously: each key is derived on its first use.
    */
   static readonly layer = (
     secret: Redacted.Redacted | string,
+    options?: RootSecretOptions,
   ): Layer.Layer<RootSecret, RootSecretError> =>
-    Layer.effect(RootSecret, make(Redacted.isRedacted(secret) ? Redacted.value(secret) : secret));
+    Layer.effect(
+      RootSecret,
+      make(Redacted.isRedacted(secret) ? Redacted.value(secret) : secret, options),
+    );
 
   /** The root secret from the `AUTH_SECRET` config value, which is required. */
   static readonly layerConfig: Layer.Layer<RootSecret, RootSecretError | Config.ConfigError> =
@@ -96,13 +152,13 @@ export class RootSecret extends Context.Service<
     );
 }
 
-const make = (secret: string): Effect.Effect<typeof RootSecret.Service, RootSecretError> =>
+const make = (
+  secret: string,
+  options?: RootSecretOptions,
+): Effect.Effect<typeof RootSecret.Service, RootSecretError> =>
   Effect.gen(function* () {
-    if (encoder.encode(secret).length < MIN_ROOT_SECRET_BYTES) {
-      return yield* new RootSecretError({
-        message: `${ROOT_SECRET_ENV} must be at least ${MIN_ROOT_SECRET_BYTES} bytes; generate one with \`openssl rand -hex 32\``,
-      });
-    }
+    const weak = weakSecretProblem(ROOT_SECRET_ENV, secret);
+    if (Option.isSome(weak)) return yield* new RootSecretError({ message: weak.value });
     const keys = R.fromEntries(
       yield* Effect.forEach(
         PURPOSES,
@@ -114,7 +170,10 @@ const make = (secret: string): Effect.Effect<typeof RootSecret.Service, RootSecr
         { concurrency: "unbounded" },
       ),
     );
-    return RootSecret.of({ key: (purpose) => keys[purpose] });
+    return RootSecret.of({
+      key: (purpose) => keys[purpose],
+      allowLegacyPlaintext: options?.allowLegacyPlaintext ?? true,
+    });
   });
 
 /** HMAC-SHA256 under the key for `purpose`, imported on first use. */
@@ -182,13 +241,20 @@ export const sealerFor = (
     if (encryption !== undefined && "cipher" in encryption) {
       return Cipher.cipherSealer(encryption.cipher);
     }
+    const rootSecret = yield* RootSecret;
+    const allowLegacyPlaintext = rootSecret.allowLegacyPlaintext ?? true;
     if (encryption === undefined) {
-      return yield* Cipher.secretSealer({ key: (yield* RootSecret).key(purpose), purpose });
+      return yield* Cipher.secretSealer({
+        key: rootSecret.key(purpose),
+        purpose,
+        allowLegacyPlaintext,
+      });
     }
     const secret = Redacted.value(encryption.secret);
     return yield* Cipher.secretSealer({
       key: deriveKey(secret, purpose),
       purpose,
       legacy: Cipher.aes256GcmCipher(secret),
+      allowLegacyPlaintext,
     });
   });

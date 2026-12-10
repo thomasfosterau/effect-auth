@@ -27,6 +27,7 @@ import * as Layer from "effect/Layer";
 import * as MutableHashMap from "effect/MutableHashMap";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
 import * as Auth from "@thomasfosterau/effect-auth";
+import * as Testing from "@thomasfosterau/effect-auth/testing";
 import { databaseLayer } from "./Database.ts";
 import {
   defineUsers,
@@ -149,6 +150,7 @@ const makeHarness = (
         MutableHashMap.set(userMap, user.id, user);
         return user;
       }),
+    ...Testing.memoryUserUpdates(userMap),
     delete: (userId) =>
       Effect.orDie(
         Effect.tryPromise({
@@ -189,16 +191,27 @@ const makeHarness = (
     setSessionAttributes: () => Effect.die("unused"),
   };
 
+  // The send cap is off, so the limiter's store is never reached.
+  const rateLimits: typeof Auth.RateLimit.RateLimitStore.Service = {
+    get: () => Effect.die("unused"),
+    set: () => Effect.die("unused"),
+    increment: () => Effect.die("unused"),
+    delete: () => Effect.die("unused"),
+    takeToken: () => Effect.die("unused"),
+  };
+
   const layer = Auth.AccountManagement.AccountManagementService.layer({
     sendChangeEmailVerification: () => Effect.void,
     sendEmailChangeNotice: () => Effect.void,
     sendDeleteAccountVerification: () => Effect.void,
+    recipientSendLimit: false,
   }).pipe(
     Layer.provideMerge(
       Layer.mergeAll(
         Layer.succeed(Auth.User.UserServiceStore)(userStore),
         Layer.succeed(Auth.AccountManagement.AccountManagementStore)(tokenStore),
         Layer.succeed(Auth.SessionService.SessionService)(sessions),
+        Layer.succeed(Auth.RateLimit.RateLimitStore)(rateLimits),
         Layer.effect(
           Auth.Identifier.IdentifierStore,
           Effect.gen(function* () {
@@ -262,7 +275,7 @@ describe("single-table IdentifierStore: email change", () => {
         svc.requestEmailChange(USER.ada, NEW, signedIn(USER.ada)),
       );
 
-      const { user } = await h.run((svc) => svc.confirmEmailChange(token));
+      const { user } = await h.run((svc) => svc.confirmEmailChange(token, USER.ada));
 
       expect(user.id).toBe(USER.ada);
       expect(await readRow(USER.ada)).toEqual({ email: NEW, emailVerified: true });
@@ -296,7 +309,7 @@ describe("single-table IdentifierStore: email change", () => {
         svc.requestEmailChange(USER.ada, NEW, signedIn(USER.ada)),
       );
 
-      const err = await h.run((svc) => Effect.flip(svc.confirmEmailChange(token)));
+      const err = await h.run((svc) => Effect.flip(svc.confirmEmailChange(token, USER.ada)));
 
       expect(err).toBeInstanceOf(Auth.AccountManagement.AccountTokenError);
       expect(err.message).toBe("Email already in use");
@@ -332,7 +345,7 @@ describe("single-table IdentifierStore: email change", () => {
         svc.requestEmailChange(USER.ada, NEW, signedIn(USER.ada)),
       );
 
-      const { user } = await h.run((svc) => svc.confirmEmailChange(token));
+      const { user } = await h.run((svc) => svc.confirmEmailChange(token, USER.ada));
 
       expect(user.id).toBe(USER.ada);
       expect(await readRow(USER.ada)).toEqual({ email: NEW, emailVerified: true });
@@ -349,7 +362,7 @@ describe("single-table IdentifierStore: email change", () => {
         .set({ email: NEW, emailVerified: true })
         .where(eq(appUsers.userId, USER.grace));
 
-      const err = await h.run((svc) => Effect.flip(svc.confirmEmailChange(token)));
+      const err = await h.run((svc) => Effect.flip(svc.confirmEmailChange(token, USER.ada)));
 
       expect(err).toBeInstanceOf(Auth.AccountManagement.AccountTokenError);
       expect(err.message).toBe("Email already in use");
@@ -373,7 +386,7 @@ describe("single-table IdentifierStore: email change", () => {
         svc.requestEmailChange(USER.ada, NEW, signedIn(USER.ada)),
       );
 
-      const { user } = await h.run((svc) => svc.confirmEmailChange(token));
+      const { user } = await h.run((svc) => svc.confirmEmailChange(token, USER.ada));
 
       expect(user.id).toBe(USER.ada);
       expect(await readStrictRow(USER.ada)).toEqual({ email: NEW, emailVerified: true });
@@ -400,7 +413,7 @@ describe("single-table IdentifierStore: email change", () => {
         svc.requestEmailChange(USER.ada, NEW, signedIn(USER.ada)),
       );
 
-      const err = await h.run((svc) => Effect.flip(svc.confirmEmailChange(token)));
+      const err = await h.run((svc) => Effect.flip(svc.confirmEmailChange(token, USER.ada)));
 
       expect(err).toBeInstanceOf(Auth.AccountManagement.AccountTokenError);
       expect(err.message).toBe("Email already in use");
@@ -430,7 +443,7 @@ describe("single-table IdentifierStore: email change", () => {
         svc.requestEmailChange(USER.ada, NEW, signedIn(USER.ada)),
       );
 
-      const { user } = await h.run((svc) => svc.confirmEmailChange(token));
+      const { user } = await h.run((svc) => svc.confirmEmailChange(token, USER.ada));
 
       expect(user.id).toBe(USER.ada);
       expect(await readStrictRow(USER.ada)).toEqual({ email: NEW, emailVerified: true });

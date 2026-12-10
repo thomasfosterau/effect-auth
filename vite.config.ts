@@ -412,6 +412,14 @@ export default defineConfig({
         rules: { "effect/imperative-loops": "off" },
       },
       {
+        // A measured hot path on an unauthenticated route: one linear pass
+        // over a SAMLResponse's code units, which must not allocate per
+        // character or backtrack. Its cursor loops are the algorithm, and the
+        // first refusal unwinds the pass by a throw caught at its one entry.
+        files: ["packages/effect-auth/src/saml/WellFormed.ts"],
+        rules: { "effect/imperative-loops": "off", "effect/avoid-try-catch": "off" },
+      },
+      {
         // Direct `node:crypto` use is corralled in scrypt, which
         // `effect/crypto` lacks. It imports `Buffer` from `node:buffer` where
         // it needs it, so the global stays banned here too: `nodejs_compat`
@@ -604,6 +612,8 @@ export default defineConfig({
       // A changeset naming a private package is never consumed, so the
       // Release workflow would open an empty version PR on every trunk push.
       "check:changesets": { command: "vpx scripts/release.ts changesets", cache: false },
+      // The pins Dependabot can't move: the devcontainer digest and the Pages theme commit.
+      "check:pins": { command: "vpx scripts/check-pins.ts", cache: false },
       fallow: { command: "vp exec fallow --summary", cache: false },
       // Run by the pre-commit hook; fallow scores complexity from the coverage map.
       "fallow:audit": {
@@ -616,6 +626,7 @@ export default defineConfig({
       ci: {
         command: [
           "vp run check:changesets",
+          "vp run check:pins",
           "vp run build",
           "vp check",
           "vp run docs",

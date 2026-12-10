@@ -15,6 +15,7 @@ import * as Layer from "effect/Layer";
 import type * as Duration from "effect/Duration";
 import * as Option from "effect/Option";
 import { guardCurrentSession } from "./Impersonation.ts";
+import { verifiedAccountGate } from "./VerifiedAccount.ts";
 import * as Arr from "effect/Array";
 import * as R from "effect/Record";
 import { Base64Url } from "effect/encoding";
@@ -27,6 +28,7 @@ import type * as Types from "./Types.ts";
 import { UserStore } from "./UserStore.ts";
 import { isInGoodStanding } from "./UserStanding.ts";
 import { definedKeys } from "./DefinedKeys.ts";
+import { checkOptionalLifetime } from "./Lifetime.ts";
 
 /**
  * API key error
@@ -305,14 +307,18 @@ export class ApiKeyService extends Context.Service<
     /**
      * Create a new API key for a user. Returns the plaintext key (shown once)
      * alongside the stored record. Fails with {@link ApiKeyError} when the
-     * user already holds `maxKeysPerUser` keys.
+     * user already holds `maxKeysPerUser` keys, and with
+     * `UnverifiedAccountError` when the account holds no verified identifier.
      */
     readonly create: (
       userId: string,
       options?: ApiKeyCreateOptions,
     ) => Effect.Effect<
       ApiKeyCreateResult,
-      ApiKeyError | Errors.AuthError | Errors.ImpersonationForbiddenError
+      | ApiKeyError
+      | Errors.AuthError
+      | Errors.ImpersonationForbiddenError
+      | Errors.UnverifiedAccountError
     >;
 
     /**
@@ -542,10 +548,12 @@ export const make = (
   Effect.gen(function* () {
     const defaultPrefix = config?.defaultPrefix ?? "ak_";
     const keyLength = config?.keyLength ?? 32;
+    yield* checkOptionalLifetime("ApiKeyConfig.defaultExpiresIn", config?.defaultExpiresIn);
     const defaultExpiresIn = config?.defaultExpiresIn;
     const maxKeysPerUser = config?.maxKeysPerUser ?? 10;
 
     const store = yield* ApiKeyStore;
+    const requireVerifiedAccount = yield* verifiedAccountGate;
     const rateLimiter = yield* RateLimiter;
     const users = yield* UserStore;
     const crypto = yield* SecureRandom.SecureRandom;
@@ -644,6 +652,7 @@ export const make = (
         options?: ApiKeyCreateOptions,
       ) {
         yield* guardCurrentSession;
+        yield* requireVerifiedAccount(userId);
         const existing = yield* store.listByUserId(userId);
         if (existing.length >= maxKeysPerUser) {
           return yield* new ApiKeyError({

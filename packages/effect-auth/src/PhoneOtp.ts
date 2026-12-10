@@ -1,7 +1,7 @@
 /**
  * Phone sign-in and verification by SMS one-time code: the `EmailOtp` flows
- * over a `phone` identifier ({@link getPhoneNumber}). E.164 normalization is
- * the application's; the default `normalizePhoneNumber` only trims.
+ * over a `phone` identifier ({@link getPhoneNumber}). Numbers are E.164: the
+ * default `normalizePhoneNumber` refuses any other spelling.
  */
 import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
@@ -13,7 +13,11 @@ import * as Option from "effect/Option";
 import * as Arr from "effect/Array";
 import { Digest, Mac, SecureRandom } from "effect/crypto";
 import * as Errors from "./Errors.ts";
-import { sessionOrChallenge, type SessionOrChallenge } from "./email/EmailPassword.ts";
+import {
+  resolveSecondFactorCheck,
+  sessionOrChallenge,
+  type SessionOrChallenge,
+} from "./email/EmailPassword.ts";
 import * as Identifier from "./Identifier.ts";
 import {
   createUserWithIdentifier,
@@ -32,6 +36,13 @@ import { deliverCode } from "./CodeDelivery.ts";
 import { Hooks, type HookError, type SendCodeOptions } from "./Hooks.ts";
 import { SessionService } from "./SessionService.ts";
 import { definedKeys } from "./DefinedKeys.ts";
+import { normalizePhoneNumber } from "./Normalize.ts";
+
+const invalidPhoneNumber = () =>
+  new Errors.InvalidInputError({
+    message: "Enter the phone number in international format, such as +15550100",
+    field: "phoneNumber",
+  });
 
 /** Error raised by phone OTP verification failures. */
 export class PhoneOtpError extends Schema.TaggedError<
@@ -163,19 +174,16 @@ export interface PhoneOtpConfig {
   /**
    * Wrong codes one OTP accepts before it is deleted. Default 3. A resend
    * issues a new OTP with its own attempts; what bounds the guesses at a
-   * number across resends is {@link PhoneOtpConfig.backoff}.
+   * number across resends is the `Hooks` base's per-number token bucket
+   * (five, then one a minute) and {@link PhoneOtpConfig.recipientSendLimit}.
    */
   readonly maxAttempts?: number;
   /**
-   * The failure backoff: every wrong code is also counted against the
-   * phone number + purpose pair, and a resend never resets that count. Once
-   * it reaches `freeFailures` (default 5), `send` fails with
-   * {@link Errors.ResendTooSoonError} until `baseDelay` (default one minute),
-   * doubled for each further wrong code and capped at `maxDelay` (default one
-   * day), has passed since the latest one. A successful verification resets
-   * the count. There is no lockout: once the delay has passed a send succeeds,
-   * so an attacker can slow a number's owner down, not lock them out. It
-   * applies alike to a number with and without an account.
+   * @deprecated Ignored. Sends are no longer delayed after wrong codes:
+   * someone who knew a number could push its owner's codes out for most of a
+   * day. Wrong codes now draw from the per-address token bucket of the
+   * `Hooks` base (`AuthenticationThrottleConfig.oneTimeCode`), which costs the
+   * guesser time and leaves sends alone.
    */
   readonly backoff?: Types.OtpBackoffConfig;
   /**
@@ -190,7 +198,7 @@ export interface PhoneOtpConfig {
    * already exists, `send` fails with {@link Errors.ResendTooSoonError}.
    * Default 60 000 (60 s), which also limits carrier cost and DoS exposure;
    * `0` turns it off. Complements the global RateLimit and
-   * {@link PhoneOtpConfig.backoff}. It applies to every
+   * {@link PhoneOtpConfig.recipientSendLimit}. It applies to every
    * number alike, whether or not it has an account, so the error reveals
    * nothing about which numbers are registered. With sign-up disabled, a
    * `sign-in` request for a number with no account stores an undelivered
@@ -204,7 +212,7 @@ export interface PhoneOtpConfig {
    * which bounds SMS toll fraud against one number from many clients.
    * Default 5 an hour; `false` turns it off. A send past it fails with
    * {@link Errors.RateLimitError}. It counts every send the resend cooldown
-   * and the backoff let through, for a number with and without an account
+   * lets through, for a number with and without an account
    * alike, so the refusal reveals nothing about which numbers are registered.
    * `phone-verification` sends count too, though a signed-in user asks for
    * them: `send` does not tell the two apart.
@@ -216,8 +224,10 @@ export interface PhoneOtpConfig {
     purpose: PhoneOtpPurpose,
   ) => Effect.Effect<void, Errors.AuthError | PhoneOtpError>;
   /**
-   * Normalize a raw phone number before storage/lookup. Default trims
-   * whitespace only — plug a real E.164 normalizer here.
+   * Normalize a raw phone number before storage and lookup. Default:
+   * `Normalize.normalizePhoneNumber`, which trims whitespace and refuses
+   * anything not in E.164 form with `InvalidInputError`. Pass a normaliser
+   * that canonicalises other spellings to E.164 to accept them.
    */
   readonly normalizePhoneNumber?: (raw: string) => Effect.Effect<string, Errors.AuthError>;
 }
@@ -249,8 +259,7 @@ export class PhoneOtpService extends Context.Service<
      * record states for a number with and without an account.
      *
      * When an outstanding OTP for the phone + purpose was created within the
-     * `resendCooldown` window, or the pair's wrong codes put it in the
-     * `backoff` delay, fails with {@link Errors.ResendTooSoonError} containing
+     * `resendCooldown` window, fails with {@link Errors.ResendTooSoonError} containing
      * the remaining wait time.
      * The marker record makes the cooldown apply to a number with no account
      * as well, so a repeat within the window fails the same way for a known
@@ -269,7 +278,11 @@ export class PhoneOtpService extends Context.Service<
       options?: SendCodeOptions,
     ) => Effect.Effect<
       void,
-      PhoneOtpError | Errors.AuthError | Errors.ResendTooSoonError | HookError
+      | PhoneOtpError
+      | Errors.AuthError
+      | Errors.InvalidInputError
+      | Errors.ResendTooSoonError
+      | HookError
     >;
 
     /**
@@ -281,14 +294,18 @@ export class PhoneOtpService extends Context.Service<
      * whether the code was wrong, had expired or reached `maxAttempts`, so the
      * answer is the same for a number with and without an outstanding code.
      * With sign-up enabled, an expired code answers `"OTP has expired"` and
-     * the attempt limit answers `"Too many attempts"`. A wrong code counts
-     * against the number's `backoff`; a correct one resets it.
+     * the attempt limit answers `"Too many attempts"`. Every attempt first
+     * draws from the number's token bucket in the `Hooks` base
+     * (`beforeAuthenticate`).
      */
     readonly signIn: (
       phoneNumber: string,
       otp: string,
       options?: PhoneOtpSignInOptions,
-    ) => Effect.Effect<PhoneOtpAuthResult, PhoneOtpError | Errors.AuthError | HookError>;
+    ) => Effect.Effect<
+      PhoneOtpAuthResult,
+      PhoneOtpError | Errors.AuthError | Errors.InvalidInputError | HookError
+    >;
 
     /**
      * Verify a `phone-verification` OTP (single use) for an existing user and
@@ -300,7 +317,11 @@ export class PhoneOtpService extends Context.Service<
       otp: string,
     ) => Effect.Effect<
       Types.User,
-      PhoneOtpError | Errors.AuthError | Errors.UserNotFoundError | HookError
+      | PhoneOtpError
+      | Errors.AuthError
+      | Errors.InvalidInputError
+      | Errors.UserNotFoundError
+      | HookError
     >;
   }
 >()("@effect-auth/PhoneOtpService") {
@@ -360,16 +381,22 @@ export const make = (
     const identifiers = yield* Identifier.IdentifierStore;
     const users = yield* UserStore;
     const sessionManager = yield* SessionService;
+    const checkSecondFactor = yield* resolveSecondFactorCheck;
     const hooks = yield* Hooks;
     const crypto = yield* SecureRandom.SecureRandom;
     const hashCode = yield* RootSecret.pepperHasher;
     const detached = yield* DeliveryScheduler.makeDetachedSend;
     const recipientSendGate = yield* buildRecipientSendGate(config.recipientSendLimit);
 
-    const normalize = (raw: string): Effect.Effect<string, Errors.AuthError> =>
+    const normalize = (
+      raw: string,
+    ): Effect.Effect<string, Errors.AuthError | Errors.InvalidInputError> =>
       config.normalizePhoneNumber !== undefined
         ? config.normalizePhoneNumber(raw)
-        : Effect.succeed(raw.trim());
+        : Option.match(normalizePhoneNumber(raw), {
+            onSome: Effect.succeed,
+            onNone: () => Effect.fail(invalidPhoneNumber()),
+          });
 
     /**
      * Whether `send` hides, for this purpose, whether the number has an
@@ -422,9 +449,8 @@ export const make = (
           ? Option.isSome(yield* Identifier.lookupIdentifier(identifiers, "phone", phoneNumber))
           : true;
 
-        // Resend cooldown and failure backoff. Both run for a number
-        // with no account too, whose earlier request stored an undelivered
-        // marker record below and whose wrong codes are counted alike, so a
+        // Resend cooldown. It runs for a number with no account too, whose
+        // earlier request stored an undelivered marker record below, so a
         // known and an unknown number get the same answer.
         yield* OtpCode.gateSend(store, phoneNumber, purpose, codes);
 
@@ -511,6 +537,7 @@ export const make = (
 
         const issued = yield* sessionOrChallenge(
           sessionManager,
+          checkSecondFactor,
           user,
           "phone-otp",
           options?.sessionAttributes,

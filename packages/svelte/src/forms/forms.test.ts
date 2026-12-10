@@ -557,3 +557,19 @@ describe("EmailOtpForm", () => {
     await waitFor(() => expect(formOf(container).dataset["step"]).toBe("verify"));
   });
 });
+
+describe("every bundled form", () => {
+  // A submit before hydration, or after a script error, is a native one: a
+  // form with no method would put the password in the URL.
+  it.each([
+    ["SignInForm", SignInForm],
+    ["SignUpForm", SignUpForm],
+    ["PasswordResetRequestForm", PasswordResetRequestForm],
+    ["PasswordResetConfirmForm", PasswordResetConfirmForm],
+    ["MagicLinkForm", MagicLinkForm],
+    ["EmailOtpForm", EmailOtpForm],
+  ] as const)("%s posts, so a native submit never reaches the URL", (_name, Form) => {
+    const { container } = render(Form, { props: { client: stub({}), token: "t" } });
+    expect(formOf(container).method).toBe("post");
+  });
+});

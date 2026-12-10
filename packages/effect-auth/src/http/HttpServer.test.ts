@@ -1,3 +1,4 @@
+import { memoryUserUpdates } from "../testing/MemoryStores.ts";
 import { sha256Hex } from "../testing/Sha256.ts";
 import { testRootSecretLayer } from "../testing/RootSecret.ts";
 import {
@@ -118,11 +119,21 @@ import {
 import { IPRateLimitPlugin } from "../plugins/IPRateLimit.ts";
 import { NormalizeEmailPlugin } from "../plugins/NormalizeEmail.ts";
 import { AuthApi } from "./HttpApi.ts";
-import { RateLimiter, RateLimitStore, type RateLimitEntry } from "../RateLimit.ts";
+import {
+  RateLimiter,
+  RateLimitStore,
+  type RateLimitEntry,
+  type TokenBucketState,
+} from "../RateLimit.ts";
 import { verifySequences, wrongCode } from "../testing/Passwordless.ts";
 import { expectSpecJson } from "../testing/WireFormat.ts";
 import { inlineDeliveryScheduler } from "../testing/Delivery.ts";
-import { memoryMultiFactorStore, memoryOtpFailures } from "../testing/MemoryStores.ts";
+import { EmailSender } from "../Delivery.ts";
+import {
+  memoryMultiFactorStore,
+  memoryOtpFailures,
+  memoryRateLimitStore,
+} from "../testing/MemoryStores.ts";
 import { memoryDeviceAuthorizationStore, memorySessionStore } from "../testing/MemoryStores.ts";
 import type { SessionTouch } from "../SessionStore.ts";
 import { definedKeys } from "../DefinedKeys.ts";
@@ -163,6 +174,8 @@ interface Fixture {
    * verification never completed leaves it.
    */
   readonly seedUnverifiedEmailUser: (user: Types.User, email: string) => void;
+  /** Mark the email identifier `email` verified, as following its verification link would. */
+  readonly verifyAddress: (email: string) => void;
   /** Number of session-store `get` reads so far (for the cookie-cache tests). */
   readonly sessionStoreReads: () => number;
   /** The email-verification records stored so far. */
@@ -184,7 +197,7 @@ const otpKey = (email: string, purpose: EmailOtpPurpose) => `${purpose}:${email}
  */
 const makeFixture = (
   options: {
-    /** The `Hooks` stack in `services`. Default `Hooks.Default`. */
+    /** The `Hooks` stack in `services`. Default `Hooks.Unthrottled`. */
     readonly hooks?: Layer.Layer<Hooks>;
     /** Build the device service with `allowMissingRateLimiter: true`. */
     readonly deviceAllowMissingRateLimiter?: boolean;
@@ -340,6 +353,7 @@ const makeFixture = (
         MutableHashMap.set(usersById, user.id, user);
         return user;
       }),
+    ...memoryUserUpdates(usersById),
     delete: (userId) => Effect.sync(() => void MutableHashMap.remove(usersById, userId)),
   };
 
@@ -414,7 +428,9 @@ const makeFixture = (
     Layer.succeed(UserServiceStore)(userServiceStore),
     // The per-recipient send caps.
     memoryRateLimitStoreLayer(),
-    options.hooks ?? Hooks.Default,
+    // The per-account buckets have their own cases; here they would refuse
+    // the repeated attempts the IP-limit cases make.
+    options.hooks ?? Hooks.Unthrottled,
     // Detached sends run in place, so a test reads them as the response returns.
     inlineDeliveryScheduler,
   );
@@ -551,6 +567,14 @@ const makeFixture = (
         MutableHashMap.remove(pendingMultiFactors, token);
         MutableHashMap.remove(pendingMultiFactorAttempts, token);
       }),
+    deleteByUserId: (userId) =>
+      Effect.sync(() => {
+        MutableHashMap.forEach(pendingMultiFactors, (pending, token) => {
+          if (pending.userId !== userId) return;
+          MutableHashMap.remove(pendingMultiFactors, token);
+          MutableHashMap.remove(pendingMultiFactorAttempts, token);
+        });
+      }),
   };
 
   const accountTokens = MutableHashMap.empty<string, AccountToken>();
@@ -630,6 +654,14 @@ const makeFixture = (
       now: DateTime.toDateUtc(DateTime.nowUnsafe()),
     });
     MutableHashMap.set(identifierRecords, identifier.id, identifier);
+  };
+
+  const verifyAddress = (email: string): void => {
+    MutableHashMap.forEach(identifierRecords, (identifier, id) => {
+      if (identifier.type === "email" && identifier.value === email) {
+        MutableHashMap.set(identifierRecords, id, { ...identifier, verified: true });
+      }
+    });
   };
 
   const registerPhone = (userId: string, phoneNumber: string): void => {
@@ -731,6 +763,7 @@ const makeFixture = (
     registerUsername,
     registerPhone,
     seedUnverifiedEmailUser,
+    verifyAddress,
     sessionStoreReads: () => sessionStoreReads,
     verificationRecords: () => Arr.fromIterable(MutableHashMap.values(verifications)),
     userExists: (userId) => MutableHashMap.has(usersById, userId),
@@ -749,6 +782,7 @@ const memoryRateLimitStoreLayer = (): Layer.Layer<RateLimitStore> => {
     get: (key: string) => Effect.sync(() => MutableHashMap.get(entries, key)),
     set: (key: string, entry: RateLimitEntry, _ttl: number) =>
       Effect.sync(() => void MutableHashMap.set(entries, key, entry)),
+    takeToken: memoryRateLimitStore().takeToken,
     increment: (key: string, ttl: number) =>
       // Starts a new window when there is none or it has expired, as the
       // RateLimitStore contract requires.
@@ -1690,6 +1724,59 @@ describe("identifier endpoints", () => {
     expect(last.status).toBe(403);
   });
 
+  it("tells a removed address it was removed, through the EmailSender in context", async () => {
+    const fixture = makeFixture();
+    const sent: Array<{ readonly to: string; readonly purpose: string }> = [];
+    const handler = HttpServer.make({
+      services: Layer.merge(
+        fixture.services,
+        Layer.succeed(EmailSender)({
+          send: ({ to, purpose }) => Effect.sync(() => void sent.push({ to, purpose })),
+        }),
+      ),
+      ipRateLimit: false,
+      cookie: { secure: false },
+    }).handler;
+    const up = await handler(authRequest("sign-up", { email: "a@b.com", password: PW }));
+    const userId = (await authBody(up, UserIdBody)).user.id;
+    const sid = sessionIdFromSetCookie(up.headers.get("set-cookie"));
+    fixture.registerUsername(userId, "cooluser");
+    const list = await collectionBody(
+      await handler(getRequest("/identifiers", asCookie(sid))),
+      Schema.Array(Schema.Struct({ id: Schema.String, kind: Schema.String })),
+    );
+    const email = list.find((identifier) => identifier.kind === "email");
+    assert(email !== undefined, "the email is listed");
+    sent.length = 0;
+
+    const deleted = await handler(deleteRequest(`/identifiers/${email.id}`, asCookie(sid)));
+    expect(deleted.status).toBe(204);
+    expect(sent).toEqual([{ to: "a@b.com", purpose: "identifier-removed" }]);
+  });
+
+  it("never leaves an account with no identifier when its last two are removed at once", async () => {
+    const fixture = makeFixture();
+    const handler = handlerFor(fixture);
+    const up = await handler(authRequest("sign-up", { email: "a@b.com", password: PW }));
+    const userId = (await authBody(up, UserIdBody)).user.id;
+    const sid = sessionIdFromSetCookie(up.headers.get("set-cookie"));
+    fixture.registerUsername(userId, "cooluser");
+    const ids = (
+      await collectionBody(await handler(getRequest("/identifiers", asCookie(sid))), IdListBody)
+    ).map((identifier) => identifier.id);
+    expect(ids).toHaveLength(2);
+
+    const statuses = await Promise.all(
+      ids.map((id) => handler(deleteRequest(`/identifiers/${id}`, asCookie(sid)))),
+    ).then((responses) => responses.map((response) => response.status).toSorted((a, b) => a - b));
+    const left = await collectionBody(
+      await handler(getRequest("/identifiers", asCookie(sid))),
+      IdListBody,
+    );
+    expect(statuses).toEqual([204, 403]);
+    expect(left).toHaveLength(1);
+  });
+
   it("requires authentication to delete an identifier", async () => {
     const handler = handlerFor();
     const res = await handler(deleteRequest("/identifiers/some-id"));
@@ -2482,6 +2569,7 @@ describe("multi-factor", () => {
     const fixture = makeFixture();
     const handler = handlerFor(fixture, { features: true });
     const sid = await signUp(handler, "2fa@example.com");
+    fixture.verifyAddress("2fa@example.com");
 
     // Wrong password cannot enable.
     const denied = await handler(
@@ -2566,6 +2654,7 @@ describe("multi-factor", () => {
     const fixture = makeFixture();
     const handler = handlerFor(fixture, { features: true });
     const sid = await signUp(handler, "2fa@example.com");
+    fixture.verifyAddress("2fa@example.com");
 
     const enable = await handler(authRequest("enable-mfa", { password: PW }, asCookie(sid)));
     const enrollment = await metaBody(enable, TotpEnrollmentBody);
@@ -2606,6 +2695,7 @@ describe("multi-factor", () => {
     const fixture = makeFixture();
     const handler = handlerFor(fixture, { features: true });
     const sid = await signUp(handler, "2fa@example.com");
+    fixture.verifyAddress("2fa@example.com");
 
     const enable = await handler(authRequest("enable-mfa", { password: PW }, asCookie(sid)));
     const enrollment = await metaBody(enable, TotpEnrollmentBody);
@@ -3342,7 +3432,14 @@ describe("HTTP account management (change email / delete user)", () => {
     assert(sent !== undefined);
     const token = sent.token;
 
-    const confRes = await handler(authRequest("confirm-email-change", { token }));
+    // The link alone confirms nothing: not signed out, and not as another account.
+    expect((await handler(authRequest("confirm-email-change", { token }))).status).toBe(401);
+    const holder = await signUp(handler, "holder@example.com");
+    expect(
+      (await handler(authRequest("confirm-email-change", { token }, asCookie(holder)))).status,
+    ).toBe(400);
+
+    const confRes = await handler(authRequest("confirm-email-change", { token }, asCookie(sid)));
     expect(confRes.status).toBe(204);
 
     // Email change revoked the old session; sign in with the new address.
@@ -3403,7 +3500,10 @@ describe("HTTP account management (change email / delete user)", () => {
 
   it("rejects an invalid change-email confirm token with 400", async () => {
     const handler = handlerFor(makeFixture(), { features: true });
-    const res = await handler(authRequest("confirm-email-change", { token: "nope" }));
+    const sid = await signUp(handler, "alice@example.com");
+    const res = await handler(
+      authRequest("confirm-email-change", { token: "nope" }, asCookie(sid)),
+    );
     expect(res.status).toBe(400);
   });
 
@@ -3640,8 +3740,10 @@ describe("every response carrying Set-Cookie is no-store", () => {
   });
 
   it("credential bodies without a cookie: the current session over bearer, the MFA secret", async () => {
-    const handler = handlerFor(makeFixture(), { features: true });
+    const fixture = makeFixture();
+    const handler = handlerFor(fixture, { features: true });
     const sid = await signUp(handler, "ns@test.com");
+    fixture.verifyAddress("ns@test.com");
 
     const current = await handler(getRequest(CURRENT_SESSION, { authorization: `Bearer ${sid}` }));
     expect(current.status).toBe(200);
@@ -3657,6 +3759,18 @@ describe("every response carrying Set-Cookie is no-store", () => {
     );
     expect(cacheControl(codes)).toBe("no-store");
   });
+
+  it.each(["/sessions", "/identifiers", "/device-sessions"])(
+    "an authenticated read of %s is no-store, though it sets no cookie",
+    async (path) => {
+      const handler = handlerFor(makeFixture(), { multiSession: { maximumSessions: 5 } });
+      const sid = await signUp(handler, "ns@test.com");
+      const res = await handler(getRequest(path, asCookie(sid)));
+      expect(res.status).toBe(200);
+      expect(res.headers.getSetCookie()).toStrictEqual([]);
+      expect(cacheControl(res)).toBe("no-store");
+    },
+  );
 
   it("leaves a response with neither a cookie nor a credential alone", async () => {
     const handler = handlerFor();
@@ -4170,6 +4284,7 @@ describe("the session token never reaches a response body", () => {
     const fixture = makeFixture();
     const handler = handlerFor(fixture, { features: true });
     const sid = await signUp(handler, "leak@test.com");
+    fixture.verifyAddress("leak@test.com");
     const enable = await handler(authRequest("enable-mfa", { password: PW }, asCookie(sid)));
     const { secret } = await metaBody(enable, Schema.Struct({ secret: Schema.String }));
     const confirm = await handler(
@@ -4313,6 +4428,7 @@ describe("client IP at the HTTP boundary", () => {
           MutableHashSet.add(keys, key);
           MutableHashMap.set(entries, key, entry);
         }),
+      takeToken: memoryRateLimitStore().takeToken,
       increment: (key: string, ttl: number) =>
         // Starts a new window when there is none or it has expired, as the
         // RateLimitStore contract requires.
@@ -4332,7 +4448,13 @@ describe("client IP at the HTTP boundary", () => {
     };
     const store: typeof RateLimitStore.Service =
       options.storeDown === true
-        ? { get: limiterDown, set: limiterDown, increment: limiterDown, delete: limiterDown }
+        ? {
+            get: limiterDown,
+            set: limiterDown,
+            increment: limiterDown,
+            delete: limiterDown,
+            takeToken: limiterDown,
+          }
         : workingStore;
     const limiter = RateLimiter.layer().pipe(Layer.provide(Layer.succeed(RateLimitStore, store)));
     const services = Layer.mergeAll(makeFixture().services, limiter, options.layer ?? Layer.empty);
@@ -4574,6 +4696,8 @@ const LIMITED_ENDPOINTS: ReadonlyArray<readonly [method: string, path: string, m
   ["POST", "/email-verifications", 5],
   ["POST", "/password-resets/redemptions", 10],
   ["POST", "/email-verifications/redemptions", 10],
+  ["POST", "/email-changes/redemptions", 10],
+  ["POST", "/account-deletions/redemptions", 10],
   ["POST", "/second-factor-challenges/verifications", 10],
   ["PATCH", "/users/me/password", 10],
   ["POST", "/multi-factor-enrollments", 10],
@@ -4591,7 +4715,10 @@ const LIMITED_ENDPOINTS: ReadonlyArray<readonly [method: string, path: string, m
   ["POST", "/sso/saml/acs/acme", 20],
   ["POST", "/oauth2/token", 60],
   ["POST", "/register", 10],
+  ["GET", "/register/client-1", 20],
+  ["GET", "/oauth2/userinfo", 60],
   ["GET", "/api-keys/current", 300],
+  ["GET", "/scim/v2/Users", 600],
 ];
 
 /**
@@ -4919,6 +5046,47 @@ const ipRateLimitHooks = (): Layer.Layer<Hooks> =>
     Layer.provide(RateLimiter.layer()),
     Layer.provide(memoryRateLimitStoreLayer()),
   );
+
+/** Six wrong passwords for a new account; the statuses they got. */
+const wrongPasswords = async (handler: Handler) => {
+  await signUp(handler, "ada@example.com");
+  return Promise.all(
+    Arr.makeBy(6, () =>
+      handler(authRequest("password", { email: "ada@example.com", password: "wrong" })),
+    ),
+  ).then((responses) => responses.map((res) => res.status));
+};
+
+describe("make keeps the default per-account buckets in its RateLimiter", () => {
+  it("draws password attempts from the RateLimiter's store", async () => {
+    const buckets = MutableHashMap.empty<string, TokenBucketState>();
+    const storeLimiter = RateLimiter.layer().pipe(
+      Layer.provide(Layer.succeed(RateLimitStore, memoryRateLimitStore(undefined, buckets))),
+    );
+    const { handler } = HttpServer.make({
+      services: Layer.merge(makeFixture({ hooks: Hooks.Default }).services, storeLimiter),
+      cookie: { secure: false },
+      ipRateLimit: false,
+    });
+    const statuses = await wrongPasswords(handler);
+    expect(statuses.filter((status) => status === 429)).toHaveLength(1);
+    expect(
+      Arr.filter(Arr.fromIterable(MutableHashMap.keys(buckets)), (key) =>
+        key.startsWith("authenticate:password:user:"),
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("keeps them in the process without a RateLimiter", async () => {
+    const { handler } = HttpServer.make({
+      services: makeFixture({ hooks: Hooks.Default }).services,
+      cookie: { secure: false },
+      ipRateLimit: false,
+    });
+    const statuses = await wrongPasswords(handler);
+    expect(statuses.filter((status) => status === 429)).toHaveLength(1);
+  });
+});
 
 describe("rate limits need a RateLimiter when make is called", () => {
   it("throws RateLimiterConfigError from make when ipRateLimit has no RateLimiter", () => {

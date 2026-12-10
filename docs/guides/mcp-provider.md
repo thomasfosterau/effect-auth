@@ -131,7 +131,7 @@ GET /api/auth/oauth2/authorize
   &code_challenge_method=S256
 ```
 
-PKCE is not optional here: a public client that omits `code_challenge` is redirected back with `error=invalid_request`, and `code_challenge_method=plain` is refused. The success case is a `302` to `http://127.0.0.1:33418/callback?code=…&state=…`.
+PKCE is not optional here: a client that omits `code_challenge` is redirected back with `error=invalid_request`, and `code_challenge_method=plain` is refused. `requirePKCE` defaults to `true` for every client, preset or not; set it to `false` only for confidential clients that cannot send a challenge, and native clients still need one. A `code_verifier` sent for a code issued without a challenge is refused (`invalid_grant`), so a client cannot be downgraded to a flow without PKCE. The success case is a `302` to `http://127.0.0.1:33418/callback?code=…&state=…`.
 
 ### Token
 
@@ -157,13 +157,15 @@ grant_type=authorization_code
 }
 ```
 
-The `refresh_token` is present because the grant included `offline_access`; refresh tokens rotate on every use, and replaying a consumed one revokes the whole family, its access tokens included. The rotation is recorded in the `OidcTokenStore`, so the replay is caught across restarts and instances. The `id_token` verifies against `/.well-known/jwks.json`, and the access token resolves claims at `/oauth2/userinfo`.
+The `refresh_token` is present because the grant included `offline_access`; refresh tokens rotate on every use, and replaying a consumed one revokes the whole family, its access tokens included. The rotation is recorded in the `OidcTokenStore`, so the replay is caught across restarts and instances. An authorization code is single use: presenting it a second time is `invalid_grant` and revokes the tokens the first exchange issued (RFC 6749 §4.1.2). The `id_token` verifies against `/.well-known/jwks.json`, and the access token resolves claims at `/oauth2/userinfo`.
 
 Errors are RFC 6749 §5.2 error responses, `{ "error": "invalid_grant", "error_description": "…" }`, always `Cache-Control: no-store`: `invalid_client` is a `401` with `WWW-Authenticate`, everything else a `400`, including a request the endpoint cannot decode (`invalid_request`).
 
 ## 4. Guardrails
 
 Open registration means an anonymous caller can create a `client_id`. Three independent controls apply, and they compose:
+
+**The consent page.** A registered client chooses its own `client_name`, so the name proves nothing. The provider sends `consentPage` the `redirect_uri` the code will go to and, for a dynamically registered client, `dynamic_client=true`. Show the redirect URI's host beside the name, and mark a dynamically registered client as unverified, so a user can tell a client posing as a known application from the real one. A redirect URI with a fragment is refused at registration and on update (RFC 6749 §3.1.2), and a client lists at most 32.
 
 **Initial access token** (RFC 7591 §3.1). Set `dynamicRegistration.initialAccessToken` to a `Redacted` secret and `POST /register` requires `Authorization: Bearer <token>`; a missing or wrong token is a `401` with `code: "invalid_token"`. For per-tenant tokens, pass a verifier instead:
 

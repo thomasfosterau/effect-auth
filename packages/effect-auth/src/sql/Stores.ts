@@ -351,8 +351,14 @@ export const makeUserStore: Effect.Effect<
 // UserServiceStore
 // ---------------------------------------------------------------------------
 
+/** How many times `updateAttributes` re-reads a row another writer changed under it. */
+const USER_ATTRIBUTE_WRITE_ATTEMPTS = 16;
+
 /**
  * `Auth.User.UserServiceStore` over the `auth_users` table; requires `SqlClient`.
+ * `updateProfile` is one `UPDATE … RETURNING` of the named columns;
+ * `updateAttributes` merges into the bag as read and writes it only while the
+ * stored bag is unchanged, re-reading otherwise.
  * `delete` removes the user's `auth_user_roles` rows with the user row, in
  * one transaction: the roles are this subpath's own data about the user, and
  * no core store owns them.
@@ -364,6 +370,32 @@ export const makeUserServiceStore: Effect.Effect<
 > = SqlClient.SqlClient.useSync((sql) => {
   const users = userQueries(sql);
   const tx = makeTx(sql);
+  // A compare-and-set on the bag's stored text: the merge is computed from
+  // the row as read, and written only while the row still holds that text,
+  // so a write that landed between the read and this one is re-read and kept.
+  const updateAttributes = (
+    userId: string,
+    update: Auth.User.UserAttributesUpdate,
+    attempt: number,
+  ): Effect.Effect<Option.Option<Auth.Types.User>, Auth.Errors.AuthError> =>
+    Effect.gen(function* () {
+      const label = "userService.updateAttributes";
+      const read = yield* users.getById(userId, label);
+      if (Option.isNone(read)) return Option.none();
+      const current = yield* rowToUser(read.value, label);
+      const next = Auth.User.applyAttributesUpdate(current, update);
+      const written = yield* firstRow(
+        label,
+        sql<UserRow>`UPDATE auth_users SET attributes = ${encodeAttributes(next.attributes)}, updated_at = ${dateToMs(next.updatedAt)} WHERE id = ${userId} AND COALESCE(attributes, '') = ${read.value.attributes ?? ""} RETURNING *`,
+      );
+      if (Option.isSome(written)) return Option.some(yield* rowToUser(written.value, label));
+      if (attempt >= USER_ATTRIBUTE_WRITE_ATTEMPTS) {
+        return yield* new Auth.Errors.AuthError({
+          message: `${label} failed: the user's attributes changed under ${attempt} attempts`,
+        });
+      }
+      return yield* updateAttributes(userId, update, attempt + 1);
+    });
   return {
     get: (userId) => users.findById(userId, "userService.get"),
     update: (user) =>
@@ -371,6 +403,12 @@ export const makeUserServiceStore: Effect.Effect<
         "userService.update",
         sql`UPDATE auth_users SET name = ${user.name ?? null}, image = ${user.image ?? null}, attributes = ${encodeAttributes(user.attributes)}, updated_at = ${dateToMs(user.updatedAt)} WHERE id = ${user.id}`,
       ).pipe(Effect.as(user)),
+    updateProfile: (userId, update) =>
+      firstRow(
+        "userService.updateProfile",
+        sql<UserRow>`UPDATE auth_users SET name = COALESCE(${update.name ?? null}, name), image = COALESCE(${update.image ?? null}, image), updated_at = ${dateToMs(update.updatedAt)} WHERE id = ${userId} RETURNING *`,
+      ).pipe(Effect.flatMap(decodeRow((row) => rowToUser(row, "userService.updateProfile")))),
+    updateAttributes: (userId, update) => updateAttributes(userId, update, 1),
     delete: (userId) =>
       tx(
         "userService.delete",
@@ -568,6 +606,54 @@ export const makeRateLimitStore: Effect.Effect<
       }),
     delete: (key) =>
       asVoid("rateLimit.delete", sql`DELETE FROM auth_rate_limits WHERE key = ${key}`),
+    // A bucket is a row of the same table under its own key: `count` holds
+    // its tokens (`-1` once its latest take was refused, which `RETURNING`
+    // could not otherwise tell from a take of the last token), `reset_at` its
+    // `refilledAt` and `blocked_until` when it is full again, so the purge
+    // drops it then. One upsert computes `takeFromBucket` over the old row
+    // (every SET expression reads the row as it was), so concurrent takes
+    // queue on the row and each sees the last.
+    takeToken: (key, config, now) => {
+      // Every number is cast, so PostgreSQL knows its type and SQLite divides
+      // integers (better-sqlite3 binds a number as a REAL).
+      const int = (value: number) => sql`CAST(${value} AS BIGINT)`;
+      const capacity = int(config.capacity);
+      const interval = int(config.refillIntervalMs);
+      const at = int(now);
+      const tokens = sql`(CASE WHEN auth_rate_limits.count < 0 THEN 0 ELSE auth_rate_limits.count END)`;
+      const refills = sql`(CASE WHEN ${at} > auth_rate_limits.reset_at
+        THEN (${at} - auth_rate_limits.reset_at) / ${interval} ELSE 0 END)`;
+      const available = sql`(CASE WHEN ${tokens} + ${refills} >= ${capacity}
+        THEN ${capacity} ELSE ${tokens} + ${refills} END)`;
+      const base = sql`(auth_rate_limits.reset_at + ${refills} * ${interval})`;
+      const fullFromNow = int(now + config.refillIntervalMs);
+      return firstRow(
+        "rateLimit.takeToken",
+        sql<{ count: number; reset_at: number }>`
+          INSERT INTO auth_rate_limits (key, count, reset_at, blocked_until)
+            VALUES (${`${key}#bucket`}, ${config.capacity - 1}, ${now}, ${now + config.refillIntervalMs})
+            ON CONFLICT(key) DO UPDATE SET
+              count = CASE WHEN ${available} >= 1 THEN ${available} - 1 ELSE -1 END,
+              reset_at = CASE WHEN ${available} >= ${capacity} THEN ${at} ELSE ${base} END,
+              blocked_until = CASE
+                WHEN ${available} >= ${capacity} THEN ${fullFromNow}
+                WHEN ${available} >= 1 THEN ${base} + (${capacity} - ${available} + 1) * ${interval}
+                ELSE ${base} + ${capacity} * ${interval} END
+            RETURNING count, reset_at`,
+      ).pipe(
+        Effect.flatMap(
+          Option.match({
+            onNone: () =>
+              Effect.fail(new Auth.Errors.AuthError({ message: "Token bucket not returned" })),
+            onSome: (row) =>
+              Effect.succeed({
+                granted: row.count >= 0,
+                state: { tokens: Math.max(0, row.count), refilledAt: row.reset_at },
+              }),
+          }),
+        ),
+      );
+    },
   } satisfies typeof Auth.RateLimit.RateLimitStore.Service;
 });
 
@@ -957,7 +1043,14 @@ const rowToOAuthState = (row: OAuthStateRow): Auth.OAuth.OAuthState => ({
   }),
 });
 
-/** `Auth.OAuth.OAuthStateStore` over the `auth_oauth_states` table; requires `SqlClient`. */
+interface OAuthStateLinkRow {
+  readonly user_id: string;
+}
+
+/**
+ * `Auth.OAuth.OAuthStateStore` over the `auth_oauth_states` table, with a link
+ * state's user in `auth_oauth_state_links`; requires `SqlClient`.
+ */
 export const makeOAuthStateStore: Effect.Effect<
   typeof Auth.OAuth.OAuthStateStore.Service,
   never,
@@ -975,20 +1068,47 @@ export const makeOAuthStateStore: Effect.Effect<
           );
           yield* asVoid(
             "oauthState.create",
+            sql`DELETE FROM auth_oauth_state_links WHERE state = ${state.state}`,
+          );
+          // The link row goes first, so the state is never live without it.
+          if (state.linkUserId !== undefined) {
+            yield* asVoid(
+              "oauthState.create",
+              sql`INSERT INTO auth_oauth_state_links (state, user_id)
+                    VALUES (${state.state}, ${state.linkUserId})`,
+            );
+          }
+          yield* asVoid(
+            "oauthState.create",
             sql`INSERT INTO auth_oauth_states (state, provider, code_verifier, nonce, return_to, created_at, expires_at)
                   VALUES (${state.state}, ${state.provider}, ${state.codeVerifier ?? null}, ${state.nonce ?? null}, ${state.returnTo ?? null}, ${state.createdAt}, ${state.expiresAt})`,
           );
           return state;
         }),
       ),
-    // One `DELETE ... RETURNING` statement: of two concurrent callers
-    // passing the same state, only the one whose delete removed the row gets
-    // it back, on SQLite, D1 and PostgreSQL alike.
+    // The spend is one `DELETE ... RETURNING` statement: of two concurrent
+    // callers passing the same state, only the one whose delete removed the
+    // row gets it back, on SQLite, D1 and PostgreSQL alike. Only that caller
+    // then takes the link row.
     consume: (state) =>
-      firstRow(
+      withTx(
         "oauthState.consume",
-        sql<OAuthStateRow>`DELETE FROM auth_oauth_states WHERE state = ${state} RETURNING *`,
-      ).pipe(Effect.map(Option.map(rowToOAuthState))),
+        Effect.gen(function* () {
+          const row = yield* firstRow(
+            "oauthState.consume",
+            sql<OAuthStateRow>`DELETE FROM auth_oauth_states WHERE state = ${state} RETURNING *`,
+          );
+          if (Option.isNone(row)) return Option.none();
+          const link = yield* firstRow(
+            "oauthState.consume",
+            sql<OAuthStateLinkRow>`DELETE FROM auth_oauth_state_links WHERE state = ${state} RETURNING user_id`,
+          );
+          return Option.some({
+            ...rowToOAuthState(row.value),
+            ...(Option.isSome(link) && { linkUserId: link.value.user_id }),
+          });
+        }),
+      ),
   } satisfies typeof Auth.OAuth.OAuthStateStore.Service;
 });
 
@@ -1436,7 +1556,7 @@ export const makeEmailOtpUserStore: Effect.Effect<
 
 /**
  * How many expired rows one {@link purgeExpired} run deleted, per table. The
- * companion tables (WebAuthn ceremonies, second-factor attempt counts,
+ * companion tables (OAuth link states, WebAuthn ceremonies, second-factor attempt counts,
  * lockout attempt times) lose their orphaned rows in the same run, uncounted.
  */
 export interface PurgeExpiredResult {
@@ -1486,6 +1606,8 @@ export interface PurgeExpiredResult {
  * - A rate-limit row goes once its `reset_at` is not after now and its
  *   `blocked_until` is unset or not after now: the limiter then treats the key
  *   as one it has never seen.
+ * - A token bucket (a row keyed `<key>#bucket`) goes the same way, once it
+ *   would be full again: a full bucket and none are the same.
  * - An account-lockout row goes once its lock has ended (the next attempt would
  *   start again from 1), or, never locked, once its key has had no attempt for
  *   `accountLockoutRetention`. A row from before attempt times were recorded
@@ -1684,6 +1806,7 @@ const purgeTables = (
   return Effect.gen(function* () {
     const sessions = yield* purgeByExpiresAt(sql, "auth_sessions", "id", now, limit);
     const oauthStates = yield* purgeByExpiresAt(sql, "auth_oauth_states", "state", now, limit);
+    yield* purgeOrphans(sql, "auth_oauth_state_links", "auth_oauth_states", "state", limit);
     const webauthnChallenges = yield* purgeByExpiresAt(
       sql,
       "auth_webauthn_challenges",
@@ -1893,6 +2016,26 @@ export const makeMultiFactorStore: Effect.Effect<
         );
       return attempt(backupCodeRetries);
     },
+    // One compare-and-set: only the unverified enrolment the code was
+    // checked against.
+    confirm: (userId, secret, counter) =>
+      firstRow(
+        "multiFactor.confirm",
+        sql<{
+          user_id: string;
+        }>`UPDATE auth_multi_factor SET verified = 1, last_used_counter = ${counter}
+            WHERE user_id = ${userId} AND verified = 0 AND secret = ${secret}
+            RETURNING user_id`,
+      ).pipe(Effect.map(Option.isSome)),
+    replaceBackupCodes: (userId, codeHashes) =>
+      firstRow(
+        "multiFactor.replaceBackupCodes",
+        sql<{
+          user_id: string;
+        }>`UPDATE auth_multi_factor SET backup_codes = ${encodeStringList(codeHashes)}
+            WHERE user_id = ${userId} AND verified = 1
+            RETURNING user_id`,
+      ).pipe(Effect.map(Option.isSome)),
   } satisfies typeof Auth.MultiFactor.MultiFactorStore.Service;
 });
 
@@ -1966,6 +2109,29 @@ export const makePendingMultiFactorStore: Effect.Effect<
             asVoid(
               "pendingMultiFactor.consume",
               sql`DELETE FROM auth_pending_multi_factor_attempts WHERE token = ${token}`,
+            ),
+        ),
+      ),
+    // The challenges go first, as in `delete`.
+    deleteByUserId: (userId) =>
+      tx(
+        "pendingMultiFactor.deleteByUserId",
+        Effect.flatMap(
+          allRows(
+            "pendingMultiFactor.deleteByUserId",
+            sql<{
+              token: string;
+            }>`DELETE FROM auth_pending_multi_factor WHERE user_id = ${userId} RETURNING token`,
+          ),
+          (rows) =>
+            Effect.forEach(
+              rows,
+              (row) =>
+                asVoid(
+                  "pendingMultiFactor.deleteByUserId",
+                  sql`DELETE FROM auth_pending_multi_factor_attempts WHERE token = ${row.token}`,
+                ),
+              { concurrency: 1, discard: true },
             ),
         ),
       ),

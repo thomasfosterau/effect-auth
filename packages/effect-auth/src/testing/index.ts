@@ -17,7 +17,7 @@ export {
   viewerLayerAs,
 } from "./RunAs.ts";
 export { inlineDeliveryScheduler } from "./Delivery.ts";
-export { testRootSecret, testRootSecretLayer } from "./RootSecret.ts";
+export { TestingInProductionError, testRootSecret, testRootSecretLayer } from "./RootSecret.ts";
 export {
   type FixtureUserOptions,
   type FixtureUsers,
@@ -61,6 +61,7 @@ export {
   oidcConsentStoreConformance,
   oidcTokenStoreConformance,
   oneTimeTokenStoreConformance,
+  tokenBucketStoreConformance,
   organizationDomainStoreConformance,
   organizationStoreConformance,
   otpSecondFactorStoreConformance,
@@ -69,6 +70,7 @@ export {
   phoneOtpStoreConformance,
   sessionStoreConformance,
   trustedDeviceStoreConformance,
+  userServiceStoreConformance,
   userStoreConformance,
 } from "./StoreConformance.ts";
 export {
@@ -96,6 +98,7 @@ export {
   memoryTrustedDeviceStore,
   memoryUserServiceStore,
   memoryUserStore,
+  memoryUserUpdates,
   memoryUserTable,
 } from "./MemoryStores.ts";
 export {

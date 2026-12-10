@@ -4,7 +4,11 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { enrolledGate, testChallenge } from "../testing/SecondFactor.ts";
 import type { User } from "../Types.ts";
-import { exemptFromSecondFactor, secondFactorChallenge } from "./EmailPassword.ts";
+import {
+  exemptFromSecondFactor,
+  resolveSecondFactorCheck,
+  secondFactorChallenge,
+} from "./EmailPassword.ts";
 
 const now = DateTime.toDateUtc(DateTime.nowUnsafe());
 const enrolled: User = { id: "enrolled", createdAt: now, updatedAt: now, attributes: {} };
@@ -50,6 +54,36 @@ describe("secondFactorChallenge", () => {
       exemptFromSecondFactor("sso", "passkey"),
     );
     expect(answers).toEqual([undefined, undefined, testChallenge]);
+    expect(challenged).toEqual([enrolled.id]);
+  });
+});
+
+describe("resolveSecondFactorCheck", () => {
+  it("keeps a gate it was resolved with when the calling context has none", async () => {
+    const challenged: Array<string> = [];
+    const check = await run(resolveSecondFactorCheck, enrolledGate(challenged));
+    expect(await run(check(enrolled, "magic-link"))).toEqual(testChallenge);
+    expect(challenged).toEqual([enrolled.id]);
+  });
+
+  it("reads a gate from the calling context when it was resolved without one", async () => {
+    const challenged: Array<string> = [];
+    const check = await run(resolveSecondFactorCheck);
+    expect(await run(check(enrolled, "oauth"), enrolledGate(challenged))).toEqual(testChallenge);
+    expect(await run(check(enrolled, "oauth"))).toBeUndefined();
+  });
+
+  it("exempts a method listed in either context", async () => {
+    const challenged: Array<string> = [];
+    const check = await run(
+      resolveSecondFactorCheck,
+      Layer.merge(enrolledGate(challenged), exemptFromSecondFactor("sso")),
+    );
+    expect(await run(check(enrolled, "sso"))).toBeUndefined();
+    expect(
+      await run(check(enrolled, "passkey"), exemptFromSecondFactor("passkey")),
+    ).toBeUndefined();
+    expect(await run(check(enrolled, "magic-link"))).toEqual(testChallenge);
     expect(challenged).toEqual([enrolled.id]);
   });
 });

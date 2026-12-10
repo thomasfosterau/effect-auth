@@ -1,8 +1,8 @@
 /**
  * The first proof of an address: before a flow verifies an unverified email
  * identifier on a proof, it clears the account's password and other credentials
- * and revokes its sessions, so the prover alone holds the account. A verified
- * phone stays, and issued JWTs expire on their own.
+ * and phone numbers and revokes its sessions, so the prover alone holds the
+ * account. Issued JWTs expire on their own.
  *
  * @internal
  */
@@ -27,21 +27,14 @@ import {
 import { definedKeys } from "./DefinedKeys.ts";
 
 /**
- * The credential stores {@link proveAddress} sweeps on a first proof, each
- * through its per-user delete (`UserCredentials.ts`, which deleting a user shares).
- * Each is optional: an app without passkeys provides no `CredentialStore`,
- * and its absence means the account cannot hold that kind of credential.
+ * The credential and token stores {@link proveAddress} sweeps on a first
+ * proof, each through its per-user delete (`UserCredentials.ts`, which
+ * deleting a user shares): every one but the email verifications, which went
+ * to the address being proven. Each is optional: an app without passkeys
+ * provides no `CredentialStore`, and its absence means the account cannot
+ * hold that kind of credential.
  */
-export type FirstProofCredentials = Pick<
-  UserCredentialStores,
-  | "oauthAccounts"
-  | "passkeys"
-  | "apiKeys"
-  | "multiFactor"
-  | "trustedDevices"
-  | "oidcTokens"
-  | "oidcConsents"
->;
+export type FirstProofCredentials = Omit<UserCredentialStores, "emailVerifications">;
 
 /** The services {@link proveAddress} writes through, resolved by the caller. */
 export interface FirstProofServices extends FirstProofCredentials {
@@ -62,55 +55,38 @@ export interface FirstProofServices extends FirstProofCredentials {
 export const firstProofServices = (
   base: Omit<FirstProofServices, keyof FirstProofCredentials>,
 ): Effect.Effect<FirstProofServices> =>
-  Effect.map(userCredentialStores, (stores) =>
-    definedKeys({
-      ...base,
-      oauthAccounts: stores.oauthAccounts,
-      passkeys: stores.passkeys,
-      apiKeys: stores.apiKeys,
-      multiFactor: stores.multiFactor,
-      trustedDevices: stores.trustedDevices,
-      oidcTokens: stores.oidcTokens,
-      oidcConsents: stores.oidcConsents,
-    }),
+  Effect.map(userCredentialStores, ({ emailVerifications: _sentToTheProver, ...stores }) =>
+    definedKeys({ ...base, ...stores }),
   );
 
 /**
- * Remove the phone identifiers `userId` never verified: whoever added
- * one could sign in by phone code. A verified one was proven by its holder.
+ * Remove every phone identifier `userId` holds: whoever added one could sign
+ * in by phone code. A verified one proves only that someone held the number,
+ * and until this proof that someone may be the squatter; the prover adds
+ * their own number again.
  */
-const removeUnverifiedPhones = (
+const removePhones = (
   identifiers: typeof IdentifierStore.Service,
   userId: string,
 ): Effect.Effect<void, Errors.AuthError> =>
   Effect.flatMap(identifiers.listByUser(userId), (held) =>
     Effect.forEach(
-      held.filter((identifier) => identifier.type === "phone" && !identifier.verified),
+      held.filter((identifier) => identifier.type === "phone"),
       (phone) => identifiers.delete(phone.id),
       { concurrency: 1, discard: true },
     ),
   );
 
-/** Remove every credential `userId` holds other than its password, phone identifiers and sessions. */
+/** Remove every credential and pending grant `userId` holds other than its password, phone identifiers and sessions. */
 const removeCredentials = (credentials: FirstProofCredentials, userId: string) =>
-  deleteCredentials(
-    definedKeys({
-      oauthAccounts: credentials.oauthAccounts,
-      passkeys: credentials.passkeys,
-      apiKeys: credentials.apiKeys,
-      multiFactor: credentials.multiFactor,
-      trustedDevices: credentials.trustedDevices,
-      oidcTokens: credentials.oidcTokens,
-      oidcConsents: credentials.oidcConsents,
-    }),
-    userId,
-  );
+  deleteCredentials(credentials, userId);
 
 /**
  * Promote `identifier` to verified. When it is not verified yet, first clear
- * its account's password, remove its unverified phone identifiers and its
- * other credentials (the {@link FirstProofCredentials} the caller passes,
- * OIDC-provider tokens and consents included) and revoke its sessions,
+ * its account's password, remove its phone identifiers and its
+ * other credentials and pending grants (the {@link FirstProofCredentials}
+ * the caller passes: OIDC-provider tokens, consents and codes, device grants,
+ * one-time tokens, password-reset and email-change tokens) and revoke its sessions,
  * last, so a session minted with a credential before its removal goes too;
  * the caller mints the prover's session (and, for OAuth, creates the link
  * being made now) afterwards. A prover who presented the proof over one of
@@ -128,7 +104,7 @@ export const proveAddress = (
   Effect.gen(function* () {
     if (!identifier.verified) {
       yield* services.passwords.clearPasswordHash(identifier.userId);
-      yield* removeUnverifiedPhones(services.identifiers, identifier.userId);
+      yield* removePhones(services.identifiers, identifier.userId);
       yield* removeCredentials(services, identifier.userId);
       yield* proverSessionId === undefined
         ? services.sessions.invalidateUserSessions(identifier.userId)

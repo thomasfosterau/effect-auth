@@ -33,7 +33,12 @@ import {
   type DeviceAuthorizationRecord,
   DeviceAuthorizationStore,
 } from "../DeviceAuthorization.ts";
-import { type RateLimitEntry, RateLimitStore } from "../RateLimit.ts";
+import {
+  type RateLimitEntry,
+  RateLimitStore,
+  takeFromBucket,
+  type TokenBucketState,
+} from "../RateLimit.ts";
 import { MultiFactorStore, type MultiFactorRecord } from "../multifactor/MultiFactor.ts";
 import {
   applyCredentialUse,
@@ -64,7 +69,7 @@ import { type PhoneOtpPurpose, type PhoneOtpRecord, PhoneOtpStore } from "../Pho
 import { SessionStore } from "../SessionStore.ts";
 import { TrustedDeviceStore, type TrustedDeviceRecord } from "../TrustedDevice.ts";
 import type * as Types from "../Types.ts";
-import { UserServiceStore } from "../User.ts";
+import { UserServiceStore, applyAttributesUpdate, applyProfileUpdate } from "../User.ts";
 import { type CreateUserResult, UserStore } from "../UserStore.ts";
 import { definedKeys } from "../DefinedKeys.ts";
 
@@ -144,6 +149,32 @@ export const memoryUserStore = (
 });
 
 /**
+ * `UserServiceStore`'s targeted writes over a map of users keyed by id: each
+ * rewrites the stored user in one synchronous step, so a write never lands on
+ * a user read before it. For a hand-built store or test double.
+ *
+ * @since 0.13.0
+ * @category constructors
+ */
+export const memoryUserUpdates = (
+  users: MutableHashMap.MutableHashMap<string, Types.User>,
+): Pick<typeof UserServiceStore.Service, "updateProfile" | "updateAttributes"> => {
+  const modify = (userId: string, f: (user: Types.User) => Types.User) =>
+    Effect.sync(() =>
+      Option.map(MutableHashMap.get(users, userId), (user) => {
+        const updated = f(user);
+        MutableHashMap.set(users, userId, updated);
+        return updated;
+      }),
+    );
+  return {
+    updateProfile: (userId, update) => modify(userId, (user) => applyProfileUpdate(user, update)),
+    updateAttributes: (userId, update) =>
+      modify(userId, (user) => applyAttributesUpdate(user, update)),
+  };
+};
+
+/**
  * `UserServiceStore` over a {@link MemoryUserTable}: `delete` removes the
  * user row and its password hash, and nothing else, as the contract says;
  * the services that delete an account purge the rest first.
@@ -156,6 +187,7 @@ export const memoryUserServiceStore = (
 ): typeof UserServiceStore.Service => ({
   get: (userId) => Effect.sync(() => MutableHashMap.get(table.users, userId)),
   update: (user) => Effect.sync(() => (MutableHashMap.set(table.users, user.id, user), user)),
+  ...memoryUserUpdates(table.users),
   delete: (userId) =>
     Effect.sync(() => {
       MutableHashMap.remove(table.users, userId);
@@ -393,6 +425,20 @@ export const memoryMultiFactorStore = (
       });
       return true;
     }),
+  confirm: (userId, secret, counter) =>
+    Effect.sync(() => {
+      const record = Option.getOrNull(MutableHashMap.get(records, userId));
+      if (record === null || record.verified || record.secret !== secret) return false;
+      MutableHashMap.set(records, userId, { ...record, verified: true, lastUsedCounter: counter });
+      return true;
+    }),
+  replaceBackupCodes: (userId, codeHashes) =>
+    Effect.sync(() => {
+      const record = Option.getOrNull(MutableHashMap.get(records, userId));
+      if (record === null || !record.verified) return false;
+      MutableHashMap.set(records, userId, { ...record, backupCodes: [...codeHashes] });
+      return true;
+    }),
 });
 
 /**
@@ -442,14 +488,16 @@ export const memoryOtpSecondFactorStore = (
 /**
  * `RateLimitStore` over a map, for the per-recipient send caps and the
  * limiters in a test: `increment` starts a new window when there is none or
- * it has expired, as the contract requires. Pass `entries` to read the
- * keys a test wrote.
+ * it has expired, as the contract requires, and `takeToken` keeps its token
+ * buckets in `buckets`. Pass `entries` (or `buckets`) to read the keys a
+ * test wrote.
  *
  * @since 0.3.0
  * @category constructors
  */
 export const memoryRateLimitStore = (
   entries: MutableHashMap.MutableHashMap<string, RateLimitEntry> = MutableHashMap.empty(),
+  buckets: MutableHashMap.MutableHashMap<string, TokenBucketState> = MutableHashMap.empty(),
 ): typeof RateLimitStore.Service => ({
   get: (key) => Effect.sync(() => MutableHashMap.get(entries, key)),
   set: (key, entry) => Effect.sync(() => void MutableHashMap.set(entries, key, entry)),
@@ -466,6 +514,12 @@ export const memoryRateLimitStore = (
       }),
     ),
   delete: (key) => Effect.sync(() => void MutableHashMap.remove(entries, key)),
+  takeToken: (key, config, now) =>
+    Effect.sync(() => {
+      const taken = takeFromBucket(MutableHashMap.get(buckets, key), config, now);
+      MutableHashMap.set(buckets, key, taken.state);
+      return taken;
+    }),
 });
 
 /**
@@ -674,6 +728,10 @@ export const memoryOidcCodeStore = (
   get: (codeHash) => Effect.sync(() => MutableHashMap.get(codes, codeHash)),
   consume: (codeHash) => Effect.sync(() => take(codes, codeHash)),
   delete: (codeHash) => Effect.sync(() => void MutableHashMap.remove(codes, codeHash)),
+  deleteByUserId: (userId) =>
+    Effect.sync(() => {
+      removeWhere(codes, (code) => code.userId === userId);
+    }),
 });
 
 /**
@@ -784,6 +842,10 @@ export const memoryDeviceAuthorizationStore = (
         });
       }),
     delete: (deviceCode) => Effect.sync(() => void MutableHashMap.remove(records, deviceCode)),
+    deleteByUserId: (userId) =>
+      Effect.sync(() => {
+        removeWhere(records, (record) => record.userId === userId);
+      }),
     claimApproval: (deviceCode) =>
       Effect.sync(() => {
         const record = MutableHashMap.get(records, deviceCode).pipe(

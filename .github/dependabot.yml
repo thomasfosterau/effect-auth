@@ -15,6 +15,12 @@ updates:
       timezone: "Australia/Melbourne"
     allow:
       - dependency-name: "@thomasfosterau/*"
+    # effect-connect reaches consumers as a dependency of the core, so it gets
+    # pnpm's 24-hour delay too.
+    cooldown:
+      default-days: 1
+      include:
+        - "@thomasfosterau/effect-connect"
     groups:
       thomasfosterau:
         patterns:

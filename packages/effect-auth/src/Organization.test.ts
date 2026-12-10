@@ -40,12 +40,14 @@ import {
 } from "./Organization.ts";
 import * as OrganizationModule from "./Organization.ts";
 import * as Testing from "./testing/index.ts";
-import type { AuthError, ResendTooSoonError } from "./Errors.ts";
+import { AuthError, type ResendTooSoonError } from "./Errors.ts";
 import { EmailPasswordStore } from "./email/EmailPassword.ts";
 import { SessionService } from "./SessionService.ts";
 import { type ApiKey, ApiKeyStore } from "./ApiKey.ts";
 import { provisionedByAttributes } from "./ManagedUser.ts";
 import { UserStore } from "./UserStore.ts";
+import { type ScimConnection, ScimConnectionStore, memoryScimConnectionStore } from "./Scim.ts";
+import { type SsoProvider, SsoProviderStore } from "./Sso.ts";
 
 const organizations = MutableHashMap.empty<string, Organization>();
 const members = MutableHashMap.empty<string, Member>();
@@ -130,10 +132,16 @@ const organizationStore = {
     }),
 
   createMember: (member: Member) =>
-    Effect.sync(() => {
-      MutableHashMap.set(members, member.id, member);
-      return member;
-    }),
+    Arr.some(
+      Arr.fromIterable(MutableHashMap.values(members)),
+      (existing) =>
+        existing.organizationId === member.organizationId && existing.userId === member.userId,
+    )
+      ? Effect.fail(new AuthError({ message: "membership already exists" }))
+      : Effect.sync(() => {
+          MutableHashMap.set(members, member.id, member);
+          return member;
+        }),
 
   getMember: (organizationId: string, userId: string) =>
     Effect.sync(() =>
@@ -458,6 +466,21 @@ const runServiceWithVerifier = <A, E>(
   ) => Effect.Effect<A, E, OrganizationStore | IdentifierStore | ProofServices>,
 ): Promise<A> =>
   runServiceIn(Context.merge(testContext, Context.make(DomainVerifier, verifier)), config, program);
+/** A SAML connection `id` of `organizationId`. */
+const ssoConnection = (id: string, organizationId: string): SsoProvider => ({
+  id,
+  protocol: "saml",
+  domain: `${id}.test`,
+  entityId: "https://idp.test",
+  ssoUrl: "https://idp.test/sso",
+  idpCertificates: ["PEM"],
+  spEntityId: "https://app.test",
+  acsUrl: "https://app.test/acs",
+  organizationId,
+  userId: "owner-1",
+  createdAt: 0,
+});
+
 /** Empty every in-memory table between tests. */
 const resetStores = (): void => {
   MutableHashMap.clear(organizations);
@@ -789,7 +812,7 @@ describe("OrganizationService", () => {
   it("rejects accepting an expired invitation", async () => {
     seedEmail("invitee-user", "invitee@example.com");
 
-    const result = await runService({ invitationExpiresIn: -1000 }, (service) =>
+    const result = await runService({ invitationExpiresIn: 1 }, (service) =>
       Effect.gen(function* () {
         const organization = yield* service.createOrganization("owner-1", {
           name: "Acme",
@@ -799,6 +822,8 @@ describe("OrganizationService", () => {
           email: "invitee@example.com",
           role: "member",
         });
+        // Outlive the 1 ms lifetime.
+        yield* Effect.sleep("10 millis");
         const accept = yield* Effect.result(
           service.acceptInvitation("invitee-user", answer(invitation)),
         );
@@ -2371,6 +2396,53 @@ describe("OrganizationService - default role", () => {
   });
 });
 
+describe("OrganizationService - the default role follows the grant rule", () => {
+  beforeEach(resetStores);
+
+  it("refuses a role:manage holder a default role beyond its own permissions", async () => {
+    const result = await withManager((service, organization) =>
+      Effect.gen(function* () {
+        const owner = yield* refusal(service.setDefaultRole("manager-1", organization.id, "owner"));
+        const publisher = yield* refusal(
+          service.setDefaultRole("manager-1", organization.id, "publisher"),
+        );
+        const within = yield* service.setDefaultRole("manager-1", organization.id, "manager");
+        return { owner, publisher, within };
+      }),
+    );
+
+    expect(result.owner).toBe("The 'owner' role carries '*:*', which your role does not grant");
+    expect(result.publisher).toBe(
+      "The 'publisher' role carries 'posts:write', which your role does not grant",
+    );
+    expect(result.within.defaultRole).toBe("manager");
+  });
+});
+
+describe("OrganizationService - a deactivated member keeps their rank", () => {
+  beforeEach(resetStores);
+
+  it("refuses an admin removing a deactivated owner, and lets an owner do it", async () => {
+    const result = await withAdmin({}, (service, organization) =>
+      Effect.gen(function* () {
+        yield* service.addMember("owner-1", organization.id, "owner-2", "owner");
+        yield* service.deactivateMember("owner-1", organization.id, "owner-2");
+        const byAdmin = yield* refusal(service.removeMember("admin-1", organization.id, "owner-2"));
+        // The deactivated owner is not an active one, so the last active
+        // owner may still remove them.
+        yield* service.removeMember("owner-1", organization.id, "owner-2");
+        const full = yield* service.getFullOrganization("owner-1", organization.id);
+        return { byAdmin, members: full.members.map((member) => member.userId) };
+      }),
+    );
+
+    expect(result.byAdmin).toBe(
+      "This member's 'owner' role carries '*:*', which your role does not grant",
+    );
+    expect(result.members).not.toContain("owner-2");
+  });
+});
+
 describe("OrganizationService - invitations", () => {
   beforeEach(resetStores);
 
@@ -2858,6 +2930,55 @@ describe("OrganizationService - domains", () => {
     expect(Option.getOrUndefined(jit)?.organizationId).toBe(claims.owner.id);
   });
 
+  it("removes the organization's SSO and SCIM connections when it is deleted", async () => {
+    const ssoRows = MutableHashMap.empty<string, SsoProvider>();
+    const ssoStore: typeof SsoProviderStore.Service = {
+      create: (provider) =>
+        Effect.sync(() => (MutableHashMap.set(ssoRows, provider.id, provider), provider)),
+      getById: (id) => Effect.sync(() => MutableHashMap.get(ssoRows, id)),
+      getByDomain: () => Effect.succeed(Option.none()),
+      list: Effect.sync(() => Arr.fromIterable(MutableHashMap.values(ssoRows))),
+      update: () => Effect.succeed(Option.none()),
+      delete: (id) => Effect.sync(() => void MutableHashMap.remove(ssoRows, id)),
+    };
+    const scimRows = MutableHashMap.empty<string, ScimConnection>();
+
+    await runServiceIn(
+      Context.merge(
+        testContext,
+        Context.make(SsoProviderStore, ssoStore).pipe(
+          Context.add(ScimConnectionStore, memoryScimConnectionStore(scimRows)),
+        ),
+      ),
+      {},
+      (service) =>
+        Effect.gen(function* () {
+          const acme = yield* service.createOrganization("owner-1", { name: "Acme", slug: "acme" });
+          const kept = yield* service.createOrganization("owner-1", { name: "Keep", slug: "keep" });
+          yield* ssoStore.create(ssoConnection("acme-sso", acme.id));
+          yield* ssoStore.create(ssoConnection("keep-sso", kept.id));
+          MutableHashMap.set(scimRows, "acme-scim", {
+            id: "acme-scim",
+            organizationId: acme.id,
+            tokenHash: "a",
+            createdAt: 0,
+          });
+          MutableHashMap.set(scimRows, "keep-scim", {
+            id: "keep-scim",
+            organizationId: kept.id,
+            tokenHash: "k",
+            createdAt: 0,
+          });
+
+          yield* service.deleteOrganization("owner-1", acme.id);
+        }),
+    );
+
+    // No IdP keeps a binding to the deleted id; the other tenant's stay.
+    expect(Arr.fromIterable(MutableHashMap.keys(ssoRows))).toEqual(["keep-sso"]);
+    expect(Arr.fromIterable(MutableHashMap.keys(scimRows))).toEqual(["keep-scim"]);
+  });
+
   it("releases the organization's domain claims when it is deleted", async () => {
     const result = await runService({}, (service) =>
       Effect.gen(function* () {
@@ -3248,6 +3369,18 @@ const withVerifiedDomain = (service: typeof OrganizationService.Service) =>
 
 describe("OrganizationService - JIT provisioning", () => {
   beforeEach(resetStores);
+
+  it("reads no domain from an address with a second @", async () => {
+    const result = await runService({}, (service) =>
+      Effect.gen(function* () {
+        const organization = yield* withVerifiedDomain(service);
+        yield* service.updateOrganization("owner-1", organization.id, { jitProvisioning: true });
+        return yield* service.provisionJitMembership("user-1", "x@acme.test@evil.example");
+      }),
+    );
+
+    expect(Option.isNone(result)).toBe(true);
+  });
 
   it("adds a member with the organization's default role, once JIT is enabled", async () => {
     const result = await runService({}, (service) =>
@@ -3713,5 +3846,84 @@ describe("OrganizationService membership and invitation limits", () => {
     );
 
     expect(errorSummary(result).message).toBe("You have reached the maximum of 2 organizations");
+  });
+});
+
+/** As MySQL's `utf8mb4_0900_ai_ci` compares: no case, no accents, no trailing spaces. */
+const loosely = (value: string) =>
+  value
+    .normalize("NFD")
+    .replaceAll(/\p{Diacritic}/gu, "")
+    .toLowerCase()
+    .trimEnd();
+
+describe("OrganizationService - over a store that compares loosely", () => {
+  beforeEach(resetStores);
+
+  const looseContext = Context.add(testContext, OrganizationStore, {
+    ...organizationStore,
+    listInvitationsByEmail: (email: string) =>
+      Effect.sync(() =>
+        Array.from(MutableHashMap.values(invitations)).filter(
+          (invitation) => loosely(invitation.email) === loosely(email),
+        ),
+      ),
+    getOrgRole: (organizationId: string, role: string) =>
+      Effect.sync(() =>
+        Arr.findFirst(
+          MutableHashMap.values(orgRoles),
+          (orgRole) =>
+            orgRole.organizationId === organizationId && loosely(orgRole.role) === loosely(role),
+        ),
+      ),
+  });
+
+  it("never lists another address's invitation that the store matched loosely", async () => {
+    seedEmail("invitee-user", "jose@corp.example", true);
+
+    const result = await runServiceIn(looseContext, {}, (service) =>
+      Effect.gen(function* () {
+        const organization = yield* service.createOrganization("owner-1", {
+          name: "Acme",
+          slug: "acme",
+        });
+        const theirs = yield* service.inviteMember("owner-1", organization.id, {
+          email: "jose@corp.example",
+          role: "member",
+        });
+        // Another person's address, which the store reads as the same one.
+        const another = yield* service.inviteMember("owner-1", organization.id, {
+          email: "josé@corp.example",
+          role: "member",
+        });
+        return {
+          theirs,
+          another,
+          listed: yield* service.listInvitationsForUser("invitee-user"),
+          byAddress: yield* service.listUserInvitations("jose@corp.example"),
+        };
+      }),
+    );
+
+    expect(result.listed.map((invitation) => invitation.id)).toEqual([result.theirs.id]);
+    expect(result.byAddress.map((invitation) => invitation.id)).toEqual([result.theirs.id]);
+  });
+
+  it("never reads a custom role named Owner as the owner role", async () => {
+    const result = await runServiceIn(looseContext, {}, (service) =>
+      Effect.gen(function* () {
+        const organization = yield* service.createOrganization("owner-1", {
+          name: "Acme",
+          slug: "acme",
+        });
+        yield* service.upsertOrgRole("owner-1", organization.id, {
+          role: "Owner",
+          permissions: ["member:read"],
+        });
+        return yield* service.checkPermission("owner-1", organization.id, "organization:update");
+      }),
+    );
+
+    expect(result).toBe(true);
   });
 });

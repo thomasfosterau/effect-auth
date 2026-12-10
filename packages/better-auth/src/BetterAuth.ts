@@ -181,6 +181,8 @@ export interface BetterAuthAdapter {
  */
 export interface BetterAuthField {
   readonly type: string | ReadonlyArray<string>;
+  /** `false` for a column a client may not set (BetterAuth's own and plugins' authority columns). */
+  readonly input?: boolean | undefined;
 }
 
 /**
@@ -190,6 +192,8 @@ export interface BetterAuthField {
  * @category models
  */
 export interface BetterAuthContext {
+  /** The configured base URL with its base path (`https://app.example/api/auth`); empty when none is set. */
+  readonly baseURL: string;
   readonly internalAdapter: BetterAuthInternalAdapter;
   readonly adapter: BetterAuthAdapter;
   readonly tables: Readonly<
@@ -212,6 +216,8 @@ export interface BetterAuthContext {
  */
 export interface BetterAuthLike {
   readonly api: BetterAuthApi;
+  /** BetterAuth's HTTP router, which runs its rate limiter and origin check. */
+  readonly handler: (request: Request) => Promise<Response>;
   readonly $context: Promise<BetterAuthContext>;
 }
 
@@ -226,6 +232,7 @@ export class BetterAuthInstance extends Context.Service<
   BetterAuthInstance,
   {
     readonly api: BetterAuthApi;
+    readonly handler: (request: Request) => Promise<Response>;
     readonly context: BetterAuthContext;
   }
 >()("@effect-auth/better-auth/BetterAuthInstance") {
@@ -244,7 +251,7 @@ export class BetterAuthInstance extends Context.Service<
           catch: (cause) =>
             new Auth.Errors.AuthError({ message: "BetterAuth failed to initialise", cause }),
         }),
-        (context) => ({ api: auth.api, context }),
+        (context) => ({ api: auth.api, handler: auth.handler, context }),
       ),
     );
 }
@@ -257,6 +264,19 @@ export class BetterAuthInstance extends Context.Service<
  */
 export const columnsOf = (context: BetterAuthContext, model: string): ReadonlyArray<string> =>
   R.keys(context.tables[model]?.fields ?? {});
+
+/**
+ * The columns of a model that BetterAuth declares `input: false`: the ones its
+ * own routes never let a client set (the admin plugin's `role` and ban
+ * columns, `twoFactorEnabled`, `additionalFields` declared so).
+ *
+ * @internal
+ */
+export const serverOnlyColumnsOf = (
+  context: BetterAuthContext,
+  model: string,
+): ReadonlyArray<string> =>
+  R.keys(R.filter(context.tables[model]?.fields ?? {}, (field) => field.input === false));
 
 /**
  * Run an internal-adapter or database call, mapping a rejection to

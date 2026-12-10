@@ -16,6 +16,8 @@ import {
   memoryPhoneOtpStore,
   memoryRateLimitStore,
   memorySessionStore,
+  memoryUserUpdates,
+  memoryMultiFactorStore,
 } from "../../testing/MemoryStores.ts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -83,6 +85,12 @@ export interface ServerFixtureOptions {
    * `/api-keys` and `GET /api-keys/current` answer instead of `404`.
    */
   readonly apiKeys?: boolean;
+  /**
+   * The API-key authority attributes a key's owner may set (`Http.make`'s
+   * `apiKeyClientAttributes`). Default none: as in production, `permissions`,
+   * `remaining` and `rateLimit` are the server's.
+   */
+  readonly apiKeyClientAttributes?: ReadonlyArray<Http.ApiKeyAuthorityAttribute>;
   /** A layer merged into the server's services, such as `Logger.layer([...])` to capture its log. */
   readonly layer?: Layer.Layer<never>;
   /** The server's cookie settings beyond `secure: false` (`apiKeyHeaders`, …). */
@@ -142,6 +150,7 @@ export const makeServerFixture = (options: ServerFixtureOptions = {}) => {
         MutableHashMap.set(usersById, user.id, user);
         return user;
       }),
+    ...memoryUserUpdates(usersById),
     delete: (userId) => Effect.sync(() => void MutableHashMap.remove(usersById, userId)),
   };
 
@@ -266,38 +275,7 @@ export const makeServerFixture = (options: ServerFixtureOptions = {}) => {
   };
 
   const multiFactorRecords = MutableHashMap.empty<string, Auth.MultiFactor.MultiFactorRecord>();
-  const multiFactorStore: typeof Auth.MultiFactor.MultiFactorStore.Service = {
-    get: (userId) => Effect.sync(() => MutableHashMap.get(multiFactorRecords, userId)),
-    upsert: (record) =>
-      Effect.sync(() => (MutableHashMap.set(multiFactorRecords, record.userId, record), record)),
-    delete: (userId) => Effect.sync(() => void MutableHashMap.remove(multiFactorRecords, userId)),
-    useTotpCounter: (userId, counter) =>
-      Effect.sync(() => {
-        const found = MutableHashMap.get(multiFactorRecords, userId);
-        if (Option.isNone(found) || !found.value.verified) return false;
-        const record = found.value;
-        if (record.lastUsedCounter !== undefined && record.lastUsedCounter >= counter) return false;
-        MutableHashMap.set(multiFactorRecords, userId, { ...record, lastUsedCounter: counter });
-        return true;
-      }),
-    useBackupCode: (userId, codeHash) =>
-      Effect.sync(() => {
-        const found = MutableHashMap.get(multiFactorRecords, userId);
-        if (
-          Option.isNone(found) ||
-          !found.value.verified ||
-          !found.value.backupCodes.includes(codeHash)
-        ) {
-          return false;
-        }
-        const record = found.value;
-        MutableHashMap.set(multiFactorRecords, userId, {
-          ...record,
-          backupCodes: record.backupCodes.filter((code) => code !== codeHash),
-        });
-        return true;
-      }),
-  };
+  const multiFactorStore = memoryMultiFactorStore(multiFactorRecords);
 
   const pendingMultiFactors = MutableHashMap.empty<string, Auth.MultiFactor.PendingMultiFactor>();
   const pendingMultiFactorAttempts = MutableHashMap.empty<string, number>();
@@ -321,6 +299,14 @@ export const makeServerFixture = (options: ServerFixtureOptions = {}) => {
       Effect.sync(() => {
         MutableHashMap.remove(pendingMultiFactors, token);
         MutableHashMap.remove(pendingMultiFactorAttempts, token);
+      }),
+    deleteByUserId: (userId) =>
+      Effect.sync(() => {
+        MutableHashMap.forEach(pendingMultiFactors, (pending, token) => {
+          if (pending.userId !== userId) return;
+          MutableHashMap.remove(pendingMultiFactors, token);
+          MutableHashMap.remove(pendingMultiFactorAttempts, token);
+        });
       }),
   };
 
@@ -570,6 +556,9 @@ export const makeServerFixture = (options: ServerFixtureOptions = {}) => {
     ipRateLimit: false,
     ...(options.multiSession !== undefined && { multiSession: options.multiSession }),
     ...(options.signUpAttributes !== undefined && { signUpAttributes: options.signUpAttributes }),
+    ...(options.apiKeyClientAttributes !== undefined && {
+      apiKeyClientAttributes: options.apiKeyClientAttributes,
+    }),
   });
 
   /**

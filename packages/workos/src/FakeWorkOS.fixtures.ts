@@ -59,6 +59,10 @@ export interface FakeOptions {
   readonly role?: string;
   readonly roles?: ReadonlyArray<string>;
   readonly permissions?: ReadonlyArray<string>;
+  /** Most sessions per page of a user's session list (default: the request's `limit`). */
+  readonly sessionPageSize?: number;
+  /** Leave `impersonator` out of a refresh's answer, as an answer that omits it would. */
+  readonly omitImpersonatorOnRefresh?: boolean;
 }
 
 /** Every request body field the package sends, all optional. */
@@ -211,7 +215,7 @@ export const make = Effect.fn("FakeWorkOS.make")(function* (options: FakeOptions
   const userByEmail = (email: string | undefined) =>
     Arr.findFirst(MutableHashMap.values(users), (u) => u.wire.email === email);
 
-  const authenticated = (user: FakeUser, session: FakeSession) =>
+  const authenticated = (user: FakeUser, session: FakeSession, refreshed = false) =>
     Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
       const iat = Math.floor(now / 1000);
@@ -235,7 +239,8 @@ export const make = Effect.fn("FakeWorkOS.make")(function* (options: FakeOptions
         access_token: accessToken,
         refresh_token: refreshToken,
         authentication_method: session.authMethod,
-        impersonator: session.impersonator ?? null,
+        impersonator:
+          refreshed && options.omitImpersonatorOnRefresh ? null : (session.impersonator ?? null),
       });
     });
 
@@ -301,7 +306,7 @@ export const make = Effect.fn("FakeWorkOS.make")(function* (options: FakeOptions
       return Effect.succeed(fail(400, "invalid_grant"));
     }
     if (body.organization_id !== undefined) session.value.organizationId = body.organization_id;
-    return authenticated(user.value, session.value);
+    return authenticated(user.value, session.value, true);
   };
 
   const codeGrant = (body: Body) =>
@@ -369,12 +374,28 @@ export const make = Effect.fn("FakeWorkOS.make")(function* (options: FakeOptions
     return ok(user.wire);
   };
 
+  /** A page of a user's sessions, as WorkOS pages: `after` is the last id of the previous page. */
+  const sessionPage = (user: FakeUser, query: URLSearchParams): Answer => {
+    const all = Arr.filter(MutableHashMap.values(sessions), (s) => s.userId === user.wire.id);
+    const size = options.sessionPageSize ?? Number(query.get("limit") ?? "10");
+    const after = query.get("after");
+    const start = after === null ? 0 : all.findIndex((s) => s.id === after) + 1;
+    const slice = all.slice(start, start + size);
+    const last = slice.at(-1);
+    const more = start + size < all.length && last !== undefined;
+    return ok({
+      data: slice.map(wireSession),
+      list_metadata: { before: null, after: more ? last.id : null },
+    });
+  };
+
   const userRoute = (
     method: string,
     user: FakeUser,
     sub: string | undefined,
     action: string | undefined,
     body: Body,
+    query: URLSearchParams,
     now: number,
   ): Answer => {
     if (sub === undefined && method === "GET") return ok(user.wire);
@@ -383,13 +404,7 @@ export const make = Effect.fn("FakeWorkOS.make")(function* (options: FakeOptions
       MutableHashMap.remove(users, user.wire.id);
       return { status: 202, body: undefined };
     }
-    if (sub === "sessions" && method === "GET") {
-      return page(
-        Arr.filter(MutableHashMap.values(sessions), (s) => s.userId === user.wire.id).map(
-          wireSession,
-        ),
-      );
-    }
+    if (sub === "sessions" && method === "GET") return sessionPage(user, query);
     if (sub === "email_verification" && action === "send") {
       MutableHashMap.set(verificationCodes, user.wire.id, "123456");
       return ok({ user: user.wire });
@@ -480,7 +495,7 @@ export const make = Effect.fn("FakeWorkOS.make")(function* (options: FakeOptions
     const user = MutableHashMap.get(users, id);
     return Option.isNone(user)
       ? Effect.succeed(fail(404, "entity_not_found"))
-      : Effect.succeed(userRoute(method, user.value, sub, action, body, now));
+      : Effect.succeed(userRoute(method, user.value, sub, action, body, query, now));
   };
 
   const endpoints = (body: Body, now: number) => ({

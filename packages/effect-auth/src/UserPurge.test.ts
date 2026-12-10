@@ -36,7 +36,8 @@ import { MagicLinkService, MagicLinkStore, MagicLinkUserStore } from "./MagicLin
 import { MultiFactorStore } from "./multifactor/MultiFactor.ts";
 import { CredentialStore } from "./multifactor/WebAuthn.ts";
 import { OAuthAccountStore } from "./oauth/OAuthAccount.ts";
-import { OidcConsentStore, OidcTokenStore } from "./OidcProvider.ts";
+import { DeviceAuthorizationStore } from "./DeviceAuthorization.ts";
+import { OidcCodeStore, OidcConsentStore, OidcTokenStore } from "./OidcProvider.ts";
 import {
   type Member,
   type Organization,
@@ -187,6 +188,7 @@ const stores = Layer.mergeAll(
   PasswordHasher.layer({ iterations: 1 }),
   inlineDeliveryScheduler,
   Layer.succeed(PhoneOtpStore, Testing.memoryPhoneOtpStore()),
+  Layer.succeed(DeviceAuthorizationStore, Testing.memoryDeviceAuthorizationStore()),
   Layer.effect(OrganizationStore, Effect.sync(memoryOrganizations)),
   Layer.succeed(AdminUserStore, {
     listUsers: notUsed,
@@ -318,7 +320,7 @@ const seed = (user: Types.User, email: string, outbox: Outbox) =>
     yield* (yield* UserServiceStore).update(user);
     const identifiers = yield* IdentifierStore;
     yield* identifiers.create(
-      makeIdentifier({ userId: user.id, type: "email", value: email, now }),
+      makeIdentifier({ userId: user.id, type: "email", value: email, verified: true, now }),
     );
     yield* identifiers.create(
       makeIdentifier({ userId: user.id, type: "phone", value: phone, now }),
@@ -374,6 +376,30 @@ const seed = (user: Types.User, email: string, outbox: Outbox) =>
       createdAt: at,
       updatedAt: at,
     });
+    const oidcCodeHash = `oidc-code-${user.id}`;
+    yield* (yield* OidcCodeStore).create({
+      codeHash: oidcCodeHash,
+      kind: "authorization_code",
+      clientId: "client",
+      userId: user.id,
+      scopes: ["openid"],
+      redirectUri: "https://client.example.com/callback",
+      expiresAt: at + 60_000,
+      createdAt: at,
+    });
+    const deviceCode = `device-code-${user.id}`;
+    yield* (yield* DeviceAuthorizationStore).create({
+      deviceCode,
+      userCode: `user-code-${user.id}`,
+      clientId: "client",
+      scopes: [],
+      status: "approved",
+      userId: user.id,
+      createdAt: at,
+      expiresAt: at + 60_000,
+      lastPolledAt: at,
+      interval: 5,
+    });
     yield* (yield* AccountManagementStore).create({
       token: `change-email-${user.id}`,
       userId: user.id,
@@ -426,6 +452,8 @@ const seed = (user: Types.User, email: string, outbox: Outbox) =>
       apiKey: apiKey.key,
       deviceHash,
       oidcTokenHash,
+      oidcCodeHash,
+      deviceCode,
       verificationToken: verification.token,
       resetToken: sent(outbox.resets, email),
       magicLink: sent(outbox.magicLinks, email),
@@ -453,6 +481,10 @@ const inventory = (seeded: Seeded) =>
       trustedDevices: count(yield* (yield* TrustedDeviceStore).getByTokenHash(seeded.deviceHash)),
       oidcTokens: count(yield* (yield* OidcTokenStore).get(seeded.oidcTokenHash)),
       oidcConsents: count(yield* (yield* OidcConsentStore).get(id, "client")),
+      oidcCodes: count(yield* (yield* OidcCodeStore).get(seeded.oidcCodeHash)),
+      deviceGrants: count(
+        yield* (yield* DeviceAuthorizationStore).getByDeviceCode(seeded.deviceCode),
+      ),
       passwordResets: count(yield* (yield* PasswordResetStore).get(sha256Hex(seeded.resetToken))),
       emailVerifications: count(yield* (yield* EmailVerificationStore).getLatestByUserId(id)),
       accountTokens: count(yield* (yield* AccountManagementStore).get(`change-email-${id}`)),
@@ -480,6 +512,8 @@ const held = {
   trustedDevices: 1,
   oidcTokens: 1,
   oidcConsents: 1,
+  oidcCodes: 1,
+  deviceGrants: 1,
   passwordResets: 1,
   emailVerifications: 1,
   accountTokens: 1,
@@ -503,6 +537,8 @@ const nothing = {
   trustedDevices: 0,
   oidcTokens: 0,
   oidcConsents: 0,
+  oidcCodes: 0,
+  deviceGrants: 0,
   passwordResets: 0,
   emailVerifications: 0,
   accountTokens: 0,

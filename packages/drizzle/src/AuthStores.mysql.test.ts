@@ -285,3 +285,34 @@ describe("MySQL / DeviceAuthorizationStore", () => {
     ]);
   });
 });
+
+describe("MySQL / UserServiceStore updateAttributes", () => {
+  it("writes a bag key under a compare-and-set on updated_at, then re-reads", async () => {
+    const row = [
+      "user-1",
+      "Ada",
+      null,
+      { team: "core" },
+      "2026-01-01 00:00:00.000",
+      "2026-01-02 00:00:00.000",
+    ];
+    const proxy = recording([row]);
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const store = yield* Auth.User.UserServiceStore;
+        yield* store.updateAttributes("user-1", {
+          set: { banned: true },
+          updatedAt: DateTime.toDateUtc(DateTime.makeUnsafe("2026-01-03T00:00:00.000Z")),
+        });
+      }).pipe(
+        Effect.provide(UserServiceStore.layer(tables).pipe(Layer.provide(databaseLayer(proxy.db)))),
+      ),
+    );
+    expect(proxy.sent.map((statement) => statement.sql)).toEqual([
+      "select `id`, `name`, `image`, `attributes`, `created_at`, `updated_at` from `effect_auth_users` where `effect_auth_users`.`id` = ? limit ?",
+      "update `effect_auth_users` set `attributes` = ?, `updated_at` = ? where ((`effect_auth_users`.`id` = ?) and (`effect_auth_users`.`updated_at` = ?))",
+      "select `id`, `name`, `image`, `attributes`, `created_at`, `updated_at` from `effect_auth_users` where `effect_auth_users`.`id` = ? limit ?",
+    ]);
+    expect(proxy.sent[1]?.params[0]).toBe('{"team":"core","banned":true}');
+  });
+});

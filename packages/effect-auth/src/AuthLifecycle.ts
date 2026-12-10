@@ -7,11 +7,13 @@ import * as Errors from "./Errors.ts";
 import { normalizeEmail } from "./Normalize.ts";
 import * as DeliveryScheduler from "./DeliveryScheduler.ts";
 import { Hooks, type HookError } from "./Hooks.ts";
-import { isRecipientSendCapped } from "./RecipientSendLimit.ts";
+import { buildRecipientSendGate, isRecipientSendCapped } from "./RecipientSendLimit.ts";
+import type { RateLimitStore } from "./RateLimit.ts";
 import {
   answeredByStandIn,
   EmailPasswordService,
   type SecondFactorChallenge,
+  resolveSecondFactorCheck,
   sessionOrChallenge,
   type SignInInput,
   type SignUpInput,
@@ -31,6 +33,7 @@ import {
 } from "./User.ts";
 import type * as Types from "./Types.ts";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
+import type { Digest } from "effect/crypto";
 
 /**
  * Configuration for {@link AuthLifecycleService}.
@@ -83,6 +86,14 @@ export interface AuthLifecycleConfig {
   readonly sendExistingAccountNotice?: (
     email: string,
   ) => Effect.Effect<void, Errors.AuthError | Errors.EmailVerificationError>;
+  /**
+   * The per-recipient cap on `sendExistingAccountNotice`: at most `max`
+   * notices to one address within `windowMs`, counted through the
+   * `RateLimitStore`. Default 5 an hour; `false` turns it off. Every sign-up
+   * that would send one counts, and a sign-up past the cap is answered as any
+   * other with the notice left unsent, so the cap reveals nothing.
+   */
+  readonly recipientSendLimit?: Types.RecipientSendLimit | false;
 }
 
 /**
@@ -198,7 +209,7 @@ export class AuthLifecycleService extends Context.Service<
    * Construct a Layer providing this service.
    */
   static readonly layer = (config: AuthLifecycleConfig = {}) =>
-    Layer.effect(AuthLifecycleService, make(config));
+    Layer.effect(AuthLifecycleService, make(config)).pipe(Layer.provide(PlatformCrypto.layer));
 }
 
 export const make = (
@@ -213,6 +224,8 @@ export const make = (
   | EmailVerificationService
   | UserService
   | Hooks
+  | RateLimitStore
+  | Digest.Digest
 > =>
   Effect.gen(function* () {
     const requireEmailVerification = config.requireEmailVerification ?? false;
@@ -229,12 +242,24 @@ export const make = (
     const verification = yield* EmailVerificationService;
     const userService = yield* UserService;
     const sessionManager = yield* SessionService;
+    const checkSecondFactor = yield* resolveSecondFactorCheck;
     const firstProof = yield* firstProofServices({
       identifiers,
       passwords: { clearPasswordHash: emailPassword.clearPassword },
       sessions: sessionManager,
     });
     const detached = yield* DeliveryScheduler.makeDetachedSend;
+    const recipientSendGate = yield* buildRecipientSendGate(config.recipientSendLimit);
+    const notify = config.sendExistingAccountNotice;
+    // Past the address's cap the notice is skipped, never refused, so the
+    // sign-up is answered as any other.
+    const sendExistingAccountNotice = (email: string) =>
+      notify === undefined
+        ? Effect.void
+        : recipientSendGate("existing-account", email).pipe(
+            Effect.andThen(detached("existing-account", notify(email))),
+            Effect.catchIf(isRecipientSendCapped, () => Effect.void),
+          );
     const serverOnly = userService.serverOnlyAttributes ?? DEFAULT_SERVER_ONLY_ATTRIBUTES;
 
     return {
@@ -331,9 +356,7 @@ export const make = (
           // response path, so neither answer waits on the vendor or fails
           // with it, which would tell the two apart.
           if (yield* answeredByStandIn(identifiers, userStore, result, input.email)) {
-            if (config.sendExistingAccountNotice !== undefined) {
-              yield* detached("existing-account", config.sendExistingAccountNotice(email));
-            }
+            yield* sendExistingAccountNotice(email);
           } else {
             yield* verification.createVerification(result.user.id, email, {
               offResponsePath: true,
@@ -454,6 +477,7 @@ export const make = (
 
         const issued = yield* sessionOrChallenge(
           sessionManager,
+          checkSecondFactor,
           verifiedUser,
           "email-verification",
           input.sessionAttributes,

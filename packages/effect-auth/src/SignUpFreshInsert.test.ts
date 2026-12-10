@@ -427,6 +427,13 @@ const cases: ReadonlyArray<Case> = [
               Arr.findFirst(MutableHashMap.values(providers), (p) => p.domain === domain),
             ),
           list: Effect.sync(() => Arr.fromIterable(MutableHashMap.values(providers))),
+          update: (p) =>
+            Effect.sync(() =>
+              MutableHashMap.has(providers, p.id)
+                ? (MutableHashMap.set(providers, p.id, p), Option.some(p))
+                : Option.none(),
+            ),
+          delete: (id) => Effect.sync(() => void MutableHashMap.remove(providers, id)),
         }),
         Layer.succeed(OAuthStateStore)({
           create: (state) =>
@@ -512,7 +519,8 @@ const cases: ReadonlyArray<Case> = [
           create: world.createUser,
           get: (userId) =>
             Effect.succeed(Option.fromNullishOr(userId === world.owner.id ? world.owner : null)),
-          update: (user) => Effect.die(`unexpected update of ${user.id}`),
+          updateProfile: (userId) => Effect.die(`unexpected update of ${userId}`),
+          updateAttributes: (userId) => Effect.die(`unexpected update of ${userId}`),
         }),
         Layer.succeed(OrganizationStore)(orgs),
         // org-1 holds acme.test, so SCIM may claim the address.

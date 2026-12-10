@@ -29,7 +29,13 @@ import * as Password from "../password/Password.ts";
 import * as Scrypt from "../password/Scrypt.ts";
 import type { Session, User, SessionConfig } from "../Types.ts";
 import { UserService, UserServiceStore } from "../User.ts";
-import { memorySessionStore } from "../testing/MemoryStores.ts";
+import {
+  memoryAccountManagementStore,
+  memoryApiKeyStore,
+  memorySessionStore,
+} from "../testing/MemoryStores.ts";
+import { AccountManagementStore } from "../AccountManagementStore.ts";
+import { ApiKeyStore } from "../ApiKey.ts";
 import type { SessionTouch } from "../SessionStore.ts";
 import { TrustedDeviceStore } from "../TrustedDevice.ts";
 
@@ -409,7 +415,19 @@ describe("EmailPasswordService.changePassword revokes sessions and trusted devic
       delete: () => Effect.void,
       deleteByUserId: (userId) => Effect.sync(() => void revokedDevices.push(userId)),
     };
-    const context = Context.add(await makeTestContext(), TrustedDeviceStore, devices);
+    // Each store records the users whose rows it was asked to delete.
+    const revokedKeys: string[] = [];
+    const revokedTokens: string[] = [];
+    const context = Context.add(await makeTestContext(), TrustedDeviceStore, devices).pipe(
+      Context.add(ApiKeyStore, {
+        ...memoryApiKeyStore(),
+        deleteByUserId: (userId) => Effect.sync(() => void revokedKeys.push(userId)),
+      }),
+      Context.add(AccountManagementStore, {
+        ...memoryAccountManagementStore(),
+        deleteByUserId: (userId) => Effect.sync(() => void revokedTokens.push(userId)),
+      }),
+    );
     const remaining = await Effect.runPromise(
       Effect.gen(function* () {
         const service = yield* EmailPassword.make();
@@ -432,7 +450,7 @@ describe("EmailPasswordService.changePassword revokes sessions and trusted devic
         };
       }).pipe(Effect.provide(context), Effect.provide(Hooks.Default)),
     );
-    return { ...remaining, revokedDevices };
+    return { ...remaining, revokedDevices, revokedKeys, revokedTokens };
   };
 
   it("by default keeps only the current session and revokes every trusted device", async () => {
@@ -445,6 +463,12 @@ describe("EmailPasswordService.changePassword revokes sessions and trusted devic
     const { ids, revokedDevices } = await changeWith(false);
     expect(ids).toHaveLength(2);
     expect(revokedDevices).toEqual([]);
+  });
+
+  it("revokes API keys and pending email-change tokens whatever revokeOtherSessions says", async () => {
+    const { userId, revokedKeys, revokedTokens } = await changeWith(false);
+    expect(revokedKeys).toEqual([userId]);
+    expect(revokedTokens).toEqual([userId]);
   });
 });
 
@@ -875,6 +899,46 @@ describe("EmailPasswordService second-factor gate", () => {
       expiresAt: expect.any(Number),
     });
     // No session may be created until the second factor is redeemed.
+    expect(MutableHashMap.size(sessions)).toBe(0);
+  });
+
+  it("honours a gate provided to the service's layer but absent from the request context", async () => {
+    const { SecondFactorGate } = await import("./EmailPassword.ts");
+    const testContext = await makeTestContext();
+
+    const hasher = Password.pbkdf2Hasher({ iterations: 1000 });
+    const hashResult = await Effect.runPromise(hasher.hash("built-gate-password"));
+
+    const user: User = {
+      id: "user-built-gate",
+      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      attributes: {},
+    };
+    MutableHashMap.set(users, user.id, user);
+    seedEmailIdentifier(user.id, "built-gate@example.com", true);
+    MutableHashMap.set(passwordHashes, user.id, hashResult.hash);
+
+    const gate = {
+      required: () => Effect.succeed(true),
+      begin: () => Effect.succeed({ token: "built-gate", expiresAt: 0 }),
+    };
+
+    // `Layer.provide(gate)`: the gate is in context only while the layer is built.
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const service = yield* EmailPassword.make().pipe(
+          Effect.provideService(SecondFactorGate, gate),
+        );
+        return yield* service.signIn({
+          email: "built-gate@example.com",
+          password: "built-gate-password",
+        });
+      }).pipe(Effect.provide(testContext), Effect.provide(Hooks.Default)),
+    );
+
+    expect(result.session).toBeUndefined();
+    expect(result.secondFactor).toEqual({ token: "built-gate", expiresAt: 0 });
     expect(MutableHashMap.size(sessions)).toBe(0);
   });
 
@@ -1599,6 +1663,8 @@ const userServiceLayer = (serverOnly: ReadonlyArray<string>) =>
       Layer.succeed(UserServiceStore)({
         get: () => Effect.succeedNone,
         update: (user) => Effect.succeed(user),
+        updateProfile: () => Effect.succeedNone,
+        updateAttributes: () => Effect.succeedNone,
         delete: () => Effect.void,
       }),
     ),

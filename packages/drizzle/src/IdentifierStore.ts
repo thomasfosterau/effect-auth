@@ -25,7 +25,7 @@ import {
   writeValues,
 } from "./Columns.ts";
 import { type DrizzleSelected, DrizzleDatabase } from "./Database.ts";
-import { queryRunner, type Query, presentKeys } from "./internal.ts";
+import { affectedRows, queryRunner, type Query, presentKeys } from "./internal.ts";
 import { tables as defaultTables } from "./PgSchema.ts";
 
 // ---------------------------------------------------------------------------
@@ -109,28 +109,33 @@ export const make = (
       replace: (from, to) => {
         const invalid = Auth.Identifier.replaceInputError(from, to);
         if (Option.isSome(invalid)) return Effect.fail(invalid.value);
+        const matchesFrom = and(
+          eq(column.id, from.id),
+          eq(column.userId, from.userId),
+          eq(column.type, from.type),
+          eq(column.value, from.value),
+        );
         return Effect.gen(function* () {
           const held = yield* query("identifier.replace.read", (db) =>
-            db
-              .select({ id: column.id })
-              .from(table)
-              .where(
-                and(
-                  eq(column.id, from.id),
-                  eq(column.userId, from.userId),
-                  eq(column.type, from.type),
-                  eq(column.value, from.value),
-                ),
-              )
-              .limit(1)
-              .execute(),
+            db.select({ id: column.id }).from(table).where(matchesFrom).limit(1).execute(),
           );
           if (Arr.isReadonlyArrayEmpty(held)) return Option.none();
           yield* insert(to, "identifier.replace");
-          yield* query("identifier.replace.release", (db) =>
-            db.delete(table).where(eq(column.id, from.id)).execute(),
+          // A compare-and-swap release: of two concurrent replaces of one
+          // `from`, only the one whose delete removed it keeps its claim; the
+          // other takes its claim back, so the account never ends up holding
+          // both new values.
+          const released = yield* affectedRows(
+            "identifier.replace.release",
+            query("identifier.replace.release", (db) =>
+              db.delete(table).where(matchesFrom).execute(),
+            ),
           );
-          return Option.some(to);
+          if (released > 0) return Option.some(to);
+          yield* query("identifier.replace.unclaim", (db) =>
+            db.delete(table).where(eq(column.id, to.id)).execute(),
+          );
+          return Option.none();
         });
       },
 

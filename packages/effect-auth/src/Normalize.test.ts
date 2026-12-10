@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as Arr from "effect/Array";
-import { normalizeDomain, normalizeEmail } from "./Normalize.ts";
+import * as Option from "effect/Option";
+import {
+  emailDomain,
+  isEmailAddress,
+  normalizeDomain,
+  normalizeEmail,
+  normalizePhoneNumber,
+} from "./Normalize.ts";
 
 describe("normalizeEmail", () => {
   it("trims and lower-cases an ASCII address", () => {
@@ -51,4 +58,48 @@ describe("normalizeDomain", () => {
     expect(normalizeDomain("１.２.３.４")).toBe("１.２.３.４");
     expect(normalizeDomain("xn--ä.com")).toBe("xn--ä.com");
   });
+});
+
+describe("isEmailAddress and emailDomain", () => {
+  it("accept one plain addr-spec and read its normalized domain", () => {
+    expect(isEmailAddress(" Bob@Exämple.com ")).toBe(true);
+    expect(emailDomain(" Bob@Exämple.com ")).toBe("xn--exmple-cua.com");
+    expect(emailDomain("first.last+tag@sub.acme.test")).toBe("sub.acme.test");
+  });
+
+  it.each([
+    "x@acme.test@evil.example",
+    '"x@acme.test"@evil.example',
+    "@acme.test",
+    "x@",
+    "x",
+    "x@acme",
+    "x@.acme.test",
+    "x@acme.test.",
+    "x@acme..test",
+    "x y@acme.test",
+    "x@acme test",
+    "x@[127.0.0.1]",
+    "x@acme.test/evil",
+    "x\u0000@acme.test",
+    "x@acme.test\u0007",
+    `${"a".repeat(65)}@acme.test`,
+  ])("refuse %j, which two parsers could split differently", (address) => {
+    expect(isEmailAddress(address)).toBe(false);
+    expect(emailDomain(address)).toBe("");
+  });
+});
+
+describe("normalizePhoneNumber", () => {
+  it("accepts E.164 with surrounding whitespace trimmed", () => {
+    expect(normalizePhoneNumber("  +15550100 ")).toEqual(Option.some("+15550100"));
+    expect(normalizePhoneNumber("+442071234567")).toEqual(Option.some("+442071234567"));
+  });
+
+  it.each(["+1 555 0100", "+1-555-0100", "15550100", "+0123456", "+1234567890123456", "+", ""])(
+    "refuses %j, so one number has one spelling",
+    (spelling) => {
+      expect(normalizePhoneNumber(spelling)).toEqual(Option.none());
+    },
+  );
 });

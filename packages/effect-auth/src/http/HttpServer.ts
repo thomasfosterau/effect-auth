@@ -24,6 +24,7 @@ import { resolveMessage } from "../Messages.ts";
 import type {
   AuthError,
   ImpersonationForbiddenError,
+  UnverifiedAccountError,
   LastOrganizationOwnerError,
   ResendTooSoonError,
   UserNotFoundError,
@@ -63,11 +64,12 @@ import * as S from "./HttpApiSchema.ts";
 import * as JsonApiErrors from "./JsonApiErrors.ts";
 import * as R from "./Resources.ts";
 import { AuthLifecycleService } from "../AuthLifecycle.ts";
-import { Hooks } from "../Hooks.ts";
+import { AuthenticationBucketStore, Hooks } from "../Hooks.ts";
 import { clientAddressKeyedPlugins } from "../HooksClientAddress.ts";
 import { SessionService } from "../SessionService.ts";
 import { EmailPasswordService, type SessionOrChallenge } from "../email/EmailPassword.ts";
 import { IdentifierStore, lookupIdentifier, type Identifier } from "../Identifier.ts";
+import { EmailSender, SmsSender } from "../Delivery.ts";
 import { MagicLinkService } from "../MagicLink.ts";
 import { AccountManagementService, type AccountTokenError } from "../AccountManagement.ts";
 import { AnonymousService } from "../Anonymous.ts";
@@ -149,6 +151,7 @@ import {
 import type * as Errors from "../Errors.ts";
 import {
   ClientAddressConfigError,
+  ErrorCode,
   RateLimiterConfigError,
   ServicesBuildPendingError,
   SignUpAttributesConfigError,
@@ -963,13 +966,15 @@ const registrationEndpointOf = (service: typeof OidcProviderService.Service): st
 const requireRegistrationAccessToken = (
   service: typeof OidcProviderService.Service,
   request: HttpServerRequest.HttpServerRequest,
-): Effect.Effect<string, S.NotFound | S.Unauthorized> =>
+): Effect.Effect<string, S.NotFound | S.Unauthorized, HttpServerRequest.HttpServerRequest> =>
   Effect.gen(function* () {
     if (!service.dynamicRegistration.management) {
       return yield* new S.NotFound({
         message: "Dynamic client registration management is not enabled",
       });
     }
+    // The registration view is one client's, read with its own token.
+    yield* noStore;
     const token = bearerToken(request);
     if (token === undefined) {
       return yield* new S.Unauthorized({
@@ -1495,6 +1500,67 @@ export const ClientHiddenAttributes: Context.Reference<ReadonlyArray<string>> = 
   ReadonlyArray<string>
 >("@effect-auth/http/ClientHiddenAttributes", { defaultValue: () => CLIENT_HIDDEN_ATTRIBUTES });
 
+/**
+ * The API-key attributes that carry authority: what a key may do
+ * (`permissions`), how often (`rateLimit`) and how many times (`remaining`).
+ *
+ * @since 0.13.0
+ * @category models
+ */
+export type ApiKeyAuthorityAttribute = "permissions" | "remaining" | "rateLimit";
+
+/**
+ * Every {@link ApiKeyAuthorityAttribute}: pass it as
+ * {@link AuthWebHandlerOptions.apiKeyClientAttributes} to let a key's owner
+ * set all three.
+ *
+ * @since 0.13.0
+ * @category constants
+ */
+export const API_KEY_AUTHORITY_ATTRIBUTES: ReadonlyArray<ApiKeyAuthorityAttribute> = [
+  "permissions",
+  "remaining",
+  "rateLimit",
+];
+
+/**
+ * The {@link ApiKeyAuthorityAttribute}s a key's owner may set through
+ * `POST /api-keys` and `PATCH /api-keys/:id`. `Http.make` provides
+ * {@link AuthWebHandlerOptions.apiKeyClientAttributes} here per request; the
+ * exported group layers, served some other way, read the default: none.
+ *
+ * @since 0.13.0
+ * @category services
+ */
+export const ApiKeyClientAttributes: Context.Reference<ReadonlyArray<ApiKeyAuthorityAttribute>> =
+  Context.Reference<ReadonlyArray<ApiKeyAuthorityAttribute>>(
+    "@effect-auth/http/ApiKeyClientAttributes",
+    { defaultValue: () => [] },
+  );
+
+/**
+ * Fail with `403` when a key's owner sets an authority attribute the server
+ * keeps for the operator, naming it: a key is never quietly broader or longer
+ * lived than its owner asked for.
+ */
+const refuseOperatorAttributes = (attributes: {
+  readonly permissions?: unknown;
+  readonly remaining?: unknown;
+  readonly rateLimit?: unknown;
+}) =>
+  Effect.gen(function* () {
+    const allowed = yield* ApiKeyClientAttributes;
+    const refused = Arr.filter(
+      API_KEY_AUTHORITY_ATTRIBUTES,
+      (key) => attributes[key] !== undefined && !Arr.contains(allowed, key),
+    );
+    return Arr.isReadonlyArrayNonEmpty(refused)
+      ? yield* new S.Forbidden({
+          message: `An API key's ${refused.join(", ")} can be set only by the server`,
+        })
+      : undefined;
+  });
+
 /** `user` without the attribute keys `hidden` names. */
 const withoutHiddenAttributes = (user: Types.User, hidden: ReadonlyArray<string>): Types.User =>
   Arr.isReadonlyArrayEmpty(hidden)
@@ -1743,6 +1809,27 @@ export const sessionsGroupLayer = (config?: CookieConfig, multiSession?: MultiSe
   );
 };
 
+const lastIdentifier = Effect.fail(
+  new S.Forbidden({ message: "Cannot delete the only identifier on an account" }),
+);
+
+/**
+ * Tell an address or number it is being removed from its account, through
+ * the `EmailSender` or `SmsSender` in context (awaited; nothing is sent
+ * without one), so a holder who did not remove it hears of it.
+ */
+const notifyRemovedIdentifier = (target: Identifier) =>
+  Effect.gen(function* () {
+    const message = { to: target.value, purpose: "identifier-removed", params: {} } as const;
+    if (target.type === "email") {
+      const sender = yield* Effect.serviceOption(EmailSender);
+      if (Option.isSome(sender)) yield* sender.value.send(message);
+    } else if (target.type === "phone") {
+      const sender = yield* Effect.serviceOption(SmsSender);
+      if (Option.isSome(sender)) yield* sender.value.send(message);
+    }
+  }).pipe(Effect.catch(internalServerError));
+
 /**
  * Layer implementing the `identifiers` group: list and remove the signed-in
  * user's login handles (see `identifiersGroup` in `HttpApi.ts`).
@@ -1766,6 +1853,7 @@ export const identifiersGroupLayer = (config?: CookieConfig, multiSession?: Mult
         Effect.gen(function* () {
           const resolved = yield* requireSession(request, cfg);
           yield* refuseWhileImpersonating(resolved.session);
+          yield* requireRecentSignIn(resolved.session, "Sign in again to remove a sign-in method");
           const identifiers = yield* IdentifierStore;
           const list = yield* identifiers
             .listByUser(resolved.user.id)
@@ -1779,11 +1867,23 @@ export const identifiersGroupLayer = (config?: CookieConfig, multiSession?: Mult
           // Refuse to orphan the account: the last identifier is the user's
           // only login handle.
           if (list.length === 1) {
-            return yield* new S.Forbidden({
-              message: "Cannot delete the only identifier on an account",
-            });
+            return yield* lastIdentifier;
           }
-          return yield* identifiers.delete(target.id).pipe(Effect.catch(internalServerError));
+          yield* notifyRemovedIdentifier(target);
+          yield* identifiers.delete(target.id).pipe(Effect.catch(internalServerError));
+          // The check above is a read before a write: a concurrent removal of
+          // the account's other identifier may have passed it too. Whichever
+          // removal finds none left puts its own back.
+          const remaining = yield* identifiers
+            .listByUser(resolved.user.id)
+            .pipe(Effect.catch(internalServerError));
+          return yield* Arr.match(remaining, {
+            onEmpty: () =>
+              identifiers
+                .create(target)
+                .pipe(Effect.catch(internalServerError), Effect.andThen(lastIdentifier)),
+            onNonEmpty: () => Effect.void,
+          });
         }).pipe(JsonApiErrors.mapHttpErrors),
       ),
   );
@@ -2118,6 +2218,7 @@ const signInWithPhoneOtp = (credential: { readonly phoneNumber: string; readonly
     service.signIn(credential.phoneNumber, credential.otp).pipe(
       Effect.catchTags({
         PhoneOtpError: invalidCode,
+        InvalidInputError: badRequestFor,
         AuthError: internalServerError,
         ...hookFailures,
       }),
@@ -2316,6 +2417,7 @@ export const otpChallengesGroupLayer = HttpApiBuilder.group(AuthApi, "otp-challe
               service.send(phoneNumber, purpose, options).pipe(
                 Effect.catchTags({
                   PhoneOtpError: (e) => internalServerError(e),
+                  InvalidInputError: badRequestFor,
                   AuthError: (e) => internalServerError(e),
                   ResendTooSoonError: resendTooSoon,
                   ...hookFailures,
@@ -2488,32 +2590,6 @@ const accountTokenRefusals = {
   AuthError: (e: AuthError) => internalServerError(e),
 };
 
-/**
- * The `redeem` handler of an emailed account token: confirm it with the
- * service's `confirm`, then clear the session-data cookie. A token that does
- * not verify is a `400`.
- */
-const redeemAccountToken =
-  (
-    cfg: ResolvedCookieConfig,
-    confirm: (
-      service: typeof AccountManagementService.Service,
-      token: string,
-    ) => Effect.Effect<unknown, AccountTokenError | UserNotFoundError | AuthError>,
-  ) =>
-  ({
-    payload,
-  }: {
-    readonly payload: { readonly data: { readonly attributes: { readonly token: string } } };
-  }) =>
-    Effect.gen(function* () {
-      const account = yield* resolveAccountManagement;
-      yield* confirm(account.service, payload.data.attributes.token).pipe(
-        Effect.catchTags(accountTokenRefusals),
-      );
-      yield* clearDataCookie(cfg);
-    }).pipe(JsonApiErrors.mapHttpErrors);
-
 /** Layer implementing the `email-changes` group. */
 export const emailChangesGroupLayer = (
   config?: CookieConfig,
@@ -2555,9 +2631,17 @@ export const emailChangesGroupLayer = (
             );
         }).pipe(JsonApiErrors.mapHttpErrors),
       )
-      .handle(
-        "redeem",
-        redeemAccountToken(cfg, (service, token) => service.confirmEmailChange(token)),
+      .handle("redeem", ({ payload, request }) =>
+        Effect.gen(function* () {
+          // Bound to the requester: the link alone proves nothing about the
+          // account it would change.
+          const account = yield* resolveAccountManagement;
+          const resolved = yield* requireSession(request, cfg);
+          yield* account.service
+            .confirmEmailChange(payload.data.attributes.token, resolved.user.id)
+            .pipe(Effect.catchTags(accountTokenRefusals));
+          yield* clearDataCookie(cfg);
+        }).pipe(JsonApiErrors.mapHttpErrors),
       ),
   );
 };
@@ -2602,9 +2686,12 @@ export const accountDeletionsGroupLayer = (
 
 /**
  * A multi-factor change the caller's password guards: a wrong password is a
- * `400`, a hashing or store fault a `500`.
+ * `400`, a hashing or store fault a `500`, and a refusal from the
+ * `beforeAuthenticate` plugins (lockout, rate limit, captcha) answers as it
+ * does at sign-in.
  */
 const passwordGuardFailures = {
+  ...hookFailures,
   InvalidCredentialsError: (e: { readonly message: string }) =>
     Effect.fail(new S.BadRequest({ message: e.message })),
   HashingError: internalServerError,
@@ -2640,6 +2727,7 @@ export const multiFactorEnrollmentsGroupLayer = (
                 MultiFactorError: (e) => internalServerError(e),
                 UserNotFoundError: (e) => internalServerError(e),
                 ImpersonationForbiddenError: forbiddenFor,
+                UnverifiedAccountError: forbiddenFor,
               }),
             );
           // The secret and backup codes are shown this once, in `meta`.
@@ -2661,7 +2749,10 @@ export const multiFactorEnrollmentsGroupLayer = (
             .confirmEnable(resolved.user.id, payload.data.attributes.code)
             .pipe(
               Effect.catchTags({
+                ...hookFailures,
                 MultiFactorError: (e) => Effect.fail(new S.BadRequest({ message: e.message })),
+                MultiFactorAlreadyEnabledError: (e) =>
+                  Effect.fail(new S.BadRequest({ message: e.message })),
                 HashingError: (e) => internalServerError(e),
                 AuthError: (e) => internalServerError(e),
                 ImpersonationForbiddenError: forbiddenFor,
@@ -2857,6 +2948,8 @@ export const deviceSessionsGroupLayer = (
       if (cfg.multiSession === undefined) {
         return yield* new S.NotFound({ message: "Multi-session is not enabled" });
       }
+      // The device's own sessions, validated here rather than in `resolveSession`.
+      yield* noStore;
       const active = sessionIdFromRequest(request, cfg);
       const listed = readDeviceSessionIds(request, cfg);
       const tokens = Arr.dedupe(active === undefined ? listed : [...listed, active]);
@@ -3881,15 +3974,21 @@ export const impersonationsGroupLayer = (
 
 /**
  * An API-key call's failures: a refusal (or a key the caller does not own) is
- * `400`, a change from an impersonation session `403`.
+ * `400`, a change from an impersonation session or a creation on an account
+ * with no verified identifier `403`.
  */
 const asApiKeyOwner = <A, R>(
-  self: Effect.Effect<A, ApiKeyError | AuthError | ImpersonationForbiddenError, R>,
+  self: Effect.Effect<
+    A,
+    ApiKeyError | AuthError | ImpersonationForbiddenError | UnverifiedAccountError,
+    R
+  >,
 ): Effect.Effect<A, S.BadRequest | S.Forbidden | S.InternalServerError, R> =>
   Effect.catchTags(self, {
     ApiKeyError: (e) => Effect.fail(new S.BadRequest({ message: e.message })),
     AuthError: (e) => internalServerError(e),
     ImpersonationForbiddenError: forbiddenFor,
+    UnverifiedAccountError: forbiddenFor,
   });
 
 /**
@@ -4000,11 +4099,15 @@ export const apiKeysGroupLayer = (config?: CookieConfig, multiSession?: MultiSes
         Effect.gen(function* () {
           const resolved = yield* requireSession(request, cfg);
           // A machine-issued session mints a key only when its device grant
-          // carries the API-key scope the user approved.
+          // carries the API-key scope the user approved; a browser session
+          // only within minutes of its sign-in, so a stolen or long-lived
+          // session cannot turn itself into a key that never expires.
           if (!mayCreateApiKey(resolved.session)) {
             yield* requireInteractiveCredential(resolved.session);
+            yield* requireRecentSignIn(resolved.session, "Sign in again to create an API key");
           }
           yield* refuseWhileImpersonating(resolved.session);
+          yield* refuseOperatorAttributes(payload.data.attributes);
           const apiKey = yield* resolveApiKey;
           // The answer carries the raw key, shown this once.
           yield* noStore;
@@ -4022,6 +4125,7 @@ export const apiKeysGroupLayer = (config?: CookieConfig, multiSession?: MultiSes
           const { apiKey, userId, session } = yield* owner(request);
           yield* requireInteractiveCredential(session);
           yield* refuseWhileImpersonating(session);
+          yield* refuseOperatorAttributes(payload.data.attributes ?? {});
           const updated = yield* asApiKeyOwner(
             apiKey.update(userId, params.id, apiKeyUpdate(payload.data.attributes ?? {})),
           );
@@ -4107,8 +4211,8 @@ const asSsoRequest = <A, R>(
   });
 
 /**
- * Layer implementing the `sso-providers` group: register an enterprise SSO
- * connection (see `ssoProvidersGroup` in `HttpApi.ts`).
+ * Layer implementing the `sso-providers` group: register, rotate or remove an
+ * enterprise SSO connection (see `ssoProvidersGroup` in `HttpApi.ts`).
  */
 export const ssoProvidersGroupLayer = (
   config?: CookieConfig,
@@ -4117,28 +4221,53 @@ export const ssoProvidersGroupLayer = (
   const cfg = resolveCookieConfig(config, multiSession);
 
   return HttpApiBuilder.group(AuthApi, "sso-providers", (handlers) =>
-    handlers.handle("create", ({ payload, request }) =>
-      Effect.gen(function* () {
-        const user = yield* requireAdminCaller(request, cfg);
-        const sso = yield* resolveSso;
-        // The attributes are a union discriminated on `protocol`; without one
-        // they are an OIDC registration.
-        const attributes = payload.data.attributes;
-        const organizationId = payload.data.relationships?.organization?.data?.id;
-        const provider =
-          attributes.protocol === "saml"
-            ? yield* asSsoRequest(
-                sso.service.registerSamlProvider(
-                  user.id,
-                  samlRegistration(attributes, organizationId),
-                ),
-              )
-            : yield* asSsoRequest(
-                sso.service.registerProvider(user.id, oidcRegistration(attributes, organizationId)),
-              );
-        return Handlers.data(ssoProviderResource(provider));
-      }).pipe(JsonApiErrors.mapHttpErrors),
-    ),
+    handlers
+      .handle("create", ({ payload, request }) =>
+        Effect.gen(function* () {
+          const user = yield* requireAdminCaller(request, cfg);
+          const sso = yield* resolveSso;
+          // The attributes are a union discriminated on `protocol`; without one
+          // they are an OIDC registration.
+          const attributes = payload.data.attributes;
+          const organizationId = payload.data.relationships?.organization?.data?.id;
+          const provider =
+            attributes.protocol === "saml"
+              ? yield* asSsoRequest(
+                  sso.service.registerSamlProvider(
+                    user.id,
+                    samlRegistration(attributes, organizationId),
+                  ),
+                )
+              : yield* asSsoRequest(
+                  sso.service.registerProvider(
+                    user.id,
+                    oidcRegistration(attributes, organizationId),
+                  ),
+                );
+          return Handlers.data(ssoProviderResource(provider));
+        }).pipe(JsonApiErrors.mapHttpErrors),
+      )
+      .handle("update", ({ params, payload, request }) =>
+        Effect.gen(function* () {
+          yield* requireAdminCaller(request, cfg);
+          const sso = yield* resolveSso;
+          const { clientSecret, idpCertificates } = payload.data.attributes;
+          const provider = yield* asSsoRequest(
+            sso.service.updateProvider(params.id, {
+              ...(clientSecret !== undefined && { clientSecret }),
+              ...(idpCertificates !== undefined && { idpCertificates }),
+            }),
+          );
+          return Handlers.data(ssoProviderResource(provider));
+        }).pipe(JsonApiErrors.mapHttpErrors),
+      )
+      .handle("delete", ({ params, request }) =>
+        Effect.gen(function* () {
+          yield* requireAdminCaller(request, cfg);
+          const sso = yield* resolveSso;
+          yield* asSsoRequest(sso.service.deleteProvider(params.id));
+        }).pipe(JsonApiErrors.mapHttpErrors),
+      ),
   );
 };
 
@@ -4868,6 +4997,7 @@ const requireScim = Effect.fn("requireScim")(function* (
   if (Option.isNone(service)) {
     return yield* scimNotFound("SCIM provisioning is not enabled");
   }
+  yield* noStore;
   const token = bearerToken(request);
   if (token === undefined) {
     return yield* scimUnauthorized("Missing SCIM provisioning token");
@@ -5326,6 +5456,9 @@ const resolveSession = (
   SessionService | Hooks | HttpServerRequest.HttpServerRequest
 > =>
   Effect.gen(function* () {
+    // Whatever a handler renders after this is the caller's own (RFC 9111
+    // protects only requests carrying `Authorization`, not a cookie).
+    yield* noStore;
     const token = sessionIdFromRequest(request, cfg);
     if (token === undefined) {
       return yield* new S.Unauthorized({ message: "Not authenticated" });
@@ -5359,6 +5492,19 @@ const requireSession = (
   S.Unauthorized | S.InternalServerError,
   SessionService | Hooks | HttpServerRequest.HttpServerRequest
 > => resolveSession(request, cfg).pipe(Effect.map((r) => r.resolved));
+
+/** How recent a sign-in must be for an operation that mints a standing credential. */
+const REAUTHENTICATION_MAX_AGE_MS = 5 * 60 * 1000;
+
+const requireRecentSignIn = (
+  session: Types.Session,
+  message: string,
+): Effect.Effect<void, S.Forbidden> =>
+  Effect.flatMap(Clock.currentTimeMillis, (now) =>
+    now - session.createdAt.getTime() <= REAUTHENTICATION_MAX_AGE_MS
+      ? Effect.void
+      : Effect.fail(new S.Forbidden({ message, code: ErrorCode.REAUTHENTICATION_REQUIRED })),
+  );
 
 /**
  * Fail with `Forbidden` unless the caller's session is `"interactive"`: the
@@ -5660,6 +5806,8 @@ const postRule = (
  * | `POST /email-verifications`                                    | 5 req   | 1 hr   | 2 hr   |
  * | `POST /password-resets/redemptions`                            | 10 req  | 15 min | 30 min |
  * | `POST /email-verifications/redemptions`                        | 10 req  | 15 min | 30 min |
+ * | `POST /email-changes/redemptions`                              | 10 req  | 15 min | 30 min |
+ * | `POST /account-deletions/redemptions`                          | 10 req  | 15 min | 30 min |
  * | `POST /second-factor-challenges/verifications`                 | 10 req  | 5 min  | 30 min |
  * | `PATCH /users/me/password` (change password)                   | 10 req  | 15 min | 30 min |
  * | `POST /email-changes` (re-authenticates with the password)     | 10 req  | 15 min | 30 min |
@@ -5674,7 +5822,10 @@ const postRule = (
  * | `POST /sso/callback`, `POST /sso/saml/acs/{providerId}`        | 20 req  | 10 min | 30 min |
  * | `POST /oauth2/token`                                           | 60 req  | 1 min  | 5 min  |
  * | `POST /register` (dynamic client registration)                 | 10 req  | 1 hr   | 1 hr   |
- * | `GET /api-keys/current` (API-key resolution)             | 300 req | 1 min  | 5 min  |
+ * | `GET`, `PUT`, `DELETE /register/{clientId}` (RFC 7592)         | 20 req  | 10 min | 30 min |
+ * | `GET /oauth2/userinfo`                                         | 60 req  | 1 min  | 5 min  |
+ * | `GET /api-keys/current` (API-key resolution)                   | 300 req | 1 min  | 5 min  |
+ * | every `/scim/v2/…` route (SCIM provisioning)                   | 600 req | 1 min  | 5 min  |
  *
  * Endpoints named on one row share one bucket.
  */
@@ -5686,6 +5837,8 @@ export const defaultEndpointRules: ReadonlyArray<EndpointRateLimitRule> = [
   postRule("/email-verifications", 5, HOUR_MS, 2 * HOUR_MS),
   postRule("/password-resets/redemptions", 10, 15 * MINUTE_MS, 30 * MINUTE_MS),
   postRule("/email-verifications/redemptions", 10, 15 * MINUTE_MS, 30 * MINUTE_MS),
+  postRule("/email-changes/redemptions", 10, 15 * MINUTE_MS, 30 * MINUTE_MS),
+  postRule("/account-deletions/redemptions", 10, 15 * MINUTE_MS, 30 * MINUTE_MS),
   postRule("/second-factor-challenges/verifications", 10, 5 * MINUTE_MS, 30 * MINUTE_MS),
   // The authenticated endpoints that hash a password or check a second factor.
   {
@@ -5722,6 +5875,22 @@ export const defaultEndpointRules: ReadonlyArray<EndpointRateLimitRule> = [
   postRule("/oauth2/token", 60, MINUTE_MS, 5 * MINUTE_MS),
   // RFC 7591 dynamic client registration is open to anonymous callers.
   postRule("/register", 10, HOUR_MS, HOUR_MS),
+  // RFC 7592 management verifies the registration access token on each call.
+  {
+    path: /^\/register\/\{clientId\}$/,
+    methods: ["GET", "PUT", "DELETE"],
+    maxRequests: 20,
+    windowMs: 10 * MINUTE_MS,
+    blockDurationMs: 30 * MINUTE_MS,
+  },
+  // Verifies an access token; a relying party calls it once per sign-in.
+  {
+    path: "/oauth2/userinfo",
+    methods: ["GET"],
+    maxRequests: 60,
+    windowMs: MINUTE_MS,
+    blockDurationMs: 5 * MINUTE_MS,
+  },
   // Verifies a secret on every call; a machine caller resolves its key per
   // request, so the window is short and generous. Like every rule it counts
   // each request before the handler runs, refused and resolved alike, and a
@@ -5730,6 +5899,14 @@ export const defaultEndpointRules: ReadonlyArray<EndpointRateLimitRule> = [
     path: "/api-keys/current",
     methods: ["GET"],
     maxRequests: 300,
+    windowMs: MINUTE_MS,
+    blockDurationMs: 5 * MINUTE_MS,
+  },
+  // Every SCIM route verifies the connection's token. An IdP's sync arrives
+  // in bursts from a few addresses, so the window is short and generous.
+  {
+    path: /^\/scim\/v2\//,
+    maxRequests: 600,
     windowMs: MINUTE_MS,
     blockDurationMs: 5 * MINUTE_MS,
   },
@@ -5967,6 +6144,22 @@ export interface AuthWebHandlerOptions<E = never> {
    * needs that key left visible here.
    */
   readonly clientHiddenAttributes?: ReadonlyArray<string>;
+  /**
+   * The {@link ApiKeyAuthorityAttribute}s (`permissions`, `remaining`,
+   * `rateLimit`) a signed-in user may set on their own keys through
+   * `POST /api-keys` and `PATCH /api-keys/:id`. Default none: a request that
+   * sets one is refused with `403`, so these are granted by the server
+   * (`ApiKeyService`'s `create` / `update` options, or its config defaults)
+   * and an application may treat them as authority, checking
+   * `ApiKeyService.verify(key, { billing: ["write"] })` or metering on
+   * `remaining`. The owner may always set the key's name, prefix, metadata,
+   * `enabled` and expiry.
+   *
+   * Name an attribute here (or pass {@link API_KEY_AUTHORITY_ATTRIBUTES} for
+   * all three) to let owners narrow their own keys. Then the attribute is the
+   * owner's choice, not a grant: never treat it as authority.
+   */
+  readonly apiKeyClientAttributes?: ReadonlyArray<ApiKeyAuthorityAttribute>;
   /**
    * Where the SAML assertion consumer service (`POST /sso/saml/acs/:providerId`)
    * redirects the browser after a sign-in (default `"/"`) or a refused
@@ -6395,16 +6588,29 @@ const serve = <E>(
   const appLayer = apiLayer.pipe(Layer.provideMerge(services));
 
   const clientHiddenAttributes = options.clientHiddenAttributes ?? CLIENT_HIDDEN_ATTRIBUTES;
+  const apiKeyClientAttributes = options.apiKeyClientAttributes ?? [];
   const web = HttpRouter.toWebHandler(appLayer, {
     middleware: (effect) =>
       Effect.gen(function* () {
         const req = yield* HttpServerRequest.HttpServerRequest;
         const ip = resolveClientIP(req, options.trustedProxy);
+        // The default Hooks' per-account buckets go to the RateLimiter's store
+        // when there is one, so every process shares them.
+        const limiter = yield* Effect.serviceOption(RateLimiter);
+        const bucketStore = yield* AuthenticationBucketStore;
         // Provide the resolved ClientIP to all downstream effects (the IP
         // limit, hooks, handlers).
         return yield* effect.pipe(
           Effect.provideService(ClientIP, { ip }),
+          Effect.provideService(
+            AuthenticationBucketStore,
+            Option.orElse(
+              Option.map(limiter, (rateLimiter) => rateLimiter.takeToken),
+              () => bucketStore,
+            ),
+          ),
           Effect.provideService(ClientHiddenAttributes, clientHiddenAttributes),
+          Effect.provideService(ApiKeyClientAttributes, apiKeyClientAttributes),
         );
       }),
   });

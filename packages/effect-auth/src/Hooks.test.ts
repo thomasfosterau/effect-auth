@@ -2,13 +2,15 @@ import { assert, describe, it, expect } from "vite-plus/test";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Result from "effect/Result";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
-import { Hooks, composePlugins, makePlugin } from "./Hooks.ts";
+import { TestClock } from "effect/testing";
+import { type AuthenticateAttempt, Hooks, composePlugins, makePlugin } from "./Hooks.ts";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
 import * as Errors from "./Errors.ts";
 import type { AuthResult, SignInInput } from "./email/EmailPassword.ts";
@@ -20,10 +22,15 @@ import * as Password from "./password/Password.ts";
 import { make, SessionService } from "./SessionService.ts";
 import { SessionStore } from "./SessionStore.ts";
 import { UserStore } from "./UserStore.ts";
-import { type RateLimitEntry, RateLimiter, RateLimitStore } from "./RateLimit.ts";
+import {
+  type RateLimitEntry,
+  RateLimiter,
+  RateLimitStore,
+  type TokenBucketState,
+} from "./RateLimit.ts";
 import { RateLimitPlugin } from "./plugins/RateLimit.ts";
 import type { Session, SessionConfig, User } from "./Types.ts";
-import { memorySessionStore } from "./testing/MemoryStores.ts";
+import { memoryRateLimitStore, memorySessionStore } from "./testing/MemoryStores.ts";
 import type { SessionTouch } from "./SessionStore.ts";
 
 const signIn = (email: string): SignInInput => ({ email, password: "secret" });
@@ -286,6 +293,7 @@ const makeRateLimitStoreLayer = () => {
       Effect.sync(() => {
         MutableHashMap.set(entries, key, entry);
       }),
+    takeToken: memoryRateLimitStore().takeToken,
     increment: (key: string, ttl: number) =>
       // Starts a new window when there is none or it has expired, as the
       // RateLimitStore contract requires.
@@ -469,5 +477,128 @@ describe("Hooks - integration with EmailPasswordService", () => {
 
     // The attribute injected by the beforeSignUp hook reached the persisted user.
     expect(result.user.attributes.enrichedByPlugin).toBe(true);
+  });
+});
+
+/** Fire `attempts` in order, answering `"ok"` or the tag each failed with. */
+const fire = (attempts: ReadonlyArray<AuthenticateAttempt>) =>
+  Effect.gen(function* () {
+    const hooks = yield* Hooks;
+    return yield* Effect.forEach(
+      attempts,
+      (attempt) =>
+        Effect.match(hooks.beforeAuthenticate(attempt), {
+          onSuccess: () => "ok",
+          onFailure: (error) => error._tag,
+        }),
+      { concurrency: 1 },
+    );
+  });
+
+const run = <A, E>(effect: Effect.Effect<A, E, Hooks>, base: Layer.Layer<Hooks> = Hooks.Default) =>
+  Effect.runPromise(effect.pipe(Effect.provide(Layer.merge(base, TestClock.layer()))));
+
+describe("the Hooks base's per-account token buckets", () => {
+  const ada: AuthenticateAttempt = {
+    method: "email-password",
+    identifier: { type: "email", value: "ada@example.com" },
+    userId: "u-ada",
+  };
+
+  const five = ["ok", "ok", "ok", "ok", "ok"];
+
+  it("grants five attempts per account, then one a minute, never a lockout", async () => {
+    const result = await run(
+      Effect.gen(function* () {
+        const burst = yield* fire(Arr.makeBy(7, () => ada));
+        const hooks = yield* Hooks;
+        const refused = yield* Effect.flip(hooks.beforeAuthenticate(ada));
+        yield* TestClock.adjust("1 minute");
+        const later = yield* fire([ada, ada]);
+        return { burst, refused, later };
+      }),
+    );
+    expect(result.burst).toEqual([...five, "RateLimitError", "RateLimitError"]);
+    assert(result.refused._tag === "RateLimitError");
+    expect(Duration.toMillis(result.refused.retryAfter ?? Duration.zero)).toBe(60_000);
+    expect(result.later).toEqual(["ok", "RateLimitError"]);
+  });
+
+  it("shares one bucket across an account's handles, and keeps accounts and kinds apart", async () => {
+    const byUsername: AuthenticateAttempt = {
+      method: "username",
+      identifier: { type: "username", value: "ada" },
+      userId: "u-ada",
+    };
+    const grace: AuthenticateAttempt = { ...ada, userId: "u-grace" };
+    const secondFactor: AuthenticateAttempt = {
+      method: "second-factor",
+      identifier: { type: "user", value: "u-ada" },
+      userId: "u-ada",
+    };
+    const result = await run(
+      fire([ada, ada, ada, byUsername, byUsername, byUsername, grace, secondFactor]),
+    );
+    expect(result).toEqual([...five, "RateLimitError", "ok", "ok"]);
+  });
+
+  it("draws an unknown handle like a known one, and a one-time code per address", async () => {
+    const unknown: AuthenticateAttempt = {
+      method: "email-password",
+      identifier: { type: "email", value: "nobody@example.com" },
+    };
+    // A code names the address; its owner's account does not join the key.
+    const code: AuthenticateAttempt = {
+      method: "email-otp",
+      identifier: { type: "email", value: "ada@example.com" },
+      userId: "u-ada",
+    };
+    const result = await run(
+      Effect.gen(function* () {
+        return {
+          unknown: yield* fire(Arr.makeBy(6, () => unknown)),
+          code: yield* fire(Arr.makeBy(6, () => code)),
+          password: yield* fire([ada]),
+        };
+      }),
+    );
+    expect(result.unknown).toEqual([...five, "RateLimitError"]);
+    expect(result.code).toEqual([...five, "RateLimitError"]);
+    expect(result.password).toEqual(["ok"]);
+  });
+
+  it("never draws a magic link, a passkey or an attempt that names no account", async () => {
+    const result = await run(
+      fire([
+        ...Arr.makeBy(6, (): AuthenticateAttempt => ({ method: "magic-link" })),
+        ...Arr.makeBy(6, (): AuthenticateAttempt => ({
+          method: "passkey",
+          identifier: { type: "user", value: "u-ada" },
+          userId: "u-ada",
+        })),
+        ...Arr.makeBy(6, (): AuthenticateAttempt => ({ method: "second-factor" })),
+      ]),
+    );
+    expect(result).toEqual(Arr.makeBy(18, () => "ok"));
+  });
+
+  it("turns a bucket off with false, and draws nothing from Hooks.Unthrottled", async () => {
+    const configured = await run(fire(Arr.makeBy(7, () => ada)), Hooks.layer({ password: false }));
+    const unthrottled = await run(fire(Arr.makeBy(7, () => ada)), Hooks.Unthrottled);
+    expect(configured).toEqual(Arr.makeBy(7, () => "ok"));
+    expect(unthrottled).toEqual(Arr.makeBy(7, () => "ok"));
+  });
+
+  it("keeps its buckets in the RateLimiter's store with layerRateLimited", async () => {
+    const buckets = MutableHashMap.empty<string, TokenBucketState>();
+    const limiter = RateLimiter.layer().pipe(
+      Layer.provide(Layer.succeed(RateLimitStore, memoryRateLimitStore(undefined, buckets))),
+    );
+    const result = await run(
+      fire(Arr.makeBy(6, () => ada)),
+      Hooks.layerRateLimited().pipe(Layer.provide(limiter)),
+    );
+    expect(result).toEqual([...five, "RateLimitError"]);
+    expect(MutableHashMap.has(buckets, "authenticate:password:user:u-ada")).toBe(true);
   });
 });

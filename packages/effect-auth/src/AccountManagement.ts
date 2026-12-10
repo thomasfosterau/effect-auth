@@ -23,44 +23,26 @@ import * as PlatformCrypto from "./PlatformCrypto.ts";
 import { randomBase64UrlToken } from "./RandomToken.ts";
 import { isImpersonationSession } from "./Types.ts";
 import type * as Types from "./Types.ts";
-import { UserServiceStore } from "./User.ts";
+import { UserServiceStore, userOrNotFound } from "./User.ts";
 import { SessionService } from "./SessionService.ts";
 import { type HookError, Hooks } from "./Hooks.ts";
 import { ensureUserRemovable, purgeUser, userPurgeStores } from "./UserPurge.ts";
 import { normalizeEmail } from "./Normalize.ts";
 import * as Identifier from "./Identifier.ts";
 import { definedKeys } from "./DefinedKeys.ts";
+import { lifetime } from "./Lifetime.ts";
+import { evictionStores, revokePendingGrants } from "./Eviction.ts";
+import * as DeliveryScheduler from "./DeliveryScheduler.ts";
+import type { RateLimitStore } from "./RateLimit.ts";
+import { buildRecipientSendGate } from "./RecipientSendLimit.ts";
 
-/** Which flow a pending token belongs to. */
-export type AccountTokenPurpose = "change-email" | "delete-account";
+import { AccountManagementStore } from "./AccountManagementStore.ts";
 
-/**
- * A pending, single-use account-management token. `newEmail` is only present
- * for `change-email` tokens.
- */
-export interface AccountToken {
-  /** The token's SHA-256 digest, the store key; the raw token is only emailed. */
-  readonly token: string;
-  readonly userId: string;
-  readonly purpose: AccountTokenPurpose;
-  readonly newEmail?: string;
-  readonly createdAt: number;
-  readonly expiresAt: number;
-}
-
-/**
- * Persistence for pending account-management tokens. Implement over your
- * database; keys are the opaque token strings.
- */
-export class AccountManagementStore extends Context.Service<
+export {
+  type AccountToken,
+  type AccountTokenPurpose,
   AccountManagementStore,
-  {
-    readonly create: (token: AccountToken) => Effect.Effect<AccountToken, Errors.AuthError>;
-    readonly get: (token: string) => Effect.Effect<Option.Option<AccountToken>, Errors.AuthError>;
-    readonly delete: (token: string) => Effect.Effect<void, Errors.AuthError>;
-    readonly deleteByUserId: (userId: string) => Effect.Effect<void, Errors.AuthError>;
-  }
->()("@effect-auth/AccountManagementStore") {}
+} from "./AccountManagementStore.ts";
 
 /** Raised when a confirm token is missing, expired, or of the wrong purpose. */
 export class AccountTokenError extends Schema.TaggedError<
@@ -78,7 +60,12 @@ export interface AccountManagementConfig {
   readonly changeEmailExpiresIn?: number;
   /** Lifetime of a delete-account token in ms. Default 1 hour. */
   readonly deleteAccountExpiresIn?: number;
-  /** Deliver the change-email confirmation token to the NEW address. */
+  /**
+   * Deliver the change-email confirmation token to the NEW address. Sent off
+   * the response path (`DeliveryScheduler`), so whether the address is free
+   * never shows in the answer's timing; a failure reaches the
+   * `afterDeliveryFailure` hook, not the caller.
+   */
   readonly sendChangeEmailVerification: (params: {
     readonly user: Types.User;
     readonly newEmail: string;
@@ -114,6 +101,14 @@ export interface AccountManagementConfig {
    * {@link AccountManagementService.requestEmailChange}). Default 5 minutes.
    */
   readonly reauthenticationMaxAge?: number;
+  /**
+   * The per-recipient send cap on change requests: at most `max` for one new
+   * address within `windowMs`, counted through the `RateLimitStore` before
+   * the address is looked up, so a taken address is capped exactly as a free
+   * one. Default 5 an hour; `false` turns it off. A request past it fails
+   * with `RateLimitError`.
+   */
+  readonly recipientSendLimit?: Types.RecipientSendLimit | false;
   /**
    * Optional notice to the OLD address once an email change is confirmed. A
    * confirmation submitted twice concurrently may send this notice twice.
@@ -160,7 +155,7 @@ export interface EmailChangeResult {
 /**
  * Self-service account changes: a verification-gated email change and account deletion, each confirmed by a single-use token.
  *
- * Requires `AccountManagementStore`, `UserServiceStore`, `IdentifierStore` and `SessionService`; account deletion also clears the user-keyed credential stores present where the layer is built. Re-authenticating an email change reads the password through `EmailPasswordStore` and `PasswordHasher` (and `MultiAlgorithmVerifier`) when they are present where the layer is built; without `EmailPasswordStore`, every account re-authenticates by a recent sign-in.
+ * Requires `AccountManagementStore`, `UserServiceStore`, `IdentifierStore`, `SessionService` and `RateLimitStore` (the per-recipient cap on change requests); account deletion also clears the user-keyed credential stores present where the layer is built. Re-authenticating an email change reads the password through `EmailPasswordStore` and `PasswordHasher` (and `MultiAlgorithmVerifier`) when they are present where the layer is built; without `EmailPasswordStore`, every account re-authenticates by a recent sign-in.
  */
 export class AccountManagementService extends Context.Service<
   AccountManagementService,
@@ -179,10 +174,12 @@ export class AccountManagementService extends Context.Service<
      *   the account is enrolled in a second factor, that sign-in passed it.
      *
      * Then it notifies the current address (`sendEmailChangeNotice`), runs
-     * the `beforeClaimEmail` hook (when a `Hooks` layer is present), checks
-     * the new address is free, and issues a token delivered to the new
-     * address. Returns the token (for the caller to decide delivery and
-     * anti-enumeration; the HTTP layer answers `202` either way).
+     * the `beforeClaimEmail` hook (when a `Hooks` layer is present), counts
+     * the request against the new address's send cap (`recipientSendLimit`),
+     * writes a token, and checks the new address is free. A taken address
+     * fails with `EmailInUseError` after the same write, with a token nobody
+     * is sent; a free one has its token sent off the response path. Returns
+     * the token (the HTTP layer answers `202` either way).
      */
     readonly requestEmailChange: (
       userId: string,
@@ -197,11 +194,19 @@ export class AccountManagementService extends Context.Service<
       | Errors.ReauthenticationRequiredError
       | Errors.HashingError
       | Errors.ImpersonationForbiddenError
+      | Errors.RateLimitError
       | HookError
     >;
 
     /**
-     * Confirm an email change by token: replaces the user's email of record
+     * Confirm an email change by token, for `requesterId`, the signed-in user
+     * who asked for it: a token issued to another account fails with
+     * `AccountTokenError` exactly as an unknown one does, and is kept. The
+     * link proves only that someone reads the new address; the requester's
+     * own session is what ties the address to their account, so the holder
+     * of an address can never be made to attach it to someone else's.
+     *
+     * It replaces the user's email of record
      * with the new address, verified, through `IdentifierStore.replace`, then
      * releases any other email the user holds. If the replacement fails (the
      * address was taken meanwhile, or the store failed) the previous address
@@ -216,6 +221,11 @@ export class AccountManagementService extends Context.Service<
      * whose claim finds the address already theirs converges the same way.
      * Either way the new address ends verified.
      *
+     * A confirmed change revokes the user's trusted devices and every pending
+     * grant (reset links, other email-change and deletion tokens, unexchanged
+     * OIDC codes, device grants, one-time tokens), so nothing minted for the
+     * previous address outlives it.
+     *
      * Every identifier store supports it, including one that holds a single
      * email per user (the single-table store in
      * `@thomasfosterau/effect-auth-drizzle`), whose `replace` rewrites that
@@ -223,6 +233,7 @@ export class AccountManagementService extends Context.Service<
      */
     readonly confirmEmailChange: (
       token: string,
+      requesterId: string,
     ) => Effect.Effect<
       EmailChangeResult,
       Errors.AuthError | Errors.UserNotFoundError | AccountTokenError
@@ -290,20 +301,36 @@ const make = (
   | UserServiceStore
   | Identifier.IdentifierStore
   | SessionService
+  | RateLimitStore
   | SecureRandom.SecureRandom
   | Digest.Digest
 > =>
   Effect.gen(function* () {
-    const changeEmailExpiresIn = config.changeEmailExpiresIn ?? 60 * 60 * 1000;
-    const deleteAccountExpiresIn = config.deleteAccountExpiresIn ?? 60 * 60 * 1000;
+    const changeEmailExpiresIn = yield* lifetime(
+      "AccountManagementConfig.changeEmailExpiresIn",
+      60 * 60 * 1000,
+      config.changeEmailExpiresIn,
+    );
+    const deleteAccountExpiresIn = yield* lifetime(
+      "AccountManagementConfig.deleteAccountExpiresIn",
+      60 * 60 * 1000,
+      config.deleteAccountExpiresIn,
+    );
     const revokeSessionsOnEmailChange = config.revokeSessionsOnEmailChange ?? true;
-    const reauthenticationMaxAge = config.reauthenticationMaxAge ?? 5 * 60 * 1000;
+    const reauthenticationMaxAge = yield* lifetime(
+      "AccountManagementConfig.reauthenticationMaxAge",
+      5 * 60 * 1000,
+      config.reauthenticationMaxAge,
+    );
 
     const users = yield* UserServiceStore;
     const identifiers = yield* Identifier.IdentifierStore;
     const store = hashedAccountTokens(yield* AccountManagementStore, yield* tokenHasher);
+    const eviction = yield* evictionStores;
     const sessions = yield* SessionService;
     const crypto = yield* SecureRandom.SecureRandom;
+    const detached = yield* DeliveryScheduler.makeDetachedSend;
+    const recipientSendGate = yield* buildRecipientSendGate(config.recipientSendLimit);
     // Optional, so an app that wires no plugins needs no `Hooks` layer.
     const hooks = yield* Effect.serviceOption(Hooks);
     // Optional: an app without passwords re-authenticates every account by
@@ -315,7 +342,6 @@ const make = (
       : undefined;
     const purgeServices = {
       ...(yield* userPurgeStores),
-      accountTokens: store,
       identifiers: Option.some(identifiers),
       revokeSessions: sessions.invalidateUserSessions,
       deleteUser: users.delete,
@@ -339,6 +365,15 @@ const make = (
         if (verifyPassword === undefined) {
           return yield* new Errors.AuthError({
             message: "A PasswordHasher is required to verify the current password",
+          });
+        }
+        // A guess at the password like any sign-in: the lockout, captcha and
+        // rate-limit plugins see it.
+        if (Option.isSome(hooks)) {
+          yield* hooks.value.beforeAuthenticate({
+            method: "email-password",
+            identifier: { type: "user", value: userId },
+            userId,
           });
         }
         if (!(yield* verifyPassword(proof.currentPassword, passwordHash))) {
@@ -386,15 +421,13 @@ const make = (
           yield* hooks.value.beforeClaimEmail({ email: newEmail, flow: "email-change", userId });
         }
 
-        // Uniqueness: reject if another account already owns the address.
-        const existing = yield* Identifier.lookupIdentifier(identifiers, "email", newEmail);
-        if (Option.exists(existing, (held) => held.userId !== userId)) {
-          return yield* new Errors.EmailInUseError({
-            message: "Email already in use",
-            email: newEmail,
-          });
-        }
+        yield* recipientSendGate("change-email", newEmail);
 
+        // The same writes whether or not the address is taken, and the send
+        // off the response path, so neither the answer nor its timing tells
+        // a taken address from a free one. A taken address's token is never
+        // sent, and its confirmation would fail on the claim.
+        const existing = yield* Identifier.lookupIdentifier(identifiers, "email", newEmail);
         const token = yield* generateToken();
         const now = yield* Clock.currentTimeMillis;
         yield* store.create({
@@ -405,17 +438,35 @@ const make = (
           createdAt: now,
           expiresAt: now + changeEmailExpiresIn,
         });
+        if (Option.exists(existing, (held) => held.userId !== userId)) {
+          return yield* new Errors.EmailInUseError({
+            message: "Email already in use",
+            email: newEmail,
+          });
+        }
 
-        yield* config.sendChangeEmailVerification({ user, newEmail, token });
+        yield* detached(
+          "change-email",
+          config.sendChangeEmailVerification({ user, newEmail, token }),
+        );
 
         return { token, expiresAt: now + changeEmailExpiresIn };
       }),
 
       confirmEmailChange: Effect.fn("AccountManagementService.confirmEmailChange")(function* (
         token: string,
+        requesterId: string,
       ) {
         const foundRecord = yield* store.get(token);
-        if (Option.isNone(foundRecord) || foundRecord.value.purpose !== "change-email") {
+        // Only the account that asked for the change may confirm it: whoever
+        // else follows the link (the new address's holder, a mail scanner)
+        // proves nothing about that account. The token stays, so the
+        // requester can still confirm.
+        if (
+          Option.isNone(foundRecord) ||
+          foundRecord.value.purpose !== "change-email" ||
+          foundRecord.value.userId !== requesterId
+        ) {
           return yield* new AccountTokenError({ message: "Invalid or expired token" });
         }
         const record = foundRecord.value;
@@ -544,13 +595,21 @@ const make = (
           { concurrency: 1, discard: true },
         );
 
-        const updated = yield* users.update({
-          ...user,
-          updatedAt: yield* DateTime.nowAsDate,
-        });
+        // Only `updatedAt` moves: a whole-record write of the user read above
+        // would undo a ban or role change that landed since.
+        const updated = yield* userOrNotFound(user.id)(
+          users.updateProfile(user.id, { updatedAt: yield* DateTime.nowAsDate }),
+        );
 
         // Single-use.
         yield* store.delete(token);
+        // A link, code or trusted device minted for the previous address of
+        // record (a reset link, another change or a deletion token, a device
+        // grant) must not outlive the change.
+        yield* revokePendingGrants(eviction, user.id);
+        if (eviction.trustedDevices !== undefined) {
+          yield* eviction.trustedDevices.deleteByUserId(user.id);
+        }
 
         if (revokeSessionsOnEmailChange) {
           yield* sessions.invalidateUserSessions(user.id);
@@ -652,6 +711,16 @@ const make = (
  *
  * const program = Effect.gen(function* () {
  *   yield* (yield* Auth.User.UserServiceStore).update(ada)
+ *   // Credentials are enrolled only on an account with a verified address.
+ *   yield* (yield* Auth.Identifier.IdentifierStore).create(
+ *     Auth.Identifier.makeIdentifier({
+ *       userId: ada.id,
+ *       type: "email",
+ *       value: "ada@example.com",
+ *       verified: true,
+ *       now: new Date(0),
+ *     }),
+ *   )
  *   const { key } = yield* (yield* Auth.ApiKey.ApiKeyService).create(ada.id)
  *   yield* (yield* Auth.User.UserService).deleteUser(ada.id)
  *   assert.ok(Option.isNone(yield* (yield* Auth.User.UserServiceStore).get(ada.id)))
@@ -684,7 +753,6 @@ export const accountDeletionLayer: Layer.Layer<
     const sessions = yield* SessionService;
     const purgeServices = definedKeys({
       ...(yield* userPurgeStores),
-      accountTokens: Option.getOrUndefined(yield* Effect.serviceOption(AccountManagementStore)),
       identifiers: Option.some(yield* Identifier.IdentifierStore),
       revokeSessions: sessions.invalidateUserSessions,
       deleteUser: users.delete,

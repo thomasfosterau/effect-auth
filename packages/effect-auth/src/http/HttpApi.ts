@@ -476,7 +476,10 @@ export const googleOneTapNoncesGroup = Group.make(
  *
  * - `GET /identifiers`: every identifier the caller holds.
  * - `DELETE /identifiers/:id`: remove one. A foreign or unknown id answers
- *   `404`, and the last identifier on an account cannot be removed (`403`).
+ *   `404`, a session signed in more than five minutes ago `403`
+ *   `REAUTHENTICATION_REQUIRED`, and the last identifier on an account cannot
+ *   be removed (`403`). The removed address or number is told, through the
+ *   `EmailSender` or `SmsSender` in context.
  */
 export const identifiersGroup = Group.make(
   R.Identifier,
@@ -617,6 +620,13 @@ const accountErrors = [
 ];
 
 /**
+ * The errors of an account change guarded by the password or a code, which
+ * the per-endpoint limit and the `beforeAuthenticate` plugins can refuse too:
+ * `429` for a rate limit, `403` for a locked account.
+ */
+const reauthenticatedErrors = [...accountErrors, E.TooManyRequests.wire];
+
+/**
  * `email-changes`: move the account to a new address, proved by a link sent
  * there.
  *
@@ -625,7 +635,9 @@ const accountErrors = [
  *   created in the last few minutes; `403` (`REAUTHENTICATION_REQUIRED`)
  *   without it. Notifies the current address, then answers `202` whether or
  *   not the new address is taken (anti-enumeration).
- * - `POST /email-changes/redemptions`: the link's token; `204`.
+ * - `POST /email-changes/redemptions`: the link's token, from a session of
+ *   the account that asked for the change; `204`. Without a session `401`; a
+ *   token another account asked for is refused as an unknown one (`400`).
  *
  * `404` when account management is not configured.
  */
@@ -694,21 +706,21 @@ export const multiFactorEnrollmentsGroup = Group.make(
   HttpApiEndpoint.post("create", "/multi-factor-enrollments", {
     payload: jsonApiPayload(MultiFactorEnrollmentDocument),
     success: MediaType.asJsonApi(EnrolledDocument, 201),
-    error: accountErrors,
+    error: reauthenticatedErrors,
   })
     .middleware(Middleware.ContentNegotiation)
     .middleware(Middleware.SchemaErrors),
   HttpApiEndpoint.patch("confirm", "/multi-factor-enrollments/current", {
     payload: jsonApiPayload(MultiFactorConfirmationDocument),
     success: MediaType.asJsonApi(Document.DataDocument(R.MultiFactorEnrollment), 200),
-    error: accountErrors,
+    error: reauthenticatedErrors,
   })
     .middleware(Middleware.ContentNegotiation)
     .middleware(Middleware.SchemaErrors),
   HttpApiEndpoint.delete("remove", "/multi-factor-enrollments/current", {
     payload: jsonApiPayload(MultiFactorRemovalDocument),
     success: HttpApiSchema.NoContent,
-    error: accountErrors,
+    error: reauthenticatedErrors,
   })
     .middleware(Middleware.ContentNegotiation)
     .middleware(Middleware.SchemaErrors),
@@ -724,7 +736,7 @@ export const backupCodeSetsGroup = Group.make(
   HttpApiEndpoint.post("create", "/backup-code-sets", {
     payload: jsonApiPayload(BackupCodeSetDocument),
     success: MediaType.asJsonApi(BackupCodesDocument, 201),
-    error: accountErrors,
+    error: reauthenticatedErrors,
   })
     .middleware(Middleware.ContentNegotiation)
     .middleware(Middleware.SchemaErrors),
@@ -1433,7 +1445,9 @@ export const CurrentApiKeyDocument = Document.DataDocument(R.ApiKey, {
  * - `POST /api-keys`: mint one; `201` with the key and, in `meta.key`, the
  *   plaintext key, shown this once. Minting needs an interactive session
  *   (the class the session was issued with, whichever header carries its
- *   token): a machine-issued session, such as the device grant's, gets `403`.
+ *   token) signed in within the last five minutes, else `403`
+ *   (`REAUTHENTICATION_REQUIRED`). A machine-issued session gets `403` unless
+ *   its device grant carries `API_KEY_CREATE_SCOPE`.
  * - `PATCH /api-keys/:id`: change its `name`, `enabled`, `expiresAt`,
  *   `permissions`, `metadata`, `remaining` or `rateLimit`; it needs an
  *   interactive session too (`403`).
@@ -1465,6 +1479,7 @@ export const apiKeysGroup = Group.make(
     payload: boundedPayload(R.ApiKey.updatePayload, {
       name: S.NameInput,
       metadata: S.AttributesInput,
+      permissions: S.PermissionsInput,
     }),
     errors: [...apiKeyErrors, E.Forbidden],
   }),
@@ -1529,10 +1544,26 @@ export const SsoProviderCreateDocument = Schema.Struct({
 export type SsoProviderCreateDocument = typeof SsoProviderCreateDocument.Type;
 
 /**
+ * The body of `PATCH /sso-providers/:id`: the credentials to replace
+ * (`clientSecret` for OIDC, `idpCertificates` for SAML).
+ */
+export const SsoProviderUpdateDocument = Schema.Struct({
+  data: Schema.Struct({
+    type: Schema.Literal("sso-providers"),
+    id: Schema.String,
+    attributes: S.SsoUpdateAttributes,
+  }),
+});
+export type SsoProviderUpdateDocument = typeof SsoProviderUpdateDocument.Type;
+
+/**
  * `sso-providers`: `POST /sso-providers` registers an enterprise SSO
- * connection (OIDC or SAML); `201` with it. Needs the server's admin rule,
- * as `oauth-clients` does (`403` otherwise); a refused registration answers `400`, and `404` means SSO
- * is not enabled.
+ * connection (OIDC or SAML); `201` with it. `PATCH /sso-providers/:id`
+ * rotates its credentials (an OIDC `clientSecret`, a SAML connection's
+ * whole `idpCertificates` set); `200` with it. `DELETE /sso-providers/:id`
+ * removes one, so it signs nobody in again; `204`. All three need the
+ * server's admin rule, as `oauth-clients` does (`403` otherwise); a refused
+ * write and an unknown id answer `400`, and `404` means SSO is not enabled.
  */
 export const ssoProvidersGroup = Group.make(
   R.SsoProvider,
@@ -1540,6 +1571,11 @@ export const ssoProvidersGroup = Group.make(
     payload: SsoProviderCreateDocument,
     errors: resourceErrors,
   }),
+  Endpoint.update(R.SsoProvider, {
+    payload: SsoProviderUpdateDocument,
+    errors: resourceErrors,
+  }),
+  Endpoint.delete(R.SsoProvider, { errors: resourceErrors }),
 );
 
 /**
