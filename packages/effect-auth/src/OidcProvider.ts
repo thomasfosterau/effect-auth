@@ -54,8 +54,8 @@ export class OidcProviderError extends Schema.TaggedError<
 /**
  * Token endpoint failure carrying an RFC 6749 error code
  * (`invalid_request`, `invalid_client`, `invalid_grant`,
- * `unsupported_grant_type`, `invalid_scope`, `server_error`), or RFC 9449's
- * `invalid_dpop_proof`.
+ * `unsupported_grant_type`, `invalid_scope`, `server_error`), RFC 8707's
+ * `invalid_target` or RFC 9449's `invalid_dpop_proof`.
  */
 export class OidcTokenError extends Schema.TaggedError<
   OidcTokenError,
@@ -63,6 +63,17 @@ export class OidcTokenError extends Schema.TaggedError<
 >()("OidcTokenError", {
   error: Schema.String,
   description: Schema.optionalKey(Schema.String),
+}) {}
+
+/**
+ * An {@link OidcProviderConfig} the provider cannot run with, such as a
+ * `resources` entry that is not an absolute URI. The layer build dies with it.
+ */
+export class OidcProviderConfigError extends Schema.TaggedError<
+  OidcProviderConfigError,
+  { readonly brand: unique symbol }
+>()("OidcProviderConfigError", {
+  message: Schema.String,
 }) {}
 
 /**
@@ -172,6 +183,8 @@ export interface OidcAuthorizationCode {
   readonly codeChallenge?: string;
   readonly codeChallengeMethod?: "S256";
   readonly nonce?: string;
+  /** The RFC 8707 `resource` the authorization request named. */
+  readonly resource?: string;
   /** Epoch milliseconds. */
   readonly expiresAt: number;
   readonly createdAt: number;
@@ -243,6 +256,12 @@ export interface OidcToken {
    * that key.
    */
   readonly jkt?: string;
+  /**
+   * RFC 8707: the one protected resource the token is for. A token carrying
+   * one is accepted only by that resource ({@link OidcProviderService}'s
+   * `verifyAccessToken`), never at userinfo.
+   */
+  readonly audience?: string;
 }
 
 /** Store for issued access and refresh tokens. */
@@ -535,6 +554,8 @@ export interface OidcAuthorizeRequest {
   readonly nonce?: string;
   /** `"consent"` forces the consent screen even when previously granted. */
   readonly prompt?: string;
+  /** RFC 8707: the protected resource the tokens are for, one of `config.resources`. */
+  readonly resource?: string;
 }
 
 /**
@@ -570,6 +591,8 @@ export interface OidcTokenRequest {
   readonly scope?: string;
   /** The request's RFC 9449 `DPoP` header: a proof binding the tokens to its key. */
   readonly dpopProof?: string;
+  /** RFC 8707: the protected resource the access token is for. */
+  readonly resource?: string;
 }
 
 /**
@@ -630,6 +653,27 @@ export interface OidcTokenPresentation {
   readonly scheme: "Bearer" | "DPoP";
   /** The request's `DPoP` header. */
   readonly dpopProof?: string;
+}
+
+/** What a protected resource learns of an access token it accepted. */
+export interface OidcAccessTokenInfo {
+  readonly userId: string;
+  readonly clientId: string;
+  readonly scopes: readonly string[];
+  /** The resource the token is for (RFC 8707). */
+  readonly audience: string;
+  /** Epoch milliseconds. */
+  readonly expiresAt: number;
+}
+
+/** The request a protected resource is answering, for {@link OidcProviderService}'s `verifyAccessToken`. */
+export interface OidcResourceRequest {
+  /** The resource the request is for: one of `config.resources`. */
+  readonly resource: string;
+  /** The request's method and URL, which a DPoP proof must name (RFC 9449 §4.3). */
+  readonly method: string;
+  readonly url: string;
+  readonly presentation?: OidcTokenPresentation;
 }
 
 /**
@@ -718,6 +762,15 @@ export interface OidcProviderConfig {
    * RFC 7592 management endpoints). Omit to keep `POST /register` unmounted.
    */
   readonly dynamicRegistration?: OidcDynamicRegistrationConfig;
+  /**
+   * The protected resources (RFC 8707) a client may ask an access token for
+   * with `resource`, each an absolute URI without a fragment, such as an MCP
+   * server's URL. A token asked for one is audience-restricted to it: the
+   * resource checks it with `verifyAccessToken`, and userinfo refuses it. A
+   * `resource` not listed is refused with `invalid_target`. Omitted, the
+   * parameter is ignored and every token is for userinfo alone.
+   */
+  readonly resources?: readonly string[];
 }
 
 /**
@@ -860,6 +913,18 @@ export class OidcProviderService extends Context.Service<
       presentation?: OidcTokenPresentation,
     ) => Effect.Effect<Types.JsonObject, OidcProviderError | AuthError>;
 
+    /**
+     * Check an access token at the protected resource it was issued for (RFC
+     * 8707): it must be unexpired, restricted to `request.resource`, presented
+     * as it is bound (RFC 9449, a proof naming `request.method` and
+     * `request.url`), and its client and user still active. A token for
+     * another resource, or for none, is refused.
+     */
+    readonly verifyAccessToken: (
+      accessToken: string,
+      request: OidcResourceRequest,
+    ) => Effect.Effect<OidcAccessTokenInfo, OidcProviderError | AuthError>;
+
     /** The OpenID Provider Metadata document (OIDC Discovery). */
     readonly getMetadata: () => Types.JsonObject;
 
@@ -900,6 +965,15 @@ const buildRedirect = (base: string, params: Record<string, string | undefined>)
   });
   return url.toString();
 };
+
+/** RFC 8707 §2: a resource indicator is an absolute URI without a fragment. */
+const isResourceUri = (uri: string): boolean =>
+  URL.canParse(uri) && !uri.includes("#") && new URL(uri).protocol !== "";
+
+const invalidTarget = (description: string) =>
+  new OidcTokenError({ error: "invalid_target", description });
+
+const invalidToken = () => new OidcProviderError({ message: "Invalid or expired access token" });
 
 const parseScopes = (scope: string | undefined): readonly string[] =>
   (scope ?? "").split(" ").filter(Str.isNonEmpty);
@@ -1080,6 +1154,17 @@ export const make = (
     /** Constant-time equality of two strings via their SHA-256 digests. */
     const secretEquals = (a: string, b: string): Effect.Effect<boolean> =>
       Effect.zipWith(hashSecret(a), hashSecret(b), constantTimeHashEqual);
+    const resources = config.resources ?? [];
+    const badResource = Arr.findFirst(resources, (uri) => !isResourceUri(uri));
+    if (Option.isSome(badResource)) {
+      return yield* Effect.die(
+        new OidcProviderConfigError({
+          message: `OidcProviderConfig.resources must hold absolute URIs without a fragment: ${badResource.value}`,
+        }),
+      );
+    }
+    /** Whether `resource` names a configured protected resource. */
+    const knownResource = (resource: string) => resources.includes(resource);
     const codeExpiresIn = yield* lifetime(
       "OidcProviderConfig.codeExpiresIn",
       10 * 60 * 1000,
@@ -1304,6 +1389,8 @@ export const make = (
       readonly jkt: Option.Option<string>;
       /** Bind the refresh token to `jkt` too: a public client's (RFC 9449 §5). */
       readonly bindRefreshToken: boolean;
+      /** The protected resource the tokens are for (RFC 8707). */
+      readonly audience: Option.Option<string>;
     }) =>
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
@@ -1356,6 +1443,7 @@ export const make = (
           createdAt: now,
           familyId,
           ...(Option.isSome(grant.jkt) && { jkt: grant.jkt.value }),
+          ...(Option.isSome(grant.audience) && { audience: grant.audience.value }),
         });
 
         let refreshToken: string | undefined;
@@ -1374,6 +1462,7 @@ export const make = (
             familyId,
             absoluteExpiresAt,
             ...(grant.bindRefreshToken && Option.isSome(grant.jkt) && { jkt: grant.jkt.value }),
+            ...(Option.isSome(grant.audience) && { audience: grant.audience.value }),
           });
         }
 
@@ -1440,6 +1529,7 @@ export const make = (
       record: OidcToken,
       accessToken: string,
       presentation: OidcTokenPresentation,
+      request: { readonly method: string; readonly url: string },
     ): Effect.Effect<Option.Option<string>, AuthError> =>
       Effect.gen(function* () {
         if (presentation.scheme === "Bearer") {
@@ -1454,8 +1544,8 @@ export const make = (
           return Option.some("Missing DPoP proof");
         }
         const spent = yield* spendProof(replayStore.value, presentation.dpopProof, {
-          method: "GET",
-          url: userinfoEndpoint,
+          method: request.method,
+          url: request.url,
           accessToken,
         });
         if ("failure" in spent) return Option.some(spent.failure);
@@ -1463,6 +1553,63 @@ export const make = (
           ? Option.none()
           : Option.some("DPoP proof is signed by another key than the token is bound to");
       });
+
+    /**
+     * The record and user of an access token presented for `audience` (`None`:
+     * userinfo, which takes only tokens restricted to no resource), or why it
+     * is refused. A disabled or deleted client's tokens, and a user's who is
+     * gone, banned or deactivated, answer as an invalid token.
+     */
+    const acceptAccessToken = (
+      accessToken: string,
+      audience: Option.Option<string>,
+      presentation: OidcTokenPresentation,
+      request: { readonly method: string; readonly url: string },
+    ) =>
+      Effect.gen(function* () {
+        const found = yield* tokenStore.get(yield* hashSecret(accessToken));
+        if (
+          Option.isNone(found) ||
+          found.value.kind !== "access" ||
+          (yield* Clock.currentTimeMillis) > found.value.expiresAt
+        ) {
+          return yield* invalidToken();
+        }
+        const record = found.value;
+        if (record.audience !== Option.getOrUndefined(audience)) {
+          return yield* new OidcProviderError({
+            message: "The access token is for another resource",
+          });
+        }
+        const refusal = yield* presentationFailure(record, accessToken, presentation, request);
+        if (Option.isSome(refusal)) {
+          return yield* new OidcProviderError({ message: refusal.value });
+        }
+        const user = (yield* clientActive(record.clientId))
+          ? yield* activeUser(record.userId)
+          : Option.none();
+        if (Option.isNone(user)) return yield* invalidToken();
+        return { record, user: user.value };
+      });
+
+    /**
+     * The audience a token request's tokens get (RFC 8707 §2.2): the
+     * `resource` it names, which must be configured and, where the grant
+     * already named one, the same; else the grant's own. Without configured
+     * resources the parameter is ignored.
+     */
+    const grantAudience = (
+      requested: string | undefined,
+      granted: string | undefined,
+    ): Effect.Effect<Option.Option<string>, OidcTokenError> => {
+      if (Arr.isReadonlyArrayEmpty(resources)) return Effect.succeedNone;
+      if (requested === undefined) return Effect.succeed(Option.fromUndefinedOr(granted));
+      if (!knownResource(requested)) return Effect.fail(invalidTarget("Unknown resource"));
+      if (granted !== undefined && granted !== requested) {
+        return Effect.fail(invalidTarget("The grant is for another resource"));
+      }
+      return Effect.succeedSome(requested);
+    };
 
     /** The client's key for an assertion's header, from its `jwks` or its `jwks_uri`. */
     const assertionKey = (client: OidcClient, header: Types.JsonObject) => {
@@ -2036,6 +2183,14 @@ export const make = (
               return errorRedirect("unsupported_response_type");
             }
 
+            // RFC 8707 §2: a resource the server does not know is refused.
+            if (
+              !Arr.isReadonlyArrayEmpty(resources) &&
+              request.resource !== undefined &&
+              !knownResource(request.resource)
+            ) {
+              return errorRedirect("invalid_target");
+            }
             const scopes = parseScopes(request.scope);
             if (!scopes.includes("openid") || scopes.some((s) => !allowedScopes.includes(s))) {
               return errorRedirect("invalid_scope");
@@ -2069,6 +2224,8 @@ export const make = (
                 codeChallengeMethod: "S256" as const,
               }),
               ...(request.nonce !== undefined && { nonce: request.nonce }),
+              ...(!Arr.isReadonlyArrayEmpty(resources) &&
+                request.resource !== undefined && { resource: request.resource }),
             };
 
             // Consent: skipped for trusted/first-party clients, or when a prior
@@ -2226,6 +2383,8 @@ export const make = (
               return yield* new OidcTokenError({ error: "invalid_grant" });
             }
             const record = foundRecord.value;
+            // Checked before the spend, so a wrong resource leaves the code.
+            const audience = yield* grantAudience(request.resource, record.resource);
             // The family this code's tokens join, recorded before the spend so
             // that a replay which finds the code gone always finds it.
             const familyId = yield* randomToken();
@@ -2297,6 +2456,7 @@ export const make = (
               ...(record.nonce !== undefined && { nonce: record.nonce }),
               jkt,
               bindRefreshToken,
+              audience,
             });
             // A replay of this code arrived meanwhile and revoked the family;
             // these tokens belong to it too.
@@ -2332,6 +2492,7 @@ export const make = (
             if (record.jkt !== undefined && !Option.contains(jkt, record.jkt)) {
               return yield* invalidDpopProof("The refresh token is bound to another DPoP key");
             }
+            const audience = yield* grantAudience(request.resource, record.audience);
 
             // Carry the family lineage and absolute lifetime through all rotations.
             const familyId = record.familyId ?? (yield* randomToken());
@@ -2394,6 +2555,7 @@ export const make = (
               absoluteExpiresAt,
               jkt,
               bindRefreshToken,
+              audience,
             });
             // A concurrent refresh with the same token lost the race and
             // revoked the family; these tokens belong to it too.
@@ -2435,30 +2597,37 @@ export const make = (
       userinfo: Effect.fn("OidcProviderService.userinfo")(
         (accessToken: string, presentation: OidcTokenPresentation = { scheme: "Bearer" }) =>
           Effect.gen(function* () {
-            const foundRecord = yield* tokenStore.get(yield* hashSecret(accessToken));
-            if (
-              Option.isNone(foundRecord) ||
-              foundRecord.value.kind !== "access" ||
-              (yield* Clock.currentTimeMillis) > foundRecord.value.expiresAt
-            ) {
-              return yield* new OidcProviderError({ message: "Invalid or expired access token" });
-            }
-            const record = foundRecord.value;
-            const refusal = yield* presentationFailure(record, accessToken, presentation);
-            if (Option.isSome(refusal)) {
-              return yield* new OidcProviderError({ message: refusal.value });
-            }
-            // A disabled or deleted client's tokens, and a user's who is gone,
-            // banned or deactivated, answer as an invalid token.
-            const user = (yield* clientActive(record.clientId))
-              ? yield* activeUser(record.userId)
-              : Option.none();
-            if (Option.isNone(user)) {
-              return yield* new OidcProviderError({ message: "Invalid or expired access token" });
-            }
-            return yield* claimsFor(user.value, record.scopes);
+            const { record, user } = yield* acceptAccessToken(
+              accessToken,
+              Option.none(),
+              presentation,
+              { method: "GET", url: userinfoEndpoint },
+            );
+            return yield* claimsFor(user, record.scopes);
           }).pipe(Effect.withSpan(Obs.spanNames.oidcUserinfo)),
       ),
+
+      verifyAccessToken: Effect.fn("OidcProviderService.verifyAccessToken")(function* (
+        accessToken: string,
+        request: OidcResourceRequest,
+      ) {
+        if (!knownResource(request.resource)) {
+          return yield* new OidcProviderError({ message: "Unknown resource" });
+        }
+        const { record } = yield* acceptAccessToken(
+          accessToken,
+          Option.some(request.resource),
+          request.presentation ?? { scheme: "Bearer" },
+          request,
+        );
+        return {
+          userId: record.userId,
+          clientId: record.clientId,
+          scopes: record.scopes,
+          audience: request.resource,
+          expiresAt: record.expiresAt,
+        } satisfies OidcAccessTokenInfo;
+      }),
 
       getMetadata: () => ({
         ...authorizationServerMetadata(),

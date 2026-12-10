@@ -1799,6 +1799,8 @@ export const authGroup = HttpApiGroup.make("auth").add(
       code_challenge_method: Schema.optional(Schema.String),
       nonce: Schema.optional(Schema.String),
       prompt: Schema.optional(Schema.String),
+      // RFC 8707: one protected resource per request.
+      resource: Schema.optional(Schema.String),
     },
     success: HttpApiSchema.NoContent,
     error: [S.NotFoundError, S.BadRequestError, S.ForbiddenError, S.InternalError],
