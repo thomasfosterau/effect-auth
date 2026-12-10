@@ -114,6 +114,8 @@ export * as CloudflareAccess from "./CloudflareAccess.ts";
 export * as OutboundHttp from "./OutboundHttp.ts";
 /** Anonymous (guest) sign-in. */
 export * as Anonymous from "./Anonymous.ts";
+/** A tamper-evident audit trail: a hash-chained, checkpointed, append-only log. */
+export * as AuditLog from "./AuditLog.ts";
 /** Administration: users, roles, bans, sessions and impersonation. */
 export * as Admin from "./Admin.ts";
 /** Organizations: members, invitations, teams, roles and domains. */

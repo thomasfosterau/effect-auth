@@ -327,6 +327,22 @@ export const schemaStatements: readonly string[] = [
   )`,
   // `PendingMultiFactorStore.deleteByUserId`, which each new challenge runs.
   `CREATE INDEX IF NOT EXISTS auth_pending_multi_factor_user_idx ON auth_pending_multi_factor (user_id)`,
+  `CREATE TABLE IF NOT EXISTS auth_audit_records (
+    sequence BIGINT PRIMARY KEY,
+    occurred_at BIGINT NOT NULL,
+    event TEXT NOT NULL,
+    level TEXT NOT NULL,
+    fields TEXT NOT NULL,
+    previous_digest TEXT NOT NULL,
+    digest TEXT NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS auth_audit_checkpoints (
+    sequence BIGINT PRIMARY KEY,
+    digest TEXT NOT NULL,
+    signed_at BIGINT NOT NULL,
+    key_id TEXT NOT NULL,
+    signature TEXT NOT NULL
+  )`,
 ];
 
 const CREATE_TABLE = /create\s+table\s+if\s+not\s+exists\s+(\w+)/i;
