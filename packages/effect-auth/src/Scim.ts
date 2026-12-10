@@ -53,6 +53,8 @@ import { isScimDeactivated, SCIM_DEACTIVATED_ATTRIBUTE } from "./UserStanding.ts
 import type * as Types from "./Types.ts";
 import { isEmailAddress, normalizeEmail } from "./Normalize.ts";
 import { definedKeys } from "./DefinedKeys.ts";
+import { EmailPasswordStore } from "./email/EmailPassword.ts";
+import { type FirstProofServices, firstProofServices, proveAddress } from "./FirstProof.ts";
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -352,6 +354,8 @@ export interface ScimConfig {
  * SCIM 2.0 provisioning: per-organization bearer connections, and Users and Groups mapped onto users, identifiers and organization teams.
  *
  * Requires `ScimConnectionStore`, `ScimUserStore`, `OrganizationStore`, `IdentifierStore` and `SessionService`.
+ * With an `EmailPasswordStore` in its context, `createUser` adopts an
+ * unverified sign-up on one of the organization's verified domains.
  */
 export class ScimService extends Context.Service<
   ScimService,
@@ -404,7 +408,12 @@ export class ScimService extends Context.Service<
      *
      * A `userName` (or additional email) already claimed by another account
      * fails with `409 uniqueness`, which is what tells the IdP to reconcile
-     * against the existing user instead of retrying.
+     * against the existing user instead of retrying. The exception is a
+     * `userName` whose only holder signed up and never verified it: with an
+     * `EmailPasswordStore` provided, that account is adopted through the
+     * address's first proof (password, other credentials and sessions
+     * removed, address verified), then given the IdP's profile, the
+     * provisioning stamp and the membership, as if created here.
      */
     readonly createUser: (
       connection: ScimConnection,
@@ -727,6 +736,13 @@ const toUserResource = (
   };
 };
 
+/** An unverified sign-up SCIM may adopt, with the services its first proof writes through. */
+interface Adoptee {
+  readonly identifier: Identifier.Identifier;
+  readonly user: Types.User;
+  readonly proof: FirstProofServices;
+}
+
 export const make = (
   config: ScimConfig = {},
 ): Effect.Effect<
@@ -754,6 +770,17 @@ export const make = (
     const crypto = yield* SecureRandom.SecureRandom;
     // Without domain claims an organization manages only the users it created.
     const domainStore = Option.getOrUndefined(yield* Effect.serviceOption(OrganizationDomainStore));
+    // Adopting an unverified sign-up clears its password, so it needs the
+    // password store; without one such an address stays a `409`.
+    const firstProof = yield* Effect.serviceOption(EmailPasswordStore).pipe(
+      Effect.flatMap(
+        Option.match({
+          onNone: () => Effect.succeedNone,
+          onSome: (passwords) =>
+            Effect.asSome(firstProofServices({ identifiers, passwords, sessions })),
+        }),
+      ),
+    );
 
     const randomId = (): Effect.Effect<string> => crypto.uuidV4();
 
@@ -922,6 +949,87 @@ export const make = (
           IdentifierRefusedError: (error) => Effect.fail(conflict(error.message)),
         }),
       );
+
+    /**
+     * The account a SCIM `userName` may adopt: one whose email identifier for
+     * it is unverified, so whoever signed up with it never proved it, while
+     * the organization proved the domain. `None` when nothing holds the
+     * address, the holder verified it, or there is no password store to
+     * clear the account through.
+     */
+    const adoptableHolder = (found: Option.Option<Identifier.Identifier>) =>
+      Effect.gen(function* () {
+        if (Option.isNone(firstProof) || Option.isNone(found) || found.value.verified) {
+          return Option.none<Adoptee>();
+        }
+        const identifier = found.value;
+        const proof = firstProof.value;
+        return Option.map(yield* users.get(identifier.userId), (user): Adoptee => ({
+          identifier,
+          user,
+          proof,
+        }));
+      });
+
+    /** The user's membership of the connection's organization, created when missing, as a SCIM `User`. */
+    const provisionedMember = (
+      connection: ScimConnection,
+      user: Types.User,
+      domains: ReadonlyArray<string>,
+    ) =>
+      Effect.gen(function* () {
+        const existingMember = yield* orgs.getMember(connection.organizationId, user.id);
+        const member: Member = Option.isSome(existingMember)
+          ? existingMember.value
+          : yield* orgs.createMember({
+              id: yield* randomId(),
+              organizationId: connection.organizationId,
+              userId: user.id,
+              role: yield* provisioningRole(connection.organizationId),
+              status: "active",
+              createdAt: yield* Clock.currentTimeMillis,
+            });
+        return yield* readUserResource({ user, member, domains, managed: true });
+      });
+
+    /**
+     * Take over an unverified sign-up for an address on a verified domain:
+     * the address's first proof (`proveAddress`: password and other
+     * credentials cleared, sessions revoked), then the IdP's profile and the
+     * organization's stamp, as if SCIM had created the account.
+     */
+    const adoptUser = (
+      connection: ScimConnection,
+      input: ScimUserInput,
+      adoption: Adoptee & {
+        readonly extras: ReadonlyArray<string>;
+        readonly ownExtras: ReadonlyArray<Identifier.Identifier>;
+        readonly attributes: Types.Attributes;
+        readonly domains: ReadonlyArray<string>;
+      },
+    ) =>
+      Effect.gen(function* () {
+        const { user: holder, identifier, proof } = adoption;
+        yield* proveAddress(proof, identifier);
+        const verifiedAt = yield* DateTime.nowAsDate;
+        yield* Effect.forEach(
+          adoption.ownExtras.filter((own) => !own.verified),
+          (own) => identifiers.setVerified(own.id, verifiedAt),
+          { concurrency: 1, discard: true },
+        );
+        yield* Effect.forEach(adoption.extras, (email) => claimEmail(holder.id, email), {
+          concurrency: 1,
+          discard: true,
+        });
+        if (input.displayName !== undefined) {
+          yield* written(
+            holder.id,
+            users.updateProfile(holder.id, { name: input.displayName, updatedAt: verifiedAt }),
+          );
+        }
+        const user = yield* writeAttributes(holder, { set: adoption.attributes });
+        return yield* provisionedMember(connection, user, adoption.domains);
+      });
 
     /** Set the keys of `set` and drop those of `remove`, leaving every other key as stored. */
     const writeAttributes = (
@@ -1410,11 +1518,22 @@ export const make = (
           concurrency: 1,
           discard: true,
         });
-        const taken = yield* Effect.findFirst([userName, ...extras], (email) =>
-          Effect.map(Identifier.lookupIdentifier(identifiers, "email", email), Option.isSome),
+        const held = yield* Effect.forEach(
+          [userName, ...extras],
+          (email) => Identifier.lookupIdentifier(identifiers, "email", email),
+          { concurrency: 1 },
         );
-        if (Option.isSome(taken)) {
-          return yield* conflict(`The email "${taken.value}" is already in use`);
+        const adoptee = yield* adoptableHolder(held[0] ?? Option.none());
+        const holderId = Option.map(adoptee, ({ user }) => user.id);
+        // An address the adopted account holds is its own; any other holder
+        // is someone else, whom only the IdP can reconcile.
+        const takenIndex = held.findIndex(
+          (found) => Option.isSome(found) && !Option.contains(holderId, found.value.userId),
+        );
+        if (takenIndex !== -1) {
+          return yield* conflict(
+            `The email "${[userName, ...extras][takenIndex]}" is already in use`,
+          );
         }
 
         const attributes: Types.Attributes = {
@@ -1427,6 +1546,16 @@ export const make = (
           ...(input.externalId !== undefined && { [SCIM_EXTERNAL_ID_ATTRIBUTE]: input.externalId }),
           ...(input.active === false && { [SCIM_DEACTIVATED_ATTRIBUTE]: true }),
         };
+
+        if (Option.isSome(adoptee)) {
+          return yield* adoptUser(connection, input, {
+            ...adoptee.value,
+            extras: extras.filter((_, index) => Option.isNone(held[index + 1] ?? Option.none())),
+            ownExtras: Arr.getSomes(held.slice(1)),
+            attributes,
+            domains,
+          });
+        }
 
         // `userName` is the user's primary address, created with the user;
         // the IdP is the system of record for its users' addresses.
@@ -1450,19 +1579,7 @@ export const make = (
           discard: true,
         });
 
-        const existingMember = yield* orgs.getMember(connection.organizationId, user.id);
-        const member: Member = Option.isSome(existingMember)
-          ? existingMember.value
-          : yield* orgs.createMember({
-              id: yield* randomId(),
-              organizationId: connection.organizationId,
-              userId: user.id,
-              role: yield* provisioningRole(connection.organizationId),
-              status: "active",
-              createdAt: yield* Clock.currentTimeMillis,
-            });
-
-        return yield* readUserResource({ user, member, domains, managed: true });
+        return yield* provisionedMember(connection, user, domains);
       }),
 
       getUser: Effect.fn("ScimService.getUser")(function* (
