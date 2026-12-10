@@ -16,11 +16,17 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { Digest } from "effect/crypto";
 import * as PlatformCrypto from "../PlatformCrypto.ts";
-import { base64UrlDecode, ChallengeStore, CredentialStore } from "./WebAuthn.ts";
+import {
+  applyCredentialUse,
+  base64UrlDecode,
+  ChallengeStore,
+  CredentialStore,
+} from "./WebAuthn.ts";
 import * as WebAuthn from "./WebAuthn.ts";
 import type {
   WebAuthnChallenge,
   WebAuthnCredential,
+  WebAuthnCredentialUse,
   WebAuthnConfig,
   WebAuthnUser,
   RegistrationResponse,
@@ -56,6 +62,14 @@ const mockChallengeStore = {
       const key = Buffer.from(challenge).toString("hex");
       MutableHashMap.remove(mockChallengeStore.challenges, key);
     }),
+
+  consume: (challenge: Uint8Array) =>
+    Effect.sync(() => {
+      const key = Buffer.from(challenge).toString("hex");
+      const found = MutableHashMap.get(mockChallengeStore.challenges, key);
+      MutableHashMap.remove(mockChallengeStore.challenges, key);
+      return found;
+    }),
 };
 
 const mockCredentialStore = {
@@ -78,6 +92,16 @@ const mockCredentialStore = {
       MutableHashMap.set(mockCredentialStore.credentials, credential.id, credential);
       return credential;
     }),
+
+  recordAuthentication: (credentialId: string, use: WebAuthnCredentialUse) =>
+    Effect.sync(() =>
+      Option.flatMap(MutableHashMap.get(mockCredentialStore.credentials, credentialId), (stored) =>
+        Option.map(applyCredentialUse(stored, use), (updated) => {
+          MutableHashMap.set(mockCredentialStore.credentials, credentialId, updated);
+          return updated;
+        }),
+      ),
+    ),
 
   delete: (credentialId: string) =>
     Effect.sync(() => {
@@ -1502,6 +1526,112 @@ describe("WebAuthn backup flags and AAGUID", () => {
     const changed = await signIn(privateKey, credentialId, UP | UV | BE, 2);
     assert(Result.isFailure(changed));
     expect(changed.failure.message).toBe("Backup eligibility changed for this credential");
+  });
+});
+
+describe("WebAuthn spends each challenge and counter once", () => {
+  beforeEach(() => {
+    MutableHashMap.clear(mockChallengeStore.challenges);
+    MutableHashMap.clear(mockCredentialStore.credentials);
+  });
+
+  /**
+   * The shared stores with reads that yield, as a database round trip does:
+   * every concurrent request reads the challenge and the credential before
+   * any of them writes.
+   */
+  const yieldingDependencies = Context.merge(
+    dependencies,
+    Context.merge(
+      Context.make(ChallengeStore, {
+        ...mockChallengeStore,
+        get: (challenge) => Effect.tap(mockChallengeStore.get(challenge), () => Effect.yieldNow),
+      }),
+      Context.make(CredentialStore, {
+        ...mockCredentialStore,
+        get: (id) => Effect.tap(mockCredentialStore.get(id), () => Effect.yieldNow),
+        getByCredentialId: (id) =>
+          Effect.tap(mockCredentialStore.getByCredentialId(id), () => Effect.yieldNow),
+      }),
+    ),
+  );
+
+  const raceSignIns = (
+    privateKey: CryptoKey,
+    credentialId: Uint8Array,
+    signIns: number,
+    sharedChallenge: boolean,
+  ) =>
+    Effect.runPromise(
+      Effect.provide(
+        Effect.gen(function* () {
+          const service = yield* WebAuthn.make(config);
+          const shared = yield* service.generateAuthenticationChallenge();
+          const attempts = yield* Effect.forEach(
+            Arr.range(1, signIns),
+            () =>
+              Effect.gen(function* () {
+                const { challenge } = sharedChallenge
+                  ? shared
+                  : yield* service.generateAuthenticationChallenge();
+                const response = yield* assertion(privateKey, credentialId, challenge);
+                return { challenge, response };
+              }),
+            { concurrency: 1 },
+          );
+          return yield* Effect.forEach(
+            attempts,
+            ({ challenge, response }) =>
+              Effect.result(service.verifyAuthentication(challenge, response)),
+            { concurrency: "unbounded" },
+          );
+        }),
+        yieldingDependencies,
+      ),
+    );
+
+  it("signs in exactly one of concurrent requests presenting one assertion", async () => {
+    const { privateKey, credentialId } = await register(UP | UV | AT);
+    const results = await raceSignIns(privateKey, credentialId, 5, true);
+    expect(results.filter(Result.isSuccess)).toHaveLength(1);
+    expect(
+      Arr.filterMap(results, (result) =>
+        Result.isFailure(result) ? Result.succeed(result.failure._tag) : Result.failVoid,
+      ),
+    ).toEqual(Arr.makeBy(4, () => "ChallengeNotFoundError"));
+  });
+
+  it("signs in exactly one of concurrent assertions reporting one counter", async () => {
+    // A cloned authenticator: two challenges, one counter value.
+    const { privateKey, credentialId, registration } = await register(UP | UV | AT);
+    const results = await raceSignIns(privateKey, credentialId, 2, false);
+    expect(results.filter(Result.isSuccess)).toHaveLength(1);
+    const failure = results.find(Result.isFailure);
+    assert(failure !== undefined);
+    assert.instanceOf(failure.failure, WebAuthnVerificationError);
+    expect(failure.failure.message).toBe("Invalid counter value (possible cloned authenticator)");
+    expect(
+      Option.getOrNull(
+        MutableHashMap.get(mockCredentialStore.credentials, registration.credential.id),
+      ),
+    ).toMatchObject({ counter: 1 });
+  });
+
+  it("spends the challenge of a failed verification", async () => {
+    const { privateKey, credentialId } = await register(UP | UV | AT);
+    const [failed, retried] = await withService((service) =>
+      Effect.gen(function* () {
+        const login = yield* service.generateAuthenticationChallenge();
+        const response = yield* assertion(privateKey, credentialId, login.challenge);
+        const tampered = { ...response, signature: new Uint8Array(response.signature.length) };
+        return [
+          yield* Effect.result(service.verifyAuthentication(login.challenge, tampered)),
+          yield* Effect.result(service.verifyAuthentication(login.challenge, response)),
+        ] as const;
+      }),
+    );
+    expect(Result.isFailure(failed)).toBe(true);
+    expect(Result.isFailure(retried) && retried.failure._tag).toBe("ChallengeNotFoundError");
   });
 });
 

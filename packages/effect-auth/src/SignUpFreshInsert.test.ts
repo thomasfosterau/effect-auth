@@ -169,6 +169,12 @@ const memoryOtpStore = <R extends { readonly purpose: string; readonly attempts:
       Effect.sync(() => MutableHashMap.get(records, key(address, purpose))),
     delete: (address: string, purpose: string) =>
       Effect.sync(() => void MutableHashMap.remove(records, key(address, purpose))),
+    consume: (address: string, purpose: string) =>
+      Effect.sync(() => {
+        const found = MutableHashMap.get(records, key(address, purpose));
+        MutableHashMap.remove(records, key(address, purpose));
+        return found;
+      }),
     incrementAttempts: (address: string, purpose: string) =>
       Effect.sync(() => {
         const record = Option.getOrUndefined(MutableHashMap.get(records, key(address, purpose)));
@@ -378,12 +384,12 @@ const cases: ReadonlyArray<Case> = [
         Layer.succeed(GoogleOneTap.GoogleOneTapNonceStore)({
           create: (nonce, expiresAt) =>
             Effect.sync(() => void MutableHashMap.set(nonces, nonce, expiresAt)),
-          get: (nonce) =>
+          consume: (nonce) =>
             Effect.sync(() => {
-              const expiresAt = Option.getOrUndefined(MutableHashMap.get(nonces, nonce));
-              return Option.fromNullishOr(expiresAt === undefined ? null : { expiresAt });
+              const found = MutableHashMap.get(nonces, nonce);
+              MutableHashMap.remove(nonces, nonce);
+              return Option.map(found, (expiresAt) => ({ expiresAt }));
             }),
-          delete: (nonce) => Effect.sync(() => void MutableHashMap.remove(nonces, nonce)),
         }),
         Layer.succeed(OAuthUserStore)(oauthUserStore(world)),
       );

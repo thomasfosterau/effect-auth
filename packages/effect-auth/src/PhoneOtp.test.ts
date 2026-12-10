@@ -101,6 +101,13 @@ const phoneOtpStore: typeof PhoneOtpStore.Service = {
       storeOps.push("delete");
       MutableHashMap.remove(records, key(phone, purpose));
     }),
+  consume: (phone, purpose) =>
+    Effect.sync(() => {
+      storeOps.push("consume");
+      const found = MutableHashMap.get(records, key(phone, purpose));
+      MutableHashMap.remove(records, key(phone, purpose));
+      return found;
+    }),
   incrementAttempts: (phone, purpose) =>
     Effect.sync(() => {
       storeOps.push("incrementAttempts");

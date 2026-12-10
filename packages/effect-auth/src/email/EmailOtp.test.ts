@@ -188,6 +188,14 @@ const emailOtpStore = {
       MutableHashMap.remove(otpRecords, recordKey(email, purpose));
     }),
 
+  consume: (email: string, purpose: EmailOtpPurpose) =>
+    Effect.sync(() => {
+      storeOps.push("consume");
+      const found = MutableHashMap.get(otpRecords, recordKey(email, purpose));
+      MutableHashMap.remove(otpRecords, recordKey(email, purpose));
+      return found;
+    }),
+
   incrementAttempts: (email: string, purpose: EmailOtpPurpose) =>
     Effect.gen(function* () {
       storeOps.push("incrementAttempts");
@@ -695,6 +703,38 @@ describe("EmailOtpService", () => {
     assert(Result.isFailure(result));
     expect(result.failure._tag).toBe("EmailOtpError");
     expect(MutableHashMap.size(sessions)).toBe(1);
+  });
+
+  it("accepts one of concurrent submissions of the right code", async () => {
+    const testContext = await makeTestContext();
+    // Reads that yield, as a database round trip does: every request reads
+    // the code before any of them spends it.
+    const slowStore: typeof EmailOtpStore.Service = {
+      ...emailOtpStore,
+      get: (email, purpose) => Effect.tap(emailOtpStore.get(email, purpose), () => Effect.yieldNow),
+    };
+
+    const outcomes = await Effect.runPromise(
+      Effect.provide(
+        Effect.gen(function* () {
+          const service = yield* EmailOtp.make({
+            sendVerificationOtp: recordingSend,
+            maxAttempts: 5,
+          }).pipe(Effect.provideService(EmailOtpStore, slowStore));
+          yield* service.send("race@example.com", "email-verification");
+          const otp = recorded(sentOtps).otp;
+          return yield* Effect.forEach(
+            [otp, otp, otp],
+            (code) => Effect.result(service.check("race@example.com", code, "email-verification")),
+            { concurrency: "unbounded" },
+          );
+        }),
+        testContext,
+      ).pipe(Effect.provide(TestHooks)),
+    );
+
+    expect(outcomes.filter(Result.isSuccess)).toHaveLength(1);
+    expect(MutableHashMap.size(otpRecords)).toBe(0);
   });
 
   it("should reject expired OTPs and delete the record", async () => {

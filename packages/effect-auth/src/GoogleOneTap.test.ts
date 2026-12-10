@@ -7,6 +7,7 @@ import * as Layer from "effect/Layer";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as P from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { testJwsKeyPair, testSignJws } from "./testing/TestJws.ts";
@@ -116,10 +117,11 @@ const makeMemoryNonceStore = (): typeof GoogleOneTapNonceStore.Service => {
       Effect.sync(() => {
         MutableHashMap.set(store, nonce, { expiresAt });
       }),
-    get: (nonce) => Effect.sync(() => MutableHashMap.get(store, nonce)),
-    delete: (nonce) =>
+    consume: (nonce) =>
       Effect.sync(() => {
+        const found = MutableHashMap.get(store, nonce);
         MutableHashMap.remove(store, nonce);
+        return found;
       }),
   };
 };
@@ -213,8 +215,14 @@ describe("GoogleOneTapService", () => {
     await Effect.runPromise(
       Effect.all(
         [
-          nonceStore.create(nonce1, DateTime.toEpochMillis(DateTime.nowUnsafe()) + 60_000),
-          nonceStore.create(nonce2, DateTime.toEpochMillis(DateTime.nowUnsafe()) + 60_000),
+          nonceStore.create(
+            hashNonce(nonce1),
+            DateTime.toEpochMillis(DateTime.nowUnsafe()) + 60_000,
+          ),
+          nonceStore.create(
+            hashNonce(nonce2),
+            DateTime.toEpochMillis(DateTime.nowUnsafe()) + 60_000,
+          ),
         ],
         { concurrency: 1 },
       ),
@@ -260,7 +268,10 @@ describe("GoogleOneTapService", () => {
     const challenged: Array<string> = [];
     const signIn = (nonce: string, gate: Layer.Layer<SecondFactorGate>) =>
       Effect.gen(function* () {
-        yield* nonceStore.create(nonce, DateTime.toEpochMillis(DateTime.nowUnsafe()) + 60_000);
+        yield* nonceStore.create(
+          hashNonce(nonce),
+          DateTime.toEpochMillis(DateTime.nowUnsafe()) + 60_000,
+        );
         return yield* service.signIn(
           signCredential(validClaims({ nonce: hashNonce(nonce) })),
           nonce,
@@ -291,7 +302,7 @@ describe("GoogleOneTapService", () => {
     const service = await runPromiseHttp(Effect.provide(GoogleOneTap.make(config), layer));
     const nonce = "test-nonce-bare-iss";
     await Effect.runPromise(
-      nonceStore.create(nonce, DateTime.toEpochMillis(DateTime.nowUnsafe()) + 60_000),
+      nonceStore.create(hashNonce(nonce), DateTime.toEpochMillis(DateTime.nowUnsafe()) + 60_000),
     );
     const result = await withJwks(() =>
       Effect.runPromise(
@@ -317,7 +328,7 @@ describe("GoogleOneTapService", () => {
     await Arr.reduce(nonces, Promise.resolve(), async (previous, n) => {
       await previous;
       await Effect.runPromise(
-        nonceStore.create(n, DateTime.toEpochMillis(DateTime.nowUnsafe()) + 60_000),
+        nonceStore.create(hashNonce(n), DateTime.toEpochMillis(DateTime.nowUnsafe()) + 60_000),
       );
     });
 
@@ -353,7 +364,7 @@ describe("GoogleOneTapService", () => {
       await previous;
       // Re-create nonce if already consumed by a previous failure
       await Effect.runPromise(
-        nonceStore.create(nonce, DateTime.toEpochMillis(DateTime.nowUnsafe()) + 60_000),
+        nonceStore.create(hashNonce(nonce), DateTime.toEpochMillis(DateTime.nowUnsafe()) + 60_000),
       );
       const err = await withJwks(() =>
         Effect.runPromise(
@@ -410,7 +421,7 @@ describe("GoogleOneTapService", () => {
     );
     const nonce = "squat-nonce";
     await Effect.runPromise(
-      nonceStore.create(nonce, DateTime.toEpochMillis(DateTime.nowUnsafe()) + 60_000),
+      nonceStore.create(hashNonce(nonce), DateTime.toEpochMillis(DateTime.nowUnsafe()) + 60_000),
     );
     const result = await withJwks(() =>
       Effect.runPromise(
@@ -433,7 +444,7 @@ describe("GoogleOneTapService", () => {
     const service = await runPromiseHttp(Effect.provide(GoogleOneTap.make(config), layer));
     const nonce = "replay-nonce";
     await Effect.runPromise(
-      nonceStore.create(nonce, DateTime.toEpochMillis(DateTime.nowUnsafe()) + 60_000),
+      nonceStore.create(hashNonce(nonce), DateTime.toEpochMillis(DateTime.nowUnsafe()) + 60_000),
     );
 
     const credential = signCredential(validClaims({ nonce: hashNonce(nonce) }));
@@ -449,6 +460,37 @@ describe("GoogleOneTapService", () => {
     );
     assert.instanceOf(err, GoogleOneTapError);
     expect(err.message).toMatch(/unknown|already.used/i);
+  });
+
+  it("signs in one of concurrent requests presenting one credential and nonce", async () => {
+    const { layer, nonceStore } = makeStores();
+    const service = await runPromiseHttp(Effect.provide(GoogleOneTap.make(config), layer));
+    const nonce = "racing-nonce";
+    await Effect.runPromise(
+      nonceStore.create(hashNonce(nonce), DateTime.toEpochMillis(DateTime.nowUnsafe()) + 60_000),
+    );
+    const credential = signCredential(validClaims({ nonce: hashNonce(nonce) }));
+
+    const results = await withJwks(() =>
+      Effect.runPromise(
+        Effect.all(
+          [
+            Effect.result(service.signIn(credential, nonce)),
+            Effect.result(service.signIn(credential, nonce)),
+          ],
+          { concurrency: "unbounded" },
+        ).pipe(Effect.provide(layer)),
+      ),
+    );
+    expect(results.filter(Result.isSuccess)).toHaveLength(1);
+  });
+
+  it("stores a nonce under its digest, never the raw value", async () => {
+    const { layer, nonceStore } = makeStores();
+    const service = await runPromiseHttp(Effect.provide(GoogleOneTap.make(config), layer));
+    const nonce = await Effect.runPromise(service.createNonce.pipe(Effect.provide(layer)));
+    expect(Option.isNone(await Effect.runPromise(nonceStore.consume(nonce)))).toBe(true);
+    expect(Option.isSome(await Effect.runPromise(nonceStore.consume(hashNonce(nonce))))).toBe(true);
   });
 
   it("rejects a nonce that was never issued", async () => {
@@ -470,7 +512,7 @@ describe("GoogleOneTapService", () => {
     const nonce = "expired-nonce";
     // Create with a timestamp that is already in the past
     await Effect.runPromise(
-      nonceStore.create(nonce, DateTime.toEpochMillis(DateTime.nowUnsafe()) - 1),
+      nonceStore.create(hashNonce(nonce), DateTime.toEpochMillis(DateTime.nowUnsafe()) - 1),
     );
     const credential = signCredential(validClaims({ nonce: hashNonce(nonce) }));
 
@@ -486,7 +528,7 @@ describe("GoogleOneTapService", () => {
     const service = await runPromiseHttp(Effect.provide(GoogleOneTap.make(config), layer));
     const nonce = "correct-nonce";
     await Effect.runPromise(
-      nonceStore.create(nonce, DateTime.toEpochMillis(DateTime.nowUnsafe()) + 60_000),
+      nonceStore.create(hashNonce(nonce), DateTime.toEpochMillis(DateTime.nowUnsafe()) + 60_000),
     );
 
     // Token signed with a different nonce hash
