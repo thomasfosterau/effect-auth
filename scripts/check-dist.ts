@@ -344,6 +344,17 @@ check("protectedField drops the key for a non-admin", !("email" in (await encode
 check("protectedField passes an absent value through", !("email" in (await encode(bob, { id: "u-1" }))));
 check("protectedField decodes for an admin", Result.isSuccess(await decode(alice, full)));
 check("protectedField rejects a non-admin write", Result.isFailure(await decode(bob, full)));
+
+// ML-DSA passkeys (effect/crypto's Signature.mlDsa*, effect 4.2.0), where the runtime has them.
+const offered = await Effect.runPromise(
+  Auth.MultiFactor.offeredCoseAlgorithms({}).pipe(Effect.provide(Auth.PlatformCrypto.layer)),
+);
+const mlDsaRuntime = typeof globalThis.crypto?.subtle !== "undefined" &&
+  (await globalThis.crypto.subtle.generateKey({ name: "ML-DSA-65" }, false, ["sign", "verify"]).then(() => true, () => false));
+check(
+  "WebAuthn offers ML-DSA first exactly where the runtime has it",
+  offered.at(-1) === -8 && (offered[0] === -49) === mlDsaRuntime,
+);
 `;
 
 /**

@@ -14,7 +14,8 @@ import { authenticateGate } from "../testing/AuthenticateGate.ts";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { Digest } from "effect/crypto";
+import { Digest, Signature } from "effect/crypto";
+import * as Cipher from "../Cipher.ts";
 import * as PlatformCrypto from "../PlatformCrypto.ts";
 import {
   applyCredentialUse,
@@ -160,6 +161,11 @@ const dependenciesWith = (hooks: typeof Hooks.Service) =>
   );
 
 const dependencies = dependenciesWith(hooksOf(Hooks.Default));
+
+/** ML-DSA needs Node 24.7 or later; on an older runtime its cases are skipped. */
+const mlDsaAvailable = await Effect.runPromise(
+  PlatformCrypto.provide(Cipher.supportsMlDsa("ML-DSA-65")),
+);
 
 describe("WebAuthn Service", () => {
   beforeEach(() => {
@@ -428,13 +434,15 @@ describe("WebAuthn Service", () => {
     );
   });
 
-  it("advertises ES256, RS256, and EdDSA in the registration challenge", async () => {
+  it("advertises ML-DSA ahead of ES256, RS256 and EdDSA in the registration challenge", async () => {
     await Effect.runPromise(
       Effect.provide(
         Effect.gen(function* () {
           const service = yield* WebAuthn.make({ ...config, residentKey: "required" });
           const result = yield* service.generateRegistrationChallenge(testUser);
-          expect(result.pubKeyCredParams.map((p) => p.alg)).toEqual([-7, -257, -8]);
+          expect(result.pubKeyCredParams.map((p) => p.alg)).toEqual(
+            mlDsaAvailable ? [-49, -48, -50, -7, -257, -8] : [-7, -257, -8],
+          );
           expect(result.authenticatorSelection).toEqual({
             residentKey: "required",
             requireResidentKey: true,
@@ -663,19 +671,27 @@ const concatBytes = (...arrays: Uint8Array[]): Uint8Array => {
   return out;
 };
 
-type Alg = -7 | -257 | -8;
+type MlDsaAlg = -48 | -49 | -50;
+type Alg = -7 | -257 | -8 | MlDsaAlg;
+
+const ML_DSA_NAMES = { [-48]: "ML-DSA-44", [-49]: "ML-DSA-65", [-50]: "ML-DSA-87" } as const;
+const ML_DSA_PUBLIC_KEY_BYTES = { [-48]: 1312, [-49]: 1952, [-50]: 2592 } as const;
+
+const isMlDsa = (alg: Alg): alg is MlDsaAlg => alg === -48 || alg === -49 || alg === -50;
 
 const keyGenParams = (alg: Alg) =>
-  alg === -7
-    ? { name: "ECDSA", namedCurve: "P-256" }
-    : alg === -257
-      ? {
-          name: "RSASSA-PKCS1-v1_5",
-          modulusLength: 2048,
-          publicExponent: new Uint8Array([1, 0, 1]),
-          hash: "SHA-256",
-        }
-      : { name: "Ed25519" };
+  isMlDsa(alg)
+    ? { name: ML_DSA_NAMES[alg] }
+    : alg === -7
+      ? { name: "ECDSA", namedCurve: "P-256" }
+      : alg === -257
+        ? {
+            name: "RSASSA-PKCS1-v1_5",
+            modulusLength: 2048,
+            publicExponent: new Uint8Array([1, 0, 1]),
+            hash: "SHA-256",
+          }
+        : { name: "Ed25519" };
 
 // The public JWK members each key type exports.
 const Ec2Jwk = Schema.Struct({ x: Schema.String, y: Schema.String });
@@ -701,6 +717,19 @@ const buildKey = async (
   assert("privateKey" in keyPair, `${alg} generates a key pair`);
   const { publicKey, privateKey } = keyPair;
 
+  if (isMlDsa(alg)) {
+    // The SPKI of an ML-DSA key ends with the raw FIPS 204 public key.
+    const spki = new Uint8Array(await globalThis.crypto.subtle.exportKey("spki", publicKey));
+    const pub = spki.slice(-ML_DSA_PUBLIC_KEY_BYTES[alg]);
+    return {
+      privateKey,
+      cose: cborMap([
+        [cborUint(1), cborUint(7)],
+        [cborUint(3), cborNegInt(algorithmLabel)],
+        [cborNegInt(-1), cborBytes(pub)],
+      ]),
+    };
+  }
   if (alg === -7) {
     const jwk = Schema.decodeUnknownSync(Ec2Jwk)(
       await globalThis.crypto.subtle.exportKey("jwk", publicKey),
@@ -881,9 +910,15 @@ const signAssertion = async (
     new Uint8Array(clientData),
   );
   const message = concatBytes(authenticatorData, new Uint8Array(clientDataHash));
-  // ES256/RS256 hash with SHA-256; Ed25519 hashes internally.
+  // ES256/RS256 hash with SHA-256; Ed25519 and ML-DSA hash internally.
   const signature = await globalThis.crypto.subtle.sign(
-    alg === -8 ? "Ed25519" : alg === -7 ? { name: "ECDSA", hash: "SHA-256" } : "RSASSA-PKCS1-v1_5",
+    isMlDsa(alg)
+      ? ML_DSA_NAMES[alg]
+      : alg === -8
+        ? "Ed25519"
+        : alg === -7
+          ? { name: "ECDSA", hash: "SHA-256" }
+          : "RSASSA-PKCS1-v1_5",
     privateKey,
     new Uint8Array(message),
   );
@@ -895,6 +930,13 @@ describe.each<{ name: string; alg: Alg }>([
   { name: "ES256", alg: -7 },
   { name: "RS256", alg: -257 },
   { name: "EdDSA", alg: -8 },
+  ...(mlDsaAvailable
+    ? ([
+        { name: "ML-DSA-44", alg: -48 },
+        { name: "ML-DSA-65", alg: -49 },
+        { name: "ML-DSA-87", alg: -50 },
+      ] as const)
+    : []),
 ])("WebAuthn $name round trip", ({ alg }) => {
   beforeEach(() => {
     MutableHashMap.clear(mockChallengeStore.challenges);
@@ -1078,6 +1120,28 @@ describe.each<{ name: string; alg: Alg }>([
   });
 });
 
+/** Register `cose` under `make(serviceConfig)` and return the refusal. */
+const refusedRegistration = async (cose: number[], serviceConfig: WebAuthnConfig) => {
+  const credentialId = globalThis.crypto.getRandomValues(new Uint8Array(20));
+  const attestationObj = await attestationObject(cose, credentialId);
+  return Effect.runPromise(
+    Effect.provide(
+      Effect.gen(function* () {
+        const service = yield* WebAuthn.make(serviceConfig);
+        const reg = yield* service.generateRegistrationChallenge(testUser);
+        return yield* Effect.flip(
+          service.verifyRegistration(testUser.id, reg.challenge, {
+            credentialId,
+            attestationObject: attestationObj,
+            clientDataJSON: clientDataJSON("webauthn.create", reg.challenge),
+          }),
+        );
+      }),
+      dependencies,
+    ),
+  );
+};
+
 describe("WebAuthn algorithm support", () => {
   beforeEach(() => {
     MutableHashMap.clear(mockChallengeStore.challenges);
@@ -1110,6 +1174,53 @@ describe("WebAuthn algorithm support", () => {
     expect(err.message).toContain("Unsupported algorithm: -35");
     expect(MutableHashMap.size(mockCredentialStore.credentials)).toBe(0);
   });
+
+  it.skipIf(!mlDsaAvailable)(
+    "offers and accepts only the classical algorithms when postQuantum is off",
+    async () => {
+      const offered = await Effect.runPromise(
+        Effect.provide(
+          Effect.map(
+            Effect.flatMap(WebAuthn.make({ ...config, postQuantum: false }), (service) =>
+              service.generateRegistrationChallenge(testUser),
+            ),
+            (challenge) => challenge.pubKeyCredParams.map((p) => p.alg),
+          ),
+          dependencies,
+        ),
+      );
+      expect(offered).toEqual([-7, -257, -8]);
+      const { cose } = await buildKey(-49);
+      const err = await refusedRegistration(cose, { ...config, postQuantum: false });
+      assert.instanceOf(err, WebAuthnVerificationError);
+      expect(err.message).toContain("Unsupported algorithm: -49");
+      expect(MutableHashMap.size(mockCredentialStore.credentials)).toBe(0);
+    },
+  );
+
+  it("offers only the classical algorithms on a runtime that cannot verify ML-DSA", async () => {
+    const signer = Context.get(PlatformCrypto.context(), Signature.Signature);
+    const offered = await Effect.runPromise(
+      WebAuthn.offeredCoseAlgorithms({}).pipe(
+        Effect.provideService(Signature.Signature, {
+          ...signer,
+          verify: () => Effect.succeed(false),
+        }),
+      ),
+    );
+    expect(offered).toEqual([-7, -257, -8]);
+  });
+
+  it.skipIf(!mlDsaAvailable)(
+    "refuses an ML-DSA key whose size does not match its algorithm",
+    async () => {
+      // An ML-DSA-44 public key (1312 bytes) labelled ML-DSA-65 (1952 bytes).
+      const { cose } = await buildKey(-48, -49);
+      const err = await refusedRegistration(cose, config);
+      assert.instanceOf(err, WebAuthnVerificationError);
+      expect(MutableHashMap.size(mockCredentialStore.credentials)).toBe(0);
+    },
+  );
 
   it("rejects a registration whose attestation object is not valid CBOR", async () => {
     const err = await Effect.runPromise(
