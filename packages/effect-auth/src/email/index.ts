@@ -24,6 +24,8 @@ export {
   SecondFactorExemptMethods,
   type SignInMethod,
   exemptFromSecondFactor,
+  type SecondFactorCheck,
+  resolveSecondFactorCheck,
   secondFactorChallenge,
   type SessionOrChallenge,
   type AuthResult,

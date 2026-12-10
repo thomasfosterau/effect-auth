@@ -17,7 +17,7 @@ import {
   answeredByStandIn,
   EmailPasswordService,
   EmailPasswordStore,
-  secondFactorChallenge,
+  resolveSecondFactorCheck,
   type AuthResult,
 } from "./email/EmailPassword.ts";
 import * as Identifier from "./Identifier.ts";
@@ -172,6 +172,7 @@ const make = (
     const emailPasswordStore = yield* EmailPasswordStore;
     const passwordHasher = yield* PasswordHasher;
     const sessionManager = yield* SessionService;
+    const checkSecondFactor = yield* resolveSecondFactorCheck;
     const hooks = yield* Hooks;
 
     // Cached decoy hash — computed on first signIn call so that unknown-username
@@ -312,7 +313,7 @@ const make = (
         }
 
         // Same second-factor seam as email/password sign-in.
-        const secondFactor = yield* secondFactorChallenge(user, "username");
+        const secondFactor = yield* checkSecondFactor(user, "username");
         if (secondFactor !== undefined) {
           return yield* hooks.afterSignIn({
             user,

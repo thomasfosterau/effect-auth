@@ -22,6 +22,7 @@ import * as PlatformCrypto from "./PlatformCrypto.ts";
 import { SessionService } from "./SessionService.ts";
 import {
   EmailPasswordStore,
+  resolveSecondFactorCheck,
   sessionOrChallenge,
   type SessionOrChallenge,
 } from "./email/EmailPassword.ts";
@@ -181,6 +182,7 @@ export const make = (
     const identifiers = yield* IdentifierStore;
     const users = yield* UserStore;
     const sessionManager = yield* SessionService;
+    const checkSecondFactor = yield* resolveSecondFactorCheck;
     const passwords = yield* EmailPasswordStore;
     const firstProof = yield* firstProofServices({
       identifiers,
@@ -262,7 +264,12 @@ export const make = (
           () => new GoogleOneTapError({ message: "This email is already in use" }),
         );
 
-        const issued = yield* sessionOrChallenge(sessionManager, user, "google-one-tap");
+        const issued = yield* sessionOrChallenge(
+          sessionManager,
+          checkSecondFactor,
+          user,
+          "google-one-tap",
+        );
         return { user, ...issued, isNewUser, claims } satisfies GoogleOneTapSignInResult;
       }),
     };

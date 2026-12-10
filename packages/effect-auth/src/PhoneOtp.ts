@@ -13,7 +13,11 @@ import * as Option from "effect/Option";
 import * as Arr from "effect/Array";
 import { Digest, Mac, SecureRandom } from "effect/crypto";
 import * as Errors from "./Errors.ts";
-import { sessionOrChallenge, type SessionOrChallenge } from "./email/EmailPassword.ts";
+import {
+  resolveSecondFactorCheck,
+  sessionOrChallenge,
+  type SessionOrChallenge,
+} from "./email/EmailPassword.ts";
 import * as Identifier from "./Identifier.ts";
 import {
   createUserWithIdentifier,
@@ -360,6 +364,7 @@ export const make = (
     const identifiers = yield* Identifier.IdentifierStore;
     const users = yield* UserStore;
     const sessionManager = yield* SessionService;
+    const checkSecondFactor = yield* resolveSecondFactorCheck;
     const hooks = yield* Hooks;
     const crypto = yield* SecureRandom.SecureRandom;
     const hashCode = yield* RootSecret.pepperHasher;
@@ -511,6 +516,7 @@ export const make = (
 
         const issued = yield* sessionOrChallenge(
           sessionManager,
+          checkSecondFactor,
           user,
           "phone-otp",
           options?.sessionAttributes,

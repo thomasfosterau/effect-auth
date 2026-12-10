@@ -56,6 +56,7 @@ import { type OAuthAccount, OAuthAccountStore } from "./OAuthAccount.ts";
 export { type OAuthAccount, OAuthAccountStore } from "./OAuthAccount.ts";
 import {
   EmailPasswordStore,
+  resolveSecondFactorCheck,
   sessionOrChallenge,
   type SessionOrChallenge,
 } from "../email/EmailPassword.ts";
@@ -1324,6 +1325,7 @@ export const make = (
     const requireVerifiedAccount = yield* verifiedAccountGate;
     const coreUsers = yield* UserStore;
     const sessionManager = yield* SessionService;
+    const checkSecondFactor = yield* resolveSecondFactorCheck;
     const passwords = yield* EmailPasswordStore;
     const firstProof = yield* firstProofServices({
       identifiers,
@@ -1703,7 +1705,12 @@ export const make = (
               yield* accountStore.update(yield* encryptAccount(updatedAccount));
 
               const user = yield* userStore.getUser(updatedAccount.userId);
-              const issued = yield* sessionOrChallenge(sessionManager, user, "oauth");
+              const issued = yield* sessionOrChallenge(
+                sessionManager,
+                checkSecondFactor,
+                user,
+                "oauth",
+              );
 
               return {
                 user,
@@ -1744,7 +1751,12 @@ export const make = (
             };
             yield* createAccount(yield* encryptAccount(account));
 
-            const issued = yield* sessionOrChallenge(sessionManager, user, "oauth");
+            const issued = yield* sessionOrChallenge(
+              sessionManager,
+              checkSecondFactor,
+              user,
+              "oauth",
+            );
 
             return {
               user,

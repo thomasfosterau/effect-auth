@@ -26,6 +26,7 @@ import { constantTimeHashEqual } from "./TokenHash.ts";
 import { IdentifierStore, findIdentifierOwner } from "./Identifier.ts";
 import {
   EmailPasswordStore,
+  resolveSecondFactorCheck,
   sessionOrChallenge,
   type SessionOrChallenge,
 } from "./email/EmailPassword.ts";
@@ -517,6 +518,7 @@ export const make = (
     const identifiers = yield* IdentifierStore;
     const users = yield* UserStore;
     const sessionManager = yield* SessionService;
+    const checkSecondFactor = yield* resolveSecondFactorCheck;
     const passwords = yield* EmailPasswordStore;
     const firstProof = yield* firstProofServices({
       identifiers,
@@ -789,7 +791,7 @@ export const make = (
         ),
       );
 
-      const issued = yield* sessionOrChallenge(sessionManager, user, "sso");
+      const issued = yield* sessionOrChallenge(sessionManager, checkSecondFactor, user, "sso");
       return { user, ...issued, isNewUser, provider } satisfies SsoSignInResult;
     });
 
