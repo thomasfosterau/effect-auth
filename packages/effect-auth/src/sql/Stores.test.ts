@@ -2308,6 +2308,7 @@ const storeContract = (engine: StoreEngine): void => {
     const suites: ReadonlyArray<Testing.ConformanceSuite<SqlError.SqlError, StoreServices>> = [
       Testing.sessionStoreConformance({ seedUser }),
       Testing.userStoreConformance({ seedUser }),
+      Testing.userServiceStoreConformance({ seedUser }),
       Testing.identifierStoreConformance({ seedUser }),
       Testing.apiKeyStoreConformance({ seedUser }),
       Testing.challengeStoreConformance(),

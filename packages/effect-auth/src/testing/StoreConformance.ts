@@ -68,6 +68,7 @@ import {
 import { SessionStore } from "../SessionStore.ts";
 import { type TrustedDeviceRecord, TrustedDeviceStore } from "../TrustedDevice.ts";
 import type * as Types from "../Types.ts";
+import { UserServiceStore } from "../User.ts";
 import { UserStore } from "../UserStore.ts";
 
 /**
@@ -515,6 +516,121 @@ export const userStoreConformance = <E = never, R = never>(
         }),
     },
   ]);
+
+// ---------------------------------------------------------------------------
+// UserServiceStore
+// ---------------------------------------------------------------------------
+
+/**
+ * The `UserServiceStore` contract's targeted writes: `updateProfile` leaves
+ * the attribute bag as stored, `updateAttributes` writes only the keys it
+ * names, concurrent attribute writes to one user all land, and both answer
+ * `None` for an unknown id. `seedUser` writes the user as the app's own
+ * writer would.
+ *
+ * @since 0.13.0
+ * @category suites
+ */
+export const userServiceStoreConformance = <E = never, R = never>(
+  options: UserStoreConformanceOptions<E, R>,
+): ConformanceSuite<E, R | UserServiceStore> => {
+  const seeded = (attributes: Types.Attributes) =>
+    Effect.gen(function* () {
+      const user: Types.User = {
+        id: uuid(),
+        name: "Ada",
+        image: "https://example.test/ada.png",
+        createdAt: at(),
+        updatedAt: at(),
+        attributes,
+      };
+      yield* options.seedUser(user);
+      return user;
+    });
+  return suite<E, R, UserServiceStore>("UserServiceStore", undefined, [
+    {
+      name: "updateProfile writes the named fields and leaves the attribute bag as stored",
+      run: () =>
+        Effect.gen(function* () {
+          const store = yield* UserServiceStore;
+          const user = yield* seeded({ role: "member" });
+          // Another writer changes the bag after this caller's read.
+          yield* store.updateAttributes(user.id, { set: { banned: true }, updatedAt: at(500) });
+          const answered = yield* store.updateProfile(user.id, {
+            name: "Ada Lovelace",
+            updatedAt: at(1000),
+          });
+          const expected: Types.User = {
+            ...user,
+            name: "Ada Lovelace",
+            updatedAt: at(1000),
+            attributes: { role: "member", banned: true },
+          };
+          yield* expectEqual("updateProfile", answered, Option.some(expected));
+          yield* expectEqual("get", yield* store.get(user.id), Option.some(expected));
+        }),
+    },
+    {
+      name: "updateAttributes removes and sets only the keys it names",
+      run: () =>
+        Effect.gen(function* () {
+          const store = yield* UserServiceStore;
+          const user = yield* seeded({ role: "member", banned: true, banReason: "spam", kept: 1 });
+          const answered = yield* store.updateAttributes(user.id, {
+            remove: ["banned", "banReason", "absent"],
+            set: { banned: false, role: "admin" },
+            updatedAt: at(1000),
+          });
+          const expected: Types.User = {
+            ...user,
+            updatedAt: at(1000),
+            attributes: { role: "admin", banned: false, kept: 1 },
+          };
+          yield* expectEqual("updateAttributes", answered, Option.some(expected));
+          yield* expectEqual("get", yield* store.get(user.id), Option.some(expected));
+        }),
+    },
+    {
+      name: "concurrent updateAttributes calls on one user all land",
+      run: () =>
+        Effect.gen(function* () {
+          const store = yield* UserServiceStore;
+          const user = yield* seeded({ role: "member" });
+          const keys = Arr.makeBy(8, (i) => `key${i}`);
+          yield* Effect.forEach(
+            keys,
+            (key, i) => store.updateAttributes(user.id, { set: { [key]: i }, updatedAt: at(i) }),
+            { concurrency: "unbounded", discard: true },
+          );
+          const stored = yield* store.get(user.id);
+          yield* expectEqual(
+            "attributes after concurrent writes",
+            Option.map(stored, (found) => found.attributes),
+            Option.some({ role: "member", ...R.fromEntries(keys.map((key, i) => [key, i])) }),
+          );
+        }),
+    },
+    {
+      name: "updateProfile and updateAttributes of an unknown id are None",
+      run: () =>
+        Effect.gen(function* () {
+          const store = yield* UserServiceStore;
+          const id = uuid();
+          yield* expectEqual(
+            "updateProfile",
+            yield* store.updateProfile(id, { name: "Nobody", updatedAt: at() }),
+            null,
+          );
+          yield* expectEqual(
+            "updateAttributes",
+            yield* store.updateAttributes(id, { set: { banned: true }, updatedAt: at() }),
+            null,
+          );
+          yield* expectEqual("get", yield* store.get(id), null);
+        }),
+    },
+  ]);
+};
 
 // ---------------------------------------------------------------------------
 // IdentifierStore

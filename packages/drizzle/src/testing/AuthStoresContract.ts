@@ -23,7 +23,8 @@ import type {
   RateLimitSchema,
   TokenSchema,
 } from "../Columns.ts";
-import type { DrizzleDatabase } from "../Database.ts";
+import { DrizzleDatabase } from "../Database.ts";
+import { resolveSchema, writeValues } from "../Columns.ts";
 import * as DeviceAuthorizationStore from "../DeviceAuthorizationStore.ts";
 import * as EmailPasswordStore from "../EmailPasswordStore.ts";
 import * as IdentifierStore from "../IdentifierStore.ts";
@@ -34,7 +35,7 @@ import * as SessionStore from "../SessionStore.ts";
 import * as TokenStore from "../TokenStore.ts";
 import * as UserServiceStore from "../UserServiceStore.ts";
 import * as UserStore from "../UserStore.ts";
-import { presentKeys } from "../internal.ts";
+import { presentKeys, queryRunner } from "../internal.ts";
 import { conformance } from "./Conformance.ts";
 
 /** The store key a service computes for `token`: its SHA-256 hex digest. */
@@ -49,9 +50,16 @@ class PurgeRateLimits extends Context.Service<
   (options?: RateLimitStore.PurgeExpiredOptions) => Effect.Effect<void, Auth.Errors.AuthError>
 >()("@thomasfosterau/effect-auth-drizzle/testing/AuthStoresContract/PurgeRateLimits") {}
 
+/** Write a user row as the application's own user writer would. */
+class SeedUser extends Context.Service<
+  SeedUser,
+  (user: Auth.Types.User) => Effect.Effect<void, Auth.Errors.AuthError>
+>()("@thomasfosterau/effect-auth-drizzle/testing/AuthStoresContract/SeedUser") {}
+
 /** Every store the suite exercises. */
 export type AuthStores =
   | PurgeRateLimits
+  | SeedUser
   | Auth.ApiKey.ApiKeyStore
   | Auth.DeviceAuthorization.DeviceAuthorizationStore
   | Auth.Email.EmailPasswordStore
@@ -95,6 +103,29 @@ export const authStoresLayer = (
     IdentifierStore.layer(tables),
     OrganizationStore.layer(tables),
     OrganizationStore.domainLayer(tables),
+    Layer.effect(
+      SeedUser,
+      Effect.map(Effect.service(DrizzleDatabase), (handle) => {
+        const query = queryRunner(handle);
+        const users = resolveSchema(tables).users;
+        return (user: Auth.Types.User) =>
+          query("seedUser", (db) =>
+            db
+              .insert(users.table)
+              .values(
+                writeValues(users, {
+                  id: user.id,
+                  name: user.name ?? null,
+                  image: user.image ?? null,
+                  attributes: user.attributes,
+                  createdAt: user.createdAt,
+                  updatedAt: user.updatedAt,
+                }),
+              )
+              .execute(),
+          ).pipe(Effect.asVoid);
+      }),
+    ),
     Layer.effect(
       PurgeRateLimits,
       Effect.map(
@@ -726,6 +757,11 @@ const tokenCases = (label: string, run: Run): void => {
 /** Register every case, `label` naming the engine and driver. */
 export const authStoresContract = (label: string, run: Run): void => {
   conformance(`${label}: ApiKeyStore`, Testing.apiKeyStoreConformance(), run);
+  conformance(
+    `${label}: UserServiceStore`,
+    Testing.userServiceStoreConformance({ seedUser: (user) => SeedUser.use((seed) => seed(user)) }),
+    run,
+  );
   // The per-user deletes core's account deletion calls.
   conformance(`${label}: EmailVerificationStore`, Testing.emailVerificationStoreConformance(), run);
   conformance(`${label}: PasswordResetStore`, Testing.passwordResetStoreConformance(), run);

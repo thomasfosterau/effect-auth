@@ -17,7 +17,6 @@ import * as Layer from "effect/Layer";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
-import * as R from "effect/Record";
 import { Digest, SecureRandom } from "effect/crypto";
 import * as Errors from "./Errors.ts";
 import * as Hooks from "./Hooks.ts";
@@ -28,7 +27,7 @@ import * as PlatformCrypto from "./PlatformCrypto.ts";
 import { AccountManagementStore } from "./AccountManagement.ts";
 import { SessionService } from "./SessionService.ts";
 import * as Types from "./Types.ts";
-import { BAN_ATTRIBUTES, UserServiceStore } from "./User.ts";
+import { BAN_ATTRIBUTES, UserServiceStore, userOrNotFound } from "./User.ts";
 import { revokeStandingAccess } from "./UserCredentials.ts";
 import { purgeUser, userPurgeStores } from "./UserPurge.ts";
 import { isBanned } from "./UserStanding.ts";
@@ -80,7 +79,7 @@ export interface ListUsersResult {
 
 /**
  * Storage interface for admin-only user queries. The regular
- * `UserServiceStore` (get/update/delete) is reused for everything else;
+ * `UserServiceStore` (get, the targeted updates, delete) is reused for everything else;
  * this store adds listing and admin-initiated creation / credential management.
  */
 
@@ -197,10 +196,6 @@ export interface AdminConfig {
 }
 
 const DEFAULT_MAX_LIST_LIMIT = 100;
-
-/** A copy of `attributes` without the ban keys (`banned`, `banReason`, `banExpires`). */
-const withoutBanAttributes = (attributes: Types.Attributes): Types.Attributes =>
-  R.filter(attributes, (_, key) => !BAN_ATTRIBUTES.includes(key));
 
 /**
  * Whether a user is an administrator under the given config: either their id
@@ -488,17 +483,12 @@ export const make = (
         yield* requireAdmin(actor);
         yield* requireRole(role);
 
-        const foundUser = yield* userStore.get(userId);
-        if (Option.isNone(foundUser)) {
-          return yield* new Errors.UserNotFoundError({ message: "User not found", userId });
-        }
-        const user = foundUser.value;
-
-        return yield* userStore.update({
-          ...user,
-          updatedAt: yield* DateTime.nowAsDate,
-          attributes: { ...user.attributes, role },
-        });
+        return yield* userOrNotFound(userId)(
+          userStore.updateAttributes(userId, {
+            set: { role },
+            updatedAt: yield* DateTime.nowAsDate,
+          }),
+        );
       }),
 
       banUser: Effect.fn("AdminService.banUser")(function* (
@@ -526,21 +516,22 @@ export const make = (
 
         // Rebuild ban attributes from scratch so a stale `banExpires` from a
         // previous (temporary) ban cannot leak into a new permanent ban.
-        const attributes: Types.Attributes = {
-          ...withoutBanAttributes(user.attributes),
-          banned: true,
-          banReason: options.reason ?? defaultBanReason,
-          ...definedKeys({
-            banExpires:
-              expiresIn !== undefined ? (yield* Clock.currentTimeMillis) + expiresIn : undefined,
+        const banned = yield* userOrNotFound(userId)(
+          userStore.updateAttributes(userId, {
+            remove: BAN_ATTRIBUTES,
+            set: {
+              banned: true,
+              banReason: options.reason ?? defaultBanReason,
+              ...definedKeys({
+                banExpires:
+                  expiresIn !== undefined
+                    ? (yield* Clock.currentTimeMillis) + expiresIn
+                    : undefined,
+              }),
+            },
+            updatedAt: yield* DateTime.nowAsDate,
           }),
-        };
-
-        const banned = yield* userStore.update({
-          ...user,
-          updatedAt: yield* DateTime.nowAsDate,
-          attributes,
-        });
+        );
 
         yield* sessionManager.invalidateUserSessions(userId);
         yield* revokeStandingAccess(purgeServices, userId);
@@ -551,22 +542,13 @@ export const make = (
       unbanUser: Effect.fn("AdminService.unbanUser")(function* (actor: Types.User, userId: string) {
         yield* requireAdmin(actor);
 
-        const foundUser = yield* userStore.get(userId);
-        if (Option.isNone(foundUser)) {
-          return yield* new Errors.UserNotFoundError({ message: "User not found", userId });
-        }
-        const user = foundUser.value;
-
-        const attributes: Types.Attributes = {
-          ...withoutBanAttributes(user.attributes),
-          banned: false,
-        };
-
-        return yield* userStore.update({
-          ...user,
-          updatedAt: yield* DateTime.nowAsDate,
-          attributes,
-        });
+        return yield* userOrNotFound(userId)(
+          userStore.updateAttributes(userId, {
+            remove: BAN_ATTRIBUTES,
+            set: { banned: false },
+            updatedAt: yield* DateTime.nowAsDate,
+          }),
+        );
       }),
 
       removeUser: Effect.fn("AdminService.removeUser")(function* (

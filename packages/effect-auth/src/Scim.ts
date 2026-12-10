@@ -25,6 +25,7 @@ import * as Errors from "./Errors.ts";
 import { randomBase64UrlToken } from "./RandomToken.ts";
 import * as Hooks from "./Hooks.ts";
 import * as Identifier from "./Identifier.ts";
+import type { UserAttributesUpdate, UserProfileUpdate } from "./User.ts";
 import {
   isManagedBy,
   isOnDomains,
@@ -80,6 +81,16 @@ export class ScimError extends Schema.TaggedError<ScimError, { readonly brand: u
 const badRequest = (message: string, scimType?: string): ScimError =>
   new ScimError({ message, status: 400, ...(scimType !== undefined && { scimType }) });
 const notFound = (message: string): ScimError => new ScimError({ message, status: 404 });
+
+/** The user as stored after a targeted write; a user gone meanwhile is `404`. */
+const written = (
+  userId: string,
+  answer: Effect.Effect<Option.Option<Types.User>, Errors.AuthError>,
+) =>
+  Effect.flatMap(answer, (found) =>
+    Effect.mapError(Effect.fromOption(found), () => notFound(`User "${userId}" not found`)),
+  );
+
 const conflict = (message: string): ScimError =>
   new ScimError({ message, status: 409, scimType: "uniqueness" });
 
@@ -237,7 +248,16 @@ export class ScimUserStore extends Context.Service<
       readonly identifier?: NewUserIdentifier;
     }) => Effect.Effect<CreateUserResult, Errors.AuthError>;
     readonly get: (userId: string) => Effect.Effect<Option.Option<Types.User>, Errors.AuthError>;
-    readonly update: (user: Types.User) => Effect.Effect<Types.User, Errors.AuthError>;
+    /** `UserServiceStore.updateProfile`'s contract: only the named profile fields. */
+    readonly updateProfile: (
+      userId: string,
+      update: UserProfileUpdate,
+    ) => Effect.Effect<Option.Option<Types.User>, Errors.AuthError>;
+    /** `UserServiceStore.updateAttributes`'s contract: only the named keys, merged per key. */
+    readonly updateAttributes: (
+      userId: string,
+      update: UserAttributesUpdate,
+    ) => Effect.Effect<Option.Option<Types.User>, Errors.AuthError>;
   }
 >()("@effect-auth/ScimUserStore") {}
 
@@ -942,9 +962,13 @@ export const make = (
         }),
       );
 
-    const writeAttributes = (user: Types.User, attributes: Types.Attributes) =>
+    /** Set the keys of `set` and drop those of `remove`, leaving every other key as stored. */
+    const writeAttributes = (
+      user: Types.User,
+      update: { readonly set?: Types.Attributes; readonly remove?: ReadonlyArray<string> },
+    ) =>
       Effect.flatMap(DateTime.nowAsDate, (updatedAt) =>
-        users.update({ ...user, attributes, updatedAt }),
+        written(user.id, users.updateAttributes(user.id, { ...update, updatedAt })),
       );
 
     /**
@@ -955,13 +979,12 @@ export const make = (
      */
     const setAccountActive = (user: Types.User, active: boolean) =>
       Effect.gen(function* () {
-        const attributes = { ...user.attributes };
-        if (active) {
-          delete attributes[SCIM_DEACTIVATED_ATTRIBUTE];
-        } else {
-          attributes[SCIM_DEACTIVATED_ATTRIBUTE] = true;
-        }
-        const updated = yield* writeAttributes(user, attributes);
+        const updated = yield* writeAttributes(
+          user,
+          active
+            ? { remove: [SCIM_DEACTIVATED_ATTRIBUTE] }
+            : { set: { [SCIM_DEACTIVATED_ATTRIBUTE]: true } },
+        );
         if (!active) {
           yield* sessions.invalidateUserSessions(user.id);
           yield* revokeStandingAccess(credentials, user.id);
@@ -1030,10 +1053,7 @@ export const make = (
         }
         return withUser(
           target,
-          yield* writeAttributes(user, {
-            ...user.attributes,
-            [SCIM_USERNAME_ATTRIBUTE]: email,
-          }),
+          yield* writeAttributes(user, { set: { [SCIM_USERNAME_ATTRIBUTE]: email } }),
         );
       });
 
@@ -1118,13 +1138,15 @@ export const make = (
       Effect.gen(function* () {
         yield* requireManaged(target);
         const externalId = asString(value);
-        const attributes = { ...target.user.attributes };
-        if (op === "remove" || externalId === null) {
-          delete attributes[SCIM_EXTERNAL_ID_ATTRIBUTE];
-        } else {
-          attributes[SCIM_EXTERNAL_ID_ATTRIBUTE] = externalId;
-        }
-        return withUser(target, yield* writeAttributes(target.user, attributes));
+        return withUser(
+          target,
+          yield* writeAttributes(
+            target.user,
+            op === "remove" || externalId === null
+              ? { remove: [SCIM_EXTERNAL_ID_ATTRIBUTE] }
+              : { set: { [SCIM_EXTERNAL_ID_ATTRIBUTE]: externalId } },
+          ),
+        );
       });
 
     /**
@@ -1205,11 +1227,13 @@ export const make = (
       Effect.gen(function* () {
         yield* requireManaged(target);
         const name = asString(value);
-        const updated = yield* users.update({
-          ...target.user,
-          ...definedKeys({ name: name ?? undefined }),
-          updatedAt: yield* DateTime.nowAsDate,
-        });
+        const updated = yield* written(
+          target.user.id,
+          users.updateProfile(target.user.id, {
+            ...definedKeys({ name: name ?? undefined }),
+            updatedAt: yield* DateTime.nowAsDate,
+          }),
+        );
         return withUser(target, updated);
       });
 
@@ -1603,20 +1627,23 @@ export const make = (
         }
 
         if (current.managed) {
-          const attributes = { ...current.user.attributes };
-          if (input.externalId === undefined) {
-            delete attributes[SCIM_EXTERNAL_ID_ATTRIBUTE];
-          } else {
-            attributes[SCIM_EXTERNAL_ID_ATTRIBUTE] = input.externalId;
+          if (input.displayName !== undefined) {
+            yield* written(
+              current.user.id,
+              users.updateProfile(current.user.id, {
+                name: input.displayName,
+                updatedAt: yield* DateTime.nowAsDate,
+              }),
+            );
           }
           current = withUser(
             current,
-            yield* users.update({
-              ...current.user,
-              ...(input.displayName !== undefined && { name: input.displayName }),
-              attributes,
-              updatedAt: yield* DateTime.nowAsDate,
-            }),
+            yield* writeAttributes(
+              current.user,
+              input.externalId === undefined
+                ? { remove: [SCIM_EXTERNAL_ID_ATTRIBUTE] }
+                : { set: { [SCIM_EXTERNAL_ID_ATTRIBUTE]: input.externalId } },
+            ),
           );
         }
 

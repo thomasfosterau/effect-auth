@@ -86,6 +86,8 @@ describe("static service layers", () => {
     const store: typeof Auth.User.UserServiceStore.Service = {
       get: (userId) => Effect.succeed(Option.fromNullishOr(userId === user.id ? user : null)),
       update: (u) => Effect.succeed(u),
+      updateProfile: () => Effect.succeedNone,
+      updateAttributes: () => Effect.succeedNone,
       delete: () => Effect.void,
     };
 

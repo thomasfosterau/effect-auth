@@ -1,3 +1,4 @@
+import { memoryUserUpdates } from "./testing/MemoryStores.ts";
 import { sha256Hex } from "./testing/Sha256.ts";
 import { assert, describe, it, expect } from "vite-plus/test";
 import { enrolledGate, testChallenge } from "./testing/SecondFactor.ts";
@@ -1342,6 +1343,7 @@ const makeHttpFixture = (
     get: userStore.get,
     update: (user: Types.User) =>
       Effect.sync(() => (MutableHashMap.set(usersById, user.id, user), user)),
+    ...memoryUserUpdates(usersById),
     delete: () => Effect.void,
   };
   const sessionStore: typeof SessionStore.Service = {

@@ -98,7 +98,8 @@ const changedColumns = (
 /**
  * The core's `UserServiceStore` over BetterAuth, so `Auth.User.UserService.layer()`
  * runs on top: `update` writes only the fields that changed, and only columns
- * BetterAuth declares; `delete` removes the user's sessions, then the user
+ * BetterAuth declares; `updateProfile` and `updateAttributes` write only the
+ * columns they name; `delete` removes the user's sessions, then the user
  * (BetterAuth deletes its `account` rows with it).
  *
  * @since 0.1.0
@@ -134,9 +135,48 @@ export const userServiceStoreLayer: Layer.Layer<
       }
       return toUser(updated);
     }),
+    updateProfile: (userId: string, update: Auth.User.UserProfileUpdate) =>
+      writeColumns(context, userId, {
+        ...(update.name !== undefined && { name: update.name }),
+        ...(update.image !== undefined && { image: update.image }),
+        updatedAt: update.updatedAt,
+      }),
+    // Every attribute is a column of its own here, so a per-key write is one
+    // `updateUser` of the named columns: nothing read earlier is written back.
+    updateAttributes: Effect.fn("UserServiceStore.updateAttributes")(function* (
+      userId: string,
+      update: Auth.User.UserAttributesUpdate,
+    ) {
+      const columns: Columns = {
+        ...R.fromEntries((update.remove ?? []).map((key) => [key, null] as const)),
+        ...update.set,
+      };
+      const refused = Arr.findFirst(
+        R.keys(columns),
+        (key) => !hasColumn(context, key) || HashSet.has(PROTECTED_USER_COLUMNS, key),
+      );
+      if (Option.isSome(refused)) {
+        return yield* new Auth.Errors.AuthError({
+          message: `"${refused.value}" is not a user column BetterAuth declares, or is one it owns`,
+        });
+      }
+      return yield* writeColumns(context, userId, { ...columns, updatedAt: update.updatedAt });
+    }),
     delete: (userId: string) => deleteUser(context, userId),
   })),
 );
+
+/** Write `columns` to the user, answering the user as stored, or `None` when there is none. */
+const writeColumns = (context: BetterAuthContext, userId: string, columns: Columns) =>
+  Effect.gen(function* () {
+    if (Option.isNone(Option.fromNullishOr(yield* findUser(context, userId)))) {
+      return Option.none<Auth.Types.User>();
+    }
+    const updated = yield* adapterCall("updateUser", () =>
+      context.internalAdapter.updateUser(userId, columns),
+    );
+    return Option.map(Option.fromNullishOr(updated), toUser);
+  });
 
 const deleteUser = (context: BetterAuthContext, userId: string) =>
   Effect.gen(function* () {
