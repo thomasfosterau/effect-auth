@@ -1,3 +1,4 @@
+import { memoryUserUpdates } from "./testing/MemoryStores.ts";
 import { sha256Hex } from "./testing/Sha256.ts";
 import { assert, describe, it, expect } from "vite-plus/test";
 import * as DateTime from "effect/DateTime";
@@ -147,11 +148,10 @@ const makeHarness = (wrap?: WrapIdentifiers, options: HarnessOptions = {}): Harn
 
   const userStore: typeof UserServiceStore.Service = {
     get: (userId) => Effect.sync(() => MutableHashMap.get(users, userId)),
-    update: (user) =>
-      Effect.sync(() => {
-        MutableHashMap.set(users, user.id, user);
-        return user;
-      }),
+    // The services write through the targeted updates: a whole-record write
+    // from a read would undo a concurrent ban or role change.
+    update: (user) => Effect.die(`unexpected whole-record write of ${user.id}`),
+    ...memoryUserUpdates(users),
     delete: (userId) => Effect.sync(() => void MutableHashMap.remove(users, userId)),
   };
 

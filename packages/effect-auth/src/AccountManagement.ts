@@ -23,7 +23,7 @@ import * as PlatformCrypto from "./PlatformCrypto.ts";
 import { randomBase64UrlToken } from "./RandomToken.ts";
 import { isImpersonationSession } from "./Types.ts";
 import type * as Types from "./Types.ts";
-import { UserServiceStore } from "./User.ts";
+import { UserServiceStore, userOrNotFound } from "./User.ts";
 import { SessionService } from "./SessionService.ts";
 import { type HookError, Hooks } from "./Hooks.ts";
 import { ensureUserRemovable, purgeUser, userPurgeStores } from "./UserPurge.ts";
@@ -574,10 +574,11 @@ const make = (
           { concurrency: 1, discard: true },
         );
 
-        const updated = yield* users.update({
-          ...user,
-          updatedAt: yield* DateTime.nowAsDate,
-        });
+        // Only `updatedAt` moves: a whole-record write of the user read above
+        // would undo a ban or role change that landed since.
+        const updated = yield* userOrNotFound(user.id)(
+          users.updateProfile(user.id, { updatedAt: yield* DateTime.nowAsDate }),
+        );
 
         // Single-use.
         yield* store.delete(token);

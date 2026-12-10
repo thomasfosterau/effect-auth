@@ -338,6 +338,8 @@ const passwordless = (
       Effect.map(UserStore, (users) => ({
         get: users.get,
         update: () => Effect.die("unused"),
+        updateProfile: () => Effect.die("unused"),
+        updateAttributes: () => Effect.die("unused"),
         delete: () => Effect.die("unused"),
       })),
     ),

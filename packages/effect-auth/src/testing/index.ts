@@ -69,6 +69,7 @@ export {
   phoneOtpStoreConformance,
   sessionStoreConformance,
   trustedDeviceStoreConformance,
+  userServiceStoreConformance,
   userStoreConformance,
 } from "./StoreConformance.ts";
 export {
@@ -96,6 +97,7 @@ export {
   memoryTrustedDeviceStore,
   memoryUserServiceStore,
   memoryUserStore,
+  memoryUserUpdates,
   memoryUserTable,
 } from "./MemoryStores.ts";
 export {

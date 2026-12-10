@@ -16,6 +16,7 @@ import {
   memoryPhoneOtpStore,
   memoryRateLimitStore,
   memorySessionStore,
+  memoryUserUpdates,
 } from "../../testing/MemoryStores.ts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -148,6 +149,7 @@ export const makeServerFixture = (options: ServerFixtureOptions = {}) => {
         MutableHashMap.set(usersById, user.id, user);
         return user;
       }),
+    ...memoryUserUpdates(usersById),
     delete: (userId) => Effect.sync(() => void MutableHashMap.remove(usersById, userId)),
   };
 

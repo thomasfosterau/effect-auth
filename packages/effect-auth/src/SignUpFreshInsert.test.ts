@@ -512,7 +512,8 @@ const cases: ReadonlyArray<Case> = [
           create: world.createUser,
           get: (userId) =>
             Effect.succeed(Option.fromNullishOr(userId === world.owner.id ? world.owner : null)),
-          update: (user) => Effect.die(`unexpected update of ${user.id}`),
+          updateProfile: (userId) => Effect.die(`unexpected update of ${userId}`),
+          updateAttributes: (userId) => Effect.die(`unexpected update of ${userId}`),
         }),
         Layer.succeed(OrganizationStore)(orgs),
         // org-1 holds acme.test, so SCIM may claim the address.

@@ -1,3 +1,4 @@
+import { memoryUserUpdates } from "./testing/MemoryStores.ts";
 import { assert, beforeEach, describe, expect, it } from "vite-plus/test";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -199,6 +200,7 @@ const userServiceStore = {
       return user;
     }),
 
+  ...memoryUserUpdates(users),
   delete: (userId: string) =>
     Effect.sync(() => {
       MutableHashMap.remove(users, userId);

@@ -42,7 +42,7 @@ const scim = ScimService.layer({
 
 Merge `scim` into the layer you hand `Http.make`. Until you do, every SCIM route answers `404` — the same 404-until-configured rule the rest of the optional modules follow.
 
-`ScimUserStore` is a three-method contract (`create` / `get` / `update`) over the same `User` table everything else uses; declaring its own tag follows the convention `OAuthUserStore`, `MagicLinkUserStore` and `AdminUserStore` already set.
+`ScimUserStore` is a four-method contract (`create` / `get` / `updateProfile` / `updateAttributes`) over the same `User` table everything else uses, the last two with `UserServiceStore`'s semantics (only the named fields or attribute keys, against the row as it stands; [BYO stores](./byo-stores.md)); declaring its own tag follows the convention `OAuthUserStore`, `MagicLinkUserStore` and `AdminUserStore` already set.
 
 `create` resolves to `Auth.UserStore.CreateUserResult`, `{ user, created }`. Report `created: true` only for a user this call inserted. A store that returns a user who already existed reports `created: false`, and provisioning then answers `409` (`uniqueness`) without writing to that user: no identifier, no organization membership. When the user already exists, `create` must not modify that row either: use a plain `INSERT` and let the unique index on the address fail, or `INSERT … ON CONFLICT DO NOTHING` followed by a select (If that select finds no row (for example under a REPEATABLE READ snapshot that predates the conflicting insert), fail with `AuthError` rather than return an invented user.), never `ON CONFLICT DO UPDATE` ([BYO stores](./byo-stores.md) has the full contract).
 

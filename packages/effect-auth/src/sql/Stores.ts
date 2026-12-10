@@ -351,8 +351,14 @@ export const makeUserStore: Effect.Effect<
 // UserServiceStore
 // ---------------------------------------------------------------------------
 
+/** How many times `updateAttributes` re-reads a row another writer changed under it. */
+const USER_ATTRIBUTE_WRITE_ATTEMPTS = 16;
+
 /**
  * `Auth.User.UserServiceStore` over the `auth_users` table; requires `SqlClient`.
+ * `updateProfile` is one `UPDATE … RETURNING` of the named columns;
+ * `updateAttributes` merges into the bag as read and writes it only while the
+ * stored bag is unchanged, re-reading otherwise.
  * `delete` removes the user's `auth_user_roles` rows with the user row, in
  * one transaction: the roles are this subpath's own data about the user, and
  * no core store owns them.
@@ -364,6 +370,32 @@ export const makeUserServiceStore: Effect.Effect<
 > = SqlClient.SqlClient.useSync((sql) => {
   const users = userQueries(sql);
   const tx = makeTx(sql);
+  // A compare-and-set on the bag's stored text: the merge is computed from
+  // the row as read, and written only while the row still holds that text,
+  // so a write that landed between the read and this one is re-read and kept.
+  const updateAttributes = (
+    userId: string,
+    update: Auth.User.UserAttributesUpdate,
+    attempt: number,
+  ): Effect.Effect<Option.Option<Auth.Types.User>, Auth.Errors.AuthError> =>
+    Effect.gen(function* () {
+      const label = "userService.updateAttributes";
+      const read = yield* users.getById(userId, label);
+      if (Option.isNone(read)) return Option.none();
+      const current = yield* rowToUser(read.value, label);
+      const next = Auth.User.applyAttributesUpdate(current, update);
+      const written = yield* firstRow(
+        label,
+        sql<UserRow>`UPDATE auth_users SET attributes = ${encodeAttributes(next.attributes)}, updated_at = ${dateToMs(next.updatedAt)} WHERE id = ${userId} AND COALESCE(attributes, '') = ${read.value.attributes ?? ""} RETURNING *`,
+      );
+      if (Option.isSome(written)) return Option.some(yield* rowToUser(written.value, label));
+      if (attempt >= USER_ATTRIBUTE_WRITE_ATTEMPTS) {
+        return yield* new Auth.Errors.AuthError({
+          message: `${label} failed: the user's attributes changed under ${attempt} attempts`,
+        });
+      }
+      return yield* updateAttributes(userId, update, attempt + 1);
+    });
   return {
     get: (userId) => users.findById(userId, "userService.get"),
     update: (user) =>
@@ -371,6 +403,12 @@ export const makeUserServiceStore: Effect.Effect<
         "userService.update",
         sql`UPDATE auth_users SET name = ${user.name ?? null}, image = ${user.image ?? null}, attributes = ${encodeAttributes(user.attributes)}, updated_at = ${dateToMs(user.updatedAt)} WHERE id = ${user.id}`,
       ).pipe(Effect.as(user)),
+    updateProfile: (userId, update) =>
+      firstRow(
+        "userService.updateProfile",
+        sql<UserRow>`UPDATE auth_users SET name = COALESCE(${update.name ?? null}, name), image = COALESCE(${update.image ?? null}, image), updated_at = ${dateToMs(update.updatedAt)} WHERE id = ${userId} RETURNING *`,
+      ).pipe(Effect.flatMap(decodeRow((row) => rowToUser(row, "userService.updateProfile")))),
+    updateAttributes: (userId, update) => updateAttributes(userId, update, 1),
     delete: (userId) =>
       tx(
         "userService.delete",
