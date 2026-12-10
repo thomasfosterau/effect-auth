@@ -12,6 +12,7 @@ import { Relationship, Resource } from "@thomasfosterau/effect-jsonapi";
 import { Attributes } from "../Types.ts";
 import {
   ApiKeyRateLimit,
+  PasskeyAttestation,
   PasskeyCreationOptions,
   PasskeyRequestOptions,
   SamlCertificateWarningView,
@@ -875,6 +876,11 @@ export const Passkey = Resource.make("passkeys", {
       update: false,
     }),
     aaguid: Resource.attribute(Schema.String, {
+      resource: "optional",
+      create: false,
+      update: false,
+    }),
+    attestation: Resource.attribute(PasskeyAttestation, {
       resource: "optional",
       create: false,
       update: false,

@@ -39,6 +39,9 @@ export {
   counterAdvances,
   type WebAuthnConfig,
   type AuthenticatorPolicy,
+  type AttestationTrust,
+  type AttestationTrustLevel,
+  type CredentialAttestation,
   type CredentialProtectionExtension,
   type AttestationConveyancePreference,
   WebAuthnConfigError,
@@ -67,3 +70,4 @@ export {
   type PasskeySignInResult,
   PasskeySignInService,
 } from "./PasskeySignIn.ts";
+export * as AuthenticatorMetadata from "./AuthenticatorMetadata.ts";

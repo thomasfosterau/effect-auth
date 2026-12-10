@@ -440,7 +440,7 @@ export const PasskeyCreationOptions = Schema.Struct({
     requireResidentKey: Schema.optionalKey(Schema.Boolean),
     userVerification: Requirement,
   }),
-  attestation: Schema.Literal("none"),
+  attestation: Schema.Literals(["none", "indirect", "direct", "enterprise"]),
   timeout: Schema.Finite,
   extensions: Schema.optionalKey(
     Schema.Struct({
@@ -482,6 +482,19 @@ export const PasskeyAttestationInput = Schema.Struct({
 export type PasskeyAttestationInput = typeof PasskeyAttestationInput.Type;
 
 /**
+ * How far a passkey's attestation was verified at registration: its
+ * statement format and `trust` (`none`, `self`, `unanchored` or `anchored`).
+ *
+ * @since 0.13.0
+ * @category schemas
+ */
+export const PasskeyAttestation = Schema.Struct({
+  format: Schema.String,
+  trust: Schema.Literals(["none", "self", "unanchored", "anchored"]),
+});
+export type PasskeyAttestation = typeof PasskeyAttestation.Type;
+
+/**
  * A registered passkey as a client sees it: never its public key or counter.
  * `createdAt` is epoch milliseconds.
  *
@@ -497,6 +510,7 @@ export const PasskeyView = Schema.Struct({
   backupEligible: Schema.optional(Schema.Boolean),
   backupState: Schema.optional(Schema.Boolean),
   aaguid: Schema.optional(Schema.String),
+  attestation: Schema.optional(PasskeyAttestation),
 });
 export type PasskeyView = typeof PasskeyView.Type;
 

@@ -865,12 +865,12 @@ const ATTESTATION_FORMATS: AttestationFormats = {
 /** A parsed attestation object (WebAuthn §6.5). */
 export interface AttestationObject {
   readonly format: AttestationStatementFormat;
+  /** The `fmt` identifier as the authenticator wrote it, such as `"packed"`. */
+  readonly formatName: string;
   readonly authenticatorData: AuthenticatorData;
-  /**
-   * The raw attestation statement map. effect-auth does not verify attestation
-   * statements (the RP trusts the platform, per the `none`-attestation model),
-   * so it is surfaced undecoded for callers that want it.
-   */
+  /** The authenticator data as encoded, which attestation signatures cover. */
+  readonly rawAuthenticatorData: Uint8Array;
+  /** The attestation statement map, undecoded: its shape depends on the format. */
   readonly attestationStatement: CBORMap;
 }
 
@@ -920,7 +920,9 @@ export const parseAttestationObject = (
 
     return {
       format,
+      formatName: fmt,
       authenticatorData: yield* parseAuthenticatorData(authData),
+      rawAuthenticatorData: authData,
       attestationStatement: attStmt,
     };
   });

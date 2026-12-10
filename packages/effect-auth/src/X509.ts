@@ -8,6 +8,7 @@
  * @internal
  */
 import * as Arr from "effect/Array";
+import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
@@ -23,6 +24,7 @@ import {
   decodeBase64,
   dottedOid,
   encoded,
+  hasBit,
   hexOf,
   inner,
   isTime,
@@ -39,6 +41,7 @@ import {
   TAG,
   type Tlv,
 } from "./Der.ts";
+import * as CryptoProfile from "./CryptoProfile.ts";
 
 const CONTEXT = {
   /** `[0]` primitive: an `otherName`'s value wrapper is constructed, below. */
@@ -138,8 +141,21 @@ export interface Extensions {
   /** Each distribution point's name, encoded, for matching a CRL's scope. */
   readonly distributionPoints: ReadonlyArray<Uint8Array>;
   readonly hasNameConstraints: boolean;
+  /** The `subjectKeyIdentifier`, as lower-case hex. */
+  readonly subjectKeyIdentifier: Option.Option<string>;
   /** Dotted OIDs of the critical extensions none of the above reads. */
   readonly unhandledCritical: ReadonlyArray<string>;
+  /** Every extension none of the above reads, critical or not, for a caller that reads its own. */
+  readonly others: ReadonlyArray<OtherExtension>;
+}
+
+/** An extension {@link Extensions} does not read, for the caller to read. */
+export interface OtherExtension {
+  /** Dotted OID. */
+  readonly id: string;
+  readonly critical: boolean;
+  /** The element its `OCTET STRING` wraps, encoded. */
+  readonly value: Uint8Array;
 }
 
 /** What is signed, by what, and the signature. */
@@ -343,15 +359,13 @@ const NO_EXTENSIONS: Extensions = {
   alternativeNames: NO_NAMES,
   distributionPoints: [],
   hasNameConstraints: false,
+  subjectKeyIdentifier: Option.none(),
   unhandledCritical: [],
+  others: [],
 };
 
 /** Extensions that are read for nothing and are never critical in practice; a critical one is still refused. */
-const IGNORED: ReadonlyArray<string> = [
-  EXT.subjectKeyIdentifier,
-  EXT.authorityKeyIdentifier,
-  EXT.authorityInfoAccess,
-];
+const IGNORED: ReadonlyArray<string> = [EXT.authorityKeyIdentifier, EXT.authorityInfoAccess];
 
 const START_EXTENSIONS: Read<Extensions> = Result.succeed(NO_EXTENSIONS);
 
@@ -392,9 +406,24 @@ const applyExtension = (
     return Result.map(readDistributionPoints(bytes, value), set("distributionPoints"));
   }
   if (id === EXT.nameConstraints) return Result.succeed(set("hasNameConstraints")(true));
-  if (!extension.critical || Arr.contains(IGNORED, id)) return Result.succeed(extensions);
+  if (id === EXT.subjectKeyIdentifier) {
+    return Result.map(ofTag(value, TAG.octetString, "a key identifier"), (identifier) =>
+      set("subjectKeyIdentifier")(Option.some(hexOf(bytes, identifier))),
+    );
+  }
+  if (Arr.contains(IGNORED, id)) return Result.succeed(extensions);
+  const dotted = dottedOid(bytes, extension.oid);
+  const withOther: Extensions = {
+    ...extensions,
+    others: [
+      ...extensions.others,
+      { id: dotted, critical: extension.critical, value: encoded(bytes, value) },
+    ],
+  };
   return Result.succeed(
-    set("unhandledCritical")([...extensions.unhandledCritical, dottedOid(bytes, extension.oid)]),
+    extension.critical
+      ? { ...withOther, unhandledCritical: [...extensions.unhandledCritical, dotted] }
+      : withOther,
   );
 };
 
@@ -692,7 +721,7 @@ const ecdsaP1363 = (signature: Uint8Array, size: number): Option.Option<Uint8Arr
  * for a signature algorithm this module does not verify or that does not suit
  * the key; fails only when the runtime cannot import the key.
  */
-export const verifySignature = (
+const verifySignature = (
   signed: Signed,
   issuer: Pick<Certificate, "spki" | "key">,
 ): Effect.Effect<boolean, CryptoError.CryptoError, Signature.Signature> =>
@@ -727,3 +756,196 @@ export const verifySignature = (
 /** Whether two encoded names are the same, byte for byte (RFC 5280 §7.1's binary comparison). */
 export const sameBytes = (left: Uint8Array, right: Uint8Array): boolean =>
   left.length === right.length && left.every((byte, index) => byte === right[index]);
+
+/** One attribute of a distinguished name: its dotted type and its text. */
+export interface NameAttribute {
+  readonly type: string;
+  readonly value: string;
+}
+
+/** The attributes of an encoded distinguished name with a text value, in order. */
+export const nameAttributes = (name: Uint8Array): Read<ReadonlyArray<NameAttribute>> =>
+  Result.gen(function* () {
+    const sets = yield* children(name, yield* readWhole(name, TAG.sequence, "a name"));
+    const attributes = Arr.flatten(yield* Result.all(Arr.map(sets, (set) => children(name, set))));
+    const pairs = yield* Result.all(Arr.map(attributes, (attribute) => children(name, attribute)));
+    return Arr.flatMap(pairs, (pair) => {
+      const type = Option.filter(Arr.get(pair, 0), (oid) => oid.tag === TAG.oid);
+      const value = Option.flatMap(Arr.get(pair, 1), (field) => text(name, field));
+      return Option.isSome(type) && Option.isSome(value)
+        ? [{ type: dottedOid(name, type.value), value: value.value }]
+        : [];
+    });
+  });
+
+// ---------------------------------------------------------------------------
+// Certification paths
+// ---------------------------------------------------------------------------
+
+/** A path: the leaf first, then each intermediate, then the trust anchor. */
+export type Path = ReadonlyArray<Certificate>;
+
+/** Whether `basicConstraints` makes `certificate` a CA. */
+export const isCa = (certificate: Certificate): boolean =>
+  Option.exists(certificate.extensions.basicConstraints, (constraints) => constraints.isCa);
+
+/** Whether `certificate`'s key usage allows `bit`; a certificate without the extension allows any. */
+export const allowsUse = (certificate: Certificate, bit: number): boolean =>
+  Option.match(certificate.extensions.keyUsage, {
+    onNone: () => true,
+    onSome: (bits) => hasBit(bits, bit),
+  });
+
+/** The first `Some` that `f` answers for `items`, in order. */
+export const firstSome = <A, B, E, R>(
+  items: ReadonlyArray<A>,
+  f: (item: A) => Effect.Effect<Option.Option<B>, E, R>,
+): Effect.Effect<Option.Option<B>, E, R> =>
+  Option.match(Arr.head(items), {
+    onNone: () => Effect.succeedNone,
+    onSome: (head) =>
+      Effect.flatMap(f(head), (found) =>
+        Option.isSome(found) ? Effect.succeed(found) : firstSome(Arr.drop(items, 1), f),
+      ),
+  });
+
+/** Where {@link buildPath} looks for issuers, and how it judges a signature. */
+export interface PathSearch {
+  readonly anchors: ReadonlyArray<Certificate>;
+  readonly intermediates: ReadonlyArray<Certificate>;
+  /** The most certificates a path may hold before its anchor. */
+  readonly maxLength: number;
+  /** Whether `issuer` signed `signed` with an algorithm the caller allows. */
+  readonly signedBy: (signed: Certificate, issuer: Certificate) => Effect.Effect<boolean>;
+}
+
+/**
+ * A path from `leaf` to one of `search.anchors`, each certificate signed by
+ * the next, through `search.intermediates`; an anchor is preferred to an
+ * intermediate at each step, and no certificate appears twice.
+ */
+export const buildPath = (
+  leaf: Certificate,
+  search: PathSearch,
+): Effect.Effect<Option.Option<Path>> => {
+  const extend = (path: Path): Effect.Effect<Option.Option<Path>> => {
+    const current = path[path.length - 1];
+    if (current === undefined || path.length > search.maxLength) return Effect.succeedNone;
+    const issuersIn = (candidates: ReadonlyArray<Certificate>) =>
+      Arr.filter(
+        candidates,
+        (candidate) =>
+          sameBytes(candidate.subject, current.issuer) &&
+          !path.some((held) => sameBytes(held.der, candidate.der)),
+      );
+    return Effect.flatMap(
+      firstSome(issuersIn(search.anchors), (anchor) =>
+        Effect.map(search.signedBy(current, anchor), (ok) =>
+          ok ? Option.some(Arr.append(path, anchor)) : Option.none(),
+        ),
+      ),
+      (anchored) =>
+        Option.isSome(anchored)
+          ? Effect.succeed(anchored)
+          : firstSome(issuersIn(search.intermediates), (intermediate) =>
+              Effect.flatMap(search.signedBy(current, intermediate), (ok) =>
+                ok ? extend(Arr.append(path, intermediate)) : Effect.succeedNone,
+              ),
+            ),
+    );
+  };
+  return extend([leaf]);
+};
+
+/** A rule of RFC 5280 path validation a path breaks, whatever the leaf is for. */
+export interface PathViolation {
+  readonly reason: "not-yet-valid" | "expired" | "key" | "extension";
+  readonly message: string;
+}
+
+/**
+ * The first rule `path` breaks that holds for every leaf: each certificate
+ * within its validity (`toleranceMs` either side), no RSA key under
+ * `minRsaModulusBits`, no critical extension this reader does not handle,
+ * no name constraints. The issuer rules are {@link issuersMayIssue}; what the
+ * leaf may be used for is the caller's.
+ */
+export const pathViolation = (
+  path: Path,
+  options: {
+    readonly now: number;
+    readonly toleranceMs: number;
+    readonly minRsaModulusBits: number;
+  },
+): Option.Option<PathViolation> => {
+  const { now, toleranceMs, minRsaModulusBits } = options;
+  const violation = (reason: PathViolation["reason"], message: string) =>
+    Option.some({ reason, message });
+  if (path.some((certificate) => now + toleranceMs < certificate.notBefore)) {
+    return violation("not-yet-valid", "A certificate in the path is not valid yet");
+  }
+  if (path.some((certificate) => now - toleranceMs > certificate.notAfter)) {
+    return violation("expired", "A certificate in the path has expired");
+  }
+  if (
+    path.some(
+      (certificate) =>
+        certificate.key.type === "rsa" && certificate.key.modulusBits < minRsaModulusBits,
+    )
+  ) {
+    return violation(
+      "key",
+      `A certificate in the path holds an RSA key under ${minRsaModulusBits} bits`,
+    );
+  }
+  if (
+    path.some((certificate) =>
+      Arr.isReadonlyArrayNonEmpty(certificate.extensions.unhandledCritical),
+    )
+  ) {
+    return violation(
+      "extension",
+      "A certificate in the path has a critical extension that is not supported",
+    );
+  }
+  if (path.some((certificate) => certificate.extensions.hasNameConstraints)) {
+    return violation("extension", "Name constraints are not supported");
+  }
+  return Option.none();
+};
+
+/**
+ * Whether every certificate above the leaf is a CA by `basicConstraints`,
+ * may sign certificates by its key usage, and holds its `pathLen`.
+ */
+export const issuersMayIssue = (path: Path): boolean =>
+  Arr.drop(path, 1).every(
+    (issuer, index) =>
+      isCa(issuer) &&
+      allowsUse(issuer, KEY_USAGE.keyCertSign) &&
+      Option.match(issuer.extensions.basicConstraints, {
+        onNone: () => false,
+        // The intermediates below this issuer: the path between the leaf and it.
+        onSome: (constraints) =>
+          Option.match(constraints.pathLength, {
+            onNone: () => true,
+            onSome: (limit) => index <= limit,
+          }),
+      }),
+  );
+
+/**
+ * Whether `issuer` signed `signed` with an algorithm `profile` allows; a
+ * runtime that cannot import the key answers `false`.
+ */
+export const profileSignedBy =
+  (profile: CryptoProfile.Profile, signer: Context.Context<Signature.Signature>) =>
+  (signed: Signed, issuer: Pick<Certificate, "spki" | "key">): Effect.Effect<boolean> =>
+    Option.exists(signatureAlgorithmName(signed), (name) =>
+      CryptoProfile.allowsJwsAlgorithm(profile, name),
+    )
+      ? verifySignature(signed, issuer).pipe(
+          Effect.provide(signer),
+          Effect.orElseSucceed(() => false),
+        )
+      : Effect.succeed(false);

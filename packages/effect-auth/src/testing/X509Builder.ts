@@ -73,6 +73,15 @@ const time = (epochMs: number): Uint8Array =>
 const name = (commonName: string): Uint8Array =>
   sequence(tlv(0x31, sequence(oid("2.5.4.3"), utf8(commonName))));
 
+/** A distinguished name of `[type, value]` attributes, one per RDN, in order. */
+export const distinguishedName = (
+  attributes: ReadonlyArray<readonly [type: string, value: string]>,
+): Uint8Array =>
+  sequence(...attributes.map(([type, value]) => tlv(0x31, sequence(oid(type), utf8(value)))));
+
+/** DER building blocks, for extension values the helpers here do not make. */
+export const derParts = { tlv, sequence, oid, octets, integer, bool, utf8, concat };
+
 const ALGORITHM = {
   ES256: "1.2.840.10045.4.3.2",
   ES384: "1.2.840.10045.4.3.3",
@@ -189,6 +198,16 @@ const derSignature = (raw: Uint8Array): Uint8Array => {
   return sequence(asInteger(raw.subarray(0, half)), asInteger(raw.subarray(half)));
 };
 
+/** `message` signed by `signer`'s ECDSA key, as a DER `Ecdsa-Sig-Value` (COSE ES256 attestation). */
+export const signDer = (
+  signer: Signer,
+  message: Uint8Array,
+): Effect.Effect<Uint8Array, never, Signature.Signature> =>
+  Effect.gen(function* () {
+    const signature = yield* Signature.Signature;
+    return derSignature(yield* Effect.orDie(signature.sign(signer.keys.privateKey, message)));
+  });
+
 /** The algorithm id `issuer`'s key signs under, or the one `claimed` names instead. */
 const algorithmOf = (issuer: Signer, claimed?: "SHA1"): string =>
   claimed === "SHA1"
@@ -210,6 +229,8 @@ const signed = (
 
 export interface CertificateOptions {
   readonly subject: Signer;
+  /** The subject name to write in place of the subject signer's own. */
+  readonly subjectName?: Uint8Array;
   readonly issuer: Signer;
   readonly serial?: string;
   readonly notBefore: number;
@@ -230,7 +251,7 @@ export const certificate = (
     sequence(oid(algorithm)),
     options.issuer.name,
     sequence(time(options.notBefore), time(options.notAfter)),
-    options.subject.name,
+    options.subjectName ?? options.subject.name,
     options.subject.spki,
     ...wrapped(0xa3, extensions.map(extension)),
   );

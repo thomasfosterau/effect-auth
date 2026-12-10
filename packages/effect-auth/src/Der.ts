@@ -41,7 +41,10 @@ export const TAG = {
 
 /** One DER element: its tag and where its header and contents start and end in the bytes. */
 export interface Tlv {
+  /** The identifier octet: class, constructed bit and, below 31, the tag number. */
   readonly tag: number;
+  /** The tag number, which for 31 and above follows the identifier octet in base 128. */
+  readonly tagNumber: number;
   /** Where the element's tag byte is. */
   readonly offset: number;
   /** Where its contents start. */
@@ -52,25 +55,52 @@ export interface Tlv {
 /** A byte the caller has already bounds-checked. */
 export const byteAt = (bytes: Uint8Array, index: number): number => bytes[index] ?? 0;
 
-export const readTlv = (bytes: Uint8Array, offset: number, limit: number): Read<Tlv> => {
-  if (offset + 2 > limit) return Result.fail("truncated element");
-  const tag = byteAt(bytes, offset);
-  // Multi-byte tags never occur in the structures read here.
-  if ((tag & 0x1f) === 0x1f) return Result.fail("unsupported tag");
-  const first = byteAt(bytes, offset + 1);
-  const longForm = (first & 0x80) !== 0;
-  const octets = longForm ? first & 0x7f : 0;
-  if (longForm && (octets === 0 || octets > 4)) return Result.fail("unsupported length");
-  const start = offset + 2 + octets;
-  if (start > limit) return Result.fail("truncated length");
-  const length = longForm
-    ? bytes.subarray(offset + 2, start).reduce((sum, byte) => sum * 256 + byte, 0)
-    : first;
-  const end = start + length;
-  return end > limit
-    ? Result.fail("element overruns its container")
-    : Result.succeed({ tag, offset, start, end });
+/** At most three base-128 octets: tag numbers up to 2^21, past any the structures read here use. */
+const MAX_TAG_OCTETS = 3;
+
+/** A high tag number's base-128 octets after `offset`: the number and the offset past them. */
+const highTagNumber = (
+  bytes: Uint8Array,
+  offset: number,
+  limit: number,
+): Read<readonly [number, number]> => {
+  const read = (at: number, value: number): Read<readonly [number, number]> => {
+    if (at >= limit) return Result.fail("truncated tag");
+    if (at - offset >= MAX_TAG_OCTETS) return Result.fail("unsupported tag");
+    const byte = byteAt(bytes, at);
+    // DER encodes the number in the fewest octets, so it never starts with 0x80.
+    if (at === offset && byte === 0x80) return Result.fail("non-minimal tag");
+    const next = value * 128 + (byte & 0x7f);
+    return (byte & 0x80) === 0 ? Result.succeed([next, at + 1]) : read(at + 1, next);
+  };
+  return Result.flatMap(read(offset, 0), ([number, after]) =>
+    number < 0x1f ? Result.fail("non-minimal tag") : Result.succeed([number, after] as const),
+  );
 };
+
+export const readTlv = (bytes: Uint8Array, offset: number, limit: number): Read<Tlv> =>
+  Result.gen(function* () {
+    if (offset + 2 > limit) return yield* Result.fail("truncated element");
+    const tag = byteAt(bytes, offset);
+    const [tagNumber, lengthAt] =
+      (tag & 0x1f) === 0x1f
+        ? yield* highTagNumber(bytes, offset + 1, limit)
+        : ([tag & 0x1f, offset + 1] as const);
+    if (lengthAt >= limit) return yield* Result.fail("truncated element");
+    const first = byteAt(bytes, lengthAt);
+    const longForm = (first & 0x80) !== 0;
+    const octets = longForm ? first & 0x7f : 0;
+    if (longForm && (octets === 0 || octets > 4)) return yield* Result.fail("unsupported length");
+    const start = lengthAt + 1 + octets;
+    if (start > limit) return yield* Result.fail("truncated length");
+    const length = longForm
+      ? bytes.subarray(lengthAt + 1, start).reduce((sum, byte) => sum * 256 + byte, 0)
+      : first;
+    const end = start + length;
+    return end > limit
+      ? yield* Result.fail("element overruns its container")
+      : { tag, tagNumber, offset, start, end };
+  });
 
 /** The one element `bytes` holds, which must fill them. */
 export const readWhole = (bytes: Uint8Array, tag: number, what: string): Read<Tlv> =>

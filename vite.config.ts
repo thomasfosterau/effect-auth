@@ -345,8 +345,10 @@ export default defineConfig({
         // WebAuthn CBOR decoder returns a CBOR map as `CBORMap`, a public
         // `ReadonlyMap` that callers tell from an array with `instanceof Map`,
         // and `RbacConfig` takes `ReadonlyMap` as well as records, which its
-        // test passes. Changing either is an API change.
+        // test passes. Changing either is an API change. The attestation test
+        // builds statements as `CBORMap`s.
         files: [
+          "packages/effect-auth/src/multifactor/WebAuthnAttestation.test.ts",
           "packages/effect-auth/src/multifactor/WebAuthnCodec.ts",
           "packages/effect-auth/src/Rbac.test.ts",
         ],

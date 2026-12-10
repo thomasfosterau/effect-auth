@@ -64,7 +64,7 @@ import {
   ClientCertificateStore,
 } from "./ClientCertificateStore.ts";
 import * as CryptoProfile from "./CryptoProfile.ts";
-import { hasBit, type Read } from "./Der.ts";
+import type { Read } from "./Der.ts";
 import {
   resolveSecondFactorCheck,
   type SecondFactorCheck,
@@ -85,15 +85,22 @@ import type * as Types from "./Types.ts";
 import { UserStore } from "./UserStore.ts";
 import { verifiedAccountGate } from "./VerifiedAccount.ts";
 import {
+  allowsUse,
+  buildPath,
   type Certificate,
   type Crl,
   derItems,
+  isCa,
+  issuersMayIssue,
   KEY_USAGE,
+  type Path,
+  pathViolation,
   readCertificate,
   readCrl,
   sameBytes,
+  firstSome,
+  profileSignedBy,
   signatureAlgorithmName,
-  verifySignature,
 } from "./X509.ts";
 
 // ---------------------------------------------------------------------------
@@ -406,31 +413,6 @@ const readConfigured = <A>(
     ),
   );
 
-const isCa = (certificate: Certificate): boolean =>
-  Option.exists(certificate.extensions.basicConstraints, (constraints) => constraints.isCa);
-
-const allowsUse = (certificate: Certificate, bit: number): boolean =>
-  Option.match(certificate.extensions.keyUsage, {
-    onNone: () => true,
-    onSome: (bits) => hasBit(bits, bit),
-  });
-
-/** The first `Some` that `f` answers for `items`, in order. */
-const firstSome = <A, B, E, R>(
-  items: ReadonlyArray<A>,
-  f: (item: A) => Effect.Effect<Option.Option<B>, E, R>,
-): Effect.Effect<Option.Option<B>, E, R> =>
-  Option.match(Arr.head(items), {
-    onNone: () => Effect.succeedNone,
-    onSome: (head) =>
-      Effect.flatMap(f(head), (found) =>
-        Option.isSome(found) ? Effect.succeed(found) : firstSome(Arr.drop(items, 1), f),
-      ),
-  });
-
-/** A path: the leaf first, then each intermediate, then the trust anchor. */
-type Path = ReadonlyArray<Certificate>;
-
 // ---------------------------------------------------------------------------
 // Verifier service
 // ---------------------------------------------------------------------------
@@ -527,92 +509,22 @@ export const make = (
     const sha256Hex = (bytes: Uint8Array) =>
       Effect.map(digest.digest(Digest.sha256, bytes), Hex.encode);
 
-    /** Whether `issuer` signed `signed` with an algorithm the profile allows. */
-    const signedBy = (
-      signed: Parameters<typeof verifySignature>[0],
-      issuer: Certificate,
-    ): Effect.Effect<boolean> =>
-      Option.exists(signatureAlgorithmName(signed), (name) =>
-        CryptoProfile.allowsJwsAlgorithm(profile, name),
-      )
-        ? verifySignature(signed, issuer).pipe(
-            Effect.provide(signer),
-            Effect.orElseSucceed(() => false),
-          )
-        : Effect.succeed(false);
-
-    /** A path from `path`'s last certificate up to an anchor, through `pool`. */
-    const buildPath = (
-      path: Path,
-      pool: ReadonlyArray<Certificate>,
-    ): Effect.Effect<Option.Option<Path>> => {
-      const current = path[path.length - 1];
-      if (current === undefined || path.length > maxPathLength) return Effect.succeedNone;
-      const issuersIn = (candidates: ReadonlyArray<Certificate>) =>
-        Arr.filter(
-          candidates,
-          (candidate) =>
-            sameBytes(candidate.subject, current.issuer) &&
-            !path.some((held) => sameBytes(held.der, candidate.der)),
-        );
-      return Effect.flatMap(
-        firstSome(issuersIn(anchors), (anchor) =>
-          Effect.map(signedBy(current, anchor), (ok) =>
-            ok ? Option.some(Arr.append(path, anchor)) : Option.none(),
-          ),
-        ),
-        (anchored) =>
-          Option.isSome(anchored)
-            ? Effect.succeed(anchored)
-            : firstSome(issuersIn(pool), (intermediate) =>
-                Effect.flatMap(signedBy(current, intermediate), (ok) =>
-                  ok ? buildPath(Arr.append(path, intermediate), pool) : Effect.succeedNone,
-                ),
-              ),
-      );
-    };
+    const signedBy = profileSignedBy(profile, signer);
 
     /** The first rule `path` breaks, if any. */
     const pathFailure = (path: Path, now: number): Option.Option<ClientCertificateError> => {
       const leaf = path[0];
       if (leaf === undefined) return Option.some(fail("untrusted", "Empty certificate path"));
-      const issuers = Arr.drop(path, 1);
       const checks: ReadonlyArray<() => Option.Option<ClientCertificateError>> = [
         () =>
-          path.find((certificate) => now + tolerance < certificate.notBefore) === undefined
-            ? Option.none()
-            : Option.some(fail("not-yet-valid", "A certificate in the path is not valid yet")),
-        () =>
-          path.find((certificate) => now - tolerance > certificate.notAfter) === undefined
-            ? Option.none()
-            : Option.some(fail("expired", "A certificate in the path has expired")),
-        () =>
-          path.some(
-            (certificate) =>
-              certificate.key.type === "rsa" && certificate.key.modulusBits < MIN_RSA_MODULUS_BITS,
-          )
-            ? Option.some(
-                fail(
-                  "key",
-                  `A certificate in the path holds an RSA key under ${MIN_RSA_MODULUS_BITS} bits`,
-                ),
-              )
-            : Option.none(),
-        () =>
-          path.some((certificate) =>
-            Arr.isReadonlyArrayNonEmpty(certificate.extensions.unhandledCritical),
-          )
-            ? Option.some(
-                fail(
-                  "extension",
-                  "A certificate in the path has a critical extension that is not supported",
-                ),
-              )
-            : Option.none(),
-        () =>
-          path.some((certificate) => certificate.extensions.hasNameConstraints)
-            ? Option.some(fail("extension", "Name constraints are not supported"))
-            : Option.none(),
+          Option.map(
+            pathViolation(path, {
+              now,
+              toleranceMs: tolerance,
+              minRsaModulusBits: MIN_RSA_MODULUS_BITS,
+            }),
+            (violation) => fail(violation.reason, violation.message),
+          ),
         () =>
           isCa(leaf) || !allowsUse(leaf, KEY_USAGE.digitalSignature)
             ? Option.some(fail("usage", "The certificate is not for signing in"))
@@ -633,20 +545,7 @@ export const make = (
               )
             : Option.none(),
         () =>
-          issuers.every(
-            (issuer, index) =>
-              isCa(issuer) &&
-              allowsUse(issuer, KEY_USAGE.keyCertSign) &&
-              Option.match(issuer.extensions.basicConstraints, {
-                onNone: () => false,
-                // The intermediates below this issuer: the path between the leaf and it.
-                onSome: (constraints) =>
-                  Option.match(constraints.pathLength, {
-                    onNone: () => true,
-                    onSome: (limit) => index <= limit,
-                  }),
-              }),
-          )
+          issuersMayIssue(path)
             ? Option.none()
             : Option.some(
                 fail("untrusted", "A certificate in the path may not issue certificates"),
@@ -798,10 +697,12 @@ export const make = (
       if (anchors.some((anchor) => sameBytes(anchor.der, leaf.der))) {
         return yield* fail("usage", "A trust anchor is not a client certificate");
       }
-      const path = yield* buildPath(
-        [leaf],
-        [...configuredIntermediates, ...forwardedIntermediates.filter(isCa)],
-      );
+      const path = yield* buildPath(leaf, {
+        anchors,
+        intermediates: [...configuredIntermediates, ...forwardedIntermediates.filter(isCa)],
+        maxLength: maxPathLength,
+        signedBy,
+      });
       if (Option.isNone(path)) {
         return yield* fail("untrusted", "The certificate does not chain to a trust anchor");
       }
