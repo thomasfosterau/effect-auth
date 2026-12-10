@@ -17,6 +17,7 @@ import * as Schema from "effect/Schema";
 import { Base64Url } from "effect/encoding";
 import type { Aead, Mac, SecureRandom } from "effect/crypto";
 import * as Cipher from "./Cipher.ts";
+import { weakSecretProblem } from "./RootSecret.ts";
 import type { AuthError } from "./Errors.ts";
 import { DEFAULT_SERVER_ONLY_ATTRIBUTES, UserService } from "./User.ts";
 import { timingSafeEqualBytes } from "./TokenHash.ts";
@@ -61,9 +62,7 @@ export interface ResolvedSessionCache {
   readonly encrypt: boolean;
 }
 
-const MIN_SECRET_LENGTH = 32;
-
-/** The session cache is enabled with an HMAC secret that is too short. */
+/** The session cache is enabled with an HMAC secret that is too weak. */
 class SessionCacheConfigError extends Schema.TaggedError<
   SessionCacheConfigError,
   { readonly brand: unique symbol }
@@ -72,17 +71,16 @@ class SessionCacheConfigError extends Schema.TaggedError<
 }) {}
 
 /**
- * Validate a {@link SessionCacheConfig}: `undefined` when the cache is disabled, otherwise the resolved settings. Throws when the secret is shorter than 32 characters.
+ * Validate a {@link SessionCacheConfig}: `undefined` when the cache is disabled, otherwise the
+ * resolved settings. Throws when the secret is shorter than 32 bytes once trimmed, or has fewer
+ * than eight distinct characters (the `AUTH_SECRET` rule).
  */
 export const resolveSessionCache = (
   config: SessionCacheConfig | undefined,
 ): ResolvedSessionCache | undefined => {
   if (!config?.enabled) return undefined;
-  if (Redacted.value(config.secret).length < MIN_SECRET_LENGTH) {
-    throw new SessionCacheConfigError({
-      message: `SessionCookieCache: HMAC secret must be at least ${MIN_SECRET_LENGTH} characters`,
-    });
-  }
+  const weak = weakSecretProblem("SessionCacheConfig.secret", Redacted.value(config.secret));
+  if (Option.isSome(weak)) throw new SessionCacheConfigError({ message: weak.value });
   return {
     maxAge: lifetimeOrThrow("SessionCacheConfig.maxAge", 5 * 60 * 1000, config.maxAge, {
       allowZero: true,

@@ -4,6 +4,7 @@ import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Redacted from "effect/Redacted";
 import * as Arr from "effect/Array";
 import { Hex } from "effect/encoding";
@@ -133,6 +134,21 @@ const seal = (purpose: Purpose, plaintext: string, row: string, encryption?: Enc
 const open = (purpose: Purpose, stored: string, row: string, encryption?: Encryption) =>
   run(Effect.flatMap(sealerFor(purpose, encryption), (sealer) => sealer.open(stored, row)));
 
+/** Seal and open under an override `secret`, returning the warnings logged. */
+const warningsFor = async (secret: string) => {
+  const warnings: Array<string> = [];
+  const collector = Logger.make((options) => {
+    if (options.logLevel === "Warn") warnings.push(Logger.formatJson.log(options));
+  });
+  const sealed = await run(
+    Effect.flatMap(sealerFor("oauth-tokens", { secret: Redacted.make(secret) }), (sealer) =>
+      sealer.seal("at-1", "row"),
+    ).pipe(Effect.provide(Logger.layer([collector]))),
+  );
+  expect(await open("oauth-tokens", sealed, "row", { secret: Redacted.make(secret) })).toBe("at-1");
+  return warnings;
+};
+
 describe("sealerFor", () => {
   it("seals in the current format and opens only for the same purpose and row", async () => {
     const sealed = await seal("totp-secret", "JBSWY3DPEHPK3PXP", "user-1");
@@ -161,6 +177,14 @@ describe("sealerFor", () => {
     expect(await open("totp-secret", sealed, "user-1", encryption)).toBe("JBSWY3DPEHPK3PXP");
     // The override's key is not the root secret's.
     await expect(open("totp-secret", sealed, "user-1")).rejects.toThrow(/Decryption failed/);
+  });
+
+  it("warns about a weak override secret, and still opens what it sealed", async () => {
+    const weak = await warningsFor("hunter2");
+    expect(weak).toHaveLength(1);
+    expect(weak[0]).toContain("oauth-tokens override secret must be at least 32 bytes");
+    expect(weak[0]).not.toContain("hunter2");
+    expect(await warningsFor("9b1f0c7e4a2d58b6e3c1f9a07d4b2e8c")).toEqual([]);
   });
 
   it("hands a custom cipher the value unchanged, in its own format", async () => {
