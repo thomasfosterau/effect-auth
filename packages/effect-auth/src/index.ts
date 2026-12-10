@@ -72,6 +72,8 @@ export * as SessionResolution from "./SessionResolution.ts";
 export * as SessionCookies from "./SessionCookies.ts";
 /** Sessions bound to a key the client holds (RFC 9449 DPoP). */
 export * as SessionBinding from "./SessionBinding.ts";
+/** Browser sessions bound to a device key (W3C Device Bound Session Credentials). */
+export * as DeviceBoundSession from "./DeviceBoundSession.ts";
 /** A signed, optionally encrypted snapshot of the session in a cookie. */
 export * as SessionCookieCache from "./SessionCookieCache.ts";
 /** Trusted-proxy aware client IP resolution. */

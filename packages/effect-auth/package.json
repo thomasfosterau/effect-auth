@@ -109,6 +109,10 @@
       "types": "./dist/DeviceAuthorization.d.ts",
       "import": "./dist/DeviceAuthorization.js"
     },
+    "./DeviceBoundSession": {
+      "types": "./dist/DeviceBoundSession.d.ts",
+      "import": "./dist/DeviceBoundSession.js"
+    },
     "./DualAuthorization": {
       "types": "./dist/DualAuthorization.d.ts",
       "import": "./dist/DualAuthorization.js"
