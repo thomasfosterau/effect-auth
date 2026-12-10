@@ -151,13 +151,25 @@ export const DEFAULT_SERVER_ONLY_ATTRIBUTES: ReadonlyArray<string> = ["role"];
 export const BAN_ATTRIBUTES: ReadonlyArray<string> = ["banned", "banReason", "banExpires"];
 
 /**
+ * The user attribute `HaveIBeenPwnedPlugin`'s `checkOnSignIn: "mark"` sets
+ * when a password that just signed in appears in Pwned Passwords, and clears
+ * once the password is changed or reset. Server-side state: a sign-up never
+ * takes it from its input and the HTTP tier hides it from clients.
+ *
+ * @since 0.13.0
+ * @category constants
+ */
+export const PASSWORD_COMPROMISED_ATTRIBUTE = "passwordCompromised";
+
+/**
  * Attribute keys a sign-up never takes from its input, on top of
  * {@link UserServiceConfig.serverOnlyAttributes}, whatever an HTTP
  * `signUpAttributes` allow-list names: the ban state
  * ({@link BAN_ATTRIBUTES}), the SCIM provisioning keys (`scimUserName`,
  * `scimDeactivated`, `scimExternalId`, which `ScimService` alone writes), the
  * managed-user stamp (`provisionedBy`, which SSO and SCIM write when they
- * create a user) and the anonymous-user marker (`isAnonymous`, which `AnonymousService` alone
+ * create a user), the breached-password mark
+ * ({@link PASSWORD_COMPROMISED_ATTRIBUTE}) and the anonymous-user marker (`isAnonymous`, which `AnonymousService` alone
  * writes). Each is state another, privileged flow owns, so a caller who could
  * preset it at sign-up could forge it.
  *
@@ -166,6 +178,7 @@ export const BAN_ATTRIBUTES: ReadonlyArray<string> = ["banned", "banReason", "ba
  */
 export const SIGN_UP_PROTECTED_ATTRIBUTES: ReadonlyArray<string> = [
   ...BAN_ATTRIBUTES,
+  PASSWORD_COMPROMISED_ATTRIBUTE,
   "scimUserName",
   "scimDeactivated",
   "scimExternalId",

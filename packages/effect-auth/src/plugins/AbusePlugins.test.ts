@@ -12,9 +12,16 @@ import { HaveIBeenPwnedPlugin } from "../password/HaveIBeenPwned.ts";
 import * as PlatformCrypto from "../PlatformCrypto.ts";
 import { CaptchaPlugin } from "./Captcha.ts";
 import { AuthError, PwnedPasswordError, CaptchaError } from "../Errors.ts";
-import type { AuthenticateAttempt } from "../Hooks.ts";
+import type { AuthenticateAttempt, PasswordVerifiedArgs } from "../Hooks.ts";
 import type { SignUpInput } from "../email/EmailPassword.ts";
 import { definedKeys } from "../DefinedKeys.ts";
+import * as MutableHashMap from "effect/MutableHashMap";
+import * as Option from "effect/Option";
+import * as DateTime from "effect/DateTime";
+import { HibpConfigError } from "../password/HaveIBeenPwned.ts";
+import { PASSWORD_COMPROMISED_ATTRIBUTE, UserServiceStore } from "../User.ts";
+import { memoryUserServiceStore, memoryUserTable } from "../testing/MemoryStores.ts";
+import type * as Types from "../Types.ts";
 
 /** A stubbed HttpClient that answers every request with `respond(request)`. */
 const stubHttpClient = (respond: (url: string) => Response) =>
@@ -169,6 +176,143 @@ describe("HaveIBeenPwnedPlugin", () => {
       (hooks) => Effect.flip(hooks.beforeSignUp(signUp("password123"))),
     );
     expect(err).toBeInstanceOf(AuthError);
+  });
+});
+
+const withUsers = (attributes: Types.Attributes = {}) => {
+  const table = memoryUserTable();
+  const now = DateTime.toDateUtc(DateTime.nowUnsafe());
+  MutableHashMap.set(table.users, "u-1", {
+    id: "u-1",
+    name: "U",
+    attributes,
+    createdAt: now,
+    updatedAt: now,
+  });
+  const mark = () =>
+    MutableHashMap.get(table.users, "u-1").pipe(
+      Option.flatMap((user) =>
+        Option.fromNullishOr(user.attributes[PASSWORD_COMPROMISED_ATTRIBUTE]),
+      ),
+    );
+  return { layer: Layer.succeed(UserServiceStore, memoryUserServiceStore(table)), mark };
+};
+
+const driveWith = <A, E>(
+  plugin: ReturnType<typeof HaveIBeenPwnedPlugin>,
+  users: Layer.Layer<UserServiceStore>,
+  client: Layer.Layer<HttpClient.HttpClient>,
+  f: (hooks: typeof Hooks.Service) => Effect.Effect<A, E>,
+) => drive(plugin.pipe(Layer.provide(users)), client, f);
+
+describe("HaveIBeenPwnedPlugin checkOnSignIn", () => {
+  const pwd = "password123";
+  const breached = async () => {
+    const suffix = await sha1UpperSuffix(pwd);
+    return stubHttpClient(() => new Response(`${suffix}:4200\r\n`));
+  };
+  const clean = stubHttpClient(() => new Response("0000000000000000000000000000000000A:3\r\n"));
+  const down = stubHttpClient(() => new Response("unavailable", { status: 503 }));
+  const verified: PasswordVerifiedArgs = {
+    userId: "u-1",
+    method: "email-password",
+    password: pwd,
+  };
+
+  it("is off by default: a correct password costs no lookup", async () => {
+    const seen: Array<Request> = [];
+    const client = capturingHttpClient(
+      (request) => seen.push(request),
+      () => new Response(""),
+    );
+    await drive(HaveIBeenPwnedPlugin(), client, (hooks) => hooks.afterPasswordVerified(verified));
+    expect(seen).toEqual([]);
+  });
+
+  it('"mark" signs the user in and marks a breached password', async () => {
+    const users = withUsers();
+    const result = await driveWith(
+      HaveIBeenPwnedPlugin({ checkOnSignIn: "mark" }),
+      users.layer,
+      await breached(),
+      (hooks) => hooks.afterPasswordVerified(verified),
+    );
+    expect(result).toEqual(verified);
+    expect(users.mark()).toEqual(Option.some(true));
+  });
+
+  it('"mark" clears the mark when the password checks clean', async () => {
+    const users = withUsers({ [PASSWORD_COMPROMISED_ATTRIBUTE]: true });
+    await driveWith(HaveIBeenPwnedPlugin({ checkOnSignIn: "mark" }), users.layer, clean, (hooks) =>
+      hooks.afterPasswordVerified(verified),
+    );
+    expect(users.mark()).toEqual(Option.none());
+  });
+
+  it('"mark" clears the mark after a reset and after a change', async () => {
+    const reset = withUsers({ [PASSWORD_COMPROMISED_ATTRIBUTE]: true });
+    await driveWith(HaveIBeenPwnedPlugin({ checkOnSignIn: "mark" }), reset.layer, clean, (hooks) =>
+      hooks.afterResetPassword({ userId: "u-1", email: "u@example.com", reset: true }),
+    );
+    expect(reset.mark()).toEqual(Option.none());
+
+    const changed = withUsers({ [PASSWORD_COMPROMISED_ATTRIBUTE]: true });
+    await driveWith(
+      HaveIBeenPwnedPlugin({ checkOnSignIn: "mark" }),
+      changed.layer,
+      clean,
+      (hooks) => hooks.afterChangePassword({ userId: "u-1", firstPassword: false }),
+    );
+    expect(changed.mark()).toEqual(Option.none());
+  });
+
+  it('"mark" keeps the mark when the new password is refused', async () => {
+    const users = withUsers({ [PASSWORD_COMPROMISED_ATTRIBUTE]: true });
+    const err = await driveWith(
+      HaveIBeenPwnedPlugin({ checkOnSignIn: "mark" }),
+      users.layer,
+      await breached(),
+      (hooks) => Effect.flip(hooks.beforeChangePassword({ userId: "u-1", newPassword: pwd })),
+    );
+    expect(err).toBeInstanceOf(PwnedPasswordError);
+    expect(users.mark()).toEqual(Option.some(true));
+  });
+
+  it('"refuse" fails a breached password and passes a clean one', async () => {
+    const err = await drive(
+      HaveIBeenPwnedPlugin({ checkOnSignIn: "refuse" }),
+      await breached(),
+      (hooks) => Effect.flip(hooks.afterPasswordVerified(verified)),
+    );
+    expect(err).toBeInstanceOf(PwnedPasswordError);
+    const result = await drive(HaveIBeenPwnedPlugin({ checkOnSignIn: "refuse" }), clean, (hooks) =>
+      hooks.afterPasswordVerified(verified),
+    );
+    expect(result).toEqual(verified);
+  });
+
+  it("never blocks a sign-in when the API cannot answer, even with failClosed", async () => {
+    const users = withUsers({ [PASSWORD_COMPROMISED_ATTRIBUTE]: true });
+    const refused = await drive(
+      HaveIBeenPwnedPlugin({ checkOnSignIn: "refuse", failClosed: true }),
+      down,
+      (hooks) => hooks.afterPasswordVerified(verified),
+    );
+    expect(refused).toEqual(verified);
+    // An unanswered lookup leaves the mark as it was.
+    await driveWith(
+      HaveIBeenPwnedPlugin({ checkOnSignIn: "mark", failClosed: true }),
+      users.layer,
+      down,
+      (hooks) => hooks.afterPasswordVerified(verified),
+    );
+    expect(users.mark()).toEqual(Option.some(true));
+  });
+
+  it('"mark" without a UserServiceStore dies at build', async () => {
+    await expect(
+      drive(HaveIBeenPwnedPlugin({ checkOnSignIn: "mark" }), clean, () => Effect.void),
+    ).rejects.toBeInstanceOf(HibpConfigError);
   });
 });
 

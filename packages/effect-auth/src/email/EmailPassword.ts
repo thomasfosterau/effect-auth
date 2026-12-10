@@ -862,6 +862,14 @@ export const make = (
             });
           }
 
+          // The password is right: plugins may judge it now (HIBP's
+          // `checkOnSignIn`), once per correct password, before any session.
+          yield* hooks.afterPasswordVerified({
+            userId: user.id,
+            method: "email-password",
+            password: input.password,
+          });
+
           const handle = { type: "email" as const, value: signInIdentifier.value };
 
           // Second factor: when a gate is present and required for this user,

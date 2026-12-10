@@ -90,6 +90,7 @@ import { EmailVerificationService } from "../email/EmailVerification.ts";
 import { PasswordResetService } from "../password/PasswordReset.ts";
 import {
   BAN_ATTRIBUTES,
+  PASSWORD_COMPROMISED_ATTRIBUTE,
   onlyAttributes,
   SIGN_UP_PROTECTED_ATTRIBUTES,
   UserService,
@@ -1498,7 +1499,8 @@ const setResponseCookie = (
 /**
  * The attribute keys a user's `users` resource leaves out by default: the ban
  * state (`banned`, `banReason`, `banExpires`) and the SCIM provisioning keys
- * (`scimUserName`, `scimExternalId`, `scimDeactivated`). Server-side state the
+ * (`scimUserName`, `scimExternalId`, `scimDeactivated`) and the breached-password
+ * mark (`passwordCompromised`). Server-side state the
  * account holder has no use for, which an admin reads through `/admin/users`
  * and `/user-bans`. `isAnonymous` and `role` stay visible: the client and the
  * browser `Ladder` read them.
@@ -1508,6 +1510,7 @@ const setResponseCookie = (
  */
 export const CLIENT_HIDDEN_ATTRIBUTES: ReadonlyArray<string> = [
   ...BAN_ATTRIBUTES,
+  PASSWORD_COMPROMISED_ATTRIBUTE,
   "scimUserName",
   "scimExternalId",
   "scimDeactivated",
