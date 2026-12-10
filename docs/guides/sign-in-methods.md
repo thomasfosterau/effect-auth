@@ -490,7 +490,7 @@ const Delivery = Layer.mergeAll(Email, Sms).pipe(Layer.provide(FetchHttpClient.l
 
 A send off the response path never fails the request. Its failure is logged, counted on `effect_auth_delivery_sends_total` (by purpose and outcome) and passed to the `afterDeliveryFailure` hook, which `AuditPlugin` logs as `auth.deliveryFailure`. The message's parameters (its token or code) are in none of them.
 
-Without a `DeliveryScheduler`, those sends run on a detached fiber, which a long-lived server runs to completion. Workers can drop that fiber once the response is returned, so on Workers provide `DeliveryScheduler.waitUntil` per request:
+Without a `DeliveryScheduler`, those sends run on a detached fiber, which a long-lived server runs to completion but cannot await when it shuts down. On a long-lived server, provide `DeliveryScheduler.layer()` beside the services: the sends still run off the response path, and closing the layer waits for the ones in flight (10 seconds by default, `shutdownTimeout` to change it), then interrupts the rest. Workers can drop a detached fiber once the response is returned, so on Workers provide `DeliveryScheduler.waitUntil` per request:
 
 ```ts
 import { Effect } from "effect";
