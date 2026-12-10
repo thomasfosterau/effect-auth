@@ -41,6 +41,7 @@ Relative to the auth mount prefix (`/api/auth` above):
 | `GET`/`PUT`/`DELETE /register/:clientId`      | RFC 7592 registration management                       |
 | `GET /oauth2/authorize`                       | Authorization endpoint (`code`, PKCE `S256`)           |
 | `POST /oauth2/token`                          | Token endpoint (`authorization_code`, `refresh_token`) |
+| `POST /oauth2/revoke`                         | RFC 7009 token revocation                              |
 | `GET /oauth2/userinfo`                        | Standard claims for a bearer access token              |
 | `GET /.well-known/jwks.json`                  | Keys that verify the `id_token`                        |
 
@@ -57,6 +58,12 @@ The metadata document advertises exactly what the provider implements:
   "response_types_supported": ["code"],
   "grant_types_supported": ["authorization_code", "refresh_token"],
   "token_endpoint_auth_methods_supported": ["client_secret_basic", "client_secret_post", "none"],
+  "revocation_endpoint": "https://mcp.example.com/api/auth/oauth2/revoke",
+  "revocation_endpoint_auth_methods_supported": [
+    "client_secret_basic",
+    "client_secret_post",
+    "none"
+  ],
   "code_challenge_methods_supported": ["S256"]
 }
 ```
@@ -160,6 +167,21 @@ grant_type=authorization_code
 The `refresh_token` is present because the grant included `offline_access`; refresh tokens rotate on every use, and replaying a consumed one revokes the whole family, its access tokens included. The rotation is recorded in the `OidcTokenStore`, so the replay is caught across restarts and instances. An authorization code is single use: presenting it a second time is `invalid_grant` and revokes the tokens the first exchange issued (RFC 6749 §4.1.2). The `id_token` verifies against `/.well-known/jwks.json`, and the access token resolves claims at `/oauth2/userinfo`.
 
 Errors are RFC 6749 §5.2 error responses, `{ "error": "invalid_grant", "error_description": "…" }`, always `Cache-Control: no-store`: `invalid_client` is a `401` with `WWW-Authenticate`, everything else a `400`, including a request the endpoint cannot decode (`invalid_request`).
+
+### Revocation
+
+A client ends its tokens at sign-out with RFC 7009, authenticating as it does at the token endpoint:
+
+```http
+POST /api/auth/oauth2/revoke
+Content-Type: application/x-www-form-urlencoded
+
+token=<the refresh or access token>
+&token_type_hint=refresh_token
+&client_id=6f1c…
+```
+
+The answer is `200` with an empty body. Revoking either token ends its whole grant family, every access and refresh token issued from the same authorization code, and a refresh in flight is refused too. `token_type_hint` is accepted and ignored. A token the provider does not know, one already revoked, and one issued to another client all answer the same `200` and revoke nothing, so the endpoint never confirms that someone else's token exists (RFC 7009 §2.1 lets a server refuse that last case instead). Client authentication failures are the token endpoint's `invalid_client` `401`, and every answer is `Cache-Control: no-store`.
 
 ## 4. Guardrails
 
