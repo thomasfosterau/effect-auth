@@ -5,7 +5,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Errors from "./Errors.ts";
-import { normalizeEmail } from "./Normalize.ts";
+import { EmailPolicy, normalizeEmail, parseEmail } from "./Normalize.ts";
 import * as DeliveryScheduler from "./DeliveryScheduler.ts";
 import { Hooks, type HookError } from "./Hooks.ts";
 import { buildRecipientSendGate, isRecipientSendCapped } from "./RecipientSendLimit.ts";
@@ -272,6 +272,9 @@ export class AuthLifecycleService extends Context.Service<
     Layer.effect(AuthLifecycleService, make(config)).pipe(Layer.provide(PlatformCrypto.layer));
 }
 
+const asVerificationError = (error: { readonly message: string }) =>
+  Effect.fail(new Errors.EmailVerificationError({ message: error.message, cause: error }));
+
 const notConfigured = (what: string) =>
   new Errors.EmailVerificationError({ message: `${what} are not configured` });
 
@@ -302,6 +305,7 @@ export const make = (
     const identifiers = yield* IdentifierStore;
     const userStore = yield* UserStore;
     const verificationMode = config.verification ?? "link";
+    const emailPolicy = yield* EmailPolicy;
     const links = yield* Effect.serviceOption(EmailVerificationService);
     const codes = yield* Effect.serviceOption(EmailOtpService);
     if (verificationMode === "link" && Option.isNone(links)) {
@@ -394,9 +398,10 @@ export const make = (
       const send = Effect.flatMap(requireCodes, (service) =>
         service.send(email, "email-verification"),
       ).pipe(
-        Effect.catchTag("EmailOtpError", (error) =>
-          Effect.fail(new Errors.EmailVerificationError({ message: error.message, cause: error })),
-        ),
+        Effect.catchTags({
+          EmailOtpError: asVerificationError,
+          InvalidInputError: asVerificationError,
+        }),
       );
       // Off the response path the code send is detached as the link's is,
       // its failure going to `afterDeliveryFailure`.
@@ -624,7 +629,9 @@ export const make = (
         input: VerifyEmailCodeInput,
       ) {
         const otp = yield* requireCodes;
-        const email = normalizeEmail(input.email);
+        const email = yield* parseEmail(input.email, emailPolicy).pipe(
+          Effect.catchTag("InvalidInputError", asVerificationError),
+        );
         const wrongCode = new Errors.EmailVerificationError({
           message: "Invalid or expired verification code",
         });
@@ -643,15 +650,12 @@ export const make = (
         // Counts the guess against the address and spends the code once it
         // matches. Unlike a link, the code is spent before the proof below,
         // so a failure there needs a new code.
-        yield* otp
-          .check(email, input.code, "email-verification")
-          .pipe(
-            Effect.catchTag("EmailOtpError", (error) =>
-              Effect.fail(
-                new Errors.EmailVerificationError({ message: error.message, cause: error }),
-              ),
-            ),
-          );
+        yield* otp.check(email, input.code, "email-verification").pipe(
+          Effect.catchTags({
+            EmailOtpError: asVerificationError,
+            InvalidInputError: asVerificationError,
+          }),
+        );
         // Read again after the check: the address may have changed hands
         // while the code was outstanding.
         const found = yield* lookupIdentifier(identifiers, "email", email);
