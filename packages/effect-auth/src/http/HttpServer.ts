@@ -31,6 +31,7 @@ import type {
 } from "../Errors.ts";
 import { ErrorCode } from "../Errors.ts";
 import * as Impersonation from "../Impersonation.ts";
+import { CurrentSession } from "../SessionContext.ts";
 import { HttpApiBuilder } from "effect/http-api";
 import {
   Etag,
@@ -1048,6 +1049,21 @@ const oidcProviderFailures = <A, R>(
   );
 
 /**
+ * {@link oidcProviderFailures} for a call made as the signed-in caller, where
+ * an impersonation is refused: `403`.
+ */
+const oidcCallerFailures = <A, R>(
+  effect: Effect.Effect<A, OidcProviderError | AuthError | ImpersonationForbiddenError, R>,
+): Effect.Effect<A, S.BadRequest | S.Forbidden | S.InternalServerError, R> =>
+  effect.pipe(
+    Effect.catchTags({
+      ImpersonationForbiddenError: (e) => forbiddenFor(e),
+      OidcProviderError: (e) => Effect.fail(new S.BadRequest({ message: e.message })),
+      AuthError: (e) => internalServerError(e),
+    }),
+  );
+
+/**
  * Answer a lookup of the signed-in caller's own account: a user that has gone
  * since the session was resolved is `401`, a store failure a generic `500`.
  */
@@ -1822,6 +1838,7 @@ export const usersGroupLayer = (
               session: resolved.session,
             })
             .pipe(
+              actingAs(resolved.session),
               Effect.catchTags({
                 InvalidCredentialsError: (e) =>
                   Effect.fail(new S.BadRequest({ message: e.message, code: e.code })),
@@ -1884,6 +1901,16 @@ const refuseWhileImpersonating = (session: Types.Session) =>
   Impersonation.assertNotImpersonating(session).pipe(
     Effect.catchTag("ImpersonationForbiddenError", forbiddenFor),
   );
+
+/**
+ * Run a service call as the caller's `session`: the session in
+ * `CurrentSession`, so a service's own `Impersonation.guardCurrentSession`
+ * judges the session the request arrived on, not an empty context.
+ */
+const actingAs =
+  (session: Types.Session) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, Exclude<R, CurrentSession>> =>
+    Effect.provideService(effect, CurrentSession, session);
 
 /** Fail with `400`, the message resolved through the message catalogue. */
 const badRequestFor = (e: { readonly code: string; readonly message: string }) =>
@@ -2541,6 +2568,7 @@ export const emailChangesGroupLayer = (
               }),
             )
             .pipe(
+              actingAs(resolved.session),
               Effect.catchTags({
                 // Anti-enumeration: never reveal whether the target address is taken.
                 EmailInUseError: () => Effect.void,
@@ -2579,6 +2607,7 @@ export const accountDeletionsGroupLayer = (
           yield* refuseWhileImpersonating(resolved.session);
           const account = yield* resolveAccountManagement;
           yield* account.service.requestAccountDeletion(resolved.user.id).pipe(
+            actingAs(resolved.session),
             Effect.catchTags({
               ImpersonationForbiddenError: forbiddenFor,
               UserNotFoundError: () =>
@@ -2636,6 +2665,7 @@ export const multiFactorEnrollmentsGroupLayer = (
           const enrolled = yield* multiFactor.service
             .enable(resolved.user.id, payload.data.attributes.password)
             .pipe(
+              actingAs(resolved.session),
               Effect.catchTags({
                 ...passwordGuardFailures,
                 MultiFactorAlreadyEnabledError: (e) =>
@@ -2663,6 +2693,7 @@ export const multiFactorEnrollmentsGroupLayer = (
           yield* multiFactor.service
             .confirmEnable(resolved.user.id, payload.data.attributes.code)
             .pipe(
+              actingAs(resolved.session),
               Effect.catchTags({
                 MultiFactorError: (e) => Effect.fail(new S.BadRequest({ message: e.message })),
                 HashingError: (e) => internalServerError(e),
@@ -2679,6 +2710,7 @@ export const multiFactorEnrollmentsGroupLayer = (
           yield* refuseWhileImpersonating(resolved.session);
           const multiFactor = yield* resolveMultiFactor;
           yield* multiFactor.service.disable(resolved.user.id, payload.meta.password).pipe(
+            actingAs(resolved.session),
             Effect.catchTags({
               ...passwordGuardFailures,
               ImpersonationForbiddenError: forbiddenFor,
@@ -2706,6 +2738,7 @@ export const backupCodeSetsGroupLayer = (
         const backupCodes = yield* multiFactor.service
           .regenerateBackupCodes(resolved.user.id, payload.data.attributes.password)
           .pipe(
+            actingAs(resolved.session),
             Effect.catchTags({
               MultiFactorError: (e) => Effect.fail(new S.BadRequest({ message: e.message })),
               ...passwordGuardFailures,
@@ -4012,7 +4045,9 @@ export const apiKeysGroupLayer = (config?: CookieConfig, multiSession?: MultiSes
           // The answer carries the raw key, shown this once.
           yield* noStore;
           const result = yield* asApiKeyOwner(
-            apiKey.service.create(resolved.user.id, apiKeyCreateOptions(payload.data.attributes)),
+            apiKey.service
+              .create(resolved.user.id, apiKeyCreateOptions(payload.data.attributes))
+              .pipe(actingAs(resolved.session)),
           );
           // The plaintext key is shown this once, in `meta`.
           return Handlers.data(apiKeyResource(result.apiKey), { meta: { key: result.key } });
@@ -4026,7 +4061,9 @@ export const apiKeysGroupLayer = (config?: CookieConfig, multiSession?: MultiSes
           const { apiKey, userId, session } = yield* owner(request);
           yield* refuseWhileImpersonating(session);
           const updated = yield* asApiKeyOwner(
-            apiKey.update(userId, params.id, apiKeyUpdate(payload.data.attributes ?? {})),
+            apiKey
+              .update(userId, params.id, apiKeyUpdate(payload.data.attributes ?? {}))
+              .pipe(actingAs(session)),
           );
           return Handlers.data(apiKeyResource(updated));
         }).pipe(JsonApiErrors.mapHttpErrors),
@@ -4035,7 +4072,7 @@ export const apiKeysGroupLayer = (config?: CookieConfig, multiSession?: MultiSes
         Effect.gen(function* () {
           const { apiKey, userId, session } = yield* owner(request);
           yield* refuseWhileImpersonating(session);
-          yield* asApiKeyOwner(apiKey.delete(userId, params.id));
+          yield* asApiKeyOwner(apiKey.delete(userId, params.id).pipe(actingAs(session)));
         }).pipe(JsonApiErrors.mapHttpErrors),
       ),
   );
@@ -4195,9 +4232,18 @@ export const tokensGroupLayer = (config?: CookieConfig, multiSession?: MultiSess
     handlers.handle("create", ({ request }) =>
       Effect.gen(function* () {
         const resolved = yield* requireSession(request, cfg);
+        // A JWT cannot be revoked, so it would outlive the impersonation.
+        yield* refuseWhileImpersonating(resolved.session);
         const jwt = yield* resolveJwt;
         yield* noStore;
-        const { token, expiresAt } = yield* storeFailure(jwt.service.sign(resolved.user));
+        const { token, expiresAt } = yield* storeFailure(
+          jwt.service
+            .sign(resolved.user)
+            .pipe(
+              actingAs(resolved.session),
+              Effect.catchTag("ImpersonationForbiddenError", forbiddenFor),
+            ),
+        );
         // A token is not stored: its id is its digest, never the token itself.
         return Handlers.data(
           R.Token.make({ id: yield* digestToken(token), attributes: { token, expiresAt } }),
@@ -4616,6 +4662,9 @@ export const authGroupLayer = (
               status: 302,
             });
           }
+          // A code would hand a client tokens and a consent that outlive the
+          // impersonation.
+          yield* refuseWhileImpersonating(session.resolved.session);
           // Missing client/redirect_uri cannot be answered with a redirect
           // (there is nowhere trustworthy to send the user) -> 400.
           if (query.client_id === undefined || query.redirect_uri === undefined) {
@@ -4639,7 +4688,7 @@ export const authGroupLayer = (
               ...(query.nonce !== undefined && { nonce: query.nonce }),
               ...(query.prompt !== undefined && { prompt: query.prompt }),
             })
-            .pipe(oidcProviderFailures);
+            .pipe(actingAs(session.resolved.session), oidcCallerFailures);
           return HttpServerResponse.redirect(result.redirectTo, { status: 302 });
         }),
       )
@@ -4649,9 +4698,11 @@ export const authGroupLayer = (
           // The redirect carries the authorization code.
           yield* noStore;
           const resolved = yield* requireSession(request, cfg);
+          // A consent and the tokens behind it would outlive the impersonation.
+          yield* refuseWhileImpersonating(resolved.session);
           const result = yield* oidc.service
             .consent(resolved.user.id, payload.consentCode, payload.accept)
-            .pipe(oidcProviderFailures);
+            .pipe(actingAs(resolved.session), oidcCallerFailures);
           return { redirectTo: result.redirectTo };
         }),
       )

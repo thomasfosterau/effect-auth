@@ -117,13 +117,29 @@ export const CREDENTIAL_CLASS_ATTRIBUTE = "credentialClass";
 /** The session attribute a device grant's client and scopes are recorded under. */
 export const DEVICE_GRANT_ATTRIBUTE = "deviceGrant";
 
+/** The session attribute naming the administrator an impersonation acts for. */
+export const IMPERSONATED_BY_ATTRIBUTE = "impersonatedBy";
+
+/** The session attribute holding an impersonation's hard deadline (epoch ms). */
+export const IMPERSONATION_EXPIRES_AT_ATTRIBUTE = "impersonationExpiresAt";
+
+/**
+ * The session attribute holding the stored id of the administrator's own
+ * session an impersonation was started from. The impersonation ends with it.
+ */
+export const IMPERSONATOR_SESSION_ATTRIBUTE = "impersonatorSessionId";
+
 /**
  * The session attributes fixed when the session is issued, which
- * `SessionService.setSessionAttributes` keeps whatever it is given.
+ * `SessionService.setSessionAttributes` keeps whatever it is given: the
+ * credential class, the device grant and the impersonation marks.
  */
 export const SESSION_ISSUANCE_ATTRIBUTES: ReadonlyArray<string> = [
   CREDENTIAL_CLASS_ATTRIBUTE,
   DEVICE_GRANT_ATTRIBUTE,
+  IMPERSONATED_BY_ATTRIBUTE,
+  IMPERSONATION_EXPIRES_AT_ATTRIBUTE,
+  IMPERSONATOR_SESSION_ATTRIBUTE,
 ];
 
 /**

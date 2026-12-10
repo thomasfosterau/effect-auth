@@ -11,7 +11,14 @@
 > changes, and the end is `AdminService.stopImpersonating`. An admin target is refused unless
 > `AdminConfig.allowImpersonatingAdmins` is set, impersonations do not nest, and starting and
 > stopping fire the `afterImpersonationStart` / `afterImpersonationStop` hooks, which `AuditPlugin`
-> logs. The text below is left as written.
+> logs. An impersonation session also records the actor's own session (`impersonatorSessionId`)
+> and ends with it: when the administrator signs out, is banned or removed (both revoke their
+> sessions) or is demoted through `AdminService.setRole` (which revokes the sessions of a user it
+> takes admin standing from), `SessionService.validateSession` refuses the impersonation too. The
+> impersonation marks are issuance attributes, which `setSessionAttributes` never changes, and an
+> impersonation may not mint what would outlive it: a JWT (`JwtService.sign`), an OIDC
+> authorization code or consent (`OidcProviderService.authorize` / `consent`), or a device grant
+> (`DeviceAuthorizationService.approve`). The text below is left as written.
 
 The Admin module lives under `packages/effect-auth/src/admin/` in the `effect-auth` core package,
 following the same bounded-context-in-core pattern as Organization (ADR-0008). Three decisions
