@@ -2,6 +2,7 @@ import { assert, describe, expect, it } from "vite-plus/test";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import { RateLimitStore } from "../RateLimit.ts";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Redacted from "effect/Redacted";
 import * as Option from "effect/Option";
@@ -98,6 +99,9 @@ register(Testing.accountManagementStoreConformance(), () => Testing.memoryStores
 register(Testing.magicLinkStoreConformance(), () => Testing.memoryStores);
 register(Testing.oidcCodeStoreConformance(), () => Testing.memoryStores);
 register(Testing.otpSecondFactorStoreConformance(), () => Testing.memoryStores);
+register(Testing.tokenBucketStoreConformance(), () =>
+  Layer.succeed(RateLimitStore, Testing.memoryRateLimitStore()),
+);
 register(Testing.googleOneTapNonceStoreConformance(), () =>
   GoogleOneTapNonceStoreKV.pipe(Layer.provide(KeyValueStore.layerMemory)),
 );

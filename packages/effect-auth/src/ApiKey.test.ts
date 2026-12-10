@@ -31,6 +31,7 @@ import * as Authorizer from "./Authorizer.ts";
 import * as Entity from "./Entity.ts";
 import * as Condition from "./Condition.ts";
 import * as Policy from "./Policy.ts";
+import { memoryRateLimitStore } from "./testing/MemoryStores.ts";
 
 const apiKeys = MutableHashMap.empty<string, ApiKeyRecord>();
 const rateLimitEntries = MutableHashMap.empty<string, RateLimitEntry>();
@@ -45,6 +46,7 @@ const rateLimitStore = {
       MutableHashMap.set(rateLimitEntries, key, entry);
     }),
 
+  takeToken: memoryRateLimitStore().takeToken,
   increment: (key: string, ttl: number) =>
     // Starts a new window when there is none or it has expired, as the
     // RateLimitStore contract requires.

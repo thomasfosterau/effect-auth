@@ -476,7 +476,10 @@ export const googleOneTapNoncesGroup = Group.make(
  *
  * - `GET /identifiers`: every identifier the caller holds.
  * - `DELETE /identifiers/:id`: remove one. A foreign or unknown id answers
- *   `404`, and the last identifier on an account cannot be removed (`403`).
+ *   `404`, a session signed in more than five minutes ago `403`
+ *   `REAUTHENTICATION_REQUIRED`, and the last identifier on an account cannot
+ *   be removed (`403`). The removed address or number is told, through the
+ *   `EmailSender` or `SmsSender` in context.
  */
 export const identifiersGroup = Group.make(
   R.Identifier,
@@ -617,6 +620,13 @@ const accountErrors = [
 ];
 
 /**
+ * The errors of an account change guarded by the password or a code, which
+ * the per-endpoint limit and the `beforeAuthenticate` plugins can refuse too:
+ * `429` for a rate limit, `403` for a locked account.
+ */
+const reauthenticatedErrors = [...accountErrors, E.TooManyRequests.wire];
+
+/**
  * `email-changes`: move the account to a new address, proved by a link sent
  * there.
  *
@@ -696,21 +706,21 @@ export const multiFactorEnrollmentsGroup = Group.make(
   HttpApiEndpoint.post("create", "/multi-factor-enrollments", {
     payload: jsonApiPayload(MultiFactorEnrollmentDocument),
     success: MediaType.asJsonApi(EnrolledDocument, 201),
-    error: accountErrors,
+    error: reauthenticatedErrors,
   })
     .middleware(Middleware.ContentNegotiation)
     .middleware(Middleware.SchemaErrors),
   HttpApiEndpoint.patch("confirm", "/multi-factor-enrollments/current", {
     payload: jsonApiPayload(MultiFactorConfirmationDocument),
     success: MediaType.asJsonApi(Document.DataDocument(R.MultiFactorEnrollment), 200),
-    error: accountErrors,
+    error: reauthenticatedErrors,
   })
     .middleware(Middleware.ContentNegotiation)
     .middleware(Middleware.SchemaErrors),
   HttpApiEndpoint.delete("remove", "/multi-factor-enrollments/current", {
     payload: jsonApiPayload(MultiFactorRemovalDocument),
     success: HttpApiSchema.NoContent,
-    error: accountErrors,
+    error: reauthenticatedErrors,
   })
     .middleware(Middleware.ContentNegotiation)
     .middleware(Middleware.SchemaErrors),
@@ -726,7 +736,7 @@ export const backupCodeSetsGroup = Group.make(
   HttpApiEndpoint.post("create", "/backup-code-sets", {
     payload: jsonApiPayload(BackupCodeSetDocument),
     success: MediaType.asJsonApi(BackupCodesDocument, 201),
-    error: accountErrors,
+    error: reauthenticatedErrors,
   })
     .middleware(Middleware.ContentNegotiation)
     .middleware(Middleware.SchemaErrors),
@@ -1536,17 +1546,35 @@ export const SsoProviderCreateDocument = Schema.Struct({
 export type SsoProviderCreateDocument = typeof SsoProviderCreateDocument.Type;
 
 /**
+ * The body of `PATCH /sso-providers/:id`: the credentials to replace
+ * (`clientSecret` for OIDC, `idpCertificates` for SAML).
+ */
+export const SsoProviderUpdateDocument = Schema.Struct({
+  data: Schema.Struct({
+    type: Schema.Literal("sso-providers"),
+    id: Schema.String,
+    attributes: S.SsoUpdateAttributes,
+  }),
+});
+export type SsoProviderUpdateDocument = typeof SsoProviderUpdateDocument.Type;
+
+/**
  * `sso-providers`: `POST /sso-providers` registers an enterprise SSO
- * connection (OIDC or SAML); `201` with it. `DELETE /sso-providers/:id`
- * removes one, so it signs nobody in again; `204`, and `400` for an unknown
- * id. Both need the server's admin rule, as `oauth-clients` does (`403`
- * otherwise); a refused registration answers `400`, and `404` means SSO is
- * not enabled.
+ * connection (OIDC or SAML); `201` with it. `PATCH /sso-providers/:id`
+ * rotates its credentials (an OIDC `clientSecret`, a SAML connection's
+ * whole `idpCertificates` set); `200` with it. `DELETE /sso-providers/:id`
+ * removes one, so it signs nobody in again; `204`. All three need the
+ * server's admin rule, as `oauth-clients` does (`403` otherwise); a refused
+ * write and an unknown id answer `400`, and `404` means SSO is not enabled.
  */
 export const ssoProvidersGroup = Group.make(
   R.SsoProvider,
   Endpoint.create(R.SsoProvider, {
     payload: SsoProviderCreateDocument,
+    errors: resourceErrors,
+  }),
+  Endpoint.update(R.SsoProvider, {
+    payload: SsoProviderUpdateDocument,
     errors: resourceErrors,
   }),
   Endpoint.delete(R.SsoProvider, { errors: resourceErrors }),

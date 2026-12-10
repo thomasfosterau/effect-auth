@@ -696,6 +696,18 @@ export const SsoRegisterAttributes = Schema.Union([
 ]);
 export type SsoRegisterAttributes = typeof SsoRegisterAttributes.Type;
 
+/**
+ * The attributes of a `PATCH /sso-providers/:id` (admin-gated): the
+ * credentials to replace. `clientSecret` is an OIDC connection's,
+ * `idpCertificates` a SAML connection's whole new pinned set (never empty);
+ * the other protocol's field is refused.
+ */
+export const SsoUpdateAttributes = Schema.Struct({
+  clientSecret: Schema.optional(TokenInput),
+  idpCertificates: Schema.optional(Schema.Array(Schema.String)),
+});
+export type SsoUpdateAttributes = typeof SsoUpdateAttributes.Type;
+
 /** Request body for starting an SSO sign-in (any one of the fields). */
 export const SsoSignInPayload = Schema.Struct({
   email: Schema.optional(IdentifierInput),

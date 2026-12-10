@@ -121,7 +121,7 @@ const handles = await client.identifiers.list();
 await client.identifiers.delete(handles[0].id);
 ```
 
-**Alternative sign-in** — `signInUsername`, `signInAnonymous` (guest accounts), `magicLink.{send,verify}`, `emailOtp.{send,signIn}`, `phoneOtp.{send,signIn}`, `googleOneTap.{nonce,signIn}`, `sso.{register,signIn,callback}` (`register` is `POST /sso-providers`, `signIn` `POST /sso-authorizations`; the callback keeps the OIDC binding's format).
+**Alternative sign-in** — `signInUsername`, `signInAnonymous` (guest accounts), `magicLink.{send,verify}`, `emailOtp.{send,signIn}`, `phoneOtp.{send,signIn}`, `googleOneTap.{nonce,signIn}`, `sso.{register,update,remove,signIn,callback}` (`register` is `POST /sso-providers`, `update` and `remove` `PATCH` and `DELETE /sso-providers/:id`, `signIn` `POST /sso-authorizations`; the callback keeps the OIDC binding's format).
 
 SAML's two endpoints are deliberately absent: the assertion consumer service (`POST /sso/saml/acs/:providerId`) is a form POST the IdP makes through the browser, and SP metadata (`GET /sso/saml/metadata/:providerId`) is an XML document an IdP admin imports by URL. Neither is a call JavaScript makes.
 

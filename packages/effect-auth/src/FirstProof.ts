@@ -1,8 +1,8 @@
 /**
  * The first proof of an address: before a flow verifies an unverified email
  * identifier on a proof, it clears the account's password and other credentials
- * and revokes its sessions, so the prover alone holds the account. A verified
- * phone stays, and issued JWTs expire on their own.
+ * and phone numbers and revokes its sessions, so the prover alone holds the
+ * account. Issued JWTs expire on their own.
  *
  * @internal
  */
@@ -60,16 +60,18 @@ export const firstProofServices = (
   );
 
 /**
- * Remove the phone identifiers `userId` never verified: whoever added
- * one could sign in by phone code. A verified one was proven by its holder.
+ * Remove every phone identifier `userId` holds: whoever added one could sign
+ * in by phone code. A verified one proves only that someone held the number,
+ * and until this proof that someone may be the squatter; the prover adds
+ * their own number again.
  */
-const removeUnverifiedPhones = (
+const removePhones = (
   identifiers: typeof IdentifierStore.Service,
   userId: string,
 ): Effect.Effect<void, Errors.AuthError> =>
   Effect.flatMap(identifiers.listByUser(userId), (held) =>
     Effect.forEach(
-      held.filter((identifier) => identifier.type === "phone" && !identifier.verified),
+      held.filter((identifier) => identifier.type === "phone"),
       (phone) => identifiers.delete(phone.id),
       { concurrency: 1, discard: true },
     ),
@@ -81,7 +83,7 @@ const removeCredentials = (credentials: FirstProofCredentials, userId: string) =
 
 /**
  * Promote `identifier` to verified. When it is not verified yet, first clear
- * its account's password, remove its unverified phone identifiers and its
+ * its account's password, remove its phone identifiers and its
  * other credentials and pending grants (the {@link FirstProofCredentials}
  * the caller passes: OIDC-provider tokens, consents and codes, device grants,
  * one-time tokens, password-reset and email-change tokens) and revoke its sessions,
@@ -102,7 +104,7 @@ export const proveAddress = (
   Effect.gen(function* () {
     if (!identifier.verified) {
       yield* services.passwords.clearPasswordHash(identifier.userId);
-      yield* removeUnverifiedPhones(services.identifiers, identifier.userId);
+      yield* removePhones(services.identifiers, identifier.userId);
       yield* removeCredentials(services, identifier.userId);
       yield* proverSessionId === undefined
         ? services.sessions.invalidateUserSessions(identifier.userId)

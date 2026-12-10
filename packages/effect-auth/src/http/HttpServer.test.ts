@@ -119,11 +119,21 @@ import {
 import { IPRateLimitPlugin } from "../plugins/IPRateLimit.ts";
 import { NormalizeEmailPlugin } from "../plugins/NormalizeEmail.ts";
 import { AuthApi } from "./HttpApi.ts";
-import { RateLimiter, RateLimitStore, type RateLimitEntry } from "../RateLimit.ts";
+import {
+  RateLimiter,
+  RateLimitStore,
+  type RateLimitEntry,
+  type TokenBucketState,
+} from "../RateLimit.ts";
 import { verifySequences, wrongCode } from "../testing/Passwordless.ts";
 import { expectSpecJson } from "../testing/WireFormat.ts";
 import { inlineDeliveryScheduler } from "../testing/Delivery.ts";
-import { memoryMultiFactorStore, memoryOtpFailures } from "../testing/MemoryStores.ts";
+import { EmailSender } from "../Delivery.ts";
+import {
+  memoryMultiFactorStore,
+  memoryOtpFailures,
+  memoryRateLimitStore,
+} from "../testing/MemoryStores.ts";
 import { memoryDeviceAuthorizationStore, memorySessionStore } from "../testing/MemoryStores.ts";
 import type { SessionTouch } from "../SessionStore.ts";
 import { definedKeys } from "../DefinedKeys.ts";
@@ -189,7 +199,7 @@ const otpKey = (email: string, purpose: EmailOtpPurpose) => `${purpose}:${email}
  */
 const makeFixture = (
   options: {
-    /** The `Hooks` stack in `services`. Default `Hooks.Default`. */
+    /** The `Hooks` stack in `services`. Default `Hooks.Unthrottled`. */
     readonly hooks?: Layer.Layer<Hooks>;
     /** Build the device service with `allowMissingRateLimiter: true`. */
     readonly deviceAllowMissingRateLimiter?: boolean;
@@ -420,7 +430,9 @@ const makeFixture = (
     Layer.succeed(UserServiceStore)(userServiceStore),
     // The per-recipient send caps.
     memoryRateLimitStoreLayer(),
-    options.hooks ?? Hooks.Default,
+    // The per-account buckets have their own cases; here they would refuse
+    // the repeated attempts the IP-limit cases make.
+    options.hooks ?? Hooks.Unthrottled,
     // Detached sends run in place, so a test reads them as the response returns.
     inlineDeliveryScheduler,
   );
@@ -556,6 +568,14 @@ const makeFixture = (
       Effect.sync(() => {
         MutableHashMap.remove(pendingMultiFactors, token);
         MutableHashMap.remove(pendingMultiFactorAttempts, token);
+      }),
+    deleteByUserId: (userId) =>
+      Effect.sync(() => {
+        MutableHashMap.forEach(pendingMultiFactors, (pending, token) => {
+          if (pending.userId !== userId) return;
+          MutableHashMap.remove(pendingMultiFactors, token);
+          MutableHashMap.remove(pendingMultiFactorAttempts, token);
+        });
       }),
   };
 
@@ -768,6 +788,7 @@ const memoryRateLimitStoreLayer = (): Layer.Layer<RateLimitStore> => {
     get: (key: string) => Effect.sync(() => MutableHashMap.get(entries, key)),
     set: (key: string, entry: RateLimitEntry, _ttl: number) =>
       Effect.sync(() => void MutableHashMap.set(entries, key, entry)),
+    takeToken: memoryRateLimitStore().takeToken,
     increment: (key: string, ttl: number) =>
       // Starts a new window when there is none or it has expired, as the
       // RateLimitStore contract requires.
@@ -1707,6 +1728,59 @@ describe("identifier endpoints", () => {
     // The account's only remaining identifier cannot be deleted.
     const last = await handler(deleteRequest(`/identifiers/${email.id}`, asCookie(sid)));
     expect(last.status).toBe(403);
+  });
+
+  it("tells a removed address it was removed, through the EmailSender in context", async () => {
+    const fixture = makeFixture();
+    const sent: Array<{ readonly to: string; readonly purpose: string }> = [];
+    const handler = HttpServer.make({
+      services: Layer.merge(
+        fixture.services,
+        Layer.succeed(EmailSender)({
+          send: ({ to, purpose }) => Effect.sync(() => void sent.push({ to, purpose })),
+        }),
+      ),
+      ipRateLimit: false,
+      cookie: { secure: false },
+    }).handler;
+    const up = await handler(authRequest("sign-up", { email: "a@b.com", password: PW }));
+    const userId = (await authBody(up, UserIdBody)).user.id;
+    const sid = sessionIdFromSetCookie(up.headers.get("set-cookie"));
+    fixture.registerUsername(userId, "cooluser");
+    const list = await collectionBody(
+      await handler(getRequest("/identifiers", asCookie(sid))),
+      Schema.Array(Schema.Struct({ id: Schema.String, kind: Schema.String })),
+    );
+    const email = list.find((identifier) => identifier.kind === "email");
+    assert(email !== undefined, "the email is listed");
+    sent.length = 0;
+
+    const deleted = await handler(deleteRequest(`/identifiers/${email.id}`, asCookie(sid)));
+    expect(deleted.status).toBe(204);
+    expect(sent).toEqual([{ to: "a@b.com", purpose: "identifier-removed" }]);
+  });
+
+  it("never leaves an account with no identifier when its last two are removed at once", async () => {
+    const fixture = makeFixture();
+    const handler = handlerFor(fixture);
+    const up = await handler(authRequest("sign-up", { email: "a@b.com", password: PW }));
+    const userId = (await authBody(up, UserIdBody)).user.id;
+    const sid = sessionIdFromSetCookie(up.headers.get("set-cookie"));
+    fixture.registerUsername(userId, "cooluser");
+    const ids = (
+      await collectionBody(await handler(getRequest("/identifiers", asCookie(sid))), IdListBody)
+    ).map((identifier) => identifier.id);
+    expect(ids).toHaveLength(2);
+
+    const statuses = await Promise.all(
+      ids.map((id) => handler(deleteRequest(`/identifiers/${id}`, asCookie(sid)))),
+    ).then((responses) => responses.map((response) => response.status).toSorted((a, b) => a - b));
+    const left = await collectionBody(
+      await handler(getRequest("/identifiers", asCookie(sid))),
+      IdListBody,
+    );
+    expect(statuses).toEqual([204, 403]);
+    expect(left).toHaveLength(1);
   });
 
   it("requires authentication to delete an identifier", async () => {
@@ -4433,6 +4507,7 @@ describe("client IP at the HTTP boundary", () => {
           MutableHashSet.add(keys, key);
           MutableHashMap.set(entries, key, entry);
         }),
+      takeToken: memoryRateLimitStore().takeToken,
       increment: (key: string, ttl: number) =>
         // Starts a new window when there is none or it has expired, as the
         // RateLimitStore contract requires.
@@ -4452,7 +4527,13 @@ describe("client IP at the HTTP boundary", () => {
     };
     const store: typeof RateLimitStore.Service =
       options.storeDown === true
-        ? { get: limiterDown, set: limiterDown, increment: limiterDown, delete: limiterDown }
+        ? {
+            get: limiterDown,
+            set: limiterDown,
+            increment: limiterDown,
+            delete: limiterDown,
+            takeToken: limiterDown,
+          }
         : workingStore;
     const limiter = RateLimiter.layer().pipe(Layer.provide(Layer.succeed(RateLimitStore, store)));
     const services = Layer.mergeAll(makeFixture().services, limiter, options.layer ?? Layer.empty);
@@ -5044,6 +5125,47 @@ const ipRateLimitHooks = (): Layer.Layer<Hooks> =>
     Layer.provide(RateLimiter.layer()),
     Layer.provide(memoryRateLimitStoreLayer()),
   );
+
+/** Six wrong passwords for a new account; the statuses they got. */
+const wrongPasswords = async (handler: Handler) => {
+  await signUp(handler, "ada@example.com");
+  return Promise.all(
+    Arr.makeBy(6, () =>
+      handler(authRequest("password", { email: "ada@example.com", password: "wrong" })),
+    ),
+  ).then((responses) => responses.map((res) => res.status));
+};
+
+describe("make keeps the default per-account buckets in its RateLimiter", () => {
+  it("draws password attempts from the RateLimiter's store", async () => {
+    const buckets = MutableHashMap.empty<string, TokenBucketState>();
+    const storeLimiter = RateLimiter.layer().pipe(
+      Layer.provide(Layer.succeed(RateLimitStore, memoryRateLimitStore(undefined, buckets))),
+    );
+    const { handler } = HttpServer.make({
+      services: Layer.merge(makeFixture({ hooks: Hooks.Default }).services, storeLimiter),
+      cookie: { secure: false },
+      ipRateLimit: false,
+    });
+    const statuses = await wrongPasswords(handler);
+    expect(statuses.filter((status) => status === 429)).toHaveLength(1);
+    expect(
+      Arr.filter(Arr.fromIterable(MutableHashMap.keys(buckets)), (key) =>
+        key.startsWith("authenticate:password:user:"),
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("keeps them in the process without a RateLimiter", async () => {
+    const { handler } = HttpServer.make({
+      services: makeFixture({ hooks: Hooks.Default }).services,
+      cookie: { secure: false },
+      ipRateLimit: false,
+    });
+    const statuses = await wrongPasswords(handler);
+    expect(statuses.filter((status) => status === 429)).toHaveLength(1);
+  });
+});
 
 describe("rate limits need a RateLimiter when make is called", () => {
   it("throws RateLimiterConfigError from make when ipRateLimit has no RateLimiter", () => {

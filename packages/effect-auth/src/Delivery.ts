@@ -88,6 +88,7 @@ export type DeliveryPurpose =
   | "password-reset"
   | "change-email"
   | "email-change-requested"
+  | "identifier-removed"
   | "delete-account"
   | `phone-otp:${PhoneOtpPurpose}`
   | "second-factor-otp"
@@ -136,6 +137,7 @@ const emailSubject = (purpose: DeliveryPurpose): string =>
     Match.when("password-reset", () => "Reset your password"),
     Match.when("change-email", () => "Confirm your new email address"),
     Match.when("email-change-requested", () => "Your email address is being changed"),
+    Match.when("identifier-removed", () => "An address was removed from your account"),
     Match.when("delete-account", () => "Confirm account deletion"),
     Match.when("second-factor-otp", () => "Your verification code"),
     Match.when("existing-account", () => "Someone tried to sign up with your email address"),
@@ -157,12 +159,18 @@ const emailChangeRequestedText = (newEmail: string | undefined): string =>
     "If it wasn't you, sign in and change your password now, and sign out your other sessions.",
   ].join("\n\n");
 
+const IDENTIFIER_REMOVED_TEXT = [
+  "Someone signed in to your account removed this address from it. You can no longer sign in or reset your password with it.",
+  "If this was you, there is nothing to do.",
+  "If it wasn't you, sign in another way and change your password now, and sign out your other sessions.",
+].join("\n\n");
+
 /**
  * The built-in email renderer: a purpose-keyed subject and a plain-text body
  * carrying `params.otp`, then `params.url` (or, failing that,
  * `params.token`). The `"existing-account"` notice gets a fixed body pointing
- * at sign-in or password reset, and the `"email-change-requested"` notice one
- * naming `params.newEmail`. A functional fallback for tests and first
+ * at sign-in or password reset, the `"email-change-requested"` notice one
+ * naming `params.newEmail`, and the `"identifier-removed"` notice a fixed one. A functional fallback for tests and first
  * runs, not a template system: applications pass their own `render`.
  */
 export const defaultEmailRender = (message: EmailMessage): RenderedEmail => {
@@ -172,6 +180,9 @@ export const defaultEmailRender = (message: EmailMessage): RenderedEmail => {
   }
   if (message.purpose === "email-change-requested") {
     return { subject, text: emailChangeRequestedText(message.params.newEmail) };
+  }
+  if (message.purpose === "identifier-removed") {
+    return { subject, text: IDENTIFIER_REMOVED_TEXT };
   }
   const { otp, token, url } = message.params;
   const lines: Array<string> = [];
@@ -186,10 +197,14 @@ export const defaultEmailRender = (message: EmailMessage): RenderedEmail => {
 
 /**
  * The built-in SMS renderer: a purpose-keyed lead-in followed by
- * `params.otp` (or, failing that, `params.token`). A functional fallback;
- * applications pass their own `render`.
+ * `params.otp` (or, failing that, `params.token`); the `"identifier-removed"`
+ * notice is a fixed line. A functional fallback; applications pass their own
+ * `render`.
  */
 export const defaultSmsRender = (message: SmsMessage): string => {
+  if (message.purpose === "identifier-removed") {
+    return "This number was removed from your account. If that wasn't you, sign in and change your password.";
+  }
   const lead =
     message.purpose === "second-factor-otp" || message.purpose.startsWith("phone-otp:")
       ? "Your verification code"
