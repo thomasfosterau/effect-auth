@@ -104,9 +104,12 @@ skills:
   dirs: [.claude/skills]
 
 # Supply-chain delay, in minutes.
+# effect-connect is a runtime dependency of the core, so it waits like any
+# other; only the build-time first-party packages skip the delay.
 minimumReleaseAge: 1440
 minimumReleaseAgeExclude:
-  - "@thomasfosterau/*"
+  - "@thomasfosterau/argon2"
+  - "@thomasfosterau/effect-jsonapi"
 # Vite+ selects Node.js (.node-version) and pnpm (packageManager); pnpm
 # must not download or switch to its own.
 runtimeOnFail: ignore
