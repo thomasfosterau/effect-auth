@@ -8,6 +8,7 @@
  * @module admin
  */
 
+import * as CryptoProfile from "./CryptoProfile.ts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
@@ -530,6 +531,7 @@ export const make = (
     const sessionManager = yield* SessionService;
     const identifierStore = yield* IdentifierStore;
     const hasher = yield* PasswordHasher;
+    yield* CryptoProfile.requirePasswordHasher(hasher);
     const crypto = yield* SecureRandom.SecureRandom;
     const hooks = yield* Hooks.Hooks;
     const purgeServices = definedKeys({

@@ -39,6 +39,12 @@ export class PasswordHasher extends Context.Service<
     readonly algorithm: string;
 
     /**
+     * For a hasher that wraps another (`Password.pepperedHasher`), the wrapped
+     * hasher's `algorithm`, which a crypto profile judges too.
+     */
+    readonly wraps?: string;
+
+    /**
      * Hash a password using this algorithm
      */
     readonly hash: (password: string) => Effect.Effect<Types.HashedPassword, Errors.HashingError>;
@@ -586,7 +592,8 @@ const pbkdf2Fields = (hash: string): readonly [string, string, string, string] |
  * PBKDF2 Password Hasher implementing the PasswordHasher trait.
  * Following OWASP guidelines for secure password hashing.
  *
- * Hashes are `pbkdf2-sha256$iterations$salt$hash`. `verify` reads the
+ * Hashes are `pbkdf2-sha256$iterations$salt$hash` (`pbkdf2-sha512$…` with
+ * `hash: "sha512"`). `verify` reads the
  * iteration count from the stored hash, so hashes made at any count still verify,
  * up to the cap described below.
  *
@@ -619,22 +626,30 @@ const pbkdf2Fields = (hash: string): readonly [string, string, string, string] |
  */
 export const pbkdf2Hasher = (options?: {
   readonly iterations?: number;
+  /**
+   * The PRF's hash: `sha256` (the default, `pbkdf2-sha256`) or `sha512`
+   * (`pbkdf2-sha512`, 64-byte keys, 210,000 iterations by default), which the
+   * `cnsa2` crypto profile requires.
+   */
+  readonly hash?: "sha256" | "sha512";
   readonly kdf?: typeof Kdf.Kdf.Service;
   readonly random?: typeof SecureRandom.SecureRandom.Service;
 }): typeof PasswordHasher.Service => {
   const kdf = options?.kdf ?? PlatformCrypto.kdf();
   const random = options?.random ?? PlatformCrypto.instance;
-  const ALGORITHM = "pbkdf2-sha256";
-  // OWASP recommended minimum for SHA-256: 600,000 iterations (2023)
-  const ITERATIONS = options?.iterations ?? 600000;
+  const prf = options?.hash ?? "sha256";
+  const ALGORITHM = `pbkdf2-${prf}`;
+  const HASH = prf === "sha512" ? Digest.sha512 : Digest.sha256;
+  // OWASP recommended minimums: 600,000 iterations for SHA-256, 210,000 for SHA-512 (2023)
+  const ITERATIONS = options?.iterations ?? (prf === "sha512" ? 210000 : 600000);
   const iterationsUsable =
     Number.isSafeInteger(ITERATIONS) && ITERATIONS >= 1 && ITERATIONS <= PBKDF2_MAX_ITERATIONS;
   // Only a usable configured count may raise the cap: a NaN, Infinity or
   // out-of-range option (which `hash` refuses anyway) must not lift it.
   const MAX_ITERATIONS = Math.max(PBKDF2_ITERATIONS_CAP, iterationsUsable ? ITERATIONS : 0);
-  // SHA-256 produces a 32-byte digest; using more bytes adds nothing and
-  // reduces cost for the defender while an attacker can crack block-by-block.
-  const KEY_LENGTH = 32;
+  // One digest's length: using more bytes adds nothing and reduces cost for
+  // the defender while an attacker can crack block-by-block.
+  const KEY_LENGTH = prf === "sha512" ? 64 : 32;
   const SALT_LENGTH = 16;
 
   /**
@@ -658,7 +673,7 @@ export const pbkdf2Hasher = (options?: {
     operation: "hash" | "verify",
   ): Effect.Effect<Uint8Array, Errors.HashingError> =>
     kdf
-      .derive(Kdf.pbkdf2({ hash: Digest.sha256, iterations }), encoder.encode(password), {
+      .derive(Kdf.pbkdf2({ hash: HASH, iterations }), encoder.encode(password), {
         salt,
         length,
       })

@@ -133,6 +133,10 @@
       "types": "./dist/Impersonation.d.ts",
       "import": "./dist/Impersonation.js"
     },
+    "./CryptoProfile": {
+      "types": "./dist/CryptoProfile.d.ts",
+      "import": "./dist/CryptoProfile.js"
+    },
     "./Jwt": {
       "types": "./dist/Jwt.d.ts",
       "import": "./dist/Jwt.js"
