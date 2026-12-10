@@ -32,7 +32,7 @@ import * as PlatformCrypto from "./PlatformCrypto.ts";
 import { randomBase64UrlToken } from "./RandomToken.ts";
 import { SessionService } from "./SessionService.ts";
 import { UserStore } from "./UserStore.ts";
-import { constantTimeHashEqual, tokenHasher } from "./TokenHash.ts";
+import { tokenHasher, tokenMatcher } from "./TokenHash.ts";
 import type * as Types from "./Types.ts";
 import { normalizeDomain, normalizeEmail } from "./Normalize.ts";
 import { lifetime } from "./Lifetime.ts";
@@ -1617,6 +1617,7 @@ export const make = (
 
     const store = yield* OrganizationStore;
     const hashToken = yield* tokenHasher;
+    const matchesToken = yield* tokenMatcher;
     const identifiers = yield* IdentifierStore;
     const passwords = yield* EmailPasswordStore;
     const sessions = yield* SessionService;
@@ -2159,7 +2160,7 @@ export const make = (
         const proved =
           input.token === undefined
             ? Option.isSome(identifier)
-            : constantTimeHashEqual(yield* hashToken(input.token), invitation.tokenHash);
+            : yield* matchesToken(input.token, invitation.tokenHash);
         if (!proved) {
           return yield* new OrganizationError({ message: "Invitation not found" });
         }

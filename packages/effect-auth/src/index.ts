@@ -77,6 +77,7 @@ export * as SessionBinding from "./SessionBinding.ts";
 /** A signed, optionally encrypted snapshot of the session in a cookie. */
 export * as SessionCookieCache from "./SessionCookieCache.ts";
 /** Trusted-proxy aware client IP resolution. */
+export * as ClientContext from "./ClientContext.ts";
 export * as ClientIP from "./ClientIP.ts";
 
 // =============================================================================

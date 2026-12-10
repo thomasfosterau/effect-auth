@@ -44,6 +44,7 @@ export const ErrorCode = {
   REAUTHENTICATION_REQUIRED: "REAUTHENTICATION_REQUIRED",
   SECOND_FACTOR_REQUIRED: "SECOND_FACTOR_REQUIRED",
   ROLE_REVALIDATION_REQUIRED: "ROLE_REVALIDATION_REQUIRED",
+  SESSION_LOCATION_CHANGED: "SESSION_LOCATION_CHANGED",
 
   // Permissions / scopes
   NOT_AUTHENTICATED: "NOT_AUTHENTICATED",
@@ -380,6 +381,24 @@ export class ConfusableEmailError extends Schema.TaggedError<
 }) {
   get code(): typeof ErrorCode.CONFUSABLE_EMAIL {
     return ErrorCode.CONFUSABLE_EMAIL;
+  }
+}
+
+/**
+ * A session presented from another country than the one it was issued in,
+ * refused by `SessionGeoBindingPlugin`. It carries no location: the HTTP tier
+ * answers it as any other refused session, `401`.
+ *
+ * @since 0.13.0
+ */
+export class SessionLocationChangedError extends Schema.TaggedError<
+  SessionLocationChangedError,
+  { readonly brand: unique symbol }
+>()("SessionLocationChangedError", {
+  message: Schema.String,
+}) {
+  get code(): typeof ErrorCode.SESSION_LOCATION_CHANGED {
+    return ErrorCode.SESSION_LOCATION_CHANGED;
   }
 }
 

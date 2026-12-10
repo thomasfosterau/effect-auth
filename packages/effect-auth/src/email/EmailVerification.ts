@@ -89,7 +89,7 @@ export interface EmailVerificationConfig {
  *
  * @module email-verification
  */
-import { tokenHasher } from "../TokenHash.ts";
+import { locateByToken, tokenDigests, tokenHasher } from "../TokenHash.ts";
 import { randomBase64UrlToken } from "../RandomToken.ts";
 import { lifetime } from "../Lifetime.ts";
 
@@ -234,6 +234,7 @@ export const make = (
     const resendCooldown = config.resendCooldown ?? 60 * 1000; // 60 s default; 0 turns it off
     const store = yield* EmailVerificationStore;
     const hashToken = yield* tokenHasher;
+    const digests = yield* tokenDigests;
     const hooks = yield* Hooks;
     const crypto = yield* SecureRandom.SecureRandom;
     const detached = yield* DeliveryScheduler.makeDetachedSend;
@@ -291,9 +292,7 @@ export const make = (
         // Hook receives the raw token from the URL; hash after any hook transform.
         const { token } = yield* hooks.beforeVerifyEmail({ token: rawToken });
 
-        const tokenHash = yield* hashToken(token);
-
-        const foundVerification = yield* store.get(tokenHash);
+        const [tokenHash, foundVerification] = yield* locateByToken(digests, store.get)(token);
 
         if (Option.isNone(foundVerification)) {
           return yield* new EmailVerificationError({
@@ -329,8 +328,7 @@ export const make = (
 
       peekToken: Effect.fn("EmailVerificationService.peekToken")(function* (rawToken: string) {
         const { token } = yield* hooks.beforeVerifyEmail({ token: rawToken });
-        const tokenHash = yield* hashToken(token);
-        const foundVerification = yield* store.get(tokenHash);
+        const [tokenHash, foundVerification] = yield* locateByToken(digests, store.get)(token);
         if (Option.isNone(foundVerification)) {
           return yield* new EmailVerificationError({
             message: "Invalid or expired verification token",

@@ -37,7 +37,7 @@ import {
   type SessionOrChallenge,
 } from "./email/EmailPassword.ts";
 import { firstProofServices, userForProvenEmail } from "./FirstProof.ts";
-import { tokenHasher } from "./TokenHash.ts";
+import { locateByToken, tokenDigests, tokenHasher } from "./TokenHash.ts";
 import type * as Types from "./Types.ts";
 import { EmailPolicy, parseEmail } from "./Normalize.ts";
 import { definedKeys } from "./DefinedKeys.ts";
@@ -268,6 +268,7 @@ export const make = (
     const resendCooldown = config.resendCooldown ?? 60 * 1000; // 60 s default; 0 turns it off
     const recipientSendGate = yield* buildRecipientSendGate(config.recipientSendLimit);
     const hashToken = yield* tokenHasher;
+    const digests = yield* tokenDigests;
 
     const store = yield* MagicLinkStore;
     const userStore = yield* MagicLinkUserStore;
@@ -378,8 +379,9 @@ export const make = (
         rawToken: string,
         options?: MagicLinkVerifyOptions,
       ) {
-        const tokenHash = yield* hashToken(rawToken);
-        const foundMagicLink = rawToken ? yield* store.get(tokenHash) : Option.none();
+        const [tokenHash, foundMagicLink] = rawToken
+          ? yield* locateByToken(digests, store.get)(rawToken)
+          : (["", Option.none()] as const);
         if (Option.isNone(foundMagicLink)) {
           // Unkeyed: the token names no address, but the per-IP limit still
           // counts the guess.

@@ -147,6 +147,7 @@ const catalog: Catalog = {
   [ErrorCode.REAUTHENTICATION_REQUIRED]: "Confirm it's you to continue",
   [ErrorCode.ROLE_REVALIDATION_REQUIRED]:
     "Your administrator role is due for revalidation by another administrator",
+  [ErrorCode.SESSION_LOCATION_CHANGED]: "Sign in again to continue",
 
   [ErrorCode.PERMISSION_DENIED]: "You do not have permission to perform this action",
   [ErrorCode.INSUFFICIENT_SCOPE]: "Insufficient OAuth scope",

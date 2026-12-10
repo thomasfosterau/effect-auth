@@ -138,12 +138,38 @@ No hook ever sees a raw session token. `beforeValidateSession` (fired by `Sessio
 
 The two `before*` session hooks are observe-or-deny. A plugin refuses the validation or the sign-out by failing, and the operation stops with that error (the session is not deleted on a refused sign-out). Otherwise the services read nothing back: the token the client presented decides which session is looked up or deleted, so a hook cannot rewrite it or redirect the operation to another session.
 
+### Email codes and passkeys
+
+A new application can skip passwords: a code by email to sign up and sign in, and a passkey for every later sign-in. A user-verified passkey (a PIN or biometric on the device) is two factors on its own, so its sign-in skips the second-factor gate, and a user who registers one need never type a code again. Mount three services beside `SessionService` and serve them with `Http.make` ([HTTP API](http-api.md)):
+
+```ts
+const PasswordlessLive = Layer.mergeAll(
+  // `POST /otp-challenges` with `channel: "email"`, then `POST /sessions` with an `email-otp` credential.
+  Auth.Email.EmailOtpService.layer({
+    sendVerificationOtp: ({ email, otp }) => mailer.send(email, `Your code is ${otp}`),
+  }),
+  // `POST /passkey-registrations` and `POST /passkeys`, then `POST /passkey-sign-ins` and a `passkey` credential.
+  Layer.provideMerge(
+    Auth.MultiFactor.PasskeySignInService.layer(),
+    Auth.MultiFactor.WebAuthnService.layer({
+      relyingPartyId: "app.example.com",
+      relyingPartyName: "Example",
+      expectedOrigin: "https://app.example.com",
+      // Lets a security key hold a passkey the browser can offer without a username.
+      residentKey: "preferred",
+    }),
+  ),
+).pipe(Layer.provideMerge(StoresAndSessionsLive));
+```
+
+In the browser, `client.emailOtp.send(...)` and `client.emailOtp.signIn(...)` sign a user in the first time, `client.passkeys.register()` adds a passkey once they are in, and `client.passkeys.signIn({ mediation: "conditional" })` offers it in the email field's autofill from then on ([client guide](client.md)). The Svelte package has `EmailOtpForm`, `PasskeySignInForm` and `PasskeyRegistrationForm` for the three screens. Passkey-only accounts are not a server setting yet: an account with a verified address can always sign in with an emailed code, so that mailbox stays a way in.
+
 ## What's included
 
 - **Sessions:** active and idle expiry with renewal, hashed session ids, an optional HMAC-signed session-data cookie (`cookie.cache`), multi-session, trusted devices.
 - **Passwords:** PBKDF2-SHA256 (600,000 iterations, the default, over `effect/crypto`'s `Kdf`), an opt-in Node-only scrypt verifier for older hashes (`@thomasfosterau/effect-auth/scrypt`), a multi-algorithm verifier with rehash on sign-in, password reset, Have I Been Pwned checks. Argon2id over Effect's `Kdf` (`Password.argon2idHasherLayer`, with `NodeCrypto.layerKdf` on Node.js 24.7+ or Bun 1.4+); on Cloudflare Workers, which has no native Argon2, use `@thomasfosterau/effect-auth-argon2`. Every hasher hashes the Unicode NFC form of a password, so one typed with composed or decomposed accents is the same password; a hash written before that still verifies and is replaced at the next sign-in. A new password (sign-up, change, set, reset) must be at least 15 characters, or 8 for an account the `SecondFactorGate` requires a second factor of, at most 128, counted in code points, and must not start or end with whitespace (`minPasswordLength`, `maxPasswordLength` and `rejectSurroundingWhitespace` on `EmailPasswordConfig` and `PasswordResetConfig`; a number for `minPasswordLength` applies to every account).
 - **Sign-in methods:** email and password, username (case-insensitive uniqueness), magic link, email OTP, phone (SMS) OTP with a pluggable E.164 normalizer, anonymous guests (`isAnonymousUser`, upgraded on sign-up through a `linkAccount` callback), Google One Tap, the RFC 8628 device authorization grant, passkeys (WebAuthn).
-- **Multi-factor:** TOTP with backup codes integrated into sign-in, an OTP second factor, and the RFC 6238 / RFC 4226 primitives. **Every sign-in method is gated on it:** email and password, username, magic link, email and phone OTP, one-time tokens, the sign-in after an email verification, OAuth, SSO (OIDC and SAML) and Google One Tap each consult the `SecondFactorGate` before issuing a session, and a user it requires a second factor of gets a challenge to redeem instead. Possession of the mailbox, the phone or the IdP account is not enough on its own. To treat a method as sufficient alone (an IdP that enforces its own multi-factor policy, say), provide `Email.exemptFromSecondFactor("sso")`; the exempt list is empty by default. A host that issues a session itself, such as after a passkey assertion, calls `Email.secondFactorChallenge(user, "passkey")` first (or, in a service of its own, resolves `Email.resolveSecondFactorCheck` where its layer is built). The gate counts whether it is merged beside the sign-in services or given to them with `Layer.provide`. Anonymous guests and the device grant (approved from a signed-in session) are not gated.
+- **Multi-factor:** TOTP with backup codes integrated into sign-in, an OTP second factor, and the RFC 6238 / RFC 4226 primitives. **Every sign-in method is gated on it:** email and password, username, magic link, email and phone OTP, one-time tokens, the sign-in after an email verification, OAuth, SSO (OIDC and SAML) and Google One Tap each consult the `SecondFactorGate` before issuing a session, and a user it requires a second factor of gets a challenge to redeem instead. Possession of the mailbox, the phone or the IdP account is not enough on its own. To treat a method as sufficient alone (an IdP that enforces its own multi-factor policy, say), provide `Email.exemptFromSecondFactor("sso")`; the exempt list is empty by default. A passkey sign-in through `MultiFactor.PasskeySignInService` is gated too, except that a user-verified assertion counts as both factors (`userVerifiedSkipsSecondFactor`, default `true`). A host that issues a session itself after a passkey assertion calls `Email.secondFactorChallenge(user, "passkey")` first (or, in a service of its own, resolves `Email.resolveSecondFactorCheck` where its layer is built). The gate counts whether it is merged beside the sign-in services or given to them with `Layer.provide`. Anonymous guests and the device grant (approved from a signed-in session) are not gated.
 - **OAuth 2.0 social login:** 20 provider presets (Google, GitHub, Discord, Microsoft, Apple, and more) plus custom providers, PKCE, and a complete sign-in flow with verified-email account linking.
 - **Cloudflare Access:** verify the identity Access forwards (`Cf-Access-Jwt-Assertion`, optionally the `CF_Authorization` cookie) against the team's keys, and run as the matching user (see [Cloudflare Access](./sign-in-methods.md#cloudflare-access)).
 - **Enterprise:** OIDC and SAML SSO with per-organization connections and JIT provisioning (the SAML XML verification is the Node-only [`/saml` subpath](./saml.md)), SCIM 2.0, and an OIDC provider with RFC 7591 dynamic client registration for MCP clients.

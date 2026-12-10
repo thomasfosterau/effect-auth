@@ -12,16 +12,18 @@ import type * as Types from "./Types.ts";
 import {
   AUTHENTICATION_METHODS_ATTRIBUTE,
   CREDENTIAL_CLASS_ATTRIBUTE,
+  CLIENT_CONTEXT_ATTRIBUTE,
   DPOP_JKT_ATTRIBUTE,
   IMPERSONATED_BY_ATTRIBUTE,
   IMPERSONATOR_SESSION_ATTRIBUTE,
   SESSION_ISSUANCE_ATTRIBUTES,
 } from "./Types.ts";
+import { CurrentClientRequest, summarizer } from "./ClientContext.ts";
 import { PresentedDpopKey, requirePresentedKey } from "./SessionBinding.ts";
 import * as Errors from "./Errors.ts";
 import { Hooks, type HookError } from "./Hooks.ts";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
-import { tokenHasher } from "./TokenHash.ts";
+import { storedDigest, tokenDigests, tokenHasher } from "./TokenHash.ts";
 import { randomBase64UrlToken } from "./RandomToken.ts";
 import * as Obs from "./Observability.ts";
 import { SessionStore } from "./SessionStore.ts";
@@ -116,10 +118,12 @@ export const make = (
     }
     const sessionStore = yield* SessionStore;
     const hashToken = yield* tokenHasher;
+    const candidateDigests = yield* tokenDigests;
     const userStore = yield* UserStore;
     const hooks = yield* Hooks;
     const crypto = yield* SecureRandom.SecureRandom;
     const activity = yield* Effect.serviceOption(AccountActivityStore);
+    const summarizeClient = yield* summarizer;
 
     const generateSessionId = (): Effect.Effect<string> => randomBase64UrlToken(crypto);
 
@@ -132,12 +136,22 @@ export const make = (
               attributes: rawAttributes,
             });
 
+            // Where the session was issued from, coarsely; never a raw
+            // address or a full user agent (`ClientContext`).
+            const client = yield* summarizeClient(yield* CurrentClientRequest);
             // A request that proved a DPoP key binds what it is issued to it.
             const presentedKey = yield* PresentedDpopKey;
-            const attributes = Option.match(presentedKey, {
-              onNone: () => args.attributes ?? {},
-              onSome: (key) => ({ ...args.attributes, [DPOP_JKT_ATTRIBUTE]: key.thumbprint }),
-            });
+            const attributes: Types.Attributes = {
+              ...args.attributes,
+              ...Option.match(client, {
+                onNone: () => ({}),
+                onSome: (context) => ({ [CLIENT_CONTEXT_ATTRIBUTE]: context }),
+              }),
+              ...Option.match(presentedKey, {
+                onNone: () => ({}),
+                onSome: (key) => ({ [DPOP_JKT_ATTRIBUTE]: key.thumbprint }),
+              }),
+            };
             // A banned or SCIM-deactivated user gets no session, whichever
             // sign-in method asked for it; a phishing-resistant-only user
             // gets one only from a proof that resists phishing.
@@ -192,7 +206,8 @@ export const make = (
           // Look up the session by its token hash; never expose the raw token
           // to the store or to a hook. The hook observes or denies:
           // what it returns is not read back, so it cannot redirect the lookup.
-          const tokenHash = yield* hashToken(rawSessionId);
+          const digests = yield* candidateDigests(rawSessionId);
+          const tokenHash = yield* storedDigest(digests, sessionStore.get);
           yield* hooks.beforeValidateSession({ sessionId: tokenHash });
           const foundSession = yield* sessionStore.get(tokenHash);
           if (Option.isNone(foundSession)) {
@@ -342,7 +357,10 @@ export const make = (
         Effect.gen(function* () {
           // Every hook gets the stored id, so none can record the credential;
           // `beforeSignOut` observes or denies, and is not read back.
-          const storedId = yield* hashToken(rawSessionId);
+          const storedId = yield* storedDigest(
+            yield* candidateDigests(rawSessionId),
+            sessionStore.get,
+          );
           yield* hooks.beforeSignOut({ sessionId: storedId });
           yield* sessionStore.delete(storedId);
           yield* hooks.afterSignOut({ sessionId: storedId });

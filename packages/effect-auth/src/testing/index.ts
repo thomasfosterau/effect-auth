@@ -83,6 +83,7 @@ export {
   memoryAccountManagementStore,
   memoryApiKeyStore,
   memoryAuditStore,
+  memoryChallengeStore,
   memoryCredentialStore,
   memoryDeviceAuthorizationStore,
   memoryDualAuthorizationStore,

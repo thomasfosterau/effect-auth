@@ -21,7 +21,7 @@ import * as P from "effect/Predicate";
 import { Digest, SecureRandom } from "effect/crypto";
 import * as Errors from "./Errors.ts";
 import * as Hooks from "./Hooks.ts";
-import { constantTimeHashEqual, tokenHasher } from "./TokenHash.ts";
+import { tokenMatcher } from "./TokenHash.ts";
 import { IdentifierStore, type IdentifierType, refusalAuthError } from "./Identifier.ts";
 import { PasswordHasher } from "./password/Password.ts";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
@@ -513,7 +513,7 @@ export const make = (
   | Hooks.Hooks
 > =>
   Effect.gen(function* () {
-    const hashToken = yield* tokenHasher;
+    const matchesToken = yield* tokenMatcher;
     const defaultBanReason = config.defaultBanReason ?? "No reason";
     yield* checkOptionalLifetime("AdminConfig.defaultBanExpiresIn", config.defaultBanExpiresIn);
     const impersonationSessionDuration = config.impersonationSessionDuration ?? 60 * 60 * 1000; // 1 hour
@@ -849,7 +849,7 @@ export const make = (
         if (!P.isString(impersonatorId)) {
           return yield* new AdminError({ message: "This session is not an impersonation" });
         }
-        if (!constantTimeHashEqual(yield* hashToken(token), session.id)) {
+        if (!(yield* matchesToken(token, session.id))) {
           return yield* new AdminError({ message: "The token does not name this session" });
         }
         yield* sessionManager.invalidateSession(token);

@@ -37,7 +37,13 @@ import * as OutboundHttp from "../OutboundHttp.ts";
 import * as RemoteJwks from "../RemoteJwks.ts";
 import * as PlatformCrypto from "../PlatformCrypto.ts";
 import * as RootSecret from "../RootSecret.ts";
-import { tokenHasher } from "../TokenHash.ts";
+import {
+  lookupByToken,
+  onlyDigest,
+  tokenDigests,
+  tokenHasher,
+  type TokenDigests,
+} from "../TokenHash.ts";
 import type { TokenCipher } from "../Cipher.ts";
 export type { TokenCipher } from "../Cipher.ts";
 import {
@@ -1271,15 +1277,17 @@ const emailInUse = (email: string) =>
 
 /**
  * `store` keyed by the digest of each `state`, so a database read yields no
- * state a callback would accept.
+ * state a callback would accept. `digests` (default `hash`'s alone) are the
+ * digests a state is looked up under, the one `hash` writes first.
  */
 export const hashedStateStore = (
   store: typeof OAuthStateStore.Service,
   hash: (token: string) => Effect.Effect<string>,
+  digests: TokenDigests = onlyDigest(hash),
 ): typeof OAuthStateStore.Service => ({
   create: (entry) =>
     Effect.flatMap(hash(entry.state), (state) => store.create({ ...entry, state })),
-  consume: (state) => Effect.flatMap(hash(state), store.consume),
+  consume: lookupByToken(digests, store.consume),
 });
 
 /** The row a token is sealed for: the account and which of its tokens. */
@@ -1357,7 +1365,7 @@ export const make = (
     const mac = yield* Mac.Mac;
     const rootSecret = yield* RootSecret.RootSecret;
 
-    const stateStore = hashedStateStore(yield* OAuthStateStore, digestToken);
+    const stateStore = hashedStateStore(yield* OAuthStateStore, digestToken, yield* tokenDigests);
     const accountStore = yield* OAuthAccountStore;
     const userStore = yield* OAuthUserStore;
     const identifiers = yield* IdentifierStore;

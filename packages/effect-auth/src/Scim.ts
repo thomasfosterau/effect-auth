@@ -46,7 +46,7 @@ import {
 } from "./UserStore.ts";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
 import { SessionService } from "./SessionService.ts";
-import { tokenHasher } from "./TokenHash.ts";
+import { lookupByToken, tokenDigests, tokenHasher } from "./TokenHash.ts";
 import { revokeStandingAccess } from "./Eviction.ts";
 import { userCredentialStores } from "./UserCredentials.ts";
 import { isScimDeactivated, SCIM_DEACTIVATED_ATTRIBUTE } from "./UserStanding.ts";
@@ -762,6 +762,9 @@ export const make = (
 
     const connections = yield* ScimConnectionStore;
     const hashToken = yield* tokenHasher;
+    const findConnection = lookupByToken(yield* tokenDigests, (digest) =>
+      connections.getByTokenHash(digest),
+    );
     const users = yield* ScimUserStore;
     const identifiers = yield* Identifier.IdentifierStore;
     const orgs = yield* OrganizationStore;
@@ -1481,7 +1484,7 @@ export const make = (
           status: 401,
         });
         if (token.trim() === "") return yield* unauthorized;
-        const foundConnection = yield* connections.getByTokenHash(yield* hashToken(token));
+        const foundConnection = yield* findConnection(token);
         if (Option.isNone(foundConnection)) return yield* unauthorized;
         const connection = foundConnection.value;
         // A connection outlives nothing it was bound to: once its

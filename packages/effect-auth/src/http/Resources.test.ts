@@ -14,6 +14,7 @@ import type {
   TeamMember,
 } from "../Organization.ts";
 import type { ApiKey } from "../ApiKey.ts";
+import type { WebAuthnCredential } from "../multifactor/WebAuthn.ts";
 import type { OidcClient } from "../OidcProvider.ts";
 import type { OidcSsoProvider, SamlSsoProvider } from "../Sso.ts";
 import { Session, User } from "../Types.ts";
@@ -144,6 +145,20 @@ const apiKeyKeys = {
   createdAt: true,
   updatedAt: true,
 } satisfies Record<keyof ApiKey, boolean>;
+
+const passkeyKeys = {
+  id: true,
+  userId: true,
+  publicKey: false,
+  algorithm: false,
+  counter: false,
+  createdAt: true,
+  name: true,
+  transports: true,
+  backupEligible: true,
+  backupState: true,
+  aaguid: true,
+} satisfies Record<keyof WebAuthnCredential, boolean>;
 
 const oidcClientKeys = {
   clientId: true,
@@ -325,6 +340,18 @@ describe("the JSON:API resources", () => {
   it("api-keys carry ApiKey but its hash and refill bookkeeping, userId as the user relationship", () => {
     expect(storeFacingKeys(Resources.ApiKey, { foreignKeys: { user: "userId" } })).toStrictEqual(
       carried(apiKeyKeys),
+    );
+  });
+
+  it("passkeys carry WebAuthnCredential but its public key and counter, userId as the user relationship", () => {
+    expect(storeFacingKeys(Resources.Passkey, { foreignKeys: { user: "userId" } })).toStrictEqual(
+      carried(passkeyKeys),
+    );
+  });
+
+  it("accepts only a passkey's name as a write", () => {
+    expect(sorted(R.keys(Resources.Passkey.updateInput.fields))).toStrictEqual(
+      sorted(["id", "name"]),
     );
   });
 

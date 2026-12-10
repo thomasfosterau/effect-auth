@@ -20,7 +20,14 @@ import { Hooks, notifyAfter, reportAuthenticationFailure, type HookError } from 
 import * as PlatformCrypto from "../PlatformCrypto.ts";
 import * as RootSecret from "../RootSecret.ts";
 import { SessionService } from "../SessionService.ts";
-import { constantTimeHashEqual, tokenHasher } from "../TokenHash.ts";
+import {
+  atStoredDigest,
+  constantTimeHashEqual,
+  lookupByToken,
+  tokenDigests,
+  tokenHasher,
+  type TokenDigests,
+} from "../TokenHash.ts";
 import { TrustedDeviceService } from "../TrustedDevice.ts";
 import * as TrustedDevice from "../TrustedDevice.ts";
 import type * as Types from "../Types.ts";
@@ -138,19 +145,20 @@ export interface OtpSecondFactorVerifyResult {
 const hashedStore = (
   store: typeof OtpSecondFactorStore.Service,
   hash: (token: string) => Effect.Effect<string>,
+  digests: TokenDigests,
 ): typeof OtpSecondFactorStore.Service => ({
   create: (record) =>
     Effect.flatMap(hash(record.pendingToken), (pendingToken) =>
       store.create({ ...record, pendingToken }),
     ),
-  get: (token) => Effect.flatMap(hash(token), store.get),
+  get: lookupByToken(digests, store.get),
   update: (record) =>
-    Effect.flatMap(hash(record.pendingToken), (pendingToken) =>
-      store.update({ ...record, pendingToken }),
+    atStoredDigest(digests, store.get, (pendingToken) => store.update({ ...record, pendingToken }))(
+      record.pendingToken,
     ),
-  incrementAttempts: (token) => Effect.flatMap(hash(token), store.incrementAttempts),
-  delete: (token) => Effect.flatMap(hash(token), store.delete),
-  consume: (token) => Effect.flatMap(hash(token), store.consume),
+  incrementAttempts: lookupByToken(digests, store.incrementAttempts),
+  delete: (token) => atStoredDigest(digests, store.get, store.delete)(token),
+  consume: lookupByToken(digests, store.consume),
 });
 
 /**
@@ -218,7 +226,7 @@ export const make = (
     const maxAttempts = config.maxAttempts ?? 3;
 
     const digestToken = yield* tokenHasher;
-    const store = hashedStore(yield* OtpSecondFactorStore, digestToken);
+    const store = hashedStore(yield* OtpSecondFactorStore, digestToken, yield* tokenDigests);
     const hashOtp = yield* RootSecret.pepperHasher;
     const otpMatches = yield* RootSecret.pepperMatcher;
     const sessionManager = yield* SessionService;

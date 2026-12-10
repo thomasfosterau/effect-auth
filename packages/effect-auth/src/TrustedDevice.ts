@@ -44,7 +44,13 @@ import * as Cipher from "./Cipher.ts";
 import * as Errors from "./Errors.ts";
 import { SecondFactorGate } from "./email/EmailPassword.ts";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
-import { constantTimeHashEqual, tokenHasher } from "./TokenHash.ts";
+import {
+  atStoredDigest,
+  constantTimeHashEqual,
+  findByDigest,
+  tokenDigests,
+  tokenHasher,
+} from "./TokenHash.ts";
 import type * as Types from "./Types.ts";
 import { MultiFactorService } from "./multifactor/MultiFactor.ts";
 import { randomBase64UrlToken } from "./RandomToken.ts";
@@ -262,6 +268,7 @@ export const make = (
     );
     const store = yield* TrustedDeviceStore;
     const hashToken = yield* tokenHasher;
+    const digests = yield* tokenDigests;
     const crypto = yield* SecureRandom.SecureRandom;
     const mac = yield* Mac.Mac;
 
@@ -302,10 +309,9 @@ export const make = (
         const expectedHmac = yield* computeHmac(signed);
         if (!timingSafeHexEqual(expectedHmac, hmac)) return Option.none<string>();
 
-        const tokenHash = yield* hashToken(rawToken);
-        const found = yield* store.getByTokenHash(tokenHash);
-        if (Option.isNone(found)) return Option.none<string>();
-        const record = found.value;
+        const located = yield* findByDigest(yield* digests(rawToken), store.getByTokenHash);
+        if (Option.isNone(located)) return Option.none<string>();
+        const { digest: tokenHash, value: record } = located.value;
 
         if ((yield* Clock.currentTimeMillis) > record.expiresAt) {
           yield* store.delete(tokenHash);
@@ -318,7 +324,7 @@ export const make = (
       revoke: Effect.fn("TrustedDeviceService.revoke")(function* (cookieValue: string) {
         const parsed = parseCookie(cookieValue);
         if (Option.isNone(parsed)) return;
-        yield* store.delete(yield* hashToken(parsed.value.rawToken));
+        yield* atStoredDigest(digests, store.getByTokenHash, store.delete)(parsed.value.rawToken);
       }),
 
       revokeAll: Effect.fn("TrustedDeviceService.revokeAll")((userId: string) =>

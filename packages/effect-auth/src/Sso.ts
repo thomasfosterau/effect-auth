@@ -37,7 +37,7 @@ import type { HookError } from "./Hooks.ts";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
 import * as RootSecret from "./RootSecret.ts";
 import type { SecretSealer } from "./Cipher.ts";
-import { tokenHasher } from "./TokenHash.ts";
+import { tokenDigests, tokenHasher } from "./TokenHash.ts";
 import { SessionService } from "./SessionService.ts";
 import {
   OrganizationDomainStore,
@@ -583,7 +583,11 @@ export const make = (
     const mac = yield* Mac.Mac;
     const rootSecret = yield* RootSecret.RootSecret;
     /** The caller's state store, keyed by each state's digest. */
-    const hashedStates = OAuth.hashedStateStore(yield* OAuthStateStore, digestToken);
+    const hashedStates = OAuth.hashedStateStore(
+      yield* OAuthStateStore,
+      digestToken,
+      yield* tokenDigests,
+    );
     const userStore = yield* OAuthUserStore;
     const identifiers = yield* IdentifierStore;
     const users = yield* UserStore;
