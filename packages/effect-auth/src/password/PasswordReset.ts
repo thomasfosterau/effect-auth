@@ -5,7 +5,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { Digest, SecureRandom } from "effect/crypto";
 import * as Errors from "../Errors.ts";
-import { IdentifierStore, resolveUserByIdentifier } from "../Identifier.ts";
+import { IdentifierStore, lookupIdentifier, resolveUserByIdentifier } from "../Identifier.ts";
 import { UserStore } from "../UserStore.ts";
 import { tokenHasher } from "../TokenHash.ts";
 import * as DeliveryScheduler from "../DeliveryScheduler.ts";
@@ -21,41 +21,10 @@ import { randomBase64UrlToken } from "../RandomToken.ts";
 import { TrustedDeviceStore } from "../TrustedDeviceStore.ts";
 import { definedKeys } from "../DefinedKeys.ts";
 import { lifetime } from "../Lifetime.ts";
+import { firstProofServices, proveAddress } from "../FirstProof.ts";
+import { type PasswordResetToken, PasswordResetStore } from "./PasswordResetStore.ts";
 
-/** A pending password reset, keyed by the SHA-256 digest of its token. */
-export interface PasswordResetToken {
-  readonly token: string;
-  readonly userId: string;
-  readonly email: string;
-  readonly createdAt: number;
-  readonly expiresAt: number;
-}
-
-/** The store {@link PasswordResetService} keeps pending resets in. */
-export class PasswordResetStore extends Context.Service<
-  PasswordResetStore,
-  {
-    readonly create: (
-      reset: PasswordResetToken,
-    ) => Effect.Effect<PasswordResetToken, Errors.AuthError>;
-    readonly get: (
-      token: string,
-    ) => Effect.Effect<Option.Option<PasswordResetToken>, Errors.AuthError>;
-    /**
-     * Atomically take the record for `token`: delete it and return it, or
-     * return `None` when there is none. Of two concurrent callers
-     * passing the same token, at most one receives the record; the other
-     * gets `None`. Must be one indivisible operation (`DELETE … RETURNING`,
-     * Redis `GETDEL`, a conditional delete checked by its affected-row
-     * count), never a `get` then a `delete`.
-     */
-    readonly consume: (
-      token: string,
-    ) => Effect.Effect<Option.Option<PasswordResetToken>, Errors.AuthError>;
-    readonly delete: (token: string) => Effect.Effect<void, Errors.AuthError>;
-    readonly deleteByUserId: (userId: string) => Effect.Effect<void, Errors.AuthError>;
-  }
->()("@effect-auth/PasswordResetStore") {}
+export { type PasswordResetToken, PasswordResetStore } from "./PasswordResetStore.ts";
 
 /** The store {@link PasswordResetService} writes the new password hash through. */
 export class PasswordResetUserStore extends Context.Service<
@@ -199,6 +168,13 @@ export const make = (
     const trustedDevices = Option.getOrUndefined(yield* Effect.serviceOption(TrustedDeviceStore));
     const detached = yield* DeliveryScheduler.makeDetachedSend;
     const recipientSendGate = yield* buildRecipientSendGate(config.recipientSendLimit);
+    // The reset writes the new hash right after a first proof, so the proof's
+    // own password clearing would only be overwritten.
+    const firstProof = yield* firstProofServices({
+      identifiers,
+      passwords: { clearPasswordHash: () => Effect.void },
+      sessions: sessionManager,
+    });
 
     const generateResetToken = (): Effect.Effect<string> => randomBase64UrlToken(crypto);
 
@@ -313,6 +289,19 @@ export const make = (
           });
         }
 
+        // The link went to `reset.email`: it proves that mailbox, so it
+        // resets only an account that still holds the address.
+        const address = Option.filter(
+          yield* lookupIdentifier(identifiers, "email", reset.email),
+          (identifier) => identifier.userId === reset.userId,
+        );
+        if (Option.isNone(address)) {
+          yield* resetStore.delete(tokenHash);
+          return yield* new Errors.PasswordResetError({
+            message: "Invalid or expired password reset token",
+          });
+        }
+
         const hashedPassword = yield* passwordHasher.hash(newPassword);
 
         // Spend the token atomically before the password is written:
@@ -322,6 +311,11 @@ export const make = (
             message: "Invalid or expired password reset token",
           });
         }
+
+        // Following the link is the address's first proof when it is
+        // unverified: whatever a squatter attached to the account goes
+        // before the new password is written.
+        if (!address.value.verified) yield* proveAddress(firstProof, address.value);
 
         yield* userStore.setPasswordHash(reset.userId, hashedPassword.hash);
 
