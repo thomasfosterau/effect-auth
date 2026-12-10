@@ -598,6 +598,25 @@ export const notifyAfter = <V>(tap: Tap<V>, value: NoInfer<V>): Effect.Effect<vo
   tap(value).pipe(Effect.asVoid, Effect.ignore({ log: "Error" }));
 
 /**
+ * Named arguments for the `afterPasswordVerified` hook: a password sign-in
+ * (`EmailPasswordService.signIn`, `UsernameService.signIn`) whose password
+ * just checked out, before the second-factor gate and before any session is
+ * issued. It carries the plaintext so a plugin can judge the password itself
+ * (`HaveIBeenPwnedPlugin`'s `checkOnSignIn`) without a second guess; no other
+ * `after*` hook does, so never log it.
+ *
+ * The hook is observe-or-deny: failing refuses the sign-in, and the flow reads
+ * nothing back. It fires once per correct password, never per attempt.
+ *
+ * @since 0.13.0
+ */
+export interface PasswordVerifiedArgs {
+  readonly userId: string;
+  readonly method: "email-password" | "username";
+  readonly password: string;
+}
+
+/**
  * A **transform** hook: maps a value to a new value of the same type.
  *
  * Returning a modified value mutates what flows downstream; failing in the
@@ -762,6 +781,7 @@ const makeNoopHooks = (): typeof Hooks.Service => ({
   afterSignIn: identity,
   beforeAuthenticate: (attempt) => Effect.as(recordAttempt(attempt), attempt),
   afterAuthenticationFailure: identity,
+  afterPasswordVerified: identity,
   beforeSendCode: identity,
   beforeSignOut: identity,
   afterSignOut: identity,
@@ -858,6 +878,15 @@ export class Hooks extends Context.Service<
      * @since 0.13.0
      */
     readonly afterAuthenticationFailure: Tap<AuthenticationFailure>;
+    /**
+     * A password sign-in's password checked out, before the second-factor
+     * gate and the session; see {@link PasswordVerifiedArgs}. Failing refuses
+     * the sign-in. `HaveIBeenPwnedPlugin` guards it when `checkOnSignIn` is
+     * set.
+     *
+     * @since 0.13.0
+     */
+    readonly afterPasswordVerified: Transform<PasswordVerifiedArgs>;
     /**
      * Fired by every one-time-code, magic-link and password-reset send
      * before it looks the address up; see {@link SendCodeAttempt}. Failing refuses the send.
@@ -1099,6 +1128,13 @@ const wrapHooks = (
       inner.afterAuthenticationFailure,
       impls.afterAuthenticationFailure,
       isolateTaps,
+    ),
+    // A deny point like the before* transforms: never isolated.
+    afterPasswordVerified: wrapHook(
+      "afterPasswordVerified",
+      inner.afterPasswordVerified,
+      impls.afterPasswordVerified,
+      false,
     ),
     beforeSendCode: wrapHook("beforeSendCode", inner.beforeSendCode, impls.beforeSendCode, false),
     beforeSignOut: wrapHook("beforeSignOut", inner.beforeSignOut, impls.beforeSignOut, false),

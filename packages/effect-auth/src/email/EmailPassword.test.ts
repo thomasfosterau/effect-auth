@@ -589,6 +589,34 @@ describe("EmailPasswordService — change and set password hooks and legacy hash
     expect(Option.isSome(MutableHashMap.get(passwordHashes, userId))).toBe(true);
   });
 
+  it("signIn fires afterPasswordVerified only for a correct password, before any session", async () => {
+    const seen: Array<string> = [];
+    const refuseAll = composePlugins([
+      makePlugin({
+        afterPasswordVerified: (args) =>
+          Effect.sync(() => void seen.push(`${args.method}:${args.password}`)).pipe(
+            Effect.andThen(Effect.fail(new Errors.PwnedPasswordError({ message: "breached" }))),
+          ),
+      }),
+    ]).pipe(Layer.provide(Hooks.Default));
+    await run(Hooks.Default, (service) => service.signUp(credentials));
+    MutableHashMap.clear(sessions);
+    const outcome = await run(refuseAll, (service) =>
+      Effect.gen(function* () {
+        const wrong = yield* Effect.flip(
+          service.signIn({ email: credentials.email, password: "not-the-password" }),
+        );
+        const refused = yield* Effect.flip(service.signIn(credentials));
+        return { wrong, refused };
+      }),
+    );
+    expect(outcome.wrong).toBeInstanceOf(Errors.InvalidCredentialsError);
+    expect(outcome.refused).toBeInstanceOf(Errors.PwnedPasswordError);
+    // The wrong password never reached the hook, and the refusal issued no session.
+    expect(seen).toEqual([`email-password:${credentials.password}`]);
+    expect(MutableHashMap.size(sessions)).toBe(0);
+  });
+
   it("changePassword verifies a hash written by a previous hasher through MultiAlgorithmVerifier", async () => {
     const legacy = Password.pbkdf2Hasher({ iterations: 1000 });
     const current = Scrypt.scryptHasher({ cost: 16384 });

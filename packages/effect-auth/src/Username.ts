@@ -313,6 +313,12 @@ const make = (
           );
         }
 
+        yield* hooks.afterPasswordVerified({
+          userId: user.id,
+          method: "username",
+          password: input.password,
+        });
+
         // Same second-factor seam as email/password sign-in.
         const secondFactor = yield* checkSecondFactor(user, "username");
         if (secondFactor !== undefined) {
