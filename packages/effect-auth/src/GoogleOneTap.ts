@@ -224,16 +224,13 @@ export const make = (
         const claims = yield* verifyIdToken(credential, {
           provider: "google-one-tap",
           jwksEndpoint,
+          issuer: issuers,
           audience: config.clientId,
           nonce: nonceHash,
         }).pipe(
           OutboundHttp.provide(outbound),
           Effect.mapError((e) => new GoogleOneTapError({ message: e.message, cause: e })),
         );
-
-        if (!P.isString(claims["iss"]) || !issuers.includes(claims["iss"])) {
-          return yield* new GoogleOneTapError({ message: "id_token issuer mismatch" });
-        }
 
         const email = claims["email"];
         if (!P.isString(email) || claims["email_verified"] !== true) {
