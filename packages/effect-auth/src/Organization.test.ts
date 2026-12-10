@@ -3717,3 +3717,82 @@ describe("OrganizationService membership and invitation limits", () => {
     expect(errorSummary(result).message).toBe("You have reached the maximum of 2 organizations");
   });
 });
+
+/** As MySQL's `utf8mb4_0900_ai_ci` compares: no case, no accents, no trailing spaces. */
+const loosely = (value: string) =>
+  value
+    .normalize("NFD")
+    .replaceAll(/\p{Diacritic}/gu, "")
+    .toLowerCase()
+    .trimEnd();
+
+describe("OrganizationService - over a store that compares loosely", () => {
+  beforeEach(resetStores);
+
+  const looseContext = Context.add(testContext, OrganizationStore, {
+    ...organizationStore,
+    listInvitationsByEmail: (email: string) =>
+      Effect.sync(() =>
+        Array.from(MutableHashMap.values(invitations)).filter(
+          (invitation) => loosely(invitation.email) === loosely(email),
+        ),
+      ),
+    getOrgRole: (organizationId: string, role: string) =>
+      Effect.sync(() =>
+        Arr.findFirst(
+          MutableHashMap.values(orgRoles),
+          (orgRole) =>
+            orgRole.organizationId === organizationId && loosely(orgRole.role) === loosely(role),
+        ),
+      ),
+  });
+
+  it("never lists another address's invitation that the store matched loosely", async () => {
+    seedEmail("invitee-user", "jose@corp.example", true);
+
+    const result = await runServiceIn(looseContext, {}, (service) =>
+      Effect.gen(function* () {
+        const organization = yield* service.createOrganization("owner-1", {
+          name: "Acme",
+          slug: "acme",
+        });
+        const theirs = yield* service.inviteMember("owner-1", organization.id, {
+          email: "jose@corp.example",
+          role: "member",
+        });
+        // Another person's address, which the store reads as the same one.
+        const another = yield* service.inviteMember("owner-1", organization.id, {
+          email: "josé@corp.example",
+          role: "member",
+        });
+        return {
+          theirs,
+          another,
+          listed: yield* service.listInvitationsForUser("invitee-user"),
+          byAddress: yield* service.listUserInvitations("jose@corp.example"),
+        };
+      }),
+    );
+
+    expect(result.listed.map((invitation) => invitation.id)).toEqual([result.theirs.id]);
+    expect(result.byAddress.map((invitation) => invitation.id)).toEqual([result.theirs.id]);
+  });
+
+  it("never reads a custom role named Owner as the owner role", async () => {
+    const result = await runServiceIn(looseContext, {}, (service) =>
+      Effect.gen(function* () {
+        const organization = yield* service.createOrganization("owner-1", {
+          name: "Acme",
+          slug: "acme",
+        });
+        yield* service.upsertOrgRole("owner-1", organization.id, {
+          role: "Owner",
+          permissions: ["member:read"],
+        });
+        return yield* service.checkPermission("owner-1", organization.id, "organization:update");
+      }),
+    );
+
+    expect(result).toBe(true);
+  });
+});

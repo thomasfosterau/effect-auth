@@ -34,6 +34,7 @@ import {
   FetchHttpClient,
   HttpClient,
   HttpClientRequest,
+  UrlParams,
   type Headers,
   type HttpClientResponse,
 } from "effect/http";
@@ -200,7 +201,16 @@ export const withoutRedirects = <E, R>(
 ): HttpClient.HttpClient.With<E, R> => HttpClient.transform(client, refuseRedirects);
 
 /**
+ * Matches every query parameter name, so the client's span (`url.full`,
+ * `url.query`) and its errors record each value as `REDACTED`: a lookup by
+ * email or a `login_hint` never reaches a trace.
+ */
+const EVERY_QUERY_PARAMETER: ReadonlyArray<RegExp> = [/(?:)/];
+
+/**
  * Send `request` through `client` and read the response within `limits`.
+ * The client's span and errors record the URL with every query value
+ * redacted.
  *
  * @since 0.9.0
  * @category requests
@@ -216,6 +226,7 @@ export const send = (
     return Effect.fail(new OutboundHttpError({ reason: "refused-url", message: refusal }));
   }
   return client.execute(request).pipe(
+    Effect.provideService(UrlParams.CurrentRedactedNames, EVERY_QUERY_PARAMETER),
     Effect.mapError(
       (cause) =>
         new OutboundHttpError({

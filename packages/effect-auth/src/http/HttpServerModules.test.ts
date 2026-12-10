@@ -2298,6 +2298,20 @@ describe("HTTP api-key endpoints", () => {
     expect(overCookie.headers.get("cache-control")).toBe("no-store");
   });
 
+  it("refuses a key to an account that holds no verified identifier", async () => {
+    const fx = makeFixture();
+    fx.seedUser("squat", "squat@test.com", {}, false);
+    const sid = fx.makeSession("squat");
+
+    const refused = await fx.handler(apiReq("POST", "/api-keys", createKey, sid));
+    expect(refused.status).toBe(403);
+    const body = await jsonBody(
+      refused,
+      Schema.Struct({ errors: Schema.Array(Schema.Struct({ detail: Schema.String })) }),
+    );
+    expect(body.errors[0]?.detail).toBe("Verify your email address before adding a sign-in method");
+  });
+
   it("refuses minting or widening a key from a machine-issued session, over either carrier", async () => {
     const fx = makeFixture();
     fx.seedUser("u", "u@test.com");

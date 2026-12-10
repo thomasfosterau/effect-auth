@@ -14,6 +14,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import { guardCurrentSession } from "../Impersonation.ts";
+import { verifiedAccountGate } from "../VerifiedAccount.ts";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import { Hex } from "effect/encoding";
@@ -289,6 +290,7 @@ export class MultiFactorService extends Context.Service<
       | Errors.AuthError
       | Errors.UserNotFoundError
       | Errors.ImpersonationForbiddenError
+      | Errors.UnverifiedAccountError
     >;
 
     /**
@@ -510,6 +512,7 @@ export const make = (
     const verifyStoredPassword = yield* storedPasswordVerifier(yield* PasswordHasher);
     const userStore = yield* UserStore;
     const identifierStore = yield* IdentifierStore;
+    const requireVerifiedAccount = yield* verifiedAccountGate;
     const sessionManager = yield* SessionService;
     const hooks = yield* Hooks;
     const crypto = yield* SecureRandom.SecureRandom;
@@ -682,6 +685,7 @@ export const make = (
     return {
       enable: Effect.fn("MultiFactorService.enable")(function* (userId: string, password: string) {
         yield* guardCurrentSession;
+        yield* requireVerifiedAccount(userId);
         yield* verifyPassword(userId, password);
 
         const existing = yield* store.get(userId);
