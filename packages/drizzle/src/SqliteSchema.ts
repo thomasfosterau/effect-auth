@@ -111,6 +111,26 @@ const deviceAuthorizationColumns = () => ({
   interval: integer("poll_interval").notNull(),
 });
 
+// Audit trail: `AuditStore`. Insert-only.
+
+const auditRecordColumns = () => ({
+  sequence: integer("sequence").primaryKey(),
+  occurredAt: instant("occurred_at").notNull(),
+  event: text("event").notNull(),
+  level: text("level").$type<Auth.AuditLog.AuditLevel>().notNull(),
+  fields: text("fields", { mode: "json" }).$type<Auth.AuditLog.AuditFields>().notNull(),
+  previousDigest: text("previous_digest").notNull(),
+  digest: text("digest").notNull(),
+});
+
+const auditCheckpointColumns = () => ({
+  sequence: integer("sequence").primaryKey(),
+  digest: text("digest").notNull(),
+  signedAt: instant("signed_at").notNull(),
+  keyId: text("key_id").notNull(),
+  signature: text("signature").notNull(),
+});
+
 // Organizations: `OrganizationStore` and `OrganizationDomainStore`.
 
 const organizationColumns = () => ({
@@ -282,6 +302,8 @@ export const defineTables = (names?: Partial<TableNames>) => {
       deviceAuthorizationColumns(),
       (table) => [uniqueIndex(`${resolved.deviceAuthorizations}_user_code_key`).on(table.userCode)],
     ),
+    auditRecords: sqliteTable(resolved.auditRecords, auditRecordColumns()),
+    auditCheckpoints: sqliteTable(resolved.auditCheckpoints, auditCheckpointColumns()),
   };
 };
 
@@ -319,6 +341,10 @@ export const organizationRolesTable = tables.organizationRoles;
 export const organizationDomainsTable = tables.organizationDomains;
 /** `effect_auth_device_authorizations` — RFC 8628 requests, by device-code digest, unique per user-code digest. */
 export const deviceAuthorizationsTable = tables.deviceAuthorizations;
+/** `effect_auth_audit_records` — the hash-chained audit records, by sequence; insert-only. */
+export const auditRecordsTable = tables.auditRecords;
+/** `effect_auth_audit_checkpoints` — signed checkpoints of the audit chain, by sequence; insert-only. */
+export const auditCheckpointsTable = tables.auditCheckpoints;
 
 /** Row shapes selected from each SQLite table. */
 export type SessionRow = Tables["sessions"]["$inferSelect"];

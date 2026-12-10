@@ -8,7 +8,18 @@ import * as System from "../System.ts";
 import * as Policy from "../Policy.ts";
 import { Authorizer, CurrentPrincipal } from "../Authorizer.ts";
 import { ClientIP } from "../ClientIP.ts";
-import { AuditPlugin, auditAuthorizationDecision } from "./Audit.ts";
+import * as Exit from "effect/Exit";
+import * as AuditLog from "../AuditLog.ts";
+import { AuthError } from "../Errors.ts";
+import * as PlatformCrypto from "../PlatformCrypto.ts";
+import { memoryAuditStore } from "../testing/MemoryStores.ts";
+import { testRootSecretLayer } from "../testing/RootSecret.ts";
+import {
+  AuditLogPlugin,
+  AuditPlugin,
+  auditAuthorizationDecision,
+  auditAuthorizationDecisionTo,
+} from "./Audit.ts";
 
 /** Run `effect` under the Audit plugin, collecting every log record's message. */
 const captureLogs = <A, E>(effect: Effect.Effect<A, E, Hooks | Authorizer>) => {
@@ -158,5 +169,100 @@ describe("AuditPlugin under the OWASP Logging Vocabulary", () => {
       { allowed: true, reason: "permit", determining: [], outcomes: [] },
     );
     await expect(Effect.runPromise(allowed)).resolves.toBeUndefined();
+  });
+});
+
+const auditLogLayer = (store: typeof AuditLog.AuditStore.Service) =>
+  AuditLog.AuditLog.layer({ checkpointInterval: 0 }).pipe(
+    Layer.provide(Layer.succeed(AuditLog.AuditStore, store)),
+    Layer.provide(
+      AuditLog.AuditCheckpointSigner.layerRootSecret.pipe(Layer.provide(testRootSecretLayer)),
+    ),
+    Layer.provide(PlatformCrypto.layer),
+  );
+
+const failingAuditStore: typeof AuditLog.AuditStore.Service = {
+  ...memoryAuditStore(),
+  append: () => Effect.fail(new AuthError({ message: "audit table unavailable" })),
+};
+
+const auditedWrite: WriteEvent = {
+  principal: Entity.ref("User", "u-1"),
+  action: "page:write",
+  resource: Entity.ref("Page", "p-1"),
+};
+
+/** `recordWrite` under `AuditLogPlugin` over `store`, logging nowhere. */
+const writeAudited = (store: typeof AuditLog.AuditStore.Service, strict: boolean) =>
+  Effect.runPromiseExit(
+    recordWrite(auditedWrite).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          AuditLogPlugin({ strict }).pipe(
+            Layer.provide(Hooks.Default),
+            Layer.provide(auditLogLayer(store)),
+          ),
+          Logger.layer([]),
+        ),
+      ),
+    ),
+  );
+
+/** A default-deny check, its denial recorded through `auditAuthorizationDecisionTo`. */
+const decideAudited = (store: typeof AuditLog.AuditStore.Service, strict: boolean) =>
+  Effect.runPromiseExit(
+    Authorizer.use((authorizer) =>
+      authorizer.check({ action: "read", resource: Entity.ref("Doc", "d-1") }),
+    ).pipe(
+      CurrentPrincipal.provide(Entity.ref("User", "u-1")),
+      Effect.provide(
+        Layer.mergeAll(
+          Layer.unwrap(
+            AuditLog.AuditLog.useSync((log) =>
+              Authorizer.layer({
+                policies: [],
+                onDecision: auditAuthorizationDecisionTo(log, { strict }),
+              }),
+            ),
+          ).pipe(Layer.provide(auditLogLayer(store))),
+          Logger.layer([]),
+        ),
+      ),
+    ),
+  );
+
+describe("AuditLogPlugin", () => {
+  it("appends each event it logs to the chain, without the legacy alias", async () => {
+    const records: Array<AuditLog.AuditRecord> = [];
+    expect(Exit.isSuccess(await writeAudited(memoryAuditStore(records), false))).toBe(true);
+    expect(records).toMatchObject([
+      {
+        sequence: 1,
+        event: "auth.write",
+        level: "info",
+        fields: {
+          principal: 'User::"u-1"',
+          system: false,
+          action: "page:write",
+          resource: 'Page::"p-1"',
+        },
+      },
+    ]);
+  });
+
+  it("lets the operation through when the append fails, by default", async () => {
+    expect(Exit.isSuccess(await writeAudited(failingAuditStore, false))).toBe(true);
+  });
+
+  it("fails the operation when the append fails, under strict", async () => {
+    expect(Exit.isFailure(await writeAudited(failingAuditStore, true))).toBe(true);
+  });
+
+  it("records authorization denials, and fails the check under strict", async () => {
+    const records: Array<AuditLog.AuditRecord> = [];
+    expect(await decideAudited(memoryAuditStore(records), false)).toEqual(Exit.succeed(false));
+    expect(records).toMatchObject([{ event: "authz_fail", level: "error" }]);
+    expect(await decideAudited(failingAuditStore, false)).toEqual(Exit.succeed(false));
+    expect(Exit.isFailure(await decideAudited(failingAuditStore, true))).toBe(true);
   });
 });
