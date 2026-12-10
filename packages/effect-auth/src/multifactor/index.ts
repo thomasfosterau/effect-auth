@@ -52,6 +52,7 @@ export {
   SUPPORTED_COSE_ALGORITHMS,
   CLASSICAL_COSE_ALGORITHMS,
   POST_QUANTUM_COSE_ALGORITHMS,
+  acceptedCoseAlgorithms,
   offeredCoseAlgorithms,
   ChallengeStore,
   CredentialStore,

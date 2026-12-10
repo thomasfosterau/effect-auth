@@ -18,6 +18,7 @@ import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import type { KeyValueStore } from "effect/persistence";
 import { type AccountToken, AccountManagementStore } from "../AccountManagement.ts";
+import type { AuditCheckpoint, AuditRecord, AuditStore } from "../AuditLog.ts";
 import { type ApiKey, ApiKeyStore, applyApiKeyUse } from "../ApiKey.ts";
 import { memoryIdentifierStore, IdentifierStore } from "../Identifier.ts";
 import { JwtKeyStore, type JwtKeyPair } from "../Jwt.ts";
@@ -308,6 +309,51 @@ export const memorySessionStore = (
       ),
     ),
 });
+
+/**
+ * `AuditStore` over two arrays kept in sequence order; `append` refuses a
+ * taken sequence, as a unique key does. Pass the arrays to tamper with them
+ * in a test.
+ *
+ * @since 0.13.0
+ * @category constructors
+ */
+export const memoryAuditStore = (
+  records: Array<AuditRecord> = [],
+  checkpoints: Array<AuditCheckpoint> = [],
+): typeof AuditStore.Service => ({
+  append: (record) => Effect.sync(() => insertBySequence(records, record)),
+  head: Effect.sync(() => Arr.last(records)),
+  records: (sequence, limit) => Effect.sync(() => afterSequence(records, sequence, limit)),
+  appendCheckpoint: (checkpoint) =>
+    Effect.sync(() => void insertBySequence(checkpoints, checkpoint)),
+  checkpoints: (sequence, limit) => Effect.sync(() => afterSequence(checkpoints, sequence, limit)),
+});
+
+/** Insert `item` where its sequence sorts, unless one holds that sequence. */
+const insertBySequence = <A extends { readonly sequence: number }>(
+  items: Array<A>,
+  item: A,
+): boolean => {
+  if (Arr.some(items, (stored) => stored.sequence === item.sequence)) return false;
+  const index = Arr.findFirstIndex(items, (stored) => stored.sequence > item.sequence);
+  items.splice(
+    Option.getOrElse(index, () => items.length),
+    0,
+    item,
+  );
+  return true;
+};
+
+const afterSequence = <A extends { readonly sequence: number }>(
+  items: ReadonlyArray<A>,
+  sequence: number,
+  limit: number,
+): ReadonlyArray<A> =>
+  Arr.take(
+    Arr.filter(items, (item) => item.sequence > sequence),
+    limit,
+  );
 
 /**
  * `ApiKeyStore` over a `MutableHashMap` keyed by the key's id; `getByHash`

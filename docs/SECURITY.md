@@ -42,6 +42,52 @@ A leaked secret is the other case: rotate without listing it, and accept that th
 
 The JWT signing key rotates on its own: `JwtService.rotateKey` stores a new key, which signs from then on, and retires the active one. A retired key stays in the JWKS and keeps verifying until the last token it signed has expired (`retiredAt` plus `expiresIn` and the clock-skew leeway), then drops out. A verifier caching the JWKS refetches on an unknown `kid` (`RemoteJwksVerifier` does), so tokens from the new key verify at once. A custom `JwtKeyStore` implements `retire` and answers `getActive` with the newest key that is not retired. To withdraw a compromised key at once, delete it from the store: every token it signed stops verifying.
 
+### Keeping signing keys in a KMS or HSM
+
+By default `JwtService` keeps its key pairs in the `JwtKeyStore`, sealed at rest under the root secret, and opens a private key in the process to sign. Where policy wants signing keys to stay inside a KMS or HSM (SP 800-53 SC-12, most accreditations), implement `Signer.Signer` over it and build the service with `JwtService.layerWithSigner(config)` instead of `JwtService.layer(config)`. Access tokens and the OIDC provider's `id_token`s then sign through it, and the library sees only key ids, public keys and signatures; `JwtKeyStore`, `algorithm` and `encryptPrivateKey` are not used.
+
+A signer answers four things: the active key, every key that may still verify (with `retiredAt` on a retired one, which drops out of the JWKS once its tokens have expired), a signature over a JWS signing input, and a rotation. Return ECDSA signatures as JWS carries them (`r || s`); most KMS APIs answer DER, which `Signer.ecdsaDerToJose` converts. For AWS KMS, with an `ECC_NIST_P384` key:
+
+```ts
+import { KMSClient, SignCommand } from "@aws-sdk/client-kms";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { Signer } from "@thomasfosterau/effect-auth";
+
+const kms = new KMSClient({});
+const key: Signer.SignerKey = {
+  id: "jwt-2026-12",
+  algorithm: "ES384",
+  publicKey: publicJwkOfTheKmsKey,
+};
+
+const kmsSigner = Layer.succeed(
+  Signer.Signer,
+  Signer.Signer.of({
+    activeKey: Effect.succeed(key),
+    keys: Effect.succeed([key]),
+    sign: (keyId, data) =>
+      Effect.tryPromise({
+        try: () =>
+          kms.send(
+            new SignCommand({
+              KeyId: kmsKeyArnFor(keyId),
+              Message: data,
+              MessageType: "RAW",
+              SigningAlgorithm: "ECDSA_SHA_384",
+            }),
+          ),
+        catch: (cause) => new Signer.SignerError({ message: "KMS signing failed", cause }),
+      }).pipe(Effect.flatMap((out) => Signer.ecdsaDerToJose(out.Signature!, "ES384"))),
+    rotate: Effect.fail(
+      new Signer.SignerError({ message: "Rotate the key in KMS, then list it here" }),
+    ),
+  }),
+);
+```
+
+The root secret can come from a KMS or secret manager too: `RootSecret.layerEffect(fetchSecret)` runs the fetch once when the layer is built, with the same strength checks and `previous` list as `RootSecret.layer`. To keep the root secret itself out of the process, provide `RootSecret` directly with a `key(purpose)` the KMS derives; only the per-purpose keys are used.
+
 ## Supply chain
 
 - pnpm holds new versions for 24 hours (`minimumReleaseAge`), runs dependency build scripts only for `allowBuilds`, and installs from a strict catalog with a frozen lockfile (pnpm's default in CI; the release jobs also pass `--frozen-lockfile`). CI runs `pnpm audit --audit-level high`.

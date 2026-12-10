@@ -17,6 +17,12 @@ breaking decision. Each stored key names its own algorithm, so changing `algorit
 never invalidates tokens an earlier key signed. Post-quantum signatures (ML-DSA) wait for
 `effect/jose` and the runtimes to ship them.
 
+_Amended December 2026:_ every signature goes through a `Signer` service (`activeKey`, `keys`,
+`sign(keyId, signingInput)`, `rotate`). The default wraps the `JwtKeyStore` and signs in process;
+`JwtService.layerWithSigner` takes one backed by a KMS or HSM, so the private keys never enter the
+process. The service builds the compact JWS itself and verifies against the signer's public keys,
+so a signer may use any JWS asymmetric algorithm its keys declare.
+
 **Keys are consumer-managed via a `JwkStore` interface.** The library ships an in-memory reference
 implementation for tests and dev; production deployments back the store with their own secret
 manager (Vault, KMS, sealed env vars). The library never persists private keys on its own. This

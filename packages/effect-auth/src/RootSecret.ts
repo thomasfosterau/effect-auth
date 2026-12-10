@@ -32,7 +32,8 @@ export type Purpose =
   | "totp-secret"
   | "oauth-tokens"
   | "jwt-private-key"
-  | "sso-client-secret";
+  | "sso-client-secret"
+  | "audit-checkpoint";
 
 const PURPOSES: ReadonlyArray<Purpose> = [
   "otp-pepper",
@@ -42,6 +43,7 @@ const PURPOSES: ReadonlyArray<Purpose> = [
   "oauth-tokens",
   "jwt-private-key",
   "sso-client-secret",
+  "audit-checkpoint",
 ];
 
 /** The shortest root secret accepted, in UTF-8 bytes: 256 bits of hex or base64 text. */
@@ -167,6 +169,33 @@ export class RootSecret extends Context.Service<
     Layer.effect(
       RootSecret,
       make(Redacted.isRedacted(secret) ? Redacted.value(secret) : secret, options),
+    );
+
+  /**
+   * The root secret from an effect run once, when the layer is built: a
+   * secret fetched from a secret manager or unwrapped by a KMS, instead of
+   * an environment variable. The result is held to the same checks as
+   * {@link RootSecret.layer}, and rotation works as there: return the new
+   * secret as `secret` and the ones it replaced as `previous`. The layer is
+   * asynchronous, so build `Http.make`'s services with `Http.makeAsync`.
+   *
+   * To keep the root secret itself out of the process, implement
+   * {@link RootSecret} directly: `key(purpose)` may answer a key the KMS
+   * derives (a KMS HMAC over `effect-auth/<purpose>/v1`, say), since only the
+   * per-purpose keys are used here.
+   */
+  static readonly layerEffect = <E, R>(
+    acquire: Effect.Effect<
+      { readonly secret: Redacted.Redacted | string } & RootSecretOptions,
+      E,
+      R
+    >,
+  ): Layer.Layer<RootSecret, RootSecretError | E, R> =>
+    Layer.effect(
+      RootSecret,
+      Effect.flatMap(acquire, ({ secret, ...options }) =>
+        make(Redacted.isRedacted(secret) ? Redacted.value(secret) : secret, options),
+      ),
     );
 
   /**

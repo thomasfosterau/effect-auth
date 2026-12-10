@@ -20,6 +20,7 @@ import * as Schema from "effect/Schema";
 import * as Struct from "effect/Struct";
 import { Base64 } from "effect/encoding";
 import { type AccountToken, AccountManagementStore } from "../AccountManagement.ts";
+import { type AuditCheckpoint, type AuditRecord, AuditStore } from "../AuditLog.ts";
 import * as ApiKey from "../ApiKey.ts";
 import {
   type DeviceAuthorizationRecord,
@@ -4204,6 +4205,125 @@ export const tokenBucketStoreConformance = <E = never, R = never>(
             Arr.filter(granted, (g) => g).length,
             bucket.capacity,
           );
+        }),
+    },
+  ]);
+
+// ---------------------------------------------------------------------------
+// AuditStore
+// ---------------------------------------------------------------------------
+
+/** How many callers race one audit sequence. */
+const auditRacers = 8;
+
+/** The chain's next sequence as the store sees it now. */
+const nextAuditSequence = Effect.map(
+  AuditStore.use((store) => store.head),
+  Option.match({ onNone: () => 1, onSome: (record) => record.sequence + 1 }),
+);
+
+const makeAuditRecord = (sequence: number, previousDigest: string): AuditRecord => ({
+  sequence,
+  occurredAt: at(sequence).getTime(),
+  event: "authn_login_success",
+  level: "info",
+  fields: { userId: uuid(), secondFactorPending: false },
+  previousDigest,
+  digest: digest(),
+});
+
+const makeAuditCheckpoint = (sequence: number): AuditCheckpoint => ({
+  sequence,
+  digest: digest(),
+  signedAt: at().getTime(),
+  keyId: "conformance",
+  signature: digest(),
+});
+
+/**
+ * The `AuditStore` contract `AuditLog` relies on: records read back whole
+ * and in sequence order, paged by `after` and `limit`; `head` is the highest
+ * sequence; an append of a taken sequence writes nothing and answers `false`,
+ * so of concurrent appends of one sequence exactly one lands; a second
+ * checkpoint for a sequence is a no-op. Cases append after the current head,
+ * so they share one database in any order but not concurrently.
+ *
+ * @since 0.13.0
+ * @category suites
+ */
+export const auditStoreConformance = <E = never, R = never>(
+  options?: ConformanceOptions<E, R>,
+): ConformanceSuite<E, R | AuditStore> =>
+  suite<E, R, AuditStore>("AuditStore", options, [
+    {
+      name: "records read back whole, in order and paged, and head is the last",
+      run: () =>
+        Effect.gen(function* () {
+          const store = yield* AuditStore;
+          const base = (yield* nextAuditSequence) - 1;
+          const first = makeAuditRecord(base + 1, digest());
+          const second = makeAuditRecord(base + 2, first.digest);
+          yield* expectEqual("append", yield* store.append(first), true);
+          yield* expectEqual("append the next", yield* store.append(second), true);
+          yield* expectEqual("head", yield* store.head, second);
+          yield* expectEqual("records after the base", yield* store.records(base, 10), [
+            first,
+            second,
+          ]);
+          yield* expectEqual("one page", yield* store.records(base, 1), [first]);
+          yield* expectEqual("the next page", yield* store.records(base + 1, 1), [second]);
+          yield* expectEqual("past the head", yield* store.records(base + 2, 10), []);
+        }),
+    },
+    {
+      name: "an append of a taken sequence writes nothing",
+      run: () =>
+        Effect.gen(function* () {
+          const store = yield* AuditStore;
+          const sequence = yield* nextAuditSequence;
+          const record = makeAuditRecord(sequence, digest());
+          yield* expectEqual("append", yield* store.append(record), true);
+          yield* expectEqual(
+            "append over it",
+            yield* store.append(makeAuditRecord(sequence, digest())),
+            false,
+          );
+          yield* expectEqual("the record", yield* store.records(sequence - 1, 1), [record]);
+        }),
+    },
+    {
+      name: "of concurrent appends of one sequence exactly one lands",
+      run: () =>
+        Effect.gen(function* () {
+          const store = yield* AuditStore;
+          const sequence = yield* nextAuditSequence;
+          const racers = Arr.makeBy(auditRacers, () => makeAuditRecord(sequence, digest()));
+          const landed = yield* Effect.forEach(racers, (record) => store.append(record), {
+            concurrency: "unbounded",
+          });
+          yield* expectEqual("appends that landed", Arr.filter(landed, (wrote) => wrote).length, 1);
+          const winner = racers[landed.indexOf(true)];
+          yield* expectEqual("the stored record", yield* store.records(sequence - 1, 10), [winner]);
+        }),
+    },
+    {
+      name: "checkpoints read back in order, one per sequence",
+      run: () =>
+        Effect.gen(function* () {
+          const store = yield* AuditStore;
+          const sequence = yield* nextAuditSequence;
+          yield* store.append(makeAuditRecord(sequence, digest()));
+          yield* store.append(makeAuditRecord(sequence + 1, digest()));
+          const first = makeAuditCheckpoint(sequence);
+          const second = makeAuditCheckpoint(sequence + 1);
+          yield* store.appendCheckpoint(second);
+          yield* store.appendCheckpoint(first);
+          yield* store.appendCheckpoint(makeAuditCheckpoint(sequence));
+          yield* expectEqual("checkpoints", yield* store.checkpoints(sequence - 1, 10), [
+            first,
+            second,
+          ]);
+          yield* expectEqual("one page", yield* store.checkpoints(sequence - 1, 1), [first]);
         }),
     },
   ]);

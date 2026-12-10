@@ -100,6 +100,10 @@ export * as Username from "./Username.ts";
 export * as ApiKey from "./ApiKey.ts";
 /** Short-lived, asymmetrically signed JWTs and the published JWKS. */
 export * as Jwt from "./Jwt.ts";
+/** The seam JWTs and `id_token`s are signed through, for keys held in a KMS or HSM. */
+export * as Signer from "./Signer.ts";
+/** Crypto profiles (`classic`, `fips`, `cnsa2`): the algorithms a deployment allows. */
+export * as CryptoProfile from "./CryptoProfile.ts";
 /** Enterprise SSO: an OIDC and SAML 2.0 relying party. */
 export * as Sso from "./Sso.ts";
 /** SCIM 2.0 provisioning. */
@@ -114,6 +118,8 @@ export * as CloudflareAccess from "./CloudflareAccess.ts";
 export * as OutboundHttp from "./OutboundHttp.ts";
 /** Anonymous (guest) sign-in. */
 export * as Anonymous from "./Anonymous.ts";
+/** A tamper-evident audit trail: a hash-chained, checkpointed, append-only log. */
+export * as AuditLog from "./AuditLog.ts";
 /** Administration: users, roles, bans, sessions and impersonation. */
 export * as Admin from "./Admin.ts";
 /** Organizations: members, invitations, teams, roles and domains. */

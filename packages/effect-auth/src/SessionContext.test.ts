@@ -14,7 +14,12 @@ import {
 } from "./SessionContext.ts";
 import * as Entity from "./Entity.ts";
 import * as Policy from "./Policy.ts";
-import { Authorizer, CurrentCredential, CurrentPrincipal } from "./Authorizer.ts";
+import {
+  Authorizer,
+  CurrentAuthentication,
+  CurrentCredential,
+  CurrentPrincipal,
+} from "./Authorizer.ts";
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -57,6 +62,19 @@ const canViewDeleted = Effect.map(
 // ---------------------------------------------------------------------------
 // Providing a resolved session outside HTTP
 // ---------------------------------------------------------------------------
+
+/** The `CurrentAuthentication` `authenticatedLayer` provides for `session`. */
+const proofOf = (session: Types.Session, credentialClass?: "machine") =>
+  Effect.runSync(
+    CurrentAuthentication.pipe(
+      Effect.provide(
+        SessionContext.authenticatedLayer(
+          { session, user: testUser },
+          credentialClass === undefined ? undefined : { credentialClass },
+        ),
+      ),
+    ),
+  );
 
 describe("SessionContext.authenticatedLayer", () => {
   it("runs gated code in a runtime that never saw an HTTP request", async () => {
@@ -133,6 +151,25 @@ describe("SessionContext.authenticatedLayer", () => {
       ),
     );
     expect(credential).toBe("machine");
+  });
+
+  it("provides the session's last proof only when it is the holder's own", async () => {
+    const proved = {
+      ...testSession,
+      attributes: { authenticationMethods: ["passkey"], authenticatedAt: 1_000 },
+    };
+    expect(proofOf(proved)).toEqual(Option.some({ at: 1_000, methods: ["passkey"] }));
+    expect(Option.isNone(proofOf(proved, "machine"))).toBe(true);
+    expect(
+      Option.isNone(
+        proofOf({ ...proved, attributes: { ...proved.attributes, credentialClass: "machine" } }),
+      ),
+    ).toBe(true);
+    expect(
+      Option.isNone(
+        proofOf({ ...proved, attributes: { ...proved.attributes, impersonatedBy: "admin-1" } }),
+      ),
+    ).toBe(true);
   });
 
   it("the read-path effect sees the resolved user", async () => {
