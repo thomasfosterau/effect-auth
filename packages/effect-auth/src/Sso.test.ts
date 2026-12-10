@@ -2,7 +2,13 @@ import { memoryUserUpdates } from "./testing/MemoryStores.ts";
 import { sha256Hex } from "./testing/Sha256.ts";
 import { assert, describe, it, expect } from "vite-plus/test";
 import { enrolledGate, testChallenge } from "./testing/SecondFactor.ts";
-import { memoryApiKeyStore, memoryEmailPasswordStore } from "./testing/MemoryStores.ts";
+import {
+  memoryApiKeyStore,
+  memoryEmailPasswordStore,
+  memoryOAuthAccountStore,
+} from "./testing/MemoryStores.ts";
+import { OAuthAccountStore } from "./oauth/OAuthAccount.ts";
+import type * as OAuth from "./oauth/OAuth.ts";
 import { ApiKeyStore } from "./ApiKey.ts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -2539,5 +2545,192 @@ describe("SSO signs in only managed users", () => {
       }).pipe(Effect.provide(fx.layer)),
     );
     expect(failureOf(result).message).toMatch(/does not manage/);
+  });
+});
+
+/** An ES256 key pair for an IdP that signs its id_tokens, and its JWKS. */
+const idpSigningKey = async () => {
+  const keyPair = await globalThis.crypto.subtle.generateKey(
+    { name: "ECDSA", namedCurve: "P-256" },
+    true,
+    ["sign", "verify"],
+  );
+  const jwk = await globalThis.crypto.subtle.exportKey("jwk", keyPair.publicKey);
+  return {
+    privateKey: keyPair.privateKey,
+    jwks: {
+      keys: [
+        {
+          kty: jwk.kty ?? "EC",
+          crv: jwk.crv ?? "P-256",
+          x: jwk.x ?? "",
+          y: jwk.y ?? "",
+          kid: "idp-kid",
+          alg: "ES256",
+          use: "sig",
+        },
+      ],
+    },
+  };
+};
+
+const base64UrlJson = (value: Schema.Json): string =>
+  Buffer.from(encodeJson(value), "utf8").toString("base64url");
+
+/** A compact ES256 id_token over `claims`, as the IdP would sign it. */
+const signedIdToken = async (key: CryptoKey, claims: Schema.JsonObject): Promise<string> => {
+  const signingInput = `${base64UrlJson({ alg: "ES256", kid: "idp-kid", typ: "JWT" })}.${base64UrlJson(claims)}`;
+  const signature = await globalThis.crypto.subtle.sign(
+    { name: "ECDSA", hash: "SHA-256" },
+    key,
+    new TextEncoder().encode(signingInput),
+  );
+  return `${signingInput}.${Buffer.from(signature).toString("base64url")}`;
+};
+
+const ACME_WITH_KEYS = { ...ACME, jwksEndpoint: "https://idp.acme.test/jwks" };
+
+/**
+ * An IdP with a userinfo endpoint and a key set, over stores that keep
+ * subject links. `signIn` runs one round trip whose userinfo answers
+ * `profile` and whose token response carries the id_token `claims` builds
+ * from the sent nonce (none when it is omitted).
+ */
+const subjectFixture = async () => {
+  const stores = makeStores();
+  const links = MutableHashMap.empty<string, OAuth.OAuthAccount>();
+  const key = await idpSigningKey();
+  const layer = Layer.merge(
+    stores.layer,
+    Layer.succeed(OAuthAccountStore)(memoryOAuthAccountStore(undefined, links)),
+  );
+  const sso = await runPromiseHttp(Sso.make().pipe(Effect.provide(layer)));
+  await Effect.runPromise(
+    sso.registerProvider("admin", ACME_WITH_KEYS).pipe(Effect.provide(layer)),
+  );
+  const signIn = async (
+    profile: Record<string, Schema.Json>,
+    claims?: (nonce: string) => Schema.JsonObject,
+  ) => {
+    const start = await Effect.runPromise(
+      sso.signIn({ email: "worker@acme.test" }).pipe(Effect.provide(layer)),
+    );
+    const nonce = new URL(start.url).searchParams.get("nonce");
+    assert(nonce !== null, "the authorization URL carries a nonce");
+    const idToken =
+      claims === undefined ? undefined : await signedIdToken(key.privateKey, claims(nonce));
+    return withFetch(
+      {
+        "https://idp.acme.test/token": {
+          access_token: "at",
+          token_type: "bearer",
+          ...(idToken !== undefined && { id_token: idToken }),
+        },
+        "https://idp.acme.test/userinfo": profile,
+        "https://idp.acme.test/jwks": key.jwks,
+      },
+      () =>
+        Effect.runPromise(
+          Effect.result(sso.handleCallback(start.state, "code")).pipe(Effect.provide(layer)),
+        ),
+    );
+  };
+  return { ...stores, links, signIn };
+};
+
+/** The claims of a well-formed id_token for `sub`, bound to `nonce`, for ACME's client. */
+const idClaims = (
+  sub: string,
+  nonce: string,
+  audience: string = ACME.clientId,
+): Schema.JsonObject => {
+  const now = Math.floor(DateTime.toEpochMillis(DateTime.nowUnsafe()) / 1000);
+  return { iss: ACME.issuer, aud: audience, sub, nonce, exp: now + 600, iat: now };
+};
+
+const WORKER = { sub: "idp-sub-1", email: "worker@acme.test", email_verified: true };
+
+describe("OIDC SSO checks a returned id_token and identifies by subject", () => {
+  it("signs in when the id_token verifies and names the userinfo subject", async () => {
+    const fx = await subjectFixture();
+    const result = await fx.signIn(WORKER, (nonce) => idClaims("idp-sub-1", nonce));
+    assert(Result.isSuccess(result));
+    expect(result.success.isNewUser).toBe(true);
+  });
+
+  it("refuses an id_token bound to another nonce, creating no user", async () => {
+    const fx = await subjectFixture();
+    const result = await fx.signIn(WORKER, () => idClaims("idp-sub-1", "someone-elses"));
+    expect(failureOf(result).message).toMatch(/nonce/);
+    expect(MutableHashMap.size(fx.users)).toBe(0);
+  });
+
+  it("refuses an id_token for another audience", async () => {
+    const fx = await subjectFixture();
+    const result = await fx.signIn(WORKER, (nonce) =>
+      idClaims("idp-sub-1", nonce, "another-client"),
+    );
+    assert(Result.isFailure(result));
+    expect(MutableHashMap.size(fx.users)).toBe(0);
+  });
+
+  it("refuses userinfo that names another subject than the id_token", async () => {
+    const fx = await subjectFixture();
+    const result = await fx.signIn(WORKER, (nonce) => idClaims("idp-sub-2", nonce));
+    expect(failureOf(result).message).toMatch(/another subject/);
+    expect(MutableHashMap.size(fx.users)).toBe(0);
+  });
+
+  it("reads userinfo alone when the IdP returns no id_token", async () => {
+    const fx = await subjectFixture();
+    const result = await fx.signIn(WORKER);
+    assert(Result.isSuccess(result));
+    expect(result.success.user.id).toBe("u1");
+  });
+
+  it("signs a linked subject in as its user after the IdP changes its address", async () => {
+    const fx = await subjectFixture();
+    const first = await fx.signIn(WORKER);
+    assert(Result.isSuccess(first));
+    expect(
+      Arr.fromIterable(MutableHashMap.values(fx.links)).map(({ provider, providerId, userId }) => ({
+        provider,
+        providerId,
+        userId,
+      })),
+    ).toEqual([
+      {
+        provider: `sso:${first.success.provider.id}`,
+        providerId: "idp-sub-1",
+        userId: first.success.user.id,
+      },
+    ]);
+
+    const renamed = await fx.signIn({ ...WORKER, email: "renamed@acme.test" });
+    assert(Result.isSuccess(renamed));
+    expect(renamed.success.user.id).toBe(first.success.user.id);
+    expect(renamed.success.isNewUser).toBe(false);
+  });
+
+  it("refuses a new subject asserting an address another subject's user holds", async () => {
+    const fx = await subjectFixture();
+    const first = await fx.signIn(WORKER);
+    assert(Result.isSuccess(first));
+
+    // The IdP gave worker@acme.test to someone new.
+    const reassigned = await fx.signIn({ ...WORKER, sub: "idp-sub-2" });
+    expect(failureOf(reassigned).message).toMatch(/linked to another identity/);
+    expect(MutableHashMap.size(fx.links)).toBe(1);
+  });
+
+  it("links an existing user it signs in by address on first use", async () => {
+    const fx = await subjectFixture();
+    await seedUser(fx, "earlier", "worker@acme.test");
+    const result = await fx.signIn(WORKER);
+    assert(Result.isSuccess(result));
+    expect(result.success.user.id).toBe("earlier");
+    expect(Arr.fromIterable(MutableHashMap.values(fx.links)).map((link) => link.userId)).toEqual([
+      "earlier",
+    ]);
   });
 });

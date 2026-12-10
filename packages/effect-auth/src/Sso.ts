@@ -60,6 +60,7 @@ import {
   type SamlAssertion,
   type SamlSignatureAlgorithm,
 } from "./Saml.ts";
+import { OAuthAccountStore } from "./oauth/OAuthAccount.ts";
 import {
   discoverOAuthEndpoints,
   OAuthStateStore,
@@ -415,6 +416,26 @@ const stateProviderName = (id: string): string => `sso:${id}`;
 const idFromStateProvider = (name: string): string | null =>
   name.startsWith("sso:") ? name.slice(4) : null;
 
+/**
+ * Refuse `user` when the connection already links them to a subject: a new
+ * subject asserting their address means the IdP gave the address to
+ * someone else.
+ */
+const refuseRelinked = (
+  links: typeof OAuthAccountStore.Service,
+  provider: SsoProvider,
+  user: Types.User,
+) =>
+  Effect.flatMap(links.getByUserId(user.id), (held) =>
+    held.some((link) => link.provider === stateProviderName(provider.id))
+      ? Effect.fail(
+          new SsoError({
+            message: "This account is linked to another identity at this SSO connection",
+          }),
+        )
+      : Effect.void,
+  );
+
 /** Build the OAuth provider config for an SSO connection. */
 const toOAuthConfig = (provider: OidcSsoProvider): OAuthProviderConfig => ({
   clientId: provider.clientId,
@@ -424,7 +445,16 @@ const toOAuthConfig = (provider: OidcSsoProvider): OAuthProviderConfig => ({
   tokenEndpoint: provider.tokenEndpoint,
   scopes: provider.scopes,
   ...(provider.userInfoEndpoint !== undefined
-    ? { userInfoEndpoint: provider.userInfoEndpoint }
+    ? {
+        userInfoEndpoint: provider.userInfoEndpoint,
+        // With a key set, an id_token the IdP returns beside userinfo is
+        // verified (nonce included) and must name the same subject.
+        ...(provider.jwksEndpoint !== undefined && {
+          verifyReturnedIdToken: true,
+          jwksEndpoint: provider.jwksEndpoint,
+          issuer: provider.issuer,
+        }),
+      }
     : {
         // No userinfo endpoint: resolve the profile from the verified id_token.
         getUserInfoFromIdToken: true,
@@ -503,6 +533,8 @@ export const make = (
     const users = yield* UserStore;
     const sessionManager = yield* SessionService;
     const checkSecondFactor = yield* resolveSecondFactorCheck;
+    // Where links are stored, an OIDC subject names its user at each connection.
+    const accounts = yield* Effect.serviceOption(OAuthAccountStore);
     const passwords = yield* EmailPasswordStore;
     const firstProof = yield* firstProofServices({
       identifiers,
@@ -722,9 +754,103 @@ export const make = (
      * signature-covered SAML assertion. Everything downstream treats it as
      * proof of control over the address.
      */
+    /**
+     * Record that `subject` at `provider` is `user`. The link keeps no
+     * provider token. A concurrent first sign-in that linked the subject to
+     * the same user is a success; to anyone else, a refusal.
+     */
+    const linkSubject = (
+      links: typeof OAuthAccountStore.Service,
+      provider: SsoProvider,
+      subject: string,
+      user: Types.User,
+      email: string,
+    ) =>
+      Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis;
+        const linkProvider = stateProviderName(provider.id);
+        yield* links
+          .create({
+            id: yield* randomId(),
+            userId: user.id,
+            provider: linkProvider,
+            providerId: subject,
+            email,
+            accessToken: "",
+            createdAt: now,
+            updatedAt: now,
+          })
+          .pipe(
+            Effect.catchTag("AuthError", (error) =>
+              Effect.flatMap(links.get(linkProvider, subject), (raced) =>
+                Option.exists(raced, (link) => link.userId === user.id)
+                  ? Effect.void
+                  : Effect.fail(error),
+              ),
+            ),
+          );
+      });
+
+    /**
+     * The user `subject` is linked to at `provider`, refused like any other
+     * sign-in when the connection no longer manages them. `None` when the
+     * subject is not linked or links are not stored.
+     */
+    const subjectUser = (
+      provider: SsoProvider,
+      subjectLinks: Option.Option<{
+        readonly store: typeof OAuthAccountStore.Service;
+        readonly subject: string;
+      }>,
+      email: string,
+    ) =>
+      Effect.gen(function* () {
+        if (Option.isNone(subjectLinks)) return Option.none<Types.User>();
+        const { store: links, subject } = subjectLinks.value;
+        const linked = yield* links.get(stateProviderName(provider.id), subject);
+        if (Option.isNone(linked)) return Option.none<Types.User>();
+        const found = yield* users.get(linked.value.userId);
+        if (Option.isNone(found)) {
+          return yield* new SsoError({ message: "Account is unavailable" });
+        }
+        if (!(yield* managesAddress(provider, email, found))) {
+          return yield* new SsoError({
+            message: "This SSO connection does not manage that email address",
+          });
+        }
+        return found;
+      });
+
+    /** Just-in-time memberships, then the session or second-factor challenge. */
+    const finishSignIn = (
+      provider: SsoProvider,
+      user: Types.User,
+      email: string,
+      isNewUser: boolean,
+    ) =>
+      Effect.gen(function* () {
+        // Just-in-time membership from a verified email domain. Opt-in per
+        // organization, and deliberately fail-open: a domain lookup that
+        // errors must not turn a successful authentication into a failed
+        // sign-in, so the whole step is logged and swallowed.
+        yield* provisionJitMemberships(user.id, email).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("SSO JIT provisioning failed; continuing sign-in", cause),
+          ),
+        );
+        const issued = yield* sessionOrChallenge(sessionManager, checkSecondFactor, user, "sso");
+        return { user, ...issued, isNewUser, provider } satisfies SsoSignInResult;
+      });
+
     const provisionAndSignIn = Effect.fn("SsoService.provisionAndSignIn")(function* (
       provider: SsoProvider,
-      profile: { readonly email: string; readonly name?: string; readonly image?: string },
+      profile: {
+        readonly email: string;
+        readonly name?: string;
+        readonly image?: string;
+        /** The OIDC `sub`, which identifies the user at this connection. */
+        readonly subject?: string;
+      },
     ) {
       // One plain addr-spec only: an address with a second `@` reads as two
       // different domains to two parsers, so it is refused before anything
@@ -733,6 +859,19 @@ export const make = (
         return yield* new SsoError({ message: "The identity provider asserted an invalid email" });
       }
       const email = normalizeEmail(profile.email);
+      const subjectLinks = Option.flatMap(accounts, (linkStore) =>
+        Option.map(Option.fromUndefinedOr(profile.subject), (subject) => ({
+          store: linkStore,
+          subject,
+        })),
+      );
+
+      // A subject already linked signs in its own user, whatever address the
+      // IdP now asserts for it.
+      const linkedUser = yield* subjectUser(provider, subjectLinks, email);
+      if (Option.isSome(linkedUser)) {
+        return yield* finishSignIn(provider, linkedUser.value, email, false);
+      }
 
       const owned = yield* findIdentifierOwner(
         identifiers,
@@ -751,6 +890,10 @@ export const make = (
         return yield* new SsoError({
           message: "This SSO connection does not manage that email address",
         });
+      }
+
+      if (Option.isSome(subjectLinks) && Option.isSome(owned)) {
+        yield* refuseRelinked(subjectLinks.value.store, provider, owned.value.user);
       }
 
       let user: Types.User;
@@ -788,21 +931,20 @@ export const make = (
         }
       }
 
+      if (Option.isSome(subjectLinks)) {
+        yield* linkSubject(
+          subjectLinks.value.store,
+          provider,
+          subjectLinks.value.subject,
+          user,
+          email,
+        );
+      }
+
       // Provision organization membership on first login when configured.
       if (isNewUser) yield* joinConnectionOrganization(provider, user.id);
 
-      // Just-in-time membership from a verified email domain. Opt-in per
-      // organization, and deliberately fail-open: a domain lookup that errors
-      // must not turn a successful authentication into a failed sign-in, so
-      // the whole step is logged and swallowed.
-      yield* provisionJitMemberships(user.id, email).pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("SSO JIT provisioning failed; continuing sign-in", cause),
-        ),
-      );
-
-      const issued = yield* sessionOrChallenge(sessionManager, checkSecondFactor, user, "sso");
-      return { user, ...issued, isNewUser, provider } satisfies SsoSignInResult;
+      return yield* finishSignIn(provider, user, email, isNewUser);
     });
 
     const resolveProvider = (selector: SsoSignInSelector) =>
@@ -1152,6 +1294,7 @@ export const make = (
 
         return yield* provisionAndSignIn(provider, {
           email: profile.email,
+          subject: profile.id,
           ...(profile.name !== undefined && { name: profile.name }),
           ...(profile.picture !== undefined && { image: profile.picture }),
         });
