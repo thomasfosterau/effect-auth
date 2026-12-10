@@ -17,8 +17,8 @@ import * as MutableHashSet from "effect/MutableHashSet";
 import * as Result from "effect/Result";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
 import * as R from "effect/Record";
+import * as P from "effect/Predicate";
 import * as Errors from "./Errors.ts";
 import * as Condition from "./Condition.ts";
 import * as Entity from "./Entity.ts";
@@ -276,6 +276,22 @@ const toActionRef = (action: Entity.EntityRef | string): Entity.EntityRef =>
   P.isString(action) ? Entity.ref("Action", action) : action;
 
 /**
+ * The context keys `DualAuthorization` sets on the decisions about a held
+ * request. {@link requestForCurrent} drops them from a call site's context,
+ * so only a held request's approvals can satisfy a policy that reads them.
+ *
+ * @since 0.13.0
+ */
+export const DUAL_AUTHORIZATION_CONTEXT_KEYS = [
+  "dualAuthorizationRequest",
+  "requester",
+  "requestedAction",
+  "approvers",
+  "approvals",
+  "approvalCount",
+] as const;
+
+/**
  * The {@link Policy.PolicyRequest} every kernel entry point that decides for
  * the {@link CurrentPrincipal} asks: `Authorizer.authorize` / `check` and the
  * `protectedField` schema guard (`Protected.ts`) build it here, so both see
@@ -284,7 +300,9 @@ const toActionRef = (action: Entity.EntityRef | string): Entity.EntityRef =>
  * over a caller's own `context.credentialClass`: it is spread last, so a call
  * site cannot spoof its credential class. The
  * {@link AUTHENTICATION_CONTEXT_KEYS} come only from
- * {@link CurrentAuthentication}: a call site's own are dropped.
+ * {@link CurrentAuthentication}: a call site's own are dropped. The
+ * {@link DUAL_AUTHORIZATION_CONTEXT_KEYS} are dropped too, so a call site
+ * cannot claim approvals it does not hold.
  *
  * @internal
  */
@@ -303,7 +321,12 @@ export const requestForCurrent = (input: {
       action: toActionRef(input.action),
       resource: input.resource ?? principal,
       context: {
-        ...R.filter(input.context ?? {}, (_, key) => !AUTHENTICATION_CONTEXT_KEYS.includes(key)),
+        ...R.filter(
+          input.context ?? {},
+          (_, key) =>
+            !AUTHENTICATION_CONTEXT_KEYS.includes(key) &&
+            !Arr.contains(DUAL_AUTHORIZATION_CONTEXT_KEYS, key),
+        ),
         ...definedKeys({
           credentialClass: Option.getOrUndefined(credentialClass),
         }),

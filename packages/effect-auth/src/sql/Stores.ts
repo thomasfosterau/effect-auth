@@ -3099,6 +3099,229 @@ export const makeOrganizationDomainStore: Effect.Effect<
 });
 
 // ---------------------------------------------------------------------------
+// DualAuthorizationStore (auth_dual_authorizations + approvals)
+// ---------------------------------------------------------------------------
+
+interface DualAuthorizationRow {
+  readonly id: string;
+  readonly action_type: string;
+  readonly action_id: string;
+  readonly resource_type: string;
+  readonly resource_id: string;
+  readonly context: string;
+  readonly requester_type: string;
+  readonly requester_id: string;
+  readonly created_at: number;
+  readonly expires_at: number;
+  readonly status: string;
+  readonly decided_by_type: string | null;
+  readonly decided_by_id: string | null;
+  readonly decided_at: number | null;
+  readonly reason: string | null;
+}
+
+interface DualAuthorizationApprovalRow {
+  readonly approver_type: string;
+  readonly approver_id: string;
+  readonly approved_at: number;
+  readonly authentication_methods: string;
+  readonly authenticated_at: number | null;
+}
+
+const ContextJson = Schema.fromJsonString(Schema.Record(Schema.String, Auth.Entity.AttributeValue));
+const encodeContext = Schema.encodeSync(ContextJson);
+const decodeContext = Schema.decodeEffect(ContextJson);
+const decodeDualStatus = decodeColumn<Auth.DualAuthorization.DualAuthorizationStatus>(
+  Schema.Literals(["pending", "rejected", "cancelled", "executed"]),
+);
+
+/** Raised inside `addApproval`'s transaction to roll its insert back. */
+class ApprovalRefused extends Schema.TaggedError<
+  ApprovalRefused,
+  { readonly brand: unique symbol }
+>()("ApprovalRefused", {}) {}
+
+const rowToApproval = (
+  row: DualAuthorizationApprovalRow,
+  label: string,
+): Effect.Effect<Auth.DualAuthorization.Approval, Auth.Errors.AuthError> =>
+  Effect.try({
+    try: () => decodeStringList(row.authentication_methods),
+    catch: (cause) =>
+      new Auth.Errors.AuthError({
+        message: `${label}: authentication methods did not decode`,
+        cause,
+      }),
+  }).pipe(
+    Effect.map((authenticationMethods) =>
+      definedKeys({
+        approver: Auth.Entity.ref(row.approver_type, row.approver_id),
+        approvedAt: row.approved_at,
+        authenticationMethods,
+        authenticatedAt: row.authenticated_at ?? undefined,
+      }),
+    ),
+  );
+
+/**
+ * `Auth.DualAuthorization.DualAuthorizationStore` over
+ * `auth_dual_authorizations` and `auth_dual_authorization_approvals`;
+ * requires `SqlClient`. The approvals table's primary key holds one approval
+ * per approver; `addApproval` inserts the approval guarded on a pending,
+ * unexpired request and then touches the request under the same guard in one
+ * transaction, so a concurrent `settle` (one guarded `UPDATE … RETURNING`)
+ * and an approval are ordered by the request row's lock on PostgreSQL.
+ */
+export const makeDualAuthorizationStore: Effect.Effect<
+  typeof Auth.DualAuthorization.DualAuthorizationStore.Service,
+  never,
+  SqlClient.SqlClient
+> = SqlClient.SqlClient.useSync((sql) => {
+  const tx = makeTx(sql);
+
+  const approvalsOf = (id: string, label: string) =>
+    allRows(
+      label,
+      sql<DualAuthorizationApprovalRow>`SELECT approver_type, approver_id, approved_at, authentication_methods, authenticated_at
+        FROM auth_dual_authorization_approvals WHERE request_id = ${id}
+        ORDER BY approved_at, approver_type, approver_id`,
+    ).pipe(
+      Effect.flatMap((rows) =>
+        Effect.forEach(rows, (row) => rowToApproval(row, label), { concurrency: 1 }),
+      ),
+    );
+
+  const toRequest = (
+    row: DualAuthorizationRow,
+    label: string,
+  ): Effect.Effect<Auth.DualAuthorization.DualAuthorizationRequest, Auth.Errors.AuthError> =>
+    Effect.gen(function* () {
+      const context = yield* decodeContext(row.context).pipe(
+        Effect.mapError(
+          (cause) =>
+            new Auth.Errors.AuthError({ message: `${label}: context did not decode`, cause }),
+        ),
+      );
+      const status = yield* decodeDualStatus(row.status, label);
+      const approvals = yield* approvalsOf(row.id, label);
+      return {
+        id: row.id,
+        action: Auth.Entity.ref(row.action_type, row.action_id),
+        resource: Auth.Entity.ref(row.resource_type, row.resource_id),
+        context,
+        requester: Auth.Entity.ref(row.requester_type, row.requester_id),
+        createdAt: row.created_at,
+        expiresAt: row.expires_at,
+        status,
+        approvals,
+        ...(row.decided_by_type !== null &&
+          row.decided_by_id !== null && {
+            decidedBy: Auth.Entity.ref(row.decided_by_type, row.decided_by_id),
+          }),
+        ...definedKeys({
+          decidedAt: row.decided_at ?? undefined,
+          reason: row.reason ?? undefined,
+        }),
+      };
+    });
+
+  const get = (id: string, label: string) =>
+    firstRow(
+      label,
+      sql<DualAuthorizationRow>`SELECT * FROM auth_dual_authorizations WHERE id = ${id}`,
+    ).pipe(Effect.flatMap(decodeRow((row: DualAuthorizationRow) => toRequest(row, label))));
+
+  return {
+    create: (request) =>
+      tx(
+        "dualAuthorization.create",
+        Effect.gen(function* () {
+          yield* asVoid(
+            "dualAuthorization.create",
+            sql`INSERT INTO auth_dual_authorizations (id, action_type, action_id, resource_type, resource_id, context, requester_type, requester_id, created_at, expires_at, status, decided_by_type, decided_by_id, decided_at, reason)
+                VALUES (${request.id}, ${request.action.type}, ${request.action.id}, ${request.resource.type}, ${request.resource.id}, ${encodeContext(request.context)}, ${request.requester.type}, ${request.requester.id}, ${request.createdAt}, ${request.expiresAt}, ${request.status}, ${request.decidedBy?.type ?? null}, ${request.decidedBy?.id ?? null}, ${request.decidedAt ?? null}, ${request.reason ?? null})`,
+          );
+          yield* Effect.forEach(
+            request.approvals,
+            (approval) =>
+              asVoid(
+                "dualAuthorization.create",
+                sql`INSERT INTO auth_dual_authorization_approvals (request_id, approver_type, approver_id, approved_at, authentication_methods, authenticated_at)
+                    VALUES (${request.id}, ${approval.approver.type}, ${approval.approver.id}, ${approval.approvedAt}, ${encodeStringList(approval.authenticationMethods)}, ${approval.authenticatedAt ?? null})`,
+              ),
+            { concurrency: 1, discard: true },
+          );
+          return request;
+        }),
+      ),
+    get: (id) => get(id, "dualAuthorization.get"),
+    listPending: (now) =>
+      allRows(
+        "dualAuthorization.listPending",
+        sql<DualAuthorizationRow>`SELECT * FROM auth_dual_authorizations
+          WHERE status = 'pending' AND expires_at >= ${now} ORDER BY created_at, id`,
+      ).pipe(
+        Effect.flatMap((rows) =>
+          Effect.forEach(rows, (row) => toRequest(row, "dualAuthorization.listPending"), {
+            concurrency: 1,
+          }),
+        ),
+      ),
+    addApproval: (id, approval, now) =>
+      sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const inserted = yield* allRows(
+              "dualAuthorization.addApproval",
+              sql<{
+                readonly request_id: string;
+              }>`INSERT INTO auth_dual_authorization_approvals (request_id, approver_type, approver_id, approved_at, authentication_methods, authenticated_at)
+                SELECT ${id}, ${approval.approver.type}, ${approval.approver.id}, ${approval.approvedAt}, ${encodeStringList(approval.authenticationMethods)}, ${approval.authenticatedAt ?? null}
+                WHERE EXISTS (SELECT 1 FROM auth_dual_authorizations WHERE id = ${id} AND status = 'pending' AND expires_at >= ${now})
+                ON CONFLICT DO NOTHING
+                RETURNING request_id`,
+            );
+            if (!Arr.isReadonlyArrayNonEmpty(inserted)) return yield* new ApprovalRefused();
+            const touched = yield* allRows(
+              "dualAuthorization.addApproval",
+              sql<{ readonly id: string }>`UPDATE auth_dual_authorizations SET status = 'pending'
+                WHERE id = ${id} AND status = 'pending' AND expires_at >= ${now} RETURNING id`,
+            );
+            if (!Arr.isReadonlyArrayNonEmpty(touched)) return yield* new ApprovalRefused();
+            return yield* get(id, "dualAuthorization.addApproval");
+          }),
+        )
+        .pipe(
+          Effect.catchTag("ApprovalRefused", () => Effect.succeedNone),
+          Effect.mapError((e): Auth.Errors.AuthError =>
+            e instanceof Auth.Errors.AuthError
+              ? e
+              : new Auth.Errors.AuthError({
+                  message: "sql dualAuthorization.addApproval failed",
+                  cause: e,
+                }),
+          ),
+        ),
+    settle: (id, settlement, now) =>
+      firstRow(
+        "dualAuthorization.settle",
+        sql<DualAuthorizationRow>`UPDATE auth_dual_authorizations SET
+            status = ${settlement.status},
+            decided_by_type = ${settlement.decidedBy.type},
+            decided_by_id = ${settlement.decidedBy.id},
+            decided_at = ${settlement.decidedAt},
+            reason = ${settlement.reason ?? null}
+          WHERE id = ${id} AND status = 'pending' AND expires_at >= ${now}
+          RETURNING *`,
+      ).pipe(
+        Effect.flatMap(
+          decodeRow((row: DualAuthorizationRow) => toRequest(row, "dualAuthorization.settle")),
+        ),
+      ),
+  } satisfies typeof Auth.DualAuthorization.DualAuthorizationStore.Service;
+});
+
+// ---------------------------------------------------------------------------
 // AdminUserStore (reuses auth_users + auth_identifiers — no dedicated table)
 // ---------------------------------------------------------------------------
 
@@ -3426,6 +3649,17 @@ export const makeAuditStore: Effect.Effect<
 /** Provides `Auth.AuditLog.AuditStore` from {@link makeAuditStore}; requires `SqlClient`. */
 export const AuditStoreLayer: Layer.Layer<Auth.AuditLog.AuditStore, never, SqlClient.SqlClient> =
   Layer.effect(Auth.AuditLog.AuditStore, makeAuditStore);
+
+/**
+ * Provides `Auth.DualAuthorization.DualAuthorizationStore` from
+ * {@link makeDualAuthorizationStore}; requires `SqlClient`. Outside
+ * {@link layer}: an application opts into dual authorization.
+ */
+export const DualAuthorizationStoreLayer: Layer.Layer<
+  Auth.DualAuthorization.DualAuthorizationStore,
+  never,
+  SqlClient.SqlClient
+> = Layer.effect(Auth.DualAuthorization.DualAuthorizationStore, makeDualAuthorizationStore);
 /** Provides `Auth.Admin.AdminUserStore` from {@link makeAdminUserStore}; requires `SqlClient`. */
 export const AdminUserStoreLayer: Layer.Layer<
   Auth.Admin.AdminUserStore,

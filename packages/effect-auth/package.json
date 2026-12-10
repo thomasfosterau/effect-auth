@@ -81,6 +81,10 @@
       "types": "./dist/Cipher.d.ts",
       "import": "./dist/Cipher.js"
     },
+    "./ClientContext": {
+      "types": "./dist/ClientContext.d.ts",
+      "import": "./dist/ClientContext.js"
+    },
     "./ClientIP": {
       "types": "./dist/ClientIP.d.ts",
       "import": "./dist/ClientIP.js"
@@ -108,6 +112,10 @@
     "./DeviceBoundSession": {
       "types": "./dist/DeviceBoundSession.d.ts",
       "import": "./dist/DeviceBoundSession.js"
+    },
+    "./DualAuthorization": {
+      "types": "./dist/DualAuthorization.d.ts",
+      "import": "./dist/DualAuthorization.js"
     },
     "./Email": {
       "types": "./dist/email/index.d.ts",

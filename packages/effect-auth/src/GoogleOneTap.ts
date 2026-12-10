@@ -30,7 +30,7 @@ import { firstProofServices, userForProvenEmail } from "./FirstProof.ts";
 import { OAuthUserStore, generateNonce, verifyIdToken } from "./oauth/OAuth.ts";
 import { IdentifierStore, findIdentifierOwner } from "./Identifier.ts";
 import { UserStore } from "./UserStore.ts";
-import { tokenHasher } from "./TokenHash.ts";
+import { findByDigest, tokenDigests, tokenHasher } from "./TokenHash.ts";
 import type * as Types from "./Types.ts";
 import { normalizeEmail } from "./Normalize.ts";
 import { lifetime } from "./Lifetime.ts";
@@ -193,6 +193,7 @@ export const make = (
     // Google embeds the SHA-256 hex digest of the nonce, not the raw nonce,
     // in the id_token `nonce` claim.
     const hashNonce = yield* tokenHasher;
+    const nonceDigests = yield* tokenDigests;
 
     return {
       createNonce: Effect.gen(function* () {
@@ -211,14 +212,14 @@ export const make = (
       ) {
         // --- Nonce: spent atomically first, so it cannot be reused even if
         // verification fails, and of concurrent sign-ins only one goes on ---
-        const nonceHash = yield* hashNonce(nonce);
-        const entry = yield* nonceStore
-          .consume(nonceHash)
-          .pipe(Effect.mapError((e) => new GoogleOneTapError({ message: e.message, cause: e })));
-        if (Option.isNone(entry)) {
+        const spent = yield* findByDigest(yield* nonceDigests(nonce), nonceStore.consume).pipe(
+          Effect.mapError((e) => new GoogleOneTapError({ message: e.message, cause: e })),
+        );
+        if (Option.isNone(spent)) {
           return yield* new GoogleOneTapError({ message: "Unknown or already-used nonce" });
         }
-        if ((yield* Clock.currentTimeMillis) > entry.value.expiresAt) {
+        const { digest: nonceHash, value: entry } = spent.value;
+        if ((yield* Clock.currentTimeMillis) > entry.expiresAt) {
           return yield* new GoogleOneTapError({ message: "Nonce has expired" });
         }
 

@@ -16,6 +16,7 @@ import * as Layer from "effect/Layer";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
+import * as Order from "effect/Order";
 import type { KeyValueStore } from "effect/persistence";
 import { type AccountToken, AccountManagementStore } from "../AccountManagement.ts";
 import type { AuditCheckpoint, AuditRecord, AuditStore } from "../AuditLog.ts";
@@ -35,6 +36,12 @@ import {
   DeviceAuthorizationStore,
 } from "../DeviceAuthorization.ts";
 import {
+  type DualAuthorizationRequest,
+  DualAuthorizationStore,
+  applyApproval,
+  applySettlement,
+} from "../DualAuthorization.ts";
+import {
   type RateLimitEntry,
   RateLimitStore,
   takeFromBucket,
@@ -43,9 +50,12 @@ import {
 import { MultiFactorStore, type MultiFactorRecord } from "../multifactor/MultiFactor.ts";
 import {
   applyCredentialUse,
+  ChallengeStore,
   CredentialStore,
+  type WebAuthnChallenge,
   type WebAuthnCredential,
 } from "../multifactor/WebAuthn.ts";
+import { Base64Url } from "effect/encoding";
 import {
   OtpSecondFactorStore,
   type OtpSecondFactorRecord,
@@ -416,6 +426,30 @@ export const memoryCredentialStore = (
     Effect.sync(() => {
       removeWhere(credentials, (credential) => credential.userId === userId);
     }),
+});
+
+/**
+ * `ChallengeStore` (WebAuthn ceremony challenges) over a `MutableHashMap`
+ * keyed by the challenge's base64url.
+ *
+ * @since 0.13.0
+ * @category constructors
+ */
+export const memoryChallengeStore = (
+  challenges: MutableHashMap.MutableHashMap<string, WebAuthnChallenge> = MutableHashMap.empty(),
+): typeof ChallengeStore.Service => ({
+  create: (challenge) =>
+    Effect.sync(
+      () => (
+        MutableHashMap.set(challenges, Base64Url.encode(challenge.challenge), challenge),
+        challenge
+      ),
+    ),
+  get: (challenge) =>
+    Effect.sync(() => MutableHashMap.get(challenges, Base64Url.encode(challenge))),
+  delete: (challenge) =>
+    Effect.sync(() => void MutableHashMap.remove(challenges, Base64Url.encode(challenge))),
+  consume: (challenge) => Effect.sync(() => take(challenges, Base64Url.encode(challenge))),
 });
 
 /**
@@ -913,6 +947,58 @@ export const memoryDeviceAuthorizationStore = (
         if (Option.isSome(record)) MutableHashMap.remove(records, deviceCode);
         return record;
       }),
+  };
+};
+
+// ---------------------------------------------------------------------------
+// Dual authorization
+// ---------------------------------------------------------------------------
+
+/**
+ * `DualAuthorizationStore` over a `MutableHashMap` keyed by request id.
+ * `addApproval` and `settle` read and write in one synchronous step through
+ * `applyApproval` / `applySettlement`, so they hold the store's
+ * conditional-write contract.
+ *
+ * @since 0.13.0
+ * @category constructors
+ */
+export const memoryDualAuthorizationStore = (
+  requests: MutableHashMap.MutableHashMap<
+    string,
+    DualAuthorizationRequest
+  > = MutableHashMap.empty(),
+): typeof DualAuthorizationStore.Service => {
+  const update = (
+    id: string,
+    apply: (request: DualAuthorizationRequest) => Option.Option<DualAuthorizationRequest>,
+  ) =>
+    Effect.sync(() => {
+      const next = Option.flatMap(MutableHashMap.get(requests, id), apply);
+      if (Option.isSome(next)) MutableHashMap.set(requests, id, next.value);
+      return next;
+    });
+  return {
+    create: (request) =>
+      Effect.sync(() => {
+        MutableHashMap.set(requests, request.id, request);
+        return request;
+      }),
+    get: (id) => Effect.sync(() => MutableHashMap.get(requests, id)),
+    listPending: (now) =>
+      Effect.sync(() =>
+        Arr.sort(
+          Arr.filter(
+            Arr.fromIterable(MutableHashMap.values(requests)),
+            (request) => request.status === "pending" && request.expiresAt >= now,
+          ),
+          Order.mapInput(Order.Number, (request: DualAuthorizationRequest) => request.createdAt),
+        ),
+      ),
+    addApproval: (id, approval, now) =>
+      update(id, (request) => applyApproval(request, approval, now)),
+    settle: (id, settlement, now) =>
+      update(id, (request) => applySettlement(request, settlement, now)),
   };
 };
 

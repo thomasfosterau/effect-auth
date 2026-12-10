@@ -32,6 +32,16 @@ export const sessionsCreated = Metric.counter("effect_auth_sessions_created_tota
   incremental: true,
 });
 
+/**
+ * Session binding checks (`SessionGeoBindingPlugin`). Attributes:
+ * `{ outcome }`: `match`, `changed`, `unknown` (the request has no country)
+ * or `unrecorded` (the session has none). Never the location.
+ */
+export const sessionBindingChecks = Metric.counter("effect_auth_session_binding_checks_total", {
+  description: "Session location binding checks — tagged by outcome",
+  incremental: true,
+});
+
 /** Session validation attempts. Attributes: `{ outcome }`. */
 export const sessionsValidated = Metric.counter("effect_auth_sessions_validated_total", {
   description: "Session validation attempts — tagged by outcome",
@@ -197,6 +207,14 @@ export const recordSessionCreated: Effect.Effect<void> = Metric.update(sessionsC
 export const recordSessionValidated = (
   outcome: "success" | "not_found" | "expired",
 ): Effect.Effect<void> => Metric.update(Metric.withAttributes(sessionsValidated, { outcome }), 1);
+
+/** Count a session binding check on `effect_auth_session_binding_checks_total`, by outcome. */
+export const recordSessionBinding = (
+  outcome: "match" | "changed" | "unknown" | "unrecorded",
+): Effect.Effect<void> =>
+  Metric.update(Metric.withAttributes(sessionBindingChecks, { outcome }), 1).pipe(
+    Effect.andThen(Effect.annotateCurrentSpan("effect_auth.session_binding", outcome)),
+  );
 
 /** Count an invalidated session on `effect_auth_sessions_invalidated_total`. */
 export const recordSessionInvalidated: Effect.Effect<void> = Metric.update(sessionsInvalidated, 1);

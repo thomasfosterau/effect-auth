@@ -12,6 +12,7 @@ import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
+import * as P from "effect/Predicate";
 import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
 import { Base64Url } from "effect/encoding";
@@ -253,7 +254,8 @@ export const encodeSessionCacheCookie = (
  * Verify + parse a cache cookie. Answers `None` (falling back to store
  * validation) on a bad signature, a version, epoch or expiry mismatch, an
  * encryption setting the cookie was not issued under, an expired underlying
- * session, a key-bound session, a `sid` that doesn't match `primarySessionId`, or a user holding
+ * session, a key-bound session, a `sid` that doesn't match `primarySessionId` (or none of them,
+ * for every id the session token may be stored under), or a user holding
  * one of the `gateAttributes` (default {@link DEFAULT_SERVER_ONLY_ATTRIBUTES} and the
  * standing keys).
  */
@@ -261,7 +263,7 @@ export const decodeSessionCacheCookie = (
   cookie: string,
   cache: ResolvedSessionCache,
   now: number,
-  primarySessionId: string,
+  primarySessionId: string | ReadonlyArray<string>,
   gateAttributes: HashSet.HashSet<string> = defaultGate,
 ): Effect.Effect<Option.Option<Types.SessionWithUser>, never, Mac.Mac | Aead.Aead> =>
   Effect.gen(function* () {
@@ -296,14 +298,15 @@ const restoreSnapshot = (
   payload: typeof SerializedPayload.Type,
   cache: ResolvedSessionCache,
   now: number,
-  primarySessionId: string,
+  primarySessionId: string | ReadonlyArray<string>,
   gateAttributes: HashSet.HashSet<string>,
 ): Option.Option<Types.SessionWithUser> => {
   if (now >= payload.exp) return Option.none();
   if ((payload.e ?? "") !== cache.version) return Option.none();
 
   // Reject if the cache was issued for a different primary session.
-  if (payload.sid !== primarySessionId) return Option.none();
+  const primary = P.isString(primarySessionId) ? [primarySessionId] : primarySessionId;
+  if (!Arr.contains(primary, payload.sid)) return Option.none();
 
   const ss = payload.session;
   const session: Types.Session = {

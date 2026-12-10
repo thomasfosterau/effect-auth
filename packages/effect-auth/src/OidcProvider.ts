@@ -32,7 +32,17 @@ import * as PlatformCrypto from "./PlatformCrypto.ts";
 import type { RateLimitConfig } from "./RateLimit.ts";
 import { UserStore } from "./UserStore.ts";
 import { anyEmail, IdentifierStore } from "./Identifier.ts";
-import { constantTimeHashEqual, hashToken, tokenHasher } from "./TokenHash.ts";
+import {
+  constantTimeHashEqual,
+  findByDigest,
+  hashToken,
+  locateByToken,
+  lookupByToken,
+  sha256TokenHasher,
+  tokenDigests,
+  tokenHasher,
+  tokenMatcher,
+} from "./TokenHash.ts";
 import { isInGoodStanding } from "./UserStanding.ts";
 import type * as Types from "./Types.ts";
 import { lifetime } from "./Lifetime.ts";
@@ -1144,6 +1154,20 @@ export const make = (
 > =>
   Effect.gen(function* () {
     const hashSecret = yield* tokenHasher;
+    const secretDigests = yield* tokenDigests;
+    const matchesSecret = yield* tokenMatcher;
+    const sha256Secret = yield* sha256TokenHasher;
+    /** Constant-time equality of two strings, through their SHA-256 digests. */
+    const secretEquals = (a: string, b: string): Effect.Effect<boolean> =>
+      Effect.zipWith(sha256Secret(a), sha256Secret(b), constantTimeHashEqual);
+    /** Every digest of each `prefix:<hash>` a record may have been keyed under. */
+    const keyedDigests = (prefix: string, hashes: ReadonlyArray<string>) =>
+      Effect.map(
+        Effect.forEach(hashes, (hash) => secretDigests(`${prefix}:${hash}`), {
+          concurrency: "unbounded",
+        }),
+        Arr.flatten,
+      );
     /**
      * The key of the record a rotated refresh token leaves: a digest of its own
      * digest, so it never collides with a live token and `consume` never takes it.
@@ -1151,9 +1175,6 @@ export const make = (
     const rotationRecordKey = (tokenHash: string) => hashSecret(`rotated:${tokenHash}`);
     /** The stand-in a redeemed authorization code leaves for its replay check. */
     const spentCodeKey = (codeHash: string) => hashSecret(`spent-code:${codeHash}`);
-    /** Constant-time equality of two strings via their SHA-256 digests. */
-    const secretEquals = (a: string, b: string): Effect.Effect<boolean> =>
-      Effect.zipWith(hashSecret(a), hashSecret(b), constantTimeHashEqual);
     const resources = config.resources ?? [];
     const badResource = Arr.findFirst(resources, (uri) => !isResourceUri(uri));
     if (Option.isSome(badResource)) {
@@ -1334,9 +1355,12 @@ export const make = (
         yield* tokenStore.deleteByFamily(familyId);
       });
 
-    const revokeIfRotated = (presentedHash: string) =>
+    const revokeIfRotated = (presentedHashes: ReadonlyArray<string>) =>
       Effect.gen(function* () {
-        const rotated = yield* tokenStore.get(yield* rotationRecordKey(presentedHash));
+        const rotated = Option.map(
+          yield* findByDigest(yield* keyedDigests("rotated", presentedHashes), tokenStore.get),
+          ({ value }) => value,
+        );
         if (
           Option.isSome(rotated) &&
           rotated.value.kind === "rotated" &&
@@ -1567,7 +1591,7 @@ export const make = (
       request: { readonly method: string; readonly url: string },
     ) =>
       Effect.gen(function* () {
-        const found = yield* tokenStore.get(yield* hashSecret(accessToken));
+        const found = yield* lookupByToken(secretDigests, tokenStore.get)(accessToken);
         if (
           Option.isNone(found) ||
           found.value.kind !== "access" ||
@@ -1719,7 +1743,7 @@ export const make = (
         if (client.clientSecretHash !== undefined) {
           if (
             request.clientSecret === undefined ||
-            !(yield* secretEquals(yield* hashSecret(request.clientSecret), client.clientSecretHash))
+            !(yield* matchesSecret(request.clientSecret, client.clientSecretHash))
           ) {
             return yield* invalidClient("Invalid client credentials");
           }
@@ -1919,10 +1943,7 @@ export const make = (
         if (
           Option.isNone(foundClient) ||
           foundClient.value.registrationAccessTokenHash === undefined ||
-          !(yield* secretEquals(
-            yield* hashSecret(token),
-            foundClient.value.registrationAccessTokenHash,
-          ))
+          !(yield* matchesSecret(token, foundClient.value.registrationAccessTokenHash))
         ) {
           return yield* new OidcRegistrationError({
             error: "invalid_token",
@@ -2283,7 +2304,7 @@ export const make = (
         (userId: string, consentCode: string, accept: boolean) =>
           Effect.gen(function* () {
             yield* guardCurrentSession;
-            const foundPending = yield* codeStore.get(yield* hashSecret(consentCode));
+            const foundPending = yield* lookupByToken(secretDigests, codeStore.get)(consentCode);
             if (
               Option.isNone(foundPending) ||
               foundPending.value.kind !== "pending_consent" ||
@@ -2368,12 +2389,16 @@ export const make = (
                 description: "Missing code",
               });
             }
-            const codeHash = yield* hashSecret(request.code);
-            const foundRecord = yield* codeStore.get(codeHash);
+            const codeDigests = yield* secretDigests(request.code);
+            const [codeHash, foundRecord] = yield* locateByToken(
+              () => Effect.succeed(codeDigests),
+              codeStore.get,
+            )(request.code);
+            const spentCodeKeys = keyedDigests("spent-code", codeDigests);
             if (Option.isNone(foundRecord)) {
               // A code already redeemed: revoke what it was exchanged for
               // (RFC 6749 §4.1.2, RFC 9700 §2.1.1).
-              yield* revokeIfRotated(yield* spentCodeKey(codeHash));
+              yield* revokeIfRotated(yield* spentCodeKeys);
               return yield* new OidcTokenError({ error: "invalid_grant" });
             }
             if (
@@ -2404,7 +2429,7 @@ export const make = (
             // atomic, so of concurrent redemptions of one code only one
             // gets past here (RFC 6749 §4.1.2); the loser revokes the winner's.
             if (Option.isNone(yield* codeStore.consume(record.codeHash))) {
-              yield* revokeIfRotated(yield* spentCodeKey(codeHash));
+              yield* revokeIfRotated(yield* spentCodeKeys);
               return yield* new OidcTokenError({ error: "invalid_grant" });
             }
             if ((yield* Clock.currentTimeMillis) > record.expiresAt) {
@@ -2475,11 +2500,14 @@ export const make = (
               });
             }
 
-            const presentedHash = yield* hashSecret(request.refreshToken);
-            const foundRecord = yield* tokenStore.get(presentedHash);
+            const presentedHashes = yield* secretDigests(request.refreshToken);
+            const [, foundRecord] = yield* locateByToken(
+              () => Effect.succeed(presentedHashes),
+              tokenStore.get,
+            )(request.refreshToken);
 
             if (Option.isNone(foundRecord)) {
-              yield* revokeIfRotated(presentedHash);
+              yield* revokeIfRotated(presentedHashes);
               return yield* new OidcTokenError({ error: "invalid_grant" });
             }
             const record = foundRecord.value;
@@ -2576,8 +2604,10 @@ export const make = (
 
       revoke: Effect.fn("OidcProviderService.revoke")(function* (request: OidcRevocationRequest) {
         const client = yield* authenticateClient(request);
-        const tokenHash = yield* hashSecret(request.token);
-        const found = yield* tokenStore.get(tokenHash);
+        const [tokenHash, found] = yield* locateByToken(
+          secretDigests,
+          tokenStore.get,
+        )(request.token);
         // RFC 7009 §2.2: an invalid token is answered as revoked. A token of
         // another client is too, rather than confirming that it exists.
         if (

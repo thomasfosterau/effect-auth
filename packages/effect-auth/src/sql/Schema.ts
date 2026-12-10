@@ -343,6 +343,35 @@ export const schemaStatements: readonly string[] = [
     key_id TEXT NOT NULL,
     signature TEXT NOT NULL
   )`,
+  // Dual authorization: held requests and their approvals. Records, not
+  // tokens: `purgeExpired` leaves them, like invitations.
+  `CREATE TABLE IF NOT EXISTS auth_dual_authorizations (
+    id TEXT PRIMARY KEY,
+    action_type TEXT NOT NULL,
+    action_id TEXT NOT NULL,
+    resource_type TEXT NOT NULL,
+    resource_id TEXT NOT NULL,
+    context TEXT NOT NULL,
+    requester_type TEXT NOT NULL,
+    requester_id TEXT NOT NULL,
+    created_at BIGINT NOT NULL,
+    expires_at BIGINT NOT NULL,
+    status TEXT NOT NULL,
+    decided_by_type TEXT,
+    decided_by_id TEXT,
+    decided_at BIGINT,
+    reason TEXT
+  )`,
+  `CREATE INDEX IF NOT EXISTS auth_dual_authorizations_pending_idx ON auth_dual_authorizations (status, expires_at)`,
+  `CREATE TABLE IF NOT EXISTS auth_dual_authorization_approvals (
+    request_id TEXT NOT NULL,
+    approver_type TEXT NOT NULL,
+    approver_id TEXT NOT NULL,
+    approved_at BIGINT NOT NULL,
+    authentication_methods TEXT NOT NULL,
+    authenticated_at BIGINT,
+    PRIMARY KEY (request_id, approver_type, approver_id)
+  )`,
 ];
 
 const CREATE_TABLE = /create\s+table\s+if\s+not\s+exists\s+(\w+)/i;

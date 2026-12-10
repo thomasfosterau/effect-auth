@@ -33,6 +33,7 @@ export type Purpose =
   | "oauth-tokens"
   | "jwt-private-key"
   | "sso-client-secret"
+  | "client-network"
   | "audit-checkpoint"
   | "device-bound-session";
 
@@ -44,6 +45,7 @@ const PURPOSES: ReadonlyArray<Purpose> = [
   "oauth-tokens",
   "jwt-private-key",
   "sso-client-secret",
+  "client-network",
   "audit-checkpoint",
   "device-bound-session",
 ];
@@ -339,6 +341,23 @@ export const pepperHasher: Effect.Effect<
 > = Effect.map(
   macWith("otp-pepper"),
   (sign) => (secret: string) => Effect.map(sign(encoder.encode(secret)), Hex.encode),
+);
+
+/**
+ * The keyed digest of a client's coarse network (`ClientIP.networkPrefix`):
+ * base64url HMAC-SHA256 under the root secret's `client-network` key, so a
+ * session row tells two networks apart without naming either. A /24 is only
+ * 2^24 values, so a bare digest would be reversible.
+ *
+ * @since 0.13.0
+ */
+export const networkHasher: Effect.Effect<
+  (network: string) => Effect.Effect<string>,
+  never,
+  RootSecret | Mac.Mac
+> = Effect.map(
+  macWith("client-network"),
+  (sign) => (network: string) => Effect.map(sign(encoder.encode(network)), Base64Url.encode),
 );
 
 /**

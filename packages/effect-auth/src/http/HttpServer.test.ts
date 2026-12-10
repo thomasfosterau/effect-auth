@@ -4992,6 +4992,7 @@ const LIMITED_ENDPOINTS: ReadonlyArray<readonly [method: string, path: string, m
   ["POST", "/email-changes", 10],
   ["POST", "/reauthentications", 10],
   ["POST", "/google-one-tap-nonces", 20],
+  ["POST", "/passkey-sign-ins", 20],
   ["POST", "/device/code", 10],
   ["POST", "/device/token", 300],
   ["POST", "/device-authorizations/lookups", 20],

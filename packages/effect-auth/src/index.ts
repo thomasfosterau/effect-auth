@@ -77,6 +77,7 @@ export * as DeviceBoundSession from "./DeviceBoundSession.ts";
 /** A signed, optionally encrypted snapshot of the session in a cookie. */
 export * as SessionCookieCache from "./SessionCookieCache.ts";
 /** Trusted-proxy aware client IP resolution. */
+export * as ClientContext from "./ClientContext.ts";
 export * as ClientIP from "./ClientIP.ts";
 
 // =============================================================================
@@ -134,6 +135,8 @@ export * as AccountManagement from "./AccountManagement.ts";
 export * as AccountDeletion from "./AccountDeletion.ts";
 /** The device authorization grant (RFC 8628). */
 export * as DeviceAuthorization from "./DeviceAuthorization.ts";
+/** Dual authorization: hold a sensitive action until other principals approve it. */
+export * as DualAuthorization from "./DualAuthorization.ts";
 /** The lifecycle callbacks around sign-up, sign-in and sign-out. */
 export * as AuthLifecycle from "./AuthLifecycle.ts";
 /** An OIDC provider with PKCE, consent and dynamic client registration. */
