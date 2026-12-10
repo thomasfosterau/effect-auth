@@ -1246,14 +1246,14 @@ export const make = (
           // Record the request id *before* redirecting: the response can only
           // be accepted if it answers a request we know we made, and spending
           // that record is what makes the round trip one-time-use.
-          const now = yield* Clock.currentTimeMillis;
+          const now = yield* DateTime.now;
           const created = yield* replay.create({
             id: samlReplayKey("authn-request", provider.id, request.requestId),
             kind: "authn-request",
             providerId: provider.id,
             relayState,
             createdAt: now,
-            expiresAt: now + samlRequestTtl,
+            expiresAt: DateTime.add(now, { milliseconds: samlRequestTtl }),
           });
           if (Option.isNone(created)) {
             return yield* new SsoError({ message: "Failed to record the SAML request id" });
@@ -1424,7 +1424,7 @@ export const make = (
         // IdP-initiated one, where there is no request to spend). The verifier
         // accepts an assertion until `NotOnOrAfter` plus the clock skew, so
         // the record outlives it by the skew too.
-        const now = yield* Clock.currentTimeMillis;
+        const now = yield* DateTime.now;
         // Scoped by the verified issuer, not the connection: an IdP's
         // assertion is spent once whichever of its connections it reaches.
         const seen = yield* replay.create({
@@ -1434,8 +1434,8 @@ export const make = (
           createdAt: now,
           expiresAt:
             assertion.notOnOrAfter === undefined
-              ? now + samlAssertionReplayTtl
-              : assertion.notOnOrAfter + samlClockSkewMs,
+              ? DateTime.add(now, { milliseconds: samlAssertionReplayTtl })
+              : DateTime.makeUnsafe(assertion.notOnOrAfter + samlClockSkewMs),
         });
         if (Option.isNone(seen)) {
           return yield* new SsoError({ message: "SAML assertion has already been used" });

@@ -679,9 +679,9 @@ describe("AdminService", () => {
         scopes: [],
         status: "approved",
         userId,
-        createdAt: 0,
-        expiresAt: Number.MAX_SAFE_INTEGER,
-        lastPolledAt: 0,
+        createdAt: DateTime.makeUnsafe(0),
+        expiresAt: DateTime.makeUnsafe(4_102_444_800_000),
+        lastPolledAt: DateTime.makeUnsafe(0),
         interval: 5,
       });
       MutableHashMap.set(keys, `key-${userId}`, {
@@ -700,16 +700,16 @@ describe("AdminService", () => {
         clientId: "client",
         userId,
         scopes: ["openid"],
-        expiresAt: Number.MAX_SAFE_INTEGER,
-        createdAt: 0,
+        expiresAt: DateTime.makeUnsafe(4_102_444_800_000),
+        createdAt: DateTime.makeUnsafe(0),
       });
       Effect.runSync(
         consentStore.upsert({
           userId,
           clientId: "client",
           scopes: ["openid"],
-          createdAt: 0,
-          updatedAt: 0,
+          createdAt: DateTime.makeUnsafe(0),
+          updatedAt: DateTime.makeUnsafe(0),
         }),
       );
     };

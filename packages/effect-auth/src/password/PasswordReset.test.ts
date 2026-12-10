@@ -215,7 +215,7 @@ const seedUser = (id: string): User => {
 };
 /** A device grant the squatter approved and has not polled yet. */
 const approvedGrant = (userId: string): DeviceAuthorizationRecord => {
-  const now = DateTime.toEpochMillis(DateTime.nowUnsafe());
+  const now = DateTime.nowUnsafe();
   return {
     deviceCode: sha256Hex(`device-${userId}`),
     userCode: sha256Hex(`user-code-${userId}`),
@@ -224,7 +224,7 @@ const approvedGrant = (userId: string): DeviceAuthorizationRecord => {
     status: "approved",
     userId,
     createdAt: now,
-    expiresAt: now + 60_000,
+    expiresAt: DateTime.add(now, { milliseconds: 60_000 }),
     lastPolledAt: now,
     interval: 5,
   };

@@ -4,9 +4,9 @@
  * client and scopes on another device and approves. The session records the
  * client and scopes.
  */
-import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
-import type * as Duration from "effect/Duration";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Arr from "effect/Array";
@@ -32,7 +32,10 @@ import { lifetime } from "./Lifetime.ts";
 /** Lifecycle status of a device authorization request. */
 export type DeviceAuthorizationStatus = "pending" | "approved" | "denied";
 
-/** A stored device authorization request. Timestamps are epoch-ms. */
+/**
+ * A stored device authorization request. `lastPolledAt` is
+ * {@link NEVER_POLLED} until the device's first accepted poll.
+ */
 export interface DeviceAuthorizationRecord {
   readonly deviceCode: string;
   readonly userCode: string;
@@ -43,11 +46,14 @@ export interface DeviceAuthorizationRecord {
   readonly status: DeviceAuthorizationStatus;
   /** The user who approved or denied the request. */
   readonly userId?: string;
-  readonly createdAt: number;
-  readonly expiresAt: number;
-  readonly lastPolledAt: number;
+  readonly createdAt: DateTime.Utc;
+  readonly expiresAt: DateTime.Utc;
+  readonly lastPolledAt: DateTime.Utc;
   readonly interval: number;
 }
+
+/** The `lastPolledAt` of a request no poll has reached yet: the epoch. */
+export const NEVER_POLLED: DateTime.Utc = DateTime.makeUnsafe(0);
 
 /** The user's decision on a pending request, as {@link DeviceAuthorizationStore.settle} records it. */
 export interface DeviceDecision {
@@ -59,7 +65,9 @@ export interface DeviceDecision {
  * The one field a poll writes: the time of an accepted poll, or the
  * escalated interval after a `slow_down`.
  */
-export type DevicePollTouch = { readonly lastPolledAt: number } | { readonly interval: number };
+export type DevicePollTouch =
+  | { readonly lastPolledAt: DateTime.Utc }
+  | { readonly interval: number };
 
 /** Persistence for device authorization requests. */
 export class DeviceAuthorizationStore extends Context.Service<
@@ -85,7 +93,7 @@ export class DeviceAuthorizationStore extends Context.Service<
     readonly settle: (
       userCode: string,
       decision: DeviceDecision,
-      now: number,
+      now: DateTime.Utc,
     ) => Effect.Effect<Option.Option<DeviceAuthorizationRecord>, Errors.AuthError>;
     /**
      * Write only the given poll field of an existing record and return the
@@ -257,7 +265,7 @@ export interface DeviceBeginResult {
 /**
  * A request as the verification page shows it: which client asks, for which
  * scopes, and its status. `id` is the stored device-code digest, never the
- * device code; `expiresAt` is epoch-ms.
+ * device code.
  */
 export interface DeviceAuthorizationRequest {
   readonly id: string;
@@ -265,7 +273,7 @@ export interface DeviceAuthorizationRequest {
   readonly clientName: string;
   readonly scopes: readonly string[];
   readonly status: DeviceAuthorizationStatus;
-  readonly expiresAt: number;
+  readonly expiresAt: DateTime.Utc;
 }
 
 /** The user and session a device receives once its request is approved. */
@@ -534,7 +542,7 @@ const make = (
     /** Record the user's decision on the pending request a user code names. */
     const decide = (userCode: string, decision: DeviceDecision) =>
       Effect.gen(function* () {
-        const now = yield* Clock.currentTimeMillis;
+        const now = yield* DateTime.now;
         const settled = yield* lookupByToken(digests, (digest) =>
           store.settle(digest, decision, now),
         )(normalizeUserCode(userCode));
@@ -569,7 +577,7 @@ const make = (
         const rawUserCode = yield* randomCode(crypto, userCodeLength, alphabet);
         const userCode = formatUserCode(rawUserCode);
         const normalizedUserCode = normalizeUserCode(userCode);
-        const now = yield* Clock.currentTimeMillis;
+        const now = yield* DateTime.now;
 
         yield* store.create({
           // Both codes are stored as SHA-256 hashes; the raw values are
@@ -580,8 +588,8 @@ const make = (
           scopes,
           status: "pending",
           createdAt: now,
-          expiresAt: now + expiresIn,
-          lastPolledAt: 0,
+          expiresAt: DateTime.add(now, { milliseconds: expiresIn }),
+          lastPolledAt: NEVER_POLLED,
           interval,
         });
 
@@ -600,7 +608,7 @@ const make = (
         clientId?: string,
       ) {
         const [digest, found] = yield* locateByToken(digests, store.getByDeviceCode)(deviceCode);
-        const now = yield* Clock.currentTimeMillis;
+        const now = yield* DateTime.now;
 
         // RFC 8628 §3.4 / RFC 6749 §5.2: a code issued to another client is
         // `invalid_grant`. Checked before anything is written, so another
@@ -614,7 +622,7 @@ const make = (
 
         if (
           Option.isNone(found) ||
-          now > found.value.expiresAt ||
+          DateTime.isGreaterThan(now, found.value.expiresAt) ||
           Option.isNone(findClient(found.value.clientId))
         ) {
           if (Option.isSome(found)) yield* store.delete(found.value.deviceCode);
@@ -630,7 +638,13 @@ const make = (
         // would otherwise continually reset its own window and never progress.
         // Instead, escalate the stored interval by 5 s per RFC 8628 §3.5 so
         // subsequent valid polls are gated by the new minimum.
-        if (read.lastPolledAt !== 0 && now - read.lastPolledAt < read.interval * 1000) {
+        if (
+          !DateTime.Equivalence(read.lastPolledAt, NEVER_POLLED) &&
+          Duration.isLessThan(
+            DateTime.distance(read.lastPolledAt, now),
+            Duration.seconds(read.interval),
+          )
+        ) {
           yield* store.touch(digest, { interval: read.interval + 5 });
           return yield* new DevicePollError({
             error: "slow_down",
@@ -704,11 +718,11 @@ const make = (
           digests,
           store.getByUserCode,
         )(normalizeUserCode(userCode));
-        const now = yield* Clock.currentTimeMillis;
+        const now = yield* DateTime.now;
         if (
           Option.isNone(record) ||
           record.value.status !== "pending" ||
-          now > record.value.expiresAt
+          DateTime.isGreaterThan(now, record.value.expiresAt)
         ) {
           return yield* invalidCode();
         }

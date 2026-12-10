@@ -27,8 +27,6 @@ type Record = Auth.DeviceAuthorization.DeviceAuthorizationRecord;
 /** What a read projects, under the store's own field names. */
 type Row = DrizzleSelected<DeviceAuthorizationColumns>;
 
-const instant = (millis: number): Date => DateTime.toDateUtc(DateTime.makeUnsafe(millis));
-
 const toRecord = (row: Row): Record => ({
   deviceCode: row.deviceCode,
   userCode: row.userCode,
@@ -36,9 +34,9 @@ const toRecord = (row: Row): Record => ({
   scopes: row.scopes,
   status: row.status,
   ...(row.userId !== null && { userId: row.userId }),
-  createdAt: row.createdAt.getTime(),
-  expiresAt: row.expiresAt.getTime(),
-  lastPolledAt: row.lastPolledAt.getTime(),
+  createdAt: DateTime.fromDateUnsafe(row.createdAt),
+  expiresAt: DateTime.fromDateUnsafe(row.expiresAt),
+  lastPolledAt: DateTime.fromDateUnsafe(row.lastPolledAt),
   interval: row.interval,
 });
 
@@ -83,9 +81,9 @@ export const make = (
                 scopes: record.scopes,
                 status: record.status,
                 userId: record.userId ?? null,
-                createdAt: instant(record.createdAt),
-                expiresAt: instant(record.expiresAt),
-                lastPolledAt: instant(record.lastPolledAt),
+                createdAt: DateTime.toDateUtc(record.createdAt),
+                expiresAt: DateTime.toDateUtc(record.expiresAt),
+                lastPolledAt: DateTime.toDateUtc(record.lastPolledAt),
                 interval: record.interval,
               }),
             )
@@ -108,7 +106,7 @@ export const make = (
                 and(
                   byUserCode(userCode),
                   eq(column.status, "pending"),
-                  gte(column.expiresAt, instant(now)),
+                  gte(column.expiresAt, DateTime.toDateUtc(now)),
                 ),
               )
               .execute(),
@@ -120,7 +118,7 @@ export const make = (
         Effect.gen(function* () {
           const values =
             "lastPolledAt" in touch
-              ? writeValues(schema, { lastPolledAt: instant(touch.lastPolledAt) })
+              ? writeValues(schema, { lastPolledAt: DateTime.toDateUtc(touch.lastPolledAt) })
               : writeValues(schema, { interval: touch.interval });
           yield* query("deviceAuthorization.touch", (db) =>
             db.update(table).set(values).where(byDeviceCode(deviceCode)).execute(),

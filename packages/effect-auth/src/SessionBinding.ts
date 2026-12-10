@@ -17,6 +17,7 @@
 import * as Arr from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
@@ -102,7 +103,7 @@ export const verifyDpopProof = (
       key: yield* hashToken(`session-dpop:${checked.jkt}:${checked.jti}`).pipe(
         PlatformCrypto.provide,
       ),
-      expiresAt: checked.expiresAt,
+      expiresAt: DateTime.makeUnsafe(checked.expiresAt),
     });
     if (!fresh) return yield* new DpopProofError({ message: "DPoP proof was already used" });
     return checked.jkt;

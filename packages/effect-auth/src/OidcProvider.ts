@@ -8,6 +8,7 @@
  * @module oidc-provider
  */
 import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
 import type * as Duration from "effect/Duration";
@@ -121,9 +122,8 @@ export interface OidcClient {
   readonly metadata: Types.JsonObject;
   /** User id of the admin who registered the client. */
   readonly userId?: string;
-  /** Epoch milliseconds. */
-  readonly createdAt: number;
-  readonly updatedAt: number;
+  readonly createdAt: DateTime.Utc;
+  readonly updatedAt: DateTime.Utc;
   /**
    * sha256 hex digest of the RFC 7592 registration access token. Present only
    * for clients created through dynamic registration; it authenticates the
@@ -196,9 +196,8 @@ export interface OidcAuthorizationCode {
   readonly nonce?: string;
   /** The RFC 8707 `resource` the authorization request named. */
   readonly resource?: string;
-  /** Epoch milliseconds. */
-  readonly expiresAt: number;
-  readonly createdAt: number;
+  readonly expiresAt: DateTime.Utc;
+  readonly createdAt: DateTime.Utc;
 }
 
 /** Ephemeral store for authorization codes and pending consent requests. */
@@ -249,9 +248,8 @@ export interface OidcToken {
   readonly clientId: string;
   readonly userId: string;
   readonly scopes: readonly string[];
-  /** Epoch milliseconds. */
-  readonly expiresAt: number;
-  readonly createdAt: number;
+  readonly expiresAt: DateTime.Utc;
+  readonly createdAt: DateTime.Utc;
   /**
    * The grant family: every access and refresh token issued from one
    * authorization code and its refreshes. Revoking the family revokes all of
@@ -259,8 +257,8 @@ export interface OidcToken {
    * tokens.
    */
   readonly familyId?: string;
-  /** Absolute (non-sliding) expiry for the whole refresh family. Epoch milliseconds. */
-  readonly absoluteExpiresAt?: number;
+  /** Absolute (non-sliding) expiry for the whole refresh family. */
+  readonly absoluteExpiresAt?: DateTime.Utc;
   /**
    * RFC 9449 §6: the SHA-256 thumbprint of the key a DPoP-bound token is
    * bound to. A token carrying one is accepted only with a proof signed by
@@ -318,9 +316,8 @@ export interface OidcConsent {
   readonly userId: string;
   readonly clientId: string;
   readonly scopes: readonly string[];
-  /** Epoch milliseconds. */
-  readonly createdAt: number;
-  readonly updatedAt: number;
+  readonly createdAt: DateTime.Utc;
+  readonly updatedAt: DateTime.Utc;
 }
 
 /** Store for recorded user consents. */
@@ -673,8 +670,7 @@ export interface OidcAccessTokenInfo {
   readonly scopes: readonly string[];
   /** The resource the token is for (RFC 8707). */
   readonly audience: string;
-  /** Epoch milliseconds. */
-  readonly expiresAt: number;
+  readonly expiresAt: DateTime.Utc;
 }
 
 /** The request a protected resource is answering, for {@link OidcProviderService}'s `verifyAccessToken`. */
@@ -703,8 +699,7 @@ export class OidcJwtReplayStore extends Context.Service<
   {
     readonly claim: (record: {
       readonly key: string;
-      /** Epoch milliseconds. */
-      readonly expiresAt: number;
+      readonly expiresAt: DateTime.Utc;
     }) => Effect.Effect<boolean, AuthError>;
   }
 >()("@effect-auth/OidcJwtReplayStore") {}
@@ -714,14 +709,18 @@ export class OidcJwtReplayStore extends Context.Service<
  * load balancer a replay could land on another instance.
  */
 export const memoryOidcJwtReplayStore = (): typeof OidcJwtReplayStore.Service => {
-  const records = MutableHashMap.empty<string, number>();
+  const records = MutableHashMap.empty<string, DateTime.Utc>();
   const prune = amortizedPrune(records);
   return {
     claim: ({ key, expiresAt }) =>
-      Effect.flatMap(Clock.currentTimeMillis, (now) =>
+      Effect.flatMap(DateTime.now, (now) =>
         Effect.sync(() => {
-          prune((stored) => now > stored);
-          if (Option.exists(MutableHashMap.get(records, key), (stored) => now <= stored)) {
+          prune((stored) => DateTime.isGreaterThan(now, stored));
+          if (
+            Option.exists(MutableHashMap.get(records, key), (stored) =>
+              DateTime.isLessThanOrEqualTo(now, stored),
+            )
+          ) {
             return false;
           }
           MutableHashMap.set(records, key, expiresAt);
@@ -1231,8 +1230,8 @@ export const make = (
                 skipConsent: c.skipConsent ?? true,
                 disabled: false,
                 metadata: {},
-                createdAt: 0,
-                updatedAt: 0,
+                createdAt: DateTime.makeUnsafe(0),
+                updatedAt: DateTime.makeUnsafe(0),
                 ...(c.jwks !== undefined && {
                   jwks: c.jwks,
                   tokenEndpointAuthMethod: "private_key_jwt" as const,
@@ -1300,12 +1299,12 @@ export const make = (
     ) =>
       Effect.gen(function* () {
         const value = yield* randomToken();
-        const now = yield* Clock.currentTimeMillis;
+        const now = yield* DateTime.now;
         yield* codeStore.create({
           ...base,
           codeHash: yield* hashSecret(value),
           kind,
-          expiresAt: now + codeExpiresIn,
+          expiresAt: DateTime.add(now, { milliseconds: codeExpiresIn }),
           createdAt: now,
         });
         return value;
@@ -1351,7 +1350,7 @@ export const make = (
           userId: from.userId,
           scopes: [],
           expiresAt: from.absoluteExpiresAt ?? from.expiresAt,
-          createdAt: yield* Clock.currentTimeMillis,
+          createdAt: yield* DateTime.now,
         });
         yield* tokenStore.deleteByFamily(familyId);
       });
@@ -1409,7 +1408,7 @@ export const make = (
       /** Rotation family ID carried through from the original grant. */
       readonly familyId?: string;
       /** Absolute (non-sliding) expiry for the whole refresh family. */
-      readonly absoluteExpiresAt?: number;
+      readonly absoluteExpiresAt?: DateTime.Utc;
       /** The DPoP key the access token is bound to (RFC 9449 §6). */
       readonly jkt: Option.Option<string>;
       /** Bind the refresh token to `jkt` too: a public client's (RFC 9449 §5). */
@@ -1418,7 +1417,7 @@ export const make = (
       readonly audience: Option.Option<string>;
     }) =>
       Effect.gen(function* () {
-        const now = yield* Clock.currentTimeMillis;
+        const now = yield* DateTime.now;
 
         // Every grant loads the user, whatever its scopes: a user deleted,
         // banned or SCIM-deactivated since the code or refresh token was
@@ -1464,7 +1463,7 @@ export const make = (
           clientId: grant.clientId,
           userId: grant.userId,
           scopes: grant.scopes,
-          expiresAt: now + accessTokenExpiresIn,
+          expiresAt: DateTime.add(now, { milliseconds: accessTokenExpiresIn }),
           createdAt: now,
           familyId,
           ...(Option.isSome(grant.jkt) && { jkt: grant.jkt.value }),
@@ -1474,7 +1473,8 @@ export const make = (
         let refreshToken: string | undefined;
         if (grant.scopes.includes("offline_access")) {
           refreshToken = yield* randomToken();
-          const absoluteExpiresAt = grant.absoluteExpiresAt ?? now + refreshTokenExpiresIn;
+          const slidingExpiresAt = DateTime.add(now, { milliseconds: refreshTokenExpiresIn });
+          const absoluteExpiresAt = grant.absoluteExpiresAt ?? slidingExpiresAt;
           yield* tokenStore.create({
             tokenHash: yield* hashSecret(refreshToken),
             kind: "refresh",
@@ -1482,7 +1482,7 @@ export const make = (
             userId: grant.userId,
             scopes: grant.scopes,
             // Sliding window capped at the absolute lifetime.
-            expiresAt: Math.min(now + refreshTokenExpiresIn, absoluteExpiresAt),
+            expiresAt: DateTime.min(slidingExpiresAt, absoluteExpiresAt),
             createdAt: now,
             familyId,
             absoluteExpiresAt,
@@ -1518,7 +1518,7 @@ export const make = (
         if ("failure" in checked) return checked;
         const fresh = yield* store.claim({
           key: yield* hashSecret(`dpop:${checked.jkt}:${checked.jti}`),
-          expiresAt: checked.expiresAt,
+          expiresAt: DateTime.makeUnsafe(checked.expiresAt),
         });
         return fresh ? { jkt: checked.jkt } : { failure: "DPoP proof was already used" };
       });
@@ -1596,7 +1596,7 @@ export const make = (
         if (
           Option.isNone(found) ||
           found.value.kind !== "access" ||
-          (yield* Clock.currentTimeMillis) > found.value.expiresAt
+          DateTime.isGreaterThan(yield* DateTime.now, found.value.expiresAt)
         ) {
           return yield* invalidToken();
         }
@@ -1703,7 +1703,7 @@ export const make = (
         if ("failure" in checked) return yield* invalidClient(checked.failure);
         const fresh = yield* replayStore.value.claim({
           key: yield* hashSecret(`client-assertion:${clientId}:${checked.jti}`),
-          expiresAt: checked.expiresAt,
+          expiresAt: DateTime.makeUnsafe(checked.expiresAt),
         });
         if (!fresh) return yield* invalidClient("client_assertion was already used");
         return client;
@@ -2008,7 +2008,7 @@ export const make = (
             const clientSecret = usesSecret ? yield* randomToken() : undefined;
             const registrationAccessToken = yield* randomToken();
             const clientId = yield* randomClientId();
-            const now = yield* Clock.currentTimeMillis;
+            const now = yield* DateTime.now;
             const client = yield* clientStore.create({
               clientId,
               ...(clientSecret !== undefined && {
@@ -2088,7 +2088,7 @@ export const make = (
           responseTypes: normalized.responseTypes,
           scope: normalized.scope,
           ...(disposition.skipConsent !== undefined && { skipConsent: disposition.skipConsent }),
-          updatedAt: yield* Clock.currentTimeMillis,
+          updatedAt: yield* DateTime.now,
         });
       }),
 
@@ -2109,7 +2109,7 @@ export const make = (
         const type = input.type ?? "web";
         const clientSecret = type === "web" ? yield* randomToken() : undefined;
         const clientId = yield* randomClientId();
-        const now = yield* Clock.currentTimeMillis;
+        const now = yield* DateTime.now;
         const client = yield* clientStore.create({
           clientId,
           ...(clientSecret !== undefined && { clientSecretHash: yield* hashSecret(clientSecret) }),
@@ -2157,7 +2157,7 @@ export const make = (
           ...(input.skipConsent !== undefined && { skipConsent: input.skipConsent }),
           ...(input.disabled !== undefined && { disabled: input.disabled }),
           ...(input.metadata !== undefined && { metadata: input.metadata }),
-          updatedAt: yield* Clock.currentTimeMillis,
+          updatedAt: yield* DateTime.now,
         });
       }),
 
@@ -2310,7 +2310,7 @@ export const make = (
               Option.isNone(foundPending) ||
               foundPending.value.kind !== "pending_consent" ||
               foundPending.value.userId !== userId ||
-              (yield* Clock.currentTimeMillis) > foundPending.value.expiresAt
+              DateTime.isGreaterThan(yield* DateTime.now, foundPending.value.expiresAt)
             ) {
               return yield* new OidcProviderError({
                 message: "Consent request not found or expired",
@@ -2334,7 +2334,7 @@ export const make = (
               };
             }
 
-            const now = yield* Clock.currentTimeMillis;
+            const now = yield* DateTime.now;
             const existing = yield* consentStore.get(userId, pending.clientId);
             yield* consentStore.upsert({
               userId,
@@ -2414,14 +2414,16 @@ export const make = (
             // The family this code's tokens join, recorded before the spend so
             // that a replay which finds the code gone always finds it.
             const familyId = yield* randomToken();
-            const now = yield* Clock.currentTimeMillis;
+            const now = yield* DateTime.now;
             yield* tokenStore.create({
               tokenHash: yield* rotationRecordKey(yield* spentCodeKey(codeHash)),
               kind: "rotated",
               clientId: record.clientId,
               userId: record.userId,
               scopes: [],
-              expiresAt: now + Math.max(accessTokenExpiresIn, refreshTokenExpiresIn),
+              expiresAt: DateTime.add(now, {
+                milliseconds: Math.max(accessTokenExpiresIn, refreshTokenExpiresIn),
+              }),
               createdAt: now,
               familyId,
             });
@@ -2433,7 +2435,7 @@ export const make = (
               yield* revokeIfRotated(yield* spentCodeKeys);
               return yield* new OidcTokenError({ error: "invalid_grant" });
             }
-            if ((yield* Clock.currentTimeMillis) > record.expiresAt) {
+            if (DateTime.isGreaterThan(yield* DateTime.now, record.expiresAt)) {
               return yield* new OidcTokenError({
                 error: "invalid_grant",
                 description: "Code expired",
@@ -2538,7 +2540,7 @@ export const make = (
               userId: record.userId,
               scopes: [],
               expiresAt: absoluteExpiresAt,
-              createdAt: yield* Clock.currentTimeMillis,
+              createdAt: yield* DateTime.now,
               familyId,
               absoluteExpiresAt,
             });
@@ -2556,7 +2558,7 @@ export const make = (
             }
 
             // Absolute (non-sliding) lifetime check.
-            if ((yield* Clock.currentTimeMillis) > absoluteExpiresAt) {
+            if (DateTime.isGreaterThan(yield* DateTime.now, absoluteExpiresAt)) {
               return yield* new OidcTokenError({
                 error: "invalid_grant",
                 description: "Refresh token expired",

@@ -3300,9 +3300,10 @@ const rowToApproval = (
     Effect.map((authenticationMethods) =>
       definedKeys({
         approver: Auth.Entity.ref(row.approver_type, row.approver_id),
-        approvedAt: row.approved_at,
+        approvedAt: DateTime.makeUnsafe(row.approved_at),
         authenticationMethods,
-        authenticatedAt: row.authenticated_at ?? undefined,
+        authenticatedAt:
+          row.authenticated_at === null ? undefined : DateTime.makeUnsafe(row.authenticated_at),
       }),
     ),
   );
@@ -3354,8 +3355,8 @@ export const makeDualAuthorizationStore: Effect.Effect<
         resource: Auth.Entity.ref(row.resource_type, row.resource_id),
         context,
         requester: Auth.Entity.ref(row.requester_type, row.requester_id),
-        createdAt: row.created_at,
-        expiresAt: row.expires_at,
+        createdAt: DateTime.makeUnsafe(row.created_at),
+        expiresAt: DateTime.makeUnsafe(row.expires_at),
         status,
         approvals,
         ...(row.decided_by_type !== null &&
@@ -3363,7 +3364,7 @@ export const makeDualAuthorizationStore: Effect.Effect<
             decidedBy: Auth.Entity.ref(row.decided_by_type, row.decided_by_id),
           }),
         ...definedKeys({
-          decidedAt: row.decided_at ?? undefined,
+          decidedAt: row.decided_at === null ? undefined : DateTime.makeUnsafe(row.decided_at),
           reason: row.reason ?? undefined,
         }),
       };
@@ -3383,7 +3384,7 @@ export const makeDualAuthorizationStore: Effect.Effect<
           yield* asVoid(
             "dualAuthorization.create",
             sql`INSERT INTO auth_dual_authorizations (id, action_type, action_id, resource_type, resource_id, context, requester_type, requester_id, created_at, expires_at, status, decided_by_type, decided_by_id, decided_at, reason)
-                VALUES (${request.id}, ${request.action.type}, ${request.action.id}, ${request.resource.type}, ${request.resource.id}, ${encodeContext(request.context)}, ${request.requester.type}, ${request.requester.id}, ${request.createdAt}, ${request.expiresAt}, ${request.status}, ${request.decidedBy?.type ?? null}, ${request.decidedBy?.id ?? null}, ${request.decidedAt ?? null}, ${request.reason ?? null})`,
+                VALUES (${request.id}, ${request.action.type}, ${request.action.id}, ${request.resource.type}, ${request.resource.id}, ${encodeContext(request.context)}, ${request.requester.type}, ${request.requester.id}, ${DateTime.toEpochMillis(request.createdAt)}, ${DateTime.toEpochMillis(request.expiresAt)}, ${request.status}, ${request.decidedBy?.type ?? null}, ${request.decidedBy?.id ?? null}, ${request.decidedAt === undefined ? null : DateTime.toEpochMillis(request.decidedAt)}, ${request.reason ?? null})`,
           );
           yield* Effect.forEach(
             request.approvals,
@@ -3391,7 +3392,7 @@ export const makeDualAuthorizationStore: Effect.Effect<
               asVoid(
                 "dualAuthorization.create",
                 sql`INSERT INTO auth_dual_authorization_approvals (request_id, approver_type, approver_id, approved_at, authentication_methods, authenticated_at)
-                    VALUES (${request.id}, ${approval.approver.type}, ${approval.approver.id}, ${approval.approvedAt}, ${encodeStringList(approval.authenticationMethods)}, ${approval.authenticatedAt ?? null})`,
+                    VALUES (${request.id}, ${approval.approver.type}, ${approval.approver.id}, ${DateTime.toEpochMillis(approval.approvedAt)}, ${encodeStringList(approval.authenticationMethods)}, ${approval.authenticatedAt === undefined ? null : DateTime.toEpochMillis(approval.authenticatedAt)})`,
               ),
             { concurrency: 1, discard: true },
           );
@@ -3403,7 +3404,7 @@ export const makeDualAuthorizationStore: Effect.Effect<
       allRows(
         "dualAuthorization.listPending",
         sql<DualAuthorizationRow>`SELECT * FROM auth_dual_authorizations
-          WHERE status = 'pending' AND expires_at >= ${now} ORDER BY created_at, id`,
+          WHERE status = 'pending' AND expires_at >= ${DateTime.toEpochMillis(now)} ORDER BY created_at, id`,
       ).pipe(
         Effect.flatMap((rows) =>
           Effect.forEach(rows, (row) => toRequest(row, "dualAuthorization.listPending"), {
@@ -3420,8 +3421,8 @@ export const makeDualAuthorizationStore: Effect.Effect<
               sql<{
                 readonly request_id: string;
               }>`INSERT INTO auth_dual_authorization_approvals (request_id, approver_type, approver_id, approved_at, authentication_methods, authenticated_at)
-                SELECT ${id}, ${approval.approver.type}, ${approval.approver.id}, ${approval.approvedAt}, ${encodeStringList(approval.authenticationMethods)}, ${approval.authenticatedAt ?? null}
-                WHERE EXISTS (SELECT 1 FROM auth_dual_authorizations WHERE id = ${id} AND status = 'pending' AND expires_at >= ${now})
+                SELECT ${id}, ${approval.approver.type}, ${approval.approver.id}, ${DateTime.toEpochMillis(approval.approvedAt)}, ${encodeStringList(approval.authenticationMethods)}, ${approval.authenticatedAt === undefined ? null : DateTime.toEpochMillis(approval.authenticatedAt)}
+                WHERE EXISTS (SELECT 1 FROM auth_dual_authorizations WHERE id = ${id} AND status = 'pending' AND expires_at >= ${DateTime.toEpochMillis(now)})
                 ON CONFLICT DO NOTHING
                 RETURNING request_id`,
             );
@@ -3429,7 +3430,7 @@ export const makeDualAuthorizationStore: Effect.Effect<
             const touched = yield* allRows(
               "dualAuthorization.addApproval",
               sql<{ readonly id: string }>`UPDATE auth_dual_authorizations SET status = 'pending'
-                WHERE id = ${id} AND status = 'pending' AND expires_at >= ${now} RETURNING id`,
+                WHERE id = ${id} AND status = 'pending' AND expires_at >= ${DateTime.toEpochMillis(now)} RETURNING id`,
             );
             if (!Arr.isReadonlyArrayNonEmpty(touched)) return yield* new ApprovalRefused();
             return yield* get(id, "dualAuthorization.addApproval");
@@ -3453,9 +3454,9 @@ export const makeDualAuthorizationStore: Effect.Effect<
             status = ${settlement.status},
             decided_by_type = ${settlement.decidedBy.type},
             decided_by_id = ${settlement.decidedBy.id},
-            decided_at = ${settlement.decidedAt},
+            decided_at = ${DateTime.toEpochMillis(settlement.decidedAt)},
             reason = ${settlement.reason ?? null}
-          WHERE id = ${id} AND status = 'pending' AND expires_at >= ${now}
+          WHERE id = ${id} AND status = 'pending' AND expires_at >= ${DateTime.toEpochMillis(now)}
           RETURNING *`,
       ).pipe(
         Effect.flatMap(

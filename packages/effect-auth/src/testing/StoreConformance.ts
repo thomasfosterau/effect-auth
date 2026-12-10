@@ -3497,8 +3497,8 @@ const makeOidcToken = (userId: string): OidcToken => ({
   clientId: "conformance-client",
   userId,
   scopes: ["openid"],
-  expiresAt: at(60 * 60 * 1000).getTime(),
-  createdAt: at().getTime(),
+  expiresAt: instant(60 * 60 * 1000),
+  createdAt: instant(),
 });
 
 /**
@@ -3605,8 +3605,8 @@ export const oidcConsentStoreConformance = <E = never, R = never>(
       userId,
       clientId: uuid(),
       scopes: ["openid", "email"],
-      createdAt: at().getTime(),
-      updatedAt: at().getTime(),
+      createdAt: instant(),
+      updatedAt: instant(),
     }),
     write: (store, consent) => store.upsert(consent),
     read: (store, consent) => store.get(consent.userId, consent.clientId),
@@ -3823,8 +3823,8 @@ const makeOidcCode = (userId: string): OidcAuthorizationCode => ({
   redirectUri: "https://client.example.com/callback",
   codeChallenge: digest(),
   codeChallengeMethod: "S256",
-  expiresAt: at(60 * 1000).getTime(),
-  createdAt: at().getTime(),
+  expiresAt: instant(60 * 1000),
+  createdAt: instant(),
 });
 
 /**
@@ -3877,9 +3877,9 @@ const makeDeviceRequest = (): DeviceAuthorizationRecord => ({
   clientId: uuid(),
   scopes: ["read", "write"],
   status: "pending",
-  createdAt: at().getTime(),
-  expiresAt: at(deviceLifetime).getTime(),
-  lastPolledAt: at().getTime(),
+  createdAt: instant(),
+  expiresAt: instant(deviceLifetime),
+  lastPolledAt: instant(),
   interval: 5000,
 });
 
@@ -3962,7 +3962,7 @@ export const deviceAuthorizationStoreConformance = <E = never, R = never>(
           const expected = settled(record, approval);
           yield* expectEqual(
             "settle",
-            yield* store.settle(record.userCode, approval, at().getTime()),
+            yield* store.settle(record.userCode, approval, instant()),
             expected,
           );
           yield* expectEqual(
@@ -3975,7 +3975,7 @@ export const deviceAuthorizationStoreConformance = <E = never, R = never>(
             yield* store.settle(
               record.userCode,
               { status: "denied", userId: yield* newUser() },
-              at().getTime(),
+              instant(),
             ),
             null,
           );
@@ -3986,7 +3986,7 @@ export const deviceAuthorizationStoreConformance = <E = never, R = never>(
           );
           yield* expectEqual(
             "settle of an unknown user code",
-            yield* store.settle(digest(), approval, at().getTime()),
+            yield* store.settle(digest(), approval, instant()),
             null,
           );
         }),
@@ -4000,7 +4000,7 @@ export const deviceAuthorizationStoreConformance = <E = never, R = never>(
           const approval: DeviceDecision = { status: "approved", userId: yield* newUser() };
           yield* expectEqual(
             "settle after expiry",
-            yield* store.settle(record.userCode, approval, at(deviceLifetime + 1).getTime()),
+            yield* store.settle(record.userCode, approval, instant(deviceLifetime + 1)),
             null,
           );
           yield* expectEqual(
@@ -4010,7 +4010,7 @@ export const deviceAuthorizationStoreConformance = <E = never, R = never>(
           );
           yield* expectEqual(
             "settle at the instant of expiry",
-            yield* store.settle(record.userCode, approval, at(deviceLifetime).getTime()),
+            yield* store.settle(record.userCode, approval, instant(deviceLifetime)),
             settled(record, approval),
           );
         }),
@@ -4027,7 +4027,7 @@ export const deviceAuthorizationStoreConformance = <E = never, R = never>(
               store.settle(
                 record.userCode,
                 { status: i % 2 === 0 ? "approved" : "denied", userId },
-                at().getTime(),
+                instant(),
               ),
             ),
             { concurrency: "unbounded" },
@@ -4047,7 +4047,7 @@ export const deviceAuthorizationStoreConformance = <E = never, R = never>(
         Effect.gen(function* () {
           const store = yield* DeviceAuthorizationStore;
           const record = yield* writtenDeviceRequest();
-          const polled = { ...record, lastPolledAt: at(7000).getTime() };
+          const polled = { ...record, lastPolledAt: instant(7000) };
           yield* expectEqual(
             "touch of lastPolledAt",
             yield* store.touch(record.deviceCode, { lastPolledAt: polled.lastPolledAt }),
@@ -4060,8 +4060,8 @@ export const deviceAuthorizationStoreConformance = <E = never, R = never>(
             slowed,
           );
           const approval: DeviceDecision = { status: "approved", userId: yield* newUser() };
-          yield* store.settle(record.userCode, approval, at().getTime());
-          const later = { ...settled(slowed, approval), lastPolledAt: at(20_000).getTime() };
+          yield* store.settle(record.userCode, approval, instant());
+          const later = { ...settled(slowed, approval), lastPolledAt: instant(20_000) };
           yield* expectEqual(
             "touch after a decision",
             yield* store.touch(record.deviceCode, { lastPolledAt: later.lastPolledAt }),
@@ -4091,7 +4091,7 @@ export const deviceAuthorizationStoreConformance = <E = never, R = never>(
             pending,
           );
           const denial: DeviceDecision = { status: "denied", userId: yield* newUser() };
-          yield* store.settle(pending.userCode, denial, at().getTime());
+          yield* store.settle(pending.userCode, denial, instant());
           yield* expectEqual(
             "claimApproval of a denied request",
             yield* store.claimApproval(pending.deviceCode),
@@ -4104,7 +4104,7 @@ export const deviceAuthorizationStoreConformance = <E = never, R = never>(
           );
           const approved = yield* writtenDeviceRequest();
           const approval: DeviceDecision = { status: "approved", userId: yield* newUser() };
-          yield* store.settle(approved.userCode, approval, at().getTime());
+          yield* store.settle(approved.userCode, approval, instant());
           yield* expectEqual(
             "claimApproval",
             yield* store.claimApproval(approved.deviceCode),
@@ -4134,7 +4134,7 @@ export const deviceAuthorizationStoreConformance = <E = never, R = never>(
           const store = yield* DeviceAuthorizationStore;
           const record = yield* writtenDeviceRequest();
           const approval: DeviceDecision = { status: "approved", userId: yield* newUser() };
-          yield* store.settle(record.userCode, approval, at().getTime());
+          yield* store.settle(record.userCode, approval, instant());
           const results = yield* Effect.all(
             Arr.makeBy(deviceRacers, () => store.claimApproval(record.deviceCode)),
             { concurrency: "unbounded" },
@@ -4378,8 +4378,8 @@ const makeHeldRequest = (): DualAuthorizationRequest => ({
   resource: { type: "Account", id: uuid() },
   context: { amount: 1_000_000, currency: "AUD", tags: ["urgent"], memo: { note: "q4" } },
   requester: { type: "User", id: uuid() },
-  createdAt: at().getTime(),
-  expiresAt: at(dualLifetime).getTime(),
+  createdAt: instant(),
+  expiresAt: instant(dualLifetime),
   status: "pending",
   approvals: [],
 });
@@ -4391,9 +4391,9 @@ const writtenHeldRequest = Effect.fn(function* (
   return yield* store.create(request);
 });
 
-const approvalBy = (offset = 1000, authenticatedAt?: number): Approval => ({
+const approvalBy = (offset = 1000, authenticatedAt?: DateTime.Utc): Approval => ({
   approver: { type: "User", id: uuid() },
-  approvedAt: at(offset).getTime(),
+  approvedAt: instant(offset),
   authenticationMethods: ["passkey"],
   ...(authenticatedAt !== undefined && { authenticatedAt }),
 });
@@ -4435,33 +4435,33 @@ export const dualAuthorizationStoreConformance = <E = never, R = never>(
         Effect.gen(function* () {
           const store = yield* DualAuthorizationStore;
           const request = yield* writtenHeldRequest();
-          const first = approvalBy(1000, at(500).getTime());
+          const first = approvalBy(1000, instant(500));
           const second = approvalBy(2000);
           const once = { ...request, approvals: [first] };
           yield* expectEqual(
             "the first approval",
-            yield* store.addApproval(request.id, first, at(1000).getTime()),
+            yield* store.addApproval(request.id, first, instant(1000)),
             once,
           );
           yield* expectEqual(
             "the same approver again",
             yield* store.addApproval(
               request.id,
-              { ...first, approvedAt: at(1500).getTime() },
-              at(1500).getTime(),
+              { ...first, approvedAt: instant(1500) },
+              instant(1500),
             ),
             null,
           );
           const twice = { ...request, approvals: [first, second] };
           yield* expectEqual(
             "a second approver",
-            yield* store.addApproval(request.id, second, at(2000).getTime()),
+            yield* store.addApproval(request.id, second, instant(2000)),
             twice,
           );
           yield* expectEqual("the stored request", yield* store.get(request.id), twice);
           yield* expectEqual(
             "addApproval of an unknown id",
-            yield* store.addApproval(uuid(), approvalBy(), at().getTime()),
+            yield* store.addApproval(uuid(), approvalBy(), instant()),
             null,
           );
         }),
@@ -4472,7 +4472,7 @@ export const dualAuthorizationStoreConformance = <E = never, R = never>(
         Effect.gen(function* () {
           const store = yield* DualAuthorizationStore;
           const request = yield* writtenHeldRequest();
-          const late = at(dualLifetime + 1).getTime();
+          const late = instant(dualLifetime + 1);
           yield* expectEqual(
             "addApproval after expiry",
             yield* store.addApproval(request.id, approvalBy(), late),
@@ -4488,7 +4488,7 @@ export const dualAuthorizationStoreConformance = <E = never, R = never>(
             null,
           );
           yield* expectEqual("the expired request", yield* store.get(request.id), request);
-          const edge = at(dualLifetime).getTime();
+          const edge = instant(dualLifetime);
           const approval = approvalBy(dualLifetime);
           yield* expectEqual(
             "addApproval at the instant of expiry",
@@ -4508,7 +4508,7 @@ export const dualAuthorizationStoreConformance = <E = never, R = never>(
             ...request,
             status: "rejected" as const,
             decidedBy: decider,
-            decidedAt: at(3000).getTime(),
+            decidedAt: instant(3000),
             reason: "not this quarter",
           };
           yield* expectEqual(
@@ -4518,10 +4518,10 @@ export const dualAuthorizationStoreConformance = <E = never, R = never>(
               {
                 status: "rejected",
                 decidedBy: decider,
-                decidedAt: at(3000).getTime(),
+                decidedAt: instant(3000),
                 reason: "not this quarter",
               },
-              at(3000).getTime(),
+              instant(3000),
             ),
             rejected,
           );
@@ -4529,14 +4529,14 @@ export const dualAuthorizationStoreConformance = <E = never, R = never>(
             "a second settle",
             yield* store.settle(
               request.id,
-              { status: "executed", decidedBy: request.requester, decidedAt: at(4000).getTime() },
-              at(4000).getTime(),
+              { status: "executed", decidedBy: request.requester, decidedAt: instant(4000) },
+              instant(4000),
             ),
             null,
           );
           yield* expectEqual(
             "addApproval after settling",
-            yield* store.addApproval(request.id, approvalBy(), at(4000).getTime()),
+            yield* store.addApproval(request.id, approvalBy(), instant(4000)),
             null,
           );
           yield* expectEqual("the settled request", yield* store.get(request.id), rejected);
@@ -4555,9 +4555,9 @@ export const dualAuthorizationStoreConformance = <E = never, R = never>(
                 {
                   status: i % 2 === 0 ? "executed" : "rejected",
                   decidedBy: { type: "User", id: `racer-${i}` },
-                  decidedAt: at(1000).getTime(),
+                  decidedAt: instant(1000),
                 },
-                at(1000).getTime(),
+                instant(1000),
               ),
             ),
             { concurrency: "unbounded" },
@@ -4575,15 +4575,13 @@ export const dualAuthorizationStoreConformance = <E = never, R = never>(
           const request = yield* writtenHeldRequest();
           const same = approvalBy();
           const repeated = yield* Effect.all(
-            Arr.makeBy(dualRacers, () => store.addApproval(request.id, same, at(1000).getTime())),
+            Arr.makeBy(dualRacers, () => store.addApproval(request.id, same, instant(1000))),
             { concurrency: "unbounded" },
           );
           yield* expectEqual("repeated approvals that landed", Arr.getSomes(repeated).length, 1);
           const distinct = Arr.makeBy(dualRacers, (i) => approvalBy(2000 + i));
           yield* Effect.all(
-            Arr.map(distinct, (approval) =>
-              store.addApproval(request.id, approval, at(3000).getTime()),
-            ),
+            Arr.map(distinct, (approval) => store.addApproval(request.id, approval, instant(3000))),
             { concurrency: "unbounded" },
           );
           const stored = yield* store.get(request.id);
@@ -4599,21 +4597,22 @@ export const dualAuthorizationStoreConformance = <E = never, R = never>(
       run: () =>
         Effect.gen(function* () {
           const store = yield* DualAuthorizationStore;
-          const base = at(10 * dualLifetime).getTime();
+          const offset = 10 * dualLifetime;
+          const base = instant(offset);
           const older = yield* writtenHeldRequest({
             ...makeHeldRequest(),
             createdAt: base,
-            expiresAt: base + dualLifetime,
+            expiresAt: instant(offset + dualLifetime),
           });
           const newer = yield* writtenHeldRequest({
             ...makeHeldRequest(),
-            createdAt: base + 1,
-            expiresAt: base + dualLifetime,
+            createdAt: instant(offset + 1),
+            expiresAt: instant(offset + dualLifetime),
           });
           const settledOne = yield* writtenHeldRequest({
             ...makeHeldRequest(),
             createdAt: base,
-            expiresAt: base + dualLifetime,
+            expiresAt: instant(offset + dualLifetime),
           });
           yield* store.settle(
             settledOne.id,
@@ -4622,10 +4621,13 @@ export const dualAuthorizationStoreConformance = <E = never, R = never>(
           );
           yield* writtenHeldRequest({
             ...makeHeldRequest(),
-            createdAt: base - dualLifetime,
+            createdAt: instant(offset - dualLifetime),
             expiresAt: base,
           });
-          const ids = Arr.map(yield* store.listPending(base + 1), (request) => request.id);
+          const ids = Arr.map(
+            yield* store.listPending(instant(offset + 1)),
+            (request) => request.id,
+          );
           yield* expectEqual(
             "listed",
             Arr.filter(ids, (id) => id === older.id || id === newer.id || id === settledOne.id),

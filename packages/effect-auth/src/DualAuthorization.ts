@@ -6,7 +6,7 @@
  * @since 0.13.0
  */
 import * as Arr from "effect/Array";
-import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -56,9 +56,9 @@ export type DualAuthorizationStatus = "pending" | "rejected" | "cancelled" | "ex
  */
 export interface Approval {
   readonly approver: Entity.EntityRef;
-  readonly approvedAt: number;
+  readonly approvedAt: DateTime.Utc;
   readonly authenticationMethods: ReadonlyArray<string>;
-  readonly authenticatedAt?: number;
+  readonly authenticatedAt?: DateTime.Utc;
 }
 
 /**
@@ -75,14 +75,14 @@ export interface DualAuthorizationRequest {
   /** The request context the action is decided with, less the keys this module sets. */
   readonly context: Readonly<Record<string, Entity.AttributeValue>>;
   readonly requester: Entity.EntityRef;
-  readonly createdAt: number;
-  readonly expiresAt: number;
+  readonly createdAt: DateTime.Utc;
+  readonly expiresAt: DateTime.Utc;
   readonly status: DualAuthorizationStatus;
   /** Distinct approvers, in the order they approved. */
   readonly approvals: ReadonlyArray<Approval>;
   /** Who moved the request out of `pending`, when, and the reason a rejection gave. */
   readonly decidedBy?: Entity.EntityRef;
-  readonly decidedAt?: number;
+  readonly decidedAt?: DateTime.Utc;
   readonly reason?: string;
 }
 
@@ -95,7 +95,7 @@ export interface DualAuthorizationRequest {
 export interface Settlement {
   readonly status: Exclude<DualAuthorizationStatus, "pending">;
   readonly decidedBy: Entity.EntityRef;
-  readonly decidedAt: number;
+  readonly decidedAt: DateTime.Utc;
   readonly reason?: string;
 }
 
@@ -123,7 +123,7 @@ export class DualAuthorizationStore extends Context.Service<
     ) => Effect.Effect<Option.Option<DualAuthorizationRequest>, Errors.AuthError>;
     /** The pending requests that have not expired at `now`, oldest first. */
     readonly listPending: (
-      now: number,
+      now: DateTime.Utc,
     ) => Effect.Effect<ReadonlyArray<DualAuthorizationRequest>, Errors.AuthError>;
     /**
      * Add `approval` to a request that is pending, has not expired at `now`
@@ -133,7 +133,7 @@ export class DualAuthorizationStore extends Context.Service<
     readonly addApproval: (
       id: string,
       approval: Approval,
-      now: number,
+      now: DateTime.Utc,
     ) => Effect.Effect<Option.Option<DualAuthorizationRequest>, Errors.AuthError>;
     /**
      * Move a request that is pending and has not expired at `now` to its
@@ -143,7 +143,7 @@ export class DualAuthorizationStore extends Context.Service<
     readonly settle: (
       id: string,
       settlement: Settlement,
-      now: number,
+      now: DateTime.Utc,
     ) => Effect.Effect<Option.Option<DualAuthorizationRequest>, Errors.AuthError>;
   }
 >()("@effect-auth/DualAuthorizationStore") {}
@@ -158,10 +158,10 @@ export class DualAuthorizationStore extends Context.Service<
 export const applyApproval = (
   request: DualAuthorizationRequest,
   approval: Approval,
-  now: number,
+  now: DateTime.Utc,
 ): Option.Option<DualAuthorizationRequest> =>
   request.status === "pending" &&
-  request.expiresAt >= now &&
+  DateTime.isGreaterThanOrEqualTo(request.expiresAt, now) &&
   !Arr.some(request.approvals, (existing) => Entity.refEquals(existing.approver, approval.approver))
     ? Option.some({ ...request, approvals: [...request.approvals, approval] })
     : Option.none();
@@ -176,9 +176,9 @@ export const applyApproval = (
 export const applySettlement = (
   request: DualAuthorizationRequest,
   settlement: Settlement,
-  now: number,
+  now: DateTime.Utc,
 ): Option.Option<DualAuthorizationRequest> =>
-  request.status === "pending" && request.expiresAt >= now
+  request.status === "pending" && DateTime.isGreaterThanOrEqualTo(request.expiresAt, now)
     ? Option.some({ ...request, ...settlement })
     : Option.none();
 
@@ -298,9 +298,12 @@ export const approvalContext = (request: DualAuthorizationRequest) => ({
   approvals: Arr.map(request.approvals, (approval) =>
     definedKeys({
       approver: Entity.entityValue(approval.approver),
-      approvedAt: approval.approvedAt,
+      approvedAt: DateTime.toEpochMillis(approval.approvedAt),
       authenticationMethods: approval.authenticationMethods,
-      authenticatedAt: approval.authenticatedAt,
+      authenticatedAt:
+        approval.authenticatedAt === undefined
+          ? undefined
+          : DateTime.toEpochMillis(approval.authenticatedAt),
     }),
   ),
   approvalCount: request.approvals.length,
@@ -377,7 +380,7 @@ const refused = (code: DualAuthorizationError["code"], message: string) =>
 /** Why a conditional write on `id` changed nothing, read back after it. */
 const explain = (
   current: Option.Option<DualAuthorizationRequest>,
-  now: number,
+  now: DateTime.Utc,
   principal?: Entity.EntityRef,
 ): DualAuthorizationError =>
   Option.match(current, {
@@ -385,7 +388,7 @@ const explain = (
     onSome: (request) =>
       request.status !== "pending"
         ? refused("NOT_PENDING", `The request is already ${request.status}`)
-        : request.expiresAt < now
+        : DateTime.isLessThan(request.expiresAt, now)
           ? refused("EXPIRED", "The request has expired")
           : principal !== undefined &&
               Arr.some(request.approvals, (approval) =>
@@ -464,12 +467,12 @@ const make = (
       }).pipe(Effect.andThen(Effect.fail(error)));
 
     /** A pending, unexpired request, or the refusal that says why not. */
-    const open = (id: string, principal: Entity.EntityRef, now: number) =>
+    const open = (id: string, principal: Entity.EntityRef, now: DateTime.Utc) =>
       Effect.gen(function* () {
         const found = yield* store.get(id);
         if (Option.isNone(found)) return yield* refused("NOT_FOUND", "No such request");
         const request = found.value;
-        if (request.status !== "pending" || request.expiresAt < now) {
+        if (request.status !== "pending" || DateTime.isLessThan(request.expiresAt, now)) {
           return yield* refuse(principal, request, explain(found, now));
         }
         return request;
@@ -524,7 +527,7 @@ const make = (
     return {
       request: Effect.fn("DualAuthorization.request")(function* (input) {
         const requester = yield* actor();
-        const now = yield* Clock.currentTimeMillis;
+        const now = yield* DateTime.now;
         const created = yield* store.create({
           id: yield* random.uuidV4(),
           action: toAction(input.action),
@@ -532,7 +535,7 @@ const make = (
           context: withoutReservedKeys(input.context ?? {}),
           requester,
           createdAt: now,
-          expiresAt: now + expiresIn,
+          expiresAt: DateTime.add(now, { milliseconds: expiresIn }),
           status: "pending",
           approvals: [],
         });
@@ -550,11 +553,11 @@ const make = (
           ),
         ),
 
-      listPending: Clock.currentTimeMillis.pipe(Effect.flatMap(store.listPending)),
+      listPending: DateTime.now.pipe(Effect.flatMap(store.listPending)),
 
       approve: Effect.fn("DualAuthorization.approve")(function* (id: string) {
         const approver = yield* actor();
-        const now = yield* Clock.currentTimeMillis;
+        const now = yield* DateTime.now;
         const request = yield* open(id, approver, now);
         if (Entity.refEquals(request.requester, approver)) {
           return yield* refuse(
@@ -581,7 +584,7 @@ const make = (
             }),
             ...Option.match(proof, {
               onNone: () => ({}),
-              onSome: (p) => ({ authenticatedAt: p.at }),
+              onSome: (p) => ({ authenticatedAt: DateTime.makeUnsafe(p.at) }),
             }),
           },
           now,
@@ -600,7 +603,7 @@ const make = (
 
       reject: Effect.fn("DualAuthorization.reject")(function* (id: string, reason?: string) {
         const rejecter = yield* actor();
-        const now = yield* Clock.currentTimeMillis;
+        const now = yield* DateTime.now;
         const request = yield* open(id, rejecter, now);
         if (Entity.refEquals(request.requester, rejecter)) {
           return yield* refuse(
@@ -624,7 +627,7 @@ const make = (
 
       cancel: Effect.fn("DualAuthorization.cancel")(function* (id: string) {
         const principal = yield* actor();
-        const now = yield* Clock.currentTimeMillis;
+        const now = yield* DateTime.now;
         const request = yield* open(id, principal, now);
         if (!Entity.refEquals(request.requester, principal)) {
           return yield* refuse(
@@ -646,7 +649,7 @@ const make = (
       ): Effect.Effect<A, E | StepError, R | CurrentPrincipal> =>
         Effect.gen(function* () {
           const executor = yield* actor();
-          const now = yield* Clock.currentTimeMillis;
+          const now = yield* DateTime.now;
           const request = yield* open(id, executor, now);
           if (request.approvals.length < minimumApprovals) {
             return yield* refuse(
