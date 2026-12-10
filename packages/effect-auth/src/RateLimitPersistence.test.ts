@@ -136,6 +136,28 @@ describe("RateLimitPersistence.rateLimiterPersistenceLayer", () => {
     expect(outcomes.after).toBe("ok");
   });
 
+  it("keeps a key's block apart from every application key", async () => {
+    const blocking = { maxRequests: 1, windowMs: 60_000, blockDurationMs: 600_000 };
+    const once = { maxRequests: 1, windowMs: 60_000 };
+    const outcomes = await run(
+      Effect.gen(function* () {
+        const rl = yield* RateLimiter;
+        // Application keys spelled like another key's block or window.
+        yield* Effect.forEach(
+          ["x:blocked", "blocked:x", "window:x"],
+          (key) => rl.consumeToken(key, once),
+          { concurrency: 1 },
+        );
+        const x = yield* Effect.result(rl.consumeToken("x", blocking));
+        yield* rl.consumeToken("y", blocking);
+        yield* Effect.flip(rl.consumeToken("y", blocking));
+        const y = yield* Effect.result(rl.consumeToken("y:blocked", once));
+        return [x._tag, y._tag];
+      }),
+    );
+    expect(outcomes).toEqual(["Success", "Success"]);
+  });
+
   it("without blockDurationMs, admits the key again once its window resets", async () => {
     const config = { maxRequests: 1, windowMs: 60_000 };
     const outcomes = await Effect.runPromise(

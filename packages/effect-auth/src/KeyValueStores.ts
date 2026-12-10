@@ -195,7 +195,36 @@ const decodeEntry = <A>(
       );
 };
 
+/** The read-modify-writes a backend's locks serialize, one lock each. */
+type LockName = "index" | "rate-limit" | "otp-failures" | "identifier-claim";
+
+const backendLocks = new WeakMap<
+  KeyValueStore.KeyValueStore,
+  Readonly<Record<LockName, Semaphore.Semaphore>>
+>();
+
+/**
+ * The lock `name` of the backend `kv`: one per backend instance, shared by
+ * every store and `purgeExpiredKV` built over it, so two stores in one
+ * process never interleave a read and a write of the same record. A
+ * `KeyValueStore` has no compare-and-set, so this holds within one process
+ * only.
+ */
+const backendLock = (kv: KeyValueStore.KeyValueStore, name: LockName): Semaphore.Semaphore => {
+  const existing = backendLocks.get(kv);
+  if (existing !== undefined) return existing[name];
+  const locks = {
+    index: Semaphore.makeUnsafe(1),
+    "rate-limit": Semaphore.makeUnsafe(1),
+    "otp-failures": Semaphore.makeUnsafe(1),
+    "identifier-claim": Semaphore.makeUnsafe(1),
+  };
+  backendLocks.set(kv, locks);
+  return locks[name];
+};
+
 const jsonKv = (kv: KeyValueStore.KeyValueStore) => {
+  const indexLock = backendLock(kv, "index");
   /** The entry under `key`, expired or not, with its envelope opened. */
   const readEntry = <A>(
     schema: Schema.Decoder<A>,
@@ -243,35 +272,68 @@ const jsonKv = (kv: KeyValueStore.KeyValueStore) => {
   ): Effect.Effect<readonly string[], Errors.AuthError> =>
     read(IndexRecord, key, label).pipe(Effect.map(Option.getOrElse(() => [])));
 
-  /** Append an entry to a secondary index key (deduplicated). */
+  /** Append an entry to a secondary index key (deduplicated), under the backend's index lock. */
   const indexAdd = (
     key: string,
     entry: string,
     label: string,
   ): Effect.Effect<void, Errors.AuthError> =>
-    readIndex(key, label).pipe(
-      Effect.flatMap((entries) =>
-        entries.includes(entry) ? Effect.void : write(key, [...entries, entry], label),
+    indexLock.withPermit(
+      readIndex(key, label).pipe(
+        Effect.flatMap((entries) =>
+          entries.includes(entry) ? Effect.void : write(key, [...entries, entry], label),
+        ),
       ),
     );
 
-  /** Remove an entry from a secondary index key, deleting the key when empty. */
+  /** Remove an entry from a secondary index key, deleting the key when empty, under the backend's index lock. */
   const indexRemove = (
     key: string,
     entry: string,
     label: string,
   ): Effect.Effect<void, Errors.AuthError> =>
-    readIndex(key, label).pipe(
-      Effect.flatMap((entries) => {
-        const next = entries.filter((existing) => existing !== entry);
-        return Arr.match(next, {
-          onEmpty: () => remove(key, label),
-          onNonEmpty: (remaining) => write(key, remaining, label),
-        });
-      }),
+    indexLock.withPermit(
+      readIndex(key, label).pipe(
+        Effect.flatMap((entries) => {
+          const next = entries.filter((existing) => existing !== entry);
+          return Arr.match(next, {
+            onEmpty: () => remove(key, label),
+            onNonEmpty: (remaining) => write(key, remaining, label),
+          });
+        }),
+      ),
     );
 
-  return { readEntry, read, write, writeExpiring, remove, readIndex, indexAdd, indexRemove };
+  /**
+   * A per-owner delete: under the backend's index lock, hand every entry of
+   * the index key to `removeEntries`, then delete the key, so no entry added
+   * meanwhile is dropped from the index unremoved. `removeEntries` must not
+   * touch an index itself.
+   */
+  const clearIndex = (
+    key: string,
+    label: string,
+    removeEntries: (entries: readonly string[]) => Effect.Effect<void, Errors.AuthError>,
+  ): Effect.Effect<void, Errors.AuthError> =>
+    indexLock.withPermit(
+      readIndex(key, label).pipe(
+        Effect.flatMap(removeEntries),
+        Effect.andThen(remove(key, label)),
+        Effect.asVoid,
+      ),
+    );
+
+  return {
+    readEntry,
+    read,
+    write,
+    writeExpiring,
+    remove,
+    readIndex,
+    indexAdd,
+    indexRemove,
+    clearIndex,
+  };
 };
 
 /**
@@ -511,9 +573,10 @@ const rateLimitExpiry = (entry: RateLimitEntry, until: number): number =>
  * Build a {@link RateLimitStore} over the ambient `KeyValueStore`.
  *
  * **Development and single-process use only**:
- * `increment` is read-modify-write, so across processes parallel requests
- * share a count and overshoot the limit. In production use `./sql` or
- * another store with an atomic increment.
+ * `increment` is read-modify-write under a lock this backend holds in one
+ * process, so across processes parallel requests share a count and
+ * overshoot the limit. In production use `./sql` or another store with an
+ * atomic increment.
  *
  * The `ttl` arguments are honoured logically via each entry's `resetAt`
  * rather than by backend-level expiry, since `KeyValueStore` has no TTL API:
@@ -527,6 +590,7 @@ export const rateLimitStoreKV: Effect.Effect<
   KeyValueStore.KeyValueStore
 > = KeyValueStore.KeyValueStore.useSync((store) => {
   const kv = jsonKv(store);
+  const incrementLock = backendLock(store, "rate-limit");
   const readEntry = (key: string) => kv.read(RateLimitRecord, rateLimitKey(key), "rateLimit.get");
   return {
     get: readEntry,
@@ -540,23 +604,25 @@ export const rateLimitStoreKV: Effect.Effect<
         ),
       ),
     increment: (key, ttlSeconds) =>
-      Effect.gen(function* () {
-        const now = yield* Clock.currentTimeMillis;
-        const found = yield* readEntry(key);
-        if (Option.isNone(found) || now >= found.value.resetAt) {
-          const entry: RateLimitEntry = { key, count: 1, resetAt: now + ttlSeconds * 1000 };
-          yield* kv.writeExpiring(rateLimitKey(key), entry, entry.resetAt, "rateLimit.increment");
-          return 1;
-        }
-        const updated: RateLimitEntry = { ...found.value, count: found.value.count + 1 };
-        yield* kv.writeExpiring(
-          rateLimitKey(key),
-          updated,
-          rateLimitExpiry(updated, updated.resetAt),
-          "rateLimit.increment",
-        );
-        return updated.count;
-      }),
+      incrementLock.withPermit(
+        Effect.gen(function* () {
+          const now = yield* Clock.currentTimeMillis;
+          const found = yield* readEntry(key);
+          if (Option.isNone(found) || now >= found.value.resetAt) {
+            const entry: RateLimitEntry = { key, count: 1, resetAt: now + ttlSeconds * 1000 };
+            yield* kv.writeExpiring(rateLimitKey(key), entry, entry.resetAt, "rateLimit.increment");
+            return 1;
+          }
+          const updated: RateLimitEntry = { ...found.value, count: found.value.count + 1 };
+          yield* kv.writeExpiring(
+            rateLimitKey(key),
+            updated,
+            rateLimitExpiry(updated, updated.resetAt),
+            "rateLimit.increment",
+          );
+          return updated.count;
+        }),
+      ),
     delete: (key) => kv.remove(rateLimitKey(key), "rateLimit.delete"),
   } satisfies typeof RateLimitStore.Service;
 });
@@ -626,19 +692,17 @@ export const emailVerificationStoreKV: Effect.Effect<
         );
       }),
     deleteByUserId: (userId) =>
-      Effect.gen(function* () {
-        const tokens = yield* kv.readIndex(
-          emailVerificationUserKey(userId),
-          "emailVerification.deleteByUserId",
-        );
-        yield* Effect.forEach(
-          tokens,
-          (token) =>
-            kv.remove(emailVerificationTokenKey(token), "emailVerification.deleteByUserId"),
-          { concurrency: 1, discard: true },
-        );
-        yield* kv.remove(emailVerificationUserKey(userId), "emailVerification.deleteByUserId");
-      }),
+      kv.clearIndex(
+        emailVerificationUserKey(userId),
+        "emailVerification.deleteByUserId",
+        (tokens) =>
+          Effect.forEach(
+            tokens,
+            (token) =>
+              kv.remove(emailVerificationTokenKey(token), "emailVerification.deleteByUserId"),
+            { concurrency: 1, discard: true },
+          ),
+      ),
     getLatestByUserId: (userId) =>
       Effect.gen(function* () {
         const tokens = yield* kv.readIndex(
@@ -740,18 +804,13 @@ export const passwordResetStoreKV: Effect.Effect<
         );
       }),
     deleteByUserId: (userId) =>
-      Effect.gen(function* () {
-        const tokens = yield* kv.readIndex(
-          passwordResetUserKey(userId),
-          "passwordReset.deleteByUserId",
-        );
-        yield* Effect.forEach(
+      kv.clearIndex(passwordResetUserKey(userId), "passwordReset.deleteByUserId", (tokens) =>
+        Effect.forEach(
           tokens,
           (token) => kv.remove(passwordResetTokenKey(token), "passwordReset.deleteByUserId"),
           { concurrency: 1, discard: true },
-        );
-        yield* kv.remove(passwordResetUserKey(userId), "passwordReset.deleteByUserId");
-      }),
+        ),
+      ),
   } satisfies Omit<typeof PasswordResetStore.Service, "consume">;
   return {
     ...self,
@@ -834,15 +893,13 @@ export const magicLinkStoreKV: Effect.Effect<
         yield* kv.indexRemove(magicLinkEmailKey(existing.value.email), token, "magicLink.delete");
       }),
     deleteByEmail: (email) =>
-      Effect.gen(function* () {
-        const tokens = yield* kv.readIndex(magicLinkEmailKey(email), "magicLink.deleteByEmail");
-        yield* Effect.forEach(
+      kv.clearIndex(magicLinkEmailKey(email), "magicLink.deleteByEmail", (tokens) =>
+        Effect.forEach(
           tokens,
           (token) => kv.remove(magicLinkTokenKey(token), "magicLink.deleteByEmail"),
           { concurrency: 1, discard: true },
-        );
-        yield* kv.remove(magicLinkEmailKey(email), "magicLink.deleteByEmail");
-      }),
+        ),
+      ),
   } satisfies Omit<typeof MagicLinkStore.Service, "consume">;
   return {
     ...self,
@@ -882,8 +939,8 @@ const emailOtpFailuresKey = (email: string, purpose: EmailOtpPurpose) =>
  * {@link purgeExpiredKV} once its backoff has long decayed.
  *
  * **Development and single-process use only**: its
- * counts are read-modify-write, so across processes parallel attempts share
- * a count. In production use `./sql` or another store with atomic counters.
+ * counts are read-modify-write under locks held in one process, so across
+ * processes parallel attempts share a count. In production use `./sql` or another store with atomic counters.
  */
 export const emailOtpStoreKV: Effect.Effect<
   typeof EmailOtpStore.Service,
@@ -892,6 +949,7 @@ export const emailOtpStoreKV: Effect.Effect<
 > = KeyValueStore.KeyValueStore.useSync((store) => {
   const kv = jsonKv(store);
   const attemptsLock = Semaphore.makeUnsafe(1);
+  const failuresLock = backendLock(store, "otp-failures");
   return {
     upsert: (record) =>
       kv
@@ -941,16 +999,18 @@ export const emailOtpStoreKV: Effect.Effect<
     getFailures: (email, purpose) =>
       kv.read(OtpFailuresRecord, emailOtpFailuresKey(email, purpose), "emailOtp.getFailures"),
     recordFailure: (email, purpose, at) =>
-      Effect.gen(function* () {
-        const key = emailOtpFailuresKey(email, purpose);
-        const stored = yield* kv.read(OtpFailuresRecord, key, "emailOtp.recordFailure");
-        const failures: OtpFailures = {
-          count: Option.match(stored, { onNone: () => 0, onSome: (s) => s.count }) + 1,
-          lastFailureAt: at,
-        };
-        yield* kv.write(key, failures, "emailOtp.recordFailure");
-        return failures;
-      }),
+      failuresLock.withPermit(
+        Effect.gen(function* () {
+          const key = emailOtpFailuresKey(email, purpose);
+          const stored = yield* kv.read(OtpFailuresRecord, key, "emailOtp.recordFailure");
+          const failures: OtpFailures = {
+            count: Option.match(stored, { onNone: () => 0, onSome: (s) => s.count }) + 1,
+            lastFailureAt: at,
+          };
+          yield* kv.write(key, failures, "emailOtp.recordFailure");
+          return failures;
+        }),
+      ),
     clearFailures: (email, purpose) =>
       kv.remove(emailOtpFailuresKey(email, purpose), "emailOtp.clearFailures"),
   } satisfies typeof EmailOtpStore.Service;
@@ -1487,8 +1547,9 @@ const encodeIdentifier = (identifier: Identifier): StoredIdentifier => ({
  *
  * **Development and single-process use only**: a
  * `KeyValueStore` has no unique index, so `create` and `replace` check that
- * a value is free with a read before they write, and two processes can both
- * claim one address. `byo-stores.md` makes a real unique constraint a must;
+ * a value is free with a read before they write. Within one process the
+ * check and the write run under the backend's claim lock, but two processes
+ * can both claim one address. `byo-stores.md` makes a real unique constraint a must;
  * in production use `./sql` or another store with one.
  *
  * Key layout:
@@ -1503,6 +1564,7 @@ export const identifierStoreKV: Effect.Effect<
   KeyValueStore.KeyValueStore
 > = KeyValueStore.KeyValueStore.useSync((store) => {
   const kv = jsonKv(store);
+  const claimLock = backendLock(store, "identifier-claim");
 
   const getByValue = (type: IdentifierType, value: string, label: string) =>
     Effect.gen(function* () {
@@ -1551,49 +1613,53 @@ export const identifierStoreKV: Effect.Effect<
 
     // `(type, value)` is unique: a claimed pair is refused with `AuthError`, as
     // a unique index would refuse it, so `claimIdentifier` reports it as taken.
-    // A read before the write, so two concurrent creates can still both land.
+    // A read before the write, under the claim lock.
     create: (identifier) =>
-      Effect.gen(function* () {
-        if (
-          Option.isSome(yield* getByValue(identifier.type, identifier.value, "identifier.create"))
-        ) {
-          return yield* new Errors.AuthError({
-            message: `Identifier (${identifier.type}) already exists`,
-          });
-        }
-        return yield* create(identifier, "identifier.create");
-      }),
+      claimLock.withPermit(
+        Effect.gen(function* () {
+          if (
+            Option.isSome(yield* getByValue(identifier.type, identifier.value, "identifier.create"))
+          ) {
+            return yield* new Errors.AuthError({
+              message: `Identifier (${identifier.type}) already exists`,
+            });
+          }
+          return yield* create(identifier, "identifier.create");
+        }),
+      ),
 
     // A KeyValueStore has no transactions: the replacement is claimed before
     // the old record is released, so a failure in between leaves the user
     // holding both, never neither. The taken-value check is a read before the
-    // write, as everywhere in this store.
+    // write, under the claim lock as in `create`.
     replace: (from, to) =>
-      Effect.gen(function* () {
-        const invalid = replaceInputError(from, to);
-        if (Option.isSome(invalid)) return yield* invalid.value;
-        const held = yield* kv.read(
-          StoredIdentifierRecord,
-          identifierKey(from.id),
-          "identifier.replace",
-        );
-        if (
-          Option.isNone(held) ||
-          held.value.userId !== from.userId ||
-          held.value.type !== from.type ||
-          held.value.value !== from.value
-        ) {
-          return Option.none();
-        }
-        if (Option.isSome(yield* getByValue(to.type, to.value, "identifier.replace"))) {
-          return yield* new Errors.AuthError({
-            message: `Identifier (${to.type}) already exists`,
-          });
-        }
-        yield* create(to, "identifier.replace");
-        yield* remove(from.id, "identifier.replace");
-        return Option.some(to);
-      }),
+      claimLock.withPermit(
+        Effect.gen(function* () {
+          const invalid = replaceInputError(from, to);
+          if (Option.isSome(invalid)) return yield* invalid.value;
+          const held = yield* kv.read(
+            StoredIdentifierRecord,
+            identifierKey(from.id),
+            "identifier.replace",
+          );
+          if (
+            Option.isNone(held) ||
+            held.value.userId !== from.userId ||
+            held.value.type !== from.type ||
+            held.value.value !== from.value
+          ) {
+            return Option.none();
+          }
+          if (Option.isSome(yield* getByValue(to.type, to.value, "identifier.replace"))) {
+            return yield* new Errors.AuthError({
+              message: `Identifier (${to.type}) already exists`,
+            });
+          }
+          yield* create(to, "identifier.replace");
+          yield* remove(from.id, "identifier.replace");
+          return Option.some(to);
+        }),
+      ),
 
     setVerified: (id, verifiedAt) =>
       Effect.gen(function* () {
@@ -1615,9 +1681,8 @@ export const identifierStoreKV: Effect.Effect<
     delete: (id) => remove(id, "identifier.delete"),
 
     deleteByUser: (userId) =>
-      Effect.gen(function* () {
-        const ids = yield* kv.readIndex(identifierUserKey(userId), "identifier.deleteByUser");
-        yield* Effect.forEach(
+      kv.clearIndex(identifierUserKey(userId), "identifier.deleteByUser", (ids) =>
+        Effect.forEach(
           ids,
           (id) =>
             Effect.gen(function* () {
@@ -1634,9 +1699,8 @@ export const identifierStoreKV: Effect.Effect<
               );
             }),
           { concurrency: 1, discard: true },
-        );
-        yield* kv.remove(identifierUserKey(userId), "identifier.deleteByUser");
-      }),
+        ),
+      ),
   } satisfies typeof IdentifierStore.Service;
 });
 

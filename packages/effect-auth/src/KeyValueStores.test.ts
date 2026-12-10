@@ -8,6 +8,7 @@ import * as MutableHashMap from "effect/MutableHashMap";
 import * as Order from "effect/Order";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import { TestClock } from "effect/testing";
 import { KeyValueStore } from "effect/persistence";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
@@ -28,6 +29,10 @@ import {
   purgeExpiredKV,
   purgeExpiredKVWith,
   type PurgeExpiredKVResult,
+  emailOtpStoreKV,
+  identifierStoreKV,
+  passwordResetStoreKV,
+  rateLimitStoreKV,
 } from "./KeyValueStores.ts";
 import { OAuthStateStore, type OAuthState } from "./oauth/OAuth.ts";
 import { ChallengeStore, type WebAuthnChallenge } from "./multifactor/WebAuthn.ts";
@@ -106,6 +111,10 @@ const sharedBackend = () => {
     takes: () => takes,
   };
 };
+
+/** Run over a fresh {@link sharedBackend}. */
+const onShared = <A, E>(effect: Effect.Effect<A, E, KeyValueStore.KeyValueStore>) =>
+  Effect.runPromise(effect.pipe(Effect.provide(sharedBackend().store)));
 
 const verification = (token: string, userId: string): EmailVerificationRecord => ({
   token,
@@ -1117,6 +1126,87 @@ describe("KeyValueStores", () => {
       );
       expect(failure).toBeInstanceOf(Errors.AuthError);
       expect(failure.message).toBe("KeyValueStore keys failed");
+    });
+  });
+
+  // Two stores built over one yielding backend, as two layers of one process
+  // would be: every read suspends, so an unserialized read-modify-write loses
+  // writes.
+  describe("read-modify-write on one backend", () => {
+    it("counts every concurrent rate-limit increment", async () => {
+      const count = await onShared(
+        Effect.gen(function* () {
+          const stores = [yield* rateLimitStoreKV, yield* rateLimitStoreKV];
+          yield* Effect.forEach(
+            Arr.range(1, 50),
+            (i) => stores[i % 2].increment("login:1.2.3.4", 60),
+            { concurrency: "unbounded", discard: true },
+          );
+          return yield* stores[0].get("login:1.2.3.4");
+        }),
+      );
+      expect(Option.getOrUndefined(count)?.count).toBe(50);
+    });
+
+    it("counts every concurrent wrong email code", async () => {
+      const failures = await onShared(
+        Effect.gen(function* () {
+          const stores = [yield* emailOtpStoreKV, yield* emailOtpStoreKV];
+          yield* Effect.forEach(
+            Arr.range(1, 20),
+            (i) => stores[i % 2].recordFailure("a@example.com", "sign-in", i),
+            { concurrency: "unbounded", discard: true },
+          );
+          return yield* stores[0].getFailures("a@example.com", "sign-in");
+        }),
+      );
+      expect(Option.getOrUndefined(failures)?.count).toBe(20);
+    });
+
+    it("indexes every concurrent reset token, so deleteByUserId removes them all", async () => {
+      const left = await onShared(
+        Effect.gen(function* () {
+          const stores = [yield* passwordResetStoreKV, yield* passwordResetStoreKV];
+          const tokens = Arr.map(Arr.range(1, 5), (i) => `pr-${i}`);
+          yield* Effect.forEach(
+            tokens,
+            (token, i) => stores[i % 2].create(reset(token, "user-1")),
+            { concurrency: "unbounded", discard: true },
+          );
+          yield* stores[1].deleteByUserId("user-1");
+          return Arr.getSomes(
+            yield* Effect.forEach(tokens, (token) => stores[0].get(token), {
+              concurrency: "unbounded",
+            }),
+          );
+        }),
+      );
+      expect(left).toEqual([]);
+    });
+
+    it("lets one of several concurrent claims of an identifier win", async () => {
+      const outcomes = await onShared(
+        Effect.gen(function* () {
+          const stores = [yield* identifierStoreKV, yield* identifierStoreKV];
+          const createdAt = DateTime.toDateUtc(DateTime.nowUnsafe());
+          return yield* Effect.forEach(
+            Arr.range(1, 5),
+            (i) =>
+              Effect.result(
+                stores[i % 2].create({
+                  id: `id-${i}`,
+                  userId: `user-${i}`,
+                  type: "email",
+                  value: "alice@example.com",
+                  verified: false,
+                  createdAt,
+                }),
+              ),
+            { concurrency: "unbounded" },
+          );
+        }),
+      );
+      expect(Arr.filter(outcomes, Result.isSuccess)).toHaveLength(1);
     });
   });
 });
