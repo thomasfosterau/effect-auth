@@ -51,6 +51,7 @@ import {
 import {
   defaultClockSkewMs,
   SamlReplayStore,
+  samlReplayKey,
   SamlVerifier,
   type SamlAssertion,
   type SamlSignatureAlgorithm,
@@ -570,7 +571,11 @@ export const make = (
       options: SamlCallbackOptions | undefined,
     ) =>
       Effect.gen(function* () {
-        const foundPending = yield* replay.consume(inResponseTo);
+        // Keyed by kind and connection, so a response naming another
+        // connection's request (or a spent assertion's id) deletes nothing.
+        const foundPending = yield* replay.consume(
+          samlReplayKey("authn-request", providerId, inResponseTo),
+        );
         if (Option.isNone(foundPending) || foundPending.value.kind !== "authn-request") {
           return yield* new SsoError({
             message: "SAML response answers an unknown, expired, or already-used request",
@@ -963,7 +968,7 @@ export const make = (
           // that record is what makes the round trip one-time-use.
           const now = yield* Clock.currentTimeMillis;
           const created = yield* replay.create({
-            id: request.requestId,
+            id: samlReplayKey("authn-request", provider.id, request.requestId),
             kind: "authn-request",
             providerId: provider.id,
             relayState,
@@ -1139,8 +1144,10 @@ export const make = (
         // accepts an assertion until `NotOnOrAfter` plus the clock skew, so
         // the record outlives it by the skew too.
         const now = yield* Clock.currentTimeMillis;
+        // Scoped by the verified issuer, not the connection: an IdP's
+        // assertion is spent once whichever of its connections it reaches.
         const seen = yield* replay.create({
-          id: assertion.id,
+          id: samlReplayKey("assertion", assertion.issuer, assertion.id),
           kind: "assertion",
           providerId: provider.id,
           createdAt: now,
