@@ -1788,6 +1788,17 @@ export const authGroup = HttpApiGroup.make("auth").add(
     success: S.OidcTokenView,
     error: [S.NotFoundError, S.OAuthInvalidClientError, S.OAuthBadRequestError, S.InternalError],
   }).middleware(S.OAuthTokenSchemaErrors),
+  // Revocation endpoint (RFC 7009): `200` with an empty body, an unknown token
+  // included; refusals are RFC 6749 §5.2 error responses, like the token
+  // endpoint's.
+  HttpApiEndpoint.post("oidcRevoke", "/oauth2/revoke", {
+    payload: [
+      S.OidcRevocationPayload,
+      S.OidcRevocationPayload.pipe(HttpApiSchema.asFormUrlEncoded()),
+    ],
+    success: HttpApiSchema.Empty(200),
+    error: [S.NotFoundError, S.OAuthInvalidClientError, S.OAuthBadRequestError, S.InternalError],
+  }).middleware(S.OAuthTokenSchemaErrors),
   // UserInfo endpoint: bearer access token -> standard claims.
   HttpApiEndpoint.get("oidcUserInfo", "/oauth2/userinfo", {
     success: S.ClaimsView,

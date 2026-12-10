@@ -1192,6 +1192,18 @@ export const OidcTokenPayload = Schema.Struct({
 });
 export type OidcTokenPayload = typeof OidcTokenPayload.Type;
 
+/**
+ * RFC 7009 §2.1 revocation request, form-encoded (or JSON), with the same
+ * client authentication as the token endpoint.
+ */
+export const OidcRevocationPayload = Schema.Struct({
+  token: TokenInput,
+  token_type_hint: Schema.optional(TokenInput),
+  client_id: Schema.optional(TokenInput),
+  client_secret: Schema.optional(TokenInput),
+});
+export type OidcRevocationPayload = typeof OidcRevocationPayload.Type;
+
 /** Token endpoint success response (RFC 6749 snake_case). */
 export const OidcTokenView = Schema.Struct({
   access_token: Schema.String,

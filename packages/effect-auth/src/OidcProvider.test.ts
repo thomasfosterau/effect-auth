@@ -13,6 +13,7 @@ import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Arr from "effect/Array";
+import * as P from "effect/Predicate";
 import * as Option from "effect/Option";
 import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
@@ -741,6 +742,22 @@ const refresh = (
     }),
   );
 
+/** Whether each token still works: a refresh token refreshes, an access token reads userinfo. */
+const stillValid = (
+  service: typeof OidcProviderService.Service,
+  credentials: { readonly clientId: string; readonly clientSecret: string },
+  tokens: { readonly accessToken: string; readonly refreshToken?: string },
+) =>
+  Effect.runPromise(
+    Effect.all(
+      [
+        Effect.map(service.userinfo(tokens.accessToken).pipe(Effect.result), Result.isSuccess),
+        Effect.map(refresh(service, credentials, tokens.refreshToken ?? ""), Result.isSuccess),
+      ],
+      { concurrency: 1 },
+    ),
+  );
+
 // -----------------------------------------------------------------------------
 // Token state: rotation records, families, user standing, client lifecycle
 // -----------------------------------------------------------------------------
@@ -781,6 +798,72 @@ describe("OidcProviderService token state", () => {
       Effect.runSync(OidcProvider.make(options).pipe(Effect.provide(layer)));
     return { stores, users, provider };
   };
+
+  it.each(["refresh", "access"] as const)(
+    "revokes the whole family when the client revokes its %s token (RFC 7009)",
+    async (kind) => {
+      const { provider } = setup();
+      const service = provider();
+      const { credentials, tokens } = await Effect.runPromise(
+        grant(service, "openid offline_access"),
+      );
+      assert(Result.isSuccess(tokens));
+      const issued = tokens.success;
+      const token = kind === "refresh" ? (issued.refreshToken ?? "") : issued.accessToken;
+
+      await Effect.runPromise(service.revoke({ token, ...credentials }));
+      expect(await stillValid(service, credentials, issued)).toEqual([false, false]);
+      // Revoking it again is still a success.
+      await Effect.runPromise(service.revoke({ token, tokenTypeHint: kind, ...credentials }));
+    },
+  );
+
+  it("answers a revocation of another client's or an unknown token as done, and revokes nothing", async () => {
+    const { provider } = setup();
+    const service = provider();
+    const owner = await Effect.runPromise(grant(service, "openid offline_access"));
+    const other = await Effect.runPromise(grant(service, "openid offline_access"));
+    assert(Result.isSuccess(owner.tokens));
+    const issued = owner.tokens.success;
+
+    await Effect.runPromise(
+      Effect.forEach(
+        [issued.refreshToken ?? "", issued.accessToken, "not-a-token"],
+        (token) => service.revoke({ token, ...other.credentials }),
+        { concurrency: 1, discard: true },
+      ),
+    );
+    expect(await stillValid(service, owner.credentials, issued)).toEqual([true, true]);
+  });
+
+  it("refuses a revocation without valid client credentials, and keeps the token", async () => {
+    const { provider } = setup();
+    const service = provider();
+    const { credentials, tokens } = await Effect.runPromise(
+      grant(service, "openid offline_access"),
+    );
+    assert(Result.isSuccess(tokens));
+    const issued = tokens.success;
+
+    const refusals = await Effect.runPromise(
+      Effect.forEach(
+        [
+          { token: issued.accessToken },
+          { token: issued.accessToken, clientId: "unknown-client", clientSecret: "x" },
+          { token: issued.accessToken, clientId: credentials.clientId, clientSecret: "wrong" },
+          { token: issued.accessToken, clientId: credentials.clientId },
+        ],
+        (request) => Effect.flip(service.revoke(request)),
+        { concurrency: 1 },
+      ),
+    );
+    expect(
+      refusals.map((refusal) =>
+        P.isTagged(refusal, "OidcTokenError") ? refusal.error : refusal._tag,
+      ),
+    ).toEqual(Arr.replicate("invalid_client", 4));
+    expect(await stillValid(service, credentials, issued)).toEqual([true, true]);
+  });
 
   it("detects a replayed refresh token on another instance and revokes the family's access tokens", async () => {
     const { provider } = setup();
@@ -2384,6 +2467,96 @@ describe("HTTP OIDC provider endpoints", () => {
     expect(doc["code_challenge_methods_supported"]).toEqual(["S256"]);
   });
 
+  it("revokes a token at /oauth2/revoke, form-encoded with Basic credentials (RFC 7009)", async () => {
+    const fx = makeHttpFixture();
+    const adminSid = fx.makeSession(fx.seedUser("admin@idp.test", { role: "admin" }));
+    const userSid = fx.makeSession(fx.seedUser("revoke@idp.test"));
+    const { client, clientSecret } = await registeredClient(
+      await fx.handler(
+        registerClientRequest(
+          { name: "RP", redirectUris: ["https://rp.test/cb"], skipConsent: true },
+          adminSid,
+        ),
+      ),
+    );
+    const pkce = await Effect.runPromise(generatePKCE.pipe(Effect.provide(testCryptoLayer)));
+    const authorize = await fx.handler(
+      get(
+        "/oauth2/authorize",
+        {
+          response_type: "code",
+          client_id: client.clientId,
+          redirect_uri: "https://rp.test/cb",
+          scope: "openid offline_access",
+          code_challenge: pkce.codeChallenge,
+          code_challenge_method: "S256",
+        },
+        { sessionId: userSid },
+      ),
+    );
+    const tokens = await jsonBody(
+      await fx.handler(
+        post("/oauth2/token", {
+          grant_type: "authorization_code",
+          code: searchParam(locationOf(authorize), "code"),
+          redirect_uri: "https://rp.test/cb",
+          code_verifier: pkce.codeVerifier,
+          client_id: client.clientId,
+          client_secret: clientSecret,
+        }),
+      ),
+      Schema.Struct({ access_token: Schema.String, refresh_token: Schema.String }),
+    );
+
+    const revoke = (form: Record<string, string>, secret = clientSecret) =>
+      fx.handler(
+        new Request("http://idp.test/oauth2/revoke", {
+          method: "POST",
+          headers: {
+            ...FIXTURE_CLIENT_HEADERS,
+            "content-type": "application/x-www-form-urlencoded",
+            authorization: `Basic ${Buffer.from(`${client.clientId}:${secret}`).toString("base64")}`,
+          },
+          body: new URLSearchParams(form).toString(),
+        }),
+      );
+
+    const wrongSecret = await revoke({ token: tokens.refresh_token }, "not-the-secret");
+    expect(wrongSecret.status).toBe(401);
+    expect((await jsonBody(wrongSecret, OAuthErrorBody)).error).toBe("invalid_client");
+    const missing = await revoke({ token_type_hint: "refresh_token" });
+    expect(missing.status).toBe(400);
+    expect((await jsonBody(missing, OAuthErrorBody)).error).toBe("invalid_request");
+    expect(missing.headers.get("cache-control")).toBe("no-store");
+
+    const revoked = await revoke({ token: tokens.refresh_token, token_type_hint: "refresh_token" });
+    expect(revoked.status).toBe(200);
+    expect(await revoked.text()).toBe("");
+    expect(revoked.headers.get("cache-control")).toBe("no-store");
+    // The family went with it: the access token no longer reads userinfo.
+    const userinfo = await fx.handler(get("/oauth2/userinfo", {}, { bearer: tokens.access_token }));
+    expect(userinfo.status).toBe(401);
+    // An unknown or already revoked token answers the same 200.
+    expect((await revoke({ token: tokens.refresh_token })).status).toBe(200);
+    expect((await revoke({ token: "never-issued" })).status).toBe(200);
+
+    // Both metadata documents advertise the endpoint.
+    const documents = await Promise.all(
+      ["/.well-known/openid-configuration", "/.well-known/oauth-authorization-server"].map(
+        async (path) => jsonBody(await fx.handler(get(path)), JsonFields),
+      ),
+    );
+    expect(documents.map((doc) => doc["revocation_endpoint"])).toEqual([
+      `${ISSUER}/oauth2/revoke`,
+      `${ISSUER}/oauth2/revoke`,
+    ]);
+    expect(documents[0]?.["revocation_endpoint_auth_methods_supported"]).toEqual([
+      "client_secret_basic",
+      "client_secret_post",
+      "none",
+    ]);
+  });
+
   it("returns 404 when the OIDC provider is not configured", async () => {
     const fx = makeHttpFixture();
     const discovery = await fx.handlerWithoutOidc(get("/.well-known/openid-configuration"));
@@ -2392,6 +2565,8 @@ describe("HTTP OIDC provider endpoints", () => {
       post("/oauth2/token", { grant_type: "authorization_code" }),
     );
     expect(token.status).toBe(404);
+    const revoke = await fx.handlerWithoutOidc(post("/oauth2/revoke", { token: "t" }));
+    expect(revoke.status).toBe(404);
   });
 
   it("detects refresh-token reuse and rejects the replayed token", async () => {

@@ -4980,6 +4980,31 @@ export const authGroupLayer = (
           };
         }),
       )
+      .handle("oidcRevoke", ({ payload, request }) =>
+        Effect.gen(function* () {
+          const oidc = yield* resolveOidcProvider;
+          yield* noStore;
+          const { clientId, clientSecret } = yield* tokenClientCredentials(
+            request.headers["authorization"],
+            payload,
+          );
+          yield* oidc.service
+            .revoke({
+              token: payload.token,
+              ...(payload.token_type_hint !== undefined && {
+                tokenTypeHint: payload.token_type_hint,
+              }),
+              ...(clientId !== undefined && { clientId }),
+              ...(clientSecret !== undefined && { clientSecret }),
+            })
+            .pipe(
+              Effect.catchTags({
+                OidcTokenError: (e) => tokenError(e.error, e.description),
+                AuthError: (e) => internalServerError(e),
+              }),
+            );
+        }),
+      )
       .handle("oidcUserInfo", ({ request }) =>
         Effect.gen(function* () {
           const oidc = yield* resolveOidcProvider;
@@ -6021,6 +6046,7 @@ const postRule = (
  * | `POST /sso-authorizations` (SSO sign-in)                       | 20 req  | 10 min | 30 min |
  * | `POST /sso/callback`, `POST /sso/saml/acs/{providerId}`        | 20 req  | 10 min | 30 min |
  * | `POST /oauth2/token`                                           | 60 req  | 1 min  | 5 min  |
+ * | `POST /oauth2/revoke`                                          | 60 req  | 1 min  | 5 min  |
  * | `POST /register` (dynamic client registration)                 | 10 req  | 1 hr   | 1 hr   |
  * | `GET`, `PUT`, `DELETE /register/{clientId}` (RFC 7592)         | 20 req  | 10 min | 30 min |
  * | `GET /oauth2/userinfo`                                         | 60 req  | 1 min  | 5 min  |
@@ -6073,6 +6099,8 @@ export const defaultEndpointRules: ReadonlyArray<EndpointRateLimitRule> = [
     blockDurationMs: 30 * MINUTE_MS,
   },
   postRule("/oauth2/token", 60, MINUTE_MS, 5 * MINUTE_MS),
+  // RFC 7009 revocation verifies the client's secret on each call.
+  postRule("/oauth2/revoke", 60, MINUTE_MS, 5 * MINUTE_MS),
   // RFC 7591 dynamic client registration is open to anonymous callers.
   postRule("/register", 10, HOUR_MS, HOUR_MS),
   // RFC 7592 management verifies the registration access token on each call.
@@ -6229,8 +6257,11 @@ const endpointRateLimit = (
     }),
   ).layer;
 
-/** The token endpoints, by path template: RFC 6749 §5.1 / §5.2 and RFC 8628 §3.5. */
-const TOKEN_ENDPOINTS: ReadonlyArray<string> = ["/oauth2/token", "/device/token"];
+/**
+ * The token endpoints, by path template: RFC 6749 §5.1 / §5.2 and RFC 8628
+ * §3.5, and RFC 7009 revocation, whose request carries a token too.
+ */
+const TOKEN_ENDPOINTS: ReadonlyArray<string> = ["/oauth2/token", "/oauth2/revoke", "/device/token"];
 
 /**
  * A token endpoint's every answer is `no-store`, an error included (RFC 6749
@@ -6397,9 +6428,9 @@ export interface AuthWebHandlerOptions<E = never> {
    * fallback. Requests with neither header (curl, server-to-server) are
    * allowed through.
    *
-   * Three protocol endpoints skip the check, since cross-site callers post to
+   * Four protocol endpoints skip the check, since cross-site callers post to
    * them by design and each carries its own proof: `POST /oauth2/token`,
-   * `POST /register` and the SAML ACS (`POST /sso/saml/acs/:providerId`),
+   * `POST /oauth2/revoke`, `POST /register` and the SAML ACS (`POST /sso/saml/acs/:providerId`),
    * which needs the pre-login cookie `POST /sso-authorizations` sets. Don't
    * list an IdP's origin here: that would trust it on every endpoint.
    *
@@ -6616,8 +6647,9 @@ const isTrustedRequest = (request: Request, trustedOrigins: ReadonlyArray<string
 /**
  * The protocol endpoints a cross-site caller posts to by design, which the
  * Origin gate leaves alone (paths inside the mount `prefix`). Each carries its
- * own proof and never acts on the session cookie: the token endpoint and
- * dynamic registration authenticate the client in the request itself, and the
+ * own proof and never acts on the session cookie: the token and revocation
+ * endpoints and dynamic registration authenticate the client in the request
+ * itself, and the
  * SAML ACS, which the IdP's page form-POSTs from the IdP's origin, needs the
  * pre-login cookie (`SameSite=None`) and a signed response. Listing the IdP in
  * `trustedOrigins` instead would open every endpoint to it.
@@ -6627,7 +6659,10 @@ const isTrustedRequest = (request: Request, trustedOrigins: ReadonlyArray<string
  */
 const isOriginExempt = (method: string, path: string): boolean =>
   method.toUpperCase() === "POST" &&
-  (path === "/oauth2/token" || path === "/register" || /^\/sso\/saml\/acs\/[^/]+$/.test(path));
+  (path === "/oauth2/token" ||
+    path === "/oauth2/revoke" ||
+    path === "/register" ||
+    /^\/sso\/saml\/acs\/[^/]+$/.test(path));
 
 /** The Origin gate: an exempt protocol endpoint, or a trusted request. */
 const isOriginAllowed = (

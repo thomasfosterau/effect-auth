@@ -519,6 +519,18 @@ export interface OidcTokenRequest {
   readonly scope?: string;
 }
 
+/**
+ * An RFC 7009 revocation request. `tokenTypeHint` is accepted and ignored: the
+ * token is looked up by its digest whatever its kind.
+ */
+export interface OidcRevocationRequest {
+  readonly token: string;
+  readonly tokenTypeHint?: string;
+  /** Client credentials from the request body or the Basic Authorization header. */
+  readonly clientId?: string;
+  readonly clientSecret?: string;
+}
+
 /** A successful token response (camelCase; the HTTP layer encodes snake_case). */
 export interface OidcTokenResult {
   readonly accessToken: string;
@@ -701,6 +713,16 @@ export class OidcProviderService extends Context.Service<
     readonly token: (
       request: OidcTokenRequest,
     ) => Effect.Effect<OidcTokenResult, OidcTokenError | AuthError>;
+
+    /**
+     * Revocation endpoint (RFC 7009): end an access or refresh token the
+     * authenticated client holds, and every token of its grant family with it.
+     * A token the server does not know, or one issued to another client,
+     * succeeds and revokes nothing, so the answer reveals nothing about it.
+     */
+    readonly revoke: (
+      request: OidcRevocationRequest,
+    ) => Effect.Effect<void, OidcTokenError | AuthError>;
 
     /**
      * Resolve the standard claims for a bearer access token
@@ -1199,7 +1221,7 @@ export const make = (
      * present their secret; public clients authenticate via PKCE (checked by
      * the grant handling).
      */
-    const authenticateClient = (request: OidcTokenRequest) =>
+    const authenticateClient = (request: Pick<OidcTokenRequest, "clientId" | "clientSecret">) =>
       Effect.gen(function* () {
         if (request.clientId === undefined) {
           return yield* new OidcTokenError({
@@ -1413,6 +1435,8 @@ export const make = (
       response_modes_supported: ["query"],
       grant_types_supported: ["authorization_code", "refresh_token"],
       token_endpoint_auth_methods_supported: [...OIDC_TOKEN_ENDPOINT_AUTH_METHODS],
+      revocation_endpoint: `${config.issuer}/oauth2/revoke`,
+      revocation_endpoint_auth_methods_supported: [...OIDC_TOKEN_ENDPOINT_AUTH_METHODS],
       code_challenge_methods_supported: ["S256"],
     });
 
@@ -1977,6 +2001,26 @@ export const make = (
           Effect.tapError(() => Obs.recordOidcTokenRequest(request.grantType, "failure")),
         ),
       ),
+
+      revoke: Effect.fn("OidcProviderService.revoke")(function* (request: OidcRevocationRequest) {
+        const client = yield* authenticateClient(request);
+        const tokenHash = yield* hashSecret(request.token);
+        const found = yield* tokenStore.get(tokenHash);
+        // RFC 7009 §2.2: an invalid token is answered as revoked. A token of
+        // another client is too, rather than confirming that it exists.
+        if (
+          Option.isNone(found) ||
+          found.value.kind === "rotated" ||
+          found.value.clientId !== client.clientId
+        ) {
+          return;
+        }
+        const record = found.value;
+        // The marker `revokeFamily` writes also refuses a rotation in flight.
+        yield* record.familyId === undefined
+          ? tokenStore.delete(tokenHash)
+          : revokeFamily(record.familyId, record);
+      }),
 
       userinfo: Effect.fn("OidcProviderService.userinfo")((accessToken: string) =>
         Effect.gen(function* () {
