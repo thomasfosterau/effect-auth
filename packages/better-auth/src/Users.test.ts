@@ -6,7 +6,7 @@ import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as Auth from "@thomasfosterau/effect-auth";
 import * as Testing from "@thomasfosterau/effect-auth/testing";
-import { phoneNumber } from "better-auth/plugins";
+import { admin, phoneNumber, twoFactor } from "better-auth/plugins";
 import { at, fromNow, makeAuth, rowOf, run, runExit, signUp } from "./testing/Fixtures.ts";
 import { BetterAuthInstance } from "./BetterAuth.ts";
 import { identifierId, rolesOf } from "./Convert.ts";
@@ -109,6 +109,28 @@ describe("UserService over BetterAuth", () => {
           auth,
           Effect.flatMap(users, (s) => s.updateUserAttributes(user.id, { [key]: "admin" })),
         ),
+      ),
+    );
+    Arr.forEach(refused, (exit) =>
+      expect(failure(exit)).toBeInstanceOf(Auth.Errors.InvalidInputError),
+    );
+  });
+
+  it("refuses the columns BetterAuth's routes refuse a client: input: false and plugin authority", async () => {
+    const { auth, db } = makeAuth({
+      plugins: [admin(), twoFactor()],
+      user: { additionalFields: { credits: { type: "number", required: false, input: false } } },
+    });
+    db["twoFactor"] = [];
+    const { user } = await signUp(auth);
+    const refused = await Promise.all(
+      Arr.map(
+        [{ twoFactorEnabled: false }, { credits: 1_000_000 }, { banReason: "x" }],
+        (attributes) =>
+          runExit(
+            auth,
+            Effect.flatMap(users, (s) => s.updateUserAttributes(user.id, attributes)),
+          ),
       ),
     );
     Arr.forEach(refused, (exit) =>

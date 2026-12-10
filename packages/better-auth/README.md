@@ -42,16 +42,16 @@ export const handle = SvelteKit.handle({
 
 ## What maps where
 
-| effect-auth                               | BetterAuth                                                            |
-| ----------------------------------------- | --------------------------------------------------------------------- |
-| `BetterAuthSessions.lookup(request)`      | `auth.api.getSession({ headers })`                                    |
-| `SessionService.validateSession(token)`   | `internalAdapter.findSession(token)`, with expiry and bans            |
-| `SessionService.listSessions` / `revoke*` | `internalAdapter.listSessions` / `deleteSession(s)`                   |
-| `SessionService.setSessionAttributes`     | `internalAdapter.updateSession`, declared columns only                |
-| `UserStore`, `UserService`                | `internalAdapter.findUserById` / `updateUser` / `deleteUser`          |
-| `IdentifierStore` reads                   | `user.email`, `username` (plugin), `phoneNumber` (plugin)             |
-| `BetterAuthCredentials`                   | `auth.api.signUpEmail` / `signInEmail` / `signInUsername` / `signOut` |
-| `PasswordHasher.betterAuthHasher()`       | `better-auth/crypto`'s scrypt                                         |
+| effect-auth                               | BetterAuth                                                                                                                                                              |
+| ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `BetterAuthSessions.lookup(request)`      | `auth.api.getSession({ headers })`                                                                                                                                      |
+| `SessionService.validateSession(token)`   | `internalAdapter.findSession(token)`, with expiry and bans                                                                                                              |
+| `SessionService.listSessions` / `revoke*` | `internalAdapter.listSessions` / `deleteSession(s)`                                                                                                                     |
+| `SessionService.setSessionAttributes`     | `internalAdapter.updateSession`, declared columns only                                                                                                                  |
+| `UserStore`, `UserService`                | `internalAdapter.findUserById` / `updateUser` / `deleteUser`                                                                                                            |
+| `IdentifierStore` reads                   | `user.email`, `username` (plugin), `phoneNumber` (plugin)                                                                                                               |
+| `BetterAuthCredentials`                   | `POST /sign-up/email`, `/sign-in/email`, `/sign-in/username`, `/sign-out` through `auth.handler`, so BetterAuth's rate limiter and origin check apply (needs `baseURL`) |
+| `PasswordHasher.betterAuthHasher()`       | `better-auth/crypto`'s scrypt                                                                                                                                           |
 
 Sessions are named by BetterAuth's stored `session.id`. The token never appears in a domain value.
 
