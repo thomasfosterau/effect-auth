@@ -121,6 +121,7 @@ export default defineConfig({
           "packages/effect-auth/src/Types.ts",
           "packages/effect-auth/src/Entity.ts",
           "packages/effect-auth/src/sql/Stores.ts",
+          "packages/effect-auth/src/sql/ReadScopeArrays.test.ts",
           "packages/effect-auth/src/saml/Verifier.ts",
           "packages/effect-auth/src/client/Wire.ts",
           "packages/effect-auth/src/password/ScryptDefaults.test.ts",

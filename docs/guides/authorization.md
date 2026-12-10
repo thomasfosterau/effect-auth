@@ -166,3 +166,60 @@ representation may sit in a viewer-less cache: `visibility` must be `public`, `d
 view deleted rows, moderate, write the corpus — are `Ladder` axes handed to `Guard`'s gates and
 predicates, and each fails closed on a role outside the ladder; the `OwnedAccess.make` example shows
 the pattern.
+
+### Clearance, compartments and releasability
+
+Classified material is read under three rules at once, and the kernel expresses each as an
+attribute test on the principal and the resource, so one policy set decides a single read and
+compiles to a list filter:
+
+| Rule                                                     | Condition                                                                          |
+| -------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Cleared to the classification (a number, higher is more) | `lte(attr("resource", "classification"), attr("principal", "clearance"))`          |
+| Holds every compartment or caveat on the resource        | `containsAll(attr("principal", "compartments"), attr("resource", "compartments"))` |
+| A citizen of a country it is releasable to (REL TO)      | `containsAny(attr("resource", "releasableTo"), attr("principal", "citizenships"))` |
+
+`Condition.containsAll(collection, values)` holds when every element of `values` is in
+`collection`, and `Condition.containsAny` when some element is (Cedar's `containsAll` and
+`containsAny`); both need two arrays and otherwise error, so a permit grants nothing and a forbid
+denies. `Condition.contains(collection, value)` tests one value. An empty compartment list is held
+by everyone; an empty releasability list is releasable to no one.
+
+```typescript
+import * as Auth from "@thomasfosterau/effect-auth";
+
+const { and, attr, containsAll, containsAny, contains, lit, lte } = Auth.Condition;
+
+const ClassifiedLive = Auth.Authorizer.Authorizer.layer({
+  policies: [
+    Auth.Policy.permit({
+      id: "need-to-know",
+      action: Auth.Policy.eq(Auth.Entity.ref("Action", "document:read")),
+      resource: Auth.Policy.isType("Document"),
+      when: and(
+        lte(attr("resource", "classification"), attr("principal", "clearance")),
+        containsAll(attr("principal", "compartments"), attr("resource", "compartments")),
+        containsAny(attr("resource", "releasableTo"), attr("principal", "citizenships")),
+      ),
+    }),
+    // A caveat that overrides everything: forbid wins.
+    Auth.Policy.forbid({
+      id: "quarantine",
+      resource: Auth.Policy.isType("Document"),
+      when: contains(attr("resource", "compartments"), lit("QUARANTINE")),
+    }),
+  ],
+});
+```
+
+The principal's clearance, compartments and citizenships come from the `EntityResolver` (the
+user's entity attributes), the resource's from the slice. `Auth.ReadScope.compile` turns the same
+policies into a list filter when the binding declares the array columns as
+`{ array: "Text" }` (or another element kind): a containment between a principal's known set and a
+row's array compiles to an `ArrayOp` (`containsAll`, `containsAny`, or `within`, the row's elements
+a subset of a known set), and `contains(lit([...]), resource.x)` over a scalar column compiles to
+equality with one of the values. `readScopeWhere` in `./sql` renders it for PostgreSQL (`jsonb`
+`@>`, which a GIN index on the column serves) and SQLite (`json_each`), and effect-auth-drizzle's
+`ReadScopeFilter.readScopeFilter` for PostgreSQL, SQLite and MySQL (`JSON_CONTAINS`,
+`JSON_OVERLAPS`). An array column holds a JSON array. A containment between two row values, or
+equality on an array column, does not compile: `compile` answers `Inexact` rather than guess.

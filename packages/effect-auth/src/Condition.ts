@@ -90,6 +90,26 @@ export interface Contains {
   readonly value: Operand;
 }
 /**
+ * Set containment (Cedar's `containsAll`): `collection` and `values` must
+ * both evaluate to arrays; true when every element of `values` is in
+ * `collection`. An empty `values` is contained in any array.
+ */
+export interface ContainsAll {
+  readonly _tag: "ContainsAll";
+  readonly collection: Operand;
+  readonly values: Operand;
+}
+/**
+ * Set overlap (Cedar's `containsAny`): `collection` and `values` must both
+ * evaluate to arrays; true when some element of `values` is in `collection`.
+ * An empty `values` overlaps nothing.
+ */
+export interface ContainsAny {
+  readonly _tag: "ContainsAny";
+  readonly collection: Operand;
+  readonly values: Operand;
+}
+/**
  * Hierarchy membership: both operands must evaluate to entity values (or be
  * `SlotRef`s); true when the left entity is the right entity or a
  * transitive descendant in the slice (reflexive, like Cedar's `in`).
@@ -109,7 +129,17 @@ export interface Has {
 /**
  * A serializable boolean expression over the request: the condition language of declarative policies, evaluated purely and totally.
  */
-export type Condition = And | Or | Not | Eq | Compare | Contains | In | Has;
+export type Condition =
+  | And
+  | Or
+  | Not
+  | Eq
+  | Compare
+  | Contains
+  | ContainsAll
+  | ContainsAny
+  | In
+  | Has;
 
 const ConditionNode: Schema.Codec<Condition> = Schema.Union([
   Schema.TaggedStruct("And", {
@@ -128,6 +158,8 @@ const ConditionNode: Schema.Codec<Condition> = Schema.Union([
     right: Operand,
   }),
   Schema.TaggedStruct("Contains", { collection: Operand, value: Operand }),
+  Schema.TaggedStruct("ContainsAll", { collection: Operand, values: Operand }),
+  Schema.TaggedStruct("ContainsAny", { collection: Operand, values: Operand }),
   Schema.TaggedStruct("In", { left: Operand, right: Operand }),
   Schema.TaggedStruct("Has", {
     of: RequestSlot,
@@ -258,6 +290,26 @@ export const contains = (collection: Operand, value: Operand): Contains => ({
   collection,
   value,
 });
+/**
+ * Condition that holds when the array `collection` contains every element of
+ * the array `values` (see {@link ContainsAll}): "the principal holds every
+ * compartment on the resource" is
+ * `containsAll(attr("principal", "compartments"), attr("resource", "compartments"))`.
+ */
+export const containsAll = (collection: Operand, values: Operand): ContainsAll => ({
+  _tag: "ContainsAll",
+  collection,
+  values,
+});
+/**
+ * Condition that holds when the array `collection` contains some element of
+ * the array `values` (see {@link ContainsAny}).
+ */
+export const containsAny = (collection: Operand, values: Operand): ContainsAny => ({
+  _tag: "ContainsAny",
+  collection,
+  values,
+});
 /** Hierarchy membership condition (see {@link In}). */
 export const isIn = (left: Operand, right: Operand): In => ({ _tag: "In", left, right });
 /** Condition that holds when the request slot has the attribute at `path`; never errors. */
@@ -357,6 +409,33 @@ export const evaluateOperand = (
     Attr: (ref) => resolvePath(slotRoot(slice, request, ref.of), ref.path, describeOperand(ref)),
   });
 
+const isValueArray = (
+  value: Entity.AttributeValue,
+): value is ReadonlyArray<Entity.AttributeValue> => Array.isArray(value);
+
+/** Both operands of a set operator as arrays, then `test` over them. */
+const evaluateSets = (
+  slice: Entity.EntitySlice,
+  request: ConditionRequest,
+  containment: ContainsAll | ContainsAny,
+  name: string,
+  test: (
+    collection: ReadonlyArray<Entity.AttributeValue>,
+    values: ReadonlyArray<Entity.AttributeValue>,
+  ) => boolean,
+): EvalResult<boolean> => {
+  const collection = evaluateOperand(slice, request, containment.collection);
+  if (!collection.ok) return collection;
+  const values = evaluateOperand(slice, request, containment.values);
+  if (!values.ok) return values;
+  if (!isValueArray(collection.value) || !isValueArray(values.value)) {
+    return err(
+      `${name} requires two arrays (got ${typeName(collection.value)} and ${typeName(values.value)})`,
+    );
+  }
+  return ok(test(collection.value, values.value));
+};
+
 /**
  * Evaluate a condition over a slice and request. Pure and total: the result
  * is a boolean or a {@link ConditionError}, never an exception.
@@ -420,6 +499,18 @@ export const evaluate = (
       }
       return ok(collection.value.some((item) => Entity.attributeValueEquals(item, value.value)));
     },
+    ContainsAll: (containment) =>
+      evaluateSets(slice, request, containment, "containsAll", (collection, values) =>
+        values.every((wanted) =>
+          collection.some((held) => Entity.attributeValueEquals(held, wanted)),
+        ),
+      ),
+    ContainsAny: (containment) =>
+      evaluateSets(slice, request, containment, "containsAny", (collection, values) =>
+        values.some((wanted) =>
+          collection.some((held) => Entity.attributeValueEquals(held, wanted)),
+        ),
+      ),
     In: (inCondition): EvalResult<boolean> => {
       const left = evaluateOperand(slice, request, inCondition.left);
       if (!left.ok) return left;
