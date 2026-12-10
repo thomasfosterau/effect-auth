@@ -27,6 +27,11 @@ import {
   DeviceAuthorizationStore,
   type DeviceDecision,
 } from "../DeviceAuthorization.ts";
+import {
+  type Approval,
+  type DualAuthorizationRequest,
+  DualAuthorizationStore,
+} from "../DualAuthorization.ts";
 import { type EmailVerification, EmailVerificationStore } from "../email/EmailVerification.ts";
 import { type EmailOtpPurpose, type EmailOtpRecord, EmailOtpStore } from "../email/EmailOtp.ts";
 import { type PhoneOtpPurpose, type PhoneOtpRecord, PhoneOtpStore } from "../PhoneOtp.ts";
@@ -4324,6 +4329,275 @@ export const auditStoreConformance = <E = never, R = never>(
             second,
           ]);
           yield* expectEqual("one page", yield* store.checkpoints(sequence - 1, 1), [first]);
+        }),
+    },
+  ]);
+
+// ---------------------------------------------------------------------------
+// DualAuthorizationStore
+// ---------------------------------------------------------------------------
+
+const dualLifetime = 60 * 60 * 1000;
+
+const makeHeldRequest = (): DualAuthorizationRequest => ({
+  id: uuid(),
+  action: { type: "Action", id: "wire-transfer" },
+  resource: { type: "Account", id: uuid() },
+  context: { amount: 1_000_000, currency: "AUD", tags: ["urgent"], memo: { note: "q4" } },
+  requester: { type: "User", id: uuid() },
+  createdAt: at().getTime(),
+  expiresAt: at(dualLifetime).getTime(),
+  status: "pending",
+  approvals: [],
+});
+
+const writtenHeldRequest = Effect.fn(function* (
+  request: DualAuthorizationRequest = makeHeldRequest(),
+) {
+  const store = yield* DualAuthorizationStore;
+  return yield* store.create(request);
+});
+
+const approvalBy = (offset = 1000, authenticatedAt?: number): Approval => ({
+  approver: { type: "User", id: uuid() },
+  approvedAt: at(offset).getTime(),
+  authenticationMethods: ["passkey"],
+  ...(authenticatedAt !== undefined && { authenticatedAt }),
+});
+
+/** How many callers race one `addApproval` or `settle`. */
+const dualRacers = 8;
+
+/**
+ * The `DualAuthorizationStore` contract `DualAuthorizationService` relies on:
+ * a request reads back whole (context and approvals included); `addApproval`
+ * adds one approval per approver to a pending, unexpired request, so of
+ * concurrent approvals by one approver exactly one lands and every distinct
+ * approver's does; `settle` moves a pending, unexpired request to its final
+ * status once, so of concurrent settlements exactly one lands and nothing is
+ * approved after; `listPending` lists only pending, unexpired requests,
+ * oldest first.
+ *
+ * @since 0.13.0
+ * @category suites
+ */
+export const dualAuthorizationStoreConformance = <E = never, R = never>(
+  options?: ConformanceOptions<E, R>,
+): ConformanceSuite<E, R | DualAuthorizationStore> =>
+  suite<E, R, DualAuthorizationStore>("DualAuthorizationStore", options, [
+    {
+      name: "a request reads back whole, and an unknown id is null",
+      run: () =>
+        Effect.gen(function* () {
+          const store = yield* DualAuthorizationStore;
+          const request = makeHeldRequest();
+          yield* expectEqual("create", yield* store.create(request), request);
+          yield* expectEqual("get", yield* store.get(request.id), request);
+          yield* expectEqual("get of an unknown id", yield* store.get(uuid()), null);
+        }),
+    },
+    {
+      name: "addApproval adds one approval per approver to a pending request, in order",
+      run: () =>
+        Effect.gen(function* () {
+          const store = yield* DualAuthorizationStore;
+          const request = yield* writtenHeldRequest();
+          const first = approvalBy(1000, at(500).getTime());
+          const second = approvalBy(2000);
+          const once = { ...request, approvals: [first] };
+          yield* expectEqual(
+            "the first approval",
+            yield* store.addApproval(request.id, first, at(1000).getTime()),
+            once,
+          );
+          yield* expectEqual(
+            "the same approver again",
+            yield* store.addApproval(
+              request.id,
+              { ...first, approvedAt: at(1500).getTime() },
+              at(1500).getTime(),
+            ),
+            null,
+          );
+          const twice = { ...request, approvals: [first, second] };
+          yield* expectEqual(
+            "a second approver",
+            yield* store.addApproval(request.id, second, at(2000).getTime()),
+            twice,
+          );
+          yield* expectEqual("the stored request", yield* store.get(request.id), twice);
+          yield* expectEqual(
+            "addApproval of an unknown id",
+            yield* store.addApproval(uuid(), approvalBy(), at().getTime()),
+            null,
+          );
+        }),
+    },
+    {
+      name: "addApproval and settle refuse an expired request and change nothing",
+      run: () =>
+        Effect.gen(function* () {
+          const store = yield* DualAuthorizationStore;
+          const request = yield* writtenHeldRequest();
+          const late = at(dualLifetime + 1).getTime();
+          yield* expectEqual(
+            "addApproval after expiry",
+            yield* store.addApproval(request.id, approvalBy(), late),
+            null,
+          );
+          yield* expectEqual(
+            "settle after expiry",
+            yield* store.settle(
+              request.id,
+              { status: "executed", decidedBy: request.requester, decidedAt: late },
+              late,
+            ),
+            null,
+          );
+          yield* expectEqual("the expired request", yield* store.get(request.id), request);
+          const edge = at(dualLifetime).getTime();
+          const approval = approvalBy(dualLifetime);
+          yield* expectEqual(
+            "addApproval at the instant of expiry",
+            yield* store.addApproval(request.id, approval, edge),
+            { ...request, approvals: [approval] },
+          );
+        }),
+    },
+    {
+      name: "settle moves a pending request to its final status once, and nothing is approved after",
+      run: () =>
+        Effect.gen(function* () {
+          const store = yield* DualAuthorizationStore;
+          const request = yield* writtenHeldRequest();
+          const decider = { type: "User", id: uuid() };
+          const rejected = {
+            ...request,
+            status: "rejected" as const,
+            decidedBy: decider,
+            decidedAt: at(3000).getTime(),
+            reason: "not this quarter",
+          };
+          yield* expectEqual(
+            "settle",
+            yield* store.settle(
+              request.id,
+              {
+                status: "rejected",
+                decidedBy: decider,
+                decidedAt: at(3000).getTime(),
+                reason: "not this quarter",
+              },
+              at(3000).getTime(),
+            ),
+            rejected,
+          );
+          yield* expectEqual(
+            "a second settle",
+            yield* store.settle(
+              request.id,
+              { status: "executed", decidedBy: request.requester, decidedAt: at(4000).getTime() },
+              at(4000).getTime(),
+            ),
+            null,
+          );
+          yield* expectEqual(
+            "addApproval after settling",
+            yield* store.addApproval(request.id, approvalBy(), at(4000).getTime()),
+            null,
+          );
+          yield* expectEqual("the settled request", yield* store.get(request.id), rejected);
+        }),
+    },
+    {
+      name: "of concurrent settles of one request exactly one lands",
+      run: () =>
+        Effect.gen(function* () {
+          const store = yield* DualAuthorizationStore;
+          const request = yield* writtenHeldRequest();
+          const results = yield* Effect.all(
+            Arr.makeBy(dualRacers, (i) =>
+              store.settle(
+                request.id,
+                {
+                  status: i % 2 === 0 ? "executed" : "rejected",
+                  decidedBy: { type: "User", id: `racer-${i}` },
+                  decidedAt: at(1000).getTime(),
+                },
+                at(1000).getTime(),
+              ),
+            ),
+            { concurrency: "unbounded" },
+          );
+          const winners = Arr.getSomes(results);
+          yield* expectEqual("settles that landed", winners.length, 1);
+          yield* expectEqual("the stored request", yield* store.get(request.id), winners[0]);
+        }),
+    },
+    {
+      name: "of concurrent approvals by one approver one lands, and every distinct approver's does",
+      run: () =>
+        Effect.gen(function* () {
+          const store = yield* DualAuthorizationStore;
+          const request = yield* writtenHeldRequest();
+          const same = approvalBy();
+          const repeated = yield* Effect.all(
+            Arr.makeBy(dualRacers, () => store.addApproval(request.id, same, at(1000).getTime())),
+            { concurrency: "unbounded" },
+          );
+          yield* expectEqual("repeated approvals that landed", Arr.getSomes(repeated).length, 1);
+          const distinct = Arr.makeBy(dualRacers, (i) => approvalBy(2000 + i));
+          yield* Effect.all(
+            Arr.map(distinct, (approval) =>
+              store.addApproval(request.id, approval, at(3000).getTime()),
+            ),
+            { concurrency: "unbounded" },
+          );
+          const stored = yield* store.get(request.id);
+          yield* expectEqual(
+            "approvals stored",
+            Option.map(stored, (found) => found.approvals.length),
+            dualRacers + 1,
+          );
+        }),
+    },
+    {
+      name: "listPending lists only pending, unexpired requests, oldest first",
+      run: () =>
+        Effect.gen(function* () {
+          const store = yield* DualAuthorizationStore;
+          const base = at(10 * dualLifetime).getTime();
+          const older = yield* writtenHeldRequest({
+            ...makeHeldRequest(),
+            createdAt: base,
+            expiresAt: base + dualLifetime,
+          });
+          const newer = yield* writtenHeldRequest({
+            ...makeHeldRequest(),
+            createdAt: base + 1,
+            expiresAt: base + dualLifetime,
+          });
+          const settledOne = yield* writtenHeldRequest({
+            ...makeHeldRequest(),
+            createdAt: base,
+            expiresAt: base + dualLifetime,
+          });
+          yield* store.settle(
+            settledOne.id,
+            { status: "cancelled", decidedBy: settledOne.requester, decidedAt: base },
+            base,
+          );
+          yield* writtenHeldRequest({
+            ...makeHeldRequest(),
+            createdAt: base - dualLifetime,
+            expiresAt: base,
+          });
+          const ids = Arr.map(yield* store.listPending(base + 1), (request) => request.id);
+          yield* expectEqual(
+            "listed",
+            Arr.filter(ids, (id) => id === older.id || id === newer.id || id === settledOne.id),
+            [older.id, newer.id],
+          );
         }),
     },
   ]);

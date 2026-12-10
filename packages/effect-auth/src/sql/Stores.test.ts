@@ -137,7 +137,11 @@ const sqlClientLayer = (): Layer.Layer<SqlClient.SqlClient> =>
 // ---------------------------------------------------------------------------
 
 /** Every store layer, with the domain claims store `layer` leaves out. */
-const storesLayer = Layer.merge(layer, Sql.OrganizationDomainStoreLayer);
+const storesLayer = Layer.mergeAll(
+  layer,
+  Sql.OrganizationDomainStoreLayer,
+  Sql.DualAuthorizationStoreLayer,
+);
 
 /** Services a store test may need from the context, beyond the store layers. */
 type StoreServices = Layer.Success<typeof storesLayer> | SqlClient.SqlClient;
@@ -365,6 +369,8 @@ const storeContract = (engine: StoreEngine): void => {
         "auth_api_keys",
         "auth_audit_checkpoints",
         "auth_audit_records",
+        "auth_dual_authorization_approvals",
+        "auth_dual_authorizations",
         "auth_email_otp_failures",
         "auth_email_otps",
         "auth_email_verifications",
@@ -2353,6 +2359,7 @@ const storeContract = (engine: StoreEngine): void => {
       // Organizations and domain claims, the tables row-level security reads.
       Testing.organizationStoreConformance({ seedUser }),
       Testing.organizationDomainStoreConformance(),
+      Testing.dualAuthorizationStoreConformance(),
       Testing.tokenBucketStoreConformance(),
       Testing.auditStoreConformance(),
     ];

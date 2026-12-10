@@ -10,10 +10,12 @@ import * as R from "effect/Record";
 import type * as Types from "./Types.ts";
 import {
   CREDENTIAL_CLASS_ATTRIBUTE,
+  DPOP_JKT_ATTRIBUTE,
   IMPERSONATED_BY_ATTRIBUTE,
   IMPERSONATOR_SESSION_ATTRIBUTE,
   SESSION_ISSUANCE_ATTRIBUTES,
 } from "./Types.ts";
+import { PresentedDpopKey, requirePresentedKey } from "./SessionBinding.ts";
 import * as Errors from "./Errors.ts";
 import { Hooks, type HookError, notifyAfter } from "./Hooks.ts";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
@@ -191,7 +193,12 @@ export const make = (
             const rawToken = yield* generateSessionId();
             const nowUtc = yield* DateTime.now;
             const now = DateTime.toDateUtc(nowUtc);
-            const attributes = args.attributes ?? {};
+            // A request that proved a DPoP key binds what it is issued to it.
+            const presentedKey = yield* PresentedDpopKey;
+            const attributes = Option.match(presentedKey, {
+              onNone: () => args.attributes ?? {},
+              onSome: (key) => ({ ...args.attributes, [DPOP_JKT_ATTRIBUTE]: key.thumbprint }),
+            });
             const expiresAt = DateTime.toDateUtc(
               DateTime.mapEpochMillis(nowUtc, (millis) =>
                 capAt(
@@ -235,6 +242,8 @@ export const make = (
             });
           }
           const session = foundSession.value;
+          // A DPoP-bound session answers only a proof by its key.
+          yield* requirePresentedKey(session);
 
           // Check if session is expired
           const nowUtc = yield* DateTime.now;
