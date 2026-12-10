@@ -132,6 +132,7 @@ import {
   type OidcClient,
   type OidcClientMetadata,
   type OidcProviderError,
+  type OidcTokenError,
   type OidcRegistrationError,
   type RegisterOidcClientInput,
   type UpdateOidcClientInput,
@@ -667,6 +668,38 @@ const tokenClientCredentials = (
     : tokenError("invalid_client", "Malformed client credentials");
 };
 
+/**
+ * The client authentication of a token or revocation request: its
+ * credentials ({@link tokenClientCredentials}) and any RFC 7523 §2.2
+ * assertion, keyed as the OIDC service takes them.
+ */
+const oidcClientAuthentication = (
+  authorization: string | undefined,
+  body: {
+    readonly client_id?: string | undefined;
+    readonly client_secret?: string | undefined;
+    readonly client_assertion_type?: string | undefined;
+    readonly client_assertion?: string | undefined;
+  },
+) =>
+  Effect.map(tokenClientCredentials(authorization, body), ({ clientId, clientSecret }) => ({
+    ...(clientId !== undefined && { clientId }),
+    ...(clientSecret !== undefined && { clientSecret }),
+    ...(body.client_assertion_type !== undefined && {
+      clientAssertionType: body.client_assertion_type,
+    }),
+    ...(body.client_assertion !== undefined && { clientAssertion: body.client_assertion }),
+  }));
+
+/** A token or revocation endpoint's failures, as the RFC tier answers them. */
+const answerTokenErrors = <A, R>(effect: Effect.Effect<A, OidcTokenError | AuthError, R>) =>
+  effect.pipe(
+    Effect.catchTags({
+      OidcTokenError: (e) => tokenError(e.error, e.description),
+      AuthError: (e) => internalServerError(e),
+    }),
+  );
+
 /** Resolve the JWT service, or fail with 404. */
 const resolveJwt = resolveOptional(JwtService, "JWT is not enabled");
 
@@ -904,6 +937,8 @@ const encodeOidcRegistration = (
     c.tokenEndpointAuthMethod ??
     (c.clientSecretHash === undefined ? "none" : "client_secret_basic"),
   scope: c.scope ?? "",
+  ...(c.jwks !== undefined && { jwks: c.jwks }),
+  ...(c.jwksUri !== undefined && { jwks_uri: c.jwksUri }),
   registration_client_uri: `${registrationEndpoint}/${c.clientId}`,
 });
 
@@ -1005,6 +1040,8 @@ const registrationMetadata = (payload: S.OidcRegistrationPayload): OidcClientMet
   ...(payload.response_types !== undefined && { responseTypes: payload.response_types }),
   ...(payload.client_name !== undefined && { clientName: payload.client_name }),
   ...(payload.scope !== undefined && { scope: payload.scope }),
+  ...(payload.jwks !== undefined && { jwks: payload.jwks }),
+  ...(payload.jwks_uri !== undefined && { jwksUri: payload.jwks_uri }),
 });
 
 /**
@@ -5038,10 +5075,7 @@ export const authGroupLayer = (
           const oidc = yield* resolveOidcProvider;
           // RFC 6749 §5.1: a token response is `no-store`.
           yield* noStore;
-          const { clientId, clientSecret } = yield* tokenClientCredentials(
-            request.headers["authorization"],
-            payload,
-          );
+          const client = yield* oidcClientAuthentication(request.headers["authorization"], payload);
           const result = yield* oidc.service
             .token({
               grantType: payload.grant_type,
@@ -5056,15 +5090,9 @@ export const authGroupLayer = (
                 refreshToken: payload.refresh_token,
               }),
               ...(payload.scope !== undefined && { scope: payload.scope }),
-              ...(clientId !== undefined && { clientId }),
-              ...(clientSecret !== undefined && { clientSecret }),
+              ...client,
             })
-            .pipe(
-              Effect.catchTags({
-                OidcTokenError: (e) => tokenError(e.error, e.description),
-                AuthError: (e) => internalServerError(e),
-              }),
-            );
+            .pipe(answerTokenErrors);
           return {
             access_token: result.accessToken,
             token_type: result.tokenType,
@@ -5079,25 +5107,16 @@ export const authGroupLayer = (
         Effect.gen(function* () {
           const oidc = yield* resolveOidcProvider;
           yield* noStore;
-          const { clientId, clientSecret } = yield* tokenClientCredentials(
-            request.headers["authorization"],
-            payload,
-          );
+          const client = yield* oidcClientAuthentication(request.headers["authorization"], payload);
           yield* oidc.service
             .revoke({
               token: payload.token,
               ...(payload.token_type_hint !== undefined && {
                 tokenTypeHint: payload.token_type_hint,
               }),
-              ...(clientId !== undefined && { clientId }),
-              ...(clientSecret !== undefined && { clientSecret }),
+              ...client,
             })
-            .pipe(
-              Effect.catchTags({
-                OidcTokenError: (e) => tokenError(e.error, e.description),
-                AuthError: (e) => internalServerError(e),
-              }),
-            );
+            .pipe(answerTokenErrors);
         }),
       )
       .handle("oidcUserInfo", ({ request }) =>
