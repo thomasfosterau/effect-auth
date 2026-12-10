@@ -9,12 +9,15 @@
 import { drizzle } from "drizzle-orm/mysql-proxy";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { TestClock } from "effect/testing";
 import { describe, expect, it } from "vite-plus/test";
 import * as Auth from "@thomasfosterau/effect-auth";
 import * as ApiKeyStore from "./ApiKeyStore.ts";
+import * as AuditStore from "./AuditStore.ts";
 import { databaseLayer } from "./Database.ts";
 import * as DeviceAuthorizationStore from "./DeviceAuthorizationStore.ts";
 import { tables } from "./MySqlSchema.ts";
@@ -314,5 +317,66 @@ describe("MySQL / UserServiceStore updateAttributes", () => {
       "select `id`, `name`, `image`, `attributes`, `created_at`, `updated_at` from `effect_auth_users` where `effect_auth_users`.`id` = ? limit ?",
     ]);
     expect(proxy.sent[1]?.params[0]).toBe('{"team":"core","banned":true}');
+  });
+});
+
+/** What mysql2 rejects an insert of a taken key with, as far as the store cares. */
+class DuplicateEntry extends Schema.TaggedError<DuplicateEntry>()("DuplicateEntry", {}) {}
+
+/** A server whose insert fails as a duplicate key, and whose `SELECT` answers `rows`. */
+const duplicate = (rows: ReadonlyArray<ReadonlyArray<unknown>>) => {
+  const sent: Array<string> = [];
+  const db = drizzle(async (sql, _params, method) => {
+    sent.push(sql);
+    if (sql.startsWith("insert")) throw new DuplicateEntry();
+    return method === "all" ? { rows: rows.map((row) => [...row]) } : { rows: [] };
+  }, mysqlProxyConfig);
+  return { db, sent };
+};
+
+describe("MySQL / AuditStore", () => {
+  const record: Auth.AuditLog.AuditRecord = {
+    sequence: 7,
+    occurredAt: 1_900_000_000_000,
+    event: "authn_login_success",
+    level: "info",
+    fields: { userId: "u-1" },
+    previousDigest: "a".repeat(64),
+    digest: "b".repeat(64),
+  };
+
+  const append = (db: Parameters<typeof databaseLayer>[0]) =>
+    Effect.runPromiseExit(
+      Auth.AuditLog.AuditStore.use((store) => store.append(record)).pipe(
+        Effect.provide(AuditStore.layer(tables).pipe(Layer.provide(databaseLayer(db)))),
+      ),
+    );
+
+  it("appends with a plain insert, then reads its sequence back only when it fails", async () => {
+    const written = recording([]);
+    expect(await append(written.db)).toEqual(Exit.succeed(true));
+    expect(written.sent.map((statement) => statement.sql)).toEqual([
+      "insert into `effect_auth_audit_records` (`sequence`, `occurred_at`, `event`, `level`, `fields`, `previous_digest`, `digest`) values (?, ?, ?, ?, ?, ?, ?)",
+    ]);
+
+    const taken = duplicate([[7]]);
+    expect(await append(taken.db)).toEqual(Exit.succeed(false));
+    expect(taken.sent[1]).toBe(
+      "select `sequence` from `effect_auth_audit_records` where `effect_auth_audit_records`.`sequence` = ? limit ?",
+    );
+
+    expect(Exit.isFailure(await append(duplicate([]).db))).toBe(true);
+  });
+
+  it("pages records in sequence order", async () => {
+    const proxy = recording([]);
+    await Effect.runPromise(
+      Auth.AuditLog.AuditStore.use((store) => store.records(10, 500)).pipe(
+        Effect.provide(AuditStore.layer(tables).pipe(Layer.provide(databaseLayer(proxy.db)))),
+      ),
+    );
+    expect(proxy.sent.map((statement) => statement.sql)).toEqual([
+      "select `sequence`, `occurred_at`, `event`, `level`, `fields`, `previous_digest`, `digest` from `effect_auth_audit_records` where `effect_auth_audit_records`.`sequence` > ? order by `effect_auth_audit_records`.`sequence` asc limit ?",
+    ]);
   });
 });

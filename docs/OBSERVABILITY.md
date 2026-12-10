@@ -230,7 +230,10 @@ hash chain over an `AuditStore`.
   a failed append then dies, which fails the check.
 
 `./sql` stores the chain in `auth_audit_records` and `auth_audit_checkpoints`
-(`AuditStoreLayer`, in `layer`), and only ever inserts and selects there.
+(`AuditStoreLayer`, in `layer`), and effect-auth-drizzle in
+`effect_auth_audit_records` and `effect_auth_audit_checkpoints`
+(`AuditStore.layer(tables)`, on PostgreSQL, SQLite and MySQL); both only ever
+insert and select there.
 Make the tables append-only in the database too, so a compromised application
 cannot rewrite them:
 

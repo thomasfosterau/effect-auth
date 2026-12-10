@@ -42,6 +42,10 @@
       "types": "./dist/ApiKeyStore.d.ts",
       "import": "./dist/ApiKeyStore.js"
     },
+    "./AuditStore": {
+      "types": "./dist/AuditStore.d.ts",
+      "import": "./dist/AuditStore.js"
+    },
     "./Columns": {
       "types": "./dist/Columns.d.ts",
       "import": "./dist/Columns.js"

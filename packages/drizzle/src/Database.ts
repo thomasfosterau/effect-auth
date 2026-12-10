@@ -78,7 +78,12 @@ export type DrizzleRows<TTable extends Table> = Array<InferSelectModel<TTable>>;
  */
 export interface DrizzleRowSelectFiltered<out TRow> extends DrizzleExecutable<Array<TRow>> {
   limit(limit: number): DrizzleExecutable<Array<TRow>>;
-  orderBy(...columns: Array<SQLWrapper>): DrizzleExecutable<Array<TRow>>;
+  orderBy(...columns: Array<SQLWrapper>): DrizzleRowSelectOrdered<TRow>;
+}
+
+/** A `SELECT` yielding `TRow`s, ordered: it can still be cut by `limit`. */
+export interface DrizzleRowSelectOrdered<out TRow> extends DrizzleExecutable<Array<TRow>> {
+  limit(limit: number): DrizzleExecutable<Array<TRow>>;
 }
 
 /** A `SELECT` yielding `TRow`s, before any `WHERE`. */
@@ -148,6 +153,8 @@ export interface DrizzleConflictUpdate extends DrizzleExecutable<unknown> {
  * so both are optional here and the rate-limit store picks whichever it finds.
  */
 export interface DrizzleInsertValues extends DrizzleExecutable<unknown> {
+  /** PostgreSQL and SQLite: write nothing when the row's key is taken. */
+  onConflictDoNothing?(): DrizzleExecutable<unknown>;
   onConflictDoUpdate?(config: {
     readonly target: Column;
     readonly set: DrizzleUpsertSet;

@@ -52,6 +52,8 @@ const names: TableNames = {
   organizationRoles: "app_organization_roles",
   organizationDomains: "app_organization_domains",
   deviceAuthorizations: "app_device_authorizations",
+  auditRecords: "app_audit_records",
+  auditCheckpoints: "app_audit_checkpoints",
 };
 const customTables = defineTables(names);
 
@@ -196,6 +198,8 @@ describe("Schema", () => {
 
     expect(result.present).toEqual([
       "app_api_keys",
+      "app_audit_checkpoints",
+      "app_audit_records",
       "app_device_authorizations",
       "app_identifiers",
       "app_organization_domains",
@@ -217,7 +221,7 @@ describe("Schema", () => {
 
   it("emits DDL matching the requested table names", () => {
     const statements = migrationStatements();
-    expect(statements).toHaveLength(34);
+    expect(statements).toHaveLength(36);
     expect(statements[0]).toContain("CREATE TABLE IF NOT EXISTS effect_auth_users");
     expect(statements[1]).toContain("CREATE TABLE IF NOT EXISTS effect_auth_sessions");
     expect(statements[3]).toContain("CREATE TABLE IF NOT EXISTS effect_auth_identifiers");
