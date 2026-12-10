@@ -133,6 +133,7 @@ import {
   type OidcClientMetadata,
   type OidcProviderError,
   type OidcTokenError,
+  type OidcTokenPresentation,
   type OidcRegistrationError,
   type RegisterOidcClientInput,
   type UpdateOidcClientInput,
@@ -691,6 +692,44 @@ const oidcClientAuthentication = (
     ...(body.client_assertion !== undefined && { clientAssertion: body.client_assertion }),
   }));
 
+/**
+ * A token request's RFC 9449 `DPoP` header. Several headers (joined with a
+ * comma, which no compact JWS holds) are refused, as §4.3 requires.
+ */
+const dpopProofHeader = (request: HttpServerRequest.HttpServerRequest) => {
+  const proof = request.headers["dpop"];
+  if (proof === undefined) return Effect.succeed({});
+  return proof.includes(",")
+    ? tokenError("invalid_dpop_proof", "Exactly one DPoP header is allowed")
+    : Effect.succeed({ dpopProof: proof });
+};
+
+/**
+ * The access token a resource request presents and how (RFC 6750 `Bearer`,
+ * RFC 9449 `DPoP` with its proof), or `None` without one. The scheme is
+ * matched without regard to case (RFC 9110 §11.1).
+ */
+const presentedAccessToken = (
+  request: HttpServerRequest.HttpServerRequest,
+): Option.Option<{ readonly token: string; readonly presentation: OidcTokenPresentation }> => {
+  const auth = request.headers["authorization"];
+  const space = auth?.indexOf(" ") ?? -1;
+  if (auth === undefined || space < 0) return Option.none();
+  const scheme = auth.slice(0, space).toLowerCase();
+  const token = auth.slice(space + 1);
+  if (token === "") return Option.none();
+  if (scheme === "bearer") return Option.some({ token, presentation: { scheme: "Bearer" } });
+  if (scheme !== "dpop") return Option.none();
+  const proof = request.headers["dpop"];
+  return Option.some({
+    token,
+    presentation: {
+      scheme: "DPoP",
+      ...(proof !== undefined && !proof.includes(",") && { dpopProof: proof }),
+    },
+  });
+};
+
 /** A token or revocation endpoint's failures, as the RFC tier answers them. */
 const answerTokenErrors = <A, R>(effect: Effect.Effect<A, OidcTokenError | AuthError, R>) =>
   effect.pipe(
@@ -939,6 +978,7 @@ const encodeOidcRegistration = (
   scope: c.scope ?? "",
   ...(c.jwks !== undefined && { jwks: c.jwks }),
   ...(c.jwksUri !== undefined && { jwks_uri: c.jwksUri }),
+  ...(c.dpopBoundAccessTokens === true && { dpop_bound_access_tokens: true }),
   registration_client_uri: `${registrationEndpoint}/${c.clientId}`,
 });
 
@@ -1042,6 +1082,9 @@ const registrationMetadata = (payload: S.OidcRegistrationPayload): OidcClientMet
   ...(payload.scope !== undefined && { scope: payload.scope }),
   ...(payload.jwks !== undefined && { jwks: payload.jwks }),
   ...(payload.jwks_uri !== undefined && { jwksUri: payload.jwks_uri }),
+  ...(payload.dpop_bound_access_tokens !== undefined && {
+    dpopBoundAccessTokens: payload.dpop_bound_access_tokens,
+  }),
 });
 
 /**
@@ -5076,6 +5119,7 @@ export const authGroupLayer = (
           // RFC 6749 §5.1: a token response is `no-store`.
           yield* noStore;
           const client = yield* oidcClientAuthentication(request.headers["authorization"], payload);
+          const dpop = yield* dpopProofHeader(request);
           const result = yield* oidc.service
             .token({
               grantType: payload.grant_type,
@@ -5091,6 +5135,7 @@ export const authGroupLayer = (
               }),
               ...(payload.scope !== undefined && { scope: payload.scope }),
               ...client,
+              ...dpop,
             })
             .pipe(answerTokenErrors);
           return {
@@ -5123,13 +5168,12 @@ export const authGroupLayer = (
         Effect.gen(function* () {
           const oidc = yield* resolveOidcProvider;
           yield* noStore;
-          const auth = request.headers["authorization"];
-          const token =
-            auth !== undefined && auth.startsWith("Bearer ") ? auth.slice(7) : undefined;
-          if (token === undefined) {
-            return yield* new S.Unauthorized({ message: "Missing bearer token" });
+          const presented = presentedAccessToken(request);
+          if (Option.isNone(presented)) {
+            return yield* new S.Unauthorized({ message: "Missing access token" });
           }
-          return yield* oidc.service.userinfo(token).pipe(
+          const { token, presentation } = presented.value;
+          return yield* oidc.service.userinfo(token, presentation).pipe(
             Effect.catchTags({
               OidcProviderError: (e) => Effect.fail(new S.Unauthorized({ message: e.message })),
               AuthError: (e) => internalServerError(e),

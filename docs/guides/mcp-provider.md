@@ -204,6 +204,25 @@ client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer
 
 The assertion's `iss` and `sub` are the `client_id`, its `aud` names the issuer or the endpoint, `exp` is at most five minutes away, and `jti` is required: each assertion is accepted once, and a replay is `invalid_client`. Discovery advertises `private_key_jwt` and `token_endpoint_auth_signing_alg_values_supported` only while the store is provided. A `private_key_jwt` client that sends a secret, or nothing, is refused; it never passes as a public client.
 
+### Binding tokens to a key (DPoP)
+
+The same `OidcJwtReplayStore` turns on DPoP (RFC 9449), which makes a stolen access token useless without the client's private key. A client sends a proof, a JWT signed with a key of its own and carrying that public key, in a `DPoP` header:
+
+```http
+POST /oauth2/token
+DPoP: <a dpop+jwt with htm "POST", htu the token endpoint, iat, jti>
+```
+
+The token response then says `"token_type": "DPoP"`, and the access token works only with a fresh proof by the same key (`htm` `GET`, `htu` the userinfo endpoint, `ath` the token's SHA-256, base64url):
+
+```http
+GET /oauth2/userinfo
+Authorization: DPoP <access token>
+DPoP: <proof>
+```
+
+A bound token sent as `Bearer` is refused, and so is an unbound one sent as `DPoP`. A public client's refresh token is bound too, and is refused with another key before it is rotated, so whoever holds the token without the key cannot revoke its family; a confidential client's refresh token stays unbound, its client authentication being the binding. Proofs are signed with ES256, RS256 or EdDSA, must be at most five minutes old, and are each accepted once. A client registered with `dpop_bound_access_tokens: true` (or a trusted client with `dpopBoundAccessTokens`) is refused any token without a proof. Discovery lists `dpop_signing_alg_values_supported` only while the store is provided; without it a proof is ignored and the tokens are bearer tokens. The `dpop_jkt` authorization parameter and server-issued proof nonces (RFC 9449 §10 and §8) are not implemented.
+
 ## 4. Guardrails
 
 Open registration means an anonymous caller can create a `client_id`. Three independent controls apply, and they compose:
@@ -250,4 +269,4 @@ Two deliberate deviations from RFC 7592 §3.1: the read response omits `client_s
 
 ## 6. Storage
 
-Dynamic registration writes through the existing `OidcClientStore` — no new store. Clients created this way carry a few extra optional fields (`registrationAccessTokenHash`, `tokenEndpointAuthMethod`, `grantTypes`, `responseTypes`, `scope`, `dynamicallyRegistered`, and `jwks` or `jwksUri` for a `private_key_jwt` client), so a custom store implementation must round-trip them for RFC 7592 and the per-client grant/scope checks to work.
+Dynamic registration writes through the existing `OidcClientStore` — no new store. Clients created this way carry a few extra optional fields (`registrationAccessTokenHash`, `tokenEndpointAuthMethod`, `grantTypes`, `responseTypes`, `scope`, `dynamicallyRegistered`, `jwks` or `jwksUri` for a `private_key_jwt` client, and `dpopBoundAccessTokens`), and a DPoP-bound token record carries `jkt`, so a custom store implementation must round-trip them for RFC 7592 and the per-client grant/scope checks to work.
