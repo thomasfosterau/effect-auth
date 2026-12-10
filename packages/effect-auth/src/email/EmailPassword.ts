@@ -6,7 +6,7 @@ import * as Layer from "effect/Layer";
 import { guardCurrentSession } from "../Impersonation.ts";
 import * as Option from "effect/Option";
 import * as Errors from "../Errors.ts";
-import { Hooks, reportAuthenticationFailure, type HookError } from "../Hooks.ts";
+import { Hooks, notifyAfter, reportAuthenticationFailure, type HookError } from "../Hooks.ts";
 import {
   IdentifierStore,
   lookupIdentifier,
@@ -986,7 +986,10 @@ export const make = (
             yield* eviction.trustedDevices.deleteByUserId(input.userId);
           }
         }
-        return yield* Effect.void;
+        return yield* notifyAfter(hooks.afterChangePassword, {
+          userId: input.userId,
+          firstPassword: Option.isNone(foundCurrentHash),
+        });
       }, reportFailure),
 
       setPassword: Effect.fn("EmailPasswordService.setPassword")(function* (
@@ -1009,7 +1012,8 @@ export const make = (
 
         const hashedPassword = yield* passwordHasher.hash(newPassword);
         yield* store.setPasswordHash(userId, hashedPassword.hash);
-        return yield* revokePendingGrants(eviction, userId);
+        yield* revokePendingGrants(eviction, userId);
+        return yield* notifyAfter(hooks.afterChangePassword, { userId, firstPassword: true });
       }),
 
       clearPassword: Effect.fn("EmailPasswordService.clearPassword")(function* (userId: string) {

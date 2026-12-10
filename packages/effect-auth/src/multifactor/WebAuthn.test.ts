@@ -9,7 +9,12 @@ import * as MutableHashMap from "effect/MutableHashMap";
 import * as Order from "effect/Order";
 import * as Result from "effect/Result";
 import * as Struct from "effect/Struct";
-import { type AuthenticateAttempt, Hooks } from "../Hooks.ts";
+import {
+  type AuthenticateAttempt,
+  Hooks,
+  makePlugin,
+  type MultiFactorChangeEvent,
+} from "../Hooks.ts";
 import { authenticateGate } from "../testing/AuthenticateGate.ts";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
@@ -1851,5 +1856,42 @@ describe("passkey sign-in runs beforeAuthenticate", () => {
     // can stop a caller guessing challenges.
     expect(refused._tag).toBe("RateLimitError");
     expect(seen).toEqual([{ method: "passkey" }]);
+  });
+});
+
+describe("WebAuthn passkey changes reach afterMultiFactorChange", () => {
+  beforeEach(() => {
+    MutableHashMap.clear(mockChallengeStore.challenges);
+    MutableHashMap.clear(mockCredentialStore.credentials);
+  });
+
+  it("reports a registered and a deleted passkey", async () => {
+    const changes: Array<MultiFactorChangeEvent> = [];
+    const spy = makePlugin({
+      afterMultiFactorChange: Hooks.tap((event) => Effect.sync(() => void changes.push(event))),
+    });
+    const { cose } = await buildKey(-7);
+    const credentialId = globalThis.crypto.getRandomValues(new Uint8Array(20));
+    const attestationObj = await attestationObject(cose, credentialId);
+
+    await Effect.runPromise(
+      Effect.provide(
+        Effect.gen(function* () {
+          const service = yield* WebAuthn.make(config);
+          const reg = yield* service.generateRegistrationChallenge(testUser);
+          const { credential } = yield* service.verifyRegistration(testUser.id, reg.challenge, {
+            credentialId,
+            attestationObject: attestationObj,
+            clientDataJSON: clientDataJSON("webauthn.create", reg.challenge),
+          });
+          yield* service.deleteCredential(testUser.id, credential.id);
+        }),
+        dependenciesWith(hooksOf(spy.pipe(Layer.provide(Hooks.Default)))),
+      ),
+    );
+    expect(changes).toEqual([
+      { userId: testUser.id, kind: "passkey", change: "added" },
+      { userId: testUser.id, kind: "passkey", change: "removed" },
+    ]);
   });
 });

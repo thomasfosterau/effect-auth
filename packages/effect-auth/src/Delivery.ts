@@ -92,7 +92,22 @@ export type DeliveryPurpose =
   | "delete-account"
   | `phone-otp:${PhoneOtpPurpose}`
   | "second-factor-otp"
+  | `security-notice:${SecurityNoticeKind}`
   | (string & Record<never, never>);
+
+/**
+ * The security notices `SecurityNoticePlugin` sends, each under the purpose
+ * `security-notice:<kind>`: a password reset or change, a second factor
+ * added, removed or regenerated, and a wrong or late second-factor code
+ * after a correct first factor.
+ *
+ * @since 0.13.0
+ */
+export type SecurityNoticeKind =
+  | "password-reset"
+  | "password-changed"
+  | "multi-factor-changed"
+  | "second-factor-failed";
 
 /** An email to deliver. `params` carries the flow's payload (token, otp, ...). */
 export interface EmailMessage {
@@ -141,6 +156,16 @@ const emailSubject = (purpose: DeliveryPurpose): string =>
     Match.when("delete-account", () => "Confirm account deletion"),
     Match.when("second-factor-otp", () => "Your verification code"),
     Match.when("existing-account", () => "Someone tried to sign up with your email address"),
+    Match.when("security-notice:password-reset", () => "Your password was reset"),
+    Match.when("security-notice:password-changed", () => "Your password was changed"),
+    Match.when(
+      "security-notice:multi-factor-changed",
+      () => "Your sign-in security settings changed",
+    ),
+    Match.when(
+      "security-notice:second-factor-failed",
+      () => "Someone entered your password, then a wrong code",
+    ),
     Match.orElse((other) =>
       other.startsWith("email-otp:") ? "Your verification code" : "Action required",
     ),
@@ -165,12 +190,44 @@ const IDENTIFIER_REMOVED_TEXT = [
   "If it wasn't you, sign in another way and change your password now, and sign out your other sessions.",
 ].join("\n\n");
 
+const SECURITY_NOTICE_ADVICE =
+  "If this was you, there is nothing to do. If it wasn't you, sign in, change your password and review your active sessions now.";
+
+/** The body of a `security-notice:<kind>` email: what happened, and what to do. */
+const securityNoticeText = (
+  purpose: DeliveryPurpose,
+  params: Readonly<Record<string, string>>,
+): string | undefined => {
+  const what = Match.value(purpose).pipe(
+    Match.when("security-notice:password-reset", () => "Your account's password was just reset."),
+    Match.when("security-notice:password-changed", () =>
+      params.firstPassword === "true"
+        ? "A password was just set on your account."
+        : "Your account's password was just changed.",
+    ),
+    Match.when(
+      "security-notice:multi-factor-changed",
+      () =>
+        `A second sign-in factor on your account was just ${params.change ?? "changed"} (${params.kind ?? "unknown"}).`,
+    ),
+    Match.when(
+      "security-notice:second-factor-failed",
+      () =>
+        "Someone signed in to your account with its password, then entered a wrong or expired verification code.",
+    ),
+    Match.orElse(() => undefined),
+  );
+  if (what === undefined) return undefined;
+  const review = params.url === undefined ? [] : [`Review your account: ${params.url}`];
+  return [what, SECURITY_NOTICE_ADVICE, ...review].join("\n\n");
+};
+
 /**
  * The built-in email renderer: a purpose-keyed subject and a plain-text body
  * carrying `params.otp`, then `params.url` (or, failing that,
  * `params.token`). The `"existing-account"` notice gets a fixed body pointing
  * at sign-in or password reset, the `"email-change-requested"` notice one
- * naming `params.newEmail`, and the `"identifier-removed"` notice a fixed one. A functional fallback for tests and first
+ * naming `params.newEmail`, the `"identifier-removed"` notice a fixed one, and each `security-notice:<kind>` a fixed one naming what changed, with `params.url` as the review link. A functional fallback for tests and first
  * runs, not a template system: applications pass their own `render`.
  */
 export const defaultEmailRender = (message: EmailMessage): RenderedEmail => {
@@ -184,6 +241,8 @@ export const defaultEmailRender = (message: EmailMessage): RenderedEmail => {
   if (message.purpose === "identifier-removed") {
     return { subject, text: IDENTIFIER_REMOVED_TEXT };
   }
+  const notice = securityNoticeText(message.purpose, message.params);
+  if (notice !== undefined) return { subject, text: notice };
   const { otp, token, url } = message.params;
   const lines: Array<string> = [];
   if (otp !== undefined) lines.push(`Your code: ${otp}`);

@@ -538,6 +538,66 @@ export interface ImpersonationEvent {
 }
 
 /**
+ * Named arguments for the `afterChangePassword` hook: a signed-in user
+ * changed their password (`EmailPasswordService.changePassword`), or set a
+ * first one on an account that had none (`setPassword`, or `changePassword`
+ * without a current password: `firstPassword: true`). Fired after the new
+ * hash is stored and the old holder evicted. A reset is
+ * `afterResetPassword`'s.
+ *
+ * @since 0.13.0
+ */
+export interface PasswordChangeEvent {
+  readonly userId: string;
+  readonly firstPassword: boolean;
+}
+
+/**
+ * The second factors a user enrols: a TOTP authenticator, a passkey, and the
+ * backup codes that come with TOTP.
+ *
+ * @since 0.13.0
+ */
+export type MultiFactorKind = "totp" | "passkey" | "backup-codes";
+
+/**
+ * Named arguments for the `afterMultiFactorChange` hook: a factor was added
+ * (TOTP confirmed, or enabled with `skipVerificationOnEnable`; a passkey
+ * registered), removed (multi-factor disabled; a passkey deleted), or
+ * regenerated (backup codes). Fired after the change is stored.
+ *
+ * @since 0.13.0
+ */
+export interface MultiFactorChangeEvent {
+  readonly userId: string;
+  readonly kind: MultiFactorKind;
+  readonly change: "added" | "removed" | "regenerated";
+}
+
+/**
+ * Named arguments for the `afterSecondFactorFailure` hook: a second-factor
+ * challenge, which only a correct first factor earns, saw a wrong or reused
+ * code, or was redeemed after it expired. So whoever answered it knows the
+ * account's password (or holds its mailbox or IdP account). A challenge that
+ * simply expires unanswered fires nothing: nothing runs then.
+ *
+ * @since 0.13.0
+ */
+export interface SecondFactorFailureEvent {
+  readonly userId: string;
+  readonly method: "totp" | "backup-code" | "otp";
+}
+
+/**
+ * Fire an observe-only `after*` hook for a change already committed: its
+ * failure is logged and never fails the operation, which has happened.
+ *
+ * @since 0.13.0
+ */
+export const notifyAfter = <V>(tap: Tap<V>, value: NoInfer<V>): Effect.Effect<void> =>
+  tap(value).pipe(Effect.asVoid, Effect.ignore({ log: "Error" }));
+
+/**
  * A **transform** hook: maps a value to a new value of the same type.
  *
  * Returning a modified value mutates what flows downstream; failing in the
@@ -714,6 +774,7 @@ const makeNoopHooks = (): typeof Hooks.Service => ({
   beforeResetPassword: identity,
   afterResetPassword: identity,
   beforeChangePassword: identity,
+  afterChangePassword: identity,
   beforeSetPassword: identity,
   beforeCreateVerification: identity,
   afterCreateVerification: identity,
@@ -724,6 +785,8 @@ const makeNoopHooks = (): typeof Hooks.Service => ({
   afterDeliveryFailure: identity,
   afterImpersonationStart: identity,
   afterImpersonationStop: identity,
+  afterMultiFactorChange: identity,
+  afterSecondFactorFailure: identity,
 });
 
 /**
@@ -824,6 +887,13 @@ export class Hooks extends Context.Service<
      */
     readonly beforeChangePassword: Transform<ChangePasswordArgs>;
     /**
+     * A password was changed or a first one set; see
+     * {@link PasswordChangeEvent}. `SecurityNoticePlugin` tells the user.
+     *
+     * @since 0.13.0
+     */
+    readonly afterChangePassword: Tap<PasswordChangeEvent>;
+    /**
      * Fired by `EmailPasswordService.setPassword` before the new password is
      * checked and hashed; see {@link SetPasswordArgs}. `HaveIBeenPwnedPlugin`
      * guards it.
@@ -859,6 +929,21 @@ export class Hooks extends Context.Service<
      * fire it.
      */
     readonly afterImpersonationStop: Tap<ImpersonationEvent>;
+    /**
+     * A second factor was added, removed or regenerated; see
+     * {@link MultiFactorChangeEvent}. `SecurityNoticePlugin` tells the user.
+     *
+     * @since 0.13.0
+     */
+    readonly afterMultiFactorChange: Tap<MultiFactorChangeEvent>;
+    /**
+     * A second-factor challenge saw a wrong or reused code or was redeemed
+     * late; see {@link SecondFactorFailureEvent}. `SecurityNoticePlugin`
+     * tells the user.
+     *
+     * @since 0.13.0
+     */
+    readonly afterSecondFactorFailure: Tap<SecondFactorFailureEvent>;
   }
 >()("@effect-auth/Hooks") {
   /**
@@ -1072,6 +1157,12 @@ const wrapHooks = (
       impls.beforeChangePassword,
       false,
     ),
+    afterChangePassword: wrapHook(
+      "afterChangePassword",
+      inner.afterChangePassword,
+      impls.afterChangePassword,
+      isolateTaps,
+    ),
     beforeSetPassword: wrapHook(
       "beforeSetPassword",
       inner.beforeSetPassword,
@@ -1125,6 +1216,18 @@ const wrapHooks = (
       "afterImpersonationStop",
       inner.afterImpersonationStop,
       impls.afterImpersonationStop,
+      isolateTaps,
+    ),
+    afterMultiFactorChange: wrapHook(
+      "afterMultiFactorChange",
+      inner.afterMultiFactorChange,
+      impls.afterMultiFactorChange,
+      isolateTaps,
+    ),
+    afterSecondFactorFailure: wrapHook(
+      "afterSecondFactorFailure",
+      inner.afterSecondFactorFailure,
+      impls.afterSecondFactorFailure,
       isolateTaps,
     ),
   };

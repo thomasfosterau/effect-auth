@@ -24,7 +24,7 @@ import type { TokenCipher } from "../Cipher.ts";
 import * as Errors from "../Errors.ts";
 import * as Obs from "../Observability.ts";
 import { EmailPasswordStore, SecondFactorGate } from "../email/EmailPassword.ts";
-import { Hooks, reportAuthenticationFailure, type HookError } from "../Hooks.ts";
+import { Hooks, notifyAfter, reportAuthenticationFailure, type HookError } from "../Hooks.ts";
 import { generateBase32Secret, generateOtpUri, verifyTotp, type TotpConfig } from "./Otp.ts";
 import { PasswordHasher } from "../password/Password.ts";
 import { storedPasswordVerifier } from "../password/DecoyVerify.ts";
@@ -598,6 +598,13 @@ export const make = (
      * {@link countAttempt}) reached `maxFailedAttempts`, with the method's
      * own wrong-code message.
      */
+    /**
+     * Tell the hooks that a challenge, which only a correct first factor
+     * earns, saw a wrong or reused code or was redeemed late.
+     */
+    const secondFactorFailed = (userId: string, method: "totp" | "backup-code") =>
+      notifyAfter(hooks.afterSecondFactorFailure, { userId, method });
+
     const rejectCode = (pendingToken: string, attempts: number, message: string) =>
       Effect.gen(function* () {
         if (attempts >= maxFailedAttempts) yield* pendingStore.delete(pendingToken);
@@ -673,7 +680,11 @@ export const make = (
      * user, so it fires the gate unkeyed before failing, for the per-IP
      * limit.
      */
-    const resolvePending = (pendingToken: string, invalidCode: string) =>
+    const resolvePending = (
+      pendingToken: string,
+      invalidCode: string,
+      method: "totp" | "backup-code",
+    ) =>
       Effect.gen(function* () {
         const foundPending = yield* pendingStore.get(pendingToken);
         if (Option.isNone(foundPending)) {
@@ -685,6 +696,7 @@ export const make = (
         if ((yield* Clock.currentTimeMillis) > pending.expiresAt) {
           yield* pendingStore.delete(pendingToken);
           yield* hooks.beforeAuthenticate({ method: "second-factor" });
+          yield* secondFactorFailed(pending.userId, method);
           return yield* new MultiFactorError({
             message: "Two-factor challenge token has expired",
           });
@@ -775,6 +787,13 @@ export const make = (
         };
 
         yield* store.upsert(record);
+        if (skipVerificationOnEnable) {
+          yield* notifyAfter(hooks.afterMultiFactorChange, {
+            userId,
+            kind: "totp",
+            change: "added",
+          });
+        }
 
         const totp = config.totp;
         // otpauth URI label: prefer the user's email identifier for a
@@ -836,9 +855,12 @@ export const make = (
         // Only the enrolment the code was checked against, and only while it
         // is unverified: a concurrent re-enable or confirmation wins.
         const confirmed = yield* store.confirm(userId, record.secret, matchedCounter.value);
-        return yield* confirmed
-          ? Effect.void
-          : Effect.fail(new MultiFactorError({ message: invalidTotpCode }));
+        if (!confirmed) return yield* new MultiFactorError({ message: invalidTotpCode });
+        return yield* notifyAfter(hooks.afterMultiFactorChange, {
+          userId,
+          kind: "totp",
+          change: "added",
+        });
       }, reportFailure),
 
       disable: Effect.fn("MultiFactorService.disable")(function* (
@@ -855,6 +877,11 @@ export const make = (
         // A link or code minted while the factor guarded the account would
         // otherwise outlive it.
         yield* revokePendingGrants(eviction, userId);
+        yield* notifyAfter(hooks.afterMultiFactorChange, {
+          userId,
+          kind: "totp",
+          change: "removed",
+        });
       }, reportFailure),
 
       isEnabled: Effect.fn("MultiFactorService.isEnabled")(function* (userId: string) {
@@ -893,7 +920,7 @@ export const make = (
       verifyTotp: Effect.fn("MultiFactorService.verifyTotp")(
         (pendingToken: string, code: string, options?: MultiFactorVerifyOptions) =>
           Effect.gen(function* () {
-            const pending = yield* resolvePending(pendingToken, invalidTotpCode);
+            const pending = yield* resolvePending(pendingToken, invalidTotpCode, "totp");
             yield* authenticate(pending.userId);
             const record = yield* getVerifiedRecord(pending.userId);
             const attempts = yield* countAttempt(pendingToken, invalidTotpCode);
@@ -901,6 +928,7 @@ export const make = (
             const plainSecret = yield* sealer.open(record.secret, pending.userId);
             const matchedCounter = yield* verifyTotp(code, plainSecret, config.totp);
             if (Option.isNone(matchedCounter)) {
+              yield* secondFactorFailed(pending.userId, "totp");
               return yield* rejectCode(pendingToken, attempts, invalidTotpCode);
             }
 
@@ -909,6 +937,7 @@ export const make = (
               record.lastUsedCounter !== undefined &&
               matchedCounter.value <= record.lastUsedCounter
             ) {
+              yield* secondFactorFailed(pending.userId, "totp");
               return yield* new MultiFactorError({
                 message: "Multi-factor code has already been used",
               });
@@ -918,6 +947,7 @@ export const make = (
             // is created: of concurrent submissions of the same code,
             // across challenges too, only one passes.
             if (!(yield* store.useTotpCounter(pending.userId, matchedCounter.value))) {
+              yield* secondFactorFailed(pending.userId, "totp");
               return yield* new MultiFactorError({
                 message: "Multi-factor code has already been used",
               });
@@ -930,7 +960,7 @@ export const make = (
       verifyBackupCode: Effect.fn("MultiFactorService.verifyBackupCode")(
         (pendingToken: string, code: string, options?: MultiFactorVerifyOptions) =>
           Effect.gen(function* () {
-            const pending = yield* resolvePending(pendingToken, invalidBackupCode);
+            const pending = yield* resolvePending(pendingToken, invalidBackupCode, "backup-code");
             yield* authenticate(pending.userId);
             const record = yield* getVerifiedRecord(pending.userId);
             const attempts = yield* countAttempt(pendingToken, invalidBackupCode);
@@ -947,6 +977,7 @@ export const make = (
               return found === -1 ? at : found;
             });
             if (index === -1) {
+              yield* secondFactorFailed(pending.userId, "backup-code");
               return yield* rejectCode(pendingToken, attempts, invalidBackupCode);
             }
 
@@ -957,6 +988,7 @@ export const make = (
               storedHash === undefined ||
               !(yield* store.useBackupCode(pending.userId, storedHash))
             ) {
+              yield* secondFactorFailed(pending.userId, "backup-code");
               return yield* new MultiFactorError({ message: invalidBackupCode });
             }
 
@@ -988,6 +1020,11 @@ export const make = (
             message: "Two-factor authentication is not enabled for this user",
           });
         }
+        yield* notifyAfter(hooks.afterMultiFactorChange, {
+          userId,
+          kind: "backup-codes",
+          change: "regenerated",
+        });
 
         return backupCodes;
       }, reportFailure),

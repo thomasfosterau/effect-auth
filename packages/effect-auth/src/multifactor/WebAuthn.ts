@@ -30,7 +30,7 @@ import {
 } from "./WebAuthnCodec.ts";
 import * as Cipher from "../Cipher.ts";
 import * as Errors from "../Errors.ts";
-import { type HookError, Hooks, reportAuthenticationFailure } from "../Hooks.ts";
+import { type HookError, Hooks, notifyAfter, reportAuthenticationFailure } from "../Hooks.ts";
 import * as Obs from "../Observability.ts";
 import * as PlatformCrypto from "../PlatformCrypto.ts";
 import { timingSafeEqualBytes } from "../TokenHash.ts";
@@ -768,6 +768,11 @@ export const make = (
             };
 
             yield* credentialStore.create(credential);
+            yield* notifyAfter(hooks.afterMultiFactorChange, {
+              userId,
+              kind: "passkey",
+              change: "added",
+            });
 
             return { credential, ...flags };
           }).pipe(
@@ -890,7 +895,12 @@ export const make = (
             message: "Not authorized to delete this credential",
           });
         }
-        return yield* credentialStore.delete(credentialId);
+        yield* credentialStore.delete(credentialId);
+        return yield* notifyAfter(hooks.afterMultiFactorChange, {
+          userId,
+          kind: "passkey",
+          change: "removed",
+        });
       }),
 
       renameCredential: Effect.fn("WebAuthnService.renameCredential")(function* (
