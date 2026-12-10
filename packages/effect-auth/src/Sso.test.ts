@@ -1,7 +1,14 @@
+import { memoryUserUpdates } from "./testing/MemoryStores.ts";
 import { sha256Hex } from "./testing/Sha256.ts";
 import { assert, describe, it, expect } from "vite-plus/test";
 import { enrolledGate, testChallenge } from "./testing/SecondFactor.ts";
-import { memoryApiKeyStore, memoryEmailPasswordStore } from "./testing/MemoryStores.ts";
+import {
+  memoryApiKeyStore,
+  memoryEmailPasswordStore,
+  memoryOAuthAccountStore,
+} from "./testing/MemoryStores.ts";
+import { OAuthAccountStore } from "./oauth/OAuthAccount.ts";
+import type * as OAuth from "./oauth/OAuth.ts";
 import { ApiKeyStore } from "./ApiKey.ts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -58,6 +65,7 @@ import * as ManagedUser from "./ManagedUser.ts";
 import {
   memorySamlReplayStore,
   SamlReplayStore,
+  samlReplayKey,
   SamlVerifier,
   type SamlAssertion,
   type SamlAuthnRequestInput,
@@ -173,6 +181,13 @@ const makeStores = (
     getByDomain: (domain) =>
       Effect.succeed(Arr.findFirst(MutableHashMap.values(providers), (p) => p.domain === domain)),
     list: Effect.sync(() => Arr.fromIterable(MutableHashMap.values(providers))),
+    update: (p) =>
+      Effect.sync(() =>
+        MutableHashMap.has(providers, p.id)
+          ? (MutableHashMap.set(providers, p.id, p), Option.some(p))
+          : Option.none(),
+      ),
+    delete: (id) => Effect.sync(() => void MutableHashMap.remove(providers, id)),
   };
 
   const userStore = {
@@ -896,10 +911,11 @@ describe("SsoService — SAML", () => {
     // banked so the response can be matched against it exactly once.
     const requestId = fx.requests[0]?.requestId ?? "";
     expect(requestId).toMatch(/^_[0-9a-f]{32}$/);
-    const banked = await Effect.runPromise(fx.replay.consume(requestId));
+    const key = samlReplayKey("authn-request", provider.id, requestId);
+    const banked = await Effect.runPromise(fx.replay.consume(key));
     expect(Option.getOrUndefined(banked)?.kind).toBe("authn-request");
     expect(Option.getOrUndefined(banked)?.relayState).toBe(start.state);
-    expect(Option.isNone(await Effect.runPromise(fx.replay.consume(requestId)))).toBe(true);
+    expect(Option.isNone(await Effect.runPromise(fx.replay.consume(key)))).toBe(true);
   });
 
   it("provisions through the same tail as OIDC, then reuses the user", async () => {
@@ -1005,8 +1021,87 @@ describe("SsoService — SAML", () => {
     expect(outcome.first.isNewUser).toBe(true);
     assert.instanceOf(outcome.replayed, SsoError);
     expect(outcome.replayed.message).toMatch(/already been used/);
-    const record = Option.getOrUndefined(MutableHashMap.get(fx.replayRecords, "_skewed"));
+    const record = Option.getOrUndefined(
+      MutableHashMap.get(fx.replayRecords, samlReplayKey("assertion", SAML_IDP, "_skewed")),
+    );
     expect(record?.expiresAt).toBe(notOnOrAfter + skew);
+  });
+
+  it("never lets a response name a spent assertion's id as its request", async () => {
+    const fx = makeSamlFixture();
+    const sso = await runPromiseHttp(
+      Sso.make({ allowIdpInitiated: true }).pipe(Effect.provide(fx.layer)),
+    );
+
+    const outcome = await Effect.runPromise(
+      Effect.gen(function* () {
+        const victim = yield* sso.registerSamlProvider("admin", ACME_SAML);
+        // A tenant with an IdP of their own, on another connection.
+        const attacker = yield* sso.registerSamlProvider("admin", {
+          ...ACME_SAML,
+          domain: "evil.test",
+          entityId: "https://idp.evil.test/metadata",
+          organizationId: "org-2",
+        });
+        const captured = samlResponse({ id: "_victim" });
+        yield* sso.handleSamlCallback(victim.id, captured);
+        // The attacker's own signed response, naming the spent assertion's id
+        // as the request it answers: before keys were namespaced, spending it
+        // deleted the assertion's record.
+        const probe = yield* Effect.flip(
+          sso.handleSamlCallback(
+            attacker.id,
+            samlResponse({
+              id: "_attacker",
+              issuer: "https://idp.evil.test/metadata",
+              inResponseTo: "_victim",
+            }),
+          ),
+        );
+        const replayed = yield* Effect.flip(sso.handleSamlCallback(victim.id, captured));
+        return { probe, replayed };
+      }).pipe(Effect.provide(fx.layer)),
+    );
+
+    assert.instanceOf(outcome.probe, SsoError);
+    expect(outcome.probe.message).toMatch(/unknown, expired, or already-used/);
+    assert.instanceOf(outcome.replayed, SsoError);
+    expect(outcome.replayed.message).toMatch(/already been used/);
+  });
+
+  it("refuses a request issued for another connection without spending it", async () => {
+    const fx = makeSamlFixture();
+    const sso = await runPromiseHttp(Sso.make().pipe(Effect.provide(fx.layer)));
+
+    const outcome = await Effect.runPromise(
+      Effect.gen(function* () {
+        const victim = yield* sso.registerSamlProvider("admin", ACME_SAML);
+        const other = yield* sso.registerSamlProvider("admin", {
+          ...ACME_SAML,
+          domain: "evil.test",
+          entityId: "https://idp.evil.test/metadata",
+          organizationId: "org-2",
+        });
+        const start = yield* sso.signIn({ email: "worker@acme.test" });
+        const requestId = fx.requests[0]?.requestId ?? "";
+        const crossed = yield* Effect.flip(
+          sso.handleSamlCallback(
+            other.id,
+            samlResponse({ issuer: "https://idp.evil.test/metadata", inResponseTo: requestId }),
+            start.state,
+          ),
+        );
+        const answered = yield* sso.handleSamlCallback(
+          victim.id,
+          samlResponse({ inResponseTo: requestId }),
+          start.state,
+        );
+        return { crossed, answered };
+      }).pipe(Effect.provide(fx.layer)),
+    );
+
+    assert.instanceOf(outcome.crossed, SsoError);
+    expect(outcome.answered.isNewUser).toBe(true);
   });
 
   it("rejects a response answering an unknown or already-spent request", async () => {
@@ -1342,6 +1437,7 @@ const makeHttpFixture = (
     get: userStore.get,
     update: (user: Types.User) =>
       Effect.sync(() => (MutableHashMap.set(usersById, user.id, user), user)),
+    ...memoryUserUpdates(usersById),
     delete: () => Effect.void,
   };
   const sessionStore: typeof SessionStore.Service = {
@@ -1389,6 +1485,13 @@ const makeHttpFixture = (
     getByDomain: (domain) =>
       Effect.succeed(Arr.findFirst(MutableHashMap.values(providers), (p) => p.domain === domain)),
     list: Effect.sync(() => Arr.fromIterable(MutableHashMap.values(providers))),
+    update: (p) =>
+      Effect.sync(() =>
+        MutableHashMap.has(providers, p.id)
+          ? (MutableHashMap.set(providers, p.id, p), Option.some(p))
+          : Option.none(),
+      ),
+    delete: (id) => Effect.sync(() => void MutableHashMap.remove(providers, id)),
   };
   const stateStore = kvStateStore();
   // SSO only ever calls getMember/createMember plus the organization read that
@@ -1593,6 +1696,31 @@ describe("HTTP SSO endpoints", () => {
     expect(Schema.decodeUnknownSync(UserEmailBody)(callbackBody).user.email).toBe(
       "worker@acme.test",
     );
+  });
+
+  it("rotates a connection's credentials over PATCH, for an admin only", async () => {
+    const fx = makeHttpFixture();
+    const adminSid = fx.makeSession(fx.seedUser("admin@acme.test", { role: "admin" }));
+    const userSid = fx.makeSession(fx.seedUser("user@acme.test"));
+    const id = await providerIdOf(await fx.handler(registerProvider(REGISTER_BODY, adminSid)));
+    const patch = (attributes: Schema.Json, sessionId: string) =>
+      fx.handler(
+        new Request(`http://test/sso-providers/${id}`, {
+          method: "PATCH",
+          headers: {
+            "content-type": "application/vnd.api+json",
+            cookie: `conduit_session=${sessionId}`,
+          },
+          body: encodeJson({ data: { type: "sso-providers", id, attributes } }),
+        }),
+      );
+
+    expect((await patch({ clientSecret: "secret-2" }, userSid)).status).toBe(403);
+    const rotated = await patch({ clientSecret: "secret-2" }, adminSid);
+    expect(rotated.status).toBe(200);
+    expect(await providerAttributes(rotated)).not.toHaveProperty("clientSecret");
+    // An OIDC connection pins no certificates.
+    expect((await patch({ idpCertificates: ["PEM"] }, adminSid)).status).toBe(400);
   });
 
   it("refuses a callback from a browser that did not start the sign-in", async () => {
@@ -2091,6 +2219,134 @@ const signInAs = async (
   );
 };
 
+/** Build the service over `stores` and register `input` through it. */
+const registerWith = async (stores: ReturnType<typeof makeStores>, input = ACME) => {
+  const sso = await runPromiseHttp(Sso.make().pipe(Effect.provide(stores.layer)));
+  const provider = await Effect.runPromise(
+    sso.registerProvider("admin", input).pipe(Effect.provide(stores.layer)),
+  );
+  return { sso, provider };
+};
+
+/** The value `option` holds, failing the test when it holds none. */
+const present = <A>(option: Option.Option<A>): A => {
+  assert(Option.isSome(option), "expected a value");
+  return option.value;
+};
+
+describe("SSO connection secrets and lifecycle", () => {
+  it("hands the store only a sealed client secret, and opens it again", async () => {
+    const stores = makeStores();
+    const { sso, provider } = await registerWith(stores);
+
+    const stored = present(MutableHashMap.get(stores.providers, provider.id));
+    assert(stored.protocol === "oidc");
+    expect(stored.clientSecret.startsWith("v2.")).toBe(true);
+    expect(stored.clientSecret).not.toContain(ACME.clientSecret);
+    expect(provider.clientSecret).toBe(ACME.clientSecret);
+    const read = await Effect.runPromise(
+      sso.resolveProviderForEmail("worker@acme.test").pipe(Effect.provide(stores.layer)),
+    );
+    expect(present(read)).toMatchObject({ clientSecret: ACME.clientSecret });
+
+    // Sealed for this row: moved to another connection, it no longer opens.
+    MutableHashMap.set(stores.providers, "moved", { ...stored, id: "moved" });
+    const moved = await Effect.runPromiseExit(
+      sso.signIn({ providerId: "moved" }).pipe(Effect.provide(stores.layer)),
+    );
+    expect(Exit.isFailure(moved)).toBe(true);
+  });
+
+  it("reads a plaintext secret a deployment stored before sealing", async () => {
+    const stores = makeStores();
+    const { sso, provider } = await registerWith(stores);
+    MutableHashMap.set(stores.providers, provider.id, provider);
+
+    const read = await Effect.runPromise(
+      sso.resolveProviderForEmail("worker@acme.test").pipe(Effect.provide(stores.layer)),
+    );
+    expect(present(read)).toMatchObject({ clientSecret: ACME.clientSecret });
+  });
+
+  it("rotates a client secret, refuses the other protocol's field, and deletes a connection", async () => {
+    const stores = makeStores();
+    const { sso, provider } = await registerWith(stores);
+
+    const rotated = await Effect.runPromise(
+      sso.updateProvider(provider.id, { clientSecret: "secret-2" }),
+    );
+    expect(rotated).toMatchObject({ clientSecret: "secret-2" });
+    const wrongField = await Effect.runPromiseExit(
+      sso.updateProvider(provider.id, { idpCertificates: ["pem"] }),
+    );
+    expect(Exit.isFailure(wrongField)).toBe(true);
+
+    await Effect.runPromise(sso.deleteProvider(provider.id));
+    expect(MutableHashMap.size(stores.providers)).toBe(0);
+    const signIn = await Effect.runPromiseExit(sso.signIn({ providerId: provider.id }));
+    expect(Exit.isFailure(signIn)).toBe(true);
+    const again = await Effect.runPromiseExit(sso.deleteProvider(provider.id));
+    expect(Exit.isFailure(again)).toBe(true);
+  });
+
+  it("refuses a browser-facing authorization endpoint the IdP URL policy refuses", async () => {
+    const stores = makeStores();
+    const sso = await runPromiseHttp(Sso.make().pipe(Effect.provide(stores.layer)));
+    const refused = await Effect.runPromise(
+      sso
+        .registerProvider("admin", {
+          ...ACME,
+          authorizationEndpoint: "http://idp.acme.test/authorize",
+        })
+        .pipe(Effect.flip, Effect.provide(stores.layer)),
+    );
+    expect(refused.message).toMatch(/^IdP URL must be https/);
+
+    // A record written around registration is held to it at sign-in.
+    const { provider } = await registerWith(stores);
+    assert(provider.protocol === "oidc");
+    const stored = present(MutableHashMap.get(stores.providers, provider.id));
+    assert(stored.protocol === "oidc");
+    MutableHashMap.set(stores.providers, provider.id, {
+      ...stored,
+      authorizationEndpoint: "https://169.254.169.254/authorize",
+    });
+    const signIn = await Effect.runPromise(
+      sso.signIn({ providerId: provider.id }).pipe(Effect.flip, Effect.provide(stores.layer)),
+    );
+    expect(signIn.message).toMatch(/^IdP URL names/);
+  });
+
+  it("refuses a discovery document that names another issuer", async () => {
+    const stores = makeStores();
+    const sso = await runPromiseHttp(Sso.make().pipe(Effect.provide(stores.layer)));
+    const refused = await withFetch(
+      {
+        "https://idp.acme.test/.well-known/openid-configuration": {
+          issuer: "https://idp.other.test",
+          authorization_endpoint: "https://idp.acme.test/auth",
+          token_endpoint: "https://idp.acme.test/tok",
+        },
+      },
+      () =>
+        Effect.runPromise(
+          sso
+            .registerProvider("admin", {
+              issuer: "https://idp.acme.test/",
+              domain: "acme.test",
+              clientId: "c",
+              clientSecret: "s",
+              redirectUri: "https://app/cb",
+              discover: true,
+            })
+            .pipe(Effect.flip, Effect.provide(stores.layer)),
+        ),
+    );
+    expect(refused.message).toMatch(/names another issuer/);
+    expect(MutableHashMap.size(stores.providers)).toBe(0);
+  });
+});
+
 describe("SSO signs in only managed users", () => {
   it("refuses an asserted address off the organization's verified domains, touching nothing", async () => {
     const stores = makeStores();
@@ -2156,6 +2412,28 @@ describe("SSO signs in only managed users", () => {
     expect(again.success.user.id).toBe(first.success.user.id);
   });
 
+  it("stops honouring its stamp once the user's membership is gone", async () => {
+    const stores = makeStores();
+    const first = await signInAs(stores, { email: "worker@acme.test", email_verified: true });
+    assert(Result.isSuccess(first));
+    await Effect.runPromise(
+      stores.identifiers.create(
+        makeIdentifier({
+          userId: first.success.user.id,
+          type: "email",
+          value: "worker@personal.test",
+          verified: true,
+          now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+        }),
+      ),
+    );
+    // The user leaves the organization (or it is deleted with its members).
+    stores.members.splice(0, stores.members.length);
+
+    const after = await signInAs(stores, { email: "worker@personal.test", email_verified: true });
+    expect(failureOf(after).message).toMatch(/does not manage/);
+  });
+
   it("signs in a user another organization provisioned only on this one's domains", async () => {
     const stores = makeStores();
     await seedUser(
@@ -2219,6 +2497,36 @@ describe("SSO signs in only managed users", () => {
     expect(failureOf(refused).message).toMatch(/verified email/);
   });
 
+  it("refuses an address with a second @, creating nothing and joining no organization", async () => {
+    // A tenant's own IdP, bound to its own domain, asserts an address whose
+    // first-@ domain is the victim organization's verified, JIT-enabled one.
+    const { organizationId: _organizationId, ...withoutOrganization } = ACME;
+    const stores = makeStores({ claimAcme: false });
+    stores.seedOrganization("org-victim", { jitProvisioning: true, defaultRole: "admin" });
+    stores.seedDomain("org-victim", "acme.test");
+
+    const sso = await runPromiseHttp(Sso.make().pipe(Effect.provide(stores.layer)));
+    const provider = await Effect.runPromise(
+      sso
+        .registerProvider("admin", { ...withoutOrganization, domain: "evil.example" })
+        .pipe(Effect.provide(stores.layer)),
+    );
+    const result = await withFetch(
+      userinfo({ email: "x@acme.test@evil.example", email_verified: true }),
+      () =>
+        Effect.runPromise(
+          Effect.gen(function* () {
+            const start = yield* sso.signIn({ providerId: provider.id });
+            return yield* Effect.result(sso.handleCallback(start.state, "code"));
+          }).pipe(Effect.provide(stores.layer)),
+        ),
+    );
+
+    expect(failureOf(result).message).toMatch(/invalid email/);
+    expect(MutableHashMap.size(stores.users)).toBe(0);
+    expect(stores.members).toEqual([]);
+  });
+
   it("refuses a SAML assertion off the organization's verified domains", async () => {
     const fx = makeSamlFixture();
     const result = await runPromiseHttp(
@@ -2237,5 +2545,192 @@ describe("SSO signs in only managed users", () => {
       }).pipe(Effect.provide(fx.layer)),
     );
     expect(failureOf(result).message).toMatch(/does not manage/);
+  });
+});
+
+/** An ES256 key pair for an IdP that signs its id_tokens, and its JWKS. */
+const idpSigningKey = async () => {
+  const keyPair = await globalThis.crypto.subtle.generateKey(
+    { name: "ECDSA", namedCurve: "P-256" },
+    true,
+    ["sign", "verify"],
+  );
+  const jwk = await globalThis.crypto.subtle.exportKey("jwk", keyPair.publicKey);
+  return {
+    privateKey: keyPair.privateKey,
+    jwks: {
+      keys: [
+        {
+          kty: jwk.kty ?? "EC",
+          crv: jwk.crv ?? "P-256",
+          x: jwk.x ?? "",
+          y: jwk.y ?? "",
+          kid: "idp-kid",
+          alg: "ES256",
+          use: "sig",
+        },
+      ],
+    },
+  };
+};
+
+const base64UrlJson = (value: Schema.Json): string =>
+  Buffer.from(encodeJson(value), "utf8").toString("base64url");
+
+/** A compact ES256 id_token over `claims`, as the IdP would sign it. */
+const signedIdToken = async (key: CryptoKey, claims: Schema.JsonObject): Promise<string> => {
+  const signingInput = `${base64UrlJson({ alg: "ES256", kid: "idp-kid", typ: "JWT" })}.${base64UrlJson(claims)}`;
+  const signature = await globalThis.crypto.subtle.sign(
+    { name: "ECDSA", hash: "SHA-256" },
+    key,
+    new TextEncoder().encode(signingInput),
+  );
+  return `${signingInput}.${Buffer.from(signature).toString("base64url")}`;
+};
+
+const ACME_WITH_KEYS = { ...ACME, jwksEndpoint: "https://idp.acme.test/jwks" };
+
+/**
+ * An IdP with a userinfo endpoint and a key set, over stores that keep
+ * subject links. `signIn` runs one round trip whose userinfo answers
+ * `profile` and whose token response carries the id_token `claims` builds
+ * from the sent nonce (none when it is omitted).
+ */
+const subjectFixture = async () => {
+  const stores = makeStores();
+  const links = MutableHashMap.empty<string, OAuth.OAuthAccount>();
+  const key = await idpSigningKey();
+  const layer = Layer.merge(
+    stores.layer,
+    Layer.succeed(OAuthAccountStore)(memoryOAuthAccountStore(undefined, links)),
+  );
+  const sso = await runPromiseHttp(Sso.make().pipe(Effect.provide(layer)));
+  await Effect.runPromise(
+    sso.registerProvider("admin", ACME_WITH_KEYS).pipe(Effect.provide(layer)),
+  );
+  const signIn = async (
+    profile: Record<string, Schema.Json>,
+    claims?: (nonce: string) => Schema.JsonObject,
+  ) => {
+    const start = await Effect.runPromise(
+      sso.signIn({ email: "worker@acme.test" }).pipe(Effect.provide(layer)),
+    );
+    const nonce = new URL(start.url).searchParams.get("nonce");
+    assert(nonce !== null, "the authorization URL carries a nonce");
+    const idToken =
+      claims === undefined ? undefined : await signedIdToken(key.privateKey, claims(nonce));
+    return withFetch(
+      {
+        "https://idp.acme.test/token": {
+          access_token: "at",
+          token_type: "bearer",
+          ...(idToken !== undefined && { id_token: idToken }),
+        },
+        "https://idp.acme.test/userinfo": profile,
+        "https://idp.acme.test/jwks": key.jwks,
+      },
+      () =>
+        Effect.runPromise(
+          Effect.result(sso.handleCallback(start.state, "code")).pipe(Effect.provide(layer)),
+        ),
+    );
+  };
+  return { ...stores, links, signIn };
+};
+
+/** The claims of a well-formed id_token for `sub`, bound to `nonce`, for ACME's client. */
+const idClaims = (
+  sub: string,
+  nonce: string,
+  audience: string = ACME.clientId,
+): Schema.JsonObject => {
+  const now = Math.floor(DateTime.toEpochMillis(DateTime.nowUnsafe()) / 1000);
+  return { iss: ACME.issuer, aud: audience, sub, nonce, exp: now + 600, iat: now };
+};
+
+const WORKER = { sub: "idp-sub-1", email: "worker@acme.test", email_verified: true };
+
+describe("OIDC SSO checks a returned id_token and identifies by subject", () => {
+  it("signs in when the id_token verifies and names the userinfo subject", async () => {
+    const fx = await subjectFixture();
+    const result = await fx.signIn(WORKER, (nonce) => idClaims("idp-sub-1", nonce));
+    assert(Result.isSuccess(result));
+    expect(result.success.isNewUser).toBe(true);
+  });
+
+  it("refuses an id_token bound to another nonce, creating no user", async () => {
+    const fx = await subjectFixture();
+    const result = await fx.signIn(WORKER, () => idClaims("idp-sub-1", "someone-elses"));
+    expect(failureOf(result).message).toMatch(/nonce/);
+    expect(MutableHashMap.size(fx.users)).toBe(0);
+  });
+
+  it("refuses an id_token for another audience", async () => {
+    const fx = await subjectFixture();
+    const result = await fx.signIn(WORKER, (nonce) =>
+      idClaims("idp-sub-1", nonce, "another-client"),
+    );
+    assert(Result.isFailure(result));
+    expect(MutableHashMap.size(fx.users)).toBe(0);
+  });
+
+  it("refuses userinfo that names another subject than the id_token", async () => {
+    const fx = await subjectFixture();
+    const result = await fx.signIn(WORKER, (nonce) => idClaims("idp-sub-2", nonce));
+    expect(failureOf(result).message).toMatch(/another subject/);
+    expect(MutableHashMap.size(fx.users)).toBe(0);
+  });
+
+  it("reads userinfo alone when the IdP returns no id_token", async () => {
+    const fx = await subjectFixture();
+    const result = await fx.signIn(WORKER);
+    assert(Result.isSuccess(result));
+    expect(result.success.user.id).toBe("u1");
+  });
+
+  it("signs a linked subject in as its user after the IdP changes its address", async () => {
+    const fx = await subjectFixture();
+    const first = await fx.signIn(WORKER);
+    assert(Result.isSuccess(first));
+    expect(
+      Arr.fromIterable(MutableHashMap.values(fx.links)).map(({ provider, providerId, userId }) => ({
+        provider,
+        providerId,
+        userId,
+      })),
+    ).toEqual([
+      {
+        provider: `sso:${first.success.provider.id}`,
+        providerId: "idp-sub-1",
+        userId: first.success.user.id,
+      },
+    ]);
+
+    const renamed = await fx.signIn({ ...WORKER, email: "renamed@acme.test" });
+    assert(Result.isSuccess(renamed));
+    expect(renamed.success.user.id).toBe(first.success.user.id);
+    expect(renamed.success.isNewUser).toBe(false);
+  });
+
+  it("refuses a new subject asserting an address another subject's user holds", async () => {
+    const fx = await subjectFixture();
+    const first = await fx.signIn(WORKER);
+    assert(Result.isSuccess(first));
+
+    // The IdP gave worker@acme.test to someone new.
+    const reassigned = await fx.signIn({ ...WORKER, sub: "idp-sub-2" });
+    expect(failureOf(reassigned).message).toMatch(/linked to another identity/);
+    expect(MutableHashMap.size(fx.links)).toBe(1);
+  });
+
+  it("links an existing user it signs in by address on first use", async () => {
+    const fx = await subjectFixture();
+    await seedUser(fx, "earlier", "worker@acme.test");
+    const result = await fx.signIn(WORKER);
+    assert(Result.isSuccess(result));
+    expect(result.success.user.id).toBe("earlier");
+    expect(Arr.fromIterable(MutableHashMap.values(fx.links)).map((link) => link.userId)).toEqual([
+      "earlier",
+    ]);
   });
 });

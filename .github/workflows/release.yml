@@ -30,7 +30,8 @@ jobs:
         uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
         with:
           version-file: pnpm-workspace.yaml
-          node-version: lts
+          # The release runs on one Node major, moved by hand, never on whatever is newest.
+          node-version: "26"
           cache: false
           # No dependency lifecycle scripts in release jobs.
           run-install: |
@@ -61,7 +62,8 @@ jobs:
         uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
         with:
           version-file: pnpm-workspace.yaml
-          node-version: lts
+          # The release runs on one Node major, moved by hand, never on whatever is newest.
+          node-version: "26"
           cache: false
           # No dependency lifecycle scripts in release jobs.
           run-install: |
@@ -90,8 +92,10 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
+      pull-requests: read
     outputs:
       count: ${{ steps.pack.outputs.count }}
+      sums: ${{ steps.pack.outputs.sums }}
     env:
       # Stop pnpm re-installing (with lifecycle scripts) mid-job when a manifest looks newer than node_modules.
       pnpm_config_verify_deps_before_run: "false"
@@ -103,7 +107,8 @@ jobs:
         uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
         with:
           version-file: pnpm-workspace.yaml
-          node-version: lts
+          # The release runs on one Node major, moved by hand, never on whatever is newest.
+          node-version: "26"
           cache: false
           # No dependency lifecycle scripts in release jobs.
           run-install: |
@@ -113,11 +118,33 @@ jobs:
         run: pnpm run prepare
       # Builds, then packs each public package whose version is not on npm
       # into release/, with release/manifest.json listing them in dependency order.
+      # The SHA-256 of every file leaves as a job output, so the jobs that
+      # download the artifact can tell whether it changed after this step.
       - name: Build and pack
         id: pack
         run: |
           vp run release:pack
           echo "count=$(jq length release/manifest.json)" >> "$GITHUB_OUTPUT"
+          {
+            echo "sums<<EOF"
+            (cd release && sha256sum manifest.json $(jq -r '.[].tarball' manifest.json))
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+      # Only the version PR publishes: a merged PR that edits a `version` by
+      # hand fails here instead of reaching npm.
+      - name: Require the version PR
+        if: steps.pack.outputs.count != '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          pr=$(gh api "repos/$GH_REPO/commits/$GITHUB_SHA/pulls" \
+            --jq '[.[] | select(.merged_at != null and .head.ref == "changeset-release/trunk" and .user.login == "github-actions[bot]" and .title == "chore: version packages")] | .[0].number // empty')
+          if [ -z "$pr" ]; then
+            echo "::error::$GITHUB_SHA is not the merge of the chore: version packages PR; publishing nothing."
+            exit 1
+          fi
+          echo "publishing the version PR #$pr"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.pack.outputs.count != '0'
         with:
@@ -127,7 +154,10 @@ jobs:
           retention-days: 7
 
   # The only job holding `id-token`. It runs no repository or dependency code:
-  # no install, no build, no cache, only pnpm publishing the tarballs `build` packed.
+  # no install, no build, no cache, only pnpm publishing the tarballs `build`
+  # packed. The artifact lands outside the working directory, so a file in it
+  # (a `pnpm-workspace.yaml` naming a pnpmfile) can't configure pnpm, and only
+  # tarballs whose digest, name and version check out are published.
   publish:
     name: Publish to npm
     needs: build
@@ -141,6 +171,9 @@ jobs:
     permissions:
       contents: read
       id-token: write
+    env:
+      SUMS: ${{ needs.build.outputs.sums }}
+      npm_config_ignore_pnpmfile: "true"
     steps:
       # Only the files that pin the Vite+ and pnpm versions.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -154,26 +187,51 @@ jobs:
         uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
         with:
           version-file: pnpm-workspace.yaml
-          node-version: lts
+          # The release runs on one Node major, moved by hand, never on whatever is newest.
+          node-version: "26"
           cache: false
           run-install: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release
-          path: release
-      # pnpm does the OIDC exchange and provenance itself. A version already on
-      # npm (a re-run after a partial failure) is skipped.
-      - name: Publish the tarballs
-        working-directory: release
+          path: ${{ runner.temp }}/release
+      - name: Verify the tarballs
         run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/release"
+          printf '%s\n' "$SUMS" | sha256sum --check --strict
+          # Nothing but the manifest and the tarballs it lists.
+          expected=$( (echo manifest.json; jq -r '.[].tarball' manifest.json) | sort)
+          actual=$(find . -mindepth 1 -printf '%P\n' | sort)
+          if [ "$expected" != "$actual" ]; then
+            echo "::error::the artifact holds files the manifest doesn't list"
+            diff <(echo "$expected") <(echo "$actual") || true
+            exit 1
+          fi
           jq -c '.[]' manifest.json | while read -r entry; do
+            name=$(jq -r .name <<<"$entry")
+            version=$(jq -r .version <<<"$entry")
+            tarball=$(jq -r .tarball <<<"$entry")
+            [[ "$name" =~ ^@thomasfosterau/effect-auth(-[a-z0-9]+)*$ ]] || { echo "::error::$name is not one of this repository's packages"; exit 1; }
+            [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "::error::$name has version $version"; exit 1; }
+            [ "$tarball" = "thomasfosterau-${name#@thomasfosterau/}-$version.tgz" ] || { echo "::error::$name@$version is in $tarball"; exit 1; }
+            packed=$(tar -xzOf "$tarball" package/package.json | jq -r '"\(.name)@\(.version)"')
+            [ "$packed" = "$name@$version" ] || { echo "::error::$tarball holds $packed"; exit 1; }
+          done
+      # pnpm does the OIDC exchange and provenance itself. A version already on
+      # npm (a re-run after a partial failure) is skipped. The working directory
+      # is the sparse checkout, so pnpm reads only the repository's own config.
+      - name: Publish the tarballs
+        run: |
+          set -euo pipefail
+          jq -c '.[]' "$RUNNER_TEMP/release/manifest.json" | while read -r entry; do
             name=$(jq -r .name <<<"$entry")
             version=$(jq -r .version <<<"$entry")
             tarball=$(jq -r .tarball <<<"$entry")
             status=$(curl -s -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/${name/\//%2F}/$version")
             case "$status" in
               200) echo "already published $name@$version" ;;
-              404) vp pm publish "./$tarball" --access public --no-git-checks ;;
+              404) vp pm publish "$RUNNER_TEMP/release/$tarball" --access public --no-git-checks -- --ignore-scripts ;;
               *) echo "registry returned HTTP $status for $name@$version" >&2; exit 1 ;;
             esac
           done
@@ -193,13 +251,19 @@ jobs:
         uses: voidzero-dev/setup-vp@cab1ab9eaff52d4857875f4f2c016e36af8f2c76 # v1.22.0
         with:
           version-file: pnpm-workspace.yaml
-          node-version: lts
+          # The release runs on one Node major, moved by hand, never on whatever is newest.
+          node-version: "26"
           cache: false
           run-install: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release
           path: release
+      - name: Verify the manifest
+        working-directory: release
+        env:
+          SUMS: ${{ needs.build.outputs.sums }}
+        run: printf '%s\n' "$SUMS" | sha256sum --check --strict
       # Node built-ins only, with Node's own type stripping.
       - name: Create the tags and GitHub releases
         env:

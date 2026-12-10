@@ -14,6 +14,7 @@ import * as Formatter from "effect/Formatter";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import { guardCurrentSession } from "../Impersonation.ts";
+import { verifiedAccountGate } from "../VerifiedAccount.ts";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
@@ -47,6 +48,7 @@ import {
   OAuthLastCredentialError,
   OAuthEmailMismatchError,
   ImpersonationForbiddenError,
+  UnverifiedAccountError,
   UserNotFoundError,
 } from "../Errors.ts";
 import { type HookError } from "../Hooks.ts";
@@ -54,6 +56,7 @@ import { type OAuthAccount, OAuthAccountStore } from "./OAuthAccount.ts";
 export { type OAuthAccount, OAuthAccountStore } from "./OAuthAccount.ts";
 import {
   EmailPasswordStore,
+  resolveSecondFactorCheck,
   sessionOrChallenge,
   type SessionOrChallenge,
 } from "../email/EmailPassword.ts";
@@ -89,6 +92,15 @@ export interface OAuthProviderConfig {
    * either, every sign-in fails.
    */
   readonly getUserInfoFromIdToken?: boolean;
+  /**
+   * With a {@link userInfoEndpoint}: send a `nonce`, and when the token
+   * response carries an OIDC `id_token`, verify it in full (signature, `iss`,
+   * `aud`, `exp`, the `nonce`) before calling the endpoint, then refuse a
+   * userinfo answer whose `sub` differs from the token's (OpenID Connect Core
+   * 5.3.2). Needs {@link jwksEndpoint} and {@link issuer} once an `id_token`
+   * arrives. A token response without one is read from the endpoint alone.
+   */
+  readonly verifyReturnedIdToken?: boolean;
   /** JWKS URL used to verify the OIDC `id_token` signature. */
   readonly jwksEndpoint?: string;
   /** Expected `iss` claim when verifying an OIDC `id_token`. */
@@ -124,8 +136,37 @@ export interface OAuthState {
   readonly codeVerifier?: string; // For PKCE
   readonly nonce?: string; // For OIDC id_token replay protection
   readonly returnTo?: string;
+  /**
+   * The user a link flow was started for. A state carrying it is a link
+   * state: only {@link OAuthService.linkAccount} for that user (or
+   * {@link OAuthService.handleCallback} with that `linkToUserId`) accepts it,
+   * and a sign-in refuses it. A state without it is a sign-in state, which
+   * linking refuses. A store must persist it.
+   */
+  readonly linkUserId?: string;
   readonly createdAt: number;
   readonly expiresAt: number;
+}
+
+/**
+ * What the application knows about the callback request itself, checked
+ * against the state before the code is exchanged (the IdP mix-up defence).
+ */
+export interface CallbackBinding {
+  /**
+   * The provider whose redirect URI the callback arrived on. Give each
+   * provider its own redirect URI and pass the provider that route serves: a
+   * callback whose state was issued for another provider is refused, so a
+   * hostile provider cannot have another provider's code sent to its token
+   * endpoint.
+   */
+  readonly provider?: string;
+  /**
+   * The callback's `iss` parameter (RFC 9207), when the provider sent one. It
+   * must equal the state's provider's configured `issuer`; a provider with no
+   * `issuer` configured refuses any `iss`.
+   */
+  readonly iss?: string;
 }
 
 /**
@@ -161,7 +202,6 @@ export interface OAuthUserInfo {
 export interface AuthorizationUrlResult {
   readonly url: string;
   readonly state: string;
-  readonly codeVerifier?: string;
 }
 
 /**
@@ -485,16 +525,19 @@ const userObject = (raw: Types.JsonObject, user: unknown): Types.JsonObject =>
 
 /**
  * Verify and decode an OIDC `id_token` (compact JWS) against a provider's
- * JWKS. Validates the signature (RS256, ES256, or EdDSA), then `iss`, `aud`,
- * `exp`, and — when supplied — `nonce`. Returns the decoded claims.
+ * JWKS. Validates the signature (RS256, ES256, or EdDSA), then `iss` (equal
+ * to `issuer`, or one of them), `aud` (containing `audience`; a token for
+ * several audiences must name `audience` as its `azp`, and any `azp` must be
+ * `audience`), `exp`, a `nbf` not in the future, and, when supplied,
+ * `nonce`. Returns the decoded claims.
  */
 export const verifyIdToken = (
   idToken: string,
   params: {
     readonly provider: string;
     readonly jwksEndpoint: string;
-    readonly issuer?: string;
-    readonly audience?: string;
+    readonly issuer: string | ReadonlyArray<string>;
+    readonly audience: string;
     readonly nonce?: string;
     readonly now?: number;
   },
@@ -582,29 +625,51 @@ const fetchIdTokenJwk = (
     return jwk;
   });
 
-/** The first id_token claim check (`iss`, `aud`, `exp`, `nonce`) the payload fails, if any. */
-const idTokenClaimFailure = (
-  payload: Types.JsonObject,
-  params: IdTokenParams,
-  now: number,
-): string | undefined => {
-  if (params.issuer !== undefined && payload["iss"] !== params.issuer) {
-    return "id_token issuer mismatch";
-  }
-  if (params.audience !== undefined) {
-    const aud = payload["aud"];
-    const ok = aud === params.audience || (Array.isArray(aud) && aud.includes(params.audience));
-    if (!ok) return "id_token audience mismatch";
-  }
+/** `iss` is the expected issuer, or one of them. */
+const issuerFailure = (payload: Types.JsonObject, params: IdTokenParams) => {
+  const iss = payload["iss"];
+  const issuers = P.isString(params.issuer) ? [params.issuer] : params.issuer;
+  return P.isString(iss) && issuers.includes(iss) ? undefined : "id_token issuer mismatch";
+};
+
+/**
+ * `aud` names the client, and (OIDC Core 3.1.3.7) a token for several
+ * audiences names it as `azp`, and an `azp` names it.
+ */
+const audienceFailure = (payload: Types.JsonObject, params: IdTokenParams) => {
+  const aud = payload["aud"];
+  const audiences = P.isString(aud) ? [aud] : Array.isArray(aud) ? aud : [];
+  if (!audiences.includes(params.audience)) return "id_token audience mismatch";
+  const azp = payload["azp"];
+  return (audiences.length > 1 || azp !== undefined) && azp !== params.audience
+    ? "id_token authorized party mismatch"
+    : undefined;
+};
+
+/** A numeric `exp` not passed, and no `nbf` in the future. */
+const lifetimeFailure = (payload: Types.JsonObject, now: number) => {
   const nowSec = now / 1000;
   const exp = payload["exp"];
   if (!P.isNumber(exp)) return "id_token has no exp";
   if (nowSec > exp) return "id_token expired";
-  if (params.nonce !== undefined && payload["nonce"] !== params.nonce) {
-    return "id_token nonce mismatch";
-  }
-  return undefined;
+  const nbf = payload["nbf"];
+  return nbf !== undefined && (!P.isNumber(nbf) || nbf > nowSec)
+    ? "id_token not yet valid"
+    : undefined;
 };
+
+/** The first id_token claim check (`iss`, `aud`, `azp`, `exp`, `nbf`, `nonce`) the payload fails, if any. */
+const idTokenClaimFailure = (
+  payload: Types.JsonObject,
+  params: IdTokenParams,
+  now: number,
+): string | undefined =>
+  issuerFailure(payload, params) ??
+  audienceFailure(payload, params) ??
+  lifetimeFailure(payload, now) ??
+  (params.nonce !== undefined && payload["nonce"] !== params.nonce
+    ? "id_token nonce mismatch"
+    : undefined);
 
 /** {@link verifyIdToken}, with the claims typed as the JSON object they are. */
 const verifyIdTokenClaims = (
@@ -711,7 +776,7 @@ const claimsToUserInfo = (claims: Types.JsonObject): OAuthUserInfo => {
   const { email, email_verified, name, picture } = claims;
   return Object.assign(
     {},
-    claims,
+    withoutAddress(claims),
     { id: idString(claims["sub"] ?? claims["id"]) },
     P.isString(email) ? { email } : {},
     emailVerifiedClaim(email_verified),
@@ -866,7 +931,10 @@ export const provider = (
         // PKCE, with the verifier derived from the state rather than stored.
         const pkce = usePKCE ? yield* derivedPKCE(state) : undefined;
         // OIDC id_token flows carry a nonce for replay protection.
-        const nonce = config.getUserInfoFromIdToken ? yield* generateNonce : undefined;
+        const nonce =
+          config.getUserInfoFromIdToken === true || config.verifyReturnedIdToken === true
+            ? yield* generateNonce
+            : undefined;
 
         // Create state entry
         const stateEntry: OAuthState = {
@@ -903,11 +971,9 @@ export const provider = (
 
         const url = `${config.authorizationEndpoint}?${params.toString()}`;
 
-        return {
-          url,
-          state,
-          ...(pkce?.codeVerifier && { codeVerifier: pkce.codeVerifier }),
-        } satisfies AuthorizationUrlResult;
+        // The PKCE verifier is derived from the state again at the callback,
+        // so it never leaves the server.
+        return { url, state } satisfies AuthorizationUrlResult;
       }),
 
     exchangeCode: (code: string, codeVerifier?: string) =>
@@ -939,6 +1005,22 @@ export const provider = (
 
     getProfile: (tokens, options) =>
       Effect.gen(function* () {
+        const verifyReturned = (idToken: string) =>
+          !config.jwksEndpoint || config.issuer === undefined
+            ? Effect.fail(
+                new OAuthProviderError({
+                  message: `Provider ${name} needs a jwksEndpoint and an issuer for id_token verification`,
+                  provider: name,
+                }),
+              )
+            : verifyIdTokenClaims(idToken, {
+                provider: name,
+                jwksEndpoint: config.jwksEndpoint,
+                issuer: config.issuer,
+                audience: config.clientId,
+                ...(options?.expectedNonce !== undefined && { nonce: options.expectedNonce }),
+              });
+
         if (config.getUserInfoFromIdToken) {
           if (!tokens.id_token) {
             return yield* new OAuthProviderError({
@@ -946,20 +1028,19 @@ export const provider = (
               provider: name,
             });
           }
-          if (!config.jwksEndpoint || config.issuer === undefined) {
+          return yield* mapProfile(yield* verifyReturned(tokens.id_token));
+        }
+
+        if (config.verifyReturnedIdToken === true && tokens.id_token) {
+          const claims = yield* verifyReturned(tokens.id_token);
+          const profile = yield* getUserInfo(tokens.access_token);
+          if (idString(claims["sub"]) !== profile.id) {
             return yield* new OAuthProviderError({
-              message: `Provider ${name} needs a jwksEndpoint and an issuer for id_token verification`,
+              message: `User info from ${name} names another subject than its id_token`,
               provider: name,
             });
           }
-          const claims = yield* verifyIdTokenClaims(tokens.id_token, {
-            provider: name,
-            jwksEndpoint: config.jwksEndpoint,
-            issuer: config.issuer,
-            audience: config.clientId,
-            ...(options?.expectedNonce !== undefined && { nonce: options.expectedNonce }),
-          });
-          return yield* mapProfile(claims);
+          return profile;
         }
 
         return yield* getUserInfo(tokens.access_token);
@@ -973,15 +1054,26 @@ export const provider = (
 export class OAuthService extends Context.Service<
   OAuthService,
   {
+    /**
+     * Start an authorization request. Pass `linkUserId`, the signed-in user's
+     * id, to start a link flow: its state is accepted only by
+     * {@link linkAccount} for that user, and never by a sign-in.
+     */
     readonly generateAuthorizationUrl: (
       provider: string,
-      options?: { scopes?: readonly string[]; returnTo?: string },
+      options?: { scopes?: readonly string[]; returnTo?: string; linkUserId?: string },
     ) => Effect.Effect<AuthorizationUrlResult, AuthError | OAuthProviderError>;
 
+    /**
+     * Spend the state, exchange the code and store the account, without
+     * resolving a user. `linkToUserId` links the new account to that user and
+     * needs a state started with the same `linkUserId`; without it, a link
+     * state is refused.
+     */
     readonly handleCallback: (
       state: string,
       code: string,
-      options?: { linkToUserId?: string },
+      options?: { readonly linkToUserId?: string } & CallbackBinding,
     ) => Effect.Effect<
       OAuthCallbackResult,
       | AuthError
@@ -1008,12 +1100,19 @@ export class OAuthService extends Context.Service<
      * provider account another callback linked meanwhile fails with
      * `OAuthAccountConflictError`.
      *
+     * Pass the provider whose redirect URI the callback arrived on, and the
+     * callback's `iss` parameter when there is one ({@link CallbackBinding}):
+     * a state issued for another provider, or an `iss` that is not the
+     * provider's issuer, is refused before the code is exchanged. A state
+     * started for a link (`linkUserId`) is refused.
+     *
      * This is the recommended high-level entrypoint; use {@link handleCallback}
      * only when managing users yourself.
      */
     readonly signInWithCallback: (
       state: string,
       code: string,
+      options?: CallbackBinding,
     ) => Effect.Effect<
       OAuthSignInResult,
       | AuthError
@@ -1028,11 +1127,19 @@ export class OAuthService extends Context.Service<
       | HookError
     >;
 
+    /**
+     * Link `provider` to the signed-in user `userId`. The state must have
+     * been started with `generateAuthorizationUrl(provider, { linkUserId:
+     * userId })`; a sign-in state, or one started for another user or
+     * provider, is refused before the code is exchanged. `options.iss` is
+     * checked as in {@link signInWithCallback}.
+     */
     readonly linkAccount: (
       userId: string,
       provider: string,
       code: string,
       state: string,
+      options?: { readonly iss?: string },
     ) => Effect.Effect<
       OAuthAccount,
       | AuthError
@@ -1043,6 +1150,7 @@ export class OAuthService extends Context.Service<
       | OAuthEmailMismatchError
       | UserNotFoundError
       | ImpersonationForbiddenError
+      | UnverifiedAccountError
     >;
 
     readonly unlinkAccount: (
@@ -1103,19 +1211,17 @@ export interface OAuthServiceOptions {
    */
   readonly autoLinkByVerifiedEmail?: boolean;
   /**
-   * Opt-in encryption-at-rest for `accessToken` and `refreshToken` fields
-   * before they are handed to the account store. **Disabled by default** —
-   * when omitted, tokens are stored as plaintext and the database / store is
-   * solely responsible for protecting them.
+   * How `accessToken` and `refreshToken` are sealed before they reach the
+   * account store. They are always sealed: by default with AES-256-GCM under a
+   * key derived from the root secret (HKDF-SHA256), bound to the account and
+   * field. A row stored as plaintext by an earlier release is still read, and
+   * sealed on its next write.
    *
-   * Pass `{ secret }` to use the built-in AES-256-GCM cipher (key derived
-   * from the secret string with SHA-256, random IV per value, GCM auth-tag for
-   * integrity). Pass `{ cipher }` to supply a custom {@link TokenCipher}
-   * (envelope encryption, HSM-backed keys, etc.).
-   *
-   * **Recommended for production** when tokens are persisted in a plain
-   * relational database or any store that does not encrypt at the column level.
-   * Rotation requires re-encrypting every stored token with the new key.
+   * Pass `{ secret }` to seal under a key derived from that secret instead
+   * (HKDF-SHA256, the same way), which also reads rows an earlier release
+   * wrote with that secret's legacy cipher, or `{ cipher }` to supply a custom
+   * {@link TokenCipher} (envelope encryption, HSM-backed keys, etc.), which
+   * keeps its own format.
    */
   readonly encryptTokens?:
     | { readonly secret: Redacted.Redacted }
@@ -1169,6 +1275,40 @@ const tokenRow = (account: OAuthAccount, which: "access" | "refresh") =>
   `${account.provider}\u0000${account.providerId}\u0000${which}`;
 
 /**
+ * Refuse a state started for another flow: a link state outside a link
+ * for its own user, and a sign-in state inside a link.
+ */
+const requireIntent = (stateEntry: OAuthState, linkUserId: string | undefined) =>
+  stateEntry.linkUserId === linkUserId
+    ? Effect.void
+    : Effect.fail(
+        new OAuthStateNotFoundError({
+          message:
+            linkUserId === undefined
+              ? "OAuth state was issued to link an account, not to sign in"
+              : "OAuth state was not issued to link an account for this user",
+          state: stateEntry.state,
+        }),
+      );
+
+const providerMismatch = (expected: string, actual: string) =>
+  new OAuthProviderError({
+    message: `State provider mismatch: expected ${expected}, got ${actual}`,
+    provider: expected,
+  });
+
+/** RFC 9207: an `iss` on the callback must be the provider's own issuer. */
+const requireIssuer = (providerInstance: OAuthProvider, iss: string | undefined) =>
+  iss === undefined || iss === providerInstance.config.issuer
+    ? Effect.void
+    : Effect.fail(
+        new OAuthProviderError({
+          message: `Callback issuer does not match provider ${providerInstance.name}`,
+          provider: providerInstance.name,
+        }),
+      );
+
+/**
  * Create an OAuth service with configured providers
  */
 export const make = (
@@ -1209,8 +1349,10 @@ export const make = (
     const accountStore = yield* OAuthAccountStore;
     const userStore = yield* OAuthUserStore;
     const identifiers = yield* IdentifierStore;
+    const requireVerifiedAccount = yield* verifiedAccountGate;
     const coreUsers = yield* UserStore;
     const sessionManager = yield* SessionService;
+    const checkSecondFactor = yield* resolveSecondFactorCheck;
     const passwords = yield* EmailPasswordStore;
     const firstProof = yield* firstProofServices({
       identifiers,
@@ -1312,20 +1454,31 @@ export const make = (
       }).pipe(OutboundHttp.provide(outbound));
 
     /**
-     * Shared callback plumbing: consume the state, exchange the code and
-     * fetch the provider profile.
+     * Shared callback plumbing: consume the state, check it against the
+     * callback's binding and intent, exchange the code and fetch the provider
+     * profile.
      */
-    const resolveCallback = (state: string, code: string) =>
+    const resolveCallback = (
+      state: string,
+      code: string,
+      binding: CallbackBinding | undefined,
+      linkUserId: string | undefined,
+    ) =>
       Effect.gen(function* () {
         const stateEntry = yield* consumeState(state);
+        yield* requireIntent(stateEntry, linkUserId);
+        if (binding?.provider !== undefined && binding.provider !== stateEntry.provider) {
+          return yield* providerMismatch(binding.provider, stateEntry.provider);
+        }
 
-        const providerInstance = providers[stateEntry.provider];
+        const providerInstance = Option.getOrUndefined(R.get(providers, stateEntry.provider));
         if (!providerInstance) {
           return yield* new OAuthProviderError({
             message: `Provider ${stateEntry.provider} not found`,
             provider: stateEntry.provider,
           });
         }
+        yield* requireIssuer(providerInstance, binding?.iss);
 
         const { tokens, userInfo } = yield* exchangeForProfile(
           providerInstance,
@@ -1476,9 +1629,12 @@ export const make = (
 
     return {
       generateAuthorizationUrl: Effect.fn("OAuthService.generateAuthorizationUrl")(
-        (providerName: string, urlOptions?: { scopes?: readonly string[]; returnTo?: string }) =>
+        (
+          providerName: string,
+          urlOptions?: { scopes?: readonly string[]; returnTo?: string; linkUserId?: string },
+        ) =>
           Effect.gen(function* () {
-            const providerInstance = providers[providerName];
+            const providerInstance = Option.getOrUndefined(R.get(providers, providerName));
             if (!providerInstance) {
               return yield* new OAuthProviderError({
                 message: `Provider ${providerName} not found`,
@@ -1496,18 +1652,18 @@ export const make = (
                 Effect.provideService(RootSecret.RootSecret, rootSecret),
               );
 
-            // Update state with returnTo if provided
-            if (urlOptions?.returnTo) {
+            // Record the state again, now carrying returnTo and the link intent.
+            if (urlOptions?.returnTo || urlOptions?.linkUserId !== undefined) {
               const foundStateEntry = yield* stateStore.consume(result.state);
               if (Option.isNone(foundStateEntry)) {
                 return yield* new AuthError({ message: "OAuth state missing after creation" });
               }
-              const stateEntry = foundStateEntry.value;
-              // Record the state again, now carrying returnTo.
               yield* stateStore.create({
-                ...stateEntry,
+                ...foundStateEntry.value,
                 state: result.state,
-                returnTo: urlOptions.returnTo,
+                ...(urlOptions.returnTo !== undefined &&
+                  urlOptions.returnTo !== "" && { returnTo: urlOptions.returnTo }),
+                ...(urlOptions.linkUserId !== undefined && { linkUserId: urlOptions.linkUserId }),
               });
             }
 
@@ -1522,11 +1678,16 @@ export const make = (
       handleCallback: Effect.fn("OAuthService.handleCallback")(function* (
         state: string,
         code: string,
-        callbackOptions?: { linkToUserId?: string },
+        callbackOptions?: { readonly linkToUserId?: string } & CallbackBinding,
       ) {
         // Verify and consume the state, exchange the code and fetch the
         // profile (userinfo endpoint or verified OIDC id_token).
-        const { stateEntry, tokens, userInfo } = yield* resolveCallback(state, code);
+        const { stateEntry, tokens, userInfo } = yield* resolveCallback(
+          state,
+          code,
+          callbackOptions,
+          callbackOptions?.linkToUserId,
+        );
 
         const existingAccount = yield* accountStore.get(stateEntry.provider, userInfo.id);
         if (Option.isSome(existingAccount)) {
@@ -1536,9 +1697,14 @@ export const make = (
       }),
 
       signInWithCallback: Effect.fn("OAuthService.signInWithCallback")(
-        (state: string, code: string) =>
+        (state: string, code: string, binding?: CallbackBinding) =>
           Effect.gen(function* () {
-            const { stateEntry, tokens, userInfo } = yield* resolveCallback(state, code);
+            const { stateEntry, tokens, userInfo } = yield* resolveCallback(
+              state,
+              code,
+              binding,
+              undefined,
+            );
             const now = yield* Clock.currentTimeMillis;
 
             const tokenFields = {
@@ -1566,7 +1732,12 @@ export const make = (
               yield* accountStore.update(yield* encryptAccount(updatedAccount));
 
               const user = yield* userStore.getUser(updatedAccount.userId);
-              const issued = yield* sessionOrChallenge(sessionManager, user, "oauth");
+              const issued = yield* sessionOrChallenge(
+                sessionManager,
+                checkSecondFactor,
+                user,
+                "oauth",
+              );
 
               return {
                 user,
@@ -1607,7 +1778,12 @@ export const make = (
             };
             yield* createAccount(yield* encryptAccount(account));
 
-            const issued = yield* sessionOrChallenge(sessionManager, user, "oauth");
+            const issued = yield* sessionOrChallenge(
+              sessionManager,
+              checkSecondFactor,
+              user,
+              "oauth",
+            );
 
             return {
               user,
@@ -1628,30 +1804,30 @@ export const make = (
         providerName: string,
         code: string,
         state: string,
+        linkOptions?: { readonly iss?: string },
       ) {
-        // Properly implement OAuth flow for account linking
-        // This follows the same flow as handleCallback but links to existing user
-
         // Spend the state first: a replayed or concurrent link carrying
         // the same state is refused, and so is a retry after a failure.
         const stateEntry = yield* consumeState(state);
         // A refused impersonation still spends the state.
         yield* guardCurrentSession;
+        // Only a state this user started for a link links: a sign-in state,
+        // or one minted by someone else, would attach their provider account.
+        yield* requireIntent(stateEntry, userId);
+        yield* requireVerifiedAccount(userId);
 
         if (stateEntry.provider !== providerName) {
-          return yield* new OAuthProviderError({
-            message: `State provider mismatch: expected ${providerName}, got ${stateEntry.provider}`,
-            provider: providerName,
-          });
+          return yield* providerMismatch(providerName, stateEntry.provider);
         }
 
-        const providerInstance = providers[providerName];
+        const providerInstance = Option.getOrUndefined(R.get(providers, providerName));
         if (!providerInstance) {
           return yield* new OAuthProviderError({
             message: `Provider ${providerName} not found`,
             provider: providerName,
           });
         }
+        yield* requireIssuer(providerInstance, linkOptions?.iss);
 
         // Exchange the code, then read the profile (userinfo or a verified id_token).
         const { tokens, userInfo } = yield* exchangeForProfile(
@@ -1789,7 +1965,7 @@ export const make = (
               });
             }
 
-            const providerInstance = providers[providerName];
+            const providerInstance = Option.getOrUndefined(R.get(providers, providerName));
             if (!providerInstance) {
               return yield* new OAuthProviderError({
                 message: `Provider ${providerName} not found`,
@@ -2025,8 +2201,17 @@ export const nested = (v: unknown, ...path: string[]): unknown =>
   );
 
 /**
+ * A raw profile without its `email` and `email_verified`, so that only a
+ * mapping that reads them on purpose puts them on the profile: auto-linking
+ * trusts them.
+ */
+const withoutAddress = (raw: Types.JsonObject): Types.JsonObject =>
+  R.filter(raw, (_, key) => key !== "email" && key !== "email_verified");
+
+/**
  * Build an {@link OAuthUserInfo} from a base record plus normalized identity
- * fields, leaving out any that are absent or `None`.
+ * fields, leaving out any that are absent or `None`. The base's own `email`
+ * and `email_verified` are dropped: only `fields` sets them.
  *
  * @example
  * profile(raw, { id: raw["id"], email: str(raw["email"]), name: str(raw["name"]) })
@@ -2045,7 +2230,7 @@ export const profile = (
   const name = Option.getOrUndefined(fields.name ?? Option.none());
   const picture = Option.getOrUndefined(fields.picture ?? Option.none());
   return {
-    ...base,
+    ...withoutAddress(base),
     id: idString(fields.id),
     ...(email !== undefined && { email }),
     ...(name !== undefined && { name }),
@@ -2323,6 +2508,7 @@ export const DropboxProvider = (config: OAuthClientConfig): OAuthProvider =>
           email: str(raw["email"]),
           name: str(nested(raw["name"], "display_name")),
           picture: str(raw["profile_photo_url"]),
+          email_verified: raw["email_verified"] === true,
         }),
     },
     true,
@@ -2355,7 +2541,11 @@ export const NotionProvider = (config: OAuthClientConfig): OAuthProvider =>
     false,
   );
 
-/** Slack (Sign in with Slack / OpenID Connect). */
+/**
+ * Slack (Sign in with Slack / OpenID Connect). A Slack user id is unique only
+ * within its workspace, so the account id is `<team_id>:<sub>`; a profile
+ * without the team is refused.
+ */
 export const SlackProvider = (config: OAuthClientConfig): OAuthProvider =>
   provider(
     "slack",
@@ -2365,6 +2555,20 @@ export const SlackProvider = (config: OAuthClientConfig): OAuthProvider =>
       tokenEndpoint: "https://slack.com/api/openid.connect.token",
       userInfoEndpoint: "https://slack.com/api/openid.connect.userInfo",
       scopes: ["openid", "email", "profile"],
+      mapProfile: (raw) => {
+        const team = str(raw["https://slack.com/team_id"]);
+        const sub = str(raw["sub"]);
+        return profile(raw, {
+          id: Option.getOrElse(
+            Option.zipWith(team, sub, (t, s) => `${t}:${s}`),
+            () => "",
+          ),
+          email: str(raw["email"]),
+          name: str(raw["name"]),
+          picture: str(raw["picture"]),
+          ...emailVerifiedClaim(raw["email_verified"]),
+        });
+      },
     },
     false,
   );
@@ -2497,10 +2701,14 @@ export interface DiscoveredEndpoints {
   readonly jwksEndpoint?: string;
 }
 
+const isHttpsUrl = (value: string): boolean => URL.parse(value)?.protocol === "https:";
+
 /**
  * Populate a provider's endpoints from an issuer's
  * `/.well-known/openid-configuration`. Spread the result into a
- * {@link provider} config to build a generic OIDC provider.
+ * {@link provider} config to build a generic OIDC provider. The document must
+ * name the issuer it was fetched from (OIDC Discovery 4.3) and only `https:`
+ * endpoints.
  */
 export const discoverOAuthEndpoints = (
   issuerUrl: string,
@@ -2544,10 +2752,25 @@ export const discoverOAuthEndpoints = (
         provider: issuerUrl,
       });
     }
+    // OIDC Discovery 4.3: the document speaks for the issuer it was fetched from.
+    const issuer = Option.getOrUndefined(str(doc["issuer"]));
+    if (issuer !== issuerUrl && issuer !== base) {
+      return yield* new OAuthProviderError({
+        message: "OIDC discovery document names another issuer",
+        provider: issuerUrl,
+      });
+    }
     const userInfo = Option.getOrUndefined(str(doc["userinfo_endpoint"]));
     const jwks = Option.getOrUndefined(str(doc["jwks_uri"]));
+    const endpoints = [issuer, authorization, token, userInfo, jwks].filter(P.isNotUndefined);
+    if (!endpoints.every(isHttpsUrl)) {
+      return yield* new OAuthProviderError({
+        message: "OIDC discovery document names an endpoint that is not https",
+        provider: issuerUrl,
+      });
+    }
     return {
-      issuer: Option.getOrElse(str(doc["issuer"]), () => base),
+      issuer,
       authorizationEndpoint: authorization,
       tokenEndpoint: token,
       ...(userInfo !== undefined && { userInfoEndpoint: userInfo }),

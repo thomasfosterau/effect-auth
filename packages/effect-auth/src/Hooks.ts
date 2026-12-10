@@ -28,10 +28,23 @@
  *
  * @module hooks
  */
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Match from "effect/Match";
+import * as MutableHashMap from "effect/MutableHashMap";
+import * as Option from "effect/Option";
 import * as Arr from "effect/Array";
+import * as Duration from "effect/Duration";
+import { RateLimitError } from "./Errors.ts";
+import {
+  RATE_LIMIT_EXCEEDED_MESSAGE,
+  RateLimiter,
+  takeFromBucket,
+  type TokenBucketConfig,
+  type TokenBucketState,
+} from "./RateLimit.ts";
 import type * as Errors from "./Errors.ts";
 import type { AuthResult, SignInInput, SignUpInput } from "./email/EmailPassword.ts";
 import type { EntityRef } from "./Entity.ts";
@@ -169,7 +182,7 @@ export type AuthenticationMethod =
  * a one-time code by email or SMS, and a magic link. Their sends fire
  * `beforeSendCode`, and `AccountLockoutPlugin` exempts them from its account
  * lock: their guesses stay bounded by the per-code attempt limit, the
- * per-address failure backoff and the rate limits, and a lock that
+ * per-address token bucket and the rate limits, and a lock that
  * refused them would let anyone who knows a handle block the owner's
  * recovery.
  */
@@ -397,6 +410,138 @@ export type Tap<V> = (value: V) => Effect.Effect<V, HookError>;
 /** Identity hook - passes the value through unchanged (the no-op default). */
 const identity = <V>(value: V): Effect.Effect<V, HookError> => Effect.succeed(value);
 
+/**
+ * The per-account token buckets the default {@link Hooks} base draws every
+ * guessable `beforeAuthenticate` attempt from, before any plugin runs: one
+ * bucket per account (`authenticationSubject`) for the password methods and
+ * one for second-factor codes, and one per address for email and phone
+ * codes. A magic link (256-bit) and a passkey (a signature) are not
+ * guessable, and an unkeyed attempt names no account; neither is drawn.
+ * `false` turns a bucket off. Every bucket defaults to
+ * {@link defaultAuthenticationBucket}.
+ *
+ * @since 0.13.0
+ */
+export interface AuthenticationThrottleConfig {
+  /** `email-password` and `username`, per account. */
+  readonly password?: TokenBucketConfig | false;
+  /** `second-factor` (TOTP, backup and OTP second-factor codes), per account. */
+  readonly secondFactor?: TokenBucketConfig | false;
+  /** `email-otp` and `phone-otp`, per address. */
+  readonly oneTimeCode?: TokenBucketConfig | false;
+}
+
+/**
+ * Five attempts, then one a minute: a person who mistypes a few times never
+ * waits, a guesser gets about 1,440 a day, and nobody is ever locked out.
+ *
+ * @since 0.13.0
+ */
+export const defaultAuthenticationBucket: TokenBucketConfig = {
+  capacity: 5,
+  refillIntervalMs: 60 * 1000,
+};
+
+/** The bucket key and config `attempt` draws from, or `undefined` when it draws none. */
+const authenticationBucket = (
+  attempt: AuthenticateAttempt,
+  config: AuthenticationThrottleConfig,
+): { readonly key: string; readonly bucket: TokenBucketConfig } | undefined => {
+  const pick = (
+    name: keyof AuthenticationThrottleConfig,
+    subject: string | undefined,
+  ): { readonly key: string; readonly bucket: TokenBucketConfig } | undefined => {
+    const bucket = config[name] ?? defaultAuthenticationBucket;
+    return bucket === false || subject === undefined
+      ? undefined
+      : { key: `authenticate:${name}:${subject}`, bucket };
+  };
+  return Match.value(attempt.method).pipe(
+    Match.when(Match.is("email-password", "username"), () =>
+      pick("password", authenticationSubject(attempt)),
+    ),
+    Match.when("second-factor", () => pick("secondFactor", authenticationSubject(attempt))),
+    Match.when(Match.is("email-otp", "phone-otp"), () =>
+      pick(
+        "oneTimeCode",
+        attempt.identifier === undefined
+          ? undefined
+          : `${attempt.identifier.type}:${attempt.identifier.value}`,
+      ),
+    ),
+    Match.when(Match.is("magic-link", "passkey"), () => undefined),
+    Match.exhaustive,
+  );
+};
+
+/**
+ * Take one token from bucket `key`, or fail with `RateLimitError`:
+ * `RateLimiter`'s `takeToken`, or the in-process default.
+ *
+ * @since 0.13.0
+ */
+export type TakeToken = (
+  key: string,
+  bucket: TokenBucketConfig,
+) => Effect.Effect<void, Errors.RateLimitError | Errors.AuthError>;
+
+/** `hooks` with every guessable `beforeAuthenticate` attempt drawn from its bucket first. */
+const throttled = (
+  hooks: typeof Hooks.Service,
+  config: AuthenticationThrottleConfig,
+  take: TakeToken,
+): typeof Hooks.Service => ({
+  ...hooks,
+  beforeAuthenticate: (attempt) => {
+    const drawn = authenticationBucket(attempt, config);
+    return drawn === undefined
+      ? hooks.beforeAuthenticate(attempt)
+      : Effect.andThen(take(drawn.key, drawn.bucket), hooks.beforeAuthenticate(attempt));
+  },
+});
+
+/**
+ * Where the in-process bases ({@link Hooks.Default}, {@link Hooks.layer}) keep
+ * their buckets for the call it is provided to: `Option.none()` (the default)
+ * keeps them in the process, `Option.some(take)` hands every take to `take`.
+ * `Http.make` provides its `RateLimiter`'s `takeToken` here for every request,
+ * so its services share their buckets across processes without wiring.
+ *
+ * @since 0.13.0
+ */
+export const AuthenticationBucketStore: Context.Reference<Option.Option<TakeToken>> =
+  Context.Reference<Option.Option<TakeToken>>("@effect-auth/Hooks/AuthenticationBucketStore", {
+    defaultValue: Option.none,
+  });
+
+/**
+ * Token buckets in this process's memory, for one {@link Hooks.layer} build,
+ * unless the call's {@link AuthenticationBucketStore} names a store.
+ */
+const memoryTakeToken = (): TakeToken => {
+  const buckets = MutableHashMap.empty<string, TokenBucketState>();
+  const inMemory: TakeToken = (key, bucket) =>
+    Effect.flatMap(Clock.currentTimeMillis, (now) => {
+      const take = takeFromBucket(MutableHashMap.get(buckets, key), bucket, now);
+      MutableHashMap.set(buckets, key, take.state);
+      return take.granted
+        ? Effect.void
+        : Effect.fail(
+            new RateLimitError({
+              message: RATE_LIMIT_EXCEEDED_MESSAGE,
+              key,
+              retryAfter: Duration.millis(
+                Math.max(0, take.state.refilledAt + bucket.refillIntervalMs - now),
+              ),
+            }),
+          );
+    });
+  return (key, bucket) =>
+    Effect.flatMap(AuthenticationBucketStore, (store) =>
+      Option.getOrElse(store, () => inMemory)(key, bucket),
+    );
+};
+
 /** Build the no-op default implementation: identity for every hook point. */
 const makeNoopHooks = (): typeof Hooks.Service => ({
   beforeSignUp: identity,
@@ -553,8 +698,48 @@ export class Hooks extends Context.Service<
     readonly afterImpersonationStop: Tap<ImpersonationEvent>;
   }
 >()("@effect-auth/Hooks") {
-  /** No-op base layer: identity for every hook point. */
-  static readonly Default = Layer.succeed(Hooks, makeNoopHooks());
+  /**
+   * The base layer: identity for every hook point, except that every
+   * guessable `beforeAuthenticate` attempt is first drawn from a per-account
+   * token bucket in this process's memory ({@link AuthenticationThrottleConfig},
+   * five attempts and then one a minute). Each build of the layer has its own
+   * buckets. Behind more than one process, use {@link Hooks.layerRateLimited}
+   * so every process draws from one store; under `Http.make` with a
+   * `RateLimiter` that happens without it ({@link AuthenticationBucketStore}).
+   */
+  static readonly Default: Layer.Layer<Hooks> = Layer.sync(Hooks, () =>
+    throttled(makeNoopHooks(), {}, memoryTakeToken()),
+  );
+
+  /**
+   * The base with nothing throttled: identity for every hook point. For a
+   * test, or an application that bounds attempts some other way.
+   *
+   * @since 0.13.0
+   */
+  static readonly Unthrottled: Layer.Layer<Hooks> = Layer.succeed(Hooks, makeNoopHooks());
+
+  /**
+   * {@link Hooks.Default} with its buckets configured.
+   *
+   * @since 0.13.0
+   */
+  static readonly layer = (throttle: AuthenticationThrottleConfig = {}): Layer.Layer<Hooks> =>
+    Layer.sync(Hooks, () => throttled(makeNoopHooks(), throttle, memoryTakeToken()));
+
+  /**
+   * The base with its buckets kept by the {@link RateLimiter} (`takeToken`),
+   * so every process behind a load balancer draws from the same ones.
+   *
+   * @since 0.13.0
+   */
+  static readonly layerRateLimited = (
+    throttle: AuthenticationThrottleConfig = {},
+  ): Layer.Layer<Hooks, never, RateLimiter> =>
+    Layer.effect(
+      Hooks,
+      RateLimiter.useSync((limiter) => throttled(makeNoopHooks(), throttle, limiter.takeToken)),
+    );
 
   /**
    * Adapt a `void`-returning observer into a canonical {@link Tap} that threads

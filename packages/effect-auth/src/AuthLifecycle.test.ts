@@ -1,3 +1,4 @@
+import { memoryUserUpdates } from "./testing/MemoryStores.ts";
 import { assert, beforeEach, describe, expect, it } from "vite-plus/test";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -52,7 +53,7 @@ import type { SessionTouch } from "./SessionStore.ts";
 import { definedKeys } from "./DefinedKeys.ts";
 
 /** The no-op hooks, with the detached sends run in place so a test reads them on return. */
-const TestHooks = Layer.merge(Hooks.Default, inlineDeliveryScheduler);
+const TestHooks = Layer.merge(Hooks.Unthrottled, inlineDeliveryScheduler);
 
 const users = MutableHashMap.empty<string, User>();
 const identifierRecords = MutableHashMap.empty<string, Identifier>();
@@ -199,6 +200,7 @@ const userServiceStore = {
       return user;
     }),
 
+  ...memoryUserUpdates(users),
   delete: (userId: string) =>
     Effect.sync(() => {
       MutableHashMap.remove(users, userId);
@@ -217,7 +219,7 @@ const makeTestContext = async (
   options: {
     /** Replaces the verification `sendEmail`, which by default records into `sentEmails`. */
     readonly sendEmail?: EmailVerificationConfig["sendEmail"];
-    /** The `Hooks` the verification and email-password services run. Default `Hooks.Default`. */
+    /** The `Hooks` the verification and email-password services run. Default `Hooks.Unthrottled`. */
     readonly hooks?: Layer.Layer<Hooks>;
     /** The `UserService` config (built after, and not seen by, `EmailPasswordService`). */
     readonly userService?: UserModule.UserServiceConfig;
@@ -255,7 +257,7 @@ const makeTestContext = async (
         RateLimitStore,
         memoryRateLimitStore(),
       ),
-    ).pipe(Effect.provide(options.hooks ?? Hooks.Default)),
+    ).pipe(Effect.provide(options.hooks ?? Hooks.Unthrottled)),
   );
 
   const emailPasswordService = await Effect.runPromise(
@@ -274,7 +276,7 @@ const makeTestContext = async (
           ),
         ),
       ),
-    ).pipe(Effect.provide(options.hooks ?? Hooks.Default)),
+    ).pipe(Effect.provide(options.hooks ?? Hooks.Unthrottled)),
   );
 
   const userService = await Effect.runPromise(
@@ -285,7 +287,7 @@ const makeTestContext = async (
   );
 
   return Context.merge(
-    cryptoContext,
+    Context.add(cryptoContext, RateLimitStore, memoryRateLimitStore()),
     Context.merge(
       Context.make(SessionService, sessionManager),
       Context.merge(
@@ -796,6 +798,30 @@ describe("AuthLifecycleService.signUp for a held address under antiEnumeration",
       expect(verifiedResult.user.id).toBe(fresh.user.id);
     },
   );
+
+  it("caps the existing-account notice per address and answers a capped sign-up as any other", async () => {
+    seedHolder(true);
+    const context = await makeTestContext({ antiEnumeration: true });
+    const notices: string[] = [];
+
+    const answers = await Effect.runPromise(
+      Effect.gen(function* () {
+        const service = yield* AuthLifecycle.make({
+          requireEmailVerification: true,
+          sendExistingAccountNotice: (email) => Effect.sync(() => void notices.push(email)),
+          recipientSendLimit: { max: 2, windowMs: 60_000 },
+        });
+        return yield* Effect.forEach(
+          Arr.range(1, 3),
+          () => service.signUp({ email: HELD, password: PASSWORD, name: "Probe" }),
+          { concurrency: 1 },
+        );
+      }).pipe(Effect.provide(context), Effect.provide(TestHooks)),
+    );
+
+    expect(notices).toEqual([HELD, HELD]);
+    expect(answers.map((answer) => answer.needsEmailVerification)).toEqual([true, true, true]);
+  });
 
   it("without sendExistingAccountNotice, the holder is sent nothing", async () => {
     seedHolder(true);

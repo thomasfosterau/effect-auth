@@ -28,7 +28,7 @@ import {
   resolveRateLimitTable,
   writeValues,
 } from "./Columns.ts";
-import { queryRunner, presentKeys } from "./internal.ts";
+import { affectedRows, queryRunner, presentKeys } from "./internal.ts";
 import { tables as defaultTables } from "./PgSchema.ts";
 
 /** What a counter read projects, under the store's own field names. */
@@ -42,6 +42,31 @@ const toEntry = (row: RateLimitRow): Auth.RateLimit.RateLimitEntry => ({
 });
 
 const instant = (millis: number): Date => DateTime.toDateUtc(DateTime.makeUnsafe(millis));
+
+/**
+ * A token bucket is a row of the same table under its own key: `count` holds
+ * its tokens (`-1` once its latest take was refused), `resetAt` its
+ * `refilledAt` and `blockedUntil` when it is full again, so `purgeExpired`
+ * drops it then, as it drops a spent window.
+ */
+const bucketKey = (key: string): string => `${key}#bucket`;
+
+const bucketValues = (
+  take: Auth.RateLimit.TokenTake,
+  config: Auth.RateLimit.TokenBucketConfig,
+) => ({
+  count: take.granted ? take.state.tokens : -1,
+  resetAt: instant(take.state.refilledAt),
+  blockedUntil: instant(Auth.RateLimit.bucketFullAt(take.state, config)),
+});
+
+const toBucket = (entry: Auth.RateLimit.RateLimitEntry): Auth.RateLimit.TokenBucketState => ({
+  tokens: Math.max(0, entry.count),
+  refilledAt: entry.resetAt,
+});
+
+/** Compare-and-set attempts before a take under constant contention gives up. */
+const takeAttempts = 8;
 
 /**
  * Insert `values`, or set `set` on the row whose key is taken, in whichever
@@ -149,6 +174,68 @@ export const make = (
         query("rateLimit.delete", (db) =>
           db.delete(table).where(eq(column.key, key)).execute(),
         ).pipe(Effect.asVoid),
+
+      // A compare-and-set on the bucket's row, retried: MySQL has neither
+      // `RETURNING` nor an upsert whose assignments all read the old row.
+      takeToken: (key, config, now) => {
+        const stored = bucketKey(key);
+        const attempt = (
+          left: number,
+        ): Effect.Effect<Auth.RateLimit.TokenTake, Auth.Errors.AuthError> =>
+          Effect.gen(function* () {
+            const found = yield* get(stored, "rateLimit.takeToken.read");
+            if (Option.isNone(found)) {
+              // A full bucket's row, unless a concurrent take wrote one first.
+              const full = {
+                count: config.capacity,
+                resetAt: instant(now),
+                blockedUntil: instant(now),
+              };
+              yield* query("rateLimit.takeToken.create", (db) =>
+                upsert(
+                  db.insert(table).values(writeValues(schema, { key: stored, ...full })),
+                  schema,
+                  upsertSet(schema, { key: sql`${column.key}` }),
+                ),
+              );
+            } else {
+              const entry = found.value;
+              const take = Auth.RateLimit.takeFromBucket(Option.some(toBucket(entry)), config, now);
+              const values = bucketValues(take, config);
+              if (
+                values.count === entry.count &&
+                values.resetAt.getTime() === entry.resetAt &&
+                values.blockedUntil.getTime() === entry.blockedUntil
+              ) {
+                return take;
+              }
+              const matched = yield* affectedRows(
+                "rateLimit.takeToken",
+                query("rateLimit.takeToken", (db) =>
+                  db
+                    .update(table)
+                    .set(writeValues(schema, values))
+                    .where(
+                      and(
+                        eq(column.key, stored),
+                        eq(column.count, entry.count),
+                        eq(column.resetAt, instant(entry.resetAt)),
+                      ),
+                    )
+                    .execute(),
+                ),
+              );
+              if (matched > 0) return take;
+            }
+            if (left <= 1) {
+              return yield* new Auth.Errors.AuthError({
+                message: "drizzle rateLimit.takeToken: the bucket kept changing under the take",
+              });
+            }
+            return yield* attempt(left - 1);
+          });
+        return attempt(takeAttempts);
+      },
     } satisfies typeof Auth.RateLimit.RateLimitStore.Service;
   });
 

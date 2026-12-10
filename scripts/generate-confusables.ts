@@ -33,7 +33,8 @@ const aliasesSource =
   option("aliases") ?? `https://www.unicode.org/Public/${version}/ucd/PropertyValueAliases.txt`;
 
 const load = async (source: string): Promise<string> => {
-  if (!/^https?:/.test(source)) return readFileSync(source, "utf8");
+  if (source.startsWith("http:")) throw new Error(`${source}: fetch over https only`);
+  if (!source.startsWith("https:")) return readFileSync(source, "utf8");
   const response = await fetch(source);
   if (!response.ok) throw new Error(`${source}: HTTP ${response.status}`);
   return response.text();

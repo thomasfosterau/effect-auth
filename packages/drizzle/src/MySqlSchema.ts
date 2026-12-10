@@ -107,6 +107,13 @@ const instant = (name: string) => datetime(name, { mode: "date", fsp: 3 });
 /** A key column: long enough for a SHA-256 hex digest, a UUID or an email. */
 const key = (name: string) => varchar(name, { length: KEY_LENGTH });
 
+/**
+ * A key column the stores look up by and the services compare exactly (an
+ * invitation's address, a role name, a domain): byte for byte, as
+ * `identifiers.value`, so `Owner` or `josé@…` never matches `owner` or `jose@…`.
+ */
+const exactKey = (name: string) => binaryVarchar(name, { length: KEY_LENGTH });
+
 const apiKeyColumns = () => ({
   id: key("id").primaryKey(),
   userId: key("user_id").notNull(),
@@ -175,7 +182,7 @@ const organizationColumns = () => ({
   slug: key("slug").notNull(),
   logo: varchar("logo", { length: 2048 }),
   metadata: json("metadata").$type<Auth.Types.JsonObject>().notNull(),
-  defaultRole: key("default_role"),
+  defaultRole: exactKey("default_role"),
   jitProvisioning: boolean("jit_provisioning"),
   createdAt: instant("created_at").notNull(),
 });
@@ -184,18 +191,18 @@ const organizationMemberColumns = () => ({
   id: key("id").primaryKey(),
   organizationId: key("organization_id").notNull(),
   userId: key("user_id").notNull(),
-  role: key("role").notNull(),
+  role: exactKey("role").notNull(),
   status: varchar("status", { length: 32 }).$type<Auth.Organization.MemberStatus>(),
-  previousRole: key("previous_role"),
+  previousRole: exactKey("previous_role"),
   createdAt: instant("created_at").notNull(),
 });
 
 const organizationInvitationColumns = () => ({
   id: key("id").primaryKey(),
   organizationId: key("organization_id").notNull(),
-  email: key("email").notNull(),
+  email: exactKey("email").notNull(),
   tokenHash: key("token_hash").notNull(),
-  role: key("role").notNull(),
+  role: exactKey("role").notNull(),
   status: varchar("status", { length: 32 }).$type<Auth.Organization.InvitationStatus>().notNull(),
   inviterId: key("inviter_id").notNull(),
   expiresAt: instant("expires_at").notNull(),
@@ -221,7 +228,7 @@ const teamMemberColumns = () => ({
 const organizationRoleColumns = () => ({
   id: key("id").primaryKey(),
   organizationId: key("organization_id").notNull(),
-  role: key("role").notNull(),
+  role: exactKey("role").notNull(),
   permissions: json("permissions").$type<ReadonlyArray<string>>().notNull(),
   createdAt: instant("created_at").notNull(),
   updatedAt: instant("updated_at").notNull(),
@@ -230,7 +237,7 @@ const organizationRoleColumns = () => ({
 const organizationDomainColumns = () => ({
   id: key("id").primaryKey(),
   organizationId: key("organization_id").notNull(),
-  domain: key("domain").notNull(),
+  domain: exactKey("domain").notNull(),
   verificationState: varchar("verification_state", { length: 32 })
     .$type<Auth.Organization.DomainVerificationState>()
     .notNull(),
@@ -393,6 +400,7 @@ const dialect: DdlDialect = {
     tag: "VARCHAR(32)",
     short: "VARCHAR(64)",
     identifierValue: `VARCHAR(255) CHARACTER SET utf8mb4 COLLATE ${identifierCollation}`,
+    exactKey: `VARCHAR(255) CHARACTER SET utf8mb4 COLLATE ${identifierCollation}`,
     instant: "DATETIME(3)",
     json: "JSON",
     boolean: "TINYINT",

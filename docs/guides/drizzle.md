@@ -115,6 +115,18 @@ value differs from the one it looked up (`Auth.Identifier.lookupIdentifier`), so
 store that compares loosely fails closed (a look-alike reads as unknown)
 rather than resolving another account.
 
+The organization tables get the same collation on the columns the stores look
+up by: an invitation's `email` and `role`, a member's `role` and
+`previous_role`, an organization's `default_role`, a custom role's `role` and a
+domain claim's `domain`. Under the default collation, `GET /invitations` could
+list an invitation addressed to `josé@…` to the holder of `jose@…`, and a custom
+role named `Owner` could stand in for `owner`; core now drops any invitation or
+role the store returns for a value other than the one it asked for. Tables
+created by an earlier `migrationSql` keep their old collation, since every
+statement is `CREATE TABLE IF NOT EXISTS`: convert each of those columns with
+`ALTER TABLE … MODIFY <column> VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin`
+(keeping its `NOT NULL`).
+
 ### Support status
 
 | Dialect        | Status                                                          |
@@ -817,7 +829,12 @@ store each).
   returns the user it was given; an update of a missing user writes nothing.
   Promoted attributes go to their columns (`NULL` when the user no longer has
   one) and the rest replace the bag; attributes a table with no mapped bag
-  cannot hold fail with `AuthError`. `delete` removes the user row only:
+  cannot hold fail with `AuthError`. The services write through
+  `updateProfile` (only the named columns) and `updateAttributes` (only the
+  named promoted columns, and the bag when a key in it is named, under a
+  compare-and-set on `updatedAt` that each bag write moves forward by at least
+  a millisecond). If your application writes the bag itself, move
+  `updatedAt` too, and keep the column's precision at a millisecond or finer. `delete` removes the user row only:
   core's account deletion (`AdminService.removeUser`, the confirmed
   `AccountManagementService` deletion) deletes the user's credentials,
   sessions and identifiers through their stores first. These are the semantics

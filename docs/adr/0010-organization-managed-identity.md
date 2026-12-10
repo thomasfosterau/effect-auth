@@ -1,5 +1,22 @@
 # Organization-managed identity (User and Account ownership)
 
+> **Amended.** The ownership columns below were never built: there is no `ownedByOrganizationId`
+> on `User` or `Account`, no Account-level ownership and no `allowUserSelfRelease`. What ships is
+> narrower (`ManagedUser.ts`):
+>
+> - An organization **manages** a user when one of its SSO or SCIM connections created the user
+>   (the `provisionedBy` stamp, written once at creation and never by a caller) or the user's
+>   primary verified email is on one of the organization's verified domains. Management gates the
+>   writes another tenant must not reach (`addMember`, SCIM profile and address writes, SSO sign-in
+>   for an address off the organization's domains); it confers no delete or suspend rights over
+>   the account itself.
+> - The stamp alone lets an organization's SSO connection sign the user in only while the user is
+>   still an active member of that organization, so leaving (or being removed) releases it, as
+>   this ADR intended. A verified domain keeps managing the addresses on it regardless.
+> - Deleting an organization releases its domain claims and removes its SSO and SCIM connections
+>   (`OrganizationService.deleteOrganization`, where those stores are provided), so nothing keeps
+>   acting for the deleted id; its members' accounts stay, as personal accounts.
+
 Both `User` and `Account` carry an optional `ownedByOrganizationId` field. Each level of ownership
 confers admin rights scoped to what's owned: User-level lets an Organization delete, suspend,
 force-update the User, transitively manage any Account on the User, and force-release ownership.

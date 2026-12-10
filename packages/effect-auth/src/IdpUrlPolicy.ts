@@ -26,13 +26,22 @@ const blockedIpv4: ReadonlyArray<string> = [
 /**
  * IPv6 ranges likewise. The IPv4-compatible and IPv4-mapped forms are refused
  * whole: `URL` writes them in hex (`[::ffff:7f00:1]`), and no IdP needs them.
+ * So are the ranges that embed or translate to an IPv4 address (NAT64, 6to4,
+ * Teredo), which reach a private IPv4 host on a network that routes them,
+ * and the discard, documentation and deprecated site-local ranges.
  */
 const blockedIpv6: ReadonlyArray<string> = [
   "::/96",
   "::ffff:0:0/96",
   "64:ff9b::/96",
+  "64:ff9b:1::/48",
+  "100::/64",
+  "2001::/32",
+  "2001:db8::/32",
+  "2002::/16",
   "fc00::/7",
   "fe80::/10",
+  "fec0::/10",
   "ff00::/8",
 ];
 

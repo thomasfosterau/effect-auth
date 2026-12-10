@@ -1,4 +1,5 @@
 import { assert, describe, expect, it } from "vite-plus/test";
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
@@ -13,6 +14,9 @@ const headers = () => new Headers();
 
 const failure = (exit: Exit.Exit<unknown, unknown>) =>
   Exit.isFailure(exit) ? Option.getOrUndefined(Exit.findErrorOption(exit)) : undefined;
+
+/** Headers from a client at `ip`, as a proxy forwards them. */
+const from = (ip: string) => new Headers({ "x-forwarded-for": ip });
 
 const cookieHeader = (setCookie: ReadonlyArray<string>) =>
   setCookie.map((line) => line.split(";")[0]).join("; ");
@@ -151,5 +155,79 @@ describe("BetterAuthCredentials", () => {
     );
     expect(cleared.some((line) => line.startsWith("better-auth.session_token=;"))).toBe(true);
     expect(db["session"]).toHaveLength(0);
+  });
+});
+
+describe("BetterAuthCredentials through BetterAuth's router", () => {
+  it("is rate limited by BetterAuth's own limiter, per client address", async () => {
+    const { auth } = makeAuth({
+      rateLimit: { enabled: true, window: 60, max: 3, customRules: {} },
+    });
+    const { email } = await signUp(auth);
+    const attempts = await run(
+      auth,
+      Effect.flatMap(credentials, (c) =>
+        Effect.forEach(
+          Arr.range(1, 6),
+          () =>
+            Effect.exit(c.signInEmail({ headers: from("203.0.113.7"), email, password: "wrong" })),
+          { concurrency: 1 },
+        ),
+      ),
+    );
+    const errors = attempts.map(failure);
+    expect(errors.slice(0, 3).every((e) => e instanceof Auth.Errors.InvalidCredentialsError)).toBe(
+      true,
+    );
+    expect(
+      errors.slice(3).map((e) => (e instanceof Auth.Errors.AuthError ? e.message : e)),
+    ).toEqual(Arr.replicate("BetterAuth rate limit exceeded", 3));
+    const other = await runExit(
+      auth,
+      Effect.flatMap(credentials, (c) =>
+        c.signInEmail({ headers: from("198.51.100.9"), email, password: "wrong" }),
+      ),
+    );
+    expect(failure(other)).toBeInstanceOf(Auth.Errors.InvalidCredentialsError);
+  });
+
+  it("refuses a cookie-bearing call from an untrusted origin (login and sign-out CSRF)", async () => {
+    const { auth, db } = makeAuth({
+      advanced: { disableOriginCheck: false },
+      trustedOrigins: ["https://app.example"],
+    });
+    const { cookie, email, password } = await signUp(auth);
+    const forged = new Headers({ cookie, origin: "https://evil.example" });
+    const signOut = await runExit(
+      auth,
+      Effect.flatMap(credentials, (c) => c.signOut({ headers: forged })),
+    );
+    expect(failure(signOut)).toBeInstanceOf(Auth.Errors.AuthError);
+    expect(db["session"]).toHaveLength(1);
+    const signIn = await runExit(
+      auth,
+      Effect.flatMap(credentials, (c) => c.signInEmail({ headers: forged, email, password })),
+    );
+    expect(failure(signIn)).toBeInstanceOf(Auth.Errors.AuthError);
+
+    const trusted = await run(
+      auth,
+      Effect.flatMap(credentials, (c) =>
+        c.signOut({ headers: new Headers({ cookie, origin: "https://app.example" }) }),
+      ),
+    );
+    expect(trusted.length).toBeGreaterThan(0);
+    expect(db["session"]).toHaveLength(0);
+  });
+
+  it("needs BetterAuth's baseURL to address its router", async () => {
+    const { auth } = makeAuth({ baseURL: "" });
+    const exit = await runExit(
+      auth,
+      Effect.flatMap(credentials, (c) =>
+        c.signInEmail({ headers: headers(), email: "a@example.test", password: "x" }),
+      ),
+    );
+    expect(failure(exit)).toBeInstanceOf(Auth.Errors.AuthError);
   });
 });

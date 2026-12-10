@@ -135,6 +135,27 @@ export const TokenInput = boundedString(MAX_TOKEN_LENGTH);
  */
 export const UrlInput = boundedString(MAX_URL_LENGTH);
 
+/**
+ * The most redirect URIs one OIDC client registration or update may name: 32.
+ *
+ * @since 0.13.0
+ * @category constants
+ */
+export const MAX_REDIRECT_URIS = 32;
+
+/**
+ * A request's list of OAuth redirect URIs: at most {@link MAX_REDIRECT_URIS},
+ * each a {@link UrlInput}.
+ *
+ * @since 0.13.0
+ * @category schemas
+ */
+export const RedirectUrisInput = decodeBound(
+  Schema.Array(UrlInput),
+  (uris) => uris.length <= MAX_REDIRECT_URIS,
+  `Expected at most ${MAX_REDIRECT_URIS} redirect URIs`,
+);
+
 const encodeJsonText = Schema.encodeSync(Schema.fromJsonString(Schema.Json));
 
 const jsonWithin = (value: Schema.Json, maxBytes: number): boolean =>
@@ -149,6 +170,19 @@ const jsonWithin = (value: Schema.Json, maxBytes: number): boolean =>
  */
 export const AttributesInput = decodeBound(
   Attributes,
+  (value) => jsonWithin(value, MAX_ATTRIBUTES_BYTES),
+  `Expected at most ${MAX_ATTRIBUTES_BYTES} bytes as JSON`,
+);
+
+/**
+ * An API key's `permissions` map a request may carry: at most
+ * {@link MAX_ATTRIBUTES_BYTES} as JSON.
+ *
+ * @since 0.13.0
+ * @category schemas
+ */
+export const PermissionsInput = decodeBound(
+  Schema.Record(Schema.String, Schema.Array(Schema.String)),
   (value) => jsonWithin(value, MAX_ATTRIBUTES_BYTES),
   `Expected at most ${MAX_ATTRIBUTES_BYTES} bytes as JSON`,
 );
@@ -662,6 +696,18 @@ export const SsoRegisterAttributes = Schema.Union([
 ]);
 export type SsoRegisterAttributes = typeof SsoRegisterAttributes.Type;
 
+/**
+ * The attributes of a `PATCH /sso-providers/:id` (admin-gated): the
+ * credentials to replace. `clientSecret` is an OIDC connection's,
+ * `idpCertificates` a SAML connection's whole new pinned set (never empty);
+ * the other protocol's field is refused.
+ */
+export const SsoUpdateAttributes = Schema.Struct({
+  clientSecret: Schema.optional(TokenInput),
+  idpCertificates: Schema.optional(Schema.Array(Schema.String)),
+});
+export type SsoUpdateAttributes = typeof SsoUpdateAttributes.Type;
+
 /** Request body for starting an SSO sign-in (any one of the fields). */
 export const SsoSignInPayload = Schema.Struct({
   email: Schema.optional(IdentifierInput),
@@ -1025,7 +1071,7 @@ export const ApiKeyCreatePayload = Schema.Struct({
   name: Schema.optional(NameInput),
   prefix: Schema.optional(NameInput),
   expiresIn: Schema.optional(Schema.Finite),
-  permissions: Schema.optional(Schema.Record(Schema.String, Schema.Array(Schema.String))),
+  permissions: Schema.optional(PermissionsInput),
   metadata: Schema.optional(AttributesInput),
   remaining: Schema.optional(Schema.Finite),
   rateLimit: Schema.optional(ApiKeyRateLimit),
@@ -1037,7 +1083,7 @@ export const ApiKeyUpdatePayload = Schema.Struct({
   name: Schema.optional(NameInput),
   enabled: Schema.optional(Schema.Boolean),
   expiresAt: Schema.optional(Schema.Finite),
-  permissions: Schema.optional(Schema.Record(Schema.String, Schema.Array(Schema.String))),
+  permissions: Schema.optional(PermissionsInput),
   metadata: Schema.optional(AttributesInput),
   remaining: Schema.optional(Schema.Finite),
   rateLimit: Schema.optional(ApiKeyRateLimit),
@@ -1099,7 +1145,7 @@ export type OidcClientListView = typeof OidcClientListView.Type;
 /** Request body for registering an OIDC client (admin-gated). */
 export const OidcRegisterClientPayload = Schema.Struct({
   name: NameInput,
-  redirectUris: Schema.Array(Schema.String),
+  redirectUris: RedirectUrisInput,
   type: Schema.optional(Schema.Literals(["web", "native"])),
   skipConsent: Schema.optional(Schema.Boolean),
   metadata: Schema.optional(AttributesInput),
@@ -1109,7 +1155,7 @@ export type OidcRegisterClientPayload = typeof OidcRegisterClientPayload.Type;
 /** Request body for updating an OIDC client (admin-gated). */
 export const OidcClientUpdatePayload = Schema.Struct({
   name: Schema.optional(NameInput),
-  redirectUris: Schema.optional(Schema.Array(Schema.String)),
+  redirectUris: Schema.optional(RedirectUrisInput),
   skipConsent: Schema.optional(Schema.Boolean),
   disabled: Schema.optional(Schema.Boolean),
   metadata: Schema.optional(AttributesInput),
@@ -1168,7 +1214,7 @@ export type OidcTokenView = typeof OidcTokenView.Type;
  * rejected, as RFC 7591 §2 requires.
  */
 export const OidcRegistrationPayload = Schema.Struct({
-  redirect_uris: Schema.Array(Schema.String),
+  redirect_uris: RedirectUrisInput,
   token_endpoint_auth_method: Schema.optional(TokenInput),
   grant_types: Schema.optional(Schema.Array(Schema.String)),
   response_types: Schema.optional(Schema.Array(Schema.String)),

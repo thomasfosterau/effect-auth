@@ -1,3 +1,4 @@
+import { memoryUserUpdates } from "./testing/MemoryStores.ts";
 import { assert, describe, it, expect } from "vite-plus/test";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -9,7 +10,7 @@ import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AuthLifecycleService } from "./AuthLifecycle.ts";
-import { EmailPasswordService } from "./email/EmailPassword.ts";
+import { EmailPasswordService, EmailPasswordStore } from "./email/EmailPassword.ts";
 import { EmailVerificationService } from "./email/EmailVerification.ts";
 import { Hooks } from "./Hooks.ts";
 import { type AuthServices } from "./http/HttpServer.ts";
@@ -79,6 +80,8 @@ const makeStores = (
     readonly pagedMembers?: boolean;
     /** Seed organization A's verified acme.test claim. Default `true`. */
     readonly claimAcme?: boolean;
+    /** Provide an `EmailPasswordStore`, which lets SCIM adopt an unverified sign-up. */
+    readonly passwords?: boolean;
   } = {},
 ) => {
   const usersById = MutableHashMap.empty<string, Types.User>();
@@ -136,7 +139,7 @@ const makeStores = (
         reads.users++;
         return MutableHashMap.get(usersById, userId);
       }),
-    update: (user) => Effect.sync(() => (MutableHashMap.set(usersById, user.id, user), user)),
+    ...memoryUserUpdates(usersById),
   };
 
   const coreUserStore: typeof UserStore.Service = {
@@ -145,7 +148,10 @@ const makeStores = (
 
   const userServiceStore: typeof UserServiceStore.Service = {
     get: coreUserStore.get,
-    update: userStore.update,
+    // The services write through the targeted updates: a whole-record write
+    // from a read would undo a concurrent ban or role change.
+    update: (user) => Effect.die(`unexpected whole-record write of ${user.id}`),
+    ...memoryUserUpdates(usersById),
     delete: (userId) => Effect.sync(() => void MutableHashMap.remove(usersById, userId)),
   };
 
@@ -271,6 +277,50 @@ const makeStores = (
     deleteOrgRole: unused,
   };
 
+  const passwordHashes = MutableHashMap.empty<string, string>();
+  const passwordStore: typeof EmailPasswordStore.Service = {
+    createUser: unused,
+    getPasswordHash: (userId) => Effect.sync(() => MutableHashMap.get(passwordHashes, userId)),
+    setPasswordHash: (userId, hash) =>
+      Effect.sync(() => void MutableHashMap.set(passwordHashes, userId, hash)),
+    clearPasswordHash: (userId) =>
+      Effect.sync(() => void MutableHashMap.remove(passwordHashes, userId)),
+  };
+
+  /**
+   * Seed a self-service sign-up that never proved its address: a password, a
+   * live session and an unverified email identifier, in no organization.
+   */
+  const seedSignUp = (email: string): string => {
+    const now = DateTime.toDateUtc(DateTime.nowUnsafe());
+    const user: Types.User = {
+      id: `u${++userSeq}`,
+      name: "Squatter",
+      createdAt: now,
+      updatedAt: now,
+      attributes: {},
+    };
+    MutableHashMap.set(usersById, user.id, user);
+    const identifier = makeIdentifier({
+      userId: user.id,
+      type: "email",
+      value: email,
+      verified: false,
+      now,
+    });
+    MutableHashMap.set(identifierRecords, identifier.id, identifier);
+    MutableHashMap.set(passwordHashes, user.id, "squatter-hash");
+    MutableHashMap.set(sessions, `s-${user.id}`, {
+      id: `s-${user.id}`,
+      userId: user.id,
+      expiresAt: DateTime.toDateUtc(DateTime.add(DateTime.nowUnsafe(), { hours: 1 })),
+      createdAt: now,
+      lastActivityAt: now,
+      attributes: {},
+    });
+    return user.id;
+  };
+
   /** Seed a user that SCIM did not create (e.g. someone who signed up directly). */
   const seedUser = (organizationId: string, email: string): string => {
     const now = DateTime.toDateUtc(DateTime.nowUnsafe());
@@ -342,6 +392,7 @@ const makeStores = (
     Layer.succeed(UserServiceStore)(userServiceStore),
     Layer.succeed(OrganizationStore)(orgStore),
     Layer.succeed(SessionService)(sessionManager),
+    options.passwords === true ? Layer.succeed(EmailPasswordStore)(passwordStore) : Layer.empty,
     Hooks.Default,
     PlatformCrypto.layer,
   );
@@ -359,6 +410,9 @@ const makeStores = (
     MutableHashMap.set(organizations, organization.id, organization);
     return organization;
   };
+  // A connection authenticates only while its organization exists.
+  seedOrganization(ORG_A);
+  seedOrganization(ORG_B);
 
   return {
     layer,
@@ -376,6 +430,8 @@ const makeStores = (
     sessionManager,
     connectionRecords,
     seedUser,
+    seedSignUp,
+    passwordHashes,
     seedTeam,
     seedDomain,
   };
@@ -417,6 +473,14 @@ describe("ScimService — connections", () => {
     ).toBeTypeOf("number");
 
     await fx.run(fx.service.revokeConnection(fx.a.connection.id));
+    const err = await fx.run(Effect.flip(fx.service.authenticate(fx.a.token)));
+    assert.instanceOf(err, ScimError);
+    expect(err.status).toBe(401);
+  });
+
+  it("stops resolving a connection whose organization was deleted", async () => {
+    const fx = await makeFixture();
+    MutableHashMap.remove(fx.organizations, ORG_A);
     const err = await fx.run(Effect.flip(fx.service.authenticate(fx.a.token)));
     assert.instanceOf(err, ScimError);
     expect(err.status).toBe(401);
@@ -1655,6 +1719,10 @@ describe("HTTP SCIM endpoints", () => {
 const userOf = (fx: Awaited<ReturnType<typeof makeFixture>>, id: string) =>
   Option.getOrUndefined(MutableHashMap.get(fx.usersById, id));
 
+/** The live sessions of `userId`. */
+const sessionsOf = (fx: Awaited<ReturnType<typeof makeFixture>>, userId: string) =>
+  Arr.fromIterable(MutableHashMap.values(fx.sessions)).filter((s) => s.userId === userId);
+
 const failure = async <A, E>(
   fx: Awaited<ReturnType<typeof makeFixture>>,
   effect: Effect.Effect<A, E>,
@@ -1665,6 +1733,23 @@ const failure = async <A, E>(
 };
 
 describe("ScimService — managed users", () => {
+  it("answers an off-domain address alike whether or not another tenant holds it", async () => {
+    const fx = await makeFixture();
+    const ada = await fx.run(fx.service.createUser(fx.a.connection, ADA));
+    fx.seedUser(ORG_B, "held@b.test");
+    const addEmail = (value: string) =>
+      failure(
+        fx,
+        fx.service.patchUser(fx.a.connection, ada.id, [{ op: "add", path: "emails", value }]),
+      );
+
+    const held = await addEmail("held@b.test");
+    const free = await addEmail("free@b.test");
+    expect(held).toMatchObject({ status: 400, scimType: "invalidValue" });
+    expect(free).toMatchObject({ status: 400, scimType: "invalidValue" });
+    expect(held.message.replace("held", "free")).toBe(free.message);
+  });
+
   it("stamps the users it creates with the connection and its organization", async () => {
     const fx = await makeFixture();
     const ada = await fx.run(fx.service.createUser(fx.a.connection, ADA));
@@ -1696,6 +1781,14 @@ describe("ScimService — managed users", () => {
       }),
     );
     expect(extra.scimType).toBe("invalidValue");
+
+    // An address with a second @ reads as no address at all.
+    const doubled = await failure(
+      fx,
+      fx.service.createUser(fx.a.connection, { userName: "ada@evil.test@acme.test" }),
+    );
+    expect(doubled.scimType).toBe("invalidValue");
+    expect(doubled.message).toMatch(/not a valid email address/);
     expect(MutableHashMap.size(fx.usersById)).toBe(0);
 
     // A pending claim is no claim.
@@ -1857,5 +1950,81 @@ describe("ScimService — managed users", () => {
       Option.getOrUndefined(await fx.run(fx.identifiers.getByValue("email", "ada@home.test")))
         ?.userId,
     ).toBe(ada.id);
+  });
+
+  describe("adopting an unverified sign-up on a verified domain", () => {
+    it("proves the address, clears the account and provisions it in place", async () => {
+      const fx = await makeFixture({}, { passwords: true });
+      const squatter = fx.seedSignUp("ada@acme.test");
+
+      const ada = await fx.run(
+        fx.service.createUser(fx.a.connection, {
+          ...ADA,
+          emails: [{ value: "ada@acme.test", primary: true }, { value: "ada.l@acme.test" }],
+        }),
+      );
+
+      // The account is adopted, not duplicated.
+      expect(ada.id).toBe(squatter);
+      expect(MutableHashMap.size(fx.usersById)).toBe(1);
+      expect(ada.active).toBe(true);
+      expect(ada.externalId).toBe("okta-1");
+      // Whoever signed up keeps no way in: no password, no session.
+      expect(MutableHashMap.has(fx.passwordHashes, squatter)).toBe(false);
+      expect(sessionsOf(fx, squatter)).toEqual([]);
+      const held = await fx.run(fx.identifiers.listByUser(squatter));
+      expect(
+        Arr.sort(
+          held.map(({ value, verified }) => `${value}:${verified}`),
+          Order.String,
+        ),
+      ).toEqual(["ada.l@acme.test:true", "ada@acme.test:true"]);
+      const user = userOf(fx, squatter);
+      assert(user !== undefined);
+      expect(user.name).toBe("Ada Lovelace");
+      expect(ManagedUser.provisionedBy(user)).toEqual(
+        Option.some({ kind: "scim", connectionId: fx.a.connection.id, organizationId: ORG_A }),
+      );
+      expect(fx.members.filter((m) => m.userId === squatter)).toMatchObject([
+        { organizationId: ORG_A, status: "active" },
+      ]);
+    });
+
+    it("still answers 409 for an address its holder verified", async () => {
+      const fx = await makeFixture({}, { passwords: true });
+      const owner = fx.seedUser(ORG_B, "ada@acme.test");
+      const err = await failure(fx, fx.service.createUser(fx.a.connection, ADA));
+      expect(err).toMatchObject({ status: 409, scimType: "uniqueness" });
+      expect(fx.members.filter((m) => m.userId === owner)).toHaveLength(1);
+    });
+
+    it("answers 409 and changes nothing without a password store to clear the account", async () => {
+      const fx = await makeFixture();
+      const squatter = fx.seedSignUp("ada@acme.test");
+      const err = await failure(fx, fx.service.createUser(fx.a.connection, ADA));
+      expect(err).toMatchObject({ status: 409, scimType: "uniqueness" });
+      expect(MutableHashMap.has(fx.passwordHashes, squatter)).toBe(true);
+      expect(sessionsOf(fx, squatter)).toHaveLength(1);
+      expect(fx.members.filter((m) => m.userId === squatter)).toEqual([]);
+    });
+
+    it("answers 409 and changes nothing when another account holds an extra address", async () => {
+      const fx = await makeFixture({}, { passwords: true });
+      const squatter = fx.seedSignUp("ada@acme.test");
+      fx.seedSignUp("other@acme.test");
+      const err = await failure(
+        fx,
+        fx.service.createUser(fx.a.connection, {
+          userName: "ada@acme.test",
+          emails: [{ value: "other@acme.test" }],
+        }),
+      );
+      expect(err).toMatchObject({ status: 409, scimType: "uniqueness" });
+      expect(err.message).toMatch(/other@acme\.test/);
+      expect(MutableHashMap.has(fx.passwordHashes, squatter)).toBe(true);
+      expect(sessionsOf(fx, squatter)).toHaveLength(1);
+      const held = await fx.run(fx.identifiers.listByUser(squatter));
+      expect(held.map((identifier) => identifier.verified)).toEqual([false]);
+    });
   });
 });

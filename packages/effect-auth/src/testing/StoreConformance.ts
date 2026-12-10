@@ -72,9 +72,11 @@ import {
   type Team,
   type TeamMember,
 } from "../Organization.ts";
+import { RateLimitStore, type TokenBucketConfig } from "../RateLimit.ts";
 import { SessionStore } from "../SessionStore.ts";
 import { type TrustedDeviceRecord, TrustedDeviceStore } from "../TrustedDevice.ts";
 import type * as Types from "../Types.ts";
+import { UserServiceStore } from "../User.ts";
 import { UserStore } from "../UserStore.ts";
 
 /**
@@ -524,6 +526,121 @@ export const userStoreConformance = <E = never, R = never>(
   ]);
 
 // ---------------------------------------------------------------------------
+// UserServiceStore
+// ---------------------------------------------------------------------------
+
+/**
+ * The `UserServiceStore` contract's targeted writes: `updateProfile` leaves
+ * the attribute bag as stored, `updateAttributes` writes only the keys it
+ * names, concurrent attribute writes to one user all land, and both answer
+ * `None` for an unknown id. `seedUser` writes the user as the app's own
+ * writer would.
+ *
+ * @since 0.13.0
+ * @category suites
+ */
+export const userServiceStoreConformance = <E = never, R = never>(
+  options: UserStoreConformanceOptions<E, R>,
+): ConformanceSuite<E, R | UserServiceStore> => {
+  const seeded = (attributes: Types.Attributes) =>
+    Effect.gen(function* () {
+      const user: Types.User = {
+        id: uuid(),
+        name: "Ada",
+        image: "https://example.test/ada.png",
+        createdAt: at(),
+        updatedAt: at(),
+        attributes,
+      };
+      yield* options.seedUser(user);
+      return user;
+    });
+  return suite<E, R, UserServiceStore>("UserServiceStore", undefined, [
+    {
+      name: "updateProfile writes the named fields and leaves the attribute bag as stored",
+      run: () =>
+        Effect.gen(function* () {
+          const store = yield* UserServiceStore;
+          const user = yield* seeded({ role: "member" });
+          // Another writer changes the bag after this caller's read.
+          yield* store.updateAttributes(user.id, { set: { banned: true }, updatedAt: at(500) });
+          const answered = yield* store.updateProfile(user.id, {
+            name: "Ada Lovelace",
+            updatedAt: at(1000),
+          });
+          const expected: Types.User = {
+            ...user,
+            name: "Ada Lovelace",
+            updatedAt: at(1000),
+            attributes: { role: "member", banned: true },
+          };
+          yield* expectEqual("updateProfile", answered, Option.some(expected));
+          yield* expectEqual("get", yield* store.get(user.id), Option.some(expected));
+        }),
+    },
+    {
+      name: "updateAttributes removes and sets only the keys it names",
+      run: () =>
+        Effect.gen(function* () {
+          const store = yield* UserServiceStore;
+          const user = yield* seeded({ role: "member", banned: true, banReason: "spam", kept: 1 });
+          const answered = yield* store.updateAttributes(user.id, {
+            remove: ["banned", "banReason", "absent"],
+            set: { banned: false, role: "admin" },
+            updatedAt: at(1000),
+          });
+          const expected: Types.User = {
+            ...user,
+            updatedAt: at(1000),
+            attributes: { role: "admin", banned: false, kept: 1 },
+          };
+          yield* expectEqual("updateAttributes", answered, Option.some(expected));
+          yield* expectEqual("get", yield* store.get(user.id), Option.some(expected));
+        }),
+    },
+    {
+      name: "concurrent updateAttributes calls on one user all land",
+      run: () =>
+        Effect.gen(function* () {
+          const store = yield* UserServiceStore;
+          const user = yield* seeded({ role: "member" });
+          const keys = Arr.makeBy(8, (i) => `key${i}`);
+          yield* Effect.forEach(
+            keys,
+            (key, i) => store.updateAttributes(user.id, { set: { [key]: i }, updatedAt: at(i) }),
+            { concurrency: "unbounded", discard: true },
+          );
+          const stored = yield* store.get(user.id);
+          yield* expectEqual(
+            "attributes after concurrent writes",
+            Option.map(stored, (found) => found.attributes),
+            Option.some({ role: "member", ...R.fromEntries(keys.map((key, i) => [key, i])) }),
+          );
+        }),
+    },
+    {
+      name: "updateProfile and updateAttributes of an unknown id are None",
+      run: () =>
+        Effect.gen(function* () {
+          const store = yield* UserServiceStore;
+          const id = uuid();
+          yield* expectEqual(
+            "updateProfile",
+            yield* store.updateProfile(id, { name: "Nobody", updatedAt: at() }),
+            null,
+          );
+          yield* expectEqual(
+            "updateAttributes",
+            yield* store.updateAttributes(id, { set: { banned: true }, updatedAt: at() }),
+            null,
+          );
+          yield* expectEqual("get", yield* store.get(id), null);
+        }),
+    },
+  ]);
+};
+
+// ---------------------------------------------------------------------------
 // IdentifierStore
 // ---------------------------------------------------------------------------
 
@@ -845,6 +962,22 @@ export const identifierStoreConformance = <E = never, R = never>(
             yield* store.getByValue("email", to.value),
             null,
           );
+        }),
+    },
+    {
+      name: "of two concurrent replaces of one identifier, at most one succeeds and the user holds one value",
+      run: (newUser) =>
+        Effect.gen(function* () {
+          const store = yield* Identifier.IdentifierStore;
+          const userId = yield* newUser();
+          const current = yield* store.create(email(userId));
+          const answers = yield* Effect.all(
+            [store.replace(current, email(userId)), store.replace(current, email(userId))],
+            { concurrency: "unbounded" },
+          );
+          const won = Arr.filter(answers, Option.isSome).length;
+          yield* expectThat(`at most one replace succeeds, got ${won}`, won <= 1);
+          yield* expectEqual("values the user holds", (yield* store.listByUser(userId)).length, 1);
         }),
     },
     {
@@ -1209,9 +1342,10 @@ const makePending = (userId: string): PendingMultiFactor => ({
  * The `PendingMultiFactorStore` contract: challenges round-trip, a miss is
  * `None`, `recordFailedAttempt` counts each challenge's wrong codes from 1
  * without touching the challenge or another challenge's count, `delete`
- * removes the challenge with its count (a no-op for an unknown token), and
+ * removes the challenge with its count (a no-op for an unknown token),
  * `consume` hands a challenge out once, with its count dropped, to
- * exactly one of concurrent callers.
+ * exactly one of concurrent callers, and `deleteByUserId` removes that user's
+ * challenges only.
  *
  * @since 0.1.0
  * @category suites
@@ -1306,6 +1440,20 @@ export const pendingMultiFactorStoreConformance = <E = never, R = never>(
           );
         }),
     },
+    perUserDeleteCase<
+      PendingMultiFactorStore,
+      typeof PendingMultiFactorStore.Service,
+      PendingMultiFactor,
+      E,
+      R
+    >(PendingMultiFactorStore, {
+      records: "challenge",
+      method: "deleteByUserId",
+      make: makePending,
+      write: (store, pending) => store.create(pending),
+      read: (store, pending) => store.get(pending.token),
+      purge: (store, userId) => store.deleteByUserId(userId),
+    }),
     ...consumeCases<
       PendingMultiFactorStore,
       typeof PendingMultiFactorStore.Service,
@@ -1756,6 +1904,23 @@ export const organizationStoreConformance = <E = never, R = never>(
             "getMemberById of an unknown id",
             yield* store.getMemberById(uuid()),
             null,
+          );
+        }),
+    },
+    {
+      name: "createMember refuses a second membership for one (organization, user)",
+      run: (newUser) =>
+        Effect.gen(function* () {
+          const { store, organization, member } = yield* newMembership(newUser);
+          yield* expectFailure(
+            "createMember of a user already in the organization",
+            store.createMember({ ...makeMember(organization.id, member.userId), role: "admin" }),
+            "AuthError",
+          );
+          yield* expectEqual(
+            "the first membership stands",
+            yield* store.getMember(organization.id, member.userId),
+            member,
           );
         }),
     },
@@ -2932,7 +3097,9 @@ const makeEnrolment = (userId: string): MultiFactorRecord => ({
  * id, so `delete(userId)` removes that user's enrolment, and only theirs. And
  * its compare-and-set spends: `useTotpCounter` and `useBackupCode`
  * accept each TOTP step and each backup code once, to exactly one of
- * concurrent callers, and never recreate a record that is gone.
+ * concurrent callers, and never recreate a record that is gone; `confirm`
+ * verifies only an unverified record holding the secret it names, and
+ * `replaceBackupCodes` writes only the codes of a verified one.
  *
  * @since 0.5.0
  * @category suites
@@ -3064,6 +3231,80 @@ export const multiFactorStoreConformance = <E = never, R = never>(
             Option.map(yield* store.get(record.userId), (found) => found.backupCodes),
             [],
           );
+        }),
+    },
+    {
+      name: "confirm verifies only an unverified record that still holds the secret",
+      run: (newUser) =>
+        Effect.gen(function* () {
+          const store = yield* MultiFactorStore;
+          const record = { ...makeEnrolment(yield* newUser()), verified: false };
+          yield* store.upsert(record);
+          yield* expectEqual(
+            "another secret",
+            yield* store.confirm(record.userId, "OTHERSECRET", 7),
+            false,
+          );
+          yield* expectEqual(
+            "confirm",
+            yield* store.confirm(record.userId, record.secret, 7),
+            true,
+          );
+          yield* expectEqual(
+            "the record",
+            Option.map(yield* store.get(record.userId), (found) => [
+              found.verified,
+              found.lastUsedCounter,
+              found.backupCodes,
+            ]),
+            [true, 7, record.backupCodes],
+          );
+          yield* expectEqual(
+            "again, once verified",
+            yield* store.confirm(record.userId, record.secret, 3),
+            false,
+          );
+          yield* expectEqual(
+            "the counter after the refused confirm",
+            Option.map(yield* store.get(record.userId), (found) => found.lastUsedCounter),
+            7,
+          );
+          const absent = yield* newUser();
+          yield* expectEqual("no record", yield* store.confirm(absent, record.secret, 1), false);
+          yield* expectEqual("no record recreated", yield* store.get(absent), null);
+        }),
+    },
+    {
+      name: "replaceBackupCodes writes only the codes, and only of a verified record",
+      run: (newUser) =>
+        Effect.gen(function* () {
+          const store = yield* MultiFactorStore;
+          const record = { ...makeEnrolment(yield* newUser()), lastUsedCounter: 5 };
+          yield* store.upsert(record);
+          const fresh = [digest(), digest(), digest()];
+          yield* expectEqual(
+            "replace",
+            yield* store.replaceBackupCodes(record.userId, fresh),
+            true,
+          );
+          yield* expectEqual(
+            "the record",
+            Option.map(yield* store.get(record.userId), (found) => ({
+              ...found,
+              backupCodes: [...found.backupCodes],
+            })),
+            { ...record, backupCodes: fresh },
+          );
+          const unverified = { ...makeEnrolment(yield* newUser()), verified: false };
+          yield* store.upsert(unverified);
+          yield* expectEqual(
+            "an unverified record",
+            yield* store.replaceBackupCodes(unverified.userId, fresh),
+            false,
+          );
+          const absent = yield* newUser();
+          yield* expectEqual("no record", yield* store.replaceBackupCodes(absent, fresh), false);
+          yield* expectEqual("no record recreated", yield* store.get(absent), null);
         }),
     },
   ]);
@@ -3366,10 +3607,20 @@ export const magicLinkStoreConformance = <E = never, R = never>(
     ),
   );
 
+const makeOneTimeToken = (userId: string): OneTimeTokenRecord => ({
+  token: digest(),
+  subject: userId,
+  metadata: { purpose: "conformance" },
+  createdAt: at().getTime(),
+  expiresAt: at(15 * 60 * 1000).getTime(),
+});
+
 /**
  * The `OneTimeTokenStore` single-use `consume`: a token is handed out
  * once and removed, a spent or unknown token is `None`, and of concurrent
- * callers passing one token exactly one receives it.
+ * callers passing one token exactly one receives it. And its per-user delete:
+ * `deleteByUserId` removes the tokens whose subject is that user, and only
+ * theirs.
  *
  * @since 0.6.0
  * @category suites
@@ -3377,33 +3628,52 @@ export const magicLinkStoreConformance = <E = never, R = never>(
 export const oneTimeTokenStoreConformance = <E = never, R = never>(
   options?: ConformanceOptions<E, R>,
 ): ConformanceSuite<E, R | OneTimeTokenStore> =>
-  suite<E, R, OneTimeTokenStore>(
-    "OneTimeTokenStore",
-    options,
-    consumeCases<OneTimeTokenStore, typeof OneTimeTokenStore.Service, OneTimeTokenRecord, E, R>(
+  suite<E, R, OneTimeTokenStore>("OneTimeTokenStore", options, [
+    perUserDeleteCase<
+      OneTimeTokenStore,
+      typeof OneTimeTokenStore.Service,
+      OneTimeTokenRecord,
+      E,
+      R
+    >(OneTimeTokenStore, {
+      records: "one-time tokens",
+      make: makeOneTimeToken,
+      write: (store, record) => store.create(record),
+      read: (store, record) => store.get(record.token),
+      purge: (store, userId) => store.deleteByUserId(userId),
+    }),
+    ...consumeCases<OneTimeTokenStore, typeof OneTimeTokenStore.Service, OneTimeTokenRecord, E, R>(
       OneTimeTokenStore,
       {
         record: "one-time token",
-        make: (userId): OneTimeTokenRecord => ({
-          token: digest(),
-          subject: userId,
-          metadata: { purpose: "conformance" },
-          createdAt: at().getTime(),
-          expiresAt: at(15 * 60 * 1000).getTime(),
-        }),
+        make: makeOneTimeToken,
         write: (store, record) => store.create(record),
         read: (store, record) => store.get(record.token),
         key: (record) => record.token,
         consume: (store, token) => store.consume(token),
       },
     ),
-  );
+  ]);
+
+const makeOidcCode = (userId: string): OidcAuthorizationCode => ({
+  codeHash: digest(),
+  kind: "authorization_code",
+  clientId: "conformance-client",
+  userId,
+  scopes: ["openid"],
+  redirectUri: "https://client.example.com/callback",
+  codeChallenge: digest(),
+  codeChallengeMethod: "S256",
+  expiresAt: at(60 * 1000).getTime(),
+  createdAt: at().getTime(),
+});
 
 /**
  * The `OidcCodeStore` single-use `consume`: an authorization code (or
  * a pending consent request) is handed out once and removed, a spent or
  * unknown code is `None`, and of concurrent redemptions of one code exactly
- * one receives it (RFC 6749 §4.1.2).
+ * one receives it (RFC 6749 §4.1.2). And its per-user delete:
+ * `deleteByUserId` removes the codes issued to that user, and only theirs.
  *
  * @since 0.6.0
  * @category suites
@@ -3411,32 +3681,29 @@ export const oneTimeTokenStoreConformance = <E = never, R = never>(
 export const oidcCodeStoreConformance = <E = never, R = never>(
   options?: ConformanceOptions<E, R>,
 ): ConformanceSuite<E, R | OidcCodeStore> =>
-  suite<E, R, OidcCodeStore>(
-    "OidcCodeStore",
-    options,
-    consumeCases<OidcCodeStore, typeof OidcCodeStore.Service, OidcAuthorizationCode, E, R>(
+  suite<E, R, OidcCodeStore>("OidcCodeStore", options, [
+    perUserDeleteCase<OidcCodeStore, typeof OidcCodeStore.Service, OidcAuthorizationCode, E, R>(
+      OidcCodeStore,
+      {
+        records: "authorization codes",
+        make: makeOidcCode,
+        write: (store, code) => store.create(code),
+        read: (store, code) => store.get(code.codeHash),
+        purge: (store, userId) => store.deleteByUserId(userId),
+      },
+    ),
+    ...consumeCases<OidcCodeStore, typeof OidcCodeStore.Service, OidcAuthorizationCode, E, R>(
       OidcCodeStore,
       {
         record: "authorization code",
-        make: (userId): OidcAuthorizationCode => ({
-          codeHash: digest(),
-          kind: "authorization_code",
-          clientId: "conformance-client",
-          userId,
-          scopes: ["openid"],
-          redirectUri: "https://client.example.com/callback",
-          codeChallenge: digest(),
-          codeChallengeMethod: "S256",
-          expiresAt: at(60 * 1000).getTime(),
-          createdAt: at().getTime(),
-        }),
+        make: makeOidcCode,
         write: (store, code) => store.create(code),
         read: (store, code) => store.get(code.codeHash),
         key: (code) => code.codeHash,
         consume: (store, codeHash) => store.consume(codeHash),
       },
     ),
-  );
+  ]);
 
 // ---------------------------------------------------------------------------
 // DeviceAuthorizationStore
@@ -3478,7 +3745,8 @@ const deviceRacers = 8;
  * concurrent decisions exactly one lands; `touch` writes only its poll field
  * and reads back the current status; `claimApproval` hands an approved
  * request to exactly one caller and leaves any other alone; `delete` of a
- * missing request is a no-op.
+ * missing request is a no-op; `deleteByUserId` removes the requests that
+ * user decided, and only theirs.
  *
  * @since 0.12.0
  * @category suites
@@ -3487,6 +3755,19 @@ export const deviceAuthorizationStoreConformance = <E = never, R = never>(
   options?: ConformanceOptions<E, R>,
 ): ConformanceSuite<E, R | DeviceAuthorizationStore> =>
   suite<E, R, DeviceAuthorizationStore>("DeviceAuthorizationStore", options, [
+    perUserDeleteCase<
+      DeviceAuthorizationStore,
+      typeof DeviceAuthorizationStore.Service,
+      DeviceAuthorizationRecord,
+      E,
+      R
+    >(DeviceAuthorizationStore, {
+      records: "decided requests",
+      make: (userId) => ({ ...makeDeviceRequest(), status: "approved", userId }),
+      write: (store, record) => store.create(record),
+      read: (store, record) => store.getByDeviceCode(record.deviceCode),
+      purge: (store, userId) => store.deleteByUserId(userId),
+    }),
     {
       name: "a request reads back by its device code and its user code, and an unknown code is null",
       run: () =>
@@ -3720,6 +4001,88 @@ export const deviceAuthorizationStoreConformance = <E = never, R = never>(
             "the deleted request",
             yield* store.getByDeviceCode(record.deviceCode),
             null,
+          );
+        }),
+    },
+  ]);
+
+// ---------------------------------------------------------------------------
+// RateLimitStore token buckets
+// ---------------------------------------------------------------------------
+
+const bucket: TokenBucketConfig = { capacity: 3, refillIntervalMs: 60 * 1000 };
+
+/** Take one token from `key` at `offset` ms past the base instant, answering whether it was granted. */
+const takeAt = Effect.fn(function* (key: string, offset: number) {
+  const store = yield* RateLimitStore;
+  const take = yield* store.takeToken(key, bucket, at(offset).getTime());
+  return take.granted;
+});
+
+/**
+ * The `RateLimitStore.takeToken` contract `RateLimiter.takeToken` relies on
+ * (`RateLimit.takeFromBucket`): a new bucket grants `capacity` takes and then
+ * refuses; one token comes back per whole interval and a refusal costs
+ * nothing; a bucket is apart from other keys and from the fixed-window entry
+ * of its own key; and of concurrent takes on one bucket exactly `capacity`
+ * are granted.
+ *
+ * @since 0.13.0
+ * @category suites
+ */
+export const tokenBucketStoreConformance = <E = never, R = never>(
+  options?: ConformanceOptions<E, R>,
+): ConformanceSuite<E, R | RateLimitStore> =>
+  suite<E, R, RateLimitStore>("RateLimitStore token buckets", options, [
+    {
+      name: "a bucket grants its capacity, refills one token an interval and refusals cost nothing",
+      run: () =>
+        Effect.gen(function* () {
+          const key = uuid();
+          const minute = bucket.refillIntervalMs;
+          const burst = yield* Effect.forEach([0, 1, 2, 3, 4], (i) => takeAt(key, i), {
+            concurrency: 1,
+          });
+          yield* expectEqual("a burst on a new bucket", burst, [true, true, true, false, false]);
+          // Two refusals did not push the next token back.
+          yield* expectEqual("one interval after the first take", yield* takeAt(key, minute), true);
+          yield* expectEqual("no second token yet", yield* takeAt(key, minute + 1), false);
+          yield* expectEqual(
+            "a full bucket again, long after",
+            yield* Effect.forEach([0, 1, 2, 3], (i) => takeAt(key, 10 * minute + i), {
+              concurrency: 1,
+            }),
+            [true, true, true, false],
+          );
+        }),
+    },
+    {
+      name: "a bucket is apart from other buckets and from its key's fixed-window entry",
+      run: () =>
+        Effect.gen(function* () {
+          const store = yield* RateLimitStore;
+          const key = uuid();
+          const other = uuid();
+          yield* Effect.forEach([0, 1, 2], (i) => takeAt(key, i), { concurrency: 1 });
+          yield* expectEqual("another bucket", yield* takeAt(other, 3), true);
+          yield* expectEqual("the key's window entry", yield* store.get(key), null);
+          yield* store.increment(key, 60);
+          yield* expectEqual("the bucket, after a window count", yield* takeAt(key, 4), false);
+        }),
+    },
+    {
+      name: "of concurrent takes on one bucket, exactly its capacity are granted",
+      run: () =>
+        Effect.gen(function* () {
+          const key = uuid();
+          const granted = yield* Effect.all(
+            Arr.makeBy(bucket.capacity + 5, () => takeAt(key, 0)),
+            { concurrency: "unbounded" },
+          );
+          yield* expectEqual(
+            "takes granted",
+            Arr.filter(granted, (g) => g).length,
+            bucket.capacity,
           );
         }),
     },

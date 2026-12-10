@@ -8,9 +8,10 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as P from "effect/Predicate";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as Auth from "@thomasfosterau/effect-auth";
-import { BetterAuthInstance, type SignInAnswer, type WithHeaders } from "./BetterAuth.ts";
+import { adapterCall, type BetterAuthContext, BetterAuthInstance } from "./BetterAuth.ts";
 import { type CredentialError, fromApiError, toUser } from "./Convert.ts";
 
 /**
@@ -37,9 +38,11 @@ export type CredentialResult =
   | { readonly status: "second-factor"; readonly setCookie: ReadonlyArray<string> };
 
 /**
- * The inputs every call takes: the incoming request's headers, which
- * BetterAuth reads for the client's address, its rate limits and, on
- * sign-out, the session cookie.
+ * The inputs every call takes: the incoming request's headers. Each call is
+ * sent through BetterAuth's own router (`auth.handler`) with these headers, so
+ * BetterAuth's rate limiter reads the client's address from them, its origin
+ * check reads `Origin` (or `Referer`) and `Cookie`, and sign-out reads the
+ * session cookie. Pass the browser's headers unchanged.
  *
  * @since 0.1.0
  * @category models
@@ -48,31 +51,129 @@ export interface RequestInput {
   readonly headers: Headers;
 }
 
-const call = <A>(run: () => Promise<A>, email?: string) =>
-  Effect.tryPromise({ try: run, catch: (error) => fromApiError(error, email) });
+/** A user as BetterAuth's router answers it: its public fields, dates as ISO strings. */
+const RouterUser = Schema.Struct({
+  id: Schema.String,
+  name: Schema.optional(Schema.NullOr(Schema.String)),
+  image: Schema.optional(Schema.NullOr(Schema.String)),
+  createdAt: Schema.DateFromString,
+  updatedAt: Schema.DateFromString,
+});
 
-const signedIn = (
-  answer: WithHeaders<SignInAnswer | null>,
-): Effect.Effect<CredentialResult, Auth.Errors.AuthError> => {
-  const setCookie = answer.headers.getSetCookie();
-  const response: SignInAnswer | null = answer.response;
-  if (response !== null && "twoFactorRedirect" in response) {
-    return Effect.succeed({ status: "second-factor", setCookie });
-  }
-  if (response === null || !P.isObject(response.user)) {
-    return Effect.fail(new Auth.Errors.AuthError({ message: "BetterAuth answered no user" }));
-  }
-  return Effect.succeed({
-    status: response.token === null ? "pending-verification" : "signed-in",
-    user: toUser(response.user),
-    setCookie,
-  });
-};
+/** A sign-up or sign-in's JSON answer (the `twoFactor()` plugin's hold, or a user). */
+const SignInBody = Schema.fromJsonString(
+  Schema.Union([
+    Schema.Struct({ twoFactorRedirect: Schema.Literal(true) }),
+    Schema.Struct({ token: Schema.NullOr(Schema.String), user: RouterUser }),
+  ]),
+);
+
+/** A refusal's JSON body, by the one field `fromApiError` reads. */
+const RefusalBody = Schema.fromJsonString(Schema.Struct({ code: Schema.optional(Schema.String) }));
+
+/** A call's JSON body: the strings and flags the endpoints take. */
+const RequestBody = Schema.fromJsonString(
+  Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Boolean])),
+);
+
+const encodeRequestBody = Schema.encodeSync(RequestBody);
+const decodeRefusal = Schema.decodeOption(RefusalBody);
+
+/** A router answer: its status, its body text and its `Set-Cookie` lines. */
+interface RouterAnswer {
+  readonly status: number;
+  readonly text: string;
+  readonly setCookie: ReadonlyArray<string>;
+}
+
+const routeFailure = (cause: unknown) =>
+  new Auth.Errors.AuthError({ message: "BetterAuth call failed", cause });
 
 /**
- * BetterAuth's sign-up, sign-in and sign-out as Effects, with `APIError`
- * mapped into the typed error channel (`InvalidCredentialsError`,
- * `EmailInUseError`, `EmailNotVerifiedError`, else `AuthError`).
+ * POST `body` to `path` on BetterAuth's router, as the browser would. The
+ * request carries the caller's headers (client address, `Origin`, `Cookie`),
+ * with the body's content headers replaced. A refusal is mapped as
+ * `fromApiError` maps a thrown `APIError`.
+ */
+const post = (
+  instance: BetterAuthInstance["Service"],
+  path: string,
+  input: RequestInput,
+  body: Readonly<Record<string, string | boolean>>,
+  email?: string,
+): Effect.Effect<RouterAnswer, CredentialError> =>
+  Effect.gen(function* () {
+    if (instance.context.baseURL === "") {
+      return yield* new Auth.Errors.AuthError({
+        message:
+          "BetterAuthCredentials needs BetterAuth's baseURL set to a URL, to address its router",
+      });
+    }
+    const headers = new Headers(input.headers);
+    headers.delete("content-length");
+    headers.set("content-type", "application/json");
+    const request = new Request(`${instance.context.baseURL}${path}`, {
+      method: "POST",
+      headers,
+      body: encodeRequestBody(body),
+    });
+    const response = yield* Effect.tryPromise({
+      try: () => instance.handler(request),
+      catch: routeFailure,
+    });
+    const text = yield* Effect.tryPromise({ try: () => response.text(), catch: routeFailure });
+    const setCookie = response.headers.getSetCookie();
+    if (response.status >= 400) {
+      const code = Option.flatMap(decodeRefusal(text), (refused) =>
+        Option.fromUndefinedOr(refused.code),
+      );
+      return yield* fromApiError(
+        {
+          statusCode: response.status,
+          body: Option.match(code, { onNone: () => ({}), onSome: (value) => ({ code: value }) }),
+          setCookie,
+        },
+        email,
+      );
+    }
+    return { status: response.status, text, setCookie };
+  });
+
+/**
+ * A sign-in or sign-up's answer as a `CredentialResult`. The router's JSON
+ * carries only BetterAuth's public user fields, so the user is read back by id.
+ * Under `requireEmailVerification` a sign-up for a taken address answers a
+ * stand-in user that is never stored, so the answer reveals nothing; that user
+ * is converted from the JSON.
+ */
+const signedIn = (
+  context: BetterAuthContext,
+  answer: RouterAnswer,
+): Effect.Effect<CredentialResult, Auth.Errors.AuthError> =>
+  Effect.gen(function* () {
+    const { setCookie } = answer;
+    const body = yield* Effect.mapError(
+      Schema.decodeEffect(SignInBody)(answer.text),
+      (cause) => new Auth.Errors.AuthError({ message: "BetterAuth answered no user", cause }),
+    );
+    if ("twoFactorRedirect" in body) return { status: "second-factor", setCookie } as const;
+    const status = body.token === null ? "pending-verification" : "signed-in";
+    const row = yield* adapterCall("findUserById", () =>
+      context.internalAdapter.findUserById(body.user.id),
+    );
+    if (row !== null) return { status, user: toUser(row), setCookie } as const;
+    if (status === "signed-in") {
+      return yield* new Auth.Errors.AuthError({ message: "BetterAuth answered no user" });
+    }
+    return { status, user: toUser(body.user), setCookie } as const;
+  });
+
+/**
+ * BetterAuth's sign-up, sign-in and sign-out as Effects, sent through
+ * BetterAuth's own router so its rate limiter, origin check and trusted
+ * origins apply, with refusals mapped into the typed error channel
+ * (`InvalidCredentialsError`, `EmailInUseError`, `EmailNotVerifiedError`, else
+ * `AuthError`). BetterAuth's `baseURL` must be set.
  *
  * @since 0.1.0
  * @category services
@@ -111,39 +212,29 @@ export class BetterAuthCredentials extends Context.Service<
   static readonly layer: Layer.Layer<BetterAuthCredentials, never, BetterAuthInstance> =
     Layer.effect(
       BetterAuthCredentials,
-      Effect.map(Effect.service(BetterAuthInstance), ({ api }) => {
+      Effect.map(Effect.service(BetterAuthInstance), (instance) => {
+        const { context } = instance;
         return {
-          signUpEmail: ({ headers, email, password, name }) =>
+          signUpEmail: ({ email, password, name, ...input }) =>
             Effect.flatMap(
-              call(
-                () =>
-                  api.signUpEmail({
-                    body: { email, password, name },
-                    headers,
-                    returnHeaders: true,
-                  }),
-                email,
-              ),
-              signedIn,
+              post(instance, "/sign-up/email", input, { email, password, name }, email),
+              (answer) => signedIn(context, answer),
             ),
 
-          signInEmail: ({ headers, email, password, rememberMe }) =>
+          signInEmail: ({ email, password, rememberMe, ...input }) =>
             Effect.flatMap(
-              call(
-                () =>
-                  api.signInEmail({
-                    body: { email, password, ...(rememberMe !== undefined && { rememberMe }) },
-                    headers,
-                    returnHeaders: true,
-                  }),
+              post(
+                instance,
+                "/sign-in/email",
+                input,
+                { email, password, ...(rememberMe !== undefined && { rememberMe }) },
                 email,
               ),
-              signedIn,
+              (answer) => signedIn(context, answer),
             ),
 
-          signInUsername: ({ headers, username, password, rememberMe }) => {
-            const signIn = api.signInUsername?.bind(api);
-            if (signIn === undefined) {
+          signInUsername: ({ username, password, rememberMe, ...input }) => {
+            if (instance.api.signInUsername === undefined) {
               return Effect.fail(
                 new Auth.Errors.AuthError({
                   message: "signInUsername needs BetterAuth's username() plugin",
@@ -151,22 +242,17 @@ export class BetterAuthCredentials extends Context.Service<
               );
             }
             return Effect.flatMap(
-              call(() =>
-                signIn({
-                  body: { username, password, ...(rememberMe !== undefined && { rememberMe }) },
-                  headers,
-                  returnHeaders: true,
-                }),
-              ),
-              signedIn,
+              post(instance, "/sign-in/username", input, {
+                username,
+                password,
+                ...(rememberMe !== undefined && { rememberMe }),
+              }),
+              (answer) => signedIn(context, answer),
             );
           },
 
-          signOut: ({ headers }) =>
-            Effect.map(
-              call(() => api.signOut({ headers, returnHeaders: true })),
-              (answer) => answer.headers.getSetCookie(),
-            ),
+          signOut: (input) =>
+            Effect.map(post(instance, "/sign-out", input, {}), (answer) => answer.setCookie),
         };
       }),
     );

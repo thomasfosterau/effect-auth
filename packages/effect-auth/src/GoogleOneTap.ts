@@ -22,6 +22,7 @@ import * as PlatformCrypto from "./PlatformCrypto.ts";
 import { SessionService } from "./SessionService.ts";
 import {
   EmailPasswordStore,
+  resolveSecondFactorCheck,
   sessionOrChallenge,
   type SessionOrChallenge,
 } from "./email/EmailPassword.ts";
@@ -32,6 +33,7 @@ import { UserStore } from "./UserStore.ts";
 import { tokenHasher } from "./TokenHash.ts";
 import type * as Types from "./Types.ts";
 import { normalizeEmail } from "./Normalize.ts";
+import { lifetime } from "./Lifetime.ts";
 
 /** Failure to verify a One Tap credential or complete the sign-in. */
 export class GoogleOneTapError extends Schema.TaggedError<
@@ -173,13 +175,14 @@ export const make = (
     const outbound = yield* OutboundHttp.resolve();
     const jwksEndpoint = config.jwksEndpoint ?? GOOGLE_JWKS_ENDPOINT;
     const issuers = config.issuers ?? GOOGLE_ISSUERS;
-    const nonceTtlMs = config.nonceTtlMs ?? 600_000;
+    const nonceTtlMs = yield* lifetime("GoogleOneTapConfig.nonceTtlMs", 600_000, config.nonceTtlMs);
 
     const nonceStore = yield* GoogleOneTapNonceStore;
     const userStore = yield* OAuthUserStore;
     const identifiers = yield* IdentifierStore;
     const users = yield* UserStore;
     const sessionManager = yield* SessionService;
+    const checkSecondFactor = yield* resolveSecondFactorCheck;
     const passwords = yield* EmailPasswordStore;
     const firstProof = yield* firstProofServices({
       identifiers,
@@ -223,16 +226,13 @@ export const make = (
         const claims = yield* verifyIdToken(credential, {
           provider: "google-one-tap",
           jwksEndpoint,
+          issuer: issuers,
           audience: config.clientId,
           nonce: nonceHash,
         }).pipe(
           OutboundHttp.provide(outbound),
           Effect.mapError((e) => new GoogleOneTapError({ message: e.message, cause: e })),
         );
-
-        if (!P.isString(claims["iss"]) || !issuers.includes(claims["iss"])) {
-          return yield* new GoogleOneTapError({ message: "id_token issuer mismatch" });
-        }
 
         const email = claims["email"];
         if (!P.isString(email) || claims["email_verified"] !== true) {
@@ -264,7 +264,12 @@ export const make = (
           () => new GoogleOneTapError({ message: "This email is already in use" }),
         );
 
-        const issued = yield* sessionOrChallenge(sessionManager, user, "google-one-tap");
+        const issued = yield* sessionOrChallenge(
+          sessionManager,
+          checkSecondFactor,
+          user,
+          "google-one-tap",
+        );
         return { user, ...issued, isNewUser, claims } satisfies GoogleOneTapSignInResult;
       }),
     };

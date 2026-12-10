@@ -52,6 +52,19 @@ describe("RootSecret", () => {
     expect(String(exit.cause)).toMatch(/RootSecretError/);
   });
 
+  it.each([
+    ["thirty-two spaces", " ".repeat(MIN_ROOT_SECRET_BYTES)],
+    ["a short secret padded with whitespace", `  ${"0123456789abcdef".repeat(1)}${" ".repeat(20)}`],
+    ["one character repeated", "x".repeat(64)],
+    ["seven distinct characters", "abcdefg".repeat(10)],
+  ])("refuses %s", async (_label, secret) => {
+    const exit = await Effect.runPromiseExit(
+      Effect.provide(RootSecret.use(Effect.succeed), RootSecret.layer(secret)),
+    );
+    assert(Exit.isFailure(exit));
+    expect(String(exit.cause)).toMatch(/RootSecretError/);
+  });
+
   it("builds synchronously, so a services build can finish before its first request", () => {
     const root = Effect.runSync(
       Effect.provide(RootSecret.use(Effect.succeed), RootSecret.layer(testRootSecret)),
@@ -154,5 +167,42 @@ describe("sealerFor", () => {
     };
     expect(await seal("oauth-tokens", "at-1", "row", { cipher })).toBe("custom:at-1");
     expect(await open("oauth-tokens", "custom:at-1", "row", { cipher })).toBe("at-1");
+  });
+});
+
+describe("sealerFor with allowLegacyPlaintext: false", () => {
+  const strict = Layer.merge(
+    RootSecret.layer(testRootSecret, { allowLegacyPlaintext: false }),
+    PlatformCrypto.layer,
+  );
+  const runStrict = <A, E>(effect: Effect.Effect<A, E, PlatformCrypto.Services | RootSecret>) =>
+    Effect.runPromise(effect.pipe(Effect.provide(strict)));
+  const openStrict = (stored: string, encryption?: Encryption) =>
+    runStrict(
+      Effect.flatMap(sealerFor("totp-secret", encryption), (sealer) =>
+        sealer.open(stored, "user-1"),
+      ),
+    );
+
+  it("refuses a value stored unsealed, so a planted secret never opens", async () => {
+    await expect(openStrict("JBSWY3DPEHPK3PXP")).rejects.toThrow(/not sealed/);
+    const encryption = { secret: Redacted.make("override-secret-for-totp") };
+    await expect(openStrict("JBSWY3DPEHPK3PXP", encryption)).rejects.toThrow(/not sealed/);
+  });
+
+  it("still opens what it sealed and an override secret's legacy ciphertext", async () => {
+    const sealed = await runStrict(
+      Effect.flatMap(sealerFor("totp-secret"), (sealer) =>
+        sealer.seal("JBSWY3DPEHPK3PXP", "user-1"),
+      ),
+    );
+    expect(await openStrict(sealed)).toBe("JBSWY3DPEHPK3PXP");
+    const secret = "override-secret-for-totp";
+    const legacy = await run(
+      Effect.flatMap(Cipher.aes256GcmCipher(secret), (cipher) =>
+        cipher.encrypt("JBSWY3DPEHPK3PXP"),
+      ),
+    );
+    expect(await openStrict(legacy, { secret: Redacted.make(secret) })).toBe("JBSWY3DPEHPK3PXP");
   });
 });

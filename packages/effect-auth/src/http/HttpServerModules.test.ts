@@ -1,3 +1,4 @@
+import { memoryUserUpdates } from "../testing/MemoryStores.ts";
 import { sha256Hex } from "../testing/Sha256.ts";
 import { testRootSecretLayer } from "../testing/RootSecret.ts";
 import { API_KEY_CREATE_SCOPE } from "../DeviceAuthorization.ts";
@@ -50,7 +51,7 @@ import type * as Types from "../Types.ts";
 import { provisionedByAttributes } from "../ManagedUser.ts";
 import * as OrganizationModule from "../Organization.ts";
 import * as PlatformCrypto from "../PlatformCrypto.ts";
-import { memoryApiKeyStore } from "../testing/MemoryStores.ts";
+import { memoryApiKeyStore, memoryRateLimitStore } from "../testing/MemoryStores.ts";
 import { expectSpecJson } from "../testing/WireFormat.ts";
 import { memorySessionStore } from "../testing/MemoryStores.ts";
 import type { SessionTouch } from "../SessionStore.ts";
@@ -65,7 +66,10 @@ const HOUR = 60 * 60 * 1000;
 const makeFixture = (
   admin?: AdminConfig,
   clientHiddenAttributes?: ReadonlyArray<string>,
-  options: { readonly invitationResendCooldown?: number } = {},
+  options: {
+    readonly invitationResendCooldown?: number;
+    readonly apiKeyClientAttributes?: ReadonlyArray<HttpServer.ApiKeyAuthorityAttribute>;
+  } = {},
 ) => {
   const usersById = MutableHashMap.empty<string, Types.User>();
   const identifierRecords = MutableHashMap.empty<string, Identifier>();
@@ -111,7 +115,11 @@ const makeFixture = (
     return user;
   };
 
-  const makeSession = (userId: string, attributes: Types.Attributes = {}): string => {
+  const makeSession = (
+    userId: string,
+    attributes: Types.Attributes = {},
+    signedInMinutesAgo = 0,
+  ): string => {
     const rawToken = Buffer.from(globalThis.crypto.getRandomValues(new Uint8Array(16))).toString(
       "hex",
     );
@@ -121,7 +129,9 @@ const makeFixture = (
       id: tokenHash,
       userId,
       expiresAt: DateTime.toDateUtc(DateTime.add(DateTime.nowUnsafe(), { milliseconds: HOUR })),
-      createdAt: now,
+      createdAt: DateTime.toDateUtc(
+        DateTime.subtract(DateTime.nowUnsafe(), { minutes: signedInMinutesAgo }),
+      ),
       lastActivityAt: now,
       attributes,
     });
@@ -139,6 +149,7 @@ const makeFixture = (
         MutableHashMap.set(usersById, user.id, user);
         return user;
       }),
+    ...memoryUserUpdates(usersById),
     delete: (userId: string) => Effect.sync(() => void MutableHashMap.remove(usersById, userId)),
   };
 
@@ -335,6 +346,7 @@ const makeFixture = (
     get: (key: string) => Effect.sync(() => MutableHashMap.get(rateLimitEntries, key)),
     set: (key: string, entry: RateLimitEntry, _ttl: number) =>
       Effect.sync(() => void MutableHashMap.set(rateLimitEntries, key, entry)),
+    takeToken: memoryRateLimitStore().takeToken,
     increment: (key: string, ttl: number) =>
       // Starts a new window when there is none or it has expired, as the
       // RateLimitStore contract requires.
@@ -453,6 +465,9 @@ const makeFixture = (
     cookie: { secure: false },
     ipRateLimit: false,
     ...(clientHiddenAttributes !== undefined && { clientHiddenAttributes }),
+    ...(options.apiKeyClientAttributes !== undefined && {
+      apiKeyClientAttributes: options.apiKeyClientAttributes,
+    }),
   });
 
   /** The token the invitation's latest email carried. */
@@ -2052,7 +2067,7 @@ const ssoRegistration = {
 
 /**
  * The statuses of `GET /oauth-clients`, `POST /sso-providers`,
- * `POST /admin/organization-domains`, `DELETE /admin/organization-domains/nope`
+ * `PATCH /sso-providers/nope`, `DELETE /sso-providers/nope`, `POST /admin/organization-domains`, `DELETE /admin/organization-domains/nope`
  * and `GET /admin/users`, as `sid`'s user.
  */
 const gateStatuses = (fx: ReturnType<typeof makeFixture>, sid: string) =>
@@ -2060,6 +2075,13 @@ const gateStatuses = (fx: ReturnType<typeof makeFixture>, sid: string) =>
     [
       apiReq("GET", "/oauth-clients", undefined, sid),
       apiReq("POST", "/sso-providers", ssoRegistration, sid),
+      apiReq(
+        "PATCH",
+        "/sso-providers/nope",
+        { data: { type: "sso-providers", id: "nope", attributes: { clientSecret: "rotated" } } },
+        sid,
+      ),
+      apiReq("DELETE", "/sso-providers/nope", undefined, sid),
       apiReq("POST", "/admin/organization-domains", attestation, sid),
       apiReq("DELETE", "/admin/organization-domains/nope", undefined, sid),
       apiReq("GET", "/admin/users", undefined, sid),
@@ -2073,13 +2095,13 @@ describe("HTTP platform-admin endpoints under a custom AdminConfig", () => {
     // mounts neither the OIDC provider nor SSO (404), nor a domain store (the
     // organization service's refusal, 400); `/admin/users` applies the same
     // rule through the AdminService itself.
-    expect(await gateStatuses(fx, opsSid)).toEqual([404, 404, 400, 400, 200]);
-    expect(await gateStatuses(fx, rootSid)).toEqual([404, 404, 400, 400, 200]);
+    expect(await gateStatuses(fx, opsSid)).toEqual([404, 404, 404, 404, 400, 400, 200]);
+    expect(await gateStatuses(fx, rootSid)).toEqual([404, 404, 404, 404, 400, 400, 200]);
   });
 
   it("refuses a role-`admin` user the custom configuration does not name", async () => {
     const { fx, legacySid } = customAdminFixture();
-    expect(await gateStatuses(fx, legacySid)).toEqual([403, 403, 403, 403, 403]);
+    expect(await gateStatuses(fx, legacySid)).toEqual([403, 403, 403, 403, 403, 403, 403]);
   });
 });
 
@@ -2209,6 +2231,11 @@ const ApiKeyResource = Schema.Struct({
   }),
 });
 
+/** A `POST /api-keys` body named `CI`, with `attributes` beside the name. */
+const keyWith = (attributes: Readonly<Record<string, Schema.Json>>) => ({
+  data: { type: "api-keys", attributes: { name: "CI", ...attributes } },
+});
+
 describe("HTTP api-key endpoints", () => {
   const createKey = { data: { type: "api-keys", attributes: { name: "CI" } } };
 
@@ -2224,6 +2251,20 @@ describe("HTTP api-key endpoints", () => {
     expect(overCookie.status).toBe(201);
     // The answer carries the raw key: never stored by a cache.
     expect(overCookie.headers.get("cache-control")).toBe("no-store");
+  });
+
+  it("refuses a key to an account that holds no verified identifier", async () => {
+    const fx = makeFixture();
+    fx.seedUser("squat", "squat@test.com", {}, false);
+    const sid = fx.makeSession("squat");
+
+    const refused = await fx.handler(apiReq("POST", "/api-keys", createKey, sid));
+    expect(refused.status).toBe(403);
+    const body = await jsonBody(
+      refused,
+      Schema.Struct({ errors: Schema.Array(Schema.Struct({ detail: Schema.String })) }),
+    );
+    expect(body.errors[0]?.detail).toBe("Verify your email address before adding a sign-in method");
   });
 
   it("refuses minting or widening a key from a machine-issued session, over either carrier", async () => {
@@ -2256,6 +2297,33 @@ describe("HTTP api-key endpoints", () => {
     expect(allowed.status).toBe(200);
   });
 
+  it("mints a key only within minutes of the session's sign-in", async () => {
+    const fx = makeFixture();
+    fx.seedUser("u", "u@test.com");
+    const stale = fx.makeSession("u", {}, 30);
+
+    const refused = await fx.handler(apiReq("POST", "/api-keys", createKey, stale));
+    expect(refused.status).toBe(403);
+    expect(
+      (await fx.handler(apiReq("POST", "/api-keys", createKey, fx.makeSession("u")))).status,
+    ).toBe(201);
+  });
+
+  it("removes an identifier only within minutes of the session's sign-in", async () => {
+    const fx = makeFixture();
+    fx.seedUser("u", "u@test.com");
+    const stale = fx.makeSession("u", {}, 30);
+
+    expect((await fx.handler(apiReq("DELETE", "/identifiers/any", undefined, stale))).status).toBe(
+      403,
+    );
+    // A fresh session gets past the check, to the lookup.
+    expect(
+      (await fx.handler(apiReq("DELETE", "/identifiers/any", undefined, fx.makeSession("u"))))
+        .status,
+    ).toBe(404);
+  });
+
   it("lets a device session whose grant carries the API-key scope create a key, never widen one", async () => {
     const fx = makeFixture();
     fx.seedUser("u", "u@test.com");
@@ -2279,6 +2347,66 @@ describe("HTTP api-key endpoints", () => {
     expect((await fx.handler(apiReq("PATCH", `/api-keys/${keyId}`, widen, minting))).status).toBe(
       403,
     );
+  });
+
+  describe("authority attributes are the operator's by default", () => {
+    const authority = [
+      ["permissions", { permissions: { billing: ["write"] } }],
+      ["remaining", { remaining: 1_000_000 }],
+      ["rateLimit", { rateLimit: { maxRequests: 1_000_000, windowMs: 1000 } }],
+    ] as const;
+
+    it.each(authority)("an owner may not set %s on create or update", async (_name, attrs) => {
+      const fx = makeFixture();
+      fx.seedUser("u", "u@test.com");
+      const sid = fx.makeSession("u");
+
+      const refused = await fx.handler(apiReq("POST", "/api-keys", keyWith(attrs), sid));
+      expect(refused.status).toBe(403);
+      const created = await fx.handler(apiReq("POST", "/api-keys", createKey, sid));
+      expect(created.status).toBe(201);
+      const keyId = (await jsonBody(created, Schema.Struct({ data: ApiKeyResource }))).data.id;
+      const patch = { data: { type: "api-keys", id: keyId, attributes: attrs } };
+      const update = await fx.handler(apiReq("PATCH", `/api-keys/${keyId}`, patch, sid));
+      expect(update.status).toBe(403);
+    });
+
+    it.each(authority)("apiKeyClientAttributes lets the owner set %s", async (name, attrs) => {
+      const fx = makeFixture(undefined, undefined, { apiKeyClientAttributes: [name] });
+      fx.seedUser("u", "u@test.com");
+      const sid = fx.makeSession("u");
+
+      const created = await fx.handler(apiReq("POST", "/api-keys", keyWith(attrs), sid));
+      expect(created.status).toBe(201);
+      // The other two stay the operator's.
+      const others = authority.filter(([other]) => other !== name);
+      const statuses = await Promise.all(
+        others.map(
+          async ([, other]) =>
+            (await fx.handler(apiReq("POST", "/api-keys", keyWith(other), sid))).status,
+        ),
+      );
+      expect(statuses).toEqual([403, 403]);
+    });
+
+    it("refuses a permissions map over the request bound with 400", async () => {
+      const fx = makeFixture(undefined, undefined, { apiKeyClientAttributes: ["permissions"] });
+      fx.seedUser("u", "u@test.com");
+      const sid = fx.makeSession("u");
+      const huge = { permissions: { billing: Arr.makeBy(2000, (i) => `action-${i}`) } };
+
+      const refused = await fx.handler(apiReq("POST", "/api-keys", keyWith(huge), sid));
+      expect(refused.status).toBe(400);
+    });
+
+    it("the list of the owner's keys is no-store", async () => {
+      const fx = makeFixture();
+      fx.seedUser("u", "u@test.com");
+      const sid = fx.makeSession("u");
+      const list = await fx.handler(apiReq("GET", "/api-keys", undefined, sid));
+      expect(list.status).toBe(200);
+      expect(list.headers.get("cache-control")).toBe("no-store");
+    });
   });
 
   it("creates, lists, updates, and deletes keys, the plaintext only at creation", async () => {

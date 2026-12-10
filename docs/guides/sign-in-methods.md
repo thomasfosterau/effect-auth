@@ -252,32 +252,45 @@ const begin = Effect.gen(function* () {
   return url;
 });
 
-// Step 2: the provider redirects back with `code` and `state`. This resolves or
-// creates the user, links the account and issues a session. A first sign-in
-// whose email matches an existing user auto-links only when the provider
-// verified the address; an unverified local address is proven first,
-// clearing the earlier sign-up's password and sessions. Otherwise it
-// fails with `EmailInUseError`.
-const callback = (state: string, code: string) =>
+// Step 2: the provider redirects back to Google's own callback route with
+// `code`, `state` and perhaps `iss`. This resolves or creates the user, links
+// the account and issues a session. A first sign-in whose email matches an
+// existing user auto-links only when the provider verified the address; an
+// unverified local address is proven first, clearing the earlier sign-up's
+// password and sessions. Otherwise it fails with `EmailInUseError`.
+const callback = (state: string, code: string, iss?: string) =>
   Effect.gen(function* () {
     const oauth = yield* Auth.OAuth.OAuthService;
-    const { user, token } = yield* oauth.signInWithCallback(state, code);
+    const { user, token } = yield* oauth.signInWithCallback(state, code, {
+      provider: "google",
+      ...(iss !== undefined && { iss }),
+    });
     return { userId: user.id, sessionToken: token };
   });
 
-// Link another provider to a signed-in user, or refresh a stored access token.
+// Link another provider to the signed-in user: start the flow for that user,
+// then finish it on GitHub's link callback. Bind its `state` to the browser
+// as for sign-in.
+const beginLink = (userId: string) =>
+  Effect.gen(function* () {
+    const oauth = yield* Auth.OAuth.OAuthService;
+    const { url } = yield* oauth.generateAuthorizationUrl("github", { linkUserId: userId });
+    return url;
+  });
 const link = (userId: string, code: string, state: string) =>
   Effect.gen(function* () {
     const oauth = yield* Auth.OAuth.OAuthService;
     return yield* oauth.linkAccount(userId, "github", code, state);
   });
+
+// Refresh a stored access token.
 const refresh = (userId: string) =>
   Effect.gen(function* () {
     const oauth = yield* Auth.OAuth.OAuthService;
     return yield* oauth.refreshAccessToken(userId, "google");
   });
 
-export { OAuthLive, begin, callback, link, refresh };
+export { OAuthLive, begin, beginLink, callback, link, refresh };
 ```
 
 **What the presets read.**
@@ -291,12 +304,21 @@ A profile with no account id fails with `OAuthProviderError`; it never becomes a
 
 An `id_token` must:
 
-- carry a numeric `exp`;
+- carry a numeric `exp`, and no `nbf` in the future;
 - match the configured `issuer`, which a provider with `getUserInfoFromIdToken` must set;
+- name the client in `aud`; a token for several audiences must also name it as `azp`, and any `azp` must be the client;
 - be verified with a key of the header's algorithm (an `RSA` key for RS256, `EC` P-256 for ES256, `OKP` Ed25519 for EdDSA).
 
+`verifyIdToken` requires the `issuer` (or a list of them) and the `audience`; there is no unchecked form.
+
+A preset's profile carries `email` and `email_verified` only where the preset reads them on purpose; `profile()` drops the raw ones, so a custom `mapProfile` built on it sets `email_verified` explicitly or the address never auto-links. `SlackProvider` keys an account on `<team_id>:<sub>`, since a Slack user id is unique only within its workspace. `discoverOAuthEndpoints` refuses a document that names another issuer than the one it was fetched from, or an endpoint that is not `https:`.
+
 **Link-only providers.** `TwitterProvider`, `RedditProvider`, `TikTokProvider` and `RobloxProvider` return no email address, so they can't create an account or sign in someone new: `signInWithCallback` fails with `OAuthMissingEmailError`. Link one to the signed-in user with `linkAccount`. After that, it signs that user in.
-**Bind the `state` to the browser.** `OAuthService` has no HTTP endpoints, so `begin` and `callback` above are yours to serve: set the `state` in a short-lived `HttpOnly` cookie when you redirect to the provider, and refuse a callback whose `state` is not the one in the cookie. Without it, an attacker can start a sign-in, finish the provider's leg as themselves and have a victim's browser complete the callback, signing the victim in to the attacker's account (login CSRF). The SSO endpoints do this for you: `POST /sso-authorizations` sets a pre-login cookie (`<name>_sso_state`, `SameSite=None; Secure`, ten minutes) that `POST /sso/callback` and the SAML ACS require.
+**One redirect URI per provider, and pass it on.** Give each provider its own callback route and pass the provider that route serves to `signInWithCallback` (or `handleCallback`), with the callback's `iss` parameter when the provider sends one (RFC 9207). A callback whose state was issued for another provider, or whose `iss` is not the provider's configured `issuer`, fails before the code is exchanged. Without it, a hostile or compromised provider you configured can steer a victim's sign-in to an honest provider and have that provider's code sent to its own token endpoint (an IdP mix-up).
+
+**A link state links, a sign-in state signs in.** `linkAccount` accepts only a state started with `generateAuthorizationUrl(provider, { linkUserId })` for the same user, and `signInWithCallback` refuses such a state; `handleCallback` with `linkToUserId` needs one too. So a state an attacker started (for a sign-in, or for a link to their own account) can't attach their provider account to a victim's. A store you write must persist `OAuthState.linkUserId`; `/sql` keeps it in `auth_oauth_state_links`.
+
+**Bind the `state` to the browser.** `OAuthService` has no HTTP endpoints, so `begin` and `callback` above are yours to serve: set the `state` in a short-lived `HttpOnly` cookie when you redirect to the provider, and refuse a callback whose `state` is not the one in the cookie. Without it, an attacker can start a sign-in, finish the provider's leg as themselves and have a victim's browser complete the callback, signing the victim in to the attacker's account (login CSRF). The link callback needs the same check. Use a `__Host-` cookie, so a sibling subdomain can't plant one. The SSO endpoints do this for you: `POST /sso-authorizations` sets a pre-login cookie (`<name>_sso_state`, `SameSite=None; Secure`, ten minutes) that `POST /sso/callback` and the SAML ACS require.
 
 **The callback `state` is single-use**. `handleCallback`, `signInWithCallback`, `linkAccount` and the OIDC SSO callback (`SsoService.handleCallback`, `POST /sso/callback`) spend it with `OAuthStateStore.consume`, an atomic get-and-delete, before they exchange the code. A replayed callback fails with `OAuthStateNotFoundError` (an `SsoError` for SSO, `400` over HTTP), whether the first use succeeded or failed, and of two concurrent callbacks carrying the same state only one gets past it. A store you write yourself must implement `consume` as one atomic operation (`DELETE … RETURNING`, a compare-and-swap, Redis `GETDEL`); `/sql`'s store is one `DELETE … RETURNING`. `OAuthStateStoreKV` serializes `consume` within its process only, since a `KeyValueStore` has no get-and-delete: behind several instances sharing one backend, provide a `KeyValueStoreTake` ([`KeyValueStore` stores](./storage.md#keyvaluestore-stores)) or use `/sql`. The SAML `RelayState` is single-use the same way: it lives only on its `AuthnRequest` record, which `SamlReplayStore.consume` spends.
 
@@ -309,6 +331,8 @@ Account linking on `signInWithCallback`: when a provider identity is new and its
 An organization manages a user when one of its connections created the user (SSO and SCIM stamp the users they create with `Auth.ManagedUser.PROVISIONED_BY_ATTRIBUTE`), or when the user's primary email is on one of the organization's verified domain claims. `Auth.ManagedUser.isManagedUser(stores, organizationId, user)` answers it; `isManagedBy` is the same rule over data you already hold.
 
 An SSO connection signs in only an address its organization manages: one on the organization's verified domains, or one held by a user the organization provisioned. Anything else fails with `SsoError` before any account is created, proved or signed in, so a tenant's IdP can't assert its way into another tenant's user or the platform admin. A connection registered without an organization is bound to its own `domain` and to the users it created. Domain claims are only as good as their proof, which is DNS or the operator's attestation (`POST /admin/organization-domains`), never a tenant's say-so. An OIDC profile must carry `email_verified: true`; for an IdP that never sends the claim, register the connection with `requireEmailVerified: false` (an explicit `false` is still refused).
+
+An OIDC connection that names both a `userInfoEndpoint` and a `jwksEndpoint` (discovery fills both) sends a `nonce`, and when the IdP returns an `id_token` beside the access token, verifies it in full (signature, `iss`, `aud`, expiry and the `nonce`) before reading userinfo, then refuses a userinfo answer naming another `sub`. A connection without a `userInfoEndpoint` reads the profile from the verified `id_token` alone, as before. Where an `OAuthAccountStore` is provided, SSO also records each OIDC user's `sub` as a link (provider `sso:<connection id>`, no token kept): a linked subject signs in as its user even after the IdP changes its address, and a new subject asserting an address whose user this connection already links to another subject is refused, so an address the IdP reassigns does not hand over the earlier holder's account. Users from before the upgrade are linked on their next sign-in.
 
 A SCIM connection reads every member of its organization but writes only to the users it manages, and claims or unclaims only addresses on the verified domains (`400 invalidValue` otherwise). For any other member only `active` changes (`400 mutability` for the rest), and `active: false` deactivates the membership alone, never the account. The [SCIM guide](https://github.com/thomasfosterau/effect-auth/blob/trunk/docs/guides/scim.md#5-managed-users) has the details.
 
@@ -406,7 +430,7 @@ export { EmailVerificationLive, sendVerification, verifyEmail };
 
 `resendVerification` (the resend `POST /email-verifications` and the `AuthLifecycleService` sign-in and sign-up flows use) waits out `resendCooldown`, 60 s by default from the user's newest token, as the OTPs and the magic link do; `0` turns it off. Inside it, the call fails with `ResendTooSoonError` and the outstanding link stays usable. The HTTP tier and `AuthLifecycleService` answer such a resend as they answer any other, so the refusal never tells an unverified account from an unknown address. A custom `EmailVerificationStore` implements `getLatestByUserId`, which the cooldown reads: the user's verification with the greatest `createdAt`, or `null`.
 
-The first proof of an unverified address (`AuthLifecycleService.verifyEmail`, a magic link, an email OTP, an invitation token, or a provider-verified email through OAuth, Google One Tap or SSO) hands the account to whoever proved it, since anyone could have signed up with the address first: the password is cleared, the account's unverified phone numbers are removed, its linked OAuth accounts, passkeys, API keys, multi-factor enrolment, trusted devices, the access and refresh tokens the OIDC provider issued it (`OidcTokenStore`) and the consents it gave OIDC clients (`OidcConsentStore`) are deleted (each through its store, when the layer's context provides it), and its sessions are revoked. A phone number the account already verified stays, since its holder proved it. JWTs already issued (`Jwt`) can't be revoked and expire on their own. The prover enrols their own. An address already verified keeps everything.
+The first proof of an unverified address (`AuthLifecycleService.verifyEmail`, a magic link, an email OTP, an invitation token, or a provider-verified email through OAuth, Google One Tap or SSO) hands the account to whoever proved it, since anyone could have signed up with the address first: the password is cleared, the account's phone numbers are removed, verified ones too, its linked OAuth accounts, passkeys, API keys, multi-factor enrolment, trusted devices, the access and refresh tokens the OIDC provider issued it (`OidcTokenStore`) and the consents it gave OIDC clients (`OidcConsentStore`) are deleted (each through its store, when the layer's context provides it), and its sessions are revoked. A verified phone number goes too: until the address is proven, whoever verified it may be the squatter. JWTs already issued (`Jwt`) can't be revoked and expire on their own. The prover enrols their own. An address already verified keeps everything.
 
 ## Delivery
 

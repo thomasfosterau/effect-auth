@@ -107,6 +107,7 @@ const EXPECTED_PATHS = [
   "/api-keys/{id}",
   "/api-keys/current",
   "/sso-providers",
+  "/sso-providers/{id}",
   "/sso-authorizations",
   "/sso/callback",
   "/sso/saml/acs/{providerId}",

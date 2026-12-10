@@ -14,6 +14,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import { guardCurrentSession } from "../Impersonation.ts";
+import { verifiedAccountGate } from "../VerifiedAccount.ts";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import { Hex } from "effect/encoding";
@@ -35,7 +36,8 @@ import { UserStore } from "../UserStore.ts";
 import { anyEmailValue, IdentifierStore } from "../Identifier.ts";
 import { SessionService } from "../SessionService.ts";
 import { randomBase64UrlToken } from "../RandomToken.ts";
-import { TrustedDeviceStore } from "../TrustedDeviceStore.ts";
+import { lifetime } from "../Lifetime.ts";
+import { evictionStores, revokePendingGrants } from "../Eviction.ts";
 
 /**
  * Two-factor error
@@ -130,6 +132,30 @@ export class MultiFactorStore extends Context.Service<
       userId: string,
       codeHash: string,
     ) => Effect.Effect<boolean, Errors.AuthError>;
+    /**
+     * Confirm `userId`'s enrolment: mark the record verified and set
+     * `lastUsedCounter` to `counter`, but only while it is still unverified
+     * and still holds `secret` (the stored, sealed form `confirmEnable`
+     * checked the code against), and resolve to whether it did. One
+     * compare-and-set (`UPDATE … WHERE verified = 0 AND secret = ? RETURNING`),
+     * so a code never confirms an enrolment that was replaced meanwhile, and a
+     * verified one is never written again.
+     */
+    readonly confirm: (
+      userId: string,
+      secret: string,
+      counter: number,
+    ) => Effect.Effect<boolean, Errors.AuthError>;
+    /**
+     * Replace the backup codes of `userId`'s _verified_ record with
+     * `codeHashes`, touching no other field, and resolve to whether there was
+     * one. Never a whole-record write, so a concurrent spend of a TOTP step
+     * survives it, and it never recreates a deleted enrolment.
+     */
+    readonly replaceBackupCodes: (
+      userId: string,
+      codeHashes: ReadonlyArray<string>,
+    ) => Effect.Effect<boolean, Errors.AuthError>;
   }
 >()("@effect-auth/MultiFactorStore") {}
 
@@ -157,7 +183,7 @@ export interface PendingMultiFactor {
  * `INSERT … ON CONFLICT … DO UPDATE … RETURNING`): two concurrent calls must
  * never resolve to the same count, or a burst of guesses would all be
  * compared under the cap. `delete` removes the challenge and its count.
- */
+ * */
 export class PendingMultiFactorStore extends Context.Service<
   PendingMultiFactorStore,
   {
@@ -180,6 +206,12 @@ export class PendingMultiFactorStore extends Context.Service<
       token: string,
     ) => Effect.Effect<Option.Option<PendingMultiFactor>, Errors.AuthError>;
     readonly delete: (token: string) => Effect.Effect<void, Errors.AuthError>;
+    /**
+     * Delete every pending challenge of `userId`, with their counts; a no-op
+     * when they have none. `beginChallenge` calls it before it creates a new
+     * one, so a user has at most one live challenge.
+     */
+    readonly deleteByUserId: (userId: string) => Effect.Effect<void, Errors.AuthError>;
   }
 >()("@effect-auth/PendingMultiFactorStore") {}
 
@@ -288,23 +320,36 @@ export class MultiFactorService extends Context.Service<
       | Errors.AuthError
       | Errors.UserNotFoundError
       | Errors.ImpersonationForbiddenError
+      | Errors.UnverifiedAccountError
+      | HookError
     >;
 
     /**
      * Confirm enrollment with a TOTP code generated from the stored secret.
      * Marks the record verified; multi-factor is only enforced once verified.
+     * Fails with `MultiFactorAlreadyEnabledError` once the enrolment is
+     * verified, so it is never a way to test codes or reopen a spent time
+     * step. It fires `beforeAuthenticate` before checking the code, like a
+     * second-factor redemption.
      */
     readonly confirmEnable: (
       userId: string,
       code: string,
     ) => Effect.Effect<
       void,
-      MultiFactorError | Errors.HashingError | Errors.AuthError | Errors.ImpersonationForbiddenError
+      | MultiFactorError
+      | MultiFactorAlreadyEnabledError
+      | Errors.HashingError
+      | Errors.AuthError
+      | Errors.ImpersonationForbiddenError
+      | HookError
     >;
 
     /**
      * Disable multi-factor after re-verifying the user's password, and revoke
-     * every trusted device of the user (`TrustedDeviceStore`, when present).
+     * every trusted device of the user (`TrustedDeviceStore`, when present)
+     * and every pending grant (reset links, email-change and deletion tokens,
+     * unexchanged OIDC codes, device grants, one-time tokens).
      */
     readonly disable: (
       userId: string,
@@ -315,6 +360,7 @@ export class MultiFactorService extends Context.Service<
       | Errors.HashingError
       | Errors.AuthError
       | Errors.ImpersonationForbiddenError
+      | HookError
     >;
 
     /**
@@ -325,7 +371,8 @@ export class MultiFactorService extends Context.Service<
     /**
      * Start a second-factor challenge for a user whose first factor (e.g.
      * password) already checked out. Returns a one-time pending token to be
-     * redeemed with `verifyTotp` or `verifyBackupCode`.
+     * redeemed with `verifyTotp` or `verifyBackupCode`. The user's older
+     * pending challenges are deleted first, so only the newest is live.
      */
     readonly beginChallenge: (
       userId: string,
@@ -355,8 +402,9 @@ export class MultiFactorService extends Context.Service<
     ) => Effect.Effect<MultiFactorVerifyResult, MultiFactorError | Errors.AuthError | HookError>;
 
     /**
-     * Replace all backup codes after re-verifying the user's password.
-     * Returns the new plaintext codes (shown once); old codes are invalidated.
+     * Replace all backup codes of a verified enrolment after re-verifying the
+     * user's password. Returns the new plaintext codes (shown once); old codes
+     * are invalidated.
      */
     readonly regenerateBackupCodes: (
       userId: string,
@@ -368,6 +416,7 @@ export class MultiFactorService extends Context.Service<
       | Errors.HashingError
       | Errors.AuthError
       | Errors.ImpersonationForbiddenError
+      | HookError
     >;
   }
 >()("@effect-auth/MultiFactorService") {
@@ -450,6 +499,7 @@ const hashedPendingStore = (
   recordFailedAttempt: (token) => Effect.flatMap(hash(token), store.recordFailedAttempt),
   consume: (token) => Effect.flatMap(hash(token), store.consume),
   delete: (token) => Effect.flatMap(hash(token), store.delete),
+  deleteByUserId: store.deleteByUserId,
 });
 
 /** Trace a second-factor verification and count its outcome. */
@@ -487,7 +537,11 @@ export const make = (
 > =>
   Effect.gen(function* () {
     const backupCodeCount = config.backupCodeCount ?? 10;
-    const pendingExpiresIn = config.pendingExpiresIn ?? 5 * 60 * 1000; // 5 minutes default
+    const pendingExpiresIn = yield* lifetime(
+      "MultiFactorConfig.pendingExpiresIn",
+      5 * 60 * 1000,
+      config.pendingExpiresIn,
+    );
     const skipVerificationOnEnable = config.skipVerificationOnEnable ?? false;
 
     const sealer = yield* RootSecret.sealerFor("totp-secret", config.encryptSecret);
@@ -505,10 +559,11 @@ export const make = (
     const verifyStoredPassword = yield* storedPasswordVerifier(yield* PasswordHasher);
     const userStore = yield* UserStore;
     const identifierStore = yield* IdentifierStore;
+    const requireVerifiedAccount = yield* verifiedAccountGate;
     const sessionManager = yield* SessionService;
     const hooks = yield* Hooks;
     const crypto = yield* SecureRandom.SecureRandom;
-    const trustedDevices = Option.getOrUndefined(yield* Effect.serviceOption(TrustedDeviceStore));
+    const eviction = yield* evictionStores;
     const maxFailedAttempts = config.maxFailedAttempts ?? 5;
 
     /**
@@ -582,6 +637,13 @@ export const make = (
      */
     const verifyPassword = (userId: string, password: string) =>
       Effect.gen(function* () {
+        // A re-authentication is a password guess like any sign-in, so the
+        // lockout, captcha and rate-limit plugins see it.
+        yield* hooks.beforeAuthenticate({
+          method: "email-password",
+          identifier: { type: "user", value: userId },
+          userId,
+        });
         const foundPasswordHash = yield* emailPasswordStore.getPasswordHash(userId);
         if (Option.isNone(foundPasswordHash)) {
           return yield* new Errors.InvalidCredentialsError({
@@ -677,6 +739,7 @@ export const make = (
     return {
       enable: Effect.fn("MultiFactorService.enable")(function* (userId: string, password: string) {
         yield* guardCurrentSession;
+        yield* requireVerifiedAccount(userId);
         yield* verifyPassword(userId, password);
 
         const existing = yield* store.get(userId);
@@ -755,20 +818,25 @@ export const make = (
           });
         }
         const record = foundRecord.value;
-
-        const plainSecret = yield* sealer.open(record.secret, userId);
-        const matchedCounter = yield* verifyTotp(code, plainSecret, config.totp);
-        if (Option.isNone(matchedCounter)) {
-          return yield* new MultiFactorError({
-            message: "Invalid multi-factor code",
+        if (record.verified) {
+          return yield* new MultiFactorAlreadyEnabledError({
+            message: "Two-factor authentication is already enabled",
           });
         }
 
-        return yield* store.upsert({
-          ...record,
-          verified: true,
-          lastUsedCounter: matchedCounter.value,
-        });
+        yield* authenticate(userId);
+        const plainSecret = yield* sealer.open(record.secret, userId);
+        const matchedCounter = yield* verifyTotp(code, plainSecret, config.totp);
+        if (Option.isNone(matchedCounter)) {
+          return yield* new MultiFactorError({ message: invalidTotpCode });
+        }
+
+        // Only the enrolment the code was checked against, and only while it
+        // is unverified: a concurrent re-enable or confirmation wins.
+        const confirmed = yield* store.confirm(userId, record.secret, matchedCounter.value);
+        return yield* confirmed
+          ? Effect.void
+          : Effect.fail(new MultiFactorError({ message: invalidTotpCode }));
       }),
 
       disable: Effect.fn("MultiFactorService.disable")(function* (
@@ -779,7 +847,12 @@ export const make = (
         yield* verifyPassword(userId, password);
         yield* store.delete(userId);
         // A device trusted under this enrolment must not skip a later one.
-        if (trustedDevices !== undefined) yield* trustedDevices.deleteByUserId(userId);
+        if (eviction.trustedDevices !== undefined) {
+          yield* eviction.trustedDevices.deleteByUserId(userId);
+        }
+        // A link or code minted while the factor guarded the account would
+        // otherwise outlive it.
+        yield* revokePendingGrants(eviction, userId);
       }),
 
       isEnabled: Effect.fn("MultiFactorService.isEnabled")(function* (userId: string) {
@@ -791,6 +864,8 @@ export const make = (
         Effect.gen(function* () {
           // Only users with a verified record can be challenged
           yield* getVerifiedRecord(userId);
+          // One live challenge per user: an older one is no longer redeemable.
+          yield* pendingStore.deleteByUserId(userId);
 
           const token = yield* generatePendingToken();
 
@@ -891,24 +966,24 @@ export const make = (
       ) {
         yield* guardCurrentSession;
         yield* verifyPassword(userId, password);
-
-        const foundRecord = yield* store.get(userId);
-        if (Option.isNone(foundRecord)) {
-          return yield* new MultiFactorError({
-            message: "Two-factor authentication is not enabled for this user",
-          });
-        }
-        const record = foundRecord.value;
+        yield* getVerifiedRecord(userId);
 
         const backupCodes = yield* Effect.all(
           Array.from({ length: backupCodeCount }, () => generateBackupCode()),
           { concurrency: 1 },
         );
 
-        yield* store.upsert({
-          ...record,
-          backupCodes: yield* Effect.forEach(backupCodes, hashBackup, { concurrency: "unbounded" }),
-        });
+        // Only the codes, only on a verified enrolment that still exists: a
+        // concurrent spend or `disable` is never undone.
+        const replaced = yield* store.replaceBackupCodes(
+          userId,
+          yield* Effect.forEach(backupCodes, hashBackup, { concurrency: "unbounded" }),
+        );
+        if (!replaced) {
+          return yield* new MultiFactorError({
+            message: "Two-factor authentication is not enabled for this user",
+          });
+        }
 
         return backupCodes;
       }),

@@ -13,7 +13,12 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { Digest, SecureRandom } from "effect/crypto";
 import * as Errors from "./Errors.ts";
-import { sessionOrChallenge, type SessionOrChallenge } from "./email/EmailPassword.ts";
+import {
+  resolveSecondFactorCheck,
+  sessionOrChallenge,
+  type SecondFactorCheck,
+  type SessionOrChallenge,
+} from "./email/EmailPassword.ts";
 import { Hooks, type HookError } from "./Hooks.ts";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
 import { randomBase64UrlToken } from "./RandomToken.ts";
@@ -22,56 +27,10 @@ import { SessionService } from "./SessionService.ts";
 import type * as Types from "./Types.ts";
 import { UserStore } from "./UserStore.ts";
 import { definedKeys } from "./DefinedKeys.ts";
+import { lifetime } from "./Lifetime.ts";
+import { type OneTimeTokenRecord, OneTimeTokenStore } from "./OneTimeTokenStore.ts";
 
-// ---------------------------------------------------------------------------
-// Store record
-// ---------------------------------------------------------------------------
-
-/**
- * A persisted one-time-token record.
- * The `token` field holds the SHA-256 hex digest — the raw token is never
- * stored.
- */
-export interface OneTimeTokenRecord {
-  readonly token: string;
-  readonly subject: string;
-  readonly metadata?: Types.JsonObject;
-  readonly createdAt: number;
-  readonly expiresAt: number;
-}
-
-// ---------------------------------------------------------------------------
-// Store shape + Context tag
-// ---------------------------------------------------------------------------
-
-/**
- * Bring-your-own store for one-time tokens.
- *
- * Provide via `Layer.succeed(OneTimeTokenStore)(impl)`.
- */
-export class OneTimeTokenStore extends Context.Service<
-  OneTimeTokenStore,
-  {
-    readonly create: (
-      record: OneTimeTokenRecord,
-    ) => Effect.Effect<OneTimeTokenRecord, Errors.AuthError>;
-    readonly get: (
-      token: string,
-    ) => Effect.Effect<Option.Option<OneTimeTokenRecord>, Errors.AuthError>;
-    /**
-     * Atomically take the record for `token`: delete it and return it, or
-     * return `None` when there is none. Of two concurrent callers
-     * passing the same token, at most one receives the record; the other
-     * gets `None`. Must be one indivisible operation (`DELETE … RETURNING`,
-     * Redis `GETDEL`, a conditional delete checked by its affected-row
-     * count), never a `get` then a `delete`.
-     */
-    readonly consume: (
-      token: string,
-    ) => Effect.Effect<Option.Option<OneTimeTokenRecord>, Errors.AuthError>;
-    readonly delete: (token: string) => Effect.Effect<void, Errors.AuthError>;
-  }
->()("@effect-auth/OneTimeTokenStore") {}
+export { type OneTimeTokenRecord, OneTimeTokenStore } from "./OneTimeTokenStore.ts";
 
 // ---------------------------------------------------------------------------
 // Config
@@ -150,6 +109,11 @@ export class OneTimeTokenService extends Context.Service<
 // Implementation
 // ---------------------------------------------------------------------------
 
+// The second-factor check each service resolved where its layer was built, so
+// `redeemOneTimeTokenForSession` honours a gate given to the layer with
+// `Layer.provide`, which the calling fiber's context does not carry.
+const secondFactorChecks = new WeakMap<typeof OneTimeTokenService.Service, SecondFactorCheck>();
+
 export const make = (
   config: OneTimeTokenConfig,
 ): Effect.Effect<
@@ -158,19 +122,29 @@ export const make = (
   OneTimeTokenStore | SecureRandom.SecureRandom | Digest.Digest
 > =>
   Effect.gen(function* () {
-    const defaultExpiresIn = config.expiresIn ?? 15 * 60 * 1000;
+    const defaultExpiresIn = yield* lifetime(
+      "OneTimeTokenConfig.expiresIn",
+      15 * 60 * 1000,
+      config.expiresIn,
+    );
     const store = yield* OneTimeTokenStore;
     const hashToken = yield* tokenHasher;
     const crypto = yield* SecureRandom.SecureRandom;
 
+    const checkSecondFactor = yield* resolveSecondFactorCheck;
+
     const generateRawToken = (): Effect.Effect<string> => randomBase64UrlToken(crypto);
 
-    return {
+    const service: typeof OneTimeTokenService.Service = {
       generate: Effect.fn("OneTimeTokenService.generate")(
         (subject: string, options?: OneTimeTokenGenerateOptions) =>
           Effect.gen(function* () {
             const rawToken = yield* generateRawToken();
-            const expiresIn = options?.expiresIn ?? defaultExpiresIn;
+            const expiresIn = yield* lifetime(
+              "OneTimeTokenGenerateOptions.expiresIn",
+              defaultExpiresIn,
+              options?.expiresIn,
+            );
             const now = yield* Clock.currentTimeMillis;
             const record: OneTimeTokenRecord = {
               token: yield* hashToken(rawToken),
@@ -208,6 +182,8 @@ export const make = (
         } satisfies OneTimeTokenVerifyResult;
       }),
     };
+    secondFactorChecks.set(service, checkSecondFactor);
+    return service;
   });
 
 // ---------------------------------------------------------------------------
@@ -253,6 +229,10 @@ export const make = (
  *         return record
  *       }),
  *     delete: (token) => Effect.sync(() => void tokens.delete(token)),
+ *     deleteByUserId: (userId) =>
+ *       Effect.sync(() => {
+ *         for (const [token, record] of tokens) if (record.subject === userId) tokens.delete(token)
+ *       }),
  *   }),
  *   Layer.succeed(SessionStore, {
  *     create: (session) => Effect.sync(() => (sessions.set(session.id, session), session)),
@@ -319,7 +299,8 @@ export const make = (
  *
  * Like every sign-in, it consults the `SecondFactorGate` (method
  * `"one-time-token"`): a user it requires a second factor of gets the
- * challenge as `secondFactor`, and no session.
+ * challenge as `secondFactor`, and no session. The gate counts whether it was
+ * provided to `OneTimeTokenService.layer` or is in the calling context.
  *
  * Requires `OneTimeTokenService`, `OneTimeTokenStore`, `SessionService` and
  * `UserStore` in the Effect context.
@@ -335,6 +316,7 @@ export const redeemOneTimeTokenForSession = (
   Effect.gen(function* () {
     const service = yield* OneTimeTokenService;
     const sessionService = yield* SessionService;
+    const checkSecondFactor = secondFactorChecks.get(service) ?? (yield* resolveSecondFactorCheck);
     const userStore = yield* UserStore;
     const result = yield* service.verify(rawToken);
     // Fail closed: a token outliving its user (deleted, or never one) mints no session.
@@ -345,6 +327,7 @@ export const redeemOneTimeTokenForSession = (
     const user = foundUser.value;
     const issued = yield* sessionOrChallenge(
       sessionService,
+      checkSecondFactor,
       user,
       "one-time-token",
       options?.sessionAttributes,

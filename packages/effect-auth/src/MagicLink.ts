@@ -27,6 +27,7 @@ import { randomBase64UrlToken } from "./RandomToken.ts";
 import { SessionService } from "./SessionService.ts";
 import {
   EmailPasswordStore,
+  resolveSecondFactorCheck,
   sessionOrChallenge,
   type SessionOrChallenge,
 } from "./email/EmailPassword.ts";
@@ -35,6 +36,7 @@ import { tokenHasher } from "./TokenHash.ts";
 import type * as Types from "./Types.ts";
 import { normalizeEmail } from "./Normalize.ts";
 import { definedKeys } from "./DefinedKeys.ts";
+import { lifetime } from "./Lifetime.ts";
 
 /**
  * Magic link token record
@@ -252,7 +254,7 @@ export const make = (
   | Digest.Digest
 > =>
   Effect.gen(function* () {
-    const expiresIn = config.expiresIn ?? 5 * 60 * 1000; // 5 minutes default
+    const expiresIn = yield* lifetime("MagicLinkConfig.expiresIn", 5 * 60 * 1000, config.expiresIn);
     const disableSignUp = config.disableSignUp ?? false;
     const resendCooldown = config.resendCooldown ?? 60 * 1000; // 60 s default; 0 turns it off
     const recipientSendGate = yield* buildRecipientSendGate(config.recipientSendLimit);
@@ -263,6 +265,7 @@ export const make = (
     const identifiers = yield* IdentifierStore;
     const users = yield* UserStore;
     const sessionManager = yield* SessionService;
+    const checkSecondFactor = yield* resolveSecondFactorCheck;
     const passwords = yield* EmailPasswordStore;
     const firstProof = yield* firstProofServices({
       identifiers,
@@ -430,6 +433,7 @@ export const make = (
 
         const issued = yield* sessionOrChallenge(
           sessionManager,
+          checkSecondFactor,
           user,
           "magic-link",
           options?.sessionAttributes,

@@ -23,7 +23,7 @@ import * as P from "effect/Predicate";
 import { Hex } from "effect/encoding";
 import { Digest, SecureRandom } from "effect/crypto";
 import { IdentifierStore } from "./Identifier.ts";
-import { isManagedUser } from "./ManagedUser.ts";
+import { emailDomain, isManagedUser } from "./ManagedUser.ts";
 import * as Errors from "./Errors.ts";
 import { EmailPasswordStore } from "./email/EmailPassword.ts";
 import { firstProofServices, proveAddress } from "./FirstProof.ts";
@@ -35,6 +35,9 @@ import { UserStore } from "./UserStore.ts";
 import { constantTimeHashEqual, tokenHasher } from "./TokenHash.ts";
 import type * as Types from "./Types.ts";
 import { normalizeDomain, normalizeEmail } from "./Normalize.ts";
+import { lifetime } from "./Lifetime.ts";
+import { ScimConnectionStore } from "./ScimConnectionStore.ts";
+import { SsoProviderStore } from "./SsoProviderStore.ts";
 
 /**
  * Organization error
@@ -490,6 +493,13 @@ export class OrganizationStore extends Context.Service<
     ) => Effect.Effect<Organization, Errors.AuthError>;
     readonly deleteOrganization: (organizationId: string) => Effect.Effect<void, Errors.AuthError>;
 
+    /**
+     * Create a membership. Memberships are unique per `(organizationId,
+     * userId)`: a second one for the same pair fails with `AuthError` and
+     * writes nothing, so of two concurrent invitation accepts (or JIT and an
+     * accept) only one creates a membership. `organizationStoreConformance`
+     * pins it.
+     */
     readonly createMember: (member: Member) => Effect.Effect<Member, Errors.AuthError>;
     readonly getMember: (
       organizationId: string,
@@ -623,7 +633,13 @@ export const OrganizationOwnerRole: Context.Reference<string> = Context.Referenc
 );
 
 /**
- * Organization service configuration
+ * Organization service configuration.
+ *
+ * The limits (`organizationLimit`, `membershipLimit`,
+ * `pendingInvitationLimit`) and the slug check read a count and then write, so
+ * requests that run concurrently can each pass the same remaining slot: they
+ * bound ordinary use, not a determined burst. The guarantee that holds under
+ * concurrency is the store's unique `(organizationId, userId)` membership.
  */
 export interface OrganizationConfig {
   /** Whether users may create organizations at all (default: true) */
@@ -882,8 +898,10 @@ export class OrganizationService extends Context.Service<
     /**
      * Delete an organization. Requires the `organization:delete` permission.
      * Its domain claims are released first (they are globally unique, so
-     * leaving them behind would squat those domains forever); the store
-     * cascades members, invitations, teams and custom roles.
+     * leaving them behind would squat those domains forever), then its SSO
+     * and SCIM connections are removed (when their stores are provided), so
+     * no IdP keeps a binding to the deleted id; the store cascades members,
+     * invitations, teams and custom roles.
      */
     readonly deleteOrganization: (
       userId: string,
@@ -1514,9 +1532,6 @@ export const deleteMembershipFrom = (
     });
   });
 
-/** The domain part of an email address, normalized; `""` when there is none. */
-const domainOfEmail = (email: string): string => normalizeDomain(email.split("@")[1] ?? "");
-
 /** `input`, normalized, or a refusal when it is not a plausible domain. */
 const validDomain = (input: string): Effect.Effect<string, OrganizationError> => {
   const domain = normalizeDomain(input);
@@ -1580,7 +1595,11 @@ export const make = (
     const membershipLimit = config.membershipLimit ?? 100;
     const pendingInvitationLimit = config.pendingInvitationLimit ?? 100;
     const invitationResendCooldown = config.invitationResendCooldown ?? 60 * 1000;
-    const invitationExpiresIn = config.invitationExpiresIn ?? 48 * 60 * 60 * 1000; // 48 hours
+    const invitationExpiresIn = yield* lifetime(
+      "OrganizationConfig.invitationExpiresIn",
+      48 * 60 * 60 * 1000,
+      config.invitationExpiresIn,
+    );
     const creatorRole = yield* OrganizationOwnerRole;
     if (config.creatorRole !== undefined && config.creatorRole !== creatorRole) {
       return yield* Effect.die(
@@ -1613,10 +1632,33 @@ export const make = (
      */
     const domainStoreOption = yield* Effect.serviceOption(OrganizationDomainStore);
     const domainVerifierOption = yield* Effect.serviceOption(DomainVerifier);
+    const ssoProviderStoreOption = yield* Effect.serviceOption(SsoProviderStore);
+    const scimConnectionStoreOption = yield* Effect.serviceOption(ScimConnectionStore);
 
     /** Generate a random identifier for the module's records. */
     const generateId = (): Effect.Effect<string> =>
       crypto.randomBytes(16).pipe(Effect.map(Hex.encode));
+
+    /**
+     * The invitations addressed to exactly `email`. A store that compares
+     * loosely (a MySQL `_ai_ci` collation) returns `josé@…`'s for `jose@…`;
+     * those are another address's, so they are dropped here, as
+     * `lookupIdentifier` drops a loose identifier match.
+     */
+    const invitationsTo = (email: string) =>
+      Effect.map(store.listInvitationsByEmail(email), (invitations) =>
+        invitations.filter((invitation) => invitation.email === email),
+      );
+
+    /**
+     * The organization's custom definition of exactly `role`, never one a
+     * loosely comparing store matched (`Owner` or `owner ` for `owner`).
+     */
+    const customRole = (organizationId: string, role: string) =>
+      Effect.map(
+        store.getOrgRole(organizationId, role),
+        Option.filter((found) => found.role === role),
+      );
 
     /**
      * The permissions a role name resolves to in an organization: the custom
@@ -1629,7 +1671,7 @@ export const make = (
       role: string,
     ): Effect.Effect<ReadonlyArray<string> | null, Errors.AuthError> =>
       Effect.gen(function* () {
-        const custom = yield* store.getOrgRole(organizationId, role);
+        const custom = yield* customRole(organizationId, role);
         if (Option.isSome(custom)) return custom.value.permissions;
         return staticRolePermissions(role);
       });
@@ -1752,6 +1794,29 @@ export const make = (
      * Resolve the actor's membership and enforce a permission, returning the
      * membership so callers can inspect the actor's role.
      */
+    /** Remove the organization's SSO and SCIM connections, where those stores are provided. */
+    const removeConnections = Effect.fn("OrganizationService.removeConnections")(function* (
+      organizationId: string,
+    ) {
+      if (Option.isSome(ssoProviderStoreOption)) {
+        const providers = yield* ssoProviderStoreOption.value.list;
+        yield* Effect.forEach(
+          Arr.filter(providers, (provider) => provider.organizationId === organizationId),
+          (provider) => ssoProviderStoreOption.value.delete(provider.id),
+          { concurrency: 1, discard: true },
+        );
+      }
+      if (Option.isSome(scimConnectionStoreOption)) {
+        const connections =
+          yield* scimConnectionStoreOption.value.listByOrganization(organizationId);
+        yield* Effect.forEach(
+          connections,
+          (connection) => scimConnectionStoreOption.value.delete(connection.id),
+          { concurrency: 1, discard: true },
+        );
+      }
+    });
+
     const requireMemberPermission = (userId: string, organizationId: string, permission: string) =>
       Effect.gen(function* () {
         const member = yield* getActiveMember(organizationId, userId);
@@ -1894,7 +1959,7 @@ export const make = (
         const emails = Arr.filterMap(yield* identifiers.listByUser(userId), (identifier) =>
           identifier.type === "email" ? Result.succeed(identifier.value) : Result.failVoid,
         );
-        const invitations = yield* Effect.forEach(emails, store.listInvitationsByEmail, {
+        const invitations = yield* Effect.forEach(emails, invitationsTo, {
           concurrency: 1,
         });
         const accepted = Arr.filterMap(invitations.flat(), (invitation) =>
@@ -2060,7 +2125,7 @@ export const make = (
     /** The pending, unexpired invitations addressed to `email`. */
     const pendingInvitationsTo = (email: string) =>
       Effect.gen(function* () {
-        const invitations = yield* store.listInvitationsByEmail(email);
+        const invitations = yield* invitationsTo(email);
         const now = yield* Clock.currentTimeMillis;
         return invitations.filter(
           (invitation) => invitation.status === "pending" && invitation.expiresAt > now,
@@ -2222,6 +2287,7 @@ export const make = (
           });
         }
 
+        yield* removeConnections(organizationId);
         yield* store.deleteOrganization(organizationId);
       }),
 
@@ -2288,7 +2354,7 @@ export const make = (
 
         const email = normalizeEmail(input.email);
 
-        const existingInvitations = yield* store.listInvitationsByEmail(email);
+        const existingInvitations = yield* invitationsTo(email);
         const now = yield* Clock.currentTimeMillis;
         const duplicate = existingInvitations.find(
           (invitation) =>
@@ -2404,7 +2470,7 @@ export const make = (
           yield* ensureInvitationCapacity(invitation.organizationId, now);
         }
         yield* ensureInvitationCooldown(
-          yield* store.listInvitationsByEmail(invitation.email),
+          yield* invitationsTo(invitation.email),
           invitation.organizationId,
           now,
         );
@@ -2498,16 +2564,20 @@ export const make = (
         const actor = yield* requireMemberPermission(actorId, organizationId, "member:delete");
 
         const target = yield* getMemberOrFail(organizationId, memberUserId);
-        yield* requireOutranks(organizationId, actor, target.role);
+        // A deactivated member holds the default role only until reactivated;
+        // removing them ends the role they would return to.
+        const rank = isActiveMember(target) ? target.role : (target.previousRole ?? target.role);
+        yield* requireOutranks(organizationId, actor, rank);
 
-        if (target.role === creatorRole) {
+        if (rank === creatorRole) {
           if (actor.role !== creatorRole) {
             return yield* new OrganizationError({
               message: "Only an owner can remove another owner",
             });
           }
+          // A deactivated owner is not among the active owners counted here.
           const owners = yield* countOwners(organizationId);
-          if (owners <= 1) {
+          if (isActiveMember(target) && owners <= 1) {
             return yield* new OrganizationError({
               message: "The last owner of an organization cannot be removed",
             });
@@ -2637,12 +2707,14 @@ export const make = (
         organizationId: string,
         role: string,
       ) {
-        yield* requireMemberPermission(actorUserId, organizationId, "role:manage");
+        const actor = yield* requireMemberPermission(actorUserId, organizationId, "role:manage");
         const organization = yield* getOrganizationOrFail(organizationId);
 
-        // Fail closed on a role nothing defines: a default nobody can resolve
+        // The default role is granted to every member JIT or SCIM adds, so
+        // setting it is granting it: the actor must hold all it carries. A
+        // role nothing defines is refused too: a default nobody can resolve
         // would hand every new member an empty permission set silently.
-        yield* requireDefinedRole(organizationId, role);
+        yield* requireGrantable(organizationId, actor, role);
 
         return yield* store.updateOrganization({ ...organization, defaultRole: role });
       }),
@@ -2904,7 +2976,10 @@ export const make = (
       ) {
         if (Option.isNone(domainStoreOption)) return Option.none<Member>();
 
-        const domain = yield* domainStoreOption.value.getVerifiedByDomain(domainOfEmail(email));
+        // A malformed address has no domain and so leads nowhere.
+        const emailDomainName = emailDomain(email);
+        if (emailDomainName === "") return Option.none<Member>();
+        const domain = yield* domainStoreOption.value.getVerifiedByDomain(emailDomainName);
         // Only a *verified* claim carries authority; a pending one is just a
         // request, and honoring it would let anyone absorb a domain by asking.
         if (Option.isNone(domain) || domain.value.verificationState !== "verified")
@@ -2944,7 +3019,7 @@ export const make = (
         yield* requireHoldsCurrent(organizationId, actor, input.role);
 
         const now = yield* Clock.currentTimeMillis;
-        const existing = yield* store.getOrgRole(organizationId, input.role);
+        const existing = yield* customRole(organizationId, input.role);
         return yield* store.upsertOrgRole({
           id: Option.isSome(existing) ? existing.value.id : yield* generateId(),
           organizationId,
@@ -2963,7 +3038,7 @@ export const make = (
         const actor = yield* requireMemberPermission(actorUserId, organizationId, "role:manage");
         yield* ensureNotOwnerRole(role);
         yield* ensureNotOwnRole(actor, role, "delete");
-        const existing = yield* store.getOrgRole(organizationId, role);
+        const existing = yield* customRole(organizationId, role);
         if (Option.isNone(existing)) return;
         // Deleting takes away the custom definition and brings back the
         // static entry, if any: the actor must hold both.

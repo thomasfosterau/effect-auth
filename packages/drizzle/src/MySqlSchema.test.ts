@@ -277,7 +277,8 @@ describe("MySQL / statements", () => {
     expect(proxy.statements.map((statement) => statement.sql)).toEqual([
       "select `id` from `effect_auth_identifiers` where ((`effect_auth_identifiers`.`id` = ?) and (`effect_auth_identifiers`.`user_id` = ?) and (`effect_auth_identifiers`.`type` = ?) and (`effect_auth_identifiers`.`value` = ?)) limit ?",
       "insert into `effect_auth_identifiers` (`id`, `user_id`, `type`, `value`, `verified`, `verified_at`, `created_at`) values (?, ?, ?, ?, ?, ?, ?)",
-      "delete from `effect_auth_identifiers` where `effect_auth_identifiers`.`id` = ?",
+      // A compare-and-swap release: only while `from` still matches in full.
+      "delete from `effect_auth_identifiers` where ((`effect_auth_identifiers`.`id` = ?) and (`effect_auth_identifiers`.`user_id` = ?) and (`effect_auth_identifiers`.`type` = ?) and (`effect_auth_identifiers`.`value` = ?))",
     ]);
     expect(proxy.statements[0]?.params).toEqual([
       "identifier-1",
@@ -286,7 +287,12 @@ describe("MySQL / statements", () => {
       "ada@example.com",
       1,
     ]);
-    expect(proxy.statements[2]?.params).toEqual(["identifier-1"]);
+    expect(proxy.statements[2]?.params).toEqual([
+      "identifier-1",
+      "user-1",
+      "email",
+      "ada@example.com",
+    ]);
   });
 
   it("nulls a miss and omits an absent verifiedAt", async () => {
@@ -459,6 +465,27 @@ describe("MySQL / Schema", () => {
     });
     expect(appUsers.email.getSQLType()).toBe(
       "varchar(320) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin",
+    );
+  });
+
+  it("declares the address and role-name columns the stores look up by under a binary collation", () => {
+    const binary = "varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin";
+    expect(
+      [
+        tables.organizationInvitations.email,
+        tables.organizationInvitations.role,
+        tables.organizationMembers.role,
+        tables.organizationMembers.previousRole,
+        tables.organizationRoles.role,
+        tables.organizations.defaultRole,
+        tables.organizationDomains.domain,
+      ].map((column) => column.getSQLType()),
+    ).toEqual(Array.from({ length: 7 }, () => binary));
+    const ddl = migrationStatements().join("\n");
+    expect(ddl).toContain("email VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,");
+    expect(ddl).toContain("role VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,");
+    expect(ddl).toContain(
+      "domain VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,",
     );
   });
 

@@ -2,6 +2,7 @@ import { assert, describe, expect, it } from "vite-plus/test";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import { RateLimitStore } from "../RateLimit.ts";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Redacted from "effect/Redacted";
 import * as Option from "effect/Option";
@@ -24,6 +25,7 @@ import { SessionStore } from "../SessionStore.ts";
 import { TrustedDeviceService } from "../TrustedDevice.ts";
 import type * as Types from "../Types.ts";
 import { UserStore } from "../UserStore.ts";
+import { UserServiceStore } from "../User.ts";
 import { EmailOtpStore } from "../email/EmailOtp.ts";
 import { GoogleOneTapNonceStoreKV, purgeExpiredKV } from "../KeyValueStores.ts";
 import { KeyValueStore } from "effect/persistence";
@@ -59,6 +61,13 @@ register(
   }),
   () => Layer.succeed(UserStore, Testing.memoryUserStore(table)),
 );
+register(
+  Testing.userServiceStoreConformance({
+    seedUser: (user: Types.User) =>
+      Effect.sync(() => void MutableHashMap.set(table.users, user.id, user)),
+  }),
+  () => Layer.succeed(UserServiceStore, Testing.memoryUserServiceStore(table)),
+);
 register(Testing.apiKeyStoreConformance(), () =>
   Layer.succeed(ApiKeyStore, Testing.memoryApiKeyStore()),
 );
@@ -90,6 +99,9 @@ register(Testing.accountManagementStoreConformance(), () => Testing.memoryStores
 register(Testing.magicLinkStoreConformance(), () => Testing.memoryStores);
 register(Testing.oidcCodeStoreConformance(), () => Testing.memoryStores);
 register(Testing.otpSecondFactorStoreConformance(), () => Testing.memoryStores);
+register(Testing.tokenBucketStoreConformance(), () =>
+  Layer.succeed(RateLimitStore, Testing.memoryRateLimitStore()),
+);
 register(Testing.googleOneTapNonceStoreConformance(), () =>
   GoogleOneTapNonceStoreKV.pipe(Layer.provide(KeyValueStore.layerMemory)),
 );
@@ -102,7 +114,7 @@ const services = Layer.mergeAll(
   EmailPasswordService.layer(),
   MultiFactorService.layer({ issuer: "Test" }),
   OtpSecondFactorService.layer({ sendOtp: () => Effect.void }),
-  TrustedDeviceService.layer({ secret: Redacted.make("trusted-device-secret") }),
+  TrustedDeviceService.layer({ secret: Redacted.make("trusted-device-secret-0123456789abcdef") }),
   OAuthService.layer({
     google: GoogleProvider({
       clientId: "client",

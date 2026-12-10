@@ -5,6 +5,7 @@ import { enrolledGate, testChallenge } from "./testing/SecondFactor.ts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Result from "effect/Result";
@@ -48,6 +49,13 @@ const oneTimeTokenStore = {
     Effect.sync(() => {
       MutableHashMap.remove(oneTimeTokens, token);
     }),
+
+  deleteByUserId: (userId: string) =>
+    Effect.sync(() => {
+      MutableHashMap.forEach(oneTimeTokens, (record, token) => {
+        if (record.subject === userId) MutableHashMap.remove(oneTimeTokens, token);
+      });
+    }),
 };
 
 const makeTestContext = () =>
@@ -56,6 +64,34 @@ const makeTestContext = () =>
 describe("OneTimeTokenService", () => {
   beforeEach(() => {
     MutableHashMap.clear(oneTimeTokens);
+  });
+
+  it.each([
+    ["NaN, as Number() of an unset variable gives", Number.NaN],
+    ["0", 0],
+    ["a negative lifetime", -1],
+    ["Infinity", Number.POSITIVE_INFINITY],
+  ])("dies at build with LifetimeConfigError for expiresIn = %s", async (_label, expiresIn) => {
+    // A NaN expiresAt never compares as past, so the token would never expire.
+    const exit = await Effect.runPromiseExit(
+      Effect.provide(makeOneTimeTokenService({ expiresIn }), makeTestContext()),
+    );
+    assert(Exit.isFailure(exit));
+    expect(String(exit.cause)).toMatch(/LifetimeConfigError.*OneTimeTokenConfig\.expiresIn/s);
+  });
+
+  it("dies on a per-token expiresIn that is not a positive lifetime", async () => {
+    const exit = await Effect.runPromiseExit(
+      Effect.provide(
+        Effect.flatMap(makeOneTimeTokenService({}), (service) =>
+          service.generate("user-1", { expiresIn: Number.NaN }),
+        ),
+        makeTestContext(),
+      ),
+    );
+    assert(Exit.isFailure(exit));
+    expect(String(exit.cause)).toMatch(/LifetimeConfigError/);
+    expect(MutableHashMap.size(oneTimeTokens)).toBe(0);
   });
 
   it("should generate and verify a token (happy path)", async () => {

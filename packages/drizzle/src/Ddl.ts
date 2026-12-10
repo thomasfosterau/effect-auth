@@ -18,6 +18,8 @@ export type ColumnType =
   | "tag"
   | "short"
   | "identifierValue"
+  /** A value the stores look up by and compare exactly: an address, a role name, a domain. */
+  | "exactKey"
   | "instant"
   | "json"
   | "boolean"
@@ -179,7 +181,7 @@ const spec: ReadonlyArray<TableSpec> = [
       required("slug", "key"),
       optional("logo", "image"),
       bag("metadata"),
-      optional("default_role", "key"),
+      optional("default_role", "exactKey"),
       optional("jit_provisioning", "boolean"),
       required("created_at", "instant"),
     ],
@@ -191,9 +193,9 @@ const spec: ReadonlyArray<TableSpec> = [
       pk("id"),
       required("organization_id", "key"),
       required("user_id", "key"),
-      required("role", "key"),
+      required("role", "exactKey"),
       optional("status", "tag"),
-      optional("previous_role", "key"),
+      optional("previous_role", "exactKey"),
       required("created_at", "instant"),
     ],
     indexes: [
@@ -211,9 +213,9 @@ const spec: ReadonlyArray<TableSpec> = [
     columns: [
       pk("id"),
       required("organization_id", "key"),
-      required("email", "key"),
+      required("email", "exactKey"),
       required("token_hash", "key"),
-      required("role", "key"),
+      required("role", "exactKey"),
       required("status", "tag"),
       required("inviter_id", "key"),
       required("expires_at", "instant"),
@@ -254,7 +256,7 @@ const spec: ReadonlyArray<TableSpec> = [
     columns: [
       pk("id"),
       required("organization_id", "key"),
-      required("role", "key"),
+      required("role", "exactKey"),
       required("permissions", "json"),
       required("created_at", "instant"),
       required("updated_at", "instant"),
@@ -268,7 +270,7 @@ const spec: ReadonlyArray<TableSpec> = [
     columns: [
       pk("id"),
       required("organization_id", "key"),
-      required("domain", "key"),
+      required("domain", "exactKey"),
       required("verification_state", "tag"),
       required("verification_strategy", "tag"),
       optional("verification_token", "key"),
@@ -318,6 +320,7 @@ export const pgDialect: DdlDialect = {
     tag: "TEXT",
     short: "TEXT",
     identifierValue: "TEXT",
+    exactKey: "TEXT",
     instant: "TIMESTAMPTZ",
     json: "JSONB",
     boolean: "BOOLEAN",

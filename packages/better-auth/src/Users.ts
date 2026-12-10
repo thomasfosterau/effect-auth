@@ -16,6 +16,7 @@ import * as Auth from "@thomasfosterau/effect-auth";
 import {
   adapterCall,
   columnsOf,
+  serverOnlyColumnsOf,
   type BetterAuthContext,
   BetterAuthInstance,
   type BetterAuthUser,
@@ -98,7 +99,8 @@ const changedColumns = (
 /**
  * The core's `UserServiceStore` over BetterAuth, so `Auth.User.UserService.layer()`
  * runs on top: `update` writes only the fields that changed, and only columns
- * BetterAuth declares; `delete` removes the user's sessions, then the user
+ * BetterAuth declares; `updateProfile` and `updateAttributes` write only the
+ * columns they name; `delete` removes the user's sessions, then the user
  * (BetterAuth deletes its `account` rows with it).
  *
  * @since 0.1.0
@@ -134,9 +136,48 @@ export const userServiceStoreLayer: Layer.Layer<
       }
       return toUser(updated);
     }),
+    updateProfile: (userId: string, update: Auth.User.UserProfileUpdate) =>
+      writeColumns(context, userId, {
+        ...(update.name !== undefined && { name: update.name }),
+        ...(update.image !== undefined && { image: update.image }),
+        updatedAt: update.updatedAt,
+      }),
+    // Every attribute is a column of its own here, so a per-key write is one
+    // `updateUser` of the named columns: nothing read earlier is written back.
+    updateAttributes: Effect.fn("UserServiceStore.updateAttributes")(function* (
+      userId: string,
+      update: Auth.User.UserAttributesUpdate,
+    ) {
+      const columns: Columns = {
+        ...R.fromEntries((update.remove ?? []).map((key) => [key, null] as const)),
+        ...update.set,
+      };
+      const refused = Arr.findFirst(
+        R.keys(columns),
+        (key) => !hasColumn(context, key) || HashSet.has(PROTECTED_USER_COLUMNS, key),
+      );
+      if (Option.isSome(refused)) {
+        return yield* new Auth.Errors.AuthError({
+          message: `"${refused.value}" is not a user column BetterAuth declares, or is one it owns`,
+        });
+      }
+      return yield* writeColumns(context, userId, { ...columns, updatedAt: update.updatedAt });
+    }),
     delete: (userId: string) => deleteUser(context, userId),
   })),
 );
+
+/** Write `columns` to the user, answering the user as stored, or `None` when there is none. */
+const writeColumns = (context: BetterAuthContext, userId: string, columns: Columns) =>
+  Effect.gen(function* () {
+    if (Option.isNone(Option.fromNullishOr(yield* findUser(context, userId)))) {
+      return Option.none<Auth.Types.User>();
+    }
+    const updated = yield* adapterCall("updateUser", () =>
+      context.internalAdapter.updateUser(userId, columns),
+    );
+    return Option.map(Option.fromNullishOr(updated), toUser);
+  });
 
 const deleteUser = (context: BetterAuthContext, userId: string) =>
   Effect.gen(function* () {
@@ -259,8 +300,26 @@ export const identifierStoreLayer: Layer.Layer<
 );
 
 /**
+ * Plugin columns that carry authority but that a plugin version may not mark
+ * `input: false`; `updateUserAttributes` refuses them whatever the schema says.
+ */
+const PLUGIN_AUTHORITY_COLUMNS: ReadonlyArray<string> = [
+  "twoFactorEnabled",
+  "stripeCustomerId",
+  "role",
+  "banned",
+  "banReason",
+  "banExpires",
+];
+
+/**
  * Every layer in this file, plus `Auth.User.UserService` on top, over one
- * BetterAuth instance.
+ * BetterAuth instance. `updateUserAttributes` refuses, besides the core's
+ * server-only attributes (`serverOnlyAttributes`, default `["role"]`), every
+ * user column BetterAuth declares `input: false` and the known plugin
+ * authority columns, so it never writes what BetterAuth's own routes would
+ * refuse a client (turning `twoFactorEnabled` off, say). Trusted server code
+ * (`AdminService`, SCIM) still writes them through `UserServiceStore`.
  *
  * @since 0.1.0
  * @category layers
@@ -276,7 +335,17 @@ export const usersLayer = (config?: {
   never,
   BetterAuthInstance
 > =>
-  Auth.User.UserService.layer(config).pipe(
+  Layer.unwrap(
+    Effect.map(Effect.service(BetterAuthInstance), ({ context }) =>
+      Auth.User.UserService.layer({
+        serverOnlyAttributes: Arr.dedupe([
+          ...(config?.serverOnlyAttributes ?? Auth.User.DEFAULT_SERVER_ONLY_ATTRIBUTES),
+          ...serverOnlyColumnsOf(context, "user"),
+          ...PLUGIN_AUTHORITY_COLUMNS,
+        ]),
+      }),
+    ),
+  ).pipe(
     Layer.provideMerge(
       Layer.mergeAll(
         userServiceStoreLayer,

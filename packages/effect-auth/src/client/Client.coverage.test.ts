@@ -19,7 +19,7 @@ import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as Schema from "effect/Schema";
-import { assert, describe, expect, it } from "vite-plus/test";
+import { assert, describe, expect, it, vi } from "vite-plus/test";
 import {
   AuthClientError,
   type AuthResult,
@@ -341,8 +341,14 @@ const hotpFor = (secret: string, step: number) =>
  * ±1 window whichever side of a 30 s boundary it checks on, and the redemption
  * is a higher counter than the replay guard has seen.
  */
-const enrol = async (client: ReturnType<typeof createAuthClient>, email: string) => {
+const enrol = async ({ client, server }: ReturnType<typeof withServer>, email: string) => {
   await client.signUp({ email, password: PW });
+  // Only an account holding a verified address enrols a second factor.
+  MutableHashMap.forEach(server.identifierRecords, (identifier, id) => {
+    if (identifier.value === email) {
+      MutableHashMap.set(server.identifierRecords, id, { ...identifier, verified: true });
+    }
+  });
   const enrollment = await client.multiFactor.enable({ password: PW });
   const step = currentStep();
   await client.multiFactor.confirm({ code: await hotpFor(enrollment.secret, step) });
@@ -352,8 +358,9 @@ const enrol = async (client: ReturnType<typeof createAuthClient>, email: string)
 
 describe("multi-factor challenge continuation", () => {
   it("carries a gated sign-in into verifyTotp", async () => {
-    const { client } = withServer({ features: true });
-    const enrollment = await enrol(client, "totp@client.test");
+    const fixture = withServer({ features: true });
+    const { client } = fixture;
+    const enrollment = await enrol(fixture, "totp@client.test");
 
     const gated = await client.signIn({ email: "totp@client.test", password: PW });
     assert(gated.secondFactor !== undefined, "sign-in is gated on the second factor");
@@ -371,8 +378,9 @@ describe("multi-factor challenge continuation", () => {
   });
 
   it("carries a gated sign-in into verifyBackupCode", async () => {
-    const { client } = withServer({ features: true });
-    const enrollment = await enrol(client, "backup@client.test");
+    const fixture = withServer({ features: true });
+    const { client } = fixture;
+    const enrollment = await enrol(fixture, "backup@client.test");
     const [backupCode] = enrollment.backupCodes;
     assert(backupCode !== undefined, "enrolment issues backup codes");
 
@@ -434,7 +442,8 @@ describe("change email and delete user", () => {
     ).toEqual({
       status: true,
     });
-    expect(server.sentChangeEmail).toHaveLength(1);
+    // The confirmation goes out off the response path.
+    await vi.waitFor(() => expect(server.sentChangeEmail).toHaveLength(1));
     expect(server.sentEmailChangeNotices).toEqual([
       { oldEmail: "old@client.test", newEmail: "new@client.test" },
     ]);
@@ -1186,6 +1195,13 @@ describe("api keys, JWT, admin, SSO and OIDC wiring", () => {
           relationships: { organization: linkTo("organizations", "o1") },
         },
       },
+      "PATCH /sso-providers/p1": {
+        data: {
+          type: "sso-providers",
+          id: "p1",
+          attributes: { protocol: "saml", domain: "corp.test", createdAt: 2 },
+        },
+      },
       "POST /sso-authorizations": {
         data: {
           type: "sso-authorizations",
@@ -1223,6 +1239,11 @@ describe("api keys, JWT, admin, SSO and OIDC wiring", () => {
       state: "xyz",
     });
     await client.sso.callback({ code: "abc", state: "xyz" });
+    expect(await client.sso.update("p1", { idpCertificates: ["PEM"] })).toMatchObject({
+      id: "p1",
+      createdAt: 2,
+    });
+    await client.sso.remove("p1");
     expect(
       await client.oidc.registerClient({
         name: "App",
@@ -1239,6 +1260,8 @@ describe("api keys, JWT, admin, SSO and OIDC wiring", () => {
       "POST /sso-providers",
       "POST /sso-authorizations",
       "POST /sso/callback",
+      "PATCH /sso-providers/p1",
+      "DELETE /sso-providers/p1",
       "POST /oauth-clients",
       "GET /oauth-clients",
       "PATCH /oauth-clients/c1",
@@ -1247,6 +1270,9 @@ describe("api keys, JWT, admin, SSO and OIDC wiring", () => {
     ]);
     // JSON:API reserves `type`: the client's own type travels as `clientType`.
     expect(calls[3]?.body).toEqual({
+      data: { type: "sso-providers", id: "p1", attributes: { idpCertificates: ["PEM"] } },
+    });
+    expect(calls[5]?.body).toEqual({
       data: {
         type: "oauth-clients",
         attributes: { name: "App", redirectUris: ["https://app.test/cb"], clientType: "web" },

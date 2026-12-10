@@ -167,12 +167,16 @@ export interface SamlMetadataInput {
  * 2. the Response holds at most one `Assertion`, and the assertion is signed
  *    (or, with `wantAssertionsSigned: false`, the whole Response is);
  * 3. `Issuer` equals {@link SamlVerifyInput.idpEntityId}, the audience
- *    contains {@link SamlVerifyInput.spEntityId}, and `Destination` and
- *    `Recipient` equal {@link SamlVerifyInput.acsUrl};
- * 4. `NotBefore` / `NotOnOrAfter` hold within
+ *    contains {@link SamlVerifyInput.spEntityId}, the `Response` carries a
+ *    `Destination` and the assertion a bearer `SubjectConfirmation` with a
+ *    `Recipient` and a `NotOnOrAfter`, and every `Destination` and
+ *    `Recipient` equals {@link SamlVerifyInput.acsUrl};
+ * 4. the document is well-formed XML with no document type declaration and
+ *    bounded nesting, checked before it is parsed;
+ * 5. `NotBefore` / `NotOnOrAfter` hold within
  *    {@link SamlVerifyInput.clockSkewMs}, and `InResponseTo` equals
  *    {@link SamlVerifyInput.expectedInResponseTo} when one is given;
- * 5. the algorithms are allow-listed (no SHA-1 by default, never HMAC), and
+ * 6. the algorithms are allow-listed (no SHA-1 by default, never HMAC), and
  *    the assertion is not encrypted.
  */
 export class SamlVerifier extends Context.Service<
@@ -199,9 +203,19 @@ export type SamlReplayKind =
   /** An `Assertion` id already consumed, held until the assertion expires. */
   | "assertion";
 
+/**
+ * The store key of a one-time SAML record: its kind, its scope (the
+ * connection for an `AuthnRequest`, the verified `Issuer` for an `Assertion`)
+ * and the SAML id. A response that names another kind's or another
+ * connection's id then finds nothing, so it cannot spend that record. The
+ * scope is length-prefixed, so no choice of scope and id collides with another.
+ */
+export const samlReplayKey = (kind: SamlReplayKind, scope: string, samlId: string): string =>
+  `${kind}:${scope.length}:${scope}:${samlId}`;
+
 /** A one-time SAML record. Timestamps are epoch ms. */
 export interface SamlReplayRecord {
-  /** The `AuthnRequest/@ID` or `Assertion/@ID`. */
+  /** The store key, {@link samlReplayKey} of the `AuthnRequest/@ID` or `Assertion/@ID`. */
   readonly id: string;
   readonly kind: SamlReplayKind;
   /** The SSO connection the record belongs to. */
@@ -213,7 +227,7 @@ export interface SamlReplayRecord {
 }
 
 /**
- * One-time storage for SAML ids, keyed by id.
+ * One-time storage for SAML ids, keyed by {@link samlReplayKey}.
  *
  * Both operations are **atomic** by contract; SAML's replay defences are only
  * as good as that atomicity:
