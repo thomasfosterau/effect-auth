@@ -54,6 +54,8 @@ import {
   type OidcToken,
 } from "./OidcProvider.ts";
 import type { SessionTouch } from "./SessionStore.ts";
+import { MultiFactorStore, type MultiFactorRecord } from "./multifactor/MultiFactor.ts";
+import { memoryMultiFactorStore } from "./testing/MemoryStores.ts";
 
 const users = MutableHashMap.empty<string, User>();
 const sessions = MutableHashMap.empty<string, Session>();
@@ -288,6 +290,15 @@ const runService = <A, E>(
     ).pipe(Effect.provide(Hooks.Default)),
   );
 
+/** A TOTP enrolment for `userId`, verified or pending. */
+const enrolment = (userId: string, verified: boolean): MultiFactorRecord => ({
+  userId,
+  secret: "JBSWY3DPEHPK3PXP",
+  backupCodes: [],
+  verified,
+  createdAt: 0,
+});
+
 describe("AdminService", () => {
   beforeEach(() => {
     MutableHashMap.clear(users);
@@ -375,6 +386,76 @@ describe("AdminService", () => {
       Effect.succeed([roleAdmin, superuser, byId].map((user) => service.isAdmin(user))),
     );
     expect(defaults).toEqual([true, false, false]);
+  });
+
+  it("under requireSecondFactor, refuses an admin with no verified second factor", async () => {
+    const enrolled = seedUser("admin-1", "admin@example.com", { role: "admin" });
+    const pending = seedUser("admin-2", "pending@example.com", { role: "admin" });
+    const none = seedUser("admin-3", "none@example.com", { role: "admin" });
+    const regular = seedUser("user-1", "user@example.com");
+    const records = MutableHashMap.make(
+      ["admin-1", enrolment("admin-1", true)],
+      ["admin-2", enrolment("admin-2", false)],
+    );
+
+    const testContext = await makeTestContext();
+    const outcomes = await Effect.runPromise(
+      Effect.gen(function* () {
+        const service = yield* Admin.make({ requireSecondFactor: true });
+        return {
+          admins: yield* Effect.forEach(
+            [enrolled, pending, none, regular],
+            (actor) => Effect.result(service.requireAdmin(actor)),
+            { concurrency: 1 },
+          ),
+          listed: yield* Effect.result(service.listUsers(none)),
+          isAdmin: service.isAdmin(none),
+        };
+      }).pipe(
+        Effect.provideService(MultiFactorStore, memoryMultiFactorStore(records)),
+        Effect.provide(testContext),
+        Effect.provide(Hooks.Default),
+      ),
+    );
+
+    const codes = outcomes.admins.map((outcome) =>
+      Result.match(outcome, {
+        onSuccess: () => "allowed",
+        onFailure: (error) =>
+          P.isTagged(error, "AdminError") ? (error.code ?? "not-admin") : error._tag,
+      }),
+    );
+    expect(codes).toStrictEqual([
+      "allowed",
+      "SECOND_FACTOR_REQUIRED",
+      "SECOND_FACTOR_REQUIRED",
+      "not-admin",
+    ]);
+    // Every method gates on it; `isAdmin` stays the role rule.
+    assert(Result.isFailure(outcomes.listed));
+    expect(outcomes.listed.failure).toMatchObject({ code: "SECOND_FACTOR_REQUIRED" });
+    expect(outcomes.isAdmin).toBe(true);
+  });
+
+  it("counts the factor hasSecondFactor reports, and dies without any way to check", async () => {
+    const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
+    const testContext = await makeTestContext();
+    const viaOverride = await runService(
+      testContext,
+      {
+        requireSecondFactor: true,
+        hasSecondFactor: (user) => Effect.succeed(user.id === "admin-1"),
+      },
+      (service) => Effect.result(service.requireAdmin(admin)),
+    );
+    expect(Result.isSuccess(viaOverride)).toBe(true);
+
+    const unbuildable = await Effect.runPromiseExit(
+      Effect.provide(Admin.make({ requireSecondFactor: true }), testContext).pipe(
+        Effect.provide(Hooks.Default),
+      ),
+    );
+    expect(unbuildable._tag).toBe("Failure");
   });
 
   it("sets a user's role via attributes.role", async () => {

@@ -2101,6 +2101,38 @@ describe("HTTP platform-admin endpoints under a custom AdminConfig", () => {
   });
 });
 
+describe("HTTP platform-admin endpoints under requireSecondFactor", () => {
+  it("refuses an administrator with no second factor at every gate, with its code", async () => {
+    const fx = makeFixture({
+      requireSecondFactor: true,
+      hasSecondFactor: (user) => Effect.succeed(user.id === "enrolled"),
+    });
+    fx.seedUser("enrolled", "enrolled@test.com", { role: "admin" });
+    fx.seedUser("bare", "bare@test.com", { role: "admin" });
+    const bareSid = fx.makeSession("bare");
+
+    expect(await gateStatuses(fx, fx.makeSession("enrolled"))).toEqual([
+      404, 404, 404, 404, 400, 400, 200,
+    ]);
+    expect(await gateStatuses(fx, bareSid)).toEqual([403, 403, 403, 403, 403, 403, 403]);
+    const codes = await Promise.all(
+      [
+        apiReq("POST", "/sso-providers", ssoRegistration, bareSid),
+        apiReq("GET", "/admin/users", undefined, bareSid),
+      ].map(async (request) => {
+        const { errors } = await jsonBody(
+          await fx.handler(request),
+          Schema.Struct({
+            errors: Schema.Array(Schema.Struct({ meta: Schema.Struct({ code: Schema.String }) })),
+          }),
+        );
+        return errors[0]?.meta.code;
+      }),
+    );
+    expect(codes).toEqual(["SECOND_FACTOR_REQUIRED", "SECOND_FACTOR_REQUIRED"]);
+  });
+});
+
 describe("HTTP machine sessions", () => {
   it("refuses an administrator's device session everywhere but the routes that admit one", async () => {
     const fx = makeFixture();

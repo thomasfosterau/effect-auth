@@ -3891,7 +3891,10 @@ const asAdmin = <A, R>(
 
 /** The `catchTags` cases of {@link asAdmin}. */
 const adminFailures = {
-  AdminError: (e: AdminError) => Effect.fail(new S.Forbidden({ message: e.message })),
+  AdminError: (e: AdminError) =>
+    Effect.fail(
+      new S.Forbidden({ message: e.message, ...(e.code !== undefined && { code: e.code }) }),
+    ),
   UserNotFoundError: accountTokenRefusals.UserNotFoundError,
   AuthError: accountTokenRefusals.AuthError,
 };
@@ -3911,7 +3914,8 @@ const adminActor = (request: HttpServerRequest.HttpServerRequest, cfg: ResolvedC
  * The signed-in caller, when they are an administrator (what the OAuth-client,
  * SSO-provider and domain attestation and release endpoints gate on): `401`
  * without a session, `403` otherwise. The rule is the mounted
- * `AdminService`'s, so its `AdminConfig` (`adminRoles`, `adminUserIds`)
+ * `AdminService`'s `requireAdmin`, so its `AdminConfig` (`adminRoles`,
+ * `adminUserIds`, `requireSecondFactor`)
  * governs these endpoints as it does `/admin/users`; without an
  * `AdminService`, the default `isAdmin` rule (role `admin`).
  */
@@ -3922,11 +3926,9 @@ const requireAdminCaller = (
   Effect.gen(function* () {
     const resolved = yield* requireSession(request, cfg);
     const admin = yield* Effect.serviceOption(AdminService);
-    const allowed = Option.match(admin, {
-      onNone: () => isAdmin(resolved.user),
-      onSome: (service) => service.isAdmin(resolved.user),
-    });
-    if (!allowed) {
+    if (Option.isSome(admin)) {
+      yield* asAdmin(admin.value.requireAdmin(resolved.user));
+    } else if (!isAdmin(resolved.user)) {
       return yield* new S.Forbidden({ message: "Admin privileges required" });
     }
     return resolved.user;
