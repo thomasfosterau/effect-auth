@@ -135,6 +135,27 @@ export const TokenInput = boundedString(MAX_TOKEN_LENGTH);
  */
 export const UrlInput = boundedString(MAX_URL_LENGTH);
 
+/**
+ * The most redirect URIs one OIDC client registration or update may name: 32.
+ *
+ * @since 0.13.0
+ * @category constants
+ */
+export const MAX_REDIRECT_URIS = 32;
+
+/**
+ * A request's list of OAuth redirect URIs: at most {@link MAX_REDIRECT_URIS},
+ * each a {@link UrlInput}.
+ *
+ * @since 0.13.0
+ * @category schemas
+ */
+export const RedirectUrisInput = decodeBound(
+  Schema.Array(UrlInput),
+  (uris) => uris.length <= MAX_REDIRECT_URIS,
+  `Expected at most ${MAX_REDIRECT_URIS} redirect URIs`,
+);
+
 const encodeJsonText = Schema.encodeSync(Schema.fromJsonString(Schema.Json));
 
 const jsonWithin = (value: Schema.Json, maxBytes: number): boolean =>
@@ -1112,7 +1133,7 @@ export type OidcClientListView = typeof OidcClientListView.Type;
 /** Request body for registering an OIDC client (admin-gated). */
 export const OidcRegisterClientPayload = Schema.Struct({
   name: NameInput,
-  redirectUris: Schema.Array(Schema.String),
+  redirectUris: RedirectUrisInput,
   type: Schema.optional(Schema.Literals(["web", "native"])),
   skipConsent: Schema.optional(Schema.Boolean),
   metadata: Schema.optional(AttributesInput),
@@ -1122,7 +1143,7 @@ export type OidcRegisterClientPayload = typeof OidcRegisterClientPayload.Type;
 /** Request body for updating an OIDC client (admin-gated). */
 export const OidcClientUpdatePayload = Schema.Struct({
   name: Schema.optional(NameInput),
-  redirectUris: Schema.optional(Schema.Array(Schema.String)),
+  redirectUris: Schema.optional(RedirectUrisInput),
   skipConsent: Schema.optional(Schema.Boolean),
   disabled: Schema.optional(Schema.Boolean),
   metadata: Schema.optional(AttributesInput),
@@ -1181,7 +1202,7 @@ export type OidcTokenView = typeof OidcTokenView.Type;
  * rejected, as RFC 7591 §2 requires.
  */
 export const OidcRegistrationPayload = Schema.Struct({
-  redirect_uris: Schema.Array(Schema.String),
+  redirect_uris: RedirectUrisInput,
   token_endpoint_auth_method: Schema.optional(TokenInput),
   grant_types: Schema.optional(Schema.Array(Schema.String)),
   response_types: Schema.optional(Schema.Array(Schema.String)),

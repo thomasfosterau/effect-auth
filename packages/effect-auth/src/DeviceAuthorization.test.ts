@@ -1,7 +1,9 @@
 import { sha256Hex } from "./testing/Sha256.ts";
 import { assert, describe, it, expect, beforeEach } from "vite-plus/test";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Result from "effect/Result";
@@ -13,6 +15,7 @@ import {
   DevicePollError,
   DeviceCodeError,
   DeviceClientError,
+  DeviceUserCodeConfigError,
   deviceGrantOf,
   normalizeUserCode,
   type DeviceAuthorizationRecord,
@@ -93,6 +96,20 @@ const run = <A, E>(
       const svc = yield* DeviceAuthorizationService;
       return yield* f(svc);
     }).pipe(Effect.provide(layer)),
+  );
+
+const buildWithUserCode = (userCodeLength: number, userCodeAlphabet?: string) =>
+  Effect.runPromiseExit(
+    Effect.asVoid(DeviceAuthorizationService).pipe(
+      Effect.provide(
+        DeviceAuthorizationService.layer({
+          verificationUri: "https://example.com/device",
+          clients: [],
+          userCodeLength,
+          ...(userCodeAlphabet !== undefined && { userCodeAlphabet }),
+        }).pipe(Layer.provide(Layer.mergeAll(storeLayer, sessionServiceLayer))),
+      ),
+    ),
   );
 
 describe("DeviceAuthorizationService", () => {
@@ -374,5 +391,24 @@ describe("DeviceAuthorizationService", () => {
     assert.instanceOf(poll, DevicePollError);
     expect(poll.error).toBe("expired_token");
     expect(MutableHashMap.size(sessions)).toBe(0);
+  });
+
+  it("refuses user-code settings that make codes guessable", async () => {
+    const refused = await Promise.all([
+      // 6 × log2(30) ≈ 29 bits, under the floor.
+      buildWithUserCode(6),
+      buildWithUserCode(12, "AA"),
+      buildWithUserCode(12, "abcd"),
+      buildWithUserCode(12, "A-B"),
+      buildWithUserCode(40, "A"),
+      buildWithUserCode(8.5),
+    ]);
+    Arr.forEach(refused, (exit) => {
+      assert(Exit.isFailure(exit));
+      expect(Cause.squash(exit.cause)).toBeInstanceOf(DeviceUserCodeConfigError);
+    });
+    // 8 × log2(30) ≈ 39 bits, the default, and 32 binary digits.
+    const accepted = await Promise.all([buildWithUserCode(8), buildWithUserCode(32, "01")]);
+    expect(accepted.map(Exit.isSuccess)).toEqual([true, true]);
   });
 });
