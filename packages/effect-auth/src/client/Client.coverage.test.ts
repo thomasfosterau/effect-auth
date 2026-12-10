@@ -19,7 +19,7 @@ import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as Schema from "effect/Schema";
-import { assert, describe, expect, it } from "vite-plus/test";
+import { assert, describe, expect, it, vi } from "vite-plus/test";
 import {
   AuthClientError,
   type AuthResult,
@@ -442,7 +442,8 @@ describe("change email and delete user", () => {
     ).toEqual({
       status: true,
     });
-    expect(server.sentChangeEmail).toHaveLength(1);
+    // The confirmation goes out off the response path.
+    await vi.waitFor(() => expect(server.sentChangeEmail).toHaveLength(1));
     expect(server.sentEmailChangeNotices).toEqual([
       { oldEmail: "old@client.test", newEmail: "new@client.test" },
     ]);
