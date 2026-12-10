@@ -47,7 +47,11 @@ export interface EmailVerificationResult {
  * Email verification service configuration
  */
 export interface EmailVerificationConfig {
-  readonly expiresIn?: number; // Default: 24 hours
+  /**
+   * How long a link stays valid, in milliseconds. Default one hour; set
+   * `24 * 60 * 60 * 1000` to keep the old 24-hour default.
+   */
+  readonly expiresIn?: number;
   /**
    * Minimum interval (ms) between a user's verification email and a resend
    * (`resendVerification`), measured from the newest token for the user.
@@ -224,7 +228,7 @@ export const make = (
   Effect.gen(function* () {
     const expiresIn = yield* lifetime(
       "EmailVerificationConfig.expiresIn",
-      24 * 60 * 60 * 1000,
+      60 * 60 * 1000,
       config.expiresIn,
     );
     const resendCooldown = config.resendCooldown ?? 60 * 1000; // 60 s default; 0 turns it off

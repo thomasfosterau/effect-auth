@@ -452,7 +452,13 @@ export interface AuthClient {
   /** The session and its user; `None` when not authenticated (401). */
   readonly getSession: () => Promise<Option.Option<Http.SessionWithUserView>>;
   readonly sendVerificationEmail: (payload: { email: string }) => Promise<Http.StatusResponse>;
-  readonly verifyEmail: (payload: { token: string }) => Promise<AuthResult>;
+  /**
+   * Redeem a verification link's token, or, on a server whose
+   * `AuthLifecycleService` sends codes, the address and its code.
+   */
+  readonly verifyEmail: (
+    payload: { token: string } | { email: string; code: string },
+  ) => Promise<AuthResult>;
   readonly passwordResetRequest: (payload: {
     email: string;
     /** A captcha token, for a server running `CaptchaPlugin` with the `"sendCode"` endpoint. */
@@ -1152,10 +1158,10 @@ export const createAuthClient = (options: AuthClientOptions): AuthClient => {
       jsonApi<void>("POST", "/email-verifications", {
         data: { type: "email-verifications", attributes: { email } },
       }).then(() => ({ status: true })),
-    verifyEmail: ({ token }) =>
+    verifyEmail: (attributes) =>
       mutating(() =>
         signInRequest("POST", "/email-verifications/redemptions", {
-          data: { type: "email-verification-redemptions", attributes: { token } },
+          data: { type: "email-verification-redemptions", attributes },
         }),
       ),
     passwordResetRequest: ({ email, captchaToken }) =>

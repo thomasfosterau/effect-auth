@@ -2606,21 +2606,39 @@ export const emailVerificationsGroupLayer = (
           }
         }).pipe(JsonApiErrors.mapHttpErrors),
       )
-      .handle("redeem", ({ payload }) =>
+      .handle("redeem", ({ payload, request }) =>
         Effect.gen(function* () {
           yield* noReferrer;
           const lifecycle = yield* AuthLifecycleService;
-          const result = yield* lifecycle
-            .verifyEmail({ token: payload.data.attributes.token })
-            .pipe(
-              Effect.catchTags({
-                EmailVerificationError: (e) =>
-                  Effect.fail(new S.BadRequest({ message: e.message })),
-                UserNotFoundError: (e) => Effect.fail(new S.BadRequest({ message: e.message })),
-                AuthError: (e) => internalServerError(e),
-                ...hookFailures,
-              }),
-            );
+          const redemption = payload.data.attributes;
+          const result = yield* (
+            "token" in redemption
+              ? lifecycle.verifyEmail({ token: redemption.token })
+              : Effect.gen(function* () {
+                  // A code entered in a session verifies only that user's
+                  // address; without one (or with one no longer valid) it is
+                  // bound to the address alone.
+                  const requester = yield* requireSession(request, cfg).pipe(
+                    Effect.map(Option.some),
+                    Effect.catchTag("Unauthorized", () => Effect.succeedNone),
+                  );
+                  return yield* lifecycle.verifyEmailCode({
+                    email: redemption.email,
+                    code: redemption.code,
+                    ...Option.match(requester, {
+                      onNone: () => ({}),
+                      onSome: ({ user }) => ({ requesterId: user.id }),
+                    }),
+                  });
+                })
+          ).pipe(
+            Effect.catchTags({
+              EmailVerificationError: (e) => Effect.fail(new S.BadRequest({ message: e.message })),
+              UserNotFoundError: (e) => Effect.fail(new S.BadRequest({ message: e.message })),
+              AuthError: (e) => internalServerError(e),
+              ...hookFailures,
+            }),
+          );
           // `201` with the session when verification signs the user in, `202`
           // with the challenge when the second-factor gate stops it.
           if (result.session === undefined && result.secondFactor === undefined) {

@@ -298,6 +298,7 @@ export const emailPasswordLayer: Layer.Layer<
  * answers `needsEmailVerification: true` and no session; WorkOS has emailed
  * the code. `verifyEmail` takes `<userId>:<code>` (see
  * {@link EmailVerification}) and signs nobody in: the user signs in again.
+ * `verifyEmailCode` is refused.
  *
  * @since 0.1.0
  * @category layers
@@ -338,6 +339,13 @@ export const authLifecycleLayer: Layer.Layer<
         }
         return { user: found.value, needsEmailVerification: false };
       }),
+      // WorkOS's code is redeemed per user, through `verifyEmail`.
+      verifyEmailCode: () =>
+        Effect.fail(
+          new Auth.Errors.EmailVerificationError({
+            message: "Redeem the WorkOS code with verifyEmail as <userId>:<code>",
+          }),
+        ),
     });
   }),
 );

@@ -255,11 +255,16 @@ export type PasswordResetRequestDocument = typeof PasswordResetRequestDocument.T
 
 /**
  * The body of `POST /email-verifications/redemptions`: the token from a
- * verification link. It travels in the body, never in the URL.
+ * verification link, or, with `AuthLifecycleConfig.verification: "code"`, the
+ * address and the code sent to it. Either travels in the body, never in the
+ * URL.
  */
 export const EmailVerificationRedemptionDocument = writeDocument(
   "email-verification-redemptions",
-  Schema.Struct({ token: S.TokenInput }),
+  Schema.Union([
+    Schema.Struct({ token: S.TokenInput }),
+    Schema.Struct({ email: S.IdentifierInput, code: S.TokenInput }),
+  ]),
 );
 export type EmailVerificationRedemptionDocument = typeof EmailVerificationRedemptionDocument.Type;
 
