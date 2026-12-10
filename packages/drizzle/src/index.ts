@@ -54,6 +54,7 @@
  * ```
  */
 
+export * as AccountActivityStore from "./AccountActivityStore.ts";
 export * as ApiKeyStore from "./ApiKeyStore.ts";
 export * as AuditStore from "./AuditStore.ts";
 export * as Columns from "./Columns.ts";

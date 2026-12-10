@@ -2,10 +2,11 @@
  * Drizzle `SessionStore` and the batched session reads, over a dialect's {@link
  * Tables} or a `defineSchema` mapping. Session ids are the token digests the
  * service computes. `touch` moves only the expiry columns, guarded so it never
- * recreates a deleted session.
+ * recreates a deleted session. `createWithinLimit` is the one store method that
+ * opens a transaction.
  */
 
-import { and, asc, eq, gte, inArray } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, sql } from "drizzle-orm";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Request from "effect/Request";
@@ -18,10 +19,11 @@ import {
   type SchemaInput,
   type SessionColumns,
   type SessionSchema,
+  type UserSchema,
   writeValues,
 } from "./Columns.ts";
-import { type DrizzleSelected, DrizzleDatabase } from "./Database.ts";
-import { affectedRows, completeById, queryRunner } from "./internal.ts";
+import { type AuthDatabase, type DrizzleSelected, DrizzleDatabase } from "./Database.ts";
+import { affectedRows, completeById, queryRunner, transaction } from "./internal.ts";
 import { tables as defaultTables } from "./PgSchema.ts";
 
 // ---------------------------------------------------------------------------
@@ -52,8 +54,11 @@ export const make = (
   schema: SchemaInput = defaultTables,
 ): Effect.Effect<typeof Auth.SessionStore.SessionStore.Service, never, DrizzleDatabase> =>
   Effect.gen(function* () {
-    const query = queryRunner(yield* DrizzleDatabase);
-    const sessions: SessionSchema = resolveSchema(schema).sessions;
+    const handle = yield* DrizzleDatabase;
+    const query = queryRunner(handle);
+    const resolved = resolveSchema(schema);
+    const sessions: SessionSchema = resolved.sessions;
+    const users: UserSchema = resolved.users;
     const column = sessions.columns;
     const table = sessions.table;
 
@@ -62,23 +67,62 @@ export const make = (
         db.select(column).from(table).where(eq(column.id, sessionId)).limit(1).execute(),
       ).pipe(Effect.map((rows) => Option.map(Arr.head(rows), toSession)));
 
+    const insertQuery = (db: AuthDatabase, session: Auth.Types.Session) =>
+      db.insert(table).values(
+        writeValues(sessions, {
+          id: session.id,
+          userId: session.userId,
+          expiresAt: session.expiresAt,
+          createdAt: session.createdAt,
+          lastActivityAt: session.lastActivityAt,
+          attributes: session.attributes,
+        }),
+      );
+
+    const listQuery = (db: AuthDatabase, userId: string) =>
+      db.select(column).from(table).where(eq(column.userId, userId)).orderBy(asc(column.createdAt));
+
+    // The no-op write on the user's row comes first: it takes the row's lock
+    // on PostgreSQL and MySQL (whose read view then starts at the list, after
+    // the lock), and SQLite's transaction has begun IMMEDIATE, holding the
+    // write lock. A second sign-in for the user waits, then reads the first
+    // one's session. A user kept in another table takes no lock.
+    const createWithinLimit = (
+      session: Auth.Types.Session,
+      limit: Auth.SessionStore.SessionLimit,
+    ) =>
+      transaction(handle, "session.createWithinLimit", (on) =>
+        Effect.gen(function* () {
+          yield* on.write("session.createWithinLimit.lock", (db) =>
+            db
+              .update(users.table)
+              .set(writeValues(users, { updatedAt: sql`${users.columns.updatedAt}` }))
+              .where(eq(users.columns.id, session.userId)),
+          );
+          const held = yield* on.rows("session.createWithinLimit.list", (db) =>
+            listQuery(db, session.userId),
+          );
+          const outcome = Auth.SessionStore.planSessionLimit(held.map(toSession), limit);
+          if (Option.isSome(outcome)) {
+            const evicted = outcome.value.map((evictee) => evictee.id);
+            if (Arr.isReadonlyArrayNonEmpty(evicted)) {
+              yield* on.write("session.createWithinLimit.evict", (db) =>
+                db.delete(table).where(inArray(column.id, evicted)),
+              );
+            }
+            yield* on.write("session.createWithinLimit.insert", (db) => insertQuery(db, session));
+          }
+          return outcome;
+        }),
+      );
+
     return {
       create: (session) =>
-        query("session.create", (db) =>
-          db
-            .insert(table)
-            .values(
-              writeValues(sessions, {
-                id: session.id,
-                userId: session.userId,
-                expiresAt: session.expiresAt,
-                createdAt: session.createdAt,
-                lastActivityAt: session.lastActivityAt,
-                attributes: session.attributes,
-              }),
-            )
-            .execute(),
-        ).pipe(Effect.as(session)),
+        query("session.create", (db) => insertQuery(db, session).execute()).pipe(
+          Effect.as(session),
+        ),
+
+      createWithinLimit,
 
       get: (sessionId) => get("session.get", sessionId),
 
@@ -128,14 +172,9 @@ export const make = (
         ).pipe(Effect.asVoid),
 
       listByUserId: (userId) =>
-        query("session.listByUserId", (db) =>
-          db
-            .select(column)
-            .from(table)
-            .where(eq(column.userId, userId))
-            .orderBy(asc(column.createdAt))
-            .execute(),
-        ).pipe(Effect.map((rows) => rows.map(toSession))),
+        query("session.listByUserId", (db) => listQuery(db, userId).execute()).pipe(
+          Effect.map((rows) => rows.map(toSession)),
+        ),
     } satisfies typeof Auth.SessionStore.SessionStore.Service;
   });
 

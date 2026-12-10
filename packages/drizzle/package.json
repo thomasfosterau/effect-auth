@@ -38,6 +38,10 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./AccountActivityStore": {
+      "types": "./dist/AccountActivityStore.d.ts",
+      "import": "./dist/AccountActivityStore.js"
+    },
     "./ApiKeyStore": {
       "types": "./dist/ApiKeyStore.d.ts",
       "import": "./dist/ApiKeyStore.js"

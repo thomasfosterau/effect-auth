@@ -9,6 +9,7 @@ import * as Option from "effect/Option";
 import * as Arr from "effect/Array";
 import * as R from "effect/Record";
 import { TestClock } from "effect/testing";
+import { AccountActivityStore } from "../AccountActivityStore.ts";
 import { ApiKeyStore } from "../ApiKey.ts";
 import { EmailPasswordService } from "../email/EmailPassword.ts";
 import { Hooks } from "../Hooks.ts";
@@ -68,6 +69,13 @@ register(
       Effect.sync(() => void MutableHashMap.set(table.users, user.id, user)),
   }),
   () => Layer.succeed(UserServiceStore, Testing.memoryUserServiceStore(table)),
+);
+register(
+  Testing.accountActivityStoreConformance({
+    seedUser: (user: Types.User) =>
+      Effect.sync(() => void MutableHashMap.set(table.users, user.id, user)),
+  }),
+  () => Layer.succeed(AccountActivityStore, Testing.memoryAccountActivityStore(table)),
 );
 register(Testing.apiKeyStoreConformance(), () =>
   Layer.succeed(ApiKeyStore, Testing.memoryApiKeyStore()),

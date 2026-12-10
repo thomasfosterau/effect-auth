@@ -5,6 +5,7 @@
  * @internal
  */
 
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as HashMap from "effect/HashMap";
@@ -18,7 +19,9 @@ import * as Auth from "@thomasfosterau/effect-auth";
 import type { SQL, Table } from "drizzle-orm";
 import type {
   AuthDatabase,
+  DrizzleExecutable,
   DrizzleHandle,
+  DrizzleTransactionConfig,
   DrizzleResult,
   DrizzleSelected,
   DrizzleSelectFields,
@@ -63,15 +66,20 @@ export function presentKeys(fields: R.ReadonlyRecord<string, unknown>): object {
  */
 export const run = <A>(
   label: string,
-  query: () => DrizzleResult<A>,
+  query: () => DrizzleResult<A> | A,
 ): Effect.Effect<A, Auth.Errors.AuthError> => {
   const toAuthError = (cause: unknown): Auth.Errors.AuthError =>
     new Auth.Errors.AuthError({ message: `drizzle ${label} failed`, cause });
 
-  const execute = (result: DrizzleResult<A>): Effect.Effect<A, Auth.Errors.AuthError> =>
+  // A synchronous SQLite driver's `all()` / `run()` hand back the result
+  // itself, which stays synchronous so a transaction body can run inside that
+  // driver's callback.
+  const execute = (result: DrizzleResult<A> | A): Effect.Effect<A, Auth.Errors.AuthError> =>
     Effect.isEffect(result)
       ? Effect.mapError(result, toAuthError)
-      : Effect.tryPromise({ try: () => result, catch: toAuthError });
+      : P.isPromiseLike(result)
+        ? Effect.tryPromise({ try: () => result, catch: toAuthError })
+        : Effect.succeed(result);
 
   // Building the query can itself throw (a malformed `WHERE`, a column the
   // handle does not know); that is the same class of failure as a rejection
@@ -99,6 +107,116 @@ export const queryRunner =
 
 /** The per-query runner {@link queryRunner} produces. @internal */
 export type Query = ReturnType<typeof queryRunner>;
+
+/** A failed transaction body, thrown through the driver so that it rolls back. */
+class RolledBack extends Schema.TaggedError<RolledBack, { readonly brand: unique symbol }>()(
+  "RolledBack",
+  {
+    exit: Schema.Any,
+  },
+) {}
+
+const transactionFailure =
+  (label: string) =>
+  (cause: unknown): Auth.Errors.AuthError => {
+    const failure = cause instanceof RolledBack ? Cause.squash(cause.exit.cause) : cause;
+    return failure instanceof Auth.Errors.AuthError
+      ? failure
+      : new Auth.Errors.AuthError({ message: `drizzle ${label} failed`, cause: failure });
+  };
+
+/** `exit`'s value, or a throw that makes the driver roll the transaction back. */
+const settle = <A>(exit: Exit.Exit<A, Auth.Errors.AuthError>): A => {
+  if (Exit.isSuccess(exit)) return exit.value;
+  throw new RolledBack({ exit });
+};
+
+/**
+ * How a transaction body runs its queries: `rows` for a query that returns
+ * rows, `write` for one that does not. The split is the synchronous SQLite
+ * drivers', whose transaction callback must not await: there a query runs
+ * through `all()` or `run()`, which return synchronously.
+ *
+ * @internal
+ */
+export interface TransactionQuery {
+  readonly rows: <A>(
+    label: string,
+    build: (db: AuthDatabase) => DrizzleExecutable<A>,
+  ) => Effect.Effect<A, Auth.Errors.AuthError>;
+  readonly write: (
+    label: string,
+    build: (db: AuthDatabase) => DrizzleExecutable<unknown>,
+  ) => Effect.Effect<unknown, Auth.Errors.AuthError>;
+}
+
+const asyncQueries = (tx: AuthDatabase): TransactionQuery => ({
+  rows: (label, build) => run(label, () => build(tx).execute()),
+  write: (label, build) => run(label, () => build(tx).execute()),
+});
+
+const syncQueries = (tx: AuthDatabase): TransactionQuery => ({
+  rows: (label, build) =>
+    run(label, () => {
+      const query = build(tx);
+      return query.all === undefined ? query.execute() : query.all();
+    }),
+  write: (label, build) =>
+    run(label, () => {
+      const query = build(tx);
+      return query.run === undefined ? query.execute() : query.run();
+    }),
+});
+
+/**
+ * Run `body` in one transaction of the handle's driver, its queries on the
+ * transaction's own handle. The Effect drivers run it as an `Effect`; the
+ * synchronous SQLite drivers run it to completion inside the driver's
+ * callback, through `all()` and `run()`; the other drivers run it as a
+ * `Promise`. A failure of `body` rolls the transaction back and surfaces
+ * unchanged. SQLite begins `IMMEDIATE`. On a handle that is already a
+ * transaction, the driver opens a savepoint.
+ *
+ * @internal
+ */
+export const transaction = <A>(
+  handle: DrizzleHandle,
+  label: string,
+  body: (query: TransactionQuery) => Effect.Effect<A, Auth.Errors.AuthError>,
+): Effect.Effect<A, Auth.Errors.AuthError> =>
+  Effect.flatMap(handle.database, (db) => {
+    const begin = db.transaction?.bind(db);
+    if (begin === undefined) {
+      return Effect.fail(
+        new Auth.Errors.AuthError({ message: `drizzle ${label}: the handle has no transaction` }),
+      );
+    }
+    const failed = transactionFailure(label);
+    const config: DrizzleTransactionConfig | undefined =
+      db.resultKind === undefined ? undefined : { behavior: "immediate" };
+    if (handle.driver === "effect") {
+      // The driver's Effect also fails with its own `SqlError`s, which
+      // `failed` wraps like any other.
+      return Effect.flatMap(
+        Effect.try({ try: () => begin((tx) => body(asyncQueries(tx)), config), catch: failed }),
+        (result) => Effect.mapError(result, failed),
+      );
+    }
+    if (db.resultKind === "sync") {
+      return Effect.try({
+        try: () => begin((tx) => settle(Effect.runSyncExit(body(syncQueries(tx)))), config),
+        catch: failed,
+      });
+    }
+    return Effect.tryPromise({
+      try: (signal) =>
+        begin(
+          async (tx) => settle(await Effect.runPromiseExit(body(asyncQueries(tx)), { signal })),
+          config,
+        ),
+      catch: failed,
+    });
+  });
 
 /**
  * The first row of `table` matching `where`, projected onto `fields`, or

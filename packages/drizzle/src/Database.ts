@@ -67,6 +67,18 @@ export type DrizzleResult<A> = Promise<A> | Effect.Effect<A, unknown>;
 /** A drizzle query that has been fully built and can be run. */
 export interface DrizzleExecutable<out A> {
   execute(): DrizzleResult<A>;
+  /**
+   * SQLite only: run a query that returns rows. On the synchronous drivers it
+   * returns them directly, where `execute()` wraps them in a `Promise`.
+   */
+  all?(): A;
+  /** SQLite only: run a write, synchronously on the synchronous drivers. */
+  run?(): DrizzleRunResult;
+}
+
+/** What a SQLite driver's `run()` reports: the rows the write changed, among others. */
+export interface DrizzleRunResult {
+  readonly changes?: number;
 }
 
 /** The rows a `SELECT *` over `TTable` yields. */
@@ -198,6 +210,26 @@ export interface AuthDatabase {
   insert<TTable extends Table>(table: TTable): DrizzleInsertBuilder<TTable>;
   update<TTable extends Table>(table: TTable): DrizzleUpdateBuilder<TTable>;
   delete(table: Table): DrizzleWhereStep;
+  /**
+   * The driver's own `db.transaction`, which hands `body` a handle on the
+   * transaction and returns what `body` returns once committed: a `Promise`
+   * on the async Promise drivers, a plain value on the synchronous SQLite
+   * drivers and an `Effect` on the Effect drivers (whose error channel also
+   * carries the driver's own errors). Only `SessionStore.createWithinLimit`
+   * opens one.
+   */
+  transaction?<R>(body: (tx: AuthDatabase) => R, config?: DrizzleTransactionConfig): R;
+  /** SQLite handles only: `"sync"` for the synchronous drivers (`better-sqlite3`, `bun:sqlite`). */
+  readonly resultKind?: "sync" | "async";
+}
+
+/**
+ * What the stores pass `db.transaction`: SQLite's `BEGIN IMMEDIATE`, so a
+ * transaction that will write takes the write lock before it reads. The other
+ * dialects ignore it.
+ */
+export interface DrizzleTransactionConfig {
+  readonly behavior?: "immediate";
 }
 
 // ---------------------------------------------------------------------------
@@ -257,6 +289,11 @@ export interface EffectDrizzleDatabase {
  */
 export interface DrizzleHandle {
   readonly database: Effect.Effect<AuthDatabase>;
+  /**
+   * `"effect"` when the handle's queries, and its transactions, are `Effect`s
+   * ({@link effectDatabaseLayer}); omitted for the Promise drivers.
+   */
+  readonly driver?: "effect";
 }
 
 /**
@@ -288,6 +325,8 @@ const toHandle = (db: unknown): DrizzleHandle => ({
     ? Effect.map(db, asAuthDatabase)
     : Effect.succeed(asAuthDatabase(db)),
 });
+
+const toEffectHandle = (db: unknown): DrizzleHandle => ({ ...toHandle(db), driver: "effect" });
 
 // SAFETY: the callers' overloads have checked `db` is a drizzle PostgreSQL,
 // SQLite or MySQL handle, each of which implements `AuthDatabase` at runtime;
@@ -372,5 +411,5 @@ export function databaseLayer(db: unknown): Layer.Layer<DrizzleDatabase> {
 export function effectDatabaseLayer(
   db: EffectDrizzleDatabase | Effect.Effect<EffectDrizzleDatabase>,
 ): Layer.Layer<DrizzleDatabase> {
-  return Layer.succeed(DrizzleDatabase, toHandle(db));
+  return Layer.succeed(DrizzleDatabase, toEffectHandle(db));
 }

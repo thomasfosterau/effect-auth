@@ -230,7 +230,9 @@ the request that set it — the request scope _is_ the Effect context, and no
 `AsyncLocalStorage` is needed. Passing a plain handle pins it for the life of
 the layer, which is right for a long-lived server and wrong on Workers.
 
-**Transactions compose the same way.** Inside an application's own
+**Transactions compose the same way.** (`SessionStore.createWithinLimit` is the
+one store method that opens a transaction of its own, nested as a savepoint in
+yours.) Inside an application's own
 `db.transaction((tx) => …)` on an Effect driver, every store call — the direct
 methods and the batched `Requests` alike — runs on the transaction's fiber, so
 `@effect/sql` picks the transaction's connection for it: the stores see the
@@ -784,7 +786,7 @@ address.
 
 ## Sign-up, user management, API keys, rate limits and tokens
 
-Six more stores run on the same `DrizzleDatabase` and the same dialect
+More stores run on the same `DrizzleDatabase` and the same dialect
 `tables` (each defaults to `Pg.tables`; pass `Sqlite.tables`, `MySql.tables` or
 a `defineTables(...)` result to match your handle). They are not part of
 `Drizzle.Layers.layer()`: merge the ones your application uses.
@@ -800,6 +802,7 @@ const stores = Layer.mergeAll(
   Drizzle.RateLimitStore.layer(tables), //            RateLimiter, IP/RateLimit plugins
   Drizzle.OrganizationStore.layer(tables), //         OrganizationService
   Drizzle.DeviceAuthorizationStore.layer(tables), //  DeviceAuthorizationService
+  Drizzle.AccountActivityStore.layer(tables), //      AccountHygieneService, sign-in recording
 ).pipe(Layer.provide(Drizzle.Database.databaseLayer(db)));
 ```
 
@@ -894,6 +897,15 @@ store each).
   opens no transaction, so run it inside yours to make it atomic. The store
   omits `listMembersByOrganizationPage`, so SCIM pages in memory.
   Invitations are records, not tokens, so no purge deletes them.
+- **`AccountActivityStore`** keeps each user's last sign-in in
+  `effect_auth_account_activity`, one row per user who has signed in.
+  `SessionService` records every interactive sign-in through it when it is
+  provided, `AccountHygieneService` sweeps idle accounts with it, and deleting a
+  user deletes the user's row. `recordSignIn` is one upsert whose update keeps
+  the later of the stored and the new instant. `listIdle` pages the users
+  table by id: a user is idle when their last sign-in, or their creation if they
+  never signed in, is before the cut-off. It reads the users table of the
+  `tables` it is given, so pass the same tables as the user stores.
 - **`OrganizationStore.domainLayer(tables)`** provides
   `OrganizationDomainStore` over `effect_auth_organization_domains`. It is
   not in the list above: add it only when you want domain claims, since
@@ -973,6 +985,16 @@ The stores implement effect-auth's contracts exactly:
   reads or writes `password_hash`; `UserStore` never selects it.
 - **Session ids are token hashes.** The service layer hashes the bearer token
   before it reaches the store; the database never sees a raw token.
+- **`SessionStore.createWithinLimit` is atomic**, so `SessionConfig.maxSessionsPerUser`
+  works over these stores. It is the one store method that opens a transaction
+  (`db.transaction`, a savepoint on a handle that is already a transaction):
+  it first writes the user's row back unchanged, which locks it on PostgreSQL
+  and MySQL, lists the user's sessions, deletes the ones the cap evicts and
+  inserts the new one. SQLite begins it `IMMEDIATE`; on the synchronous SQLite
+  drivers (`better-sqlite3`) it runs to completion inside the driver's
+  callback. A driver without transactions (D1, `mysql-proxy`) fails the call
+  with `AuthError`, so do not configure the cap there. A user kept outside the
+  users table takes no lock.
 
 Stores this package does not implement — OAuth accounts, WebAuthn credentials,
 one-time tokens (`OneTimeTokenStore`) and the rest — come from the `sql`

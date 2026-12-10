@@ -81,6 +81,7 @@ import {
 import { RateLimitStore, type TokenBucketConfig } from "../RateLimit.ts";
 import { type SessionLimit, SessionStore } from "../SessionStore.ts";
 import { type TrustedDeviceRecord, TrustedDeviceStore } from "../TrustedDevice.ts";
+import { AccountActivityStore, type IdleAccount } from "../AccountActivityStore.ts";
 import type * as Types from "../Types.ts";
 import { UserServiceStore } from "../User.ts";
 import { UserStore } from "../UserStore.ts";
@@ -4597,6 +4598,155 @@ export const dualAuthorizationStoreConformance = <E = never, R = never>(
             "listed",
             Arr.filter(ids, (id) => id === older.id || id === newer.id || id === settledOne.id),
             [older.id, newer.id],
+          );
+        }),
+    },
+  ]);
+
+// ---------------------------------------------------------------------------
+// AccountActivityStore
+// ---------------------------------------------------------------------------
+
+/**
+ * Options for {@link accountActivityStoreConformance}: `listIdle` reads every
+ * user the user store holds, so the suite writes its users through
+ * `seedUser`.
+ *
+ * @since 0.13.0
+ * @category models
+ */
+export interface AccountActivityStoreConformanceOptions<E = never, R = never> {
+  /** Write `user` where the store's `listIdle` reads users from. */
+  readonly seedUser: (user: Types.User) => Effect.Effect<void, E, R>;
+}
+
+/** Every idle account under `before`, paged `limit` at a time through `after`. */
+const allIdle = (
+  store: typeof AccountActivityStore.Service,
+  before: Date,
+  limit: number,
+  after?: string,
+): Effect.Effect<ReadonlyArray<ReadonlyArray<IdleAccount>>, Errors.AuthError> =>
+  Effect.flatMap(
+    store.listIdle(after === undefined ? { before, limit } : { before, limit, after }),
+    (page) =>
+      Option.match(Arr.last(page), {
+        onNone: () => Effect.succeed([page]),
+        onSome: (last) =>
+          page.length < limit
+            ? Effect.succeed([page])
+            : Effect.map(allIdle(store, before, limit, last.userId), (rest) => [page, ...rest]),
+      }),
+  );
+
+/**
+ * The `AccountActivityStore` contract: `recordSignIn` keeps the later
+ * instant, `lastSignIn` reads it back (`None` before any), `deleteByUserId`
+ * forgets one user only, and `listIdle` finds the users whose last sign-in,
+ * or creation when they never signed in, is before the cut-off, in ascending
+ * id order, paged by `after` and `limit`.
+ *
+ * @since 0.13.0
+ * @category suites
+ */
+export const accountActivityStoreConformance = <E = never, R = never>(
+  options: AccountActivityStoreConformanceOptions<E, R>,
+): ConformanceSuite<E, R | AccountActivityStore> =>
+  suite<E, R, AccountActivityStore>("AccountActivityStore", options, [
+    {
+      name: "recordSignIn keeps the later instant, and lastSignIn reads it back",
+      run: (newUser) =>
+        Effect.gen(function* () {
+          const store = yield* AccountActivityStore;
+          const userId = yield* newUser();
+          yield* expectEqual("before any sign-in", yield* store.lastSignIn(userId), null);
+          yield* store.recordSignIn(userId, at(2000));
+          yield* expectEqual("first", yield* store.lastSignIn(userId), at(2000));
+          yield* store.recordSignIn(userId, at(1000));
+          yield* expectEqual("an earlier one", yield* store.lastSignIn(userId), at(2000));
+          yield* store.recordSignIn(userId, at(3000));
+          yield* expectEqual("a later one", yield* store.lastSignIn(userId), at(3000));
+        }),
+    },
+    {
+      name: "concurrent recordSignIn calls keep the latest instant",
+      run: (newUser) =>
+        Effect.gen(function* () {
+          const store = yield* AccountActivityStore;
+          const userId = yield* newUser();
+          yield* Effect.all(
+            Arr.makeBy(8, (index) => store.recordSignIn(userId, at(1000 * ((index * 5) % 8)))),
+            { concurrency: "unbounded", discard: true },
+          );
+          yield* expectEqual("kept", yield* store.lastSignIn(userId), at(7000));
+        }),
+    },
+    {
+      name: "deleteByUserId forgets one user's activity, and is a no-op for an unknown user",
+      run: (newUser) =>
+        Effect.gen(function* () {
+          const store = yield* AccountActivityStore;
+          const gone = yield* newUser();
+          const kept = yield* newUser();
+          yield* store.recordSignIn(gone, at(1000));
+          yield* store.recordSignIn(kept, at(1000));
+          yield* store.deleteByUserId(gone);
+          yield* store.deleteByUserId(uuid());
+          yield* expectEqual("deleted", yield* store.lastSignIn(gone), null);
+          yield* expectEqual("kept", yield* store.lastSignIn(kept), at(1000));
+        }),
+    },
+    {
+      name: "listIdle finds users idle since their last sign-in or their creation, by id, page by page",
+      run: (newUser) =>
+        Effect.gen(function* () {
+          const store = yield* AccountActivityStore;
+          // Users are created at `at()`.
+          const neverSignedIn = yield* newUser();
+          const signedInEarly = yield* newUser();
+          const signedInLate = yield* newUser();
+          yield* store.recordSignIn(signedInEarly, at(1000));
+          yield* store.recordSignIn(signedInLate, at(9000));
+          const mine = Arr.make(neverSignedIn, signedInEarly, signedInLate);
+          const pages = yield* allIdle(store, at(5000), 2);
+          const listed = Arr.flatten(pages);
+          const ids = listed.map((idle) => idle.userId);
+          yield* expectThat(
+            "every page holds at most `limit` accounts",
+            pages.every((page) => page.length <= 2),
+          );
+          yield* expectEqual(
+            "ascending ids, each once",
+            ids,
+            Arr.dedupe(Arr.sort(ids, Order.String)),
+          );
+          yield* expectEqual(
+            "the suite's idle users",
+            listed.filter((idle) => mine.includes(idle.userId)),
+            Arr.sort(
+              [
+                { userId: neverSignedIn, lastSignInAt: Option.none() },
+                { userId: signedInEarly, lastSignInAt: Option.some(at(1000)) },
+              ],
+              Order.mapInput(Order.String, (idle: IdleAccount) => idle.userId),
+            ),
+          );
+          const afterMine = yield* store.listIdle({
+            before: at(5000),
+            after: Arr.lastNonEmpty(Arr.sort(mine, Order.String)),
+            limit: 10,
+          });
+          yield* expectEqual(
+            "after the highest id",
+            afterMine.filter((idle) => mine.includes(idle.userId)),
+            [],
+          );
+          yield* expectEqual(
+            "none before the users were created",
+            (yield* store.listIdle({ before: at(), limit: 1000 })).filter((idle) =>
+              mine.includes(idle.userId),
+            ),
+            [],
           );
         }),
     },
