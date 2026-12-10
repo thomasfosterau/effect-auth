@@ -261,7 +261,7 @@ describe("PhoneOtpService", () => {
 
     expect(sentOtps).toHaveLength(1);
     const otp = recorded(sentOtps).otp;
-    expect(otp).toMatch(/^\d{6}$/);
+    expect(otp).toMatch(/^\d{8}$/);
     const record = Option.getOrUndefined(MutableHashMap.get(records, "+15551230000:sign-in"));
     expect(record?.otpHash).toBe(testPepper(otp));
     expect(record?.attempts).toBe(0);

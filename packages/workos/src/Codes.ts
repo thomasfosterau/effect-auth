@@ -320,16 +320,20 @@ export const magicAuthLayer: Layer.Layer<
                 : toAuthError(error),
             ),
           );
+        // WorkOS holds the code, so it is never bound to its requester here.
+        const sent = { attemptId: Option.none<string>() };
         return yield* app === undefined || created.code == null
-          ? Effect.void
-          : app.detached(
-              "email-otp:sign-in",
-              app.sender.send({
-                to: email,
-                purpose: "email-otp:sign-in",
-                params: { otp: created.code },
-              }),
-            );
+          ? Effect.succeed(sent)
+          : app
+              .detached(
+                "email-otp:sign-in",
+                app.sender.send({
+                  to: email,
+                  purpose: "email-otp:sign-in",
+                  params: { otp: created.code },
+                }),
+              )
+              .pipe(Effect.as(sent));
       }),
       signIn: Effect.fn("WorkOS.MagicAuth.signIn")(function* (
         ...[rawEmail, otp, options]: Parameters<Otp["signIn"]>

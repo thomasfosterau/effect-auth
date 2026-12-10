@@ -43,7 +43,12 @@ import { requirePermittedMethods } from "./UserStanding.ts";
 export type ReauthenticationProof =
   | { readonly method: "password"; readonly password: string }
   | { readonly method: "totp"; readonly code: string }
-  | { readonly method: "email-otp"; readonly code: string }
+  | {
+      readonly method: "email-otp";
+      readonly code: string;
+      /** The attempt id `EmailOtpService.send` answered, for a bound code. */
+      readonly attemptId?: string;
+    }
   | {
       readonly method: "passkey";
       readonly challenge: Uint8Array;
@@ -156,11 +161,12 @@ const make = (): Effect.Effect<typeof ReauthenticationService.Service, never, Se
     const checkEmailOtp = Effect.fn("ReauthenticationService.checkEmailOtp")(function* (
       userId: string,
       code: string,
+      options: { readonly attemptId?: string },
     ) {
       if (Option.isNone(emailOtp) || Option.isNone(identifiers)) return yield* invalidProof();
       const email = Identifier.primaryEmailValue(yield* identifiers.value.listByUser(userId));
       if (Option.isNone(email)) return yield* invalidProof();
-      yield* emailOtp.value.check(email.value, code, "sign-in").pipe(
+      yield* emailOtp.value.check(email.value, code, "sign-in", options).pipe(
         Effect.catchTags({
           EmailOtpError: () => Effect.fail(invalidProof()),
           // The address is the stored one; one the policy now refuses can't prove anything.
@@ -196,7 +202,7 @@ const make = (): Effect.Effect<typeof ReauthenticationService.Service, never, Se
         Match.discriminatorsExhaustive("method")({
           password: (p) => checkPassword(userId, p.password),
           totp: (p) => checkTotp(userId, p.code),
-          "email-otp": (p) => checkEmailOtp(userId, p.code),
+          "email-otp": (p) => checkEmailOtp(userId, p.code, p),
           passkey: (p) => checkPasskey(userId, p.challenge, p.response),
         }),
       );
