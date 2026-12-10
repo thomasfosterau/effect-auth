@@ -455,6 +455,8 @@ const Sms = Auth.Delivery.SmsSender.layerConnect().pipe(
 const Delivery = Layer.mergeAll(Email, Sms).pipe(Layer.provide(FetchHttpClient.layer));
 ```
 
+**Build links from a configured origin.** The password-reset, magic-link, verification, email-change and invitation callbacks receive a token, not a URL: your `render` function or template builds the link. Take its origin from your configuration (`https://app.example.com/reset-password?token=…`), never from the request's `Host` or `X-Forwarded-Host` header. Those are the caller's to set, so a forged one would mail the real owner a working token on a link to the attacker's site (password-reset poisoning).
+
 | Flow                                                                      | Send                  | Why                                                                                                                                                                                                                                   |
 | ------------------------------------------------------------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Sign-up: verification email and existing-account notice                   | off the response path | Under `antiEnumeration` a fresh address gets the verification email and a held one the notice (or nothing), so neither answer may wait on the vendor. The send is advisory: a lost one is resent through `POST /email-verifications`. |

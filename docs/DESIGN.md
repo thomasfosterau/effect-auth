@@ -1,6 +1,6 @@
 # effect-auth — design decisions
 
-The public API conventions, one decision per dimension (D1–D13), each with its rationale. The yardstick is the Effect v4 service idiom: `Context.Service` classes named after the service, layers as `static` members, `R = never` on service methods, tagged errors. Two calls below were later revised: `SessionManager` is now `SessionService`, and the `XShape` interfaces were removed in favour of `typeof X.Service`. [ARCHITECTURE.md](ARCHITECTURE.md) describes the tree today.
+The public API conventions, one decision per dimension (D1–D14), each with its rationale. The yardstick is the Effect v4 service idiom: `Context.Service` classes named after the service, layers as `static` members, `R = never` on service methods, tagged errors. Two calls below were later revised: `SessionManager` is now `SessionService`, and the `XShape` interfaces were removed in favour of `typeof X.Service`. [ARCHITECTURE.md](ARCHITECTURE.md) describes the tree today.
 
 ## The settled surface in one screen
 
@@ -606,5 +606,21 @@ configuration now compiles to `DeclarativePolicy` values plus the
 principal → role entity fragment, with role inheritance carried as `Role -> Role`
 hierarchy rather than a pre-expanded permission set. There is one model and
 one thing to compile.
+
+## D14. Anti-enumeration by default
+
+**Decision.** Where a flow can answer an unknown account and a known one alike, it does. Password sign-in fails with one `InvalidCredentialsError` ("Invalid email or password") and verifies against a cached decoy hash when there is no account, so it does the same work. The flows that send to an address the caller names (password reset, the magic link and email and phone OTP sign-in with `disableSignUp`, the OTP `forget-password` purpose, the verification resend, the new address of an email change) give one answer, make the same store writes (an undeliverable marker record for an unknown address), count the cooldown and the per-recipient cap whatever the lookup found, and send off the response path ([sign-in methods → Delivery](guides/sign-in-methods.md#delivery)). An unknown API key, organization, member or SCIM resource is refused exactly as a stranger's is.
+
+**Why.** Identical errors are common advice, but not settled: [pilcrow's guide](https://auth.pilcrowonpaper.com/passwords) prefers explicit errors, since timing, sign-up and reset flows tend to give the answer away anyway and the user pays in confusion, and suggests an opaque identifier or a username where the identifier must stay private. A library cannot tell whether its deployments' identifiers are private. An email address usually is, and having an account can itself be the secret (a health, dating or whistleblowing service). So the core takes the side an application can relax but could not easily recover, and closes the side channels that usually undo it (timing, store writes, send latency, cooldowns, caps).
+
+**What it costs.**
+
+- **UX.** A user who mistypes their address learns only that the pair was wrong, and a reset requested for an address with no account sends nothing. The application's copy carries the difference ("if an account exists for this address, we've sent a link").
+- **Sign-up is explicit by default.** A duplicate fails with `EmailInUseError`, because a sign-up form that pretends to succeed confuses every real user who already has an account. `EmailPasswordConfig.antiEnumeration: true` hides it, and with `AuthLifecycleConfig.sendExistingAccountNotice` the holder is told instead. Even then the two answers still differ in the time they take (a fresh sign-up creates the user, claims the address, stores the hash and, with verification on, a verification record), in the hooks that run (`afterSignUp` and the verification hooks fire for a fresh sign-up only) and in what a later request observes (signing in with the submitted password works only for a fresh account).
+- **Usernames are explicit.** `UsernameService.signUp` answers "Username is already taken": a username is a public handle, and the guide's opaque-identifier advice is the reason to offer one.
+- **Hooks are the application's.** A plugin that answers differently for a known and an unknown account (a custom `beforeAuthenticate`, a sign-in hook that names the user) reopens the channel. The first-party plugins don't: `AccountLockoutPlugin` locks an unknown handle after as many attempts as a known one, and the per-account token buckets key on the handle when there is no account.
+- **Store timing is not equalised.** An index hit and a miss can take measurably different time in the application's database; the password hashing dominates it on sign-in, not on the send flows.
+
+**Explicit errors, where an application wants them.** Sign-up: leave `antiEnumeration` off (the default). Elsewhere there is no switch, because an explicit answer is a lookup the application can make itself: check the handle with `Identifier.lookupIdentifier(identifierStore, "email", address)` before calling the service and answer "no account with this address" from it. That check is an enumeration endpoint, so put it behind the same rate limits and captcha as sign-in. To keep the address private and still give explicit sign-in errors, sign users in by username (`UsernameService`) and keep the email address for delivery only.
 
 ---

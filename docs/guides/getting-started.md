@@ -123,6 +123,15 @@ const customSessionLayer = Layer.effect(
 export { customSessionLayer };
 ```
 
+### Choosing session lifetimes
+
+`sessionExpiresIn` has no default, because the right values depend on what a session can reach. `activePeriod` is the absolute lifetime, counted from sign-in; `idlePeriod` is the idle timeout, which each request renews without passing `activePeriod`.
+
+- **Sensitive data or money** (an admin console, health records, payments): NIST SP 800-63B-4 at AAL2 asks for at most 24 hours absolute and 1 hour idle: `{ activePeriod: 24 * 3_600_000, idlePeriod: 3_600_000 }`.
+- **A typical consumer app**: 30 days absolute and 7 days idle, `{ activePeriod: 30 * 86_400_000, idlePeriod: 7 * 86_400_000 }`. Signing people out often pushes them toward weaker, reused passwords; the longer session is bounded instead by the idle timeout, by revocation (a password change or reset, a ban, a first proof of the address), and by the re-authentication the credential changes require (`reauthenticationMaxAge`, the recent sign-in `POST /api-keys` and `DELETE /identifiers/:id` need).
+
+Keep `cookie.cache.maxAge` short whichever you choose: a cached session outlives its revocation by up to that long ([SECURITY.md](../SECURITY.md#the-session-cookie-cache-is-an-authorization-bound)).
+
 ### The session hooks
 
 No hook ever sees a raw session token. `beforeValidateSession` (fired by `SessionService.validateSession`), `beforeSignOut` (fired by `invalidateSession`, so by every sign-out) and `afterSignOut` receive a `SessionRef`, `{ sessionId }`, whose `sessionId` is the session's stored id: `hashToken(token)`, the SHA-256 digest that `session.id` carries everywhere else. A plugin can log it or match it against `session.id` without ever holding the credential.

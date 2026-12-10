@@ -32,6 +32,22 @@
 >   unless `allowDifferentEmails` is set; `unlinkAccount` refuses to remove the last credential
 >   unless `allowUnlinkingAll` is passed.
 >
+> **Why auto-linking on a verified email is kept.** OWASP's [Authentication Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authentication_Cheat_Sheet.html)
+> says to identify a federated user by the issuer and subject (`iss` + `sub`), never by email.
+> effect-auth does identify a linked account that way: once linked, a provider identity is found
+> by `(provider, provider id)`, and its email is never read again to choose the user. The email
+> decides only the first link, and only when the provider vouches for it. A provider-verified
+> email proves what a magic link or an email OTP proves, control of the mailbox, and every such
+> proof follows the one first-proof policy above. Refusing it would leave a user who signed up
+> with a password unable to use "Sign in with Google" for the same address, or with two accounts.
+> The risk is a provider whose `email_verified` is wrong, or whose addresses can change hands (a
+> lapsed domain, a recycled mailbox, a tenant that lets admins set any address). That is why
+> Microsoft never auto-links and a preset reports `email_verified` only where it reads it on
+> purpose. A deployment that wants OWASP's rule exactly sets `autoLinkByVerifiedEmail: false`
+> (`OAUTH_AUTO_LINK_BY_VERIFIED_EMAIL=false`): a match then fails with `EmailInUseError`, and the
+> user links the provider from a signed-in session (`linkAccount`). `trustedProviders` re-enables
+> it for the providers it names.
+>
 > The text below is the original proposal, left as written.
 
 effect-auth ships an `AccountLinkingPolicy` service that resolves what `handleCallback` does when
