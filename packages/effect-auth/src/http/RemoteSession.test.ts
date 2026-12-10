@@ -404,6 +404,93 @@ describe("RemoteSession relay stays on the auth service's origin", () => {
   });
 });
 
+/** An upstream `302` to `location`, with any `Set-Cookie` lines. */
+const redirectTo = (location: string, setCookie: ReadonlyArray<string> = []) =>
+  new Response(null, {
+    status: 302,
+    headers: [
+      ["location", location],
+      ...setCookie.map((value): [string, string] => ["set-cookie", value]),
+    ],
+  });
+
+/** A fetcher that records each request's redirect mode and answers a `302`. */
+const redirecting = (setCookie: ReadonlyArray<string> = []) => {
+  const modes: Array<RequestRedirect> = [];
+  const fetcher = (request: Request) => {
+    modes.push(request.redirect);
+    return Promise.resolve(redirectTo("https://evil.example/x", setCookie));
+  };
+  return { modes, fetcher };
+};
+
+describe("RemoteSession never follows a redirect", () => {
+  it("relay hands a 302 back as sent, Location and Set-Cookie included", async () => {
+    const { modes, fetcher } = redirecting(["state=s; Path=/; HttpOnly"]);
+    const client = RemoteSession.make({ fetcher });
+
+    const response = await Effect.runPromise(
+      client.relay(inbound(withSession), "/oauth2/authorize?prompt=none"),
+    );
+    expect(modes).toEqual(["manual"]);
+    expect(response.status).toBe(302);
+    expect(response.headers.get("location")).toBe("https://evil.example/x");
+    expect(response.headers.getSetCookie()).toEqual(["state=s; Path=/; HttpOnly"]);
+    expect(response.headers.get("cache-control")).toContain("no-store");
+  });
+
+  it("read and readApiKey answer a 302 with a RemoteSessionError", async () => {
+    const { modes, fetcher } = redirecting();
+    const client = RemoteSession.make({ fetcher });
+    assert(client.readApiKey !== undefined, "make builds readApiKey");
+
+    const sessionError = await Effect.runPromise(Effect.flip(client.read(inbound(withSession))));
+    const keyError = await Effect.runPromise(
+      Effect.flip(client.readApiKey(inbound({ "x-api-key": "key" }))),
+    );
+    expect(modes).toEqual(["manual", "manual"]);
+    expect(sessionError.status).toBe(302);
+    expect(keyError.status).toBe(302);
+  });
+
+  it("a fetcher that would follow sends nothing to the redirect target", async () => {
+    // As `fetch` does: follow unless the request says `manual`, carrying the
+    // forwarded headers to the target.
+    const reachedTarget: Array<string> = [];
+    const fetcher = (request: Request) => {
+      if (request.redirect !== "follow")
+        return Promise.resolve(redirectTo("https://evil.example/x"));
+      reachedTarget.push(request.headers.get("x-api-key") ?? "");
+      return Promise.resolve(new Response("<p>not the app</p>", { status: 200 }));
+    };
+    const client = RemoteSession.make({ fetcher });
+    assert(client.readApiKey !== undefined, "make builds readApiKey");
+    const keyed = inbound({ "x-api-key": "victim-api-key" });
+
+    const relayed = await Effect.runPromise(client.relay(keyed, "/oauth2/authorize"));
+    const exit = await Effect.runPromiseExit(client.readApiKey(keyed));
+    expect(relayed.status).toBe(302);
+    expect(Exit.isFailure(exit)).toBe(true);
+    expect(reachedTarget).toEqual([]);
+  });
+});
+
+describe("RemoteSession relay forwards the query", () => {
+  it("keeps the inbound query when no path is given", async () => {
+    const { calls, fetcher } = spy(() => okSession());
+    const client = RemoteSession.make({ fetcher });
+    const request = new Request(
+      "https://app.example.com/api/auth/oauth2/authorize?client_id=c&prompt=none",
+      { headers: withSession },
+    );
+
+    await Effect.runPromise(client.relay(request));
+    expect(calls[0]?.url).toBe(
+      "https://auth.internal/api/auth/oauth2/authorize?client_id=c&prompt=none",
+    );
+  });
+});
+
 describe("RemoteSession cancels every response body it does not read", () => {
   const reads = [
     ["read", (client: RemoteSession.RemoteSessionClient) => client.read],

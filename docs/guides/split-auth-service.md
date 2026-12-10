@@ -229,9 +229,14 @@ Http.make({ services, trustedProxy: ClientIP.trustedHeader("x-forwarded-for") })
 Behind Cloudflare, where Cloudflare sets `cf-connecting-ip`, forwarding it as it is also
 works: `headers: { also: ["cf-connecting-ip"] }` with `trustedProxy: ClientIP.cloudflare`.
 
-`relay(request)` without a `path` forwards the request's own pathname. One that starts with
-`//` (or `/\`) would resolve to another host, with the caller's cookie and authorization
+`relay(request)` without a `path` forwards the request's own pathname and query. One that starts
+with `//` (or `/\`) would resolve to another host, with the caller's cookie and authorization
 attached, so the relay answers it `400` without a call.
+
+No call follows a redirect. `relay` hands a `3xx` back as it was sent, `Location` and
+`Set-Cookie` included, so the browser navigates and keeps its cookie; `read` and `readApiKey`
+fail with `RemoteSessionError` on one. Following it on the server would send the forwarded
+headers (an API key, `origin`) to wherever it points and serve that page from the app's origin.
 
 ### CSRF across a server-to-server hop
 
