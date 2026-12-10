@@ -562,9 +562,9 @@ const make = (
           return yield* refuse(approver, request, explain(Option.some(request), now, approver));
         }
         yield* decide(request, approveAction);
-        const current = yield* CurrentAuthentication;
+        const asserted = yield* CurrentAuthentication;
         const session = yield* sessionInContext;
-        const proof = Option.orElse(current, () => Option.flatMap(session, holderAuthentication));
+        const proof = Option.orElse(asserted, () => Option.flatMap(session, holderAuthentication));
         const approved = yield* store.addApproval(
           id,
           {
