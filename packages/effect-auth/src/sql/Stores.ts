@@ -293,13 +293,51 @@ export const makeSessionStore: Effect.Effect<
   never,
   SqlClient.SqlClient
 > = SqlClient.SqlClient.useSync((sql) => {
+  const tx = makeTx(sql);
+  const insert = (label: string, session: Auth.Types.Session) =>
+    asVoid(
+      label,
+      sql`INSERT INTO auth_sessions (id, user_id, expires_at, created_at, last_activity_at, attributes)
+          VALUES (${session.id}, ${session.userId}, ${dateToMs(session.expiresAt)}, ${dateToMs(session.createdAt)}, ${dateToMs(session.lastActivityAt)}, ${encodeAttributes(session.attributes)})`,
+    );
+  const listByUserId = (label: string, userId: string) =>
+    allRows(label, sql<SessionRow>`SELECT * FROM auth_sessions WHERE user_id = ${userId}`).pipe(
+      Effect.flatMap((rows) =>
+        Effect.forEach(rows, (row) => rowToSession(row, label), { concurrency: 1 }),
+      ),
+    );
   return {
-    create: (session) =>
-      asVoid(
-        "session.create",
-        sql`INSERT INTO auth_sessions (id, user_id, expires_at, created_at, last_activity_at, attributes)
-            VALUES (${session.id}, ${session.userId}, ${dateToMs(session.expiresAt)}, ${dateToMs(session.createdAt)}, ${dateToMs(session.lastActivityAt)}, ${encodeAttributes(session.attributes)})`,
-      ).pipe(Effect.as(session)),
+    create: (session) => insert("session.create", session).pipe(Effect.as(session)),
+    // The no-op write on the user's row comes first: on PostgreSQL it takes
+    // the row's lock and on SQLite the database's write lock, so a second
+    // sign-in for the user waits here and then reads the first one's session.
+    // A user held in another store takes no lock. D1's batches are not
+    // atomic across the read, so the D1 package leaves this method out.
+    createWithinLimit: (session, limit) =>
+      tx(
+        "session.createWithinLimit",
+        Effect.gen(function* () {
+          yield* asVoid(
+            "session.createWithinLimit.lock",
+            sql`UPDATE auth_users SET updated_at = updated_at WHERE id = ${session.userId}`,
+          );
+          const held = yield* listByUserId("session.createWithinLimit.list", session.userId);
+          const outcome = Auth.SessionStore.planSessionLimit(held, limit);
+          if (Option.isSome(outcome)) {
+            yield* Effect.forEach(
+              outcome.value,
+              (evicted) =>
+                asVoid(
+                  "session.createWithinLimit.evict",
+                  sql`DELETE FROM auth_sessions WHERE id = ${evicted.id}`,
+                ),
+              { concurrency: 1, discard: true },
+            );
+            yield* insert("session.createWithinLimit.insert", session);
+          }
+          return outcome;
+        }),
+      ),
     get: (sessionId) =>
       firstRow(
         "session.get",
@@ -321,17 +359,7 @@ export const makeSessionStore: Effect.Effect<
       asVoid("session.delete", sql`DELETE FROM auth_sessions WHERE id = ${sessionId}`),
     deleteByUserId: (userId) =>
       asVoid("session.deleteByUserId", sql`DELETE FROM auth_sessions WHERE user_id = ${userId}`),
-    listByUserId: (userId) =>
-      allRows(
-        "session.listByUserId",
-        sql<SessionRow>`SELECT * FROM auth_sessions WHERE user_id = ${userId}`,
-      ).pipe(
-        Effect.flatMap((rows) =>
-          Effect.forEach(rows, (row) => rowToSession(row, "session.listByUserId"), {
-            concurrency: 1,
-          }),
-        ),
-      ),
+    listByUserId: (userId) => listByUserId("session.listByUserId", userId),
   } satisfies typeof Auth.SessionStore.SessionStore.Service;
 });
 

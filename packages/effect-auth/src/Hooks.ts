@@ -71,6 +71,7 @@ export type HookError =
   | Errors.RateLimitError
   | Errors.AccountLockedError
   | Errors.UserBannedError
+  | Errors.SessionLimitError
   | Errors.PhishingResistantRequiredError
   | Errors.CaptchaError
   | Errors.PwnedPasswordError
@@ -523,6 +524,22 @@ export interface DeliveryFailure {
 }
 
 /**
+ * Named arguments for the `afterSessionEvicted` hook: `SessionService`
+ * signed a session out to keep its user under
+ * `SessionConfig.maxSessionsPerUser`. The session is named by its stored id.
+ *
+ * @since 0.13.0
+ */
+export interface SessionEvictionEvent {
+  readonly userId: string;
+  /** The evicted session's stored id (the token's digest). */
+  readonly sessionId: string;
+  /** The stored id of the session whose creation evicted it. */
+  readonly replacedBy: string;
+  readonly reason: "session-limit";
+}
+
+/**
  * Named arguments for the `afterImpersonationStart` and
  * `afterImpersonationStop` hooks: an administrator began or ended acting as
  * a user (`AdminService.impersonateUser` / `stopImpersonating`). The session
@@ -807,6 +824,7 @@ const makeNoopHooks = (): typeof Hooks.Service => ({
   afterDeliveryFailure: identity,
   afterImpersonationStart: identity,
   afterImpersonationStop: identity,
+  afterSessionEvicted: identity,
   afterMultiFactorChange: identity,
   afterSecondFactorFailure: identity,
 });
@@ -960,6 +978,15 @@ export class Hooks extends Context.Service<
      * fire it.
      */
     readonly afterImpersonationStop: Tap<ImpersonationEvent>;
+    /**
+     * `SessionService` signed a session out to keep its user under
+     * `maxSessionsPerUser`; see {@link SessionEvictionEvent}. Fired after the
+     * delete, through {@link notifyAfter}, so its failure is logged and never
+     * fails the sign-in. `AuditPlugin` logs it.
+     *
+     * @since 0.13.0
+     */
+    readonly afterSessionEvicted: Tap<SessionEvictionEvent>;
     /**
      * A second factor was added, removed or regenerated; see
      * {@link MultiFactorChangeEvent}. `SecurityNoticePlugin` tells the user.
@@ -1254,6 +1281,12 @@ const wrapHooks = (
       "afterImpersonationStop",
       inner.afterImpersonationStop,
       impls.afterImpersonationStop,
+      isolateTaps,
+    ),
+    afterSessionEvicted: wrapHook(
+      "afterSessionEvicted",
+      inner.afterSessionEvicted,
+      impls.afterSessionEvicted,
       isolateTaps,
     ),
     afterMultiFactorChange: wrapHook(

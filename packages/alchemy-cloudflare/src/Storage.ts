@@ -1,19 +1,26 @@
 /**
  * Wiring: the bound D1 client, through {@link D1Client.layer}, to a `SqlClient`
  * and every `@thomasfosterau/effect-auth/sql` store. There are no D1-specific
- * stores.
+ * stores, but the `SessionStore` is offered without `createWithinLimit`.
  */
 
 import type { QueryDatabaseClient } from "@alchemy.run/cloudflare/D1/QueryDatabase";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Struct from "effect/Struct";
 import * as Sql from "@thomasfosterau/effect-auth/sql";
-import type * as Auth from "@thomasfosterau/effect-auth";
+import * as Auth from "@thomasfosterau/effect-auth";
 import * as D1Client from "./D1Client.ts";
 
 /** Every effect-auth store `@thomasfosterau/effect-auth/sql` implements. */
 export type AuthStores = Layer.Success<typeof Sql.layer>;
+
+/** The `SessionStore` without the optional method a D1 batch cannot keep atomic. */
+const withoutSessionCap = Layer.effect(
+  Auth.SessionStore.SessionStore,
+  Effect.map(Auth.SessionStore.SessionStore, Struct.omit(["createWithinLimit"])),
+);
 
 /**
  * Every effect-auth store, backed by the D1 database that
@@ -23,6 +30,11 @@ export type AuthStores = Layer.Success<typeof Sql.layer>;
  * OAuth, WebAuthn, MagicLink, EmailOTP, MultiFactor, ...) has persistence. It
  * needs the `RuntimeContext` of the Worker or Durable Object event it is built
  * in, which Alchemy provides to every handler.
+ *
+ * The `SessionStore` has no `createWithinLimit`: a D1 batch is atomic only
+ * between reads, so it cannot decide and write a per-user session cap in one
+ * step. `SessionConfig.maxSessionsPerUser` is therefore refused at build
+ * (`SessionConfigError`) over this layer.
  *
  * @example
  * ```ts
@@ -36,7 +48,9 @@ export type AuthStores = Layer.Success<typeof Sql.layer>;
 export const layer = (
   database: QueryDatabaseClient,
 ): Layer.Layer<AuthStores, never, RuntimeContext> =>
-  Sql.layer.pipe(Layer.provide(D1Client.layer({ db: database })));
+  ((stores) => Layer.merge(stores, withoutSessionCap.pipe(Layer.provide(stores))))(
+    Sql.layer.pipe(Layer.provide(D1Client.layer({ db: database }))),
+  );
 
 /**
  * Apply the effect-auth schema to a D1 database.

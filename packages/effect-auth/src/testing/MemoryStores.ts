@@ -78,7 +78,7 @@ import {
   OidcTokenStore,
 } from "../OidcProvider.ts";
 import { type PhoneOtpPurpose, type PhoneOtpRecord, PhoneOtpStore } from "../PhoneOtp.ts";
-import { SessionStore } from "../SessionStore.ts";
+import { planSessionLimit, SessionStore } from "../SessionStore.ts";
 import { AccountActivityStore, type IdleAccount } from "../AccountActivityStore.ts";
 import { TrustedDeviceStore, type TrustedDeviceRecord } from "../TrustedDevice.ts";
 import type * as Types from "../Types.ts";
@@ -275,6 +275,21 @@ export const memorySessionStore = (
 ): typeof SessionStore.Service => ({
   create: (session) =>
     Effect.sync(() => (MutableHashMap.set(sessions, session.id, session), session)),
+  // One synchronous step, so no other fiber reads the user's sessions between
+  // the decision and the write.
+  createWithinLimit: (session, limit) =>
+    Effect.sync(() => {
+      const held = Arr.filter(
+        Arr.fromIterable(MutableHashMap.values(sessions)),
+        (stored) => stored.userId === session.userId,
+      );
+      const outcome = planSessionLimit(held, limit);
+      if (Option.isSome(outcome)) {
+        Arr.forEach(outcome.value, (evicted) => MutableHashMap.remove(sessions, evicted.id));
+        MutableHashMap.set(sessions, session.id, session);
+      }
+      return outcome;
+    }),
   get: (sessionId) => Effect.sync(() => MutableHashMap.get(sessions, sessionId)),
   // Never creates: a session deleted since the caller read it stays deleted.
   update: (session) =>

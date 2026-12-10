@@ -22,7 +22,7 @@ import { CurrentClientRequest, summarizer } from "./ClientContext.ts";
 import { PresentedDpopKey, requirePresentedKey } from "./SessionBinding.ts";
 import { requireBoundCookie } from "./DeviceBoundSession.ts";
 import * as Errors from "./Errors.ts";
-import { Hooks, type HookError } from "./Hooks.ts";
+import { Hooks, type HookError, notifyAfter } from "./Hooks.ts";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
 import { storedDigest, tokenDigests, tokenHasher } from "./TokenHash.ts";
 import { randomBase64UrlToken } from "./RandomToken.ts";
@@ -54,6 +54,34 @@ const sessionConfigProblem = (
   }
   return undefined;
 };
+
+/** The first problem with `maxSessionsPerUser`, or `undefined` when it is sound. */
+const sessionLimitProblem = (
+  limit: Types.SessionConfig["maxSessionsPerUser"],
+  store: typeof SessionStore.Service,
+): string | undefined => {
+  if (limit === undefined) return undefined;
+  if (!(Number.isSafeInteger(limit.max) && limit.max > 0)) {
+    return `maxSessionsPerUser.max must be a positive integer (got ${String(limit.max)})`;
+  }
+  return store.createWithinLimit === undefined
+    ? "maxSessionsPerUser needs a SessionStore that implements createWithinLimit"
+    : undefined;
+};
+
+/** The pool a session counts in under `maxSessionsPerUser`. */
+type SessionPool = "interactive" | "machine" | "impersonation";
+
+const poolOf = (attributes: Types.Attributes): SessionPool =>
+  P.isString(attributes[IMPERSONATED_BY_ATTRIBUTE])
+    ? "impersonation"
+    : attributes[CREDENTIAL_CLASS_ATTRIBUTE] === "machine"
+      ? "machine"
+      : "interactive";
+
+/** Whether `limit` caps `pool`: the interactive pool always, the others when set to `"capped"`. */
+const isCapped = (limit: Types.SessionLimitConfig, pool: SessionPool): boolean =>
+  pool === "interactive" || (limit[pool] ?? "exempt") === "capped";
 
 /** A period in milliseconds that can bound a session: finite and above zero. */
 const isPositivePeriod = (millis: number): boolean => Number.isFinite(millis) && millis > 0;
@@ -118,6 +146,10 @@ export const make = (
       return yield* Effect.die(new Errors.SessionConfigError({ message: problem }));
     }
     const sessionStore = yield* SessionStore;
+    const limitProblem = sessionLimitProblem(config.maxSessionsPerUser, sessionStore);
+    if (limitProblem !== undefined) {
+      return yield* Effect.die(new Errors.SessionConfigError({ message: limitProblem }));
+    }
     const hashToken = yield* tokenHasher;
     const candidateDigests = yield* tokenDigests;
     const userStore = yield* UserStore;
@@ -127,6 +159,46 @@ export const make = (
     const summarizeClient = yield* summarizer;
 
     const generateSessionId = (): Effect.Effect<string> => randomBase64UrlToken(crypto);
+
+    /**
+     * Store `session`, holding its user to `maxSessionsPerUser`: in one store
+     * step, so concurrent sign-ins cannot both slip under the cap. Each
+     * session it evicts is reported to `afterSessionEvicted`.
+     */
+    const storeWithinLimit = (
+      session: Types.Session,
+    ): Effect.Effect<void, Errors.AuthError | Errors.SessionLimitError> => {
+      const limit = config.maxSessionsPerUser;
+      const pool = poolOf(session.attributes);
+      const createWithinLimit = sessionStore.createWithinLimit;
+      if (limit === undefined || createWithinLimit === undefined || !isCapped(limit, pool)) {
+        return Effect.asVoid(sessionStore.create(session));
+      }
+      return Effect.gen(function* () {
+        const outcome = yield* createWithinLimit(session, {
+          max: limit.max,
+          policy: limit.policy ?? "evictOldest",
+          counts: (held) => poolOf(held.attributes) === pool,
+          now: session.createdAt,
+        });
+        if (Option.isNone(outcome)) {
+          return yield* new Errors.SessionLimitError({
+            message: "You are signed in on too many devices; sign out of one to continue",
+          });
+        }
+        return yield* Effect.forEach(
+          outcome.value,
+          (evicted) =>
+            notifyAfter(hooks.afterSessionEvicted, {
+              userId: session.userId,
+              sessionId: evicted.id,
+              replacedBy: session.id,
+              reason: "session-limit",
+            }),
+          { concurrency: 1, discard: true },
+        );
+      });
+    };
 
     return {
       createSession: Effect.fn("SessionService.createSession")(
@@ -184,7 +256,7 @@ export const make = (
               attributes,
             };
 
-            yield* sessionStore.create(session);
+            yield* storeWithinLimit(session);
             // The idle-account sweep reads the last sign-in; a failed write
             // must not fail the sign-in it records.
             if (signIn && Option.isSome(activity)) {
