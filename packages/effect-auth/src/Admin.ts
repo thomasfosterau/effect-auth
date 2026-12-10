@@ -28,6 +28,7 @@ import { SessionService } from "./SessionService.ts";
 import * as Types from "./Types.ts";
 import { BAN_ATTRIBUTES, UserServiceStore, userOrNotFound } from "./User.ts";
 import { revokeStandingAccess } from "./Eviction.ts";
+import { MultiFactorStore } from "./multifactor/MultiFactor.ts";
 import { purgeUser, userPurgeStores } from "./UserPurge.ts";
 import { isBanned } from "./UserStanding.ts";
 import { normalizeEmail, normalizePhoneNumber, normalizeUsername } from "./Normalize.ts";
@@ -46,6 +47,13 @@ export class AdminError extends Schema.TaggedError<AdminError, { readonly brand:
   "AdminError",
   {
     message: Schema.String,
+    /**
+     * `SECOND_FACTOR_REQUIRED` when the actor is an administrator by role or
+     * id but {@link AdminConfig.requireSecondFactor} holds and they have no
+     * verified second factor: the app can answer it with an enrolment prompt.
+     * Absent for every other refusal.
+     */
+    code: Schema.optionalKey(Schema.Literal(Errors.ErrorCode.SECOND_FACTOR_REQUIRED)),
     cause: Schema.optionalKey(Schema.Unknown),
   },
 ) {}
@@ -194,6 +202,21 @@ export interface AdminConfig {
    * `AdminError`. A failure fails `createUser` before anything is written.
    */
   readonly normalizePhoneNumber?: (raw: string) => Effect.Effect<string, Errors.AuthError>;
+  /**
+   * Treat an administrator with no verified second factor as a non-admin
+   * (default `false`). Every method then refuses them with an `AdminError`
+   * whose `code` is `SECOND_FACTOR_REQUIRED`, and so does every platform-admin
+   * HTTP gate. What counts as a factor is {@link hasSecondFactor}.
+   */
+  readonly requireSecondFactor?: boolean;
+  /**
+   * Whether `user` holds a verified second factor, for
+   * {@link requireSecondFactor}. Default: a verified TOTP enrolment in the
+   * `MultiFactorStore`, which the service then requires (the layer dies with
+   * `AdminError` without one). Pass this to count another factor, such as a
+   * passkey or the OTP second factor.
+   */
+  readonly hasSecondFactor?: (user: Types.User) => Effect.Effect<boolean, Errors.AuthError>;
 }
 
 const DEFAULT_MAX_LIST_LIMIT = 100;
@@ -243,6 +266,14 @@ export class AdminService extends Context.Service<
      * governs them alike.
      */
     readonly isAdmin: (user: Types.User) => boolean;
+
+    /**
+     * Succeed when `user` may act as an administrator: {@link isAdmin}, and,
+     * under {@link AdminConfig.requireSecondFactor}, a verified second factor
+     * (else `AdminError` with `code: "SECOND_FACTOR_REQUIRED"`). Every other
+     * method gates on it, and so do the HTTP tier's platform-admin endpoints.
+     */
+    readonly requireAdmin: (user: Types.User) => Effect.Effect<void, AdminError | Errors.AuthError>;
 
     /**
      * List users with pagination and optional email search.
@@ -392,6 +423,34 @@ export class AdminService extends Context.Service<
 /**
  * Create an admin service
  */
+/**
+ * The second-factor check {@link AdminConfig.requireSecondFactor} asks for, or
+ * `None` when it is off. Without `hasSecondFactor` it reads a verified TOTP
+ * enrolment from the `MultiFactorStore`, and dies without one: a requirement
+ * nothing can satisfy would lock every administrator out.
+ */
+const secondFactorCheck = (config: AdminConfig) =>
+  Effect.gen(function* () {
+    if (config.requireSecondFactor !== true) return Option.none();
+    if (config.hasSecondFactor !== undefined) return Option.some(config.hasSecondFactor);
+    const store = yield* Effect.serviceOption(MultiFactorStore);
+    if (Option.isNone(store)) {
+      return yield* Effect.die(
+        new AdminError({
+          message:
+            "AdminConfig.requireSecondFactor needs a MultiFactorStore or AdminConfig.hasSecondFactor",
+        }),
+      );
+    }
+    const multiFactor = store.value;
+    return Option.some((user: Types.User) =>
+      Effect.map(
+        multiFactor.get(user.id),
+        Option.exists((record) => record.verified),
+      ),
+    );
+  });
+
 export const make = (
   config: AdminConfig = {},
 ): Effect.Effect<
@@ -419,11 +478,21 @@ export const make = (
       );
     }
 
-    /** Fail with AdminError unless the actor is an administrator. */
-    const requireAdmin = (actor: Types.User): Effect.Effect<void, AdminError> =>
-      isAdmin(actor, config)
-        ? Effect.void
-        : Effect.fail(new AdminError({ message: "Forbidden: administrator privileges required" }));
+    const hasSecondFactor = yield* secondFactorCheck(config);
+
+    /** Fail with AdminError unless the actor may act as an administrator. */
+    const requireAdmin = Effect.fn("AdminService.requireAdmin")(function* (actor: Types.User) {
+      if (!isAdmin(actor, config)) {
+        return yield* new AdminError({ message: "Forbidden: administrator privileges required" });
+      }
+      const enrolled = Option.isNone(hasSecondFactor) || (yield* hasSecondFactor.value(actor));
+      return enrolled
+        ? undefined
+        : yield* new AdminError({
+            message: "Enrol a second factor to use administrator privileges",
+            code: Errors.ErrorCode.SECOND_FACTOR_REQUIRED,
+          });
+    });
 
     const requireRole = (role: string): Effect.Effect<void, AdminError> =>
       config?.roles === undefined || config.roles.isRung(role)
@@ -474,6 +543,8 @@ export const make = (
 
     return {
       isAdmin: (user) => isAdmin(user, config),
+
+      requireAdmin,
 
       listUsers: Effect.fn("AdminService.listUsers")(function* (
         actor: Types.User,
