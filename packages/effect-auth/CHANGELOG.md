@@ -1,5 +1,14 @@
 # @thomasfosterau/effect-auth
 
+## 0.12.0
+
+### Minor Changes
+
+- 57fa0fd: A device session may now create an API key when its device grant carries the new `API_KEY_CREATE_SCOPE` (`"api-keys:create"`), so a CLI can sign in through the device grant and trade its session for a key. The client must be registered for the scope and the user sees it before approving. Updating a key still takes an interactive session, and every other machine session is still refused. `mayCreateApiKey(session)` reads the grant.
+- 36735ea: Add a Drizzle `DeviceAuthorizationStore`, so the RFC 8628 device grant runs on PostgreSQL, SQLite or MySQL. Each dialect gains a `deviceAuthorizations` table (`effect_auth_device_authorizations`, in `migrationStatements` too), and `defineDeviceAuthorizationTable` maps the store onto an application's own table. `settle` and `claimApproval` stay atomic without `RETURNING`: a read, then one conditional write whose affected-row count decides.
+  
+  The core's `./testing` adds `deviceAuthorizationStoreConformance`, which checks that concurrent decisions land once, that a poll never undoes a decision, and that an approved request is claimed by exactly one caller.
+
 ## 0.11.0
 
 ### Minor Changes

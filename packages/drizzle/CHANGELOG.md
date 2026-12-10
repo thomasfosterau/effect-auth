@@ -1,5 +1,19 @@
 # @thomasfosterau/effect-auth-drizzle
 
+## 0.9.0
+
+### Minor Changes
+
+- 36735ea: Add a Drizzle `DeviceAuthorizationStore`, so the RFC 8628 device grant runs on PostgreSQL, SQLite or MySQL. Each dialect gains a `deviceAuthorizations` table (`effect_auth_device_authorizations`, in `migrationStatements` too), and `defineDeviceAuthorizationTable` maps the store onto an application's own table. `settle` and `claimApproval` stay atomic without `RETURNING`: a read, then one conditional write whose affected-row count decides.
+  
+  The core's `./testing` adds `deviceAuthorizationStoreConformance`, which checks that concurrent decisions land once, that a poll never undoes a decision, and that an approved request is claimed by exactly one caller.
+
+### Patch Changes
+
+- Updated dependencies [57fa0fd]
+- Updated dependencies [36735ea]
+  - @thomasfosterau/effect-auth@0.12.0
+
 ## 0.8.0
 
 ### Minor Changes
