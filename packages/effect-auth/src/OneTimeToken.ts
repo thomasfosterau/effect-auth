@@ -23,56 +23,9 @@ import type * as Types from "./Types.ts";
 import { UserStore } from "./UserStore.ts";
 import { definedKeys } from "./DefinedKeys.ts";
 import { lifetime } from "./Lifetime.ts";
+import { type OneTimeTokenRecord, OneTimeTokenStore } from "./OneTimeTokenStore.ts";
 
-// ---------------------------------------------------------------------------
-// Store record
-// ---------------------------------------------------------------------------
-
-/**
- * A persisted one-time-token record.
- * The `token` field holds the SHA-256 hex digest — the raw token is never
- * stored.
- */
-export interface OneTimeTokenRecord {
-  readonly token: string;
-  readonly subject: string;
-  readonly metadata?: Types.JsonObject;
-  readonly createdAt: number;
-  readonly expiresAt: number;
-}
-
-// ---------------------------------------------------------------------------
-// Store shape + Context tag
-// ---------------------------------------------------------------------------
-
-/**
- * Bring-your-own store for one-time tokens.
- *
- * Provide via `Layer.succeed(OneTimeTokenStore)(impl)`.
- */
-export class OneTimeTokenStore extends Context.Service<
-  OneTimeTokenStore,
-  {
-    readonly create: (
-      record: OneTimeTokenRecord,
-    ) => Effect.Effect<OneTimeTokenRecord, Errors.AuthError>;
-    readonly get: (
-      token: string,
-    ) => Effect.Effect<Option.Option<OneTimeTokenRecord>, Errors.AuthError>;
-    /**
-     * Atomically take the record for `token`: delete it and return it, or
-     * return `None` when there is none. Of two concurrent callers
-     * passing the same token, at most one receives the record; the other
-     * gets `None`. Must be one indivisible operation (`DELETE … RETURNING`,
-     * Redis `GETDEL`, a conditional delete checked by its affected-row
-     * count), never a `get` then a `delete`.
-     */
-    readonly consume: (
-      token: string,
-    ) => Effect.Effect<Option.Option<OneTimeTokenRecord>, Errors.AuthError>;
-    readonly delete: (token: string) => Effect.Effect<void, Errors.AuthError>;
-  }
->()("@effect-auth/OneTimeTokenStore") {}
+export { type OneTimeTokenRecord, OneTimeTokenStore } from "./OneTimeTokenStore.ts";
 
 // ---------------------------------------------------------------------------
 // Config
@@ -262,6 +215,10 @@ export const make = (
  *         return record
  *       }),
  *     delete: (token) => Effect.sync(() => void tokens.delete(token)),
+ *     deleteByUserId: (userId) =>
+ *       Effect.sync(() => {
+ *         for (const [token, record] of tokens) if (record.subject === userId) tokens.delete(token)
+ *       }),
  *   }),
  *   Layer.succeed(SessionStore, {
  *     create: (session) => Effect.sync(() => (sessions.set(session.id, session), session)),

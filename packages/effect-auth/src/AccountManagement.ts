@@ -32,36 +32,13 @@ import * as Identifier from "./Identifier.ts";
 import { definedKeys } from "./DefinedKeys.ts";
 import { lifetime } from "./Lifetime.ts";
 
-/** Which flow a pending token belongs to. */
-export type AccountTokenPurpose = "change-email" | "delete-account";
+import { AccountManagementStore } from "./AccountManagementStore.ts";
 
-/**
- * A pending, single-use account-management token. `newEmail` is only present
- * for `change-email` tokens.
- */
-export interface AccountToken {
-  /** The token's SHA-256 digest, the store key; the raw token is only emailed. */
-  readonly token: string;
-  readonly userId: string;
-  readonly purpose: AccountTokenPurpose;
-  readonly newEmail?: string;
-  readonly createdAt: number;
-  readonly expiresAt: number;
-}
-
-/**
- * Persistence for pending account-management tokens. Implement over your
- * database; keys are the opaque token strings.
- */
-export class AccountManagementStore extends Context.Service<
+export {
+  type AccountToken,
+  type AccountTokenPurpose,
   AccountManagementStore,
-  {
-    readonly create: (token: AccountToken) => Effect.Effect<AccountToken, Errors.AuthError>;
-    readonly get: (token: string) => Effect.Effect<Option.Option<AccountToken>, Errors.AuthError>;
-    readonly delete: (token: string) => Effect.Effect<void, Errors.AuthError>;
-    readonly deleteByUserId: (userId: string) => Effect.Effect<void, Errors.AuthError>;
-  }
->()("@effect-auth/AccountManagementStore") {}
+} from "./AccountManagementStore.ts";
 
 /** Raised when a confirm token is missing, expired, or of the wrong purpose. */
 export class AccountTokenError extends Schema.TaggedError<
@@ -328,7 +305,6 @@ const make = (
       : undefined;
     const purgeServices = {
       ...(yield* userPurgeStores),
-      accountTokens: store,
       identifiers: Option.some(identifiers),
       revokeSessions: sessions.invalidateUserSessions,
       deleteUser: users.delete,
@@ -697,7 +673,6 @@ export const accountDeletionLayer: Layer.Layer<
     const sessions = yield* SessionService;
     const purgeServices = definedKeys({
       ...(yield* userPurgeStores),
-      accountTokens: Option.getOrUndefined(yield* Effect.serviceOption(AccountManagementStore)),
       identifiers: Option.some(yield* Identifier.IdentifierStore),
       revokeSessions: sessions.invalidateUserSessions,
       deleteUser: users.delete,

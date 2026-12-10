@@ -49,6 +49,13 @@ const oneTimeTokenStore = {
     Effect.sync(() => {
       MutableHashMap.remove(oneTimeTokens, token);
     }),
+
+  deleteByUserId: (userId: string) =>
+    Effect.sync(() => {
+      MutableHashMap.forEach(oneTimeTokens, (record, token) => {
+        if (record.subject === userId) MutableHashMap.remove(oneTimeTokens, token);
+      });
+    }),
 };
 
 const makeTestContext = () =>

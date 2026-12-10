@@ -12,8 +12,6 @@ import * as Layer from "effect/Layer";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as MutableHashSet from "effect/MutableHashSet";
 import { amortizedPrune } from "./AmortizedPrune.ts";
-import * as Option from "effect/Option";
-import { AccountManagementStore } from "./AccountManagement.ts";
 import * as Errors from "./Errors.ts";
 import type * as Types from "./Types.ts";
 import { IdentifierStore } from "./Identifier.ts";
@@ -115,7 +113,6 @@ const make = (
     const sessionManager = yield* SessionService;
     const purgeServices = definedKeys({
       ...(yield* userPurgeStores),
-      accountTokens: Option.getOrUndefined(yield* Effect.serviceOption(AccountManagementStore)),
       identifiers: yield* Effect.serviceOption(IdentifierStore),
       revokeSessions: sessionManager.invalidateUserSessions,
       deleteUser: store.deleteUser,

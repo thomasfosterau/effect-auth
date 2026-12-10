@@ -1,7 +1,11 @@
 import { sha256Hex } from "../testing/Sha256.ts";
 import { describe, it, expect, beforeEach, assert } from "vite-plus/test";
 import { type RateLimitEntry, RateLimitStore } from "../RateLimit.ts";
-import { memoryRateLimitStore } from "../testing/MemoryStores.ts";
+import { memoryDeviceAuthorizationStore, memoryRateLimitStore } from "../testing/MemoryStores.ts";
+import {
+  type DeviceAuthorizationRecord,
+  DeviceAuthorizationStore,
+} from "../DeviceAuthorization.ts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -187,6 +191,61 @@ const makeTestContext = async (
     memoryRateLimitStore(rateLimits),
   );
 };
+
+const seedReset = (userId: string, email: string, raw: string) => {
+  const now = DateTime.toEpochMillis(DateTime.nowUnsafe());
+  MutableHashMap.set(resetTokens, sha256Hex(raw), {
+    token: sha256Hex(raw),
+    userId,
+    email,
+    createdAt: now,
+    expiresAt: now + 60_000,
+  });
+};
+const seedUser = (id: string): User => {
+  const user: User = {
+    id,
+    createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+    updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+    attributes: {},
+  };
+  MutableHashMap.set(users, user.id, user);
+  return user;
+};
+/** A device grant the squatter approved and has not polled yet. */
+const approvedGrant = (userId: string): DeviceAuthorizationRecord => {
+  const now = DateTime.toEpochMillis(DateTime.nowUnsafe());
+  return {
+    deviceCode: sha256Hex(`device-${userId}`),
+    userCode: sha256Hex(`user-code-${userId}`),
+    clientId: "cli",
+    scopes: [],
+    status: "approved",
+    userId,
+    createdAt: now,
+    expiresAt: now + 60_000,
+    lastPolledAt: now,
+    interval: 5,
+  };
+};
+/** Redeem `raw` with `grants` as the device-grant store. */
+const redeem = async (
+  raw: string,
+  grants: MutableHashMap.MutableHashMap<string, DeviceAuthorizationRecord>,
+) =>
+  Effect.runPromise(
+    Effect.provide(
+      Effect.gen(function* () {
+        const service = yield* PasswordReset.make({ sendResetPassword: () => Effect.void });
+        return yield* Effect.result(service.resetPassword(raw, "victim-new-password"));
+      }),
+      Context.add(
+        await makeTestContext(),
+        DeviceAuthorizationStore,
+        memoryDeviceAuthorizationStore(grants),
+      ),
+    ).pipe(Effect.provide(TestHooks)),
+  );
 
 describe("PasswordResetService", () => {
   beforeEach(() => {
@@ -480,7 +539,7 @@ describe("PasswordResetService", () => {
     };
 
     MutableHashMap.set(users, user.id, user);
-    seedEmailIdentifier(user.id, "session-keep@example.com", false);
+    seedEmailIdentifier(user.id, "session-keep@example.com", true);
     MutableHashMap.set(passwordHashes, user.id, oldHash.hash);
 
     const resetToken: PasswordResetToken = {
@@ -553,5 +612,49 @@ describe("PasswordResetService", () => {
     expect(result._tag).toBe("Failure");
     assert(Result.isFailure(result));
     expect(result.failure._tag).toBe("PasswordResetError");
+  });
+
+  describe("the link proves the address it was sent to", () => {
+    it("is the first proof of an unverified address: the squatter's grants go and the address is verified", async () => {
+      const squat = seedUser("user-reset-squat");
+      const identifier = seedEmailIdentifier(squat.id, "squatted@example.com", false);
+      seedReset(squat.id, "squatted@example.com", "token-squat");
+      const grant = approvedGrant(squat.id);
+      const grants = MutableHashMap.make([grant.deviceCode, grant]);
+
+      const result = await redeem("token-squat", grants);
+
+      assert(Result.isSuccess(result));
+      expect(MutableHashMap.size(grants)).toBe(0);
+      const proven = Option.getOrUndefined(MutableHashMap.get(identifierRecords, identifier.id));
+      expect(proven?.verified).toBe(true);
+    });
+
+    it("leaves a verified address's account alone beyond the reset itself", async () => {
+      const owner = seedUser("user-reset-owner");
+      seedEmailIdentifier(owner.id, "owned@example.com", true);
+      seedReset(owner.id, "owned@example.com", "token-owned");
+      const grant = approvedGrant(owner.id);
+      const grants = MutableHashMap.make([grant.deviceCode, grant]);
+
+      const result = await redeem("token-owned", grants);
+
+      assert(Result.isSuccess(result));
+      expect(MutableHashMap.size(grants)).toBe(1);
+    });
+
+    it("refuses a link once the account no longer holds the address", async () => {
+      const moved = seedUser("user-reset-moved");
+      seedEmailIdentifier(moved.id, "new-address@example.com", true);
+      seedReset(moved.id, "old-address@example.com", "token-moved");
+      const before = Option.getOrUndefined(MutableHashMap.get(passwordHashes, moved.id));
+
+      const result = await redeem("token-moved", MutableHashMap.empty());
+
+      assert(Result.isFailure(result));
+      expect(result.failure._tag).toBe("PasswordResetError");
+      expect(Option.getOrUndefined(MutableHashMap.get(passwordHashes, moved.id))).toBe(before);
+      expect(MutableHashMap.has(resetTokens, sha256Hex("token-moved"))).toBe(false);
+    });
   });
 });
