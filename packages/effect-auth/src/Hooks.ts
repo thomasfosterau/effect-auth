@@ -73,7 +73,8 @@ export type HookError =
   | Errors.UserBannedError
   | Errors.CaptchaError
   | Errors.PwnedPasswordError
-  | Errors.ConfusableEmailError;
+  | Errors.ConfusableEmailError
+  | Errors.SessionLocationChangedError;
 
 /**
  * A reference to a session, used by the sign-out and validation hooks

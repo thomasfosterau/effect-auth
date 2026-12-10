@@ -478,6 +478,35 @@ export const rateLimitAddressKey = (
   return `${text}/${ipv6PrefixLength}`;
 };
 
+/**
+ * The coarse network an address belongs to: its /24 for IPv4, its /64 for
+ * IPv6, as `network/length`. `None` for anything that is not an IP literal.
+ * What a session records, keyed, instead of the address itself.
+ *
+ * @example
+ * ```ts
+ * import assert from "node:assert/strict"
+ * import * as Option from "effect/Option"
+ * import { networkPrefix } from "@thomasfosterau/effect-auth/ClientIP"
+ *
+ * assert.deepEqual(networkPrefix("203.0.113.7"), Option.some("203.0.113.0/24"))
+ * assert.deepEqual(networkPrefix("2001:db8:1:1::d"), Option.some("2001:db8:1:1::/64"))
+ * assert.deepEqual(networkPrefix("not an address"), Option.none())
+ * ```
+ *
+ * @since 0.13.0
+ */
+export const networkPrefix = (ip: string): Option.Option<string> => {
+  const address = normalizeIp(ip);
+  if (isIPv4Re.test(address)) {
+    const value = ipv4ToUint32(address);
+    if (value === undefined) return Option.none();
+    return Option.some(`${value >>> 24}.${(value >>> 16) & 255}.${(value >>> 8) & 255}.0/24`);
+  }
+  if (!address.includes(":") || ipv6ToBigInt(address) === undefined) return Option.none();
+  return Option.some(rateLimitAddressKey(address, DEFAULT_IPV6_RATE_LIMIT_PREFIX));
+};
+
 // ---------------------------------------------------------------------------
 // Public: IP resolution
 // ---------------------------------------------------------------------------

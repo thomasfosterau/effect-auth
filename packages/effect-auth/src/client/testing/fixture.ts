@@ -97,6 +97,10 @@ export interface ServerFixtureOptions {
   readonly cookie?: Http.CookieConfig;
   /** The `RateLimitStore` every limiter in the fixture runs on; default in-memory. */
   readonly rateLimitStore?: typeof Auth.RateLimit.RateLimitStore.Service;
+  /** The services' `Hooks`, such as a plugin stack; default `Hooks.Default`. */
+  readonly hooks?: Layer.Layer<Auth.Hooks.Hooks>;
+  /** Where a request's country comes from (`Http.make`'s `clientGeo`). */
+  readonly clientGeo?: Auth.ClientContext.ClientGeo;
   /**
    * `Http.make`'s `sessionDpop`, with an in-memory `OidcJwtReplayStore` to
    * spend each proof's `jti`.
@@ -222,7 +226,7 @@ export const makeServerFixture = (options: ServerFixtureOptions = {}) => {
     Layer.succeed(Auth.Password.PasswordResetStore)(passwordResetStore),
     Layer.succeed(Auth.Password.PasswordResetUserStore)(passwordResetUserStore),
     Layer.succeed(Auth.User.UserServiceStore)(userServiceStore),
-    Auth.Hooks.Hooks.Default,
+    options.hooks ?? Auth.Hooks.Hooks.Default,
   );
 
   const sessionServiceLayer = Auth.SessionService.SessionService.layer({
@@ -577,6 +581,7 @@ export const makeServerFixture = (options: ServerFixtureOptions = {}) => {
     ...(options.apiKeyClientAttributes !== undefined && {
       apiKeyClientAttributes: options.apiKeyClientAttributes,
     }),
+    ...(options.clientGeo !== undefined && { clientGeo: options.clientGeo }),
     ...sessionDpopOptions(options),
   });
 

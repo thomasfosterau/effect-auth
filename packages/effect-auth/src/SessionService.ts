@@ -9,10 +9,12 @@ import { Digest, SecureRandom } from "effect/crypto";
 import * as R from "effect/Record";
 import type * as Types from "./Types.ts";
 import {
+  CLIENT_CONTEXT_ATTRIBUTE,
   DPOP_JKT_ATTRIBUTE,
   IMPERSONATOR_SESSION_ATTRIBUTE,
   SESSION_ISSUANCE_ATTRIBUTES,
 } from "./Types.ts";
+import { CurrentClientRequest, summarizer } from "./ClientContext.ts";
 import { PresentedDpopKey, requirePresentedKey } from "./SessionBinding.ts";
 import * as Errors from "./Errors.ts";
 import { Hooks, type HookError } from "./Hooks.ts";
@@ -99,6 +101,7 @@ export const make = (
     const userStore = yield* UserStore;
     const hooks = yield* Hooks;
     const crypto = yield* SecureRandom.SecureRandom;
+    const summarizeClient = yield* summarizer;
 
     const generateSessionId = (): Effect.Effect<string> => randomBase64UrlToken(crypto);
 
@@ -119,12 +122,22 @@ export const make = (
             const rawToken = yield* generateSessionId();
             const nowUtc = yield* DateTime.now;
             const now = DateTime.toDateUtc(nowUtc);
+            // Where the session was issued from, coarsely; never a raw
+            // address or a full user agent (`ClientContext`).
+            const client = yield* summarizeClient(yield* CurrentClientRequest);
             // A request that proved a DPoP key binds what it is issued to it.
             const presentedKey = yield* PresentedDpopKey;
-            const attributes = Option.match(presentedKey, {
-              onNone: () => args.attributes ?? {},
-              onSome: (key) => ({ ...args.attributes, [DPOP_JKT_ATTRIBUTE]: key.thumbprint }),
-            });
+            const attributes: Types.Attributes = {
+              ...args.attributes,
+              ...Option.match(client, {
+                onNone: () => ({}),
+                onSome: (context) => ({ [CLIENT_CONTEXT_ATTRIBUTE]: context }),
+              }),
+              ...Option.match(presentedKey, {
+                onNone: () => ({}),
+                onSome: (key) => ({ [DPOP_JKT_ATTRIBUTE]: key.thumbprint }),
+              }),
+            };
             const expiresAt = DateTime.toDateUtc(
               DateTime.mapEpochMillis(nowUtc, (millis) =>
                 capAt(

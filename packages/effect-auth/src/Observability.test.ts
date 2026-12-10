@@ -32,6 +32,7 @@ describe("Observability", () => {
         signUpTotal: "effect_auth_sign_up_total",
         sessionsCreated: "effect_auth_sessions_created_total",
         sessionsValidated: "effect_auth_sessions_validated_total",
+        sessionBindingChecks: "effect_auth_session_binding_checks_total",
         sessionResolutions: "effect_auth_session_resolutions_total",
         sessionsInvalidated: "effect_auth_sessions_invalidated_total",
         tokenVerifications: "effect_auth_token_verifications_total",
