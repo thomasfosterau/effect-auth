@@ -1565,7 +1565,9 @@ const ensureNotOwnRole = (
 const grantSatisfies = (granted: string, requested: string): boolean => {
   if (granted === requested) return true;
   return Result.getOrElse(
-    Result.try(() => permissionMatches(parsePermission(granted), parsePermission(requested))),
+    Result.flatMap(parsePermission(granted), (grant) =>
+      Result.map(parsePermission(requested), (request) => permissionMatches(grant, request)),
+    ),
     () => false,
   );
 };

@@ -1,5 +1,7 @@
 import { assert, describe, it, expect } from "vite-plus/test";
+import { failureOf, successOf } from "../testing/ResultAssertions.ts";
 import * as Arr from "effect/Array";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import {
   AttestationObjectParseError,
@@ -17,6 +19,7 @@ import {
   parseClientDataJSON,
   type CBORMap,
 } from "./WebAuthnCodec.ts";
+
 import { createHash } from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as Cipher from "../Cipher.ts";
@@ -61,7 +64,7 @@ const concatBytes = (...arrays: Uint8Array[]): Uint8Array => {
 
 /** Decode `data`, which the test built as a CBOR map. */
 const decodeMap = (data: Uint8Array): CBORMap => {
-  const decoded = decodeCBORNoLeftoverBytes(data);
+  const decoded = decodeCBORNoLeftoverBytes(data).pipe(successOf);
   assert(decoded instanceof Map, "the bytes decode to a CBOR map");
   return decoded;
 };
@@ -87,56 +90,60 @@ describe("CBOR decoding", () => {
 
   it("decodes multi-byte lengths and 64-bit integers", () => {
     const big = new Uint8Array(300).fill(7);
-    const [decoded] = decodeCBOR(new Uint8Array(cborBytes(big)));
+    const [decoded] = decodeCBOR(new Uint8Array(cborBytes(big))).pipe(successOf);
     expect(decoded).toEqual(big);
 
     // 0x1b = uint64 argument, larger than Number.MAX_SAFE_INTEGER.
-    const [huge] = decodeCBOR(bytes(0x1b, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff));
+    const [huge] = decodeCBOR(bytes(0x1b, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff)).pipe(
+      successOf,
+    );
     expect(huge).toBe(18446744073709551615n);
   });
 
   it("reports how many bytes an item consumed and tolerates trailing bytes", () => {
     const encoded = concatBytes(new Uint8Array(cborUint(1)), bytes(0xaa, 0xbb));
-    const [value, size] = decodeCBOR(encoded);
+    const [value, size] = decodeCBOR(encoded).pipe(successOf);
     expect(value).toBe(1);
     expect(size).toBe(1);
   });
 
   it("rejects leftover bytes when they are not allowed", () => {
     const encoded = concatBytes(new Uint8Array(cborUint(1)), bytes(0xaa));
-    expect(() => decodeCBORNoLeftoverBytes(encoded)).toThrow(CBORParseError);
+    expect(failureOf(decodeCBORNoLeftoverBytes(encoded))).toBeInstanceOf(CBORParseError);
   });
 
   it("rejects empty input", () => {
-    expect(() => decodeCBOR(new Uint8Array(0))).toThrow(CBORParseError);
+    expect(failureOf(decodeCBOR(new Uint8Array(0)))).toBeInstanceOf(CBORParseError);
   });
 
   it("rejects truncated byte strings", () => {
     // Claims 10 bytes, supplies 2.
-    expect(() => decodeCBOR(bytes(0x4a, 0x01, 0x02))).toThrow(CBORParseError);
+    expect(failureOf(decodeCBOR(bytes(0x4a, 0x01, 0x02)))).toBeInstanceOf(CBORParseError);
   });
 
   it("rejects a truncated map (missing value)", () => {
-    expect(() => decodeCBOR(bytes(0xa1, 0x01))).toThrow(CBORParseError);
+    expect(failureOf(decodeCBOR(bytes(0xa1, 0x01)))).toBeInstanceOf(CBORParseError);
   });
 
   it("rejects indefinite-length items", () => {
-    expect(() => decodeCBOR(bytes(0x5f, 0x41, 0x01, 0xff))).toThrow(CBORParseError); // bytes
-    expect(() => decodeCBOR(bytes(0x9f, 0x01, 0xff))).toThrow(CBORParseError); // array
-    expect(() => decodeCBOR(bytes(0xbf, 0x01, 0x01, 0xff))).toThrow(CBORParseError); // map
+    expect(failureOf(decodeCBOR(bytes(0x5f, 0x41, 0x01, 0xff)))).toBeInstanceOf(CBORParseError); // bytes
+    expect(failureOf(decodeCBOR(bytes(0x9f, 0x01, 0xff)))).toBeInstanceOf(CBORParseError); // array
+    expect(failureOf(decodeCBOR(bytes(0xbf, 0x01, 0x01, 0xff)))).toBeInstanceOf(CBORParseError); // map
   });
 
   it("rejects reserved additional information and floats", () => {
-    expect(() => decodeCBOR(bytes(0x1c))).toThrow(CBORParseError); // reserved
-    expect(() => decodeCBOR(bytes(0xf9, 0x3c, 0x00))).toThrow(CBORParseError); // float16
-    expect(() => decodeCBOR(bytes(0xfb, 0, 0, 0, 0, 0, 0, 0, 0))).toThrow(CBORParseError); // float64
+    expect(failureOf(decodeCBOR(bytes(0x1c)))).toBeInstanceOf(CBORParseError); // reserved
+    expect(failureOf(decodeCBOR(bytes(0xf9, 0x3c, 0x00)))).toBeInstanceOf(CBORParseError); // float16
+    expect(failureOf(decodeCBOR(bytes(0xfb, 0, 0, 0, 0, 0, 0, 0, 0)))).toBeInstanceOf(
+      CBORParseError,
+    ); // float64
   });
 
   it("decodes the simple values WebAuthn payloads can contain", () => {
-    expect(decodeCBORNoLeftoverBytes(bytes(0xf4))).toBe(false);
-    expect(decodeCBORNoLeftoverBytes(bytes(0xf5))).toBe(true);
-    expect(decodeCBORNoLeftoverBytes(bytes(0xf6))).toBe(null);
-    expect(decodeCBORNoLeftoverBytes(bytes(0xf7))).toBe(undefined);
+    expect(decodeCBORNoLeftoverBytes(bytes(0xf4)).pipe(successOf)).toBe(false);
+    expect(decodeCBORNoLeftoverBytes(bytes(0xf5)).pipe(successOf)).toBe(true);
+    expect(decodeCBORNoLeftoverBytes(bytes(0xf6)).pipe(successOf)).toBe(null);
+    expect(decodeCBORNoLeftoverBytes(bytes(0xf7)).pipe(successOf)).toBe(undefined);
   });
 
   it("rejects duplicate map keys", () => {
@@ -146,28 +153,38 @@ describe("CBOR decoding", () => {
         [cborUint(1), cborUint(3)],
       ]),
     );
-    expect(() => decodeCBOR(encoded)).toThrow(CBORParseError);
+    expect(failureOf(decodeCBOR(encoded))).toBeInstanceOf(CBORParseError);
   });
 
   it("rejects non-scalar map keys", () => {
     const encoded = new Uint8Array(cborMap([[cborArray([cborUint(1)]), cborUint(2)]]));
-    expect(() => decodeCBOR(encoded)).toThrow(CBORParseError);
+    expect(failureOf(decodeCBOR(encoded))).toBeInstanceOf(CBORParseError);
   });
 
   it("rejects invalid UTF-8 in text strings", () => {
-    expect(() => decodeCBOR(bytes(0x62, 0xff, 0xfe))).toThrow(CBORParseError);
+    expect(failureOf(decodeCBOR(bytes(0x62, 0xff, 0xfe)))).toBeInstanceOf(CBORParseError);
   });
 
   it("bounds nesting depth", () => {
     const nest = (depth: number): number[] =>
       depth === 0 ? cborUint(0) : cborArray([nest(depth - 1)]);
-    expect(decodeCBORNoLeftoverBytes(new Uint8Array(nest(4)))).toEqual([[[[0]]]]);
-    expect(() => decodeCBOR(new Uint8Array(nest(5)))).toThrow(CBORParseError);
+    expect(decodeCBORNoLeftoverBytes(new Uint8Array(nest(4))).pipe(successOf)).toEqual([[[[0]]]]);
+    expect(failureOf(decodeCBOR(new Uint8Array(nest(5))))).toBeInstanceOf(CBORParseError);
   });
 
   it("unwraps tagged values", () => {
     // Tag 1 (epoch time) wrapping the integer 5.
-    expect(decodeCBORNoLeftoverBytes(bytes(0xc1, 0x05))).toBe(5);
+    expect(decodeCBORNoLeftoverBytes(bytes(0xc1, 0x05)).pipe(successOf)).toBe(5);
+  });
+
+  it("fails, without exhausting the stack, on a huge count with an item missing", () => {
+    // An array head claiming 200,000 items (0x9a + uint32), then one item fewer.
+    const count = 200_000;
+    const encoded = concatBytes(
+      bytes(0x9a, (count >>> 24) & 0xff, (count >>> 16) & 0xff, (count >>> 8) & 0xff, count & 0xff),
+      new Uint8Array(count - 1),
+    );
+    expect(failureOf(decodeCBOR(encoded)).message).toContain("Insufficient bytes");
   });
 });
 
@@ -251,24 +268,30 @@ const buildKey = async (
 describe("COSE public keys", () => {
   it("decodes an ES256 key and exposes its parameters", async () => {
     const { cose } = await buildKey(-7);
-    const [key, size] = decodeCOSEPublicKey(new Uint8Array(cose));
+    const [key, size] = decodeCOSEPublicKey(new Uint8Array(cose)).pipe(successOf);
     expect(size).toBe(cose.length);
-    expect(key.algorithm()).toBe(coseAlgorithmES256);
-    expect(key.isAlgorithmDefined()).toBe(true);
-    const ec2 = key.ec2();
+    expect(key.algorithm().pipe(successOf)).toBe(coseAlgorithmES256);
+    expect(key.isAlgorithmDefined().pipe(successOf)).toBe(true);
+    const ec2 = key.ec2().pipe(successOf);
     expect(ec2.curve).toBe(1);
     expect(ec2.x).toBeTypeOf("bigint");
     expect(ec2.y).toBeTypeOf("bigint");
-    expect(() => key.rsa()).toThrow("Expected an RSA public key");
-    expect(() => key.okp()).toThrow("Expected an octet key pair public key");
+    expect(failureOf(key.rsa()).message).toContain("Expected an RSA public key");
+    expect(failureOf(key.okp()).message).toContain("Expected an octet key pair public key");
   });
 
   it("decodes RS256 and EdDSA keys", async () => {
-    const rsa = decodeCOSEPublicKey(new Uint8Array((await buildKey(-257)).cose))[0].rsa();
+    const rsa = decodeCOSEPublicKey(new Uint8Array((await buildKey(-257)).cose))
+      .pipe(successOf)[0]
+      .rsa()
+      .pipe(successOf);
     expect(rsa.e).toBe(65537n);
     expect(rsa.n).toBeTypeOf("bigint");
 
-    const okp = decodeCOSEPublicKey(new Uint8Array((await buildKey(-8)).cose))[0].okp();
+    const okp = decodeCOSEPublicKey(new Uint8Array((await buildKey(-8)).cose))
+      .pipe(successOf)[0]
+      .okp()
+      .pipe(successOf);
     expect(okp.curve).toBe(6);
     expect(okp.x.byteLength).toBe(32);
   });
@@ -276,34 +299,38 @@ describe("COSE public keys", () => {
   it("stops at the end of the key, ignoring trailing extension bytes", async () => {
     const { cose } = await buildKey(-7);
     const withTrailer = concatBytes(new Uint8Array(cose), bytes(0xaa, 0xbb, 0xcc));
-    const [key, size] = decodeCOSEPublicKey(withTrailer);
+    const [key, size] = decodeCOSEPublicKey(withTrailer).pipe(successOf);
     expect(size).toBe(cose.length);
-    expect(key.algorithm()).toBe(coseAlgorithmES256);
+    expect(key.algorithm().pipe(successOf)).toBe(coseAlgorithmES256);
   });
 
   it("surfaces an unsupported algorithm label rather than guessing", async () => {
     // -35 is ES384, which effect-auth does not support.
     const { cose } = await buildKey(-7, -35);
-    const [key] = decodeCOSEPublicKey(new Uint8Array(cose));
-    expect(key.algorithm()).toBe(-35);
+    const [key] = decodeCOSEPublicKey(new Uint8Array(cose)).pipe(successOf);
+    expect(key.algorithm().pipe(successOf)).toBe(-35);
   });
 
   it("rejects malformed CBOR and non-map keys", () => {
-    expect(() => decodeCOSEPublicKey(bytes(0x5f))).toThrow("Failed to decode CBOR");
-    expect(() => decodeCOSEPublicKey(new Uint8Array(cborUint(1)))).toThrow("Invalid CBOR map");
+    expect(failureOf(decodeCOSEPublicKey(bytes(0x5f))).message).toContain("Failed to decode CBOR");
+    expect(failureOf(decodeCOSEPublicKey(new Uint8Array(cborUint(1)))).message).toContain(
+      "Invalid CBOR map",
+    );
   });
 
   it("rejects keys missing or misdeclaring required parameters", () => {
     const missingAlg = new COSEPublicKey(
       decodeMap(new Uint8Array(cborMap([[cborUint(1), cborUint(2)]]))),
     );
-    expect(() => missingAlg.algorithm()).toThrow("Invalid or missing parameter 'alg'");
-    expect(missingAlg.isAlgorithmDefined()).toBe(false);
+    expect(failureOf(missingAlg.algorithm()).message).toContain(
+      "Invalid or missing parameter 'alg'",
+    );
+    expect(missingAlg.isAlgorithmDefined().pipe(successOf)).toBe(false);
 
     const unknownKty = new COSEPublicKey(
       decodeMap(new Uint8Array(cborMap([[cborUint(1), cborUint(9)]]))),
     );
-    expect(() => unknownKty.type()).toThrow("Unknown 'kty' value");
+    expect(failureOf(unknownKty.type()).message).toContain("Unknown 'kty' value");
 
     // EC2 key with a 31-byte x coordinate.
     const shortX = new COSEPublicKey(
@@ -319,7 +346,7 @@ describe("COSE public keys", () => {
         ),
       ),
     );
-    expect(() => shortX.ec2()).toThrow("Invalid or missing parameter 'x'");
+    expect(failureOf(shortX.ec2()).message).toContain("Invalid or missing parameter 'x'");
   });
 });
 
@@ -340,7 +367,7 @@ describe("parseClientDataJSON", () => {
         origin: "https://example.com",
         crossOrigin: false,
       }),
-    );
+    ).pipe(successOf);
     expect(parsed.type).toBe(ClientDataType.Create);
     expect(parsed.challenge).toEqual(challenge);
     expect(parsed.origin).toBe("https://example.com");
@@ -356,7 +383,7 @@ describe("parseClientDataJSON", () => {
         origin: "https://example.com",
         tokenBinding: { id: "AQID", status: "present" },
       }),
-    );
+    ).pipe(successOf);
     expect(parsed.type).toBe(ClientDataType.Get);
     expect(parsed.challenge).toEqual(new Uint8Array([1, 2, 3, 4]));
     expect(parsed.tokenBinding?.status).toBe(1);
@@ -370,7 +397,7 @@ describe("parseClientDataJSON", () => {
         challenge: "AQIDBA==",
         origin: "https://example.com",
       }),
-    );
+    ).pipe(successOf);
     expect(parsed.challenge).toEqual(new Uint8Array([1, 2, 3, 4]));
   });
 
@@ -383,81 +410,100 @@ describe("parseClientDataJSON", () => {
           challenge: Buffer.from(challenge).toString("base64url"),
           origin: "https://example.com",
         }),
-      );
+      ).pipe(successOf);
       expect(parsed.challenge).toEqual(challenge);
     });
   });
 
   it("rejects a challenge whose trailing bits are not zero", () => {
     // "AQ" is 0x01 with four zero bits; "AR" sets one of them.
-    expect(() =>
-      parseClientDataJSON(
-        encodeJson({ type: "webauthn.get", challenge: "AR", origin: "https://example.com" }),
+    expect(
+      failureOf(
+        parseClientDataJSON(
+          encodeJson({ type: "webauthn.get", challenge: "AR", origin: "https://example.com" }),
+        ),
       ),
-    ).toThrow(ClientDataParseError);
+    ).toBeInstanceOf(ClientDataParseError);
   });
 
   it("rejects invalid JSON", () => {
-    expect(() => parseClientDataJSON(bytes(0x7b, 0x7b))).toThrow(ClientDataParseError);
-    expect(() => parseClientDataJSON(new Uint8Array(0))).toThrow(
+    expect(failureOf(parseClientDataJSON(bytes(0x7b, 0x7b)))).toBeInstanceOf(ClientDataParseError);
+    expect(failureOf(parseClientDataJSON(new Uint8Array(0))).message).toContain(
       "Failed to parse client data: Invalid client data JSON",
     );
   });
 
   it("rejects a non-object payload", () => {
-    expect(() => parseClientDataJSON(encodeJson(null))).toThrow(ClientDataParseError);
-    expect(() => parseClientDataJSON(encodeJson("string"))).toThrow(ClientDataParseError);
+    expect(failureOf(parseClientDataJSON(encodeJson(null)))).toBeInstanceOf(ClientDataParseError);
+    expect(failureOf(parseClientDataJSON(encodeJson("string")))).toBeInstanceOf(
+      ClientDataParseError,
+    );
   });
 
   it("rejects an unknown or missing type", () => {
-    expect(() =>
-      parseClientDataJSON(encodeJson({ challenge: "AQID", origin: "https://example.com" })),
-    ).toThrow("Missing or invalid property 'type'");
-    expect(() =>
-      parseClientDataJSON(
-        encodeJson({ type: "webauthn.other", challenge: "AQID", origin: "https://example.com" }),
-      ),
-    ).toThrow("Missing or invalid property 'type'");
+    expect(
+      failureOf(
+        parseClientDataJSON(encodeJson({ challenge: "AQID", origin: "https://example.com" })),
+      ).message,
+    ).toContain("Missing or invalid property 'type'");
+    expect(
+      failureOf(
+        parseClientDataJSON(
+          encodeJson({ type: "webauthn.other", challenge: "AQID", origin: "https://example.com" }),
+        ),
+      ).message,
+    ).toContain("Missing or invalid property 'type'");
   });
 
   it("rejects a challenge that is not valid base64url", () => {
-    expect(() =>
-      parseClientDataJSON(
-        encodeJson({ type: "webauthn.get", challenge: "not+base64url/", origin: "https://x" }),
-      ),
-    ).toThrow("Missing or invalid property 'challenge'");
-    expect(() =>
-      parseClientDataJSON(encodeJson({ type: "webauthn.get", challenge: 1, origin: "https://x" })),
-    ).toThrow("Missing or invalid property 'challenge'");
+    expect(
+      failureOf(
+        parseClientDataJSON(
+          encodeJson({ type: "webauthn.get", challenge: "not+base64url/", origin: "https://x" }),
+        ),
+      ).message,
+    ).toContain("Missing or invalid property 'challenge'");
+    expect(
+      failureOf(
+        parseClientDataJSON(
+          encodeJson({ type: "webauthn.get", challenge: 1, origin: "https://x" }),
+        ),
+      ).message,
+    ).toContain("Missing or invalid property 'challenge'");
   });
 
   it("rejects a missing origin and a non-boolean crossOrigin", () => {
-    expect(() =>
-      parseClientDataJSON(encodeJson({ type: "webauthn.get", challenge: "AQID" })),
-    ).toThrow("Missing or invalid property 'origin'");
-    expect(() =>
-      parseClientDataJSON(
-        encodeJson({
-          type: "webauthn.get",
-          challenge: "AQID",
-          origin: "https://x",
-          crossOrigin: "yes",
-        }),
-      ),
-    ).toThrow("Invalid property 'crossOrigin'");
+    expect(
+      failureOf(parseClientDataJSON(encodeJson({ type: "webauthn.get", challenge: "AQID" })))
+        .message,
+    ).toContain("Missing or invalid property 'origin'");
+    expect(
+      failureOf(
+        parseClientDataJSON(
+          encodeJson({
+            type: "webauthn.get",
+            challenge: "AQID",
+            origin: "https://x",
+            crossOrigin: "yes",
+          }),
+        ),
+      ).message,
+    ).toContain("Invalid property 'crossOrigin'");
   });
 
   it("rejects a malformed token binding", () => {
-    expect(() =>
-      parseClientDataJSON(
-        encodeJson({
-          type: "webauthn.get",
-          challenge: "AQID",
-          origin: "https://x",
-          tokenBinding: { id: "AQID", status: "bogus" },
-        }),
-      ),
-    ).toThrow("Missing or invalid property 'tokenBinding.status'");
+    expect(
+      failureOf(
+        parseClientDataJSON(
+          encodeJson({
+            type: "webauthn.get",
+            challenge: "AQID",
+            origin: "https://x",
+            tokenBinding: { id: "AQID", status: "bogus" },
+          }),
+        ),
+      ).message,
+    ).toContain("Missing or invalid property 'tokenBinding.status'");
   });
 });
 
@@ -503,7 +549,7 @@ const authData = (
 
 describe("parseAuthenticatorData", () => {
   it("parses flags, counter, and relying-party ID hash", () => {
-    const parsed = parseAuthenticatorData(authData(0x05, 42));
+    const parsed = parseAuthenticatorData(authData(0x05, 42)).pipe(successOf);
     expect(parsed.userPresent).toBe(true);
     expect(parsed.userVerified).toBe(true);
     expect(parsed.signatureCounter).toBe(42);
@@ -514,46 +560,56 @@ describe("parseAuthenticatorData", () => {
   });
 
   it("reads user-presence and user-verification flags independently", () => {
-    expect(parseAuthenticatorData(authData(0x00, 0)).userPresent).toBe(false);
-    expect(parseAuthenticatorData(authData(0x01, 0)).userVerified).toBe(false);
-    expect(parseAuthenticatorData(authData(0x04, 0)).userPresent).toBe(false);
-    expect(parseAuthenticatorData(authData(0x04, 0)).userVerified).toBe(true);
+    expect(parseAuthenticatorData(authData(0x00, 0)).pipe(successOf).userPresent).toBe(false);
+    expect(parseAuthenticatorData(authData(0x01, 0)).pipe(successOf).userVerified).toBe(false);
+    expect(parseAuthenticatorData(authData(0x04, 0)).pipe(successOf).userPresent).toBe(false);
+    expect(parseAuthenticatorData(authData(0x04, 0)).pipe(successOf).userVerified).toBe(true);
   });
 
   it("reads the backup-eligibility and backup-state flags independently", () => {
-    const none = parseAuthenticatorData(authData(0x01, 0));
+    const none = parseAuthenticatorData(authData(0x01, 0)).pipe(successOf);
     expect([none.backupEligible, none.backupState]).toEqual([false, false]);
-    const eligible = parseAuthenticatorData(authData(0x09, 0));
+    const eligible = parseAuthenticatorData(authData(0x09, 0)).pipe(successOf);
     expect([eligible.backupEligible, eligible.backupState]).toEqual([true, false]);
-    const backedUp = parseAuthenticatorData(authData(0x19, 0));
+    const backedUp = parseAuthenticatorData(authData(0x19, 0)).pipe(successOf);
     expect([backedUp.backupEligible, backedUp.backupState]).toEqual([true, true]);
-    const stateOnly = parseAuthenticatorData(authData(0x11, 0));
+    const stateOnly = parseAuthenticatorData(authData(0x11, 0)).pipe(successOf);
     expect([stateOnly.backupEligible, stateOnly.backupState]).toEqual([false, true]);
   });
 
   it("decodes large counters without sign overflow", () => {
-    expect(parseAuthenticatorData(authData(0x01, 0xffffffff)).signatureCounter).toBe(4294967295);
+    expect(
+      parseAuthenticatorData(authData(0x01, 0xffffffff)).pipe(successOf).signatureCounter,
+    ).toBe(4294967295);
   });
 
   it("parses attested credential data", async () => {
     const { cose } = await buildKey(-7);
     const credentialId = new Uint8Array([9, 8, 7, 6, 5]);
-    const parsed = parseAuthenticatorData(authData(0x45, 0, { credentialId, cose }));
+    const parsed = parseAuthenticatorData(authData(0x45, 0, { credentialId, cose })).pipe(
+      successOf,
+    );
     expect(parsed.credential?.id).toEqual(credentialId);
     expect(parsed.credential?.authenticatorAAGUID).toEqual(new Uint8Array(16));
-    expect(parsed.credential?.publicKey.algorithm()).toBe(coseAlgorithmES256);
+    expect(parsed.credential?.publicKey.algorithm().pipe(successOf)).toBe(coseAlgorithmES256);
   });
 
   it("rejects truncated authenticator data", () => {
-    expect(() => parseAuthenticatorData(new Uint8Array(36))).toThrow(AuthenticatorDataParseError);
-    expect(() => parseAuthenticatorData(new Uint8Array(36))).toThrow(
+    expect(failureOf(parseAuthenticatorData(new Uint8Array(36)))).toBeInstanceOf(
+      AuthenticatorDataParseError,
+    );
+    expect(failureOf(parseAuthenticatorData(new Uint8Array(36))).message).toContain(
       "Failed to parse authenticator data: Insufficient bytes",
     );
-    expect(() => parseAuthenticatorData(new Uint8Array(0))).toThrow(AuthenticatorDataParseError);
+    expect(failureOf(parseAuthenticatorData(new Uint8Array(0)))).toBeInstanceOf(
+      AuthenticatorDataParseError,
+    );
   });
 
   it("rejects an attested-credential-data flag with no credential data", () => {
-    expect(() => parseAuthenticatorData(authData(0x45, 0))).toThrow("Invalid credential data");
+    expect(failureOf(parseAuthenticatorData(authData(0x45, 0))).message).toContain(
+      "Invalid credential data",
+    );
   });
 
   it("rejects a credential ID longer than the remaining bytes", async () => {
@@ -562,7 +618,7 @@ describe("parseAuthenticatorData", () => {
     // Overstate the credential ID length (bytes 53–54).
     full[53] = 0xff;
     full[54] = 0xff;
-    expect(() => parseAuthenticatorData(full)).toThrow(
+    expect(failureOf(parseAuthenticatorData(full)).message).toContain(
       "Failed to parse authenticator data: Insufficient bytes",
     );
   });
@@ -573,7 +629,7 @@ describe("parseAuthenticatorData", () => {
       // 0x5f is an indefinite-length byte string, which the decoder rejects.
       cose: [0x5f],
     });
-    expect(() => parseAuthenticatorData(broken)).toThrow(
+    expect(failureOf(parseAuthenticatorData(broken)).message).toContain(
       "Failed to parse authenticator data: Failed to parse public key",
     );
   });
@@ -591,12 +647,25 @@ const attestationObject = (fmt: string, data: Uint8Array): Uint8Array =>
   );
 
 describe("parseAttestationObject", () => {
+  it("answers every truncation of a valid object with a failure, never a throw", async () => {
+    const { cose } = await buildKey(-7);
+    const encoded = attestationObject(
+      "none",
+      authData(0x45, 0, { credentialId: new Uint8Array([4, 3, 2, 1]), cose }),
+    );
+    const failures = Arr.filter(
+      Arr.makeBy(encoded.byteLength, (length) => parseAttestationObject(encoded.slice(0, length))),
+      Result.isFailure,
+    );
+    expect(failures).toHaveLength(encoded.byteLength);
+  });
+
   it("parses a none-format attestation object", async () => {
     const { cose } = await buildKey(-7);
     const credentialId = new Uint8Array([4, 3, 2, 1]);
     const parsed = parseAttestationObject(
       attestationObject("none", authData(0x45, 0, { credentialId, cose })),
-    );
+    ).pipe(successOf);
     expect(parsed.format).toBe(6); // AttestationStatementFormat.None
     expect(parsed.attestationStatement.size).toBe(0);
     expect(parsed.authenticatorData.credential?.id).toEqual(credentialId);
@@ -621,7 +690,7 @@ describe("parseAttestationObject", () => {
         ],
       ]),
     );
-    const parsed = parseAttestationObject(encoded);
+    const parsed = parseAttestationObject(encoded).pipe(successOf);
     expect(parsed.format).toBe(0); // Packed
     expect(parsed.attestationStatement.get("alg")).toBe(-7);
     expect(parsed.attestationStatement.get("sig")).toEqual(bytes(1, 2, 3));
@@ -629,28 +698,32 @@ describe("parseAttestationObject", () => {
   });
 
   it("rejects malformed CBOR", () => {
-    expect(() => parseAttestationObject(bytes(0xff, 0xff, 0xff))).toThrow(
+    expect(failureOf(parseAttestationObject(bytes(0xff, 0xff, 0xff)))).toBeInstanceOf(
       AttestationObjectParseError,
     );
-    expect(() => parseAttestationObject(bytes(0xff, 0xff, 0xff))).toThrow(
+    expect(failureOf(parseAttestationObject(bytes(0xff, 0xff, 0xff))).message).toContain(
       "Failed to parse attestation object: Invalid CBOR data",
     );
-    expect(() => parseAttestationObject(new Uint8Array(0))).toThrow(AttestationObjectParseError);
+    expect(failureOf(parseAttestationObject(new Uint8Array(0)))).toBeInstanceOf(
+      AttestationObjectParseError,
+    );
   });
 
   it("rejects trailing bytes after the attestation object", () => {
     const encoded = concatBytes(attestationObject("none", authData(0x05, 0)), bytes(0x00));
-    expect(() => parseAttestationObject(encoded)).toThrow("Invalid CBOR data");
+    expect(failureOf(parseAttestationObject(encoded)).message).toContain("Invalid CBOR data");
   });
 
   it("rejects a non-map payload", () => {
-    expect(() => parseAttestationObject(new Uint8Array(cborUint(1)))).toThrow("Invalid CBOR data");
+    expect(failureOf(parseAttestationObject(new Uint8Array(cborUint(1)))).message).toContain(
+      "Invalid CBOR data",
+    );
   });
 
   it("rejects an unsupported attestation statement format", () => {
-    expect(() => parseAttestationObject(attestationObject("bogus", authData(0x05, 0)))).toThrow(
-      "Unsupported attestation statement format 'bogus'",
-    );
+    expect(
+      failureOf(parseAttestationObject(attestationObject("bogus", authData(0x05, 0)))).message,
+    ).toContain("Unsupported attestation statement format 'bogus'");
   });
 
   it("rejects missing fmt, attStmt, and authData members", () => {
@@ -660,7 +733,7 @@ describe("parseAttestationObject", () => {
         [cborText("attStmt"), cborMap([])],
       ]),
     );
-    expect(() => parseAttestationObject(noAuthData)).toThrow(
+    expect(failureOf(parseAttestationObject(noAuthData)).message).toContain(
       "Invalid or missing property 'authData'",
     );
 
@@ -670,7 +743,7 @@ describe("parseAttestationObject", () => {
         [cborText("authData"), cborBytes(authData(0x05, 0))],
       ]),
     );
-    expect(() => parseAttestationObject(noAttStmt)).toThrow(
+    expect(failureOf(parseAttestationObject(noAttStmt)).message).toContain(
       "Invalid or missing property 'attStmt'",
     );
 
@@ -680,13 +753,15 @@ describe("parseAttestationObject", () => {
         [cborText("authData"), cborBytes(authData(0x05, 0))],
       ]),
     );
-    expect(() => parseAttestationObject(noFmt)).toThrow("Invalid or missing property 'fmt'");
+    expect(failureOf(parseAttestationObject(noFmt)).message).toContain(
+      "Invalid or missing property 'fmt'",
+    );
   });
 
   it("propagates authenticator-data errors", () => {
-    expect(() => parseAttestationObject(attestationObject("none", new Uint8Array(10)))).toThrow(
-      AuthenticatorDataParseError,
-    );
+    expect(
+      failureOf(parseAttestationObject(attestationObject("none", new Uint8Array(10)))),
+    ).toBeInstanceOf(AuthenticatorDataParseError);
   });
 });
 
@@ -703,8 +778,8 @@ const run = <A, E>(effect: Effect.Effect<A, E, PlatformCrypto.Services>) =>
 describe("assertion signature verification", () => {
   it("rejects a corrupted ES256 signature over the assertion message", async () => {
     const { privateKey, cose } = await buildKey(-7);
-    const [key] = decodeCOSEPublicKey(new Uint8Array(cose));
-    const ec2 = key.ec2();
+    const [key] = decodeCOSEPublicKey(new Uint8Array(cose)).pipe(successOf);
+    const ec2 = key.ec2().pipe(successOf);
     const spki = await run(
       Cipher.jwkToSpkiDer("ES256", {
         kty: "EC",

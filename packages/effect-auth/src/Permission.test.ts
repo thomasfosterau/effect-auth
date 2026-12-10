@@ -1,40 +1,52 @@
 import { describe, it, expect } from "vite-plus/test";
+import { failureOf, successOf } from "./testing/ResultAssertions.ts";
 import { parsePermission, formatPermission, permissionMatches } from "./Permission.ts";
 import * as Permission from "./Permission.ts";
 
 describe("Permission", () => {
   describe("parsePermission / formatPermission", () => {
     it("parses resource:action", () => {
-      expect(parsePermission("posts:read")).toEqual({ resource: "posts", action: "read" });
+      expect(parsePermission("posts:read").pipe(successOf)).toEqual({
+        resource: "posts",
+        action: "read",
+      });
     });
 
     it("parses wildcard action", () => {
-      expect(parsePermission("posts:*")).toEqual({ resource: "posts", action: "*" });
+      expect(parsePermission("posts:*").pipe(successOf)).toEqual({
+        resource: "posts",
+        action: "*",
+      });
     });
 
-    it("throws on missing colon", () => {
-      expect(() => parsePermission("posts")).toThrow(/must be in "resource:action" format/);
+    it("fails on missing colon", () => {
+      expect(failureOf(parsePermission("posts")).message).toMatch(
+        /must be in "resource:action" format/,
+      );
     });
 
-    it("throws on empty resource", () => {
-      expect(() => parsePermission(":read")).toThrow(/resource must not be empty/);
+    it("fails on empty resource", () => {
+      expect(failureOf(parsePermission(":read")).message).toMatch(/resource must not be empty/);
     });
 
-    it("throws on empty action", () => {
-      expect(() => parsePermission("posts:")).toThrow(/action must not be empty/);
+    it("fails on empty action", () => {
+      expect(failureOf(parsePermission("posts:")).message).toMatch(/action must not be empty/);
     });
 
     it("parses superadmin wildcard", () => {
-      expect(parsePermission("*:*")).toEqual({ resource: "*", action: "*" });
+      expect(parsePermission("*:*").pipe(successOf)).toEqual({ resource: "*", action: "*" });
     });
 
     it("trims whitespace", () => {
-      expect(parsePermission("  posts : read ")).toEqual({ resource: "posts", action: "read" });
+      expect(parsePermission("  posts : read ").pipe(successOf)).toEqual({
+        resource: "posts",
+        action: "read",
+      });
     });
 
     it("round-trips through format", () => {
       const permission = Permission.make("users", "delete");
-      expect(parsePermission(formatPermission(permission))).toEqual(permission);
+      expect(parsePermission(formatPermission(permission)).pipe(successOf)).toEqual(permission);
     });
   });
 

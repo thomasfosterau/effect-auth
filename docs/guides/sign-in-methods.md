@@ -36,12 +36,15 @@ const program = Effect.gen(function* () {
   const secret = yield* Auth.MultiFactor.generateBase32Secret(crypto, 20);
 
   // Encode this URI as a QR code for the user's authenticator app.
-  const uri = Auth.MultiFactor.generateOtpUri({
-    type: "totp",
-    label: "user@example.com",
-    issuer: "MyApp",
-    secret,
-  });
+  // It answers a `Result`: an `OtpUriError` for a secret that is not base32.
+  const uri = yield* Effect.fromResult(
+    Auth.MultiFactor.generateOtpUri({
+      type: "totp",
+      label: "user@example.com",
+      issuer: "MyApp",
+      secret,
+    }),
+  );
 
   // Later, verify the code the user typed (accepts ±1 time step by default).
   // The result is the matched time step, or `None` for a wrong code: persist

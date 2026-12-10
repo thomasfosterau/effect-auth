@@ -2,7 +2,8 @@
  * WebAuthn wire-format decoding (CBOR, `clientDataJSON`, authenticator data,
  * attestation objects, COSE keys), so the core needs only `effect`. It keeps
  * the validation rules and messages of the library it replaced. Signatures are
- * verified elsewhere, against the stored SPKI key.
+ * verified elsewhere, against the stored SPKI key. Every parser returns a
+ * `Result` and never throws.
  *
  * @module webauthn-codec
  */
@@ -34,7 +35,7 @@ export type CBORValue =
   | readonly CBORValue[]
   | CBORMap;
 
-/** Thrown for any input this decoder rejects. */
+/** The failure for any input this decoder rejects. */
 export class CBORParseError extends Schema.TaggedError<
   CBORParseError,
   { readonly brand: unique symbol }
@@ -48,15 +49,21 @@ export class CBORParseError extends Schema.TaggedError<
 }
 
 /**
- * Thrown by the {@link COSEPublicKey} accessors, {@link decodeCOSEPublicKey}
+ * The failure of the {@link COSEPublicKey} accessors, {@link decodeCOSEPublicKey}
  * and the base64url decoder for input they reject.
  */
-class CodecError extends Schema.TaggedError<CodecError, { readonly brand: unique symbol }>()(
+export class CodecError extends Schema.TaggedError<CodecError, { readonly brand: unique symbol }>()(
   "CodecError",
   {
     message: Schema.String,
   },
 ) {}
+
+/** A decoded value and the offset just past it. */
+type Decoded<A> = Result.Result<readonly [A, number], CBORParseError>;
+
+const cborFailure = (message: string): Result.Result<never, CBORParseError> =>
+  Result.fail(CBORParseError.withDetail(message));
 
 /** The indices `0, 1, …, count - 1` (empty when `count` is 0). */
 const indices = (count: number): ReadonlyArray<number> =>
@@ -82,144 +89,213 @@ const narrowInteger = (value: bigint): number | bigint =>
 
 const utf8 = new TextDecoder("utf-8", { fatal: true });
 
-/** Read the argument that follows a CBOR head byte. Returns `[value, next]`. */
+/** The byte size of the argument each additional-information value 24–27 names. */
+const argumentSize = (additionalInformation: number): number =>
+  additionalInformation === 24
+    ? 1
+    : additionalInformation === 25
+      ? 2
+      : additionalInformation === 26
+        ? 4
+        : additionalInformation === 27
+          ? 8
+          : 0;
+
+/** Read the argument that follows a CBOR head byte. */
 const readArgument = (
   data: Uint8Array,
   offset: number,
   additionalInformation: number,
-): readonly [bigint, number] => {
-  if (additionalInformation < 24) return [BigInt(additionalInformation), offset + 1];
-  const size =
-    additionalInformation === 24
-      ? 1
-      : additionalInformation === 25
-        ? 2
-        : additionalInformation === 26
-          ? 4
-          : additionalInformation === 27
-            ? 8
-            : 0;
-  if (size === 0) {
-    // 28–30 are reserved; 31 is the indefinite-length form, which CTAP2
-    // canonical CBOR forbids.
-    throw CBORParseError.withDetail("Unsupported or reserved additional information");
+): Decoded<bigint> => {
+  if (additionalInformation < 24) {
+    return Result.succeed([BigInt(additionalInformation), offset + 1]);
   }
-  if (data.byteLength < offset + 1 + size) {
-    throw CBORParseError.withDetail("Insufficient bytes");
-  }
-  return [bigIntFromBytes(data.subarray(offset + 1, offset + 1 + size)), offset + 1 + size];
+  const size = argumentSize(additionalInformation);
+  // 28–30 are reserved; 31 is the indefinite-length form, which CTAP2
+  // canonical CBOR forbids.
+  if (size === 0) return cborFailure("Unsupported or reserved additional information");
+  if (data.byteLength < offset + 1 + size) return cborFailure("Insufficient bytes");
+  return Result.succeed([
+    bigIntFromBytes(data.subarray(offset + 1, offset + 1 + size)),
+    offset + 1 + size,
+  ]);
 };
 
 /** Read a definite length/count argument as a bounded JS number. */
-const readLength = (data: Uint8Array, offset: number, additionalInformation: number) => {
-  const [raw, next] = readArgument(data, offset, additionalInformation);
-  if (raw > BigInt(data.byteLength)) {
-    // Every length/count is bounded by the remaining input: a byte string
-    // needs that many bytes, and an array/map needs at least one byte per item.
-    throw CBORParseError.withDetail("Insufficient bytes");
-  }
-  return [Number(raw), next] as const;
-};
-
-/** Decode one CBOR data item at `offset`. Returns `[value, nextOffset]`. */
-const decodeItem = (
+const readLength = (
   data: Uint8Array,
   offset: number,
+  additionalInformation: number,
+): Decoded<number> =>
+  Result.flatMap(readArgument(data, offset, additionalInformation), ([raw, next]) =>
+    // Every length/count is bounded by the input: a byte string needs that
+    // many bytes, and an array/map needs at least one byte per item.
+    raw > BigInt(data.byteLength)
+      ? cborFailure("Insufficient bytes")
+      : Result.succeed([Number(raw), next] as const),
+  );
+
+/**
+ * Decode `count` items from `start`, handing each to `accept`. A fold rather
+ * than recursion, so a hostile count cannot exhaust the stack; once an item
+ * fails, the remaining steps pass the failure on.
+ */
+const decodeItems = (
+  data: Uint8Array,
+  start: number,
+  count: number,
   depth: number,
-): readonly [CBORValue, number] => {
-  if (depth > MAX_CBOR_DEPTH) throw CBORParseError.withDetail("Maximum depth exceeded");
+  accept: (value: CBORValue, next: number) => Result.Result<number, CBORParseError>,
+): Result.Result<number, CBORParseError> =>
+  Arr.reduce(indices(count), succeedAt(start), (cursor) =>
+    Result.isFailure(cursor)
+      ? cursor
+      : Result.flatMap(decodeItem(data, cursor.success, depth + 1), ([value, next]) =>
+          accept(value, next),
+        ),
+  );
+
+const succeedAt = (offset: number): Result.Result<number, CBORParseError> => Result.succeed(offset);
+
+/** A map key as the decoder stores it: text as is, integers stringified. */
+const mapKey = (key: CBORValue): Result.Result<string, CBORParseError> =>
+  P.isString(key)
+    ? Result.succeed(key)
+    : P.isNumber(key) || P.isBigInt(key)
+      ? Result.succeed(key.toString())
+      : cborFailure("Unsupported map key type");
+
+const decodeString = (
+  data: Uint8Array,
+  offset: number,
+  majorType: number,
+  additionalInformation: number,
+): Decoded<CBORValue> =>
+  Result.flatMap(
+    readLength(data, offset, additionalInformation),
+    ([length, start]): Decoded<CBORValue> => {
+      if (data.byteLength < start + length) return cborFailure("Insufficient bytes");
+      const bytes = data.slice(start, start + length);
+      if (majorType === 2) return Result.succeed([bytes, start + length] as const);
+      return Result.mapBoth(
+        Result.try(() => utf8.decode(bytes)),
+        {
+          onFailure: () => CBORParseError.withDetail("Invalid UTF-8 text string"),
+          onSuccess: (text) => [text, start + length] as const,
+        },
+      );
+    },
+  );
+
+const decodeArray = (
+  data: Uint8Array,
+  offset: number,
+  additionalInformation: number,
+  depth: number,
+): Decoded<CBORValue> =>
+  Result.flatMap(readLength(data, offset, additionalInformation), ([count, start]) => {
+    const elements: CBORValue[] = [];
+    return Result.map(
+      decodeItems(data, start, count, depth, (element, next) => {
+        elements.push(element);
+        return Result.succeed(next);
+      }),
+      (end) => [elements, end] as const,
+    );
+  });
+
+const decodeMap = (
+  data: Uint8Array,
+  offset: number,
+  additionalInformation: number,
+  depth: number,
+): Decoded<CBORValue> =>
+  Result.flatMap(readLength(data, offset, additionalInformation), ([count, start]) => {
+    // A native `Map`: `CBORMap` is a public `ReadonlyMap`, and callers
+    // recognise a decoded map with `instanceof Map`.
+    const entries = new Map<string, CBORValue>();
+    return Result.map(
+      decodeItems(data, start, count, depth, (key, afterKey) =>
+        Result.flatMap(mapKey(key), (name) => {
+          if (entries.has(name)) return cborFailure("Duplicate map key");
+          return Result.map(decodeItem(data, afterKey, depth + 1), ([value, afterValue]) => {
+            entries.set(name, value);
+            return afterValue;
+          });
+        }),
+      ),
+      (end) => [entries, end] as const,
+    );
+  });
+
+/** A simple value (major type 7): only `false`, `true`, `null` and `undefined`. */
+const decodeSimple = (offset: number, additionalInformation: number): Decoded<CBORValue> =>
+  additionalInformation === 20
+    ? Result.succeed([false, offset + 1])
+    : additionalInformation === 21
+      ? Result.succeed([true, offset + 1])
+      : additionalInformation === 22
+        ? Result.succeed([null, offset + 1])
+        : additionalInformation === 23
+          ? Result.succeed([undefined, offset + 1])
+          : cborFailure("Unsupported simple value, float, or break");
+
+/** Decode one CBOR data item at `offset`. */
+const decodeItem = (data: Uint8Array, offset: number, depth: number): Decoded<CBORValue> => {
+  if (depth > MAX_CBOR_DEPTH) return cborFailure("Maximum depth exceeded");
   // `offset` is a non-negative integer, so this is `data.byteLength < offset + 1`.
   const head = data[offset];
-  if (head === undefined) throw CBORParseError.withDetail("Insufficient bytes");
+  if (head === undefined) return cborFailure("Insufficient bytes");
 
   const majorType = head >> 5;
   const additionalInformation = head & 0x1f;
 
   return Match.value(majorType).pipe(
-    Match.withReturnType<readonly [CBORValue, number]>(),
-    Match.when(0, () => {
-      const [value, next] = readArgument(data, offset, additionalInformation);
-      return [narrowInteger(value), next] as const;
-    }),
-    Match.when(1, () => {
-      const [value, next] = readArgument(data, offset, additionalInformation);
-      return [narrowInteger(-1n - value), next] as const;
-    }),
-    Match.whenOr(2, 3, () => {
-      const [length, start] = readLength(data, offset, additionalInformation);
-      if (data.byteLength < start + length) throw CBORParseError.withDetail("Insufficient bytes");
-      const bytes = data.slice(start, start + length);
-      if (majorType === 2) return [bytes, start + length] as const;
-      const text = Result.getOrThrowWith(
-        Result.try(() => utf8.decode(bytes)),
-        () => CBORParseError.withDetail("Invalid UTF-8 text string"),
-      );
-      return [text, start + length] as const;
-    }),
-    Match.when(4, () => {
-      const [count, start] = readLength(data, offset, additionalInformation);
-      const elements: CBORValue[] = [];
-      const end = Arr.reduce(indices(count), start, (cursor) => {
-        const [element, next] = decodeItem(data, cursor, depth + 1);
-        elements.push(element);
-        return next;
-      });
-      return [elements, end] as const;
-    }),
-    Match.when(5, () => {
-      const [count, start] = readLength(data, offset, additionalInformation);
-      // A native `Map`: `CBORMap` is a public `ReadonlyMap`, and callers
-      // recognise a decoded map with `instanceof Map`.
-      const entries = new Map<string, CBORValue>();
-      const end = Arr.reduce(indices(count), start, (cursor) => {
-        const [key, afterKey] = decodeItem(data, cursor, depth + 1);
-        const stringifiedKey = P.isString(key)
-          ? key
-          : P.isNumber(key) || P.isBigInt(key)
-            ? key.toString()
-            : null;
-        if (stringifiedKey === null) throw CBORParseError.withDetail("Unsupported map key type");
-        if (entries.has(stringifiedKey)) throw CBORParseError.withDetail("Duplicate map key");
-        const [value, afterValue] = decodeItem(data, afterKey, depth + 1);
-        entries.set(stringifiedKey, value);
-        return afterValue;
-      });
-      return [entries, end] as const;
-    }),
-    Match.when(6, () => {
-      // Tagged value — the tag itself carries no meaning for WebAuthn, so the
-      // tagged value is returned directly.
-      const [, start] = readArgument(data, offset, additionalInformation);
-      return decodeItem(data, start, depth + 1);
-    }),
-    Match.orElse(() => {
-      if (additionalInformation === 20) return [false, offset + 1] as const;
-      if (additionalInformation === 21) return [true, offset + 1] as const;
-      if (additionalInformation === 22) return [null, offset + 1] as const;
-      if (additionalInformation === 23) return [undefined, offset + 1] as const;
-      throw CBORParseError.withDetail("Unsupported simple value, float, or break");
-    }),
+    Match.withReturnType<Decoded<CBORValue>>(),
+    Match.when(0, () =>
+      Result.map(
+        readArgument(data, offset, additionalInformation),
+        ([value, next]) => [narrowInteger(value), next] as const,
+      ),
+    ),
+    Match.when(1, () =>
+      Result.map(
+        readArgument(data, offset, additionalInformation),
+        ([value, next]) => [narrowInteger(-1n - value), next] as const,
+      ),
+    ),
+    Match.whenOr(2, 3, () => decodeString(data, offset, majorType, additionalInformation)),
+    Match.when(4, () => decodeArray(data, offset, additionalInformation, depth)),
+    Match.when(5, () => decodeMap(data, offset, additionalInformation, depth)),
+    // Tagged value — the tag itself carries no meaning for WebAuthn, so the
+    // tagged value is returned directly.
+    Match.when(6, () =>
+      Result.flatMap(readArgument(data, offset, additionalInformation), ([, start]) =>
+        decodeItem(data, start, depth + 1),
+      ),
+    ),
+    Match.orElse(() => decodeSimple(offset, additionalInformation)),
   );
 };
 
 /**
- * Decode a single CBOR data item, returning it with the number of bytes
- * consumed. Trailing bytes are permitted (attested credential data is followed
- * by optional extensions).
+ * Decode a single CBOR data item, with the number of bytes consumed. Trailing
+ * bytes are permitted (attested credential data is followed by optional
+ * extensions).
  */
-export const decodeCBOR = (data: Uint8Array): readonly [CBORValue, number] => {
-  const [value, next] = decodeItem(data, 0, 0);
-  return [value, next];
-};
+export const decodeCBOR = (
+  data: Uint8Array,
+): Result.Result<readonly [CBORValue, number], CBORParseError> => decodeItem(data, 0, 0);
 
 /** Decode a single CBOR data item, rejecting any trailing bytes. */
-export const decodeCBORNoLeftoverBytes = (data: Uint8Array): CBORValue => {
-  const [value, size] = decodeCBOR(data);
-  if (size !== data.byteLength) {
-    throw CBORParseError.withDetail(`${data.byteLength - size} leftover bytes`);
-  }
-  return value;
-};
+export const decodeCBORNoLeftoverBytes = (
+  data: Uint8Array,
+): Result.Result<CBORValue, CBORParseError> =>
+  Result.flatMap(decodeCBOR(data), ([value, size]) =>
+    size === data.byteLength
+      ? Result.succeed(value)
+      : cborFailure(`${data.byteLength - size} leftover bytes`),
+  );
 
 // ---------------------------------------------------------------------------
 // COSE public keys (RFC 8152)
@@ -282,96 +358,124 @@ export interface COSEAKPPublicKey {
   readonly pub: Uint8Array;
 }
 
+const codecFailure = (message: string): Result.Result<never, CodecError> =>
+  Result.fail(new CodecError({ message }));
+
+/** A byte string parameter, of exactly `size` bytes when `size` is given. */
+const byteParameter = (
+  value: CBORValue,
+  name: string,
+  size?: number,
+): Result.Result<Uint8Array, CodecError> =>
+  value instanceof Uint8Array && (size === undefined || value.byteLength === size)
+    ? Result.succeed(value)
+    : codecFailure(`Invalid or missing parameter '${name}'`);
+
+/** A number parameter. */
+const numberParameter = (value: CBORValue, name: string): Result.Result<number, CodecError> =>
+  P.isNumber(value)
+    ? Result.succeed(value)
+    : codecFailure(`Invalid or missing parameter '${name}'`);
+
+/** The `kty` parameter (label 1). */
+const keyType = (decoded: CBORMap): Result.Result<number, CodecError> =>
+  Result.flatMap(numberParameter(decoded.get("1"), "kty"), (value) =>
+    value < 1 || value > 7 || !Number.isInteger(value)
+      ? codecFailure(`Unknown 'kty' value '${value}'`)
+      : Result.succeed(value),
+  );
+
+/** The `kty` parameter, which must be `expected`. */
+const requireKeyType = (
+  decoded: CBORMap,
+  expected: number,
+  message: string,
+): Result.Result<void, CodecError> =>
+  Result.flatMap(keyType(decoded), (type) =>
+    type === expected ? Result.void : codecFailure(message),
+  );
+
+/** The `alg` parameter (label 3). */
+const keyAlgorithm = (decoded: CBORMap): Result.Result<number, CodecError> =>
+  numberParameter(decoded.get("3"), "alg");
+
+const ec2Key = (decoded: CBORMap): Result.Result<COSEEC2PublicKey, CodecError> =>
+  Result.gen(function* () {
+    yield* requireKeyType(decoded, COSEKeyType.EC2, "Expected an elliptic curve public key");
+    const curve = yield* numberParameter(decoded.get("-1"), "crv");
+    const x = yield* byteParameter(decoded.get("-2"), "x", 32);
+    const y = yield* byteParameter(decoded.get("-3"), "y", 32);
+    return { curve, x: bigIntFromBytes(x), y: bigIntFromBytes(y) };
+  });
+
+const rsaKey = (decoded: CBORMap): Result.Result<COSERSAPublicKey, CodecError> =>
+  Result.gen(function* () {
+    yield* requireKeyType(decoded, COSEKeyType.RSA, "Expected an RSA public key");
+    const n = yield* byteParameter(decoded.get("-1"), "n", 256);
+    const e = yield* byteParameter(decoded.get("-2"), "e", 3);
+    return { n: bigIntFromBytes(n), e: bigIntFromBytes(e) };
+  });
+
+const okpKey = (decoded: CBORMap): Result.Result<COSEOKPPublicKey, CodecError> =>
+  Result.gen(function* () {
+    yield* requireKeyType(decoded, COSEKeyType.OKP, "Expected an octet key pair public key");
+    const curve = yield* numberParameter(decoded.get("-1"), "curve");
+    const x = yield* byteParameter(decoded.get("-2"), "x");
+    if (decoded.has("-4")) return yield* codecFailure("Unexpected parameter 'd'");
+    return { curve, x };
+  });
+
+const akpKey = (decoded: CBORMap): Result.Result<COSEAKPPublicKey, CodecError> =>
+  Result.gen(function* () {
+    yield* requireKeyType(decoded, COSEKeyType.AKP, "Expected an algorithm key pair public key");
+    const algorithm = yield* keyAlgorithm(decoded);
+    const size = ML_DSA_PUBLIC_KEY_BYTES.get(algorithm);
+    if (size === undefined) {
+      return yield* codecFailure(`Unsupported AKP algorithm '${algorithm}'`);
+    }
+    const pub = yield* byteParameter(decoded.get("-1"), "pub", size);
+    if (decoded.has("-2")) return yield* codecFailure("Unexpected parameter 'priv'");
+    return { algorithm, pub };
+  });
+
 /**
  * A COSE_Key map, validated lazily: each accessor checks only the parameters
- * that key type requires and throws otherwise.
+ * that key type requires and fails otherwise.
  */
 export class COSEPublicKey {
   constructor(private readonly decoded: CBORMap) {}
 
   /** The `kty` parameter (label 1). */
-  type(): number {
-    const value = this.decoded.get("1");
-    if (!P.isNumber(value)) {
-      throw new CodecError({ message: "Invalid or missing parameter 'kty'" });
-    }
-    if (value < 1 || value > 7 || !Number.isInteger(value)) {
-      throw new CodecError({ message: `Unknown 'kty' value '${value}'` });
-    }
-    return value;
+  type(): Result.Result<number, CodecError> {
+    return keyType(this.decoded);
   }
 
   /** Whether an `alg` parameter (label 3) is present and well-formed. */
-  isAlgorithmDefined(): boolean {
-    if (!this.decoded.has("3")) return false;
-    if (!P.isNumber(this.decoded.get("3"))) {
-      throw new CodecError({ message: "Invalid parameter 'alg'" });
-    }
-    return true;
+  isAlgorithmDefined(): Result.Result<boolean, CodecError> {
+    if (!this.decoded.has("3")) return Result.succeed(false);
+    return P.isNumber(this.decoded.get("3"))
+      ? Result.succeed(true)
+      : codecFailure("Invalid parameter 'alg'");
   }
 
   /** The `alg` parameter (label 3), e.g. {@link coseAlgorithmES256}. */
-  algorithm(): number {
-    const value = this.decoded.get("3");
-    if (!P.isNumber(value)) {
-      throw new CodecError({ message: "Invalid or missing parameter 'alg'" });
-    }
-    return value;
+  algorithm(): Result.Result<number, CodecError> {
+    return keyAlgorithm(this.decoded);
   }
 
   /** Interpret the key as an EC2 (P-256) public key. */
-  ec2(): COSEEC2PublicKey {
-    if (this.type() !== COSEKeyType.EC2) {
-      throw new CodecError({ message: "Expected an elliptic curve public key" });
-    }
-    const curve = this.decoded.get("-1");
-    if (!P.isNumber(curve)) {
-      throw new CodecError({ message: "Invalid or missing parameter 'crv'" });
-    }
-    const xBytes = this.decoded.get("-2");
-    if (!(xBytes instanceof Uint8Array) || xBytes.byteLength !== 32) {
-      throw new CodecError({ message: "Invalid or missing parameter 'x'" });
-    }
-    const yBytes = this.decoded.get("-3");
-    if (!(yBytes instanceof Uint8Array) || yBytes.byteLength !== 32) {
-      throw new CodecError({ message: "Invalid or missing parameter 'y'" });
-    }
-    return { curve, x: bigIntFromBytes(xBytes), y: bigIntFromBytes(yBytes) };
+  ec2(): Result.Result<COSEEC2PublicKey, CodecError> {
+    return ec2Key(this.decoded);
   }
 
   /** Interpret the key as a 2048-bit RSA public key. */
-  rsa(): COSERSAPublicKey {
-    if (this.type() !== COSEKeyType.RSA) {
-      throw new CodecError({ message: "Expected an RSA public key" });
-    }
-    const nBytes = this.decoded.get("-1");
-    if (!(nBytes instanceof Uint8Array) || nBytes.byteLength !== 256) {
-      throw new CodecError({ message: "Invalid or missing parameter 'n'" });
-    }
-    const eBytes = this.decoded.get("-2");
-    if (!(eBytes instanceof Uint8Array) || eBytes.byteLength !== 3) {
-      throw new CodecError({ message: "Invalid or missing parameter 'e'" });
-    }
-    return { n: bigIntFromBytes(nBytes), e: bigIntFromBytes(eBytes) };
+  rsa(): Result.Result<COSERSAPublicKey, CodecError> {
+    return rsaKey(this.decoded);
   }
 
   /** Interpret the key as an OKP (Ed25519) public key. */
-  okp(): COSEOKPPublicKey {
-    if (this.type() !== COSEKeyType.OKP) {
-      throw new CodecError({ message: "Expected an octet key pair public key" });
-    }
-    const curve = this.decoded.get("-1");
-    if (!P.isNumber(curve)) {
-      throw new CodecError({ message: "Invalid or missing parameter 'curve'" });
-    }
-    const x = this.decoded.get("-2");
-    if (!(x instanceof Uint8Array)) {
-      throw new CodecError({ message: "Invalid or missing parameter 'x'" });
-    }
-    if (this.decoded.has("-4")) {
-      throw new CodecError({ message: "Unexpected parameter 'd'" });
-    }
-    return { curve, x };
+  okp(): Result.Result<COSEOKPPublicKey, CodecError> {
+    return okpKey(this.decoded);
   }
 
   /**
@@ -379,40 +483,25 @@ export class COSEPublicKey {
    * ML-DSA algorithm and `pub` (label -1) must be its FIPS 204 size. A key
    * carrying private material (`priv`, label -2) is refused.
    */
-  akp(): COSEAKPPublicKey {
-    if (this.type() !== COSEKeyType.AKP) {
-      throw new CodecError({ message: "Expected an algorithm key pair public key" });
-    }
-    const algorithm = this.algorithm();
-    const size = ML_DSA_PUBLIC_KEY_BYTES.get(algorithm);
-    if (size === undefined) {
-      throw new CodecError({ message: `Unsupported AKP algorithm '${algorithm}'` });
-    }
-    const pub = this.decoded.get("-1");
-    if (!(pub instanceof Uint8Array) || pub.byteLength !== size) {
-      throw new CodecError({ message: "Invalid or missing parameter 'pub'" });
-    }
-    if (this.decoded.has("-2")) {
-      throw new CodecError({ message: "Unexpected parameter 'priv'" });
-    }
-    return { algorithm, pub };
+  akp(): Result.Result<COSEAKPPublicKey, CodecError> {
+    return akpKey(this.decoded);
   }
 }
 
 /**
- * Decode a COSE_Key from the head of `data`, returning it with the number of
- * bytes consumed (attested credential data may be followed by extensions).
+ * Decode a COSE_Key from the head of `data`, with the number of bytes consumed
+ * (attested credential data may be followed by extensions).
  */
-export const decodeCOSEPublicKey = (data: Uint8Array): readonly [COSEPublicKey, number] => {
-  const [decoded, size] = Result.getOrThrowWith(
-    Result.try(() => decodeCBOR(data)),
-    () => new CodecError({ message: "Failed to decode CBOR" }),
-  );
-  if (!(decoded instanceof Map)) {
-    throw new CodecError({ message: "Invalid CBOR map" });
-  }
-  return [new COSEPublicKey(decoded), size];
-};
+export const decodeCOSEPublicKey = (
+  data: Uint8Array,
+): Result.Result<readonly [COSEPublicKey, number], CodecError> =>
+  Result.match(decodeCBOR(data), {
+    onFailure: () => codecFailure("Failed to decode CBOR"),
+    onSuccess: ([decoded, size]) =>
+      decoded instanceof Map
+        ? Result.succeed([new COSEPublicKey(decoded), size] as const)
+        : codecFailure("Invalid CBOR map"),
+  });
 
 // ---------------------------------------------------------------------------
 // clientDataJSON
@@ -451,7 +540,7 @@ export interface ClientData {
   readonly tokenBinding: TokenBinding | null;
 }
 
-/** Thrown when `clientDataJSON` is missing required members or malformed. */
+/** The failure when `clientDataJSON` is missing required members or malformed. */
 export class ClientDataParseError extends Schema.TaggedError<
   ClientDataParseError,
   { readonly brand: unique symbol }
@@ -464,123 +553,143 @@ export class ClientDataParseError extends Schema.TaggedError<
   }
 }
 
+const clientDataFailure = (message: string): Result.Result<never, ClientDataParseError> =>
+  Result.fail(ClientDataParseError.withDetail(message));
+
 const BASE64URL_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
+/** The value of one group of up to four base64url sextets, and how many whole bytes it holds. */
+const sextetGroup = (group: ReadonlyArray<number>) => {
+  const value = Arr.reduce(group, 0, (acc, sextet) => acc * 64 + sextet);
+  const byteCount = Math.floor((group.length * 6) / 8);
+  return { value, byteCount, spareBits: group.length * 6 - byteCount * 8 };
+};
+
 /**
- * Strict base64url decode, tolerating (but not requiring) `=` padding.
- * Throws on any character outside the base64url alphabet, so a malformed
- * challenge is rejected rather than silently truncated the way
+ * Strict base64url decode, tolerating (but not requiring) `=` padding. Fails
+ * on any character outside the base64url alphabet, so a malformed challenge
+ * is rejected rather than silently truncated the way
  * `Buffer.from(s, "base64")` would.
  */
-const decodeBase64urlIgnorePadding = (encoded: string): Uint8Array => {
+const decodeBase64urlIgnorePadding = (encoded: string): Result.Result<Uint8Array, CodecError> => {
   const body = encoded.replace(/=+$/u, "");
-  if (encoded.length - body.length > 2) throw new CodecError({ message: "Invalid padding" });
-  if (body.length % 4 === 1) throw new CodecError({ message: "Invalid length" });
+  if (encoded.length - body.length > 2) return codecFailure("Invalid padding");
+  if (body.length % 4 === 1) return codecFailure("Invalid length");
 
   // Code points, as `for…of` iterated them; every valid one is a single unit.
-  const sextets = Arr.map(Arr.fromIterable(body), (char) => {
-    const index = BASE64URL_ALPHABET.indexOf(char);
-    if (index < 0) throw new CodecError({ message: "Invalid character" });
-    return index;
-  });
+  const sextets = Arr.map(Arr.fromIterable(body), (char) => BASE64URL_ALPHABET.indexOf(char));
+  if (Arr.some(sextets, (index) => index < 0)) return codecFailure("Invalid character");
   // Each 4 characters are 24 bits, 3 bytes: arithmetic on one number per
   // group, so the work stays linear with no per-bit strings (and no
-  // `Arr.chunksOf`, which is quadratic).
+  // `Arr.chunksOf`, which is quadratic). Only the last group can be short.
   const groupCount = Math.ceil(sextets.length / 4);
+  // `Arr.makeBy` makes at least one element, so an empty body is its own case.
   const groups =
-    groupCount > 0 ? Arr.makeBy(groupCount, (i) => sextets.slice(i * 4, i * 4 + 4)) : [];
-  const octets = Arr.flatMap(groups, (group) => {
-    const value = Arr.reduce(group, 0, (acc, sextet) => acc * 64 + sextet);
-    const byteCount = Math.floor((group.length * 6) / 8);
-    const spareBits = group.length * 6 - byteCount * 8;
-    // Any remaining bits must be zero padding.
-    if (value % 2 ** spareBits !== 0) throw new CodecError({ message: "Invalid padding bits" });
-    const whole = value / 2 ** spareBits;
-    return Arr.makeBy(byteCount, (i) => Math.floor(whole / 256 ** (byteCount - 1 - i)) % 256);
-  });
-  return Uint8Array.from(octets);
+    groupCount > 0
+      ? Arr.makeBy(groupCount, (i) => sextetGroup(sextets.slice(i * 4, i * 4 + 4)))
+      : [];
+  const last = groups[groupCount - 1];
+  // Any bits past the last whole byte must be zero padding.
+  if (last !== undefined && last.value % 2 ** last.spareBits !== 0) {
+    return codecFailure("Invalid padding bits");
+  }
+  return Result.succeed(
+    Uint8Array.from(
+      Arr.flatMap(groups, ({ value, byteCount, spareBits }) => {
+        const whole = value / 2 ** spareBits;
+        return Arr.makeBy(byteCount, (i) => Math.floor(whole / 256 ** (byteCount - 1 - i)) % 256);
+      }),
+    ),
+  );
 };
 
 /** `JSON.parse`, as a schema: any JSON value. */
 const decodeJsonOption = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 
-/** Decode a base64url string property, throwing `message` when it is not one. */
-const base64urlProperty = (value: unknown, key: string, message: string): Uint8Array => {
+/** Decode a base64url string property, failing with `message` when it is not one. */
+const base64urlProperty = (
+  value: unknown,
+  key: string,
+  message: string,
+): Result.Result<Uint8Array, ClientDataParseError> => {
   const raw = P.hasProperty(value, key) ? value[key] : undefined;
-  if (!P.isString(raw)) {
-    throw ClientDataParseError.withDetail(message);
-  }
-  return Result.getOrThrowWith(
-    Result.try(() => decodeBase64urlIgnorePadding(raw)),
-    () => ClientDataParseError.withDetail(message),
+  if (!P.isString(raw)) return clientDataFailure(message);
+  return Result.mapError(decodeBase64urlIgnorePadding(raw), () =>
+    ClientDataParseError.withDetail(message),
   );
 };
 
 /** The ceremony `type` of the client data. */
-const clientDataType = (parsed: unknown): ClientDataType => {
+const clientDataType = (parsed: unknown): Result.Result<ClientDataType, ClientDataParseError> => {
   const rawType = P.hasProperty(parsed, "type") ? parsed.type : undefined;
-  if (rawType === "webauthn.get") return ClientDataType.Get;
-  if (rawType === "webauthn.create") return ClientDataType.Create;
-  throw ClientDataParseError.withDetail("Missing or invalid property 'type'");
+  if (rawType === "webauthn.get") return Result.succeed(ClientDataType.Get);
+  if (rawType === "webauthn.create") return Result.succeed(ClientDataType.Create);
+  return clientDataFailure("Missing or invalid property 'type'");
 };
 
 /** The optional `crossOrigin` flag, `false` when absent. */
-const clientDataCrossOrigin = (parsed: unknown): boolean => {
-  if (!P.hasProperty(parsed, "crossOrigin")) return false;
-  if (!P.isBoolean(parsed.crossOrigin)) {
-    throw ClientDataParseError.withDetail("Invalid property 'crossOrigin'");
-  }
-  return parsed.crossOrigin;
+const clientDataCrossOrigin = (parsed: unknown): Result.Result<boolean, ClientDataParseError> => {
+  if (!P.hasProperty(parsed, "crossOrigin")) return Result.succeed(false);
+  return P.isBoolean(parsed.crossOrigin)
+    ? Result.succeed(parsed.crossOrigin)
+    : clientDataFailure("Invalid property 'crossOrigin'");
 };
 
 /** The `tokenBinding.status` value. */
-const tokenBindingStatus = (raw: unknown): TokenBindingStatus => {
+const tokenBindingStatus = (
+  raw: unknown,
+): Result.Result<TokenBindingStatus, ClientDataParseError> => {
   const rawStatus = P.hasProperty(raw, "status") ? raw.status : undefined;
-  if (rawStatus === "present") return TokenBindingStatus.Present;
-  if (rawStatus === "supported") return TokenBindingStatus.Supported;
-  throw ClientDataParseError.withDetail("Missing or invalid property 'tokenBinding.status'");
+  if (rawStatus === "present") return Result.succeed(TokenBindingStatus.Present);
+  if (rawStatus === "supported") return Result.succeed(TokenBindingStatus.Supported);
+  return clientDataFailure("Missing or invalid property 'tokenBinding.status'");
 };
 
 /** The optional `tokenBinding` member, `null` when absent. */
-const clientDataTokenBinding = (parsed: unknown): TokenBinding | null => {
-  if (!P.hasProperty(parsed, "tokenBinding")) return null;
-  const raw = parsed.tokenBinding;
-  // Any non-null object, arrays included.
-  if (!P.isObjectOrArray(raw)) {
-    throw ClientDataParseError.withDetail("Invalid property 'tokenBinding'");
-  }
-  const id = base64urlProperty(raw, "id", "Missing or invalid property 'tokenBinding.id'");
-  const status = tokenBindingStatus(raw);
-  return { id, status };
-};
+const clientDataTokenBinding = (
+  parsed: unknown,
+): Result.Result<TokenBinding | null, ClientDataParseError> =>
+  Result.gen(function* () {
+    if (!P.hasProperty(parsed, "tokenBinding")) return null;
+    const raw = parsed.tokenBinding;
+    // Any non-null object, arrays included.
+    if (!P.isObjectOrArray(raw)) {
+      return yield* clientDataFailure("Invalid property 'tokenBinding'");
+    }
+    const id = yield* base64urlProperty(raw, "id", "Missing or invalid property 'tokenBinding.id'");
+    const status = yield* tokenBindingStatus(raw);
+    return { id, status };
+  });
 
 /** Parse and validate the `clientDataJSON` a client returns. */
-export function parseClientDataJSON(encoded: Uint8Array): ClientData {
-  const parsed = Option.getOrThrowWith(decodeJsonOption(new TextDecoder().decode(encoded)), () =>
-    ClientDataParseError.withDetail("Invalid client data JSON"),
-  );
-  // Any non-null object, arrays included.
-  if (!P.isObjectOrArray(parsed)) {
-    throw ClientDataParseError.withDetail("Invalid client data JSON");
-  }
+export const parseClientDataJSON = (
+  encoded: Uint8Array,
+): Result.Result<ClientData, ClientDataParseError> =>
+  Result.gen(function* () {
+    const parsed = decodeJsonOption(new TextDecoder().decode(encoded));
+    // Any non-null object, arrays included.
+    if (Option.isNone(parsed) || !P.isObjectOrArray(parsed.value)) {
+      return yield* clientDataFailure("Invalid client data JSON");
+    }
+    const json = parsed.value;
 
-  const type = clientDataType(parsed);
-  const challenge = base64urlProperty(
-    parsed,
-    "challenge",
-    "Missing or invalid property 'challenge'",
-  );
+    const type = yield* clientDataType(json);
+    const challenge = yield* base64urlProperty(
+      json,
+      "challenge",
+      "Missing or invalid property 'challenge'",
+    );
 
-  const origin = P.hasProperty(parsed, "origin") ? parsed.origin : undefined;
-  if (!P.isString(origin)) {
-    throw ClientDataParseError.withDetail("Missing or invalid property 'origin'");
-  }
+    const origin = P.hasProperty(json, "origin") ? json.origin : undefined;
+    if (!P.isString(origin)) {
+      return yield* clientDataFailure("Missing or invalid property 'origin'");
+    }
 
-  const crossOrigin = clientDataCrossOrigin(parsed);
-  const tokenBinding = clientDataTokenBinding(parsed);
+    const crossOrigin = yield* clientDataCrossOrigin(json);
+    const tokenBinding = yield* clientDataTokenBinding(json);
 
-  return { type, challenge, origin, crossOrigin, tokenBinding };
-}
+    return { type, challenge, origin, crossOrigin, tokenBinding };
+  });
 
 // ---------------------------------------------------------------------------
 // Authenticator data
@@ -593,7 +702,7 @@ export interface AttestedCredential {
   readonly publicKey: COSEPublicKey;
 }
 
-/** Thrown when authenticator data is truncated or otherwise malformed. */
+/** The failure when authenticator data is truncated or otherwise malformed. */
 export class AuthenticatorDataParseError extends Schema.TaggedError<
   AuthenticatorDataParseError,
   { readonly brand: unique symbol }
@@ -607,6 +716,11 @@ export class AuthenticatorDataParseError extends Schema.TaggedError<
     });
   }
 }
+
+const authenticatorDataFailure = (
+  message: string,
+): Result.Result<never, AuthenticatorDataParseError> =>
+  Result.fail(AuthenticatorDataParseError.withDetail(message));
 
 /** Parsed authenticator data (WebAuthn §6.1). */
 export class AuthenticatorData {
@@ -632,56 +746,53 @@ export class AuthenticatorData {
   }
 }
 
-/** A big-endian view over `data`'s own bytes; reads past its end throw `RangeError`. */
+/** A big-endian view over `data`'s own bytes. Every read below is bounds-checked first. */
 const view = (data: Uint8Array): DataView =>
   new DataView(data.buffer, data.byteOffset, data.byteLength);
 
-const bigEndianUint16 = (data: Uint8Array, offset: number): number => view(data).getUint16(offset);
-
-const bigEndianUint32 = (data: Uint8Array, offset: number): number => view(data).getUint32(offset);
+/** The attested credential data that starts at byte 37 (WebAuthn §6.5.2). */
+const attestedCredentialData = (
+  encoded: Uint8Array,
+): Result.Result<AttestedCredential, AuthenticatorDataParseError> => {
+  if (encoded.byteLength < 37 + 18) {
+    return authenticatorDataFailure("Invalid credential data");
+  }
+  const authenticatorAAGUID = encoded.slice(37, 53);
+  const credentialIdLength = view(encoded).getUint16(53);
+  if (encoded.byteLength < 37 + 18 + credentialIdLength) {
+    return authenticatorDataFailure("Insufficient bytes");
+  }
+  const id = encoded.slice(55, 55 + credentialIdLength);
+  return Result.mapBoth(decodeCOSEPublicKey(encoded.slice(55 + credentialIdLength)), {
+    onFailure: () => AuthenticatorDataParseError.withDetail("Failed to parse public key"),
+    onSuccess: ([publicKey]) => ({ authenticatorAAGUID, id, publicKey }),
+  });
+};
 
 /** Parse the authenticator data blob returned by an authenticator. */
-export function parseAuthenticatorData(encoded: Uint8Array): AuthenticatorData {
-  if (encoded.byteLength < 37) {
-    throw AuthenticatorDataParseError.withDetail("Insufficient bytes");
-  }
-  const relyingPartyIdHash = encoded.slice(0, 32);
+export const parseAuthenticatorData = (
+  encoded: Uint8Array,
+): Result.Result<AuthenticatorData, AuthenticatorDataParseError> => {
+  if (encoded.byteLength < 37) return authenticatorDataFailure("Insufficient bytes");
   const flags = view(encoded).getUint8(32);
-  const userPresent = (flags & 0x01) === 1;
-  const userVerified = ((flags >> 2) & 0x01) === 1;
-  const backupEligible = ((flags >> 3) & 0x01) === 1;
-  const backupState = ((flags >> 4) & 0x01) === 1;
-  const signatureCounter = bigEndianUint32(encoded, 33);
   const includesAttestedCredentialData = ((flags >> 6) & 0x01) === 1;
-
-  let credential: AttestedCredential | null = null;
-  if (includesAttestedCredentialData) {
-    if (encoded.byteLength < 37 + 18) {
-      throw AuthenticatorDataParseError.withDetail("Invalid credential data");
-    }
-    const authenticatorAAGUID = encoded.slice(37, 53);
-    const credentialIdLength = bigEndianUint16(encoded, 53);
-    if (encoded.byteLength < 37 + 18 + credentialIdLength) {
-      throw AuthenticatorDataParseError.withDetail("Insufficient bytes");
-    }
-    const id = encoded.slice(55, 55 + credentialIdLength);
-    const [publicKey] = Result.getOrThrowWith(
-      Result.try(() => decodeCOSEPublicKey(encoded.slice(55 + credentialIdLength))),
-      () => AuthenticatorDataParseError.withDetail("Failed to parse public key"),
-    );
-    credential = { authenticatorAAGUID, id, publicKey };
-  }
-
-  return new AuthenticatorData(
-    relyingPartyIdHash,
-    userPresent,
-    userVerified,
-    backupEligible,
-    backupState,
-    signatureCounter,
+  const credential = includesAttestedCredentialData
+    ? Result.map(attestedCredentialData(encoded), (attested): AttestedCredential | null => attested)
+    : Result.succeed(null);
+  return Result.map(
     credential,
+    (attested) =>
+      new AuthenticatorData(
+        encoded.slice(0, 32),
+        (flags & 0x01) === 1,
+        ((flags >> 2) & 0x01) === 1,
+        ((flags >> 3) & 0x01) === 1,
+        ((flags >> 4) & 0x01) === 1,
+        view(encoded).getUint32(33),
+        attested,
+      ),
   );
-}
+};
 
 // ---------------------------------------------------------------------------
 // Attestation object
@@ -729,7 +840,7 @@ export interface AttestationObject {
   readonly attestationStatement: CBORMap;
 }
 
-/** Thrown when an attestation object is malformed or uses an unknown format. */
+/** The failure when an attestation object is malformed or uses an unknown format. */
 export class AttestationObjectParseError extends Schema.TaggedError<
   AttestationObjectParseError,
   { readonly brand: unique symbol }
@@ -744,39 +855,38 @@ export class AttestationObjectParseError extends Schema.TaggedError<
   }
 }
 
+const attestationFailure = (message: string): Result.Result<never, AttestationObjectParseError> =>
+  Result.fail(AttestationObjectParseError.withDetail(message));
+
 /** Parse the CBOR attestation object returned during registration. */
-export function parseAttestationObject(encoded: Uint8Array): AttestationObject {
-  const decoded = Result.getOrThrowWith(
-    Result.try(() => decodeCBORNoLeftoverBytes(encoded)),
-    () => AttestationObjectParseError.withDetail("Invalid CBOR data"),
-  );
-  if (!(decoded instanceof Map)) {
-    throw AttestationObjectParseError.withDetail("Invalid CBOR data");
-  }
-
-  const fmt = decoded.get("fmt");
-  if (!P.isString(fmt)) {
-    throw AttestationObjectParseError.withDetail("Invalid or missing property 'fmt'");
-  }
-  const attStmt = decoded.get("attStmt");
-  if (!(attStmt instanceof Map)) {
-    throw AttestationObjectParseError.withDetail("Invalid or missing property 'attStmt'");
-  }
-  const authData = decoded.get("authData");
-  if (!(authData instanceof Uint8Array)) {
-    throw AttestationObjectParseError.withDetail("Invalid or missing property 'authData'");
-  }
-
-  const format = ATTESTATION_FORMATS[fmt];
-  if (format === undefined) {
-    throw AttestationObjectParseError.withDetail(
-      `Unsupported attestation statement format '${fmt}'`,
+export const parseAttestationObject = (
+  encoded: Uint8Array,
+): Result.Result<AttestationObject, AttestationObjectParseError | AuthenticatorDataParseError> =>
+  Result.gen(function* () {
+    const decoded = yield* Result.mapError(decodeCBORNoLeftoverBytes(encoded), () =>
+      AttestationObjectParseError.withDetail("Invalid CBOR data"),
     );
-  }
+    if (!(decoded instanceof Map)) return yield* attestationFailure("Invalid CBOR data");
 
-  return {
-    format,
-    authenticatorData: parseAuthenticatorData(authData),
-    attestationStatement: attStmt,
-  };
-}
+    const fmt = decoded.get("fmt");
+    if (!P.isString(fmt)) return yield* attestationFailure("Invalid or missing property 'fmt'");
+    const attStmt = decoded.get("attStmt");
+    if (!(attStmt instanceof Map)) {
+      return yield* attestationFailure("Invalid or missing property 'attStmt'");
+    }
+    const authData = decoded.get("authData");
+    if (!(authData instanceof Uint8Array)) {
+      return yield* attestationFailure("Invalid or missing property 'authData'");
+    }
+
+    const format = ATTESTATION_FORMATS[fmt];
+    if (format === undefined) {
+      return yield* attestationFailure(`Unsupported attestation statement format '${fmt}'`);
+    }
+
+    return {
+      format,
+      authenticatorData: yield* parseAuthenticatorData(authData),
+      attestationStatement: attStmt,
+    };
+  });

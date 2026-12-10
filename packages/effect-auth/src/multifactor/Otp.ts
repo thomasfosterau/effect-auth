@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as P from "effect/Predicate";
 import * as Str from "effect/String";
 import { SecureRandom } from "effect/crypto";
@@ -71,13 +72,13 @@ class InvalidBase32CharacterError extends Schema.TaggedError<
   message: Schema.String,
 }) {}
 
-/** An {@link OtpUriParams} that {@link generateOtpUri} cannot encode. */
-class OtpUriError extends Schema.TaggedError<OtpUriError, { readonly brand: unique symbol }>()(
-  "OtpUriError",
-  {
-    message: Schema.String,
-  },
-) {}
+/** The failure of {@link generateOtpUri} for an {@link OtpUriParams} it cannot encode. */
+export class OtpUriError extends Schema.TaggedError<
+  OtpUriError,
+  { readonly brand: unique symbol }
+>()("OtpUriError", {
+  message: Schema.String,
+}) {}
 
 const base32Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
@@ -358,22 +359,20 @@ export const verifyTotp = (
  * Compatible with Google Authenticator and other OTP apps
  *
  * @param params - OTP URI parameters
- * @returns The otpauth:// URI string
+ * @returns The otpauth:// URI string, or an {@link OtpUriError} for a secret
+ * that is not base32 or an HOTP URI without a counter
  */
-export const generateOtpUri = (params: OtpUriParams): string => {
+export const generateOtpUri = (params: OtpUriParams): Result.Result<string, OtpUriError> => {
   const { type, label, issuer, secret, counter, period, digits, algorithm } = params;
+  const invalid = (message: string) => Result.fail(new OtpUriError({ message }));
 
   // Validate secret is a valid base32 string
-  if (!P.isString(secret)) {
-    throw new OtpUriError({ message: "Secret must be a string" });
-  }
+  if (!P.isString(secret)) return invalid("Secret must be a string");
   const trimmed = secret.trim();
-  if (Str.isEmpty(trimmed)) {
-    throw new OtpUriError({ message: "Secret cannot be empty" });
-  }
+  if (Str.isEmpty(trimmed)) return invalid("Secret cannot be empty");
   // Allow only Base32 characters A-Z and 2-7 (case-insensitive), with optional padding
   if (!/^[A-Z2-7]+=*$/i.test(trimmed)) {
-    throw new OtpUriError({ message: "Invalid Base32 secret provided to generateOtpUri" });
+    return invalid("Invalid Base32 secret provided to generateOtpUri");
   }
 
   // Normalize secret for URI (trim, uppercase, and remove padding)
@@ -381,7 +380,7 @@ export const generateOtpUri = (params: OtpUriParams): string => {
 
   // Validate that counter is provided for HOTP
   if (type === "hotp" && counter === undefined) {
-    throw new OtpUriError({ message: "Counter parameter is required for HOTP URIs" });
+    return invalid("Counter parameter is required for HOTP URIs");
   }
 
   // Encode label and issuer for URI
@@ -405,7 +404,7 @@ export const generateOtpUri = (params: OtpUriParams): string => {
     uri += `&algorithm=${algorithm.toUpperCase()}`;
   }
 
-  return uri;
+  return Result.succeed(uri);
 };
 
 /**

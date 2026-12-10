@@ -881,23 +881,22 @@ export const make = (
           Option.getOrUndefined(anyEmailValue(yield* identifierStore.listByUser(user.id))) ??
           user.name ??
           user.id;
-        const totpUri = yield* Effect.try({
-          try: () =>
-            generateOtpUri({
-              type: "totp",
-              label,
-              issuer: config.issuer,
-              secret, // always use plaintext for URI generation
-              ...(totp?.period !== undefined && { period: totp.period }),
-              ...(totp?.digits !== undefined && { digits: totp.digits }),
-              ...(totp?.algorithm !== undefined && { algorithm: totp.algorithm }),
-            }),
-          catch: (error) =>
-            new MultiFactorError({
-              message: "Failed to generate otpauth URI",
-              cause: error,
-            }),
-        });
+        const totpUri = yield* Effect.fromResult(
+          generateOtpUri({
+            type: "totp",
+            label,
+            issuer: config.issuer,
+            secret, // always use plaintext for URI generation
+            ...(totp?.period !== undefined && { period: totp.period }),
+            ...(totp?.digits !== undefined && { digits: totp.digits }),
+            ...(totp?.algorithm !== undefined && { algorithm: totp.algorithm }),
+          }),
+        ).pipe(
+          Effect.mapError(
+            (error) =>
+              new MultiFactorError({ message: "Failed to generate otpauth URI", cause: error }),
+          ),
+        );
 
         return {
           secret, // always return plaintext secret

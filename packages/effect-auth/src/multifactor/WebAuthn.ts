@@ -30,6 +30,7 @@ import {
   coseAlgorithmMLDSA87,
   coseEllipticCurveP256,
   COSEPublicKey,
+  type CodecError,
   ClientDataType,
   type ClientData,
   type AuthenticatorData,
@@ -651,9 +652,11 @@ const passkeyLimit = (limit: number) =>
     limit,
   });
 
-// Reading the COSE key throws on a malformed one.
-const invalidKey = (cause: unknown) =>
-  new Errors.WebAuthnVerificationError({ message: "Invalid credential public key", cause });
+/** A codec failure, as the verification error a ceremony answers with. */
+const parseFailure = (message: string) => (cause: unknown) =>
+  new Errors.WebAuthnVerificationError({ message, cause });
+
+const invalidKey = parseFailure("Invalid credential public key");
 
 /**
  * Create a WebAuthn service
@@ -884,14 +887,9 @@ export const make = (
       type: ClientDataType,
       challenge: Uint8Array,
     ) {
-      const clientData: ClientData = yield* Effect.try({
-        try: () => parseClientDataJSON(clientDataJSON),
-        catch: (error) =>
-          new Errors.WebAuthnVerificationError({
-            message: "Failed to parse client data JSON",
-            cause: error,
-          }),
-      });
+      const clientData: ClientData = yield* Effect.fromResult(
+        parseClientDataJSON(clientDataJSON),
+      ).pipe(Effect.mapError(parseFailure("Failed to parse client data JSON")));
       if (clientData.type !== type) {
         return yield* verificationError(`Invalid type: ${clientData.type}`);
       }
@@ -952,14 +950,9 @@ export const make = (
       if (!compareUint8Arrays(attested.id, reportedId)) {
         return yield* verificationError("Credential ID does not match the attested credential");
       }
-      const algorithm = yield* Effect.try({
-        try: () => attested.publicKey.algorithm(),
-        catch: (error) =>
-          new Errors.WebAuthnVerificationError({
-            message: "Invalid credential public key",
-            cause: error,
-          }),
-      });
+      const algorithm = yield* Effect.fromResult(attested.publicKey.algorithm()).pipe(
+        Effect.mapError(parseFailure("Invalid credential public key")),
+      );
       // Only an algorithm this service offered: an authenticator must pick
       // one of `pubKeyCredParams`.
       if (!Arr.some(offeredAlgorithms, (offered) => offered === algorithm)) {
@@ -967,10 +960,9 @@ export const make = (
           `Unsupported algorithm: ${algorithm}. Supported: ${offeredNames}.`,
         );
       }
-      const publicKey = yield* Effect.try({
-        try: () => serializePublicKey(attested.publicKey, algorithm),
-        catch: invalidKey,
-      }).pipe(Effect.flatMap(Effect.mapError(invalidKey)));
+      const publicKey = yield* serializePublicKey(attested.publicKey, algorithm).pipe(
+        Effect.mapError(invalidKey),
+      );
       return {
         id: base64UrlEncode(attested.id),
         algorithm,
@@ -1046,14 +1038,12 @@ export const make = (
 
             yield* verifyClientData(response.clientDataJSON, ClientDataType.Create, challenge);
 
-            const authenticatorData: AuthenticatorData = yield* Effect.try({
-              try: () => parseAttestationObject(response.attestationObject).authenticatorData,
-              catch: (error) =>
-                new Errors.WebAuthnVerificationError({
-                  message: "Failed to parse attestation object",
-                  cause: error,
-                }),
-            });
+            const authenticatorData: AuthenticatorData = yield* Effect.fromResult(
+              parseAttestationObject(response.attestationObject),
+            ).pipe(
+              Effect.map((attestationObject) => attestationObject.authenticatorData),
+              Effect.mapError(parseFailure("Failed to parse attestation object")),
+            );
 
             const flags = yield* verifyAuthenticatorData(authenticatorData);
             const attested = yield* attestedCredential(authenticatorData, response.credentialId);
@@ -1128,14 +1118,9 @@ export const make = (
 
             yield* verifyClientData(response.clientDataJSON, ClientDataType.Get, challenge);
 
-            const authenticatorData: AuthenticatorData = yield* Effect.try({
-              try: () => parseAuthenticatorData(response.authenticatorData),
-              catch: (error) =>
-                new Errors.WebAuthnVerificationError({
-                  message: "Failed to parse authenticator data",
-                  cause: error,
-                }),
-            });
+            const authenticatorData: AuthenticatorData = yield* Effect.fromResult(
+              parseAuthenticatorData(response.authenticatorData),
+            ).pipe(Effect.mapError(parseFailure("Failed to parse authenticator data")));
 
             const flags = yield* verifyAuthenticatorData(authenticatorData);
 
@@ -1401,55 +1386,67 @@ const RSA_PUBLIC_EXPONENT = 65537n;
 function serializePublicKey(
   publicKey: COSEPublicKey,
   algorithm: number,
-): Effect.Effect<Uint8Array, UnsupportedAlgorithmError | CryptoError.CryptoError> {
+): Effect.Effect<Uint8Array, CodecError | UnsupportedAlgorithmError | CryptoError.CryptoError> {
   const mlDsa = mlDsaOf(algorithm);
   if (Option.isSome(mlDsa)) {
-    return Cipher.mlDsaPublicKeyToSpkiDer(mlDsa.value, publicKey.akp().pub);
-  }
-  let jwk: KeyFormat.JsonWebKey;
-  let spkiAlgorithm: Cipher.ClassicalSpkiAlgorithm;
-  if (algorithm === coseAlgorithmES256) {
-    const ec2 = publicKey.ec2();
-    // ES256 is ECDSA over P-256 only (RFC 9053 §2.1).
-    if (ec2.curve !== coseEllipticCurveP256) {
-      return Effect.fail(
-        new UnsupportedAlgorithmError({
-          message: `ES256 key on curve ${ec2.curve}, not P-256`,
-        }),
-      );
-    }
-    spkiAlgorithm = "ES256";
-    jwk = {
-      kty: "EC",
-      crv: "P-256",
-      x: b64url(bigintToBytes(ec2.x, 32)),
-      y: b64url(bigintToBytes(ec2.y, 32)),
-    };
-  } else if (algorithm === coseAlgorithmRS256) {
-    const rsa = publicKey.rsa();
-    // Every RSA authenticator key uses the F4 exponent; refuse anything else.
-    if (rsa.e !== RSA_PUBLIC_EXPONENT) {
-      return Effect.fail(
-        new UnsupportedAlgorithmError({ message: `RS256 key with exponent ${rsa.e}, not 65537` }),
-      );
-    }
-    spkiAlgorithm = "RS256";
-    jwk = {
-      kty: "RSA",
-      n: b64url(bigintToBytes(rsa.n, 256)),
-      e: b64url(bigintToBytes(rsa.e)),
-    };
-  } else if (algorithm === coseAlgorithmEdDSA) {
-    const okp = publicKey.okp();
-    jwk = { kty: "OKP", crv: "Ed25519", x: b64url(okp.x) };
-    spkiAlgorithm = "EdDSA";
-  } else {
-    return Effect.fail(
-      new UnsupportedAlgorithmError({ message: `Unsupported algorithm: ${algorithm}` }),
+    return Effect.fromResult(publicKey.akp()).pipe(
+      Effect.flatMap((akp) => Cipher.mlDsaPublicKeyToSpkiDer(mlDsa.value, akp.pub)),
     );
   }
-  return Cipher.jwkToSpkiDer(spkiAlgorithm, jwk);
+  return Effect.fromResult(classicalJwk(publicKey, algorithm)).pipe(
+    Effect.flatMap(([spkiAlgorithm, jwk]) => Cipher.jwkToSpkiDer(spkiAlgorithm, jwk)),
+  );
 }
+
+/** The JWK of an ES256, RS256 or EdDSA COSE key, with the SPKI algorithm it encodes under. */
+const classicalJwk = (
+  publicKey: COSEPublicKey,
+  algorithm: number,
+): Result.Result<
+  readonly [Cipher.ClassicalSpkiAlgorithm, KeyFormat.JsonWebKey],
+  CodecError | UnsupportedAlgorithmError
+> =>
+  Result.gen(function* () {
+    if (algorithm === coseAlgorithmES256) {
+      const ec2 = yield* publicKey.ec2();
+      // ES256 is ECDSA over P-256 only (RFC 9053 §2.1).
+      if (ec2.curve !== coseEllipticCurveP256) {
+        return yield* Result.fail(
+          new UnsupportedAlgorithmError({ message: `ES256 key on curve ${ec2.curve}, not P-256` }),
+        );
+      }
+      const jwk: KeyFormat.JsonWebKey = {
+        kty: "EC",
+        crv: "P-256",
+        x: b64url(bigintToBytes(ec2.x, 32)),
+        y: b64url(bigintToBytes(ec2.y, 32)),
+      };
+      return ["ES256", jwk] as const;
+    }
+    if (algorithm === coseAlgorithmRS256) {
+      const rsa = yield* publicKey.rsa();
+      // Every RSA authenticator key uses the F4 exponent; refuse anything else.
+      if (rsa.e !== RSA_PUBLIC_EXPONENT) {
+        return yield* Result.fail(
+          new UnsupportedAlgorithmError({ message: `RS256 key with exponent ${rsa.e}, not 65537` }),
+        );
+      }
+      const jwk: KeyFormat.JsonWebKey = {
+        kty: "RSA",
+        n: b64url(bigintToBytes(rsa.n, 256)),
+        e: b64url(bigintToBytes(rsa.e)),
+      };
+      return ["RS256", jwk] as const;
+    }
+    if (algorithm === coseAlgorithmEdDSA) {
+      const okp = yield* publicKey.okp();
+      const jwk: KeyFormat.JsonWebKey = { kty: "OKP", crv: "Ed25519", x: b64url(okp.x) };
+      return ["EdDSA", jwk] as const;
+    }
+    return yield* Result.fail(
+      new UnsupportedAlgorithmError({ message: `Unsupported algorithm: ${algorithm}` }),
+    );
+  });
 
 /**
  * Helper to convert bigint to bytes
