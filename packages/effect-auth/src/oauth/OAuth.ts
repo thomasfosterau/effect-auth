@@ -163,7 +163,6 @@ export interface OAuthUserInfo {
 export interface AuthorizationUrlResult {
   readonly url: string;
   readonly state: string;
-  readonly codeVerifier?: string;
 }
 
 /**
@@ -487,16 +486,19 @@ const userObject = (raw: Types.JsonObject, user: unknown): Types.JsonObject =>
 
 /**
  * Verify and decode an OIDC `id_token` (compact JWS) against a provider's
- * JWKS. Validates the signature (RS256, ES256, or EdDSA), then `iss`, `aud`,
- * `exp`, and — when supplied — `nonce`. Returns the decoded claims.
+ * JWKS. Validates the signature (RS256, ES256, or EdDSA), then `iss` (equal
+ * to `issuer`, or one of them), `aud` (containing `audience`; a token for
+ * several audiences must name `audience` as its `azp`, and any `azp` must be
+ * `audience`), `exp`, a `nbf` not in the future, and, when supplied,
+ * `nonce`. Returns the decoded claims.
  */
 export const verifyIdToken = (
   idToken: string,
   params: {
     readonly provider: string;
     readonly jwksEndpoint: string;
-    readonly issuer?: string;
-    readonly audience?: string;
+    readonly issuer: string | ReadonlyArray<string>;
+    readonly audience: string;
     readonly nonce?: string;
     readonly now?: number;
   },
@@ -584,29 +586,51 @@ const fetchIdTokenJwk = (
     return jwk;
   });
 
-/** The first id_token claim check (`iss`, `aud`, `exp`, `nonce`) the payload fails, if any. */
-const idTokenClaimFailure = (
-  payload: Types.JsonObject,
-  params: IdTokenParams,
-  now: number,
-): string | undefined => {
-  if (params.issuer !== undefined && payload["iss"] !== params.issuer) {
-    return "id_token issuer mismatch";
-  }
-  if (params.audience !== undefined) {
-    const aud = payload["aud"];
-    const ok = aud === params.audience || (Array.isArray(aud) && aud.includes(params.audience));
-    if (!ok) return "id_token audience mismatch";
-  }
+/** `iss` is the expected issuer, or one of them. */
+const issuerFailure = (payload: Types.JsonObject, params: IdTokenParams) => {
+  const iss = payload["iss"];
+  const issuers = P.isString(params.issuer) ? [params.issuer] : params.issuer;
+  return P.isString(iss) && issuers.includes(iss) ? undefined : "id_token issuer mismatch";
+};
+
+/**
+ * `aud` names the client, and (OIDC Core 3.1.3.7) a token for several
+ * audiences names it as `azp`, and an `azp` names it.
+ */
+const audienceFailure = (payload: Types.JsonObject, params: IdTokenParams) => {
+  const aud = payload["aud"];
+  const audiences = P.isString(aud) ? [aud] : Array.isArray(aud) ? aud : [];
+  if (!audiences.includes(params.audience)) return "id_token audience mismatch";
+  const azp = payload["azp"];
+  return (audiences.length > 1 || azp !== undefined) && azp !== params.audience
+    ? "id_token authorized party mismatch"
+    : undefined;
+};
+
+/** A numeric `exp` not passed, and no `nbf` in the future. */
+const lifetimeFailure = (payload: Types.JsonObject, now: number) => {
   const nowSec = now / 1000;
   const exp = payload["exp"];
   if (!P.isNumber(exp)) return "id_token has no exp";
   if (nowSec > exp) return "id_token expired";
-  if (params.nonce !== undefined && payload["nonce"] !== params.nonce) {
-    return "id_token nonce mismatch";
-  }
-  return undefined;
+  const nbf = payload["nbf"];
+  return nbf !== undefined && (!P.isNumber(nbf) || nbf > nowSec)
+    ? "id_token not yet valid"
+    : undefined;
 };
+
+/** The first id_token claim check (`iss`, `aud`, `azp`, `exp`, `nbf`, `nonce`) the payload fails, if any. */
+const idTokenClaimFailure = (
+  payload: Types.JsonObject,
+  params: IdTokenParams,
+  now: number,
+): string | undefined =>
+  issuerFailure(payload, params) ??
+  audienceFailure(payload, params) ??
+  lifetimeFailure(payload, now) ??
+  (params.nonce !== undefined && payload["nonce"] !== params.nonce
+    ? "id_token nonce mismatch"
+    : undefined);
 
 /** {@link verifyIdToken}, with the claims typed as the JSON object they are. */
 const verifyIdTokenClaims = (
@@ -713,7 +737,7 @@ const claimsToUserInfo = (claims: Types.JsonObject): OAuthUserInfo => {
   const { email, email_verified, name, picture } = claims;
   return Object.assign(
     {},
-    claims,
+    withoutAddress(claims),
     { id: idString(claims["sub"] ?? claims["id"]) },
     P.isString(email) ? { email } : {},
     emailVerifiedClaim(email_verified),
@@ -905,11 +929,9 @@ export const provider = (
 
         const url = `${config.authorizationEndpoint}?${params.toString()}`;
 
-        return {
-          url,
-          state,
-          ...(pkce?.codeVerifier && { codeVerifier: pkce.codeVerifier }),
-        } satisfies AuthorizationUrlResult;
+        // The PKCE verifier is derived from the state again at the callback,
+        // so it never leaves the server.
+        return { url, state } satisfies AuthorizationUrlResult;
       }),
 
     exchangeCode: (code: string, codeVerifier?: string) =>
@@ -1106,19 +1128,17 @@ export interface OAuthServiceOptions {
    */
   readonly autoLinkByVerifiedEmail?: boolean;
   /**
-   * Opt-in encryption-at-rest for `accessToken` and `refreshToken` fields
-   * before they are handed to the account store. **Disabled by default** —
-   * when omitted, tokens are stored as plaintext and the database / store is
-   * solely responsible for protecting them.
+   * How `accessToken` and `refreshToken` are sealed before they reach the
+   * account store. They are always sealed: by default with AES-256-GCM under a
+   * key derived from the root secret (HKDF-SHA256), bound to the account and
+   * field. A row stored as plaintext by an earlier release is still read, and
+   * sealed on its next write.
    *
-   * Pass `{ secret }` to use the built-in AES-256-GCM cipher (key derived
-   * from the secret string with SHA-256, random IV per value, GCM auth-tag for
-   * integrity). Pass `{ cipher }` to supply a custom {@link TokenCipher}
-   * (envelope encryption, HSM-backed keys, etc.).
-   *
-   * **Recommended for production** when tokens are persisted in a plain
-   * relational database or any store that does not encrypt at the column level.
-   * Rotation requires re-encrypting every stored token with the new key.
+   * Pass `{ secret }` to seal under a key derived from that secret instead
+   * (HKDF-SHA256, the same way), which also reads rows an earlier release
+   * wrote with that secret's legacy cipher, or `{ cipher }` to supply a custom
+   * {@link TokenCipher} (envelope encryption, HSM-backed keys, etc.), which
+   * keeps its own format.
    */
   readonly encryptTokens?:
     | { readonly secret: Redacted.Redacted }
@@ -1323,7 +1343,7 @@ export const make = (
       Effect.gen(function* () {
         const stateEntry = yield* consumeState(state);
 
-        const providerInstance = providers[stateEntry.provider];
+        const providerInstance = Option.getOrUndefined(R.get(providers, stateEntry.provider));
         if (!providerInstance) {
           return yield* new OAuthProviderError({
             message: `Provider ${stateEntry.provider} not found`,
@@ -1482,7 +1502,7 @@ export const make = (
       generateAuthorizationUrl: Effect.fn("OAuthService.generateAuthorizationUrl")(
         (providerName: string, urlOptions?: { scopes?: readonly string[]; returnTo?: string }) =>
           Effect.gen(function* () {
-            const providerInstance = providers[providerName];
+            const providerInstance = Option.getOrUndefined(R.get(providers, providerName));
             if (!providerInstance) {
               return yield* new OAuthProviderError({
                 message: `Provider ${providerName} not found`,
@@ -1650,7 +1670,7 @@ export const make = (
           });
         }
 
-        const providerInstance = providers[providerName];
+        const providerInstance = Option.getOrUndefined(R.get(providers, providerName));
         if (!providerInstance) {
           return yield* new OAuthProviderError({
             message: `Provider ${providerName} not found`,
@@ -1794,7 +1814,7 @@ export const make = (
               });
             }
 
-            const providerInstance = providers[providerName];
+            const providerInstance = Option.getOrUndefined(R.get(providers, providerName));
             if (!providerInstance) {
               return yield* new OAuthProviderError({
                 message: `Provider ${providerName} not found`,
@@ -2030,8 +2050,17 @@ export const nested = (v: unknown, ...path: string[]): unknown =>
   );
 
 /**
+ * A raw profile without its `email` and `email_verified`, so that only a
+ * mapping that reads them on purpose puts them on the profile: auto-linking
+ * trusts them.
+ */
+const withoutAddress = (raw: Types.JsonObject): Types.JsonObject =>
+  R.filter(raw, (_, key) => key !== "email" && key !== "email_verified");
+
+/**
  * Build an {@link OAuthUserInfo} from a base record plus normalized identity
- * fields, leaving out any that are absent or `None`.
+ * fields, leaving out any that are absent or `None`. The base's own `email`
+ * and `email_verified` are dropped: only `fields` sets them.
  *
  * @example
  * profile(raw, { id: raw["id"], email: str(raw["email"]), name: str(raw["name"]) })
@@ -2050,7 +2079,7 @@ export const profile = (
   const name = Option.getOrUndefined(fields.name ?? Option.none());
   const picture = Option.getOrUndefined(fields.picture ?? Option.none());
   return {
-    ...base,
+    ...withoutAddress(base),
     id: idString(fields.id),
     ...(email !== undefined && { email }),
     ...(name !== undefined && { name }),
@@ -2328,6 +2357,7 @@ export const DropboxProvider = (config: OAuthClientConfig): OAuthProvider =>
           email: str(raw["email"]),
           name: str(nested(raw["name"], "display_name")),
           picture: str(raw["profile_photo_url"]),
+          email_verified: raw["email_verified"] === true,
         }),
     },
     true,
@@ -2360,7 +2390,11 @@ export const NotionProvider = (config: OAuthClientConfig): OAuthProvider =>
     false,
   );
 
-/** Slack (Sign in with Slack / OpenID Connect). */
+/**
+ * Slack (Sign in with Slack / OpenID Connect). A Slack user id is unique only
+ * within its workspace, so the account id is `<team_id>:<sub>`; a profile
+ * without the team is refused.
+ */
 export const SlackProvider = (config: OAuthClientConfig): OAuthProvider =>
   provider(
     "slack",
@@ -2370,6 +2404,20 @@ export const SlackProvider = (config: OAuthClientConfig): OAuthProvider =>
       tokenEndpoint: "https://slack.com/api/openid.connect.token",
       userInfoEndpoint: "https://slack.com/api/openid.connect.userInfo",
       scopes: ["openid", "email", "profile"],
+      mapProfile: (raw) => {
+        const team = str(raw["https://slack.com/team_id"]);
+        const sub = str(raw["sub"]);
+        return profile(raw, {
+          id: Option.getOrElse(
+            Option.zipWith(team, sub, (t, s) => `${t}:${s}`),
+            () => "",
+          ),
+          email: str(raw["email"]),
+          name: str(raw["name"]),
+          picture: str(raw["picture"]),
+          ...emailVerifiedClaim(raw["email_verified"]),
+        });
+      },
     },
     false,
   );
@@ -2502,10 +2550,14 @@ export interface DiscoveredEndpoints {
   readonly jwksEndpoint?: string;
 }
 
+const isHttpsUrl = (value: string): boolean => URL.parse(value)?.protocol === "https:";
+
 /**
  * Populate a provider's endpoints from an issuer's
  * `/.well-known/openid-configuration`. Spread the result into a
- * {@link provider} config to build a generic OIDC provider.
+ * {@link provider} config to build a generic OIDC provider. The document must
+ * name the issuer it was fetched from (OIDC Discovery 4.3) and only `https:`
+ * endpoints.
  */
 export const discoverOAuthEndpoints = (
   issuerUrl: string,
@@ -2549,10 +2601,25 @@ export const discoverOAuthEndpoints = (
         provider: issuerUrl,
       });
     }
+    // OIDC Discovery 4.3: the document speaks for the issuer it was fetched from.
+    const issuer = Option.getOrUndefined(str(doc["issuer"]));
+    if (issuer !== issuerUrl && issuer !== base) {
+      return yield* new OAuthProviderError({
+        message: "OIDC discovery document names another issuer",
+        provider: issuerUrl,
+      });
+    }
     const userInfo = Option.getOrUndefined(str(doc["userinfo_endpoint"]));
     const jwks = Option.getOrUndefined(str(doc["jwks_uri"]));
+    const endpoints = [issuer, authorization, token, userInfo, jwks].filter(P.isNotUndefined);
+    if (!endpoints.every(isHttpsUrl)) {
+      return yield* new OAuthProviderError({
+        message: "OIDC discovery document names an endpoint that is not https",
+        provider: issuerUrl,
+      });
+    }
     return {
-      issuer: Option.getOrElse(str(doc["issuer"]), () => base),
+      issuer,
       authorizationEndpoint: authorization,
       tokenEndpoint: token,
       ...(userInfo !== undefined && { userInfoEndpoint: userInfo }),

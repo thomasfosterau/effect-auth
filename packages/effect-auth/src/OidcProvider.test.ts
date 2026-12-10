@@ -181,6 +181,8 @@ describe("OidcProviderService", () => {
     issuer: ISSUER,
     loginPage: "http://idp.test/login",
     consentPage: "http://idp.test/consent",
+    // These cases are not about PKCE; its default is pinned on its own.
+    requirePKCE: false,
   };
 
   const setup = () => {
@@ -741,6 +743,8 @@ describe("OidcProviderService token state", () => {
     issuer: ISSUER,
     loginPage: "http://idp.test/login",
     consentPage: "http://idp.test/consent",
+    // These cases are not about PKCE; its default is pinned on its own.
+    requirePKCE: false,
   };
 
   const setup = (
@@ -766,7 +770,8 @@ describe("OidcProviderService token state", () => {
     );
     // Each call is a fresh provider instance over the same stores, as after a
     // restart or on another instance.
-    const provider = () => Effect.runSync(OidcProvider.make(config).pipe(Effect.provide(layer)));
+    const provider = (options: Omit<typeof config, "requirePKCE"> = config) =>
+      Effect.runSync(OidcProvider.make(options).pipe(Effect.provide(layer)));
     return { stores, users, provider };
   };
 
@@ -985,6 +990,124 @@ describe("OidcProviderService token state", () => {
     expect(access?.familyId).toBe(refreshRecord?.familyId);
     expect(service.getMetadata()["end_session_endpoint"]).toBeUndefined();
   });
+
+  it("requires PKCE from every client by default", async () => {
+    const { provider } = setup();
+    const { requirePKCE: _, ...defaults } = config;
+    const service = provider(defaults);
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const { client } = yield* service.registerClient({
+          name: "RP",
+          redirectUris: ["https://rp.test/cb"],
+          skipConsent: true,
+        });
+        return yield* service.authorize(makeUser("u1"), {
+          responseType: "code",
+          clientId: client.clientId,
+          redirectUri: "https://rp.test/cb",
+          scope: "openid",
+        });
+      }),
+    );
+    expect(result.type).toBe("error");
+    expect(new URL(result.redirectTo).searchParams.get("error")).toBe("invalid_request");
+  });
+
+  it("refuses a code_verifier for a code issued without a challenge", async () => {
+    const { provider } = setup();
+    const service = provider();
+    const refused = await Effect.runPromise(
+      Effect.gen(function* () {
+        const { client, clientSecret } = yield* service.registerClient({
+          name: "RP",
+          redirectUris: ["https://rp.test/cb"],
+          skipConsent: true,
+        });
+        const authorized = yield* service.authorize(makeUser("u1"), {
+          responseType: "code",
+          clientId: client.clientId,
+          redirectUri: "https://rp.test/cb",
+          scope: "openid",
+        });
+        return yield* Effect.flip(
+          service.token({
+            grantType: "authorization_code",
+            code: new URL(authorized.redirectTo).searchParams.get("code") ?? "",
+            redirectUri: "https://rp.test/cb",
+            codeVerifier: "a".repeat(43),
+            clientId: client.clientId,
+            clientSecret: clientSecret ?? "",
+          }),
+        );
+      }),
+    );
+    expect(refused).toMatchObject({ error: "invalid_grant" });
+  });
+
+  it("revokes the tokens a code issued when the code is replayed", async () => {
+    const { provider } = setup();
+    const service = provider();
+    const outcome = await Effect.runPromise(
+      Effect.gen(function* () {
+        const { client, clientSecret } = yield* service.registerClient({
+          name: "RP",
+          redirectUris: ["https://rp.test/cb"],
+          skipConsent: true,
+        });
+        const authorized = yield* service.authorize(makeUser("u1"), {
+          responseType: "code",
+          clientId: client.clientId,
+          redirectUri: "https://rp.test/cb",
+          scope: "openid offline_access",
+        });
+        const exchange = service.token({
+          grantType: "authorization_code",
+          code: new URL(authorized.redirectTo).searchParams.get("code") ?? "",
+          redirectUri: "https://rp.test/cb",
+          clientId: client.clientId,
+          clientSecret: clientSecret ?? "",
+        });
+        const issued = yield* exchange;
+        const replay = yield* Effect.flip(exchange);
+        const info = yield* Effect.result(service.userinfo(issued.accessToken));
+        const refreshed = yield* refresh(
+          service,
+          { clientId: client.clientId, clientSecret: clientSecret ?? "" },
+          issued.refreshToken ?? "",
+        );
+        return { replay, info, refreshed };
+      }),
+    );
+    expect(outcome.replay).toMatchObject({ error: "invalid_grant" });
+    expect(Result.isFailure(outcome.info)).toBe(true);
+    expect(Result.isFailure(outcome.refreshed)).toBe(true);
+  });
+
+  it("refuses redirect URIs with a fragment, and an empty list on update", async () => {
+    const { provider } = setup();
+    const service = provider();
+    const errors = await Effect.runPromise(
+      Effect.gen(function* () {
+        const registered = yield* Effect.flip(
+          service.registerClient({ name: "RP", redirectUris: ["https://rp.test/cb#x"] }),
+        );
+        const { client } = yield* service.registerClient({
+          name: "RP",
+          redirectUris: ["https://rp.test/cb"],
+        });
+        const updates = yield* Effect.forEach(
+          [[], ["https://rp.test/cb#x"], ["http://evil.example.com/cb"], ["javascript:alert(1)"]],
+          (redirectUris) => Effect.flip(service.updateClient(client.clientId, { redirectUris })),
+          { concurrency: 1 },
+        );
+        return [registered, ...updates];
+      }),
+    );
+    expect(errors.map((error) => error instanceof OidcProviderError)).toEqual(
+      Arr.replicate(true, 5),
+    );
+  });
 });
 
 // Caller overrides win, and merge into (rather than replace) the defaults.
@@ -999,6 +1122,8 @@ describe("OidcProviderService dynamic client registration", () => {
     issuer: ISSUER,
     loginPage: "http://idp.test/login",
     consentPage: "http://idp.test/consent",
+    // These cases are not about PKCE; its default is pinned on its own.
+    requirePKCE: false,
   };
 
   const setup = (dynamicRegistration?: OidcDynamicRegistrationConfig) => {
@@ -1033,6 +1158,42 @@ describe("OidcProviderService dynamic client registration", () => {
     clientName: "MCP Client",
     scope: "openid profile email",
   };
+
+  it("sends the consent page the redirect URI, and flags a dynamically registered client", async () => {
+    const { service } = setup({});
+    const consentParams = (clientId: string, redirectUri: string) =>
+      Effect.map(
+        service.authorize(makeUser("u1"), {
+          responseType: "code",
+          clientId,
+          redirectUri,
+          scope: "openid",
+        }),
+        (result) => {
+          expect(result.type).toBe("consent");
+          return new URL(result.redirectTo).searchParams;
+        },
+      );
+    const { dynamic, registered } = await Effect.runPromise(
+      Effect.gen(function* () {
+        const dynamicClient = yield* service.registerDynamicClient({
+          redirectUris: ["https://rp.test/cb"],
+        });
+        const { client } = yield* service.registerClient({
+          name: "RP",
+          redirectUris: ["https://rp.test/other"],
+        });
+        return {
+          dynamic: yield* consentParams(dynamicClient.client.clientId, "https://rp.test/cb"),
+          registered: yield* consentParams(client.clientId, "https://rp.test/other"),
+        };
+      }),
+    );
+    expect(dynamic.get("redirect_uri")).toBe("https://rp.test/cb");
+    expect(dynamic.get("dynamic_client")).toBe("true");
+    expect(registered.get("redirect_uri")).toBe("https://rp.test/other");
+    expect(registered.get("dynamic_client")).toBeNull();
+  });
 
   it("issues a public client without a secret and a confidential one with a secret", async () => {
     const { service } = setup({});
@@ -1310,7 +1471,8 @@ describe("OidcProviderService dynamic client registration", () => {
   });
 
   it("mcpProviderPreset turns on PKCE and dynamic registration", () => {
-    const preset = mcpProviderPreset(baseConfig);
+    const { requirePKCE: _, ...withoutPkce } = baseConfig;
+    const preset = mcpProviderPreset(withoutPkce);
     expect(preset.requirePKCE).toBe(true);
     expect(preset.dynamicRegistration?.management).toBe(true);
     expect(preset.dynamicRegistration?.skipConsent).toBe(false);
@@ -1502,6 +1664,8 @@ const makeHttpFixture = (
     issuer: ISSUER,
     loginPage: "http://idp.test/login",
     consentPage: "http://idp.test/consent",
+    // These cases are not about PKCE; its default is pinned on its own.
+    requirePKCE: false,
     ...(options.dynamicRegistration !== undefined && {
       dynamicRegistration: options.dynamicRegistration,
     }),
@@ -1818,20 +1982,6 @@ describe("HTTP OIDC provider endpoints", () => {
     expect(tokens.refresh_token).toBeTruthy();
     expect(tokens.scope).toBe("openid profile email offline_access");
 
-    // A code is single use.
-    const replay = await fx.handler(
-      post("/oauth2/token", {
-        grant_type: "authorization_code",
-        code,
-        redirect_uri: "https://rp.test/cb",
-        code_verifier: pkce.codeVerifier,
-        client_id: client.clientId,
-        client_secret: clientSecret,
-      }),
-    );
-    expect(replay.status).toBe(400);
-    // RFC 6749 §5.2: an error response is no-store too, not only a 200.
-    expect(replay.headers.get("cache-control")).toBe("no-store");
     const wrongClient = await fx.handler(
       post("/oauth2/token", {
         grant_type: "authorization_code",
@@ -1925,6 +2075,22 @@ describe("HTTP OIDC provider endpoints", () => {
       get("/oauth2/userinfo", {}, { bearer: rotated.access_token }),
     );
     expect(userinfo2.status).toBe(401);
+
+    // A code is single use. (Its replay would revoke the family it was
+    // exchanged for, so it comes after the steps that use the tokens.)
+    const replay = await fx.handler(
+      post("/oauth2/token", {
+        grant_type: "authorization_code",
+        code,
+        redirect_uri: "https://rp.test/cb",
+        code_verifier: pkce.codeVerifier,
+        client_id: client.clientId,
+        client_secret: clientSecret,
+      }),
+    );
+    expect(replay.status).toBe(400);
+    // RFC 6749 §5.2: an error response is no-store too, not only a 200.
+    expect(replay.headers.get("cache-control")).toBe("no-store");
 
     // Basic credentials with a malformed percent-escape are a bad client, not a 500.
     const malformedBasic = await fx.handler(

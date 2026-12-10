@@ -547,9 +547,13 @@ export interface OidcProviderConfig {
   readonly loginPage: string;
   /**
    * Consent page URL. Authorization requests that need consent redirect here
-   * with `consent_code`, `client_id`, and `scope` query parameters; the page
-   * posts the user's decision to the consent endpoint. When unset, requests
-   * requiring consent are answered with an `error=consent_required` redirect.
+   * with `consent_code`, `client_id`, `client_name`, `redirect_uri`, `scope`,
+   * `state` when given, and `dynamic_client=true` for a dynamically
+   * registered client; the page posts the user's decision to the consent
+   * endpoint. `client_name` is the client's own choice, so the page must
+   * show the host of `redirect_uri`, where the code will go, and should flag a
+   * dynamic client. When unset, requests requiring consent are answered with
+   * an `error=consent_required` redirect.
    */
   readonly consentPage?: string;
   /** Authorization code lifetime in ms (default: 10 minutes). */
@@ -560,7 +564,11 @@ export interface OidcProviderConfig {
   readonly refreshTokenExpiresIn?: number;
   /** Scopes clients may request (default: `openid profile email offline_access`). */
   readonly allowedScopes?: readonly string[];
-  /** Require PKCE from confidential clients too (default: `false`). */
+  /**
+   * Require PKCE from confidential clients too (default: `true`). Public
+   * clients always need it. Set `false` only for a confidential client that
+   * cannot send a `code_challenge`.
+   */
   readonly requirePKCE?: boolean;
   /** Statically configured first-party clients (consent skipped by default). */
   readonly trustedClients?: readonly TrustedOidcClient[];
@@ -752,25 +760,43 @@ const isTokenEndpointAuthMethod = (method: string): method is OidcTokenEndpointA
 
 const allowRegistration: OidcRegistrationDisposition = { allow: true };
 
-/**
- * Validates that a redirect URI is either https or loopback http.
- * Blocks javascript:, data:, and non-loopback http URIs (RFC 8252 §7.3).
- */
 /** `new URL(uri)`, or `None` when the URL constructor throws. */
 const parseUrl: (uri: string) => Option.Option<URL> = Option.liftThrowable(
   (uri: string) => new URL(uri),
 );
 
+/**
+ * Validates that a redirect URI is either https or loopback http, without a
+ * fragment. Blocks javascript:, data:, and non-loopback http URIs (RFC 8252
+ * §7.3).
+ */
 const isAllowedRedirectUri = (uri: string): boolean => {
   const result = parseUrl(uri);
   if (Option.isNone(result)) return false;
   const parsed = result.value;
+  // RFC 6749 §3.1.2: a redirection endpoint has no fragment.
+  if (parsed.hash !== "" || uri.includes("#")) return false;
   if (parsed.protocol === "https:") return true;
   if (parsed.protocol === "http:") {
     const h = parsed.hostname;
     return h === "127.0.0.1" || h === "[::1]" || h === "localhost";
   }
   return false;
+};
+
+/** A client's redirect URIs: at least one, each passing {@link isAllowedRedirectUri}. */
+const checkRedirectUris = (uris: readonly string[]): Effect.Effect<void, OidcProviderError> => {
+  if (Arr.isReadonlyArrayEmpty(uris)) {
+    return Effect.fail(new OidcProviderError({ message: "At least one redirect URI is required" }));
+  }
+  const badUri = Arr.findFirst(uris, (uri) => !isAllowedRedirectUri(uri));
+  return Option.isSome(badUri)
+    ? Effect.fail(
+        new OidcProviderError({
+          message: `Redirect URI must be https or loopback http, without a fragment: ${badUri.value}`,
+        }),
+      )
+    : Effect.void;
 };
 
 /**
@@ -881,6 +907,8 @@ export const make = (
      * digest, so it never collides with a live token and `consume` never takes it.
      */
     const rotationRecordKey = (tokenHash: string) => hashSecret(`rotated:${tokenHash}`);
+    /** The stand-in a redeemed authorization code leaves for its replay check. */
+    const spentCodeKey = (codeHash: string) => hashSecret(`spent-code:${codeHash}`);
     /** Constant-time equality of two strings via their SHA-256 digests. */
     const secretEquals = (a: string, b: string): Effect.Effect<boolean> =>
       Effect.zipWith(hashSecret(a), hashSecret(b), constantTimeHashEqual);
@@ -1482,17 +1510,7 @@ export const make = (
         input: RegisterOidcClientInput,
         registrarUserId?: string,
       ) {
-        if (Arr.isReadonlyArrayEmpty(input.redirectUris)) {
-          return yield* new OidcProviderError({
-            message: "At least one redirect URI is required",
-          });
-        }
-        const badUri = Arr.findFirst(input.redirectUris, (uri) => !isAllowedRedirectUri(uri));
-        if (Option.isSome(badUri)) {
-          return yield* new OidcProviderError({
-            message: `Redirect URI must be https or loopback http: ${badUri.value}`,
-          });
-        }
+        yield* checkRedirectUris(input.redirectUris);
         const type = input.type ?? "web";
         const clientSecret = type === "web" ? yield* randomToken() : undefined;
         const clientId = yield* randomClientId();
@@ -1534,6 +1552,9 @@ export const make = (
           return yield* new OidcProviderError({ message: "Client not found" });
         }
         const existing = foundExisting.value;
+        if (input.redirectUris !== undefined) {
+          yield* checkRedirectUris(input.redirectUris);
+        }
         return yield* clientStore.update({
           ...existing,
           ...(input.name !== undefined && { name: input.name }),
@@ -1601,8 +1622,9 @@ export const make = (
               }
             }
 
-            // PKCE: mandatory for public clients (and everyone under `requirePKCE`).
-            const pkceRequired = client.type === "native" || (config.requirePKCE ?? false);
+            // PKCE: mandatory for public clients, and for everyone unless
+            // `requirePKCE` is turned off.
+            const pkceRequired = client.type === "native" || (config.requirePKCE ?? true);
             if (request.codeChallenge === undefined) {
               if (pkceRequired) return errorRedirect("invalid_request");
             } else if ((request.codeChallengeMethod ?? "S256") !== "S256") {
@@ -1655,6 +1677,8 @@ export const make = (
                   consent_code: consentCode,
                   client_id: client.clientId,
                   client_name: client.name,
+                  redirect_uri: request.redirectUri,
+                  ...(client.dynamicallyRegistered === true && { dynamic_client: "true" }),
                   scope: scopes.join(" "),
                   ...(request.state !== undefined && { state: request.state }),
                 }),
@@ -1757,20 +1781,41 @@ export const make = (
                 description: "Missing code",
               });
             }
-            const foundRecord = yield* codeStore.get(yield* hashSecret(request.code));
+            const codeHash = yield* hashSecret(request.code);
+            const foundRecord = yield* codeStore.get(codeHash);
+            if (Option.isNone(foundRecord)) {
+              // A code already redeemed: revoke what it was exchanged for
+              // (RFC 6749 §4.1.2, RFC 9700 §2.1.1).
+              yield* revokeIfRotated(yield* spentCodeKey(codeHash));
+              return yield* new OidcTokenError({ error: "invalid_grant" });
+            }
             if (
-              Option.isNone(foundRecord) ||
               foundRecord.value.kind !== "authorization_code" ||
               foundRecord.value.clientId !== client.clientId
             ) {
               return yield* new OidcTokenError({ error: "invalid_grant" });
             }
             const record = foundRecord.value;
+            // The family this code's tokens join, recorded before the spend so
+            // that a replay which finds the code gone always finds it.
+            const familyId = yield* randomToken();
+            const now = yield* Clock.currentTimeMillis;
+            yield* tokenStore.create({
+              tokenHash: yield* rotationRecordKey(yield* spentCodeKey(codeHash)),
+              kind: "rotated",
+              clientId: record.clientId,
+              userId: record.userId,
+              scopes: [],
+              expiresAt: now + Math.max(accessTokenExpiresIn, refreshTokenExpiresIn),
+              createdAt: now,
+              familyId,
+            });
             // Single use: burn the code before any further checks so a replay
             // (even with corrected parameters) always fails. `consume` is
             // atomic, so of concurrent redemptions of one code only one
-            // gets past here (RFC 6749 §4.1.2).
+            // gets past here (RFC 6749 §4.1.2); the loser revokes the winner's.
             if (Option.isNone(yield* codeStore.consume(record.codeHash))) {
+              yield* revokeIfRotated(yield* spentCodeKey(codeHash));
               return yield* new OidcTokenError({ error: "invalid_grant" });
             }
             if ((yield* Clock.currentTimeMillis) > record.expiresAt) {
@@ -1799,6 +1844,14 @@ export const make = (
                   description: "PKCE verification failed",
                 });
               }
+            } else if (request.codeVerifier !== undefined) {
+              // RFC 9700 §4.8.2: a verifier for a request that carried no
+              // challenge is a downgrade (the challenge was stripped), so
+              // the code was not issued to this client's own flow.
+              return yield* new OidcTokenError({
+                error: "invalid_grant",
+                description: "PKCE verification failed",
+              });
             } else if (client.clientSecretHash === undefined) {
               // Public client without PKCE: never issue tokens.
               return yield* new OidcTokenError({
@@ -1806,12 +1859,20 @@ export const make = (
                 description: "PKCE required",
               });
             }
-            return yield* issueTokens({
+            const issued = yield* issueTokens({
               clientId: client.clientId,
               userId: record.userId,
               scopes: record.scopes,
+              familyId,
               ...(record.nonce !== undefined && { nonce: record.nonce }),
             });
+            // A replay of this code arrived meanwhile and revoked the family;
+            // these tokens belong to it too.
+            if (Option.isSome(yield* tokenStore.get(yield* revokedFamilyKey(familyId)))) {
+              yield* tokenStore.deleteByFamily(familyId);
+              return yield* new OidcTokenError({ error: "invalid_grant" });
+            }
+            return issued;
           }
 
           if (request.grantType === "refresh_token") {

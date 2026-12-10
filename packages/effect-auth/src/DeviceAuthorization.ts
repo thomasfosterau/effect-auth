@@ -145,6 +145,26 @@ export class DeviceClientError extends Schema.TaggedError<
   message: Schema.String,
 }) {}
 
+/**
+ * The user-code settings would make codes guessable: `userCodeAlphabet` has a
+ * character outside `A-Z0-9` (lookup upper-cases and strips everything else,
+ * so such codes collide), a repeated character or fewer than two, or
+ * `userCodeLength` × log2(alphabet size) is under {@link MIN_USER_CODE_BITS}.
+ * Thrown when the layer is built, so the app fails to start.
+ */
+export class DeviceUserCodeConfigError extends Schema.TaggedError<
+  DeviceUserCodeConfigError,
+  { readonly brand: unique symbol }
+>()("DeviceUserCodeConfigError", {
+  message: Schema.String,
+}) {}
+
+/**
+ * The least entropy a user code may carry, in bits. The default (8 characters
+ * from 30) carries about 39; RFC 8628 §6.1's example (8 from 20) about 34.
+ */
+export const MIN_USER_CODE_BITS = 32;
+
 /** A client allowed to start the device grant. */
 export interface DeviceClient {
   /** The `clientId` the device sends. */
@@ -170,9 +190,16 @@ export interface DeviceAuthorizationConfig {
   readonly expiresIn?: number;
   /** Minimum polling interval in seconds. Default 5. */
   readonly interval?: number;
-  /** Number of user-code characters (grouped in two halves). Default 8. */
+  /**
+   * Number of user-code characters (grouped in two halves). Default 8. With
+   * the alphabet it must give at least {@link MIN_USER_CODE_BITS} bits.
+   */
   readonly userCodeLength?: number;
-  /** Alphabet for the user code (ambiguous characters excluded by default). */
+  /**
+   * Alphabet for the user code (ambiguous characters excluded by default):
+   * distinct characters from `A-Z0-9` only, since a code is looked up
+   * upper-cased with everything else stripped.
+   */
   readonly userCodeAlphabet?: string;
   /**
    * Accept that the user-code limit may be off. Default `false`.
@@ -406,6 +433,32 @@ const formatUserCode = (raw: string): string => {
   return `${raw.slice(0, half)}-${raw.slice(half)}`;
 };
 
+/** Why the user-code settings are refused, if they are. */
+const userCodeProblem = (length: number, alphabet: string): Option.Option<string> => {
+  if (!/^[A-Z0-9]*$/.test(alphabet)) {
+    return Option.some("DeviceAuthorizationConfig.userCodeAlphabet may hold only A-Z and 0-9");
+  }
+  const size = Arr.dedupe(Arr.fromIterable(alphabet)).length;
+  if (size !== alphabet.length || size < 2) {
+    return Option.some(
+      "DeviceAuthorizationConfig.userCodeAlphabet needs at least two distinct characters",
+    );
+  }
+  return Number.isInteger(length) && length * Math.log2(size) >= MIN_USER_CODE_BITS
+    ? Option.none()
+    : Option.some(
+        `DeviceAuthorizationConfig.userCodeLength must be a whole number giving at least ${MIN_USER_CODE_BITS} bits with the alphabet`,
+      );
+};
+
+/** The user-code settings, or a {@link DeviceUserCodeConfigError} thrown at build. */
+const checkUserCode = (length: number, alphabet: string): void => {
+  const problem = userCodeProblem(length, alphabet);
+  if (Option.isSome(problem)) {
+    throw new DeviceUserCodeConfigError({ message: problem.value });
+  }
+};
+
 /** Normalize a user code for lookup (uppercase, strip non-alphanumerics). */
 export const normalizeUserCode = (code: string): string =>
   code.toUpperCase().replace(/[^A-Z0-9]/g, "");
@@ -432,6 +485,7 @@ const make = (
     const interval = config.interval ?? 5;
     const userCodeLength = config.userCodeLength ?? 8;
     const alphabet = config.userCodeAlphabet ?? DEFAULT_ALPHABET;
+    yield* Effect.sync(() => checkUserCode(userCodeLength, alphabet));
     const findClient = (clientId: string): Option.Option<DeviceClient> =>
       Arr.findFirst(config.clients, (client) => client.id === clientId);
 
