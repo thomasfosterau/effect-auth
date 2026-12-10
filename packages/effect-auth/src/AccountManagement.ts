@@ -27,7 +27,7 @@ import { UserServiceStore, userOrNotFound } from "./User.ts";
 import { SessionService } from "./SessionService.ts";
 import { type HookError, Hooks, reportAuthenticationFailure } from "./Hooks.ts";
 import { ensureUserRemovable, purgeUser, userPurgeStores } from "./UserPurge.ts";
-import { normalizeEmail } from "./Normalize.ts";
+import { EmailPolicy, parseEmail } from "./Normalize.ts";
 import * as Identifier from "./Identifier.ts";
 import { definedKeys } from "./DefinedKeys.ts";
 import { lifetime } from "./Lifetime.ts";
@@ -189,6 +189,7 @@ export class AccountManagementService extends Context.Service<
       { readonly token: string; readonly expiresAt: number },
       | Errors.AuthError
       | Errors.UserNotFoundError
+      | Errors.InvalidInputError
       | Errors.EmailInUseError
       | Errors.InvalidCredentialsError
       | Errors.ReauthenticationRequiredError
@@ -335,6 +336,7 @@ const make = (
     const hooks = yield* Effect.serviceOption(Hooks);
     const reportFailure = <A, E, R>(flow: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
       Option.isSome(hooks) ? reportAuthenticationFailure(hooks.value)(flow) : flow;
+    const emailPolicy = yield* EmailPolicy;
     // Optional: an app without passwords re-authenticates every account by
     // a recent sign-in.
     const passwords = Option.getOrUndefined(yield* Effect.serviceOption(EmailPasswordStore));
@@ -412,7 +414,7 @@ const make = (
         }
         const user = foundUser.value;
         yield* reauthenticate(userId, proof);
-        const newEmail = normalizeEmail(rawNewEmail);
+        const newEmail = yield* parseEmail(rawNewEmail, emailPolicy);
 
         // Tell the current address before anything else, so an attempt is
         // reported whether or not the new address turns out to be free.

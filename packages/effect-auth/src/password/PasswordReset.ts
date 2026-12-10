@@ -22,7 +22,7 @@ import type { RateLimitStore } from "../RateLimit.ts";
 import { buildRecipientSendGate } from "../RecipientSendLimit.ts";
 import type { RecipientSendLimit } from "../Types.ts";
 import { SessionService } from "../SessionService.ts";
-import { normalizeEmail } from "../Normalize.ts";
+import { EmailPolicy, parseEmail } from "../Normalize.ts";
 import { randomBase64UrlToken } from "../RandomToken.ts";
 import { evictionStores, revokeStandingAccess } from "../Eviction.ts";
 import { definedKeys } from "../DefinedKeys.ts";
@@ -90,7 +90,10 @@ export class PasswordResetService extends Context.Service<
     readonly requestPasswordReset: (
       email: string,
       options?: SendCodeOptions,
-    ) => Effect.Effect<void, Errors.AuthError | Errors.PasswordResetError | HookError>;
+    ) => Effect.Effect<
+      void,
+      Errors.AuthError | Errors.PasswordResetError | Errors.InvalidInputError | HookError
+    >;
 
     readonly resetPassword: (
       token: string,
@@ -147,6 +150,7 @@ export const make = (
     const passwordHasher = yield* PasswordHasher;
     const sessionManager = yield* SessionService;
     const hooks = yield* Hooks;
+    const emailPolicy = yield* EmailPolicy;
     const crypto = yield* SecureRandom.SecureRandom;
     const hasSecondFactor = yield* resolveHasSecondFactor;
     const eviction = yield* evictionStores;
@@ -169,11 +173,7 @@ export const make = (
       ) {
         const { email } = yield* hooks.beforeRequestPasswordReset({ email: rawEmail });
 
-        const normalizedEmail = normalizeEmail(email);
-
-        if (!normalizedEmail) {
-          return;
-        }
+        const normalizedEmail = yield* parseEmail(email, emailPolicy);
 
         // The send gate (captcha) runs before the address is looked up, so
         // it answers alike for every address.

@@ -180,6 +180,7 @@ export class AuthLifecycleService extends Context.Service<
       | Errors.AuthError
       | Errors.HashingError
       | Errors.InvalidCredentialsError
+      | Errors.InvalidInputError
       | Errors.EmailVerificationError
       | HookError
     >;

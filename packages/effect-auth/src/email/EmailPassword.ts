@@ -21,7 +21,7 @@ import {
 } from "../password/DecoyVerify.ts";
 import type * as Types from "../Types.ts";
 import { isImpersonationSession, sessionCredentialClass } from "../Types.ts";
-import { normalizeEmail } from "../Normalize.ts";
+import { EmailPolicy, normalizeEmail, parseEmail } from "../Normalize.ts";
 import { SessionService } from "../SessionService.ts";
 import {
   DEFAULT_SERVER_ONLY_ATTRIBUTES,
@@ -536,6 +536,7 @@ export class EmailPasswordService extends Context.Service<
     ) => Effect.Effect<
       AuthResult,
       | Errors.InvalidCredentialsError
+      | Errors.InvalidInputError
       | Errors.HashingError
       | Errors.AuthError
       | Errors.EmailNotVerifiedError
@@ -639,6 +640,7 @@ export const make = (
     const sessionManager = yield* SessionService;
     const hooks = yield* Hooks;
     const reportFailure = reportAuthenticationFailure(hooks);
+    const emailPolicy = yield* EmailPolicy;
     const verifyStoredPassword = yield* storedPasswordVerifier(passwordHasher);
     const checkSecondFactor = yield* resolveSecondFactorCheck;
     const hasSecondFactor = yield* resolveHasSecondFactor;
@@ -724,13 +726,7 @@ export const make = (
             });
           }
 
-          const email = normalizeEmail(input.email);
-          if (!email) {
-            return yield* new Errors.InvalidInputError({
-              message: "Email is required",
-              field: "email",
-            });
-          }
+          const email = yield* parseEmail(input.email, emailPolicy);
           yield* hooks.beforeClaimEmail({ email, flow: "sign-up" });
 
           // A new account has no second factor yet.
@@ -813,12 +809,7 @@ export const make = (
         Effect.gen(function* () {
           const input = yield* hooks.beforeSignIn(rawInput);
 
-          const email = normalizeEmail(input.email);
-          if (!email) {
-            return yield* new Errors.InvalidCredentialsError({
-              message: "Invalid email or password",
-            });
-          }
+          const email = yield* parseEmail(input.email, emailPolicy);
 
           const resolvedUser = yield* resolveUserByIdentifier(
             identifiers,

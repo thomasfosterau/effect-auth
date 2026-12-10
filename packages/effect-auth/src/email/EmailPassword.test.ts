@@ -13,6 +13,7 @@ import * as Option from "effect/Option";
 import { Hooks, makePlugin, composePlugins } from "../Hooks.ts";
 import * as PlatformCrypto from "../PlatformCrypto.ts";
 import * as Errors from "../Errors.ts";
+import { EmailPolicy } from "../Normalize.ts";
 import { EmailPasswordStore, type CreateUserInput } from "./EmailPassword.ts";
 import * as EmailPassword from "./EmailPassword.ts";
 import {
@@ -282,6 +283,44 @@ describe("EmailPasswordService", () => {
         verified,
       })),
     ).toEqual([{ userId: owner.id, verified: false }]);
+  });
+
+  it("refuses an address with a second @ at sign-up and sign-in, before any lookup", async () => {
+    const testContext = await makeTestContext();
+    const email = "victim@acme.test@evil.example";
+    const failures = await Effect.runPromise(
+      Effect.gen(function* () {
+        const service = yield* EmailPassword.make();
+        const signUp = yield* Effect.flip(service.signUp({ email, password: "a-strong-password" }));
+        const signIn = yield* Effect.flip(service.signIn({ email, password: "a-strong-password" }));
+        return [signUp, signIn];
+      }).pipe(Effect.provide(testContext), Effect.provide(Hooks.Default)),
+    );
+    const refusal = { _tag: "InvalidInputError", message: "Email must contain exactly one '@'" };
+    expect(failures).toMatchObject([refusal, refusal]);
+    expect(MutableHashMap.size(users)).toBe(0);
+  });
+
+  it("under the strict policy, refuses an address it would otherwise rewrite and keeps one it accepts", async () => {
+    const testContext = await makeTestContext();
+    const [refused, accepted] = await Effect.runPromise(
+      Effect.gen(function* () {
+        const service = yield* EmailPassword.make();
+        return [
+          yield* Effect.flip(
+            service.signUp({ email: "Ada@Example.com", password: "a-strong-password" }),
+          ),
+          yield* service.signUp({ email: "ada+work@example.com", password: "a-strong-password" }),
+        ] as const;
+      }).pipe(
+        Effect.provide(testContext),
+        Effect.provide(Hooks.Default),
+        Effect.provideService(EmailPolicy, "strict"),
+      ),
+    );
+    expect(refused).toMatchObject({ _tag: "InvalidInputError", field: "email" });
+    expect(accepted.identifier).toEqual({ type: "email", value: "ada+work@example.com" });
+    expect(MutableHashMap.size(users)).toBe(1);
   });
 
   it("should sign in an existing user", async () => {

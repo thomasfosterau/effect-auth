@@ -170,7 +170,7 @@ import {
   type SessionCacheConfig,
 } from "../SessionCookieCache.ts";
 import * as Types from "../Types.ts";
-import { normalizeEmail } from "../Normalize.ts";
+import { EmailPolicy, parseEmail } from "../Normalize.ts";
 import { definedKeys } from "../DefinedKeys.ts";
 
 /**
@@ -2169,6 +2169,7 @@ const signInWithPassword = (
         Effect.catchTags({
           InvalidCredentialsError: (e) =>
             Effect.fail(new S.Unauthorized({ message: e.message, code: e.code })),
+          InvalidInputError: badRequestFor,
           AuthError: (e) => internalServerError(e),
           HashingError: (e) => internalServerError(e),
           EmailVerificationError: (e) => internalServerError(e),
@@ -2234,6 +2235,7 @@ const signInWithEmailOtp = (credential: { readonly email: string; readonly otp: 
     service.signIn(credential.email, credential.otp).pipe(
       Effect.catchTags({
         EmailOtpError: invalidCode,
+        InvalidInputError: badRequestFor,
         AuthError: internalServerError,
         ...hookFailures,
       }),
@@ -2424,7 +2426,8 @@ export const otpChallengesGroupLayer = HttpApiBuilder.group(AuthApi, "otp-challe
   handlers.handle("create", ({ payload }) =>
     Effect.gen(function* () {
       // Anti-enumeration: each service succeeds silently for an unknown
-      // address or number; only store and delivery failures surface (500).
+      // address or number; only a malformed one (400) and store and delivery
+      // failures (500) surface.
       const challenge = payload.data.attributes;
       // The send gate (`beforeSendCode`, the captcha).
       const options = definedKeys({ captchaToken: challenge.captchaToken });
@@ -2436,6 +2439,7 @@ export const otpChallengesGroupLayer = HttpApiBuilder.group(AuthApi, "otp-challe
                 Effect.catchTags({
                   AuthError: (e) => internalServerError(e),
                   EmailOtpError: (e) => internalServerError(e),
+                  InvalidInputError: badRequestFor,
                   ResendTooSoonError: resendTooSoon,
                   ...hookFailures,
                 }),
@@ -2459,6 +2463,7 @@ export const otpChallengesGroupLayer = HttpApiBuilder.group(AuthApi, "otp-challe
                 Effect.catchTags({
                   AuthError: (e) => internalServerError(e),
                   MagicLinkError: (e) => internalServerError(e),
+                  InvalidInputError: badRequestFor,
                   ResendTooSoonError: resendTooSoon,
                   ...hookFailures,
                 }),
@@ -2482,7 +2487,9 @@ export const emailVerificationsGroupLayer = (
         Effect.gen(function* () {
           const identifiers = yield* IdentifierStore;
           const verification = yield* EmailVerificationService;
-          const email = normalizeEmail(payload.data.attributes.email);
+          const email = yield* parseEmail(payload.data.attributes.email, yield* EmailPolicy).pipe(
+            Effect.catchTag("InvalidInputError", badRequestFor),
+          );
           const identifier = yield* lookupIdentifier(identifiers, "email", email).pipe(
             Effect.catch(internalServerError),
           );
@@ -2549,6 +2556,7 @@ export const passwordResetsGroupLayer = HttpApiBuilder.group(
             Effect.catchTags({
               AuthError: (e) => internalServerError(e),
               PasswordResetError: (e) => internalServerError(e),
+              InvalidInputError: badRequestFor,
               ...hookFailures,
             }),
           );
@@ -2647,6 +2655,7 @@ export const emailChangesGroupLayer = (
               Effect.catchTags({
                 // Anti-enumeration: never reveal whether the target address is taken.
                 EmailInUseError: () => Effect.void,
+                InvalidInputError: badRequestFor,
                 UserNotFoundError: () =>
                   Effect.fail(new S.Unauthorized({ message: "Not authenticated" })),
                 InvalidCredentialsError: (e) =>

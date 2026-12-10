@@ -39,7 +39,7 @@ import {
 import { firstProofServices, userForProvenEmail } from "./FirstProof.ts";
 import { tokenHasher } from "./TokenHash.ts";
 import type * as Types from "./Types.ts";
-import { normalizeEmail } from "./Normalize.ts";
+import { EmailPolicy, parseEmail } from "./Normalize.ts";
 import { definedKeys } from "./DefinedKeys.ts";
 import { lifetime } from "./Lifetime.ts";
 
@@ -206,7 +206,11 @@ export class MagicLinkService extends Context.Service<
       options?: SendCodeOptions,
     ) => Effect.Effect<
       void,
-      Errors.AuthError | Errors.MagicLinkError | Errors.ResendTooSoonError | HookError
+      | Errors.AuthError
+      | Errors.MagicLinkError
+      | Errors.ResendTooSoonError
+      | Errors.InvalidInputError
+      | HookError
     >;
 
     /**
@@ -279,6 +283,7 @@ export const make = (
     });
     const hooks = yield* Hooks;
     const reportFailure = reportAuthenticationFailure(hooks);
+    const emailPolicy = yield* EmailPolicy;
     const crypto = yield* SecureRandom.SecureRandom;
     const detached = yield* DeliveryScheduler.makeDetachedSend;
 
@@ -287,10 +292,7 @@ export const make = (
         rawEmail: string,
         options?: SendCodeOptions,
       ) {
-        const email = normalizeEmail(rawEmail);
-        if (!email) {
-          return yield* Effect.void;
-        }
+        const email = yield* parseEmail(rawEmail, emailPolicy);
 
         // The send gate (captcha) runs before the address is looked
         // up, so it answers alike for every address.

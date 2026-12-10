@@ -39,7 +39,7 @@ import {
 } from "./EmailPassword.ts";
 import { firstProofServices, userForProvenEmail } from "../FirstProof.ts";
 import type * as Types from "../Types.ts";
-import { normalizeEmail } from "../Normalize.ts";
+import { EmailPolicy, parseEmail } from "../Normalize.ts";
 import { definedKeys } from "../DefinedKeys.ts";
 
 /**
@@ -296,7 +296,11 @@ export class EmailOtpService extends Context.Service<
       options?: SendCodeOptions,
     ) => Effect.Effect<
       void,
-      Errors.AuthError | EmailOtpError | Errors.ResendTooSoonError | HookError
+      | Errors.AuthError
+      | EmailOtpError
+      | Errors.ResendTooSoonError
+      | Errors.InvalidInputError
+      | HookError
     >;
 
     /**
@@ -316,7 +320,10 @@ export class EmailOtpService extends Context.Service<
       email: string,
       otp: string,
       options?: EmailOtpSignInOptions,
-    ) => Effect.Effect<EmailOtpAuthResult, EmailOtpError | Errors.AuthError | HookError>;
+    ) => Effect.Effect<
+      EmailOtpAuthResult,
+      EmailOtpError | Errors.InvalidInputError | Errors.AuthError | HookError
+    >;
 
     /**
      * Verify an OTP for any purpose (single use) without creating a session.
@@ -338,7 +345,10 @@ export class EmailOtpService extends Context.Service<
       email: string,
       otp: string,
       purpose: EmailOtpPurpose,
-    ) => Effect.Effect<EmailOtpCheckResult, EmailOtpError | Errors.AuthError | HookError>;
+    ) => Effect.Effect<
+      EmailOtpCheckResult,
+      EmailOtpError | Errors.InvalidInputError | Errors.AuthError | HookError
+    >;
   }
 >()("@effect-auth/EmailOtpService") {
   /**
@@ -396,6 +406,7 @@ export const make = (
     });
     const hooks = yield* Hooks;
     const reportFailure = reportAuthenticationFailure(hooks);
+    const emailPolicy = yield* EmailPolicy;
     const crypto = yield* SecureRandom.SecureRandom;
     const hashCode = yield* RootSecret.pepperHasher;
     const codeMatches = yield* RootSecret.pepperMatcher;
@@ -436,10 +447,7 @@ export const make = (
         purpose: EmailOtpPurpose,
         options?: SendCodeOptions,
       ) {
-        const email = normalizeEmail(rawEmail);
-        if (!email) {
-          return yield* Effect.void;
-        }
+        const email = yield* parseEmail(rawEmail, emailPolicy);
 
         // The send gate (captcha) runs before the address is looked
         // up, so it answers alike for every address.
@@ -501,7 +509,7 @@ export const make = (
         otp: string,
         options?: EmailOtpSignInOptions,
       ) {
-        const email = normalizeEmail(rawEmail);
+        const email = yield* parseEmail(rawEmail, emailPolicy);
 
         const found = yield* findIdentifierOwner(
           identifiers,
@@ -550,7 +558,7 @@ export const make = (
         otp: string,
         purpose: EmailOtpPurpose,
       ) {
-        const email = normalizeEmail(rawEmail);
+        const email = yield* parseEmail(rawEmail, emailPolicy);
 
         // The same gate `signIn` runs. One identifier lookup for an
         // email with and without an account alike.

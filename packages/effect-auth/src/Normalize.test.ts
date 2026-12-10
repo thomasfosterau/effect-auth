@@ -1,13 +1,87 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import {
+  checkEmail,
   emailDomain,
+  MAX_EMAIL_LENGTH,
   isEmailAddress,
   normalizeDomain,
   normalizeEmail,
   normalizePhoneNumber,
+  STRICT_MAX_EMAIL_LENGTH,
 } from "./Normalize.ts";
+
+const refusal = (email: string, policy: "normalize" | "strict"): string =>
+  Result.match(checkEmail(email, policy), {
+    onSuccess: (stored) => `accepted as ${stored}`,
+    onFailure: (rule) => rule,
+  });
+
+const addressOfLength = (length: number): string =>
+  `${"a".repeat(length - "@example.com".length)}@example.com`;
+
+describe("checkEmail", () => {
+  it("rewrites into the comparison form under normalize", () => {
+    expect(checkEmail("  Bob@Exämple.COM ", "normalize")).toEqual(
+      Result.succeed("bob@xn--exmple-cua.com"),
+    );
+  });
+
+  it.each(["normalize", "strict"] as const)(
+    "refuses, under %s, an address without exactly one @",
+    (policy) => {
+      expect(refusal("", policy)).toBe("Email is required");
+      expect(refusal("bob.example.com", policy)).toBe("Email must contain exactly one '@'");
+      expect(refusal("a@acme.test@evil.example", policy)).toBe(
+        "Email must contain exactly one '@'",
+      );
+    },
+  );
+
+  it("caps the length under each policy", () => {
+    expect(Result.isSuccess(checkEmail(addressOfLength(MAX_EMAIL_LENGTH), "normalize"))).toBe(true);
+    expect(refusal(addressOfLength(MAX_EMAIL_LENGTH + 1), "normalize")).toBe(
+      `Email must be at most ${MAX_EMAIL_LENGTH} characters`,
+    );
+    expect(Result.isSuccess(checkEmail(addressOfLength(STRICT_MAX_EMAIL_LENGTH), "strict"))).toBe(
+      true,
+    );
+    expect(refusal(addressOfLength(STRICT_MAX_EMAIL_LENGTH + 1), "strict")).toBe(
+      `Email must be at most ${STRICT_MAX_EMAIL_LENGTH} characters`,
+    );
+  });
+
+  it("keeps an address unchanged under strict", () => {
+    expect(checkEmail(" ada.l+tag_1-x@mail.example.co ", "strict")).toEqual(
+      Result.succeed("ada.l+tag_1-x@mail.example.co"),
+    );
+  });
+
+  it("refuses rather than rewrites under strict", () => {
+    const local = "Email local part must be non-empty and use only a-z, 0-9, '.', '_', '+' and '-'";
+    const domain =
+      "Email domain must use only a-z, 0-9, '.' and '-', with a dot between non-empty labels";
+    expect(refusal("Ada@example.com", "strict")).toBe(local);
+    expect(refusal("@example.com", "strict")).toBe(local);
+    expect(refusal("ädä@example.com", "strict")).toBe(local);
+    expect(refusal("ada@Example.com", "strict")).toBe(domain);
+    expect(refusal("ada@exämple.com", "strict")).toBe(domain);
+    expect(refusal("ada@localhost", "strict")).toBe(domain);
+    expect(refusal("ada@.example.com", "strict")).toBe(domain);
+    expect(refusal("ada@example..com", "strict")).toBe(domain);
+    expect(refusal("ada@example.com.", "strict")).toBe(domain);
+  });
+
+  it.each(["a@b.co", "x+y@sub.example.org", "a_b-c.d@e-f.gh"])(
+    "accepts %s under strict, and isEmailAddress agrees",
+    (email) => {
+      expect(Result.isSuccess(checkEmail(email, "strict"))).toBe(true);
+      expect(isEmailAddress(email)).toBe(true);
+    },
+  );
+});
 
 describe("normalizeEmail", () => {
   it("trims and lower-cases an ASCII address", () => {
