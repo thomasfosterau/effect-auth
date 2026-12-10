@@ -153,6 +153,19 @@ export const AttributesInput = decodeBound(
   `Expected at most ${MAX_ATTRIBUTES_BYTES} bytes as JSON`,
 );
 
+/**
+ * An API key's `permissions` map a request may carry: at most
+ * {@link MAX_ATTRIBUTES_BYTES} as JSON.
+ *
+ * @since 0.13.0
+ * @category schemas
+ */
+export const PermissionsInput = decodeBound(
+  Schema.Record(Schema.String, Schema.Array(Schema.String)),
+  (value) => jsonWithin(value, MAX_ATTRIBUTES_BYTES),
+  `Expected at most ${MAX_ATTRIBUTES_BYTES} bytes as JSON`,
+);
+
 /** Public view of a login-handle identifier (timestamps as epoch millis). */
 export const IdentifierView = Schema.Struct({
   id: Schema.String,
@@ -1025,7 +1038,7 @@ export const ApiKeyCreatePayload = Schema.Struct({
   name: Schema.optional(NameInput),
   prefix: Schema.optional(NameInput),
   expiresIn: Schema.optional(Schema.Finite),
-  permissions: Schema.optional(Schema.Record(Schema.String, Schema.Array(Schema.String))),
+  permissions: Schema.optional(PermissionsInput),
   metadata: Schema.optional(AttributesInput),
   remaining: Schema.optional(Schema.Finite),
   rateLimit: Schema.optional(ApiKeyRateLimit),
@@ -1037,7 +1050,7 @@ export const ApiKeyUpdatePayload = Schema.Struct({
   name: Schema.optional(NameInput),
   enabled: Schema.optional(Schema.Boolean),
   expiresAt: Schema.optional(Schema.Finite),
-  permissions: Schema.optional(Schema.Record(Schema.String, Schema.Array(Schema.String))),
+  permissions: Schema.optional(PermissionsInput),
   metadata: Schema.optional(AttributesInput),
   remaining: Schema.optional(Schema.Finite),
   rateLimit: Schema.optional(ApiKeyRateLimit),

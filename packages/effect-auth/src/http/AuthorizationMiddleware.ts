@@ -1,8 +1,8 @@
 /**
  * Route-level policy gate: {@link makeAuthorizationMiddleware} runs the
  * `Authorizer` on a per-route input, fixed or derived from the request, and
- * answers a deny, or a failure to decide, with a `403` naming only the reason.
- * The full trace is logged, never returned.
+ * answers a deny, or a failure to decide, with one constant `403`. The
+ * reason and the full trace are logged, never returned.
  *
  * @example Gate one endpoint on a per-request resource
  * ```ts
@@ -153,6 +153,9 @@ import { HttpApiMiddleware } from "effect/http-api";
 import { HttpRouter, HttpServerRequest } from "effect/http";
 import { Authorizer, CurrentPrincipal, type AuthorizeInput } from "../Authorizer.ts";
 import * as S from "./HttpApiSchema.ts";
+
+/** Every refusal's message: the reason stays in the log, never in the answer. */
+const NOT_AUTHORIZED = "Not authorized";
 
 // =============================================================================
 // Input shapes
@@ -384,8 +387,10 @@ type GuardName<Id extends string, All extends string = Id> = Id extends string
  * the trace).
  *
  * On deny (`AuthorizationDeniedError`) or any other failure while deciding
- * (`Errors.AuthError`, fail-closed), fails with `Forbidden` (403). The
- * message names the {@link Policy.Decision.reason}; the full trace is logged
+ * (`Errors.AuthError`, fail-closed), fails with `Forbidden` (403) and the
+ * one message `Not authorized`, so the answer tells a caller nothing about
+ * the policies (an explicit forbid and a default deny look alike). The
+ * {@link Policy.Decision.reason} and the full trace are logged
  * (`Effect.logDebug` for a normal deny, `Effect.logError` for an
  * infrastructure failure) rather than sent to the client.
  *
@@ -430,23 +435,10 @@ export const makeAuthorizationMiddleware = <const Id extends string, R = never>(
               Effect.logDebug("effect-auth: authorization denied", {
                 reason: e.decision.reason,
                 decision: e.decision,
-              }).pipe(
-                Effect.andThen(
-                  Effect.fail(
-                    new S.Forbidden({
-                      message: `Not authorized: ${e.decision.reason}`,
-                      code: e.decision.reason,
-                    }),
-                  ),
-                ),
-              ),
+              }).pipe(Effect.andThen(Effect.fail(new S.Forbidden({ message: NOT_AUTHORIZED })))),
             AuthError: (e) =>
               Effect.logError("effect-auth: authorization check failed", e).pipe(
-                Effect.andThen(
-                  Effect.fail(
-                    new S.Forbidden({ message: "Not authorized: authorization check failed" }),
-                  ),
-                ),
+                Effect.andThen(Effect.fail(new S.Forbidden({ message: NOT_AUTHORIZED }))),
               ),
           }),
         );

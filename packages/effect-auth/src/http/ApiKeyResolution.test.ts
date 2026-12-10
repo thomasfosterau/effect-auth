@@ -20,6 +20,7 @@ import type * as Auth from "../index.ts";
 import { memoryRateLimitStore } from "../testing/MemoryStores.ts";
 import { makeServerFixture, type ServerFixtureOptions } from "../client/testing/fixture.ts";
 import * as RemoteSession from "./RemoteSession.ts";
+import { API_KEY_AUTHORITY_ATTRIBUTES } from "./HttpServer.ts";
 
 const JSON_API = "application/vnd.api+json";
 const BASE = "http://auth.internal";
@@ -37,6 +38,8 @@ const server = (options: ServerFixtureOptions = {}) => {
   const collector = Logger.make((entry) => void logs.push(Logger.formatJson.log(entry)));
   const fixture = makeServerFixture({
     apiKeys: true,
+    // These cases set a key's uses and limit as its owner.
+    apiKeyClientAttributes: API_KEY_AUTHORITY_ATTRIBUTES,
     ...options,
     layer: Logger.layer([collector]),
   });

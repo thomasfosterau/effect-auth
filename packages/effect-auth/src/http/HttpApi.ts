@@ -1465,6 +1465,7 @@ export const apiKeysGroup = Group.make(
     payload: boundedPayload(R.ApiKey.updatePayload, {
       name: S.NameInput,
       metadata: S.AttributesInput,
+      permissions: S.PermissionsInput,
     }),
     errors: [...apiKeyErrors, E.Forbidden],
   }),

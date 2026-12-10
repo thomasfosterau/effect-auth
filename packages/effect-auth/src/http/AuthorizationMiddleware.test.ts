@@ -174,11 +174,12 @@ describe("makeAuthorizationMiddleware – allow path", () => {
 // ---------------------------------------------------------------------------
 
 describe("makeAuthorizationMiddleware – deny path", () => {
-  it("a non-owner is refused with 403 Forbidden naming the decision reason (default-deny)", async () => {
+  it("a non-owner is refused with 403 Forbidden and a constant message (default-deny)", async () => {
     const Guard = makeAuthorizationMiddleware("Guard", { action: readDoc, resource: doc1 });
     const error = await Effect.runPromise(runGate(Guard, { principal: bob }).pipe(Effect.flip));
     expect(error._tag).toBe("Forbidden");
-    expect(error.message).toContain("default-deny");
+    expect(error.message).toBe("Not authorized");
+    expect(error.code).toBeUndefined();
   });
 
   it("the wire error carries only message/code — never the policy trace (determining/outcomes)", async () => {
@@ -191,7 +192,7 @@ describe("makeAuthorizationMiddleware – deny path", () => {
     expect(error).not.toHaveProperty("outcomes");
   });
 
-  it('an explicit forbid policy is reported with reason "forbid" (distinct from default-deny)', async () => {
+  it("an explicit forbid answers exactly as a default deny, so the policy set stays private", async () => {
     const forbidPolicy = Policy.forbid({
       id: "no-doc1",
       action: Policy.eq(Entity.ref("Action", readDoc)),
@@ -204,8 +205,8 @@ describe("makeAuthorizationMiddleware – deny path", () => {
       runGate(Guard, { principal: alice, overrideAuthorizerLayer: layer }).pipe(Effect.flip),
     );
     expect(error._tag).toBe("Forbidden");
-    expect(error.message).toContain("forbid");
-    expect(error.code).toBe("forbid");
+    expect(error.message).toBe("Not authorized");
+    expect(error.code).toBeUndefined();
   });
 });
 
@@ -378,7 +379,9 @@ describe("makeAuthorizationMiddleware – served through an HttpApi", () => {
     expect(own.status).toBe(200);
     const other = await handler(new Request("http://localhost/docs/doc-2"));
     expect(other.status).toBe(403);
-    expect(await other.text()).toContain("default-deny");
+    const body = await other.text();
+    expect(body).toContain("Not authorized");
+    expect(body).not.toContain("default-deny");
   });
 
   it("the resource is read per request from the path: a different principal gets the reverse", async () => {
