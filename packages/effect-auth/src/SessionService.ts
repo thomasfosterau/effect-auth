@@ -5,7 +5,6 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
-import { Hex } from "effect/encoding";
 import { Digest, SecureRandom } from "effect/crypto";
 import * as R from "effect/Record";
 import type * as Types from "./Types.ts";
@@ -14,6 +13,7 @@ import * as Errors from "./Errors.ts";
 import { Hooks, type HookError } from "./Hooks.ts";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
 import { tokenHasher } from "./TokenHash.ts";
+import { randomBase64UrlToken } from "./RandomToken.ts";
 import * as Obs from "./Observability.ts";
 import { SessionStore } from "./SessionStore.ts";
 import { UserStore } from "./UserStore.ts";
@@ -95,8 +95,7 @@ export const make = (
     const hooks = yield* Hooks;
     const crypto = yield* SecureRandom.SecureRandom;
 
-    const generateSessionId = (): Effect.Effect<string> =>
-      crypto.randomBytes(20).pipe(Effect.map(Hex.encode));
+    const generateSessionId = (): Effect.Effect<string> => randomBase64UrlToken(crypto);
 
     return {
       createSession: Effect.fn("SessionService.createSession")(
