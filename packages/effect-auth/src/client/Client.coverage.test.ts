@@ -341,8 +341,14 @@ const hotpFor = (secret: string, step: number) =>
  * ±1 window whichever side of a 30 s boundary it checks on, and the redemption
  * is a higher counter than the replay guard has seen.
  */
-const enrol = async (client: ReturnType<typeof createAuthClient>, email: string) => {
+const enrol = async ({ client, server }: ReturnType<typeof withServer>, email: string) => {
   await client.signUp({ email, password: PW });
+  // Only an account holding a verified address enrols a second factor.
+  MutableHashMap.forEach(server.identifierRecords, (identifier, id) => {
+    if (identifier.value === email) {
+      MutableHashMap.set(server.identifierRecords, id, { ...identifier, verified: true });
+    }
+  });
   const enrollment = await client.multiFactor.enable({ password: PW });
   const step = currentStep();
   await client.multiFactor.confirm({ code: await hotpFor(enrollment.secret, step) });
@@ -352,8 +358,9 @@ const enrol = async (client: ReturnType<typeof createAuthClient>, email: string)
 
 describe("multi-factor challenge continuation", () => {
   it("carries a gated sign-in into verifyTotp", async () => {
-    const { client } = withServer({ features: true });
-    const enrollment = await enrol(client, "totp@client.test");
+    const fixture = withServer({ features: true });
+    const { client } = fixture;
+    const enrollment = await enrol(fixture, "totp@client.test");
 
     const gated = await client.signIn({ email: "totp@client.test", password: PW });
     assert(gated.secondFactor !== undefined, "sign-in is gated on the second factor");
@@ -371,8 +378,9 @@ describe("multi-factor challenge continuation", () => {
   });
 
   it("carries a gated sign-in into verifyBackupCode", async () => {
-    const { client } = withServer({ features: true });
-    const enrollment = await enrol(client, "backup@client.test");
+    const fixture = withServer({ features: true });
+    const { client } = fixture;
+    const enrollment = await enrol(fixture, "backup@client.test");
     const [backupCode] = enrollment.backupCodes;
     assert(backupCode !== undefined, "enrolment issues backup codes");
 

@@ -2168,7 +2168,7 @@ describe("OAuthService linking controls", () => {
             makeUserLayer(user, () => {
               updateCalled = true;
             }),
-            makeIdentifiers().layer,
+            makeIdentifiers({ userId: user.id, email: "user@example.com" }).layer,
             makeCoreUserLayer(user),
             noSession,
             noPasswordsLayer,
@@ -2199,7 +2199,7 @@ describe("OAuthService linking controls", () => {
             makeStateLayer(makeState("github")),
             makeAccountLayer(),
             makeUserLayer(user, (_, u) => updates.push(u)),
-            makeIdentifiers().layer,
+            makeIdentifiers({ userId: user.id, email: "user@example.com" }).layer,
             makeCoreUserLayer(user),
             noSession,
             noPasswordsLayer,
@@ -2318,8 +2318,10 @@ describe("OAuthService handleCallback and generateAuthorizationUrl", () => {
   const unusedByCallbackLayer = Layer.mergeAll(
     // SAFETY: never called by handleCallback or generateAuthorizationUrl.
     Layer.mock(OAuthUserStore, {}),
-    // SAFETY: never called by handleCallback or generateAuthorizationUrl.
-    Layer.mock(IdentifierStore, {}),
+    // linkAccount's enrolment gate reads the linking user's identifiers.
+    Layer.succeed(IdentifierStore)(
+      makeIdentifiers({ userId: "u-1", email: "u-1@example.com" }).store,
+    ),
     // SAFETY: never called by handleCallback or generateAuthorizationUrl.
     Layer.mock(UserStore, {}),
     Layer.succeed(EmailPasswordStore)(memoryEmailPasswordStore()),

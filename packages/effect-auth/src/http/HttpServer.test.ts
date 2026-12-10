@@ -163,6 +163,8 @@ interface Fixture {
    * verification never completed leaves it.
    */
   readonly seedUnverifiedEmailUser: (user: Types.User, email: string) => void;
+  /** Mark the email identifier `email` verified, as following its verification link would. */
+  readonly verifyAddress: (email: string) => void;
   /** Number of session-store `get` reads so far (for the cookie-cache tests). */
   readonly sessionStoreReads: () => number;
   /** The email-verification records stored so far. */
@@ -632,6 +634,14 @@ const makeFixture = (
     MutableHashMap.set(identifierRecords, identifier.id, identifier);
   };
 
+  const verifyAddress = (email: string): void => {
+    MutableHashMap.forEach(identifierRecords, (identifier, id) => {
+      if (identifier.type === "email" && identifier.value === email) {
+        MutableHashMap.set(identifierRecords, id, { ...identifier, verified: true });
+      }
+    });
+  };
+
   const registerPhone = (userId: string, phoneNumber: string): void => {
     const identifier = makeIdentifier({
       userId,
@@ -731,6 +741,7 @@ const makeFixture = (
     registerUsername,
     registerPhone,
     seedUnverifiedEmailUser,
+    verifyAddress,
     sessionStoreReads: () => sessionStoreReads,
     verificationRecords: () => Arr.fromIterable(MutableHashMap.values(verifications)),
     userExists: (userId) => MutableHashMap.has(usersById, userId),
@@ -2482,6 +2493,7 @@ describe("multi-factor", () => {
     const fixture = makeFixture();
     const handler = handlerFor(fixture, { features: true });
     const sid = await signUp(handler, "2fa@example.com");
+    fixture.verifyAddress("2fa@example.com");
 
     // Wrong password cannot enable.
     const denied = await handler(
@@ -2566,6 +2578,7 @@ describe("multi-factor", () => {
     const fixture = makeFixture();
     const handler = handlerFor(fixture, { features: true });
     const sid = await signUp(handler, "2fa@example.com");
+    fixture.verifyAddress("2fa@example.com");
 
     const enable = await handler(authRequest("enable-mfa", { password: PW }, asCookie(sid)));
     const enrollment = await metaBody(enable, TotpEnrollmentBody);
@@ -2606,6 +2619,7 @@ describe("multi-factor", () => {
     const fixture = makeFixture();
     const handler = handlerFor(fixture, { features: true });
     const sid = await signUp(handler, "2fa@example.com");
+    fixture.verifyAddress("2fa@example.com");
 
     const enable = await handler(authRequest("enable-mfa", { password: PW }, asCookie(sid)));
     const enrollment = await metaBody(enable, TotpEnrollmentBody);
@@ -3640,8 +3654,10 @@ describe("every response carrying Set-Cookie is no-store", () => {
   });
 
   it("credential bodies without a cookie: the current session over bearer, the MFA secret", async () => {
-    const handler = handlerFor(makeFixture(), { features: true });
+    const fixture = makeFixture();
+    const handler = handlerFor(fixture, { features: true });
     const sid = await signUp(handler, "ns@test.com");
+    fixture.verifyAddress("ns@test.com");
 
     const current = await handler(getRequest(CURRENT_SESSION, { authorization: `Bearer ${sid}` }));
     expect(current.status).toBe(200);
@@ -4182,6 +4198,7 @@ describe("the session token never reaches a response body", () => {
     const fixture = makeFixture();
     const handler = handlerFor(fixture, { features: true });
     const sid = await signUp(handler, "leak@test.com");
+    fixture.verifyAddress("leak@test.com");
     const enable = await handler(authRequest("enable-mfa", { password: PW }, asCookie(sid)));
     const { secret } = await metaBody(enable, Schema.Struct({ secret: Schema.String }));
     const confirm = await handler(

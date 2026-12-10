@@ -10,6 +10,7 @@ import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Option from "effect/Option";
 import { guardCurrentSession } from "../Impersonation.ts";
+import { verifiedAccountGate } from "../VerifiedAccount.ts";
 import * as Arr from "effect/Array";
 import * as Schema from "effect/Schema";
 import { Base64, Base64Url, Hex } from "effect/encoding";
@@ -458,6 +459,7 @@ export const make = (
     }
     const challengeStore = yield* ChallengeStore;
     const credentialStore = yield* CredentialStore;
+    const requireVerifiedAccount = yield* verifiedAccountGate;
     const hooks = yield* Hooks;
     const crypto = yield* SecureRandom.SecureRandom;
     const digest = yield* Digest.Digest;
@@ -677,6 +679,7 @@ export const make = (
       generateRegistrationChallenge: Effect.fn("WebAuthnService.generateRegistrationChallenge")(
         function* (user: WebAuthnUser) {
           yield* guardCurrentSession;
+          yield* requireVerifiedAccount(user.id);
           // Generate random challenge (32 bytes = 256 bits)
           const challenge: Uint8Array = yield* generateChallenge();
           const expiresAt = (yield* Clock.currentTimeMillis) + challengeExpiresIn;
@@ -925,7 +928,7 @@ export class WebAuthnService extends Context.Service<
       user: WebAuthnUser,
     ) => Effect.Effect<
       RegistrationChallenge,
-      Errors.AuthError | Errors.ImpersonationForbiddenError
+      Errors.AuthError | Errors.ImpersonationForbiddenError | Errors.UnverifiedAccountError
     >;
 
     /**

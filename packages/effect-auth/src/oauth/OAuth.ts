@@ -14,6 +14,7 @@ import * as Formatter from "effect/Formatter";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import { guardCurrentSession } from "../Impersonation.ts";
+import { verifiedAccountGate } from "../VerifiedAccount.ts";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
@@ -47,6 +48,7 @@ import {
   OAuthLastCredentialError,
   OAuthEmailMismatchError,
   ImpersonationForbiddenError,
+  UnverifiedAccountError,
   UserNotFoundError,
 } from "../Errors.ts";
 import { type HookError } from "../Hooks.ts";
@@ -1043,6 +1045,7 @@ export class OAuthService extends Context.Service<
       | OAuthEmailMismatchError
       | UserNotFoundError
       | ImpersonationForbiddenError
+      | UnverifiedAccountError
     >;
 
     readonly unlinkAccount: (
@@ -1209,6 +1212,7 @@ export const make = (
     const accountStore = yield* OAuthAccountStore;
     const userStore = yield* OAuthUserStore;
     const identifiers = yield* IdentifierStore;
+    const requireVerifiedAccount = yield* verifiedAccountGate;
     const coreUsers = yield* UserStore;
     const sessionManager = yield* SessionService;
     const passwords = yield* EmailPasswordStore;
@@ -1637,6 +1641,7 @@ export const make = (
         const stateEntry = yield* consumeState(state);
         // A refused impersonation still spends the state.
         yield* guardCurrentSession;
+        yield* requireVerifiedAccount(userId);
 
         if (stateEntry.provider !== providerName) {
           return yield* new OAuthProviderError({

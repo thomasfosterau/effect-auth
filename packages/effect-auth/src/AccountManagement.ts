@@ -665,6 +665,16 @@ const make = (
  *
  * const program = Effect.gen(function* () {
  *   yield* (yield* Auth.User.UserServiceStore).update(ada)
+ *   // Credentials are enrolled only on an account with a verified address.
+ *   yield* (yield* Auth.Identifier.IdentifierStore).create(
+ *     Auth.Identifier.makeIdentifier({
+ *       userId: ada.id,
+ *       type: "email",
+ *       value: "ada@example.com",
+ *       verified: true,
+ *       now: new Date(0),
+ *     }),
+ *   )
  *   const { key } = yield* (yield* Auth.ApiKey.ApiKeyService).create(ada.id)
  *   yield* (yield* Auth.User.UserService).deleteUser(ada.id)
  *   assert.ok(Option.isNone(yield* (yield* Auth.User.UserServiceStore).get(ada.id)))

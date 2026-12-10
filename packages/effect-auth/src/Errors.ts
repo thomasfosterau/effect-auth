@@ -20,6 +20,7 @@ export const ErrorCode = {
 
   // Email / account state
   EMAIL_NOT_VERIFIED: "EMAIL_NOT_VERIFIED",
+  ACCOUNT_NOT_VERIFIED: "ACCOUNT_NOT_VERIFIED",
   EMAIL_IN_USE: "EMAIL_IN_USE",
   EMAIL_VERIFICATION_ERROR: "EMAIL_VERIFICATION_ERROR",
 
@@ -193,6 +194,23 @@ export class EmailNotVerifiedError extends Schema.TaggedError<
 }) {
   get code(): typeof ErrorCode.EMAIL_NOT_VERIFIED {
     return ErrorCode.EMAIL_NOT_VERIFIED;
+  }
+}
+
+/**
+ * The account holds no verified identifier, so it may not enrol a credential
+ * (an API key, a passkey, a second factor, a linked OAuth account) yet: until
+ * someone proves an address, whoever signed up with it may not be its owner,
+ * and a credential attached now would outlast the owner's first proof.
+ */
+export class UnverifiedAccountError extends Schema.TaggedError<
+  UnverifiedAccountError,
+  { readonly brand: unique symbol }
+>()("UnverifiedAccountError", {
+  message: Schema.String,
+}) {
+  get code(): typeof ErrorCode.ACCOUNT_NOT_VERIFIED {
+    return ErrorCode.ACCOUNT_NOT_VERIFIED;
   }
 }
 

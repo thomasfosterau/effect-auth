@@ -123,6 +123,7 @@ const catalog: Catalog = {
   [ErrorCode.USER_NOT_FOUND]: "User not found",
 
   [ErrorCode.EMAIL_NOT_VERIFIED]: "Email address has not been verified",
+  [ErrorCode.ACCOUNT_NOT_VERIFIED]: "Verify your email address before adding a sign-in method",
   [ErrorCode.EMAIL_IN_USE]: "A user with this email already exists",
   [ErrorCode.EMAIL_VERIFICATION_ERROR]: "Email verification failed",
 
