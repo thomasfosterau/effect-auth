@@ -48,7 +48,7 @@ export const registry = AtomRegistry.make();
 
 - `atomStore(registry, atom): Readable<A>`, `sessionStore(registry, atoms): Readable<SessionState>` and `listSessionsStore(registry, atoms): ListSessionsStore` (`ListSessionsState` plus `refetch`); `Readable` is the readable-store contract they implement, `atoms` the `SessionAtoms` from `makeSessionAtoms`.
 - `setAuthClient(client)`, `getAuthClient()`, `authClientKey` (the context key).
-- Forms: `SignInForm`, `SignUpForm`, `PasswordResetRequestForm`, `PasswordResetConfirmForm`, `MagicLinkForm`, `EmailOtpForm`, with their `*FormProps` and `*Labels` types.
+- Forms: `SignInForm`, `SignUpForm`, `PasswordResetRequestForm`, `PasswordResetConfirmForm`, `MagicLinkForm`, `EmailOtpForm`, `ReauthenticateForm`, `PasskeySignInForm`, `PasskeyRegistrationForm`, with their `*FormProps` and `*Labels` types.
 - Shared form types: `AuthFormBaseProps`, `AuthFormClasses`, `AuthSuccess`, `StatusResponse`, `EmailOtpPurpose`, `FormFailure`.
 
 ## Guides

@@ -199,6 +199,18 @@ export interface WebAuthnConfig {
   readonly algorithms?: ReadonlyArray<number>;
 }
 
+/**
+ * The values the {@link WebAuthnConfig} fields take when left out, in one
+ * place. `residentKey` has none: the options omit it, and the authenticator
+ * decides.
+ *
+ * @since 0.13.0
+ */
+export const WEBAUTHN_DEFAULTS = {
+  challengeExpiresIn: 5 * 60 * 1000,
+  userVerification: "preferred",
+} as const satisfies Required<Pick<WebAuthnConfig, "challengeExpiresIn" | "userVerification">>;
+
 /** A `PublicKeyCredentialParameters` entry advertised to the authenticator. */
 export interface PublicKeyCredentialParameter {
   readonly type: "public-key";
@@ -234,6 +246,35 @@ export interface RegistrationChallenge {
   readonly authenticatorSelection: AuthenticatorSelectionCriteria;
   /** Attestation conveyance to pass to `navigator.credentials.create()`; always `"none"`. */
   readonly attestation: "none";
+  /** The relying party, as `navigator.credentials.create()` takes it. */
+  readonly rp: { readonly id: string; readonly name: string };
+  /**
+   * The user, as `navigator.credentials.create()` takes it: `id` is the user
+   * handle, the base64url of the user id's UTF-8 bytes.
+   */
+  readonly user: { readonly id: string; readonly name: string; readonly displayName: string };
+  /** How long the ceremony may take, in milliseconds: until the challenge expires. */
+  readonly timeout: number;
+}
+
+/**
+ * An authentication challenge plus the options a client passes to
+ * `navigator.credentials.get()`.
+ *
+ * @since 0.13.0
+ */
+export interface AuthenticationChallenge {
+  readonly challenge: Uint8Array;
+  readonly expiresAt: number;
+  readonly rpId: string;
+  readonly userVerification: "required" | "preferred" | "discouraged";
+  /** How long the ceremony may take, in milliseconds: until the challenge expires. */
+  readonly timeout: number;
+  /**
+   * The user's credentials for a challenge bound to a user; empty for a
+   * usernameless one, which any discoverable credential may answer.
+   */
+  readonly allowCredentials: readonly PublicKeyCredentialDescriptor[];
 }
 
 /**
@@ -602,11 +643,21 @@ export const make = (
     const refuseUnkeyed = <E>(error: E): Effect.Effect<never, E | HookError> =>
       hooks.beforeAuthenticate({ method: "passkey" }).pipe(Effect.andThen(Effect.fail(error)));
 
-    const challengeExpiresIn = config.challengeExpiresIn ?? 5 * 60 * 1000; // 5 minutes default
+    const challengeExpiresIn = config.challengeExpiresIn ?? WEBAUTHN_DEFAULTS.challengeExpiresIn;
 
     const generateChallenge = (): Effect.Effect<Uint8Array> => crypto.randomBytes(32);
 
-    const userVerification = config.userVerification ?? "preferred";
+    /** The user's credentials, as descriptors for the ceremony options. */
+    const descriptorsOf = (userId: string) =>
+      Effect.map(credentialStore.listByUserId(userId), (credentials) =>
+        credentials.map((c): PublicKeyCredentialDescriptor =>
+          c.transports === undefined
+            ? { type: "public-key", id: c.id }
+            : { type: "public-key", id: c.id, transports: c.transports },
+        ),
+      );
+
+    const userVerification = config.userVerification ?? WEBAUTHN_DEFAULTS.userVerification;
     const origins: readonly string[] = Arr.ensure(config.expectedOrigin);
 
     /**
@@ -819,12 +870,7 @@ export const make = (
 
           // Exclude the user's existing credentials to prevent re-registering
           // the same authenticator.
-          const existing = yield* credentialStore.listByUserId(user.id);
-          const excludeCredentials = existing.map((c): PublicKeyCredentialDescriptor =>
-            c.transports === undefined
-              ? { type: "public-key", id: c.id }
-              : { type: "public-key", id: c.id, transports: c.transports },
-          );
+          const excludeCredentials = yield* descriptorsOf(user.id);
 
           const authenticatorSelection: AuthenticatorSelectionCriteria = {
             ...(config.residentKey && {
@@ -844,6 +890,13 @@ export const make = (
             excludeCredentials,
             authenticatorSelection,
             attestation,
+            rp: { id: config.relyingPartyId, name: config.relyingPartyName },
+            user: {
+              id: base64UrlEncode(new TextEncoder().encode(user.id)),
+              name: user.name,
+              displayName: user.displayName,
+            },
+            timeout: challengeExpiresIn,
           };
         },
       ),
@@ -921,7 +974,14 @@ export const make = (
             ...definedKeys({ userId }),
           });
 
-          return { challenge, expiresAt };
+          return {
+            challenge,
+            expiresAt,
+            rpId: config.relyingPartyId,
+            userVerification,
+            timeout: challengeExpiresIn,
+            allowCredentials: userId === undefined ? [] : yield* descriptorsOf(userId),
+          };
         },
       ),
 
@@ -1108,13 +1168,9 @@ export class WebAuthnService extends Context.Service<
      * Pass `userId` for a bound challenge (known user); omit for a
      * discoverable/usernameless challenge.
      */
-    generateAuthenticationChallenge: (userId?: string) => Effect.Effect<
-      {
-        challenge: Uint8Array;
-        expiresAt: number;
-      },
-      Errors.AuthError
-    >;
+    generateAuthenticationChallenge: (
+      userId?: string,
+    ) => Effect.Effect<AuthenticationChallenge, Errors.AuthError>;
 
     /**
      * Verify authentication response from client (passkey sign-in).

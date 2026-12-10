@@ -107,12 +107,18 @@ const EXPECTED_PATHS = [
   "/api-keys",
   "/api-keys/{id}",
   "/api-keys/current",
+  "/passkey-registrations",
+  "/passkeys",
+  "/passkeys/{id}",
+  "/passkey-sign-ins",
   "/sso-providers",
   "/sso-providers/{id}",
   "/sso-authorizations",
   "/sso/callback",
   "/sso/saml/acs/{providerId}",
   "/sso/saml/metadata/{providerId}",
+  "/device-bound-sessions",
+  "/device-bound-sessions/refresh",
   "/jwks",
   "/tokens",
   "/oauth-clients",
@@ -141,12 +147,14 @@ const JSON_API = "application/vnd.api+json";
 
 /**
  * The endpoints whose wire format another specification fixes (the `auth` and
- * `scim` groups): RFC 8628, the SSO bindings, RFC 7517, OAuth 2.0 / OIDC,
- * RFC 7591 / 7592, RFC 8414 and SCIM 2.0.
+ * `scim` groups): RFC 8628, the SSO bindings, W3C DBSC, RFC 7517, OAuth 2.0 /
+ * OIDC, RFC 7591 / 7592, RFC 8414 and SCIM 2.0.
  */
 const RFC_TIER_PATHS = [
   "/device/code",
   "/device/token",
+  "/device-bound-sessions",
+  "/device-bound-sessions/refresh",
   "/sso/callback",
   "/sso/saml/acs/{providerId}",
   "/sso/saml/metadata/{providerId}",

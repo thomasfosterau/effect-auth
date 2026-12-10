@@ -81,6 +81,10 @@
       "types": "./dist/Cipher.d.ts",
       "import": "./dist/Cipher.js"
     },
+    "./ClientContext": {
+      "types": "./dist/ClientContext.d.ts",
+      "import": "./dist/ClientContext.js"
+    },
     "./ClientIP": {
       "types": "./dist/ClientIP.d.ts",
       "import": "./dist/ClientIP.js"
@@ -104,6 +108,10 @@
     "./DeviceAuthorization": {
       "types": "./dist/DeviceAuthorization.d.ts",
       "import": "./dist/DeviceAuthorization.js"
+    },
+    "./DeviceBoundSession": {
+      "types": "./dist/DeviceBoundSession.d.ts",
+      "import": "./dist/DeviceBoundSession.js"
     },
     "./DualAuthorization": {
       "types": "./dist/DualAuthorization.d.ts",
@@ -316,6 +324,14 @@
     "./SessionStore": {
       "types": "./dist/SessionStore.d.ts",
       "import": "./dist/SessionStore.js"
+    },
+    "./AccountActivityStore": {
+      "types": "./dist/AccountActivityStore.d.ts",
+      "import": "./dist/AccountActivityStore.js"
+    },
+    "./AccountHygiene": {
+      "types": "./dist/AccountHygiene.d.ts",
+      "import": "./dist/AccountHygiene.js"
     },
     "./Signer": {
       "types": "./dist/Signer.d.ts",

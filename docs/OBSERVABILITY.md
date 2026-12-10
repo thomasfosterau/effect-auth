@@ -74,6 +74,7 @@ Effect pipelines as the spans.
 | `effect_auth_sessions_created_total`           | Sessions successfully created                              |
 | `effect_auth_sessions_validated_total`         | Session validations (by `outcome`)                         |
 | `effect_auth_sessions_invalidated_total`       | Sessions invalidated                                       |
+| `effect_auth_session_binding_checks_total`     | Session location binding checks (by `outcome`)             |
 | `effect_auth_session_resolutions_total`        | Edge resolution attempts (by `outcome`)                    |
 | `effect_auth_token_verifications_total`        | Token verifications (by `type`, `outcome`)                 |
 | `effect_auth_rate_limit_hits_total`            | Rate-limit threshold breaches (by `operation`)             |

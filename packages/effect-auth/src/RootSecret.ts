@@ -33,7 +33,9 @@ export type Purpose =
   | "oauth-tokens"
   | "jwt-private-key"
   | "sso-client-secret"
-  | "audit-checkpoint";
+  | "client-network"
+  | "audit-checkpoint"
+  | "device-bound-session";
 
 const PURPOSES: ReadonlyArray<Purpose> = [
   "otp-pepper",
@@ -43,7 +45,9 @@ const PURPOSES: ReadonlyArray<Purpose> = [
   "oauth-tokens",
   "jwt-private-key",
   "sso-client-secret",
+  "client-network",
   "audit-checkpoint",
+  "device-bound-session",
 ];
 
 /** The shortest root secret accepted, in UTF-8 bytes: 256 bits of hex or base64 text. */
@@ -314,6 +318,18 @@ const macsWith = (
   });
 
 /**
+ * HMAC-SHA256 under the `device-bound-session` key: the current key's tag
+ * first, then each previous secret's, newest first. Device-bound session
+ * challenges and bound cookies are signed with the first and accepted under
+ * any (`DeviceBoundSession.ts`).
+ */
+export const deviceBoundSessionMacs: Effect.Effect<
+  (data: Uint8Array) => Effect.Effect<Arr.NonEmptyReadonlyArray<Uint8Array>>,
+  never,
+  RootSecret | Mac.Mac
+> = macsWith("device-bound-session");
+
+/**
  * The keyed digest of a short secret (an OTP, a backup code): hex
  * HMAC-SHA256 under the root secret's `otp-pepper` key, so a database read
  * alone cannot brute-force it.
@@ -325,6 +341,23 @@ export const pepperHasher: Effect.Effect<
 > = Effect.map(
   macWith("otp-pepper"),
   (sign) => (secret: string) => Effect.map(sign(encoder.encode(secret)), Hex.encode),
+);
+
+/**
+ * The keyed digest of a client's coarse network (`ClientIP.networkPrefix`):
+ * base64url HMAC-SHA256 under the root secret's `client-network` key, so a
+ * session row tells two networks apart without naming either. A /24 is only
+ * 2^24 values, so a bare digest would be reversible.
+ *
+ * @since 0.13.0
+ */
+export const networkHasher: Effect.Effect<
+  (network: string) => Effect.Effect<string>,
+  never,
+  RootSecret | Mac.Mac
+> = Effect.map(
+  macWith("client-network"),
+  (sign) => (network: string) => Effect.map(sign(encoder.encode(network)), Base64Url.encode),
 );
 
 /**

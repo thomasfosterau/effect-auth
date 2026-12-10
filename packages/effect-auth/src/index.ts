@@ -43,6 +43,8 @@ export * as Normalize from "./Normalize.ts";
 export * as SessionService from "./SessionService.ts";
 /** The session store contract. */
 export * as SessionStore from "./SessionStore.ts";
+export * as AccountActivityStore from "./AccountActivityStore.ts";
+export * as AccountHygiene from "./AccountHygiene.ts";
 /** The user store contract. */
 export * as UserStore from "./UserStore.ts";
 /** Trusted devices that skip the second factor. */
@@ -72,9 +74,12 @@ export * as SessionResolution from "./SessionResolution.ts";
 export * as SessionCookies from "./SessionCookies.ts";
 /** Sessions bound to a key the client holds (RFC 9449 DPoP). */
 export * as SessionBinding from "./SessionBinding.ts";
+/** Browser sessions bound to a device key (W3C Device Bound Session Credentials). */
+export * as DeviceBoundSession from "./DeviceBoundSession.ts";
 /** A signed, optionally encrypted snapshot of the session in a cookie. */
 export * as SessionCookieCache from "./SessionCookieCache.ts";
 /** Trusted-proxy aware client IP resolution. */
+export * as ClientContext from "./ClientContext.ts";
 export * as ClientIP from "./ClientIP.ts";
 
 // =============================================================================

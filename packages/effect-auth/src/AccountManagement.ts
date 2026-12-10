@@ -15,7 +15,13 @@ import { isRecent } from "./Reauthentication.ts";
 import * as Option from "effect/Option";
 import * as Arr from "effect/Array";
 import { type Digest, SecureRandom } from "effect/crypto";
-import { tokenHasher } from "./TokenHash.ts";
+import {
+  atStoredDigest,
+  lookupByToken,
+  tokenDigests,
+  tokenHasher,
+  type TokenDigests,
+} from "./TokenHash.ts";
 import { AccountDeletion } from "./AccountDeletion.ts";
 import { EmailPasswordStore } from "./email/EmailPassword.ts";
 import { PasswordHasher } from "./password/Password.ts";
@@ -287,11 +293,12 @@ export class AccountManagementService extends Context.Service<
 const hashedAccountTokens = (
   store: typeof AccountManagementStore.Service,
   hash: (token: string) => Effect.Effect<string>,
+  digests: TokenDigests,
 ): typeof AccountManagementStore.Service => ({
   create: (record) =>
     Effect.flatMap(hash(record.token), (token) => store.create({ ...record, token })),
-  get: (token) => Effect.flatMap(hash(token), store.get),
-  delete: (token) => Effect.flatMap(hash(token), store.delete),
+  get: lookupByToken(digests, store.get),
+  delete: (token) => atStoredDigest(digests, store.get, store.delete)(token),
   deleteByUserId: store.deleteByUserId,
 });
 
@@ -328,7 +335,11 @@ const make = (
 
     const users = yield* UserServiceStore;
     const identifiers = yield* Identifier.IdentifierStore;
-    const store = hashedAccountTokens(yield* AccountManagementStore, yield* tokenHasher);
+    const store = hashedAccountTokens(
+      yield* AccountManagementStore,
+      yield* tokenHasher,
+      yield* tokenDigests,
+    );
     const eviction = yield* evictionStores;
     const sessions = yield* SessionService;
     const crypto = yield* SecureRandom.SecureRandom;

@@ -21,7 +21,7 @@ import * as P from "effect/Predicate";
 import { Digest, SecureRandom } from "effect/crypto";
 import * as Errors from "./Errors.ts";
 import * as Hooks from "./Hooks.ts";
-import { constantTimeHashEqual, tokenHasher } from "./TokenHash.ts";
+import { tokenMatcher } from "./TokenHash.ts";
 import { IdentifierStore, type IdentifierType, refusalAuthError } from "./Identifier.ts";
 import { PasswordHasher } from "./password/Password.ts";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
@@ -29,6 +29,7 @@ import { SessionService } from "./SessionService.ts";
 import * as Types from "./Types.ts";
 import { BAN_ATTRIBUTES, UserServiceStore, userOrNotFound } from "./User.ts";
 import { revokeStandingAccess } from "./Eviction.ts";
+import { PHISHING_RESISTANT_ONLY_ATTRIBUTE, ROLE_REVALIDATE_BY_ATTRIBUTE } from "./UserStanding.ts";
 import { MultiFactorStore } from "./multifactor/MultiFactor.ts";
 import { purgeUser, userPurgeStores } from "./UserPurge.ts";
 import { isBanned } from "./UserStanding.ts";
@@ -52,9 +53,16 @@ export class AdminError extends Schema.TaggedError<AdminError, { readonly brand:
      * `SECOND_FACTOR_REQUIRED` when the actor is an administrator by role or
      * id but {@link AdminConfig.requireSecondFactor} holds and they have no
      * verified second factor: the app can answer it with an enrolment prompt.
+     * `ROLE_REVALIDATION_REQUIRED` when the actor's role has passed its
+     * `roleRevalidateBy` ({@link AdminConfig.privilegedRevalidationPeriod}).
      * Absent for every other refusal.
      */
-    code: Schema.optionalKey(Schema.Literal(Errors.ErrorCode.SECOND_FACTOR_REQUIRED)),
+    code: Schema.optionalKey(
+      Schema.Literals([
+        Errors.ErrorCode.SECOND_FACTOR_REQUIRED,
+        Errors.ErrorCode.ROLE_REVALIDATION_REQUIRED,
+      ]),
+    ),
     cause: Schema.optionalKey(Schema.Unknown),
   },
 ) {}
@@ -218,6 +226,17 @@ export interface AdminConfig {
    * passkey or the OTP second factor.
    */
   readonly hasSecondFactor?: (user: Types.User) => Effect.Effect<boolean, Errors.AuthError>;
+  /**
+   * How long an administrator role stays valid before another administrator
+   * must revalidate it, in milliseconds (ISM-1647 asks for at most 12
+   * months). When set, `setRole` stamps `roleRevalidateBy` on a user it makes
+   * an administrator, `revalidateRole` moves it on, and past it `requireAdmin`
+   * refuses the user with `AdminError` `code: "ROLE_REVALIDATION_REQUIRED"`.
+   * Unset (the default), roles never lapse, though a `roleRevalidateBy`
+   * already stamped is still enforced. A value that is not finite and positive
+   * fails the layer at build.
+   */
+  readonly privilegedRevalidationPeriod?: number;
 }
 
 const DEFAULT_MAX_LIST_LIMIT = 100;
@@ -287,12 +306,39 @@ export class AdminService extends Context.Service<
     /**
      * Set a user's role (written to `attributes.role`). A role change that
      * takes away the user's administrator standing revokes their sessions,
-     * which ends every impersonation they started.
+     * which ends every impersonation they started, and clears
+     * `roleRevalidateBy`. One that makes a user an administrator stamps
+     * `roleRevalidateBy` under {@link AdminConfig.privilegedRevalidationPeriod}.
      */
     readonly setRole: (
       actor: Types.User,
       userId: string,
       role: string,
+    ) => Effect.Effect<Types.User, AdminError | Errors.AuthError | Errors.UserNotFoundError>;
+
+    /**
+     * Revalidate another administrator's role: move its `roleRevalidateBy` to
+     * now plus {@link AdminConfig.privilegedRevalidationPeriod}. Fails with
+     * `AdminError` when no period is configured, when the actor names
+     * themselves (a role is revalidated by someone else) or when the user is
+     * not an administrator by role.
+     */
+    readonly revalidateRole: (
+      actor: Types.User,
+      userId: string,
+    ) => Effect.Effect<Types.User, AdminError | Errors.AuthError | Errors.UserNotFoundError>;
+
+    /**
+     * Turn on or off the user's `phishingResistantOnly` mark (ISM-2011). While
+     * it is on, the user signs in and steps up only with a passkey:
+     * `SessionService.createSession` and `ReauthenticationService` refuse any
+     * other proof with `PhishingResistantRequiredError`. Turning it on
+     * revokes the user's sessions, which other methods may have issued.
+     */
+    readonly setPhishingResistantOnly: (
+      actor: Types.User,
+      userId: string,
+      enabled: boolean,
     ) => Effect.Effect<Types.User, AdminError | Errors.AuthError | Errors.UserNotFoundError>;
 
     /**
@@ -467,7 +513,7 @@ export const make = (
   | Hooks.Hooks
 > =>
   Effect.gen(function* () {
-    const hashToken = yield* tokenHasher;
+    const matchesToken = yield* tokenMatcher;
     const defaultBanReason = config.defaultBanReason ?? "No reason";
     yield* checkOptionalLifetime("AdminConfig.defaultBanExpiresIn", config.defaultBanExpiresIn);
     const impersonationSessionDuration = config.impersonationSessionDuration ?? 60 * 60 * 1000; // 1 hour
@@ -479,12 +525,31 @@ export const make = (
       );
     }
 
+    const revalidationPeriod = config.privilegedRevalidationPeriod;
+    if (
+      revalidationPeriod !== undefined &&
+      !(Number.isFinite(revalidationPeriod) && revalidationPeriod > 0)
+    ) {
+      return yield* Effect.die(
+        new AdminError({
+          message: `privilegedRevalidationPeriod must be a finite, positive number of milliseconds (got ${String(revalidationPeriod)})`,
+        }),
+      );
+    }
+
     const hasSecondFactor = yield* secondFactorCheck(config);
 
     /** Fail with AdminError unless the actor may act as an administrator. */
     const requireAdmin = Effect.fn("AdminService.requireAdmin")(function* (actor: Types.User) {
       if (!isAdmin(actor, config)) {
         return yield* new AdminError({ message: "Forbidden: administrator privileges required" });
+      }
+      const revalidateBy = actor.attributes[ROLE_REVALIDATE_BY_ATTRIBUTE];
+      if (P.isNumber(revalidateBy) && revalidateBy <= (yield* Clock.currentTimeMillis)) {
+        return yield* new AdminError({
+          message: "Your administrator role is due for revalidation by another administrator",
+          code: Errors.ErrorCode.ROLE_REVALIDATION_REQUIRED,
+        });
       }
       const enrolled = Option.isNone(hasSecondFactor) || (yield* hasSecondFactor.value(actor));
       return enrolled
@@ -572,17 +637,84 @@ export const make = (
         if (Option.isNone(foundUser)) {
           return yield* new Errors.UserNotFoundError({ message: "User not found", userId });
         }
+        const wasAdmin = isAdmin(foundUser.value, config);
+        const willBeAdmin = isAdmin(
+          { ...foundUser.value, attributes: { ...foundUser.value.attributes, role } },
+          config,
+        );
+        const now = yield* Clock.currentTimeMillis;
         const updated = yield* userOrNotFound(userId)(
           userStore.updateAttributes(userId, {
-            set: { role },
+            set: {
+              role,
+              // A new administrator's grant lapses unless revalidated.
+              ...(willBeAdmin &&
+                !wasAdmin &&
+                revalidationPeriod !== undefined && {
+                  [ROLE_REVALIDATE_BY_ATTRIBUTE]: now + revalidationPeriod,
+                }),
+            },
+            ...(!willBeAdmin && { remove: [ROLE_REVALIDATE_BY_ATTRIBUTE] }),
             updatedAt: yield* DateTime.nowAsDate,
           }),
         );
         // A demoted administrator is signed out, which ends every
         // impersonation they started.
-        if (isAdmin(foundUser.value, config) && !isAdmin(updated, config)) {
+        if (wasAdmin && !isAdmin(updated, config)) {
           yield* sessionManager.invalidateUserSessions(userId);
         }
+        return updated;
+      }),
+
+      revalidateRole: Effect.fn("AdminService.revalidateRole")(function* (
+        actor: Types.User,
+        userId: string,
+      ) {
+        yield* requireAdmin(actor);
+        if (revalidationPeriod === undefined) {
+          return yield* new AdminError({
+            message: "AdminConfig.privilegedRevalidationPeriod is not set",
+          });
+        }
+        if (userId === actor.id) {
+          return yield* new AdminError({
+            message: "Another administrator must revalidate your role",
+          });
+        }
+        const foundUser = yield* userStore.get(userId);
+        if (Option.isNone(foundUser)) {
+          return yield* new Errors.UserNotFoundError({ message: "User not found", userId });
+        }
+        const role = foundUser.value.attributes["role"];
+        if (!(P.isString(role) && (config.adminRoles ?? ["admin"]).includes(role))) {
+          return yield* new AdminError({ message: "Only an administrator role is revalidated" });
+        }
+        return yield* userOrNotFound(userId)(
+          userStore.updateAttributes(userId, {
+            set: {
+              [ROLE_REVALIDATE_BY_ATTRIBUTE]: (yield* Clock.currentTimeMillis) + revalidationPeriod,
+            },
+            updatedAt: yield* DateTime.nowAsDate,
+          }),
+        );
+      }),
+
+      setPhishingResistantOnly: Effect.fn("AdminService.setPhishingResistantOnly")(function* (
+        actor: Types.User,
+        userId: string,
+        enabled: boolean,
+      ) {
+        yield* requireAdmin(actor);
+        const updated = yield* userOrNotFound(userId)(
+          userStore.updateAttributes(userId, {
+            ...(enabled
+              ? { set: { [PHISHING_RESISTANT_ONLY_ATTRIBUTE]: true } }
+              : { remove: [PHISHING_RESISTANT_ONLY_ATTRIBUTE] }),
+            updatedAt: yield* DateTime.nowAsDate,
+          }),
+        );
+        // A session another method issued would outlive the mark.
+        if (enabled) yield* sessionManager.invalidateUserSessions(userId);
         return updated;
       }),
 
@@ -717,7 +849,7 @@ export const make = (
         if (!P.isString(impersonatorId)) {
           return yield* new AdminError({ message: "This session is not an impersonation" });
         }
-        if (!constantTimeHashEqual(yield* hashToken(token), session.id)) {
+        if (!(yield* matchesToken(token, session.id))) {
           return yield* new AdminError({ message: "The token does not name this session" });
         }
         yield* sessionManager.invalidateSession(token);

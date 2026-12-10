@@ -147,7 +147,7 @@ import {
 import type { AuthError } from "../Errors.ts";
 import { decodeSessionCacheCookie, sessionCacheGateAttributes } from "../SessionCookieCache.ts";
 import * as PlatformCrypto from "../PlatformCrypto.ts";
-import { hashToken } from "../TokenHash.ts";
+import { allTokenDigests } from "../TokenHash.ts";
 
 // =============================================================================
 // Context services
@@ -366,7 +366,7 @@ const resolveSessionFromRequest = (
             cached,
             cfg.cache,
             yield* Clock.currentTimeMillis,
-            yield* PlatformCrypto.provide(hashToken(primaryId)),
+            yield* PlatformCrypto.provide(allTokenDigests(primaryId)),
             gate,
           ).pipe(PlatformCrypto.provide);
           if (Option.isSome(resolved)) return resolved;

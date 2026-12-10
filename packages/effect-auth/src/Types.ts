@@ -116,6 +116,14 @@ export const isImpersonationSession = (session: Session): boolean =>
 export const CREDENTIAL_CLASS_ATTRIBUTE = "credentialClass";
 
 /**
+ * The session attribute recording where the session was issued from: the
+ * browser and OS family, a keyed digest of the coarse network and the
+ * country, each when known (`ClientContext`). Never a raw address or a full
+ * user agent.
+ */
+export const CLIENT_CONTEXT_ATTRIBUTE = "clientContext";
+
+/**
  * The session attribute recording when its holder last proved who they are,
  * in epoch milliseconds: written by `ReauthenticationService.reauthenticate`.
  * Absent means the session's creation, a sign-in (`Reauthentication`).
@@ -131,6 +139,12 @@ export const AUTHENTICATION_METHODS_ATTRIBUTE = "authenticationMethods";
 
 /** The session attribute a device grant's client and scopes are recorded under. */
 export const DEVICE_GRANT_ATTRIBUTE = "deviceGrant";
+
+/**
+ * The session attribute holding the public JWK a device-bound session's
+ * credential is bound to (Device Bound Session Credentials).
+ */
+export const DEVICE_BOUND_KEY_ATTRIBUTE = "deviceBoundKey";
 
 /** The session attribute naming the administrator an impersonation acts for. */
 export const IMPERSONATED_BY_ATTRIBUTE = "impersonatedBy";
@@ -157,12 +171,15 @@ export const DPOP_JKT_ATTRIBUTE = "dpopJkt";
  * The session attributes fixed when the session is issued, which
  * `SessionService.setSessionAttributes` keeps whatever it is given: the
  * credential class, the device grant, the impersonation marks, the last
- * proof of identity (`Reauthentication`) and the DPoP key binding.
+ * proof of identity (`Reauthentication`), where it was issued from
+ * (`ClientContext`) and the DPoP key binding.
  */
 export const SESSION_ISSUANCE_ATTRIBUTES: ReadonlyArray<string> = [
   AUTHENTICATED_AT_ATTRIBUTE,
   AUTHENTICATION_METHODS_ATTRIBUTE,
+  CLIENT_CONTEXT_ATTRIBUTE,
   CREDENTIAL_CLASS_ATTRIBUTE,
+  DEVICE_BOUND_KEY_ATTRIBUTE,
   DEVICE_GRANT_ATTRIBUTE,
   DPOP_JKT_ATTRIBUTE,
   IMPERSONATED_BY_ATTRIBUTE,

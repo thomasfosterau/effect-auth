@@ -22,7 +22,7 @@ import {
 import { Hooks, type HookError } from "./Hooks.ts";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
 import { randomBase64UrlToken } from "./RandomToken.ts";
-import { tokenHasher } from "./TokenHash.ts";
+import { lookupByToken, tokenDigests, tokenHasher } from "./TokenHash.ts";
 import { SessionService } from "./SessionService.ts";
 import type * as Types from "./Types.ts";
 import { UserStore } from "./UserStore.ts";
@@ -129,6 +129,7 @@ export const make = (
     );
     const store = yield* OneTimeTokenStore;
     const hashToken = yield* tokenHasher;
+    const consumeToken = lookupByToken(yield* tokenDigests, store.consume);
     const crypto = yield* SecureRandom.SecureRandom;
 
     const checkSecondFactor = yield* resolveSecondFactorCheck;
@@ -166,7 +167,7 @@ export const make = (
         // Spend the token atomically before anything else, the expiry
         // check included, so "found but expired" and "not found" take the
         // same path, and of concurrent redemptions only one gets the record.
-        const foundRecord = yield* store.consume(yield* hashToken(rawToken));
+        const foundRecord = yield* consumeToken(rawToken);
         if (Option.isNone(foundRecord)) {
           return yield* new Errors.OneTimeTokenError({ message: "Invalid or expired token" });
         }

@@ -12,6 +12,8 @@ import * as Http from "../../http/index.ts";
 import { testRootSecretLayer } from "../../testing/RootSecret.ts";
 import {
   memoryApiKeyStore,
+  memoryChallengeStore,
+  memoryCredentialStore,
   memoryDeviceAuthorizationStore,
   memoryPhoneOtpStore,
   memoryRateLimitStore,
@@ -97,24 +99,49 @@ export interface ServerFixtureOptions {
   readonly cookie?: Http.CookieConfig;
   /** The `RateLimitStore` every limiter in the fixture runs on; default in-memory. */
   readonly rateLimitStore?: typeof Auth.RateLimit.RateLimitStore.Service;
+  /** The services' `Hooks`, such as a plugin stack; default `Hooks.Default`. */
+  readonly hooks?: Layer.Layer<Auth.Hooks.Hooks>;
+  /** Where a request's country comes from (`Http.make`'s `clientGeo`). */
+  readonly clientGeo?: Auth.ClientContext.ClientGeo;
   /**
    * `Http.make`'s `sessionDpop`, with an in-memory `OidcJwtReplayStore` to
    * spend each proof's `jti`.
    */
   readonly sessionDpop?: Http.AuthWebHandlerOptions["sessionDpop"];
+  /**
+   * `Http.make`'s `deviceBoundSessions`, with the fixture's root secret and
+   * session store and an in-memory `OidcJwtReplayStore` in `services`.
+   */
+  readonly deviceBoundSessions?: Http.AuthWebHandlerOptions["deviceBoundSessions"];
+  /**
+   * Mount passkeys: `WebAuthnService` for the relying party
+   * {@link FIXTURE_ORIGIN} and `PasskeySignInService` with this config
+   * (`true` for its defaults). Drive them with `makeSoftAuthenticator`.
+   */
+  readonly passkeys?: boolean | Auth.MultiFactor.PasskeySignInConfig;
 }
 
-/** The replay store `sessionDpop` needs, when the fixture is asked for it. */
-const sessionDpopLayer = (options: ServerFixtureOptions) =>
-  options.sessionDpop === undefined
+/** The replay store `sessionDpop` and `deviceBoundSessions` need, when the fixture is asked for either. */
+const keyBindingLayer = (options: ServerFixtureOptions) =>
+  options.sessionDpop === undefined && options.deviceBoundSessions === undefined
     ? Layer.empty
     : Layer.succeed(
         Auth.OidcProvider.OidcJwtReplayStore,
         Auth.OidcProvider.memoryOidcJwtReplayStore(),
       );
 
-const sessionDpopOptions = (options: ServerFixtureOptions) =>
-  options.sessionDpop === undefined ? {} : { sessionDpop: options.sessionDpop };
+const keyBindingOptions = (options: ServerFixtureOptions) => ({
+  ...(options.sessionDpop !== undefined && { sessionDpop: options.sessionDpop }),
+  ...(options.deviceBoundSessions !== undefined && {
+    deviceBoundSessions: options.deviceBoundSessions,
+  }),
+});
+
+/**
+ * The origin the fixture's passkeys belong to: give it to
+ * `makeSoftAuthenticator` and use it as the client's `baseUrl`.
+ */
+export const FIXTURE_ORIGIN = "http://client.test";
 
 export const makeServerFixture = (options: ServerFixtureOptions = {}) => {
   const usersById = MutableHashMap.empty<string, Auth.Types.User>();
@@ -222,7 +249,7 @@ export const makeServerFixture = (options: ServerFixtureOptions = {}) => {
     Layer.succeed(Auth.Password.PasswordResetStore)(passwordResetStore),
     Layer.succeed(Auth.Password.PasswordResetUserStore)(passwordResetUserStore),
     Layer.succeed(Auth.User.UserServiceStore)(userServiceStore),
-    Auth.Hooks.Hooks.Default,
+    options.hooks ?? Auth.Hooks.Hooks.Default,
   );
 
   const sessionServiceLayer = Auth.SessionService.SessionService.layer({
@@ -555,14 +582,45 @@ export const makeServerFixture = (options: ServerFixtureOptions = {}) => {
     ),
   );
 
+  // Passkeys for FIXTURE_ORIGIN, over in-memory challenge and credential stores.
+  const passkeyCredentials = MutableHashMap.empty<string, Auth.MultiFactor.WebAuthnCredential>();
+  const webAuthnLayer = Auth.MultiFactor.WebAuthnService.layer({
+    relyingPartyId: new URL(FIXTURE_ORIGIN).hostname,
+    relyingPartyName: "Fixture",
+    expectedOrigin: FIXTURE_ORIGIN,
+  }).pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        core,
+        Layer.succeed(Auth.MultiFactor.ChallengeStore)(memoryChallengeStore()),
+        Layer.succeed(Auth.MultiFactor.CredentialStore)(memoryCredentialStore(passkeyCredentials)),
+      ),
+    ),
+  );
+  const passkeyLayer = Layer.provideMerge(
+    Auth.MultiFactor.PasskeySignInService.layer(
+      options.passkeys === undefined || options.passkeys === true || options.passkeys === false
+        ? {}
+        : options.passkeys,
+    ),
+    Layer.merge(core, webAuthnLayer),
+  );
+
   // The same store carries the per-recipient send caps.
   const services: Layer.Layer<Http.AuthServices> = Layer.mergeAll(
     core,
     options.features === true ? Layer.merge(featureLayer, rateLimiterLayer) : Layer.empty,
     options.organization === true ? organizationLayer : Layer.empty,
     options.apiKeys === true ? apiKeyLayer : Layer.empty,
+    options.passkeys === undefined || options.passkeys === false ? Layer.empty : passkeyLayer,
     options.layer ?? Layer.empty,
-    sessionDpopLayer(options),
+    keyBindingLayer(options),
+    options.deviceBoundSessions === undefined
+      ? Layer.empty
+      : Layer.merge(
+          Layer.succeed(Auth.SessionStore.SessionStore)(sessionStore),
+          testRootSecretLayer,
+        ),
   ).pipe(Layer.provide(Layer.merge(rateLimitStoreLayer, testRootSecretLayer)));
 
   // The fixture runs one in-process client, with no client address, so the
@@ -577,7 +635,8 @@ export const makeServerFixture = (options: ServerFixtureOptions = {}) => {
     ...(options.apiKeyClientAttributes !== undefined && {
       apiKeyClientAttributes: options.apiKeyClientAttributes,
     }),
-    ...sessionDpopOptions(options),
+    ...(options.clientGeo !== undefined && { clientGeo: options.clientGeo }),
+    ...keyBindingOptions(options),
   });
 
   /**
@@ -601,6 +660,8 @@ export const makeServerFixture = (options: ServerFixtureOptions = {}) => {
     usersById,
     /** The API keys `apiKeys: true` stores, by id. */
     apiKeyRecords,
+    /** The passkeys `passkeys` stores, by id. */
+    passkeyCredentials,
     identifierRecords,
     registerUsername,
     /** Change-email verifications the server "sent" (newest last). */
@@ -655,3 +716,10 @@ export const makeCookieJarFetch = (
     return response;
   };
 };
+
+export {
+  makeSoftAuthenticator,
+  type SoftAuthenticator,
+  type SoftAuthenticatorOptions,
+  type SoftCredential,
+} from "./SoftAuthenticator.ts";

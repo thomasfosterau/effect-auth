@@ -8,6 +8,7 @@ import type * as Option from "effect/Option";
 import type {
   AuthFormBaseProps,
   AuthSuccess,
+  PasskeyView,
   EmailOtpPurpose,
   SecondFactorChallenge,
   StatusResponse,
@@ -247,4 +248,55 @@ export interface EmailOtpFormProps
    */
   readonly purpose?: EmailOtpPurpose;
   readonly labels?: Partial<EmailOtpLabels>;
+}
+
+/** Every visible string `PasskeySignInForm` renders. */
+export interface PasskeySignInLabels extends Record<string, string> {
+  readonly submit: string;
+  readonly submitPending: string;
+  readonly error: string;
+}
+
+/** @internal */
+export const PASSKEY_SIGN_IN_LABELS: PasskeySignInLabels = {
+  submit: "Sign in with a passkey",
+  submitPending: "Waiting for your passkey…",
+  error: "Passkey sign-in failed. Please try again.",
+};
+
+/** Props for `PasskeySignInForm`. */
+export interface PasskeySignInFormProps extends AuthFormBaseProps<AuthSuccess>, SecondFactorProps {
+  /**
+   * Also offer the passkeys in the browser's autofill from the moment the
+   * form mounts, where the browser supports it: put
+   * `autocomplete="username webauthn"` on the page's username or email input.
+   * Pressing the button or leaving the page cancels the autofill request.
+   */
+  readonly conditional?: boolean;
+  readonly labels?: Partial<PasskeySignInLabels>;
+}
+
+/** Every visible string `PasskeyRegistrationForm` renders. */
+export interface PasskeyRegistrationLabels extends Record<string, string> {
+  readonly name: string;
+  readonly submit: string;
+  readonly submitPending: string;
+  readonly success: string;
+  readonly error: string;
+}
+
+/** @internal */
+export const PASSKEY_REGISTRATION_LABELS: PasskeyRegistrationLabels = {
+  name: "Passkey name (optional)",
+  submit: "Add a passkey",
+  submitPending: "Waiting for your passkey…",
+  success: "Passkey added.",
+  error: "Could not add the passkey. Please try again.",
+};
+
+/** Props for `PasskeyRegistrationForm`. */
+export interface PasskeyRegistrationFormProps extends AuthFormBaseProps<PasskeyView> {
+  /** Hide the name field (the passkey is then unnamed). Default `true`, shown. */
+  readonly showName?: boolean;
+  readonly labels?: Partial<PasskeyRegistrationLabels>;
 }

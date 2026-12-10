@@ -8,7 +8,7 @@ import { Digest, SecureRandom } from "effect/crypto";
 import * as Errors from "../Errors.ts";
 import { IdentifierStore, lookupIdentifier, resolveUserByIdentifier } from "../Identifier.ts";
 import { UserStore } from "../UserStore.ts";
-import { tokenHasher } from "../TokenHash.ts";
+import { locateByToken, tokenDigests, tokenHasher } from "../TokenHash.ts";
 import * as DeliveryScheduler from "../DeliveryScheduler.ts";
 import { Hooks, type HookError, type SendCodeOptions } from "../Hooks.ts";
 import { PasswordHasher } from "./Password.ts";
@@ -145,6 +145,7 @@ export const make = (
 
     const resetStore = yield* PasswordResetStore;
     const hashToken = yield* tokenHasher;
+    const digests = yield* tokenDigests;
     const userStore = yield* PasswordResetUserStore;
     const identifiers = yield* IdentifierStore;
     const users = yield* UserStore;
@@ -254,8 +255,7 @@ export const make = (
           });
         }
 
-        const tokenHash = yield* hashToken(token);
-        const foundReset = yield* resetStore.get(tokenHash);
+        const [tokenHash, foundReset] = yield* locateByToken(digests, resetStore.get)(token);
         if (
           Option.isNone(foundReset) ||
           foundReset.value.userId.startsWith(UNKNOWN_ADDRESS_OWNER)

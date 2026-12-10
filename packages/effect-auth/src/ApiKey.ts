@@ -24,7 +24,7 @@ import { Digest, SecureRandom } from "effect/crypto";
 import * as Errors from "./Errors.ts";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
 import { RateLimiter, type RateLimitConfig } from "./RateLimit.ts";
-import { hashToken, tokenHasher } from "./TokenHash.ts";
+import { hashToken, lookupByToken, tokenDigests, tokenHasher } from "./TokenHash.ts";
 import type * as Types from "./Types.ts";
 import { UserStore } from "./UserStore.ts";
 import { isInGoodStanding } from "./UserStanding.ts";
@@ -560,6 +560,7 @@ export const make = (
     const users = yield* UserStore;
     const crypto = yield* SecureRandom.SecureRandom;
     const hashKey = yield* tokenHasher;
+    const findByKey = lookupByToken(yield* tokenDigests, store.getByHash);
 
     const randomToken = (): Effect.Effect<string> =>
       crypto.randomBytes(keyLength).pipe(Effect.map(Base64Url.encode));
@@ -620,7 +621,7 @@ export const make = (
      * secret-dependent timing.
      */
     const lookup = (plaintextKey: string): Effect.Effect<Option.Option<ApiKey>, Errors.AuthError> =>
-      Effect.flatMap(Effect.flatMap(hashKey(plaintextKey), store.getByHash), (found) =>
+      Effect.flatMap(findByKey(plaintextKey), (found) =>
         Option.isNone(found)
           ? Effect.succeedNone
           : Effect.flatMap(users.get(found.value.userId), (owner) =>

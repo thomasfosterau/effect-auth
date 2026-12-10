@@ -44,6 +44,8 @@ export {
   type PublicKeyCredentialDescriptor,
   type AuthenticatorSelectionCriteria,
   type RegistrationChallenge,
+  type AuthenticationChallenge,
+  WEBAUTHN_DEFAULTS,
   type WebAuthnUser,
   type RegistrationResponse,
   type AuthenticationResponse,
@@ -58,3 +60,8 @@ export {
   CredentialStore,
   WebAuthnService,
 } from "./WebAuthn.ts";
+export {
+  type PasskeySignInConfig,
+  type PasskeySignInResult,
+  PasskeySignInService,
+} from "./PasskeySignIn.ts";

@@ -4992,6 +4992,7 @@ const LIMITED_ENDPOINTS: ReadonlyArray<readonly [method: string, path: string, m
   ["POST", "/email-changes", 10],
   ["POST", "/reauthentications", 10],
   ["POST", "/google-one-tap-nonces", 20],
+  ["POST", "/passkey-sign-ins", 20],
   ["POST", "/device/code", 10],
   ["POST", "/device/token", 300],
   ["POST", "/device-authorizations/lookups", 20],
@@ -5198,6 +5199,20 @@ describe("Http.make refuses to start without the IP limit's dependencies", () =>
     expect(() =>
       HttpServer.make({ services, ipRateLimit: false, sessionDpop: false }),
     ).not.toThrow();
+  });
+
+  it("throws SessionConfigError naming what deviceBoundSessions lacks, and on a bad lifetime", () => {
+    const services = makeFixture().services;
+    expect(() =>
+      HttpServer.make({ services, ipRateLimit: false, deviceBoundSessions: true }),
+    ).toThrow(/OidcJwtReplayStore/);
+    expect(() =>
+      HttpServer.make({
+        services,
+        ipRateLimit: false,
+        deviceBoundSessions: { boundCookieMaxAge: 0 },
+      }),
+    ).toThrow(SessionConfigError);
   });
 
   it("throws RateLimiterConfigError when given no RateLimiter and no ipRateLimit: false", () => {

@@ -28,9 +28,11 @@ Unprovided, the profile is `classic`: everything the library supports.
 
 `WebAuthnConfig.algorithms` narrows the passkey algorithms further, for any profile: `{ algorithms: [-50, -7] }` registers and accepts ML-DSA-87 and ES256 only. It never widens what the profile allows.
 
+- **Token digests.** Under `cnsa2` every bearer token (session ids, reset, verification and magic links, one-time tokens, API keys, OIDC codes and tokens, device codes, OAuth states) is stored as its SHA-384 digest, written `sha384:<hex>`. A token stored before the switch keeps working: each lookup tries the SHA-384 digest first and the SHA-256 one second, so sessions and API keys survive turning `cnsa2` on, and short-lived tokens expire as usual. Switching back to another profile reads only SHA-256 digests, so tokens issued under `cnsa2` stop working.
+
 ## Not covered yet
 
-Token digests (session ids, reset links, API keys), the OTP pepper, signed cookies and the root secret's key derivation are SHA-256, HMAC-SHA256 and HKDF-SHA256 in every profile. They are FIPS-approved, but CNSA 2.0 asks for SHA-384 or SHA-512; a SHA-384 suite behind ADR-0026's algorithm markers is the remaining part of this work. AES-256-GCM, used for everything sealed at rest, satisfies both.
+The OTP pepper, signed cookies and the root secret's key derivation are HMAC-SHA256 and HKDF-SHA256 in every profile. They are FIPS-approved, but CNSA 2.0 asks for SHA-384 or SHA-512; moving them to HMAC-SHA384 and HKDF-SHA384 is the remaining part of this work. AES-256-GCM, used for everything sealed at rest, satisfies both.
 
 ## Running on a validated module
 

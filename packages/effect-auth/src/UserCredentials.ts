@@ -7,6 +7,7 @@
  */
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import { AccountActivityStore } from "./AccountActivityStore.ts";
 import { AccountManagementStore } from "./AccountManagementStore.ts";
 import { ApiKeyStore } from "./ApiKey.ts";
 import { definedKeys } from "./DefinedKeys.ts";
@@ -28,6 +29,8 @@ import { perUser, type PerUser } from "./Eviction.ts";
  * per-user delete.
  */
 export interface UserCredentialStores {
+  /** When the user last signed in, for the idle-account sweep. */
+  readonly accountActivity?: PerUser;
   readonly oauthAccounts?: PerUser;
   readonly passkeys?: PerUser;
   readonly apiKeys?: PerUser;
@@ -57,6 +60,7 @@ export interface UserCredentialStores {
 export const userCredentialStores: Effect.Effect<UserCredentialStores> = Effect.map(
   Effect.all(
     {
+      accountActivity: Effect.serviceOption(AccountActivityStore),
       oauthAccounts: Effect.serviceOption(OAuthAccountStore),
       passkeys: Effect.serviceOption(CredentialStore),
       apiKeys: Effect.serviceOption(ApiKeyStore),
@@ -75,6 +79,7 @@ export const userCredentialStores: Effect.Effect<UserCredentialStores> = Effect.
   ),
   (found) =>
     definedKeys({
+      accountActivity: Option.getOrUndefined(found.accountActivity),
       oauthAccounts: Option.getOrUndefined(found.oauthAccounts),
       passkeys: Option.getOrUndefined(found.passkeys),
       apiKeys: Option.getOrUndefined(found.apiKeys),
@@ -101,6 +106,7 @@ export const deleteCredentials = (
 ): Effect.Effect<void, Errors.AuthError> =>
   Effect.all(
     [
+      perUser(userId, stores.accountActivity),
       perUser(userId, stores.oauthAccounts),
       perUser(userId, stores.passkeys),
       perUser(userId, stores.apiKeys),

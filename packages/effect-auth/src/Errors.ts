@@ -41,8 +41,11 @@ export const ErrorCode = {
   ACCOUNT_LOCKED: "ACCOUNT_LOCKED",
   USER_BANNED: "USER_BANNED",
   SESSION_LIMIT_REACHED: "SESSION_LIMIT_REACHED",
+  PHISHING_RESISTANT_REQUIRED: "PHISHING_RESISTANT_REQUIRED",
   REAUTHENTICATION_REQUIRED: "REAUTHENTICATION_REQUIRED",
   SECOND_FACTOR_REQUIRED: "SECOND_FACTOR_REQUIRED",
+  ROLE_REVALIDATION_REQUIRED: "ROLE_REVALIDATION_REQUIRED",
+  SESSION_LOCATION_CHANGED: "SESSION_LOCATION_CHANGED",
 
   // Permissions / scopes
   NOT_AUTHENTICATED: "NOT_AUTHENTICATED",
@@ -383,6 +386,24 @@ export class ConfusableEmailError extends Schema.TaggedError<
 }
 
 /**
+ * A session presented from another country than the one it was issued in,
+ * refused by `SessionGeoBindingPlugin`. It carries no location: the HTTP tier
+ * answers it as any other refused session, `401`.
+ *
+ * @since 0.13.0
+ */
+export class SessionLocationChangedError extends Schema.TaggedError<
+  SessionLocationChangedError,
+  { readonly brand: unique symbol }
+>()("SessionLocationChangedError", {
+  message: Schema.String,
+}) {
+  get code(): typeof ErrorCode.SESSION_LOCATION_CHANGED {
+    return ErrorCode.SESSION_LOCATION_CHANGED;
+  }
+}
+
+/**
  * Bot/captcha verification failed. Raised by the `CaptchaPlugin`.
  */
 export class CaptchaError extends Schema.TaggedError<
@@ -445,6 +466,23 @@ export class SessionLimitError extends Schema.TaggedError<
 }) {
   get code(): typeof ErrorCode.SESSION_LIMIT_REACHED {
     return ErrorCode.SESSION_LIMIT_REACHED;
+  }
+}
+
+/**
+ * The account may only authenticate with a phishing-resistant method (a
+ * passkey), and the proof offered was another. `SessionService` raises it
+ * before it issues such a session, and `ReauthenticationService` before it
+ * checks such a step-up.
+ */
+export class PhishingResistantRequiredError extends Schema.TaggedError<
+  PhishingResistantRequiredError,
+  { readonly brand: unique symbol }
+>()("PhishingResistantRequiredError", {
+  message: Schema.String,
+}) {
+  get code(): typeof ErrorCode.PHISHING_RESISTANT_REQUIRED {
+    return ErrorCode.PHISHING_RESISTANT_REQUIRED;
   }
 }
 

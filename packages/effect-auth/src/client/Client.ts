@@ -110,6 +110,77 @@ export interface AuthClientOptions {
   readonly fetch?: typeof globalThis.fetch;
   /** Extra headers attached to every request. */
   readonly headers?: Record<string, string>;
+  /**
+   * The WebAuthn ceremonies the passkey calls run, default the browser's
+   * `navigator.credentials` (tests pass `makeSoftAuthenticator()` from
+   * `./client/testing`).
+   */
+  readonly credentials?: PasskeyCredentials;
+}
+
+/** The parts of a new `PublicKeyCredential` a registration sends to the server. */
+export interface PasskeyAttestation {
+  readonly rawId: ArrayBuffer;
+  readonly response: {
+    readonly attestationObject: ArrayBuffer;
+    readonly clientDataJSON: ArrayBuffer;
+  };
+}
+
+/** The parts of an asserted `PublicKeyCredential` a sign-in sends to the server. */
+export interface PasskeyAssertion {
+  readonly rawId: ArrayBuffer;
+  readonly response: {
+    readonly authenticatorData: ArrayBuffer;
+    readonly clientDataJSON: ArrayBuffer;
+    readonly signature: ArrayBuffer;
+  };
+}
+
+/**
+ * The two WebAuthn ceremonies, as `navigator.credentials` runs them. `None`
+ * is a ceremony that produced no credential; a refusal (the user dismissing
+ * the prompt) rejects with the browser's `DOMException`.
+ */
+export interface PasskeyCredentials {
+  readonly create: (options: {
+    readonly publicKey: PublicKeyCredentialCreationOptions;
+    readonly signal?: AbortSignal;
+  }) => Promise<Option.Option<PasskeyAttestation>>;
+  readonly get: (options: {
+    readonly publicKey: PublicKeyCredentialRequestOptions;
+    readonly mediation?: CredentialMediationRequirement;
+    readonly signal?: AbortSignal;
+  }) => Promise<Option.Option<PasskeyAssertion>>;
+}
+
+/**
+ * A passkey ceremony that could not run: the browser has no WebAuthn
+ * (`reason: "unsupported"`), or it ended without a credential
+ * (`reason: "no-credential"`).
+ */
+export class PasskeyError extends Error {
+  override readonly name = "PasskeyError";
+  readonly reason: "unsupported" | "no-credential";
+
+  constructor(reason: "unsupported" | "no-credential", message: string) {
+    super(message);
+    this.reason = reason;
+  }
+}
+
+/** Options for a passkey sign-in. */
+export interface PasskeySignInOptions {
+  /**
+   * `"conditional"` offers the passkeys in the browser's autofill on an
+   * input with `autocomplete="username webauthn"`, and waits until one is
+   * picked; check {@link AuthClient.passkeys}' `isConditionalMediationAvailable`
+   * first. Default: a modal prompt.
+   */
+  readonly mediation?: CredentialMediationRequirement;
+  /** Abort the ceremony, as when the page moves on. */
+  readonly signal?: AbortSignal;
+  readonly rememberMe?: boolean;
 }
 
 /** Internals exposed to plugins during {@link AuthClientPlugin.install}. */
@@ -235,6 +306,14 @@ type WireTeamMember = Omit<Http.TeamMemberView, "id" | "teamId" | "userId">;
 
 type WireApiKey = Omit<Http.ApiKeyView, "id" | "userId">;
 
+type WirePasskey = Omit<Http.PasskeyView, "id" | "userId">;
+
+/** A `passkey-registrations` or `passkey-sign-ins` ceremony's options. */
+interface WireCeremony<Options> {
+  readonly publicKey: Options;
+  readonly expiresAt: string;
+}
+
 /** An OIDC client's attributes: JSON:API reserves `type`, so it travels as `clientType`. */
 type WireOAuthClient = Omit<Http.OidcClientView, "clientId" | "type"> & {
   readonly clientType: Http.OidcClientView["type"];
@@ -274,6 +353,97 @@ interface SignInDocument {
 
 const userView = (resource: WireResource<WireUser>): Http.UserView => ({
   id: resource.id,
+  ...resource.attributes,
+});
+
+/** Bytes as unpadded base64url, the encoding every WebAuthn field travels in. */
+const toBase64Url = (bytes: ArrayBuffer | Uint8Array): string =>
+  btoa(Array.from(new Uint8Array(bytes), (byte) => String.fromCharCode(byte)).join(""))
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replace(/=+$/, "");
+
+const fromBase64Url = (text: string): Uint8Array<ArrayBuffer> =>
+  Uint8Array.from(atob(text.replaceAll("-", "+").replaceAll("_", "/")), (char) =>
+    char.charCodeAt(0),
+  );
+
+const TRANSPORTS: ReadonlySet<string> = new Set([
+  "ble",
+  "hybrid",
+  "internal",
+  "nfc",
+  "smart-card",
+  "usb",
+]);
+
+const isTransport = (transport: string): transport is AuthenticatorTransport =>
+  TRANSPORTS.has(transport);
+
+const descriptor = (credential: Http.PasskeyDescriptor): PublicKeyCredentialDescriptor => ({
+  type: credential.type,
+  id: fromBase64Url(credential.id),
+  ...(credential.transports !== undefined && {
+    transports: credential.transports.filter(isTransport),
+  }),
+});
+
+const creationOptions = (
+  options: Http.PasskeyCreationOptions,
+): PublicKeyCredentialCreationOptions => ({
+  challenge: fromBase64Url(options.challenge),
+  rp: options.rp,
+  user: { ...options.user, id: fromBase64Url(options.user.id) },
+  pubKeyCredParams: [...options.pubKeyCredParams],
+  excludeCredentials: options.excludeCredentials.map(descriptor),
+  authenticatorSelection: options.authenticatorSelection,
+  attestation: options.attestation,
+  timeout: options.timeout,
+});
+
+const requestOptions = (
+  options: Http.PasskeyRequestOptions,
+): PublicKeyCredentialRequestOptions => ({
+  challenge: fromBase64Url(options.challenge),
+  rpId: options.rpId,
+  userVerification: options.userVerification,
+  timeout: options.timeout,
+  allowCredentials: options.allowCredentials.map(descriptor),
+});
+
+/** `navigator.credentials`, when this runtime has WebAuthn. */
+const browserCredentials = (): Option.Option<PasskeyCredentials> =>
+  typeof navigator === "undefined" ||
+  navigator.credentials === undefined ||
+  typeof PublicKeyCredential === "undefined"
+    ? Option.none()
+    : Option.some({
+        create: async (options) => {
+          const credential = await navigator.credentials.create(options);
+          return credential instanceof PublicKeyCredential &&
+            credential.response instanceof AuthenticatorAttestationResponse
+            ? Option.some({ rawId: credential.rawId, response: credential.response })
+            : Option.none();
+        },
+        get: async (options) => {
+          const credential = await navigator.credentials.get(options);
+          return credential instanceof PublicKeyCredential &&
+            credential.response instanceof AuthenticatorAssertionResponse
+            ? Option.some({ rawId: credential.rawId, response: credential.response })
+            : Option.none();
+        },
+      });
+
+/** A ceremony's credential, or a {@link PasskeyError} when it produced none. */
+const ceremonyResult = <A>(result: Option.Option<A>): A =>
+  Option.getOrThrowWith(
+    result,
+    () => new PasskeyError("no-credential", "The passkey prompt ended without a credential"),
+  );
+
+const passkeyView = (resource: WireResource<WirePasskey>): Http.PasskeyView => ({
+  id: resource.id,
+  userId: related(resource, "user"),
   ...resource.attributes,
 });
 
@@ -434,17 +604,25 @@ const errorMessage = (body: unknown): Option.Option<string> => {
     : Option.none();
 };
 
-/** The first JSON:API error object's `code`, when it has one. */
+/** The `code` member of `value`, when it is an object holding a string one. */
+const codeOf = (value: unknown): Option.Option<string> =>
+  typeof value === "object" && value !== null && "code" in value && typeof value.code === "string"
+    ? Option.some(value.code)
+    : Option.none();
+
+/**
+ * The stable domain code of the first JSON:API error object
+ * (`REAUTHENTICATION_REQUIRED`, …), which the server sends in its `meta`;
+ * else the object's own `code`, the status's generic one.
+ */
 const errorCode = (body: unknown): Option.Option<string> => {
   if (typeof body !== "object" || body === null || !("errors" in body)) return Option.none();
   if (!Array.isArray(body.errors)) return Option.none();
   const first: unknown = body.errors[0];
-  return typeof first === "object" &&
-    first !== null &&
-    "code" in first &&
-    typeof first.code === "string"
-    ? Option.some(first.code)
-    : Option.none();
+  return Option.orElse(
+    codeOf(typeof first === "object" && first !== null && "meta" in first ? first.meta : undefined),
+    () => codeOf(first),
+  );
 };
 
 /** The auth client: typed methods over the contract, plus session-change notification. */
@@ -801,6 +979,37 @@ export interface AuthClient {
     readonly delete: (keyId: string) => Promise<void>;
   };
 
+  /**
+   * Passkeys (WebAuthn). 404 when the server mounts no `WebAuthnService`
+   * (`signIn` also needs `PasskeySignInService`). Registering or removing
+   * one needs a recent sign-in: on a `403` that
+   * {@link isReauthenticationRequired} recognises, `reauthenticate` and retry.
+   */
+  readonly passkeys: {
+    /** The signed-in user's passkeys. */
+    readonly list: () => Promise<readonly Http.PasskeyView[]>;
+    /**
+     * Create a passkey on this device for the signed-in user: asks the server
+     * for the options, runs `navigator.credentials.create()`, and sends the
+     * result back.
+     */
+    readonly register: (options?: {
+      readonly name?: string;
+      readonly signal?: AbortSignal;
+    }) => Promise<Http.PasskeyView>;
+    readonly rename: (passkeyId: string, name: string) => Promise<Http.PasskeyView>;
+    readonly delete: (passkeyId: string) => Promise<void>;
+    /**
+     * Sign in with a passkey: runs `navigator.credentials.get()` over the
+     * server's challenge, then `POST /sessions`. Resolves like
+     * {@link AuthClient.signIn}, with a second-factor challenge when the
+     * server still asks for one.
+     */
+    readonly signIn: (options?: PasskeySignInOptions) => Promise<AuthResult>;
+    /** Whether the browser can offer passkeys in autofill (`mediation: "conditional"`). */
+    readonly isConditionalMediationAvailable: () => Promise<boolean>;
+  };
+
   /** Administration. The actor must satisfy the server's `isAdmin`; 403 otherwise. */
   readonly admin: {
     readonly listUsers: (payload: Http.AdminListUsersPayload) => Promise<Http.AdminUserListView>;
@@ -1001,6 +1210,13 @@ export const createAuthClient = (options: AuthClientOptions): AuthClient => {
   };
 
   const pluginContext: AuthClientPluginContext = { request, mutating };
+
+  /** The WebAuthn ceremonies, or a {@link PasskeyError} when this runtime has none. */
+  const passkeyCredentials = (): PasskeyCredentials =>
+    Option.getOrThrowWith(
+      Option.orElse(Option.fromUndefinedOr(options.credentials), browserCredentials),
+      () => new PasskeyError("unsupported", "This browser does not support passkeys"),
+    );
 
   /** Sign in with `credential` (`POST /sessions`), notifying the session observers. */
   const signInWith = (credential: Http.SignInCredential, rememberMe?: boolean) =>
@@ -1549,6 +1765,78 @@ export const createAuthClient = (options: AuthClientOptions): AuthClient => {
           data: { type: "api-keys", id: keyId, attributes },
         }).then((document) => apiKeyView(document.data)),
       delete: (keyId) => jsonApi<void>("DELETE", `/api-keys/${encodeURIComponent(keyId)}`),
+    },
+
+    passkeys: {
+      list: () =>
+        jsonApi<CollectionDocument<WirePasskey>>("GET", "/passkeys").then((document) =>
+          document.data.map(passkeyView),
+        ),
+      register: async ({ name, signal } = {}) => {
+        const credentials = passkeyCredentials();
+        const registration = await jsonApi<DataDocument<WireCeremony<Http.PasskeyCreationOptions>>>(
+          "POST",
+          "/passkey-registrations",
+        );
+        const credential = ceremonyResult(
+          await credentials.create({
+            publicKey: creationOptions(registration.data.attributes.publicKey),
+            ...(signal !== undefined && { signal }),
+          }),
+        );
+        const document = await jsonApi<DataDocument<WirePasskey>>("POST", "/passkeys", {
+          data: {
+            type: "passkeys",
+            attributes: {
+              ...(name !== undefined && { name }),
+              credential: {
+                id: toBase64Url(credential.rawId),
+                attestationObject: toBase64Url(credential.response.attestationObject),
+                clientDataJSON: toBase64Url(credential.response.clientDataJSON),
+              },
+            },
+            relationships: {
+              registration: { data: { type: "passkey-registrations", id: registration.data.id } },
+            },
+          },
+        });
+        return passkeyView(document.data);
+      },
+      rename: (passkeyId, name) =>
+        jsonApi<DataDocument<WirePasskey>>("PATCH", `/passkeys/${encodeURIComponent(passkeyId)}`, {
+          data: { type: "passkeys", id: passkeyId, attributes: { name } },
+        }).then((document) => passkeyView(document.data)),
+      delete: (passkeyId) => jsonApi<void>("DELETE", `/passkeys/${encodeURIComponent(passkeyId)}`),
+      signIn: async ({ mediation, signal, rememberMe } = {}) => {
+        const credentials = passkeyCredentials();
+        const signIn = await jsonApi<DataDocument<WireCeremony<Http.PasskeyRequestOptions>>>(
+          "POST",
+          "/passkey-sign-ins",
+        );
+        const { publicKey } = signIn.data.attributes;
+        const credential = ceremonyResult(
+          await credentials.get({
+            publicKey: requestOptions(publicKey),
+            ...(mediation !== undefined && { mediation }),
+            ...(signal !== undefined && { signal }),
+          }),
+        );
+        return signInWith(
+          {
+            method: "passkey",
+            challenge: publicKey.challenge,
+            id: toBase64Url(credential.rawId),
+            authenticatorData: toBase64Url(credential.response.authenticatorData),
+            clientDataJSON: toBase64Url(credential.response.clientDataJSON),
+            signature: toBase64Url(credential.response.signature),
+          },
+          rememberMe,
+        );
+      },
+      isConditionalMediationAvailable: async () =>
+        typeof PublicKeyCredential !== "undefined" &&
+        typeof PublicKeyCredential.isConditionalMediationAvailable === "function" &&
+        (await PublicKeyCredential.isConditionalMediationAvailable()),
     },
 
     admin: {

@@ -124,6 +124,16 @@ export const SignInCredential = Schema.Union([
     idToken: S.TokenInput,
     nonce: S.TokenInput,
   }),
+  Schema.Struct({
+    method: Schema.Literal("passkey"),
+    /** The `passkey-sign-ins` id: the challenge the assertion signed. */
+    challenge: S.TokenInput,
+    /** The assertion from `navigator.credentials.get()`, each field base64url. */
+    id: S.WebAuthnInput,
+    authenticatorData: S.WebAuthnInput,
+    clientDataJSON: S.WebAuthnInput,
+    signature: S.WebAuthnInput,
+  }),
 ]);
 export type SignInCredential = typeof SignInCredential.Type;
 
@@ -673,7 +683,7 @@ export const emailChangesGroup = Group.make(
 
 /**
  * `reauthentications`: the signed-in user proves who they are again, so the
- * session may make a sensitive change for the next few minutes (ADR-0026).
+ * session may make a sensitive change for the next few minutes (ADR-0027).
  *
  * - `POST /reauthentications`: a password, a TOTP code or an email code;
  *   `204`, the session's `authenticatedAt` moved to now. A wrong proof, or
@@ -1526,6 +1536,101 @@ export const apiKeysGroup = Group.make(
 const oauthClientBounds = { name: S.NameInput, metadata: S.AttributesInput };
 
 /**
+ * The body of `POST /passkeys`: the credential `navigator.credentials.create()`
+ * made, an optional name, and the registration it answers.
+ */
+export const PasskeyCreateDocument = Schema.Struct({
+  data: Schema.Struct({
+    type: Schema.Literal("passkeys"),
+    attributes: Schema.Struct({
+      name: Schema.optional(S.NameInput),
+      credential: S.PasskeyAttestationInput,
+    }),
+    relationships: Schema.Struct({
+      /** The registration ceremony: its id is the challenge. */
+      registration: Schema.Struct({
+        data: Schema.Struct({
+          type: Schema.Literal("passkey-registrations"),
+          id: S.TokenInput,
+        }),
+      }),
+    }),
+  }),
+});
+export type PasskeyCreateDocument = typeof PasskeyCreateDocument.Type;
+
+/** The errors of the passkey routes. */
+const passkeyErrors = [
+  E.BadRequest,
+  E.Unauthorized,
+  E.Forbidden,
+  E.NotFound,
+  E.InternalServerError,
+] as const;
+
+/**
+ * `passkey-registrations`: `POST /passkey-registrations` starts adding a
+ * passkey for the signed-in user; `201` with the options for
+ * `navigator.credentials.create()`, the challenge as the id. Like every
+ * credential change it needs a session signed in or re-authenticated within
+ * five minutes (`403` `REAUTHENTICATION_REQUIRED`), refuses an impersonation
+ * and an account with no verified identifier (`403`), and answers `404` when
+ * passkeys are not enabled.
+ */
+export const passkeyRegistrationsGroup = Group.make(
+  R.PasskeyRegistration,
+  HttpApiEndpoint.post("create", "/passkey-registrations", {
+    success: MediaType.asJsonApi(Document.DataDocument(R.PasskeyRegistration), 201),
+    error: passkeyErrors.map((error) => error.wire),
+  })
+    .middleware(Middleware.ContentNegotiation)
+    .middleware(Middleware.SchemaErrors),
+);
+
+/**
+ * `passkeys`: the signed-in user's passkeys.
+ *
+ * - `GET /passkeys`: the list.
+ * - `POST /passkeys`: completes a registration with the new credential;
+ *   `201`. A response that does not verify, or a registration that is
+ *   unknown, expired or another user's, `400`.
+ * - `PATCH /passkeys/:id`: renames one.
+ * - `DELETE /passkeys/:id`: removes one; re-authentication as for adding.
+ *
+ * Another user's passkey answers `404`, as an unknown id does. `404` when
+ * passkeys are not enabled.
+ */
+export const passkeysGroup = Group.make(
+  R.Passkey,
+  Endpoint.list(R.Passkey, {
+    errors: [E.Unauthorized, E.Forbidden, E.NotFound, E.InternalServerError],
+  }),
+  Endpoint.create(R.Passkey, { payload: PasskeyCreateDocument, errors: passkeyErrors }),
+  Endpoint.update(R.Passkey, {
+    payload: boundedPayload(R.Passkey.updatePayload, { name: S.NameInput }),
+    errors: passkeyErrors,
+  }),
+  Endpoint.delete(R.Passkey, { errors: passkeyErrors }),
+);
+
+/**
+ * `passkey-sign-ins`: `POST /passkey-sign-ins` starts a usernameless passkey
+ * sign-in; `201` with the options for `navigator.credentials.get()` (also
+ * with `mediation: "conditional"`, for autofill), the challenge as the id. A
+ * `POST /sessions` with a `passkey` credential completes it. `404` when
+ * passkey sign-in is not enabled.
+ */
+export const passkeySignInsGroup = Group.make(
+  R.PasskeySignIn,
+  HttpApiEndpoint.post("create", "/passkey-sign-ins", {
+    success: MediaType.asJsonApi(Document.DataDocument(R.PasskeySignIn), 201),
+    error: [E.NotFound.wire, E.TooManyRequests.wire, E.InternalServerError.wire],
+  })
+    .middleware(Middleware.ContentNegotiation)
+    .middleware(Middleware.SchemaErrors),
+);
+
+/**
  * `oauth-clients`: the OIDC provider's registered clients. Every call needs
  * the server's admin rule (the mounted `AdminService`'s `AdminConfig`, else
  * role `admin`; `403` otherwise); `404` when the provider is not enabled.
@@ -1771,6 +1876,23 @@ export const authGroup = HttpApiGroup.make("auth").add(
     payload: S.SamlAcsPayload,
     success: HttpApiSchema.NoContent,
     error: [S.NotFoundError, S.TooManyRequestsError],
+  }),
+  // --- Device Bound Session Credentials (W3C DBSC). 404 unless `Http.make`'s
+  // --- `deviceBoundSessions` is on. The browser calls them itself, with the
+  // --- proof in a header and no body, and reads the status and headers the
+  // --- specification fixes: declared NoContent, the handlers return the raw
+  // --- responses.
+  // Registration: binds the session cookie's session to the proved key and
+  // answers the session instructions (JSON) with the first bound cookie.
+  HttpApiEndpoint.post("deviceBoundSessionRegistration", "/device-bound-sessions", {
+    success: HttpApiSchema.NoContent,
+    error: [S.NotFoundError],
+  }),
+  // Refresh: answers `403` with a `Secure-Session-Challenge` until the
+  // request proves the bound key over it, then a fresh bound cookie.
+  HttpApiEndpoint.post("deviceBoundSessionRefresh", "/device-bound-sessions/refresh", {
+    success: HttpApiSchema.NoContent,
+    error: [S.NotFoundError],
   }),
   // This SP's `EntityDescriptor` for a SAML connection, as XML.
   HttpApiEndpoint.get("samlMetadata", "/sso/saml/metadata/:providerId", {
@@ -2075,6 +2197,9 @@ export const AuthApi = HttpApi.make("AuthApi")
   .add(userBansGroup)
   .add(impersonationsGroup)
   .add(apiKeysGroup)
+  .add(passkeyRegistrationsGroup)
+  .add(passkeysGroup)
+  .add(passkeySignInsGroup)
   .add(oauthClientsGroup)
   .add(ssoProvidersGroup)
   .add(ssoAuthorizationsGroup)

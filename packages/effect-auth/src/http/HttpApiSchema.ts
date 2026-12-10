@@ -386,6 +386,114 @@ export const ReauthenticationPayload = Schema.Struct({
 });
 export type ReauthenticationPayload = typeof ReauthenticationPayload.Type;
 
+/**
+ * The longest base64url WebAuthn field a request may carry: room for an
+ * attestation object holding an ML-DSA-87 public key (2592 bytes) and the
+ * rest of its authenticator data.
+ *
+ * @since 0.13.0
+ * @category constants
+ */
+export const MAX_WEBAUTHN_FIELD_LENGTH = 16384;
+
+/**
+ * A request's base64url WebAuthn field.
+ *
+ * @since 0.13.0
+ * @category schemas
+ */
+export const WebAuthnInput = boundedString(MAX_WEBAUTHN_FIELD_LENGTH);
+
+/**
+ * A `PublicKeyCredentialDescriptor`, its id base64url.
+ *
+ * @since 0.13.0
+ * @category schemas
+ */
+export const PasskeyDescriptor = Schema.Struct({
+  type: Schema.Literal("public-key"),
+  id: Schema.String,
+  transports: Schema.optional(Schema.Array(Schema.String)),
+});
+export type PasskeyDescriptor = typeof PasskeyDescriptor.Type;
+
+/** A WebAuthn requirement level: `residentKey` and `userVerification`. */
+const Requirement = Schema.Literals(["required", "preferred", "discouraged"]);
+
+/**
+ * The options for `navigator.credentials.create()` (`publicKey`), each
+ * binary field base64url: what `POST /passkey-registrations` answers.
+ *
+ * @since 0.13.0
+ * @category schemas
+ */
+export const PasskeyCreationOptions = Schema.Struct({
+  challenge: Schema.String,
+  rp: Schema.Struct({ id: Schema.String, name: Schema.String }),
+  user: Schema.Struct({ id: Schema.String, name: Schema.String, displayName: Schema.String }),
+  pubKeyCredParams: Schema.Array(
+    Schema.Struct({ type: Schema.Literal("public-key"), alg: Schema.Finite }),
+  ),
+  excludeCredentials: Schema.Array(PasskeyDescriptor),
+  authenticatorSelection: Schema.Struct({
+    residentKey: Schema.optionalKey(Requirement),
+    requireResidentKey: Schema.optionalKey(Schema.Boolean),
+    userVerification: Requirement,
+  }),
+  attestation: Schema.Literal("none"),
+  timeout: Schema.Finite,
+});
+export type PasskeyCreationOptions = typeof PasskeyCreationOptions.Type;
+
+/**
+ * The options for `navigator.credentials.get()` (`publicKey`), each binary
+ * field base64url: what `POST /passkey-sign-ins` answers.
+ *
+ * @since 0.13.0
+ * @category schemas
+ */
+export const PasskeyRequestOptions = Schema.Struct({
+  challenge: Schema.String,
+  rpId: Schema.String,
+  userVerification: Requirement,
+  timeout: Schema.Finite,
+  allowCredentials: Schema.Array(PasskeyDescriptor),
+});
+export type PasskeyRequestOptions = typeof PasskeyRequestOptions.Type;
+
+/**
+ * A new credential, from `navigator.credentials.create()`: its id and its
+ * response's `attestationObject` and `clientDataJSON`, base64url.
+ *
+ * @since 0.13.0
+ * @category schemas
+ */
+export const PasskeyAttestationInput = Schema.Struct({
+  id: WebAuthnInput,
+  attestationObject: WebAuthnInput,
+  clientDataJSON: WebAuthnInput,
+});
+export type PasskeyAttestationInput = typeof PasskeyAttestationInput.Type;
+
+/**
+ * A registered passkey as a client sees it: never its public key or counter.
+ * `createdAt` is epoch milliseconds.
+ *
+ * @since 0.13.0
+ * @category schemas
+ */
+export const PasskeyView = Schema.Struct({
+  id: Schema.String,
+  userId: Schema.String,
+  name: Schema.optional(Schema.String),
+  createdAt: Schema.Finite,
+  transports: Schema.optional(Schema.Array(Schema.String)),
+  backupEligible: Schema.optional(Schema.Boolean),
+  backupState: Schema.optional(Schema.Boolean),
+  aaguid: Schema.optional(Schema.String),
+});
+export type PasskeyView = typeof PasskeyView.Type;
+
 /** Request body for confirming an email change by token. */
 export const ChangeEmailConfirmPayload = Schema.Struct({
   token: TokenInput,
