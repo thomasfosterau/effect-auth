@@ -132,53 +132,8 @@ export const ScimDeactivatedPlugin: Layer.Layer<Hooks.Hooks, never, Hooks.Hooks>
 // Connections
 // ---------------------------------------------------------------------------
 
-/**
- * A tenant's SCIM connection: the provisioning credential one organization's
- * IdP presents, and the scope of everything it may do.
- */
-export interface ScimConnection {
-  readonly id: string;
-  /** The only organization this connection can read or write. */
-  readonly organizationId: string;
-  /** SHA-256 hex digest of the bearer provisioning token; the raw token is never stored. */
-  readonly tokenHash: string;
-  /** Epoch milliseconds. */
-  readonly createdAt: number;
-  /** Epoch milliseconds; refreshed on each authenticated request. */
-  readonly lastUsedAt?: number;
-}
-
-/**
- * Persistent registry of SCIM connections.
- *
- * {@link getByTokenHash} is the authentication path, so index the `tokenHash`
- * column: it is looked up on every SCIM request. Conventions match the rest of
- * the library — `None` on a miss, no-op deletes, `AuthError` for infrastructure
- * failures.
- */
-export class ScimConnectionStore extends Context.Service<
-  ScimConnectionStore,
-  {
-    readonly create: (
-      connection: ScimConnection,
-    ) => Effect.Effect<ScimConnection, Errors.AuthError>;
-    readonly getById: (
-      id: string,
-    ) => Effect.Effect<Option.Option<ScimConnection>, Errors.AuthError>;
-    /** Resolve a connection by the digest of its provisioning token. */
-    readonly getByTokenHash: (
-      tokenHash: string,
-    ) => Effect.Effect<Option.Option<ScimConnection>, Errors.AuthError>;
-    readonly listByOrganization: (
-      organizationId: string,
-    ) => Effect.Effect<ReadonlyArray<ScimConnection>, Errors.AuthError>;
-    readonly update: (
-      connection: ScimConnection,
-    ) => Effect.Effect<ScimConnection, Errors.AuthError>;
-    /** Revoke a connection. A no-op for unknown ids. */
-    readonly delete: (id: string) => Effect.Effect<void, Errors.AuthError>;
-  }
->()("@effect-auth/ScimConnectionStore") {}
+export { type ScimConnection, ScimConnectionStore } from "./ScimConnectionStore.ts";
+import { type ScimConnection, ScimConnectionStore } from "./ScimConnectionStore.ts";
 
 /** Oldest first, by the epoch-millisecond `createdAt` every SCIM-listed record carries. */
 const byCreatedAt: Order.Order<{ readonly createdAt: number }> = Order.mapInput(

@@ -1692,6 +1692,31 @@ describe("HTTP SSO endpoints", () => {
     );
   });
 
+  it("rotates a connection's credentials over PATCH, for an admin only", async () => {
+    const fx = makeHttpFixture();
+    const adminSid = fx.makeSession(fx.seedUser("admin@acme.test", { role: "admin" }));
+    const userSid = fx.makeSession(fx.seedUser("user@acme.test"));
+    const id = await providerIdOf(await fx.handler(registerProvider(REGISTER_BODY, adminSid)));
+    const patch = (attributes: Schema.Json, sessionId: string) =>
+      fx.handler(
+        new Request(`http://test/sso-providers/${id}`, {
+          method: "PATCH",
+          headers: {
+            "content-type": "application/vnd.api+json",
+            cookie: `conduit_session=${sessionId}`,
+          },
+          body: encodeJson({ data: { type: "sso-providers", id, attributes } }),
+        }),
+      );
+
+    expect((await patch({ clientSecret: "secret-2" }, userSid)).status).toBe(403);
+    const rotated = await patch({ clientSecret: "secret-2" }, adminSid);
+    expect(rotated.status).toBe(200);
+    expect(await providerAttributes(rotated)).not.toHaveProperty("clientSecret");
+    // An OIDC connection pins no certificates.
+    expect((await patch({ idpCertificates: ["PEM"] }, adminSid)).status).toBe(400);
+  });
+
   it("refuses a callback from a browser that did not start the sign-in", async () => {
     const fx = makeHttpFixture();
     const adminSid = fx.makeSession(fx.seedUser("admin@acme.test", { role: "admin" }));

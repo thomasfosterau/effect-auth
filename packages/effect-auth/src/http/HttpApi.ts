@@ -1534,17 +1534,35 @@ export const SsoProviderCreateDocument = Schema.Struct({
 export type SsoProviderCreateDocument = typeof SsoProviderCreateDocument.Type;
 
 /**
+ * The body of `PATCH /sso-providers/:id`: the credentials to replace
+ * (`clientSecret` for OIDC, `idpCertificates` for SAML).
+ */
+export const SsoProviderUpdateDocument = Schema.Struct({
+  data: Schema.Struct({
+    type: Schema.Literal("sso-providers"),
+    id: Schema.String,
+    attributes: S.SsoUpdateAttributes,
+  }),
+});
+export type SsoProviderUpdateDocument = typeof SsoProviderUpdateDocument.Type;
+
+/**
  * `sso-providers`: `POST /sso-providers` registers an enterprise SSO
- * connection (OIDC or SAML); `201` with it. `DELETE /sso-providers/:id`
- * removes one, so it signs nobody in again; `204`, and `400` for an unknown
- * id. Both need the server's admin rule, as `oauth-clients` does (`403`
- * otherwise); a refused registration answers `400`, and `404` means SSO is
- * not enabled.
+ * connection (OIDC or SAML); `201` with it. `PATCH /sso-providers/:id`
+ * rotates its credentials (an OIDC `clientSecret`, a SAML connection's
+ * whole `idpCertificates` set); `200` with it. `DELETE /sso-providers/:id`
+ * removes one, so it signs nobody in again; `204`. All three need the
+ * server's admin rule, as `oauth-clients` does (`403` otherwise); a refused
+ * write and an unknown id answer `400`, and `404` means SSO is not enabled.
  */
 export const ssoProvidersGroup = Group.make(
   R.SsoProvider,
   Endpoint.create(R.SsoProvider, {
     payload: SsoProviderCreateDocument,
+    errors: resourceErrors,
+  }),
+  Endpoint.update(R.SsoProvider, {
+    payload: SsoProviderUpdateDocument,
     errors: resourceErrors,
   }),
   Endpoint.delete(R.SsoProvider, { errors: resourceErrors }),
