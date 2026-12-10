@@ -476,7 +476,10 @@ export const googleOneTapNoncesGroup = Group.make(
  *
  * - `GET /identifiers`: every identifier the caller holds.
  * - `DELETE /identifiers/:id`: remove one. A foreign or unknown id answers
- *   `404`, and the last identifier on an account cannot be removed (`403`).
+ *   `404`, a session signed in more than five minutes ago `403`
+ *   `REAUTHENTICATION_REQUIRED`, and the last identifier on an account cannot
+ *   be removed (`403`). The removed address or number is told, through the
+ *   `EmailSender` or `SmsSender` in context.
  */
 export const identifiersGroup = Group.make(
   R.Identifier,

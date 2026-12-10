@@ -270,6 +270,28 @@ describe("PhoneOtpService", () => {
     expect(record?.attempts).toBe(0);
   });
 
+  it("refuses a number not in E.164 form by default, before anything is stored or sent", async () => {
+    const testContext = await makeTestContext();
+    const errors = await Effect.runPromise(
+      Effect.gen(function* () {
+        const service = yield* PhoneOtp.make({ sendOtp: recordingSend });
+        return yield* Effect.forEach(
+          ["+1 555 123 0000", "15551230000", "+0555123"],
+          (spelling) => Effect.flip(service.send(spelling, "sign-in")),
+          { concurrency: 1 },
+        );
+      }).pipe(Effect.provide(testContext), Effect.provide(TestHooks)),
+    );
+
+    expect(errors.map((error) => error._tag)).toEqual([
+      "InvalidInputError",
+      "InvalidInputError",
+      "InvalidInputError",
+    ]);
+    expect(sentOtps).toHaveLength(0);
+    expect(MutableHashMap.size(records)).toBe(0);
+  });
+
   it("signs in a new user, creating a verified phone identifier + session", async () => {
     const testContext = await makeTestContext();
     const result = await Effect.runPromise(

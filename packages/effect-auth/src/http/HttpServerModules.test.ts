@@ -2302,6 +2302,21 @@ describe("HTTP api-key endpoints", () => {
     ).toBe(201);
   });
 
+  it("removes an identifier only within minutes of the session's sign-in", async () => {
+    const fx = makeFixture();
+    fx.seedUser("u", "u@test.com");
+    const stale = fx.makeSession("u", {}, 30);
+
+    expect((await fx.handler(apiReq("DELETE", "/identifiers/any", undefined, stale))).status).toBe(
+      403,
+    );
+    // A fresh session gets past the check, to the lookup.
+    expect(
+      (await fx.handler(apiReq("DELETE", "/identifiers/any", undefined, fx.makeSession("u"))))
+        .status,
+    ).toBe(404);
+  });
+
   it("lets a device session whose grant carries the API-key scope create a key, never widen one", async () => {
     const fx = makeFixture();
     fx.seedUser("u", "u@test.com");

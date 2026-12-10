@@ -108,3 +108,19 @@ export const emailDomain = (email: string): string => {
 
 /** Trim surrounding whitespace and lower-case a username. */
 export const normalizeUsername = (username: string): string => username.trim().toLowerCase();
+
+const E164 = /^\+[1-9]\d{1,14}$/;
+
+/**
+ * The default phone-number normaliser: the number with surrounding whitespace
+ * trimmed, when what remains is in E.164 form (`+`, a country code that does
+ * not start with `0`, at most 15 digits in all, nothing else), else `None`.
+ * Requiring one spelling keeps `+1 555 0100` and `+15550100` from counting as
+ * two numbers for the cooldowns, the failure budget, the send cap and
+ * uniqueness. An app that accepts other spellings passes its own normaliser,
+ * one that canonicalises them to E.164.
+ *
+ * @since 0.13.0
+ */
+export const normalizePhoneNumber = (raw: string): Option.Option<string> =>
+  Option.liftPredicate(raw.trim(), (phone) => E164.test(phone));
