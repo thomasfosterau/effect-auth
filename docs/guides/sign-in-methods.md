@@ -273,9 +273,14 @@ A profile with no account id fails with `OAuthProviderError`; it never becomes a
 
 An `id_token` must:
 
-- carry a numeric `exp`;
+- carry a numeric `exp`, and no `nbf` in the future;
 - match the configured `issuer`, which a provider with `getUserInfoFromIdToken` must set;
+- name the client in `aud`; a token for several audiences must also name it as `azp`, and any `azp` must be the client;
 - be verified with a key of the header's algorithm (an `RSA` key for RS256, `EC` P-256 for ES256, `OKP` Ed25519 for EdDSA).
+
+`verifyIdToken` requires the `issuer` (or a list of them) and the `audience`; there is no unchecked form.
+
+A preset's profile carries `email` and `email_verified` only where the preset reads them on purpose; `profile()` drops the raw ones, so a custom `mapProfile` built on it sets `email_verified` explicitly or the address never auto-links. `SlackProvider` keys an account on `<team_id>:<sub>`, since a Slack user id is unique only within its workspace. `discoverOAuthEndpoints` refuses a document that names another issuer than the one it was fetched from, or an endpoint that is not `https:`.
 
 **Link-only providers.** `TwitterProvider`, `RedditProvider`, `TikTokProvider` and `RobloxProvider` return no email address, so they can't create an account or sign in someone new: `signInWithCallback` fails with `OAuthMissingEmailError`. Link one to the signed-in user with `linkAccount`. After that, it signs that user in.
 **Bind the `state` to the browser.** `OAuthService` has no HTTP endpoints, so `begin` and `callback` above are yours to serve: set the `state` in a short-lived `HttpOnly` cookie when you redirect to the provider, and refuse a callback whose `state` is not the one in the cookie. Without it, an attacker can start a sign-in, finish the provider's leg as themselves and have a victim's browser complete the callback, signing the victim in to the attacker's account (login CSRF). The SSO endpoints do this for you: `POST /sso-authorizations` sets a pre-login cookie (`<name>_sso_state`, `SameSite=None; Secure`, ten minutes) that `POST /sso/callback` and the SAML ACS require.

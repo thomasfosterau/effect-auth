@@ -318,7 +318,8 @@ describe("OAuth provider catalogue", () => {
   it("twitter: emits a PKCE challenge", async () => {
     const result = await runWithState(TwitterProvider(CLIENT).generateAuthorizationUrl());
     expect(new URL(result.url).searchParams.get("code_challenge")).toBeTruthy();
-    expect(result.codeVerifier).toBeTruthy();
+    // The verifier is derived again at the callback; it never leaves the server.
+    expect(result).not.toHaveProperty("codeVerifier");
   });
 });
 
@@ -397,6 +398,8 @@ describe("OAuth provider bodies", () => {
           verifyIdToken(token, {
             provider: "gitlab",
             jwksEndpoint: JWKS_URL,
+            issuer: "https://idp",
+            audience: "client-123",
             now: 1_700_000_000_000,
           }),
         ),
@@ -505,6 +508,38 @@ describe("OAuth profile mapping", () => {
       "POST",
     );
     expect(info).toMatchObject({ id: "db-1", email: "d@e.com", name: "Drop" });
+    expect(info.email_verified).toBe(false);
+  });
+
+  it("dropbox: reads its own email_verified", async () => {
+    const info = await getProfile(
+      DropboxProvider(CLIENT),
+      { account_id: "db-1", email: "d@e.com", email_verified: true },
+      "POST",
+    );
+    expect(info.email_verified).toBe(true);
+  });
+
+  it("slack: keys the account on the workspace and the user", async () => {
+    const info = await getProfile(SlackProvider(CLIENT), {
+      sub: "U1",
+      "https://slack.com/team_id": "T1",
+      email: "s@e.com",
+      email_verified: true,
+      name: "Sam",
+    });
+    expect(info).toMatchObject({ id: "T1:U1", email: "s@e.com", email_verified: true });
+  });
+
+  it("slack: refuses a profile without its workspace", async () => {
+    const error = await withFetch(
+      (url) =>
+        url.includes("/token")
+          ? json({ access_token: "at", token_type: "bearer" })
+          : json({ sub: "U1", email: "s@e.com" }),
+      () => runPromiseHttp(Effect.flip(SlackProvider(CLIENT).getUserInfo("at"))),
+    );
+    expect(error._tag).toBe("OAuthProviderError");
   });
 
   it("kick: pulls the first element of data[]", async () => {
@@ -594,6 +629,12 @@ describe("profile-mapping helpers (str / nested / profile / ProfileMap)", () => 
     });
     it("coerces a numeric id to string", () => {
       expect(profile({}, { id: 99 }).id).toBe("99");
+    });
+    it("drops the base's email and email_verified: only the mapped fields set them", () => {
+      const raw = { id: "u3", email: "raw@b.com", email_verified: true };
+      const result = profile(raw, { id: "u3" });
+      expect("email" in result).toBe(false);
+      expect("email_verified" in result).toBe(false);
     });
   });
 
@@ -848,6 +889,60 @@ describe("verifyIdToken", () => {
     });
     expect(err.message).toMatch(/nonce/i);
   });
+
+  const expectClaimFailure = async (
+    claims: Types.JsonObject,
+    issuer: string | ReadonlyArray<string>,
+  ) => {
+    const key = await makeSigningKey("ES256");
+    const token = await signIdToken("ES256", key.privateKey, { ...baseClaims(now), ...claims });
+    return expectFailure(token, key.jwks, {
+      provider: "idp",
+      jwksEndpoint: JWKS_URL,
+      issuer,
+      audience: "client-123",
+      now,
+    });
+  };
+
+  it("rejects a token not yet valid (nbf in the future)", async () => {
+    const err = await expectClaimFailure({ nbf: Math.floor(now / 1000) + 60 }, "https://idp");
+    expect(err.message).toBe("id_token not yet valid");
+  });
+
+  it("rejects a token for several audiences that does not name this client as azp", async () => {
+    const err = await expectClaimFailure({ aud: ["client-123", "other"] }, "https://idp");
+    expect(err.message).toBe("id_token authorized party mismatch");
+  });
+
+  it("rejects an azp naming another client", async () => {
+    const err = await expectClaimFailure({ azp: "other" }, "https://idp");
+    expect(err.message).toBe("id_token authorized party mismatch");
+  });
+
+  it("accepts several audiences with this client as azp, and an issuer from a list", async () => {
+    const key = await makeSigningKey("ES256");
+    const token = await signIdToken("ES256", key.privateKey, {
+      ...baseClaims(now),
+      aud: ["client-123", "other"],
+      azp: "client-123",
+      nbf: Math.floor(now / 1000),
+    });
+    const claims = await withFetch(
+      () => json(key.jwks),
+      () =>
+        runPromiseHttp(
+          verifyIdToken(token, {
+            provider: "idp",
+            jwksEndpoint: JWKS_URL,
+            issuer: ["https://other", "https://idp"],
+            audience: "client-123",
+            now,
+          }),
+        ),
+    );
+    expect(claims["sub"]).toBe("user-1");
+  });
 });
 
 describe("getProfile via id_token", () => {
@@ -888,6 +983,16 @@ describe("getProfile via id_token", () => {
 
 // --- Generic OIDC discovery --------------------------------------------------
 
+const discover = (doc: Schema.Json) =>
+  withFetch(
+    () => json(doc),
+    () => runPromiseHttp(Effect.flip(discoverOAuthEndpoints("https://idp"))),
+  );
+const discoveryEndpoints = {
+  authorization_endpoint: "https://idp/authorize",
+  token_endpoint: "https://idp/token",
+};
+
 describe("discoverOAuthEndpoints", () => {
   it("populates endpoints from an openid-configuration document", async () => {
     const doc = {
@@ -921,6 +1026,22 @@ describe("discoverOAuthEndpoints", () => {
       scopes: ["openid"],
     });
     expect(provider.config.authorizationEndpoint).toBe("https://idp/authorize");
+  });
+
+  it("refuses a document that names another issuer, or none", async () => {
+    expect((await discover({ ...discoveryEndpoints, issuer: "https://evil" })).message).toMatch(
+      /another issuer/,
+    );
+    expect((await discover(discoveryEndpoints)).message).toMatch(/another issuer/);
+  });
+
+  it("refuses an endpoint that is not https", async () => {
+    const err = await discover({
+      ...discoveryEndpoints,
+      issuer: "https://idp",
+      jwks_uri: "http://idp/jwks",
+    });
+    expect(err.message).toMatch(/not https/);
   });
 
   it("fails when the document lacks required endpoints", async () => {
@@ -2556,6 +2677,14 @@ describe("OAuthService handleCallback and generateAuthorizationUrl", () => {
       expect(err._tag).toBe("OAuthProviderError");
     });
 
+    it("reads an inherited property name as an unregistered provider, not a defect", async () => {
+      const service = await makeService(makeStateStore().store);
+      const err = await Effect.runPromise(
+        Effect.flip(service.generateAuthorizationUrl("constructor")),
+      );
+      expect(err._tag).toBe("OAuthProviderError");
+    });
+
     it("stores a state without returnTo by default, honouring custom scopes", async () => {
       const { states, store } = makeStateStore();
       const service = await makeService(store);
@@ -2828,6 +2957,12 @@ describe("OAuth presets that read the address", () => {
       json({ id: "m-3", userPrincipalName: "g_example.com#EXT#@contoso.onmicrosoft.com" }),
     );
     expect(guest.email).toBeUndefined();
+
+    // A raw `email_verified` never reaches the profile, so it never auto-links.
+    const claimed = await profileFrom(OAuth.MicrosoftProvider(CLIENT), () =>
+      json({ id: "m-4", mail: "m@contoso.com", email_verified: true }),
+    );
+    expect(claimed.email_verified).toBeUndefined();
   });
 
   it("github: takes the primary address from /user/emails with its verification", async () => {
@@ -2921,6 +3056,7 @@ describe("OAuth profile and id_token refusals", () => {
               provider: "idp",
               jwksEndpoint: JWKS_URL,
               issuer: "https://idp",
+              audience: "client-123",
               now,
             }),
           ),
@@ -2943,6 +3079,7 @@ describe("OAuth profile and id_token refusals", () => {
               provider: "idp",
               jwksEndpoint: JWKS_URL,
               issuer: "https://idp",
+              audience: "client-123",
               now,
             }),
           ),
