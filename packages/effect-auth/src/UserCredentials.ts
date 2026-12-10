@@ -19,12 +19,8 @@ import { OAuthAccountStore } from "./oauth/OAuthAccount.ts";
 import { OidcCodeStore, OidcConsentStore, OidcTokenStore } from "./OidcProvider.ts";
 import { OneTimeTokenStore } from "./OneTimeTokenStore.ts";
 import { PasswordResetStore } from "./password/PasswordResetStore.ts";
-import { TrustedDeviceStore } from "./TrustedDevice.ts";
-
-/** A store's per-user delete. */
-interface PerUser {
-  readonly deleteByUserId: (userId: string) => Effect.Effect<void, Errors.AuthError>;
-}
+import { TrustedDeviceStore } from "./TrustedDeviceStore.ts";
+import { perUser, type PerUser } from "./Eviction.ts";
 
 /**
  * The user-keyed credential and token stores, each `undefined` when the app
@@ -95,12 +91,6 @@ export const userCredentialStores: Effect.Effect<UserCredentialStores> = Effect.
     }),
 );
 
-const perUser = (
-  store: PerUser | undefined,
-  userId: string,
-): Effect.Effect<void, Errors.AuthError> =>
-  store === undefined ? Effect.void : store.deleteByUserId(userId);
-
 /**
  * Delete everything `userId` holds in `stores`, one store after another. Each
  * per-user delete is idempotent, so a run that fails part-way can be retried.
@@ -111,44 +101,19 @@ export const deleteCredentials = (
 ): Effect.Effect<void, Errors.AuthError> =>
   Effect.all(
     [
-      perUser(stores.oauthAccounts, userId),
-      perUser(stores.passkeys, userId),
-      perUser(stores.apiKeys, userId),
+      perUser(userId, stores.oauthAccounts),
+      perUser(userId, stores.passkeys),
+      perUser(userId, stores.apiKeys),
       stores.multiFactor === undefined ? Effect.void : stores.multiFactor.delete(userId),
-      perUser(stores.trustedDevices, userId),
-      perUser(stores.oidcTokens, userId),
-      perUser(stores.oidcConsents, userId),
-      perUser(stores.oidcCodes, userId),
-      perUser(stores.deviceGrants, userId),
-      perUser(stores.oneTimeTokens, userId),
-      perUser(stores.passwordResets, userId),
-      perUser(stores.emailVerifications, userId),
-      perUser(stores.accountTokens, userId),
-    ],
-    { concurrency: 1, discard: true },
-  );
-
-/**
- * Revoke the bearer access `userId` holds outside a session, and the grants
- * that would mint one: their API keys, the OIDC provider's access and refresh
- * tokens, consents and unexchanged codes, the device-grant requests they
- * decided and their one-time tokens. A ban and a SCIM deactivation run it
- * after revoking the sessions, so nothing the user held before keeps working
- * once the flag is lifted. JWTs already issued cannot be revoked and are left
- * to expire.
- */
-export const revokeStandingAccess = (
-  stores: UserCredentialStores,
-  userId: string,
-): Effect.Effect<void, Errors.AuthError> =>
-  Effect.all(
-    [
-      perUser(stores.apiKeys, userId),
-      perUser(stores.oidcTokens, userId),
-      perUser(stores.oidcConsents, userId),
-      perUser(stores.oidcCodes, userId),
-      perUser(stores.deviceGrants, userId),
-      perUser(stores.oneTimeTokens, userId),
+      perUser(userId, stores.trustedDevices),
+      perUser(userId, stores.oidcTokens),
+      perUser(userId, stores.oidcConsents),
+      perUser(userId, stores.oidcCodes),
+      perUser(userId, stores.deviceGrants),
+      perUser(userId, stores.oneTimeTokens),
+      perUser(userId, stores.passwordResets),
+      perUser(userId, stores.emailVerifications),
+      perUser(userId, stores.accountTokens),
     ],
     { concurrency: 1, discard: true },
   );

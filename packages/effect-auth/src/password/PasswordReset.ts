@@ -18,7 +18,7 @@ import type { RecipientSendLimit } from "../Types.ts";
 import { SessionService } from "../SessionService.ts";
 import { normalizeEmail } from "../Normalize.ts";
 import { randomBase64UrlToken } from "../RandomToken.ts";
-import { TrustedDeviceStore } from "../TrustedDeviceStore.ts";
+import { evictionStores, revokeStandingAccess } from "../Eviction.ts";
 import { definedKeys } from "../DefinedKeys.ts";
 import { lifetime } from "../Lifetime.ts";
 import { firstProofServices, proveAddress } from "../FirstProof.ts";
@@ -68,7 +68,7 @@ export interface PasswordResetResult {
 }
 
 /**
- * Password reset by emailed single-use token. Requests for unknown addresses succeed silently (anti-enumeration), a reset can revoke the user's sessions, and it always revokes the user's trusted devices (`TrustedDeviceStore`, when present).
+ * Password reset by emailed single-use token. Requests for unknown addresses succeed silently (anti-enumeration), a reset can revoke the user's sessions, and it always revokes the user's trusted devices (`TrustedDeviceStore`, when present), API keys, the OIDC provider's tokens and consents and every pending grant.
  *
  * Past the `recipientSendLimit` cap (default 5 requests per email an hour), `requestPasswordReset` fails with `RateLimitError`, whether or not the email has an account.
  *
@@ -165,7 +165,7 @@ export const make = (
     const sessionManager = yield* SessionService;
     const hooks = yield* Hooks;
     const crypto = yield* SecureRandom.SecureRandom;
-    const trustedDevices = Option.getOrUndefined(yield* Effect.serviceOption(TrustedDeviceStore));
+    const eviction = yield* evictionStores;
     const detached = yield* DeliveryScheduler.makeDetachedSend;
     const recipientSendGate = yield* buildRecipientSendGate(config.recipientSendLimit);
     // The reset writes the new hash right after a first proof, so the proof's
@@ -318,13 +318,18 @@ export const make = (
         if (!address.value.verified) yield* proveAddress(firstProof, address.value);
 
         yield* userStore.setPasswordHash(reset.userId, hashedPassword.hash);
+        // Whoever held the old password loses what it let them mint: API
+        // keys, OIDC grants and every pending link or code.
+        yield* revokeStandingAccess(eviction, reset.userId);
 
         if (revokeSessionsOnPasswordReset) {
           yield* sessionManager.invalidateUserSessions(reset.userId);
         }
         // Whatever the session setting: a device trusted before the reset
         // must pass the second factor again.
-        if (trustedDevices !== undefined) yield* trustedDevices.deleteByUserId(reset.userId);
+        if (eviction.trustedDevices !== undefined) {
+          yield* eviction.trustedDevices.deleteByUserId(reset.userId);
+        }
 
         const result = {
           userId: reset.userId,
