@@ -827,6 +827,7 @@ const handlerFor = (
     readonly maxBodySize?: number;
     readonly secure?: boolean;
     readonly bearerMode?: boolean | "opt-in";
+    readonly signOutClearSiteData?: HttpServer.AuthWebHandlerOptions["signOutClearSiteData"];
   },
 ): Handler =>
   HttpServer.make({
@@ -850,6 +851,9 @@ const handlerFor = (
     ...(options?.prefix !== undefined && { prefix: options.prefix }),
     ...(options?.trustedOrigins !== undefined && { trustedOrigins: options.trustedOrigins }),
     ...(options?.maxBodySize !== undefined && { maxBodySize: options.maxBodySize }),
+    ...(options?.signOutClearSiteData !== undefined && {
+      signOutClearSiteData: options.signOutClearSiteData,
+    }),
   }).handler;
 
 /** A JSON request body, as the wire carries it. */
@@ -1539,6 +1543,104 @@ describe("HTTP auth protocol", () => {
 
     const after = await handler(getRequest(CURRENT_SESSION, asCookie(sid)));
     expect(after.status).toBe(401);
+  });
+
+  describe("Clear-Site-Data on sign-out", () => {
+    it("asks the browser to clear its cache, cookies and storage", async () => {
+      const handler = handlerFor();
+      const sid = await signUp(handler, "a@b.com");
+      const out = await handler(deleteRequest("/sessions/current", asCookie(sid)));
+      expect(out.status).toBe(204);
+      expect(out.headers.get("clear-site-data")).toBe('"cache", "cookies", "storage"');
+    });
+
+    it("sends it when the caller names its own session by id", async () => {
+      const handler = handlerFor();
+      const sid = await signUp(handler, "a@b.com");
+      const out = await handler(deleteRequest(`/sessions/${sha256Hex(sid)}`, asCookie(sid)));
+      expect(out.status).toBe(204);
+      expect(out.headers.get("clear-site-data")).toBe('"cache", "cookies", "storage"');
+    });
+
+    it("never sends it when revoking another session", async () => {
+      const handler = handlerFor();
+      const sid1 = await signUp(handler, "a@b.com");
+      const sid2 = await signIn(handler, "a@b.com");
+      const one = await handler(deleteRequest(`/sessions/${sha256Hex(sid2)}`, asCookie(sid1)));
+      expect(one.status).toBe(204);
+      expect(one.headers.get("clear-site-data")).toBeNull();
+      const others = await handler(deleteRequest("/sessions", asCookie(sid1)));
+      expect(others.headers.get("clear-site-data")).toBeNull();
+    });
+
+    it("sends only the configured directives, and none for false", async () => {
+      const narrowed = handlerFor(makeFixture(), { signOutClearSiteData: ["cache"] });
+      const sid = await signUp(narrowed, "a@b.com");
+      const out = await narrowed(deleteRequest("/sessions/current", asCookie(sid)));
+      expect(out.headers.get("clear-site-data")).toBe('"cache"');
+
+      const off = handlerFor(makeFixture(), { signOutClearSiteData: false });
+      const sid2 = await signUp(off, "a@b.com");
+      const none = await off(deleteRequest("/sessions/current", asCookie(sid2)));
+      expect(none.status).toBe(204);
+      expect(none.headers.get("clear-site-data")).toBeNull();
+    });
+
+    it("keeps the device's other accounts under multi-session", async () => {
+      const multi = handlerFor(makeFixture(), { multiSession: { maximumSessions: 5 } });
+      const sid = await signUp(multi, "a@b.com");
+      const out = await multi(deleteRequest("/sessions/current", asCookie(sid)));
+      expect(out.headers.get("clear-site-data")).toBe('"cache", "storage"');
+
+      const wildcard = handlerFor(makeFixture(), {
+        multiSession: { maximumSessions: 5 },
+        signOutClearSiteData: ["*"],
+      });
+      const sid2 = await signUp(wildcard, "a@b.com");
+      const all = await wildcard(deleteRequest("/sessions/current", asCookie(sid2)));
+      expect(all.headers.get("clear-site-data")).toBe(
+        '"cache", "storage", "executionContexts", "clientHints"',
+      );
+    });
+  });
+
+  describe("Referrer-Policy on link-token redemptions", () => {
+    const redemptions: ReadonlyArray<readonly [string, () => Request]> = [
+      ["magic-link sign-in", () => authRequest("magic-link", { token: "not-a-token" })],
+      ["email verification", () => authRequest("verify-email", { token: "not-a-token" })],
+      [
+        "password reset",
+        () => authRequest("reset-password", { token: "not-a-token", newPassword: PW }),
+      ],
+      ["email change", () => authRequest("confirm-email-change", { token: "not-a-token" })],
+      ["account deletion", () => authRequest("confirm-account-deletion", { token: "not-a-token" })],
+      [
+        "invitation answer",
+        () =>
+          writeRequest("PATCH", "/invitations/not-an-id", {
+            data: {
+              type: "invitations",
+              id: "not-an-id",
+              attributes: { status: "accepted", token: "not-a-token" },
+            },
+          }),
+      ],
+    ];
+
+    it.each(redemptions)("%s answers no-referrer, even when refused", async (_name, request) => {
+      const handler = handlerFor(makeFixture(), { features: true });
+      const res = await handler(request());
+      expect(res.status).toBeGreaterThanOrEqual(400);
+      expect(res.headers.get("referrer-policy")).toBe("no-referrer");
+    });
+
+    it("leaves a password sign-in alone", async () => {
+      const handler = handlerFor();
+      await signUp(handler, "a@b.com");
+      const res = await handler(authRequest("password", { email: "a@b.com", password: PW }));
+      expect(res.status).toBe(201);
+      expect(res.headers.get("referrer-policy")).toBeNull();
+    });
   });
 
   it("routes under a mount prefix", async () => {

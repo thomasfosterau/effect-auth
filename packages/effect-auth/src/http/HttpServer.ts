@@ -1469,6 +1469,16 @@ const noStore: Effect.Effect<void, never, HttpServerRequest.HttpServerRequest> =
   );
 
 /**
+ * `Referrer-Policy: no-referrer` on whatever the handler answers, for the
+ * endpoints that redeem a bearer token taken from an emailed link, so the
+ * token never travels on in a `Referer`.
+ */
+const noReferrer: Effect.Effect<void, never, HttpServerRequest.HttpServerRequest> =
+  HttpEffect.appendPreResponseHandler((_request, response) =>
+    Effect.succeed(HttpServerResponse.setHeader(response, "referrer-policy", "no-referrer")),
+  );
+
+/**
  * Set a cookie on the response a JSON:API handler is about to send, so the
  * handler can still answer with its typed document. The response is marked
  * `no-store` with it, so a shared cache never replays the cookie.
@@ -1539,6 +1549,85 @@ export const API_KEY_AUTHORITY_ATTRIBUTES: ReadonlyArray<ApiKeyAuthorityAttribut
   "remaining",
   "rateLimit",
 ];
+
+/**
+ * A `Clear-Site-Data` directive
+ * ([W3C Clear Site Data](https://www.w3.org/TR/clear-site-data/)).
+ *
+ * @since 0.13.0
+ * @category models
+ */
+export type ClearSiteDataDirective =
+  | "cache"
+  | "cookies"
+  | "storage"
+  | "executionContexts"
+  | "clientHints"
+  | "*";
+
+/**
+ * What signing out (`DELETE /sessions/current`) asks the browser to clear by
+ * default: its HTTP cache, cookies and storage, so authenticated pages and
+ * client-side data do not outlive the session on a shared device.
+ *
+ * @since 0.13.0
+ * @category constants
+ */
+export const DEFAULT_SIGN_OUT_CLEAR_SITE_DATA: ReadonlyArray<ClearSiteDataDirective> = [
+  "cache",
+  "cookies",
+  "storage",
+];
+
+/**
+ * The `Clear-Site-Data` directives signing out sends. `Http.make` provides
+ * {@link AuthWebHandlerOptions.signOutClearSiteData} here per request; the
+ * exported group layers, served some other way, read the default,
+ * {@link DEFAULT_SIGN_OUT_CLEAR_SITE_DATA}.
+ *
+ * @since 0.13.0
+ * @category services
+ */
+export const SignOutClearSiteData: Context.Reference<ReadonlyArray<ClearSiteDataDirective>> =
+  Context.Reference<ReadonlyArray<ClearSiteDataDirective>>(
+    "@effect-auth/http/SignOutClearSiteData",
+    { defaultValue: () => DEFAULT_SIGN_OUT_CLEAR_SITE_DATA },
+  );
+
+/**
+ * The `Clear-Site-Data` value for a sign-out: the configured directives, less
+ * `"cookies"` (and `"*"`, narrowed to the rest) under multi-session, where the
+ * device's other accounts must stay signed in. Absent when nothing is left.
+ */
+const signOutClearSiteDataValue = (
+  directives: ReadonlyArray<ClearSiteDataDirective>,
+  cfg: ResolvedCookieConfig,
+): string | undefined => {
+  const kept =
+    cfg.multiSession === undefined
+      ? directives
+      : Arr.flatMap(directives, (d): ReadonlyArray<ClearSiteDataDirective> =>
+          d === "cookies"
+            ? []
+            : d === "*"
+              ? ["cache", "storage", "executionContexts", "clientHints"]
+              : [d],
+        );
+  const unique = Arr.dedupe(kept);
+  return Arr.isReadonlyArrayNonEmpty(unique) ? unique.map((d) => `"${d}"`).join(", ") : undefined;
+};
+
+/** Send the sign-out's `Clear-Site-Data`, when it names anything. */
+const clearSiteDataOnSignOut = (
+  cfg: ResolvedCookieConfig,
+): Effect.Effect<void, never, HttpServerRequest.HttpServerRequest> =>
+  Effect.gen(function* () {
+    const value = signOutClearSiteDataValue(yield* SignOutClearSiteData, cfg);
+    if (value === undefined) return;
+    yield* HttpEffect.appendPreResponseHandler((_request, response) =>
+      Effect.succeed(HttpServerResponse.setHeader(response, "clear-site-data", value)),
+    );
+  });
 
 /**
  * The {@link ApiKeyAuthorityAttribute}s a key's owner may set through
@@ -1796,6 +1885,7 @@ export const sessionsGroupLayer = (config?: CookieConfig, multiSession?: MultiSe
             if (presented !== undefined) {
               yield* Effect.ignore(sessionManager.invalidateSession(presented));
             }
+            yield* clearSiteDataOnSignOut(cfg);
             return yield* clearSessionCookies(request, cfg, presented);
           }
           const resolved = yield* requireSession(request, cfg);
@@ -2257,7 +2347,7 @@ const signInWithPhoneOtp = (credential: { readonly phoneNumber: string; readonly
 
 /** Sign in with the token from a magic-link email. */
 const signInWithMagicLink = (credential: { readonly token: string }) =>
-  Effect.flatMap(resolveMagicLink, ({ service }) =>
+  Effect.flatMap(Effect.andThen(noReferrer, resolveMagicLink), ({ service }) =>
     service.verify(credential.token).pipe(
       Effect.catchTags({
         MagicLinkError: invalidCode,
@@ -2511,6 +2601,7 @@ export const emailVerificationsGroupLayer = (
       )
       .handle("redeem", ({ payload }) =>
         Effect.gen(function* () {
+          yield* noReferrer;
           const lifecycle = yield* AuthLifecycleService;
           const result = yield* lifecycle
             .verifyEmail({ token: payload.data.attributes.token })
@@ -2556,6 +2647,7 @@ export const passwordResetsGroupLayer = HttpApiBuilder.group(
       )
       .handle("redeem", ({ payload }) =>
         Effect.gen(function* () {
+          yield* noReferrer;
           const { token, newPassword } = payload.data.attributes;
           const passwordReset = yield* PasswordResetService;
           yield* passwordReset.resetPassword(token, newPassword).pipe(
@@ -2663,6 +2755,7 @@ export const emailChangesGroupLayer = (
       )
       .handle("redeem", ({ payload, request }) =>
         Effect.gen(function* () {
+          yield* noReferrer;
           // Bound to the requester: the link alone proves nothing about the
           // account it would change.
           const account = yield* resolveAccountManagement;
@@ -2702,6 +2795,7 @@ export const accountDeletionsGroupLayer = (
       )
       .handle("redeem", ({ payload }) =>
         Effect.gen(function* () {
+          yield* noReferrer;
           const account = yield* resolveAccountManagement;
           yield* account.service.confirmAccountDeletion(payload.data.attributes.token).pipe(
             Effect.catchTags({
@@ -3621,6 +3715,7 @@ export const invitationsGroupLayer = (config?: CookieConfig, multiSession?: Mult
       )
       .handle("update", ({ params, payload, request }) =>
         Effect.gen(function* () {
+          yield* noReferrer;
           const { org, actorId, resolved } = yield* actor(request);
           // Without the emailed token, the service takes a verified matching
           // address as the proof.
@@ -6257,6 +6352,20 @@ export interface AuthWebHandlerOptions<E = never> {
    */
   readonly apiKeyClientAttributes?: ReadonlyArray<ApiKeyAuthorityAttribute>;
   /**
+   * The `Clear-Site-Data` directives signing out (`DELETE /sessions/current`,
+   * or `DELETE /sessions/:id` naming the caller's own session) sends. Default
+   * {@link DEFAULT_SIGN_OUT_CLEAR_SITE_DATA}: `"cache"`, `"cookies"` and
+   * `"storage"`. `false` sends none. Revoking another session sends none,
+   * since it must not sign the caller out.
+   *
+   * `"cookies"` clears every cookie of the registrable domain, its other
+   * subdomains' included, and `"storage"` every origin's local storage there:
+   * narrow the list (`["cache"]`) when other apps share the domain or the app
+   * keeps data across accounts. With `multiSession` on, `"cookies"` is
+   * never sent, so the device's other accounts stay signed in.
+   */
+  readonly signOutClearSiteData?: ReadonlyArray<ClearSiteDataDirective> | false;
+  /**
    * Where the SAML assertion consumer service (`POST /sso/saml/acs/:providerId`)
    * redirects the browser after a sign-in (default `"/"`) or a refused
    * response (default the same, with an `error` query parameter).
@@ -6685,6 +6794,10 @@ const serve = <E>(
 
   const clientHiddenAttributes = options.clientHiddenAttributes ?? CLIENT_HIDDEN_ATTRIBUTES;
   const apiKeyClientAttributes = options.apiKeyClientAttributes ?? [];
+  const signOutClearSiteData =
+    options.signOutClearSiteData === false
+      ? []
+      : (options.signOutClearSiteData ?? DEFAULT_SIGN_OUT_CLEAR_SITE_DATA);
   const web = HttpRouter.toWebHandler(appLayer, {
     middleware: (effect) =>
       Effect.gen(function* () {
@@ -6707,6 +6820,7 @@ const serve = <E>(
           ),
           Effect.provideService(ClientHiddenAttributes, clientHiddenAttributes),
           Effect.provideService(ApiKeyClientAttributes, apiKeyClientAttributes),
+          Effect.provideService(SignOutClearSiteData, signOutClearSiteData),
         );
       }),
   });

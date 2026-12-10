@@ -876,6 +876,16 @@ const clearing = (cacheControl?: string) =>
     },
   });
 
+describe("a relayed sign-out", () => {
+  it("keeps the upstream Clear-Site-Data for a browser", () => {
+    const upstream = clearing();
+    upstream.headers.set("clear-site-data", '"cache", "cookies", "storage"');
+    const response = relayed(upstream, withSession);
+    expect(response.headers.get("clear-site-data")).toBe('"cache", "cookies", "storage"');
+    expect(response.headers.getSetCookie()).toHaveLength(1);
+  });
+});
+
 describe("the machine-caller rule covers session reads and every key spelling", () => {
   const refreshed = "__Host-conduit_session_data=fresh; Path=/; HttpOnly";
   const machineCallers: ReadonlyArray<readonly [string, Record<string, string>]> = [
