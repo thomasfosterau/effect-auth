@@ -1,6 +1,7 @@
 import { assert, describe, it, expect } from "vite-plus/test";
 import { failureOf, successOf } from "../testing/ResultAssertions.ts";
 import * as Arr from "effect/Array";
+import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import {
@@ -592,6 +593,38 @@ describe("parseAuthenticatorData", () => {
     expect(parsed.credential?.id).toEqual(credentialId);
     expect(parsed.credential?.authenticatorAAGUID).toEqual(new Uint8Array(16));
     expect(parsed.credential?.publicKey.algorithm().pipe(successOf)).toBe(coseAlgorithmES256);
+  });
+
+  it("parses the extension outputs the ED flag announces", async () => {
+    const extensions = new Uint8Array(cborMap([[cborText("credProtect"), cborUint(2)]]));
+    const plain = parseAuthenticatorData(concatBytes(authData(0x81, 1), extensions)).pipe(
+      successOf,
+    );
+    expect(Option.map(plain.extensions, (outputs) => outputs.get("credProtect"))).toEqual(
+      Option.some(2),
+    );
+
+    const { cose } = await buildKey(-7);
+    const credentialId = new Uint8Array([1, 2, 3]);
+    const attested = parseAuthenticatorData(
+      concatBytes(authData(0xc5, 0, { credentialId, cose }), extensions),
+    ).pipe(successOf);
+    expect(attested.credential?.id).toEqual(credentialId);
+    expect(Option.map(attested.extensions, (outputs) => [...outputs.keys()])).toEqual(
+      Option.some(["credProtect"]),
+    );
+    expect(parseAuthenticatorData(authData(0x01, 1)).pipe(successOf).extensions).toEqual(
+      Option.none(),
+    );
+  });
+
+  it.for([
+    ["bytes the flags do not announce", concatBytes(authData(0x01, 1), new Uint8Array([0xa0]))],
+    ["an ED flag with no extension data", authData(0x81, 1)],
+    ["extension data that is not a map", concatBytes(authData(0x81, 1), new Uint8Array([0x01]))],
+    ["bytes after the extension map", concatBytes(authData(0x81, 1), new Uint8Array([0xa0, 0x00]))],
+  ] as const)("rejects %s", ([, encoded]) => {
+    expect(failureOf(parseAuthenticatorData(encoded))).toBeInstanceOf(AuthenticatorDataParseError);
   });
 
   it("rejects truncated authenticator data", () => {

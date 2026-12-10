@@ -229,7 +229,48 @@ export interface WebAuthnConfig {
    * allow-list that leaves nothing dies with {@link WebAuthnConfigError}.
    */
   readonly algorithms?: ReadonlyArray<number>;
+  /**
+   * Which authenticators may hold a passkey: see {@link AuthenticatorPolicy}.
+   * Omitted admits every one.
+   */
+  readonly authenticatorPolicy?: AuthenticatorPolicy;
 }
+
+/**
+ * Which authenticators may hold a passkey, checked at registration and again
+ * at every sign-in, so tightening it also shuts out passkeys registered
+ * before. A refusal is a `WebAuthnVerificationError`.
+ *
+ * Under `none` attestation the AAGUID is the authenticator's claim, not a
+ * verified fact: the lists keep honest authenticators out (or in), and only a
+ * verified attestation would make them a control against a dishonest one.
+ *
+ * @since 0.13.0
+ */
+export interface AuthenticatorPolicy {
+  /**
+   * Whether a backup-eligible credential (a synced, multi-device passkey) may
+   * register and sign in (default `true`). `false` admits only device-bound
+   * passkeys, as NIST SP 800-63B-4 AAL3 requires.
+   */
+  readonly allowBackupEligible?: boolean;
+  /**
+   * When given, only these AAGUIDs (lowercase hyphenated UUIDs) may register
+   * or sign in; a passkey stored without an AAGUID is refused too.
+   */
+  readonly allowedAaguids?: ReadonlyArray<string>;
+  /** These AAGUIDs may not register or sign in. */
+  readonly deniedAaguids?: ReadonlyArray<string>;
+}
+
+/**
+ * The extension outputs a registration may carry: `credProtect`, which the
+ * service asks for. Every other output, and any output on an assertion (the
+ * service asks for none), is refused.
+ */
+const REGISTRATION_EXTENSIONS: ReadonlyArray<string> = ["credProtect"];
+
+const AAGUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /**
  * The values the {@link WebAuthnConfig} fields take when left out, in one
@@ -692,6 +733,18 @@ export const make = (
     }
     const onCounterRegression = config.onCounterRegression ?? WEBAUTHN_DEFAULTS.onCounterRegression;
     const residentKey = config.residentKey ?? WEBAUTHN_DEFAULTS.residentKey;
+    const policy = config.authenticatorPolicy ?? {};
+    const malformedAaguids = Arr.filter(
+      [...(policy.allowedAaguids ?? []), ...(policy.deniedAaguids ?? [])],
+      (aaguid) => !AAGUID_PATTERN.test(aaguid),
+    );
+    if (Arr.isReadonlyArrayNonEmpty(malformedAaguids)) {
+      return yield* Effect.die(
+        new WebAuthnConfigError({
+          message: `WebAuthn authenticatorPolicy names AAGUIDs that are not lowercase hyphenated UUIDs: ${malformedAaguids.join(", ")}`,
+        }),
+      );
+    }
     const challengeStore = yield* ChallengeStore;
     const credentialStore = yield* CredentialStore;
     const requireVerifiedAccount = yield* verifiedAccountGate;
@@ -906,10 +959,48 @@ export const make = (
       return clientData;
     });
 
+    /**
+     * Refuse an authenticator the policy keeps out: by its AAGUID (`None` for
+     * a passkey stored before AAGUIDs were) and its backup eligibility.
+     */
+    const admitAuthenticator = Effect.fnUntraced(function* (
+      aaguid: Option.Option<string>,
+      backupEligible: boolean,
+    ) {
+      if (policy.allowBackupEligible === false && backupEligible) {
+        return yield* verificationError("Synced passkeys are not accepted");
+      }
+      const allowed = policy.allowedAaguids;
+      const admitted = Option.match(aaguid, {
+        onNone: () => allowed === undefined,
+        onSome: (id) =>
+          (allowed === undefined || Arr.contains(allowed, id)) &&
+          !Arr.contains(policy.deniedAaguids ?? [], id),
+      });
+      if (!admitted) {
+        return yield* verificationError("This authenticator is not accepted");
+      }
+      return undefined;
+    });
+
     /** RP ID hash and flag checks shared by both ceremonies (§7.1 steps 14-18, §7.2 steps 15-19). */
     const verifyAuthenticatorData = Effect.fnUntraced(function* (
       authenticatorData: AuthenticatorData,
+      ceremony: WebAuthnCeremony,
     ) {
+      // Only the extension outputs the service asked for (§7.1 step 22,
+      // §7.2 step 18): none on an assertion.
+      const allowedExtensions = ceremony === "registration" ? REGISTRATION_EXTENSIONS : [];
+      const unrequested = Option.match(authenticatorData.extensions, {
+        onNone: () => [],
+        onSome: (outputs) =>
+          Arr.filter([...outputs.keys()], (key) => !Arr.contains(allowedExtensions, key)),
+      });
+      if (Arr.isReadonlyArrayNonEmpty(unrequested)) {
+        return yield* verificationError(
+          `Unrequested authenticator extension output: ${unrequested.join(", ")}`,
+        );
+      }
       if (!authenticatorData.verifyRelyingPartyIdHash(relyingPartyIdHash)) {
         return yield* verificationError("Invalid relying party ID hash");
       }
@@ -1045,8 +1136,9 @@ export const make = (
               Effect.mapError(parseFailure("Failed to parse attestation object")),
             );
 
-            const flags = yield* verifyAuthenticatorData(authenticatorData);
+            const flags = yield* verifyAuthenticatorData(authenticatorData, "registration");
             const attested = yield* attestedCredential(authenticatorData, response.credentialId);
+            yield* admitAuthenticator(Option.some(attested.aaguid), flags.backupEligible);
 
             // §7.1 step 26: an id that is already registered, to this user or
             // another, is refused rather than overwritten.
@@ -1122,7 +1214,11 @@ export const make = (
               parseAuthenticatorData(response.authenticatorData),
             ).pipe(Effect.mapError(parseFailure("Failed to parse authenticator data")));
 
-            const flags = yield* verifyAuthenticatorData(authenticatorData);
+            const flags = yield* verifyAuthenticatorData(authenticatorData, "authentication");
+            yield* admitAuthenticator(
+              Option.fromNullishOr(credential.aaguid),
+              flags.backupEligible,
+            );
 
             // §6.1.3: backup eligibility is fixed when the credential is
             // created, so a change means this is not the registered credential.
