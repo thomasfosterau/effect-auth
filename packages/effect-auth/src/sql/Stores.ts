@@ -938,7 +938,20 @@ interface CredentialRow {
   readonly backup_eligible: number | null;
   readonly backup_state: number | null;
   readonly aaguid: string | null;
+  readonly attestation_format: string | null;
+  readonly attestation_trust: string | null;
 }
+
+const decodeTrustLevel = Schema.decodeUnknownSync(
+  Schema.Literals(["none", "self", "unanchored", "anchored"]),
+);
+
+/** The attestation columns, read; a trust level this version does not know fails the read. */
+const rowAttestation = (row: CredentialRow): Auth.MultiFactor.CredentialAttestation | undefined => {
+  const { attestation_format: format, attestation_trust: trust } = row;
+  if (format == null || trust == null) return undefined;
+  return { format, trust: decodeTrustLevel(trust) };
+};
 
 const rowToCredential = (
   row: CredentialRow,
@@ -957,6 +970,7 @@ const rowToCredential = (
         backupEligible: row.backup_eligible != null ? row.backup_eligible !== 0 : undefined,
         backupState: row.backup_state != null ? row.backup_state !== 0 : undefined,
         aaguid: row.aaguid ?? undefined,
+        attestation: rowAttestation(row),
       }),
     }),
     catch: (cause) => new Auth.Errors.AuthError({ message: "credential decode failed", cause }),
@@ -979,13 +993,30 @@ export const makeCredentialStore: Effect.Effect<
   const getById = (credentialId: string, label: string) =>
     firstRow(
       label,
-      sql<CredentialRow>`SELECT c.*, f.backup_eligible, f.backup_state, f.aaguid
+      sql<CredentialRow>`SELECT c.*, f.backup_eligible, f.backup_state, f.aaguid,
+          a.format AS attestation_format, a.trust AS attestation_trust
         FROM auth_webauthn_credentials c
         LEFT JOIN auth_webauthn_credential_flags f ON f.credential_id = c.id
+        LEFT JOIN auth_webauthn_credential_attestations a ON a.credential_id = c.id
         WHERE c.id = ${credentialId}`,
     ).pipe(Effect.flatMap(decodeRow(rowToCredential)));
-  // An upsert: a flags row left by a delete interrupted between its
-  // statements is overwritten, never a conflict.
+  // Upserts: a row left by a delete interrupted between its statements is
+  // overwritten, never a conflict. A credential with no attestation has none
+  // stored.
+  const writeAttestation = (label: string, credential: Auth.MultiFactor.WebAuthnCredential) =>
+    credential.attestation === undefined
+      ? asVoid(
+          label,
+          sql`DELETE FROM auth_webauthn_credential_attestations WHERE credential_id = ${credential.id}`,
+        )
+      : asVoid(
+          label,
+          sql`INSERT INTO auth_webauthn_credential_attestations (credential_id, format, trust)
+                VALUES (${credential.id}, ${credential.attestation.format}, ${credential.attestation.trust})
+                ON CONFLICT (credential_id) DO UPDATE SET
+                  format = excluded.format,
+                  trust = excluded.trust`,
+        );
   const writeFlags = (label: string, credential: Auth.MultiFactor.WebAuthnCredential) =>
     asVoid(
       label,
@@ -995,7 +1026,7 @@ export const makeCredentialStore: Effect.Effect<
               backup_eligible = excluded.backup_eligible,
               backup_state = excluded.backup_state,
               aaguid = excluded.aaguid`,
-    );
+    ).pipe(Effect.andThen(writeAttestation(label, credential)));
 
   return {
     // The credential row goes first: a create interrupted between the
@@ -1079,14 +1110,20 @@ export const makeCredentialStore: Effect.Effect<
             "credential.delete",
             sql`DELETE FROM auth_webauthn_credential_flags WHERE credential_id = ${credentialId}`,
           );
+          yield* asVoid(
+            "credential.delete",
+            sql`DELETE FROM auth_webauthn_credential_attestations WHERE credential_id = ${credentialId}`,
+          );
         }),
       ),
     listByUserId: (userId) =>
       allRows(
         "credential.listByUserId",
-        sql<CredentialRow>`SELECT c.*, f.backup_eligible, f.backup_state, f.aaguid
+        sql<CredentialRow>`SELECT c.*, f.backup_eligible, f.backup_state, f.aaguid,
+            a.format AS attestation_format, a.trust AS attestation_trust
           FROM auth_webauthn_credentials c
           LEFT JOIN auth_webauthn_credential_flags f ON f.credential_id = c.id
+          LEFT JOIN auth_webauthn_credential_attestations a ON a.credential_id = c.id
           WHERE c.user_id = ${userId}`,
       ).pipe(
         Effect.flatMap((rows) =>
@@ -1103,6 +1140,11 @@ export const makeCredentialStore: Effect.Effect<
           yield* asVoid(
             "credential.deleteByUserId",
             sql`DELETE FROM auth_webauthn_credential_flags
+                  WHERE credential_id IN (SELECT id FROM auth_webauthn_credentials WHERE user_id = ${userId})`,
+          );
+          yield* asVoid(
+            "credential.deleteByUserId",
+            sql`DELETE FROM auth_webauthn_credential_attestations
                   WHERE credential_id IN (SELECT id FROM auth_webauthn_credentials WHERE user_id = ${userId})`,
           );
           yield* asVoid(

@@ -4713,6 +4713,7 @@ const passkeyResource = (credential: WebAuthnCredential): R.Passkey =>
         backupEligible: credential.backupEligible,
         backupState: credential.backupState,
         aaguid: credential.aaguid,
+        attestation: credential.attestation,
       }),
     },
     relationships: { user: { data: R.User.ref(credential.userId) } },

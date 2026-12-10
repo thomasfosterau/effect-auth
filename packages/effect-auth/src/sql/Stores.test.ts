@@ -398,6 +398,7 @@ const storeContract = (engine: StoreEngine): void => {
         "auth_users",
         "auth_webauthn_challenge_ceremonies",
         "auth_webauthn_challenges",
+        "auth_webauthn_credential_attestations",
         "auth_webauthn_credential_flags",
         "auth_webauthn_credentials",
       ]);

@@ -216,6 +216,14 @@ export const schemaStatements: readonly string[] = [
     backup_state INTEGER,
     aaguid TEXT
   )`,
+  // The attestation each passkey was registered with: its statement format
+  // and how far it was verified. A credential with no row here (one stored
+  // before the table existed) reads with no attestation.
+  `CREATE TABLE IF NOT EXISTS auth_webauthn_credential_attestations (
+    credential_id TEXT PRIMARY KEY,
+    format TEXT NOT NULL,
+    trust TEXT NOT NULL
+  )`,
   // The latest attempt per lockout key, so `purgeExpired` can drop a failure
   // counter nobody has touched for a while; a table of its own because the DDL
   // is append-only.

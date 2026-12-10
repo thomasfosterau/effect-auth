@@ -3037,6 +3037,7 @@ const makePasskey = (userId: string): WebAuthnCredential => ({
   backupEligible: true,
   backupState: true,
   aaguid: "fbfc3007-154e-4ecc-8c0b-6e020557d7bd",
+  attestation: { format: "packed", trust: "anchored" },
 });
 
 const passkeyById: Order.Order<WebAuthnCredential> = Order.mapInput(
@@ -3055,8 +3056,8 @@ const passkeyDelete: PerUserDelete<typeof CredentialStore.Service, WebAuthnCrede
 /**
  * The WebAuthn `CredentialStore` contract: a passkey round-trips through
  * `get`, `getByCredentialId` and `listByUserId` with every field, its backup
- * flags (BE, BS) and AAGUID included, and with them absent when they were
- * never recorded; `update` writes the counter and the flags; `delete`
+ * flags (BE, BS), AAGUID and attestation included, and with them absent when
+ * they were never recorded; `update` writes the counter and the flags; `delete`
  * removes it, and the id can be registered again; and `deleteByUserId`
  * removes every passkey of that user, and only theirs. The service refuses
  * an assertion whose BE differs from the stored one, so a store that drops or
@@ -3090,6 +3091,7 @@ export const credentialStoreConformance = <E = never, R = never>(
             "backupEligible",
             "backupState",
             "aaguid",
+            "attestation",
           ]);
           yield* Effect.forEach(
             [full, bare],
@@ -3161,6 +3163,7 @@ export const credentialStoreConformance = <E = never, R = never>(
             backupEligible: false,
             backupState: false,
             aaguid: "00000000-0000-0000-0000-000000000000",
+            attestation: { format: "none", trust: "none" },
           };
           yield* store.create(again);
           yield* expectEqual(

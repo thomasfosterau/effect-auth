@@ -21,6 +21,7 @@ import * as Schema from "effect/Schema";
 import { Base64, Base64Url, Hex } from "effect/encoding";
 import { type CryptoError, Digest, type KeyFormat, SecureRandom, Signature } from "effect/crypto";
 import {
+  type AttestationObject,
   parseAttestationObject,
   parseClientDataJSON,
   parseAuthenticatorData,
@@ -44,6 +45,10 @@ import * as Obs from "../Observability.ts";
 import * as PlatformCrypto from "../PlatformCrypto.ts";
 import { timingSafeEqualBytes } from "../TokenHash.ts";
 import { definedKeys } from "../DefinedKeys.ts";
+import { MIN_RSA_MODULUS_BITS } from "../IdpCertificate.ts";
+import { derItems, profileSignedBy, readCertificate } from "../X509.ts";
+import { type AuthenticatorMetadata, COMPROMISED_STATUSES } from "./AuthenticatorMetadata.ts";
+import { anchoredChain, verifyStatement } from "./WebAuthnAttestation.ts";
 
 /**
  * The WebAuthn ceremony a challenge was issued for: `"registration"`
@@ -122,21 +127,51 @@ export interface WebAuthnCredential {
    * registered before it was recorded.
    */
   readonly aaguid?: string;
+  /**
+   * What vouched for the credential at registration: see
+   * {@link CredentialAttestation}. Absent on a credential registered before
+   * it was recorded.
+   */
+  readonly attestation?: CredentialAttestation;
+}
+
+/**
+ * How far a credential's attestation was verified at registration.
+ *
+ * - `"none"`: no statement, or one that was not verified (the service asked
+ *   for `attestation: "none"`).
+ * - `"self"`: signed with the credential's own key, which proves nothing
+ *   about the authenticator.
+ * - `"unanchored"`: a certificate chain that signed a valid statement but
+ *   reaches no root in {@link WebAuthnConfig.attestationTrust}.
+ * - `"anchored"`: a valid statement whose chain reaches a trusted root.
+ *
+ * @since 0.13.0
+ */
+export type AttestationTrustLevel = "none" | "self" | "unanchored" | "anchored";
+
+/**
+ * The attestation recorded on a credential: its statement format (`fmt`,
+ * such as `"packed"`) and how far it was verified.
+ *
+ * @since 0.13.0
+ */
+export interface CredentialAttestation {
+  readonly format: string;
+  readonly trust: AttestationTrustLevel;
 }
 
 /**
  * The attestation conveyance preference a relying party can ask for
- * (WebAuthn Level 3 §5.4.7). Only `"none"` is supported: see
- * {@link WebAuthnConfig.attestation}.
+ * (WebAuthn Level 3 §5.4.7): see {@link WebAuthnConfig.attestation}.
  */
 export type AttestationConveyancePreference = "none" | "indirect" | "direct" | "enterprise";
 
 /**
- * `WebAuthnService.layer` (or `make`) was configured with an attestation
- * conveyance other than `"none"`. The service never verifies an attestation
- * statement, so it refuses to ask for one rather than imply a guarantee it
- * does not give; the layer build dies with this error, so the app fails to
- * start.
+ * `WebAuthnService.layer` (or `make`) was configured with settings it cannot
+ * honour, such as an attestation conveyance other than `"none"` without
+ * {@link WebAuthnConfig.attestationTrust}; the layer build dies with this
+ * error, so the app fails to start.
  */
 export class WebAuthnConfigError extends Schema.TaggedError<
   WebAuthnConfigError,
@@ -203,15 +238,29 @@ export interface WebAuthnConfig {
    */
   readonly aaguidName?: (aaguid: string) => Option.Option<string>;
   /**
-   * Attestation conveyance advertised during registration. Only `"none"` (the
-   * default) is supported: the service parses the attestation object for the
-   * credential but never verifies its attestation statement (`packed`, `tpm`,
-   * `fido-u2f`, …), so every registration carries `none`-style trust and
-   * says nothing about the authenticator's make or model. `"indirect"`,
-   * `"direct"` and `"enterprise"` are refused: the layer build dies with
-   * {@link WebAuthnConfigError}.
+   * Attestation conveyance advertised during registration (default
+   * `"none"`). Under `"none"` the service never verifies an attestation
+   * statement, so a registration says nothing about the authenticator's
+   * make or model and its AAGUID is a claim.
+   *
+   * Any other value verifies every statement: `packed` (with a certificate
+   * chain or self-signed), `tpm`, `android-key` (keys the trusted
+   * environment generated and enforces only), `fido-u2f`, `apple` and
+   * `none`. A statement that does not verify, or one in another format
+   * (`android-safetynet` among them), refuses the registration. The
+   * statement's certificate chain is then checked against
+   * {@link attestationTrust}, which these values require, and the outcome is
+   * recorded on the credential ({@link CredentialAttestation}); to refuse
+   * every registration it does not anchor, set
+   * `authenticatorPolicy.requireAttestation`. A value other than `"none"`
+   * without `attestationTrust` dies with {@link WebAuthnConfigError}.
    */
   readonly attestation?: AttestationConveyancePreference;
+  /**
+   * The roots attestation certificate chains are checked against: see
+   * {@link AttestationTrust}. Needed by any `attestation` but `"none"`.
+   */
+  readonly attestationTrust?: AttestationTrust;
   /**
    * Offer post-quantum (ML-DSA, RFC 9964) passkeys ahead of the classical
    * algorithms when the runtime can verify them (default `true`). An
@@ -263,6 +312,39 @@ export interface AuthenticatorPolicy {
   readonly allowedAaguids?: ReadonlyArray<string>;
   /** These AAGUIDs may not register or sign in. */
   readonly deniedAaguids?: ReadonlyArray<string>;
+  /**
+   * Admit only passkeys whose attestation reached a trusted root (default
+   * `false`): a registration whose statement is `none`, self-signed or
+   * unanchored is refused, and so is a sign-in with a passkey that was not
+   * recorded as anchored (one registered before, among them). Needs an
+   * `attestation` other than `"none"`, else the layer build dies with
+   * {@link WebAuthnConfigError}. With it, the AAGUID lists above are a
+   * control against a dishonest authenticator too.
+   */
+  readonly requireAttestation?: boolean;
+}
+
+/**
+ * Where an attestation's certificate chain may end. A chain counts as
+ * anchored when it reaches one of `roots`, or one of the roots `metadata`
+ * lists for the authenticator's model (by AAGUID, or for a U2F key by its
+ * attestation certificate's key identifier), with every certificate valid
+ * and every signature an algorithm the crypto profile allows.
+ *
+ * `metadata` also refuses a model whose latest status report is one of
+ * `AuthenticatorMetadata.COMPROMISED_STATUSES`, at registration and at every
+ * sign-in. Past its `usableUntil` its roots no longer anchor anything, so
+ * read a fresh BLOB before then.
+ *
+ * @since 0.13.0
+ */
+export interface AttestationTrust {
+  /** Roots any authenticator's attestation may chain to, PEM or DER. */
+  readonly roots?: ReadonlyArray<string | Uint8Array>;
+  /** A verified FIDO MDS3 BLOB, from `AuthenticatorMetadata.read`. */
+  readonly metadata?: AuthenticatorMetadata;
+  /** How far a certificate's validity may be off the clock (default one minute). */
+  readonly clockToleranceMs?: number;
 }
 
 /**
@@ -273,6 +355,12 @@ export interface AuthenticatorPolicy {
 const REGISTRATION_EXTENSIONS: ReadonlyArray<string> = ["credProtect"];
 
 const AAGUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** The AAGUID an authenticator that names no model reports. */
+const ZERO_AAGUID = "00000000-0000-0000-0000-000000000000";
+
+/** The most certificates an attestation chain may hold before its root. */
+const ATTESTATION_MAX_PATH_LENGTH = 6;
 
 /**
  * The values the {@link WebAuthnConfig} fields take when left out, in one
@@ -343,7 +431,7 @@ export interface RegistrationChallenge {
   readonly excludeCredentials: readonly PublicKeyCredentialDescriptor[];
   readonly authenticatorSelection: AuthenticatorSelectionCriteria;
   /** Attestation conveyance to pass to `navigator.credentials.create()`; always `"none"`. */
-  readonly attestation: "none";
+  readonly attestation: AttestationConveyancePreference;
   /** The relying party, as `navigator.credentials.create()` takes it. */
   readonly rp: { readonly id: string; readonly name: string };
   /**
@@ -702,6 +790,145 @@ const parseFailure = (message: string) => (cause: unknown) =>
 const invalidKey = parseFailure("Invalid credential public key");
 
 /**
+ * The attestation checks a service built from `config` runs: its trust
+ * settings read and validated once, dying with {@link WebAuthnConfigError}.
+ */
+const makeAttestationJudge = Effect.fnUntraced(function* (
+  config: WebAuthnConfig,
+  attestation: AttestationConveyancePreference,
+) {
+  const attestationTrust = config.attestationTrust;
+  if (attestation !== "none" && attestationTrust === undefined) {
+    return yield* Effect.die(
+      new WebAuthnConfigError({
+        message: `WebAuthn attestation "${attestation}" needs attestationTrust: roots or FIDO metadata to check attestation certificates against`,
+      }),
+    );
+  }
+  if (config.authenticatorPolicy?.requireAttestation === true && attestation === "none") {
+    return yield* Effect.die(
+      new WebAuthnConfigError({
+        message:
+          'WebAuthn authenticatorPolicy.requireAttestation needs an attestation other than "none": no statement is verified under it',
+      }),
+    );
+  }
+  const attestationRoots = Result.flatMap(
+    Result.all(Arr.map(attestationTrust?.roots ?? [], (root) => derItems(root, "CERTIFICATE"))),
+    (items) => Result.all(Arr.map(Arr.flatten(items), readCertificate)),
+  );
+  if (Result.isFailure(attestationRoots)) {
+    return yield* Effect.die(
+      new WebAuthnConfigError({
+        message: `WebAuthn attestationTrust.roots ${attestationRoots.failure}`,
+      }),
+    );
+  }
+  const metadata = Option.fromNullishOr(attestationTrust?.metadata);
+  // Each model's roots, read once; a root that does not parse anchors nothing.
+  const models = Arr.map(
+    Option.match(metadata, { onNone: () => [], onSome: (blob) => blob.entries }),
+    (entry) => ({
+      entry,
+      roots: Arr.getSomes(
+        Arr.map(entry.attestationRootCertificates, (der) =>
+          Result.getSuccess(readCertificate(der)),
+        ),
+      ),
+    }),
+  );
+  const profile = yield* CryptoProfile.CryptoProfile;
+  const digest = yield* Digest.Digest;
+  const signature = yield* Signature.Signature;
+
+  /** The metadata entry for a model, by AAGUID (never the all-zero one). */
+  const modelOf = (aaguid: string) =>
+    aaguid === ZERO_AAGUID
+      ? Option.none()
+      : Arr.findFirst(models, (model) => Option.exists(model.entry.aaguid, (id) => id === aaguid));
+
+  const isCompromised = (model: (typeof models)[number]) =>
+    Option.exists(model.entry.status, (status) => Arr.contains(COMPROMISED_STATUSES, status));
+
+  const signedBy = profileSignedBy(profile, yield* Effect.context<Signature.Signature>());
+  const clockToleranceMs = attestationTrust?.clockToleranceMs ?? 60_000;
+
+  /**
+   * Verify the registration's attestation statement and anchor its chain
+   * (only under an `attestation` other than `"none"`), refusing a model the
+   * metadata reports compromised.
+   */
+  const judgeAttestation = Effect.fnUntraced(function* (
+    attestationObject: AttestationObject,
+    credentialSpki: Uint8Array,
+    credentialId: Uint8Array,
+    clientDataJSON: Uint8Array,
+  ) {
+    const format = attestationObject.formatName;
+    if (attestation === "none") return { format, trust: "none" } satisfies CredentialAttestation;
+    const credential = attestationObject.authenticatorData.credential;
+    if (credential === null) return yield* verificationError("No credential in authenticator data");
+    const credentialAlgorithm = yield* Effect.fromResult(credential.publicKey.algorithm()).pipe(
+      Effect.mapError(parseFailure("Invalid credential public key")),
+    );
+    const statement = yield* verifyStatement({
+      format,
+      statement: attestationObject.attestationStatement,
+      authenticatorData: attestationObject.rawAuthenticatorData,
+      clientDataHash: yield* digest.digest(Digest.sha256, clientDataJSON),
+      credentialId,
+      credentialKey: credential.publicKey,
+      credentialAlgorithm,
+      credentialSpki,
+      aaguid: credential.authenticatorAAGUID,
+      allowsAlgorithm: (algorithm) =>
+        Arr.contains(CryptoProfile.COSE_ALGORITHMS[profile], algorithm),
+    }).pipe(
+      Effect.provideService(Signature.Signature, signature),
+      Effect.provideService(Digest.Digest, digest),
+      Effect.mapError((reason) => verificationError(`Invalid attestation statement: ${reason}`)),
+    );
+    if (statement.kind !== "certified") {
+      return { format, trust: statement.kind } satisfies CredentialAttestation;
+    }
+    const [leaf] = statement.chain;
+    // A U2F key has no AAGUID: metadata names its model by the attestation
+    // certificate's key identifier.
+    const model = Option.orElse(modelOf(formatAaguid(credential.authenticatorAAGUID)), () =>
+      Option.flatMap(leaf.extensions.subjectKeyIdentifier, (keyId) =>
+        Arr.findFirst(models, (candidate) =>
+          Arr.contains(candidate.entry.attestationCertificateKeyIdentifiers, keyId),
+        ),
+      ),
+    );
+    if (Option.exists(model, isCompromised)) {
+      return yield* verificationError("This authenticator is not accepted");
+    }
+    const now = yield* Clock.currentTimeMillis;
+    const metadataUsable = Option.exists(metadata, (blob) => now <= blob.usableUntil);
+    const anchored = yield* anchoredChain(statement.chain, {
+      anchors: [
+        ...attestationRoots.success,
+        ...(metadataUsable
+          ? Option.match(model, { onNone: () => [], onSome: (found) => found.roots })
+          : []),
+      ],
+      now,
+      toleranceMs: clockToleranceMs,
+      minRsaModulusBits: MIN_RSA_MODULUS_BITS,
+      maxPathLength: ATTESTATION_MAX_PATH_LENGTH,
+      signedBy,
+    });
+    return {
+      format,
+      trust: anchored ? "anchored" : "unanchored",
+    } satisfies CredentialAttestation;
+  });
+
+  return { judge: judgeAttestation, modelOf, isCompromised };
+});
+
+/**
  * Create a WebAuthn service
  */
 export const make = (
@@ -718,13 +945,7 @@ export const make = (
 > =>
   Effect.gen(function* () {
     const attestation = config.attestation ?? "none";
-    if (attestation !== "none") {
-      return yield* Effect.die(
-        new WebAuthnConfigError({
-          message: `WebAuthn attestation "${attestation}" is not supported: attestation statements are not verified, so only "none" is offered`,
-        }),
-      );
-    }
+    const attestationJudge = yield* makeAttestationJudge(config, attestation);
     const maxCredentials = config.maxCredentialsPerUser ?? WEBAUTHN_DEFAULTS.maxCredentialsPerUser;
     if (maxCredentials !== false && !(Number.isSafeInteger(maxCredentials) && maxCredentials > 0)) {
       return yield* Effect.die(
@@ -967,14 +1188,31 @@ export const make = (
 
     /**
      * Refuse an authenticator the policy keeps out: by its AAGUID (`None` for
-     * a passkey stored before AAGUIDs were) and its backup eligibility.
+     * a passkey stored before AAGUIDs were), its backup eligibility, its
+     * attestation (`None` for one stored before attestations were) and its
+     * model's metadata status.
      */
     const admitAuthenticator = Effect.fnUntraced(function* (
       aaguid: Option.Option<string>,
       backupEligible: boolean,
+      attested: Option.Option<CredentialAttestation>,
     ) {
       if (policy.allowBackupEligible === false && backupEligible) {
         return yield* verificationError("Synced passkeys are not accepted");
+      }
+      if (
+        policy.requireAttestation === true &&
+        !Option.exists(attested, (record) => record.trust === "anchored")
+      ) {
+        return yield* verificationError("This passkey's attestation is not trusted");
+      }
+      if (
+        Option.exists(
+          Option.flatMap(aaguid, attestationJudge.modelOf),
+          attestationJudge.isCompromised,
+        )
+      ) {
+        return yield* verificationError("This authenticator is not accepted");
       }
       const allowed = policy.allowedAaguids;
       const admitted = Option.match(aaguid, {
@@ -1135,16 +1373,24 @@ export const make = (
 
             yield* verifyClientData(response.clientDataJSON, ClientDataType.Create, challenge);
 
-            const authenticatorData: AuthenticatorData = yield* Effect.fromResult(
+            const attestationObject = yield* Effect.fromResult(
               parseAttestationObject(response.attestationObject),
-            ).pipe(
-              Effect.map((attestationObject) => attestationObject.authenticatorData),
-              Effect.mapError(parseFailure("Failed to parse attestation object")),
-            );
+            ).pipe(Effect.mapError(parseFailure("Failed to parse attestation object")));
+            const authenticatorData = attestationObject.authenticatorData;
 
             const flags = yield* verifyAuthenticatorData(authenticatorData, "registration");
             const attested = yield* attestedCredential(authenticatorData, response.credentialId);
-            yield* admitAuthenticator(Option.some(attested.aaguid), flags.backupEligible);
+            const attestationRecord = yield* attestationJudge.judge(
+              attestationObject,
+              attested.publicKey,
+              response.credentialId,
+              response.clientDataJSON,
+            );
+            yield* admitAuthenticator(
+              Option.some(attested.aaguid),
+              flags.backupEligible,
+              Option.some(attestationRecord),
+            );
 
             // §7.1 step 26: an id that is already registered, to this user or
             // another, is refused rather than overwritten.
@@ -1162,6 +1408,7 @@ export const make = (
               backupEligible: flags.backupEligible,
               backupState: flags.backupState,
               aaguid: attested.aaguid,
+              attestation: attestationRecord,
               ...Option.match(
                 Option.flatMap(Option.fromNullishOr(config.aaguidName), (name) =>
                   name(attested.aaguid),
@@ -1224,6 +1471,7 @@ export const make = (
             yield* admitAuthenticator(
               Option.fromNullishOr(credential.aaguid),
               flags.backupEligible,
+              Option.fromNullishOr(credential.attestation),
             );
 
             // §6.1.3: backup eligibility is fixed when the credential is
