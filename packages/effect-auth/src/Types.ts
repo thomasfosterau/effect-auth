@@ -343,19 +343,18 @@ export type IssuedSession = typeof IssuedSession.Type;
  *
  * ### Write-throttle (`updateAge`)
  *
- * By default, `validateSession` writes a refreshed `expiresAt` and
- * `lastActivityAt` to the session store on every request. For high-traffic
- * apps this is one database write per authenticated request.
+ * `validateSession` checks expiry and the idle timeout on every call, but
+ * writes the refreshed `expiresAt` and `lastActivityAt` to the store at most
+ * once per `updateAge` window. The default is half the idle period, capped
+ * at one day: with `idlePeriod = 14 d` an active session is written once a
+ * day, with `idlePeriod = 1 h` once every 30 minutes.
  *
- * Set `updateAge` to throttle: the store is only updated once per `updateAge`
- * window. Expiry and idle checks still run on every call — only the refresh
- * *write* is skipped when the session was recently updated.
+ * Because the stored `lastActivityAt` lags by up to `updateAge`, the idle
+ * timeout counts from the last *write*: a session can be refused after
+ * `idlePeriod − updateAge` of real inactivity, never later than `idlePeriod`.
+ * An app that shows "last active" sees it move once per window.
  *
- * The Lucia "extend only past halfway" heuristic is a good default:
- * `updateAge = idlePeriod / 2`. With `idlePeriod = 14 d` that means the
- * store is written at most once every 7 days for an active user.
- *
- * Defaults to `0` (write on every request).
+ * Set `updateAge: 0` to write on every request.
  */
 export interface SessionConfig {
   readonly sessionExpiresIn: {
@@ -381,8 +380,7 @@ export interface SessionConfig {
      * Expiry and idle-timeout checks still run on every call — only the
      * refresh *write* is throttled.
      *
-     * Default `0` — write on every request (no throttle).
-     * Recommended: `idlePeriod / 2` (Lucia "past halfway" heuristic).
+     * Default `min(idlePeriod / 2, 1 day)`. `0` writes on every request.
      */
     readonly updateAge?: number;
   };

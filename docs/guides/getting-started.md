@@ -130,6 +130,8 @@ export { customSessionLayer };
 - **Sensitive data or money** (an admin console, health records, payments): NIST SP 800-63B-4 at AAL2 asks for at most 24 hours absolute and 1 hour idle: `{ activePeriod: 24 * 3_600_000, idlePeriod: 3_600_000 }`.
 - **A typical consumer app**: 30 days absolute and 7 days idle, `{ activePeriod: 30 * 86_400_000, idlePeriod: 7 * 86_400_000 }`. Signing people out often pushes them toward weaker, reused passwords; the longer session is bounded instead by the idle timeout, by revocation (a password change or reset, a ban, a first proof of the address), and by the re-authentication the credential changes require (`reauthenticationMaxAge`, the recent sign-in or `POST /reauthentications` that `POST /api-keys`, `DELETE /identifiers/:id` and revoking other sessions need).
 
+A request refreshes the stored session at most once per `updateAge`, which defaults to half of `idlePeriod`, capped at one day; between writes the idle timeout counts from the last write, so it can end up to `updateAge` early. Set `updateAge: 0` to write on every request.
+
 Keep `cookie.cache.maxAge` short whichever you choose: a cached session outlives its revocation by up to that long ([SECURITY.md](../SECURITY.md#the-session-cookie-cache-is-an-authorization-bound)).
 
 ### The session hooks

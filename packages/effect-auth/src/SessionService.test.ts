@@ -100,11 +100,20 @@ const mockUserStore = {
 const SessionStoreTest = Context.make(SessionStore, mockSessionStore);
 const UserStoreTest = Context.make(UserStore, mockUserStore);
 
+const MINUTE = 60 * 1000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+
 const sessionConfig: SessionConfig = {
   sessionExpiresIn: {
     activePeriod: 1000 * 60 * 60 * 24 * 30, // 30 days
     idlePeriod: 1000 * 60 * 60 * 24 * 14, // 14 days
   },
+};
+
+/** No refresh throttle, for cases about the refresh write itself. */
+const writeEveryCall: SessionConfig = {
+  sessionExpiresIn: { ...sessionConfig.sessionExpiresIn, updateAge: 0 },
 };
 
 describe("SessionService", () => {
@@ -349,7 +358,7 @@ describe("SessionService", () => {
       MutableHashMap.clear(mockSessionStore.sessions);
     });
 
-    it("writes to the store when no updateAge is configured (default: always write)", async () => {
+    it("writes on every call with updateAge 0", async () => {
       let updateCallCount = 0;
       const trackingStore = {
         ...mockSessionStore,
@@ -362,7 +371,7 @@ describe("SessionService", () => {
       await Effect.runPromise(
         Effect.provide(
           Effect.gen(function* () {
-            const manager = yield* make(sessionConfig);
+            const manager = yield* make(writeEveryCall);
             const session = yield* manager.createSession("user1");
             yield* manager.validateSession(session.token);
             yield* manager.validateSession(session.token);
@@ -376,6 +385,55 @@ describe("SessionService", () => {
 
       expect(updateCallCount).toBe(2);
     });
+
+    it.each([
+      ["14 days, so a day", 14 * DAY, 23 * HOUR, 0],
+      ["14 days, so a day", 14 * DAY, 25 * HOUR, 1],
+      ["1 hour, so 30 minutes", HOUR, 29 * MINUTE, 0],
+      ["1 hour, so 30 minutes", HOUR, 31 * MINUTE, 1],
+    ])(
+      "throttles by default: idlePeriod %s; last write %d ms ago",
+      async (_label, idlePeriod, age, writes) => {
+        const sessions = MutableHashMap.empty<string, Session>();
+        const store = memorySessionStore(sessions);
+        let touches = 0;
+        const countingStore: typeof SessionStore.Service = {
+          ...store,
+          touch: (sessionId, touch) => {
+            touches++;
+            return store.touch(sessionId, touch);
+          },
+        };
+
+        await Effect.runPromise(
+          Effect.gen(function* () {
+            const manager = yield* make({
+              sessionExpiresIn: { activePeriod: 30 * DAY, idlePeriod },
+            });
+            const created = yield* manager.createSession("user1");
+            const aged = DateTime.toDateUtc(
+              DateTime.makeUnsafe(created.session.lastActivityAt.getTime() - age),
+            );
+            MutableHashMap.set(sessions, created.session.id, {
+              ...created.session,
+              createdAt: aged,
+              lastActivityAt: aged,
+            });
+            yield* manager.validateSession(created.token);
+          }).pipe(
+            Effect.provide(
+              Context.merge(
+                Context.make(SessionStore, countingStore),
+                Context.make(UserStore, mockUserStore),
+              ),
+            ),
+            Effect.provide(Layer.merge(Hooks.Default, PlatformCrypto.layer)),
+          ),
+        );
+
+        expect(touches).toBe(writes);
+      },
+    );
 
     it("skips the store write when the session was refreshed within updateAge", async () => {
       let updateCallCount = 0;
@@ -527,7 +585,7 @@ describe("SessionService", () => {
       const { validated, stored } = await Effect.runPromise(
         Effect.provide(
           Effect.gen(function* () {
-            const manager = yield* make(sessionConfig);
+            const manager = yield* make(writeEveryCall);
             const issued = yield* manager.createSession("user1", { a: 1 });
             return {
               validated: yield* manager.validateSession(issued.token),
@@ -557,7 +615,7 @@ describe("SessionService", () => {
       const { result, stored } = await Effect.runPromise(
         Effect.provide(
           Effect.gen(function* () {
-            const manager = yield* make(sessionConfig);
+            const manager = yield* make(writeEveryCall);
             const issued = yield* manager.createSession("user1");
             return {
               result: yield* Effect.result(manager.validateSession(issued.token)),
@@ -924,7 +982,7 @@ describe("session config and best-effort writes", () => {
     const result = await Effect.runPromise(
       Effect.provide(
         Effect.gen(function* () {
-          const manager = yield* make(sessionConfig);
+          const manager = yield* make(writeEveryCall);
           const { token } = yield* manager.createSession("user1");
           return yield* manager.validateSession(token);
         }),
