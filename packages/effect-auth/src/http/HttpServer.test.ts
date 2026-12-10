@@ -4501,7 +4501,7 @@ describe("the session token never reaches a response body", () => {
     const data = dataCookieFromSetCookie(miss.headers.get("set-cookie"));
     assert(data !== null, "a store read issues the cache cookie");
     // The signed (unencrypted) payload is base64url JSON: no token in it.
-    const payload = data.slice(0, data.lastIndexOf("."));
+    const [, payload = ""] = data.split(".");
     const decoded = Base64Url.decodeString(payload);
     assert(Result.isSuccess(decoded), "the cache payload is base64url");
     expect(decoded.success).not.toContain(token);

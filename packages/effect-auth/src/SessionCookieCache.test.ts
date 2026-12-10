@@ -5,6 +5,7 @@ import * as HashSet from "effect/HashSet";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Option from "effect/Option";
+import * as Cipher from "./Cipher.ts";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
 import {
   decodeSessionCacheCookie,
@@ -166,13 +167,11 @@ describe("signature verification", () => {
 
   it("rejects a tampered payload", async () => {
     const cookie = await mustEncode(value, cache, now, SESSION_ID);
-    const dot = cookie.lastIndexOf(".");
-    const encoded = cookie.slice(0, dot);
-    const sig = cookie.slice(dot + 1);
+    const [scheme, encoded = "", sig] = cookie.split(".");
     // Flip a byte in the payload
     const raw = Buffer.from(encoded, "base64url");
     raw[10] ^= 0xff;
-    const tampered = `${raw.toString("base64url")}.${sig}`;
+    const tampered = `${scheme}.${raw.toString("base64url")}.${sig}`;
     expect(Option.isNone(await decode(tampered, cache, now, SESSION_ID))).toBe(true);
   });
 
@@ -184,6 +183,27 @@ describe("signature verification", () => {
     expect(Option.isNone(await decode(`${encoded}.${wrongSig}`, cache, now, SESSION_ID))).toBe(
       true,
     );
+  });
+
+  it("names its signature scheme, and still reads a cookie issued before the scheme", async () => {
+    const cookie = await mustEncode(value, cache, now, SESSION_ID);
+    const [scheme, encoded = ""] = cookie.split(".");
+    expect(scheme).toBe("v1");
+    const legacySig = Buffer.from(
+      await Effect.runPromise(
+        Cipher.hmac("sha256", SECRET, encoded).pipe(Effect.provide(PlatformCrypto.layer)),
+      ),
+    ).toString("base64url");
+    const legacy = `${encoded}.${legacySig}`;
+    expect((await mustDecode(legacy, cache, now, SESSION_ID)).session.id).toBe(SESSION_ID);
+  });
+
+  it("refuses a cookie stripped of its scheme, or naming an unknown one", async () => {
+    const cookie = await mustEncode(value, cache, now, SESSION_ID);
+    const [, encoded, sig] = cookie.split(".");
+    // The v1 signature covers the scheme, so it does not verify as a legacy cookie.
+    expect(Option.isNone(await decode(`${encoded}.${sig}`, cache, now, SESSION_ID))).toBe(true);
+    expect(Option.isNone(await decode(`v2.${encoded}.${sig}`, cache, now, SESSION_ID))).toBe(true);
   });
 
   it("rejects a cookie with no dot separator", async () => {

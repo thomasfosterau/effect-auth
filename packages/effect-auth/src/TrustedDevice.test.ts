@@ -7,9 +7,11 @@ import * as MutableHashMap from "effect/MutableHashMap";
 import * as Redacted from "effect/Redacted";
 import * as Option from "effect/Option";
 import * as Arr from "effect/Array";
+import { Hex } from "effect/encoding";
 import { AuthError } from "./Errors.ts";
 import type { SecondFactorGate } from "./email/EmailPassword.ts";
 import { Hooks } from "./Hooks.ts";
+import * as Cipher from "./Cipher.ts";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
 import {
   TrustedDeviceCookieRef,
@@ -147,6 +149,30 @@ describe("TrustedDeviceService", () => {
 
     const result = await Effect.runPromise(Effect.provide(program, Hooks.Default));
     expect(Option.isNone(result)).toBe(true);
+  });
+
+  it("names its signature scheme, and still verifies a cookie issued before the scheme", async () => {
+    const program = Effect.gen(function* () {
+      const service = yield* TrustedDevice.make(testConfig);
+      const { cookieValue } = yield* service.issue(testUser.id);
+      const [scheme, rawToken = "", hmac] = cookieValue.split(".");
+      const legacyHmac = Hex.encode(
+        yield* Cipher.hmac("sha256", Redacted.value(testConfig.secret), rawToken),
+      );
+      return {
+        scheme,
+        legacy: yield* service.verify(`${rawToken}.${legacyHmac}`),
+        // The v1 HMAC covers the scheme, so it does not verify as a legacy cookie.
+        stripped: yield* service.verify(`${rawToken}.${hmac}`),
+        unknown: yield* service.verify(`v2.${rawToken}.${hmac}`),
+      };
+    }).pipe(Effect.provide(storeCtx));
+
+    const result = await Effect.runPromise(Effect.provide(program, Hooks.Default));
+    expect(result.scheme).toBe("v1");
+    expect(Option.getOrUndefined(result.legacy)).toBe(testUser.id);
+    expect(Option.isNone(result.stripped)).toBe(true);
+    expect(Option.isNone(result.unknown)).toBe(true);
   });
 
   it("returns null for an expired token", async () => {
