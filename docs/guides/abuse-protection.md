@@ -207,3 +207,20 @@ There is no send backoff and no lockout (`backoff` is deprecated and ignored): k
 ### Per-recipient send caps
 
 The IP limit bounds what one client sends; the per-recipient cap bounds what one address or phone number receives from all of them, against email bombing and SMS toll fraud. `EmailOtpService.send`, `PhoneOtpService.send`, `MagicLinkService.send`, `PasswordResetService.requestPasswordReset`, `EmailVerificationService.resendVerification`, `AccountManagementService.requestEmailChange` (counted on the new address) and the `AuthLifecycleService` existing-account notice each allow 5 sends per recipient and purpose an hour by default, on top of the cooldowns. `recipientSendLimit: { max, windowMs }` on the service's config changes that, and `false` turns it off. A send past it fails with `RateLimitError` (`429` over HTTP). The cap counts a request whether or not the address has an account, so the refusal is the same for both; `POST /email-verifications` and the `AuthLifecycleService` resends answer a capped resend like any other, and a sign-up whose existing-account notice is capped is answered as any other with the notice unsent. The counts live in the `RateLimitStore`, which these services now need in their context (`./sql`, `layerKVSingleProcess` and `Testing.memoryStores` provide one; `layerKV` does not), keyed on the SHA-256 digest of the normalized address, never the address itself. Anyone can spend an address's cap, which holds its owner's sends back until the window ends: keep `max` above what one person needs in `windowMs`.
+
+## Security notices
+
+`SecurityNoticePlugin` (`./Plugins`) emails a short notice to each verified address of the account concerned when its password is reset or changed, a second factor is added, removed or regenerated (TOTP, passkeys, backup codes), or a correct password is followed by a wrong, reused or late second-factor code. It sends through the `EmailSender`, off the response path like every detached send, and needs an `IdentifierStore`:
+
+```ts
+import { Layer } from "effect";
+import * as Auth from "@thomasfosterau/effect-auth";
+
+const hooks = Auth.Hooks.composePlugins([
+  Auth.Plugins.SecurityNoticePlugin({ reviewUrl: "https://example.com/account/security" }),
+]).pipe(Layer.provide(Auth.Hooks.Hooks.Default));
+```
+
+The purposes are `security-notice:password-reset`, `security-notice:password-changed`, `security-notice:multi-factor-changed` and `security-notice:second-factor-failed`; the built-in renderer has a body for each, and your `render` can key on them. A message never carries a token or a link beyond `reviewUrl`, and goes only to the account that changed, so it reveals nothing about any other address. `notices` turns a kind off, and `secondFactorFailureCooldown` (default an hour, per process) spaces the failure notices so wrong codes cannot flood a mailbox.
+
+The hooks behind it (`afterChangePassword`, `afterMultiFactorChange`, `afterSecondFactorFailure`, with `afterResetPassword`) are observe-only and fire after the change is stored; a failing hook is logged and never fails the change. A plugin of your own can use them for SMS or in-app notices. A sign-in from a new device is not reported yet: that needs sessions to carry device context.

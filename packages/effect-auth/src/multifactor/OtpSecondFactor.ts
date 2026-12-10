@@ -16,7 +16,7 @@ import { Digest, Mac, SecureRandom } from "effect/crypto";
 import * as Errors from "../Errors.ts";
 import { generateOtp } from "../email/EmailOtp.ts";
 import { SecondFactorGate, type SecondFactorChallenge } from "../email/EmailPassword.ts";
-import { Hooks, reportAuthenticationFailure, type HookError } from "../Hooks.ts";
+import { Hooks, notifyAfter, reportAuthenticationFailure, type HookError } from "../Hooks.ts";
 import * as PlatformCrypto from "../PlatformCrypto.ts";
 import * as RootSecret from "../RootSecret.ts";
 import { SessionService } from "../SessionService.ts";
@@ -273,9 +273,15 @@ export const make = (
         }
         const record = foundRecord.value;
 
+        const failed = notifyAfter(hooks.afterSecondFactorFailure, {
+          userId: record.userId,
+          method: "otp",
+        });
+
         if ((yield* Clock.currentTimeMillis) > record.expiresAt) {
           yield* store.delete(pendingToken);
           yield* hooks.beforeAuthenticate({ method: "second-factor" });
+          yield* failed;
           return yield* new OtpSecondFactorError({ message: "OTP has expired" });
         }
 
@@ -298,6 +304,7 @@ export const make = (
         }
 
         if (!(yield* otpMatches(otp, record.otpHash))) {
+          yield* failed;
           if (attempts >= maxAttempts) {
             yield* store.delete(pendingToken);
             return yield* new OtpSecondFactorError({ message: "Too many attempts" });
