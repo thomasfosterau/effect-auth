@@ -31,6 +31,10 @@ const user: Types.User = {
   attributes: {},
 };
 
+/** Present a DPoP key `jkt` proved over a token stored under any of `sessionIds`. */
+const presenting = (sessionIds: ReadonlyArray<string>) =>
+  Effect.provideService(PresentedDpopKey, Option.some({ thumbprint: "jkt", sessionIds }));
+
 const sessionConfig: Types.SessionConfig = {
   sessionExpiresIn: { activePeriod: 60 * 60 * 1000, idlePeriod: 60 * 60 * 1000 },
 };
@@ -102,8 +106,6 @@ describe("the cnsa2 digest suite", () => {
     run(
       Effect.gen(function* () {
         const sessions = yield* cnsa2(makeSessions(sessionConfig));
-        const presenting = (sessionIds: ReadonlyArray<string>) =>
-          Effect.provideService(PresentedDpopKey, Option.some({ thumbprint: "jkt", sessionIds }));
         const { token } = yield* sessions.createSession(user.id).pipe(presenting([]));
 
         const ids = yield* allTokenDigests(token);
