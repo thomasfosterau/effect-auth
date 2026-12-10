@@ -106,6 +106,12 @@ const oneTimeTokenStore = (yieldBetween = false): typeof OneTimeTokenStore.Servi
         return found;
       }),
     delete: remove,
+    deleteByUserId: (userId) =>
+      Effect.sync(() => {
+        MutableHashMap.forEach(tokens, (record, token) => {
+          if (record.subject === userId) MutableHashMap.remove(tokens, token);
+        });
+      }),
   };
 };
 register(Testing.oneTimeTokenStoreConformance(), () =>

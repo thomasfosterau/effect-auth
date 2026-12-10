@@ -22,7 +22,8 @@ import {
   PendingMultiFactorStore,
 } from "./MultiFactor.ts";
 import * as MultiFactor from "./MultiFactor.ts";
-import { memoryMultiFactorStore } from "../testing/MemoryStores.ts";
+import { memoryAccountManagementStore, memoryMultiFactorStore } from "../testing/MemoryStores.ts";
+import { AccountManagementStore } from "../AccountManagementStore.ts";
 import * as Cipher from "../Cipher.ts";
 import { type CreateUserInput, EmailPasswordStore } from "../email/EmailPassword.ts";
 import {
@@ -438,7 +439,14 @@ describe("MultiFactorService", () => {
       delete: () => Effect.void,
       deleteByUserId: (userId) => Effect.sync(() => void revokedDevices.push(userId)),
     };
-    const testContext = Context.add(await makeTestContext(), TrustedDeviceStore, devices);
+    // An email-change token minted while the factor guarded the account dies too.
+    const revokedTokens: string[] = [];
+    const testContext = Context.add(await makeTestContext(), TrustedDeviceStore, devices).pipe(
+      Context.add(AccountManagementStore, {
+        ...memoryAccountManagementStore(),
+        deleteByUserId: (userId) => Effect.sync(() => void revokedTokens.push(userId)),
+      }),
+    );
     await seedUser("user-2fa-4", "disable@example.com", "correct-password");
 
     await Effect.runPromise(
@@ -466,6 +474,7 @@ describe("MultiFactorService", () => {
           expect(enabledAfterDisable).toBe(false);
           expect(MutableHashMap.size(multiFactorRecords)).toBe(0);
           expect(revokedDevices).toEqual(["user-2fa-4"]);
+          expect(revokedTokens).toEqual(["user-2fa-4"]);
         }),
         testContext,
       ).pipe(Effect.provide(Hooks.Default)),

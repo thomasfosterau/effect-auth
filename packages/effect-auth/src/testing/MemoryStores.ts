@@ -728,6 +728,10 @@ export const memoryOidcCodeStore = (
   get: (codeHash) => Effect.sync(() => MutableHashMap.get(codes, codeHash)),
   consume: (codeHash) => Effect.sync(() => take(codes, codeHash)),
   delete: (codeHash) => Effect.sync(() => void MutableHashMap.remove(codes, codeHash)),
+  deleteByUserId: (userId) =>
+    Effect.sync(() => {
+      removeWhere(codes, (code) => code.userId === userId);
+    }),
 });
 
 /**
@@ -838,6 +842,10 @@ export const memoryDeviceAuthorizationStore = (
         });
       }),
     delete: (deviceCode) => Effect.sync(() => void MutableHashMap.remove(records, deviceCode)),
+    deleteByUserId: (userId) =>
+      Effect.sync(() => {
+        removeWhere(records, (record) => record.userId === userId);
+      }),
     claimApproval: (deviceCode) =>
       Effect.sync(() => {
         const record = MutableHashMap.get(records, deviceCode).pipe(

@@ -36,8 +36,8 @@ import { UserStore } from "../UserStore.ts";
 import { anyEmailValue, IdentifierStore } from "../Identifier.ts";
 import { SessionService } from "../SessionService.ts";
 import { randomBase64UrlToken } from "../RandomToken.ts";
-import { TrustedDeviceStore } from "../TrustedDeviceStore.ts";
 import { lifetime } from "../Lifetime.ts";
+import { evictionStores, revokePendingGrants } from "../Eviction.ts";
 
 /**
  * Two-factor error
@@ -347,7 +347,9 @@ export class MultiFactorService extends Context.Service<
 
     /**
      * Disable multi-factor after re-verifying the user's password, and revoke
-     * every trusted device of the user (`TrustedDeviceStore`, when present).
+     * every trusted device of the user (`TrustedDeviceStore`, when present)
+     * and every pending grant (reset links, email-change and deletion tokens,
+     * unexchanged OIDC codes, device grants, one-time tokens).
      */
     readonly disable: (
       userId: string,
@@ -561,7 +563,7 @@ export const make = (
     const sessionManager = yield* SessionService;
     const hooks = yield* Hooks;
     const crypto = yield* SecureRandom.SecureRandom;
-    const trustedDevices = Option.getOrUndefined(yield* Effect.serviceOption(TrustedDeviceStore));
+    const eviction = yield* evictionStores;
     const maxFailedAttempts = config.maxFailedAttempts ?? 5;
 
     /**
@@ -845,7 +847,12 @@ export const make = (
         yield* verifyPassword(userId, password);
         yield* store.delete(userId);
         // A device trusted under this enrolment must not skip a later one.
-        if (trustedDevices !== undefined) yield* trustedDevices.deleteByUserId(userId);
+        if (eviction.trustedDevices !== undefined) {
+          yield* eviction.trustedDevices.deleteByUserId(userId);
+        }
+        // A link or code minted while the factor guarded the account would
+        // otherwise outlive it.
+        yield* revokePendingGrants(eviction, userId);
       }),
 
       isEnabled: Effect.fn("MultiFactorService.isEnabled")(function* (userId: string) {

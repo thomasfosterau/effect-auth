@@ -104,6 +104,12 @@ const makeOidcStores = () => {
         return Option.fromNullishOr(found);
       }),
     delete: (hash) => Effect.sync(() => void MutableHashMap.remove(codes, hash)),
+    deleteByUserId: (userId) =>
+      Effect.sync(() => {
+        MutableHashMap.forEach(codes, (code, hash) => {
+          if (code.userId === userId) MutableHashMap.remove(codes, hash);
+        });
+      }),
   };
   const tokenStore: typeof OidcTokenStore.Service = {
     create: (t) => Effect.sync(() => (MutableHashMap.set(tokens, t.tokenHash, t), t)),

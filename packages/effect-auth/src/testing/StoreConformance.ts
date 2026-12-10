@@ -3607,10 +3607,20 @@ export const magicLinkStoreConformance = <E = never, R = never>(
     ),
   );
 
+const makeOneTimeToken = (userId: string): OneTimeTokenRecord => ({
+  token: digest(),
+  subject: userId,
+  metadata: { purpose: "conformance" },
+  createdAt: at().getTime(),
+  expiresAt: at(15 * 60 * 1000).getTime(),
+});
+
 /**
  * The `OneTimeTokenStore` single-use `consume`: a token is handed out
  * once and removed, a spent or unknown token is `None`, and of concurrent
- * callers passing one token exactly one receives it.
+ * callers passing one token exactly one receives it. And its per-user delete:
+ * `deleteByUserId` removes the tokens whose subject is that user, and only
+ * theirs.
  *
  * @since 0.6.0
  * @category suites
@@ -3618,33 +3628,52 @@ export const magicLinkStoreConformance = <E = never, R = never>(
 export const oneTimeTokenStoreConformance = <E = never, R = never>(
   options?: ConformanceOptions<E, R>,
 ): ConformanceSuite<E, R | OneTimeTokenStore> =>
-  suite<E, R, OneTimeTokenStore>(
-    "OneTimeTokenStore",
-    options,
-    consumeCases<OneTimeTokenStore, typeof OneTimeTokenStore.Service, OneTimeTokenRecord, E, R>(
+  suite<E, R, OneTimeTokenStore>("OneTimeTokenStore", options, [
+    perUserDeleteCase<
+      OneTimeTokenStore,
+      typeof OneTimeTokenStore.Service,
+      OneTimeTokenRecord,
+      E,
+      R
+    >(OneTimeTokenStore, {
+      records: "one-time tokens",
+      make: makeOneTimeToken,
+      write: (store, record) => store.create(record),
+      read: (store, record) => store.get(record.token),
+      purge: (store, userId) => store.deleteByUserId(userId),
+    }),
+    ...consumeCases<OneTimeTokenStore, typeof OneTimeTokenStore.Service, OneTimeTokenRecord, E, R>(
       OneTimeTokenStore,
       {
         record: "one-time token",
-        make: (userId): OneTimeTokenRecord => ({
-          token: digest(),
-          subject: userId,
-          metadata: { purpose: "conformance" },
-          createdAt: at().getTime(),
-          expiresAt: at(15 * 60 * 1000).getTime(),
-        }),
+        make: makeOneTimeToken,
         write: (store, record) => store.create(record),
         read: (store, record) => store.get(record.token),
         key: (record) => record.token,
         consume: (store, token) => store.consume(token),
       },
     ),
-  );
+  ]);
+
+const makeOidcCode = (userId: string): OidcAuthorizationCode => ({
+  codeHash: digest(),
+  kind: "authorization_code",
+  clientId: "conformance-client",
+  userId,
+  scopes: ["openid"],
+  redirectUri: "https://client.example.com/callback",
+  codeChallenge: digest(),
+  codeChallengeMethod: "S256",
+  expiresAt: at(60 * 1000).getTime(),
+  createdAt: at().getTime(),
+});
 
 /**
  * The `OidcCodeStore` single-use `consume`: an authorization code (or
  * a pending consent request) is handed out once and removed, a spent or
  * unknown code is `None`, and of concurrent redemptions of one code exactly
- * one receives it (RFC 6749 §4.1.2).
+ * one receives it (RFC 6749 §4.1.2). And its per-user delete:
+ * `deleteByUserId` removes the codes issued to that user, and only theirs.
  *
  * @since 0.6.0
  * @category suites
@@ -3652,32 +3681,29 @@ export const oneTimeTokenStoreConformance = <E = never, R = never>(
 export const oidcCodeStoreConformance = <E = never, R = never>(
   options?: ConformanceOptions<E, R>,
 ): ConformanceSuite<E, R | OidcCodeStore> =>
-  suite<E, R, OidcCodeStore>(
-    "OidcCodeStore",
-    options,
-    consumeCases<OidcCodeStore, typeof OidcCodeStore.Service, OidcAuthorizationCode, E, R>(
+  suite<E, R, OidcCodeStore>("OidcCodeStore", options, [
+    perUserDeleteCase<OidcCodeStore, typeof OidcCodeStore.Service, OidcAuthorizationCode, E, R>(
+      OidcCodeStore,
+      {
+        records: "authorization codes",
+        make: makeOidcCode,
+        write: (store, code) => store.create(code),
+        read: (store, code) => store.get(code.codeHash),
+        purge: (store, userId) => store.deleteByUserId(userId),
+      },
+    ),
+    ...consumeCases<OidcCodeStore, typeof OidcCodeStore.Service, OidcAuthorizationCode, E, R>(
       OidcCodeStore,
       {
         record: "authorization code",
-        make: (userId): OidcAuthorizationCode => ({
-          codeHash: digest(),
-          kind: "authorization_code",
-          clientId: "conformance-client",
-          userId,
-          scopes: ["openid"],
-          redirectUri: "https://client.example.com/callback",
-          codeChallenge: digest(),
-          codeChallengeMethod: "S256",
-          expiresAt: at(60 * 1000).getTime(),
-          createdAt: at().getTime(),
-        }),
+        make: makeOidcCode,
         write: (store, code) => store.create(code),
         read: (store, code) => store.get(code.codeHash),
         key: (code) => code.codeHash,
         consume: (store, codeHash) => store.consume(codeHash),
       },
     ),
-  );
+  ]);
 
 // ---------------------------------------------------------------------------
 // DeviceAuthorizationStore
@@ -3719,7 +3745,8 @@ const deviceRacers = 8;
  * concurrent decisions exactly one lands; `touch` writes only its poll field
  * and reads back the current status; `claimApproval` hands an approved
  * request to exactly one caller and leaves any other alone; `delete` of a
- * missing request is a no-op.
+ * missing request is a no-op; `deleteByUserId` removes the requests that
+ * user decided, and only theirs.
  *
  * @since 0.12.0
  * @category suites
@@ -3728,6 +3755,19 @@ export const deviceAuthorizationStoreConformance = <E = never, R = never>(
   options?: ConformanceOptions<E, R>,
 ): ConformanceSuite<E, R | DeviceAuthorizationStore> =>
   suite<E, R, DeviceAuthorizationStore>("DeviceAuthorizationStore", options, [
+    perUserDeleteCase<
+      DeviceAuthorizationStore,
+      typeof DeviceAuthorizationStore.Service,
+      DeviceAuthorizationRecord,
+      E,
+      R
+    >(DeviceAuthorizationStore, {
+      records: "decided requests",
+      make: (userId) => ({ ...makeDeviceRequest(), status: "approved", userId }),
+      write: (store, record) => store.create(record),
+      read: (store, record) => store.getByDeviceCode(record.deviceCode),
+      purge: (store, userId) => store.deleteByUserId(userId),
+    }),
     {
       name: "a request reads back by its device code and its user code, and an unknown code is null",
       run: () =>

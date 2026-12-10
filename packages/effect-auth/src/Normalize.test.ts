@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as Arr from "effect/Array";
-import { emailDomain, isEmailAddress, normalizeDomain, normalizeEmail } from "./Normalize.ts";
+import * as Option from "effect/Option";
+import {
+  emailDomain,
+  isEmailAddress,
+  normalizeDomain,
+  normalizeEmail,
+  normalizePhoneNumber,
+} from "./Normalize.ts";
 
 describe("normalizeEmail", () => {
   it("trims and lower-cases an ASCII address", () => {
@@ -81,4 +88,18 @@ describe("isEmailAddress and emailDomain", () => {
     expect(isEmailAddress(address)).toBe(false);
     expect(emailDomain(address)).toBe("");
   });
+});
+
+describe("normalizePhoneNumber", () => {
+  it("accepts E.164 with surrounding whitespace trimmed", () => {
+    expect(normalizePhoneNumber("  +15550100 ")).toEqual(Option.some("+15550100"));
+    expect(normalizePhoneNumber("+442071234567")).toEqual(Option.some("+442071234567"));
+  });
+
+  it.each(["+1 555 0100", "+1-555-0100", "15550100", "+0123456", "+1234567890123456", "+", ""])(
+    "refuses %j, so one number has one spelling",
+    (spelling) => {
+      expect(normalizePhoneNumber(spelling)).toEqual(Option.none());
+    },
+  );
 });

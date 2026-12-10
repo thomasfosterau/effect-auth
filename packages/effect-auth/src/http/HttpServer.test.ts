@@ -128,6 +128,7 @@ import {
 import { verifySequences, wrongCode } from "../testing/Passwordless.ts";
 import { expectSpecJson } from "../testing/WireFormat.ts";
 import { inlineDeliveryScheduler } from "../testing/Delivery.ts";
+import { EmailSender } from "../Delivery.ts";
 import {
   memoryMultiFactorStore,
   memoryOtpFailures,
@@ -1721,6 +1722,59 @@ describe("identifier endpoints", () => {
     // The account's only remaining identifier cannot be deleted.
     const last = await handler(deleteRequest(`/identifiers/${email.id}`, asCookie(sid)));
     expect(last.status).toBe(403);
+  });
+
+  it("tells a removed address it was removed, through the EmailSender in context", async () => {
+    const fixture = makeFixture();
+    const sent: Array<{ readonly to: string; readonly purpose: string }> = [];
+    const handler = HttpServer.make({
+      services: Layer.merge(
+        fixture.services,
+        Layer.succeed(EmailSender)({
+          send: ({ to, purpose }) => Effect.sync(() => void sent.push({ to, purpose })),
+        }),
+      ),
+      ipRateLimit: false,
+      cookie: { secure: false },
+    }).handler;
+    const up = await handler(authRequest("sign-up", { email: "a@b.com", password: PW }));
+    const userId = (await authBody(up, UserIdBody)).user.id;
+    const sid = sessionIdFromSetCookie(up.headers.get("set-cookie"));
+    fixture.registerUsername(userId, "cooluser");
+    const list = await collectionBody(
+      await handler(getRequest("/identifiers", asCookie(sid))),
+      Schema.Array(Schema.Struct({ id: Schema.String, kind: Schema.String })),
+    );
+    const email = list.find((identifier) => identifier.kind === "email");
+    assert(email !== undefined, "the email is listed");
+    sent.length = 0;
+
+    const deleted = await handler(deleteRequest(`/identifiers/${email.id}`, asCookie(sid)));
+    expect(deleted.status).toBe(204);
+    expect(sent).toEqual([{ to: "a@b.com", purpose: "identifier-removed" }]);
+  });
+
+  it("never leaves an account with no identifier when its last two are removed at once", async () => {
+    const fixture = makeFixture();
+    const handler = handlerFor(fixture);
+    const up = await handler(authRequest("sign-up", { email: "a@b.com", password: PW }));
+    const userId = (await authBody(up, UserIdBody)).user.id;
+    const sid = sessionIdFromSetCookie(up.headers.get("set-cookie"));
+    fixture.registerUsername(userId, "cooluser");
+    const ids = (
+      await collectionBody(await handler(getRequest("/identifiers", asCookie(sid))), IdListBody)
+    ).map((identifier) => identifier.id);
+    expect(ids).toHaveLength(2);
+
+    const statuses = await Promise.all(
+      ids.map((id) => handler(deleteRequest(`/identifiers/${id}`, asCookie(sid)))),
+    ).then((responses) => responses.map((response) => response.status).toSorted((a, b) => a - b));
+    const left = await collectionBody(
+      await handler(getRequest("/identifiers", asCookie(sid))),
+      IdListBody,
+    );
+    expect(statuses).toEqual([204, 403]);
+    expect(left).toHaveLength(1);
   });
 
   it("requires authentication to delete an identifier", async () => {

@@ -1,7 +1,7 @@
 /**
  * Phone sign-in and verification by SMS one-time code: the `EmailOtp` flows
- * over a `phone` identifier ({@link getPhoneNumber}). E.164 normalization is
- * the application's; the default `normalizePhoneNumber` only trims.
+ * over a `phone` identifier ({@link getPhoneNumber}). Numbers are E.164: the
+ * default `normalizePhoneNumber` refuses any other spelling.
  */
 import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
@@ -36,6 +36,13 @@ import { deliverCode } from "./CodeDelivery.ts";
 import { Hooks, type HookError, type SendCodeOptions } from "./Hooks.ts";
 import { SessionService } from "./SessionService.ts";
 import { definedKeys } from "./DefinedKeys.ts";
+import { normalizePhoneNumber } from "./Normalize.ts";
+
+const invalidPhoneNumber = () =>
+  new Errors.InvalidInputError({
+    message: "Enter the phone number in international format, such as +15550100",
+    field: "phoneNumber",
+  });
 
 /** Error raised by phone OTP verification failures. */
 export class PhoneOtpError extends Schema.TaggedError<
@@ -217,8 +224,10 @@ export interface PhoneOtpConfig {
     purpose: PhoneOtpPurpose,
   ) => Effect.Effect<void, Errors.AuthError | PhoneOtpError>;
   /**
-   * Normalize a raw phone number before storage/lookup. Default trims
-   * whitespace only — plug a real E.164 normalizer here.
+   * Normalize a raw phone number before storage and lookup. Default:
+   * `Normalize.normalizePhoneNumber`, which trims whitespace and refuses
+   * anything not in E.164 form with `InvalidInputError`. Pass a normaliser
+   * that canonicalises other spellings to E.164 to accept them.
    */
   readonly normalizePhoneNumber?: (raw: string) => Effect.Effect<string, Errors.AuthError>;
 }
@@ -269,7 +278,11 @@ export class PhoneOtpService extends Context.Service<
       options?: SendCodeOptions,
     ) => Effect.Effect<
       void,
-      PhoneOtpError | Errors.AuthError | Errors.ResendTooSoonError | HookError
+      | PhoneOtpError
+      | Errors.AuthError
+      | Errors.InvalidInputError
+      | Errors.ResendTooSoonError
+      | HookError
     >;
 
     /**
@@ -289,7 +302,10 @@ export class PhoneOtpService extends Context.Service<
       phoneNumber: string,
       otp: string,
       options?: PhoneOtpSignInOptions,
-    ) => Effect.Effect<PhoneOtpAuthResult, PhoneOtpError | Errors.AuthError | HookError>;
+    ) => Effect.Effect<
+      PhoneOtpAuthResult,
+      PhoneOtpError | Errors.AuthError | Errors.InvalidInputError | HookError
+    >;
 
     /**
      * Verify a `phone-verification` OTP (single use) for an existing user and
@@ -301,7 +317,11 @@ export class PhoneOtpService extends Context.Service<
       otp: string,
     ) => Effect.Effect<
       Types.User,
-      PhoneOtpError | Errors.AuthError | Errors.UserNotFoundError | HookError
+      | PhoneOtpError
+      | Errors.AuthError
+      | Errors.InvalidInputError
+      | Errors.UserNotFoundError
+      | HookError
     >;
   }
 >()("@effect-auth/PhoneOtpService") {
@@ -368,10 +388,15 @@ export const make = (
     const detached = yield* DeliveryScheduler.makeDetachedSend;
     const recipientSendGate = yield* buildRecipientSendGate(config.recipientSendLimit);
 
-    const normalize = (raw: string): Effect.Effect<string, Errors.AuthError> =>
+    const normalize = (
+      raw: string,
+    ): Effect.Effect<string, Errors.AuthError | Errors.InvalidInputError> =>
       config.normalizePhoneNumber !== undefined
         ? config.normalizePhoneNumber(raw)
-        : Effect.succeed(raw.trim());
+        : Option.match(normalizePhoneNumber(raw), {
+            onSome: Effect.succeed,
+            onNone: () => Effect.fail(invalidPhoneNumber()),
+          });
 
     /**
      * Whether `send` hides, for this purpose, whether the number has an
