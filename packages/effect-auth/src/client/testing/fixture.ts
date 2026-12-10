@@ -683,7 +683,8 @@ export const makeServerFixture = (options: ServerFixtureOptions = {}) => {
 
 /**
  * A `fetch` that dispatches to an in-process handler and emulates the
- * browser's cookie jar (the client relies on `credentials: "include"`).
+ * browser's cookie jar (the client relies on `credentials: "include"`) and
+ * its `Sec-Fetch-Site: same-origin`, which `Http.make`'s CSRF check reads.
  */
 export const makeCookieJarFetch = (
   handler: (request: Request) => Promise<Response>,
@@ -692,6 +693,8 @@ export const makeCookieJarFetch = (
 
   return async (input, init) => {
     const request = new Request(input, init);
+    if (!request.headers.has("sec-fetch-site"))
+      request.headers.set("sec-fetch-site", "same-origin");
     if (MutableHashMap.size(jar) > 0) {
       request.headers.set(
         "cookie",

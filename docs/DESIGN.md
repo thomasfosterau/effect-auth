@@ -389,9 +389,9 @@ correct).
   revisit only if a 2.0 happens); `404-until-configured` via
   `Effect.serviceOption` (`http/HttpServer.ts`, then flat `HttpServer.ts:251–500`) — documented as the official
   behavior for optional features; the trusted-origin CSRF gate
-  (`http/HttpServer.ts`, then flat `HttpServer.ts:2387–2437`) — no-Origin requests pass (server-to-server),
-  browser requests must match request origin or `trustedOrigins`, enforced
-  before any handler.
+  (`http/Csrf.ts`) — `Sec-Fetch-Site` first, then `Origin` against the request
+  origin or `trustedOrigins`, then `Referer`; a write with no origin signal
+  passes only without a session cookie; enforced before any handler.
 
 **Risk.** operationId renames are the most consumer-visible proposal here;
 they're batched for one 0.x minor with a rename table.

@@ -188,7 +188,7 @@ would only land in whatever cookie jar its HTTP client keeps.
 
 The forwarded set is an **allow-list**: the credential (`cookie`, `authorization`,
 `x-api-key`), the caller's language and agent (`accept-language`, `user-agent`) and the
-CSRF inputs (`origin`, `referer`). The browser's `x-forwarded-for` and `cf-connecting-ip`
+CSRF inputs (`origin`, `referer`, `sec-fetch-site`). The browser's `x-forwarded-for` and `cf-connecting-ip`
 are not on it: see below.
 
 `content-type` and `content-length` are deliberately _not_ on it. Forwarding an inbound
@@ -240,13 +240,12 @@ headers (an API key, `origin`) to wherever it points and serve that page from th
 
 ### CSRF across a server-to-server hop
 
-effect-auth's trusted-origin guard checks `Origin`, falls back to `Referer`, and allows a
-request that carries neither — a server-to-server call is not a CSRF vector. So a binding
-transport does **not** need to synthesise an `Origin`.
-
-It does need to forward the browser's, which the default policy does. That means the
-browser's origin must be in the auth service's `trustedOrigins` — the app's public origin,
-not the auth service's internal one.
+effect-auth's CSRF check reads `Sec-Fetch-Site`, then `Origin`, then `Referer`, and refuses
+a write that carries none of them together with a session cookie ([SECURITY.md](../SECURITY.md#the-csrf-check-reads-fetch-metadata-first)).
+A binding transport does **not** synthesise any of them: it forwards the browser's, which the
+default policy does. `Sec-Fetch-Site` is relative to the app the browser called, so a
+same-origin page passes; a cross-site one needs its `Origin` in the auth service's
+`trustedOrigins` (the app's public origin, not the auth service's internal one).
 
 ## The `Set-Cookie` relay
 

@@ -81,6 +81,7 @@ import { definedKeys } from "./DefinedKeys.ts";
 import { testJwsKeyPair, testSignJws } from "./testing/TestJws.ts";
 import { Base64Url } from "effect/encoding";
 import { Digest } from "effect/crypto";
+import { asSameOriginBrowser } from "./testing/SameOriginBrowser.ts";
 
 const ISSUER = "http://idp.test/api/auth";
 
@@ -1839,11 +1840,13 @@ const makeHttpFixture = (
     servicesWithoutRateLimiter: withOidc,
     /** The fixture's services with OIDC and its `RateLimiter`. */
     servicesWithRateLimiter: withOidcLimiter,
-    handler: HttpServer.make({
-      services: limited ? withOidcLimiter : withOidc,
-      ...WITHOUT_IP_LIMIT,
-      ...(addressSource !== undefined && { trustedProxy: addressSource }),
-    }).handler,
+    handler: asSameOriginBrowser(
+      HttpServer.make({
+        services: limited ? withOidcLimiter : withOidc,
+        ...WITHOUT_IP_LIMIT,
+        ...(addressSource !== undefined && { trustedProxy: addressSource }),
+      }).handler,
+    ),
     handlerWithoutOidc: HttpServer.make({ services: withoutOidc, ...WITHOUT_IP_LIMIT }).handler,
   };
 };

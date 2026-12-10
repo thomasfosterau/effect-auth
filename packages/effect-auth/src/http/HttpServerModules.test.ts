@@ -56,6 +56,7 @@ import { expectSpecJson } from "../testing/WireFormat.ts";
 import { memorySessionStore } from "../testing/MemoryStores.ts";
 import type { SessionTouch } from "../SessionStore.ts";
 import { definedKeys } from "../DefinedKeys.ts";
+import { asSameOriginBrowser } from "../testing/SameOriginBrowser.ts";
 
 const HOUR = 60 * 60 * 1000;
 
@@ -474,7 +475,7 @@ const makeFixture = (
     );
 
   return {
-    handler,
+    handler: asSameOriginBrowser(handler),
     seedUser,
     makeSession,
     sessions,

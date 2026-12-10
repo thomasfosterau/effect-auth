@@ -7,6 +7,7 @@ import { makeServerFixture } from "../client/testing/fixture.ts";
 import { dbscKey, dbscProof, type DbscKey } from "../testing/TestDbsc.ts";
 import { DEVICE_BOUND_KEY_ATTRIBUTE } from "../Types.ts";
 import { BEARER_TOKEN_HEADER, type AuthWebHandlerOptions } from "./HttpServer.ts";
+import { asSameOriginBrowser } from "../testing/SameOriginBrowser.ts";
 
 type Handler = (request: Request) => Promise<Response>;
 
@@ -20,12 +21,14 @@ const Instructions = Schema.Struct({
   ),
 });
 
-const fixture = (deviceBoundSessions?: AuthWebHandlerOptions["deviceBoundSessions"]) =>
-  makeServerFixture({
+const fixture = (deviceBoundSessions?: AuthWebHandlerOptions["deviceBoundSessions"]) => {
+  const server = makeServerFixture({
     features: true,
     cookie: { bearerMode: true },
     ...(deviceBoundSessions !== undefined && { deviceBoundSessions }),
   });
+  return { ...server, handler: asSameOriginBrowser(server.handler) };
+};
 
 /** `name=value` of each cookie a response sets. */
 const setCookies = (res: Response): ReadonlyArray<string> =>

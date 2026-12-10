@@ -344,7 +344,7 @@ const relayCookies = (event: ActionEvent, response: Response): void => {
   });
 };
 
-const browserHeaders: ReadonlyArray<string> = ["origin", "user-agent"];
+const browserHeaders: ReadonlyArray<string> = ["origin", "sec-fetch-site", "user-agent"];
 const withClientIpHeaders: ReadonlyArray<string> = [
   ...browserHeaders,
   "x-forwarded-for",

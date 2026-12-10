@@ -83,6 +83,7 @@ import { memorySessionStore } from "./testing/MemoryStores.ts";
 import type { SessionTouch } from "./SessionStore.ts";
 import { globalFetchHttpClient, runPromiseHttp } from "./testing/HttpClient.ts";
 import { definedKeys } from "./DefinedKeys.ts";
+import { asSameOriginBrowser } from "./testing/SameOriginBrowser.ts";
 
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
@@ -1606,12 +1607,14 @@ const makeHttpFixture = (
   return {
     seedUser,
     makeSession,
-    handler: HttpServer.make({
-      services: withSso,
-      cookie: { secure: false },
-      ipRateLimit: false,
-      ...(options.sso !== undefined && { sso: options.sso }),
-    }).handler,
+    handler: asSameOriginBrowser(
+      HttpServer.make({
+        services: withSso,
+        cookie: { secure: false },
+        ipRateLimit: false,
+        ...(options.sso !== undefined && { sso: options.sso }),
+      }).handler,
+    ),
     handlerWithoutSso: HttpServer.make({
       services: withoutSso,
       cookie: { secure: false },
