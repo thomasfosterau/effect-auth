@@ -1185,13 +1185,15 @@ export const make = (
     /** Claim one email address for the user; another user's address is a `409`. */
     const addUserEmail = (target: ScimTarget, email: string) =>
       Effect.gen(function* () {
+        // The domain first: an off-domain address is refused the same way
+        // whoever holds it, so the answer says nothing about other tenants.
+        yield* requireOnDomains(email, target.domains);
         const foundExisting = yield* Identifier.lookupIdentifier(identifiers, "email", email);
         if (Option.isSome(foundExisting)) {
           const existing = foundExisting.value;
           if (existing.userId === target.user.id) return yield* Effect.void;
           return yield* conflict(`The email "${email}" is already in use`);
         }
-        yield* requireOnDomains(email, target.domains);
         return yield* Effect.asVoid(claimEmail(target.user.id, email));
       });
 
@@ -1418,6 +1420,11 @@ export const make = (
         const foundConnection = yield* connections.getByTokenHash(yield* hashToken(token));
         if (Option.isNone(foundConnection)) return yield* unauthorized;
         const connection = foundConnection.value;
+        // A connection outlives nothing it was bound to: once its
+        // organization is deleted, its token provisions nobody.
+        if (Option.isNone(yield* orgs.getOrganizationById(connection.organizationId))) {
+          return yield* unauthorized;
+        }
         // Best-effort activity stamp: a failed touch must not fail the request
         // the IdP actually made.
         yield* connections

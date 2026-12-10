@@ -4164,8 +4164,8 @@ const asSsoRequest = <A, R>(
   });
 
 /**
- * Layer implementing the `sso-providers` group: register an enterprise SSO
- * connection (see `ssoProvidersGroup` in `HttpApi.ts`).
+ * Layer implementing the `sso-providers` group: register or remove an
+ * enterprise SSO connection (see `ssoProvidersGroup` in `HttpApi.ts`).
  */
 export const ssoProvidersGroupLayer = (
   config?: CookieConfig,
@@ -4174,28 +4174,39 @@ export const ssoProvidersGroupLayer = (
   const cfg = resolveCookieConfig(config, multiSession);
 
   return HttpApiBuilder.group(AuthApi, "sso-providers", (handlers) =>
-    handlers.handle("create", ({ payload, request }) =>
-      Effect.gen(function* () {
-        const user = yield* requireAdminCaller(request, cfg);
-        const sso = yield* resolveSso;
-        // The attributes are a union discriminated on `protocol`; without one
-        // they are an OIDC registration.
-        const attributes = payload.data.attributes;
-        const organizationId = payload.data.relationships?.organization?.data?.id;
-        const provider =
-          attributes.protocol === "saml"
-            ? yield* asSsoRequest(
-                sso.service.registerSamlProvider(
-                  user.id,
-                  samlRegistration(attributes, organizationId),
-                ),
-              )
-            : yield* asSsoRequest(
-                sso.service.registerProvider(user.id, oidcRegistration(attributes, organizationId)),
-              );
-        return Handlers.data(ssoProviderResource(provider));
-      }).pipe(JsonApiErrors.mapHttpErrors),
-    ),
+    handlers
+      .handle("create", ({ payload, request }) =>
+        Effect.gen(function* () {
+          const user = yield* requireAdminCaller(request, cfg);
+          const sso = yield* resolveSso;
+          // The attributes are a union discriminated on `protocol`; without one
+          // they are an OIDC registration.
+          const attributes = payload.data.attributes;
+          const organizationId = payload.data.relationships?.organization?.data?.id;
+          const provider =
+            attributes.protocol === "saml"
+              ? yield* asSsoRequest(
+                  sso.service.registerSamlProvider(
+                    user.id,
+                    samlRegistration(attributes, organizationId),
+                  ),
+                )
+              : yield* asSsoRequest(
+                  sso.service.registerProvider(
+                    user.id,
+                    oidcRegistration(attributes, organizationId),
+                  ),
+                );
+          return Handlers.data(ssoProviderResource(provider));
+        }).pipe(JsonApiErrors.mapHttpErrors),
+      )
+      .handle("delete", ({ params, request }) =>
+        Effect.gen(function* () {
+          yield* requireAdminCaller(request, cfg);
+          const sso = yield* resolveSso;
+          yield* asSsoRequest(sso.service.deleteProvider(params.id));
+        }).pipe(JsonApiErrors.mapHttpErrors),
+      ),
   );
 };
 

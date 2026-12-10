@@ -17,7 +17,7 @@ import * as Redacted from "effect/Redacted";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
-import { Digest, Mac, SecureRandom } from "effect/crypto";
+import { Aead, Digest, Kdf, Mac, SecureRandom } from "effect/crypto";
 import type { HttpClient } from "effect/http";
 import { idpUrlPolicy } from "./IdpUrlPolicy.ts";
 import * as OutboundHttp from "./OutboundHttp.ts";
@@ -35,12 +35,14 @@ import { createUserWithIdentifier, UserStore } from "./UserStore.ts";
 import type { HookError } from "./Hooks.ts";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
 import * as RootSecret from "./RootSecret.ts";
+import type { SecretSealer } from "./Cipher.ts";
 import { tokenHasher } from "./TokenHash.ts";
 import { SessionService } from "./SessionService.ts";
 import {
   OrganizationDomainStore,
   OrganizationService,
   OrganizationStore,
+  isActiveMember,
   type Member,
 } from "./Organization.ts";
 import {
@@ -94,6 +96,13 @@ export interface OidcSsoProvider {
   readonly domain: string;
   readonly protocol: "oidc";
   readonly clientId: string;
+  /**
+   * The client secret. The service hands {@link SsoProviderStore} only its
+   * sealed form (`RootSecret.sealerFor("sso-client-secret")`, the
+   * connection id as associated data) and opens it on read; a stored value
+   * without the sealed prefix is read as plaintext and sealed by the next
+   * write.
+   */
   readonly clientSecret: string;
   /** Where the IdP redirects after authorization (this app's callback URL). */
   readonly redirectUri: string;
@@ -181,8 +190,22 @@ export class SsoProviderStore extends Context.Service<
     readonly getById: (id: string) => Effect.Effect<Option.Option<SsoProvider>, AuthError>;
     readonly getByDomain: (domain: string) => Effect.Effect<Option.Option<SsoProvider>, AuthError>;
     readonly list: Effect.Effect<ReadonlyArray<SsoProvider>, AuthError>;
+    /** Replace the connection with `provider.id`; `None` when there is none. */
+    readonly update: (
+      provider: SsoProvider,
+    ) => Effect.Effect<Option.Option<SsoProvider>, AuthError>;
+    /** Remove the connection `id`; nothing when there is none. */
+    readonly delete: (id: string) => Effect.Effect<void, AuthError>;
   }
 >()("@effect-auth/SsoProviderStore") {}
+
+/** Input to {@link SsoService.updateProvider}: the credentials to replace. */
+export interface UpdateProviderInput {
+  /** A new OIDC client secret. */
+  readonly clientSecret?: string;
+  /** A SAML connection's whole new set of pinned certificates; never empty. */
+  readonly idpCertificates?: ReadonlyArray<string>;
+}
 
 /** Input to {@link SsoService.registerProvider} (OIDC connections). */
 export interface RegisterProviderInput {
@@ -277,6 +300,24 @@ export class SsoService extends Context.Service<
       registrarUserId: string,
       input: RegisterSamlProviderInput,
     ) => Effect.Effect<SamlSsoProvider, SsoError | AuthError>;
+
+    /**
+     * Rotate a connection's credentials: an OIDC `clientSecret`, or a SAML
+     * connection's pinned `idpCertificates` (add the new certificate, wait out
+     * the overlap, then drop the old one). A field for the other protocol is
+     * refused. Gate this behind an admin check, as registration is.
+     */
+    readonly updateProvider: (
+      providerId: string,
+      input: UpdateProviderInput,
+    ) => Effect.Effect<SsoProvider, SsoError | AuthError>;
+
+    /**
+     * Remove a connection, so it signs nobody in again. Users it created keep
+     * their accounts and their `provisionedBy` stamp. Gate this behind an
+     * admin check, as registration is.
+     */
+    readonly deleteProvider: (providerId: string) => Effect.Effect<void, SsoError | AuthError>;
 
     /**
      * Resolve the connection an email address routes to, by domain. Returns
@@ -431,6 +472,52 @@ const browserHolds = (
     ? Effect.succeed(false)
     : Effect.zipWith(digest(browserState), digest(requestState), constantTimeHashEqual);
 
+/** `provider` with its OIDC client secret passed through `f`; a SAML connection as it is. */
+const mapClientSecret = (
+  provider: SsoProvider,
+  f: (secret: string, row: string) => Effect.Effect<string, AuthError>,
+): Effect.Effect<SsoProvider, AuthError> =>
+  provider.protocol === "oidc"
+    ? Effect.map(f(provider.clientSecret, provider.id), (clientSecret) => ({
+        ...provider,
+        clientSecret,
+      }))
+    : Effect.succeed(provider);
+
+/**
+ * `store` with every OIDC client secret sealed on the way in and opened on
+ * the way out, the connection id as associated data.
+ */
+const sealedProviderStore = (
+  store: typeof SsoProviderStore.Service,
+  sealer: SecretSealer,
+): Effect.Effect<typeof SsoProviderStore.Service> => {
+  const open = (provider: SsoProvider) => mapClientSecret(provider, sealer.open);
+  const openFound = (found: Option.Option<SsoProvider>) =>
+    Option.match(found, {
+      onNone: () => Effect.succeed(Option.none<SsoProvider>()),
+      onSome: (provider) => Effect.map(open(provider), Option.some),
+    });
+  return Effect.succeed({
+    create: (provider) =>
+      Effect.flatMap(mapClientSecret(provider, sealer.seal), store.create).pipe(
+        Effect.flatMap(open),
+      ),
+    getById: (id) => Effect.flatMap(store.getById(id), openFound),
+    getByDomain: (domain) => Effect.flatMap(store.getByDomain(domain), openFound),
+    list: Effect.flatMap(store.list, (providers) =>
+      Effect.forEach(providers, open, { concurrency: 1 }),
+    ),
+    update: (provider) =>
+      Effect.flatMap(mapClientSecret(provider, sealer.seal), store.update).pipe(
+        Effect.flatMap(openFound),
+      ),
+    delete: store.delete,
+  });
+};
+
+const withoutTrailingSlash = (url: string): string => url.replace(/\/+$/, "");
+
 /** The `sso:`-prefixed provider name stored in OAuth state, encoding the id. */
 const stateProviderName = (id: string): string => `sso:${id}`;
 const idFromStateProvider = (name: string): string | null =>
@@ -486,6 +573,8 @@ export const make = (
   | SecureRandom.SecureRandom
   | Digest.Digest
   | Mac.Mac
+  | Aead.Aead
+  | Kdf.Kdf
   | RootSecret.RootSecret
   | HttpClient.HttpClient
 > =>
@@ -506,7 +595,11 @@ export const make = (
     );
     const allowIdpInitiated = config.allowIdpInitiated ?? false;
 
-    const store = yield* SsoProviderStore;
+    // The caller's store sees an OIDC client secret only sealed.
+    const store = yield* sealedProviderStore(
+      yield* SsoProviderStore,
+      yield* RootSecret.sealerFor("sso-client-secret"),
+    );
     const digestToken = yield* tokenHasher;
     const deriveVerifier = yield* RootSecret.pkceVerifier;
     const mac = yield* Mac.Mac;
@@ -680,6 +773,17 @@ export const make = (
       },
     );
 
+    /** Whether `userId` is an active member of `organizationId`; `false` without an `OrganizationStore`. */
+    const holdsActiveMembership = Effect.fn("SsoService.holdsActiveMembership")(function* (
+      organizationId: string,
+      userId: string,
+    ) {
+      const orgStore = yield* Effect.serviceOption(OrganizationStore);
+      if (Option.isNone(orgStore)) return false;
+      const member = yield* orgStore.value.getMember(organizationId, userId);
+      return Option.exists(member, isActiveMember);
+    });
+
     /**
      * Whether the connection may sign in as `email`: the address is on the
      * tenant's domains (the organization's verified claims, else the
@@ -698,7 +802,16 @@ export const make = (
         return isOnDomains(email, [provider.domain]);
       }
       const organizationId = provider.organizationId;
-      if (Option.exists(stamp, (by) => by.organizationId === organizationId)) return true;
+      // The stamp names who created the account; it carries authority only
+      // while the account still holds an active membership there, so a user
+      // who left (or an organization that was deleted) is the tenant's no more.
+      if (
+        Option.isSome(owner) &&
+        Option.exists(stamp, (by) => by.organizationId === organizationId) &&
+        (yield* holdsActiveMembership(organizationId, owner.value.id))
+      ) {
+        return true;
+      }
       const domainStore = yield* Effect.serviceOption(OrganizationDomainStore);
       const domains = yield* verifiedDomains(
         Option.getOrUndefined(domainStore),
@@ -827,17 +940,30 @@ export const make = (
         return p;
       });
 
+    /**
+     * The issuer's discovery document. OpenID Connect Discovery 1.0 §4.3: the
+     * document's issuer must be the one it was fetched for, or its endpoints
+     * speak for someone else.
+     */
+    const discover = (issuer: string) =>
+      discoverOAuthEndpoints(issuer).pipe(
+        OutboundHttp.provide(outbound),
+        Effect.mapError((e) => new SsoError({ message: e.message, cause: e })),
+        Effect.filterOrFail(
+          (document) => withoutTrailingSlash(document.issuer) === withoutTrailingSlash(issuer),
+          () =>
+            new SsoError({
+              message: "The discovery document names a different issuer than the one registered",
+            }),
+        ),
+      );
+
     return {
       registerProvider: Effect.fn("SsoService.registerProvider")(function* (
         registrarUserId: string,
         input: RegisterProviderInput,
       ) {
-        const discovered = input.discover
-          ? yield* discoverOAuthEndpoints(input.issuer).pipe(
-              OutboundHttp.provide(outbound),
-              Effect.mapError((e) => new SsoError({ message: e.message, cause: e })),
-            )
-          : undefined;
+        const discovered = input.discover ? yield* discover(input.issuer) : undefined;
 
         const authorizationEndpoint =
           input.authorizationEndpoint ?? discovered?.authorizationEndpoint;
@@ -850,10 +976,13 @@ export const make = (
         }
         const userInfoEndpoint = input.userInfoEndpoint ?? discovered?.userInfoEndpoint;
         const jwksEndpoint = input.jwksEndpoint ?? discovered?.jwksEndpoint;
-        // The endpoints this service fetches from; each request checks its
-        // URL again, so a record written another way is held to it too.
+        // The endpoints this service fetches from, and the one it sends the
+        // browser to; each fetch and each sign-in checks its URL again, so a
+        // record written another way is held to it too.
         const refusal = Arr.findFirst(
-          [tokenEndpoint, userInfoEndpoint, jwksEndpoint].filter(P.isNotUndefined),
+          [authorizationEndpoint, tokenEndpoint, userInfoEndpoint, jwksEndpoint].filter(
+            P.isNotUndefined,
+          ),
           (url) => Option.fromUndefinedOr(urlPolicy(url)),
         );
         if (Option.isSome(refusal)) {
@@ -910,6 +1039,10 @@ export const make = (
         if (Option.isSome(invalidUrl)) {
           return yield* new SsoError({ message: `${invalidUrl.value[0]} must be an absolute URL` });
         }
+        // The browser is sent to the IdP's SSO endpoint, so it is held to the
+        // same policy as the endpoints this service fetches.
+        const ssoUrlRefusal = urlPolicy(input.ssoUrl);
+        if (ssoUrlRefusal !== undefined) return yield* new SsoError({ message: ssoUrlRefusal });
         if (input.entityId.trim() === "" || input.spEntityId.trim() === "") {
           return yield* new SsoError({ message: "entityId and spEntityId are required" });
         }
@@ -946,6 +1079,57 @@ export const make = (
         return created;
       }),
 
+      updateProvider: Effect.fn("SsoService.updateProvider")(function* (
+        providerId: string,
+        input: UpdateProviderInput,
+      ) {
+        const found = yield* store.getById(providerId);
+        if (Option.isNone(found)) return yield* new SsoError({ message: "SSO provider not found" });
+        const provider = found.value;
+        let updated: SsoProvider;
+        if (provider.protocol === "oidc") {
+          if (input.idpCertificates !== undefined) {
+            return yield* new SsoError({
+              message: "idpCertificates applies only to a SAML connection",
+            });
+          }
+          updated =
+            input.clientSecret === undefined
+              ? provider
+              : { ...provider, clientSecret: input.clientSecret };
+        } else {
+          if (input.clientSecret !== undefined) {
+            return yield* new SsoError({
+              message: "clientSecret applies only to an OIDC connection",
+            });
+          }
+          if (
+            input.idpCertificates !== undefined &&
+            Arr.isReadonlyArrayEmpty(input.idpCertificates)
+          ) {
+            return yield* new SsoError({
+              message:
+                "idpCertificates must not be empty: the IdP's signing certificate is the only trust anchor for a SAML connection",
+            });
+          }
+          updated =
+            input.idpCertificates === undefined
+              ? provider
+              : { ...provider, idpCertificates: input.idpCertificates };
+        }
+        const written = yield* store.update(updated);
+        if (Option.isNone(written)) {
+          return yield* new SsoError({ message: "SSO provider not found" });
+        }
+        return written.value;
+      }),
+
+      deleteProvider: Effect.fn("SsoService.deleteProvider")(function* (providerId: string) {
+        const found = yield* store.getById(providerId);
+        if (Option.isNone(found)) return yield* new SsoError({ message: "SSO provider not found" });
+        return yield* store.delete(providerId);
+      }),
+
       resolveProviderForEmail: Effect.fn("SsoService.resolveProviderForEmail")(function* (
         email: string,
       ) {
@@ -954,6 +1138,14 @@ export const make = (
 
       signIn: Effect.fn("SsoService.signIn")(function* (selector: SsoSignInSelector) {
         const provider = yield* resolveProvider(selector);
+        // The URL the browser is sent to, checked again here so a record
+        // written around registration is held to the policy too.
+        const redirectRefusal = urlPolicy(
+          provider.protocol === "saml" ? provider.ssoUrl : provider.authorizationEndpoint,
+        );
+        if (redirectRefusal !== undefined) {
+          return yield* new SsoError({ message: redirectRefusal });
+        }
 
         if (provider.protocol === "saml") {
           const { verifier, replay } = yield* requireSaml();
