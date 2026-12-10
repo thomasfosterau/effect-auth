@@ -30,10 +30,10 @@ A review against the [OWASP Cheat Sheet Series](https://cheatsheetseries.owasp.o
 
 ### Rotating the root secret and the JWT signing key
 
-`AUTH_SECRET` keys the OTP and backup-code pepper, the PKCE verifier and the sealers for TOTP secrets, OAuth provider tokens, SSO client secrets and JWT private keys. To rotate it without locking anyone out:
+`AUTH_SECRET` keys the OTP and backup-code pepper, the optional password pepper, the PKCE verifier and the sealers for TOTP secrets, OAuth provider tokens, SSO client secrets and JWT private keys. To rotate it without locking anyone out:
 
 1. Generate a new secret (`openssl rand -hex 32`). Set it as `AUTH_SECRET` and move the old one to `AUTH_SECRET_PREVIOUS` (newest first, comma-separated; `RootSecret.layer(secret, { previous })` in code). Everything is sealed, signed and peppered under the new secret from then on; values written under a listed previous secret keep opening and matching.
-2. Keep the old secret listed while anything written under it matters. OTPs, magic-link codes and second-factor challenges expire within minutes. OAuth provider tokens are resealed whenever they are written again (each refresh), and an SSO connection's client secret when the connection is updated. A TOTP secret and the backup codes are written only at enrolment, so they stay under the old secret until the user enrols again or regenerates their codes; an OAuth sign-in already in flight when you rotate fails its PKCE check and has to start again.
+2. Keep the old secret listed while anything written under it matters. OTPs, magic-link codes and second-factor challenges expire within minutes. OAuth provider tokens are resealed whenever they are written again (each refresh), and an SSO connection's client secret when the connection is updated. A password hash peppered with `Password.pepperedHasher` is re-peppered on its user's next sign-in ([Peppering](guides/argon2.md#peppering)). A TOTP secret and the backup codes are written only at enrolment, so they stay under the old secret until the user enrols again or regenerates their codes; an OAuth sign-in already in flight when you rotate fails its PKCE check and has to start again.
 3. Drop the old secret from `AUTH_SECRET_PREVIOUS` once you accept that what remains under it stops working.
 
 A leaked secret is the other case: rotate without listing it, and accept that the TOTP enrolments, backup codes and sealed tokens under it are lost (users re-enrol; OAuth links sign in again).

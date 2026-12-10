@@ -388,8 +388,22 @@ export const hashFields6 = (
     : undefined;
 };
 
-/** Refuse a password `hash` will not hash: empty, not a string, or over the byte cap. */
-const refuseUnhashablePassword = (password: string): Effect.Effect<void, Errors.HashingError> => {
+/**
+ * Whether `password` is over the byte cap every hasher refuses to run its KDF past.
+ *
+ * @internal
+ */
+export const exceedsPasswordCap = (password: string): boolean =>
+  utf8Length(password) > MAX_PASSWORD_BYTES;
+
+/**
+ * Refuse a password `hash` will not hash: empty, not a string, or over the byte cap.
+ *
+ * @internal
+ */
+export const refuseUnhashablePassword = (
+  password: string,
+): Effect.Effect<void, Errors.HashingError> => {
   if (!password || !P.isString(password)) {
     return Effect.fail(
       new Errors.HashingError({
