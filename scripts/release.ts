@@ -1,11 +1,13 @@
 /**
  * The Release workflow's scripts (docs/PUBLISHING.md), on Node built-ins only.
  * `pack [<out>]`, after `vp run build`, packs every unpublished public package
- * into `release/` with a manifest; `tag <sha> [<out>]` tags and releases each
+ * into `release/` with a CycloneDX SBOM and a manifest; `tag <sha> [<out>]`
+ * signs a tag and creates a GitHub release, with the SBOM attached, for each
  * manifest entry, skipping those already released; `changesets` fails when a
  * pending changeset names a private or unknown package.
  */
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
@@ -14,6 +16,7 @@ interface Entry {
   readonly version: string;
   readonly dir: string;
   readonly tarball: string;
+  readonly sbom: string;
 }
 
 interface Manifest {
@@ -69,6 +72,28 @@ const workspacePackages = (): ReadonlyArray<{ dir: string; manifest: Manifest }>
   return ordered;
 };
 
+/**
+ * A CycloneDX SBOM of the package's production dependencies as the lockfile
+ * resolves them, whose root component carries the tarball's SHA-512, so the
+ * SBOM names the exact file published.
+ */
+const writeSbom = (name: string, tarballPath: string, sbomPath: string): void => {
+  // `vp pm` has no `sbom`; the pnpm it pins is on PATH.
+  execFileSync(
+    "pnpm",
+    ["--filter", name, "sbom", "--sbom-format", "cyclonedx", "--prod", "--out", sbomPath],
+    { cwd: root, stdio: ["ignore", "inherit", "inherit"] },
+  );
+  // SAFETY: `pnpm sbom --sbom-format cyclonedx` writes a CycloneDX document,
+  // which always has `metadata.component` for the package it describes.
+  const bom = JSON.parse(readFileSync(sbomPath, "utf8")) as {
+    metadata: { component: { hashes?: Array<{ alg: string; content: string }> } };
+  };
+  const digest = createHash("sha512").update(readFileSync(tarballPath)).digest("hex");
+  bom.metadata.component.hashes = [{ alg: "SHA-512", content: digest }];
+  writeFileSync(sbomPath, `${JSON.stringify(bom, null, 2)}\n`);
+};
+
 const pack = async (out: string): Promise<void> => {
   mkdirSync(out, { recursive: true });
   const candidates = workspacePackages().filter(({ manifest }) => manifest.private !== true);
@@ -89,7 +114,9 @@ const pack = async (out: string): Promise<void> => {
       }),
     ) as { readonly filename: string };
     const tarball = packed.filename.slice(packed.filename.lastIndexOf("/") + 1);
-    entries.push({ name: manifest.name, version: manifest.version, dir, tarball });
+    const sbom = tarball.replace(/\.tgz$/, ".cdx.json");
+    writeSbom(manifest.name, join(out, tarball), join(out, sbom));
+    entries.push({ name: manifest.name, version: manifest.version, dir, tarball, sbom });
     console.log(`packed ${manifest.name}@${manifest.version}`);
   }
   writeFileSync(join(out, "manifest.json"), `${JSON.stringify(entries, null, 2)}\n`);
@@ -114,6 +141,55 @@ const gh = (args: ReadonlyArray<string>, input?: string): void => {
   execFileSync("gh", args, { input, stdio: ["pipe", "inherit", "inherit"] });
 };
 
+/** Git with `GH_TOKEN` as an HTTP header from the environment: never on disk or argv. */
+const git = (args: ReadonlyArray<string>): string => {
+  const token = process.env["GH_TOKEN"] ?? "";
+  if (token === "") throw new Error("GH_TOKEN is required to push tags");
+  const basic = Buffer.from(`x-access-token:${token}`).toString("base64");
+  return execFileSync("git", args, {
+    cwd: root,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "inherit"],
+    env: {
+      ...process.env,
+      GIT_CONFIG_COUNT: "1",
+      GIT_CONFIG_KEY_0: "http.https://github.com/.extraheader",
+      GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${basic}`,
+    },
+  }).trim();
+};
+
+/** The commit `origin`'s tag points at (peeled), or `undefined` when there is none. */
+const remoteTagCommit = (tag: string): string | undefined => {
+  const refs = new Map(
+    git(["ls-remote", "--tags", "origin", `refs/tags/${tag}`, `refs/tags/${tag}^{}`])
+      .split("\n")
+      .filter((line) => line !== "")
+      .map((line) => {
+        const [sha = "", ref = ""] = line.split("\t");
+        return [ref, sha] as const;
+      }),
+  );
+  return refs.get(`refs/tags/${tag}^{}`) ?? refs.get(`refs/tags/${tag}`);
+};
+
+/**
+ * An annotated tag signed by the configured signer (gitsign in the Release
+ * workflow), pushed to `origin`. A re-run keeps a tag already on `sha` and
+ * refuses one anywhere else.
+ */
+const signedTag = (tag: string, sha: string): void => {
+  const existing = remoteTagCommit(tag);
+  if (existing === sha) {
+    console.log(`already tagged ${tag}`);
+    return;
+  }
+  if (existing !== undefined) throw new Error(`${tag} tags ${existing}, not ${sha}`);
+  git(["tag", "--sign", "--message", tag, tag, sha]);
+  git(["push", "origin", `refs/tags/${tag}`]);
+  console.log(`signed and pushed ${tag}`);
+};
+
 const released = (tag: string): boolean => {
   try {
     execFileSync("gh", ["release", "view", tag], { stdio: "ignore" });
@@ -135,9 +211,22 @@ const tag = (sha: string, out: string): void => {
       console.log(`already released ${name}`);
       continue;
     }
-    // `gh release create` creates the tag on `--target` when it is missing.
+    signedTag(name, sha);
+    // `--verify-tag` releases the signed tag rather than creating a bare one.
+    // With immutable releases on, the SBOM has to be attached here: assets
+    // can't be added once the release is published.
     gh(
-      ["release", "create", name, "--target", sha, "--title", name, "--notes-file", "-"],
+      [
+        "release",
+        "create",
+        name,
+        join(out, entry.sbom),
+        "--verify-tag",
+        "--title",
+        name,
+        "--notes-file",
+        "-",
+      ],
       changelogSection(entry.dir, entry.version),
     );
     console.log(`released ${name}`);

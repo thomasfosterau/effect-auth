@@ -141,6 +141,94 @@ describe("decidePure semantics", () => {
   });
 });
 
+const ctx = (name: string) => Condition.attr("context", name);
+
+describe("set operators", () => {
+  const request = requestFor(alice, readDoc, doc1, {
+    held: ["A", "B", "C"],
+    some: ["B", "Z"],
+    none: ["Y", "Z"],
+    subset: ["A", "C"],
+    empty: [],
+    notArray: "A",
+  });
+  const evaluate = (condition: Condition.Condition) =>
+    Condition.evaluate(Entity.emptySlice, request, condition);
+
+  it("containsAll holds when every value is in the collection", () => {
+    expect(evaluate(Condition.containsAll(ctx("held"), ctx("subset")))).toEqual({
+      ok: true,
+      value: true,
+    });
+    expect(evaluate(Condition.containsAll(ctx("held"), ctx("some")))).toEqual({
+      ok: true,
+      value: false,
+    });
+    expect(evaluate(Condition.containsAll(ctx("held"), ctx("empty")))).toEqual({
+      ok: true,
+      value: true,
+    });
+    expect(evaluate(Condition.containsAll(ctx("empty"), ctx("subset")))).toEqual({
+      ok: true,
+      value: false,
+    });
+  });
+
+  it("containsAny holds when some value is in the collection", () => {
+    expect(evaluate(Condition.containsAny(ctx("held"), ctx("some")))).toEqual({
+      ok: true,
+      value: true,
+    });
+    expect(evaluate(Condition.containsAny(ctx("held"), ctx("none")))).toEqual({
+      ok: true,
+      value: false,
+    });
+    expect(evaluate(Condition.containsAny(ctx("held"), ctx("empty")))).toEqual({
+      ok: true,
+      value: false,
+    });
+  });
+
+  it("compares elements deeply, entity values included", () => {
+    const entities = Condition.lit([Entity.entityValue(alice), Entity.entityValue(bob)]);
+    expect(
+      evaluate(Condition.containsAll(entities, Condition.lit([Entity.entityValue(bob)]))),
+    ).toEqual({ ok: true, value: true });
+    expect(evaluate(Condition.containsAny(Condition.lit([1, 2]), Condition.lit(["1"])))).toEqual({
+      ok: true,
+      value: false,
+    });
+  });
+
+  it("errors, and so fails closed, on a non-array or absent operand", () => {
+    Arr.forEach([Condition.containsAll, Condition.containsAny], (make) => {
+      expect(evaluate(make(ctx("held"), ctx("notArray"))).ok).toBe(false);
+      expect(evaluate(make(ctx("notArray"), ctx("held"))).ok).toBe(false);
+      expect(evaluate(make(ctx("held"), ctx("missing"))).ok).toBe(false);
+    });
+    const permit = Policy.permit({
+      id: "p",
+      when: Condition.containsAll(ctx("held"), ctx("notArray")),
+    });
+    expect(Policy.decidePure([permit], request).allowed).toBe(false);
+  });
+
+  it("decodes as stored policy data", () => {
+    const condition = Condition.and(
+      Condition.containsAll(
+        Condition.attr("principal", "compartments"),
+        Condition.attr("resource", "compartments"),
+      ),
+      Condition.containsAny(Condition.attr("resource", "releasableTo"), Condition.lit(["AUS"])),
+    );
+    const Json = Schema.fromJsonString(Schema.Unknown);
+    const json = Schema.decodeSync(Json)(
+      Schema.encodeSync(Json)(Schema.encodeSync(Condition.Condition)(condition)),
+    );
+    expect(Schema.decodeUnknownSync(Condition.Condition)(json)).toEqual(condition);
+  });
+});
+
 describe("fail-closed error semantics", () => {
   const badCondition = Condition.gt(Condition.attr("resource", "missing"), Condition.lit(1));
 

@@ -3,8 +3,8 @@
  * namespace per module. Each store is a namespace with `make` and `layer`, and
  * `Layers.layer` provides them together; `Pg`, `Sqlite` and `MySql` hold each
  * dialect's tables and DDL; `Columns.defineSchema` maps the stores onto an
- * application's tables; `Requests`, `LadderCheck` and `OwnedListFilter`
- * complete it.
+ * application's tables; `Requests`, `LadderCheck`, `OwnedListFilter` and
+ * `ReadScopeFilter` complete it.
  *
  * @example
  * ```ts
@@ -67,6 +67,7 @@ export * as OrganizationStore from "./OrganizationStore.ts";
 export * as OwnedListFilter from "./OwnedListFilter.ts";
 export * as Pg from "./PgSchema.ts";
 export * as RateLimitStore from "./RateLimitStore.ts";
+export * as ReadScopeFilter from "./ReadScopeFilter.ts";
 export * as Requests from "./Requests.ts";
 export * as Schema from "./Schema.ts";
 export * as SessionStore from "./SessionStore.ts";

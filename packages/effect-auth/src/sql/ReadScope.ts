@@ -1,7 +1,7 @@
 /**
  * Renders a core `ReadScope` as a SQL `WHERE` fragment over a relation's
  * columns. Every comparison is guarded by `IS NOT NULL`, so the fragment stays
- * two-valued. It fails closed: a scope attribute with no column renders `1 =
+ * two-valued. An array attribute's column holds a JSON array. It fails closed: a scope attribute with no column renders `1 =
  * 0`, and a set with no fragment is dropped through `withoutSets`.
  *
  * @module read-scope
@@ -10,6 +10,7 @@
 import * as Effect from "effect/Effect";
 import * as Match from "effect/Match";
 import * as Arr from "effect/Array";
+import * as Schema from "effect/Schema";
 import { SqlClient, type Statement } from "effect/sql";
 import { ReadScope } from "../index.ts";
 
@@ -59,6 +60,8 @@ export const readScopeWhere = (
           sql`(${column(attribute)} IS NOT NULL AND ${column(attribute)} ${sql.literal(operators[op])} ${value.value})`,
         InSet: ({ attribute, set }): Statement.Fragment =>
           sql`(${column(attribute)} IS NOT NULL AND ${column(attribute)} IN (${sets[set] ?? none}))`,
+        ArrayOp: ({ op, attribute, values }): Statement.Fragment =>
+          sql`(${column(attribute)} IS NOT NULL AND ${arrayOp(sql, op, column(attribute), values)})`,
       });
     // A predicate reading a column the binding lacks lists nothing.
     const filter = (predicate: ReadScope.Predicate): Statement.Fragment =>
@@ -73,3 +76,57 @@ export const readScopeWhere = (
   });
 
 const operators = { lt: "<", lte: "<=", gt: ">", gte: ">=" } as const;
+
+/**
+ * An array attribute's test, over a column holding a JSON array (`TEXT`, or
+ * `jsonb` on PostgreSQL). PostgreSQL compares through `jsonb` containment
+ * (`@>`), which a GIN index serves; SQLite (D1 included) walks the array with
+ * `json_each`, binding a boolean as `1` / `0` as JSON booleans read there.
+ */
+const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+
+const arrayOp = (
+  sql: SqlClient.SqlClient,
+  op: ReadScope.ArrayOp["op"],
+  column: Statement.Fragment | Statement.Identifier,
+  values: ReadonlyArray<ReadScope.Scalar>,
+): Statement.Fragment => {
+  const raw = Arr.map(values, (scalar) => scalar.value);
+  return sql.onDialectOrElse({
+    pg: (): Statement.Fragment => {
+      const jsonb = (items: ReadonlyArray<unknown>): Statement.Fragment =>
+        sql`CAST(${encodeJson(items)} AS jsonb)`;
+      const held = sql`CAST(${column} AS jsonb)`;
+      return Match.value(op).pipe(
+        Match.when("containsAll", (): Statement.Fragment => sql`${held} @> ${jsonb(raw)}`),
+        Match.when("containsAny", (): Statement.Fragment =>
+          Arr.isReadonlyArrayNonEmpty(raw)
+            ? sql.or(Arr.map(raw, (value) => sql`${held} @> ${jsonb([value])}`))
+            : sql.literal("1 = 0"),
+        ),
+        Match.when("within", (): Statement.Fragment => sql`${jsonb(raw)} @> ${held}`),
+        Match.exhaustive,
+      );
+    },
+    orElse: (): Statement.Fragment => {
+      const bound = Arr.map(raw, (value) => (value === true ? 1 : value === false ? 0 : value));
+      const elements = sql`SELECT 1 FROM json_each(${column})`;
+      return Match.value(op).pipe(
+        Match.when("containsAll", (): Statement.Fragment =>
+          sql.and(Arr.map(bound, (value) => sql`EXISTS (${elements} WHERE value = ${value})`)),
+        ),
+        Match.when("containsAny", (): Statement.Fragment =>
+          Arr.isReadonlyArrayNonEmpty(bound)
+            ? sql`EXISTS (${elements} WHERE value IN ${sql.in(bound)})`
+            : sql.literal("1 = 0"),
+        ),
+        Match.when("within", (): Statement.Fragment =>
+          Arr.isReadonlyArrayNonEmpty(bound)
+            ? sql`NOT EXISTS (${elements} WHERE value NOT IN ${sql.in(bound)})`
+            : sql`NOT EXISTS (${elements})`,
+        ),
+        Match.exhaustive,
+      );
+    },
+  });
+};

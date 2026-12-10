@@ -23,8 +23,12 @@ const PW = "password-123-strong";
 
 const toJson = Schema.encodeSync(Schema.fromJsonString(Schema.Json));
 
-/** A macrotask: long enough for the registry to drop an unobserved node. */
-const nextTask = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+/**
+ * A macrotask: long enough for the registry to drop an unobserved node. It
+ * keeps the real `setTimeout`, so it still works under fake timers.
+ */
+const realSetTimeout = globalThis.setTimeout;
+const nextTask = () => new Promise<void>((resolve) => realSetTimeout(resolve, 0));
 
 const counted = (count: (input: RequestInfo | URL, init?: RequestInit) => void) => {
   const server = makeServerFixture();
@@ -379,7 +383,7 @@ describe("the session list atom", () => {
 
 describe("background refresh", () => {
   it("polls on the configured interval while observed", async () => {
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     let reads = 0;
     const client = createAuthClient({
       baseUrl: "http://refresh.test",
@@ -400,7 +404,7 @@ describe("background refresh", () => {
     await vi.advanceTimersByTimeAsync(500);
     expect(reads).toBe(baseline + 2);
 
-    // The last subscriber leaving cancels the interval.
+    // The last subscriber leaving interrupts the polling fiber.
     unmount();
     await nextTask();
     await vi.advanceTimersByTimeAsync(1000);

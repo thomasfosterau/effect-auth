@@ -24,7 +24,7 @@ import * as HttpMiddleware from "./HttpMiddleware.ts";
 import * as SessionContext from "../SessionContext.ts";
 import * as Entity from "../Entity.ts";
 import * as Policy from "../Policy.ts";
-import { Authorizer, CurrentPrincipal } from "../Authorizer.ts";
+import { Authorizer, CurrentAuthentication, CurrentPrincipal } from "../Authorizer.ts";
 
 // ---------------------------------------------------------------------------
 // Shared fixtures
@@ -50,7 +50,7 @@ const testSession: Types.Session = {
   expiresAt: DateTime.toDateUtc(DateTime.makeUnsafe(now.getTime() + 60 * 60 * 1000)),
   createdAt: now,
   lastActivityAt: now,
-  attributes: {},
+  attributes: { authenticationMethods: ["passkey"] },
 };
 
 const mockSessionService: typeof SessionService.Service = {
@@ -201,6 +201,23 @@ describe("HttpMiddleware.layer – conduit_session handler", () => {
     expect(principalCell.value).toEqual(Entity.ref("User", USER_ID));
   });
 
+  it("valid session cookie → CurrentAuthentication carries the session's last proof", async () => {
+    const proofCell = cell<Option.Option<Types.SessionAuthentication>>();
+
+    const exit = await Effect.runPromiseExit(
+      runCookiePath(
+        makeWebRequest({ cookie: RAW_TOKEN }),
+        Effect.gen(function* () {
+          proofCell.value = yield* CurrentAuthentication;
+          return ok;
+        }),
+      ),
+    );
+
+    expect(Exit.isSuccess(exit)).toBe(true);
+    expect(proofCell.value).toEqual(Option.some({ at: now.getTime(), methods: ["passkey"] }));
+  });
+
   it("the provided principal drives an end-to-end Authorizer.check", async () => {
     const allowedCell = cell<boolean>();
     const deniedCell = cell<boolean>();
@@ -307,6 +324,23 @@ describe("HttpMiddleware.layer – bearer handler", () => {
 
     expect(Exit.isSuccess(exit)).toBe(true);
     expect(principalCell.value).toEqual(Entity.ref("User", USER_ID));
+  });
+
+  it("valid Bearer token → CurrentAuthentication is provided", async () => {
+    const proofCell = cell<Option.Option<Types.SessionAuthentication>>();
+
+    const exit = await Effect.runPromiseExit(
+      runBearerPath(
+        RAW_TOKEN,
+        Effect.gen(function* () {
+          proofCell.value = yield* CurrentAuthentication;
+          return ok;
+        }),
+      ),
+    );
+
+    expect(Exit.isSuccess(exit)).toBe(true);
+    expect(proofCell.value).toEqual(Option.some({ at: now.getTime(), methods: ["passkey"] }));
   });
 
   it("invalid Bearer token → Unauthorized failure", async () => {

@@ -309,6 +309,10 @@
       "types": "./dist/AccountHygiene.d.ts",
       "import": "./dist/AccountHygiene.js"
     },
+    "./Signer": {
+      "types": "./dist/Signer.d.ts",
+      "import": "./dist/Signer.js"
+    },
     "./Sso": {
       "types": "./dist/Sso.d.ts",
       "import": "./dist/Sso.js"

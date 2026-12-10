@@ -102,6 +102,8 @@ export * as Username from "./Username.ts";
 export * as ApiKey from "./ApiKey.ts";
 /** Short-lived, asymmetrically signed JWTs and the published JWKS. */
 export * as Jwt from "./Jwt.ts";
+/** The seam JWTs and `id_token`s are signed through, for keys held in a KMS or HSM. */
+export * as Signer from "./Signer.ts";
 /** Enterprise SSO: an OIDC and SAML 2.0 relying party. */
 export * as Sso from "./Sso.ts";
 /** SCIM 2.0 provisioning. */
