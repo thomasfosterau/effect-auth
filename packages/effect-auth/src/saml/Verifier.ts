@@ -29,6 +29,7 @@ import {
   type SamlVerifyInput,
 } from "../Saml.ts";
 import { wellFormedProblem } from "./WellFormed.ts";
+import { decodeMillis } from "../Lifetime.ts";
 
 /** The emailAddress NameID format, the sensible default for a B2B SP. */
 export const EMAIL_NAMEID_FORMAT = "urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress";
@@ -424,10 +425,15 @@ const verify = (input: SamlVerifyInput): Effect.Effect<SamlAssertion, SamlError>
     if (Arr.isReadonlyArrayEmpty(input.idpCertificates)) {
       return yield* fail("No IdP certificate configured: there is nothing to verify against");
     }
-    const clockSkewMs = input.clockSkewMs ?? defaultClockSkewMs;
-    if (clockSkewMs < 0) {
-      return yield* fail("clockSkewMs must not be negative (node-saml reads -1 as 'skip checks')");
+    const skew = decodeMillis(input.clockSkew ?? defaultClockSkewMs).pipe(
+      Option.filter((ms) => ms >= 0),
+    );
+    if (Option.isNone(skew)) {
+      return yield* fail(
+        "clockSkew must be a finite duration, 0 or more (node-saml reads -1 as 'skip checks')",
+      );
     }
+    const clockSkewMs = skew.value;
 
     const xml = yield* preflight(input);
 

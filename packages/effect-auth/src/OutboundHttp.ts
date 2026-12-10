@@ -11,14 +11,14 @@
  * import { OutboundHttp } from "@thomasfosterau/effect-auth"
  *
  * // Tighter bounds for every outbound request the core's layers make.
- * const Limits = Layer.succeed(OutboundHttp.OutboundLimits, { timeoutMs: 3_000, maxBodyBytes: 65_536 })
+ * const Limits = Layer.succeed(OutboundHttp.OutboundLimits, { timeout: "3 seconds", maxBodyBytes: 65_536 })
  *
  * const limits = await Effect.runPromise(
  *   Effect.gen(function* () {
  *     return yield* OutboundHttp.OutboundLimits
  *   }).pipe(Effect.provide(Limits)),
  * )
- * assert.equal(limits.timeoutMs, 3_000)
+ * assert.equal(limits.timeout, "3 seconds")
  * ```
  *
  * @since 0.9.0
@@ -47,8 +47,8 @@ import * as RemoteJwks from "./RemoteJwks.ts";
  * @category models
  */
 export interface Limits {
-  /** The whole exchange, from sending to the last body byte. */
-  readonly timeoutMs: number;
+  /** The whole exchange, from sending to the last body byte (a number is milliseconds). */
+  readonly timeout: Duration.Input;
   /** The largest response body read; a longer one fails the request. */
   readonly maxBodyBytes: number;
 }
@@ -60,7 +60,7 @@ export interface Limits {
  * @since 0.9.0
  * @category constants
  */
-export const defaultLimits: Limits = { timeoutMs: 10_000, maxBodyBytes: 1_048_576 };
+export const defaultLimits: Limits = { timeout: "10 seconds", maxBodyBytes: 1_048_576 };
 
 /**
  * The {@link Limits} the core's layers read when they are built. Provide it
@@ -244,12 +244,12 @@ export const send = (
     ),
     refuseRedirects,
     Effect.timeoutOrElse({
-      duration: Duration.millis(limits.timeoutMs),
+      duration: limits.timeout,
       orElse: () =>
         Effect.fail(
           new OutboundHttpError({
             reason: "timeout",
-            message: `No complete response within ${limits.timeoutMs} ms`,
+            message: `No complete response within ${Duration.format(Duration.fromInputUnsafe(limits.timeout))}`,
           }),
         ),
     }),

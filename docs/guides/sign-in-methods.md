@@ -432,7 +432,7 @@ const emailVerificationStore: typeof Auth.Email.EmailVerificationStore.Service =
 };
 
 const EmailVerificationLive = Auth.Email.EmailVerificationService.layer({
-  expiresIn: 60 * 60 * 1000, // 1 hour, the default
+  expiresIn: "1 hour", // the default
   sendEmail: (to, token) =>
     Effect.tryPromise({
       try: () =>

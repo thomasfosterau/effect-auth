@@ -96,7 +96,7 @@ const sessionServiceLayer = SessionService.layer(sessionConfig).pipe(Layer.provi
 const deviceAuthorizationServiceLayer = DeviceAuthorizationService.layer({
   verificationUri: "https://example.com/device",
   clients: [{ id: "cli", name: "Example CLI", scopes: ["read", "write"] }],
-  interval: 5,
+  interval: "5 seconds",
 }).pipe(Layer.provide(Layer.mergeAll(storeLayer, sessionServiceLayer)));
 
 const layer = Layer.mergeAll(storeLayer, sessionServiceLayer, deviceAuthorizationServiceLayer);

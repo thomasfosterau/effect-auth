@@ -1,6 +1,6 @@
 /**
  * Account lockout: counts password, username and second-factor attempts per
- * account and refuses with `AccountLockedError` for `lockoutDurationMs` after
+ * account and refuses with `AccountLockedError` for `lockoutDuration` after
  * `maxAttempts`. Possession proofs and passkeys are exempt. Anyone who knows a
  * handle can lock its account, so pair it with `IPRateLimitPlugin`. Store
  * errors fail closed unless `onStoreError: "fail-open"`.
@@ -15,6 +15,7 @@ import * as MutableHashMap from "effect/MutableHashMap";
 import * as Option from "effect/Option";
 import { amortizedPrune } from "../AmortizedPrune.ts";
 import * as Errors from "../Errors.ts";
+import { lifetimeOrThrow } from "../Lifetime.ts";
 import * as Hooks from "../Hooks.ts";
 import * as Types from "../Types.ts";
 
@@ -151,13 +152,13 @@ export const memoryAccountLockoutStore = (
 export interface AccountLockoutConfig {
   /** Consecutive failures before locking. Default 5. */
   readonly maxAttempts?: number;
-  /** Lock duration in ms once `maxAttempts` is reached. Default 15 minutes. */
-  readonly lockoutDurationMs?: number;
+  /** Lock duration once `maxAttempts` is reached (a number is milliseconds). Default `"15 minutes"`. */
+  readonly lockoutDuration?: Duration.Input;
   /** Key namespace in the store. Default `"lockout:"`. */
   readonly keyPrefix?: string;
   /**
    * Second-factor redemptions per user, across every challenge, before
-   * second-factor redemption is locked for `lockoutDurationMs`. Counted
+   * second-factor redemption is locked for `lockoutDuration`. Counted
    * apart from first-factor attempts and cleared, like them, only when a
    * session is issued. Default 5.
    */
@@ -187,7 +188,11 @@ interface Counter {
 export const AccountLockoutPlugin = (config: AccountLockoutConfig = {}) => {
   const maxAttempts = config.maxAttempts ?? 5;
   const maxSecondFactorAttempts = config.maxSecondFactorAttempts ?? 5;
-  const lockoutDurationMs = config.lockoutDurationMs ?? 15 * 60 * 1000;
+  const lockoutDurationMs = lifetimeOrThrow(
+    "AccountLockoutConfig.lockoutDuration",
+    "15 minutes",
+    config.lockoutDuration,
+  );
   const keyPrefix = config.keyPrefix ?? "lockout:";
   const failOpen = config.onStoreError === "fail-open";
 

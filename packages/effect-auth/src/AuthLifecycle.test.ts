@@ -818,7 +818,7 @@ describe("AuthLifecycleService.signUp for a held address under antiEnumeration",
         const service = yield* AuthLifecycle.make({
           requireEmailVerification: true,
           sendExistingAccountNotice: (email) => Effect.sync(() => void notices.push(email)),
-          recipientSendLimit: { max: 2, windowMs: 60_000 },
+          recipientSendLimit: { max: 2, window: 60_000 },
         });
         return yield* Effect.forEach(
           Arr.range(1, 3),

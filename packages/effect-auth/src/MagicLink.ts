@@ -122,7 +122,7 @@ export class MagicLinkUserStore extends Context.Service<
  * Magic link service configuration
  */
 export interface MagicLinkConfig {
-  readonly expiresIn?: number; // Default: 5 minutes
+  readonly expiresIn?: Duration.Input; // Default: 5 minutes
   readonly disableSignUp?: boolean; // Default: false
   /**
    * Minimum interval (ms) between successive send requests for the same email.
@@ -136,10 +136,10 @@ export interface MagicLinkConfig {
    * token, so if that email gains an account within the window, its first
    * send is delayed by up to the cooldown.
    */
-  readonly resendCooldown?: number;
+  readonly resendCooldown?: Duration.Input;
   /**
    * The per-recipient send cap: at most `max` links to one email
-   * within `windowMs`, counted through the `RateLimitStore`. Default 5 an
+   * within `window`, counted through the `RateLimitStore`. Default 5 an
    * hour; `false` turns it off. A send past it fails with
    * {@link Errors.RateLimitError}. It counts every send the resend cooldown
    * lets through, for an email with and without an account alike, so the
@@ -263,9 +263,16 @@ export const make = (
   | Digest.Digest
 > =>
   Effect.gen(function* () {
-    const expiresIn = yield* lifetime("MagicLinkConfig.expiresIn", 5 * 60 * 1000, config.expiresIn);
+    const expiresIn = yield* lifetime("MagicLinkConfig.expiresIn", "5 minutes", config.expiresIn);
     const disableSignUp = config.disableSignUp ?? false;
-    const resendCooldown = config.resendCooldown ?? 60 * 1000; // 60 s default; 0 turns it off
+    const resendCooldown = yield* lifetime(
+      "MagicLinkConfig.resendCooldown",
+      "1 minute",
+      config.resendCooldown,
+      {
+        allowZero: true,
+      },
+    ); // 0 turns it off
     const recipientSendGate = yield* buildRecipientSendGate(config.recipientSendLimit);
     const hashToken = yield* tokenHasher;
     const digests = yield* tokenDigests;

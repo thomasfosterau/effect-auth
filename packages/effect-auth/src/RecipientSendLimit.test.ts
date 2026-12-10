@@ -353,7 +353,7 @@ describe.each(paths)("recipient send cap: $name", (path) => {
       Effect.gen(function* () {
         const two = yield* path.make(w, {
           ...noCooldown,
-          recipientSendLimit: { max: 2, windowMs: 10 * 60_000 },
+          recipientSendLimit: { max: 2, window: 10 * 60_000 },
         });
         const limited = yield* sendTimes(two, path.unknown, 3);
         const off = yield* path.make(w, { ...noCooldown, recipientSendLimit: false });
@@ -433,7 +433,7 @@ describe("recipient send cap: email verification resend", () => {
 
 describe("isRecipientSendCapped", () => {
   it("tells the cap's refusal from any other rate limit", () => {
-    expect(defaultRecipientSendLimit).toEqual({ max: 5, windowMs: HOUR });
+    expect(defaultRecipientSendLimit).toEqual({ max: 5, window: "1 hour" });
     expect(isRecipientSendCapped(limitedUnder(recipientSendKey("magic-link", "a")))).toBe(true);
     expect(isRecipientSendCapped(limitedUnder("ip:signin:203.0.113.7"))).toBe(false);
     expect(

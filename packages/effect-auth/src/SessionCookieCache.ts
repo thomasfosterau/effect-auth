@@ -6,6 +6,7 @@
  * cookie.
  */
 import * as DateTime from "effect/DateTime";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as HashSet from "effect/HashSet";
 import * as Redacted from "effect/Redacted";
@@ -29,8 +30,8 @@ import { lifetimeOrThrow } from "./Lifetime.ts";
 /** Cookie-cache configuration (part of `CookieConfig`). */
 export interface SessionCacheConfig {
   readonly enabled: boolean;
-  /** Cache lifetime in ms. Default 5 minutes. */
-  readonly maxAge?: number;
+  /** Cache lifetime (a number is milliseconds). Default `"5 minutes"`. */
+  readonly maxAge?: Duration.Input;
   /** HMAC secret. Use `Redacted.make(...)` / `Config.Redacted`. */
   readonly secret: Redacted.Redacted;
   /**
@@ -94,7 +95,7 @@ export const resolveSessionCache = (
   const weak = weakSecretProblem("SessionCacheConfig.secret", Redacted.value(config.secret));
   if (Option.isSome(weak)) throw new SessionCacheConfigError({ message: weak.value });
   return {
-    maxAge: lifetimeOrThrow("SessionCacheConfig.maxAge", 5 * 60 * 1000, config.maxAge, {
+    maxAge: lifetimeOrThrow("SessionCacheConfig.maxAge", "5 minutes", config.maxAge, {
       allowZero: true,
     }),
     secret: config.secret,

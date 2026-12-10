@@ -13,6 +13,7 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
 import * as DateTime from "effect/DateTime";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Match from "effect/Match";
@@ -40,7 +41,7 @@ import {
   type NewUserIdentifier,
 } from "./UserStore.ts";
 import { definedKeys } from "./DefinedKeys.ts";
-import { checkOptionalLifetime } from "./Lifetime.ts";
+import { lifetime, optionalLifetime, optionalOffset } from "./Lifetime.ts";
 
 /**
  * Admin error
@@ -188,15 +189,15 @@ export interface AdminConfig {
    * `limit` is lowered to it, and a call without one gets it.
    */
   readonly maxListLimit?: number;
-  /** Default ban duration in milliseconds; undefined = permanent */
-  readonly defaultBanExpiresIn?: number;
+  /** Default ban duration (`"7 days"`, or a number of milliseconds); undefined = permanent */
+  readonly defaultBanExpiresIn?: Duration.Input;
   /**
-   * The longest an impersonation session lives, in milliseconds (default:
-   * 1 hour). Recorded on the session as `attributes.impersonationExpiresAt`,
+   * The longest an impersonation session lives (default `"1 hour"`; a number
+   * is milliseconds). Recorded on the session as `attributes.impersonationExpiresAt`,
    * which `SessionService` enforces: the session's `expiresAt` never passes
    * it. A value that is not finite and positive fails the layer at build.
    */
-  readonly impersonationSessionDuration?: number;
+  readonly impersonationSessionDuration?: Duration.Input;
   /**
    * Whether an administrator may impersonate another administrator (by role
    * or by `adminUserIds`). Default `false`: an admin target is refused with
@@ -228,15 +229,15 @@ export interface AdminConfig {
   readonly hasSecondFactor?: (user: Types.User) => Effect.Effect<boolean, Errors.AuthError>;
   /**
    * How long an administrator role stays valid before another administrator
-   * must revalidate it, in milliseconds (ISM-1647 asks for at most 12
-   * months). When set, `setRole` stamps `roleRevalidateBy` on a user it makes
+   * must revalidate it (`"365 days"`; a number is milliseconds; ISM-1647 asks
+   * for at most 12 months). When set, `setRole` stamps `roleRevalidateBy` on a user it makes
    * an administrator, `revalidateRole` moves it on, and past it `requireAdmin`
    * refuses the user with `AdminError` `code: "ROLE_REVALIDATION_REQUIRED"`.
    * Unset (the default), roles never lapse, though a `roleRevalidateBy`
    * already stamped is still enforced. A value that is not finite and positive
    * fails the layer at build.
    */
-  readonly privilegedRevalidationPeriod?: number;
+  readonly privilegedRevalidationPeriod?: Duration.Input;
 }
 
 const DEFAULT_MAX_LIST_LIMIT = 100;
@@ -264,9 +265,9 @@ export { isBanned };
 export interface BanUserOptions {
   /** Reason recorded on the user (default: `defaultBanReason`) */
   readonly reason?: string;
-  /** Ban duration in milliseconds from now (default: `defaultBanExpiresIn`;
-   * undefined = permanent) */
-  readonly expiresIn?: number;
+  /** Ban duration from now (`"7 days"`, or a number of milliseconds; default:
+   * `defaultBanExpiresIn`; undefined = permanent) */
+  readonly expiresIn?: Duration.Input;
 }
 
 /**
@@ -515,27 +516,19 @@ export const make = (
   Effect.gen(function* () {
     const matchesToken = yield* tokenMatcher;
     const defaultBanReason = config.defaultBanReason ?? "No reason";
-    yield* checkOptionalLifetime("AdminConfig.defaultBanExpiresIn", config.defaultBanExpiresIn);
-    const impersonationSessionDuration = config.impersonationSessionDuration ?? 60 * 60 * 1000; // 1 hour
-    if (!(Number.isFinite(impersonationSessionDuration) && impersonationSessionDuration > 0)) {
-      return yield* Effect.die(
-        new AdminError({
-          message: `impersonationSessionDuration must be a finite, positive number of milliseconds (got ${String(impersonationSessionDuration)})`,
-        }),
-      );
-    }
-
-    const revalidationPeriod = config.privilegedRevalidationPeriod;
-    if (
-      revalidationPeriod !== undefined &&
-      !(Number.isFinite(revalidationPeriod) && revalidationPeriod > 0)
-    ) {
-      return yield* Effect.die(
-        new AdminError({
-          message: `privilegedRevalidationPeriod must be a finite, positive number of milliseconds (got ${String(revalidationPeriod)})`,
-        }),
-      );
-    }
+    const defaultBanExpiresIn = yield* optionalLifetime(
+      "AdminConfig.defaultBanExpiresIn",
+      config.defaultBanExpiresIn,
+    );
+    const impersonationSessionDuration = yield* lifetime(
+      "AdminConfig.impersonationSessionDuration",
+      "1 hour",
+      config.impersonationSessionDuration,
+    );
+    const revalidationPeriod = yield* optionalLifetime(
+      "AdminConfig.privilegedRevalidationPeriod",
+      config.privilegedRevalidationPeriod,
+    );
 
     const hasSecondFactor = yield* secondFactorCheck(config);
 
@@ -650,8 +643,8 @@ export const make = (
               // A new administrator's grant lapses unless revalidated.
               ...(willBeAdmin &&
                 !wasAdmin &&
-                revalidationPeriod !== undefined && {
-                  [ROLE_REVALIDATE_BY_ATTRIBUTE]: now + revalidationPeriod,
+                Option.isSome(revalidationPeriod) && {
+                  [ROLE_REVALIDATE_BY_ATTRIBUTE]: now + revalidationPeriod.value,
                 }),
             },
             ...(!willBeAdmin && { remove: [ROLE_REVALIDATE_BY_ATTRIBUTE] }),
@@ -671,7 +664,7 @@ export const make = (
         userId: string,
       ) {
         yield* requireAdmin(actor);
-        if (revalidationPeriod === undefined) {
+        if (Option.isNone(revalidationPeriod)) {
           return yield* new AdminError({
             message: "AdminConfig.privilegedRevalidationPeriod is not set",
           });
@@ -692,7 +685,8 @@ export const make = (
         return yield* userOrNotFound(userId)(
           userStore.updateAttributes(userId, {
             set: {
-              [ROLE_REVALIDATE_BY_ATTRIBUTE]: (yield* Clock.currentTimeMillis) + revalidationPeriod,
+              [ROLE_REVALIDATE_BY_ATTRIBUTE]:
+                (yield* Clock.currentTimeMillis) + revalidationPeriod.value,
             },
             updatedAt: yield* DateTime.nowAsDate,
           }),
@@ -739,7 +733,10 @@ export const make = (
           return yield* new AdminError({ message: "Administrators cannot be banned" });
         }
 
-        const expiresIn = options.expiresIn ?? config.defaultBanExpiresIn;
+        const expiresIn = Option.orElse(
+          yield* optionalOffset("BanUserOptions.expiresIn", options.expiresIn),
+          () => defaultBanExpiresIn,
+        );
 
         // Rebuild ban attributes from scratch so a stale `banExpires` from a
         // previous (temporary) ban cannot leak into a new permanent ban.
@@ -750,10 +747,9 @@ export const make = (
               banned: true,
               banReason: options.reason ?? defaultBanReason,
               ...definedKeys({
-                banExpires:
-                  expiresIn !== undefined
-                    ? (yield* Clock.currentTimeMillis) + expiresIn
-                    : undefined,
+                banExpires: Option.isSome(expiresIn)
+                  ? (yield* Clock.currentTimeMillis) + expiresIn.value
+                  : undefined,
               }),
             },
             updatedAt: yield* DateTime.nowAsDate,

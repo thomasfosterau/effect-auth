@@ -249,7 +249,7 @@ describe("IPRateLimitPlugin", () => {
         expect(yield* call).toBe("ok");
         expect(yield* call).toBe("limited"); // 3rd attempt exceeds limit of 2
       }).pipe(
-        Effect.provide(makeHooksLayer({ signIn: { maxRequests: 2, windowMs: 60 * 60 * 1000 } })),
+        Effect.provide(makeHooksLayer({ signIn: { maxRequests: 2, window: 60 * 60 * 1000 } })),
       ),
     ));
 

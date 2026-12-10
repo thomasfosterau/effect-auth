@@ -85,7 +85,7 @@ describe("AccountLockoutPlugin", () => {
     // Reads that yield, as a database round trip does: every attempt of the
     // burst reads the counter before any of them registers.
     const h = makeHarness(
-      { maxAttempts: 3, lockoutDurationMs: 60_000 },
+      { maxAttempts: 3, lockoutDuration: 60_000 },
       {
         ...inner,
         get: (key) => Effect.tap(inner.get(key), () => Effect.yieldNow),
@@ -98,7 +98,7 @@ describe("AccountLockoutPlugin", () => {
   });
 
   it("locks the handle after maxAttempts attempts", async () => {
-    const h = makeHarness({ maxAttempts: 3, lockoutDurationMs: 60_000 });
+    const h = makeHarness({ maxAttempts: 3, lockoutDuration: 60_000 });
 
     // The first three attempts pass through the hook (the credential check
     // happens downstream); the counter climbs to the limit.
@@ -112,7 +112,7 @@ describe("AccountLockoutPlugin", () => {
   });
 
   it("reports the time left on the lock as a Duration", async () => {
-    const h = makeHarness({ maxAttempts: 1, lockoutDurationMs: 60_000 });
+    const h = makeHarness({ maxAttempts: 1, lockoutDuration: 60_000 });
     await h.attempt(byEmail("user@example.com"));
 
     const blocked = await h.attemptResult(byEmail("user@example.com"));
@@ -123,7 +123,7 @@ describe("AccountLockoutPlugin", () => {
   });
 
   it("unlocks once the lockout window elapses", async () => {
-    const h = makeHarness({ maxAttempts: 2, lockoutDurationMs: 60_000 });
+    const h = makeHarness({ maxAttempts: 2, lockoutDuration: 60_000 });
     await h.attempt(byEmail("user@example.com"));
     await h.attempt(byEmail("user@example.com"));
     expect(await h.attemptResult(byEmail("user@example.com"))).toBeInstanceOf(AccountLockedError);
@@ -145,7 +145,7 @@ describe("AccountLockoutPlugin", () => {
   });
 
   it("keys a resolved handle on the user, so every handle of one account shares one count", async () => {
-    const h = makeHarness({ maxAttempts: 3, lockoutDurationMs: 60_000 });
+    const h = makeHarness({ maxAttempts: 3, lockoutDuration: 60_000 });
     await h.attempt(byEmail("user@example.com", "u1"));
     await h.attempt({
       method: "username",
@@ -169,7 +169,7 @@ describe("AccountLockoutPlugin", () => {
   });
 
   it("neither counts nor refuses a passkey attempt, even on a locked account", async () => {
-    const h = makeHarness({ maxAttempts: 2, lockoutDurationMs: 60_000 });
+    const h = makeHarness({ maxAttempts: 2, lockoutDuration: 60_000 });
     const passkey: AuthenticateAttempt = {
       method: "passkey",
       identifier: { type: "user", value: "u1" },
@@ -191,7 +191,7 @@ describe("AccountLockoutPlugin", () => {
   });
 
   it("neither counts nor refuses a possession proof (one-time code, magic link)", async () => {
-    const h = makeHarness({ maxAttempts: 2, lockoutDurationMs: 60_000 });
+    const h = makeHarness({ maxAttempts: 2, lockoutDuration: 60_000 });
     const proofs: ReadonlyArray<AuthenticateAttempt> = [
       {
         method: "email-otp",
@@ -222,7 +222,7 @@ describe("AccountLockoutPlugin", () => {
   });
 
   it("lets an unkeyed attempt through without counting it", async () => {
-    const h = makeHarness({ maxAttempts: 1, lockoutDurationMs: 60_000 });
+    const h = makeHarness({ maxAttempts: 1, lockoutDuration: 60_000 });
     const unkeyed: AuthenticateAttempt = { method: "second-factor" };
     expect(await h.attemptResult(unkeyed)).toEqual(unkeyed);
     expect(await h.attemptResult({ method: "passkey" })).toEqual({ method: "passkey" });
@@ -230,7 +230,7 @@ describe("AccountLockoutPlugin", () => {
   });
 
   it("an impersonation session leaves the target's counts standing", async () => {
-    const h = makeHarness({ maxAttempts: 3, lockoutDurationMs: 60_000 });
+    const h = makeHarness({ maxAttempts: 3, lockoutDuration: 60_000 });
     await h.attempt(byEmail("user@example.com", "u1"));
     await h.attempt(byEmail("user@example.com", "u1"));
     await h.sessionIssued("u1", { impersonatedBy: "admin-1" });
@@ -242,7 +242,7 @@ describe("AccountLockoutPlugin", () => {
   });
 
   it("resets the counts only when a session is issued for the user", async () => {
-    const h = makeHarness({ maxAttempts: 3, lockoutDurationMs: 60_000 });
+    const h = makeHarness({ maxAttempts: 3, lockoutDuration: 60_000 });
     await h.attempt(byEmail("user@example.com", "u1"));
     await h.attempt(byEmail("user@example.com", "u1"));
     await h.attempt({
@@ -266,7 +266,7 @@ describe("AccountLockoutPlugin", () => {
     const h = makeHarness({
       maxAttempts: 5,
       maxSecondFactorAttempts: 2,
-      lockoutDurationMs: 60_000,
+      lockoutDuration: 60_000,
     });
     const secondFactor: AuthenticateAttempt = {
       method: "second-factor",
@@ -324,7 +324,7 @@ describe("AccountLockoutPlugin", () => {
       ...memoryAccountLockoutStore(records),
       delete: () => Effect.fail(new AuthError({ message: "store down" })),
     };
-    const h = makeHarness({ maxAttempts: 3, lockoutDurationMs: 60_000 }, flaky);
+    const h = makeHarness({ maxAttempts: 3, lockoutDuration: 60_000 }, flaky);
 
     // The tap swallows the store error; the new session flows on.
     const result = await h.sessionIssued("u1");
@@ -337,7 +337,7 @@ describe("AccountLockoutPlugin", () => {
       registerAttempt: () => Effect.fail(new AuthError({ message: "store down" })),
       delete: () => Effect.void,
     };
-    const h = makeHarness({ maxAttempts: 3, lockoutDurationMs: 60_000 }, broken);
+    const h = makeHarness({ maxAttempts: 3, lockoutDuration: 60_000 }, broken);
 
     const result = await h.attemptResult(byEmail("user@example.com"));
     expect(result).toBeInstanceOf(AuthError);
@@ -350,7 +350,7 @@ describe("AccountLockoutPlugin", () => {
       delete: () => Effect.void,
     };
     const h = makeHarness(
-      { maxAttempts: 3, lockoutDurationMs: 60_000, onStoreError: "fail-open" },
+      { maxAttempts: 3, lockoutDuration: 60_000, onStoreError: "fail-open" },
       broken,
     );
 

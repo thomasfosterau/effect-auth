@@ -46,7 +46,7 @@ describe("OutboundHttp.send", () => {
     const result = await sendVia(
       () => Promise.resolve(new Response("{}", { headers: { "content-length": "2048" } })),
       "https://a.test/",
-      { timeoutMs: 1_000, maxBodyBytes: 1_024 },
+      { timeout: "1 second", maxBodyBytes: 1_024 },
     );
     expect(failureReason(result)).toBe("too-large");
   });
@@ -60,7 +60,7 @@ describe("OutboundHttp.send", () => {
       },
     });
     const result = await sendVia(() => Promise.resolve(new Response(body)), "https://a.test/", {
-      timeoutMs: 1_000,
+      timeout: "1 second",
       maxBodyBytes: 1_024,
     });
     expect(failureReason(result)).toBe("too-large");
@@ -73,7 +73,7 @@ describe("OutboundHttp.send", () => {
       start: (controller) => controller.enqueue(new TextEncoder().encode("{")),
     });
     const result = await sendVia(() => Promise.resolve(new Response(body)), "https://a.test/", {
-      timeoutMs: 50,
+      timeout: 50,
       maxBodyBytes: 1_024,
     });
     expect(failureReason(result)).toBe("timeout");
@@ -81,7 +81,7 @@ describe("OutboundHttp.send", () => {
 
   it("times out a request that never answers", async () => {
     const result = await sendVia(() => new Promise<Response>(() => {}), "https://a.test/", {
-      timeoutMs: 50,
+      timeout: 50,
       maxBodyBytes: 1_024,
     });
     expect(failureReason(result)).toBe("timeout");

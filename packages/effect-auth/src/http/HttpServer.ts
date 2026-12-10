@@ -173,6 +173,7 @@ import {
   type ScimUserResource,
 } from "../Scim.ts";
 import type * as Errors from "../Errors.ts";
+import { decodeMillis, lifetimeOrThrow } from "../Lifetime.ts";
 import { SessionConfigError } from "../Errors.ts";
 import {
   ClientAddressConfigError,
@@ -279,10 +280,11 @@ export interface CookieConfig {
    * whenever a sign-in endpoint issues a session, so login pages can
    * highlight the user's previous method (`"email-password"`,
    * `"magic-link"`, `"sso"`, ...). Pass `true` for a 30-day cookie or an
-   * object to tune the lifetime. Pair with `LastLoginMethodPlugin` to
+   * object to tune the lifetime (`{ maxAge: "7 days" }`; a number is
+   * milliseconds). Pair with `LastLoginMethodPlugin` to
    * also record the method into `session.attributes.method` server-side.
    */
-  readonly lastLoginMethod?: boolean | { readonly maxAge?: number };
+  readonly lastLoginMethod?: boolean | { readonly maxAge?: Duration.Input };
   /**
    * Issue the raw session token in a `set-auth-token` response header on
    * every session-issuing endpoint (sign-in, sign-up, magic-link verify,
@@ -380,9 +382,11 @@ export const resolveCookieConfig = (
       config?.lastLoginMethod === undefined || config.lastLoginMethod === false
         ? undefined
         : {
-            maxAge:
-              (config.lastLoginMethod === true ? undefined : config.lastLoginMethod.maxAge) ??
-              30 * 24 * 60 * 60 * 1000,
+            maxAge: lifetimeOrThrow(
+              "CookieConfig.lastLoginMethod.maxAge",
+              "30 days",
+              config.lastLoginMethod === true ? undefined : config.lastLoginMethod.maxAge,
+            ),
           },
     bearerMode: bm === true || bm === "always" ? "always" : bm === "opt-in" ? "opt-in" : false,
     apiKeyHeaders: config?.apiKeyHeaders,
@@ -1267,8 +1271,8 @@ const asRegistration = <A, R>(
  */
 const USER_CODE_RATE_LIMIT: RateLimitConfig = {
   maxRequests: 10,
-  windowMs: 15 * 60 * 1000,
-  blockDurationMs: 30 * 60 * 1000,
+  window: "15 minutes",
+  blockDuration: "30 minutes",
 };
 
 /** The JWT service's public keys as a JWK Set (`/jwks` and the OIDC provider's). */
@@ -6638,8 +6642,10 @@ export interface EndpointRateLimitRule {
   /** HTTP methods this rule applies to (uppercase). Default: all. */
   readonly methods?: ReadonlyArray<string>;
   readonly maxRequests: number;
-  readonly windowMs: number;
-  readonly blockDurationMs?: number;
+  /** The fixed window `maxRequests` counts in (a number is milliseconds). */
+  readonly window: Duration.Input;
+  /** How long a caller past the limit is refused (a number is milliseconds). */
+  readonly blockDuration?: Duration.Input;
 }
 
 /**
@@ -6675,13 +6681,13 @@ export interface HttpIPRateLimitConfig {
 const MINUTE_MS = 60 * 1000;
 const HOUR_MS = 60 * MINUTE_MS;
 
-/** A `POST` rule for `path`: `maxRequests` per `windowMs`, then a `blockDurationMs` block. */
+/** A `POST` rule for `path`: `maxRequests` per `window`, then a `blockDuration` block. */
 const postRule = (
   path: string,
   maxRequests: number,
-  windowMs: number,
-  blockDurationMs: number,
-): EndpointRateLimitRule => ({ path, methods: ["POST"], maxRequests, windowMs, blockDurationMs });
+  window: Duration.Input,
+  blockDuration: Duration.Input,
+): EndpointRateLimitRule => ({ path, methods: ["POST"], maxRequests, window, blockDuration });
 
 /**
  * Sane default IP rate-limit rules applied to sensitive auth endpoints: every
@@ -6740,15 +6746,15 @@ export const defaultEndpointRules: ReadonlyArray<EndpointRateLimitRule> = [
     path: "/users/me/password",
     methods: ["PATCH"],
     maxRequests: 10,
-    windowMs: 15 * MINUTE_MS,
-    blockDurationMs: 30 * MINUTE_MS,
+    window: 15 * MINUTE_MS,
+    blockDuration: 30 * MINUTE_MS,
   },
   {
     path: /^\/multi-factor-enrollments(\/current)?$/,
     methods: ["POST", "PATCH", "DELETE"],
     maxRequests: 10,
-    windowMs: 15 * MINUTE_MS,
-    blockDurationMs: 30 * MINUTE_MS,
+    window: 15 * MINUTE_MS,
+    blockDuration: 30 * MINUTE_MS,
   },
   postRule("/backup-code-sets", 10, 15 * MINUTE_MS, 30 * MINUTE_MS),
   postRule("/email-changes", 10, 15 * MINUTE_MS, 30 * MINUTE_MS),
@@ -6766,8 +6772,8 @@ export const defaultEndpointRules: ReadonlyArray<EndpointRateLimitRule> = [
     path: /^\/sso\/(callback|saml\/acs\/\{providerId\})$/,
     methods: ["POST"],
     maxRequests: 20,
-    windowMs: 10 * MINUTE_MS,
-    blockDurationMs: 30 * MINUTE_MS,
+    window: 10 * MINUTE_MS,
+    blockDuration: 30 * MINUTE_MS,
   },
   postRule("/oauth2/token", 60, MINUTE_MS, 5 * MINUTE_MS),
   // RFC 7009 revocation verifies the client's secret on each call.
@@ -6779,16 +6785,16 @@ export const defaultEndpointRules: ReadonlyArray<EndpointRateLimitRule> = [
     path: /^\/register\/\{clientId\}$/,
     methods: ["GET", "PUT", "DELETE"],
     maxRequests: 20,
-    windowMs: 10 * MINUTE_MS,
-    blockDurationMs: 30 * MINUTE_MS,
+    window: 10 * MINUTE_MS,
+    blockDuration: 30 * MINUTE_MS,
   },
   // Verifies an access token; a relying party calls it once per sign-in.
   {
     path: "/oauth2/userinfo",
     methods: ["GET"],
     maxRequests: 60,
-    windowMs: MINUTE_MS,
-    blockDurationMs: 5 * MINUTE_MS,
+    window: MINUTE_MS,
+    blockDuration: 5 * MINUTE_MS,
   },
   // Verifies a secret on every call; a machine caller resolves its key per
   // request, so the window is short and generous. Like every rule it counts
@@ -6798,16 +6804,16 @@ export const defaultEndpointRules: ReadonlyArray<EndpointRateLimitRule> = [
     path: "/api-keys/current",
     methods: ["GET"],
     maxRequests: 300,
-    windowMs: MINUTE_MS,
-    blockDurationMs: 5 * MINUTE_MS,
+    window: MINUTE_MS,
+    blockDuration: 5 * MINUTE_MS,
   },
   // Every SCIM route verifies the connection's token. An IdP's sync arrives
   // in bursts from a few addresses, so the window is short and generous.
   {
     path: /^\/scim\/v2\//,
     maxRequests: 600,
-    windowMs: MINUTE_MS,
-    blockDurationMs: 5 * MINUTE_MS,
+    window: MINUTE_MS,
+    blockDuration: 5 * MINUTE_MS,
   },
 ];
 
@@ -6872,8 +6878,8 @@ const consumeEndpointLimit = (
     const denied = yield* limiter.value
       .consumeToken(`ip:${ruleKey(rule)}:${rateLimitAddressKey(ip, ipv6PrefixLength)}`, {
         maxRequests: rule.maxRequests,
-        windowMs: rule.windowMs,
-        ...(rule.blockDurationMs !== undefined && { blockDurationMs: rule.blockDurationMs }),
+        window: rule.window,
+        ...(rule.blockDuration !== undefined && { blockDuration: rule.blockDuration }),
       })
       .pipe(
         Effect.as(null),
@@ -7124,19 +7130,20 @@ export interface AuthWebHandlerOptions<E = never> {
    * proving its key, and from then on the session validates only beside the
    * short-lived bound cookie (`<session cookie>_dbsc`) the browser refreshes
    * at `POST /device-bound-sessions/refresh` with a proof by that key. A
-   * stolen session cookie works for at most `boundCookieMaxAge` seconds
-   * (default 600). A browser without support keeps an unbound session as
+   * stolen session cookie works for at most `boundCookieMaxAge` (default
+   * `"10 minutes"`). A browser without support keeps an unbound session as
    * before, unless `required` is set: then a session presented through the
-   * session cookie is refused once it is `registrationWindow` seconds old
-   * (default 60) and still unbound. A bearer presentation is never held to
+   * session cookie is refused once it is `registrationWindow` old (default
+   * `"1 minute"`) and still unbound. Both are whole seconds; a number is
+   * milliseconds. A bearer presentation is never held to
    * it.
    */
   readonly deviceBoundSessions?:
     | boolean
     | {
-        readonly boundCookieMaxAge?: number;
+        readonly boundCookieMaxAge?: Duration.Input;
         readonly required?: boolean;
-        readonly registrationWindow?: number;
+        readonly registrationWindow?: Duration.Input;
       };
   /**
    * Where the SAML assertion consumer service (`POST /sso/saml/acs/:providerId`)
@@ -7254,7 +7261,7 @@ export interface AuthWebHandlerOptions<E = never> {
    * **Overriding a default.** The first rule that matches an endpoint wins, so
    * a deployment changes one endpoint's limit by putting its own rule ahead of
    * the defaults: `{ rules: [{ path: "/oauth2/token", methods: ["POST"],
-   * maxRequests: 600, windowMs: 60_000 }, ...defaultEndpointRules] }` lets a
+   * maxRequests: 600, window: "1 minute" }, ...defaultEndpointRules] }` lets a
    * confidential client's backend call the token endpoint from one address
    * more often, and leaves every other default in force. Leaving
    * `defaultEndpointRules` out of `rules` drops the defaults altogether.
@@ -7435,6 +7442,7 @@ const ipRateLimitAddressError = (
 ): ClientAddressConfigError | RateLimiterConfigError | undefined =>
   trustedProxyError(options) ??
   ipv6PrefixError(options) ??
+  ruleDurationError(options) ??
   (options.ipRateLimit !== false && options.trustedProxy === undefined
     ? new ClientAddressConfigError({
         message:
@@ -7443,6 +7451,29 @@ const ipRateLimitAddressError = (
           "or set ipRateLimit: false to serve without the limit.",
       })
     : undefined);
+
+/** Whether a rule's duration is missing (when it must be set) or not finite and positive. */
+const isBadRuleDuration = (input: Duration.Input | undefined, optional: boolean): boolean =>
+  input === undefined
+    ? !optional
+    : Option.isNone(decodeMillis(input).pipe(Option.filter((ms) => ms > 0)));
+
+/** A rule whose `window` or `blockDuration` is not a finite, positive duration. */
+const ruleDurationError = (
+  options: AuthWebHandlerOptions<unknown>,
+): RateLimiterConfigError | undefined =>
+  Arr.findFirst(
+    endpointRules(options.ipRateLimit),
+    (rule) => isBadRuleDuration(rule.window, false) || isBadRuleDuration(rule.blockDuration, true),
+  ).pipe(
+    Option.map(
+      (bad) =>
+        new RateLimiterConfigError({
+          message: `ipRateLimit rule for ${String(bad.path)} needs a finite, positive window and blockDuration.`,
+        }),
+    ),
+    Option.getOrUndefined,
+  );
 
 /** An `ipRateLimit.ipv6PrefixLength` that is not an integer from 1 to 128. */
 const ipv6PrefixError = (
@@ -8114,25 +8145,31 @@ const deviceBoundSettings = (
   const option = options.deviceBoundSessions;
   if (option === undefined || option === false) return Option.none();
   const settings = P.isObject(option) ? option : {};
+  const wholeSeconds = (
+    name: "boundCookieMaxAge" | "registrationWindow",
+    fallbackSeconds: number,
+  ): number => {
+    const millis = decodeMillis(settings[name] ?? fallbackSeconds * 1000).pipe(
+      Option.filter((ms) => ms > 0 && ms % 1000 === 0),
+    );
+    if (Option.isNone(millis)) {
+      throw new SessionConfigError({
+        message: `deviceBoundSessions.${name} must be a positive whole number of seconds`,
+      });
+    }
+    return millis.value;
+  };
   const boundCookieMaxAge =
-    settings.boundCookieMaxAge ?? DeviceBoundSession.DEFAULT_BOUND_COOKIE_MAX_AGE_SECONDS;
-  const registrationWindow = settings.registrationWindow ?? DEFAULT_REGISTRATION_WINDOW_SECONDS;
-  const invalid = Arr.findFirst(
-    [
-      ["boundCookieMaxAge", boundCookieMaxAge],
-      ["registrationWindow", registrationWindow],
-    ] as const,
-    ([, seconds]) => !Number.isSafeInteger(seconds) || seconds <= 0,
+    wholeSeconds("boundCookieMaxAge", DeviceBoundSession.DEFAULT_BOUND_COOKIE_MAX_AGE_SECONDS) /
+    1000;
+  const registrationWindowMs = wholeSeconds(
+    "registrationWindow",
+    DEFAULT_REGISTRATION_WINDOW_SECONDS,
   );
-  if (Option.isSome(invalid)) {
-    throw new SessionConfigError({
-      message: `deviceBoundSessions.${invalid.value[0]} must be a positive whole number of seconds`,
-    });
-  }
   return Option.some({
     path: `${options.prefix ?? ""}/device-bound-sessions`,
     boundCookieMaxAge,
-    required: settings.required === true ? Option.some(registrationWindow * 1000) : Option.none(),
+    required: settings.required === true ? Option.some(registrationWindowMs) : Option.none(),
   });
 };
 

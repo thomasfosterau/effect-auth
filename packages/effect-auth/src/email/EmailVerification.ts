@@ -48,10 +48,10 @@ export interface EmailVerificationResult {
  */
 export interface EmailVerificationConfig {
   /**
-   * How long a link stays valid, in milliseconds. Default one hour; set
+   * How long a link stays valid (a number is milliseconds). Default `"1 hour"`; set
    * `24 * 60 * 60 * 1000` to keep the old 24-hour default.
    */
-  readonly expiresIn?: number;
+  readonly expiresIn?: Duration.Input;
   /**
    * Minimum interval (ms) between a user's verification email and a resend
    * (`resendVerification`), measured from the newest token for the user.
@@ -65,10 +65,10 @@ export interface EmailVerificationConfig {
    * as they answer any other, so the refusal never tells a caller whether the
    * address belongs to an unverified account.
    */
-  readonly resendCooldown?: number;
+  readonly resendCooldown?: Duration.Input;
   /**
    * The per-recipient send cap: at most `max` resends
-   * (`resendVerification`) to one email within `windowMs`, counted through
+   * (`resendVerification`) to one email within `window`, counted through
    * the `RateLimitStore`. Default 5 an hour; `false` turns it off. A resend
    * past it fails with `RateLimitError` and sends nothing. `createVerification`
    * (the first send, at sign-up) is not counted.
@@ -228,10 +228,17 @@ export const make = (
   Effect.gen(function* () {
     const expiresIn = yield* lifetime(
       "EmailVerificationConfig.expiresIn",
-      60 * 60 * 1000,
+      "1 hour",
       config.expiresIn,
     );
-    const resendCooldown = config.resendCooldown ?? 60 * 1000; // 60 s default; 0 turns it off
+    const resendCooldown = yield* lifetime(
+      "EmailVerificationConfig.resendCooldown",
+      "1 minute",
+      config.resendCooldown,
+      {
+        allowZero: true,
+      },
+    ); // 0 turns it off
     const store = yield* EmailVerificationStore;
     const hashToken = yield* tokenHasher;
     const digests = yield* tokenDigests;

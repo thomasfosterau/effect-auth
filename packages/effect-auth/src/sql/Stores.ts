@@ -714,7 +714,8 @@ export const makeRateLimitStore: Effect.Effect<
       // integers (better-sqlite3 binds a number as a REAL).
       const int = (value: number) => sql`CAST(${value} AS BIGINT)`;
       const capacity = int(config.capacity);
-      const interval = int(config.refillIntervalMs);
+      const intervalMs = Auth.RateLimit.refillIntervalMillis(config);
+      const interval = int(intervalMs);
       const at = int(now);
       const tokens = sql`(CASE WHEN auth_rate_limits.count < 0 THEN 0 ELSE auth_rate_limits.count END)`;
       const refills = sql`(CASE WHEN ${at} > auth_rate_limits.reset_at
@@ -722,12 +723,12 @@ export const makeRateLimitStore: Effect.Effect<
       const available = sql`(CASE WHEN ${tokens} + ${refills} >= ${capacity}
         THEN ${capacity} ELSE ${tokens} + ${refills} END)`;
       const base = sql`(auth_rate_limits.reset_at + ${refills} * ${interval})`;
-      const fullFromNow = int(now + config.refillIntervalMs);
+      const fullFromNow = int(now + intervalMs);
       return firstRow(
         "rateLimit.takeToken",
         sql<{ count: number; reset_at: number }>`
           INSERT INTO auth_rate_limits (key, count, reset_at, blocked_until)
-            VALUES (${`${key}#bucket`}, ${config.capacity - 1}, ${now}, ${now + config.refillIntervalMs})
+            VALUES (${`${key}#bucket`}, ${config.capacity - 1}, ${now}, ${now + intervalMs})
             ON CONFLICT(key) DO UPDATE SET
               count = CASE WHEN ${available} >= 1 THEN ${available} - 1 ELSE -1 END,
               reset_at = CASE WHEN ${available} >= ${capacity} THEN ${at} ELSE ${base} END,

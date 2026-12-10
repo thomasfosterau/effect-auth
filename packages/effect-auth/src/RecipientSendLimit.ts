@@ -11,11 +11,12 @@ import * as RateLimit from "./RateLimit.ts";
 import { tokenHasher } from "./TokenHash.ts";
 import type { RecipientSendLimit } from "./Types.ts";
 import { definedKeys } from "./DefinedKeys.ts";
+import { lifetime } from "./Lifetime.ts";
 
 /** The default cap: 5 sends per recipient per purpose per hour. */
 export const defaultRecipientSendLimit: RecipientSendLimit = {
   max: 5,
-  windowMs: 60 * 60 * 1000,
+  window: "1 hour",
 };
 
 /** The prefix of every cap's `RateLimitStore` key (and its metric label). */
@@ -51,10 +52,11 @@ export const buildRecipientSendGate = (
     if (limit === false) {
       return () => Effect.void;
     }
-    const { max, windowMs } = limit ?? defaultRecipientSendLimit;
+    const { max, window } = limit ?? defaultRecipientSendLimit;
+    const windowMs = yield* lifetime("recipientSendLimit.window", window);
     const limiter = yield* RateLimit.make;
     const hash = yield* tokenHasher;
-    const config: RateLimit.RateLimitConfig = { maxRequests: max, windowMs };
+    const config: RateLimit.RateLimitConfig = { maxRequests: max, window: windowMs };
     return (purpose: string, recipient: string) =>
       Effect.flatMap(hash(recipient), (digest) =>
         limiter.consumeToken(keyFor(purpose, digest), config),

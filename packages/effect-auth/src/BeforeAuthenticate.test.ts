@@ -128,7 +128,7 @@ const signInByUsername = (secret: string, captchaToken?: string) =>
   });
 
 const lockout = (config: AccountLockoutConfig) =>
-  AccountLockoutPlugin({ lockoutDurationMs: 60_000, ...config });
+  AccountLockoutPlugin({ lockoutDuration: "1 minute", ...config });
 
 describe("beforeAuthenticate on username sign-in", () => {
   it("locks the account after maxAttempts wrong username passwords", async () => {
@@ -187,9 +187,7 @@ describe("beforeAuthenticate on username sign-in", () => {
           concurrency: 1,
         });
       }).pipe(
-        Effect.provide(
-          services(IPRateLimitPlugin({ signIn: { maxRequests: 2, windowMs: 60_000 } })),
-        ),
+        Effect.provide(services(IPRateLimitPlugin({ signIn: { maxRequests: 2, window: 60_000 } }))),
         Effect.provideService(ClientIP, { ip: "203.0.113.9" }),
       ),
     );
@@ -537,7 +535,7 @@ describe("magic link and one-time codes under an account lock", () => {
           passwordless(
             composePlugins<AccountLockoutStore | RateLimiter | RateLimitStore>([
               lockout({ maxAttempts: 3 }),
-              IPRateLimitPlugin({ signIn: { maxRequests: 5, windowMs: 60_000 } }),
+              IPRateLimitPlugin({ signIn: { maxRequests: 5, window: 60_000 } }),
             ]),
           ),
         ),
@@ -638,7 +636,7 @@ describe("unknown challenges and tokens reach the per-IP limit", () => {
         );
       }).pipe(
         Effect.provide(
-          services(IPRateLimitPlugin({ secondFactor: { maxRequests: 2, windowMs: 60_000 } })),
+          services(IPRateLimitPlugin({ secondFactor: { maxRequests: 2, window: 60_000 } })),
         ),
         Effect.provideService(ClientIP, { ip: "203.0.113.9" }),
       ),
@@ -657,7 +655,7 @@ describe("unknown challenges and tokens reach the per-IP limit", () => {
         );
       }).pipe(
         Effect.provide(
-          passwordless(IPRateLimitPlugin({ signIn: { maxRequests: 2, windowMs: 60_000 } })),
+          passwordless(IPRateLimitPlugin({ signIn: { maxRequests: 2, window: 60_000 } })),
         ),
         Effect.provideService(ClientIP, { ip: "203.0.113.9" }),
       ),
@@ -812,7 +810,7 @@ describe("afterAuthenticationFailure reports every failed attempt", () => {
       }).pipe(
         Effect.provide(
           services(withSpy(seen), {
-            base: Hooks.layer({ password: { capacity: 1, refillIntervalMs: 60_000 } }),
+            base: Hooks.layer({ password: { capacity: 1, refillInterval: 60_000 } }),
           }),
         ),
       ),

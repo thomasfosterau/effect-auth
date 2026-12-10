@@ -34,7 +34,7 @@ const run = <A, E>(eff: Effect.Effect<A, E, RateLimiter | RateLimitStore>) =>
 
 describe("RateLimitPersistence.rateLimiterPersistenceLayer", () => {
   it("consumeToken allows up to the limit then fails with RateLimitError", async () => {
-    const config = { maxRequests: 3, windowMs: 60_000 };
+    const config = { maxRequests: 3, window: 60_000 };
     const result = await run(
       Effect.gen(function* () {
         const rl = yield* RateLimiter;
@@ -53,7 +53,7 @@ describe("RateLimitPersistence.rateLimiterPersistenceLayer", () => {
   });
 
   it("checkLimit reflects remaining capacity without failing", async () => {
-    const config = { maxRequests: 1, windowMs: 60_000 };
+    const config = { maxRequests: 1, window: 60_000 };
     const [before, after] = await run(
       Effect.gen(function* () {
         const rl = yield* RateLimiter;
@@ -68,7 +68,7 @@ describe("RateLimitPersistence.rateLimiterPersistenceLayer", () => {
   });
 
   it("getRemainingTokens decreases as tokens are consumed", async () => {
-    const config = { maxRequests: 2, windowMs: 60_000 };
+    const config = { maxRequests: 2, window: 60_000 };
     const [start, mid, end] = await run(
       Effect.gen(function* () {
         const rl = yield* RateLimiter;
@@ -103,8 +103,8 @@ describe("RateLimitPersistence.rateLimiterPersistenceLayer", () => {
     expect(result).toBeInstanceOf(RateLimitError);
   });
 
-  it("applies blockDurationMs: the key stays refused after its window resets, until the block ends", async () => {
-    const config = { maxRequests: 2, windowMs: 60_000, blockDurationMs: 600_000 };
+  it("applies blockDuration: the key stays refused after its window resets, until the block ends", async () => {
+    const config = { maxRequests: 2, window: 60_000, blockDuration: 600_000 };
     const outcomes = await Effect.runPromise(
       Effect.gen(function* () {
         const rl = yield* RateLimiter;
@@ -137,8 +137,8 @@ describe("RateLimitPersistence.rateLimiterPersistenceLayer", () => {
   });
 
   it("keeps a key's block apart from every application key", async () => {
-    const blocking = { maxRequests: 1, windowMs: 60_000, blockDurationMs: 600_000 };
-    const once = { maxRequests: 1, windowMs: 60_000 };
+    const blocking = { maxRequests: 1, window: 60_000, blockDuration: 600_000 };
+    const once = { maxRequests: 1, window: 60_000 };
     const outcomes = await run(
       Effect.gen(function* () {
         const rl = yield* RateLimiter;
@@ -159,7 +159,7 @@ describe("RateLimitPersistence.rateLimiterPersistenceLayer", () => {
   });
 
   it("without blockDurationMs, admits the key again once its window resets", async () => {
-    const config = { maxRequests: 1, windowMs: 60_000 };
+    const config = { maxRequests: 1, window: 60_000 };
     const outcomes = await Effect.runPromise(
       Effect.gen(function* () {
         const rl = yield* RateLimiter;
@@ -177,7 +177,7 @@ describe("RateLimitPersistence.rateLimiterPersistenceLayer", () => {
   });
 
   it("refuses with a fixed message that names no key", async () => {
-    const config = { maxRequests: 0, windowMs: 60_000 };
+    const config = { maxRequests: 0, window: 60_000 };
     const error = await run(
       Effect.flip(
         Effect.gen(function* () {

@@ -104,7 +104,7 @@ export interface AuthLifecycleConfig {
   ) => Effect.Effect<void, Errors.AuthError | Errors.EmailVerificationError>;
   /**
    * The per-recipient cap on `sendExistingAccountNotice`: at most `max`
-   * notices to one address within `windowMs`, counted through the
+   * notices to one address within `window`, counted through the
    * `RateLimitStore`. Default 5 an hour; `false` turns it off. Every sign-up
    * that would send one counts, and a sign-up past the cap is answered as any
    * other with the notice left unsent, so the cap reveals nothing.

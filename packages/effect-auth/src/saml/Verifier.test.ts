@@ -344,7 +344,7 @@ describe("SamlVerifier.verify — addressing and validity", () => {
     // Just outside the default 3-minute window, then inside a widened one.
     const justExpired = validResponse({ notOnOrAfter: iso(-4 * 60_000) });
     expect((await flip(justExpired)).message).toMatch(EXPIRED);
-    const assertion = await run(verifier.verify(input(justExpired, { clockSkewMs: 10 * 60_000 })));
+    const assertion = await run(verifier.verify(input(justExpired, { clockSkew: "10 minutes" })));
     expect(assertion.nameId).toBe("worker@acme.test");
   });
 

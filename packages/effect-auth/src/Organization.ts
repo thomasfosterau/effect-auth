@@ -666,9 +666,9 @@ export interface OrganizationConfig {
    * It covers `resendInvitation` and a fresh `inviteMember` after a
    * cancellation alike; a send inside it fails with `ResendTooSoonError`.
    */
-  readonly invitationResendCooldown?: number;
-  /** Invitation lifetime in milliseconds (default: 48 hours) */
-  readonly invitationExpiresIn?: number;
+  readonly invitationResendCooldown?: Duration.Input;
+  /** Invitation lifetime (a number is milliseconds; default `"48 hours"`) */
+  readonly invitationExpiresIn?: Duration.Input;
   /**
    * Role assigned to the creator of an organization, and the protected owner
    * role of the last-owner safeguards.
@@ -1596,10 +1596,15 @@ export const make = (
     const organizationLimit = config.organizationLimit ?? 5;
     const membershipLimit = config.membershipLimit ?? 100;
     const pendingInvitationLimit = config.pendingInvitationLimit ?? 100;
-    const invitationResendCooldown = config.invitationResendCooldown ?? 60 * 1000;
+    const invitationResendCooldown = yield* lifetime(
+      "OrganizationConfig.invitationResendCooldown",
+      "1 minute",
+      config.invitationResendCooldown,
+      { allowZero: true },
+    );
     const invitationExpiresIn = yield* lifetime(
       "OrganizationConfig.invitationExpiresIn",
-      48 * 60 * 60 * 1000,
+      "48 hours",
       config.invitationExpiresIn,
     );
     const creatorRole = yield* OrganizationOwnerRole;

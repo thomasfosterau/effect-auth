@@ -8,6 +8,7 @@
 import * as Arr from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -23,6 +24,7 @@ import {
   DUAL_AUTHORIZATION_CONTEXT_KEYS,
   requestForCurrent,
 } from "./Authorizer.ts";
+import { decodeMillis } from "./Lifetime.ts";
 import { definedKeys } from "./DefinedKeys.ts";
 import * as Entity from "./Entity.ts";
 import * as Errors from "./Errors.ts";
@@ -245,8 +247,8 @@ export interface DualAuthorizationEvent {
  * @category models
  */
 export interface DualAuthorizationConfig {
-  /** How long a request stays open, in milliseconds. Default a day. */
-  readonly expiresIn?: number;
+  /** How long a request stays open (a number is milliseconds). Default `"1 day"`. */
+  readonly expiresIn?: Duration.Input;
   /**
    * The fewest approvals `execute` accepts before it asks the policies, a
    * floor no policy can lower. Default 1; at least 1.
@@ -264,7 +266,7 @@ export interface DualAuthorizationConfig {
 }
 
 /** A day. */
-const DEFAULT_EXPIRES_IN = 24 * 60 * 60 * 1000;
+const DEFAULT_EXPIRES_IN = "1 day";
 
 /**
  * The request context keys this module sets on the decisions it asks for.
@@ -401,13 +403,16 @@ const make = (
   DualAuthorizationStore | Authorizer | SecureRandom.SecureRandom
 > =>
   Effect.gen(function* () {
-    const expiresIn = config.expiresIn ?? DEFAULT_EXPIRES_IN;
+    const decodedExpiresIn = decodeMillis(config.expiresIn ?? DEFAULT_EXPIRES_IN).pipe(
+      Option.filter((ms) => ms > 0),
+    );
     const minimumApprovals = config.minimumApprovals ?? 1;
-    if (!Number.isFinite(expiresIn) || expiresIn <= 0) {
+    if (Option.isNone(decodedExpiresIn)) {
       return yield* new DualAuthorizationConfigError({
-        message: "expiresIn must be a finite, positive number of milliseconds",
+        message: "expiresIn must be a finite, positive duration",
       });
     }
+    const expiresIn = decodedExpiresIn.value;
     if (!Number.isInteger(minimumApprovals) || minimumApprovals < 1) {
       return yield* new DualAuthorizationConfigError({
         message: "minimumApprovals must be an integer of at least 1",

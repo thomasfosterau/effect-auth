@@ -11,6 +11,7 @@
 import * as Arr from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Errors from "./Errors.ts";
@@ -129,8 +130,8 @@ export const stampAuthentication = (
  * @category models
  */
 export interface RecentOptions {
-  /** Milliseconds since the last proof. Default {@link ReauthenticationMaxAge}. */
-  readonly maxAge?: number;
+  /** The longest since the last proof (a number is milliseconds). Default {@link ReauthenticationMaxAge}. */
+  readonly maxAge?: Duration.Input;
   /** Require a second factor ({@link SECOND_FACTOR_METHODS}) among the methods. */
   readonly secondFactor?: boolean;
   /**
@@ -164,12 +165,12 @@ export const ReauthenticationMaxAge: Context.Reference<number> = Context.Referen
 export const isRecent = (
   session: Types.Session,
   now: number,
-  options: RecentOptions & { readonly maxAge: number },
+  options: RecentOptions & { readonly maxAge: Duration.Input },
 ): boolean => {
   const proof = holderAuthentication(session);
   if (Option.isNone(proof)) return false;
   const { at, methods } = proof.value;
-  if (now - at > options.maxAge) return false;
+  if (now - at > Duration.toMillis(options.maxAge)) return false;
   const proved = (wanted: ReadonlyArray<string>) => methods.some((m) => wanted.includes(m));
   if (options.secondFactor === true && !proved(SECOND_FACTOR_METHODS)) return false;
   return options.methods === undefined || proved(options.methods);

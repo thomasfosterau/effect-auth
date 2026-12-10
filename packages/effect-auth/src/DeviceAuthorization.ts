@@ -6,6 +6,7 @@
  */
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Arr from "effect/Array";
@@ -194,10 +195,14 @@ export interface DeviceAuthorizationConfig {
    * is later removed can no longer be looked up, approved or redeemed.
    */
   readonly clients: ReadonlyArray<DeviceClient>;
-  /** Request lifetime in ms. Default 30 minutes. */
-  readonly expiresIn?: number;
-  /** Minimum polling interval in seconds. Default 5. */
-  readonly interval?: number;
+  /** Request lifetime (a number is milliseconds). Default `"30 minutes"`. */
+  readonly expiresIn?: Duration.Input;
+  /**
+   * Minimum polling interval, in whole seconds (RFC 8628 counts it in
+   * seconds; a number is milliseconds, so `5000` or `"5 seconds"`). Default
+   * `"5 seconds"`.
+   */
+  readonly interval?: Duration.Input;
   /**
    * Number of user-code characters (grouped in two halves). Default 8. With
    * the alphabet it must give at least {@link MIN_USER_CODE_BITS} bits.
@@ -487,10 +492,14 @@ const make = (
   Effect.gen(function* () {
     const expiresIn = yield* lifetime(
       "DeviceAuthorizationConfig.expiresIn",
-      30 * 60 * 1000,
+      "30 minutes",
       config.expiresIn,
     );
-    const interval = config.interval ?? 5;
+    const interval =
+      (yield* lifetime("DeviceAuthorizationConfig.interval", "5 seconds", config.interval, {
+        allowZero: true,
+        wholeSeconds: true,
+      })) / 1000;
     const userCodeLength = config.userCodeLength ?? 8;
     const alphabet = config.userCodeAlphabet ?? DEFAULT_ALPHABET;
     yield* Effect.sync(() => checkUserCode(userCodeLength, alphabet));

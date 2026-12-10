@@ -13,7 +13,7 @@ The core runs on Node.js 22 or later and on Cloudflare Workers; `/saml` is Node-
 
 Outbound requests (the OAuth and OIDC provider endpoints, SSO discovery, Cloudflare Access's key set, Google One Tap's JWKS) go through `effect/http`'s `HttpClient`, so the layers that make them require one: provide `FetchHttpClient.layer`, which works on Workers, Node and in browsers, or a stub in tests. `RemoteJwksVerifier.layer` provides fetch itself; `layerHttpClient` takes yours.
 
-Every outbound request is bounded: 10 seconds for the whole exchange, body included, and a 1 MiB response body (`OutboundHttp.defaultLimits`). Provide `OutboundHttp.OutboundLimits` where the layers are built to change both (Cloudflare Access keeps its own `fetchTimeoutMs`). Redirects are never followed. A provider's error body goes to the log as a warning excerpt, never into an error a client could be shown. A remote key set (Cloudflare Access, `verifyIdToken` inside the OAuth, SSO and One Tap services) is cached per URL; a token naming a `kid` it lacks refetches at most once per 30 seconds, and a failed refetch keeps the keys it had. `RemoteJwksVerifier` uses `effect/jose`'s remote key set, which has its own limits (5 seconds, 128 KiB, a 30-second cooldown) and refuses a redirect too.
+Every outbound request is bounded: 10 seconds for the whole exchange, body included, and a 1 MiB response body (`OutboundHttp.defaultLimits`). Provide `OutboundHttp.OutboundLimits` where the layers are built to change both (Cloudflare Access keeps its own `fetchTimeout`). Redirects are never followed. A provider's error body goes to the log as a warning excerpt, never into an error a client could be shown. A remote key set (Cloudflare Access, `verifyIdToken` inside the OAuth, SSO and One Tap services) is cached per URL; a token naming a `kid` it lacks refetches at most once per 30 seconds, and a failed refetch keeps the keys it had. `RemoteJwksVerifier` uses `effect/jose`'s remote key set, which has its own limits (5 seconds, 128 KiB, a 30-second cooldown) and refuses a redirect too.
 
 SSO connections are held to a strict URL policy by default: the discovery, token, userinfo and JWKS URLs must be `https`, carry no credentials, and name no private, loopback, link-local or internal host (`localhost`, `.local`, `.internal`, single-label names). It is checked when a connection is registered and again before each request. Hosts are checked as written, not resolved, since Workers have no DNS lookup: a public name pointing at a private address passes, so restrict egress at the network too. `SsoConfig.allowPrivateIdpUrls: true` turns the check off for an IdP on a private network.
 
@@ -71,8 +71,8 @@ const userStore: typeof Auth.UserStore.UserStore.Service = {
 
 const sessionConfig: Auth.Types.SessionConfig = {
   sessionExpiresIn: {
-    activePeriod: 1000 * 60 * 60 * 24 * 30, // 30 days, the absolute maximum lifetime
-    idlePeriod: 1000 * 60 * 60 * 24 * 14, // 14 days idle timeout and renewal window
+    activePeriod: "30 days", // the absolute maximum lifetime
+    idlePeriod: "14 days", // idle timeout and renewal window
   },
 };
 // Both periods must be finite and positive (and `updateAge`, when set, 0 or
@@ -109,7 +109,7 @@ import { SessionService } from "@thomasfosterau/effect-auth/SessionService";
 import { type SessionConfig } from "@thomasfosterau/effect-auth/Types";
 
 const sessionConfig: SessionConfig = {
-  sessionExpiresIn: { activePeriod: 30 * 86_400_000, idlePeriod: 14 * 86_400_000 },
+  sessionExpiresIn: { activePeriod: "30 days", idlePeriod: "14 days" },
 };
 
 // Still requires SessionStore, UserStore, Hooks and SecureRandom, like `SessionService.layer`.
@@ -127,8 +127,8 @@ export { customSessionLayer };
 
 `sessionExpiresIn` has no default, because the right values depend on what a session can reach. `activePeriod` is the absolute lifetime, counted from sign-in; `idlePeriod` is the idle timeout, which each request renews without passing `activePeriod`.
 
-- **Sensitive data or money** (an admin console, health records, payments): NIST SP 800-63B-4 at AAL2 asks for at most 24 hours absolute and 1 hour idle: `{ activePeriod: 24 * 3_600_000, idlePeriod: 3_600_000 }`.
-- **A typical consumer app**: 30 days absolute and 7 days idle, `{ activePeriod: 30 * 86_400_000, idlePeriod: 7 * 86_400_000 }`. Signing people out often pushes them toward weaker, reused passwords; the longer session is bounded instead by the idle timeout, by revocation (a password change or reset, a ban, a first proof of the address), and by the re-authentication the credential changes require (`reauthenticationMaxAge`, the recent sign-in or `POST /reauthentications` that `POST /api-keys`, `DELETE /identifiers/:id` and revoking other sessions need).
+- **Sensitive data or money** (an admin console, health records, payments): NIST SP 800-63B-4 at AAL2 asks for at most 24 hours absolute and 1 hour idle: `{ activePeriod: "24 hours", idlePeriod: "1 hour" }`.
+- **A typical consumer app**: 30 days absolute and 7 days idle, `{ activePeriod: "30 days", idlePeriod: "7 days" }`. Signing people out often pushes them toward weaker, reused passwords; the longer session is bounded instead by the idle timeout, by revocation (a password change or reset, a ban, a first proof of the address), and by the re-authentication the credential changes require (`reauthenticationMaxAge`, the recent sign-in or `POST /reauthentications` that `POST /api-keys`, `DELETE /identifiers/:id` and revoking other sessions need).
 
 A request refreshes the stored session at most once per `updateAge`, which defaults to half of `idlePeriod`, capped at one day; between writes the idle timeout counts from the last write, so it can end up to `updateAge` early. Set `updateAge: 0` to write on every request.
 

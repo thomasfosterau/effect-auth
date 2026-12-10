@@ -72,10 +72,10 @@ const codeSecret = (code: string, attemptId: Option.Option<string>): string =>
 export interface CodeConfig {
   readonly otpLength?: number;
   readonly requesterBinding?: boolean;
-  readonly expiresIn?: number;
+  readonly expiresIn?: Duration.Input;
   readonly maxAttempts?: number;
   readonly disableSignUp?: boolean;
-  readonly resendCooldown?: number;
+  readonly resendCooldown?: Duration.Input;
   /** @deprecated Ignored; see `EmailOtpConfig.backoff`. */
   readonly backoff?: OtpBackoffConfig;
 }
@@ -97,10 +97,12 @@ export interface ResolvedCodeConfig {
 export const resolveCodeConfig = (config: CodeConfig): ResolvedCodeConfig => ({
   otpLength: config.otpLength ?? 8,
   requesterBinding: config.requesterBinding ?? false,
-  expiresIn: lifetimeOrThrow("expiresIn", 5 * 60 * 1000, config.expiresIn),
+  expiresIn: lifetimeOrThrow("expiresIn", "5 minutes", config.expiresIn),
   maxAttempts: config.maxAttempts ?? 3,
   disableSignUp: config.disableSignUp ?? false,
-  resendCooldown: config.resendCooldown ?? 60 * 1000,
+  resendCooldown: lifetimeOrThrow("resendCooldown", "1 minute", config.resendCooldown, {
+    allowZero: true,
+  }),
 });
 
 /**

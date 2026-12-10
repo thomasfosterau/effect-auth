@@ -379,8 +379,8 @@ describe("ClientCertificateVerifier — policies", () => {
   });
 });
 
-const withCrls = (crls: ReadonlyArray<Uint8Array>, gracePeriodMs?: number) => ({
-  revocation: { crls, ...(gracePeriodMs !== undefined && { gracePeriodMs }) },
+const withCrls = (crls: ReadonlyArray<Uint8Array>, gracePeriod?: number) => ({
+  revocation: { crls, ...(gracePeriod !== undefined && { gracePeriod }) },
 });
 
 describe("ClientCertificateVerifier — revocation", () => {

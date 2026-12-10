@@ -33,6 +33,7 @@
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Formatter from "effect/Formatter";
 import * as Layer from "effect/Layer";
@@ -45,6 +46,7 @@ import type { CredentialClass, CurrentCredential, CurrentPrincipal } from "./Aut
 import { verifiesWithJwk } from "./JwsSignature.ts";
 import type { AuthError } from "./Errors.ts";
 import { IdentifierStore, lookupIdentifier } from "./Identifier.ts";
+import { lifetime } from "./Lifetime.ts";
 import * as OutboundHttp from "./OutboundHttp.ts";
 import * as RemoteJwks from "./RemoteJwks.ts";
 import type { CredentialSource } from "./SessionResolution.ts";
@@ -154,17 +156,17 @@ export interface CloudflareAccessConfig {
   readonly sources?: ReadonlyArray<CloudflareAccessSource>;
   /** Override the key set URL (tests). Default `https://<teamDomain>/cdn-cgi/access/certs`. */
   readonly certsUrl?: string;
-  /** Allowed clock skew for `exp` and `nbf`, in milliseconds. Default 60 000. */
-  readonly clockToleranceMs?: number;
-  /** How long a fetched key set is used before it is refetched, in milliseconds. Default 3 600 000. */
-  readonly keysTtlMs?: number;
+  /** Allowed clock skew for `exp` and `nbf`. Default `"1 minute"`; `0` allows none. A number is milliseconds, here and below. */
+  readonly clockTolerance?: Duration.Input;
+  /** How long a fetched key set is used before it is refetched. Default `"1 hour"`. */
+  readonly keysTtl?: Duration.Input;
   /**
-   * The least time between two key set fetches, in milliseconds, whatever
-   * `kid` a token names. Default 30 000.
+   * The least time between two key set fetches, whatever `kid` a token
+   * names. Default `"30 seconds"`.
    */
-  readonly minRefreshIntervalMs?: number;
-  /** How long a key set fetch may take, in milliseconds. Default 5 000. */
-  readonly fetchTimeoutMs?: number;
+  readonly minRefreshInterval?: Duration.Input;
+  /** How long a key set fetch may take. Default `"5 seconds"`. */
+  readonly fetchTimeout?: Duration.Input;
 }
 
 /**
@@ -363,15 +365,29 @@ export const make = (
       return yield* fail("config", "Cloudflare Access sources must name at least one source");
     }
     const certsUrl = config.certsUrl ?? `${issuer}/cdn-cgi/access/certs`;
-    const toleranceMs = config.clockToleranceMs ?? 60_000;
-    const keysTtlMs = config.keysTtlMs ?? 3_600_000;
-    const minRefreshIntervalMs = config.minRefreshIntervalMs ?? 30_000;
-    const fetchTimeoutMs = config.fetchTimeoutMs ?? 5_000;
+    const toleranceMs = yield* lifetime(
+      "CloudflareAccessConfig.clockTolerance",
+      "1 minute",
+      config.clockTolerance,
+      { allowZero: true },
+    );
+    const keysTtlMs = yield* lifetime("CloudflareAccessConfig.keysTtl", "1 hour", config.keysTtl);
+    const minRefreshIntervalMs = yield* lifetime(
+      "CloudflareAccessConfig.minRefreshInterval",
+      "30 seconds",
+      config.minRefreshInterval,
+      { allowZero: true },
+    );
+    const fetchTimeoutMs = yield* lifetime(
+      "CloudflareAccessConfig.fetchTimeout",
+      "5 seconds",
+      config.fetchTimeout,
+    );
 
     const outbound = yield* OutboundHttp.resolve();
     const fetchKeys = OutboundHttp.send(outbound.client, OutboundHttp.getJson(certsUrl), {
       ...outbound.limits,
-      timeoutMs: fetchTimeoutMs,
+      timeout: fetchTimeoutMs,
     }).pipe(
       Effect.mapError((cause) =>
         fail(

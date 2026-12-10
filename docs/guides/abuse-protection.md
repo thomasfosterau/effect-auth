@@ -44,8 +44,8 @@ const guardSignIn = (ip: string) =>
 // totpVerification 5 per 5 min. Or write your own:
 const strict: Auth.RateLimit.RateLimitConfig = {
   maxRequests: 10,
-  windowMs: 60 * 1000, // 1 minute
-  blockDurationMs: 5 * 60 * 1000, // then block for 5 minutes
+  window: "1 minute",
+  blockDuration: "5 minutes", // then block
 };
 
 // Five sign-ins from one address pass; the sixth is refused.
@@ -110,7 +110,7 @@ const { handler } = Http.make({
   trustedProxy: Auth.ClientIP.ClientIP.cloudflare,
   ipRateLimit: {
     rules: [
-      { path: "/oauth2/token", methods: ["POST"], maxRequests: 600, windowMs: 60_000 },
+      { path: "/oauth2/token", methods: ["POST"], maxRequests: 600, window: "1 minute" },
       ...Http.defaultEndpointRules,
     ],
   },
@@ -172,7 +172,7 @@ An attempt that names no account is **unkeyed**: an unknown or expired second-fa
 
 `AccountLockoutPlugin`, `CaptchaPlugin`, `RateLimitPlugin` and `IPRateLimitPlugin` guard it:
 
-- **`AccountLockoutPlugin`** counts every password and second-factor attempt per account (`authenticationSubject`: `user:<id>` for a resolved handle, so an account's email, username and phone share one count, else the handle itself, so an unknown handle locks like a known one) and locks after `maxAttempts` for `lockoutDurationMs`. It counts each attempt atomically before the credential is checked and acts on the count the store returns, so a burst of parallel attempts gets `maxAttempts` guesses, not one per request. The counts clear only when the user earns a session (`afterCreateSession`): never on a correct password that earned only a second-factor challenge, and never on an admin impersonation (`isImpersonationSession`). Second-factor redemptions have a per-user count of their own (`maxSecondFactorAttempts`, default 5) that runs across challenges, so fresh challenges buy no fresh guesses; only someone past the first factor can drive it. Anyone who knows a handle can lock the password methods for `lockoutDurationMs`: pair it with `IPRateLimitPlugin` or a captcha.
+- **`AccountLockoutPlugin`** counts every password and second-factor attempt per account (`authenticationSubject`: `user:<id>` for a resolved handle, so an account's email, username and phone share one count, else the handle itself, so an unknown handle locks like a known one) and locks after `maxAttempts` for `lockoutDuration`. It counts each attempt atomically before the credential is checked and acts on the count the store returns, so a burst of parallel attempts gets `maxAttempts` guesses, not one per request. The counts clear only when the user earns a session (`afterCreateSession`): never on a correct password that earned only a second-factor challenge, and never on an admin impersonation (`isImpersonationSession`). Second-factor redemptions have a per-user count of their own (`maxSecondFactorAttempts`, default 5) that runs across challenges, so fresh challenges buy no fresh guesses; only someone past the first factor can drive it. Anyone who knows a handle can lock the password methods for `lockoutDuration`: pair it with `IPRateLimitPlugin` or a captcha.
 - **Magic link and one-time codes are exempt from the lock** (`isPossessionMethod`): an email or phone OTP and a magic link are neither refused by it nor counted toward it, so a locked-out owner can still recover by proving they hold the address, and a session that proof earns clears the lock. The exemption opens no brute-force path: a code accepts `maxAttempts` wrong guesses, every guess draws from the address's token bucket below, which no resend refills, a magic-link token is 256 random bits and an unknown one is an unkeyed attempt the per-IP limit counts, and `RateLimitPlugin` and `IPRateLimitPlugin` count every attempt.
 - **Passkeys are exempt from the lock too**: a WebAuthn assertion is a signature nobody can guess, and a credential id is not secret, so counting passkey attempts would let anyone who holds one lock the account. Passkey verification still counts against `IPRateLimitPlugin` and `RateLimitPlugin`.
 - **`CaptchaPlugin`** with the `"signIn"` endpoint verifies the token on the two password methods; verifying a code or a link, a passkey and a second factor carry no token.
@@ -199,7 +199,9 @@ Every service built with the default `Hooks` (`Hooks.Default`) draws each guess 
 The default buckets live in the process, except under `Http.make`: when its `services` include a `RateLimiter` (which the per-endpoint IP limit already needs), every request's buckets go to that limiter's store, so all instances share them. Elsewhere, keep them in the `RateLimitStore` yourself:
 
 ```typescript
-const hooks = Auth.Hooks.layerRateLimited({ password: { capacity: 10, refillIntervalMs: 30_000 } });
+const hooks = Auth.Hooks.layerRateLimited({
+  password: { capacity: 10, refillInterval: "30 seconds" },
+});
 ```
 
 `Hooks.layer(throttle)` changes the in-process buckets, `false` for a kind turns it off, and `Hooks.Unthrottled` turns them all off. The per-IP rules stay a coarse outer bound; `AccountLockoutPlugin` is the stricter option, at the cost that anyone who knows a handle can lock the account.
@@ -212,7 +214,7 @@ There is no send backoff and no lockout (`backoff` is deprecated and ignored): k
 
 ### Per-recipient send caps
 
-The IP limit bounds what one client sends; the per-recipient cap bounds what one address or phone number receives from all of them, against email bombing and SMS toll fraud. `EmailOtpService.send`, `PhoneOtpService.send`, `MagicLinkService.send`, `PasswordResetService.requestPasswordReset`, `EmailVerificationService.resendVerification`, `AccountManagementService.requestEmailChange` (counted on the new address) and the `AuthLifecycleService` existing-account notice each allow 5 sends per recipient and purpose an hour by default, on top of the cooldowns. `recipientSendLimit: { max, windowMs }` on the service's config changes that, and `false` turns it off. A send past it fails with `RateLimitError` (`429` over HTTP). The cap counts a request whether or not the address has an account, so the refusal is the same for both; `POST /email-verifications` and the `AuthLifecycleService` resends answer a capped resend like any other, and a sign-up whose existing-account notice is capped is answered as any other with the notice unsent. The counts live in the `RateLimitStore`, which these services now need in their context (`./sql`, `layerKVSingleProcess` and `Testing.memoryStores` provide one; `layerKV` does not), keyed on the SHA-256 digest of the normalized address, never the address itself. Anyone can spend an address's cap, which holds its owner's sends back until the window ends: keep `max` above what one person needs in `windowMs`.
+The IP limit bounds what one client sends; the per-recipient cap bounds what one address or phone number receives from all of them, against email bombing and SMS toll fraud. `EmailOtpService.send`, `PhoneOtpService.send`, `MagicLinkService.send`, `PasswordResetService.requestPasswordReset`, `EmailVerificationService.resendVerification`, `AccountManagementService.requestEmailChange` (counted on the new address) and the `AuthLifecycleService` existing-account notice each allow 5 sends per recipient and purpose an hour by default, on top of the cooldowns. `recipientSendLimit: { max, window }` on the service's config changes that, and `false` turns it off. A send past it fails with `RateLimitError` (`429` over HTTP). The cap counts a request whether or not the address has an account, so the refusal is the same for both; `POST /email-verifications` and the `AuthLifecycleService` resends answer a capped resend like any other, and a sign-up whose existing-account notice is capped is answered as any other with the notice unsent. The counts live in the `RateLimitStore`, which these services now need in their context (`./sql`, `layerKVSingleProcess` and `Testing.memoryStores` provide one; `layerKV` does not), keyed on the SHA-256 digest of the normalized address, never the address itself. Anyone can spend an address's cap, which holds its owner's sends back until the window ends: keep `max` above what one person needs in `window`.
 
 ## Security notices
 

@@ -9,6 +9,7 @@
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -115,8 +116,8 @@ export class OtpSecondFactorStore extends Context.Service<
 export interface OtpSecondFactorConfig {
   /** OTP digit length. Default: 6. */
   readonly otpLength?: number;
-  /** Challenge lifetime in milliseconds. Default: 5 minutes. */
-  readonly expiresIn?: number;
+  /** Challenge lifetime (a number is milliseconds). Default `"5 minutes"`. */
+  readonly expiresIn?: Duration.Input;
   /** Max verification attempts before the challenge is invalidated. Default: 3. */
   readonly maxAttempts?: number;
   /**
@@ -220,7 +221,7 @@ export const make = (
     const otpLength = config.otpLength ?? 6;
     const expiresIn = yield* lifetime(
       "OtpSecondFactorConfig.expiresIn",
-      5 * 60 * 1000,
+      "5 minutes",
       config.expiresIn,
     );
     const maxAttempts = config.maxAttempts ?? 3;

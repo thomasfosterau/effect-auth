@@ -29,7 +29,7 @@ import type * as Types from "./Types.ts";
 import { UserStore } from "./UserStore.ts";
 import { isInGoodStanding } from "./UserStanding.ts";
 import { definedKeys } from "./DefinedKeys.ts";
-import { checkOptionalLifetime } from "./Lifetime.ts";
+import { optionalLifetime, optionalOffset } from "./Lifetime.ts";
 
 /**
  * API key error
@@ -196,8 +196,8 @@ export interface ApiKeyConfig {
   readonly defaultPrefix?: string;
   /** Number of random bytes in the secret portion, base64url-encoded (default: 32) */
   readonly keyLength?: number;
-  /** Default key lifetime in milliseconds; undefined = keys never expire */
-  readonly defaultExpiresIn?: number;
+  /** Default key lifetime (`"90 days"`, or a number of milliseconds); undefined = keys never expire */
+  readonly defaultExpiresIn?: Duration.Input;
   /** Maximum number of keys a single user may hold (default: 10) */
   readonly maxKeysPerUser?: number;
 }
@@ -209,8 +209,8 @@ export interface ApiKeyCreateOptions {
   readonly name?: string;
   /** Overrides the configured default prefix for this key */
   readonly prefix?: string;
-  /** Lifetime in milliseconds from now; overrides `defaultExpiresIn` */
-  readonly expiresIn?: number;
+  /** Lifetime from now (`"30 days"`, or a number of milliseconds); overrides `defaultExpiresIn` */
+  readonly expiresIn?: Duration.Input;
   readonly permissions?: Record<string, readonly string[]>;
   readonly metadata?: Types.JsonObject;
   /** Number of allowed uses; undefined = unlimited */
@@ -550,8 +550,10 @@ export const make = (
   Effect.gen(function* () {
     const defaultPrefix = config?.defaultPrefix ?? "ak_";
     const keyLength = config?.keyLength ?? 32;
-    yield* checkOptionalLifetime("ApiKeyConfig.defaultExpiresIn", config?.defaultExpiresIn);
-    const defaultExpiresIn = config?.defaultExpiresIn;
+    const defaultExpiresIn = yield* optionalLifetime(
+      "ApiKeyConfig.defaultExpiresIn",
+      config?.defaultExpiresIn,
+    );
     const maxKeysPerUser = config?.maxKeysPerUser ?? 10;
 
     const store = yield* ApiKeyStore;
@@ -669,7 +671,10 @@ export const make = (
         const key = `${prefix}${secret}`;
 
         const now = yield* Clock.currentTimeMillis;
-        const expiresIn = options?.expiresIn ?? defaultExpiresIn;
+        const expiresIn = Option.orElse(
+          yield* optionalOffset("ApiKeyCreateOptions.expiresIn", options?.expiresIn),
+          () => defaultExpiresIn,
+        );
 
         const hasRefill =
           options?.refillAmount !== undefined && options?.refillInterval !== undefined;
@@ -682,7 +687,7 @@ export const make = (
           keyHash: yield* hashKey(key),
           userId,
           enabled: true,
-          ...(expiresIn !== undefined && { expiresAt: now + expiresIn }),
+          ...(Option.isSome(expiresIn) && { expiresAt: now + expiresIn.value }),
           ...(options?.permissions !== undefined && { permissions: options.permissions }),
           metadata: options?.metadata ?? {},
           ...(options?.remaining !== undefined && { remaining: options.remaining }),
@@ -736,7 +741,10 @@ export const make = (
 
         if (apiKey.rateLimit) {
           const limited = yield* rateLimiter
-            .consumeToken(`api-key:${apiKey.id}`, apiKey.rateLimit satisfies RateLimitConfig)
+            .consumeToken(`api-key:${apiKey.id}`, {
+              maxRequests: apiKey.rateLimit.maxRequests,
+              window: apiKey.rateLimit.windowMs,
+            } satisfies RateLimitConfig)
             .pipe(
               Effect.as(Option.none<Errors.RateLimitError>()),
               Effect.catchTag("RateLimitError", (e) => Effect.succeedSome(e)),

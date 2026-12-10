@@ -37,7 +37,7 @@ const base = Layer.mergeAll(
 ).pipe(Layer.provideMerge(stores));
 const sessionsAndUsers = Layer.mergeAll(
   Auth.SessionService.SessionService.layer({
-    sessionExpiresIn: { activePeriod: 30 * 864e5, idlePeriod: 14 * 864e5 },
+    sessionExpiresIn: { activePeriod: "30 days", idlePeriod: "14 days" },
   }),
   Auth.User.UserService.layer(),
 ).pipe(Layer.provideMerge(base));

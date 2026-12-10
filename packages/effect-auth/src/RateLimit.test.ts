@@ -76,7 +76,7 @@ const refusal = (layer: Layer.Layer<RateLimitStore>, key: string, config: RateLi
     ),
   );
 
-const config = { maxRequests: 2, windowMs: 60_000 };
+const config = { maxRequests: 2, window: 60_000 };
 // Far in the future (2100-01-01), so the window is still open.
 const OPEN_UNTIL = 4_102_444_800_000;
 
@@ -128,7 +128,7 @@ describe("RateLimiter.checkLimit", () => {
 
   it("blocks a key at its limit when a block duration is configured", async () => {
     const { layer, stored } = makeStore({ key: "full", count: 2, resetAt: OPEN_UNTIL });
-    const error = await refusal(layer, "full", { ...config, blockDurationMs: 60_000 });
+    const error = await refusal(layer, "full", { ...config, blockDuration: 60_000 });
     expect(error).toBeInstanceOf(RateLimitError);
     expect(Option.getOrUndefined(MutableHashMap.get(stored, "full"))?.blockedUntil).toBeGreaterThan(
       0,
@@ -152,7 +152,7 @@ describe("RateLimiter.consumeToken", () => {
 
   it("allows only the limit when requests arrive concurrently", async () => {
     const { layer, stored } = makeStore();
-    const limit = { maxRequests: 5, windowMs: 60_000 };
+    const limit = { maxRequests: 5, window: 60_000 };
     const results = await Effect.runPromise(
       Effect.forEach(
         Array.from({ length: 50 }),
@@ -181,7 +181,7 @@ describe("RateLimiter.consumeToken", () => {
   it("blocks a key that goes over its limit when a block duration is configured", async () => {
     const { layer, stored } = makeStore({ key: "full", count: 2, resetAt: OPEN_UNTIL });
     const error = await Effect.runPromise(
-      Effect.flip(consume(layer, "full", { ...config, blockDurationMs: 60_000 })),
+      Effect.flip(consume(layer, "full", { ...config, blockDuration: 60_000 })),
     );
     expect(error).toBeInstanceOf(RateLimitError);
     expect(Option.getOrUndefined(MutableHashMap.get(stored, "full"))?.blockedUntil).toBeGreaterThan(
@@ -194,9 +194,9 @@ describe("RateLimiter.consumeToken", () => {
     const error = await Effect.runPromise(
       Effect.gen(function* () {
         yield* TestClock.setTime(1_000_000);
-        yield* consume(layer, "timed", { maxRequests: 1, windowMs: 60_000 });
+        yield* consume(layer, "timed", { maxRequests: 1, window: 60_000 });
         yield* TestClock.adjust("15 seconds");
-        return yield* Effect.flip(consume(layer, "timed", { maxRequests: 1, windowMs: 60_000 }));
+        return yield* Effect.flip(consume(layer, "timed", { maxRequests: 1, window: 60_000 }));
       }).pipe(Effect.provide(TestClock.layer())),
     );
     expect(error).toBeInstanceOf(RateLimitError);

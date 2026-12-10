@@ -13,13 +13,30 @@ import { RateLimitError, type AuthError } from "./Errors.ts";
 import * as Obs from "./Observability.ts";
 
 /**
- * Rate limit configuration
+ * Rate limit configuration: at most `maxRequests` in a fixed `window`, then,
+ * when `blockDuration` is set, a block that long. A number is milliseconds,
+ * as `Duration.Input` reads it (`"15 minutes"` says the same as `900_000`).
  */
 export interface RateLimitConfig {
   readonly maxRequests: number;
-  readonly windowMs: number;
-  readonly blockDurationMs?: number;
+  readonly window: Duration.Input;
+  readonly blockDuration?: Duration.Input;
 }
+
+/**
+ * `config.window` in milliseconds.
+ *
+ * @since 0.13.0
+ */
+export const windowMillis = (config: RateLimitConfig): number => Duration.toMillis(config.window);
+
+/**
+ * `config.blockDuration` in milliseconds, `0` when there is none.
+ *
+ * @since 0.13.0
+ */
+export const blockMillis = (config: RateLimitConfig): number =>
+  config.blockDuration === undefined ? 0 : Duration.toMillis(config.blockDuration);
 
 /**
  * Rate limit entry
@@ -32,7 +49,8 @@ export interface RateLimitEntry {
 }
 
 /**
- * A token bucket: `capacity` tokens, one added every `refillIntervalMs`
+ * A token bucket: `capacity` tokens, one added every `refillInterval` (a
+ * number is milliseconds)
  * until it is full again. Each attempt takes one; an attempt that finds none
  * is refused, and nothing piles up for later. Unlike a fixed window with a
  * block, a caller who keeps trying gets one attempt per interval, never a
@@ -42,8 +60,16 @@ export interface RateLimitEntry {
  */
 export interface TokenBucketConfig {
   readonly capacity: number;
-  readonly refillIntervalMs: number;
+  readonly refillInterval: Duration.Input;
 }
+
+/**
+ * `config.refillInterval` in milliseconds, as a {@link RateLimitStore} reads it.
+ *
+ * @since 0.13.0
+ */
+export const refillIntervalMillis = (config: TokenBucketConfig): number =>
+  Duration.toMillis(config.refillInterval);
 
 /**
  * A bucket as stored: its tokens as of `refilledAt` (epoch milliseconds),
@@ -81,7 +107,8 @@ export const takeFromBucket = (
   config: TokenBucketConfig,
   now: number,
 ): TokenTake => {
-  const { capacity, refillIntervalMs } = config;
+  const { capacity } = config;
+  const refillIntervalMs = refillIntervalMillis(config);
   const current = Option.getOrElse(bucket, () => ({ tokens: capacity, refilledAt: now }));
   const refills = Math.max(0, Math.floor((now - current.refilledAt) / refillIntervalMs));
   const available = Math.min(capacity, current.tokens + refills);
@@ -98,7 +125,7 @@ export const takeFromBucket = (
  * @since 0.13.0
  */
 export const bucketFullAt = (state: TokenBucketState, config: TokenBucketConfig): number =>
-  state.refilledAt + Math.max(0, config.capacity - state.tokens) * config.refillIntervalMs;
+  state.refilledAt + Math.max(0, config.capacity - state.tokens) * refillIntervalMillis(config);
 
 /**
  * Rate limiting implementation
@@ -258,12 +285,13 @@ export const make: Effect.Effect<typeof RateLimiter.Service, never, RateLimitSto
         // Check if limit exceeded
         if (entry.count >= config.maxRequests) {
           // Block if configured
-          if (config.blockDurationMs) {
+          const blockMs = blockMillis(config);
+          if (blockMs > 0) {
             const blockedEntry: RateLimitEntry = {
               ...entry,
-              blockedUntil: now + config.blockDurationMs,
+              blockedUntil: now + blockMs,
             };
-            yield* store.set(key, blockedEntry, Math.ceil(config.blockDurationMs / 1000));
+            yield* store.set(key, blockedEntry, Math.ceil(blockMs / 1000));
           }
 
           return yield* new RateLimitError({
@@ -296,24 +324,26 @@ export const make: Effect.Effect<typeof RateLimiter.Service, never, RateLimitSto
         // increment is the one step a concurrent request cannot interleave
         // with. The store starts a new window when there is none or
         // the current one has expired.
-        const count = yield* store.increment(key, Math.ceil(config.windowMs / 1000));
+        const windowMs = windowMillis(config);
+        const count = yield* store.increment(key, Math.ceil(windowMs / 1000));
         if (count <= config.maxRequests) return yield* Effect.void;
 
         const current = yield* store.get(key);
         const resetAt = Option.match(current, {
-          onNone: () => now + config.windowMs,
+          onNone: () => now + windowMs,
           onSome: (entry) => entry.resetAt,
         });
 
         // Apply block if configured
-        if (config.blockDurationMs) {
+        const blockMs = blockMillis(config);
+        if (blockMs > 0) {
           const blockedEntry: RateLimitEntry = {
             key,
             count,
             resetAt,
-            blockedUntil: now + config.blockDurationMs,
+            blockedUntil: now + blockMs,
           };
-          yield* store.set(key, blockedEntry, Math.ceil(config.blockDurationMs / 1000));
+          yield* store.set(key, blockedEntry, Math.ceil(blockMs / 1000));
         }
 
         return yield* new RateLimitError({
@@ -351,7 +381,7 @@ export const make: Effect.Effect<typeof RateLimiter.Service, never, RateLimitSto
               new RateLimitError({
                 message: RATE_LIMIT_EXCEEDED_MESSAGE,
                 key,
-                retryAfter: retryAfter(take.state.refilledAt + config.refillIntervalMs, now),
+                retryAfter: retryAfter(take.state.refilledAt + refillIntervalMillis(config), now),
               }),
             );
       }).pipe(recordRateLimitHit(key)),
@@ -367,8 +397,8 @@ export const RateLimitPresets = {
    */
   login: {
     maxRequests: 5,
-    windowMs: 15 * 60 * 1000,
-    blockDurationMs: 30 * 60 * 1000,
+    window: "15 minutes",
+    blockDuration: "30 minutes",
   } satisfies RateLimitConfig,
 
   /**
@@ -376,8 +406,8 @@ export const RateLimitPresets = {
    */
   passwordReset: {
     maxRequests: 3,
-    windowMs: 60 * 60 * 1000,
-    blockDurationMs: 2 * 60 * 60 * 1000,
+    window: "1 hour",
+    blockDuration: "2 hours",
   } satisfies RateLimitConfig,
 
   /**
@@ -385,8 +415,8 @@ export const RateLimitPresets = {
    */
   emailVerification: {
     maxRequests: 3,
-    windowMs: 10 * 60 * 1000,
-    blockDurationMs: 30 * 60 * 1000,
+    window: "10 minutes",
+    blockDuration: "30 minutes",
   } satisfies RateLimitConfig,
 
   /**
@@ -394,8 +424,8 @@ export const RateLimitPresets = {
    */
   registration: {
     maxRequests: 3,
-    windowMs: 60 * 60 * 1000,
-    blockDurationMs: 24 * 60 * 60 * 1000,
+    window: "1 hour",
+    blockDuration: "24 hours",
   } satisfies RateLimitConfig,
 
   /**
@@ -403,8 +433,8 @@ export const RateLimitPresets = {
    */
   oauth: {
     maxRequests: 10,
-    windowMs: 5 * 60 * 1000,
-    blockDurationMs: 15 * 60 * 1000,
+    window: "5 minutes",
+    blockDuration: "15 minutes",
   } satisfies RateLimitConfig,
 
   /**
@@ -412,7 +442,7 @@ export const RateLimitPresets = {
    */
   totpVerification: {
     maxRequests: 5,
-    windowMs: 5 * 60 * 1000,
-    blockDurationMs: 30 * 60 * 1000,
+    window: "5 minutes",
+    blockDuration: "30 minutes",
   } satisfies RateLimitConfig,
 } as const;

@@ -999,7 +999,7 @@ describe("SsoService — SAML", () => {
     const fx = makeSamlFixture();
     const skew = 3 * 60 * 1000;
     const sso = await runPromiseHttp(
-      Sso.make({ samlClockSkewMs: skew }).pipe(Effect.provide(fx.layer)),
+      Sso.make({ samlClockSkew: skew }).pipe(Effect.provide(fx.layer)),
     );
 
     // `NotOnOrAfter` has just passed, but within the skew the verifier still

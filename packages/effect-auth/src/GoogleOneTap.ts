@@ -9,6 +9,7 @@
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -94,11 +95,11 @@ export interface GoogleOneTapConfig {
   /** Override the accepted issuers (tests). Default {@link GOOGLE_ISSUERS}. */
   readonly issuers?: readonly string[];
   /**
-   * How long a generated nonce is valid, in milliseconds. Default 600 000 ms
-   * (10 minutes) — long enough for a slow user, short enough to limit the
+   * How long a generated nonce is valid (a number is milliseconds). Default
+   * `"10 minutes"` — long enough for a slow user, short enough to limit the
    * replay window.
    */
-  readonly nonceTtlMs?: number;
+  readonly nonceTtl?: Duration.Input;
 }
 
 /** Result of a completed One Tap sign-in. */
@@ -175,7 +176,11 @@ export const make = (
     const outbound = yield* OutboundHttp.resolve();
     const jwksEndpoint = config.jwksEndpoint ?? GOOGLE_JWKS_ENDPOINT;
     const issuers = config.issuers ?? GOOGLE_ISSUERS;
-    const nonceTtlMs = yield* lifetime("GoogleOneTapConfig.nonceTtlMs", 600_000, config.nonceTtlMs);
+    const nonceTtlMs = yield* lifetime(
+      "GoogleOneTapConfig.nonceTtl",
+      "10 minutes",
+      config.nonceTtl,
+    );
 
     const nonceStore = yield* GoogleOneTapNonceStore;
     const userStore = yield* OAuthUserStore;

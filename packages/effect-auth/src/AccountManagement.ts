@@ -8,6 +8,7 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
 import * as DateTime from "effect/DateTime";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { guardCurrentSession } from "./Impersonation.ts";
@@ -63,10 +64,10 @@ export class AccountTokenError extends Schema.TaggedError<
  * Configuration for {@link AccountManagementService}.
  */
 export interface AccountManagementConfig {
-  /** Lifetime of a change-email token in ms. Default 1 hour. */
-  readonly changeEmailExpiresIn?: number;
-  /** Lifetime of a delete-account token in ms. Default 1 hour. */
-  readonly deleteAccountExpiresIn?: number;
+  /** Lifetime of a change-email token (a number is milliseconds). Default `"1 hour"`. */
+  readonly changeEmailExpiresIn?: Duration.Input;
+  /** Lifetime of a delete-account token (a number is milliseconds). Default `"1 hour"`. */
+  readonly deleteAccountExpiresIn?: Duration.Input;
   /**
    * Deliver the change-email confirmation token to the NEW address. Sent off
    * the response path (`DeliveryScheduler`), so whether the address is free
@@ -103,14 +104,14 @@ export interface AccountManagementConfig {
     readonly newEmail: string;
   }) => Effect.Effect<void, Errors.AuthError>;
   /**
-   * How recent a sign-in must be, in ms, to start an email change on an
-   * account that has no password (see
-   * {@link AccountManagementService.requestEmailChange}). Default 5 minutes.
+   * How recent a sign-in must be (a number is milliseconds) to start an email
+   * change on an account that has no password (see
+   * {@link AccountManagementService.requestEmailChange}). Default `"5 minutes"`.
    */
-  readonly reauthenticationMaxAge?: number;
+  readonly reauthenticationMaxAge?: Duration.Input;
   /**
    * The per-recipient send cap on change requests: at most `max` for one new
-   * address within `windowMs`, counted through the `RateLimitStore` before
+   * address within `window`, counted through the `RateLimitStore` before
    * the address is looked up, so a taken address is capped exactly as a free
    * one. Default 5 an hour; `false` turns it off. A request past it fails
    * with `RateLimitError`.
@@ -318,18 +319,18 @@ const make = (
   Effect.gen(function* () {
     const changeEmailExpiresIn = yield* lifetime(
       "AccountManagementConfig.changeEmailExpiresIn",
-      60 * 60 * 1000,
+      "1 hour",
       config.changeEmailExpiresIn,
     );
     const deleteAccountExpiresIn = yield* lifetime(
       "AccountManagementConfig.deleteAccountExpiresIn",
-      60 * 60 * 1000,
+      "1 hour",
       config.deleteAccountExpiresIn,
     );
     const revokeSessionsOnEmailChange = config.revokeSessionsOnEmailChange ?? true;
     const reauthenticationMaxAge = yield* lifetime(
       "AccountManagementConfig.reauthenticationMaxAge",
-      5 * 60 * 1000,
+      "5 minutes",
       config.reauthenticationMaxAge,
     );
 
