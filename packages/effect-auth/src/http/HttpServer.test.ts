@@ -210,6 +210,8 @@ const makeFixture = (
       readonly disableSignUp: boolean;
       readonly resendCooldown?: number | undefined;
     };
+    /** The email and phone OTP services' `requesterBinding`. Default off. */
+    readonly otpRequesterBinding?: boolean;
     /** The `EmailVerificationService` `resendCooldown`. Default the service's 60 s. */
     readonly verificationResendCooldown?: number;
     /** Replaces the `EmailVerificationService` send, which records the token by default. */
@@ -246,6 +248,10 @@ const makeFixture = (
             resendCooldown: options.passwordless.resendCooldown,
           }),
         };
+  const codeBinding =
+    options.otpRequesterBinding === undefined
+      ? {}
+      : { requesterBinding: options.otpRequesterBinding };
   // --- shared in-memory state -----------------------------------------------
   const usersById = MutableHashMap.empty<string, Types.User>();
   const identifierRecords = MutableHashMap.empty<string, Identifier>();
@@ -721,6 +727,7 @@ const makeFixture = (
     }).pipe(Layer.provide(featureBase)),
     PhoneOtpService.layer({
       ...passwordless,
+      ...codeBinding,
       sendOtp: (phoneNumber, otp, purpose) =>
         Effect.sync(() => void sentPhoneOtps.push({ phoneNumber, otp, purpose })),
     }).pipe(Layer.provide(featureBase)),
@@ -739,6 +746,7 @@ const makeFixture = (
     }).pipe(Layer.provide(featureBase)),
     EmailOtpService.layer({
       ...passwordless,
+      ...codeBinding,
       sendVerificationOtp: (email, otp, purpose) =>
         Effect.sync(() => void sentOtps.push({ email, otp, purpose })),
     }).pipe(Layer.provide(featureBase)),
@@ -2653,6 +2661,39 @@ describe("email OTP", () => {
 
     const sid = sessionIdFromSetCookie(res.headers.get("set-cookie"));
     expect((await handler(getRequest(CURRENT_SESSION, asCookie(sid)))).status).toBe(200);
+  });
+
+  it("binds a sign-in code to the browser that asked for it under requesterBinding", async () => {
+    const fixture = makeFixture({ otpRequesterBinding: true });
+    const handler = handlerFor(fixture, { features: true });
+
+    const send = await handler(
+      authRequest("send-email-otp", { email: "bound@example.com", purpose: "sign-in" }),
+    );
+    expect(send.status).toBe(202);
+    const setCookie = send.headers.get("set-cookie") ?? "";
+    expect(setCookie).toMatch(/^conduit_session_otp_email=[^;]+;/);
+    expect(setCookie).toContain("HttpOnly");
+    expect(send.headers.get("cache-control")).toContain("no-store");
+    const attempt = setCookie.split(";")[0] ?? "";
+
+    const otp = Arr.getUnsafe(fixture.sentOtps, 0).otp;
+    const elsewhere = await handler(authRequest("email-otp", { email: "bound@example.com", otp }));
+    expect(elsewhere.status).toBe(400);
+    const here = await handler(
+      authRequest("email-otp", { email: "bound@example.com", otp }, { cookie: attempt }),
+    );
+    expect(here.status).toBe(201);
+  });
+
+  it("sets no attempt cookie without requesterBinding", async () => {
+    const fixture = makeFixture();
+    const handler = handlerFor(fixture, { features: true });
+    const send = await handler(
+      authRequest("send-email-otp", { email: "plain@example.com", purpose: "sign-in" }),
+    );
+    expect(send.status).toBe(202);
+    expect(send.headers.get("set-cookie")).toBeNull();
   });
 
   it("rejects wrong OTP attempts with 400", async () => {

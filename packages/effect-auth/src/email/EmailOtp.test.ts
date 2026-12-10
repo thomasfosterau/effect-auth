@@ -271,6 +271,20 @@ const recordingSend = (email: string, otp: string, purpose: EmailOtpPurpose) =>
     sentOtps.push({ email, otp, purpose });
   });
 
+/** Run `body` against a fresh email OTP service with `config`. */
+const runOtp = <A, E>(
+  body: (service: typeof EmailOtp.EmailOtpService.Service) => Effect.Effect<A, E>,
+  config: Partial<EmailOtp.EmailOtpConfig> = {},
+) =>
+  makeTestContext().then((context) =>
+    Effect.runPromise(
+      Effect.provide(
+        Effect.flatMap(EmailOtp.make({ sendVerificationOtp: recordingSend, ...config }), body),
+        context,
+      ).pipe(Effect.provide(TestHooks)),
+    ),
+  );
+
 describe("EmailOtpService", () => {
   beforeEach(() => {
     MutableHashMap.clear(users);
@@ -284,7 +298,111 @@ describe("EmailOtpService", () => {
     createdWith.length = 0;
   });
 
-  it("should send a numeric OTP and store only its hash", async () => {
+  describe("code shape and requester binding", () => {
+    it("draws 8 base32 characters for sign-in and reset, 8 digits for verification", async () => {
+      addUser({
+        id: "known",
+        createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+        updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+        attributes: {},
+      });
+      addEmailIdentifier("known", "known@example.com", true);
+      await runOtp((service) =>
+        Effect.all(
+          [
+            service.send("a@example.com", "sign-in"),
+            service.send("known@example.com", "forget-password"),
+            service.send("c@example.com", "email-verification"),
+          ],
+          { concurrency: 1 },
+        ),
+      );
+      expect(sentOtps.map((sent) => sent.otp)).toEqual([
+        expect.stringMatching(/^[A-HJ-NP-Z2-9]{8}$/),
+        expect.stringMatching(/^[A-HJ-NP-Z2-9]{8}$/),
+        expect.stringMatching(/^\d{8}$/),
+      ]);
+    });
+
+    it("redeems a code typed in lower case with a hyphen", async () => {
+      const result = await runOtp((service) =>
+        Effect.gen(function* () {
+          yield* service.send("typed@example.com", "sign-in");
+          const otp = recorded(sentOtps).otp.toLowerCase();
+          return yield* service.check(
+            "typed@example.com",
+            `${otp.slice(0, 4)}-${otp.slice(4)}`,
+            "sign-in",
+          );
+        }),
+      );
+      expect(result.verified).toBe(true);
+    });
+
+    it("answers no attempt id unless binding is on", async () => {
+      const sent = await runOtp((service) => service.send("unbound@example.com", "sign-in"));
+      expect(Option.isNone(sent.attemptId)).toBe(true);
+    });
+
+    it("redeems a bound code only beside its attempt id", async () => {
+      const outcome = await runOtp(
+        (service) =>
+          Effect.gen(function* () {
+            const sent = yield* service.send("bound@example.com", "sign-in");
+            assert(Option.isSome(sent.attemptId), "a bound code answers its attempt id");
+            const otp = recorded(sentOtps).otp;
+            const bare = yield* Effect.result(service.check("bound@example.com", otp, "sign-in"));
+            const other = yield* Effect.result(
+              service.check("bound@example.com", otp, "sign-in", { attemptId: "another" }),
+            );
+            const beside = yield* service.check("bound@example.com", otp, "sign-in", {
+              attemptId: sent.attemptId.value,
+            });
+            return { bare, other, beside };
+          }),
+        { requesterBinding: true },
+      );
+      expect(Result.isFailure(outcome.bare)).toBe(true);
+      expect(Result.isFailure(outcome.other)).toBe(true);
+      expect(outcome.beside.verified).toBe(true);
+    });
+
+    it("answers an attempt id for an address with no account, as for one with", async () => {
+      addUser({
+        id: "known",
+        createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+        updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+        attributes: {},
+      });
+      addEmailIdentifier("known", "known@example.com", true);
+      const [known, unknown] = await runOtp(
+        (service) =>
+          Effect.all(
+            [
+              service.send("known@example.com", "forget-password"),
+              service.send("nobody@example.com", "forget-password"),
+            ],
+            { concurrency: 1 },
+          ),
+        { requesterBinding: true },
+      );
+      expect(Option.isSome(known.attemptId)).toBe(true);
+      expect(Option.isSome(unknown.attemptId)).toBe(true);
+      expect(sentOtps.map((sent) => sent.email)).toEqual(["known@example.com"]);
+    });
+
+    it("does not bind an email-verification code", async () => {
+      const sent = await runOtp(
+        (service) => service.send("verify@example.com", "email-verification"),
+        {
+          requesterBinding: true,
+        },
+      );
+      expect(Option.isNone(sent.attemptId)).toBe(true);
+    });
+  });
+
+  it("should send a sign-in code and store only its hash", async () => {
     const testContext = await makeTestContext();
 
     await Effect.runPromise(
@@ -301,7 +419,7 @@ describe("EmailOtpService", () => {
     const sent = recorded(sentOtps);
     expect(sent.email).toBe("new@example.com");
     expect(sent.purpose).toBe("sign-in");
-    expect(sent.otp).toMatch(/^\d{6}$/);
+    expect(sent.otp).toMatch(/^[A-HJ-NP-Z2-9]{8}$/);
 
     const record = Option.getOrUndefined(MutableHashMap.get(otpRecords, "new@example.com:sign-in"));
     expect(record).toBeDefined();
@@ -317,7 +435,7 @@ describe("EmailOtpService", () => {
       Effect.provide(
         Effect.gen(function* () {
           const service = yield* EmailOtp.make({
-            otpLength: 8,
+            otpLength: 10,
             resendCooldown: 0,
             sendVerificationOtp: recordingSend,
           });
@@ -329,7 +447,7 @@ describe("EmailOtpService", () => {
     );
 
     expect(sentOtps.length).toBe(2);
-    expect(sentOtps[0]?.otp).toMatch(/^\d{8}$/);
+    expect(sentOtps[0]?.otp).toMatch(/^[A-HJ-NP-Z2-9]{10}$/);
     // One active OTP per email + purpose: only the latest hash remains.
     expect(MutableHashMap.size(otpRecords)).toBe(1);
     expect(
@@ -1163,6 +1281,7 @@ describe("EmailOtpService", () => {
           Effect.gen(function* () {
             const service = yield* EmailOtp.make({
               otpLength,
+              alphabet: "digits",
               disableSignUp,
               resendCooldown: 60_000,
               sendVerificationOtp: recordingSend,

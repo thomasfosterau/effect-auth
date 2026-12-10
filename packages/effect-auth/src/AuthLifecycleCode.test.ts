@@ -88,7 +88,7 @@ describe('AuthLifecycleService with verification: "code"', () => {
     expect(outcome.signedUp.needsEmailVerification).toBe(true);
     expect(outcome.signedUp.session).toBeUndefined();
     expect(sent).toHaveLength(1);
-    expect(sent[0]?.code).toMatch(/^\d{6}$/);
+    expect(sent[0]?.code).toMatch(/^\d{8}$/);
     expect(outcome.verified.user.id).toBe(outcome.signedUp.user.id);
     expect(outcome.verified.session).toBeDefined();
     expect(outcome.isVerified).toBe(true);

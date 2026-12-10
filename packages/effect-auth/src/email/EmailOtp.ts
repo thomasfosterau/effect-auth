@@ -1,7 +1,7 @@
 /**
  * Email OTP sign-in and verification for effect-auth.
  *
- * Implements one-time numeric codes delivered by email (better-auth
+ * Implements one-time codes delivered by email (better-auth
  * "email OTP" parity) for three purposes: sign-in, email verification, and
  * password reset. Only a peppered hash of the code is stored; codes are
  * single-use, expire, and are attempt-limited. Comparison is constant-time.
@@ -178,7 +178,28 @@ export class EmailOtpUserStore extends Context.Service<
  * Email OTP service configuration
  */
 export interface EmailOtpConfig {
-  readonly otpLength?: number; // Default: 6 digits
+  /**
+   * Characters in a code. Default 8: from the base32 alphabet that is 40
+   * bits, the floor for a code that signs someone in or resets a password;
+   * 8 digits are about 27.
+   */
+  readonly otpLength?: number;
+  /**
+   * What codes are drawn from, for every purpose. Unset, `"sign-in"` and
+   * `"forget-password"` codes are `"base32"` (`A`-`Z` and `2`-`9` without
+   * `I`, `O`, `0` and `1`) and `"email-verification"` codes `"digits"`.
+   * Verification ignores case, spaces and hyphens.
+   */
+  readonly alphabet?: OtpCode.CodeAlphabet;
+  /**
+   * Bind each `"sign-in"` and `"forget-password"` code to the request that
+   * asked for it. Off by default. When on, `send` answers an `attemptId`
+   * (the HTTP tier keeps it in an `HttpOnly` cookie) and the code redeems
+   * only beside it (`signIn`'s and `check`'s `attemptId`), so an address
+   * and a code that leaked from the mailbox alone sign no one in. A code
+   * checked without its attempt id counts as a wrong code.
+   */
+  readonly requesterBinding?: boolean;
   readonly expiresIn?: number; // Default: 5 minutes
   /**
    * Wrong codes one OTP accepts before it is deleted. Default 3. A resend
@@ -236,6 +257,25 @@ export interface EmailOtpConfig {
  */
 export interface EmailOtpSignInOptions {
   readonly sessionAttributes?: Types.Attributes;
+  /** The attempt id `send` answered, for a code bound to its requester. */
+  readonly attemptId?: string;
+}
+
+/** Options for {@link EmailOtpService} `check`. */
+export interface EmailOtpCheckOptions {
+  /** The attempt id `send` answered, for a code bound to its requester. */
+  readonly attemptId?: string;
+}
+
+/**
+ * What a successful `send` answers: the attempt id the code is bound to, under
+ * {@link EmailOtpConfig.requesterBinding} for `"sign-in"` and
+ * `"forget-password"`, else `None`. It is answered alike whether or not the
+ * address has an account. Hand it back to `signIn` or `check`; never show it
+ * beside the code.
+ */
+export interface EmailOtpSent {
+  readonly attemptId: Option.Option<string>;
 }
 
 /**
@@ -295,7 +335,7 @@ export class EmailOtpService extends Context.Service<
       purpose: EmailOtpPurpose,
       options?: SendCodeOptions,
     ) => Effect.Effect<
-      void,
+      EmailOtpSent,
       | Errors.AuthError
       | EmailOtpError
       | Errors.ResendTooSoonError
@@ -345,6 +385,7 @@ export class EmailOtpService extends Context.Service<
       email: string,
       otp: string,
       purpose: EmailOtpPurpose,
+      options?: EmailOtpCheckOptions,
     ) => Effect.Effect<
       EmailOtpCheckResult,
       EmailOtpError | Errors.InvalidInputError | Errors.AuthError | HookError
@@ -359,13 +400,18 @@ export class EmailOtpService extends Context.Service<
 }
 
 /**
- * Generate a numeric OTP with crypto-secure randomness (one unbiased
- * `intBetween` draw per digit — no modulo bias).
+ * Generate a code with crypto-secure randomness: one unbiased `intBetween`
+ * draw per character from `alphabet` (default `"digits"`), so no modulo bias.
  */
 export const generateOtp: (
   crypto: typeof SecureRandom.SecureRandom.Service,
   length: number,
+  alphabet?: OtpCode.CodeAlphabet,
 ) => Effect.Effect<string> = OtpCode.generateOtp;
+
+/** Whether a code for `purpose` signs someone in or resets a password. */
+const grantsAccess = (purpose: EmailOtpPurpose): boolean =>
+  purpose === "sign-in" || purpose === "forget-password";
 
 /**
  * Create an email OTP service
@@ -422,6 +468,13 @@ export const make = (
 
     const rejectOtp = OtpCode.makeReject(hidesAccount, (message) => new EmailOtpError({ message }));
 
+    /** Whether a code for `purpose` is bound to its requester. */
+    const bound = (purpose: EmailOtpPurpose): boolean =>
+      codes.requesterBinding && grantsAccess(purpose);
+
+    const alphabetFor = (purpose: EmailOtpPurpose): OtpCode.CodeAlphabet =>
+      config.alphabet ?? (grantsAccess(purpose) ? "base32" : "digits");
+
     /**
      * Core verification: expiry, attempt limiting, constant-time hash
      * comparison, one-time-use consumption on success, and the failure
@@ -431,11 +484,14 @@ export const make = (
       email: string,
       otp: string,
       purpose: EmailOtpPurpose,
+      attemptId?: string,
     ): Effect.Effect<void, EmailOtpError | Errors.AuthError> =>
       OtpCode.verifyCode(store, {
         address: email,
         code: otp,
         purpose,
+        bound: bound(purpose),
+        ...(attemptId !== undefined && { attemptId }),
         maxAttempts: codes.maxAttempts,
         reject: rejectOtp,
         matches: codeMatches,
@@ -479,12 +535,15 @@ export const make = (
 
         // An address with no account gets a marker record that no code
         // redeems (see `issueCode`).
-        const { code: otp, record: fields } = yield* OtpCode.issueCode(
-          crypto,
-          hashCode,
-          codes,
+        const {
+          code: otp,
+          record: fields,
+          attemptId,
+        } = yield* OtpCode.issueCode(crypto, hashCode, codes, {
           deliver,
-        );
+          alphabet: alphabetFor(purpose),
+          bound: bound(purpose),
+        });
         const record: EmailOtpRecord = { email, purpose, ...fields };
 
         // One active OTP per email + purpose: replaces any outstanding one.
@@ -493,7 +552,7 @@ export const make = (
         // Where only a known address gets a code (sign-in with sign-up
         // disabled, forget-password), the send goes off the response path.
         // Elsewhere a failed send is the caller's to see.
-        return yield* deliverCode(detached, {
+        yield* deliverCode(detached, {
           deliver,
           hidesAccount: hidesAccount(purpose),
           purpose: `email-otp:${purpose}`,
@@ -502,6 +561,7 @@ export const make = (
           onFailure: (error) =>
             new EmailOtpError({ message: `Failed to send OTP to ${email}`, cause: error }),
         });
+        return { attemptId } satisfies EmailOtpSent;
       }),
 
       signIn: Effect.fn("EmailOtpService.signIn")(function* (
@@ -526,7 +586,7 @@ export const make = (
           }),
         );
 
-        yield* verifyOtp(email, otp, "sign-in");
+        yield* verifyOtp(email, otp, "sign-in", options?.attemptId);
 
         if (Option.isNone(found) && disableSignUp) {
           return yield* new EmailOtpError({ message: "Sign-up is disabled" });
@@ -557,6 +617,7 @@ export const make = (
         rawEmail: string,
         otp: string,
         purpose: EmailOtpPurpose,
+        options?: EmailOtpCheckOptions,
       ) {
         const email = yield* parseEmail(rawEmail, emailPolicy);
 
@@ -571,7 +632,7 @@ export const make = (
           }),
         );
 
-        yield* verifyOtp(email, otp, purpose);
+        yield* verifyOtp(email, otp, purpose, options?.attemptId);
 
         return {
           email,

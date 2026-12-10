@@ -174,7 +174,22 @@ export class PhoneOtpUserStore extends Context.Service<
  * Configuration for {@link PhoneOtpService}.
  */
 export interface PhoneOtpConfig {
-  readonly otpLength?: number; // Default: 6 digits
+  /** Characters in a code. Default 8. */
+  readonly otpLength?: number;
+  /**
+   * What codes are drawn from. Default `"digits"`, which a phone's one-time
+   * code autofill reads; `"base32"` gives 40 bits in 8 characters.
+   * Verification ignores case, spaces and hyphens.
+   */
+  readonly alphabet?: OtpCode.CodeAlphabet;
+  /**
+   * Bind each `sign-in` code to the request that asked for it. Off by
+   * default. When on, `send` answers an `attemptId` (the HTTP tier keeps it
+   * in an `HttpOnly` cookie) and the code redeems only beside it (`signIn`'s
+   * `attemptId`), so a number and an intercepted code alone sign no one in.
+   * A code checked without its attempt id counts as a wrong code.
+   */
+  readonly requesterBinding?: boolean;
   readonly expiresIn?: number; // Default: 5 minutes
   /**
    * Wrong codes one OTP accepts before it is deleted. Default 3. A resend
@@ -240,6 +255,17 @@ export interface PhoneOtpConfig {
 /** Options for {@link PhoneOtpService.signIn}. */
 export interface PhoneOtpSignInOptions {
   readonly sessionAttributes?: Types.Attributes;
+  /** The attempt id `send` answered, for a code bound to its requester. */
+  readonly attemptId?: string;
+}
+
+/**
+ * What a successful `send` answers: the attempt id the code is bound to,
+ * under {@link PhoneOtpConfig.requesterBinding} for `sign-in`, else `None`.
+ * It is answered alike whether or not the number has an account.
+ */
+export interface PhoneOtpSent {
+  readonly attemptId: Option.Option<string>;
 }
 
 /** The user and session issued by a phone OTP sign-in. */
@@ -282,7 +308,7 @@ export class PhoneOtpService extends Context.Service<
       purpose: PhoneOtpPurpose,
       options?: SendCodeOptions,
     ) => Effect.Effect<
-      void,
+      PhoneOtpSent,
       | PhoneOtpError
       | Errors.AuthError
       | Errors.InvalidInputError
@@ -414,15 +440,22 @@ export const make = (
 
     const rejectOtp = OtpCode.makeReject(hidesAccount, (message) => new PhoneOtpError({ message }));
 
+    /** Whether a code for `purpose` is bound to its requester. */
+    const bound = (purpose: PhoneOtpPurpose): boolean =>
+      codes.requesterBinding && purpose === "sign-in";
+
     const verifyOtp = (
       phoneNumber: string,
       otp: string,
       purpose: PhoneOtpPurpose,
+      attemptId?: string,
     ): Effect.Effect<void, PhoneOtpError | Errors.AuthError> =>
       OtpCode.verifyCode(store, {
         address: phoneNumber,
         code: otp,
         purpose,
+        bound: bound(purpose),
+        ...(attemptId !== undefined && { attemptId }),
         maxAttempts: codes.maxAttempts,
         reject: rejectOtp,
         matches: codeMatches,
@@ -436,7 +469,7 @@ export const make = (
       ) {
         const phoneNumber = yield* normalize(rawPhoneNumber);
         if (!phoneNumber) {
-          return yield* Effect.void;
+          return { attemptId: Option.none() } satisfies PhoneOtpSent;
         }
 
         // The send gate (captcha) runs before the number is looked
@@ -466,19 +499,22 @@ export const make = (
 
         // A number with no account gets a marker record that no code
         // redeems (see `issueCode`).
-        const { code: otp, record: fields } = yield* OtpCode.issueCode(
-          crypto,
-          hashCode,
-          codes,
+        const {
+          code: otp,
+          record: fields,
+          attemptId,
+        } = yield* OtpCode.issueCode(crypto, hashCode, codes, {
           deliver,
-        );
+          alphabet: config.alphabet ?? "digits",
+          bound: bound(purpose),
+        });
         const record: PhoneOtpRecord = { phoneNumber, purpose, ...fields };
 
         yield* store.upsert(record);
 
         // With sign-up disabled, only a known number gets a code, so its send
         // goes off the response path.
-        return yield* deliverCode(detached, {
+        yield* deliverCode(detached, {
           purpose: `phone-otp:${purpose}`,
           code: otp,
           send: (code) => config.sendOtp(phoneNumber, code, purpose),
@@ -487,6 +523,7 @@ export const make = (
           deliver,
           hidesAccount: hidesAccount(purpose),
         });
+        return { attemptId } satisfies PhoneOtpSent;
       }),
 
       signIn: Effect.fn("PhoneOtpService.signIn")(function* (
@@ -511,7 +548,7 @@ export const make = (
           }),
         );
 
-        yield* verifyOtp(phoneNumber, otp, "sign-in");
+        yield* verifyOtp(phoneNumber, otp, "sign-in", options?.attemptId);
 
         let user: Types.User;
         if (Option.isNone(owned)) {

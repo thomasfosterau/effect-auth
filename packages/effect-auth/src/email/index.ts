@@ -10,6 +10,8 @@ export {
   type EmailOtpSignInOptions,
   type EmailOtpAuthResult,
   type EmailOtpCheckResult,
+  type EmailOtpCheckOptions,
+  type EmailOtpSent,
   EmailOtpService,
   generateOtp,
 } from "./EmailOtp.ts";

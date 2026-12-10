@@ -396,7 +396,7 @@ export const make = (
         );
       }
       const send = Effect.flatMap(requireCodes, (service) =>
-        service.send(email, "email-verification"),
+        Effect.asVoid(service.send(email, "email-verification")),
       ).pipe(
         Effect.catchTags({
           EmailOtpError: asVerificationError,

@@ -508,6 +508,48 @@ const clearSsoStateCookie = (
     ssoStateCookieOptions(cfg, 0),
   ).pipe(Effect.orDie);
 
+/** The channels whose one-time codes can be bound to their requester. */
+type OtpAttemptChannel = "email" | "phone";
+
+/**
+ * The cookie holding the attempt id a bound one-time code redeems beside
+ * (`EmailOtpConfig.requesterBinding`, `PhoneOtpConfig.requesterBinding`):
+ * one per channel, so an email code and an SMS code in flight keep theirs.
+ */
+const otpAttemptCookieName = (cfg: ResolvedCookieConfig, channel: OtpAttemptChannel): string =>
+  `${cfg.name}_otp_${channel}`;
+
+/**
+ * Keep a bound code's attempt id in its `HttpOnly` cookie, for the browser
+ * session: the attempt id alone redeems nothing, so it needs no expiry of its
+ * own, and the code's record expires it.
+ */
+const setOtpAttemptCookie = (
+  cfg: ResolvedCookieConfig,
+  channel: OtpAttemptChannel,
+  attemptId: Option.Option<string>,
+): Effect.Effect<void, never, HttpServerRequest.HttpServerRequest> =>
+  Option.match(attemptId, {
+    onNone: () => Effect.void,
+    onSome: (id) =>
+      setResponseCookie(otpAttemptCookieName(cfg, channel), id, {
+        httpOnly: true,
+        sameSite: "lax",
+        secure: cfg.secure,
+        path: cfg.path,
+      }),
+  });
+
+/** The attempt id the request carries for `channel`'s code, if any. */
+const readOtpAttempt = (
+  request: HttpServerRequest.HttpServerRequest,
+  cfg: ResolvedCookieConfig,
+  channel: OtpAttemptChannel,
+): { readonly attemptId?: string } => {
+  const value = request.cookies[otpAttemptCookieName(cfg, channel)];
+  return value === undefined || value === "" ? {} : { attemptId: value };
+};
+
 const clearCookieOptions = (cfg: ResolvedCookieConfig) =>
   ({
     httpOnly: true,
@@ -2092,7 +2134,7 @@ export const sessionsGroupLayer = (config?: CookieConfig, multiSession?: MultiSe
       // Sign in: `201` with the session, or `202` when it awaits a second
       // factor or a verified address.
       .handle("create", ({ payload }) =>
-        signInWith(payload.data.attributes).pipe(
+        signInWith(payload.data.attributes, cfg).pipe(
           Effect.flatMap((outcome) => answerSignIn(outcome, cfg)),
           JsonApiErrors.mapHttpErrors,
         ),
@@ -2509,33 +2551,44 @@ const passwordless =
     method,
   });
 
-/** Sign in with a one-time code sent by email. */
-const signInWithEmailOtp = (credential: { readonly email: string; readonly otp: string }) =>
-  Effect.flatMap(resolveEmailOtp, ({ service }) =>
-    service.signIn(credential.email, credential.otp).pipe(
-      Effect.catchTags({
-        EmailOtpError: invalidCode,
-        InvalidInputError: badRequestFor,
-        AuthError: internalServerError,
-        ...hookFailures,
-      }),
-      Effect.map(passwordless("email-otp")),
-    ),
-  );
+/** Sign in with a one-time code sent by email, beside its attempt id when bound. */
+const signInWithEmailOtp =
+  (cfg: ResolvedCookieConfig) => (credential: { readonly email: string; readonly otp: string }) =>
+    Effect.flatMap(
+      Effect.zip(resolveEmailOtp, HttpServerRequest.HttpServerRequest),
+      ([{ service }, request]) =>
+        service
+          .signIn(credential.email, credential.otp, readOtpAttempt(request, cfg, "email"))
+          .pipe(
+            Effect.catchTags({
+              EmailOtpError: invalidCode,
+              InvalidInputError: badRequestFor,
+              AuthError: internalServerError,
+              ...hookFailures,
+            }),
+            Effect.map(passwordless("email-otp")),
+          ),
+    );
 
-/** Sign in with a one-time code sent by SMS. */
-const signInWithPhoneOtp = (credential: { readonly phoneNumber: string; readonly otp: string }) =>
-  Effect.flatMap(resolvePhoneOtp, ({ service }) =>
-    service.signIn(credential.phoneNumber, credential.otp).pipe(
-      Effect.catchTags({
-        PhoneOtpError: invalidCode,
-        InvalidInputError: badRequestFor,
-        AuthError: internalServerError,
-        ...hookFailures,
-      }),
-      Effect.map(passwordless("phone-otp")),
-    ),
-  );
+/** Sign in with a one-time code sent by SMS, beside its attempt id when bound. */
+const signInWithPhoneOtp =
+  (cfg: ResolvedCookieConfig) =>
+  (credential: { readonly phoneNumber: string; readonly otp: string }) =>
+    Effect.flatMap(
+      Effect.zip(resolvePhoneOtp, HttpServerRequest.HttpServerRequest),
+      ([{ service }, request]) =>
+        service
+          .signIn(credential.phoneNumber, credential.otp, readOtpAttempt(request, cfg, "phone"))
+          .pipe(
+            Effect.catchTags({
+              PhoneOtpError: invalidCode,
+              InvalidInputError: badRequestFor,
+              AuthError: internalServerError,
+              ...hookFailures,
+            }),
+            Effect.map(passwordless("phone-otp")),
+          ),
+    );
 
 /** Sign in with the token from a magic-link email. */
 const signInWithMagicLink = (credential: { readonly token: string }) =>
@@ -2609,13 +2662,16 @@ const signInWithPasskey = (credential: {
   );
 
 /** Sign in with the credential a `POST /sessions` carries. */
-const signInWith = ({ credential, rememberMe }: typeof SignInDocument.Type.data.attributes) =>
+const signInWith = (
+  { credential, rememberMe }: typeof SignInDocument.Type.data.attributes,
+  cfg: ResolvedCookieConfig,
+) =>
   Match.value(credential).pipe(
     Match.discriminatorsExhaustive("method")({
       password: (password) => signInWithPassword(definedKeys(password), rememberMe),
       username: (username) => signInWithUsername(definedKeys(username), rememberMe),
-      "email-otp": signInWithEmailOtp,
-      "phone-otp": signInWithPhoneOtp,
+      "email-otp": signInWithEmailOtp(cfg),
+      "phone-otp": signInWithPhoneOtp(cfg),
       "magic-link": signInWithMagicLink,
       anonymous: () => signInAnonymously(),
       "google-one-tap": signInWithGoogleOneTap,
@@ -2734,59 +2790,73 @@ export const secondFactorChallengesGroupLayer = (
 const resendTooSoon = (e: { readonly code: string; readonly message: string }) =>
   Effect.fail(new S.TooManyRequests({ message: e.message, code: e.code }));
 
-/** Layer implementing the `otp-challenges` group: send a code or a magic link. */
-export const otpChallengesGroupLayer = HttpApiBuilder.group(AuthApi, "otp-challenges", (handlers) =>
-  handlers.handle("create", ({ payload }) =>
-    Effect.gen(function* () {
-      // Anti-enumeration: each service succeeds silently for an unknown
-      // address or number; only a malformed one (400) and store and delivery
-      // failures (500) surface.
-      const challenge = payload.data.attributes;
-      // The send gate (`beforeSendCode`, the captcha).
-      const options = definedKeys({ captchaToken: challenge.captchaToken });
-      return yield* Match.value(challenge).pipe(
-        Match.discriminatorsExhaustive("channel")({
-          email: ({ email, purpose }) =>
-            Effect.flatMap(resolveEmailOtp, ({ service }) =>
-              service.send(email, purpose, options).pipe(
-                Effect.catchTags({
-                  AuthError: (e) => internalServerError(e),
-                  EmailOtpError: (e) => internalServerError(e),
-                  InvalidInputError: badRequestFor,
-                  ResendTooSoonError: resendTooSoon,
-                  ...hookFailures,
-                }),
+/**
+ * Layer implementing the `otp-challenges` group: send a code or a magic link.
+ * A code bound to its requester (`requesterBinding`) answers its attempt id in
+ * an `HttpOnly` cookie (`<name>_otp_email`, `<name>_otp_phone`), which
+ * `POST /sessions` and `POST /reauthentications` read back. Pass the same
+ * `config` as `sessionsGroupLayer`'s, so both name the same cookie.
+ */
+export const otpChallengesGroupLayer = (
+  config?: CookieConfig,
+  multiSession?: MultiSessionConfig,
+) => {
+  const cfg = resolveCookieConfig(config, multiSession);
+  return HttpApiBuilder.group(AuthApi, "otp-challenges", (handlers) =>
+    handlers.handle("create", ({ payload }) =>
+      Effect.gen(function* () {
+        // Anti-enumeration: each service succeeds silently for an unknown
+        // address or number; only a malformed one (400) and store and delivery
+        // failures (500) surface.
+        const challenge = payload.data.attributes;
+        // The send gate (`beforeSendCode`, the captcha).
+        const options = definedKeys({ captchaToken: challenge.captchaToken });
+        return yield* Match.value(challenge).pipe(
+          Match.discriminatorsExhaustive("channel")({
+            email: ({ email, purpose }) =>
+              Effect.flatMap(resolveEmailOtp, ({ service }) =>
+                service.send(email, purpose, options).pipe(
+                  Effect.flatMap(({ attemptId }) => setOtpAttemptCookie(cfg, "email", attemptId)),
+                  Effect.catchTags({
+                    AuthError: (e) => internalServerError(e),
+                    EmailOtpError: (e) => internalServerError(e),
+                    InvalidInputError: badRequestFor,
+                    ResendTooSoonError: resendTooSoon,
+                    ...hookFailures,
+                  }),
+                ),
               ),
-            ),
-          phone: ({ phoneNumber, purpose }) =>
-            Effect.flatMap(resolvePhoneOtp, ({ service }) =>
-              service.send(phoneNumber, purpose, options).pipe(
-                Effect.catchTags({
-                  PhoneOtpError: (e) => internalServerError(e),
-                  InvalidInputError: badRequestFor,
-                  AuthError: (e) => internalServerError(e),
-                  ResendTooSoonError: resendTooSoon,
-                  ...hookFailures,
-                }),
+            phone: ({ phoneNumber, purpose }) =>
+              Effect.flatMap(resolvePhoneOtp, ({ service }) =>
+                service.send(phoneNumber, purpose, options).pipe(
+                  Effect.flatMap(({ attemptId }) => setOtpAttemptCookie(cfg, "phone", attemptId)),
+                  Effect.catchTags({
+                    PhoneOtpError: (e) => internalServerError(e),
+                    InvalidInputError: badRequestFor,
+                    AuthError: (e) => internalServerError(e),
+                    ResendTooSoonError: resendTooSoon,
+                    ...hookFailures,
+                  }),
+                ),
               ),
-            ),
-          "magic-link": ({ email }) =>
-            Effect.flatMap(resolveMagicLink, ({ service }) =>
-              service.send(email, options).pipe(
-                Effect.catchTags({
-                  AuthError: (e) => internalServerError(e),
-                  MagicLinkError: (e) => internalServerError(e),
-                  InvalidInputError: badRequestFor,
-                  ResendTooSoonError: resendTooSoon,
-                  ...hookFailures,
-                }),
+            "magic-link": ({ email }) =>
+              Effect.flatMap(resolveMagicLink, ({ service }) =>
+                service.send(email, options).pipe(
+                  Effect.catchTags({
+                    AuthError: (e) => internalServerError(e),
+                    MagicLinkError: (e) => internalServerError(e),
+                    InvalidInputError: badRequestFor,
+                    ResendTooSoonError: resendTooSoon,
+                    ...hookFailures,
+                  }),
+                ),
               ),
-            ),
-        }),
-      );
-    }).pipe(Effect.asVoid, JsonApiErrors.mapHttpErrors),
-  ),
-);
+          }),
+        );
+      }).pipe(Effect.asVoid, JsonApiErrors.mapHttpErrors),
+    ),
+  );
+};
 
 /** Layer implementing the `email-verifications` group. */
 export const emailVerificationsGroupLayer = (
@@ -3026,10 +3096,15 @@ const resolveReauthentication = resolveOptional(
 );
 
 /** The proof a `POST /reauthentications` carries, as the service takes it. */
-const reauthenticationProof = (proof: S.ReauthenticationPayload["proof"]): ReauthenticationProof =>
+const reauthenticationProof = (
+  proof: S.ReauthenticationPayload["proof"],
+  emailOtpAttempt: { readonly attemptId?: string },
+): ReauthenticationProof =>
   proof.method === "password"
     ? { method: "password", password: proof.password }
-    : { method: proof.method, code: proof.code };
+    : proof.method === "email-otp"
+      ? { method: "email-otp", code: proof.code, ...emailOtpAttempt }
+      : { method: proof.method, code: proof.code };
 
 /**
  * Layer implementing the `reauthentications` group: the signed-in user
@@ -3048,7 +3123,13 @@ export const reauthenticationsGroupLayer = (
         const resolved = yield* requireSession(request, cfg);
         yield* refuseWhileImpersonating(resolved.session);
         yield* reauthentication.service
-          .reauthenticate(resolved.session, reauthenticationProof(payload.data.attributes.proof))
+          .reauthenticate(
+            resolved.session,
+            reauthenticationProof(
+              payload.data.attributes.proof,
+              readOtpAttempt(request, cfg, "email"),
+            ),
+          )
           .pipe(
             Effect.catchTags({
               InvalidCredentialsError: badRequestFor,
@@ -5129,7 +5210,7 @@ export const groupLayers = (
     identifiersGroupLayer(config, multiSession),
     usersGroupLayer(config, multiSession, signUpAttributes),
     secondFactorChallengesGroupLayer(config, multiSession),
-    otpChallengesGroupLayer,
+    otpChallengesGroupLayer(config, multiSession),
     emailVerificationsGroupLayer(config, multiSession),
     passwordResetsGroupLayer,
     googleOneTapNoncesGroupLayer,
