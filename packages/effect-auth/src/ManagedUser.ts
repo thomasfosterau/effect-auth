@@ -12,6 +12,7 @@ import * as Schema from "effect/Schema";
 import type { AuthError } from "./Errors.ts";
 import { primaryEmail, type Identifier } from "./Identifier.ts";
 import type { OrganizationDomainStore } from "./Organization.ts";
+import * as Normalize from "./Normalize.ts";
 import type * as Types from "./Types.ts";
 
 /**
@@ -75,20 +76,13 @@ export const provisionedByAttributes = (by: ProvisionedBy): Types.Attributes => 
 });
 
 /**
- * The normalized domain of an email address (after its last `@`), or `""`.
+ * The normalized domain of an email address, or `""` when it is not a single
+ * addr-spec (see `Normalize.emailDomain`).
  *
  * @since 0.1.0
  * @category utils
  */
-export const emailDomain = (email: string): string => {
-  const at = email.lastIndexOf("@");
-  return at === -1
-    ? ""
-    : email
-        .slice(at + 1)
-        .trim()
-        .toLowerCase();
-};
+export const emailDomain = (email: string): string => Normalize.emailDomain(email);
 
 /**
  * Whether `email` sits on one of `domains` (normalized, as

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as Arr from "effect/Array";
-import { normalizeDomain, normalizeEmail } from "./Normalize.ts";
+import { emailDomain, isEmailAddress, normalizeDomain, normalizeEmail } from "./Normalize.ts";
 
 describe("normalizeEmail", () => {
   it("trims and lower-cases an ASCII address", () => {
@@ -50,5 +50,35 @@ describe("normalizeDomain", () => {
     expect(normalizeDomain("[Ä::1]")).toBe("[ä::1]");
     expect(normalizeDomain("１.２.３.４")).toBe("１.２.３.４");
     expect(normalizeDomain("xn--ä.com")).toBe("xn--ä.com");
+  });
+});
+
+describe("isEmailAddress and emailDomain", () => {
+  it("accept one plain addr-spec and read its normalized domain", () => {
+    expect(isEmailAddress(" Bob@Exämple.com ")).toBe(true);
+    expect(emailDomain(" Bob@Exämple.com ")).toBe("xn--exmple-cua.com");
+    expect(emailDomain("first.last+tag@sub.acme.test")).toBe("sub.acme.test");
+  });
+
+  it.each([
+    "x@acme.test@evil.example",
+    '"x@acme.test"@evil.example',
+    "@acme.test",
+    "x@",
+    "x",
+    "x@acme",
+    "x@.acme.test",
+    "x@acme.test.",
+    "x@acme..test",
+    "x y@acme.test",
+    "x@acme test",
+    "x@[127.0.0.1]",
+    "x@acme.test/evil",
+    "x\u0000@acme.test",
+    "x@acme.test\u0007",
+    `${"a".repeat(65)}@acme.test`,
+  ])("refuse %j, which two parsers could split differently", (address) => {
+    expect(isEmailAddress(address)).toBe(false);
+    expect(emailDomain(address)).toBe("");
   });
 });
