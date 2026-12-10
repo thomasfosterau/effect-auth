@@ -126,8 +126,37 @@ export interface OAuthState {
   readonly codeVerifier?: string; // For PKCE
   readonly nonce?: string; // For OIDC id_token replay protection
   readonly returnTo?: string;
+  /**
+   * The user a link flow was started for. A state carrying it is a link
+   * state: only {@link OAuthService.linkAccount} for that user (or
+   * {@link OAuthService.handleCallback} with that `linkToUserId`) accepts it,
+   * and a sign-in refuses it. A state without it is a sign-in state, which
+   * linking refuses. A store must persist it.
+   */
+  readonly linkUserId?: string;
   readonly createdAt: number;
   readonly expiresAt: number;
+}
+
+/**
+ * What the application knows about the callback request itself, checked
+ * against the state before the code is exchanged (the IdP mix-up defence).
+ */
+export interface CallbackBinding {
+  /**
+   * The provider whose redirect URI the callback arrived on. Give each
+   * provider its own redirect URI and pass the provider that route serves: a
+   * callback whose state was issued for another provider is refused, so a
+   * hostile provider cannot have another provider's code sent to its token
+   * endpoint.
+   */
+  readonly provider?: string;
+  /**
+   * The callback's `iss` parameter (RFC 9207), when the provider sent one. It
+   * must equal the state's provider's configured `issuer`; a provider with no
+   * `issuer` configured refuses any `iss`.
+   */
+  readonly iss?: string;
 }
 
 /**
@@ -997,15 +1026,26 @@ export const provider = (
 export class OAuthService extends Context.Service<
   OAuthService,
   {
+    /**
+     * Start an authorization request. Pass `linkUserId`, the signed-in user's
+     * id, to start a link flow: its state is accepted only by
+     * {@link linkAccount} for that user, and never by a sign-in.
+     */
     readonly generateAuthorizationUrl: (
       provider: string,
-      options?: { scopes?: readonly string[]; returnTo?: string },
+      options?: { scopes?: readonly string[]; returnTo?: string; linkUserId?: string },
     ) => Effect.Effect<AuthorizationUrlResult, AuthError | OAuthProviderError>;
 
+    /**
+     * Spend the state, exchange the code and store the account, without
+     * resolving a user. `linkToUserId` links the new account to that user and
+     * needs a state started with the same `linkUserId`; without it, a link
+     * state is refused.
+     */
     readonly handleCallback: (
       state: string,
       code: string,
-      options?: { linkToUserId?: string },
+      options?: { readonly linkToUserId?: string } & CallbackBinding,
     ) => Effect.Effect<
       OAuthCallbackResult,
       | AuthError
@@ -1032,12 +1072,19 @@ export class OAuthService extends Context.Service<
      * provider account another callback linked meanwhile fails with
      * `OAuthAccountConflictError`.
      *
+     * Pass the provider whose redirect URI the callback arrived on, and the
+     * callback's `iss` parameter when there is one ({@link CallbackBinding}):
+     * a state issued for another provider, or an `iss` that is not the
+     * provider's issuer, is refused before the code is exchanged. A state
+     * started for a link (`linkUserId`) is refused.
+     *
      * This is the recommended high-level entrypoint; use {@link handleCallback}
      * only when managing users yourself.
      */
     readonly signInWithCallback: (
       state: string,
       code: string,
+      options?: CallbackBinding,
     ) => Effect.Effect<
       OAuthSignInResult,
       | AuthError
@@ -1052,11 +1099,19 @@ export class OAuthService extends Context.Service<
       | HookError
     >;
 
+    /**
+     * Link `provider` to the signed-in user `userId`. The state must have
+     * been started with `generateAuthorizationUrl(provider, { linkUserId:
+     * userId })`; a sign-in state, or one started for another user or
+     * provider, is refused before the code is exchanged. `options.iss` is
+     * checked as in {@link signInWithCallback}.
+     */
     readonly linkAccount: (
       userId: string,
       provider: string,
       code: string,
       state: string,
+      options?: { readonly iss?: string },
     ) => Effect.Effect<
       OAuthAccount,
       | AuthError
@@ -1190,6 +1245,40 @@ export const hashedStateStore = (
 /** The row a token is sealed for: the account and which of its tokens. */
 const tokenRow = (account: OAuthAccount, which: "access" | "refresh") =>
   `${account.provider}\u0000${account.providerId}\u0000${which}`;
+
+/**
+ * Refuse a state started for another flow: a link state outside a link
+ * for its own user, and a sign-in state inside a link.
+ */
+const requireIntent = (stateEntry: OAuthState, linkUserId: string | undefined) =>
+  stateEntry.linkUserId === linkUserId
+    ? Effect.void
+    : Effect.fail(
+        new OAuthStateNotFoundError({
+          message:
+            linkUserId === undefined
+              ? "OAuth state was issued to link an account, not to sign in"
+              : "OAuth state was not issued to link an account for this user",
+          state: stateEntry.state,
+        }),
+      );
+
+const providerMismatch = (expected: string, actual: string) =>
+  new OAuthProviderError({
+    message: `State provider mismatch: expected ${expected}, got ${actual}`,
+    provider: expected,
+  });
+
+/** RFC 9207: an `iss` on the callback must be the provider's own issuer. */
+const requireIssuer = (providerInstance: OAuthProvider, iss: string | undefined) =>
+  iss === undefined || iss === providerInstance.config.issuer
+    ? Effect.void
+    : Effect.fail(
+        new OAuthProviderError({
+          message: `Callback issuer does not match provider ${providerInstance.name}`,
+          provider: providerInstance.name,
+        }),
+      );
 
 /**
  * Create an OAuth service with configured providers
@@ -1336,12 +1425,22 @@ export const make = (
       }).pipe(OutboundHttp.provide(outbound));
 
     /**
-     * Shared callback plumbing: consume the state, exchange the code and
-     * fetch the provider profile.
+     * Shared callback plumbing: consume the state, check it against the
+     * callback's binding and intent, exchange the code and fetch the provider
+     * profile.
      */
-    const resolveCallback = (state: string, code: string) =>
+    const resolveCallback = (
+      state: string,
+      code: string,
+      binding: CallbackBinding | undefined,
+      linkUserId: string | undefined,
+    ) =>
       Effect.gen(function* () {
         const stateEntry = yield* consumeState(state);
+        yield* requireIntent(stateEntry, linkUserId);
+        if (binding?.provider !== undefined && binding.provider !== stateEntry.provider) {
+          return yield* providerMismatch(binding.provider, stateEntry.provider);
+        }
 
         const providerInstance = Option.getOrUndefined(R.get(providers, stateEntry.provider));
         if (!providerInstance) {
@@ -1350,6 +1449,7 @@ export const make = (
             provider: stateEntry.provider,
           });
         }
+        yield* requireIssuer(providerInstance, binding?.iss);
 
         const { tokens, userInfo } = yield* exchangeForProfile(
           providerInstance,
@@ -1500,7 +1600,10 @@ export const make = (
 
     return {
       generateAuthorizationUrl: Effect.fn("OAuthService.generateAuthorizationUrl")(
-        (providerName: string, urlOptions?: { scopes?: readonly string[]; returnTo?: string }) =>
+        (
+          providerName: string,
+          urlOptions?: { scopes?: readonly string[]; returnTo?: string; linkUserId?: string },
+        ) =>
           Effect.gen(function* () {
             const providerInstance = Option.getOrUndefined(R.get(providers, providerName));
             if (!providerInstance) {
@@ -1520,18 +1623,18 @@ export const make = (
                 Effect.provideService(RootSecret.RootSecret, rootSecret),
               );
 
-            // Update state with returnTo if provided
-            if (urlOptions?.returnTo) {
+            // Record the state again, now carrying returnTo and the link intent.
+            if (urlOptions?.returnTo || urlOptions?.linkUserId !== undefined) {
               const foundStateEntry = yield* stateStore.consume(result.state);
               if (Option.isNone(foundStateEntry)) {
                 return yield* new AuthError({ message: "OAuth state missing after creation" });
               }
-              const stateEntry = foundStateEntry.value;
-              // Record the state again, now carrying returnTo.
               yield* stateStore.create({
-                ...stateEntry,
+                ...foundStateEntry.value,
                 state: result.state,
-                returnTo: urlOptions.returnTo,
+                ...(urlOptions.returnTo !== undefined &&
+                  urlOptions.returnTo !== "" && { returnTo: urlOptions.returnTo }),
+                ...(urlOptions.linkUserId !== undefined && { linkUserId: urlOptions.linkUserId }),
               });
             }
 
@@ -1546,11 +1649,16 @@ export const make = (
       handleCallback: Effect.fn("OAuthService.handleCallback")(function* (
         state: string,
         code: string,
-        callbackOptions?: { linkToUserId?: string },
+        callbackOptions?: { readonly linkToUserId?: string } & CallbackBinding,
       ) {
         // Verify and consume the state, exchange the code and fetch the
         // profile (userinfo endpoint or verified OIDC id_token).
-        const { stateEntry, tokens, userInfo } = yield* resolveCallback(state, code);
+        const { stateEntry, tokens, userInfo } = yield* resolveCallback(
+          state,
+          code,
+          callbackOptions,
+          callbackOptions?.linkToUserId,
+        );
 
         const existingAccount = yield* accountStore.get(stateEntry.provider, userInfo.id);
         if (Option.isSome(existingAccount)) {
@@ -1560,9 +1668,14 @@ export const make = (
       }),
 
       signInWithCallback: Effect.fn("OAuthService.signInWithCallback")(
-        (state: string, code: string) =>
+        (state: string, code: string, binding?: CallbackBinding) =>
           Effect.gen(function* () {
-            const { stateEntry, tokens, userInfo } = yield* resolveCallback(state, code);
+            const { stateEntry, tokens, userInfo } = yield* resolveCallback(
+              state,
+              code,
+              binding,
+              undefined,
+            );
             const now = yield* Clock.currentTimeMillis;
 
             const tokenFields = {
@@ -1652,22 +1765,20 @@ export const make = (
         providerName: string,
         code: string,
         state: string,
+        linkOptions?: { readonly iss?: string },
       ) {
-        // Properly implement OAuth flow for account linking
-        // This follows the same flow as handleCallback but links to existing user
-
         // Spend the state first: a replayed or concurrent link carrying
         // the same state is refused, and so is a retry after a failure.
         const stateEntry = yield* consumeState(state);
         // A refused impersonation still spends the state.
         yield* guardCurrentSession;
+        // Only a state this user started for a link links: a sign-in state,
+        // or one minted by someone else, would attach their provider account.
+        yield* requireIntent(stateEntry, userId);
         yield* requireVerifiedAccount(userId);
 
         if (stateEntry.provider !== providerName) {
-          return yield* new OAuthProviderError({
-            message: `State provider mismatch: expected ${providerName}, got ${stateEntry.provider}`,
-            provider: providerName,
-          });
+          return yield* providerMismatch(providerName, stateEntry.provider);
         }
 
         const providerInstance = Option.getOrUndefined(R.get(providers, providerName));
@@ -1677,6 +1788,7 @@ export const make = (
             provider: providerName,
           });
         }
+        yield* requireIssuer(providerInstance, linkOptions?.iss);
 
         // Exchange the code, then read the profile (userinfo or a verified id_token).
         const { tokens, userInfo } = yield* exchangeForProfile(
