@@ -20,6 +20,14 @@ To invalidate every cache cookie at once, change `cookie.cache.version` and revo
 
 The OIDC provider rotates refresh tokens and treats any second use of one as reuse (RFC 6819 §5.2.2.3): it revokes the whole token family, every access token with it, and answers `invalid_grant`. That includes two requests that present the same token at once: both are refused, and the tokens the faster one was about to receive go with the family, so timing never decides whether a stolen token's family survives. A client that retries a refresh or sends it from two tabs therefore loses its tokens and must sign in again. Clients should serialize their refreshes.
 
+### JWTs are not revocable; sessions are
+
+A JWT from `POST /tokens` (`JwtService`) is valid until its `exp`, whatever happens to the session it was issued from: there is no deny list ([ADR-0011](adr/0011-jwt-design.md)). Signing out, a ban or a password reset stops new tokens, not the ones already issued. Keep `expiresIn` short (default 15 minutes), and have a service that must see a revocation at once validate the session instead.
+
+### OWASP cheat sheets
+
+A review against the [OWASP Cheat Sheet Series](https://cheatsheetseries.owasp.org/) (December 2026) found the authentication, session, password storage, multi-factor, forgot-password, OAuth and SAML sheets covered in full or in part by the library's defaults. Two areas are open: transaction authorization (no public guard yet that demands a fresh second factor for one sensitive action) and cookie-theft mitigation (sessions are not bound to the device that created them). Where a sheet's advice is the application's job (security headers, CORS, link origins, session lifetimes) or a deliberate departure (anti-enumeration, OAuth account linking by verified email, JWT revocation), the docs say so: [ARCHITECTURE.md → What the library provides, and what the application must](ARCHITECTURE.md#what-the-library-provides-and-what-the-application-must), [DESIGN.md → D14](DESIGN.md#d14-anti-enumeration-by-default), [ADR-0007](adr/0007-account-linking-policy.md) and [Choosing session lifetimes](guides/getting-started.md#choosing-session-lifetimes).
+
 ## Supply chain
 
 - pnpm holds new versions for 24 hours (`minimumReleaseAge`), runs dependency build scripts only for `allowBuilds`, and installs from a strict catalog with a frozen lockfile (pnpm's default in CI; the release jobs also pass `--frozen-lockfile`). CI runs `pnpm audit --audit-level high`.

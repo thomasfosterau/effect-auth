@@ -43,3 +43,11 @@ this because shipping both shapes from day one doubles the documentation and tes
 feature whose primary use case (services that can't share the session cookie) is exactly the
 Session-derived case. Revocation lag is the standard JWT trade-off and is bounded by the chosen
 TTL.
+
+**No `jti` deny list.** OWASP's [JSON Web Token Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/JSON_Web_Token_Cheat_Sheet.html)
+suggests a deny list of revoked token ids. There is none, by design: the session is the revocable
+credential and the JWT a short-lived projection of it. A deny list would need a store read on
+every verify, which is the cost JWTs exist to avoid (a service that can afford that read should
+validate the session instead). Revoking the session, banning the user or a first proof of their
+address stops new tokens at once; tokens already issued run to their `exp`, so keep `expiresIn`
+short (default 15 minutes, `JWT_EXPIRES_IN_MS`).
