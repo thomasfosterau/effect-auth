@@ -69,6 +69,7 @@ import { clientAddressKeyedPlugins } from "../HooksClientAddress.ts";
 import { SessionService } from "../SessionService.ts";
 import { EmailPasswordService, type SessionOrChallenge } from "../email/EmailPassword.ts";
 import { IdentifierStore, lookupIdentifier, type Identifier } from "../Identifier.ts";
+import { EmailSender, SmsSender } from "../Delivery.ts";
 import { MagicLinkService } from "../MagicLink.ts";
 import { AccountManagementService, type AccountTokenError } from "../AccountManagement.ts";
 import { AnonymousService } from "../Anonymous.ts";
@@ -1808,6 +1809,27 @@ export const sessionsGroupLayer = (config?: CookieConfig, multiSession?: MultiSe
   );
 };
 
+const lastIdentifier = Effect.fail(
+  new S.Forbidden({ message: "Cannot delete the only identifier on an account" }),
+);
+
+/**
+ * Tell an address or number it is being removed from its account, through
+ * the `EmailSender` or `SmsSender` in context (awaited; nothing is sent
+ * without one), so a holder who did not remove it hears of it.
+ */
+const notifyRemovedIdentifier = (target: Identifier) =>
+  Effect.gen(function* () {
+    const message = { to: target.value, purpose: "identifier-removed", params: {} } as const;
+    if (target.type === "email") {
+      const sender = yield* Effect.serviceOption(EmailSender);
+      if (Option.isSome(sender)) yield* sender.value.send(message);
+    } else if (target.type === "phone") {
+      const sender = yield* Effect.serviceOption(SmsSender);
+      if (Option.isSome(sender)) yield* sender.value.send(message);
+    }
+  }).pipe(Effect.catch(internalServerError));
+
 /**
  * Layer implementing the `identifiers` group: list and remove the signed-in
  * user's login handles (see `identifiersGroup` in `HttpApi.ts`).
@@ -1831,6 +1853,7 @@ export const identifiersGroupLayer = (config?: CookieConfig, multiSession?: Mult
         Effect.gen(function* () {
           const resolved = yield* requireSession(request, cfg);
           yield* refuseWhileImpersonating(resolved.session);
+          yield* requireRecentSignIn(resolved.session, "Sign in again to remove a sign-in method");
           const identifiers = yield* IdentifierStore;
           const list = yield* identifiers
             .listByUser(resolved.user.id)
@@ -1844,11 +1867,23 @@ export const identifiersGroupLayer = (config?: CookieConfig, multiSession?: Mult
           // Refuse to orphan the account: the last identifier is the user's
           // only login handle.
           if (list.length === 1) {
-            return yield* new S.Forbidden({
-              message: "Cannot delete the only identifier on an account",
-            });
+            return yield* lastIdentifier;
           }
-          return yield* identifiers.delete(target.id).pipe(Effect.catch(internalServerError));
+          yield* notifyRemovedIdentifier(target);
+          yield* identifiers.delete(target.id).pipe(Effect.catch(internalServerError));
+          // The check above is a read before a write: a concurrent removal of
+          // the account's other identifier may have passed it too. Whichever
+          // removal finds none left puts its own back.
+          const remaining = yield* identifiers
+            .listByUser(resolved.user.id)
+            .pipe(Effect.catch(internalServerError));
+          return yield* Arr.match(remaining, {
+            onEmpty: () =>
+              identifiers
+                .create(target)
+                .pipe(Effect.catch(internalServerError), Effect.andThen(lastIdentifier)),
+            onNonEmpty: () => Effect.void,
+          });
         }).pipe(JsonApiErrors.mapHttpErrors),
       ),
   );
@@ -2183,6 +2218,7 @@ const signInWithPhoneOtp = (credential: { readonly phoneNumber: string; readonly
     service.signIn(credential.phoneNumber, credential.otp).pipe(
       Effect.catchTags({
         PhoneOtpError: invalidCode,
+        InvalidInputError: badRequestFor,
         AuthError: internalServerError,
         ...hookFailures,
       }),
@@ -2381,6 +2417,7 @@ export const otpChallengesGroupLayer = HttpApiBuilder.group(AuthApi, "otp-challe
               service.send(phoneNumber, purpose, options).pipe(
                 Effect.catchTags({
                   PhoneOtpError: (e) => internalServerError(e),
+                  InvalidInputError: badRequestFor,
                   AuthError: (e) => internalServerError(e),
                   ResendTooSoonError: resendTooSoon,
                   ...hookFailures,

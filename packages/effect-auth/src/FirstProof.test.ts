@@ -310,7 +310,7 @@ describe("proveAddress: the first proof removes the earlier holder's credentials
       multiFactor: false,
       trustedDevice: false,
     });
-    expect(f.phones(SQUATTER)).toEqual(["+15550000002"]);
+    expect(f.phones(SQUATTER)).toEqual([]);
     expect(f.oidcTokens(SQUATTER)).toEqual([]);
     expect(f.holdings(BYSTANDER)).toEqual(untouched(BYSTANDER));
     expect(f.oidcTokens(BYSTANDER)).toEqual(["access", "refresh"]);
@@ -340,11 +340,11 @@ describe("proveAddress: the first proof removes the earlier holder's credentials
 });
 
 describe("proveAddress: the first proof removes the earlier holder's phone and OIDC access", () => {
-  it("removes the account's unverified phone identifiers and keeps a verified one", () => {
+  it("removes the account's phone identifiers, verified ones included", () => {
     const f = fixture(false);
     f.prove(f.base);
-    // The unverified number may be the squatter's; the verified one was proven by its holder.
-    expect(f.phones(SQUATTER)).toEqual(["+15550000002"]);
+    // Whoever verified a number before the address was proven may be the squatter.
+    expect(f.phones(SQUATTER)).toEqual([]);
     expect(f.phones(BYSTANDER)).toEqual(["+15550000003"]);
   });
 
@@ -405,7 +405,7 @@ describe("proveAddress: the first proof removes the earlier holder's phone and O
           ),
       },
     });
-    expect(order).toEqual(["phone", "oidc", "sessions"]);
+    expect(order).toEqual(["phone", "phone", "oidc", "sessions"]);
   });
 });
 
