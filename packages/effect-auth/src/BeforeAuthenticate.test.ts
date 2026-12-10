@@ -11,6 +11,7 @@
  */
 import { assert, beforeEach, describe, expect, it } from "vite-plus/test";
 import * as DateTime from "effect/DateTime";
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -18,7 +19,7 @@ import * as Option from "effect/Option";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { AdminService, AdminUserStore } from "./Admin.ts";
 import { ClientIP } from "./ClientIP.ts";
-import { EmailOtpService, EmailOtpStore, EmailOtpUserStore } from "./email/EmailOtp.ts";
+import { EmailOtpService, EmailOtpUserStore } from "./email/EmailOtp.ts";
 import { EmailPasswordService } from "./email/EmailPassword.ts";
 import { MagicLinkService, MagicLinkUserStore } from "./MagicLink.ts";
 import { PhoneOtpService, PhoneOtpStore, PhoneOtpUserStore } from "./PhoneOtp.ts";
@@ -76,7 +77,12 @@ type PluginLayer = Layer.Layer<
  */
 const services = (
   plugin: PluginLayer,
-  options: { readonly captcha?: boolean; readonly multiFactor?: MultiFactorConfig } = {},
+  options: {
+    readonly captcha?: boolean;
+    readonly multiFactor?: MultiFactorConfig;
+    /** The `Hooks` base under `plugin`. Default `Hooks.Unthrottled`. */
+    readonly base?: Layer.Layer<Hooks>;
+  } = {},
 ) => {
   const stores = Layer.mergeAll(
     Testing.layer,
@@ -85,7 +91,8 @@ const services = (
     captchaClient(options.captcha ?? true),
   );
   const hooks = composePlugins([plugin]).pipe(
-    Layer.provide(Hooks.Default),
+    // The plugin alone unless a case asks for the base's buckets.
+    Layer.provide(options.base ?? Hooks.Unthrottled),
     Layer.provideMerge(RateLimiter.layer().pipe(Layer.provideMerge(stores))),
   );
   return Layer.mergeAll(UsernameService.layer(), MultiFactorGateLayer).pipe(
@@ -273,6 +280,36 @@ describe("lockout clears only when a session is issued", () => {
     ]);
   });
 
+  it("draws second-factor codes from the user's bucket across challenges by default", async () => {
+    const outcomes = await Effect.runPromise(
+      Effect.gen(function* () {
+        const secret = yield* enrolAda();
+        const multiFactor = yield* MultiFactorService;
+        const attempt = (token: string, code: string) =>
+          multiFactor
+            .verifyTotp(token, code)
+            .pipe(Effect.match({ onSuccess: () => "ok", onFailure: (error) => error._tag }));
+        const first = yield* challenge();
+        const early = yield* Effect.forEach([1, 2, 3], () => attempt(first, "not-a-code"), {
+          concurrency: 1,
+        });
+        // A fresh challenge buys no fresh guesses: the bucket is the user's.
+        const second = yield* challenge();
+        const late = yield* Effect.forEach([1, 2], () => attempt(second, "not-a-code"), {
+          concurrency: 1,
+        });
+        return [...early, ...late, yield* attempt(second, yield* generateTotp(secret))];
+      }).pipe(
+        Effect.provide(
+          services(lockout({ maxAttempts: 100, maxSecondFactorAttempts: 100 }), {
+            base: Hooks.Default,
+          }),
+        ),
+      ),
+    );
+    expect(outcomes).toEqual([...Arr.makeBy(5, () => "MultiFactorError"), "RateLimitError"]);
+  });
+
   it("a completed second factor issues a session and clears the counts", async () => {
     const outcome = await Effect.runPromise(
       Effect.gen(function* () {
@@ -322,7 +359,12 @@ const noSignUp = {
  */
 const passwordless = (
   plugin: PluginLayer,
-  options: { readonly captcha?: boolean; readonly multiFactor?: MultiFactorConfig } = {},
+  options: {
+    readonly captcha?: boolean;
+    readonly multiFactor?: MultiFactorConfig;
+    /** The `Hooks` base under `plugin`. Default `Hooks.Unthrottled`. */
+    readonly base?: Layer.Layer<Hooks>;
+  } = {},
 ) => {
   const extraStores = Layer.mergeAll(
     Layer.succeed(EmailOtpUserStore)(noSignUp),
@@ -434,7 +476,7 @@ describe("magic link and one-time codes under an account lock", () => {
     expect(result.session?.userId).toBe(result.ada.id);
   });
 
-  it("gives an attacker who knows the handle no guesses past the code limit and the backoff", async () => {
+  it("gives an attacker who knows the handle no guesses past the code limit and the address's bucket", async () => {
     const result = await Effect.runPromise(
       Effect.gen(function* () {
         yield* signUpAda();
@@ -451,25 +493,19 @@ describe("magic link and one-time codes under an account lock", () => {
           return { sent, guesses };
         });
         const rounds = yield* Effect.forEach([1, 2, 3], () => round(), { concurrency: 1 });
-        const store = yield* EmailOtpStore;
-        return {
-          rounds,
-          failures: Option.getOrUndefined(yield* store.getFailures(email, "sign-in"))?.count,
-          password: yield* signInByUsername(password),
-        };
-      }).pipe(Effect.provide(passwordless(lockout({ maxAttempts: 3 })))),
+        return { rounds, password: yield* signInByUsername(password) };
+      }).pipe(Effect.provide(passwordless(lockout({ maxAttempts: 3 }), { base: Hooks.Default }))),
     );
-    const refused = ["EmailOtpError", "EmailOtpError", "EmailOtpError"];
+    const refused = "EmailOtpError";
+    const throttled = "RateLimitError";
     expect(result.rounds).toEqual([
-      // Three wrong codes spend the code (the per-code limit).
-      { sent: "ok", guesses: refused },
-      // Five wrong codes put the address into its backoff ...
-      { sent: "ok", guesses: refused },
-      // ... so no fresh code is issued, and a guess meets no code at all.
-      { sent: "ResendTooSoonError", guesses: refused },
+      // Three wrong codes spend the code (the per-code limit) ...
+      { sent: "ok", guesses: [refused, refused, refused] },
+      // ... and wrong codes never hold Ada's next code back, but the
+      // address's bucket (five, then one a minute) is empty after two more.
+      { sent: "ok", guesses: [refused, refused, throttled] },
+      { sent: "ok", guesses: [throttled, throttled, throttled] },
     ]);
-    // Only the six guesses that met a code were compared, and none matched.
-    expect(result.failures).toBe(6);
     // The exemption lifted nothing: the password methods stay locked.
     expect(result.password).toBe("AccountLockedError");
   });

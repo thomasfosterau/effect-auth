@@ -119,11 +119,20 @@ import {
 import { IPRateLimitPlugin } from "../plugins/IPRateLimit.ts";
 import { NormalizeEmailPlugin } from "../plugins/NormalizeEmail.ts";
 import { AuthApi } from "./HttpApi.ts";
-import { RateLimiter, RateLimitStore, type RateLimitEntry } from "../RateLimit.ts";
+import {
+  RateLimiter,
+  RateLimitStore,
+  type RateLimitEntry,
+  type TokenBucketState,
+} from "../RateLimit.ts";
 import { verifySequences, wrongCode } from "../testing/Passwordless.ts";
 import { expectSpecJson } from "../testing/WireFormat.ts";
 import { inlineDeliveryScheduler } from "../testing/Delivery.ts";
-import { memoryMultiFactorStore, memoryOtpFailures } from "../testing/MemoryStores.ts";
+import {
+  memoryMultiFactorStore,
+  memoryOtpFailures,
+  memoryRateLimitStore,
+} from "../testing/MemoryStores.ts";
 import { memoryDeviceAuthorizationStore, memorySessionStore } from "../testing/MemoryStores.ts";
 import type { SessionTouch } from "../SessionStore.ts";
 import { definedKeys } from "../DefinedKeys.ts";
@@ -187,7 +196,7 @@ const otpKey = (email: string, purpose: EmailOtpPurpose) => `${purpose}:${email}
  */
 const makeFixture = (
   options: {
-    /** The `Hooks` stack in `services`. Default `Hooks.Default`. */
+    /** The `Hooks` stack in `services`. Default `Hooks.Unthrottled`. */
     readonly hooks?: Layer.Layer<Hooks>;
     /** Build the device service with `allowMissingRateLimiter: true`. */
     readonly deviceAllowMissingRateLimiter?: boolean;
@@ -418,7 +427,9 @@ const makeFixture = (
     Layer.succeed(UserServiceStore)(userServiceStore),
     // The per-recipient send caps.
     memoryRateLimitStoreLayer(),
-    options.hooks ?? Hooks.Default,
+    // The per-account buckets have their own cases; here they would refuse
+    // the repeated attempts the IP-limit cases make.
+    options.hooks ?? Hooks.Unthrottled,
     // Detached sends run in place, so a test reads them as the response returns.
     inlineDeliveryScheduler,
   );
@@ -770,6 +781,7 @@ const memoryRateLimitStoreLayer = (): Layer.Layer<RateLimitStore> => {
     get: (key: string) => Effect.sync(() => MutableHashMap.get(entries, key)),
     set: (key: string, entry: RateLimitEntry, _ttl: number) =>
       Effect.sync(() => void MutableHashMap.set(entries, key, entry)),
+    takeToken: memoryRateLimitStore().takeToken,
     increment: (key: string, ttl: number) =>
       // Starts a new window when there is none or it has expired, as the
       // RateLimitStore contract requires.
@@ -4362,6 +4374,7 @@ describe("client IP at the HTTP boundary", () => {
           MutableHashSet.add(keys, key);
           MutableHashMap.set(entries, key, entry);
         }),
+      takeToken: memoryRateLimitStore().takeToken,
       increment: (key: string, ttl: number) =>
         // Starts a new window when there is none or it has expired, as the
         // RateLimitStore contract requires.
@@ -4381,7 +4394,13 @@ describe("client IP at the HTTP boundary", () => {
     };
     const store: typeof RateLimitStore.Service =
       options.storeDown === true
-        ? { get: limiterDown, set: limiterDown, increment: limiterDown, delete: limiterDown }
+        ? {
+            get: limiterDown,
+            set: limiterDown,
+            increment: limiterDown,
+            delete: limiterDown,
+            takeToken: limiterDown,
+          }
         : workingStore;
     const limiter = RateLimiter.layer().pipe(Layer.provide(Layer.succeed(RateLimitStore, store)));
     const services = Layer.mergeAll(makeFixture().services, limiter, options.layer ?? Layer.empty);
@@ -4973,6 +4992,47 @@ const ipRateLimitHooks = (): Layer.Layer<Hooks> =>
     Layer.provide(RateLimiter.layer()),
     Layer.provide(memoryRateLimitStoreLayer()),
   );
+
+/** Six wrong passwords for a new account; the statuses they got. */
+const wrongPasswords = async (handler: Handler) => {
+  await signUp(handler, "ada@example.com");
+  return Promise.all(
+    Arr.makeBy(6, () =>
+      handler(authRequest("password", { email: "ada@example.com", password: "wrong" })),
+    ),
+  ).then((responses) => responses.map((res) => res.status));
+};
+
+describe("make keeps the default per-account buckets in its RateLimiter", () => {
+  it("draws password attempts from the RateLimiter's store", async () => {
+    const buckets = MutableHashMap.empty<string, TokenBucketState>();
+    const storeLimiter = RateLimiter.layer().pipe(
+      Layer.provide(Layer.succeed(RateLimitStore, memoryRateLimitStore(undefined, buckets))),
+    );
+    const { handler } = HttpServer.make({
+      services: Layer.merge(makeFixture({ hooks: Hooks.Default }).services, storeLimiter),
+      cookie: { secure: false },
+      ipRateLimit: false,
+    });
+    const statuses = await wrongPasswords(handler);
+    expect(statuses.filter((status) => status === 429)).toHaveLength(1);
+    expect(
+      Arr.filter(Arr.fromIterable(MutableHashMap.keys(buckets)), (key) =>
+        key.startsWith("authenticate:password:user:"),
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("keeps them in the process without a RateLimiter", async () => {
+    const { handler } = HttpServer.make({
+      services: makeFixture({ hooks: Hooks.Default }).services,
+      cookie: { secure: false },
+      ipRateLimit: false,
+    });
+    const statuses = await wrongPasswords(handler);
+    expect(statuses.filter((status) => status === 429)).toHaveLength(1);
+  });
+});
 
 describe("rate limits need a RateLimiter when make is called", () => {
   it("throws RateLimiterConfigError from make when ipRateLimit has no RateLimiter", () => {

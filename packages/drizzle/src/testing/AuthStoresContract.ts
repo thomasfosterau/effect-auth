@@ -762,6 +762,7 @@ export const authStoresContract = (label: string, run: Run): void => {
     Testing.userServiceStoreConformance({ seedUser: (user) => SeedUser.use((seed) => seed(user)) }),
     run,
   );
+  conformance(`${label}: RateLimitStore`, Testing.tokenBucketStoreConformance(), run);
   // The per-user deletes core's account deletion calls.
   conformance(`${label}: EmailVerificationStore`, Testing.emailVerificationStoreConformance(), run);
   conformance(`${label}: PasswordResetStore`, Testing.passwordResetStoreConformance(), run);

@@ -320,8 +320,12 @@ export interface OtpFailureBudget<P> {
 }
 
 /**
+ * @deprecated Ignored since sends stopped backing off: wrong one-time codes
+ * draw from the `Hooks` base's per-address token bucket instead
+ * (`AuthenticationThrottleConfig.oneTimeCode`).
+ *
  * How a one-time code flow (`EmailOtpConfig.backoff`, `PhoneOtpConfig.backoff`)
- * delays sends to an (address, purpose) pair that keeps receiving wrong codes.
+ * delayed sends to an (address, purpose) pair that kept receiving wrong codes.
  * Once the pair's wrong codes reach `freeFailures`, a send is refused
  * with `ResendTooSoonError` until `baseDelay * 2 ** (count - freeFailures)`,
  * capped at `maxDelay`, has passed since the latest wrong code. A successful
