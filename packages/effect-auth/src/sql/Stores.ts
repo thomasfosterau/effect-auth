@@ -770,8 +770,8 @@ const rowToEmailVerification = (row: EmailVerificationRow): Auth.Email.EmailVeri
   token: row.token,
   userId: row.user_id,
   email: row.email,
-  createdAt: row.created_at,
-  expiresAt: row.expires_at,
+  createdAt: DateTime.makeUnsafe(row.created_at),
+  expiresAt: DateTime.makeUnsafe(row.expires_at),
 });
 
 /** `Auth.Email.EmailVerificationStore` over the `auth_email_verifications` table; requires `SqlClient`. */
@@ -785,7 +785,7 @@ export const makeEmailVerificationStore: Effect.Effect<
       asVoid(
         "emailVerification.create",
         sql`INSERT INTO auth_email_verifications (token, user_id, email, created_at, expires_at)
-            VALUES (${verification.token}, ${verification.userId}, ${verification.email}, ${verification.createdAt}, ${verification.expiresAt})`,
+            VALUES (${verification.token}, ${verification.userId}, ${verification.email}, ${DateTime.toEpochMillis(verification.createdAt)}, ${DateTime.toEpochMillis(verification.expiresAt)})`,
       ).pipe(Effect.as(verification)),
     get: (token) =>
       firstRow(
@@ -840,8 +840,13 @@ const rowToChallenge = (
       const challenge = fromBase64(row.challenge);
       return Option.some(
         row.user_id == null
-          ? { challenge, ceremony, expiresAt: row.expires_at }
-          : { challenge, ceremony, expiresAt: row.expires_at, userId: row.user_id },
+          ? { challenge, ceremony, expiresAt: DateTime.makeUnsafe(row.expires_at) }
+          : {
+              challenge,
+              ceremony,
+              expiresAt: DateTime.makeUnsafe(row.expires_at),
+              userId: row.user_id,
+            },
       );
     },
     catch: (cause) => new Auth.Errors.AuthError({ message: "challenge decode failed", cause }),
@@ -880,7 +885,7 @@ export const makeChallengeStore: Effect.Effect<
           yield* asVoid(
             "challenge.create",
             sql`INSERT INTO auth_webauthn_challenges (challenge, expires_at, user_id)
-                  VALUES (${encoded}, ${challenge.expiresAt}, ${challenge.userId ?? null})`,
+                  VALUES (${encoded}, ${DateTime.toEpochMillis(challenge.expiresAt)}, ${challenge.userId ?? null})`,
           );
           yield* asVoid(
             "challenge.create",
@@ -1173,8 +1178,8 @@ interface OAuthStateRow {
 const rowToOAuthState = (row: OAuthStateRow): Auth.OAuth.OAuthState => ({
   state: row.state,
   provider: row.provider,
-  createdAt: row.created_at,
-  expiresAt: row.expires_at,
+  createdAt: DateTime.makeUnsafe(row.created_at),
+  expiresAt: DateTime.makeUnsafe(row.expires_at),
   ...definedKeys({
     codeVerifier: row.code_verifier ?? undefined,
     nonce: row.nonce ?? undefined,
@@ -1220,7 +1225,7 @@ export const makeOAuthStateStore: Effect.Effect<
           yield* asVoid(
             "oauthState.create",
             sql`INSERT INTO auth_oauth_states (state, provider, code_verifier, nonce, return_to, created_at, expires_at)
-                  VALUES (${state.state}, ${state.provider}, ${state.codeVerifier ?? null}, ${state.nonce ?? null}, ${state.returnTo ?? null}, ${state.createdAt}, ${state.expiresAt})`,
+                  VALUES (${state.state}, ${state.provider}, ${state.codeVerifier ?? null}, ${state.nonce ?? null}, ${state.returnTo ?? null}, ${DateTime.toEpochMillis(state.createdAt)}, ${DateTime.toEpochMillis(state.expiresAt)})`,
           );
           return state;
         }),
@@ -1428,8 +1433,8 @@ const rowToPasswordReset = (row: PasswordResetRow): Auth.Password.PasswordResetT
   token: row.token,
   userId: row.user_id,
   email: row.email,
-  createdAt: row.created_at,
-  expiresAt: row.expires_at,
+  createdAt: DateTime.makeUnsafe(row.created_at),
+  expiresAt: DateTime.makeUnsafe(row.expires_at),
 });
 
 /** `Auth.Password.PasswordResetStore` over the `auth_password_resets` table; requires `SqlClient`. */
@@ -1443,7 +1448,7 @@ export const makePasswordResetStore: Effect.Effect<
       asVoid(
         "passwordReset.create",
         sql`INSERT INTO auth_password_resets (token, user_id, email, created_at, expires_at)
-            VALUES (${reset.token}, ${reset.userId}, ${reset.email}, ${reset.createdAt}, ${reset.expiresAt})`,
+            VALUES (${reset.token}, ${reset.userId}, ${reset.email}, ${DateTime.toEpochMillis(reset.createdAt)}, ${DateTime.toEpochMillis(reset.expiresAt)})`,
       ).pipe(Effect.as(reset)),
     get: (token) =>
       firstRow(
@@ -1480,8 +1485,8 @@ interface MagicLinkRow {
 const rowToMagicLink = (row: MagicLinkRow): Auth.MagicLink.MagicLinkToken => ({
   token: row.token,
   email: row.email,
-  createdAt: row.created_at,
-  expiresAt: row.expires_at,
+  createdAt: DateTime.makeUnsafe(row.created_at),
+  expiresAt: DateTime.makeUnsafe(row.expires_at),
 });
 
 /** `Auth.MagicLink.MagicLinkStore` over the `auth_magic_links` table; requires `SqlClient`. */
@@ -1495,7 +1500,7 @@ export const makeMagicLinkStore: Effect.Effect<
       asVoid(
         "magicLink.create",
         sql`INSERT INTO auth_magic_links (token, email, created_at, expires_at)
-              VALUES (${token.token}, ${token.email}, ${token.createdAt}, ${token.expiresAt})`,
+              VALUES (${token.token}, ${token.email}, ${DateTime.toEpochMillis(token.createdAt)}, ${DateTime.toEpochMillis(token.expiresAt)})`,
       ).pipe(Effect.as(token)),
     get: (token) =>
       firstRow(
@@ -1554,8 +1559,8 @@ const rowToEmailOtp = (
     purpose,
     otpHash: row.otp_hash,
     attempts: row.attempts,
-    createdAt: row.created_at,
-    expiresAt: row.expires_at,
+    createdAt: DateTime.makeUnsafe(row.created_at),
+    expiresAt: DateTime.makeUnsafe(row.expires_at),
   }));
 
 interface EmailOtpFailuresRow {
@@ -1565,7 +1570,7 @@ interface EmailOtpFailuresRow {
 
 const rowToOtpFailures = (row: EmailOtpFailuresRow): Auth.Types.OtpFailures => ({
   count: row.failures,
-  lastFailureAt: row.last_failure_at,
+  lastFailureAt: DateTime.makeUnsafe(row.last_failure_at),
 });
 
 /**
@@ -1598,7 +1603,7 @@ export const makeEmailOtpStore: Effect.Effect<
           yield* asVoid(
             "emailOtp.upsert",
             sql`INSERT INTO auth_email_otps (email, purpose, otp_hash, attempts, created_at, expires_at)
-              VALUES (${record.email}, ${record.purpose}, ${record.otpHash}, ${record.attempts}, ${record.createdAt}, ${record.expiresAt})`,
+              VALUES (${record.email}, ${record.purpose}, ${record.otpHash}, ${record.attempts}, ${DateTime.toEpochMillis(record.createdAt)}, ${DateTime.toEpochMillis(record.expiresAt)})`,
           );
           return record;
         }),
@@ -1658,7 +1663,7 @@ export const makeEmailOtpStore: Effect.Effect<
           "emailOtp.recordFailure",
           sql<EmailOtpFailuresRow>`
             INSERT INTO auth_email_otp_failures (email, purpose, failures, last_failure_at)
-              VALUES (${email}, ${purpose}, 1, ${at})
+              VALUES (${email}, ${purpose}, 1, ${DateTime.toEpochMillis(at)})
             ON CONFLICT (email, purpose) DO UPDATE
               SET failures = auth_email_otp_failures.failures + 1,
                   last_failure_at = excluded.last_failure_at
@@ -2200,8 +2205,8 @@ const rowToPendingMultiFactor = (
 ): Auth.MultiFactor.PendingMultiFactor => ({
   token: row.token,
   userId: row.user_id,
-  expiresAt: row.expires_at,
-  createdAt: row.created_at,
+  expiresAt: DateTime.makeUnsafe(row.expires_at),
+  createdAt: DateTime.makeUnsafe(row.created_at),
 });
 
 /** `Auth.MultiFactor.PendingMultiFactorStore` over the `auth_pending_multi_factor` table; requires `SqlClient`. */
@@ -2216,7 +2221,7 @@ export const makePendingMultiFactorStore: Effect.Effect<
       asVoid(
         "pendingMultiFactor.create",
         sql`INSERT INTO auth_pending_multi_factor (token, user_id, expires_at, created_at)
-            VALUES (${pending.token}, ${pending.userId}, ${pending.expiresAt}, ${pending.createdAt})`,
+            VALUES (${pending.token}, ${pending.userId}, ${DateTime.toEpochMillis(pending.expiresAt)}, ${DateTime.toEpochMillis(pending.createdAt)})`,
       ).pipe(Effect.as(pending)),
     get: (token) =>
       firstRow(

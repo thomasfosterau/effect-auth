@@ -2237,7 +2237,7 @@ describe("SSO callback state is single-use", () => {
 
     expect(res.status).toBe(303);
     expect(res.headers.get("location")).toBe(
-      `/two-factor#second_factor=${testChallenge.token}&expires_at=${testChallenge.expiresAt}`,
+      `/two-factor#second_factor=${testChallenge.token}&expires_at=${DateTime.toEpochMillis(testChallenge.expiresAt)}`,
     );
     expect(res.headers.get("cache-control")).toContain("no-store");
     // No session: only the pre-login cookie is cleared.

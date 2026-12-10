@@ -31,7 +31,7 @@
  *
  * @module trusted-device
  */
-import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import type * as Duration from "effect/Duration";
@@ -140,7 +140,7 @@ export class TrustedDeviceConfigError extends Schema.TaggedError<
 export interface TrustedDeviceIssueResult {
   /** Raw cookie value to set (`v1.rawToken.hmac`, or `v2.` under `cnsa2`). */
   readonly cookieValue: string;
-  readonly expiresAt: number;
+  readonly expiresAt: DateTime.Utc;
 }
 
 /**
@@ -306,12 +306,12 @@ export const make = (
         const signed = `${scheme}.${rawToken}`;
         const hmac = yield* computeHmac(COOKIE_SCHEMES[scheme], signed);
         const tokenHash = yield* hashToken(rawToken);
-        const now = yield* Clock.currentTimeMillis;
+        const now = yield* DateTime.now;
         const record: TrustedDeviceRecord = {
           tokenHash,
           userId,
           createdAt: now,
-          expiresAt: now + maxAge,
+          expiresAt: DateTime.add(now, { milliseconds: maxAge }),
         };
         yield* store.upsert(record);
         return {
@@ -333,7 +333,7 @@ export const make = (
         if (Option.isNone(located)) return Option.none<string>();
         const { digest: tokenHash, value: record } = located.value;
 
-        if ((yield* Clock.currentTimeMillis) > record.expiresAt) {
+        if (DateTime.isGreaterThan(yield* DateTime.now, record.expiresAt)) {
           yield* store.delete(tokenHash);
           return Option.none<string>();
         }

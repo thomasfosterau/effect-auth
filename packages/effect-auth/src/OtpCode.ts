@@ -4,6 +4,7 @@
  * `Hooks` base's per-address token bucket, which the flows draw from through
  * `beforeAuthenticate`, never by delaying sends. Internal.
  */
+import * as DateTime from "effect/DateTime";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -19,8 +20,8 @@ import { lifetimeOrThrow } from "./Lifetime.ts";
 export interface CodeRecord {
   readonly otpHash: string;
   readonly attempts: number;
-  readonly createdAt: number;
-  readonly expiresAt: number;
+  readonly createdAt: DateTime.Utc;
+  readonly expiresAt: DateTime.Utc;
 }
 
 /**
@@ -117,7 +118,10 @@ const sendWait = (options: {
   Option.match(options.existing, {
     onNone: () => 0,
     onSome: (existing) =>
-      Math.max(0, existing.createdAt + options.config.resendCooldown - options.now),
+      Math.max(
+        0,
+        DateTime.toEpochMillis(existing.createdAt) + options.config.resendCooldown - options.now,
+      ),
   });
 
 /**
@@ -216,8 +220,7 @@ export const verifyCode = <P, E>(
     }
     const record = found.value;
 
-    const now = yield* Clock.currentTimeMillis;
-    if (now > record.expiresAt) {
+    if (DateTime.isGreaterThan(yield* DateTime.now, record.expiresAt)) {
       yield* store.delete(address, purpose);
       return yield* reject(purpose, "expired");
     }
@@ -307,7 +310,7 @@ export const issueCode = (
     const markerSecret = yield* randomBase64UrlToken(crypto);
     const drawnId = yield* randomBase64UrlToken(crypto);
     const attemptId = options.bound ? Option.some(drawnId) : Option.none<string>();
-    const now = yield* Clock.currentTimeMillis;
+    const now = yield* DateTime.now;
     return {
       code,
       attemptId,
@@ -315,7 +318,7 @@ export const issueCode = (
         otpHash: yield* hash(options.deliver ? codeSecret(code, attemptId) : markerSecret),
         attempts: 0,
         createdAt: now,
-        expiresAt: now + config.expiresIn,
+        expiresAt: DateTime.add(now, { milliseconds: config.expiresIn }),
       },
     };
   });

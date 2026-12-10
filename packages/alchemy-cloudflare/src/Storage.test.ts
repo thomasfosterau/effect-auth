@@ -1,5 +1,4 @@
 import { assert, describe, it, expect } from "vite-plus/test";
-import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -121,21 +120,21 @@ describe("D1-backed effect-auth storage", () => {
     const database = makeTestD1();
     const result = await runPromise(
       Effect.gen(function* () {
-        const now = yield* Clock.currentTimeMillis;
+        const now = yield* DateTime.now;
         yield* migrate(database);
         yield* Effect.gen(function* () {
           const links = yield* Auth.MagicLink.MagicLinkStore;
           yield* links.create({
             token: "stale",
             email: "a@example.com",
-            createdAt: now - 600_000,
-            expiresAt: now - 1,
+            createdAt: DateTime.subtract(now, { milliseconds: 600_000 }),
+            expiresAt: DateTime.subtract(now, { milliseconds: 1 }),
           });
           yield* links.create({
             token: "live",
             email: "b@example.com",
             createdAt: now,
-            expiresAt: now + 300_000,
+            expiresAt: DateTime.add(now, { milliseconds: 300_000 }),
           });
         }).pipe(Effect.provide(layer(database)));
         return yield* purgeExpired(database);
@@ -159,14 +158,14 @@ describe("D1-backed effect-auth storage", () => {
         yield* challenges.create({
           challenge: bytes,
           ceremony: "registration",
-          expiresAt: (yield* Clock.currentTimeMillis) + 60_000,
+          expiresAt: DateTime.add(yield* DateTime.now, { milliseconds: 60_000 }),
           userId: "user-1",
         });
         // A second create replaces the row — the DELETE + INSERT pair.
         yield* challenges.create({
           challenge: bytes,
           ceremony: "authentication",
-          expiresAt: (yield* Clock.currentTimeMillis) + 90_000,
+          expiresAt: DateTime.add(yield* DateTime.now, { milliseconds: 90_000 }),
         });
         const challenge = yield* challenges.get(bytes);
 
@@ -175,8 +174,8 @@ describe("D1-backed effect-auth storage", () => {
           state: "st-1",
           provider: "google",
           codeVerifier: "cv",
-          createdAt: yield* Clock.currentTimeMillis,
-          expiresAt: (yield* Clock.currentTimeMillis) + 600_000,
+          createdAt: yield* DateTime.now,
+          expiresAt: DateTime.add(yield* DateTime.now, { milliseconds: 600_000 }),
         });
         const state = yield* states.consume("st-1");
         const replayed = yield* states.consume("st-1");
@@ -187,8 +186,8 @@ describe("D1-backed effect-auth storage", () => {
           otpHash: "hash",
           purpose: "sign-in",
           attempts: 0,
-          createdAt: yield* Clock.currentTimeMillis,
-          expiresAt: (yield* Clock.currentTimeMillis) + 300_000,
+          createdAt: yield* DateTime.now,
+          expiresAt: DateTime.add(yield* DateTime.now, { milliseconds: 300_000 }),
         });
         const attempts = yield* otps.incrementAttempts("otp@example.com", "sign-in");
 

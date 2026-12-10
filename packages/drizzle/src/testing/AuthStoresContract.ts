@@ -154,14 +154,16 @@ const millis = (offset: number): number =>
 
 const dateAt = (offset: number): Date => DateTime.toDateUtc(DateTime.makeUnsafe(millis(offset)));
 
+const utcAt = (offset: number): DateTime.Utc => DateTime.makeUnsafe(millis(offset));
+
 const uuid = (): string => globalThis.crypto.randomUUID();
 
 const tokenRecord = (userId: string) => ({
   token: hashToken(uuid()),
   userId,
   email: `${userId}@example.com`,
-  createdAt: millis(0),
-  expiresAt: millis(60_000),
+  createdAt: utcAt(0),
+  expiresAt: utcAt(60_000),
 });
 
 const emailPasswordCases = (label: string, run: Run): void => {
@@ -736,10 +738,10 @@ const tokenCases = (label: string, run: Run): void => {
     it("getLatestByUserId reads the user's newest record of its own purpose, and None when there is none", async () => {
       const userId = uuid();
       const older = tokenRecord(userId);
-      const newer = { ...tokenRecord(userId), createdAt: millis(2_000) };
-      const middle = { ...tokenRecord(userId), createdAt: millis(1_000) };
+      const newer = { ...tokenRecord(userId), createdAt: utcAt(2_000) };
+      const middle = { ...tokenRecord(userId), createdAt: utcAt(1_000) };
       // A newer reset for the same user is the other purpose's.
-      const reset = { ...tokenRecord(userId), createdAt: millis(5_000) };
+      const reset = { ...tokenRecord(userId), createdAt: utcAt(5_000) };
       const result = await run(
         Effect.gen(function* () {
           const store = yield* Auth.Email.EmailVerificationStore;

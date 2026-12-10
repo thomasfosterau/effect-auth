@@ -1,5 +1,6 @@
 import { sha256Hex } from "./testing/Sha256.ts";
 import { describe, expect, it } from "vite-plus/test";
+import * as DateTime from "effect/DateTime";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
@@ -42,8 +43,8 @@ describe("verifyCode under concurrency", () => {
           purpose,
           otpHash: sha256Hex(code),
           attempts: 0,
-          createdAt: now,
-          expiresAt: now + 60_000,
+          createdAt: DateTime.makeUnsafe(now),
+          expiresAt: DateTime.makeUnsafe(now + 60_000),
         });
         // Nine wrong guesses, then the right one: every guess reads the code
         // before any is counted, as a burst of parallel requests does.
@@ -75,8 +76,8 @@ describe("verifyCode under concurrency", () => {
           purpose,
           otpHash: sha256Hex(code),
           attempts: 2,
-          createdAt: now,
-          expiresAt: now + 60_000,
+          createdAt: DateTime.makeUnsafe(now),
+          expiresAt: DateTime.makeUnsafe(now + 60_000),
         });
         return yield* verify(store, code);
       }),

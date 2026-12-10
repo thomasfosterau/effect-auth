@@ -5,6 +5,7 @@
  *
  * @internal
  */
+import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";
@@ -24,8 +25,8 @@ export interface OneTimeTokenRecord {
   readonly token: string;
   readonly subject: string;
   readonly metadata?: Types.JsonObject;
-  readonly createdAt: number;
-  readonly expiresAt: number;
+  readonly createdAt: DateTime.Utc;
+  readonly expiresAt: DateTime.Utc;
 }
 
 // ---------------------------------------------------------------------------

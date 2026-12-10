@@ -107,16 +107,18 @@ const isEnvelope = Schema.is(Schema.Struct({ [EXPIRES_AT]: Schema.Finite, value:
  * a service.
  */
 const Millis = Schema.Finite;
-const OAuthStateRecord: Schema.Codec<OAuthState> = Schema.Struct({
+const Instant = Schema.DateTimeUtcFromMillis;
+const OAuthStateRecord: Schema.Codec<OAuthState, unknown> = Schema.Struct({
   state: Schema.String,
   provider: Schema.String,
   codeVerifier: Schema.optionalKey(Schema.String),
   nonce: Schema.optionalKey(Schema.String),
   returnTo: Schema.optionalKey(Schema.String),
   linkUserId: Schema.optionalKey(Schema.String),
-  createdAt: Millis,
-  expiresAt: Millis,
+  createdAt: Instant,
+  expiresAt: Instant,
 });
+const encodeOAuthStateRecord = Schema.encodeSync(OAuthStateRecord);
 const StoredChallengeRecord: Schema.Codec<StoredChallenge> = Schema.Struct({
   challenge: Schema.String,
   ceremony: Schema.optionalKey(Schema.Unknown),
@@ -133,44 +135,50 @@ const TokenBucketRecord: Schema.Codec<TokenBucketState> = Schema.Struct({
   tokens: Schema.Finite,
   refilledAt: Millis,
 });
-const EmailVerificationRecord: Schema.Codec<EmailVerification> = Schema.Struct({
+const EmailVerificationRecord: Schema.Codec<EmailVerification, unknown> = Schema.Struct({
   token: Schema.String,
   userId: Schema.String,
   email: Schema.String,
-  createdAt: Millis,
-  expiresAt: Millis,
+  createdAt: Instant,
+  expiresAt: Instant,
 });
-const PasswordResetRecord: Schema.Codec<PasswordResetToken> = EmailVerificationRecord;
-const MagicLinkRecord: Schema.Codec<MagicLinkToken> = Schema.Struct({
+const encodeEmailVerificationRecord = Schema.encodeSync(EmailVerificationRecord);
+const PasswordResetRecord: Schema.Codec<PasswordResetToken, unknown> = EmailVerificationRecord;
+const encodePasswordResetRecord = Schema.encodeSync(PasswordResetRecord);
+const MagicLinkRecord: Schema.Codec<MagicLinkToken, unknown> = Schema.Struct({
   token: Schema.String,
   email: Schema.String,
-  createdAt: Millis,
-  expiresAt: Millis,
+  createdAt: Instant,
+  expiresAt: Instant,
 });
+const encodeMagicLinkRecord = Schema.encodeSync(MagicLinkRecord);
 const EmailOtpPurposeRecord: Schema.Codec<EmailOtpPurpose> = Schema.Literals([
   "sign-in",
   "email-verification",
   "forget-password",
 ]);
-const EmailOtpStoredRecord: Schema.Codec<EmailOtpRecord> = Schema.Struct({
+const EmailOtpStoredRecord: Schema.Codec<EmailOtpRecord, unknown> = Schema.Struct({
   email: Schema.String,
   otpHash: Schema.String,
   purpose: EmailOtpPurposeRecord,
   attempts: Schema.Finite,
-  createdAt: Millis,
-  expiresAt: Millis,
+  createdAt: Instant,
+  expiresAt: Instant,
 });
-const OtpFailuresRecord: Schema.Codec<OtpFailures> = Schema.Struct({
+const encodeEmailOtpStoredRecord = Schema.encodeSync(EmailOtpStoredRecord);
+const OtpFailuresRecord: Schema.Codec<OtpFailures, unknown> = Schema.Struct({
   count: Schema.Finite,
-  lastFailureAt: Millis,
+  lastFailureAt: Instant,
 });
-const PendingMultiFactorRecord: Schema.Codec<StoredPendingMultiFactor> = Schema.Struct({
+const encodeOtpFailuresRecord = Schema.encodeSync(OtpFailuresRecord);
+const PendingMultiFactorRecord: Schema.Codec<StoredPendingMultiFactor, unknown> = Schema.Struct({
   token: Schema.String,
   userId: Schema.String,
-  expiresAt: Millis,
-  createdAt: Millis,
+  expiresAt: Instant,
+  createdAt: Instant,
   failedAttempts: Schema.optionalKey(Schema.Finite),
 });
+const encodePendingMultiFactorRecord = Schema.encodeSync(PendingMultiFactorRecord);
 const StoredIdentifierRecord: Schema.Codec<StoredIdentifier> = Schema.Struct({
   id: Schema.String,
   userId: Schema.String,
@@ -180,7 +188,10 @@ const StoredIdentifierRecord: Schema.Codec<StoredIdentifier> = Schema.Struct({
   verifiedAt: Schema.optionalKey(Millis),
   createdAt: Millis,
 });
-const NonceRecord: Schema.Codec<GoogleOneTapNonceEntry> = Schema.Struct({ expiresAt: Millis });
+const NonceRecord: Schema.Codec<GoogleOneTapNonceEntry, unknown> = Schema.Struct({
+  expiresAt: Instant,
+});
+const encodeNonceRecord = Schema.encodeSync(NonceRecord);
 const IndexRecord = Schema.Array(Schema.String);
 
 /** A stored JSON text, or `undefined` for a miss, with its envelope opened. */
@@ -482,7 +493,12 @@ export const oauthStateStoreKV: Effect.Effect<
   return {
     create: (state) =>
       kv
-        .writeExpiring(oauthStateKey(state.state), state, state.expiresAt, "oauthState.create")
+        .writeExpiring(
+          oauthStateKey(state.state),
+          encodeOAuthStateRecord(state),
+          DateTime.toEpochMillis(state.expiresAt),
+          "oauthState.create",
+        )
         .pipe(Effect.as(state)),
     consume: (state) => takeRecord(OAuthStateRecord, oauthStateKey(state), "oauthState.consume"),
   } satisfies typeof OAuthStateStore.Service;
@@ -517,7 +533,7 @@ const decodeChallenge = (stored: StoredChallenge): Option.Option<WebAuthnChallen
     ? Option.some({
         challenge: fromBase64(stored.challenge),
         ceremony: stored.ceremony,
-        expiresAt: stored.expiresAt,
+        expiresAt: DateTime.makeUnsafe(stored.expiresAt),
         ...definedKeys({ userId: stored.userId }),
       })
     : Option.none();
@@ -545,10 +561,10 @@ export const challengeStoreKV: Effect.Effect<
           {
             challenge: toBase64(challenge.challenge),
             ceremony: challenge.ceremony,
-            expiresAt: challenge.expiresAt,
+            expiresAt: DateTime.toEpochMillis(challenge.expiresAt),
             ...definedKeys({ userId: challenge.userId }),
           } satisfies StoredChallenge,
-          challenge.expiresAt,
+          DateTime.toEpochMillis(challenge.expiresAt),
           "challenge.create",
         )
         .pipe(Effect.as(challenge)),
@@ -674,7 +690,7 @@ export const RateLimitStoreKV: Layer.Layer<RateLimitStore, never, KeyValueStore.
 const emailVerificationTokenKey = (token: string) => `email-verification:token:${token}`;
 const emailVerificationUserKey = (userId: string) => `email-verification:user:${userId}`;
 const verificationByCreatedAt: Order.Order<EmailVerification> = Order.mapInput(
-  Order.Number,
+  DateTime.Order,
   (verification) => verification.createdAt,
 );
 
@@ -696,8 +712,8 @@ export const emailVerificationStoreKV: Effect.Effect<
       Effect.gen(function* () {
         yield* kv.writeExpiring(
           emailVerificationTokenKey(verification.token),
-          verification,
-          verification.expiresAt,
+          encodeEmailVerificationRecord(verification),
+          DateTime.toEpochMillis(verification.expiresAt),
           "emailVerification.create",
         );
         yield* kv.indexAdd(
@@ -813,8 +829,8 @@ export const passwordResetStoreKV: Effect.Effect<
       Effect.gen(function* () {
         yield* kv.writeExpiring(
           passwordResetTokenKey(reset.token),
-          reset,
-          reset.expiresAt,
+          encodePasswordResetRecord(reset),
+          DateTime.toEpochMillis(reset.expiresAt),
           "passwordReset.create",
         );
         yield* kv.indexAdd(passwordResetUserKey(reset.userId), reset.token, "passwordReset.create");
@@ -895,8 +911,8 @@ export const magicLinkStoreKV: Effect.Effect<
       Effect.gen(function* () {
         yield* kv.writeExpiring(
           magicLinkTokenKey(token.token),
-          token,
-          token.expiresAt,
+          encodeMagicLinkRecord(token),
+          DateTime.toEpochMillis(token.expiresAt),
           "magicLink.create",
         );
         yield* kv.indexAdd(magicLinkEmailKey(token.email), token.token, "magicLink.create");
@@ -988,8 +1004,8 @@ export const emailOtpStoreKV: Effect.Effect<
       kv
         .writeExpiring(
           emailOtpKey(record.email, record.purpose),
-          record,
-          record.expiresAt,
+          encodeEmailOtpStoredRecord(record),
+          DateTime.toEpochMillis(record.expiresAt),
           "emailOtp.upsert",
         )
         .pipe(Effect.as(record)),
@@ -1022,8 +1038,8 @@ export const emailOtpStoreKV: Effect.Effect<
           const updated: EmailOtpRecord = { ...record.value, attempts: record.value.attempts + 1 };
           yield* kv.writeExpiring(
             emailOtpKey(email, purpose),
-            updated,
-            updated.expiresAt,
+            encodeEmailOtpStoredRecord(updated),
+            DateTime.toEpochMillis(updated.expiresAt),
             "emailOtp.incrementAttempts",
           );
           return Option.some(updated.attempts);
@@ -1040,7 +1056,7 @@ export const emailOtpStoreKV: Effect.Effect<
             count: Option.match(stored, { onNone: () => 0, onSome: (s) => s.count }) + 1,
             lastFailureAt: at,
           };
-          yield* kv.write(key, failures, "emailOtp.recordFailure");
+          yield* kv.write(key, encodeOtpFailuresRecord(failures), "emailOtp.recordFailure");
           return failures;
         }),
       ),
@@ -1206,8 +1222,11 @@ const storeKeys = (store: KeyValueStore.KeyValueStore): typeof KeyValueStoreKeys
  */
 const hasExpired =
   (now: number) =>
-  (entry: StoredEntry<{ readonly expiresAt: number }>): boolean =>
-    (entry.expiresAt ?? entry.value.expiresAt) < now;
+  (entry: StoredEntry<{ readonly expiresAt: number | DateTime.Utc }>): boolean =>
+    (entry.expiresAt ?? epochMillis(entry.value.expiresAt)) < now;
+
+const epochMillis = (instant: number | DateTime.Utc): number =>
+  DateTime.isDateTime(instant) ? DateTime.toEpochMillis(instant) : instant;
 
 /**
  * `RateLimiter` opens a fresh window once `now >= resetAt` and lifts a block
@@ -1285,7 +1304,7 @@ const purgeExpiredRecords = <A>(options: {
  * @example
  * ```ts
  * import assert from "node:assert/strict"
- * import { Effect, Layer, Option } from "effect"
+ * import { DateTime, Effect, Layer, Option } from "effect"
  * import { TestClock } from "effect/testing"
  * import * as Auth from "@thomasfosterau/effect-auth"
  *
@@ -1301,10 +1320,14 @@ const purgeExpiredRecords = <A>(options: {
  *     email: "a@example.com",
  *     otpHash: "hash",
  *     attempts: 0,
- *     createdAt: 0,
+ *     createdAt: DateTime.makeUnsafe(0),
  *   }
- *   yield* otps.upsert({ ...record, purpose: "sign-in", expiresAt: 5_000 })
- *   yield* otps.upsert({ ...record, purpose: "forget-password", expiresAt: 60_000 })
+ *   yield* otps.upsert({ ...record, purpose: "sign-in", expiresAt: DateTime.makeUnsafe(5_000) })
+ *   yield* otps.upsert({
+ *     ...record,
+ *     purpose: "forget-password",
+ *     expiresAt: DateTime.makeUnsafe(60_000),
+ *   })
  *
  *   const purged = yield* Auth.KeyValueStores.purgeExpiredKV
  *   assert.equal(purged.emailOtps, 1)
@@ -1424,7 +1447,7 @@ export const purgeExpiredKVWith = (
           OtpFailuresRecord,
           "emailOtpFailures",
           "email-otp-failures:",
-          ({ value }) => value.lastFailureAt < now - retention,
+          ({ value }) => DateTime.toEpochMillis(value.lastFailureAt) < now - retention,
         ),
         rateLimits: yield* purge(
           RateLimitRecord,
@@ -1494,8 +1517,8 @@ export const pendingMultiFactorStoreKV: Effect.Effect<
       Effect.gen(function* () {
         yield* kv.writeExpiring(
           pendingMultiFactorKey(pending.token),
-          { ...pending, failedAttempts: 0 } satisfies StoredPendingMultiFactor,
-          pending.expiresAt,
+          encodePendingMultiFactorRecord({ ...pending, failedAttempts: 0 }),
+          DateTime.toEpochMillis(pending.expiresAt),
           "pendingMultiFactor.create",
         );
         yield* kv.indexAdd(
@@ -1520,8 +1543,8 @@ export const pendingMultiFactorStoreKV: Effect.Effect<
           const failedAttempts = (stored.failedAttempts ?? 0) + 1;
           yield* kv.writeExpiring(
             pendingMultiFactorKey(token),
-            { ...stored, failedAttempts },
-            stored.expiresAt,
+            encodePendingMultiFactorRecord({ ...stored, failedAttempts }),
+            DateTime.toEpochMillis(stored.expiresAt),
             "pendingMultiFactor.recordFailedAttempt",
           );
           return failedAttempts;
@@ -1819,7 +1842,7 @@ const googleOneTapNonceKey = (nonceHash: string) => `google-one-tap-nonce:${nonc
 /**
  * Build a {@link GoogleOneTapNonceStore} over the ambient `KeyValueStore`.
  *
- * Entries are keyed by the nonce's digest and hold its `expiresAt` (epoch
+ * Entries are keyed by the nonce's digest and hold its `expiresAt` (stored as epoch
  * ms), which `GoogleOneTap.signIn` checks after spending the entry, so every
  * nonce is single-use whether or not it is still valid. `consume` takes the
  * entry with one {@link KeyValueStoreTake} call when that service is provided
@@ -1837,8 +1860,8 @@ export const googleOneTapNonceStoreKV: Effect.Effect<
     create: (nonceHash, expiresAt) =>
       kv.writeExpiring(
         googleOneTapNonceKey(nonceHash),
-        { expiresAt } satisfies GoogleOneTapNonceEntry,
-        expiresAt,
+        encodeNonceRecord({ expiresAt }),
+        DateTime.toEpochMillis(expiresAt),
         "googleOneTapNonce.create",
       ),
     consume: (nonceHash) =>

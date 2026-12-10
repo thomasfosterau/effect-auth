@@ -172,7 +172,9 @@ describe("OtpSecondFactorService", () => {
     );
 
     expect(challenge.token).toBeDefined();
-    expect(challenge.expiresAt).toBeGreaterThan(DateTime.toEpochMillis(DateTime.nowUnsafe()));
+    expect(DateTime.toEpochMillis(challenge.expiresAt)).toBeGreaterThan(
+      DateTime.toEpochMillis(DateTime.nowUnsafe()),
+    );
     expect(sentOtps).toHaveLength(1);
     expect(recorded(sentOtps).user.id).toBe(testUser.id);
     expect(recorded(sentOtps).otp).toMatch(/^\d{6}$/);

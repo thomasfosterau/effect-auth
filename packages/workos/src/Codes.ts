@@ -7,7 +7,7 @@
  *
  * @since 0.1.0
  */
-import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -131,7 +131,10 @@ export const emailVerificationLayer: Layer.Layer<
       yield* hooks.afterCreateVerification(args);
       // TODO(#900): WorkOS's verification codes are said to last 10 minutes;
       // the answer to `send` does not say.
-      return { token: "", expiresAt: (yield* Clock.currentTimeMillis) + 10 * MINUTE };
+      return {
+        token: "",
+        expiresAt: DateTime.add(yield* DateTime.now, { milliseconds: 10 * MINUTE }),
+      };
     });
 
     const verifyToken = Effect.fn("WorkOS.EmailVerification.verifyToken")(function* (raw: string) {

@@ -75,7 +75,11 @@ import { clientAddressKeyedPlugins } from "../HooksClientAddress.ts";
 import { SessionService } from "../SessionService.ts";
 import { SessionStore } from "../SessionStore.ts";
 import { RootSecret } from "../RootSecret.ts";
-import { EmailPasswordService, type SessionOrChallenge } from "../email/EmailPassword.ts";
+import {
+  EmailPasswordService,
+  type SecondFactorChallenge,
+  type SessionOrChallenge,
+} from "../email/EmailPassword.ts";
 import { IdentifierStore, lookupIdentifier, type Identifier } from "../Identifier.ts";
 import { EmailSender, SmsSender } from "../Delivery.ts";
 import { MagicLinkService } from "../MagicLink.ts";
@@ -2398,7 +2402,7 @@ interface SignInOutcome {
   /** The raw token of `session`: only ever set as a cookie or the bearer header. */
   readonly token?: string;
   readonly needsEmailVerification: boolean;
-  readonly secondFactor?: { readonly token: string; readonly expiresAt: number };
+  readonly secondFactor?: SecondFactorChallenge;
   readonly rememberMe?: boolean;
   /** The method the last-login-method hint records. */
   readonly method: string;
@@ -2472,7 +2476,7 @@ const answerSignIn = (
         data: R.SecondFactorChallenge.make({
           id: outcome.secondFactor.token,
           attributes: {
-            expiresAt: DateTime.toDateUtc(DateTime.makeUnsafe(outcome.secondFactor.expiresAt)),
+            expiresAt: DateTime.toDateUtc(outcome.secondFactor.expiresAt),
           },
         }),
         meta,
@@ -5335,13 +5339,10 @@ export interface SsoRedirectConfig {
 }
 
 /** `target` with a second-factor challenge in its fragment, replacing any fragment it had. */
-const withSecondFactorFragment = (
-  target: string,
-  challenge: { readonly token: string; readonly expiresAt: number },
-): string =>
+const withSecondFactorFragment = (target: string, challenge: SecondFactorChallenge): string =>
   `${target.split("#")[0]}#${new URLSearchParams({
     second_factor: challenge.token,
-    expires_at: String(challenge.expiresAt),
+    expires_at: String(DateTime.toEpochMillis(challenge.expiresAt)),
   }).toString()}`;
 
 /** `target` with `error` set in its query; a root-relative target stays root-relative. */
@@ -6438,7 +6439,12 @@ const answerIdpSignIn = (
     const body: S.AuthSuccess = {
       user: yield* encodeUserView(result.user),
       needsEmailVerification: false,
-      ...(result.secondFactor !== undefined && { secondFactor: result.secondFactor }),
+      ...(result.secondFactor !== undefined && {
+        secondFactor: {
+          token: result.secondFactor.token,
+          expiresAt: DateTime.toEpochMillis(result.secondFactor.expiresAt),
+        },
+      }),
     };
     if (result.session !== undefined) return yield* withSessionCookie(body, result, cfg, method);
     yield* noStore;

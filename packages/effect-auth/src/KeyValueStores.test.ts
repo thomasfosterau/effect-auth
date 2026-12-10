@@ -120,16 +120,16 @@ const verification = (token: string, userId: string): EmailVerificationRecord =>
   token,
   userId,
   email: `${userId}@example.com`,
-  createdAt: DateTime.toEpochMillis(DateTime.nowUnsafe()),
-  expiresAt: DateTime.toEpochMillis(DateTime.nowUnsafe()) + 86_400_000,
+  createdAt: DateTime.nowUnsafe(),
+  expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 86_400_000 }),
 });
 
 const reset = (token: string, userId: string): PasswordResetToken => ({
   token,
   userId,
   email: `${userId}@example.com`,
-  createdAt: DateTime.toEpochMillis(DateTime.nowUnsafe()),
-  expiresAt: DateTime.toEpochMillis(DateTime.nowUnsafe()) + 3_600_000,
+  createdAt: DateTime.nowUnsafe(),
+  expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 3_600_000 }),
 });
 
 const runPurge = <A, E>(
@@ -162,8 +162,8 @@ const runPurge = <A, E>(
 const magicLink = (token: string, email: string, expiresAt: number): MagicLinkToken => ({
   token,
   email,
-  createdAt: 0,
-  expiresAt,
+  createdAt: DateTime.makeUnsafe(0),
+  expiresAt: DateTime.makeUnsafe(expiresAt),
 });
 
 const otp = (
@@ -175,15 +175,15 @@ const otp = (
   otpHash: "hash",
   purpose,
   attempts: 0,
-  createdAt: 0,
-  expiresAt,
+  createdAt: DateTime.makeUnsafe(0),
+  expiresAt: DateTime.makeUnsafe(expiresAt),
 });
 
 const link = (token: string, email: string): MagicLinkToken => ({
   token,
   email,
-  createdAt: DateTime.toEpochMillis(DateTime.nowUnsafe()),
-  expiresAt: DateTime.toEpochMillis(DateTime.nowUnsafe()) + 300_000,
+  createdAt: DateTime.nowUnsafe(),
+  expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 300_000 }),
 });
 
 describe("KeyValueStores", () => {
@@ -234,8 +234,8 @@ describe("KeyValueStores", () => {
       provider: "google",
       codeVerifier: "verifier",
       returnTo: "/dashboard",
-      createdAt: DateTime.toEpochMillis(DateTime.nowUnsafe()),
-      expiresAt: DateTime.toEpochMillis(DateTime.nowUnsafe()) + 600_000,
+      createdAt: DateTime.nowUnsafe(),
+      expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 600_000 }),
     };
 
     it("hands a state out once: consume returns it, then null", async () => {
@@ -295,8 +295,8 @@ describe("KeyValueStores", () => {
       state: "state-1",
       provider: "google",
       codeVerifier: "verifier",
-      createdAt: DateTime.toEpochMillis(DateTime.nowUnsafe()),
-      expiresAt: DateTime.toEpochMillis(DateTime.nowUnsafe()) + 600_000,
+      createdAt: DateTime.nowUnsafe(),
+      expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 600_000 }),
     };
 
     /** Consume one state from two stores built apart over one backend. */
@@ -339,28 +339,28 @@ describe("KeyValueStores", () => {
           yield* links.create({
             token: "ml",
             email: "a@example.com",
-            createdAt: now,
-            expiresAt: now + 60_000,
+            createdAt: DateTime.makeUnsafe(now),
+            expiresAt: DateTime.makeUnsafe(now + 60_000),
           });
           yield* resets.create({
             token: "pr",
             userId: "u1",
             email: "a@example.com",
-            createdAt: now,
-            expiresAt: now + 60_000,
+            createdAt: DateTime.makeUnsafe(now),
+            expiresAt: DateTime.makeUnsafe(now + 60_000),
           });
           yield* verifications.create({
             token: "ev",
             userId: "u1",
             email: "a@example.com",
-            createdAt: now,
-            expiresAt: now + 60_000,
+            createdAt: DateTime.makeUnsafe(now),
+            expiresAt: DateTime.makeUnsafe(now + 60_000),
           });
           yield* pending.create({
             token: "mf",
             userId: "u1",
-            createdAt: now,
-            expiresAt: now + 60_000,
+            createdAt: DateTime.makeUnsafe(now),
+            expiresAt: DateTime.makeUnsafe(now + 60_000),
           });
           yield* pending.recordFailedAttempt("mf");
           return {
@@ -383,8 +383,8 @@ describe("KeyValueStores", () => {
         Option.some({
           token: "mf",
           userId: "u1",
-          createdAt: now,
-          expiresAt: now + 60_000,
+          createdAt: DateTime.makeUnsafe(now),
+          expiresAt: DateTime.makeUnsafe(now + 60_000),
         }),
       );
       expect(Option.isNone(result.again)).toBe(true);
@@ -418,7 +418,7 @@ describe("KeyValueStores", () => {
       const challenge: WebAuthnChallenge = {
         challenge: new Uint8Array([1, 2, 3, 255, 0, 42]),
         ceremony: "authentication",
-        expiresAt: DateTime.toEpochMillis(DateTime.nowUnsafe()) + 60_000,
+        expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 60_000 }),
         userId: "user-1",
       };
       const result = await run(
@@ -435,7 +435,7 @@ describe("KeyValueStores", () => {
         1, 2, 3, 255, 0, 42,
       ]);
       expect(Option.getOrUndefined(result.loaded)?.userId).toBe("user-1");
-      expect(Option.getOrUndefined(result.loaded)?.expiresAt).toBe(challenge.expiresAt);
+      expect(Option.getOrUndefined(result.loaded)?.expiresAt).toEqual(challenge.expiresAt);
       expect(Option.isNone(result.missing)).toBe(true);
     });
 
@@ -443,7 +443,7 @@ describe("KeyValueStores", () => {
       const challenge: WebAuthnChallenge = {
         challenge: new Uint8Array([9, 9, 9]),
         ceremony: "authentication",
-        expiresAt: DateTime.toEpochMillis(DateTime.nowUnsafe()) + 60_000,
+        expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 60_000 }),
       };
       const loaded = await run(
         Effect.gen(function* () {
@@ -636,8 +636,8 @@ describe("KeyValueStores", () => {
       otpHash: "hash",
       purpose: "sign-in",
       attempts: 0,
-      createdAt: DateTime.toEpochMillis(DateTime.nowUnsafe()),
-      expiresAt: DateTime.toEpochMillis(DateTime.nowUnsafe()) + 300_000,
+      createdAt: DateTime.nowUnsafe(),
+      expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 300_000 }),
     };
 
     it("upserts per email+purpose and increments attempts", async () => {
@@ -677,8 +677,8 @@ describe("KeyValueStores", () => {
       const pending: PendingMultiFactor = {
         token: "2fa-1",
         userId: "user-1",
-        createdAt: DateTime.toEpochMillis(DateTime.nowUnsafe()),
-        expiresAt: DateTime.toEpochMillis(DateTime.nowUnsafe()) + 300_000,
+        createdAt: DateTime.nowUnsafe(),
+        expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 300_000 }),
       };
       const result = await run(
         Effect.gen(function* () {
@@ -755,8 +755,8 @@ describe("KeyValueStores", () => {
             token: "older",
             userId: "user-1",
             email: "user-1@example.com",
-            createdAt: 900_000,
-            expiresAt: 2_000_000,
+            createdAt: DateTime.makeUnsafe(900_000),
+            expiresAt: DateTime.makeUnsafe(2_000_000),
           });
           const first = yield* service.createVerification("user-1", "user-1@example.com");
           const latest = yield* store.getLatestByUserId("user-1");
@@ -771,7 +771,9 @@ describe("KeyValueStores", () => {
         }).pipe(Effect.provide(layer), Effect.orDie),
       );
 
-      expect(Option.getOrUndefined(outcome.latest)?.createdAt).toBe(1_000_000);
+      expect(Option.getOrUndefined(outcome.latest)?.createdAt).toEqual(
+        DateTime.makeUnsafe(1_000_000),
+      );
       expect(outcome.early._tag).toBe("ResendTooSoonError");
       expect(outcome.stillValid.userId).toBe("user-1");
       expect(sent).toEqual([expect.any(String), outcome.later.token]);
@@ -831,7 +833,9 @@ describe("KeyValueStores", () => {
       expect(Option.isNone(result.byEmailB)).toBe(true);
       expect(Option.isNone(result.signIn)).toBe(true);
       expect(Option.isNone(result.verify)).toBe(true);
-      expect(Option.getOrUndefined(result.reset)?.expiresAt).toBe(now + 60_000);
+      expect(Option.getOrUndefined(result.reset)?.expiresAt).toEqual(
+        DateTime.makeUnsafe(now + 60_000),
+      );
       expect(Arr.sort(result.remaining, Order.String)).toEqual([
         "email-otp:forget-password:a@example.com",
         "magic-link:email:a@example.com",
@@ -923,37 +927,37 @@ describe("KeyValueStores", () => {
                 yield* states.create({
                   state: `state-${id}`,
                   provider: "p",
-                  createdAt: 0,
-                  expiresAt,
+                  createdAt: DateTime.makeUnsafe(0),
+                  expiresAt: DateTime.makeUnsafe(expiresAt),
                 });
                 yield* challenges.create({
                   challenge: new TextEncoder().encode(`challenge-${id}`),
                   ceremony: "registration",
                   userId: "u",
-                  expiresAt,
+                  expiresAt: DateTime.makeUnsafe(expiresAt),
                 });
                 yield* pending.create({
                   token: `pending-${id}`,
                   userId: "u",
-                  createdAt: 0,
-                  expiresAt,
+                  createdAt: DateTime.makeUnsafe(0),
+                  expiresAt: DateTime.makeUnsafe(expiresAt),
                 });
                 yield* pending.recordFailedAttempt(`pending-${id}`);
                 yield* verifications.create({
                   token: `verify-${id}`,
                   userId: "u",
                   email: "a@example.com",
-                  createdAt: 0,
-                  expiresAt,
+                  createdAt: DateTime.makeUnsafe(0),
+                  expiresAt: DateTime.makeUnsafe(expiresAt),
                 });
                 yield* resets.create({
                   token: `reset-${id}`,
                   userId: "u",
                   email: "a@example.com",
-                  createdAt: 0,
-                  expiresAt,
+                  createdAt: DateTime.makeUnsafe(0),
+                  expiresAt: DateTime.makeUnsafe(expiresAt),
                 });
-                yield* nonces.create(`nonce-${id}`, expiresAt);
+                yield* nonces.create(`nonce-${id}`, DateTime.makeUnsafe(expiresAt));
               }),
             { concurrency: 1, discard: true },
           );
@@ -1022,8 +1026,16 @@ describe("KeyValueStores", () => {
         Effect.gen(function* () {
           yield* TestClock.setTime(start);
           const otps = yield* EmailOtpStore;
-          yield* otps.recordFailure("old@example.com", "sign-in", start - 26 * hour);
-          yield* otps.recordFailure("recent@example.com", "sign-in", start - 2 * hour);
+          yield* otps.recordFailure(
+            "old@example.com",
+            "sign-in",
+            DateTime.makeUnsafe(start - 26 * hour),
+          );
+          yield* otps.recordFailure(
+            "recent@example.com",
+            "sign-in",
+            DateTime.makeUnsafe(start - 2 * hour),
+          );
           const byDefault = yield* purgeExpiredKV;
           const shorter = yield* purgeExpiredKVWith({ otpFailureRetention: "1 hour" });
           const refused = yield* Effect.flip(purgeExpiredKVWith({ otpFailureRetention: -1 }));
@@ -1157,7 +1169,7 @@ describe("KeyValueStores", () => {
           const stores = [yield* emailOtpStoreKV, yield* emailOtpStoreKV];
           yield* Effect.forEach(
             Arr.range(1, 20),
-            (i) => stores[i % 2].recordFailure("a@example.com", "sign-in", i),
+            (i) => stores[i % 2].recordFailure("a@example.com", "sign-in", DateTime.makeUnsafe(i)),
             { concurrency: "unbounded", discard: true },
           );
           return yield* stores[0].getFailures("a@example.com", "sign-in");

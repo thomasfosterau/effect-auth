@@ -6,6 +6,7 @@
  * type, runtime validation, and JSON serialization used by stores and the
  * HTTP protocol layer. Configuration shapes remain plain interfaces.
  */
+import * as DateTime from "effect/DateTime";
 import type * as Duration from "effect/Duration";
 import type * as Effect from "effect/Effect";
 import * as Arr from "effect/Array";
@@ -453,14 +454,14 @@ export interface OtpFailures {
   /** Wrong codes since the last successful verification. */
   readonly count: number;
   /** When the latest one was counted, in epoch milliseconds. */
-  readonly lastFailureAt: number;
+  readonly lastFailureAt: DateTime.Utc;
 }
 
 /**
  * The failure-budget methods of `EmailOtpStore` and `PhoneOtpStore`,
  * over the store's purposes `P`: `getFailures` reads a pair's
  * {@link OtpFailures} (`Option.none()` when it has none), `recordFailure` counts one
- * wrong code at `at` (epoch ms) and returns the budget after it, and
+ * wrong code at `at` and returns the budget after it, and
  * `clearFailures` forgets it.
  */
 export interface OtpFailureBudget<P> {
@@ -471,7 +472,7 @@ export interface OtpFailureBudget<P> {
   readonly recordFailure: (
     address: string,
     purpose: P,
-    at: number,
+    at: DateTime.Utc,
   ) => Effect.Effect<OtpFailures, Errors.AuthError>;
   readonly clearFailures: (address: string, purpose: P) => Effect.Effect<void, Errors.AuthError>;
 }

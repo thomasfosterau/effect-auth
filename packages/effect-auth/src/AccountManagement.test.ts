@@ -398,7 +398,7 @@ describe("AccountManagement — change email", () => {
 
     MutableHashMap.set(h.tokens, sha256Hex(token), {
       ...rec,
-      expiresAt: DateTime.toEpochMillis(DateTime.nowUnsafe()) - 1,
+      expiresAt: DateTime.subtract(DateTime.nowUnsafe(), { milliseconds: 1 }),
     });
     const err = await run(h, (svc) => Effect.flip(svc.confirmEmailChange(token, "user-1")));
     expect(err).toBeInstanceOf(AccountTokenError);

@@ -1298,7 +1298,7 @@ export const make = (
           });
         }
         const stateEntry = foundStateEntry.value;
-        if ((yield* Clock.currentTimeMillis) > stateEntry.expiresAt) {
+        if (DateTime.isGreaterThan(yield* DateTime.now, stateEntry.expiresAt)) {
           return yield* new SsoError({ message: "SSO state expired" });
         }
 

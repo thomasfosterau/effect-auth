@@ -23,6 +23,7 @@ import {
   uuid,
   varchar,
 } from "drizzle-orm/pg-core";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -226,8 +227,8 @@ const token = (owner: string) => ({
   token: hashToken(globalThis.crypto.randomUUID()),
   userId: owner,
   email: "ada@example.com",
-  createdAt: 0,
-  expiresAt: 60_000,
+  createdAt: DateTime.makeUnsafe(0),
+  expiresAt: DateTime.makeUnsafe(60_000),
 });
 
 describe("an application's own API key and token tables", () => {

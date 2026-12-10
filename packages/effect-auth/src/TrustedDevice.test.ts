@@ -109,7 +109,9 @@ describe("TrustedDeviceService", () => {
     );
 
     expect(cookieValue).toContain(".");
-    expect(expiresAt).toBeGreaterThan(DateTime.toEpochMillis(DateTime.nowUnsafe()));
+    expect(DateTime.toEpochMillis(expiresAt)).toBeGreaterThan(
+      DateTime.toEpochMillis(DateTime.nowUnsafe()),
+    );
     expect(verifiedId).toEqual(Option.some(testUser.id));
     expect(MutableHashMap.size(deviceRecords)).toBe(1);
   });

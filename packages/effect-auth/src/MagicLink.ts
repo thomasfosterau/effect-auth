@@ -8,6 +8,7 @@
  *
  * @module magic-link
  */
+import * as DateTime from "effect/DateTime";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -49,8 +50,8 @@ import { lifetime } from "./Lifetime.ts";
 export interface MagicLinkToken {
   readonly token: string;
   readonly email: string;
-  readonly createdAt: number;
-  readonly expiresAt: number;
+  readonly createdAt: DateTime.Utc;
+  readonly expiresAt: DateTime.Utc;
 }
 
 /**
@@ -329,7 +330,8 @@ export const make = (
           const foundExisting = yield* store.getByEmail(email);
           if (Option.isSome(foundExisting)) {
             const existing = foundExisting.value;
-            const elapsed = (yield* Clock.currentTimeMillis) - existing.createdAt;
+            const elapsed =
+              (yield* Clock.currentTimeMillis) - DateTime.toEpochMillis(existing.createdAt);
             if (elapsed < resendCooldown) {
               return yield* new Errors.ResendTooSoonError({
                 message: "Please wait before requesting another magic link",
@@ -350,8 +352,8 @@ export const make = (
           // Store the hash — the raw token is delivered to the user via sendMagicLink.
           token: yield* hashToken(rawToken),
           email,
-          createdAt: yield* Clock.currentTimeMillis,
-          expiresAt: (yield* Clock.currentTimeMillis) + expiresIn,
+          createdAt: yield* DateTime.now,
+          expiresAt: DateTime.add(yield* DateTime.now, { milliseconds: expiresIn }),
         };
 
         yield* store.create(magicLink);
@@ -400,7 +402,7 @@ export const make = (
         const magicLink = foundMagicLink.value;
 
         // Check expiration
-        if ((yield* Clock.currentTimeMillis) > magicLink.expiresAt) {
+        if (DateTime.isGreaterThan(yield* DateTime.now, magicLink.expiresAt)) {
           yield* store.delete(tokenHash);
           yield* hooks.beforeAuthenticate({ method: "magic-link" });
           return yield* new Errors.MagicLinkError({

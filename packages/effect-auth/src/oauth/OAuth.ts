@@ -157,8 +157,8 @@ export interface OAuthState {
    * linking refuses. A store must persist it.
    */
   readonly linkUserId?: string;
-  readonly createdAt: number;
-  readonly expiresAt: number;
+  readonly createdAt: DateTime.Utc;
+  readonly expiresAt: DateTime.Utc;
 }
 
 /**
@@ -954,8 +954,8 @@ export const provider = (
           state,
           provider: name,
           ...(nonce && { nonce }),
-          createdAt: yield* Clock.currentTimeMillis,
-          expiresAt: (yield* Clock.currentTimeMillis) + 10 * 60 * 1000, // 10 minutes
+          createdAt: yield* DateTime.now,
+          expiresAt: DateTime.add(yield* DateTime.now, { milliseconds: 10 * 60 * 1000 }), // 10 minutes
         };
 
         yield* stateStore.create(stateEntry);
@@ -1441,7 +1441,7 @@ export const make = (
           });
         }
         const stateEntry = foundStateEntry.value;
-        if ((yield* Clock.currentTimeMillis) > stateEntry.expiresAt) {
+        if (DateTime.isGreaterThan(yield* DateTime.now, stateEntry.expiresAt)) {
           return yield* new OAuthStateExpiredError({
             message: "OAuth state expired",
             state,

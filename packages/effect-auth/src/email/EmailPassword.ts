@@ -224,7 +224,7 @@ export interface SignInInput {
  */
 export interface SecondFactorChallenge {
   readonly token: string;
-  readonly expiresAt: number;
+  readonly expiresAt: DateTime.Utc;
 }
 
 /**

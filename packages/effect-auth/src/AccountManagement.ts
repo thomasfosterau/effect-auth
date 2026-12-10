@@ -195,7 +195,7 @@ export class AccountManagementService extends Context.Service<
       newEmail: string,
       reauthentication: EmailChangeReauthentication,
     ) => Effect.Effect<
-      { readonly token: string; readonly expiresAt: number },
+      { readonly token: string; readonly expiresAt: DateTime.Utc },
       | Errors.AuthError
       | Errors.UserNotFoundError
       | Errors.InvalidInputError
@@ -253,7 +253,7 @@ export class AccountManagementService extends Context.Service<
     readonly requestAccountDeletion: (
       userId: string,
     ) => Effect.Effect<
-      { readonly token: string; readonly expiresAt: number },
+      { readonly token: string; readonly expiresAt: DateTime.Utc },
       Errors.AuthError | Errors.UserNotFoundError | Errors.ImpersonationForbiddenError
     >;
 
@@ -447,14 +447,14 @@ const make = (
         // sent, and its confirmation would fail on the claim.
         const existing = yield* Identifier.lookupIdentifier(identifiers, "email", newEmail);
         const token = yield* generateToken();
-        const now = yield* Clock.currentTimeMillis;
+        const now = yield* DateTime.now;
         yield* store.create({
           token,
           userId,
           purpose: "change-email",
           newEmail,
           createdAt: now,
-          expiresAt: now + changeEmailExpiresIn,
+          expiresAt: DateTime.add(now, { milliseconds: changeEmailExpiresIn }),
         });
         if (Option.exists(existing, (held) => held.userId !== userId)) {
           return yield* new Errors.EmailInUseError({
@@ -468,7 +468,7 @@ const make = (
           config.sendChangeEmailVerification({ user, newEmail, token }),
         );
 
-        return { token, expiresAt: now + changeEmailExpiresIn };
+        return { token, expiresAt: DateTime.add(now, { milliseconds: changeEmailExpiresIn }) };
       }),
 
       confirmEmailChange: Effect.fn("AccountManagementService.confirmEmailChange")(function* (
@@ -492,7 +492,7 @@ const make = (
         if (newEmail === undefined) {
           return yield* new AccountTokenError({ message: "Invalid or expired token" });
         }
-        if ((yield* Clock.currentTimeMillis) > record.expiresAt) {
+        if (DateTime.isGreaterThan(yield* DateTime.now, record.expiresAt)) {
           yield* store.delete(token);
           return yield* new AccountTokenError({ message: "Token has expired" });
         }
@@ -650,19 +650,19 @@ const make = (
           const user = foundUser.value;
 
           const token = yield* generateToken();
-          const now = yield* Clock.currentTimeMillis;
+          const now = yield* DateTime.now;
           yield* store.create({
             token,
             userId,
             purpose: "delete-account",
             createdAt: now,
-            expiresAt: now + deleteAccountExpiresIn,
+            expiresAt: DateTime.add(now, { milliseconds: deleteAccountExpiresIn }),
           });
 
           const email = Identifier.anyEmailValue(yield* identifiers.listByUser(userId));
           yield* config.sendDeleteAccountVerification({ user, email, token });
 
-          return { token, expiresAt: now + deleteAccountExpiresIn };
+          return { token, expiresAt: DateTime.add(now, { milliseconds: deleteAccountExpiresIn }) };
         },
       ),
 
@@ -673,7 +673,7 @@ const make = (
             return yield* new AccountTokenError({ message: "Invalid or expired token" });
           }
           const record = foundRecord.value;
-          if ((yield* Clock.currentTimeMillis) > record.expiresAt) {
+          if (DateTime.isGreaterThan(yield* DateTime.now, record.expiresAt)) {
             yield* store.delete(token);
             return yield* new AccountTokenError({ message: "Token has expired" });
           }

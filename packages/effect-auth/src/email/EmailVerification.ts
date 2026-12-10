@@ -2,6 +2,7 @@
  * Email verification types for effect-auth
  */
 
+import * as DateTime from "effect/DateTime";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -30,8 +31,8 @@ export interface EmailVerification {
   readonly token: string;
   readonly userId: string;
   readonly email: string;
-  readonly createdAt: number;
-  readonly expiresAt: number;
+  readonly createdAt: DateTime.Utc;
+  readonly expiresAt: DateTime.Utc;
 }
 
 /**
@@ -149,7 +150,7 @@ export class EmailVerificationService extends Context.Service<
       email: string,
       options?: CreateVerificationOptions,
     ) => Effect.Effect<
-      { token: string; expiresAt: number },
+      { token: string; expiresAt: DateTime.Utc },
       AuthError | EmailVerificationError | HookError
     >;
 
@@ -196,7 +197,7 @@ export class EmailVerificationService extends Context.Service<
       email: string,
       options?: CreateVerificationOptions,
     ) => Effect.Effect<
-      { token: string; expiresAt: number },
+      { token: string; expiresAt: DateTime.Utc },
       AuthError | RateLimitError | ResendTooSoonError | EmailVerificationError | HookError
     >;
   }
@@ -264,8 +265,8 @@ export const make = (
         token: yield* hashToken(rawToken),
         userId,
         email,
-        createdAt: yield* Clock.currentTimeMillis,
-        expiresAt: (yield* Clock.currentTimeMillis) + expiresIn,
+        createdAt: yield* DateTime.now,
+        expiresAt: DateTime.add(yield* DateTime.now, { milliseconds: expiresIn }),
       };
 
       yield* store.create(verification);
@@ -309,7 +310,7 @@ export const make = (
         const verification = foundVerification.value;
 
         // Check expiration
-        if ((yield* Clock.currentTimeMillis) > verification.expiresAt) {
+        if (DateTime.isGreaterThan(yield* DateTime.now, verification.expiresAt)) {
           yield* store.delete(tokenHash);
           return yield* new EmailVerificationError({
             message: "Verification token has expired",
@@ -342,7 +343,7 @@ export const make = (
           });
         }
         const verification = foundVerification.value;
-        if ((yield* Clock.currentTimeMillis) > verification.expiresAt) {
+        if (DateTime.isGreaterThan(yield* DateTime.now, verification.expiresAt)) {
           yield* store.delete(tokenHash);
           return yield* new EmailVerificationError({
             message: "Verification token has expired",
@@ -374,7 +375,8 @@ export const make = (
           resendCooldown > 0 ? yield* store.getLatestByUserId(userId) : Option.none();
         if (Option.isSome(foundLatest)) {
           const latest = foundLatest.value;
-          const elapsed = (yield* Clock.currentTimeMillis) - latest.createdAt;
+          const elapsed =
+            (yield* Clock.currentTimeMillis) - DateTime.toEpochMillis(latest.createdAt);
           if (elapsed < resendCooldown) {
             return yield* new ResendTooSoonError({
               message: "Please wait before requesting another verification email",
