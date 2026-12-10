@@ -77,6 +77,10 @@
       "types": "./dist/Cipher.d.ts",
       "import": "./dist/Cipher.js"
     },
+    "./ClientContext": {
+      "types": "./dist/ClientContext.d.ts",
+      "import": "./dist/ClientContext.js"
+    },
     "./ClientIP": {
       "types": "./dist/ClientIP.d.ts",
       "import": "./dist/ClientIP.js"

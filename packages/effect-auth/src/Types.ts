@@ -116,6 +116,14 @@ export const isImpersonationSession = (session: Session): boolean =>
 export const CREDENTIAL_CLASS_ATTRIBUTE = "credentialClass";
 
 /**
+ * The session attribute recording where the session was issued from: the
+ * browser and OS family, a keyed digest of the coarse network and the
+ * country, each when known (`ClientContext`). Never a raw address or a full
+ * user agent.
+ */
+export const CLIENT_CONTEXT_ATTRIBUTE = "clientContext";
+
+/**
  * The session attribute recording when its holder last proved who they are,
  * in epoch milliseconds: written by `ReauthenticationService.reauthenticate`.
  * Absent means the session's creation, a sign-in (`Reauthentication`).
@@ -147,12 +155,14 @@ export const IMPERSONATOR_SESSION_ATTRIBUTE = "impersonatorSessionId";
 /**
  * The session attributes fixed when the session is issued, which
  * `SessionService.setSessionAttributes` keeps whatever it is given: the
- * credential class, the device grant, the impersonation marks and the last
- * proof of identity (`Reauthentication`).
+ * credential class, the device grant, the impersonation marks, the last
+ * proof of identity (`Reauthentication`) and where it was issued from
+ * (`ClientContext`).
  */
 export const SESSION_ISSUANCE_ATTRIBUTES: ReadonlyArray<string> = [
   AUTHENTICATED_AT_ATTRIBUTE,
   AUTHENTICATION_METHODS_ATTRIBUTE,
+  CLIENT_CONTEXT_ATTRIBUTE,
   CREDENTIAL_CLASS_ATTRIBUTE,
   DEVICE_GRANT_ATTRIBUTE,
   IMPERSONATED_BY_ATTRIBUTE,

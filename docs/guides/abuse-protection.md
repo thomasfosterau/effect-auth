@@ -229,4 +229,30 @@ const hooks = Auth.Hooks.composePlugins([
 
 The purposes are `security-notice:password-reset`, `security-notice:password-changed`, `security-notice:multi-factor-changed` and `security-notice:second-factor-failed`; the built-in renderer has a body for each, and your `render` can key on them. A message never carries a token or a link beyond `reviewUrl`, and goes only to the account that changed, so it reveals nothing about any other address. `notices` turns a kind off, and `secondFactorFailureCooldown` (default an hour, per process) spaces the failure notices so wrong codes cannot flood a mailbox.
 
-The hooks behind it (`afterChangePassword`, `afterMultiFactorChange`, `afterSecondFactorFailure`, with `afterResetPassword`) are observe-only and fire after the change is stored; a failing hook is logged and never fails the change. A plugin of your own can use them for SMS or in-app notices. A sign-in from a new device is not reported yet: that needs sessions to carry device context.
+The hooks behind it (`afterChangePassword`, `afterMultiFactorChange`, `afterSecondFactorFailure`, with `afterResetPassword`) are observe-only and fire after the change is stored; a failing hook is logged and never fails the change. A plugin of your own can use them for SMS or in-app notices. A sign-in from a new device is not reported yet; the session context below is what such a notice would compare.
+
+## Session context and location binding
+
+Every session `SessionService.createSession` issues inside a request records where it came from, under its `clientContext` attribute (`Auth.ClientContext`): the browser and OS family (`"Firefox on macOS"`), a digest of the /24 or /64 network keyed with the root secret's `client-network` key, and the country, each when known. It never stores the address or the full user agent, and like the credential class it is an issuance attribute, which `setSessionAttributes` never changes. `Http.make` describes each request to it; the country needs a source, `clientGeo`:
+
+```ts
+import * as Auth from "@thomasfosterau/effect-auth";
+import * as Http from "@thomasfosterau/effect-auth/http";
+
+Http.make({
+  services,
+  // On Workers; behind another proxy that sets a header on every request,
+  // Auth.ClientContext.countryHeader("cf-ipcountry") or your proxy's own.
+  clientGeo: Auth.ClientContext.cloudflareCountry,
+});
+```
+
+The network needs a `RootSecret` among the services and the address `trustedProxy` resolves; without them a session records the rest. The sessions list (`GET /sessions`) shows the context, so an account page can say where each session is.
+
+`SessionGeoBindingPlugin` (`./Plugins`) uses it: on every validation it compares the country the session was issued in with the request's, and refuses the session when they differ, answered as any other invalid session, `401`. Binding to the address itself would sign mobile users out at every network change; a country change is rare for the owner and common for a replayed cookie. A session that recorded no country is let through, and so is a request with none unless `refuseUnknownCountry: true`. Spans and the `effect_auth_session_binding_checks_total` counter carry the outcome only, never a country. A session served from the cookie cache is not validated, so it is checked again only once its cache entry expires.
+
+```ts
+const hooks = Auth.Hooks.composePlugins([Auth.Plugins.SessionGeoBindingPlugin()]).pipe(
+  Layer.provide(Auth.Hooks.Hooks.Default),
+);
+```

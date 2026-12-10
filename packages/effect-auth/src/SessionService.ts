@@ -8,7 +8,12 @@ import * as P from "effect/Predicate";
 import { Digest, SecureRandom } from "effect/crypto";
 import * as R from "effect/Record";
 import type * as Types from "./Types.ts";
-import { IMPERSONATOR_SESSION_ATTRIBUTE, SESSION_ISSUANCE_ATTRIBUTES } from "./Types.ts";
+import {
+  CLIENT_CONTEXT_ATTRIBUTE,
+  IMPERSONATOR_SESSION_ATTRIBUTE,
+  SESSION_ISSUANCE_ATTRIBUTES,
+} from "./Types.ts";
+import { CurrentClientRequest, summarizer } from "./ClientContext.ts";
 import * as Errors from "./Errors.ts";
 import { Hooks, type HookError } from "./Hooks.ts";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
@@ -94,6 +99,7 @@ export const make = (
     const userStore = yield* UserStore;
     const hooks = yield* Hooks;
     const crypto = yield* SecureRandom.SecureRandom;
+    const summarizeClient = yield* summarizer;
 
     const generateSessionId = (): Effect.Effect<string> => randomBase64UrlToken(crypto);
 
@@ -114,7 +120,13 @@ export const make = (
             const rawToken = yield* generateSessionId();
             const nowUtc = yield* DateTime.now;
             const now = DateTime.toDateUtc(nowUtc);
-            const attributes = args.attributes ?? {};
+            // Where the session was issued from, coarsely; never a raw
+            // address or a full user agent (`ClientContext`).
+            const client = yield* summarizeClient(yield* CurrentClientRequest);
+            const attributes: Types.Attributes = Option.match(client, {
+              onNone: () => args.attributes ?? {},
+              onSome: (context) => ({ ...args.attributes, [CLIENT_CONTEXT_ATTRIBUTE]: context }),
+            });
             const expiresAt = DateTime.toDateUtc(
               DateTime.mapEpochMillis(nowUtc, (millis) =>
                 capAt(

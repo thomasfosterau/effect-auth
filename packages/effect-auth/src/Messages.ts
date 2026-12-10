@@ -144,6 +144,7 @@ const catalog: Catalog = {
   [ErrorCode.ACCOUNT_LOCKED]: "Account temporarily locked due to too many failed sign-in attempts",
   [ErrorCode.USER_BANNED]: "Your account has been suspended",
   [ErrorCode.REAUTHENTICATION_REQUIRED]: "Confirm it's you to continue",
+  [ErrorCode.SESSION_LOCATION_CHANGED]: "Sign in again to continue",
 
   [ErrorCode.PERMISSION_DENIED]: "You do not have permission to perform this action",
   [ErrorCode.INSUFFICIENT_SCOPE]: "Insufficient OAuth scope",

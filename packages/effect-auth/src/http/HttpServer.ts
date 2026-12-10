@@ -178,6 +178,7 @@ import {
 import * as Types from "../Types.ts";
 import { EmailPolicy, parseEmail } from "../Normalize.ts";
 import { definedKeys } from "../DefinedKeys.ts";
+import { type ClientGeo, type ClientRequest, CurrentClientRequest } from "../ClientContext.ts";
 
 /**
  * The services the auth handlers require. Your `services` layer must provide
@@ -2219,8 +2220,9 @@ const passwordPolicyFailure = (e: {
 
 /**
  * The failures every hook-guarded flow can meet, as `catchTags` cases: a rate
- * limit, a locked or banned account, and the captcha, pwned-password and
- * confusables plugins' refusals.
+ * limit, a locked or banned account, the captcha, pwned-password and
+ * confusables plugins' refusals, and the geo-binding plugin's (which only
+ * session validation meets, answered there as `401`).
  */
 const hookFailures = {
   RateLimitError: (e: { readonly code: string; readonly message: string }) =>
@@ -2230,6 +2232,7 @@ const hookFailures = {
   CaptchaError: badRequestFor,
   PwnedPasswordError: badRequestFor,
   ConfusableEmailError: badRequestFor,
+  SessionLocationChangedError: forbiddenFor,
 };
 
 /**
@@ -2245,6 +2248,7 @@ const hookRefusals = <A, E, R>(
   CaptchaError: refuse,
   PwnedPasswordError: refuse,
   ConfusableEmailError: refuse,
+  SessionLocationChangedError: refuse,
 });
 
 /** What a sign-in, sign-up or verification produced, before it is answered. */
@@ -6652,6 +6656,15 @@ export interface AuthWebHandlerOptions<E = never> {
    */
   readonly trustedProxy?: TrustedProxyConfig;
   /**
+   * Where a request's country comes from, for the context a new session
+   * records (`ClientContext`) and `SessionGeoBindingPlugin`:
+   * `ClientContext.cloudflareCountry` on Workers, or
+   * `ClientContext.countryHeader(name)` behind a proxy that sets that header
+   * on every request. Omitted, sessions record no country. The browser
+   * family and the keyed network are recorded either way.
+   */
+  readonly clientGeo?: ClientGeo;
+  /**
    * IP-keyed rate limiting at the HTTP boundary, before handlers run. **On by
    * default**: omitted or `{}`, the built-in
    * {@link defaultEndpointRules} apply; `{ rules: [...] }` replaces them with a
@@ -7020,10 +7033,16 @@ const serve = <E>(
         // when there is one, so every process shares them.
         const limiter = yield* Effect.serviceOption(RateLimiter);
         const bucketStore = yield* AuthenticationBucketStore;
+        const clientRequest: ClientRequest = definedKeys({
+          userAgent: req.headers["user-agent"],
+          address: ip,
+          country: Option.getOrUndefined(options.clientGeo?.(req) ?? Option.none<string>()),
+        });
         // Provide the resolved ClientIP to all downstream effects (the IP
         // limit, hooks, handlers).
         return yield* effect.pipe(
           Effect.provideService(ClientIP, { ip }),
+          Effect.provideService(CurrentClientRequest, clientRequest),
           Effect.provideService(
             AuthenticationBucketStore,
             Option.orElse(
