@@ -371,6 +371,20 @@ const viewer = (request: Request) =>
 
 The identity is a `"user"` (with `email`, `subject` = Access's `sub`, `country`, `identityNonce`) or a `"service-token"` (`commonName` = its client id). `findUser` maps a user identity to the owner of a **verified** email identifier with that address, and answers `Option.none()` for a service token, an unknown or unverified address, or a banned or SCIM-deactivated user. It never creates a user or a session and never promotes an unverified address. `userContextLayer(identity, user)` provides the user through `SessionContext.userLayer`; Access issued no effect-auth session, so `CurrentSession` is not provided.
 
+## Email addresses
+
+Every flow that takes an address the user typed (sign-up, sign-in, the email OTP and magic-link sends, password reset, email change and `POST /email-verifications`) reads it through `Normalize.checkEmail` under the `EmailPolicy` reference. Under both policies an address with more or fewer than one `@`, or longer than the policy's cap, is refused with `InvalidInputError` (`400` over HTTP) naming the rule. The default, `"normalize"` (cap 254), then rewrites the address into its comparison form: trimmed, the local part lower-cased and NFC-normalised, the domain punycoded. `"strict"` (cap 100) rewrites nothing but surrounding whitespace and refuses an address whose local part is not `[a-z0-9._+-]` or whose domain is not a dotted `[a-z0-9.-]`, so what the user typed is what is stored and delivered to:
+
+```typescript
+import { Layer } from "effect";
+import * as Auth from "@thomasfosterau/effect-auth";
+
+// Provide it beside (or under) the services; each reads it when its layer is built.
+export const StrictEmails = Layer.succeed(Auth.Normalize.EmailPolicy, "strict");
+```
+
+Addresses an identity provider asserts (OAuth, SSO, SCIM, Google One Tap, Cloudflare Access) and those an admin or an invitation names are normalised under either policy. Don't pair `"strict"` with `NormalizeEmailPlugin`, which rewrites the input before the check.
+
 ## Email verification
 
 ```typescript

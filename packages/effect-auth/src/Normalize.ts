@@ -4,7 +4,11 @@
  *
  * @module Normalize
  */
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
+import * as Errors from "./Errors.ts";
 
 const PRINTABLE_ASCII = /^[ -~]*$/;
 // A host the WHATWG URL parser would split, percent-decode or read as an
@@ -56,6 +60,126 @@ export const normalizeEmail = (email: string): string => {
     ? lowerNfc(trimmed)
     : `${lowerNfc(trimmed.slice(0, at))}@${normalizeDomain(trimmed.slice(at + 1))}`;
 };
+
+/**
+ * How the flows that take an address a user typed (sign-up, sign-in, the email
+ * OTP and magic-link sends, password reset, email change, invitations, the
+ * verification resend) read it:
+ *
+ * - `"normalize"` (the default): {@link normalizeEmail} rewrites it into its
+ *   comparison form.
+ * - `"strict"`: nothing is rewritten. An address that breaks one of
+ *   {@link checkEmail}'s strict rules is refused with `InvalidInputError`
+ *   naming the rule, so what the user typed is what is stored and delivered to.
+ *
+ * Either way an address with more or fewer than one `@`, or longer than its
+ * cap, is refused. Provide it once for every service:
+ * `Layer.succeed(EmailPolicy, "strict")`. Addresses an identity provider
+ * asserts (OAuth, SSO, SCIM, Google One Tap) are normalised in both modes.
+ *
+ * @since 0.13.0
+ */
+export const EmailPolicy: Context.Reference<"normalize" | "strict"> = Context.Reference<
+  "normalize" | "strict"
+>("@effect-auth/Normalize/EmailPolicy", { defaultValue: () => "normalize" });
+
+/**
+ * The longest address the `"normalize"` policy accepts: RFC 5321's limit on a
+ * forward path, less its angle brackets.
+ *
+ * @since 0.13.0
+ */
+export const MAX_EMAIL_LENGTH = 254;
+
+/**
+ * The longest address the `"strict"` policy accepts.
+ *
+ * @since 0.13.0
+ */
+export const STRICT_MAX_EMAIL_LENGTH = 100;
+
+const STRICT_LOCAL_PART = /^[a-z0-9._+-]+$/;
+const STRICT_DOMAIN = /^[a-z0-9.-]+$/;
+
+const strictRule = (email: string): Option.Option<string> => {
+  const at = email.indexOf("@");
+  const local = email.slice(0, at);
+  const domain = email.slice(at + 1);
+  if (!STRICT_LOCAL_PART.test(local)) {
+    return Option.some(
+      "Email local part must be non-empty and use only a-z, 0-9, '.', '_', '+' and '-'",
+    );
+  }
+  if (
+    !STRICT_DOMAIN.test(domain) ||
+    !domain.includes(".") ||
+    domain.startsWith(".") ||
+    domain.endsWith(".") ||
+    domain.includes("..")
+  ) {
+    return Option.some(
+      "Email domain must use only a-z, 0-9, '.' and '-', with a dot between non-empty labels",
+    );
+  }
+  return Option.none();
+};
+
+/**
+ * Read an address a user typed under `policy` (see {@link EmailPolicy}):
+ * surrounding whitespace is trimmed, then the address must hold exactly one
+ * `@` and be at most {@link MAX_EMAIL_LENGTH} characters (`"normalize"`) or
+ * {@link STRICT_MAX_EMAIL_LENGTH} (`"strict"`). Under `"normalize"` the result
+ * is {@link normalizeEmail}'s comparison form; under `"strict"` it is the
+ * address unchanged, which must also have a non-empty local part of
+ * `[a-z0-9._+-]` and a dotted domain of `[a-z0-9.-]`. A failure names the
+ * rule the address breaks, never the address.
+ *
+ * @example
+ * ```ts
+ * import * as Result from "effect/Result";
+ * import { checkEmail } from "@thomasfosterau/effect-auth/Normalize";
+ *
+ * console.log(Result.getOrThrow(checkEmail(" Ada@Example.com", "normalize"))); // "ada@example.com"
+ * console.log(Result.isFailure(checkEmail("Ada@Example.com", "strict"))); // true
+ * console.log(Result.isFailure(checkEmail("a@acme.test@evil.example", "normalize"))); // true
+ * ```
+ *
+ * @since 0.13.0
+ */
+export const checkEmail = (
+  email: string,
+  policy: "normalize" | "strict",
+): Result.Result<string, string> => {
+  const trimmed = email.trim();
+  if (trimmed === "") return Result.fail("Email is required");
+  const cap = policy === "strict" ? STRICT_MAX_EMAIL_LENGTH : MAX_EMAIL_LENGTH;
+  if (trimmed.length > cap) return Result.fail(`Email must be at most ${cap} characters`);
+  const at = trimmed.indexOf("@");
+  if (at < 0 || at !== trimmed.lastIndexOf("@")) {
+    return Result.fail("Email must contain exactly one '@'");
+  }
+  if (policy === "normalize") return Result.succeed(normalizeEmail(trimmed));
+  return Option.match(strictRule(trimmed), {
+    onNone: () => Result.succeed(trimmed),
+    onSome: Result.fail,
+  });
+};
+
+/**
+ * {@link checkEmail} as an Effect: the address's stored form, or
+ * `InvalidInputError` on `field` naming the rule it breaks.
+ *
+ * @since 0.13.0
+ */
+export const parseEmail = (
+  email: string,
+  policy: "normalize" | "strict",
+  field = "email",
+): Effect.Effect<string, Errors.InvalidInputError> =>
+  Result.match(checkEmail(email, policy), {
+    onSuccess: Effect.succeed,
+    onFailure: (message) => Effect.fail(new Errors.InvalidInputError({ message, field })),
+  });
 
 // Whitespace, controls and the characters RFC 5322 reserves outside quoted
 // strings. A quoted local part is refused too: it is how a second `@` hides.

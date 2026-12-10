@@ -32,7 +32,8 @@ export type IdentifierType = "email" | "username" | "phone";
  *
  * `value` is stored in normalized form: email addresses through
  * `normalizeEmail` (trimmed, the local part lower-cased and NFC-normalised, the
- * domain punycoded under UTS 46); usernames are trimmed and lowercased; phone numbers are stored
+ * domain punycoded under UTS 46), or, under the `"strict"` `EmailPolicy`, as
+ * typed once they pass its rules; usernames are trimmed and lowercased; phone numbers are stored
  * in E.164 form (app policy; the store does not normalize).
  */
 export const Identifier = Schema.Struct({

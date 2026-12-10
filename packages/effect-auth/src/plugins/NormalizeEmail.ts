@@ -15,7 +15,9 @@ import { normalizeEmail } from "../Normalize.ts";
 
 /**
  * Normalises the email with `normalizeEmail` on `beforeSignUp` and
- * `beforeSignIn`.
+ * `beforeSignIn`. The services already do this under the default
+ * `EmailPolicy`; under `"strict"` this plugin would rewrite the input before
+ * the strict check sees it, so leave it out there.
  *
  * `Layer<Hooks, never, Hooks>` - no dependencies.
  */
