@@ -14,6 +14,7 @@
     "src/testing/OidcProviderFixture.ts",
     "src/testing/LooseCollation.ts",
     "src/testing/Passwordless.ts",
+    "src/testing/ResultAssertions.ts",
     "src/testing/Rfc7515.ts",
     "src/testing/SameOriginBrowser.ts",
     "src/testing/Sha256.ts",

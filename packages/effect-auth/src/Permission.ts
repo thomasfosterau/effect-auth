@@ -4,10 +4,11 @@
  * stores, policies, tests and application code.
  */
 
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
-/** Thrown by {@link parsePermission} for a malformed permission string. */
-class InvalidPermissionStringError extends Schema.TaggedError<
+/** The failure of {@link parsePermission} for a malformed permission string. */
+export class InvalidPermissionStringError extends Schema.TaggedError<
   InvalidPermissionStringError,
   { readonly brand: unique symbol }
 >()("InvalidPermissionStringError", {
@@ -42,45 +43,36 @@ export const make = (resource: string, action: string): PermissionRef => ({
  * error. Use the `"*"` wildcard explicitly to match all resources or actions
  * (e.g. `"posts:*"` or `"*:*"`).
  *
- * @throws {Error} if the input has no `:`, an empty resource, or an empty action
- *
  * @example
  * ```ts
  * import assert from "node:assert/strict"
+ * import * as Result from "effect/Result"
  * import { parsePermission } from "@thomasfosterau/effect-auth/Permission"
  *
- * assert.deepEqual(parsePermission("posts:read"), { resource: "posts", action: "read" })
- * assert.deepEqual(parsePermission("posts:*"), { resource: "posts", action: "*" })
- * assert.deepEqual(parsePermission("*:*"), { resource: "*", action: "*" })
- * // No colon: parsePermission throws.
- * assert.throws(() => parsePermission("posts"))
+ * assert.deepEqual(parsePermission("posts:read"), Result.succeed({ resource: "posts", action: "read" }))
+ * assert.deepEqual(parsePermission("*:*"), Result.succeed({ resource: "*", action: "*" }))
+ * // No colon: a failure, never a throw.
+ * assert.ok(Result.isFailure(parsePermission("posts")))
  * ```
  */
-export const parsePermission = (input: string): PermissionRef => {
+export const parsePermission = (
+  input: string,
+): Result.Result<PermissionRef, InvalidPermissionStringError> => {
+  const invalid = (reason: string) =>
+    Result.fail(
+      new InvalidPermissionStringError({
+        message: `parsePermission: invalid permission string "${input}" — ${reason}`,
+      }),
+    );
   const trimmed = input.trim();
   const separator = trimmed.indexOf(":");
-
-  if (separator === -1) {
-    throw new InvalidPermissionStringError({
-      message: `parsePermission: invalid permission string "${input}" — must be in "resource:action" format`,
-    });
-  }
+  if (separator === -1) return invalid(`must be in "resource:action" format`);
 
   const resource = trimmed.slice(0, separator).trim();
   const action = trimmed.slice(separator + 1).trim();
-
-  if (resource === "") {
-    throw new InvalidPermissionStringError({
-      message: `parsePermission: invalid permission string "${input}" — resource must not be empty`,
-    });
-  }
-  if (action === "") {
-    throw new InvalidPermissionStringError({
-      message: `parsePermission: invalid permission string "${input}" — action must not be empty (use "*" to match all)`,
-    });
-  }
-
-  return { resource, action };
+  if (resource === "") return invalid("resource must not be empty");
+  if (action === "") return invalid(`action must not be empty (use "*" to match all)`);
+  return Result.succeed({ resource, action });
 };
 
 /**

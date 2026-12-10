@@ -1,4 +1,5 @@
 import { assert, describe, it, expect } from "vite-plus/test";
+import { failureOf, successOf } from "../testing/ResultAssertions.ts";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Option from "effect/Option";
@@ -268,7 +269,7 @@ describe("OTP URI Generation", () => {
       label: "user@example.com",
       issuer: "MyApp",
       secret: "JBSWY3DPEHPK3PXP",
-    });
+    }).pipe(successOf);
 
     expect(uri).toContain("otpauth://totp/");
     expect(uri).toContain("MyApp:user%40example.com");
@@ -283,7 +284,7 @@ describe("OTP URI Generation", () => {
       issuer: "MyApp",
       secret: "JBSWY3DPEHPK3PXP",
       counter: 0,
-    });
+    }).pipe(successOf);
 
     expect(uri).toContain("otpauth://hotp/");
     expect(uri).toContain("counter=0");
@@ -298,7 +299,7 @@ describe("OTP URI Generation", () => {
       period: 60,
       digits: 8,
       algorithm: "sha256",
-    });
+    }).pipe(successOf);
 
     expect(uri).toContain("period=60");
     expect(uri).toContain("digits=8");
@@ -311,7 +312,7 @@ describe("OTP URI Generation", () => {
       label: "user+test@example.com",
       issuer: "My App & Co.",
       secret: "JBSWY3DPEHPK3PXP",
-    });
+    }).pipe(successOf);
 
     expect(uri).toContain("My%20App%20%26%20Co.");
     expect(uri).toContain("user%2Btest%40example.com");
@@ -326,7 +327,7 @@ describe("OTP URI Generation", () => {
       period: 30, // default
       digits: 6, // default
       algorithm: "sha1", // default
-    });
+    }).pipe(successOf);
 
     expect(uri).not.toContain("period=");
     expect(uri).not.toContain("digits=");
@@ -345,7 +346,7 @@ describe("Integration Tests", () => {
       label: "test@example.com",
       issuer: "TestApp",
       secret,
-    });
+    }).pipe(successOf);
 
     expect(uri).toContain("otpauth://totp/");
 
@@ -369,7 +370,7 @@ describe("Integration Tests", () => {
       issuer: "TestApp",
       secret,
       counter: 0,
-    });
+    }).pipe(successOf);
 
     expect(uri).toContain("otpauth://hotp/");
     expect(uri).toContain("counter=0");
@@ -539,25 +540,29 @@ describe("Input Validation and Edge Cases", () => {
 
   describe("generateOtpUri validation", () => {
     it("should reject empty secret", () => {
-      expect(() => {
-        Otp.generateOtpUri({
-          type: "totp",
-          label: "test@example.com",
-          issuer: "Test",
-          secret: "",
-        });
-      }).toThrow("cannot be empty");
+      expect(
+        failureOf(
+          Otp.generateOtpUri({
+            type: "totp",
+            label: "test@example.com",
+            issuer: "Test",
+            secret: "",
+          }),
+        ).message,
+      ).toContain("cannot be empty");
     });
 
     it("should reject invalid base32 characters", () => {
-      expect(() => {
-        Otp.generateOtpUri({
-          type: "totp",
-          label: "test@example.com",
-          issuer: "Test",
-          secret: "INVALID@CHARS",
-        });
-      }).toThrow("Invalid Base32");
+      expect(
+        failureOf(
+          Otp.generateOtpUri({
+            type: "totp",
+            label: "test@example.com",
+            issuer: "Test",
+            secret: "INVALID@CHARS",
+          }),
+        ).message,
+      ).toContain("Invalid Base32");
     });
 
     it("should reject non-string secret", () => {
@@ -567,27 +572,31 @@ describe("Input Validation and Edge Cases", () => {
       const untyped: {
         generateOtpUri(
           params: Omit<Otp.OtpUriParams, "secret"> & { readonly secret: string | number },
-        ): string;
+        ): Result.Result<string, Otp.OtpUriError>;
       } = Otp;
-      expect(() => {
-        untyped.generateOtpUri({
-          type: "totp",
-          label: "test@example.com",
-          issuer: "Test",
-          secret: 123,
-        });
-      }).toThrow("must be a string");
+      expect(
+        failureOf(
+          untyped.generateOtpUri({
+            type: "totp",
+            label: "test@example.com",
+            issuer: "Test",
+            secret: 123,
+          }),
+        ).message,
+      ).toContain("must be a string");
     });
 
     it("should require counter for HOTP", () => {
-      expect(() => {
-        Otp.generateOtpUri({
-          type: "hotp",
-          label: "test@example.com",
-          issuer: "Test",
-          secret: validSecret,
-        });
-      }).toThrow("Counter parameter is required");
+      expect(
+        failureOf(
+          Otp.generateOtpUri({
+            type: "hotp",
+            label: "test@example.com",
+            issuer: "Test",
+            secret: validSecret,
+          }),
+        ).message,
+      ).toContain("Counter parameter is required");
     });
 
     it("should accept valid base32 with padding", () => {
@@ -596,7 +605,7 @@ describe("Input Validation and Edge Cases", () => {
         label: "test@example.com",
         issuer: "Test",
         secret: "JBSWY3DPEBLW64TMMQ======",
-      });
+      }).pipe(successOf);
 
       expect(uri).toContain("secret=JBSWY3DPEBLW64TMMQ");
     });
@@ -607,7 +616,7 @@ describe("Input Validation and Edge Cases", () => {
         label: "test@example.com",
         issuer: "Test",
         secret: "jbswy3dpehpk3pxp",
-      });
+      }).pipe(successOf);
 
       expect(uri).toContain("secret=JBSWY3DPEHPK3PXP");
     });
