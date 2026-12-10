@@ -2558,7 +2558,19 @@ const idpSigningKey = async () => {
   const jwk = await globalThis.crypto.subtle.exportKey("jwk", keyPair.publicKey);
   return {
     privateKey: keyPair.privateKey,
-    jwks: { keys: [{ ...jwk, kid: "idp-kid", alg: "ES256", use: "sig" }] },
+    jwks: {
+      keys: [
+        {
+          kty: jwk.kty ?? "EC",
+          crv: jwk.crv ?? "P-256",
+          x: jwk.x ?? "",
+          y: jwk.y ?? "",
+          kid: "idp-kid",
+          alg: "ES256",
+          use: "sig",
+        },
+      ],
+    },
   };
 };
 
