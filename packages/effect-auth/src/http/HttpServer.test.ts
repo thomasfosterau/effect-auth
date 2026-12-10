@@ -184,6 +184,8 @@ interface Fixture {
   readonly userExists: (userId: string) => boolean;
   /** Drop every stored password hash, as the first proof of an address does for its account. */
   readonly clearPasswords: () => void;
+  /** Rewrite every stored session, as time or another flow would (a stale `createdAt`, an impersonation mark). */
+  readonly editSessions: (edit: (session: Types.Session) => Types.Session) => void;
 }
 
 const phoneKey = (phone: string, purpose: PhoneOtpPurpose) => `${phone}:${purpose}`;
@@ -768,6 +770,10 @@ const makeFixture = (
     verificationRecords: () => Arr.fromIterable(MutableHashMap.values(verifications)),
     userExists: (userId) => MutableHashMap.has(usersById, userId),
     clearPasswords: () => MutableHashMap.clear(passwordHashes),
+    editSessions: (edit) =>
+      MutableHashMap.forEach(sessions, (session, id) =>
+        MutableHashMap.set(sessions, id, edit(session)),
+      ),
   };
 };
 
@@ -2889,6 +2895,79 @@ describe("HTTP device authorization (RFC 8628)", () => {
     expect(await oauthError(nonString)).toBe("invalid_request");
     // An unknown code has expired, as far as the device can tell.
     expect(await oauthError(await poll(handler, "not-a-code"))).toBe("expired_token");
+  });
+
+  it("a device session is no fresh sign-in: a stale passwordless account stays locked", async () => {
+    const fixture = makeFixture();
+    const handler = handlerFor(fixture, { features: true });
+    const sid = await signUp(handler, "stale-device@example.com");
+    fixture.clearPasswords();
+    // Past the default `reauthenticationMaxAge` (5 minutes).
+    fixture.editSessions((session) => ({
+      ...session,
+      createdAt: DateTime.toDateUtc(
+        DateTime.subtract(DateTime.fromDateUnsafe(session.createdAt), { minutes: 10 }),
+      ),
+    }));
+    const setPassword = (headers: Record<string, string>) =>
+      handler(authRequest("change-password", { newPassword: "brand-new-password-1" }, headers));
+    expect((await setPassword(asCookie(sid))).status).toBe(403);
+
+    const code = await begin(handler);
+    expect(
+      (await handler(deviceDecisionRequest(code.user_code, "approved", asCookie(sid)))).status,
+    ).toBe(200);
+    const token = (await jsonBody(await poll(handler, code.device_code), TokenBody)).access_token;
+    const bearer = { authorization: `Bearer ${token}` };
+
+    // The minted session reads itself, and nothing that changes the account.
+    expect((await handler(getRequest(CURRENT_SESSION, bearer))).status).toBe(200);
+    const refused = await setPassword(bearer);
+    expect(refused.status).toBe(403);
+    expect((await jsonBody(refused, ErrorDocumentBody)).errors[0]?.detail).toBe(
+      "This operation requires an interactive session",
+    );
+    const changeEmail = await handler(
+      authRequest("change-email", { newEmail: "attacker@example.com" }, bearer),
+    );
+    expect(changeEmail.status).toBe(403);
+    expect(fixture.sentChangeEmail).toEqual([]);
+  });
+
+  it("refuses an approval from a device's own session, so a grant cannot widen itself", async () => {
+    const handler = handlerFor(makeFixture(), { features: true });
+    const sid = await signUp(handler, "self-approve@example.com");
+    const first = await begin(handler, { client_id: "cli", scope: "read" });
+    await handler(deviceDecisionRequest(first.user_code, "approved", asCookie(sid)));
+    const token = (await jsonBody(await poll(handler, first.device_code), TokenBody)).access_token;
+    const bearer = { authorization: `Bearer ${token}` };
+
+    const second = await begin(handler, { client_id: "cli", scope: "read" });
+    expect((await handler(deviceLookupRequest(second.user_code, bearer))).status).toBe(403);
+    expect(
+      (await handler(deviceDecisionRequest(second.user_code, "approved", bearer))).status,
+    ).toBe(403);
+    expect(await oauthError(await poll(handler, second.device_code))).toBe("authorization_pending");
+  });
+
+  it("refuses an approval from an impersonation session", async () => {
+    const fixture = makeFixture();
+    const handler = handlerFor(fixture, { features: true });
+    const sid = await signUp(handler, "impersonated-device@example.com");
+    fixture.editSessions((session) => ({
+      ...session,
+      attributes: {
+        ...session.attributes,
+        impersonatedBy: "admin-1",
+        impersonationExpiresAt: DateTime.toEpochMillis(
+          DateTime.add(DateTime.nowUnsafe(), { minutes: 1 }),
+        ),
+      },
+    }));
+    const code = await begin(handler);
+    const refused = await handler(deviceDecisionRequest(code.user_code, "approved", asCookie(sid)));
+    expect(refused.status).toBe(403);
+    expect(await oauthError(await poll(handler, code.device_code))).toBe("authorization_pending");
   });
 
   it("requires authentication to approve a code", async () => {

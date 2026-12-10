@@ -8,7 +8,7 @@ import * as P from "effect/Predicate";
 import { Digest, SecureRandom } from "effect/crypto";
 import * as R from "effect/Record";
 import type * as Types from "./Types.ts";
-import { SESSION_ISSUANCE_ATTRIBUTES } from "./Types.ts";
+import { IMPERSONATOR_SESSION_ATTRIBUTE, SESSION_ISSUANCE_ATTRIBUTES } from "./Types.ts";
 import * as Errors from "./Errors.ts";
 import { Hooks, type HookError } from "./Hooks.ts";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
@@ -200,6 +200,24 @@ export const make = (
             });
           }
 
+          // An impersonation ends with the administrator's own session: when
+          // they sign out, are banned or demoted (both revoke their sessions),
+          // or their session expires, so does the session acting as the user.
+          const actorSessionId = session.attributes[IMPERSONATOR_SESSION_ATTRIBUTE];
+          if (P.isString(actorSessionId)) {
+            const actorSession = yield* sessionStore.get(actorSessionId);
+            if (
+              Option.isNone(actorSession) ||
+              actorSession.value.expiresAt.getTime() < now.getTime()
+            ) {
+              yield* bestEffort(sessionStore.delete(tokenHash), "deleting an ended impersonation");
+              return yield* new Errors.SessionExpiredError({
+                message: "Impersonation has ended",
+                sessionId: tokenHash,
+              });
+            }
+          }
+
           // Extend expiration (capped at absolute max lifetime).
           const newExpiresAt = DateTime.toDateUtc(
             DateTime.mapEpochMillis(nowUtc, (millis) =>
@@ -332,8 +350,9 @@ export const make = (
           });
         }
         const session = foundSession.value;
-        // The issuance attributes (credential class, device grant) stay as
-        // the issuing flow wrote them, so no caller can upgrade a session.
+        // The issuance attributes (credential class, device grant,
+        // impersonation marks) stay as the issuing flow wrote them, so no
+        // caller can upgrade a session or lift an impersonation.
         const updated: Types.Session = {
           ...session,
           attributes: {

@@ -24,12 +24,14 @@ import { resolveMessage } from "../Messages.ts";
 import type {
   AuthError,
   ImpersonationForbiddenError,
+  InteractiveSessionRequiredError,
   UnverifiedAccountError,
   LastOrganizationOwnerError,
   ResendTooSoonError,
   UserNotFoundError,
 } from "../Errors.ts";
 import * as Impersonation from "../Impersonation.ts";
+import { CurrentSession } from "../SessionContext.ts";
 import { HttpApiBuilder } from "effect/http-api";
 import {
   Etag,
@@ -1051,6 +1053,21 @@ const oidcProviderFailures = <A, R>(
   );
 
 /**
+ * {@link oidcProviderFailures} for a call made as the signed-in caller, where
+ * an impersonation is refused: `403`.
+ */
+const oidcCallerFailures = <A, R>(
+  effect: Effect.Effect<A, OidcProviderError | AuthError | ImpersonationForbiddenError, R>,
+): Effect.Effect<A, S.BadRequest | S.Forbidden | S.InternalServerError, R> =>
+  effect.pipe(
+    Effect.catchTags({
+      ImpersonationForbiddenError: (e) => forbiddenFor(e),
+      OidcProviderError: (e) => Effect.fail(new S.BadRequest({ message: e.message })),
+      AuthError: (e) => internalServerError(e),
+    }),
+  );
+
+/**
  * Answer a lookup of the signed-in caller's own account: a user that has gone
  * since the session was resolved is `401`, a store failure a generic `500`.
  */
@@ -1718,7 +1735,8 @@ export const sessionsGroupLayer = (config?: CookieConfig, multiSession?: MultiSe
       )
       .handle("get", ({ params, query, request }) =>
         Effect.gen(function* () {
-          const { resolved, cacheHit } = yield* resolveSession(request, cfg);
+          // A device's machine session may read itself.
+          const { resolved, cacheHit } = yield* resolveAnySession(request, cfg);
           yield* noStore;
           const withUser = query.include?.includes("user") === true;
           if (params.id !== CURRENT && params.id !== resolved.session.id) {
@@ -1919,6 +1937,7 @@ export const usersGroupLayer = (
               session: resolved.session,
             })
             .pipe(
+              actingAs(resolved.session),
               Effect.catchTags({
                 InvalidCredentialsError: (e) =>
                   Effect.fail(new S.BadRequest({ message: e.message, code: e.code })),
@@ -1981,6 +2000,16 @@ const refuseWhileImpersonating = (session: Types.Session) =>
   Impersonation.assertNotImpersonating(session).pipe(
     Effect.catchTag("ImpersonationForbiddenError", forbiddenFor),
   );
+
+/**
+ * Run a service call as the caller's `session`: the session in
+ * `CurrentSession`, so a service's own `Impersonation.guardCurrentSession`
+ * judges the session the request arrived on, not an empty context.
+ */
+const actingAs =
+  (session: Types.Session) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, Exclude<R, CurrentSession>> =>
+    Effect.provideService(effect, CurrentSession, session);
 
 /** Fail with `400`, the message resolved through the message catalogue. */
 const badRequestFor = (e: { readonly code: string; readonly message: string }) =>
@@ -2614,6 +2643,7 @@ export const emailChangesGroupLayer = (
               }),
             )
             .pipe(
+              actingAs(resolved.session),
               Effect.catchTags({
                 // Anti-enumeration: never reveal whether the target address is taken.
                 EmailInUseError: () => Effect.void,
@@ -2660,6 +2690,7 @@ export const accountDeletionsGroupLayer = (
           yield* refuseWhileImpersonating(resolved.session);
           const account = yield* resolveAccountManagement;
           yield* account.service.requestAccountDeletion(resolved.user.id).pipe(
+            actingAs(resolved.session),
             Effect.catchTags({
               ImpersonationForbiddenError: forbiddenFor,
               UserNotFoundError: () =>
@@ -2720,6 +2751,7 @@ export const multiFactorEnrollmentsGroupLayer = (
           const enrolled = yield* multiFactor.service
             .enable(resolved.user.id, payload.data.attributes.password)
             .pipe(
+              actingAs(resolved.session),
               Effect.catchTags({
                 ...passwordGuardFailures,
                 MultiFactorAlreadyEnabledError: (e) =>
@@ -2748,6 +2780,7 @@ export const multiFactorEnrollmentsGroupLayer = (
           yield* multiFactor.service
             .confirmEnable(resolved.user.id, payload.data.attributes.code)
             .pipe(
+              actingAs(resolved.session),
               Effect.catchTags({
                 ...hookFailures,
                 MultiFactorError: (e) => Effect.fail(new S.BadRequest({ message: e.message })),
@@ -2767,6 +2800,7 @@ export const multiFactorEnrollmentsGroupLayer = (
           yield* refuseWhileImpersonating(resolved.session);
           const multiFactor = yield* resolveMultiFactor;
           yield* multiFactor.service.disable(resolved.user.id, payload.meta.password).pipe(
+            actingAs(resolved.session),
             Effect.catchTags({
               ...passwordGuardFailures,
               ImpersonationForbiddenError: forbiddenFor,
@@ -2794,6 +2828,7 @@ export const backupCodeSetsGroupLayer = (
         const backupCodes = yield* multiFactor.service
           .regenerateBackupCodes(resolved.user.id, payload.data.attributes.password)
           .pipe(
+            actingAs(resolved.session),
             Effect.catchTags({
               MultiFactorError: (e) => Effect.fail(new S.BadRequest({ message: e.message })),
               ...passwordGuardFailures,
@@ -4097,7 +4132,7 @@ export const apiKeysGroupLayer = (config?: CookieConfig, multiSession?: MultiSes
       )
       .handle("create", ({ payload, request }) =>
         Effect.gen(function* () {
-          const resolved = yield* requireSession(request, cfg);
+          const { resolved } = yield* resolveAnySession(request, cfg);
           // A machine-issued session mints a key only when its device grant
           // carries the API-key scope the user approved; a browser session
           // only within minutes of its sign-in, so a stolen or long-lived
@@ -4112,7 +4147,9 @@ export const apiKeysGroupLayer = (config?: CookieConfig, multiSession?: MultiSes
           // The answer carries the raw key, shown this once.
           yield* noStore;
           const result = yield* asApiKeyOwner(
-            apiKey.service.create(resolved.user.id, apiKeyCreateOptions(payload.data.attributes)),
+            apiKey.service
+              .create(resolved.user.id, apiKeyCreateOptions(payload.data.attributes))
+              .pipe(actingAs(resolved.session)),
           );
           // The plaintext key is shown this once, in `meta`.
           return Handlers.data(apiKeyResource(result.apiKey), { meta: { key: result.key } });
@@ -4121,13 +4158,15 @@ export const apiKeysGroupLayer = (config?: CookieConfig, multiSession?: MultiSes
       .handle("update", ({ params, payload, request }) =>
         Effect.gen(function* () {
           // Widening a key's permissions, expiry or uses is minting more of
-          // it, so it takes the same interactive session as create.
+          // it, so it takes an interactive session (`owner` refuses any
+          // other), whatever the grant's scopes.
           const { apiKey, userId, session } = yield* owner(request);
-          yield* requireInteractiveCredential(session);
           yield* refuseWhileImpersonating(session);
           yield* refuseOperatorAttributes(payload.data.attributes ?? {});
           const updated = yield* asApiKeyOwner(
-            apiKey.update(userId, params.id, apiKeyUpdate(payload.data.attributes ?? {})),
+            apiKey
+              .update(userId, params.id, apiKeyUpdate(payload.data.attributes ?? {}))
+              .pipe(actingAs(session)),
           );
           return Handlers.data(apiKeyResource(updated));
         }).pipe(JsonApiErrors.mapHttpErrors),
@@ -4136,7 +4175,7 @@ export const apiKeysGroupLayer = (config?: CookieConfig, multiSession?: MultiSes
         Effect.gen(function* () {
           const { apiKey, userId, session } = yield* owner(request);
           yield* refuseWhileImpersonating(session);
-          yield* asApiKeyOwner(apiKey.delete(userId, params.id));
+          yield* asApiKeyOwner(apiKey.delete(userId, params.id).pipe(actingAs(session)));
         }).pipe(JsonApiErrors.mapHttpErrors),
       ),
   );
@@ -4321,9 +4360,18 @@ export const tokensGroupLayer = (config?: CookieConfig, multiSession?: MultiSess
     handlers.handle("create", ({ request }) =>
       Effect.gen(function* () {
         const resolved = yield* requireSession(request, cfg);
+        // A JWT cannot be revoked, so it would outlive the impersonation.
+        yield* refuseWhileImpersonating(resolved.session);
         const jwt = yield* resolveJwt;
         yield* noStore;
-        const { token, expiresAt } = yield* storeFailure(jwt.service.sign(resolved.user));
+        const { token, expiresAt } = yield* storeFailure(
+          jwt.service
+            .sign(resolved.user)
+            .pipe(
+              actingAs(resolved.session),
+              Effect.catchTag("ImpersonationForbiddenError", forbiddenFor),
+            ),
+        );
         // A token is not stored: its id is its digest, never the token itself.
         return Handlers.data(
           R.Token.make({ id: yield* digestToken(token), attributes: { token, expiresAt } }),
@@ -4357,19 +4405,26 @@ const deviceStep = (
   cfg: ResolvedCookieConfig,
   step: (
     device: typeof DeviceAuthorizationService.Service,
-    callerId: string,
-  ) => Effect.Effect<DeviceAuthorizationRequest, DeviceCodeError | AuthError>,
+    caller: Types.Session,
+  ) => Effect.Effect<
+    DeviceAuthorizationRequest,
+    DeviceCodeError | ImpersonationForbiddenError | InteractiveSessionRequiredError | AuthError
+  >,
 ) =>
   Effect.gen(function* () {
     // The verification page is signed in: approving grants the device a
     // session for the caller, and denying or looking up a code without one
     // would let anyone grief or probe pending requests.
-    const caller = (yield* requireSession(request, cfg)).user.id;
+    // A machine session is refused before anything is read: approving from
+    // one would let a device grant widen itself.
+    const caller = (yield* requireSession(request, cfg)).session;
     const device = yield* resolveDevice;
-    yield* applyUserCodeRateLimit(caller, device.service);
+    yield* applyUserCodeRateLimit(caller.userId, device.service);
     const answered = yield* step(device.service, caller).pipe(
       Effect.catchTags({
         DeviceCodeError: (e) => Effect.fail(new S.BadRequest({ message: e.message })),
+        ImpersonationForbiddenError: forbiddenFor,
+        InteractiveSessionRequiredError: forbiddenFor,
         AuthError: (e) => internalServerError(e),
       }),
     );
@@ -4394,10 +4449,10 @@ export const deviceAuthorizationsGroupLayer = (
       )
       .handle("decide", ({ payload, request }) => {
         const { userCode, decision } = payload.data.attributes;
-        return deviceStep(request, cfg, (device, callerId) =>
+        return deviceStep(request, cfg, (device, caller) =>
           decision === "approved"
-            ? device.approve(userCode, callerId)
-            : device.deny(userCode, callerId),
+            ? device.approve(userCode, caller)
+            : device.deny(userCode, caller.userId),
         );
       }),
   );
@@ -4707,8 +4762,12 @@ export const authGroupLayer = (
           // Unauthenticated: redirect to the login page carrying the original
           // authorize URL so the app can resume the flow after sign-in.
           // A store fault is a 500, never a redirect to sign in again.
+          // A machine session is no sign-in here either: the user signs in.
           const session = yield* resolveSession(request, cfg).pipe(
-            Effect.catchTag("Unauthorized", () => Effect.succeed(null)),
+            Effect.catchTags({
+              Unauthorized: () => Effect.succeed(null),
+              Forbidden: () => Effect.succeed(null),
+            }),
           );
           if (session === null || query.prompt === "login") {
             // prompt=none: must not show any UI — redirect back to the client with login_required.
@@ -4731,6 +4790,9 @@ export const authGroupLayer = (
               status: 302,
             });
           }
+          // A code would hand a client tokens and a consent that outlive the
+          // impersonation.
+          yield* refuseWhileImpersonating(session.resolved.session);
           // Missing client/redirect_uri cannot be answered with a redirect
           // (there is nowhere trustworthy to send the user) -> 400.
           if (query.client_id === undefined || query.redirect_uri === undefined) {
@@ -4754,7 +4816,7 @@ export const authGroupLayer = (
               ...(query.nonce !== undefined && { nonce: query.nonce }),
               ...(query.prompt !== undefined && { prompt: query.prompt }),
             })
-            .pipe(oidcProviderFailures);
+            .pipe(actingAs(session.resolved.session), oidcCallerFailures);
           return HttpServerResponse.redirect(result.redirectTo, { status: 302 });
         }),
       )
@@ -4764,9 +4826,11 @@ export const authGroupLayer = (
           // The redirect carries the authorization code.
           yield* noStore;
           const resolved = yield* requireSession(request, cfg);
+          // A consent and the tokens behind it would outlive the impersonation.
+          yield* refuseWhileImpersonating(resolved.session);
           const result = yield* oidc.service
             .consent(resolved.user.id, payload.consentCode, payload.accept)
-            .pipe(oidcProviderFailures);
+            .pipe(actingAs(resolved.session), oidcCallerFailures);
           return { redirectTo: result.redirectTo };
         }),
       )
@@ -5442,8 +5506,34 @@ export const sessionValidationFailure = (
  * callers decide whether to (re)issue the cache cookie; `token` is the raw
  * token the request presented, for the calls that need the credential itself
  * (signing it out). The resolved session carries only its stored id.
+ *
+ * A machine-class session (the device grant's) is refused with `403`: the
+ * tier denies it by default, and only the routes that call
+ * {@link resolveAnySession} (reading the current session, and
+ * `POST /api-keys` under its grant's scope) admit it.
  */
 const resolveSession = (
+  request: HttpServerRequest.HttpServerRequest,
+  cfg: ResolvedCookieConfig,
+): Effect.Effect<
+  {
+    readonly resolved: Types.SessionWithUser;
+    readonly cacheHit: boolean;
+    readonly token: string;
+  },
+  S.Unauthorized | S.Forbidden | S.InternalServerError,
+  SessionService | Hooks | HttpServerRequest.HttpServerRequest
+> =>
+  resolveAnySession(request, cfg).pipe(
+    Effect.tap(({ resolved }) => requireInteractiveCredential(resolved.session)),
+  );
+
+/**
+ * {@link resolveSession} admitting a machine-class session too: the allow-list
+ * of routes a device grant's session reaches. Add a route here only when a
+ * device may do it without the user present.
+ */
+const resolveAnySession = (
   request: HttpServerRequest.HttpServerRequest,
   cfg: ResolvedCookieConfig,
 ): Effect.Effect<
@@ -5484,12 +5574,13 @@ const resolveSession = (
     return { resolved: yield* carryReissued(cfg, token, validated), cacheHit: false, token };
   });
 
+/** {@link resolveSession}'s session and user alone. */
 const requireSession = (
   request: HttpServerRequest.HttpServerRequest,
   cfg: ResolvedCookieConfig,
 ): Effect.Effect<
   Types.SessionWithUser,
-  S.Unauthorized | S.InternalServerError,
+  S.Unauthorized | S.Forbidden | S.InternalServerError,
   SessionService | Hooks | HttpServerRequest.HttpServerRequest
 > => resolveSession(request, cfg).pipe(Effect.map((r) => r.resolved));
 
@@ -5510,13 +5601,18 @@ const requireRecentSignIn = (
  * Fail with `Forbidden` unless the caller's session is `"interactive"`: the
  * class recorded on the session when it was issued
  * (`sessionCredentialClass`), never the header or cookie that carried its
- * token. Gates operations a machine-issued session (the device grant) must
- * not reach, such as minting or widening an API key.
+ * token. {@link resolveSession} applies it to every route that does not
+ * admit a machine-issued session (the device grant).
  */
 const requireInteractiveCredential = (session: Types.Session): Effect.Effect<void, S.Forbidden> =>
   Types.sessionCredentialClass(session) === "interactive"
     ? Effect.void
-    : Effect.fail(new S.Forbidden({ message: "This operation requires an interactive session" }));
+    : Effect.fail(
+        new S.Forbidden({
+          message: "This operation requires an interactive session",
+          code: ErrorCode.INTERACTIVE_SESSION_REQUIRED,
+        }),
+      );
 
 /**
  * Attach a new session to a JSON `AuthSuccess` response (whose body names no

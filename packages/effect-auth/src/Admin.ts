@@ -253,7 +253,9 @@ export class AdminService extends Context.Service<
     ) => Effect.Effect<ListUsersResult, AdminError | Errors.AuthError>;
 
     /**
-     * Set a user's role (written to `attributes.role`).
+     * Set a user's role (written to `attributes.role`). A role change that
+     * takes away the user's administrator standing revokes their sessions,
+     * which ends every impersonation they started.
      */
     readonly setRole: (
       actor: Types.User,
@@ -307,10 +309,12 @@ export class AdminService extends Context.Service<
 
     /**
      * Create a session for the target user marked with
-     * `attributes.impersonatedBy = actor.id` and
-     * `attributes.impersonationExpiresAt = now + impersonationSessionDuration`,
-     * then fire `afterImpersonationStart`. The session expires at that
-     * deadline at the latest.
+     * `attributes.impersonatedBy = actor.id`,
+     * `attributes.impersonationExpiresAt = now + impersonationSessionDuration`
+     * and `attributes.impersonatorSessionId = actorSession.id`, then fire
+     * `afterImpersonationStart`. The session expires at that deadline at the
+     * latest, and ends sooner with the actor's own session: when they sign
+     * out, are banned, are demoted through `setRole` or are removed.
      *
      * `actorSession` is the session the actor is signed in with. Fails with
      * `AdminError` when it is not the actor's, when it is itself an
@@ -491,12 +495,22 @@ export const make = (
         yield* requireAdmin(actor);
         yield* requireRole(role);
 
-        return yield* userOrNotFound(userId)(
+        const foundUser = yield* userStore.get(userId);
+        if (Option.isNone(foundUser)) {
+          return yield* new Errors.UserNotFoundError({ message: "User not found", userId });
+        }
+        const updated = yield* userOrNotFound(userId)(
           userStore.updateAttributes(userId, {
             set: { role },
             updatedAt: yield* DateTime.nowAsDate,
           }),
         );
+        // A demoted administrator is signed out, which ends every
+        // impersonation they started.
+        if (isAdmin(foundUser.value, config) && !isAdmin(updated, config)) {
+          yield* sessionManager.invalidateUserSessions(userId);
+        }
+        return updated;
       }),
 
       banUser: Effect.fn("AdminService.banUser")(function* (
@@ -607,8 +621,11 @@ export const make = (
         }
 
         const issued = yield* sessionManager.createSession(target.id, {
-          impersonatedBy: actor.id,
-          impersonationExpiresAt: (yield* Clock.currentTimeMillis) + impersonationSessionDuration,
+          [Types.IMPERSONATED_BY_ATTRIBUTE]: actor.id,
+          [Types.IMPERSONATION_EXPIRES_AT_ATTRIBUTE]:
+            (yield* Clock.currentTimeMillis) + impersonationSessionDuration,
+          // The impersonation ends with the actor's own session.
+          [Types.IMPERSONATOR_SESSION_ATTRIBUTE]: actorSession.id,
         });
         yield* hooks.afterImpersonationStart({
           impersonatorId: actor.id,

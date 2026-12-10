@@ -21,7 +21,8 @@ import * as R from "effect/Record";
 import * as Str from "effect/String";
 import { Digest, SecureRandom } from "effect/crypto";
 import { Base64Url, Hex } from "effect/encoding";
-import { AuthError } from "./Errors.ts";
+import { AuthError, type ImpersonationForbiddenError } from "./Errors.ts";
+import { guardCurrentSession } from "./Impersonation.ts";
 import { randomBase64UrlToken } from "./RandomToken.ts";
 import { JwtService } from "./Jwt.ts";
 import * as Obs from "./Observability.ts";
@@ -663,22 +664,33 @@ export class OidcProviderService extends Context.Service<
      * {@link OidcProviderError} only for errors that must NOT redirect back to
      * the client (unknown client, unregistered `redirect_uri`); every other
      * outcome is a redirect (code, consent page, or spec error).
+     *
+     * An impersonation session in context (`Impersonation.guardCurrentSession`)
+     * is refused with `ImpersonationForbiddenError`: a code would hand a client
+     * tokens and a consent that outlive the impersonation.
      */
     readonly authorize: (
       user: Types.User,
       request: OidcAuthorizeRequest,
-    ) => Effect.Effect<OidcAuthorizeResult, OidcProviderError | AuthError>;
+    ) => Effect.Effect<
+      OidcAuthorizeResult,
+      OidcProviderError | AuthError | ImpersonationForbiddenError
+    >;
 
     /**
      * Resolve a pending consent request. Accepting records the consent and
      * issues an authorization code; denying redirects with
-     * `error=access_denied`. The `userId` must match the pending request.
+     * `error=access_denied`. The `userId` must match the pending request. An
+     * impersonation session in context is refused, as in {@link authorize}.
      */
     readonly consent: (
       userId: string,
       consentCode: string,
       accept: boolean,
-    ) => Effect.Effect<{ readonly redirectTo: string }, OidcProviderError | AuthError>;
+    ) => Effect.Effect<
+      { readonly redirectTo: string },
+      OidcProviderError | AuthError | ImpersonationForbiddenError
+    >;
 
     /**
      * Token endpoint: `authorization_code` (with PKCE verification) and
@@ -1572,6 +1584,7 @@ export const make = (
       authorize: Effect.fn("OidcProviderService.authorize")(
         (user: Types.User, request: OidcAuthorizeRequest) =>
           Effect.gen(function* () {
+            yield* guardCurrentSession;
             // Unknown client / unregistered redirect_uri: NEVER redirect (RFC 6749 §4.1.2.1).
             const foundClient = yield* getClient(request.clientId);
             if (Option.isNone(foundClient) || foundClient.value.disabled) {
@@ -1692,6 +1705,7 @@ export const make = (
       consent: Effect.fn("OidcProviderService.consent")(
         (userId: string, consentCode: string, accept: boolean) =>
           Effect.gen(function* () {
+            yield* guardCurrentSession;
             const foundPending = yield* codeStore.get(yield* hashSecret(consentCode));
             if (
               Option.isNone(foundPending) ||

@@ -732,6 +732,71 @@ describe("AdminService", () => {
     expect(missingTarget.failure._tag).toBe("UserNotFoundError");
   });
 
+  it("ends an impersonation with the administrator's own session", async () => {
+    const testContext = await makeTestContext();
+    const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
+    seedUser("user-1", "user@example.com");
+
+    const outcome = await runService(testContext, {}, (service) =>
+      Effect.gen(function* () {
+        const sessionService = yield* SessionService;
+        const own = yield* sessionService.createSession(admin.id);
+        const impersonation = yield* service.impersonateUser(admin, "user-1", own.session);
+        expect(impersonation.session.attributes["impersonatorSessionId"]).toBe(own.session.id);
+        const during = yield* sessionService.validateSession(impersonation.token);
+        // The admin signs out of their own session.
+        yield* sessionService.invalidateSession(own.token);
+        const after = yield* Effect.flip(sessionService.validateSession(impersonation.token));
+        return { impersonation, during, after };
+      }),
+    );
+    expect(outcome.during.session.userId).toBe("user-1");
+    expect(outcome.after._tag).toBe("SessionExpiredError");
+    expect(MutableHashMap.has(sessions, outcome.impersonation.session.id)).toBe(false);
+  });
+
+  it("ends an impersonation when the administrator is demoted", async () => {
+    const testContext = await makeTestContext();
+    const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
+    const root = seedUser("root", "root@example.com", { role: "admin" });
+    seedUser("user-1", "user@example.com");
+
+    const after = await runService(testContext, {}, (service) =>
+      Effect.gen(function* () {
+        const sessionService = yield* SessionService;
+        const own = yield* sessionService.createSession(admin.id);
+        const impersonation = yield* service.impersonateUser(admin, "user-1", own.session);
+        yield* service.setRole(root, admin.id, "user");
+        return yield* Effect.flip(sessionService.validateSession(impersonation.token));
+      }),
+    );
+    expect(after._tag).toBe("SessionExpiredError");
+  });
+
+  it("keeps the impersonation marks whatever setSessionAttributes is given", async () => {
+    const testContext = await makeTestContext();
+    const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
+    seedUser("user-1", "user@example.com");
+
+    const kept = await runService(testContext, {}, (service) =>
+      Effect.gen(function* () {
+        const sessionService = yield* SessionService;
+        const own = yield* sessionService.createSession(admin.id);
+        const { session } = yield* service.impersonateUser(admin, "user-1", own.session);
+        return yield* sessionService.setSessionAttributes(session.id, {
+          impersonatedBy: "someone-else",
+          impersonationExpiresAt: Number.MAX_SAFE_INTEGER,
+          impersonatorSessionId: "forged",
+          theme: "dark",
+        });
+      }),
+    );
+    expect(kept.attributes["impersonatedBy"]).toBe("admin-1");
+    expect(kept.attributes["impersonationExpiresAt"]).not.toBe(Number.MAX_SAFE_INTEGER);
+    expect(kept.attributes["impersonatorSessionId"]).not.toBe("forged");
+    expect(kept.attributes["theme"]).toBe("dark");
+  });
+
   it("refuses to impersonate an administrator unless allowImpersonatingAdmins is set", async () => {
     const testContext = await makeTestContext();
     const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });

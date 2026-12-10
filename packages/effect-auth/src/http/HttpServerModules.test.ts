@@ -2105,7 +2105,65 @@ describe("HTTP platform-admin endpoints under a custom AdminConfig", () => {
   });
 });
 
+describe("HTTP machine sessions", () => {
+  it("refuses an administrator's device session everywhere but the routes that admit one", async () => {
+    const fx = makeFixture();
+    fx.seedUser("admin", "admin@test.com", { role: "admin" });
+    fx.seedUser("u", "u@test.com");
+    const machine = fx.makeSession("admin", {
+      credentialClass: "machine",
+      deviceGrant: { clientId: "cli", scopes: ["read"] },
+    });
+    const statuses = await Promise.all(
+      [
+        apiReq("GET", "/admin/users", undefined, machine),
+        apiReq(
+          "POST",
+          "/impersonations",
+          { data: { type: "impersonations", relationships: userLink("u") } },
+          machine,
+        ),
+        apiReq("GET", "/oauth-clients", undefined, machine),
+        apiReq("POST", "/tokens", undefined, machine),
+        apiReq("GET", "/organizations", undefined, machine),
+        apiReq("GET", "/api-keys", undefined, machine),
+        apiReq("GET", "/sessions", undefined, machine),
+        apiReq("DELETE", "/sessions?filter%5Bcurrent%5D=false", undefined, machine),
+        apiReq("GET", "/identifiers", undefined, machine),
+      ].map(async (request) => (await fx.handler(request)).status),
+    );
+    expect(statuses).toEqual([403, 403, 403, 403, 403, 403, 403, 403, 403]);
+    // The allow-list: the session reads itself and signs itself out.
+    expect((await fx.handler(apiReq("GET", "/sessions/current", undefined, machine))).status).toBe(
+      200,
+    );
+    expect(
+      (await fx.handler(apiReq("DELETE", "/sessions/current", undefined, machine))).status,
+    ).toBe(204);
+  });
+});
+
 describe("HTTP impersonation endpoints", () => {
+  it("ends an impersonation when the administrator signs out", async () => {
+    const { fx, adminSid } = adminFixture();
+    const started = await fx.handler(
+      apiReq(
+        "POST",
+        "/impersonations",
+        { data: { type: "impersonations", relationships: userLink("u") } },
+        adminSid,
+      ),
+    );
+    const token = sessionCookieOf(started);
+    assert(token !== undefined && token !== "", "the impersonation's session is the cookie");
+    const current = () => fx.handler(apiReq("GET", "/sessions/current", undefined, token));
+    expect((await current()).status).toBe(200);
+    expect(
+      (await fx.handler(apiReq("DELETE", "/sessions/current", undefined, adminSid))).status,
+    ).toBe(204);
+    expect((await current()).status).toBe(401);
+  });
+
   it("starts an impersonation as a session cookie and ends it", async () => {
     const { fx, adminSid, userSid } = adminFixture();
     const impersonate = (sessionId: string) =>
@@ -2153,6 +2211,9 @@ describe("HTTP impersonation endpoints", () => {
       (await fx.handler(apiReq("DELETE", `/impersonations/${document.data.id}`, undefined, token)))
         .status,
     ).toBe(404);
+
+    // A JWT cannot be revoked, so an impersonation cannot mint one.
+    expect((await fx.handler(apiReq("POST", "/tokens", undefined, token))).status).toBe(403);
 
     const ended = await fx.handler(apiReq("DELETE", "/impersonations/current", undefined, token));
     expect(ended.status).toBe(204);

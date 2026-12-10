@@ -19,6 +19,7 @@ import * as Schema from "effect/Schema";
 import { Etag, HttpPlatform, HttpRouter } from "effect/http";
 import { HttpApiBuilder } from "effect/http-api";
 import { Hooks } from "./Hooks.ts";
+import { CurrentSession } from "./SessionContext.ts";
 import { testCryptoLayer } from "./testing/TestCrypto.ts";
 import { SessionStore } from "./SessionStore.ts";
 import { UserStore } from "./UserStore.ts";
@@ -283,6 +284,42 @@ describe("OidcProviderService", () => {
         expect(badRedirect).toBeInstanceOf(OidcProviderError);
       }).pipe(Effect.provide(layer)),
     );
+  });
+
+  it("refuses to authorize or answer consent for an impersonation session in context", async () => {
+    const { layer } = setup();
+    const service = await Effect.runPromise(OidcProvider.make(config).pipe(Effect.provide(layer)));
+    const user = makeUser("u1");
+    const now = DateTime.toDateUtc(DateTime.nowUnsafe());
+    const impersonation = {
+      id: "digest",
+      userId: user.id,
+      expiresAt: now,
+      createdAt: now,
+      lastActivityAt: now,
+      attributes: { impersonatedBy: "admin-1" },
+    };
+
+    const refused = await Effect.runPromise(
+      Effect.gen(function* () {
+        const { client } = yield* service.registerClient({
+          name: "App",
+          redirectUris: ["https://rp.test/callback"],
+          skipConsent: true,
+        });
+        const authorize = yield* Effect.flip(
+          service.authorize(user, {
+            responseType: "code",
+            clientId: client.clientId,
+            redirectUri: "https://rp.test/callback",
+            scope: "openid",
+          }),
+        );
+        const consent = yield* Effect.flip(service.consent(user.id, "any-code", true));
+        return [authorize._tag, consent._tag];
+      }).pipe(Effect.provideService(CurrentSession, impersonation), Effect.provide(layer)),
+    );
+    expect(refused).toEqual(["ImpersonationForbiddenError", "ImpersonationForbiddenError"]);
   });
 
   it("redirects spec-level errors back to the client", async () => {
@@ -1531,7 +1568,7 @@ const makeHttpFixture = (
     MutableHashMap.set(identifiers, identifier.id, identifier);
     return id;
   };
-  const makeSession = (userId: string): string => {
+  const makeSession = (userId: string, attributes: Types.Attributes = {}): string => {
     const rawToken = Buffer.from(globalThis.crypto.getRandomValues(new Uint8Array(12))).toString(
       "hex",
     );
@@ -1543,7 +1580,7 @@ const makeHttpFixture = (
       expiresAt: DateTime.toDateUtc(DateTime.add(DateTime.nowUnsafe(), { milliseconds: 3600_000 })),
       createdAt: now,
       lastActivityAt: now,
-      attributes: {},
+      attributes,
     });
     return rawToken;
   };
@@ -2078,6 +2115,39 @@ describe("HTTP OIDC provider endpoints", () => {
     expect(malformedBasic.status).toBe(401);
     expect((await jsonBody(malformedBasic, OAuthErrorBody)).error).toBe("invalid_client");
     expect(malformedBasic.headers.get("www-authenticate")).toBe('Basic realm="oauth"');
+  });
+
+  it("refuses an impersonation session at authorize and consent", async () => {
+    const fx = makeHttpFixture();
+    const adminSid = fx.makeSession(fx.seedUser("admin@idp.test", { role: "admin" }));
+    const userId = fx.seedUser("bob@idp.test");
+    const userSid = fx.makeSession(userId);
+    const impersonationSid = fx.makeSession(userId, { impersonatedBy: "admin" });
+    const registered = await fx.handler(
+      registerClientRequest({ name: "RP", redirectUris: ["https://rp.test/cb"] }, adminSid),
+    );
+    const { client } = await registeredClient(registered);
+    const authorizeQuery = {
+      response_type: "code",
+      client_id: client.clientId,
+      redirect_uri: "https://rp.test/cb",
+      scope: "openid email",
+      state: "st-i",
+    };
+
+    const authorize = await fx.handler(
+      get("/oauth2/authorize", authorizeQuery, { sessionId: impersonationSid }),
+    );
+    expect(authorize.status).toBe(403);
+    // The user's own session gets the consent page; the impersonation cannot answer it.
+    const consentUrl = locationOf(
+      await fx.handler(get("/oauth2/authorize", authorizeQuery, { sessionId: userSid })),
+    );
+    const consentCode = searchParam(consentUrl, "consent_code");
+    const consent = await fx.handler(
+      post("/oauth2/consent", { consentCode, accept: true }, impersonationSid),
+    );
+    expect(consent.status).toBe(403);
   });
 
   it("walks unauthenticated users through the login page and consent through the consent page", async () => {

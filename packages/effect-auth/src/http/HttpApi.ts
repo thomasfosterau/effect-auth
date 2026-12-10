@@ -327,7 +327,7 @@ const sendErrors = [
 export const sessionsGroup = Group.make(
   R.Session,
   Endpoint.list(R.Session, {
-    errors: [E.Unauthorized, E.InternalServerError],
+    errors: [E.Unauthorized, E.Forbidden, E.InternalServerError],
   }),
   Endpoint.get(R.Session, {
     include: true,
@@ -335,12 +335,12 @@ export const sessionsGroup = Group.make(
     errors: [E.Unauthorized, E.NotFound, E.InternalServerError],
   }),
   Endpoint.delete(R.Session, {
-    errors: [E.Unauthorized, E.NotFound, E.InternalServerError],
+    errors: [E.Unauthorized, E.Forbidden, E.NotFound, E.InternalServerError],
   }),
   HttpApiEndpoint.delete("deleteOthers", "/sessions", {
     query: { "filter[current]": Schema.Literal("false") },
     success: HttpApiSchema.NoContent,
-    error: [E.Unauthorized.wire, E.InternalServerError.wire],
+    error: [E.Unauthorized.wire, E.Forbidden.wire, E.InternalServerError.wire],
   })
     .middleware(Middleware.ContentNegotiation)
     .middleware(Middleware.SchemaErrors),
@@ -484,7 +484,7 @@ export const googleOneTapNoncesGroup = Group.make(
 export const identifiersGroup = Group.make(
   R.Identifier,
   Endpoint.list(R.Identifier, {
-    errors: [E.Unauthorized, E.InternalServerError],
+    errors: [E.Unauthorized, E.Forbidden, E.InternalServerError],
   }),
   Endpoint.delete(R.Identifier, {
     errors: [E.Unauthorized, E.NotFound, E.Forbidden, E.InternalServerError],
@@ -501,7 +501,7 @@ export const usersGroup = Group.make(
   R.User,
   Endpoint.update(R.User, {
     payload: boundedPayload(R.User.updatePayload, { name: S.NameInput, image: S.UrlInput }),
-    errors: [E.Unauthorized, E.NotFound, E.InternalServerError],
+    errors: [E.Unauthorized, E.Forbidden, E.NotFound, E.InternalServerError],
   }),
   HttpApiEndpoint.patch("changePassword", "/users/me/password", {
     payload: jsonApiPayload(PasswordChangeDocument),
@@ -1021,7 +1021,7 @@ const organizationBounds = {
 export const organizationsGroup = Group.make(
   R.Organization,
   Endpoint.list(R.Organization, {
-    errors: [E.Unauthorized, E.NotFound, E.InternalServerError],
+    errors: [E.Unauthorized, E.Forbidden, E.NotFound, E.InternalServerError],
   }),
   Endpoint.create(R.Organization, {
     payload: boundedPayload(R.Organization.createPayload, organizationBounds),
@@ -1135,7 +1135,7 @@ export const organizationMembersGroup = Group.make(
 export const invitationsGroup = Group.make(
   R.Invitation,
   Endpoint.list(R.Invitation, {
-    errors: [E.Unauthorized, E.NotFound, E.InternalServerError],
+    errors: [E.Unauthorized, E.Forbidden, E.NotFound, E.InternalServerError],
   }),
   Endpoint.update(R.Invitation, {
     payload: boundedPayload(R.Invitation.updatePayload, { token: S.TokenInput }),
@@ -1402,7 +1402,7 @@ export const impersonationsGroup = Group.make(
     errors: [...resourceErrors, E.TooManyRequests],
   }),
   Endpoint.delete(R.Impersonation, {
-    errors: [E.Unauthorized, E.NotFound, E.InternalServerError],
+    errors: [E.Unauthorized, E.Forbidden, E.NotFound, E.InternalServerError],
   }),
 );
 
@@ -1468,7 +1468,9 @@ export const apiKeysGroup = Group.make(
   })
     .middleware(Middleware.ContentNegotiation)
     .middleware(Middleware.SchemaErrors),
-  Endpoint.list(R.ApiKey, { errors: [E.Unauthorized, E.NotFound, E.InternalServerError] }),
+  Endpoint.list(R.ApiKey, {
+    errors: [E.Unauthorized, E.Forbidden, E.NotFound, E.InternalServerError],
+  }),
   Endpoint.create(R.ApiKey, {
     payload: ApiKeyCreateDocument,
     meta: Schema.Struct({ key: Schema.String }),
@@ -1610,7 +1612,7 @@ export const tokensGroup = Group.make(
   R.Token,
   HttpApiEndpoint.post("create", "/tokens", {
     success: MediaType.asJsonApi(Document.DataDocument(R.Token), 201),
-    error: [E.Unauthorized.wire, E.NotFound.wire, E.InternalServerError.wire],
+    error: [E.Unauthorized.wire, E.Forbidden.wire, E.NotFound.wire, E.InternalServerError.wire],
   })
     .middleware(Middleware.ContentNegotiation)
     .middleware(Middleware.SchemaErrors),
@@ -1644,6 +1646,7 @@ export type DeviceAuthorizationDecisionDocument = typeof DeviceAuthorizationDeci
 const deviceAuthorizationErrors = [
   E.BadRequest.wire,
   E.Unauthorized.wire,
+  E.Forbidden.wire,
   E.NotFound.wire,
   E.TooManyRequests.wire,
   E.InternalServerError.wire,
@@ -1763,13 +1766,19 @@ export const authGroup = HttpApiGroup.make("auth").add(
       prompt: Schema.optional(Schema.String),
     },
     success: HttpApiSchema.NoContent,
-    error: [S.NotFoundError, S.BadRequestError, S.InternalError],
+    error: [S.NotFoundError, S.BadRequestError, S.ForbiddenError, S.InternalError],
   }),
   // Consent decision (session-authenticated; posted by the consent page).
   HttpApiEndpoint.post("oidcConsent", "/oauth2/consent", {
     payload: S.OidcConsentPayload,
     success: S.OidcRedirectView,
-    error: [S.NotFoundError, S.UnauthorizedError, S.BadRequestError, S.InternalError],
+    error: [
+      S.NotFoundError,
+      S.UnauthorizedError,
+      S.ForbiddenError,
+      S.BadRequestError,
+      S.InternalError,
+    ],
   }),
   // Token endpoint: authorization_code + refresh_token grants. Accepts JSON
   // or form encoding; refusals are RFC 6749 §5.2 error responses, a request
