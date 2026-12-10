@@ -429,8 +429,8 @@ describe("PhoneOtpService", () => {
       otpHash: testPepper("123456"),
       purpose: "sign-in",
       attempts: 0,
-      createdAt: DateTime.toEpochMillis(DateTime.nowUnsafe()) - 10_000,
-      expiresAt: DateTime.toEpochMillis(DateTime.nowUnsafe()) - 1,
+      createdAt: DateTime.subtract(DateTime.nowUnsafe(), { milliseconds: 10_000 }),
+      expiresAt: DateTime.subtract(DateTime.nowUnsafe(), { milliseconds: 1 }),
     });
     const result = await Effect.runPromise(
       Effect.gen(function* () {
@@ -572,8 +572,8 @@ describe("PhoneOtpService", () => {
       otpHash: testPepper("000000"),
       purpose: "sign-in",
       attempts: 0,
-      createdAt: DateTime.toEpochMillis(DateTime.nowUnsafe()) - 70_000,
-      expiresAt: DateTime.toEpochMillis(DateTime.nowUnsafe()) + 5 * 60 * 1000,
+      createdAt: DateTime.subtract(DateTime.nowUnsafe(), { milliseconds: 70_000 }),
+      expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 5 * 60 * 1000 }),
     });
 
     await Effect.runPromise(
@@ -708,7 +708,11 @@ const recordOf = (phoneNumber: string) => (): RecordState | null => {
   const record = Option.getOrUndefined(MutableHashMap.get(records, key(phoneNumber, "sign-in")));
   return record === undefined
     ? null
-    : { attempts: record.attempts, lifetime: record.expiresAt - record.createdAt };
+    : {
+        attempts: record.attempts,
+        lifetime:
+          DateTime.toEpochMillis(record.expiresAt) - DateTime.toEpochMillis(record.createdAt),
+      };
 };
 
 const runPromise = <A, E>(
@@ -887,7 +891,11 @@ describe("PhoneOtpService verification where send hides the account", () => {
       );
       return record === undefined
         ? null
-        : { attempts: record.attempts, lifetime: record.expiresAt - record.createdAt };
+        : {
+            attempts: record.attempts,
+            lifetime:
+              DateTime.toEpochMillis(record.expiresAt) - DateTime.toEpochMillis(record.createdAt),
+          };
     };
 
     const runSequence = (sequence: (typeof verifySequences)[number]) =>

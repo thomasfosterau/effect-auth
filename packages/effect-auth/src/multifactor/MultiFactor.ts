@@ -7,6 +7,7 @@
  */
 
 import * as CryptoProfile from "../CryptoProfile.ts";
+import * as DateTime from "effect/DateTime";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
@@ -191,8 +192,8 @@ export class MultiFactorStore extends Context.Service<
 export interface PendingMultiFactor {
   readonly token: string;
   readonly userId: string;
-  readonly expiresAt: number;
-  readonly createdAt: number;
+  readonly expiresAt: DateTime.Utc;
+  readonly createdAt: DateTime.Utc;
 }
 
 /**
@@ -299,7 +300,7 @@ export interface MultiFactorEnableResult {
  */
 export interface MultiFactorChallenge {
   readonly token: string;
-  readonly expiresAt: number;
+  readonly expiresAt: DateTime.Utc;
 }
 
 /**
@@ -772,7 +773,7 @@ export const make = (
         }
         const pending = foundPending.value;
 
-        if ((yield* Clock.currentTimeMillis) > pending.expiresAt) {
+        if (DateTime.isGreaterThan(yield* DateTime.now, pending.expiresAt)) {
           yield* pendingStore.delete(pendingToken);
           yield* hooks.beforeAuthenticate({ method: "second-factor" });
           yield* secondFactorFailed(pending.userId, method);
@@ -975,8 +976,8 @@ export const make = (
           const pending: PendingMultiFactor = {
             token,
             userId,
-            createdAt: yield* Clock.currentTimeMillis,
-            expiresAt: (yield* Clock.currentTimeMillis) + pendingExpiresIn,
+            createdAt: yield* DateTime.now,
+            expiresAt: DateTime.add(yield* DateTime.now, { milliseconds: pendingExpiresIn }),
           };
 
           yield* pendingStore.create(pending);

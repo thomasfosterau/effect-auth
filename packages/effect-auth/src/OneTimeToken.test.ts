@@ -190,8 +190,8 @@ describe("OneTimeTokenService", () => {
     MutableHashMap.set(oneTimeTokens, expiredHash, {
       token: expiredHash,
       subject: "user-expired",
-      createdAt: DateTime.toEpochMillis(DateTime.nowUnsafe()) - 20_000,
-      expiresAt: DateTime.toEpochMillis(DateTime.nowUnsafe()) - 10_000,
+      createdAt: DateTime.subtract(DateTime.nowUnsafe(), { milliseconds: 20_000 }),
+      expiresAt: DateTime.subtract(DateTime.nowUnsafe(), { milliseconds: 10_000 }),
     });
 
     const result = await Effect.runPromise(
@@ -246,7 +246,9 @@ describe("OneTimeTokenService", () => {
           const hash = sha256Hex(rawToken);
           const stored = Option.getOrUndefined(MutableHashMap.get(oneTimeTokens, hash));
           assert(stored !== undefined, "the token is stored");
-          expect(stored.expiresAt - stored.createdAt).toBe(1_000);
+          expect(
+            DateTime.toEpochMillis(stored.expiresAt) - DateTime.toEpochMillis(stored.createdAt),
+          ).toBe(1_000);
         }),
         testContext,
       ),
@@ -264,7 +266,9 @@ describe("OneTimeTokenService", () => {
           const hash = sha256Hex(rawToken);
           const stored = Option.getOrUndefined(MutableHashMap.get(oneTimeTokens, hash));
           assert(stored !== undefined, "the token is stored");
-          expect(stored.expiresAt - stored.createdAt).toBe(5_000);
+          expect(
+            DateTime.toEpochMillis(stored.expiresAt) - DateTime.toEpochMillis(stored.createdAt),
+          ).toBe(5_000);
         }),
         testContext,
       ),

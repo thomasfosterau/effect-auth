@@ -6,7 +6,7 @@
  *
  * @module google-one-tap
  */
-import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
 import type * as Duration from "effect/Duration";
@@ -58,7 +58,7 @@ export const GOOGLE_ISSUERS = ["https://accounts.google.com", "accounts.google.c
 /** A single stored nonce entry. */
 export interface GoogleOneTapNonceEntry {
   /** Epoch-millisecond expiry. */
-  readonly expiresAt: number;
+  readonly expiresAt: DateTime.Utc;
 }
 
 /**
@@ -69,8 +69,8 @@ export interface GoogleOneTapNonceEntry {
 export class GoogleOneTapNonceStore extends Context.Service<
   GoogleOneTapNonceStore,
   {
-    /** Persist a nonce digest until `expiresAt` (epoch-ms). */
-    readonly create: (nonceHash: string, expiresAt: number) => Effect.Effect<void, AuthError>;
+    /** Persist a nonce digest until `expiresAt`. */
+    readonly create: (nonceHash: string, expiresAt: DateTime.Utc) => Effect.Effect<void, AuthError>;
     /**
      * Spend a nonce: delete its entry and return it, as one atomic step, or
      * `None` when there is none. Of concurrent calls with one digest, at most
@@ -206,7 +206,10 @@ export const make = (
           Effect.provideService(SecureRandom.SecureRandom, crypto),
         );
         yield* nonceStore
-          .create(yield* hashNonce(nonce), (yield* Clock.currentTimeMillis) + nonceTtlMs)
+          .create(
+            yield* hashNonce(nonce),
+            DateTime.add(yield* DateTime.now, { milliseconds: nonceTtlMs }),
+          )
           .pipe(Effect.mapError((e) => new GoogleOneTapError({ message: e.message, cause: e })));
         return nonce;
       }).pipe(Effect.withSpan("GoogleOneTapService.createNonce")),
@@ -224,7 +227,7 @@ export const make = (
           return yield* new GoogleOneTapError({ message: "Unknown or already-used nonce" });
         }
         const { digest: nonceHash, value: entry } = spent.value;
-        if ((yield* Clock.currentTimeMillis) > entry.expiresAt) {
+        if (DateTime.isGreaterThan(yield* DateTime.now, entry.expiresAt)) {
           return yield* new GoogleOneTapError({ message: "Nonce has expired" });
         }
 

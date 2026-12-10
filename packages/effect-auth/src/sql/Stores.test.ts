@@ -201,8 +201,8 @@ const verificationAt = (
   token,
   userId,
   email: `${userId}@example.com`,
-  createdAt,
-  expiresAt: createdAt + 86_400_000,
+  createdAt: DateTime.makeUnsafe(createdAt),
+  expiresAt: DateTime.makeUnsafe(createdAt + 86_400_000),
 });
 
 /** The auth tables, in schema order, read from the DDL the stores ship with. */
@@ -305,23 +305,23 @@ const verification = (token: string, userId: string): Auth.Email.EmailVerificati
   token,
   userId,
   email: `${userId}@example.com`,
-  createdAt: DateTime.toEpochMillis(DateTime.nowUnsafe()),
-  expiresAt: DateTime.toEpochMillis(DateTime.nowUnsafe()) + 86_400_000,
+  createdAt: DateTime.nowUnsafe(),
+  expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 86_400_000 }),
 });
 
 const reset = (token: string, userId: string): Auth.Password.PasswordResetToken => ({
   token,
   userId,
   email: `${userId}@example.com`,
-  createdAt: DateTime.toEpochMillis(DateTime.nowUnsafe()),
-  expiresAt: DateTime.toEpochMillis(DateTime.nowUnsafe()) + 3_600_000,
+  createdAt: DateTime.nowUnsafe(),
+  expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 3_600_000 }),
 });
 
 const magicLink = (token: string, email: string): Auth.MagicLink.MagicLinkToken => ({
   token,
   email,
-  createdAt: DateTime.toEpochMillis(DateTime.nowUnsafe()),
-  expiresAt: DateTime.toEpochMillis(DateTime.nowUnsafe()) + 300_000,
+  createdAt: DateTime.nowUnsafe(),
+  expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 300_000 }),
 });
 
 const at = (ms: number) => DateTime.toDateUtc(DateTime.makeUnsafe(ms));
@@ -937,14 +937,14 @@ const storeContract = (engine: StoreEngine): void => {
           yield* store.create({
             challenge: bytes,
             ceremony: "registration",
-            expiresAt: (yield* Clock.currentTimeMillis) + 60_000,
+            expiresAt: DateTime.makeUnsafe((yield* Clock.currentTimeMillis) + 60_000),
             userId: "user-1",
           });
           // create replaces an existing row for the same challenge
           yield* store.create({
             challenge: bytes,
             ceremony: "authentication",
-            expiresAt: (yield* Clock.currentTimeMillis) + 90_000,
+            expiresAt: DateTime.makeUnsafe((yield* Clock.currentTimeMillis) + 90_000),
           });
           const loaded = yield* store.get(bytes);
           yield* store.delete(bytes);
@@ -1054,8 +1054,8 @@ const storeContract = (engine: StoreEngine): void => {
         codeVerifier: "cv",
         nonce: "n-1",
         returnTo: "/home",
-        createdAt: DateTime.toEpochMillis(DateTime.nowUnsafe()),
-        expiresAt: DateTime.toEpochMillis(DateTime.nowUnsafe()) + 600_000,
+        createdAt: DateTime.nowUnsafe(),
+        expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 600_000 }),
       };
       const result = await run(
         Effect.gen(function* () {
@@ -1078,8 +1078,8 @@ const storeContract = (engine: StoreEngine): void => {
         state: "st-link",
         provider: "github",
         linkUserId: "user-1",
-        createdAt: now,
-        expiresAt: now + 600_000,
+        createdAt: DateTime.makeUnsafe(now),
+        expiresAt: DateTime.makeUnsafe(now + 600_000),
       };
       const result = await run(
         Effect.gen(function* () {
@@ -1102,8 +1102,8 @@ const storeContract = (engine: StoreEngine): void => {
       const state: Auth.OAuth.OAuthState = {
         state: "st-race",
         provider: "google",
-        createdAt: now,
-        expiresAt: now + 600_000,
+        createdAt: DateTime.makeUnsafe(now),
+        expiresAt: DateTime.makeUnsafe(now + 600_000),
       };
       const results = await run(
         Effect.gen(function* () {
@@ -1240,8 +1240,8 @@ const storeContract = (engine: StoreEngine): void => {
         otpHash: "hash",
         purpose: "sign-in",
         attempts: 0,
-        createdAt: DateTime.toEpochMillis(DateTime.nowUnsafe()),
-        expiresAt: DateTime.toEpochMillis(DateTime.nowUnsafe()) + 300_000,
+        createdAt: DateTime.nowUnsafe(),
+        expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 300_000 }),
       };
       const result = await run(
         Effect.gen(function* () {
@@ -1281,16 +1281,16 @@ const storeContract = (engine: StoreEngine): void => {
           const link = (token: string, expiresAt: number): Auth.MagicLink.MagicLinkToken => ({
             token,
             email: `${token}@example.com`,
-            createdAt: now - 600_000,
-            expiresAt,
+            createdAt: DateTime.makeUnsafe(now - 600_000),
+            expiresAt: DateTime.makeUnsafe(expiresAt),
           });
           const otp = (email: string, expiresAt: number): Auth.Email.EmailOtpRecord => ({
             email,
             otpHash: "hash",
             purpose: "sign-in",
             attempts: 0,
-            createdAt: now - 600_000,
-            expiresAt,
+            createdAt: DateTime.makeUnsafe(now - 600_000),
+            expiresAt: DateTime.makeUnsafe(expiresAt),
           });
           yield* links.create(link("stale-1", now - 60_000));
           yield* links.create(link("stale-2", now - 1));
@@ -1324,16 +1324,16 @@ const storeContract = (engine: StoreEngine): void => {
           yield* (yield* Auth.MagicLink.MagicLinkStore).create({
             token: "edge",
             email: "edge@example.com",
-            createdAt: 0,
-            expiresAt: 1_000_000,
+            createdAt: DateTime.makeUnsafe(0),
+            expiresAt: DateTime.makeUnsafe(1_000_000),
           });
           yield* (yield* Auth.Email.EmailOtpStore).upsert({
             email: "edge@example.com",
             otpHash: "hash",
             purpose: "sign-in",
             attempts: 0,
-            createdAt: 0,
-            expiresAt: 1_000_000,
+            createdAt: DateTime.makeUnsafe(0),
+            expiresAt: DateTime.makeUnsafe(1_000_000),
           });
           return yield* Sql.purgeExpired;
         }).pipe(Effect.provide(TestClock.layer())),
@@ -1399,8 +1399,8 @@ const storeContract = (engine: StoreEngine): void => {
               links.create({
                 token: `bounded-link-${i}`,
                 email: `link-${i}@example.com`,
-                createdAt: 0,
-                expiresAt: now - 1,
+                createdAt: DateTime.makeUnsafe(0),
+                expiresAt: DateTime.makeUnsafe(now - 1),
               }),
             { concurrency: 1, discard: true },
           );
@@ -1413,8 +1413,8 @@ const storeContract = (engine: StoreEngine): void => {
                 otpHash: "hash",
                 purpose,
                 attempts: 0,
-                createdAt: 0,
-                expiresAt: now - 1,
+                createdAt: DateTime.makeUnsafe(0),
+                expiresAt: DateTime.makeUnsafe(now - 1),
               }),
             { concurrency: 1, discard: true },
           );
@@ -1497,34 +1497,34 @@ const storeContract = (engine: StoreEngine): void => {
                 yield* states.create({
                   state: `state-${id}`,
                   provider: "p",
-                  createdAt: 0,
-                  expiresAt,
+                  createdAt: DateTime.makeUnsafe(0),
+                  expiresAt: DateTime.makeUnsafe(expiresAt),
                 });
                 yield* challenges.create({
                   challenge: new TextEncoder().encode(`challenge-${id}`),
                   ceremony: "authentication",
-                  expiresAt,
+                  expiresAt: DateTime.makeUnsafe(expiresAt),
                 });
                 yield* pending.create({
                   token: `pending-${id}`,
                   userId: "u",
-                  createdAt: 0,
-                  expiresAt,
+                  createdAt: DateTime.makeUnsafe(0),
+                  expiresAt: DateTime.makeUnsafe(expiresAt),
                 });
                 yield* pending.recordFailedAttempt(`pending-${id}`);
                 yield* verifications.create({
                   token: `verify-${id}`,
                   userId: "u",
                   email: "a@example.com",
-                  createdAt: 0,
-                  expiresAt,
+                  createdAt: DateTime.makeUnsafe(0),
+                  expiresAt: DateTime.makeUnsafe(expiresAt),
                 });
                 yield* resets.create({
                   token: `reset-${id}`,
                   userId: "u",
                   email: "a@example.com",
-                  createdAt: 0,
-                  expiresAt,
+                  createdAt: DateTime.makeUnsafe(0),
+                  expiresAt: DateTime.makeUnsafe(expiresAt),
                 });
               }),
             { concurrency: 1, discard: true },
@@ -1575,9 +1575,21 @@ const storeContract = (engine: StoreEngine): void => {
         Effect.gen(function* () {
           yield* TestClock.setTime(now);
           const otps = yield* Auth.Email.EmailOtpStore;
-          yield* otps.recordFailure("old@example.com", "sign-in", now - 26 * hour);
-          yield* otps.recordFailure("recent@example.com", "sign-in", now - 24 * hour);
-          yield* otps.recordFailure("short@example.com", "sign-in", now - 2 * hour);
+          yield* otps.recordFailure(
+            "old@example.com",
+            "sign-in",
+            DateTime.makeUnsafe(now - 26 * hour),
+          );
+          yield* otps.recordFailure(
+            "recent@example.com",
+            "sign-in",
+            DateTime.makeUnsafe(now - 24 * hour),
+          );
+          yield* otps.recordFailure(
+            "short@example.com",
+            "sign-in",
+            DateTime.makeUnsafe(now - 2 * hour),
+          );
           const byDefault = yield* Sql.purgeExpired;
           const shorter = yield* Sql.purgeExpiredWith({ otpFailureRetention: "1 hour" });
           return {
@@ -1675,8 +1687,8 @@ const storeContract = (engine: StoreEngine): void => {
       const pending: Auth.MultiFactor.PendingMultiFactor = {
         token: "p2f-1",
         userId: "user-1",
-        expiresAt: DateTime.toEpochMillis(DateTime.nowUnsafe()) + 300_000,
-        createdAt: DateTime.toEpochMillis(DateTime.nowUnsafe()),
+        expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 300_000 }),
+        createdAt: DateTime.nowUnsafe(),
       };
       const result = await run(
         Effect.gen(function* () {

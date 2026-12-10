@@ -5,6 +5,7 @@
  *
  * @internal
  */
+import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";
@@ -23,8 +24,8 @@ export interface AccountToken {
   readonly userId: string;
   readonly purpose: AccountTokenPurpose;
   readonly newEmail?: string;
-  readonly createdAt: number;
-  readonly expiresAt: number;
+  readonly createdAt: DateTime.Utc;
+  readonly expiresAt: DateTime.Utc;
 }
 
 /**

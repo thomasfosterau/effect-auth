@@ -5,12 +5,16 @@
  *
  * Internal test support: the `./testing` barrel does not export it.
  */
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { SecondFactorGate, type SecondFactorChallenge } from "../email/EmailPassword.ts";
 
 /** The challenge the stand-in answers with. */
-export const testChallenge: SecondFactorChallenge = { token: "second-factor", expiresAt: 0 };
+export const testChallenge: SecondFactorChallenge = {
+  token: "second-factor",
+  expiresAt: DateTime.makeUnsafe(0),
+};
 
 /**
  * A gate that requires a second factor of every user whose id is in

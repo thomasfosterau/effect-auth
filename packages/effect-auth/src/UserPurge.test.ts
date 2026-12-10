@@ -377,8 +377,8 @@ const seed = (user: Types.User, email: string, outbox: Outbox) =>
     yield* (yield* TrustedDeviceStore).upsert({
       tokenHash: deviceHash,
       userId: user.id,
-      createdAt: at,
-      expiresAt: at + 60_000,
+      createdAt: DateTime.makeUnsafe(at),
+      expiresAt: DateTime.makeUnsafe(at + 60_000),
     });
     const oidcTokenHash = `oidc-${user.id}`;
     yield* (yield* OidcTokenStore).create({
@@ -426,8 +426,8 @@ const seed = (user: Types.User, email: string, outbox: Outbox) =>
       userId: user.id,
       purpose: "change-email",
       newEmail: `new-${email}`,
-      createdAt: at,
-      expiresAt: at + 60_000,
+      createdAt: DateTime.makeUnsafe(at),
+      expiresAt: DateTime.makeUnsafe(at + 60_000),
     });
     // The pending proofs the flows themselves issue, by user and by address.
     const verification = yield* (yield* EmailVerificationService).createVerification(
@@ -442,8 +442,8 @@ const seed = (user: Types.User, email: string, outbox: Outbox) =>
       otpHash: "otp-hash",
       purpose: "sign-in",
       attempts: 0,
-      createdAt: at,
-      expiresAt: at + 60_000,
+      createdAt: DateTime.makeUnsafe(at),
+      expiresAt: DateTime.makeUnsafe(at + 60_000),
     });
     // An organization of their own, with a team: the only member, so the
     // purge removes the membership without refusing.

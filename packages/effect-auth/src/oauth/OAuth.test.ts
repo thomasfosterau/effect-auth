@@ -1566,8 +1566,8 @@ const makeState = (
   state: stateValue,
   provider,
   ...(linkUserId !== undefined && { linkUserId }),
-  expiresAt: DateTime.toEpochMillis(DateTime.nowUnsafe()) + 60_000,
-  createdAt: DateTime.toEpochMillis(DateTime.nowUnsafe()),
+  expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 60_000 }),
+  createdAt: DateTime.nowUnsafe(),
 });
 
 /** A store answering each of `states` on every consume (not single-use). */
@@ -2407,9 +2407,9 @@ const makeAccounts = (...seed: ReadonlyArray<OAuthAccount>) => {
 const liveState = (overrides?: Partial<OAuthState>): OAuthState => ({
   state: "st-1",
   provider: "github",
-  createdAt: 0,
+  createdAt: DateTime.makeUnsafe(0),
   // Far in the future: 2100-01-01.
-  expiresAt: 4_102_444_800_000,
+  expiresAt: DateTime.makeUnsafe(4_102_444_800_000),
   ...overrides,
 });
 
@@ -2487,7 +2487,7 @@ describe("OAuthService handleCallback and generateAuthorizationUrl", () => {
     });
 
     it("fails with OAuthStateExpiredError and drops an expired state", async () => {
-      const { states, store } = makeStateStore(liveState({ expiresAt: 1 }));
+      const { states, store } = makeStateStore(liveState({ expiresAt: DateTime.makeUnsafe(1) }));
       const service = await makeService(store);
       const err = await Effect.runPromise(Effect.flip(service.handleCallback("st-1", "code")));
       expect(err._tag).toBe("OAuthStateExpiredError");
@@ -3003,8 +3003,8 @@ describe("OAuthService first proof over the real services", () => {
             yield* trustedDevices.upsert({
               tokenHash: "squatter-device",
               userId: user.id,
-              createdAt: 0,
-              expiresAt: Number.MAX_SAFE_INTEGER,
+              createdAt: DateTime.makeUnsafe(0),
+              expiresAt: DateTime.makeUnsafe(4_102_444_800_000),
             });
 
             // The victim signs in with a provider that verified the address.

@@ -136,7 +136,7 @@ const gate = (required: boolean): typeof SecondFactorGate.Service => ({
   begin: () =>
     Effect.succeed({
       token: "2fa-token",
-      expiresAt: DateTime.toEpochMillis(DateTime.nowUnsafe()) + 60_000,
+      expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 60_000 }),
     }),
 });
 

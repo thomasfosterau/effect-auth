@@ -297,7 +297,9 @@ describe("MagicLinkService", () => {
     );
     expect(stored).toBeDefined();
     expect(stored?.email).toBe("new@example.com");
-    expect(stored?.expiresAt).toBeGreaterThan(DateTime.toEpochMillis(DateTime.nowUnsafe()));
+    expect(stored === undefined ? 0 : DateTime.toEpochMillis(stored.expiresAt)).toBeGreaterThan(
+      DateTime.toEpochMillis(DateTime.nowUnsafe()),
+    );
   });
 
   it("should normalize the email before sending", async () => {
@@ -729,8 +731,8 @@ describe("MagicLinkService", () => {
     MutableHashMap.set(magicLinkTokens, sha256Hex("expired-token"), {
       token: sha256Hex("expired-token"),
       email: "late@example.com",
-      createdAt: DateTime.toEpochMillis(DateTime.nowUnsafe()) - 10 * 60 * 1000,
-      expiresAt: DateTime.toEpochMillis(DateTime.nowUnsafe()) - 60 * 1000,
+      createdAt: DateTime.subtract(DateTime.nowUnsafe(), { milliseconds: 10 * 60 * 1000 }),
+      expiresAt: DateTime.subtract(DateTime.nowUnsafe(), { milliseconds: 60 * 1000 }),
     });
 
     const result = await Effect.runPromise(
@@ -820,8 +822,8 @@ describe("MagicLinkService", () => {
     MutableHashMap.set(magicLinkTokens, sha256Hex("orphan-token"), {
       token: sha256Hex("orphan-token"),
       email: "orphan@example.com",
-      createdAt: DateTime.toEpochMillis(DateTime.nowUnsafe()),
-      expiresAt: DateTime.toEpochMillis(DateTime.nowUnsafe()) + 60 * 1000,
+      createdAt: DateTime.nowUnsafe(),
+      expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 60 * 1000 }),
     });
 
     const result = await Effect.runPromise(
@@ -881,8 +883,8 @@ describe("MagicLinkService", () => {
     MutableHashMap.set(magicLinkTokens, oldToken, {
       token: oldToken,
       email: "user@example.com",
-      createdAt: DateTime.toEpochMillis(DateTime.nowUnsafe()) - 70_000,
-      expiresAt: DateTime.toEpochMillis(DateTime.nowUnsafe()) + 5 * 60 * 1000,
+      createdAt: DateTime.subtract(DateTime.nowUnsafe(), { milliseconds: 70_000 }),
+      expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 5 * 60 * 1000 }),
     });
 
     await Effect.runPromise(

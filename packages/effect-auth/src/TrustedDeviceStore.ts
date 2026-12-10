@@ -5,6 +5,7 @@
  *
  * @internal
  */
+import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -18,8 +19,8 @@ export interface TrustedDeviceRecord {
   /** SHA-256 hex digest of the raw token (`hashToken(rawToken)`). */
   readonly tokenHash: string;
   readonly userId: string;
-  readonly createdAt: number;
-  readonly expiresAt: number;
+  readonly createdAt: DateTime.Utc;
+  readonly expiresAt: DateTime.Utc;
 }
 
 /**

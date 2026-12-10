@@ -6,7 +6,7 @@
  *
  * @module one-time-token
  */
-import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -147,13 +147,13 @@ export const make = (
               defaultExpiresIn,
               options?.expiresIn,
             );
-            const now = yield* Clock.currentTimeMillis;
+            const now = yield* DateTime.now;
             const record: OneTimeTokenRecord = {
               token: yield* hashToken(rawToken),
               subject,
               ...definedKeys({ metadata: options?.metadata }),
               createdAt: now,
-              expiresAt: now + expiresIn,
+              expiresAt: DateTime.add(now, { milliseconds: expiresIn }),
             };
             yield* store.create(record);
             return rawToken;
@@ -174,7 +174,7 @@ export const make = (
         }
         const record = foundRecord.value;
 
-        if ((yield* Clock.currentTimeMillis) > record.expiresAt) {
+        if (DateTime.isGreaterThan(yield* DateTime.now, record.expiresAt)) {
           return yield* new Errors.OneTimeTokenError({ message: "Invalid or expired token" });
         }
 

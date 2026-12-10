@@ -98,8 +98,8 @@ const enrolment = (userId: string): MultiFactorRecord => ({
 const trustedDevice = (userId: string, tokenHash: string): TrustedDeviceRecord => ({
   tokenHash,
   userId,
-  createdAt: 0,
-  expiresAt: Number.MAX_SAFE_INTEGER,
+  createdAt: DateTime.makeUnsafe(0),
+  expiresAt: DateTime.makeUnsafe(4_102_444_800_000),
 });
 
 /** A `CredentialStore` over a map keyed by the credential id. */

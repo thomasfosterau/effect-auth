@@ -227,6 +227,8 @@ const at = (offset = 0): Date =>
     ),
   );
 
+const instant = (offset = 0): DateTime.Utc => DateTime.fromDateUnsafe(at(offset));
+
 const makeUser = (id: string): Types.User => ({
   id,
   name: "Conformance User",
@@ -1422,8 +1424,8 @@ export const apiKeyStoreConformance = <E = never, R = never>(
 const makePending = (userId: string): PendingMultiFactor => ({
   token: digest(),
   userId,
-  expiresAt: at(5 * 60 * 1000).getTime(),
-  createdAt: at().getTime(),
+  expiresAt: instant(5 * 60 * 1000),
+  createdAt: instant(),
 });
 
 /**
@@ -1599,19 +1601,19 @@ export const challengeStoreConformance = <E = never, R = never>(
             {
               challenge: challengeBytes(),
               ceremony: "registration",
-              expiresAt: at(60_000).getTime(),
+              expiresAt: instant(60_000),
               userId,
             },
             {
               challenge: challengeBytes(),
               ceremony: "authentication",
-              expiresAt: at(60_000).getTime(),
+              expiresAt: instant(60_000),
               userId,
             },
             {
               challenge: challengeBytes(),
               ceremony: "authentication",
-              expiresAt: at(60_000).getTime(),
+              expiresAt: instant(60_000),
             },
           ];
           yield* Effect.forEach(
@@ -1643,13 +1645,13 @@ export const challengeStoreConformance = <E = never, R = never>(
           yield* store.create({
             challenge: bytes,
             ceremony: "registration",
-            expiresAt: at(60_000).getTime(),
+            expiresAt: instant(60_000),
             userId: yield* newUser(),
           });
           const replacement: WebAuthnChallenge = {
             challenge: bytes,
             ceremony: "authentication",
-            expiresAt: at(90_000).getTime(),
+            expiresAt: instant(90_000),
           };
           yield* store.create(replacement);
           yield* expectEqual(
@@ -1667,7 +1669,7 @@ export const challengeStoreConformance = <E = never, R = never>(
           const challenge: WebAuthnChallenge = {
             challenge: challengeBytes(),
             ceremony: "registration",
-            expiresAt: at(60_000).getTime(),
+            expiresAt: instant(60_000),
             userId: yield* newUser(),
           };
           yield* store.create(challenge);
@@ -1687,7 +1689,7 @@ export const challengeStoreConformance = <E = never, R = never>(
         make: (userId) => ({
           challenge: challengeBytes(),
           ceremony: "authentication",
-          expiresAt: at(60_000).getTime(),
+          expiresAt: instant(60_000),
           userId,
         }),
         write: (store, challenge) => store.create(challenge),
@@ -1708,8 +1710,8 @@ const makeOtpSecondFactor = (userId: string): OtpSecondFactorRecord => ({
   userId,
   otpHash: digest(),
   attempts: 0,
-  createdAt: at().getTime(),
-  expiresAt: at(5 * 60 * 1000).getTime(),
+  createdAt: instant(),
+  expiresAt: instant(5 * 60 * 1000),
 });
 
 /**
@@ -1777,7 +1779,7 @@ export const otpSecondFactorStoreConformance = <E = never, R = never>(
 /** A stored nonce: its digest and its entry. */
 interface StoredNonce {
   readonly nonceHash: string;
-  readonly expiresAt: number;
+  readonly expiresAt: DateTime.Utc;
 }
 
 /**
@@ -1800,7 +1802,7 @@ export const googleOneTapNonceStoreConformance = <E = never, R = never>(
       R
     >(GoogleOneTapNonceStore, {
       record: "nonce",
-      make: () => ({ nonceHash: digest(), expiresAt: at(60_000).getTime() }),
+      make: () => ({ nonceHash: digest(), expiresAt: instant(60_000) }),
       write: (store, nonce) => store.create(nonce.nonceHash, nonce.expiresAt),
       // The contract has no read: a second consume is the read.
       read: () => Effect.succeedNone,
@@ -2551,14 +2553,14 @@ interface CodeStoreMethods<P, A extends CodeRecord> extends CodeStore<P, A> {
 const codeFields = () => ({
   otpHash: digest(),
   attempts: 0,
-  createdAt: at().getTime(),
-  expiresAt: at(5 * 60 * 1000).getTime(),
+  createdAt: instant(),
+  expiresAt: instant(5 * 60 * 1000),
 });
 
 /** A failure budget counted at `at(offset)`. */
 const failuresAt = (count: number, offset: number): Types.OtpFailures => ({
   count,
-  lastFailureAt: at(offset).getTime(),
+  lastFailureAt: instant(offset),
 });
 
 /** The cases `EmailOtpStore` and `PhoneOtpStore` share, over two of the store's purposes. */
@@ -2637,10 +2639,10 @@ const codeStoreSuite = <P, A extends CodeRecord, S, E, R>(
             null,
           );
           const counted = [
-            yield* store.recordFailure(address, purpose, at(1).getTime()),
-            yield* store.recordFailure(address, purpose, at(2).getTime()),
-            yield* store.recordFailure(address, other, at(3).getTime()),
-            yield* store.recordFailure(neighbour, purpose, at(4).getTime()),
+            yield* store.recordFailure(address, purpose, instant(1)),
+            yield* store.recordFailure(address, purpose, instant(2)),
+            yield* store.recordFailure(address, other, instant(3)),
+            yield* store.recordFailure(neighbour, purpose, instant(4)),
           ];
           yield* expectEqual("recordFailure", counted, [
             failuresAt(1, 1),
@@ -2662,7 +2664,7 @@ const codeStoreSuite = <P, A extends CodeRecord, S, E, R>(
           const store = yield* spec.store;
           const address = spec.newAddress();
           yield* store.upsert(spec.makeRecord(address, purpose));
-          yield* store.recordFailure(address, purpose, at(1).getTime());
+          yield* store.recordFailure(address, purpose, instant(1));
           yield* store.incrementAttempts(address, purpose);
           // A resend replaces the record; the budget must stay.
           yield* store.upsert(spec.makeRecord(address, purpose));
@@ -2674,7 +2676,7 @@ const codeStoreSuite = <P, A extends CodeRecord, S, E, R>(
           );
           yield* expectEqual(
             "recordFailure after the record is gone",
-            yield* store.recordFailure(address, purpose, at(2).getTime()),
+            yield* store.recordFailure(address, purpose, instant(2)),
             failuresAt(2, 2),
           );
         }),
@@ -2692,8 +2694,7 @@ const codeStoreSuite = <P, A extends CodeRecord, S, E, R>(
               [purpose, 1],
               [purpose, 2],
             ] as const,
-            ([pairPurpose, offset]) =>
-              store.recordFailure(address, pairPurpose, at(offset).getTime()),
+            ([pairPurpose, offset]) => store.recordFailure(address, pairPurpose, instant(offset)),
             { concurrency: 1, discard: true },
           );
           yield* store.clearFailures(address, purpose);
@@ -2711,7 +2712,7 @@ const codeStoreSuite = <P, A extends CodeRecord, S, E, R>(
           yield* expectThat("the record stays", Option.isSome(yield* store.get(address, purpose)));
           yield* expectEqual(
             "the first count after a clear",
-            yield* store.recordFailure(address, purpose, at(4).getTime()),
+            yield* store.recordFailure(address, purpose, instant(4)),
             failuresAt(1, 4),
           );
         }),
@@ -3458,8 +3459,8 @@ export const trustedDeviceStoreConformance = <E = never, R = never>(
     make: (userId): TrustedDeviceRecord => ({
       tokenHash: digest(),
       userId,
-      createdAt: at().getTime(),
-      expiresAt: at(30 * 24 * 60 * 60 * 1000).getTime(),
+      createdAt: instant(),
+      expiresAt: instant(30 * 24 * 60 * 60 * 1000),
     }),
     write: (store, record) => store.upsert(record),
     read: (store, record) => store.getByTokenHash(record.tokenHash),
@@ -3617,8 +3618,8 @@ const makeUserToken = (userId: string) => ({
   token: digest(),
   userId,
   email: `${uuid()}@example.com`,
-  createdAt: at().getTime(),
-  expiresAt: at(60 * 60 * 1000).getTime(),
+  createdAt: instant(),
+  expiresAt: instant(60 * 60 * 1000),
 });
 
 /**
@@ -3721,8 +3722,8 @@ export const accountManagementStoreConformance = <E = never, R = never>(
       token: digest(),
       userId,
       purpose: "delete-account",
-      createdAt: at().getTime(),
-      expiresAt: at(60 * 60 * 1000).getTime(),
+      createdAt: instant(),
+      expiresAt: instant(60 * 60 * 1000),
     }),
     write: (store, token) => store.create(token),
     read: (store, token) => store.get(token.token),
@@ -3754,8 +3755,8 @@ export const magicLinkStoreConformance = <E = never, R = never>(
         make: (): MagicLinkToken => ({
           token: digest(),
           email: `${uuid()}@example.com`,
-          createdAt: at().getTime(),
-          expiresAt: at(15 * 60 * 1000).getTime(),
+          createdAt: instant(),
+          expiresAt: instant(15 * 60 * 1000),
         }),
         write: (store, token) => store.create(token),
         read: (store, token) => store.get(token.token),
@@ -3769,8 +3770,8 @@ const makeOneTimeToken = (userId: string): OneTimeTokenRecord => ({
   token: digest(),
   subject: userId,
   metadata: { purpose: "conformance" },
-  createdAt: at().getTime(),
-  expiresAt: at(15 * 60 * 1000).getTime(),
+  createdAt: instant(),
+  expiresAt: instant(15 * 60 * 1000),
 });
 
 /**

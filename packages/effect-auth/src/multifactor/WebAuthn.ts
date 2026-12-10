@@ -5,6 +5,7 @@
 
 import { lifetime } from "../Lifetime.ts";
 import * as CryptoProfile from "../CryptoProfile.ts";
+import * as DateTime from "effect/DateTime";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import type * as Duration from "effect/Duration";
@@ -77,7 +78,7 @@ export interface WebAuthnChallenge {
   /** The ceremony this challenge was issued for; the other ceremony refuses it. */
   ceremony: WebAuthnCeremony;
   /** Expiration timestamp */
-  expiresAt: number;
+  expiresAt: DateTime.Utc;
   /**
    * The user the challenge was issued to. Always set on a registration
    * challenge; set on a bound authentication challenge and absent on a
@@ -424,7 +425,7 @@ export interface AuthenticatorSelectionCriteria {
  */
 export interface RegistrationChallenge {
   readonly challenge: Uint8Array;
-  readonly expiresAt: number;
+  expiresAt: DateTime.Utc;
   /** Algorithms the RP accepts, most-preferred first. */
   readonly pubKeyCredParams: readonly PublicKeyCredentialParameter[];
   /** The user's existing credentials, to prevent duplicate registration. */
@@ -456,7 +457,7 @@ export interface RegistrationChallenge {
  */
 export interface AuthenticationChallenge {
   readonly challenge: Uint8Array;
-  readonly expiresAt: number;
+  expiresAt: DateTime.Utc;
   readonly rpId: string;
   readonly userVerification: "required" | "preferred" | "discouraged";
   /** How long the ceremony may take, in milliseconds: until the challenge expires. */
@@ -1070,7 +1071,7 @@ export const make = (
           `Challenge was issued for ${stored.ceremony}, not ${ceremony}`,
         );
       }
-      if ((yield* Clock.currentTimeMillis) > stored.expiresAt) {
+      if (DateTime.isGreaterThan(yield* DateTime.now, stored.expiresAt)) {
         yield* challengeStore.delete(challenge);
         return yield* new Errors.ChallengeExpiredError({ message: "Challenge has expired" });
       }
@@ -1315,7 +1316,7 @@ export const make = (
           yield* requireRoomForPasskey(user.id);
           // Generate random challenge (32 bytes = 256 bits)
           const challenge: Uint8Array = yield* generateChallenge();
-          const expiresAt = (yield* Clock.currentTimeMillis) + challengeExpiresIn;
+          const expiresAt = DateTime.add(yield* DateTime.now, { milliseconds: challengeExpiresIn });
 
           yield* challengeStore.create({
             challenge,
@@ -1435,7 +1436,7 @@ export const make = (
       generateAuthenticationChallenge: Effect.fn("WebAuthnService.generateAuthenticationChallenge")(
         function* (userId?: string) {
           const challenge: Uint8Array = yield* generateChallenge();
-          const expiresAt = (yield* Clock.currentTimeMillis) + challengeExpiresIn;
+          const expiresAt = DateTime.add(yield* DateTime.now, { milliseconds: challengeExpiresIn });
 
           yield* challengeStore.create({
             challenge,

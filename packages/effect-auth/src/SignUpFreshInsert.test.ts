@@ -379,7 +379,7 @@ const cases: ReadonlyArray<Case> = [
     type: "email",
     value: EMAIL,
     run: (world) => {
-      const nonces = MutableHashMap.empty<string, number>();
+      const nonces = MutableHashMap.empty<string, DateTime.Utc>();
       const layer = Layer.mergeAll(
         world.base,
         Layer.succeed(GoogleOneTap.GoogleOneTapNonceStore)({

@@ -32,8 +32,8 @@ interface TokenRecord {
   readonly token: string;
   readonly userId: string;
   readonly email: string;
-  readonly createdAt: number;
-  readonly expiresAt: number;
+  readonly createdAt: DateTime.Utc;
+  readonly expiresAt: DateTime.Utc;
 }
 
 /**
@@ -52,14 +52,12 @@ interface TokenStoreMethods<A extends TokenRecord> {
   ) => Effect.Effect<Option.Option<A>, Auth.Errors.AuthError>;
 }
 
-const instant = (millis: number): Date => DateTime.toDateUtc(DateTime.makeUnsafe(millis));
-
 const toRecord = (row: TokenRow): TokenRecord => ({
   token: row.token,
   userId: row.userId,
   email: row.email,
-  createdAt: row.createdAt.getTime(),
-  expiresAt: row.expiresAt.getTime(),
+  createdAt: DateTime.fromDateUnsafe(row.createdAt),
+  expiresAt: DateTime.fromDateUnsafe(row.expiresAt),
 });
 
 /** One purpose's view of the tokens table. */
@@ -86,8 +84,8 @@ const makeFor = (
                 purpose,
                 userId: record.userId,
                 email: record.email,
-                createdAt: instant(record.createdAt),
-                expiresAt: instant(record.expiresAt),
+                createdAt: DateTime.toDateUtc(record.createdAt),
+                expiresAt: DateTime.toDateUtc(record.expiresAt),
               }),
             )
             .execute(),

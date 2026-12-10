@@ -863,8 +863,8 @@ describe("EmailOtpService", () => {
       otpHash: testPepper("123456"),
       purpose: "sign-in",
       attempts: 0,
-      createdAt: DateTime.toEpochMillis(DateTime.nowUnsafe()) - 10 * 60 * 1000,
-      expiresAt: DateTime.toEpochMillis(DateTime.nowUnsafe()) - 60 * 1000,
+      createdAt: DateTime.subtract(DateTime.nowUnsafe(), { milliseconds: 10 * 60 * 1000 }),
+      expiresAt: DateTime.subtract(DateTime.nowUnsafe(), { milliseconds: 60 * 1000 }),
     });
 
     const result = await Effect.runPromise(
@@ -971,8 +971,8 @@ describe("EmailOtpService", () => {
       otpHash: testPepper("123456"),
       purpose: "sign-in",
       attempts: 0,
-      createdAt: DateTime.toEpochMillis(DateTime.nowUnsafe()),
-      expiresAt: DateTime.toEpochMillis(DateTime.nowUnsafe()) + 60 * 1000,
+      createdAt: DateTime.nowUnsafe(),
+      expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 60 * 1000 }),
     });
 
     const result = await Effect.runPromise(
@@ -1109,8 +1109,8 @@ describe("EmailOtpService", () => {
       otpHash: testPepper("123456"),
       purpose: "sign-in",
       attempts: 0,
-      createdAt: DateTime.toEpochMillis(DateTime.nowUnsafe()) - 70_000,
-      expiresAt: DateTime.toEpochMillis(DateTime.nowUnsafe()) + 5 * 60 * 1000,
+      createdAt: DateTime.subtract(DateTime.nowUnsafe(), { milliseconds: 70_000 }),
+      expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 5 * 60 * 1000 }),
     });
 
     await Effect.runPromise(
@@ -1319,7 +1319,11 @@ const recordOf = (email: string, purpose: EmailOtpPurpose) => (): RecordState | 
   const record = Option.getOrUndefined(MutableHashMap.get(otpRecords, recordKey(email, purpose)));
   return record === undefined
     ? null
-    : { attempts: record.attempts, lifetime: record.expiresAt - record.createdAt };
+    : {
+        attempts: record.attempts,
+        lifetime:
+          DateTime.toEpochMillis(record.expiresAt) - DateTime.toEpochMillis(record.createdAt),
+      };
 };
 
 const runPromise = <A, E>(

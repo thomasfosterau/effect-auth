@@ -11,7 +11,7 @@
  *
  * @since 0.1.0
  */
-import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -104,13 +104,13 @@ const makeFlow = Effect.fn("WorkOS.AuthKit.makeFlow")(function* () {
       const challenge = yield* Auth.OAuth.pkceChallenge(yield* verifierFor(state)).pipe(
         Effect.provideService(Digest.Digest, digest),
       );
-      const now = yield* Clock.currentTimeMillis;
+      const now = yield* DateTime.now;
       yield* states.create({
         state,
         provider,
         ...(returnTo !== undefined && { returnTo }),
         createdAt: now,
-        expiresAt: now + STATE_TTL_MS,
+        expiresAt: DateTime.add(now, { milliseconds: STATE_TTL_MS }),
       });
       const url = new URL("/user_management/authorize", config.baseUrl);
       const params = {
@@ -137,7 +137,7 @@ const makeFlow = Effect.fn("WorkOS.AuthKit.makeFlow")(function* () {
         });
       }
       const entry = consumed.value;
-      if ((yield* Clock.currentTimeMillis) > entry.expiresAt) {
+      if (DateTime.isGreaterThan(yield* DateTime.now, entry.expiresAt)) {
         return yield* new Auth.Errors.OAuthStateExpiredError({
           message: "The sign-in expired",
           state,

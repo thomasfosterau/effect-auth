@@ -267,14 +267,19 @@ describe("memoryStores", () => {
         yield* TestClock.setTime(10_000);
         const links = yield* MagicLinkStore;
         const otps = yield* EmailOtpStore;
-        yield* links.create({ token: "old", email: "a@example.com", createdAt: 0, expiresAt: 1 });
+        yield* links.create({
+          token: "old",
+          email: "a@example.com",
+          createdAt: DateTime.makeUnsafe(0),
+          expiresAt: DateTime.makeUnsafe(1),
+        });
         yield* otps.upsert({
           email: "a@example.com",
           otpHash: "hash",
           purpose: "sign-in",
           attempts: 0,
-          createdAt: 0,
-          expiresAt: 20_000,
+          createdAt: DateTime.makeUnsafe(0),
+          expiresAt: DateTime.makeUnsafe(20_000),
         });
         const purged = yield* purgeExpiredKV;
         return {
@@ -287,6 +292,6 @@ describe("memoryStores", () => {
     expect(result.purged.magicLinks).toBe(1);
     expect(Arr.reduce(R.values(result.purged), 0, (sum, n) => sum + n)).toBe(1);
     expect(Option.isNone(result.link)).toBe(true);
-    expect(Option.getOrUndefined(result.otp)?.expiresAt).toBe(20_000);
+    expect(Option.getOrUndefined(result.otp)?.expiresAt).toEqual(DateTime.makeUnsafe(20_000));
   });
 });

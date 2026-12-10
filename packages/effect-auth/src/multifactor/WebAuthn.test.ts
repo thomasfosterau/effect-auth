@@ -2,6 +2,7 @@ import { assert, describe, it, expect, beforeEach } from "vite-plus/test";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -192,7 +193,9 @@ describe("WebAuthn Service", () => {
 
           expect(result.challenge).toBeInstanceOf(Uint8Array);
           expect(result.challenge.length).toBe(32); // 256 bits
-          expect(result.expiresAt).toBeGreaterThan(yield* Clock.currentTimeMillis);
+          expect(DateTime.toEpochMillis(result.expiresAt)).toBeGreaterThan(
+            yield* Clock.currentTimeMillis,
+          );
 
           // Verify challenge was stored
           expect(MutableHashMap.size(mockChallengeStore.challenges)).toBe(1);
@@ -227,7 +230,9 @@ describe("WebAuthn Service", () => {
 
           expect(result.challenge).toBeInstanceOf(Uint8Array);
           expect(result.challenge.length).toBe(32);
-          expect(result.expiresAt).toBeGreaterThan(yield* Clock.currentTimeMillis);
+          expect(DateTime.toEpochMillis(result.expiresAt)).toBeGreaterThan(
+            yield* Clock.currentTimeMillis,
+          );
 
           // Verify challenge was stored with userId
           const stored = Array.from(MutableHashMap.values(mockChallengeStore.challenges))[0];

@@ -5,6 +5,7 @@
  *
  * @internal
  */
+import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";
@@ -15,8 +16,8 @@ export interface PasswordResetToken {
   readonly token: string;
   readonly userId: string;
   readonly email: string;
-  readonly createdAt: number;
-  readonly expiresAt: number;
+  readonly createdAt: DateTime.Utc;
+  readonly expiresAt: DateTime.Utc;
 }
 
 /** The store {@link PasswordResetService} keeps pending resets in. */

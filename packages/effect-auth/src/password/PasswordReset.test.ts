@@ -199,8 +199,8 @@ const seedReset = (userId: string, email: string, raw: string) => {
     token: sha256Hex(raw),
     userId,
     email,
-    createdAt: now,
-    expiresAt: now + 60_000,
+    createdAt: DateTime.makeUnsafe(now),
+    expiresAt: DateTime.makeUnsafe(now + 60_000),
   });
 };
 const seedUser = (id: string): User => {
@@ -447,8 +447,8 @@ describe("PasswordResetService", () => {
       token: sha256Hex("token-123"),
       userId: user.id,
       email: "session-reset@example.com",
-      createdAt: DateTime.toEpochMillis(DateTime.nowUnsafe()),
-      expiresAt: DateTime.toEpochMillis(DateTime.nowUnsafe()) + 60_000,
+      createdAt: DateTime.nowUnsafe(),
+      expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 60_000 }),
     };
 
     MutableHashMap.set(resetTokens, resetToken.token, resetToken);
@@ -527,8 +527,8 @@ describe("PasswordResetService", () => {
       token: sha256Hex("token-race"),
       userId: user.id,
       email: "race-reset@example.com",
-      createdAt: DateTime.toEpochMillis(DateTime.nowUnsafe()),
-      expiresAt: DateTime.toEpochMillis(DateTime.nowUnsafe()) + 60_000,
+      createdAt: DateTime.nowUnsafe(),
+      expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 60_000 }),
     };
     MutableHashMap.set(resetTokens, resetToken.token, resetToken);
 
@@ -575,8 +575,8 @@ describe("PasswordResetService", () => {
       token: sha256Hex("token-456"),
       userId: user.id,
       email: "session-keep@example.com",
-      createdAt: DateTime.toEpochMillis(DateTime.nowUnsafe()),
-      expiresAt: DateTime.toEpochMillis(DateTime.nowUnsafe()) + 60_000,
+      createdAt: DateTime.nowUnsafe(),
+      expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 60_000 }),
     };
 
     MutableHashMap.set(resetTokens, resetToken.token, resetToken);

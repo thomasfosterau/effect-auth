@@ -953,7 +953,7 @@ describe("EmailPasswordService second-factor gate", () => {
       begin: () =>
         Effect.succeed({
           token: "pending-token",
-          expiresAt: DateTime.toEpochMillis(DateTime.nowUnsafe()) + 60_000,
+          expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 60_000 }),
         }),
     };
 
@@ -970,7 +970,7 @@ describe("EmailPasswordService second-factor gate", () => {
     expect(result.session).toBeUndefined();
     expect(result.secondFactor).toEqual({
       token: "pending-token",
-      expiresAt: expect.any(Number),
+      expiresAt: expect.any(Object),
     });
     // No session may be created until the second factor is redeemed.
     expect(MutableHashMap.size(sessions)).toBe(0);
@@ -995,7 +995,7 @@ describe("EmailPasswordService second-factor gate", () => {
 
     const gate = {
       required: () => Effect.succeed(true),
-      begin: () => Effect.succeed({ token: "built-gate", expiresAt: 0 }),
+      begin: () => Effect.succeed({ token: "built-gate", expiresAt: DateTime.makeUnsafe(0) }),
     };
 
     // `Layer.provide(gate)`: the gate is in context only while the layer is built.
@@ -1012,7 +1012,7 @@ describe("EmailPasswordService second-factor gate", () => {
     );
 
     expect(result.session).toBeUndefined();
-    expect(result.secondFactor).toEqual({ token: "built-gate", expiresAt: 0 });
+    expect(result.secondFactor).toEqual({ token: "built-gate", expiresAt: DateTime.makeUnsafe(0) });
     expect(MutableHashMap.size(sessions)).toBe(0);
   });
 
@@ -1038,7 +1038,7 @@ describe("EmailPasswordService second-factor gate", () => {
       begin: () =>
         Effect.succeed({
           token: "unused",
-          expiresAt: DateTime.toEpochMillis(DateTime.nowUnsafe()) + 60_000,
+          expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 60_000 }),
         }),
     };
 
@@ -1938,7 +1938,7 @@ const policyChange = (newPassword: string) =>
 const policyGate = (enrolled: boolean) =>
   Context.make(EmailPassword.SecondFactorGate, {
     required: () => Effect.succeed(enrolled),
-    begin: () => Effect.succeed({ token: "t", expiresAt: 0 }),
+    begin: () => Effect.succeed({ token: "t", expiresAt: DateTime.makeUnsafe(0) }),
   });
 
 /** Run `effect` in the test context plus `extra`, as a `Result`. */

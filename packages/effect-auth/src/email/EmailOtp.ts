@@ -8,6 +8,7 @@
  *
  * @module email-otp
  */
+import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
 import type * as Duration from "effect/Duration";
@@ -67,8 +68,8 @@ export interface EmailOtpRecord {
   readonly otpHash: string;
   readonly purpose: EmailOtpPurpose;
   readonly attempts: number;
-  readonly createdAt: number;
-  readonly expiresAt: number;
+  readonly createdAt: DateTime.Utc;
+  readonly expiresAt: DateTime.Utc;
 }
 
 /**
@@ -146,7 +147,7 @@ export class EmailOtpStore extends Context.Service<
     readonly recordFailure: (
       email: string,
       purpose: EmailOtpPurpose,
-      at: number,
+      at: DateTime.Utc,
     ) => Effect.Effect<Types.OtpFailures, Errors.AuthError>;
     /** Forget the pair's failure budget (after a successful verification); a no-op when it has none. */
     readonly clearFailures: (

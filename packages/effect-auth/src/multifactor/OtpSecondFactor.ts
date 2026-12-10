@@ -6,7 +6,7 @@
  *
  * @module otp-second-factor
  */
-import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
 import type * as Duration from "effect/Duration";
@@ -67,8 +67,8 @@ export interface OtpSecondFactorRecord {
   /** The peppered digest of the plaintext OTP (HMAC-SHA256 under the root secret). */
   readonly otpHash: string;
   readonly attempts: number;
-  readonly createdAt: number;
-  readonly expiresAt: number;
+  readonly createdAt: DateTime.Utc;
+  readonly expiresAt: DateTime.Utc;
 }
 
 /** The store {@link OtpSecondFactorService} keeps pending OTP challenges in (codes hashed). */
@@ -241,7 +241,7 @@ export const make = (
       begin: Effect.fn("OtpSecondFactorService.begin")(function* (user: Types.User) {
         const otp = yield* generateOtp(crypto, otpLength);
         const pendingToken = yield* generatePendingToken();
-        const now = yield* Clock.currentTimeMillis;
+        const now = yield* DateTime.now;
 
         const record: OtpSecondFactorRecord = {
           pendingToken,
@@ -249,7 +249,7 @@ export const make = (
           otpHash: yield* hashOtp(otp),
           attempts: 0,
           createdAt: now,
-          expiresAt: now + expiresIn,
+          expiresAt: DateTime.add(now, { milliseconds: expiresIn }),
         };
 
         yield* store.create(record);
@@ -288,7 +288,7 @@ export const make = (
           method: "otp",
         });
 
-        if ((yield* Clock.currentTimeMillis) > record.expiresAt) {
+        if (DateTime.isGreaterThan(yield* DateTime.now, record.expiresAt)) {
           yield* store.delete(pendingToken);
           yield* hooks.beforeAuthenticate({ method: "second-factor" });
           yield* failed;

@@ -68,8 +68,8 @@ export interface PhoneOtpRecord {
   readonly otpHash: string;
   readonly purpose: PhoneOtpPurpose;
   readonly attempts: number;
-  readonly createdAt: number;
-  readonly expiresAt: number;
+  readonly createdAt: DateTime.Utc;
+  readonly expiresAt: DateTime.Utc;
 }
 
 /**
@@ -129,7 +129,7 @@ export class PhoneOtpStore extends Context.Service<
     readonly recordFailure: (
       phoneNumber: string,
       purpose: PhoneOtpPurpose,
-      at: number,
+      at: DateTime.Utc,
     ) => Effect.Effect<Types.OtpFailures, Errors.AuthError>;
     /** Forget the pair's failure budget (after a successful verification); a no-op when it has none. */
     readonly clearFailures: (

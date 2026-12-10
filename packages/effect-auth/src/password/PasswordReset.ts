@@ -1,5 +1,5 @@
 import * as CryptoProfile from "../CryptoProfile.ts";
-import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -217,8 +217,8 @@ export const make = (
           token: yield* hashToken(rawToken),
           userId: owner.userId,
           email: owner.email,
-          createdAt: yield* Clock.currentTimeMillis,
-          expiresAt: (yield* Clock.currentTimeMillis) + expiresIn,
+          createdAt: yield* DateTime.now,
+          expiresAt: DateTime.add(yield* DateTime.now, { milliseconds: expiresIn }),
         };
 
         yield* resetStore.create(reset);
@@ -263,7 +263,7 @@ export const make = (
         }
         const reset = foundReset.value;
 
-        if ((yield* Clock.currentTimeMillis) > reset.expiresAt) {
+        if (DateTime.isGreaterThan(yield* DateTime.now, reset.expiresAt)) {
           yield* resetStore.delete(tokenHash);
           return yield* new Errors.PasswordResetError({
             message: "Password reset token has expired",
