@@ -234,6 +234,21 @@ export const makeSessionAtoms = (
     Atom.make(Effect.tryPromise({ try: () => client.getSession(), catch: toClientError })),
   );
 
+  // The interval refresh: a fiber that waits `intervalMs`, then refreshes
+  // the read, for as long as the observed session mounts it. `Effect.forever`
+  // rather than `Schedule.spaced`, which would add about 2 KB to the browser
+  // bundle.
+  const polling = Option.map(
+    Option.filter(Option.fromUndefinedOr(refresh.intervalMs), (ms) => ms > 0),
+    (ms) =>
+      Atom.make((get) =>
+        Effect.sleep(ms).pipe(
+          Effect.andThen(Effect.sync(() => get.registry.refresh(read))),
+          Effect.forever,
+        ),
+      ),
+  );
+
   // The observed session: the read, plus everything that lives only while
   // something observes the session (the session-change listener and the
   // refresh features). Refreshing it refreshes `read`.
@@ -257,10 +272,7 @@ export const makeSessionAtoms = (
     });
     get.addFinalizer(client.onSessionChange(refetch));
 
-    if (refresh.intervalMs !== undefined && refresh.intervalMs > 0) {
-      const interval = setInterval(() => void refetch(), refresh.intervalMs);
-      get.addFinalizer(() => clearInterval(interval));
-    }
+    if (Option.isSome(polling)) get.mount(polling.value);
 
     if (refresh.onFocus === true) {
       const onFocus = (): void => void refetch();
