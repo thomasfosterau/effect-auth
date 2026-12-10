@@ -621,6 +621,11 @@ describe("EmailPasswordService.changePassword for an account without a password"
       (s: Session) =>
         Option.some({ ...s, attributes: { ...s.attributes, impersonatedBy: "admin-1" } }),
     ],
+    [
+      "a fresh machine session (a device grant's)",
+      (s: Session) =>
+        Option.some({ ...s, attributes: { ...s.attributes, credentialClass: "machine" } }),
+    ],
   ])("refuses %s and stores nothing", async (_label, proofFrom) => {
     const seen: Array<string> = [];
     const outcome = await run(guard(seen, "refused-password"), (service) =>

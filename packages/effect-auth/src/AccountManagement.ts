@@ -21,7 +21,7 @@ import { storedPasswordVerifier } from "./password/DecoyVerify.ts";
 import * as Errors from "./Errors.ts";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
 import { randomBase64UrlToken } from "./RandomToken.ts";
-import { isImpersonationSession } from "./Types.ts";
+import { isImpersonationSession, sessionCredentialClass } from "./Types.ts";
 import type * as Types from "./Types.ts";
 import { UserServiceStore } from "./User.ts";
 import { SessionService } from "./SessionService.ts";
@@ -146,8 +146,8 @@ export interface EmailChangeReauthentication {
   readonly currentPassword?: string;
   /**
    * The session the request arrives on. For an account without a password it
-   * must be the user's own, created within `reauthenticationMaxAge`, and not
-   * an impersonation.
+   * must be the user's own interactive session (not a device grant's),
+   * created within `reauthenticationMaxAge`, and not an impersonation.
    */
   readonly session?: Types.Session;
 }
@@ -173,8 +173,8 @@ export class AccountManagementService extends Context.Service<
      *   `ReauthenticationRequiredError` when it is missing);
      * - an account without one (passwordless: magic link, one-time codes,
      *   passkeys, OAuth) gives the session it is signed in on, which must have
-     *   been created within `reauthenticationMaxAge` (default 5 minutes) and
-     *   not by impersonation, else `ReauthenticationRequiredError`: the user
+     *   been created within `reauthenticationMaxAge` (default 5 minutes), by
+     *   an interactive sign-in (not a device grant) and not by impersonation, else `ReauthenticationRequiredError`: the user
      *   signs in again, through whatever method they have, and retries. When
      *   the account is enrolled in a second factor, that sign-in passed it.
      *
@@ -352,6 +352,7 @@ const make = (
         session === undefined ||
         session.userId !== userId ||
         isImpersonationSession(session) ||
+        sessionCredentialClass(session) !== "interactive" ||
         now - session.createdAt.getTime() > reauthenticationMaxAge
       ) {
         return yield* new Errors.ReauthenticationRequiredError({

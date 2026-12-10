@@ -24,10 +24,12 @@ import { resolveMessage } from "../Messages.ts";
 import type {
   AuthError,
   ImpersonationForbiddenError,
+  InteractiveSessionRequiredError,
   LastOrganizationOwnerError,
   ResendTooSoonError,
   UserNotFoundError,
 } from "../Errors.ts";
+import { ErrorCode } from "../Errors.ts";
 import * as Impersonation from "../Impersonation.ts";
 import { HttpApiBuilder } from "effect/http-api";
 import {
@@ -1652,7 +1654,8 @@ export const sessionsGroupLayer = (config?: CookieConfig, multiSession?: MultiSe
       )
       .handle("get", ({ params, query, request }) =>
         Effect.gen(function* () {
-          const { resolved, cacheHit } = yield* resolveSession(request, cfg);
+          // A device's machine session may read itself.
+          const { resolved, cacheHit } = yield* resolveAnySession(request, cfg);
           yield* noStore;
           const withUser = query.include?.includes("user") === true;
           if (params.id !== CURRENT && params.id !== resolved.session.id) {
@@ -3998,7 +4001,7 @@ export const apiKeysGroupLayer = (config?: CookieConfig, multiSession?: MultiSes
       )
       .handle("create", ({ payload, request }) =>
         Effect.gen(function* () {
-          const resolved = yield* requireSession(request, cfg);
+          const { resolved } = yield* resolveAnySession(request, cfg);
           // A machine-issued session mints a key only when its device grant
           // carries the API-key scope the user approved.
           if (!mayCreateApiKey(resolved.session)) {
@@ -4018,9 +4021,9 @@ export const apiKeysGroupLayer = (config?: CookieConfig, multiSession?: MultiSes
       .handle("update", ({ params, payload, request }) =>
         Effect.gen(function* () {
           // Widening a key's permissions, expiry or uses is minting more of
-          // it, so it takes the same interactive session as create.
+          // it, so it takes an interactive session (`owner` refuses any
+          // other), whatever the grant's scopes.
           const { apiKey, userId, session } = yield* owner(request);
-          yield* requireInteractiveCredential(session);
           yield* refuseWhileImpersonating(session);
           const updated = yield* asApiKeyOwner(
             apiKey.update(userId, params.id, apiKeyUpdate(payload.data.attributes ?? {})),
@@ -4228,19 +4231,26 @@ const deviceStep = (
   cfg: ResolvedCookieConfig,
   step: (
     device: typeof DeviceAuthorizationService.Service,
-    callerId: string,
-  ) => Effect.Effect<DeviceAuthorizationRequest, DeviceCodeError | AuthError>,
+    caller: Types.Session,
+  ) => Effect.Effect<
+    DeviceAuthorizationRequest,
+    DeviceCodeError | ImpersonationForbiddenError | InteractiveSessionRequiredError | AuthError
+  >,
 ) =>
   Effect.gen(function* () {
     // The verification page is signed in: approving grants the device a
     // session for the caller, and denying or looking up a code without one
     // would let anyone grief or probe pending requests.
-    const caller = (yield* requireSession(request, cfg)).user.id;
+    // A machine session is refused before anything is read: approving from
+    // one would let a device grant widen itself.
+    const caller = (yield* requireSession(request, cfg)).session;
     const device = yield* resolveDevice;
-    yield* applyUserCodeRateLimit(caller, device.service);
+    yield* applyUserCodeRateLimit(caller.userId, device.service);
     const answered = yield* step(device.service, caller).pipe(
       Effect.catchTags({
         DeviceCodeError: (e) => Effect.fail(new S.BadRequest({ message: e.message })),
+        ImpersonationForbiddenError: forbiddenFor,
+        InteractiveSessionRequiredError: forbiddenFor,
         AuthError: (e) => internalServerError(e),
       }),
     );
@@ -4265,10 +4275,10 @@ export const deviceAuthorizationsGroupLayer = (
       )
       .handle("decide", ({ payload, request }) => {
         const { userCode, decision } = payload.data.attributes;
-        return deviceStep(request, cfg, (device, callerId) =>
+        return deviceStep(request, cfg, (device, caller) =>
           decision === "approved"
-            ? device.approve(userCode, callerId)
-            : device.deny(userCode, callerId),
+            ? device.approve(userCode, caller)
+            : device.deny(userCode, caller.userId),
         );
       }),
   );
@@ -4578,8 +4588,12 @@ export const authGroupLayer = (
           // Unauthenticated: redirect to the login page carrying the original
           // authorize URL so the app can resume the flow after sign-in.
           // A store fault is a 500, never a redirect to sign in again.
+          // A machine session is no sign-in here either: the user signs in.
           const session = yield* resolveSession(request, cfg).pipe(
-            Effect.catchTag("Unauthorized", () => Effect.succeed(null)),
+            Effect.catchTags({
+              Unauthorized: () => Effect.succeed(null),
+              Forbidden: () => Effect.succeed(null),
+            }),
           );
           if (session === null || query.prompt === "login") {
             // prompt=none: must not show any UI — redirect back to the client with login_required.
@@ -5312,8 +5326,34 @@ export const sessionValidationFailure = (
  * callers decide whether to (re)issue the cache cookie; `token` is the raw
  * token the request presented, for the calls that need the credential itself
  * (signing it out). The resolved session carries only its stored id.
+ *
+ * A machine-class session (the device grant's) is refused with `403`: the
+ * tier denies it by default, and only the routes that call
+ * {@link resolveAnySession} (reading the current session, and
+ * `POST /api-keys` under its grant's scope) admit it.
  */
 const resolveSession = (
+  request: HttpServerRequest.HttpServerRequest,
+  cfg: ResolvedCookieConfig,
+): Effect.Effect<
+  {
+    readonly resolved: Types.SessionWithUser;
+    readonly cacheHit: boolean;
+    readonly token: string;
+  },
+  S.Unauthorized | S.Forbidden | S.InternalServerError,
+  SessionService | Hooks | HttpServerRequest.HttpServerRequest
+> =>
+  resolveAnySession(request, cfg).pipe(
+    Effect.tap(({ resolved }) => requireInteractiveCredential(resolved.session)),
+  );
+
+/**
+ * {@link resolveSession} admitting a machine-class session too: the allow-list
+ * of routes a device grant's session reaches. Add a route here only when a
+ * device may do it without the user present.
+ */
+const resolveAnySession = (
   request: HttpServerRequest.HttpServerRequest,
   cfg: ResolvedCookieConfig,
 ): Effect.Effect<
@@ -5351,12 +5391,13 @@ const resolveSession = (
     return { resolved: yield* carryReissued(cfg, token, validated), cacheHit: false, token };
   });
 
+/** {@link resolveSession}'s session and user alone. */
 const requireSession = (
   request: HttpServerRequest.HttpServerRequest,
   cfg: ResolvedCookieConfig,
 ): Effect.Effect<
   Types.SessionWithUser,
-  S.Unauthorized | S.InternalServerError,
+  S.Unauthorized | S.Forbidden | S.InternalServerError,
   SessionService | Hooks | HttpServerRequest.HttpServerRequest
 > => resolveSession(request, cfg).pipe(Effect.map((r) => r.resolved));
 
@@ -5364,13 +5405,18 @@ const requireSession = (
  * Fail with `Forbidden` unless the caller's session is `"interactive"`: the
  * class recorded on the session when it was issued
  * (`sessionCredentialClass`), never the header or cookie that carried its
- * token. Gates operations a machine-issued session (the device grant) must
- * not reach, such as minting or widening an API key.
+ * token. {@link resolveSession} applies it to every route that does not
+ * admit a machine-issued session (the device grant).
  */
 const requireInteractiveCredential = (session: Types.Session): Effect.Effect<void, S.Forbidden> =>
   Types.sessionCredentialClass(session) === "interactive"
     ? Effect.void
-    : Effect.fail(new S.Forbidden({ message: "This operation requires an interactive session" }));
+    : Effect.fail(
+        new S.Forbidden({
+          message: "This operation requires an interactive session",
+          code: ErrorCode.INTERACTIVE_SESSION_REQUIRED,
+        }),
+      );
 
 /**
  * Attach a new session to a JSON `AuthSuccess` response (whose body names no

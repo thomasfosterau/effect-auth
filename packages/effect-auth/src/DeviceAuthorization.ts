@@ -15,7 +15,12 @@ import { Digest, SecureRandom } from "effect/crypto";
 import * as Errors from "./Errors.ts";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
 import type * as Types from "./Types.ts";
-import { CREDENTIAL_CLASS_ATTRIBUTE, DEVICE_GRANT_ATTRIBUTE } from "./Types.ts";
+import {
+  CREDENTIAL_CLASS_ATTRIBUTE,
+  DEVICE_GRANT_ATTRIBUTE,
+  isImpersonationSession,
+  sessionCredentialClass,
+} from "./Types.ts";
 import { SessionService } from "./SessionService.ts";
 import type { HookError } from "./Hooks.ts";
 import { tokenHasher } from "./TokenHash.ts";
@@ -334,11 +339,25 @@ export class DeviceAuthorizationService extends Context.Service<
       userCode: string,
     ) => Effect.Effect<DeviceAuthorizationRequest, DeviceCodeError | Errors.AuthError>;
 
-    /** Approve a pending user code as `userId` (called from an authenticated verification page). */
+    /**
+     * Approve a pending user code on behalf of `approver`, the session of the
+     * signed-in user on the verification page. The grant is recorded for
+     * `approver.userId`. An approval mints a session for that user, so it must
+     * come from an interactive sign-in: an impersonation fails with
+     * `ImpersonationForbiddenError` and a machine-class session (another
+     * device grant's) with `InteractiveSessionRequiredError`, before the code
+     * is read.
+     */
     readonly approve: (
       userCode: string,
-      userId: string,
-    ) => Effect.Effect<DeviceAuthorizationRequest, DeviceCodeError | Errors.AuthError>;
+      approver: Types.Session,
+    ) => Effect.Effect<
+      DeviceAuthorizationRequest,
+      | DeviceCodeError
+      | Errors.ImpersonationForbiddenError
+      | Errors.InteractiveSessionRequiredError
+      | Errors.AuthError
+    >;
 
     /** Deny a pending user code as `userId` (called from an authenticated verification page). */
     readonly deny: (
@@ -609,9 +628,22 @@ const make = (
         return yield* described(record.value);
       }),
 
-      approve: Effect.fn("DeviceAuthorizationService.approve")((userCode: string, userId: string) =>
-        decide(userCode, { status: "approved", userId }),
-      ),
+      approve: Effect.fn("DeviceAuthorizationService.approve")(function* (
+        userCode: string,
+        approver: Types.Session,
+      ) {
+        if (isImpersonationSession(approver)) {
+          return yield* new Errors.ImpersonationForbiddenError({
+            message: "A device cannot be approved while impersonating a user",
+          });
+        }
+        if (sessionCredentialClass(approver) !== "interactive") {
+          return yield* new Errors.InteractiveSessionRequiredError({
+            message: "A device can be approved only from an interactive session",
+          });
+        }
+        return yield* decide(userCode, { status: "approved", userId: approver.userId });
+      }),
 
       deny: Effect.fn("DeviceAuthorizationService.deny")((userCode: string, userId: string) =>
         decide(userCode, { status: "denied", userId }),

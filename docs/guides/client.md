@@ -144,6 +144,8 @@ const { clientName, scopes } = await client.device.lookup({ userCode: user_code 
 await client.device.approve({ userCode: user_code });
 ```
 
+The device's session is machine-class: in the auth API it reads itself (`GET /sessions/current`), signs out, and creates an API key when its grant carries `API_KEY_CREATE_SCOPE`; every other route answers `403`, approving another device included. Your own routes decide for themselves (`Types.sessionCredentialClass`). An impersonation session cannot approve a device either.
+
 **Account management** — `changeEmail.{request,confirm}`, `deleteUser.{request,confirm}`. Requests are session-authenticated and always answer `{ status: true }` (anti-enumeration); the confirm endpoints take the token from the email.
 
 **Multi-session** — several accounts signed in on one device: `multiSession.list()`, `multiSession.setActive({ sessionId })`, `multiSession.revoke({ sessionId })`, where `sessionId` is the id the list gave (the session's stored id, never its token). Requires the server's `multiSession` option; the active account is the primary session cookie.

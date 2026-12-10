@@ -17,6 +17,7 @@ import {
   normalizeUserCode,
   type DeviceAuthorizationRecord,
 } from "./DeviceAuthorization.ts";
+import * as Errors from "./Errors.ts";
 import { SessionStore } from "./SessionStore.ts";
 import { UserStore } from "./UserStore.ts";
 import { SessionService } from "./SessionService.ts";
@@ -61,6 +62,20 @@ const sessionStore: typeof SessionStore.Service = {
 const userStore: typeof UserStore.Service = {
   get: (userId) => Effect.sync(() => MutableHashMap.get(users, userId)),
 };
+
+/** The signed-in user's own session on the verification page. */
+const approverSession = (attributes: Types.Session["attributes"] = {}): Types.Session => {
+  const now = DateTime.nowUnsafe();
+  return {
+    id: "approver-session",
+    userId: "user-1",
+    expiresAt: DateTime.toDateUtc(DateTime.add(now, { minutes: 1 })),
+    createdAt: DateTime.toDateUtc(now),
+    lastActivityAt: DateTime.toDateUtc(now),
+    attributes,
+  };
+};
+const approver = approverSession();
 
 const sessionConfig: Types.SessionConfig = {
   sessionExpiresIn: { activePeriod: 1000 * 60 * 60, idlePeriod: 1000 * 60 * 60 },
@@ -146,7 +161,7 @@ describe("DeviceAuthorizationService", () => {
   it("returns a session after approval", async () => {
     // Fresh request so the success poll is the first poll (no slow_down).
     const begun = await run((svc) => svc.begin({ clientId: "cli" }));
-    await run((svc) => svc.approve(begun.userCode, "user-1"));
+    await run((svc) => svc.approve(begun.userCode, approver));
     const result = await run((svc) => svc.poll(begun.deviceCode));
     expect(result.user.id).toBe("user-1");
     expect(result.session.userId).toBe("user-1");
@@ -154,7 +169,7 @@ describe("DeviceAuthorizationService", () => {
 
   it("consumes the request on success (user code single use)", async () => {
     const begun = await run((svc) => svc.begin({ clientId: "cli" }));
-    await run((svc) => svc.approve(begun.userCode, "user-1"));
+    await run((svc) => svc.approve(begun.userCode, approver));
     await run((svc) => svc.poll(begun.deviceCode));
 
     const again = await run((svc) => Effect.flip(svc.poll(begun.deviceCode)));
@@ -194,7 +209,7 @@ describe("DeviceAuthorizationService", () => {
   });
 
   it("rejects approving an unknown user code", async () => {
-    const err = await run((svc) => Effect.flip(svc.approve("ZZZZ-ZZZZ", "user-1")));
+    const err = await run((svc) => Effect.flip(svc.approve("ZZZZ-ZZZZ", approver)));
     expect(err).toBeInstanceOf(DeviceCodeError);
   });
 
@@ -204,7 +219,7 @@ describe("DeviceAuthorizationService", () => {
 
   it("concurrent polls only mint one session (atomic consumption)", async () => {
     const begun = await run((svc) => svc.begin({ clientId: "cli" }));
-    await run((svc) => svc.approve(begun.userCode, "user-1"));
+    await run((svc) => svc.approve(begun.userCode, approver));
 
     // Run two polls "concurrently". With sync stores they serialise on the JS
     // event loop, but claimApproval is a conditional-delete so exactly one wins.
@@ -287,7 +302,7 @@ describe("DeviceAuthorizationService", () => {
 
   it("answers the decided request from approve and deny", async () => {
     const approved = await run((svc) => svc.begin({ clientId: "cli", scopes: ["write"] }));
-    const answer = await run((svc) => svc.approve(approved.userCode, "user-1"));
+    const answer = await run((svc) => svc.approve(approved.userCode, approver));
     expect(answer).toMatchObject({
       clientName: "Example CLI",
       scopes: ["write"],
@@ -299,7 +314,7 @@ describe("DeviceAuthorizationService", () => {
 
   it("records the client and scopes on the session it mints", async () => {
     const begun = await run((svc) => svc.begin({ clientId: "cli", scopes: ["read", "read"] }));
-    await run((svc) => svc.approve(begun.userCode, "user-1"));
+    await run((svc) => svc.approve(begun.userCode, approver));
     const result = await run((svc) => svc.poll(begun.deviceCode));
     const grant = { clientId: "cli", scopes: ["read"] };
     expect(result.grant).toEqual(grant);
@@ -312,7 +327,7 @@ describe("DeviceAuthorizationService", () => {
   it("refuses a second decision: a denial is never turned into an approval", async () => {
     const begun = await run((svc) => svc.begin({ clientId: "cli" }));
     await run((svc) => svc.deny(begun.userCode, "user-1"));
-    const err = await run((svc) => Effect.flip(svc.approve(begun.userCode, "user-1")));
+    const err = await run((svc) => Effect.flip(svc.approve(begun.userCode, approver)));
     assert.instanceOf(err, DeviceCodeError);
     const lookup = await run((svc) => Effect.flip(svc.lookup(begun.userCode)));
     assert.instanceOf(lookup, DeviceCodeError);
@@ -361,7 +376,7 @@ describe("DeviceAuthorizationService", () => {
 
   it("refuses a request whose client has since been removed", async () => {
     const begun = await run((svc) => svc.begin({ clientId: "cli" }));
-    await run((svc) => svc.approve(begun.userCode, "user-1"));
+    await run((svc) => svc.approve(begun.userCode, approver));
     const withoutClient = DeviceAuthorizationService.layer({
       verificationUri: "https://example.com/device",
       clients: [],
@@ -374,5 +389,28 @@ describe("DeviceAuthorizationService", () => {
     assert.instanceOf(poll, DevicePollError);
     expect(poll.error).toBe("expired_token");
     expect(MutableHashMap.size(sessions)).toBe(0);
+  });
+
+  it("refuses an approval from an impersonation or a machine session, leaving the code pending", async () => {
+    const begun = await run((svc) => svc.begin({ clientId: "cli" }));
+    const impersonating = await run((svc) =>
+      Effect.flip(svc.approve(begun.userCode, approverSession({ impersonatedBy: "admin-1" }))),
+    );
+    assert.instanceOf(impersonating, Errors.ImpersonationForbiddenError);
+    const machine = await run((svc) =>
+      Effect.flip(svc.approve(begun.userCode, approverSession({ credentialClass: "machine" }))),
+    );
+    assert.instanceOf(machine, Errors.InteractiveSessionRequiredError);
+    expect((await run((svc) => svc.lookup(begun.userCode))).status).toBe("pending");
+    const poll = await run((svc) => Effect.flip(svc.poll(begun.deviceCode)));
+    assert.instanceOf(poll, DevicePollError);
+    expect(poll.error).toBe("authorization_pending");
+  });
+
+  it("records the grant for the approving session's user", async () => {
+    const begun = await run((svc) => svc.begin({ clientId: "cli" }));
+    await run((svc) => svc.approve(begun.userCode, approver));
+    const result = await run((svc) => svc.poll(begun.deviceCode));
+    expect(result.session.userId).toBe(approver.userId);
   });
 });

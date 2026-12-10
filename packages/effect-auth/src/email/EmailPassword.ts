@@ -20,7 +20,7 @@ import {
   verifyPasswordOrDecoy,
 } from "../password/DecoyVerify.ts";
 import type * as Types from "../Types.ts";
-import { isImpersonationSession } from "../Types.ts";
+import { isImpersonationSession, sessionCredentialClass } from "../Types.ts";
 import { normalizeEmail } from "../Normalize.ts";
 import { SessionService } from "../SessionService.ts";
 import {
@@ -428,8 +428,8 @@ export interface ChangePasswordInput {
   readonly newPassword: string;
   /**
    * The session the request arrives on. For an account without a password it
-   * must be the user's own, created within `reauthenticationMaxAge`, and not
-   * an impersonation.
+   * must be the user's own interactive session (not a device grant's),
+   * created within `reauthenticationMaxAge`, and not an impersonation.
    */
   readonly session?: Types.Session;
   /**
@@ -487,7 +487,7 @@ export class EmailPasswordService extends Context.Service<
      *
      * For a user without a password (cleared when an address is first
      * confirmed, or never set), `currentPassword` is omitted and the proof is
-     * `session`: the user's own, non-impersonation session created within
+     * `session`: the user's own interactive, non-impersonation session created within
      * `reauthenticationMaxAge`, else `ReauthenticationRequiredError`. The new
      * password then runs the `beforeSetPassword` hooks.
      *
@@ -895,6 +895,7 @@ export const make = (
                 session === undefined ||
                 session.userId !== input.userId ||
                 isImpersonationSession(session) ||
+                sessionCredentialClass(session) !== "interactive" ||
                 now - session.createdAt.getTime() > resolved.reauthenticationMaxAge
               ) {
                 return yield* new Errors.ReauthenticationRequiredError({

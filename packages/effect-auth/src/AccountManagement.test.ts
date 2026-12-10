@@ -385,6 +385,10 @@ describe("AccountManagement — change email: re-authentication", () => {
       "an impersonation session",
       { session: sessionFor("user-1", 0, { impersonatedBy: "admin-1" }) },
     ],
+    [
+      "a fresh machine session (a device grant's)",
+      { session: sessionFor("user-1", 0, { credentialClass: "machine" }) },
+    ],
     ["a password, when the account has none", { currentPassword: PASSWORD }],
   ])("a passwordless account is refused with %s", async (_label, proof) => {
     const h = makeHarness();

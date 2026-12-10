@@ -73,6 +73,9 @@ export const ErrorCode = {
 
   // Impersonation
   IMPERSONATION_FORBIDDEN: "IMPERSONATION_FORBIDDEN",
+
+  // Credential class
+  INTERACTIVE_SESSION_REQUIRED: "INTERACTIVE_SESSION_REQUIRED",
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
@@ -416,6 +419,22 @@ export class ImpersonationForbiddenError extends Schema.TaggedError<
 }) {
   get code(): typeof ErrorCode.IMPERSONATION_FORBIDDEN {
     return ErrorCode.IMPERSONATION_FORBIDDEN;
+  }
+}
+
+/**
+ * The operation needs a session the user signed in to interactively, and the
+ * session asking is machine-class (`Types.sessionCredentialClass`): one a
+ * device grant issued. Raised by `DeviceAuthorizationService.approve`.
+ */
+export class InteractiveSessionRequiredError extends Schema.TaggedError<
+  InteractiveSessionRequiredError,
+  { readonly brand: unique symbol }
+>()("InteractiveSessionRequiredError", {
+  message: Schema.String,
+}) {
+  get code(): typeof ErrorCode.INTERACTIVE_SESSION_REQUIRED {
+    return ErrorCode.INTERACTIVE_SESSION_REQUIRED;
   }
 }
 

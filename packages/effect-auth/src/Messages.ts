@@ -165,6 +165,7 @@ const catalog: Catalog = {
   [ErrorCode.PASSWORD_RESET_ERROR]: "Password reset failed",
 
   [ErrorCode.IMPERSONATION_FORBIDDEN]: "This change is not allowed while impersonating a user",
+  [ErrorCode.INTERACTIVE_SESSION_REQUIRED]: "This operation requires an interactive session",
 };
 
 function defaultResolve(code: string, _locale?: string, params?: MessageParams): string {
