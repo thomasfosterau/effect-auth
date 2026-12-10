@@ -24,7 +24,7 @@ import {
 import { SessionService } from "./SessionService.ts";
 import { PresentedDpopKey } from "./SessionBinding.ts";
 import type { HookError } from "./Hooks.ts";
-import { tokenHasher } from "./TokenHash.ts";
+import { locateByToken, lookupByToken, tokenDigests, tokenHasher } from "./TokenHash.ts";
 import { randomBase64UrlToken } from "./RandomToken.ts";
 import { lifetime } from "./Lifetime.ts";
 
@@ -501,6 +501,7 @@ const make = (
     const sessionManager = yield* SessionService;
     const crypto = yield* SecureRandom.SecureRandom;
     const hashToken = yield* tokenHasher;
+    const digests = yield* tokenDigests;
 
     const generateDeviceCode = (): Effect.Effect<string> => randomBase64UrlToken(crypto);
 
@@ -525,11 +526,9 @@ const make = (
     const decide = (userCode: string, decision: DeviceDecision) =>
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
-        const settled = yield* store.settle(
-          yield* hashToken(normalizeUserCode(userCode)),
-          decision,
-          now,
-        );
+        const settled = yield* lookupByToken(digests, (digest) =>
+          store.settle(digest, decision, now),
+        )(normalizeUserCode(userCode));
         // A request whose client was removed since is refused here, and its
         // poll answers `expired_token` whatever was recorded.
         return yield* Option.match(settled, {
@@ -591,8 +590,7 @@ const make = (
         deviceCode: string,
         clientId?: string,
       ) {
-        const digest = yield* hashToken(deviceCode);
-        const found = yield* store.getByDeviceCode(digest);
+        const [digest, found] = yield* locateByToken(digests, store.getByDeviceCode)(deviceCode);
         const now = yield* Clock.currentTimeMillis;
 
         // RFC 8628 §3.4 / RFC 6749 §5.2: a code issued to another client is
@@ -684,7 +682,7 @@ const make = (
             PresentedDpopKey,
             Option.map(yield* PresentedDpopKey, (key) => ({
               ...key,
-              sessionId: Option.some(session.id),
+              sessionIds: [session.id],
             })),
           ),
         );
@@ -693,7 +691,10 @@ const make = (
       }),
 
       lookup: Effect.fn("DeviceAuthorizationService.lookup")(function* (userCode: string) {
-        const record = yield* store.getByUserCode(yield* hashToken(normalizeUserCode(userCode)));
+        const record = yield* lookupByToken(
+          digests,
+          store.getByUserCode,
+        )(normalizeUserCode(userCode));
         const now = yield* Clock.currentTimeMillis;
         if (
           Option.isNone(record) ||

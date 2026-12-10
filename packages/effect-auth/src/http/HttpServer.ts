@@ -177,7 +177,7 @@ import {
   SignUpAttributesConfigError,
 } from "../Errors.ts";
 import * as PlatformCrypto from "../PlatformCrypto.ts";
-import { constantTimeHashEqual, hashToken } from "../TokenHash.ts";
+import { constantTimeHashEqual, hashToken, allTokenDigests } from "../TokenHash.ts";
 import { GoogleOneTapService } from "../GoogleOneTap.ts";
 import {
   decodeSessionCacheCookie,
@@ -1931,9 +1931,16 @@ const clearSessionCookies = (
     }
   });
 
-/** The SHA-256 digest a session token is stored under. */
+/** The SHA-256 digest of a token, for an id that is not a stored session's. */
 const digestToken = (token: string): Effect.Effect<string> =>
   PlatformCrypto.provide(hashToken(token));
+
+/**
+ * Every id a session token may be stored under, whatever the crypto profile
+ * the services were built with: this tier has no profile of its own to read.
+ */
+const sessionIds = (token: string): Effect.Effect<ReadonlyArray<string>> =>
+  PlatformCrypto.provide(allTokenDigests(token));
 
 /**
  * Layer implementing the `sessions` group: list, read and revoke the
@@ -2010,7 +2017,7 @@ export const sessionsGroupLayer = (config?: CookieConfig, multiSession?: MultiSe
           const presented = sessionIdFromRequest(request, cfg);
           const signsOut =
             params.id === CURRENT ||
-            (presented !== undefined && (yield* digestToken(presented)) === params.id);
+            (presented !== undefined && Arr.contains(yield* sessionIds(presented), params.id));
           if (signsOut) {
             // Signing out answers 204 whether or not the session was still
             // valid: the cookies are cleared either way.
@@ -3306,8 +3313,8 @@ const deviceTokenFor = (
   tokens: ReadonlyArray<string>,
   id: string,
 ): Effect.Effect<Option.Option<string>> =>
-  Effect.map(Effect.forEach(tokens, digestToken, { concurrency: "unbounded" }), (digests) =>
-    Arr.findFirst(tokens, (_, i) => digests[i] === id),
+  Effect.map(Effect.forEach(tokens, sessionIds, { concurrency: "unbounded" }), (digests) =>
+    Arr.findFirst(tokens, (_, i) => Arr.contains(digests[i] ?? [], id)),
   );
 
 /**
@@ -3344,7 +3351,7 @@ export const deviceSessionsGroupLayer = (
       .handle("list", ({ request }) =>
         Effect.gen(function* () {
           const { active, tokens } = yield* deviceTokens(request);
-          const activeId = active === undefined ? undefined : yield* digestToken(active);
+          const activeIds = active === undefined ? [] : yield* sessionIds(active);
           const sessionManager = yield* SessionService;
           const validated = Arr.getSomes(
             yield* Effect.forEach(
@@ -3382,7 +3389,7 @@ export const deviceSessionsGroupLayer = (
               R.DeviceSession.make({
                 id: session.id,
                 attributes: {
-                  active: activeId !== undefined && session.id === activeId,
+                  active: Arr.contains(activeIds, session.id),
                   expiresAt: session.expiresAt,
                   createdAt: session.createdAt,
                   lastActivityAt: session.lastActivityAt,
@@ -6176,7 +6183,7 @@ const resolveAnySession = (
         cached,
         cfg.cache,
         yield* Clock.currentTimeMillis,
-        yield* digestToken(token),
+        yield* sessionIds(token),
         yield* sessionCacheGateAttributes,
       ).pipe(PlatformCrypto.provide);
       if (Option.isSome(resolved)) return { resolved: resolved.value, cacheHit: true, token };
@@ -7660,10 +7667,11 @@ const presentedDpopKey = (
       ...(Option.isSome(presented) && { accessToken: presented.value }),
     }).pipe(
       Effect.zipWith(
-        Effect.transposeOption(
-          Option.map(presented, (token) => PlatformCrypto.provide(hashToken(token))),
-        ),
-        (thumbprint, sessionId) => Result.succeed(Option.some({ thumbprint, sessionId })),
+        Option.match(presented, {
+          onNone: () => Effect.succeed<ReadonlyArray<string>>([]),
+          onSome: sessionIds,
+        }),
+        (thumbprint, ids) => Result.succeed(Option.some({ thumbprint, sessionIds: ids })),
       ),
       Effect.catchTags({
         DpopProofError: (error) =>

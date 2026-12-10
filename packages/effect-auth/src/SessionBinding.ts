@@ -14,6 +14,7 @@
  *
  * @since 0.13.0
  */
+import * as Arr from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -30,15 +31,16 @@ import { DPOP_JKT_ATTRIBUTE, type Session } from "./Types.ts";
 /**
  * The key of a DPoP proof the current request carried, after
  * {@link verifyDpopProof} accepted it: its thumbprint, and, when the request
- * presented a session token under the `DPoP` scheme, that token's stored id
- * (its digest), which the proof's `ath` was checked against.
+ * presented a session token under the `DPoP` scheme (which the proof's `ath`
+ * was checked against), every id that token may be stored under (its digests);
+ * empty otherwise.
  *
  * @since 0.13.0
  * @category models
  */
 export interface PresentedKey {
   readonly thumbprint: string;
-  readonly sessionId: Option.Option<string>;
+  readonly sessionIds: ReadonlyArray<string>;
 }
 
 /**
@@ -135,8 +137,7 @@ export const requirePresentedKey = (
     if (
       Option.exists(
         presented,
-        (key) =>
-          key.thumbprint === bound.value && Option.exists(key.sessionId, (id) => id === session.id),
+        (key) => key.thumbprint === bound.value && Arr.contains(key.sessionIds, session.id),
       )
     ) {
       return yield* Effect.void;

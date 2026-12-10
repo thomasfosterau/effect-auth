@@ -1,8 +1,21 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import { Digest } from "effect/crypto";
+import * as CryptoProfile from "./CryptoProfile.ts";
 import { sha256Hex } from "./testing/Sha256.ts";
-import { constantTimeHashEqual, hashToken, timingSafeEqualBytes } from "./TokenHash.ts";
+import {
+  constantTimeHashEqual,
+  digestMatches,
+  findByDigest,
+  hashToken,
+  timingSafeEqualBytes,
+  tokenDigests,
+  tokenHasher,
+} from "./TokenHash.ts";
+
+const matches = (token: string, stored: string) =>
+  Effect.runPromise(digestMatches(token, stored).pipe(Effect.provide(Digest.layerWebCrypto)));
 
 const digest = (token: string) =>
   Effect.runPromise(hashToken(token).pipe(Effect.provide(Digest.layerWebCrypto)));
@@ -33,5 +46,70 @@ describe("constantTimeHashEqual", () => {
     expect(constantTimeHashEqual("not-hex", "not-hex")).toBe(false);
     expect(constantTimeHashEqual("zz", "yy")).toBe(false);
     expect(constantTimeHashEqual(sha256Hex("a"), `${sha256Hex("a")}z`)).toBe(false);
+  });
+});
+
+const underProfile = <A>(
+  profile: CryptoProfile.Profile,
+  program: Effect.Effect<A, never, Digest.Digest>,
+) =>
+  Effect.runPromise(
+    program.pipe(
+      Effect.provideService(CryptoProfile.CryptoProfile, profile),
+      Effect.provide(Digest.layerWebCrypto),
+    ),
+  );
+
+const hashedUnder = (profile: CryptoProfile.Profile, token: string) =>
+  underProfile(
+    profile,
+    Effect.flatMap(tokenHasher, (hash) => hash(token)),
+  );
+
+const candidatesUnder = (profile: CryptoProfile.Profile, token: string) =>
+  underProfile(
+    profile,
+    Effect.flatMap(tokenDigests, (digests) => digests(token)),
+  );
+
+describe("digest suites", () => {
+  it("writes bare SHA-256 under the default profile and sha384:<hex> under cnsa2", async () => {
+    expect(await hashedUnder("classic", "abc")).toBe(sha256Hex("abc"));
+    expect(await hashedUnder("fips", "abc")).toBe(sha256Hex("abc"));
+    // FIPS 180-4's SHA-384 test vector for "abc".
+    expect(await hashedUnder("cnsa2", "abc")).toBe(
+      "sha384:cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7",
+    );
+  });
+
+  it("looks a token up under the digest written first, then the SHA-256 one, only under cnsa2", async () => {
+    expect(await candidatesUnder("classic", "abc")).toEqual([sha256Hex("abc")]);
+    expect(await candidatesUnder("cnsa2", "abc")).toEqual([
+      await hashedUnder("cnsa2", "abc"),
+      sha256Hex("abc"),
+    ]);
+  });
+
+  it("matches a token against a stored digest of either suite, and nothing else", async () => {
+    const sha384 = await hashedUnder("cnsa2", "abc");
+    expect(await matches("abc", sha256Hex("abc"))).toBe(true);
+    expect(await matches("abc", sha384)).toBe(true);
+    expect(await matches("abd", sha384)).toBe(false);
+    expect(await matches("abc", `sha384:${sha256Hex("abc")}`)).toBe(false);
+  });
+
+  it("never equates digests of different suites", async () => {
+    const sha384 = await hashedUnder("cnsa2", "abc");
+    expect(constantTimeHashEqual(sha384, sha384)).toBe(true);
+    expect(constantTimeHashEqual(sha384, sha384.slice("sha384:".length))).toBe(false);
+  });
+
+  it("tries each digest in turn and answers the one a record was found under", async () => {
+    const found = await Effect.runPromise(
+      findByDigest(["a", "b", "c"], (candidate) =>
+        Effect.succeed(candidate === "a" ? Option.none() : Option.some(candidate.toUpperCase())),
+      ),
+    );
+    expect(found).toEqual(Option.some({ digest: "b", value: "B" }));
   });
 });
