@@ -8,6 +8,15 @@ sweet spot for modern headless services — small JWKS, fast verify, mature clie
 remains the option for compatibility with legacy IdPs and older Java clients; EdDSA is offered
 for deployments standardising on Ed25519.
 
+_Amended December 2026:_ `JwtService` signs with `ES256`, `ES384`, `PS256` or `EdDSA`
+(`JWT_ALGORITHMS`); it never signed `RS256` itself, which only `RemoteJwksVerifier` accepts from other
+issuers. The OWASP JWT cheat sheet now prefers ES384 where classical interop is needed and PS256 as
+the RSA choice, and marks ES256 (P-256) and EdDSA as not recommended. ES256 stays the default because
+it is the JOSE default almost everywhere; switching the default for new keys is a separate,
+breaking decision. Each stored key names its own algorithm, so changing `algorithm` and rotating
+never invalidates tokens an earlier key signed. Post-quantum signatures (ML-DSA) wait for
+`effect/jose` and the runtimes to ship them.
+
 **Keys are consumer-managed via a `JwkStore` interface.** The library ships an in-memory reference
 implementation for tests and dev; production deployments back the store with their own secret
 manager (Vault, KMS, sealed env vars). The library never persists private keys on its own. This

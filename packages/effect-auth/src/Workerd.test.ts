@@ -26,6 +26,7 @@ import { afterAll, assert, beforeAll, describe, expect, it } from "vite-plus/tes
 import * as Effect from "effect/Effect";
 import { Base64Url } from "effect/encoding";
 import * as Option from "effect/Option";
+import * as R from "effect/Record";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { aes256GcmCipher } from "./Cipher.ts";
@@ -108,9 +109,11 @@ const keyPair = (algorithm) => {
   const { publicKey, privateKey } =
     algorithm === "ES256"
       ? crypto.generateKeyPairSync("ec", { namedCurve: "P-256" })
-      : algorithm === "EdDSA"
-        ? crypto.generateKeyPairSync("ed25519")
-        : crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
+      : algorithm === "ES384"
+        ? crypto.generateKeyPairSync("ec", { namedCurve: "P-384" })
+        : algorithm === "EdDSA"
+          ? crypto.generateKeyPairSync("ed25519")
+          : crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
   return {
     jwk: definedMembers(publicKey.export({ format: "jwk" })),
     privateKeyPem: privateKey.export({ type: "pkcs8", format: "pem" }),
@@ -247,7 +250,11 @@ const run = async (probe) => ({
   es256: await attempt(() => jws("ES256")),
   eddsa: await attempt(() => jws("EdDSA")),
   rs256: await attempt(() => jws("RS256")),
+  es384: await attempt(() => jws("ES384")),
+  ps256: await attempt(() => jws("PS256")),
   jwtES256: await attempt(() => jwtService("ES256")),
+  jwtES384: await attempt(() => jwtService("ES384")),
+  jwtPS256: await attempt(() => jwtService("PS256")),
   jwtEdDSA: await attempt(() => jwtService("EdDSA")),
   apple: await attempt(apple),
   pbkdf2: await attempt(() => password(pbkdf2Hasher())),
@@ -429,7 +436,11 @@ const Run = Schema.Struct({
   es256: Attempt(SignedJws),
   eddsa: Attempt(SignedJws),
   rs256: Attempt(SignedJws),
+  es384: Attempt(SignedJws),
+  ps256: Attempt(SignedJws),
   jwtES256: Attempt(JwtRun),
+  jwtES384: Attempt(JwtRun),
+  jwtPS256: Attempt(JwtRun),
   jwtEdDSA: Attempt(JwtRun),
   apple: Attempt(Schema.Struct({ token: Schema.String, jwk: Jwk, isVerified: Schema.Boolean })),
   pbkdf2: Attempt(PasswordRun),
@@ -502,7 +513,7 @@ const valueOf = <A>(
 const bytes = (text: string): Uint8Array =>
   Result.getOrElse(Base64Url.decode(text), () => new Uint8Array(0));
 
-type JwsAlgorithm = "ES256" | "EdDSA" | "RS256";
+type JwsAlgorithm = "ES256" | "ES384" | "EdDSA" | "RS256" | "PS256";
 
 /** Node's own verifier, over a `KeyObject`: the signing input and signature of a compact JWS. */
 const keyObjectVerifies = (
@@ -514,8 +525,20 @@ const keyObjectVerifies = (
   const data = new TextEncoder().encode(token.slice(0, at));
   const signature = bytes(token.slice(at + 1));
   const key = crypto.createPublicKey({ key: jwk, format: "jwk" });
-  if (algorithm === "ES256")
-    return crypto.verify("sha256", data, { key, dsaEncoding: "ieee-p1363" }, signature);
+  if (algorithm === "ES256" || algorithm === "ES384")
+    return crypto.verify(
+      algorithm === "ES256" ? "sha256" : "sha384",
+      data,
+      { key, dsaEncoding: "ieee-p1363" },
+      signature,
+    );
+  if (algorithm === "PS256")
+    return crypto.verify(
+      "sha256",
+      data,
+      { key, padding: crypto.constants.RSA_PKCS1_PSS_PADDING, saltLength: 32 },
+      signature,
+    );
   return crypto.verify(algorithm === "RS256" ? "sha256" : null, data, key, signature);
 };
 
@@ -534,7 +557,7 @@ const nodeEd25519Signature = (token: string, privateKeyPem: string): string =>
 const encode = (text: string) => Base64Url.encode(new TextEncoder().encode(text));
 
 /** A compact JWS signed in Node with a `KeyObject`. */
-const nodeSigned = (algorithm: JwsAlgorithm) => {
+const nodeSigned = (algorithm: "ES256" | "EdDSA" | "RS256") => {
   const { publicKey, privateKey } =
     algorithm === "ES256"
       ? crypto.generateKeyPairSync("ec", { namedCurve: "P-256" })
@@ -567,12 +590,19 @@ describe.each(DATE_NAMES)("workerd at its %s compatibility date", (date) => {
     expect(run.bufferGlobal).toBe(date === "minimum" ? "undefined" : "function");
   });
 
-  it.each(["es256", "eddsa", "rs256"] as const)(
+  const JWS_RUNS = {
+    es256: "ES256",
+    es384: "ES384",
+    eddsa: "EdDSA",
+    rs256: "RS256",
+    ps256: "PS256",
+  } as const satisfies Record<string, JwsAlgorithm>;
+
+  it.each(R.keys(JWS_RUNS))(
     "signs and verifies %s inside the worker, and Node's KeyObject verifier agrees",
     (alg) => {
       const signed = valueOf(run[alg]);
-      const algorithm: JwsAlgorithm =
-        alg === "es256" ? "ES256" : alg === "eddsa" ? "EdDSA" : "RS256";
+      const algorithm = JWS_RUNS[alg];
       expect(signed.isVerified).toBe(true);
       expect(signed.isTamperedRejected).toBe(true);
       expect(keyObjectVerifies(algorithm, signed.token, signed.jwk)).toBe(true);
@@ -592,7 +622,14 @@ describe.each(DATE_NAMES)("workerd at its %s compatibility date", (date) => {
     );
   });
 
-  it.each(["jwtES256", "jwtEdDSA"] as const)(
+  const JWT_RUNS = {
+    jwtES256: "ES256",
+    jwtES384: "ES384",
+    jwtPS256: "PS256",
+    jwtEdDSA: "EdDSA",
+  } as const satisfies Record<string, JwsAlgorithm>;
+
+  it.each(R.keys(JWT_RUNS))(
     "JwtService signs and verifies a token (%s), which Node verifies against its JWKS",
     (name) => {
       const jwt = valueOf(run[name]);
@@ -600,8 +637,7 @@ describe.each(DATE_NAMES)("workerd at its %s compatibility date", (date) => {
       expect(jwt.isTamperedRejected).toBe(true);
       const [jwk] = jwt.jwks.keys;
       assert(jwk !== undefined, "the JWKS has the signing key");
-      const algorithm = name === "jwtES256" ? "ES256" : "EdDSA";
-      expect(keyObjectVerifies(algorithm, jwt.token, jwk)).toBe(true);
+      expect(keyObjectVerifies(JWT_RUNS[name], jwt.token, jwk)).toBe(true);
     },
   );
 

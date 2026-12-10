@@ -700,29 +700,36 @@ interface SigningKey {
 }
 
 /** Web Crypto keygen params per JWS alg (keeps test fixtures off the Node crypto module). */
-const keyGenParams = (alg: "RS256" | "ES256" | "EdDSA") =>
-  alg === "RS256"
-    ? {
-        name: "RSASSA-PKCS1-v1_5",
-        modulusLength: 2048,
-        publicExponent: new Uint8Array([1, 0, 1]),
-        hash: "SHA-256",
-      }
-    : alg === "ES256"
-      ? { name: "ECDSA", namedCurve: "P-256" }
-      : { name: "Ed25519" };
+type IdTokenAlg = "RS256" | "PS256" | "ES256" | "ES384" | "EdDSA";
 
-const signParams = (alg: "RS256" | "ES256" | "EdDSA") =>
-  alg === "RS256"
-    ? "RSASSA-PKCS1-v1_5"
-    : alg === "ES256"
-      ? { name: "ECDSA", hash: "SHA-256" }
-      : "Ed25519";
+const rsaKeyGen = (name: string) => ({
+  name,
+  modulusLength: 2048,
+  publicExponent: new Uint8Array([1, 0, 1]),
+  hash: "SHA-256",
+});
 
-const makeSigningKey = async (
-  alg: "RS256" | "ES256" | "EdDSA",
-  kid = "test-kid",
-): Promise<SigningKey> => {
+const KEY_GEN_PARAMS: Record<IdTokenAlg, RsaHashedKeyGenParams | EcKeyGenParams | Algorithm> = {
+  RS256: rsaKeyGen("RSASSA-PKCS1-v1_5"),
+  PS256: rsaKeyGen("RSA-PSS"),
+  ES256: { name: "ECDSA", namedCurve: "P-256" },
+  ES384: { name: "ECDSA", namedCurve: "P-384" },
+  EdDSA: { name: "Ed25519" },
+};
+
+const keyGenParams = (alg: IdTokenAlg) => KEY_GEN_PARAMS[alg];
+
+const SIGN_PARAMS: Record<IdTokenAlg, AlgorithmIdentifier | RsaPssParams | EcdsaParams> = {
+  RS256: "RSASSA-PKCS1-v1_5",
+  PS256: { name: "RSA-PSS", saltLength: 32 },
+  ES256: { name: "ECDSA", hash: "SHA-256" },
+  ES384: { name: "ECDSA", hash: "SHA-384" },
+  EdDSA: "Ed25519",
+};
+
+const signParams = (alg: IdTokenAlg) => SIGN_PARAMS[alg];
+
+const makeSigningKey = async (alg: IdTokenAlg, kid = "test-kid"): Promise<SigningKey> => {
   const keyPair = await globalThis.crypto.subtle.generateKey(keyGenParams(alg), true, [
     "sign",
     "verify",
@@ -737,7 +744,7 @@ const b64u = (obj: Schema.Json): string =>
   Buffer.from(encodeJson(obj), "utf8").toString("base64url");
 
 const signIdToken = async (
-  alg: "RS256" | "ES256" | "EdDSA",
+  alg: IdTokenAlg,
   key: CryptoKey,
   claims: Schema.JsonObject,
   kid = "test-kid",
@@ -773,7 +780,7 @@ const expectFailure = async (
 describe("verifyIdToken", () => {
   const now = 1_700_000_000_000;
 
-  Arr.forEach(["RS256", "ES256", "EdDSA"] as const, (alg) => {
+  Arr.forEach(["RS256", "PS256", "ES256", "ES384", "EdDSA"] as const, (alg) => {
     it(`verifies a valid ${alg} id_token`, async () => {
       const key = await makeSigningKey(alg);
       const token = await signIdToken(alg, key.privateKey, baseClaims(now));

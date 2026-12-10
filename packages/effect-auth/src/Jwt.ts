@@ -1,6 +1,6 @@
 /**
  * JSON Web Tokens on `effect/jose`: short-lived, asymmetrically signed JWTs
- * (`ES256` by default, or `EdDSA`) that services verify against the published
+ * (`ES256` by default, or `ES384`, `PS256` or `EdDSA`) that services verify against the published
  * JWKS. Private keys are stored as JWE under a root-secret key. Serve
  * `getJwks` at your issuer's `/.well-known/jwks.json`.
  *
@@ -49,12 +49,22 @@ export class JwtError extends Schema.TaggedError<JwtError, { readonly brand: uni
 ) {}
 
 /**
- * Supported signing algorithms
+ * The algorithms {@link JwtService} signs and verifies with. Each stored key
+ * names its own, so a deployment can change `JwtConfig.algorithm` and rotate
+ * without invalidating tokens the earlier keys signed.
+ *
+ * @since 0.13.0
  */
-export type JwtAlgorithm = "ES256" | "EdDSA";
+export const JWT_ALGORITHMS = ["ES256", "ES384", "PS256", "EdDSA"] as const;
+
+/**
+ * Supported signing algorithms: ECDSA over P-256 or P-384, RSASSA-PSS with
+ * SHA-256 (a 2048-bit key), or Ed25519.
+ */
+export type JwtAlgorithm = (typeof JWT_ALGORITHMS)[number];
 
 /** The supported signing algorithms, as read from `JWT_ALGORITHM`. */
-const JwtAlgorithm = Schema.Literals(["ES256", "EdDSA"]);
+const JwtAlgorithm = Schema.Literals(JWT_ALGORITHMS);
 
 /**
  * A stored signing key pair.
@@ -355,7 +365,8 @@ const toJwtError = (error: JoseJwt.JwtError): JwtError =>
 
 /**
  * Generate a fresh signing key pair for the given algorithm: ECDSA over
- * P-256 for `ES256`, Ed25519 for `EdDSA`, with a random key id.
+ * P-256 for `ES256` and P-384 for `ES384`, a 2048-bit RSA key for `PS256`,
+ * Ed25519 for `EdDSA`, with a random key id.
  */
 export const generateKeyPair = (
   algorithm: JwtAlgorithm,
@@ -632,7 +643,7 @@ export const make = (
           const keySet = yield* JoseJwks.makeLocal(keySetOf(yield* verifyingKeys()));
           const verified = yield* JoseJwt.verifyWithKeySet(Claims, token, {
             typ: ACCESS_TOKEN_TYPE,
-            algorithms: ["ES256", "EdDSA"],
+            algorithms: JWT_ALGORITHMS,
             issuer: config.issuer,
             ...(config.audience !== undefined && { audience: config.audience }),
             clockTolerance: Duration.millis(leewayMs),
@@ -686,7 +697,10 @@ export interface RemoteJwksConfig {
    * (default: 0).
    */
   readonly clockSkewLeeway?: number;
-  /** The algorithms a token may be signed with (default: `RS256`, `ES256` and `EdDSA`). */
+  /**
+   * The algorithms a token may be signed with (default: `RS256` and every
+   * {@link JWT_ALGORITHMS} entry).
+   */
   readonly algorithms?: ReadonlyArray<Jwk.AsymmetricAlgorithm>;
   /**
    * The `typ` header a token must carry (default: {@link ACCESS_TOKEN_TYPE}).
@@ -749,7 +763,7 @@ export const remoteJwksVerifier = (
     const signature = yield* Signature.Signature;
     const options: JoseJwt.VerifyWithKeySetOptions = {
       ...(config.tokenType !== null && { typ: config.tokenType ?? ACCESS_TOKEN_TYPE }),
-      algorithms: config.algorithms ?? ["RS256", "ES256", "EdDSA"],
+      algorithms: config.algorithms ?? ["RS256", ...JWT_ALGORITHMS],
       issuer: config.issuer,
       ...(config.audience !== undefined && { audience: config.audience }),
       clockTolerance: Duration.millis(config.clockSkewLeeway ?? 0),

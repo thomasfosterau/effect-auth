@@ -25,7 +25,12 @@ import { Aead, Digest, Kdf, Mac, SecureRandom } from "effect/crypto";
 import { Base64, Base64Url, Hex } from "effect/encoding";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { optionalSecret } from "../OptionalSecretConfig.ts";
-import { jwkSuitsAlgorithm, signWithPkcs8, verifiesWithJwk } from "../JwsSignature.ts";
+import {
+  isIdTokenAlgorithm,
+  jwkSuitsAlgorithm,
+  signWithPkcs8,
+  verifiesWithJwk,
+} from "../JwsSignature.ts";
 import * as Obs from "../Observability.ts";
 import * as OutboundHttp from "../OutboundHttp.ts";
 import * as RemoteJwks from "../RemoteJwks.ts";
@@ -525,7 +530,7 @@ const userObject = (raw: Types.JsonObject, user: unknown): Types.JsonObject =>
 
 /**
  * Verify and decode an OIDC `id_token` (compact JWS) against a provider's
- * JWKS. Validates the signature (RS256, ES256, or EdDSA), then `iss` (equal
+ * JWKS. Validates the signature (RS256, PS256, ES256, ES384 or EdDSA), then `iss` (equal
  * to `issuer`, or one of them), `aud` (containing `audience`; a token for
  * several audiences must name `audience` as its `azp`, and any `azp` must be
  * `audience`), `exp`, a `nbf` not in the future, and, when supplied,
@@ -700,7 +705,7 @@ const verifyIdTokenClaims = (
     });
 
     const alg = header["alg"];
-    if (alg !== "RS256" && alg !== "ES256" && alg !== "EdDSA") {
+    if (!isIdTokenAlgorithm(alg)) {
       return yield* fail(`Unsupported id_token algorithm: ${Formatter.format(alg)}`);
     }
 

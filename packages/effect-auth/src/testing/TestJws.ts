@@ -7,16 +7,24 @@ import * as crypto from "node:crypto";
 import * as Schema from "effect/Schema";
 
 /** The algorithms the test signer supports. */
-export type TestJwsAlgorithm = "ES256" | "EdDSA" | "RS256";
+export type TestJwsAlgorithm = "ES256" | "ES384" | "EdDSA" | "RS256" | "PS256";
 
 const decodeJwk = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Json));
 
-const generate = (algorithm: TestJwsAlgorithm) =>
-  algorithm === "ES256"
-    ? crypto.generateKeyPairSync("ec", { namedCurve: "P-256" })
-    : algorithm === "EdDSA"
-      ? crypto.generateKeyPairSync("ed25519")
-      : crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
+const rsa = () => crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
+
+const generators: Record<
+  TestJwsAlgorithm,
+  () => { publicKey: crypto.KeyObject; privateKey: crypto.KeyObject }
+> = {
+  ES256: () => crypto.generateKeyPairSync("ec", { namedCurve: "P-256" }),
+  ES384: () => crypto.generateKeyPairSync("ec", { namedCurve: "P-384" }),
+  EdDSA: () => crypto.generateKeyPairSync("ed25519"),
+  RS256: rsa,
+  PS256: rsa,
+};
+
+const generate = (algorithm: TestJwsAlgorithm) => generators[algorithm]();
 
 /** A fresh key pair: the public key as a JWK, the private key as PKCS#8 PEM. */
 export const testJwsKeyPair = (algorithm: TestJwsAlgorithm) => {
@@ -28,16 +36,24 @@ export const testJwsKeyPair = (algorithm: TestJwsAlgorithm) => {
 };
 
 const digest = (algorithm: TestJwsAlgorithm): string | null =>
-  algorithm === "EdDSA" ? null : "sha256";
+  algorithm === "EdDSA" ? null : algorithm === "ES384" ? "sha384" : "sha256";
 
-/** Sign `data` with a PKCS#8 PEM key; ES256 in the JOSE `r || s` form. */
+/** RSASSA-PSS with a salt as long as the SHA-256 digest (RFC 7518 §3.5). */
+const pss = (algorithm: TestJwsAlgorithm) =>
+  algorithm === "PS256" ? { padding: crypto.constants.RSA_PKCS1_PSS_PADDING, saltLength: 32 } : {};
+
+/** Sign `data` with a PKCS#8 PEM key; ECDSA in the JOSE `r || s` form. */
 export const testSignJws = (
   algorithm: TestJwsAlgorithm,
   data: Uint8Array,
   privateKeyPem: string,
 ): Uint8Array =>
   new Uint8Array(
-    crypto.sign(digest(algorithm), data, { key: privateKeyPem, dsaEncoding: "ieee-p1363" }),
+    crypto.sign(digest(algorithm), data, {
+      key: privateKeyPem,
+      dsaEncoding: "ieee-p1363",
+      ...pss(algorithm),
+    }),
   );
 
 /** Verify `signature` over `data` against a public JWK. */
@@ -50,6 +66,6 @@ export const testVerifyJws = (
   crypto.verify(
     digest(algorithm),
     data,
-    { key: jwk, format: "jwk", dsaEncoding: "ieee-p1363" },
+    { key: jwk, format: "jwk", dsaEncoding: "ieee-p1363", ...pss(algorithm) },
     signature,
   );

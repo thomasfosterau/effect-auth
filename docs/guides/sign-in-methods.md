@@ -307,7 +307,7 @@ An `id_token` must:
 - carry a numeric `exp`, and no `nbf` in the future;
 - match the configured `issuer`, which a provider with `getUserInfoFromIdToken` must set;
 - name the client in `aud`; a token for several audiences must also name it as `azp`, and any `azp` must be the client;
-- be verified with a key of the header's algorithm (an `RSA` key for RS256, `EC` P-256 for ES256, `OKP` Ed25519 for EdDSA).
+- be verified with a key of the header's algorithm (an `RSA` key for RS256 and PS256, `EC` P-256 for ES256 and P-384 for ES384, `OKP` Ed25519 for EdDSA).
 
 `verifyIdToken` requires the `issuer` (or a list of them) and the `audience`; there is no unchecked form.
 
