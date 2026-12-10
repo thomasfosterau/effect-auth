@@ -9,6 +9,7 @@ import * as R from "effect/Record";
 import { AccountDeletion } from "./AccountDeletion.ts";
 import * as Errors from "./Errors.ts";
 import type * as Types from "./Types.ts";
+import { PHISHING_RESISTANT_ONLY_ATTRIBUTE, ROLE_REVALIDATE_BY_ATTRIBUTE } from "./UserStanding.ts";
 
 /**
  * A write of a user's first-class profile fields: each field given replaces
@@ -169,8 +170,9 @@ export const PASSWORD_COMPROMISED_ATTRIBUTE = "passwordCompromised";
  * `scimDeactivated`, `scimExternalId`, which `ScimService` alone writes), the
  * managed-user stamp (`provisionedBy`, which SSO and SCIM write when they
  * create a user), the breached-password mark
- * ({@link PASSWORD_COMPROMISED_ATTRIBUTE}) and the anonymous-user marker (`isAnonymous`, which `AnonymousService` alone
- * writes). Each is state another, privileged flow owns, so a caller who could
+ * ({@link PASSWORD_COMPROMISED_ATTRIBUTE}), the anonymous-user marker (`isAnonymous`, which `AnonymousService` alone
+ * writes) and the two marks `AdminService` writes, `phishingResistantOnly` and
+ * `roleRevalidateBy`. Each is state another, privileged flow owns, so a caller who could
  * preset it at sign-up could forge it.
  *
  * @since 0.1.0
@@ -184,6 +186,8 @@ export const SIGN_UP_PROTECTED_ATTRIBUTES: ReadonlyArray<string> = [
   "scimExternalId",
   "provisionedBy",
   "isAnonymous",
+  PHISHING_RESISTANT_ONLY_ATTRIBUTE,
+  ROLE_REVALIDATE_BY_ATTRIBUTE,
 ];
 
 /**

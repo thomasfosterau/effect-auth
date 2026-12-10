@@ -40,6 +40,13 @@ const run = <A, E>(
 };
 
 describe("D1-backed effect-auth storage", () => {
+  it("offers no createWithinLimit, so a per-user session cap is refused at build", async () => {
+    const offered = await run(
+      Effect.map(Auth.SessionStore.SessionStore, (store) => store.createWithinLimit !== undefined),
+    );
+    expect(offered).toBe(false);
+  });
+
   it("applies the shared schema and converges on a re-run", async () => {
     const database = makeTestD1();
     const tables = await runPromise(

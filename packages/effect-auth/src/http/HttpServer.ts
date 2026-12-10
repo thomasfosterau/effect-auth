@@ -2,6 +2,7 @@ import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SessionBinding from "../SessionBinding.ts";
+import * as DeviceBoundSession from "../DeviceBoundSession.ts";
 import * as DateTime from "effect/DateTime";
 import * as Order from "effect/Order";
 import * as Duration from "effect/Duration";
@@ -71,6 +72,8 @@ import { AuthLifecycleService } from "../AuthLifecycle.ts";
 import { AuthenticationBucketStore, Hooks } from "../Hooks.ts";
 import { clientAddressKeyedPlugins } from "../HooksClientAddress.ts";
 import { SessionService } from "../SessionService.ts";
+import { SessionStore } from "../SessionStore.ts";
+import { RootSecret } from "../RootSecret.ts";
 import { EmailPasswordService, type SessionOrChallenge } from "../email/EmailPassword.ts";
 import { IdentifierStore, lookupIdentifier, type Identifier } from "../Identifier.ts";
 import { EmailSender, SmsSender } from "../Delivery.ts";
@@ -177,7 +180,7 @@ import {
   SignUpAttributesConfigError,
 } from "../Errors.ts";
 import * as PlatformCrypto from "../PlatformCrypto.ts";
-import { constantTimeHashEqual, hashToken } from "../TokenHash.ts";
+import { constantTimeHashEqual, hashToken, allTokenDigests } from "../TokenHash.ts";
 import { GoogleOneTapService } from "../GoogleOneTap.ts";
 import {
   decodeSessionCacheCookie,
@@ -1391,7 +1394,38 @@ const servicesConfigError = (
     ? (keyedPluginAddressError(services) ?? registrationAddressError(services))
     : undefined) ??
   rateLimiterError(services, options) ??
-  sessionDpopError(services, options);
+  sessionDpopError(services, options) ??
+  deviceBoundSessionsError(services, options);
+
+/**
+ * `deviceBoundSessions` without what it needs in `services`: the root secret
+ * its challenges and bound cookies are MACs under, a replay store to spend each
+ * proof's challenge in, and the session store a binding is written to.
+ */
+const deviceBoundSessionsError = (
+  services: Context.Context<never>,
+  options: AuthWebHandlerOptions<unknown>,
+): SessionConfigError | undefined => {
+  if (options.deviceBoundSessions === undefined || options.deviceBoundSessions === false) {
+    return undefined;
+  }
+  const missing = Arr.getSomes([
+    Option.isNone(Context.getOption(services, RootSecret))
+      ? Option.some("RootSecret")
+      : Option.none<string>(),
+    Option.isNone(Context.getOption(services, OidcJwtReplayStore))
+      ? Option.some("OidcJwtReplayStore")
+      : Option.none<string>(),
+    Option.isNone(Context.getOption(services, SessionStore))
+      ? Option.some("SessionStore")
+      : Option.none<string>(),
+  ]);
+  return Arr.isReadonlyArrayNonEmpty(missing)
+    ? new SessionConfigError({
+        message: `deviceBoundSessions needs ${Arr.join(missing, ", ")} in services. Compose them into services (OidcProvider.memoryOidcJwtReplayStore for a single process), or leave deviceBoundSessions off.`,
+      })
+    : undefined;
+};
 
 /**
  * `sessionDpop` with no `OidcJwtReplayStore` in `services`: no proof's `jti`
@@ -1931,9 +1965,16 @@ const clearSessionCookies = (
     }
   });
 
-/** The SHA-256 digest a session token is stored under. */
+/** The SHA-256 digest of a token, for an id that is not a stored session's. */
 const digestToken = (token: string): Effect.Effect<string> =>
   PlatformCrypto.provide(hashToken(token));
+
+/**
+ * Every id a session token may be stored under, whatever the crypto profile
+ * the services were built with: this tier has no profile of its own to read.
+ */
+const sessionIds = (token: string): Effect.Effect<ReadonlyArray<string>> =>
+  PlatformCrypto.provide(allTokenDigests(token));
 
 /**
  * Layer implementing the `sessions` group: list, read and revoke the
@@ -2010,7 +2051,7 @@ export const sessionsGroupLayer = (config?: CookieConfig, multiSession?: MultiSe
           const presented = sessionIdFromRequest(request, cfg);
           const signsOut =
             params.id === CURRENT ||
-            (presented !== undefined && (yield* digestToken(presented)) === params.id);
+            (presented !== undefined && Arr.contains(yield* sessionIds(presented), params.id));
           if (signsOut) {
             // Signing out answers 204 whether or not the session was still
             // valid: the cookies are cleared either way.
@@ -2270,6 +2311,8 @@ const hookFailures = {
     Effect.fail(new S.TooManyRequests({ message: e.message, code: e.code })),
   AccountLockedError: forbiddenFor,
   UserBannedError: forbiddenFor,
+  SessionLimitError: forbiddenFor,
+  PhishingResistantRequiredError: forbiddenFor,
   CaptchaError: badRequestFor,
   PwnedPasswordError: badRequestFor,
   ConfusableEmailError: badRequestFor,
@@ -2286,6 +2329,8 @@ const hookRefusals = <A, E, R>(
 ) => ({
   AccountLockedError: refuse,
   UserBannedError: refuse,
+  SessionLimitError: refuse,
+  PhishingResistantRequiredError: refuse,
   CaptchaError: refuse,
   PwnedPasswordError: refuse,
   ConfusableEmailError: refuse,
@@ -3306,8 +3351,8 @@ const deviceTokenFor = (
   tokens: ReadonlyArray<string>,
   id: string,
 ): Effect.Effect<Option.Option<string>> =>
-  Effect.map(Effect.forEach(tokens, digestToken, { concurrency: "unbounded" }), (digests) =>
-    Arr.findFirst(tokens, (_, i) => digests[i] === id),
+  Effect.map(Effect.forEach(tokens, sessionIds, { concurrency: "unbounded" }), (digests) =>
+    Arr.findFirst(tokens, (_, i) => Arr.contains(digests[i] ?? [], id)),
   );
 
 /**
@@ -3344,7 +3389,7 @@ export const deviceSessionsGroupLayer = (
       .handle("list", ({ request }) =>
         Effect.gen(function* () {
           const { active, tokens } = yield* deviceTokens(request);
-          const activeId = active === undefined ? undefined : yield* digestToken(active);
+          const activeIds = active === undefined ? [] : yield* sessionIds(active);
           const sessionManager = yield* SessionService;
           const validated = Arr.getSomes(
             yield* Effect.forEach(
@@ -3382,7 +3427,7 @@ export const deviceSessionsGroupLayer = (
               R.DeviceSession.make({
                 id: session.id,
                 attributes: {
-                  active: activeId !== undefined && session.id === activeId,
+                  active: Arr.contains(activeIds, session.id),
                   expiresAt: session.expiresAt,
                   createdAt: session.createdAt,
                   lastActivityAt: session.lastActivityAt,
@@ -5350,6 +5395,10 @@ export const authGroupLayer = (
             );
         }),
       )
+      .handle("deviceBoundSessionRegistration", ({ request }) =>
+        registerDeviceBoundSession(request, cfg),
+      )
+      .handle("deviceBoundSessionRefresh", ({ request }) => refreshDeviceBoundSession(request, cfg))
       .handle("samlMetadata", ({ params }) =>
         Effect.gen(function* () {
           const sso = yield* resolveSso;
@@ -6176,7 +6225,7 @@ const resolveAnySession = (
         cached,
         cfg.cache,
         yield* Clock.currentTimeMillis,
-        yield* digestToken(token),
+        yield* sessionIds(token),
         yield* sessionCacheGateAttributes,
       ).pipe(PlatformCrypto.provide);
       if (Option.isSome(resolved)) return { resolved: resolved.value, cacheHit: true, token };
@@ -6338,6 +6387,8 @@ const decorateSessionResponse = (
         response = HttpServerResponse.setHeader(response, BEARER_TOKEN_HEADER, token);
       }
     }
+    // Device-bound sessions: ask the browser to bind the new session.
+    response = yield* offerDeviceBinding(response, session.id);
     return withNoStore(response);
   }).pipe(Effect.orDie);
 
@@ -6920,6 +6971,30 @@ export interface AuthWebHandlerOptions<E = never> {
    */
   readonly sessionDpop?: boolean | { readonly origin?: string };
   /**
+   * Bind browser sessions to a key in the device's secure hardware (W3C
+   * Device Bound Session Credentials). Off by default. On, it needs a
+   * `RootSecret`, an `OidcJwtReplayStore` and the `SessionStore` in
+   * `services` (without them `make` throws `SessionConfigError`). Every
+   * session-issuing response then carries `Secure-Session-Registration`; a
+   * browser that supports it registers at `POST /device-bound-sessions`,
+   * proving its key, and from then on the session validates only beside the
+   * short-lived bound cookie (`<session cookie>_dbsc`) the browser refreshes
+   * at `POST /device-bound-sessions/refresh` with a proof by that key. A
+   * stolen session cookie works for at most `boundCookieMaxAge` seconds
+   * (default 600). A browser without support keeps an unbound session as
+   * before, unless `required` is set: then a session presented through the
+   * session cookie is refused once it is `registrationWindow` seconds old
+   * (default 60) and still unbound. A bearer presentation is never held to
+   * it.
+   */
+  readonly deviceBoundSessions?:
+    | boolean
+    | {
+        readonly boundCookieMaxAge?: number;
+        readonly required?: boolean;
+        readonly registrationWindow?: number;
+      };
+  /**
    * Where the SAML assertion consumer service (`POST /sso/saml/acs/:providerId`)
    * redirects the browser after a sign-in (default `"/"`) or a refused
    * response (default the same, with an `error` query parameter).
@@ -7376,6 +7451,8 @@ const serve = <E>(
     throw new SessionConfigError({ message: "sessionDpop.origin must be an absolute URL" });
   }
   const dpopOrigin = Option.map(dpopOriginOption, (origin) => new URL(origin).origin);
+  const deviceBound = deviceBoundSettings(options);
+  const boundCookie = boundCookieName(resolveCookieConfig(options.cookie, options.multiSession));
   const web = HttpRouter.toWebHandler(appLayer, {
     middleware: (effect) =>
       Effect.gen(function* () {
@@ -7398,8 +7475,21 @@ const serve = <E>(
         if (Result.isFailure(dpopKey)) return dpopKey.failure;
         // Provide the resolved ClientIP to all downstream effects (the IP
         // limit, hooks, handlers).
+        // A bound cookie that verifies names the session it was issued for.
+        const boundSession = Option.isSome(deviceBound)
+          ? yield* presentedBoundCookie(req.cookies[boundCookie])
+          : Option.none<string>();
         return yield* effect.pipe(
           Effect.provideService(SessionBinding.PresentedDpopKey, dpopKey.success),
+          Effect.provideService(DeviceBoundSession.PresentedBoundCookie, boundSession),
+          // Required binding holds a session presented through the cookie.
+          Effect.provideService(
+            DeviceBoundSession.RequiredBinding,
+            req.headers["authorization"] === undefined
+              ? Option.flatMap(deviceBound, (settings) => settings.required)
+              : Option.none(),
+          ),
+          Effect.provideService(DeviceBoundSessions, deviceBound),
           Effect.provideService(ClientIP, { ip }),
           Effect.provideService(CurrentClientRequest, clientRequest),
           Effect.provideService(
@@ -7598,6 +7688,313 @@ const tooManyRequests = (
 };
 
 /**
+ * `Http.make`'s `deviceBoundSessions`, as its handlers read it: the path the
+ * browser registers at (the mount prefix included) and the bound cookie's
+ * lifetime in seconds. `None` when it is off.
+ */
+interface DeviceBoundSessionsSettings {
+  readonly path: string;
+  readonly boundCookieMaxAge: number;
+  /** Under `required`, the registration window in milliseconds. */
+  readonly required: Option.Option<number>;
+}
+
+const DeviceBoundSessions: Context.Reference<Option.Option<DeviceBoundSessionsSettings>> =
+  Context.Reference<Option.Option<DeviceBoundSessionsSettings>>(
+    "@effect-auth/http/DeviceBoundSessions",
+    { defaultValue: () => Option.none() },
+  );
+
+/** The bound cookie a device-bound session needs beside the session cookie. */
+const boundCookieName = (cfg: ResolvedCookieConfig): string => `${cfg.name}_dbsc`;
+
+/**
+ * The bound cookie's attributes, as the instructions name them to the browser
+ * and as it is set.
+ */
+const boundCookieAttributes = (cfg: ResolvedCookieConfig): string =>
+  `Path=${cfg.path}; HttpOnly; SameSite=Lax${cfg.secure ? "; Secure" : ""}`;
+
+/**
+ * Add `Secure-Session-Registration` to a response that issued `sessionId`,
+ * when device-bound sessions are on.
+ */
+const offerDeviceBinding = (
+  response: HttpServerResponse.HttpServerResponse,
+  sessionId: string,
+): Effect.Effect<HttpServerResponse.HttpServerResponse> =>
+  Effect.gen(function* () {
+    const settings = yield* DeviceBoundSessions;
+    const rootSecret = yield* Effect.serviceOption(RootSecret);
+    if (Option.isNone(settings) || Option.isNone(rootSecret)) return response;
+    const challenge = yield* DeviceBoundSession.challenge(
+      sessionId,
+      yield* Clock.currentTimeMillis,
+    ).pipe(Effect.provideService(RootSecret, rootSecret.value), PlatformCrypto.provide);
+    return HttpServerResponse.setHeader(
+      response,
+      "secure-session-registration",
+      DeviceBoundSession.registrationHeader(settings.value.path, challenge),
+    );
+  });
+
+/**
+ * The session `token` names when it validates, `None` on a refusal; a store
+ * fault stays an `AuthError` (a `500`, never a refusal).
+ */
+const validatedOrNone = (token: string) =>
+  Effect.gen(function* () {
+    const sessions = yield* SessionService;
+    return yield* sessions.validateSession(token).pipe(
+      Effect.asSome,
+      Effect.catch((error) =>
+        P.isTagged(error, "AuthError") ? Effect.fail(error) : Effect.succeedNone,
+      ),
+    );
+  });
+
+/** A refusal the browser reads by its status (a `4xx` but `403` ends the binding). */
+const deviceBindingRefusal = (status: number, message: string) =>
+  HttpServerResponse.jsonUnsafe({ message }, { status });
+
+/** What the two device-bound session endpoints need, or `404` when the option is off. */
+const resolveDeviceBoundSessions = Effect.fn("resolveDeviceBoundSessions")(function* () {
+  const settings = yield* DeviceBoundSessions;
+  const rootSecret = yield* Effect.serviceOption(RootSecret);
+  const replayStore = yield* Effect.serviceOption(OidcJwtReplayStore);
+  const store = yield* Effect.serviceOption(SessionStore);
+  if (
+    Option.isNone(settings) ||
+    Option.isNone(rootSecret) ||
+    Option.isNone(replayStore) ||
+    Option.isNone(store)
+  ) {
+    return yield* new S.NotFound({ message: "Device-bound sessions are not enabled" });
+  }
+  return {
+    settings: settings.value,
+    rootSecret: rootSecret.value,
+    replayStore: replayStore.value,
+    store: store.value,
+  };
+});
+
+type DeviceBoundSessionsDeps = Effect.Success<ReturnType<typeof resolveDeviceBoundSessions>>;
+
+/**
+ * Check a `Secure-Session-Response` proof for `sessionId` and spend its
+ * challenge, so a captured proof never earns a second cookie.
+ */
+const spendDeviceProof = (
+  deps: DeviceBoundSessionsDeps,
+  proof: string,
+  sessionId: string,
+  storedKey: Option.Option<Types.JsonObject>,
+): Effect.Effect<Option.Option<DeviceBoundSession.VerifiedProof>, Errors.AuthError> =>
+  Effect.gen(function* () {
+    const verified = yield* DeviceBoundSession.verifyProof(DeviceBoundSession.unquote(proof), {
+      sessionId,
+      storedKey,
+      now: yield* Clock.currentTimeMillis,
+    }).pipe(
+      Effect.provideService(RootSecret, deps.rootSecret),
+      PlatformCrypto.provide,
+      Effect.tapError((error) =>
+        Effect.logInfo("[effect-auth] device-bound session proof refused", error.message),
+      ),
+      Effect.option,
+    );
+    if (Option.isNone(verified)) return verified;
+    const fresh = yield* deps.replayStore.claim({
+      key: yield* hashToken(`dbsc:${sessionId}:${verified.value.jti}`).pipe(PlatformCrypto.provide),
+      expiresAt: verified.value.expiresAt,
+    });
+    return fresh ? verified : Option.none();
+  });
+
+/**
+ * The `200` that hands the browser a bound cookie for `sessionId` and the
+ * session instructions (its identifier, refresh URL, scope and credential).
+ */
+const deviceBindingAnswer = (
+  deps: DeviceBoundSessionsDeps,
+  cfg: ResolvedCookieConfig,
+  sessionId: string,
+): Effect.Effect<HttpServerResponse.HttpServerResponse> =>
+  Effect.gen(function* () {
+    const maxAge = deps.settings.boundCookieMaxAge;
+    const value = yield* DeviceBoundSession.boundCookieValue(
+      sessionId,
+      (yield* Clock.currentTimeMillis) + maxAge * 1000,
+    ).pipe(Effect.provideService(RootSecret, deps.rootSecret), PlatformCrypto.provide);
+    const instructions = HttpServerResponse.jsonUnsafe({
+      session_identifier: sessionId,
+      refresh_url: `${deps.settings.path}/refresh`,
+      continue: true,
+      scope: { include_site: false },
+      credentials: [
+        { type: "cookie", name: boundCookieName(cfg), attributes: boundCookieAttributes(cfg) },
+      ],
+    });
+    return withNoStore(
+      yield* HttpServerResponse.setCookie(instructions, boundCookieName(cfg), value, {
+        httpOnly: true,
+        sameSite: "lax",
+        secure: cfg.secure,
+        path: cfg.path,
+        maxAge,
+      }).pipe(Effect.orDie),
+    );
+  });
+
+/**
+ * `POST /device-bound-sessions`: bind the session the session cookie names
+ * to the key the browser proved over a challenge for it, once. The session
+ * must validate (a bound one needs its bound cookie, and is refused anyway).
+ */
+const registerDeviceBoundSession = (
+  request: HttpServerRequest.HttpServerRequest,
+  cfg: ResolvedCookieConfig,
+) =>
+  Effect.gen(function* () {
+    const deps = yield* resolveDeviceBoundSessions();
+    yield* noStore;
+    const token = request.cookies[cfg.name];
+    const proof = request.headers["secure-session-response"];
+    if (token === undefined) return deviceBindingRefusal(401, "No session to bind");
+    if (proof === undefined) return deviceBindingRefusal(400, "No Secure-Session-Response");
+    const validated = yield* validatedOrNone(token);
+    if (Option.isNone(validated)) return deviceBindingRefusal(401, "No session to bind");
+    const session = validated.value.session;
+    if (Option.isSome(DeviceBoundSession.boundKey(session))) {
+      return deviceBindingRefusal(400, "This session is already bound");
+    }
+    const verified = yield* spendDeviceProof(deps, proof, session.id, Option.none());
+    if (Option.isNone(verified)) return deviceBindingRefusal(400, "The proof was refused");
+    const stored = yield* deps.store.get(session.id);
+    if (Option.isNone(stored)) return deviceBindingRefusal(401, "No session to bind");
+    yield* deps.store.update({
+      ...stored.value,
+      attributes: {
+        ...stored.value.attributes,
+        [Types.DEVICE_BOUND_KEY_ATTRIBUTE]: verified.value.key,
+      },
+    });
+    return yield* deviceBindingAnswer(deps, cfg, session.id);
+  }).pipe(
+    Effect.catchTag("AuthError", (error) =>
+      Effect.logError("[effect-auth] device-bound session registration failed", error).pipe(
+        Effect.as(deviceBindingRefusal(500, "Internal server error")),
+      ),
+    ),
+  );
+
+/**
+ * `POST /device-bound-sessions/refresh`: a `403` challenge for the session the
+ * `Sec-Secure-Session-Id` header and the session cookie both name, then, with
+ * a proof by its bound key over that challenge, a fresh bound cookie. Any
+ * other refusal is a `401`, which ends the browser's binding.
+ */
+const refreshDeviceBoundSession = (
+  request: HttpServerRequest.HttpServerRequest,
+  cfg: ResolvedCookieConfig,
+) =>
+  Effect.gen(function* () {
+    const deps = yield* resolveDeviceBoundSessions();
+    yield* noStore;
+    const named = request.headers["sec-secure-session-id"];
+    const token = request.cookies[cfg.name];
+    if (named === undefined || token === undefined) {
+      return deviceBindingRefusal(401, "No device-bound session to refresh");
+    }
+    // The session the browser names must be the one its cookie holds, under
+    // whichever digest the services stored it.
+    const sessionId = DeviceBoundSession.unquote(named);
+    if (!Arr.contains(yield* sessionIds(token), sessionId)) {
+      return deviceBindingRefusal(401, "No device-bound session to refresh");
+    }
+    const stored = yield* deps.store.get(sessionId);
+    const key = Option.flatMap(stored, DeviceBoundSession.boundKey);
+    if (Option.isNone(key)) return deviceBindingRefusal(401, "No device-bound session to refresh");
+    const proof = request.headers["secure-session-response"];
+    if (proof === undefined) {
+      const challenge = yield* DeviceBoundSession.challenge(
+        sessionId,
+        yield* Clock.currentTimeMillis,
+      ).pipe(Effect.provideService(RootSecret, deps.rootSecret), PlatformCrypto.provide);
+      return HttpServerResponse.jsonUnsafe(
+        { message: "Prove the session's key over this challenge" },
+        {
+          status: 403,
+          headers: {
+            "secure-session-challenge": DeviceBoundSession.challengeHeader(challenge, sessionId),
+          },
+        },
+      );
+    }
+    const verified = yield* spendDeviceProof(deps, proof, sessionId, key);
+    if (Option.isNone(verified)) return deviceBindingRefusal(401, "The proof was refused");
+    // The proof stands in for the bound cookie this once; the session must
+    // still validate (expiry, standing, a DPoP key it may also be bound to).
+    const validated = yield* validatedOrNone(token).pipe(
+      Effect.provideService(DeviceBoundSession.PresentedBoundCookie, Option.some(sessionId)),
+    );
+    if (Option.isNone(validated)) {
+      return deviceBindingRefusal(401, "No device-bound session to refresh");
+    }
+    return yield* deviceBindingAnswer(deps, cfg, sessionId);
+  }).pipe(
+    Effect.catchTag("AuthError", (error) =>
+      Effect.logError("[effect-auth] device-bound session refresh failed", error).pipe(
+        Effect.as(deviceBindingRefusal(500, "Internal server error")),
+      ),
+    ),
+  );
+
+/** `deviceBoundSessions` as the handlers read it; throws on a bad lifetime. */
+const deviceBoundSettings = (
+  options: AuthWebHandlerOptions<unknown>,
+): Option.Option<DeviceBoundSessionsSettings> => {
+  const option = options.deviceBoundSessions;
+  if (option === undefined || option === false) return Option.none();
+  const settings = P.isObject(option) ? option : {};
+  const boundCookieMaxAge =
+    settings.boundCookieMaxAge ?? DeviceBoundSession.DEFAULT_BOUND_COOKIE_MAX_AGE_SECONDS;
+  const registrationWindow = settings.registrationWindow ?? DEFAULT_REGISTRATION_WINDOW_SECONDS;
+  const invalid = Arr.findFirst(
+    [
+      ["boundCookieMaxAge", boundCookieMaxAge],
+      ["registrationWindow", registrationWindow],
+    ] as const,
+    ([, seconds]) => !Number.isSafeInteger(seconds) || seconds <= 0,
+  );
+  if (Option.isSome(invalid)) {
+    throw new SessionConfigError({
+      message: `deviceBoundSessions.${invalid.value[0]} must be a positive whole number of seconds`,
+    });
+  }
+  return Option.some({
+    path: `${options.prefix ?? ""}/device-bound-sessions`,
+    boundCookieMaxAge,
+    required: settings.required === true ? Option.some(registrationWindow * 1000) : Option.none(),
+  });
+};
+
+/** How long an unbound browser session lives under `required` while the browser registers. */
+const DEFAULT_REGISTRATION_WINDOW_SECONDS = 60;
+
+/** The session a request's bound cookie names, when it verifies now. */
+const presentedBoundCookie = (value: string | undefined): Effect.Effect<Option.Option<string>> =>
+  Effect.gen(function* () {
+    const rootSecret = yield* Effect.serviceOption(RootSecret);
+    if (value === undefined || Option.isNone(rootSecret)) return Option.none();
+    return yield* DeviceBoundSession.verifyBoundCookie(value, yield* Clock.currentTimeMillis).pipe(
+      Effect.provideService(RootSecret, rootSecret.value),
+      PlatformCrypto.provide,
+    );
+  });
+
+/**
  * The URL the request was made to, as `Http.make`'s handler received it
  * (before the mount prefix is stripped): what a DPoP proof's `htu` names.
  */
@@ -7660,10 +8057,11 @@ const presentedDpopKey = (
       ...(Option.isSome(presented) && { accessToken: presented.value }),
     }).pipe(
       Effect.zipWith(
-        Effect.transposeOption(
-          Option.map(presented, (token) => PlatformCrypto.provide(hashToken(token))),
-        ),
-        (thumbprint, sessionId) => Result.succeed(Option.some({ thumbprint, sessionId })),
+        Option.match(presented, {
+          onNone: () => Effect.succeed<ReadonlyArray<string>>([]),
+          onSome: sessionIds,
+        }),
+        (thumbprint, ids) => Result.succeed(Option.some({ thumbprint, sessionIds: ids })),
       ),
       Effect.catchTags({
         DpopProofError: (error) =>
@@ -7701,7 +8099,8 @@ const presentedDpopKey = (
  *   client registration or a `DeviceAuthorizationService` (without
  *   `allowMissingRateLimiter: true`) with no `RateLimiter` in `services`.
  * - `SessionConfigError`: `sessionDpop` with no `OidcJwtReplayStore` in
- *   `services`.
+ *   `services`, or `deviceBoundSessions` without a `RootSecret`, an
+ *   `OidcJwtReplayStore` and the `SessionStore` there.
  * - Any failure of the `services` build itself: the failure's error, or for a
  *   defect the defect itself, as `Effect.runSync` throws.
  * - {@link ServicesBuildPendingError}, only with `strict: true`: the build had
@@ -7815,7 +8214,8 @@ export const make = <E = never>(options: AuthWebHandlerOptions<E>): AuthWebHandl
  *   client registration or a `DeviceAuthorizationService` (without
  *   `allowMissingRateLimiter: true`) with no `RateLimiter` in `services`.
  * - `SessionConfigError`: `sessionDpop` with no `OidcJwtReplayStore` in
- *   `services`.
+ *   `services`, or `deviceBoundSessions` without a `RootSecret`, an
+ *   `OidcJwtReplayStore` and the `SessionStore` there.
  * - Any failure of the `services` build itself: the failure's error, or for a
  *   defect the defect itself, as `Effect.runPromise` rejects.
  * - {@link SignUpAttributesConfigError}, only with `strict: true`, as `make`

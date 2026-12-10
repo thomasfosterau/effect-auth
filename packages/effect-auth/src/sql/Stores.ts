@@ -293,13 +293,51 @@ export const makeSessionStore: Effect.Effect<
   never,
   SqlClient.SqlClient
 > = SqlClient.SqlClient.useSync((sql) => {
+  const tx = makeTx(sql);
+  const insert = (label: string, session: Auth.Types.Session) =>
+    asVoid(
+      label,
+      sql`INSERT INTO auth_sessions (id, user_id, expires_at, created_at, last_activity_at, attributes)
+          VALUES (${session.id}, ${session.userId}, ${dateToMs(session.expiresAt)}, ${dateToMs(session.createdAt)}, ${dateToMs(session.lastActivityAt)}, ${encodeAttributes(session.attributes)})`,
+    );
+  const listByUserId = (label: string, userId: string) =>
+    allRows(label, sql<SessionRow>`SELECT * FROM auth_sessions WHERE user_id = ${userId}`).pipe(
+      Effect.flatMap((rows) =>
+        Effect.forEach(rows, (row) => rowToSession(row, label), { concurrency: 1 }),
+      ),
+    );
   return {
-    create: (session) =>
-      asVoid(
-        "session.create",
-        sql`INSERT INTO auth_sessions (id, user_id, expires_at, created_at, last_activity_at, attributes)
-            VALUES (${session.id}, ${session.userId}, ${dateToMs(session.expiresAt)}, ${dateToMs(session.createdAt)}, ${dateToMs(session.lastActivityAt)}, ${encodeAttributes(session.attributes)})`,
-      ).pipe(Effect.as(session)),
+    create: (session) => insert("session.create", session).pipe(Effect.as(session)),
+    // The no-op write on the user's row comes first: on PostgreSQL it takes
+    // the row's lock and on SQLite the database's write lock, so a second
+    // sign-in for the user waits here and then reads the first one's session.
+    // A user held in another store takes no lock. D1's batches are not
+    // atomic across the read, so the D1 package leaves this method out.
+    createWithinLimit: (session, limit) =>
+      tx(
+        "session.createWithinLimit",
+        Effect.gen(function* () {
+          yield* asVoid(
+            "session.createWithinLimit.lock",
+            sql`UPDATE auth_users SET updated_at = updated_at WHERE id = ${session.userId}`,
+          );
+          const held = yield* listByUserId("session.createWithinLimit.list", session.userId);
+          const outcome = Auth.SessionStore.planSessionLimit(held, limit);
+          if (Option.isSome(outcome)) {
+            yield* Effect.forEach(
+              outcome.value,
+              (evicted) =>
+                asVoid(
+                  "session.createWithinLimit.evict",
+                  sql`DELETE FROM auth_sessions WHERE id = ${evicted.id}`,
+                ),
+              { concurrency: 1, discard: true },
+            );
+            yield* insert("session.createWithinLimit.insert", session);
+          }
+          return outcome;
+        }),
+      ),
     get: (sessionId) =>
       firstRow(
         "session.get",
@@ -321,19 +359,77 @@ export const makeSessionStore: Effect.Effect<
       asVoid("session.delete", sql`DELETE FROM auth_sessions WHERE id = ${sessionId}`),
     deleteByUserId: (userId) =>
       asVoid("session.deleteByUserId", sql`DELETE FROM auth_sessions WHERE user_id = ${userId}`),
-    listByUserId: (userId) =>
-      allRows(
-        "session.listByUserId",
-        sql<SessionRow>`SELECT * FROM auth_sessions WHERE user_id = ${userId}`,
-      ).pipe(
-        Effect.flatMap((rows) =>
-          Effect.forEach(rows, (row) => rowToSession(row, "session.listByUserId"), {
-            concurrency: 1,
-          }),
-        ),
-      ),
+    listByUserId: (userId) => listByUserId("session.listByUserId", userId),
   } satisfies typeof Auth.SessionStore.SessionStore.Service;
 });
+
+interface IdleAccountRow {
+  readonly user_id: string;
+  readonly last_sign_in_at: number | null;
+}
+
+/**
+ * `Auth.AccountActivityStore.AccountActivityStore` over the
+ * `auth_account_activity` table, read beside `auth_users`; requires
+ * `SqlClient`. `recordSignIn` is one upsert that keeps the later instant.
+ */
+export const makeAccountActivityStore: Effect.Effect<
+  typeof Auth.AccountActivityStore.AccountActivityStore.Service,
+  never,
+  SqlClient.SqlClient
+> = SqlClient.SqlClient.useSync((sql) => ({
+  recordSignIn: (userId, at) =>
+    asVoid(
+      "accountActivity.recordSignIn",
+      sql`INSERT INTO auth_account_activity (user_id, last_sign_in_at) VALUES (${userId}, ${dateToMs(at)})
+          ON CONFLICT (user_id) DO UPDATE SET last_sign_in_at = CASE
+            WHEN excluded.last_sign_in_at > auth_account_activity.last_sign_in_at
+            THEN excluded.last_sign_in_at
+            ELSE auth_account_activity.last_sign_in_at END`,
+    ),
+  lastSignIn: (userId) =>
+    firstRow(
+      "accountActivity.lastSignIn",
+      sql<{
+        readonly last_sign_in_at: number;
+      }>`SELECT last_sign_in_at FROM auth_account_activity WHERE user_id = ${userId}`,
+    ).pipe(
+      Effect.flatMap(
+        decodeRow((row) => msToDate(row.last_sign_in_at, "accountActivity.lastSignIn")),
+      ),
+    ),
+  listIdle: ({ before, after, limit }) =>
+    allRows(
+      "accountActivity.listIdle",
+      sql<IdleAccountRow>`SELECT u.id AS user_id, a.last_sign_in_at
+          FROM auth_users u LEFT JOIN auth_account_activity a ON a.user_id = u.id
+          WHERE COALESCE(a.last_sign_in_at, u.created_at) < ${dateToMs(before)}
+            AND u.id > ${after ?? ""}
+          ORDER BY u.id
+          LIMIT ${limit}`,
+    ).pipe(
+      Effect.flatMap((rows) =>
+        Effect.forEach(
+          rows,
+          (row) =>
+            Effect.map(
+              Effect.transposeOption(
+                Option.map(Option.fromNullishOr(row.last_sign_in_at), (ms) =>
+                  msToDate(ms, "accountActivity.listIdle"),
+                ),
+              ),
+              (lastSignInAt) => ({ userId: row.user_id, lastSignInAt }),
+            ),
+          { concurrency: 1 },
+        ),
+      ),
+    ),
+  deleteByUserId: (userId) =>
+    asVoid(
+      "accountActivity.deleteByUserId",
+      sql`DELETE FROM auth_account_activity WHERE user_id = ${userId}`,
+    ),
+}));
 
 /** `Auth.UserStore.UserStore` over the `auth_users` table; requires `SqlClient`. */
 export const makeUserStore: Effect.Effect<
@@ -3391,6 +3487,13 @@ export const makeAdminUserStore: Effect.Effect<
 // Layers
 // ---------------------------------------------------------------------------
 
+/** Provides `Auth.AccountActivityStore.AccountActivityStore` from {@link makeAccountActivityStore}; requires `SqlClient`. */
+export const AccountActivityStoreLayer: Layer.Layer<
+  Auth.AccountActivityStore.AccountActivityStore,
+  never,
+  SqlClient.SqlClient
+> = Layer.effect(Auth.AccountActivityStore.AccountActivityStore, makeAccountActivityStore);
+
 /** Provides `Auth.SessionStore.SessionStore` from {@link makeSessionStore}; requires `SqlClient`. */
 export const SessionStoreLayer: Layer.Layer<
   Auth.SessionStore.SessionStore,
@@ -3711,6 +3814,7 @@ export const layer: Layer.Layer<
   | Auth.ApiKey.ApiKeyStore
   | Auth.Admin.AdminUserStore
   | Auth.Organization.OrganizationStore
+  | Auth.AccountActivityStore.AccountActivityStore
   | Auth.AuditLog.AuditStore,
   never,
   SqlClient.SqlClient
@@ -3739,5 +3843,6 @@ export const layer: Layer.Layer<
   ApiKeyStoreLayer,
   AdminUserStoreLayer,
   OrganizationStoreLayer,
+  AccountActivityStoreLayer,
   AuditStoreLayer,
 );

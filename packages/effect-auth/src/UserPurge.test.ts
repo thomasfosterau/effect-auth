@@ -56,6 +56,7 @@ import { RateLimiter } from "./RateLimit.ts";
 import { SessionService } from "./SessionService.ts";
 import { SessionStore } from "./SessionStore.ts";
 import { TrustedDeviceStore } from "./TrustedDevice.ts";
+import { AccountActivityStore } from "./AccountActivityStore.ts";
 import type * as Types from "./Types.ts";
 import { UserService, UserServiceStore } from "./User.ts";
 import { inlineDeliveryScheduler } from "./testing/Delivery.ts";
@@ -189,6 +190,10 @@ const stores = Layer.mergeAll(
   inlineDeliveryScheduler,
   Layer.succeed(PhoneOtpStore, Testing.memoryPhoneOtpStore()),
   Layer.succeed(DeviceAuthorizationStore, Testing.memoryDeviceAuthorizationStore()),
+  Layer.succeed(
+    AccountActivityStore,
+    Testing.memoryAccountActivityStore(Testing.memoryUserTable()),
+  ),
   Layer.effect(OrganizationStore, Effect.sync(memoryOrganizations)),
   Layer.succeed(AdminUserStore, {
     listUsers: notUsed,
@@ -352,6 +357,10 @@ const seed = (user: Types.User, email: string, outbox: Outbox) =>
       verified: true,
       createdAt: at,
     });
+    yield* (yield* AccountActivityStore).recordSignIn(
+      user.id,
+      DateTime.toDateUtc(DateTime.makeUnsafe(at)),
+    );
     const deviceHash = `device-${user.id}`;
     yield* (yield* TrustedDeviceStore).upsert({
       tokenHash: deviceHash,
@@ -479,6 +488,7 @@ const inventory = (seeded: Seeded) =>
       passkeys: (yield* (yield* CredentialStore).listByUserId(id)).length,
       multiFactor: count(yield* (yield* MultiFactorStore).get(id)),
       trustedDevices: count(yield* (yield* TrustedDeviceStore).getByTokenHash(seeded.deviceHash)),
+      accountActivity: count(yield* (yield* AccountActivityStore).lastSignIn(id)),
       oidcTokens: count(yield* (yield* OidcTokenStore).get(seeded.oidcTokenHash)),
       oidcConsents: count(yield* (yield* OidcConsentStore).get(id, "client")),
       oidcCodes: count(yield* (yield* OidcCodeStore).get(seeded.oidcCodeHash)),
@@ -510,6 +520,7 @@ const held = {
   passkeys: 1,
   multiFactor: 1,
   trustedDevices: 1,
+  accountActivity: 1,
   oidcTokens: 1,
   oidcConsents: 1,
   oidcCodes: 1,
@@ -535,6 +546,7 @@ const nothing = {
   passkeys: 0,
   multiFactor: 0,
   trustedDevices: 0,
+  accountActivity: 0,
   oidcTokens: 0,
   oidcConsents: 0,
   oidcCodes: 0,

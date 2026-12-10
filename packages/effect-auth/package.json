@@ -109,6 +109,10 @@
       "types": "./dist/DeviceAuthorization.d.ts",
       "import": "./dist/DeviceAuthorization.js"
     },
+    "./DeviceBoundSession": {
+      "types": "./dist/DeviceBoundSession.d.ts",
+      "import": "./dist/DeviceBoundSession.js"
+    },
     "./DualAuthorization": {
       "types": "./dist/DualAuthorization.d.ts",
       "import": "./dist/DualAuthorization.js"
@@ -320,6 +324,14 @@
     "./SessionStore": {
       "types": "./dist/SessionStore.d.ts",
       "import": "./dist/SessionStore.js"
+    },
+    "./AccountActivityStore": {
+      "types": "./dist/AccountActivityStore.d.ts",
+      "import": "./dist/AccountActivityStore.js"
+    },
+    "./AccountHygiene": {
+      "types": "./dist/AccountHygiene.d.ts",
+      "import": "./dist/AccountHygiene.js"
     },
     "./Signer": {
       "types": "./dist/Signer.d.ts",

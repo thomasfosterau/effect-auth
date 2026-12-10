@@ -109,6 +109,11 @@ export interface ServerFixtureOptions {
    */
   readonly sessionDpop?: Http.AuthWebHandlerOptions["sessionDpop"];
   /**
+   * `Http.make`'s `deviceBoundSessions`, with the fixture's root secret and
+   * session store and an in-memory `OidcJwtReplayStore` in `services`.
+   */
+  readonly deviceBoundSessions?: Http.AuthWebHandlerOptions["deviceBoundSessions"];
+  /**
    * Mount passkeys: `WebAuthnService` for the relying party
    * {@link FIXTURE_ORIGIN} and `PasskeySignInService` with this config
    * (`true` for its defaults). Drive them with `makeSoftAuthenticator`.
@@ -116,17 +121,21 @@ export interface ServerFixtureOptions {
   readonly passkeys?: boolean | Auth.MultiFactor.PasskeySignInConfig;
 }
 
-/** The replay store `sessionDpop` needs, when the fixture is asked for it. */
-const sessionDpopLayer = (options: ServerFixtureOptions) =>
-  options.sessionDpop === undefined
+/** The replay store `sessionDpop` and `deviceBoundSessions` need, when the fixture is asked for either. */
+const keyBindingLayer = (options: ServerFixtureOptions) =>
+  options.sessionDpop === undefined && options.deviceBoundSessions === undefined
     ? Layer.empty
     : Layer.succeed(
         Auth.OidcProvider.OidcJwtReplayStore,
         Auth.OidcProvider.memoryOidcJwtReplayStore(),
       );
 
-const sessionDpopOptions = (options: ServerFixtureOptions) =>
-  options.sessionDpop === undefined ? {} : { sessionDpop: options.sessionDpop };
+const keyBindingOptions = (options: ServerFixtureOptions) => ({
+  ...(options.sessionDpop !== undefined && { sessionDpop: options.sessionDpop }),
+  ...(options.deviceBoundSessions !== undefined && {
+    deviceBoundSessions: options.deviceBoundSessions,
+  }),
+});
 
 /**
  * The origin the fixture's passkeys belong to: give it to
@@ -605,7 +614,13 @@ export const makeServerFixture = (options: ServerFixtureOptions = {}) => {
     options.apiKeys === true ? apiKeyLayer : Layer.empty,
     options.passkeys === undefined || options.passkeys === false ? Layer.empty : passkeyLayer,
     options.layer ?? Layer.empty,
-    sessionDpopLayer(options),
+    keyBindingLayer(options),
+    options.deviceBoundSessions === undefined
+      ? Layer.empty
+      : Layer.merge(
+          Layer.succeed(Auth.SessionStore.SessionStore)(sessionStore),
+          testRootSecretLayer,
+        ),
   ).pipe(Layer.provide(Layer.merge(rateLimitStoreLayer, testRootSecretLayer)));
 
   // The fixture runs one in-process client, with no client address, so the
@@ -621,7 +636,7 @@ export const makeServerFixture = (options: ServerFixtureOptions = {}) => {
       apiKeyClientAttributes: options.apiKeyClientAttributes,
     }),
     ...(options.clientGeo !== undefined && { clientGeo: options.clientGeo }),
-    ...sessionDpopOptions(options),
+    ...keyBindingOptions(options),
   });
 
   /**

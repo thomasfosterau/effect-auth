@@ -26,6 +26,8 @@ import { type ProofMethod, stampAuthentication } from "./Reauthentication.ts";
 import { SessionStore } from "./SessionStore.ts";
 import type * as Types from "./Types.ts";
 import { isImpersonationSession, sessionCredentialClass } from "./Types.ts";
+import { UserStore } from "./UserStore.ts";
+import { requirePermittedMethods } from "./UserStanding.ts";
 
 /**
  * A fresh proof of identity. Each kind needs its service in context: a
@@ -115,6 +117,7 @@ const make = (): Effect.Effect<typeof ReauthenticationService.Service, never, Se
     const emailOtp = yield* Effect.serviceOption(EmailOtpService);
     const identifiers = yield* Effect.serviceOption(Identifier.IdentifierStore);
     const webAuthn = yield* Effect.serviceOption(WebAuthnService);
+    const users = yield* Effect.serviceOption(UserStore);
 
     // Tells `afterAuthenticationFailure` of a wrong password, as a sign-in does.
     const reportFailure = <A, E, R>(flow: Effect.Effect<A, E, R>) =>
@@ -212,6 +215,12 @@ const make = (): Effect.Effect<typeof ReauthenticationService.Service, never, Se
           return yield* new Errors.InteractiveSessionRequiredError({
             message: "Re-authentication needs a session you signed in to",
           });
+        }
+        // A phishing-resistant-only account steps up only with a passkey,
+        // refused before the proof is compared, so no other proof is tried.
+        if (Option.isSome(users)) {
+          const user = yield* users.value.get(session.userId);
+          if (Option.isSome(user)) yield* requirePermittedMethods(user.value, [proof.method]);
         }
         const method = yield* check(session.userId, proof);
         // Re-read after the proof, so a session revoked meanwhile stays gone

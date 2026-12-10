@@ -28,6 +28,8 @@ Unprovided, the profile is `classic`: everything the library supports.
 
 `WebAuthnConfig.algorithms` narrows the passkey algorithms further, for any profile: `{ algorithms: [-50, -7] }` registers and accepts ML-DSA-87 and ES256 only. It never widens what the profile allows.
 
+- **Token digests.** Under `cnsa2` every bearer token (session ids, reset, verification and magic links, one-time tokens, API keys, OIDC codes and tokens, device codes, OAuth states) is stored as its SHA-384 digest, written `sha384:<hex>`. A token stored before the switch keeps working: each lookup tries the SHA-384 digest first and the SHA-256 one second, so sessions and API keys survive turning `cnsa2` on, and short-lived tokens expire as usual. Switching back to another profile reads only SHA-256 digests, so tokens issued under `cnsa2` stop working.
+
 ## Keys and MACs
 
 CNSA 2.0 asks for SHA-384 or SHA-512, so under `cnsa2` the root secret's per-purpose keys are HKDF-SHA384 (info `effect-auth/<purpose>/v2`) and every keyed hash is HMAC-SHA384. The other profiles keep HKDF-SHA256 and HMAC-SHA256, which are FIPS-approved. AES-256-GCM, used for everything sealed at rest, satisfies both. Switching to `cnsa2` needs no migration step: what was keyed before keeps working, and is moved over as it is next written.
@@ -36,12 +38,10 @@ CNSA 2.0 asks for SHA-384 or SHA-512, so under `cnsa2` the root secret's per-pur
 - **The OTP and backup-code pepper** is HMAC-SHA384, stored as `sha384:<hex>`. Codes and backup codes stored before still match under `cnsa2`.
 - **The password pepper** writes `$pepper-v2$`. A `$pepper-v1$` hash still verifies and is rehashed at the next sign-in. Either profile verifies both.
 - **JWT private keys and audit checkpoints** are keyed under the HKDF-SHA384 key. Keys and checkpoints from before still open and verify, under either profile.
-- **Trusted-device cookies** are signed `v2.` with HMAC-SHA384. `v1.` cookies verify until they expire.
+- **Trusted-device cookies** are signed `v2.` with HMAC-SHA384. `v1.` cookies verify until they expire. A device trusted under `cnsa2` is stored by its token's SHA-384 digest, so after switching back it must be trusted again.
 - **The session cookie cache** is signed by the HTTP tier, which does not read the profile: set `cookie.cache.hmac: "sha384"` (the `v2` scheme) under `cnsa2`. Cookies of either scheme are read.
 - **The PKCE verifier** is HMAC-SHA384 (64 characters), so an OAuth sign-in that is under way at the switch fails once.
 - **A custom `RootSecret`** must provide `sha384` (the HKDF-SHA384 keys) for `cnsa2`; without it, every keyed layer dies with `CryptoProfileError`.
-
-Token digests (session ids, reset links, API keys) are still SHA-256 in every profile.
 
 ## Running on a validated module
 

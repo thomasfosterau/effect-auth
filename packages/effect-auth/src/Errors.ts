@@ -40,8 +40,11 @@ export const ErrorCode = {
   // Account access
   ACCOUNT_LOCKED: "ACCOUNT_LOCKED",
   USER_BANNED: "USER_BANNED",
+  SESSION_LIMIT_REACHED: "SESSION_LIMIT_REACHED",
+  PHISHING_RESISTANT_REQUIRED: "PHISHING_RESISTANT_REQUIRED",
   REAUTHENTICATION_REQUIRED: "REAUTHENTICATION_REQUIRED",
   SECOND_FACTOR_REQUIRED: "SECOND_FACTOR_REQUIRED",
+  ROLE_REVALIDATION_REQUIRED: "ROLE_REVALIDATION_REQUIRED",
   SESSION_LOCATION_CHANGED: "SESSION_LOCATION_CHANGED",
 
   // Permissions / scopes
@@ -448,6 +451,38 @@ export class UserBannedError extends Schema.TaggedError<
 }) {
   get code(): typeof ErrorCode.USER_BANNED {
     return ErrorCode.USER_BANNED;
+  }
+}
+
+/**
+ * The user already holds `SessionConfig.maxSessionsPerUser`'s `max` sessions
+ * and its policy is `"refuse"`: `SessionService.createSession` issued none.
+ */
+export class SessionLimitError extends Schema.TaggedError<
+  SessionLimitError,
+  { readonly brand: unique symbol }
+>()("SessionLimitError", {
+  message: Schema.String,
+}) {
+  get code(): typeof ErrorCode.SESSION_LIMIT_REACHED {
+    return ErrorCode.SESSION_LIMIT_REACHED;
+  }
+}
+
+/**
+ * The account may only authenticate with a phishing-resistant method (a
+ * passkey), and the proof offered was another. `SessionService` raises it
+ * before it issues such a session, and `ReauthenticationService` before it
+ * checks such a step-up.
+ */
+export class PhishingResistantRequiredError extends Schema.TaggedError<
+  PhishingResistantRequiredError,
+  { readonly brand: unique symbol }
+>()("PhishingResistantRequiredError", {
+  message: Schema.String,
+}) {
+  get code(): typeof ErrorCode.PHISHING_RESISTANT_REQUIRED {
+    return ErrorCode.PHISHING_RESISTANT_REQUIRED;
   }
 }
 

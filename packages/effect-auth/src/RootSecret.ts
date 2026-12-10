@@ -35,7 +35,8 @@ export type Purpose =
   | "jwt-private-key"
   | "sso-client-secret"
   | "client-network"
-  | "audit-checkpoint";
+  | "audit-checkpoint"
+  | "device-bound-session";
 
 const PURPOSES: ReadonlyArray<Purpose> = [
   "otp-pepper",
@@ -47,6 +48,7 @@ const PURPOSES: ReadonlyArray<Purpose> = [
   "sso-client-secret",
   "client-network",
   "audit-checkpoint",
+  "device-bound-session",
 ];
 
 /** The shortest root secret accepted, in UTF-8 bytes: 256 bits of hex or base64 text. */
@@ -516,6 +518,25 @@ const macsWith = (
         return Arr.prepend(others, { suite: first.suite, digest: yield* current(data) });
       });
   });
+
+/**
+ * The HMAC under the `device-bound-session` key: the current key's tag
+ * first, then each previous secret's, newest first. Device-bound session
+ * challenges and bound cookies are signed with the first and accepted under
+ * any (`DeviceBoundSession.ts`).
+ */
+export const deviceBoundSessionMacs: Effect.Effect<
+  (data: Uint8Array) => Effect.Effect<Arr.NonEmptyReadonlyArray<Uint8Array>>,
+  never,
+  RootSecret | Mac.Mac
+> = Effect.map(
+  macsWith("device-bound-session"),
+  (macs) => (data) =>
+    Effect.map(
+      macs(data),
+      Arr.map((mac) => mac.digest),
+    ),
+);
 
 /**
  * A peppered digest as it is stored: bare hex for HMAC-SHA256, and

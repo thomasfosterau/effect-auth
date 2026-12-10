@@ -372,6 +372,11 @@ export const schemaStatements: readonly string[] = [
     authenticated_at BIGINT,
     PRIMARY KEY (request_id, approver_type, approver_id)
   )`,
+  // Each user's last sign-in, which the idle-account sweep reads.
+  `CREATE TABLE IF NOT EXISTS auth_account_activity (
+    user_id TEXT PRIMARY KEY,
+    last_sign_in_at BIGINT NOT NULL
+  )`,
 ];
 
 const CREATE_TABLE = /create\s+table\s+if\s+not\s+exists\s+(\w+)/i;

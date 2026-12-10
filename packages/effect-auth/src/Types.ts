@@ -140,6 +140,12 @@ export const AUTHENTICATION_METHODS_ATTRIBUTE = "authenticationMethods";
 /** The session attribute a device grant's client and scopes are recorded under. */
 export const DEVICE_GRANT_ATTRIBUTE = "deviceGrant";
 
+/**
+ * The session attribute holding the public JWK a device-bound session's
+ * credential is bound to (Device Bound Session Credentials).
+ */
+export const DEVICE_BOUND_KEY_ATTRIBUTE = "deviceBoundKey";
+
 /** The session attribute naming the administrator an impersonation acts for. */
 export const IMPERSONATED_BY_ATTRIBUTE = "impersonatedBy";
 
@@ -173,6 +179,7 @@ export const SESSION_ISSUANCE_ATTRIBUTES: ReadonlyArray<string> = [
   AUTHENTICATION_METHODS_ATTRIBUTE,
   CLIENT_CONTEXT_ATTRIBUTE,
   CREDENTIAL_CLASS_ATTRIBUTE,
+  DEVICE_BOUND_KEY_ATTRIBUTE,
   DEVICE_GRANT_ATTRIBUTE,
   DPOP_JKT_ATTRIBUTE,
   IMPERSONATED_BY_ATTRIBUTE,
@@ -379,6 +386,36 @@ export interface SessionConfig {
      */
     readonly updateAge?: number;
   };
+  /**
+   * Cap each user's concurrent sessions (SP 800-53 AC-10). Unset (the
+   * default), a user may hold any number. Set, the `SessionStore` must
+   * implement `createWithinLimit`, or the layer dies.
+   */
+  readonly maxSessionsPerUser?: SessionLimitConfig;
+}
+
+/**
+ * {@link SessionConfig.maxSessionsPerUser}: how many sessions of one kind a
+ * user may hold at once, and what a sign-in past it does.
+ *
+ * Sessions fall into three pools: interactive (every sign-in), machine (a
+ * device grant's) and impersonation (an administrator's). The interactive
+ * pool is always capped; the other two are exempt unless set to `"capped"`,
+ * when each is capped at `max` on its own.
+ */
+export interface SessionLimitConfig {
+  /** The most live sessions a user may hold in a capped pool; a positive integer. */
+  readonly max: number;
+  /**
+   * `"evictOldest"` (the default) signs out the user's oldest sessions in the
+   * pool to make room, firing `afterSessionEvicted` for each; `"refuse"` fails
+   * the sign-in with `SessionLimitError` and changes nothing.
+   */
+  readonly policy?: "evictOldest" | "refuse";
+  /** Device-grant sessions: `"exempt"` (the default) or `"capped"`. */
+  readonly machine?: "exempt" | "capped";
+  /** Impersonation sessions: `"exempt"` (the default) or `"capped"`. */
+  readonly impersonation?: "exempt" | "capped";
 }
 
 /**

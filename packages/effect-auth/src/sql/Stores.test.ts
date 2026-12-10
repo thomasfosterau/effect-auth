@@ -364,6 +364,7 @@ const storeContract = (engine: StoreEngine): void => {
         }),
       );
       expect(tables).toEqual([
+        "auth_account_activity",
         "auth_account_lockout_attempts",
         "auth_account_lockouts",
         "auth_api_keys",
@@ -2339,6 +2340,60 @@ const storeContract = (engine: StoreEngine): void => {
         yield* sql`INSERT INTO auth_users (id, name, image, password_hash, attributes, created_at, updated_at)
           VALUES (${user.id}, ${user.name ?? null}, ${user.image ?? null}, ${null}, ${encodeAttributes(user.attributes)}, ${user.createdAt.getTime()}, ${user.updatedAt.getTime()})`;
       });
+    it("AccountActivityStore keeps the later sign-in and lists idle users by id, the never-signed-in by creation", async () => {
+      const prefix = `activity-${engine.name}-`;
+      const user = (suffix: string, createdAt: number): Auth.Types.User => ({
+        id: `${prefix}${suffix}`,
+        createdAt: DateTime.toDateUtc(DateTime.makeUnsafe(createdAt)),
+        updatedAt: DateTime.toDateUtc(DateTime.makeUnsafe(createdAt)),
+        attributes: {},
+      });
+      const result = await run(
+        Effect.gen(function* () {
+          yield* Effect.forEach(
+            [user("a", 0), user("b", 0), user("c", 5_000), user("d", 0)],
+            seedUser,
+            { concurrency: 1, discard: true },
+          );
+          const store = yield* Auth.AccountActivityStore.AccountActivityStore;
+          yield* store.recordSignIn(`${prefix}a`, DateTime.toDateUtc(DateTime.makeUnsafe(9_000)));
+          yield* store.recordSignIn(`${prefix}a`, DateTime.toDateUtc(DateTime.makeUnsafe(1_000)));
+          yield* store.recordSignIn(`${prefix}b`, DateTime.toDateUtc(DateTime.makeUnsafe(2_000)));
+          const last = yield* store.lastSignIn(`${prefix}a`);
+          const mine = (accounts: ReadonlyArray<Auth.AccountActivityStore.IdleAccount>) =>
+            accounts
+              .filter((account) => account.userId.startsWith(prefix))
+              .map((account) => [
+                account.userId.slice(prefix.length),
+                Option.map(account.lastSignInAt, (date) => date.getTime()),
+              ]);
+          const idle = mine(
+            yield* store.listIdle({
+              before: DateTime.toDateUtc(DateTime.makeUnsafe(3_000)),
+              limit: 1_000,
+            }),
+          );
+          const afterB = mine(
+            yield* store.listIdle({
+              before: DateTime.toDateUtc(DateTime.makeUnsafe(3_000)),
+              after: `${prefix}b`,
+              limit: 1_000,
+            }),
+          );
+          yield* store.deleteByUserId(`${prefix}a`);
+          const gone = yield* store.lastSignIn(`${prefix}a`);
+          return { last: Option.map(last, (date) => date.getTime()), idle, afterB, gone };
+        }),
+      );
+      expect(result.last).toEqual(Option.some(9_000));
+      expect(result.idle).toEqual([
+        ["b", Option.some(2_000)],
+        ["d", Option.none()],
+      ]);
+      expect(result.afterB).toEqual([["d", Option.none()]]);
+      expect(Option.isNone(result.gone)).toBe(true);
+    });
+
     const suites: ReadonlyArray<Testing.ConformanceSuite<SqlError.SqlError, StoreServices>> = [
       Testing.sessionStoreConformance({ seedUser }),
       Testing.userStoreConformance({ seedUser }),

@@ -16,7 +16,7 @@ import {
 } from "./SessionCookieCache.ts";
 import { UserService, UserServiceStore } from "./User.ts";
 import { memoryUserServiceStore } from "./testing/MemoryStores.ts";
-import { DPOP_JKT_ATTRIBUTE } from "./Types.ts";
+import { DEVICE_BOUND_KEY_ATTRIBUTE, DPOP_JKT_ATTRIBUTE } from "./Types.ts";
 import type * as Types from "./Types.ts";
 
 const SECRET = "0f3c9a7e5b1d42c8a6e9f0b3d7c1a5e8";
@@ -347,6 +347,16 @@ describe("DPoP-bound sessions", () => {
   it("are never snapshotted, since every request must prove the key", async () => {
     const bound = {
       session: makeSession({ attributes: { [DPOP_JKT_ATTRIBUTE]: "thumbprint" } }),
+      user: makeUser(),
+    };
+    expect(await encode(bound, cache, now, SESSION_ID)).toBeUndefined();
+  });
+});
+
+describe("device-bound sessions", () => {
+  it("are never snapshotted, since every request must carry the bound cookie", async () => {
+    const bound = {
+      session: makeSession({ attributes: { [DEVICE_BOUND_KEY_ATTRIBUTE]: { kty: "EC" } } }),
       user: makeUser(),
     };
     expect(await encode(bound, cache, now, SESSION_ID)).toBeUndefined();

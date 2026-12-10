@@ -143,7 +143,12 @@ const catalog: Catalog = {
 
   [ErrorCode.ACCOUNT_LOCKED]: "Account temporarily locked due to too many failed sign-in attempts",
   [ErrorCode.USER_BANNED]: "Your account has been suspended",
+  [ErrorCode.SESSION_LIMIT_REACHED]:
+    "You are signed in on too many devices; sign out of one to continue",
+  [ErrorCode.PHISHING_RESISTANT_REQUIRED]: "This account must sign in with a passkey",
   [ErrorCode.REAUTHENTICATION_REQUIRED]: "Confirm it's you to continue",
+  [ErrorCode.ROLE_REVALIDATION_REQUIRED]:
+    "Your administrator role is due for revalidation by another administrator",
   [ErrorCode.SESSION_LOCATION_CHANGED]: "Sign in again to continue",
 
   [ErrorCode.PERMISSION_DENIED]: "You do not have permission to perform this action",

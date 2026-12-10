@@ -17,6 +17,7 @@ import * as MutableHashMap from "effect/MutableHashMap";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
+import * as Result from "effect/Result";
 import type { KeyValueStore } from "effect/persistence";
 import { type AccountToken, AccountManagementStore } from "../AccountManagement.ts";
 import type { AuditCheckpoint, AuditRecord, AuditStore } from "../AuditLog.ts";
@@ -77,7 +78,8 @@ import {
   OidcTokenStore,
 } from "../OidcProvider.ts";
 import { type PhoneOtpPurpose, type PhoneOtpRecord, PhoneOtpStore } from "../PhoneOtp.ts";
-import { SessionStore } from "../SessionStore.ts";
+import { planSessionLimit, SessionStore } from "../SessionStore.ts";
+import { AccountActivityStore, type IdleAccount } from "../AccountActivityStore.ts";
 import { TrustedDeviceStore, type TrustedDeviceRecord } from "../TrustedDevice.ts";
 import type * as Types from "../Types.ts";
 import { UserServiceStore, applyAttributesUpdate, applyProfileUpdate } from "../User.ts";
@@ -273,6 +275,21 @@ export const memorySessionStore = (
 ): typeof SessionStore.Service => ({
   create: (session) =>
     Effect.sync(() => (MutableHashMap.set(sessions, session.id, session), session)),
+  // One synchronous step, so no other fiber reads the user's sessions between
+  // the decision and the write.
+  createWithinLimit: (session, limit) =>
+    Effect.sync(() => {
+      const held = Arr.filter(
+        Arr.fromIterable(MutableHashMap.values(sessions)),
+        (stored) => stored.userId === session.userId,
+      );
+      const outcome = planSessionLimit(held, limit);
+      if (Option.isSome(outcome)) {
+        Arr.forEach(outcome.value, (evicted) => MutableHashMap.remove(sessions, evicted.id));
+        MutableHashMap.set(sessions, session.id, session);
+      }
+      return outcome;
+    }),
   get: (sessionId) => Effect.sync(() => MutableHashMap.get(sessions, sessionId)),
   // Never creates: a session deleted since the caller read it stays deleted.
   update: (session) =>
@@ -349,6 +366,41 @@ const afterSequence = <A extends { readonly sequence: number }>(
     Arr.filter(items, (item) => item.sequence > sequence),
     limit,
   );
+
+/**
+ * `AccountActivityStore` over a `MutableHashMap` of last sign-ins, reading
+ * the users of `table` for `listIdle` (pass the table the user stores share).
+ *
+ * @since 0.13.0
+ * @category constructors
+ */
+export const memoryAccountActivityStore = (
+  table: MemoryUserTable,
+  signIns: MutableHashMap.MutableHashMap<string, Date> = MutableHashMap.empty(),
+): typeof AccountActivityStore.Service => ({
+  recordSignIn: (userId, at) =>
+    Effect.sync(() => {
+      const kept = MutableHashMap.get(signIns, userId);
+      if (Option.isNone(kept) || kept.value.getTime() < at.getTime()) {
+        MutableHashMap.set(signIns, userId, at);
+      }
+    }),
+  lastSignIn: (userId) => Effect.sync(() => MutableHashMap.get(signIns, userId)),
+  listIdle: ({ before, after, limit }) =>
+    Effect.sync(() =>
+      Arr.sort(
+        Arr.filterMap(Arr.fromIterable(MutableHashMap.values(table.users)), (user) => {
+          const lastSignInAt = MutableHashMap.get(signIns, user.id);
+          const used = Option.getOrElse(lastSignInAt, () => user.createdAt);
+          return (after === undefined || user.id > after) && used.getTime() < before.getTime()
+            ? Result.succeed({ userId: user.id, lastSignInAt })
+            : Result.failVoid;
+        }),
+        Order.mapInput(Order.String, (account: IdleAccount) => account.userId),
+      ).slice(0, limit),
+    ),
+  deleteByUserId: (userId) => Effect.sync(() => void MutableHashMap.remove(signIns, userId)),
+});
 
 /**
  * `ApiKeyStore` over a `MutableHashMap` keyed by the key's id; `getByHash`
