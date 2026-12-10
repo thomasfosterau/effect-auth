@@ -36,6 +36,7 @@ import { anyEmailValue, IdentifierStore } from "../Identifier.ts";
 import { SessionService } from "../SessionService.ts";
 import { randomBase64UrlToken } from "../RandomToken.ts";
 import { TrustedDeviceStore } from "../TrustedDeviceStore.ts";
+import { lifetime } from "../Lifetime.ts";
 
 /**
  * Two-factor error
@@ -487,7 +488,11 @@ export const make = (
 > =>
   Effect.gen(function* () {
     const backupCodeCount = config.backupCodeCount ?? 10;
-    const pendingExpiresIn = config.pendingExpiresIn ?? 5 * 60 * 1000; // 5 minutes default
+    const pendingExpiresIn = yield* lifetime(
+      "MultiFactorConfig.pendingExpiresIn",
+      5 * 60 * 1000,
+      config.pendingExpiresIn,
+    );
     const skipVerificationOnEnable = config.skipVerificationOnEnable ?? false;
 
     const sealer = yield* RootSecret.sealerFor("totp-secret", config.encryptSecret);

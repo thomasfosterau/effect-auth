@@ -102,7 +102,7 @@ const services = Layer.mergeAll(
   EmailPasswordService.layer(),
   MultiFactorService.layer({ issuer: "Test" }),
   OtpSecondFactorService.layer({ sendOtp: () => Effect.void }),
-  TrustedDeviceService.layer({ secret: Redacted.make("trusted-device-secret") }),
+  TrustedDeviceService.layer({ secret: Redacted.make("trusted-device-secret-0123456789abcdef") }),
   OAuthService.layer({
     google: GoogleProvider({
       clientId: "client",

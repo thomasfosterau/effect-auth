@@ -33,6 +33,7 @@ import * as PlatformCrypto from "./PlatformCrypto.ts";
 import * as RootSecret from "./RootSecret.ts";
 import * as Types from "./Types.ts";
 import * as Obs from "./Observability.ts";
+import * as Lifetime from "./Lifetime.ts";
 
 /**
  * JWT error
@@ -377,7 +378,11 @@ export const make = (
   | RootSecret.RootSecret
 > =>
   Effect.gen(function* () {
-    const expiresIn = config.expiresIn ?? 15 * 60 * 1000; // 15 minutes default
+    const expiresIn = yield* Lifetime.lifetime(
+      "JwtConfig.expiresIn",
+      15 * 60 * 1000,
+      config.expiresIn,
+    );
     const algorithm = config.algorithm ?? "ES256";
     const getSubject = config.getSubject ?? ((user: Types.User) => user.id);
     const leewayMs = config.clockSkewLeeway ?? 0;

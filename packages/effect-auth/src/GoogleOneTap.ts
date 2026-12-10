@@ -32,6 +32,7 @@ import { UserStore } from "./UserStore.ts";
 import { tokenHasher } from "./TokenHash.ts";
 import type * as Types from "./Types.ts";
 import { normalizeEmail } from "./Normalize.ts";
+import { lifetime } from "./Lifetime.ts";
 
 /** Failure to verify a One Tap credential or complete the sign-in. */
 export class GoogleOneTapError extends Schema.TaggedError<
@@ -173,7 +174,7 @@ export const make = (
     const outbound = yield* OutboundHttp.resolve();
     const jwksEndpoint = config.jwksEndpoint ?? GOOGLE_JWKS_ENDPOINT;
     const issuers = config.issuers ?? GOOGLE_ISSUERS;
-    const nonceTtlMs = config.nonceTtlMs ?? 600_000;
+    const nonceTtlMs = yield* lifetime("GoogleOneTapConfig.nonceTtlMs", 600_000, config.nonceTtlMs);
 
     const nonceStore = yield* GoogleOneTapNonceStore;
     const userStore = yield* OAuthUserStore;

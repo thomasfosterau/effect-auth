@@ -64,6 +64,7 @@ import {
 import * as OAuth from "./oauth/OAuth.ts";
 import type * as Types from "./Types.ts";
 import { normalizeDomain, normalizeEmail } from "./Normalize.ts";
+import { lifetime } from "./Lifetime.ts";
 
 /** Failure to register, resolve, or complete an SSO sign-in. */
 export class SsoError extends Schema.TaggedError<SsoError, { readonly brand: unique symbol }>()(
@@ -491,9 +492,17 @@ export const make = (
     const urlPolicy = idpUrlPolicy(config.allowPrivateIdpUrls ?? false);
     const outbound = yield* OutboundHttp.resolve(urlPolicy);
     const defaultScopes = config.defaultScopes ?? ["openid", "email", "profile"];
-    const samlRequestTtl = config.samlRequestTtl ?? 10 * 60 * 1000;
+    const samlRequestTtl = yield* lifetime(
+      "SsoConfig.samlRequestTtl",
+      10 * 60 * 1000,
+      config.samlRequestTtl,
+    );
     const samlClockSkewMs = config.samlClockSkewMs ?? defaultClockSkewMs;
-    const samlAssertionReplayTtl = config.samlAssertionReplayTtl ?? 10 * 60 * 1000;
+    const samlAssertionReplayTtl = yield* lifetime(
+      "SsoConfig.samlAssertionReplayTtl",
+      10 * 60 * 1000,
+      config.samlAssertionReplayTtl,
+    );
     const allowIdpInitiated = config.allowIdpInitiated ?? false;
 
     const store = yield* SsoProviderStore;

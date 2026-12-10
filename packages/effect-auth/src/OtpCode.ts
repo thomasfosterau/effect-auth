@@ -14,6 +14,7 @@ import * as Errors from "./Errors.ts";
 import { randomBase64UrlToken } from "./RandomToken.ts";
 import { constantTimeHashEqual } from "./TokenHash.ts";
 import type { OtpBackoffConfig, OtpFailureBudget, OtpFailures } from "./Types.ts";
+import { lifetimeOrThrow } from "./Lifetime.ts";
 
 /** The fields of a stored code the shared steps read. */
 export interface CodeRecord {
@@ -63,7 +64,7 @@ export interface ResolvedCodeConfig {
 /** Apply the defaults: 6 digits, 5 minutes, 3 attempts, a 60 s cooldown, backoff after 5 wrong codes from 1 minute up to 1 day. */
 export const resolveCodeConfig = (config: CodeConfig): ResolvedCodeConfig => ({
   otpLength: config.otpLength ?? 6,
-  expiresIn: config.expiresIn ?? 5 * 60 * 1000,
+  expiresIn: lifetimeOrThrow("expiresIn", 5 * 60 * 1000, config.expiresIn),
   maxAttempts: config.maxAttempts ?? 3,
   disableSignUp: config.disableSignUp ?? false,
   resendCooldown: config.resendCooldown ?? 60 * 1000,

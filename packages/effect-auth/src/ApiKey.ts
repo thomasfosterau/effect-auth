@@ -27,6 +27,7 @@ import type * as Types from "./Types.ts";
 import { UserStore } from "./UserStore.ts";
 import { isInGoodStanding } from "./UserStanding.ts";
 import { definedKeys } from "./DefinedKeys.ts";
+import { checkOptionalLifetime } from "./Lifetime.ts";
 
 /**
  * API key error
@@ -542,6 +543,7 @@ export const make = (
   Effect.gen(function* () {
     const defaultPrefix = config?.defaultPrefix ?? "ak_";
     const keyLength = config?.keyLength ?? 32;
+    yield* checkOptionalLifetime("ApiKeyConfig.defaultExpiresIn", config?.defaultExpiresIn);
     const defaultExpiresIn = config?.defaultExpiresIn;
     const maxKeysPerUser = config?.maxKeysPerUser ?? 10;
 

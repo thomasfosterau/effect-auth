@@ -171,7 +171,8 @@ export interface SecretSealer {
   readonly seal: (plaintext: string, row: string) => Effect.Effect<string, AuthError>;
   /**
    * Open what `seal` wrote for `row`. A value in an earlier format still
-   * opens: a legacy ciphertext under the override secret, else plaintext.
+   * opens: a legacy ciphertext under the override secret, else plaintext
+   * unless the sealer refuses it (`allowLegacyPlaintext: false`).
    */
   readonly open: (stored: string, row: string) => Effect.Effect<string, AuthError>;
 }
@@ -185,12 +186,17 @@ export const SEALED_PREFIX = "v2.";
  * written as `v2.` + `base64url(iv ‖ tag ‖ ciphertext)`. A stored value
  * without the prefix predates it: `legacy` (the {@link aes256GcmCipher} of an
  * override secret) opens it when it can, and otherwise it is read as the
- * plaintext an unencrypted deployment wrote.
+ * plaintext an unencrypted deployment wrote. With `allowLegacyPlaintext: false`
+ * that last step is refused with an {@link AuthError} instead, so a value
+ * planted in the table without the key never opens; a deployment that has
+ * never stored a secret unsealed should turn it off.
  */
 export const secretSealer = <RK = never, RL = never>(options: {
   readonly key: Effect.Effect<Uint8Array, never, RK>;
   readonly purpose: string;
   readonly legacy?: Effect.Effect<TokenCipher, AuthError, RL>;
+  /** Read a value with neither format as plaintext (default `true`). */
+  readonly allowLegacyPlaintext?: boolean;
 }): Effect.Effect<SecretSealer, never, Aead.Aead | SecureRandom.SecureRandom | RK | RL> =>
   Effect.gen(function* () {
     const context = yield* Effect.context<RK | RL>();
@@ -203,6 +209,7 @@ export const secretSealer = <RK = never, RL = never>(options: {
         : yield* Effect.cached(Effect.provideContext(options.legacy, context));
     const seal = sealWith(yield* Aead.Aead, yield* SecureRandom.SecureRandom);
     const open = openWith(yield* Aead.Aead);
+    const allowLegacyPlaintext = options.allowLegacyPlaintext ?? true;
     const aad = (row: string) => encoder.encode(`effect-auth/${options.purpose}\u0000${row}`);
     return {
       seal: (plaintext, row) =>
@@ -220,9 +227,12 @@ export const secretSealer = <RK = never, RL = never>(options: {
             () => new AuthError({ message: "Decryption failed" }),
           );
         }
-        if (legacyCipher === undefined) return Effect.succeed(stored);
+        const plaintext = allowLegacyPlaintext
+          ? Effect.succeed(stored)
+          : Effect.fail(new AuthError({ message: "Decryption failed: the value is not sealed" }));
+        if (legacyCipher === undefined) return plaintext;
         return Effect.flatMap(legacyCipher, (cipher) => cipher.decrypt(stored)).pipe(
-          Effect.orElseSucceed(() => stored),
+          Effect.catch(() => plaintext),
         );
       },
     };
