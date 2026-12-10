@@ -17,7 +17,7 @@ import { UserService, UserServiceStore } from "./User.ts";
 import { memoryUserServiceStore } from "./testing/MemoryStores.ts";
 import type * as Types from "./Types.ts";
 
-const SECRET = "a".repeat(32);
+const SECRET = "0f3c9a7e5b1d42c8a6e9f0b3d7c1a5e8";
 const SESSION_ID = "sess_abc123";
 
 const cache: ResolvedSessionCache = {
@@ -104,21 +104,20 @@ describe("resolveSessionCache", () => {
     expect(result.maxAge).toBe(60_000);
   });
 
-  it("rejects an empty secret", () => {
-    expect(() => resolveSessionCache({ enabled: true, secret: Redacted.make("") })).toThrow(
-      /HMAC secret must be at least/,
+  it.each([
+    ["empty", ""],
+    ["shorter than 32 bytes", "tooshort"],
+    ["thirty-two spaces", " ".repeat(32)],
+    ["one character repeated", "a".repeat(32)],
+  ])("rejects a weak secret (%s)", (_, secret) => {
+    expect(() => resolveSessionCache({ enabled: true, secret: Redacted.make(secret) })).toThrow(
+      /SessionCacheConfig\.secret must/,
     );
   });
 
-  it("rejects a short secret (< 32 chars)", () => {
-    expect(() => resolveSessionCache({ enabled: true, secret: Redacted.make("tooshort") })).toThrow(
-      /HMAC secret must be at least/,
-    );
-  });
-
-  it("accepts a secret of exactly 32 chars", () => {
+  it("accepts a random secret of exactly 32 characters", () => {
     expect(() =>
-      resolveSessionCache({ enabled: true, secret: Redacted.make("a".repeat(32)) }),
+      resolveSessionCache({ enabled: true, secret: Redacted.make(SECRET) }),
     ).not.toThrow();
   });
 });
@@ -158,7 +157,7 @@ describe("signature verification", () => {
   it("rejects a forged cookie (different secret)", async () => {
     const forgeryCache: ResolvedSessionCache = {
       ...cache,
-      secret: Redacted.make("b".repeat(32)),
+      secret: Redacted.make("7d2e8b4f1a6c093e5d8a2f7b4c1e9d06"),
     };
     const cookie = await mustEncode(value, forgeryCache, now, SESSION_ID);
     expect(Option.isNone(await decode(cookie, cache, now, SESSION_ID))).toBe(true);

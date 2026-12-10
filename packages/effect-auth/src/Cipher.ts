@@ -102,9 +102,11 @@ const aesKey = (bytes: Uint8Array): Effect.Effect<Aead.Key<Aead.AesGcm>, AuthErr
   );
 
 /**
- * Create an AES-256-GCM {@link TokenCipher} from a secret string.
+ * Create an AES-256-GCM {@link TokenCipher} from a secret string. The key is a
+ * bare SHA-256 of `secret`, with no stretching, so `secret` must be random
+ * (32 bytes or more, as `openssl rand -hex 32` gives), never a password.
  *
- * The 256-bit key is derived from `secret` with SHA-256. Each call to
+ * Each call to
  * `encrypt` generates a fresh random 12-byte IV; the encoded output is
  * `base64url(iv[12] ‖ tag[16] ‖ ciphertext)`. The GCM auth-tag ensures
  * integrity: decryption fails loudly on any tampering.

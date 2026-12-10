@@ -437,6 +437,14 @@ export const sealerFor = (
       });
     }
     const secret = Redacted.value(encryption.secret);
+    // A weak override secret is not refused: rows already sealed under it would have no way
+    // back, since nothing reseals them under another key.
+    const weak = weakSecretProblem(`the ${purpose} override secret`, secret);
+    if (Option.isSome(weak)) {
+      yield* Effect.logWarning(
+        `${weak.value}. What it seals can be brute-forced from a copy of the database; a new deployment should omit the override and use AUTH_SECRET.`,
+      );
+    }
     return yield* Cipher.secretSealer({
       key: deriveKey(secret, purpose),
       purpose,
