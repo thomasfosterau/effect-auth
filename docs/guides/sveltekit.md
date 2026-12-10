@@ -135,7 +135,7 @@ A `202` whose body is not the handler's pending document counts as `unavailable`
 | `429`                            | `rate-limited` (with `retryAfterSeconds` from `Retry-After`) | 429           |
 | anything else, or the call threw | `unavailable`                                                | 503           |
 
-The action forwards the browser's `Origin`, `User-Agent`, `X-Forwarded-For` and `CF-Connecting-IP`, so the handler's CSRF check and rate limits see the real client. The browser's origin must be in the auth handler's `trustedOrigins`.
+The action forwards the browser's `Origin`, `Sec-Fetch-Site`, `User-Agent`, `X-Forwarded-For` and `CF-Connecting-IP`, so the handler's CSRF check and rate limits see the real client. The browser's origin must be in the auth handler's `trustedOrigins`.
 
 ## Remote functions
 

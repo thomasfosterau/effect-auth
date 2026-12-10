@@ -239,6 +239,7 @@ export const defaultForwardedHeaders: ReadonlyArray<string> = [
   // browser actually sent.
   "origin",
   "referer",
+  "sec-fetch-site",
 ];
 
 /**

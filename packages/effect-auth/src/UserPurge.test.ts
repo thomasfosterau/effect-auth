@@ -62,6 +62,7 @@ import { UserService, UserServiceStore } from "./User.ts";
 import { inlineDeliveryScheduler } from "./testing/Delivery.ts";
 import * as Testing from "./testing/index.ts";
 import { definedKeys } from "./DefinedKeys.ts";
+import { asSameOriginBrowser } from "./testing/SameOriginBrowser.ts";
 
 const notUsed = () => Effect.fail(new AuthError({ message: "not used by these tests" }));
 
@@ -275,11 +276,13 @@ type World = Layer.Success<ReturnType<typeof world>>;
 const harness = async (failing?: () => boolean) => {
   const outbox = makeOutbox();
   const context = await Effect.runPromise(Effect.scoped(Layer.build(world(outbox, failing))));
-  const { handler } = HttpServer.make({
-    services: Layer.succeedContext(context),
-    cookie: { secure: false },
-    ipRateLimit: false,
-  });
+  const handler = asSameOriginBrowser(
+    HttpServer.make({
+      services: Layer.succeedContext(context),
+      cookie: { secure: false },
+      ipRateLimit: false,
+    }).handler,
+  );
   const run = <A, E>(effect: Effect.Effect<A, E, World>): Promise<A> =>
     Effect.runPromise(Effect.provide(effect, context));
   return { run, handler, outbox };

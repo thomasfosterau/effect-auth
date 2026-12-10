@@ -139,6 +139,7 @@ import {
 import { memoryDeviceAuthorizationStore, memorySessionStore } from "../testing/MemoryStores.ts";
 import type { SessionTouch } from "../SessionStore.ts";
 import { definedKeys } from "../DefinedKeys.ts";
+import { asSameOriginBrowser } from "../testing/SameOriginBrowser.ts";
 
 const HOUR = 60 * 60 * 1000;
 const SESSION_CONFIG: Types.SessionConfig = {
@@ -817,6 +818,10 @@ const memoryRateLimitStoreLayer = (): Layer.Layer<RateLimitStore> => {
 
 type Handler = (request: Request) => Promise<Response>;
 
+/** How {@link handlerFor} presents a request: as a same-origin page sends it, unless `false`. */
+const presentedAs = (sameOriginBrowser: boolean | undefined) =>
+  sameOriginBrowser === false ? (handler: Handler) => handler : asSameOriginBrowser<[]>;
+
 const handlerFor = (
   fixture: Fixture = makeFixture(),
   options?: {
@@ -833,33 +838,43 @@ const handlerFor = (
     readonly secure?: boolean;
     readonly bearerMode?: boolean | "opt-in";
     readonly signOutClearSiteData?: HttpServer.AuthWebHandlerOptions["signOutClearSiteData"];
+    readonly csrf?: HttpServer.CsrfOptions;
+    readonly layer?: Layer.Layer<never>;
+    /** Present every request as a same-origin page would (default); `false` sends it as written. */
+    readonly sameOriginBrowser?: boolean;
   },
 ): Handler =>
-  HttpServer.make({
-    services: options?.features ? fixture.featureServices : fixture.services,
-    // These suites exercise the endpoints, not the IP limit, which has suites
-    // of its own below.
-    ipRateLimit: false,
-    ...(options?.multiSession !== undefined && { multiSession: options.multiSession }),
-    cookie: {
-      secure: options?.secure ?? false,
-      ...(options?.cache !== undefined && {
-        cache: {
-          enabled: true,
-          secret: Redacted.make(options.cache.secret),
-          ...(options.cache.maxAge !== undefined && { maxAge: options.cache.maxAge }),
-          ...(options.cache.version !== undefined && { version: options.cache.version }),
-        },
+  presentedAs(options?.sameOriginBrowser)(
+    HttpServer.make({
+      services: Layer.merge(
+        options?.features ? fixture.featureServices : fixture.services,
+        options?.layer ?? Layer.empty,
+      ),
+      // These suites exercise the endpoints, not the IP limit, which has suites
+      // of its own below.
+      ipRateLimit: false,
+      ...(options?.multiSession !== undefined && { multiSession: options.multiSession }),
+      cookie: {
+        secure: options?.secure ?? false,
+        ...(options?.cache !== undefined && {
+          cache: {
+            enabled: true,
+            secret: Redacted.make(options.cache.secret),
+            ...(options.cache.maxAge !== undefined && { maxAge: options.cache.maxAge }),
+            ...(options.cache.version !== undefined && { version: options.cache.version }),
+          },
+        }),
+        ...(options?.bearerMode !== undefined && { bearerMode: options.bearerMode }),
+      },
+      ...(options?.prefix !== undefined && { prefix: options.prefix }),
+      ...(options?.trustedOrigins !== undefined && { trustedOrigins: options.trustedOrigins }),
+      ...(options?.maxBodySize !== undefined && { maxBodySize: options.maxBodySize }),
+      ...(options?.signOutClearSiteData !== undefined && {
+        signOutClearSiteData: options.signOutClearSiteData,
       }),
-      ...(options?.bearerMode !== undefined && { bearerMode: options.bearerMode }),
-    },
-    ...(options?.prefix !== undefined && { prefix: options.prefix }),
-    ...(options?.trustedOrigins !== undefined && { trustedOrigins: options.trustedOrigins }),
-    ...(options?.maxBodySize !== undefined && { maxBodySize: options.maxBodySize }),
-    ...(options?.signOutClearSiteData !== undefined && {
-      signOutClearSiteData: options.signOutClearSiteData,
-    }),
-  }).handler;
+      ...(options?.csrf !== undefined && { csrf: options.csrf }),
+    }).handler,
+  );
 
 /** A JSON request body, as the wire carries it. */
 const toJson = Schema.encodeSync(Schema.fromJsonString(Schema.Json));
@@ -1840,16 +1855,18 @@ describe("identifier endpoints", () => {
   it("tells a removed address it was removed, through the EmailSender in context", async () => {
     const fixture = makeFixture();
     const sent: Array<{ readonly to: string; readonly purpose: string }> = [];
-    const handler = HttpServer.make({
-      services: Layer.merge(
-        fixture.services,
-        Layer.succeed(EmailSender)({
-          send: ({ to, purpose }) => Effect.sync(() => void sent.push({ to, purpose })),
-        }),
-      ),
-      ipRateLimit: false,
-      cookie: { secure: false },
-    }).handler;
+    const handler = asSameOriginBrowser(
+      HttpServer.make({
+        services: Layer.merge(
+          fixture.services,
+          Layer.succeed(EmailSender)({
+            send: ({ to, purpose }) => Effect.sync(() => void sent.push({ to, purpose })),
+          }),
+        ),
+        ipRateLimit: false,
+        cookie: { secure: false },
+      }).handler,
+    );
     const up = await handler(authRequest("sign-up", { email: "a@b.com", password: PW }));
     const userId = (await authBody(up, UserIdBody)).user.id;
     const sid = sessionIdFromSetCookie(up.headers.get("set-cookie"));
@@ -2239,6 +2256,7 @@ describe("CSRF protection (trusted origins)", () => {
   it("rejects state-changing requests from untrusted origins with 403", async () => {
     const handler = handlerFor(makeFixture(), {
       trustedOrigins: ["https://app.example.com"],
+      sameOriginBrowser: false,
     });
     const res = await handler(
       authRequest(
@@ -2253,6 +2271,7 @@ describe("CSRF protection (trusted origins)", () => {
   it("allows same-origin, trusted-origin, and origin-less requests", async () => {
     const handler = handlerFor(makeFixture(), {
       trustedOrigins: ["https://app.example.com"],
+      sameOriginBrowser: false,
     });
 
     // Same origin as the request URL.
@@ -2277,14 +2296,14 @@ describe("CSRF protection (trusted origins)", () => {
   });
 
   it("does not block safe methods on origin mismatch", async () => {
-    const handler = handlerFor(makeFixture(), { trustedOrigins: [] });
+    const handler = handlerFor(makeFixture(), { trustedOrigins: [], sameOriginBrowser: false });
     const res = await handler(getRequest(CURRENT_SESSION, { origin: "https://evil.example" }));
     // Passes CSRF (GET) and reaches the handler, which answers 401.
     expect(res.status).toBe(401);
   });
 
   it("uses Referer as CSRF fallback when Origin is absent", async () => {
-    const handler = handlerFor(makeFixture(), { trustedOrigins: [] });
+    const handler = handlerFor(makeFixture(), { trustedOrigins: [], sameOriginBrowser: false });
 
     // Referer with a matching origin → allowed.
     const sameReferer = await handler(
@@ -2311,7 +2330,7 @@ describe("CSRF protection (trusted origins)", () => {
   });
 
   it("exempts only the cross-site protocol endpoints, in their exact spelling", async () => {
-    const handler = handlerFor(makeFixture(), { trustedOrigins: [] });
+    const handler = handlerFor(makeFixture(), { trustedOrigins: [], sameOriginBrowser: false });
     const evil = { origin: "https://evil.example" };
     const postFrom = (path: string) =>
       handler(new Request(`http://test${path}`, { method: "POST", headers: evil }));
@@ -2348,7 +2367,7 @@ describe("CSRF protection (trusted origins)", () => {
   });
 
   it("applies the CSRF check to POST /tokens (JWT issuance)", async () => {
-    const handler = handlerFor(makeFixture(), { trustedOrigins: [] });
+    const handler = handlerFor(makeFixture(), { trustedOrigins: [], sameOriginBrowser: false });
 
     // Minting a JWT from a cross-origin Referer should be blocked.
     const res = await handler(
@@ -2359,6 +2378,151 @@ describe("CSRF protection (trusted origins)", () => {
     );
     // Blocked by CSRF (not 401 or 404 — those would mean CSRF was bypassed).
     expect(res.status).toBe(403);
+  });
+  it("refuses a write that carries the session cookie and no origin signal", async () => {
+    const handler = handlerFor(makeFixture(), { sameOriginBrowser: false });
+    const up = await handler(
+      authRequest("sign-up", { email: "a@b.com", password: PW }, { origin: "http://test" }),
+    );
+    const sid = sessionIdFromSetCookie(up.headers.get("set-cookie"));
+    const change = (headers: Record<string, string>) =>
+      handler(authRequest("change-password", { currentPassword: PW, newPassword: PW2 }, headers));
+
+    // A server-side caller that forwards the cookie without the browser's headers.
+    expect((await change(asCookie(sid))).status).toBe(403);
+    // The browser's own request names where it came from.
+    expect((await change({ ...asCookie(sid), "sec-fetch-site": "same-origin" })).status).toBe(204);
+    // A bearer caller sends no cookie, so it passes without one.
+    const bearer = await handler(
+      authRequest(
+        "change-password",
+        { currentPassword: PW2, newPassword: PW },
+        { authorization: `Bearer ${sid}` },
+      ),
+    );
+    expect(bearer.status).not.toBe(403);
+  });
+
+  it("decides by Sec-Fetch-Site before Origin", async () => {
+    const handler = handlerFor(makeFixture(), {
+      trustedOrigins: ["https://app.example.com"],
+      sameOriginBrowser: false,
+    });
+    const signUpFrom = (email: string, headers: Record<string, string>) =>
+      handler(authRequest("sign-up", { email, password: PW }, headers));
+
+    // Cross-site and same-site pass only with a trusted Origin.
+    expect(
+      (
+        await signUpFrom("x@b.com", {
+          "sec-fetch-site": "cross-site",
+          origin: "https://evil.example",
+        })
+      ).status,
+    ).toBe(403);
+    expect((await signUpFrom("y@b.com", { "sec-fetch-site": "cross-site" })).status).toBe(403);
+    expect(
+      (
+        await signUpFrom("z@b.com", {
+          "sec-fetch-site": "cross-site",
+          origin: "https://app.example.com",
+        })
+      ).status,
+    ).toBe(201);
+    expect(
+      (
+        await signUpFrom("s@b.com", {
+          "sec-fetch-site": "same-site",
+          origin: "https://evil.example",
+        })
+      ).status,
+    ).toBe(403);
+    // A navigation the user started is never a write the page asked for.
+    expect(
+      (await signUpFrom("n@b.com", { "sec-fetch-site": "none", origin: "http://test" })).status,
+    ).toBe(403);
+    expect((await signUpFrom("u@b.com", { "sec-fetch-site": "sideways" })).status).toBe(403);
+    // Same-origin passes, whatever a Referer says.
+    expect(
+      (
+        await signUpFrom("o@b.com", {
+          "sec-fetch-site": "same-origin",
+          referer: "https://evil.example/page",
+        })
+      ).status,
+    ).toBe(201);
+  });
+
+  it("in report mode, logs what Fetch Metadata would refuse and applies only the Origin check", async () => {
+    const logs: Array<{ readonly level: string; readonly message: string }> = [];
+    const collector = Logger.make((options) => {
+      logs.push({ level: options.logLevel, message: String(options.message) });
+    });
+    const handler = handlerFor(makeFixture(), {
+      sameOriginBrowser: false,
+      csrf: { fetchMetadata: "report" },
+      layer: Logger.layer([collector]),
+    });
+    const up = await handler(
+      authRequest("sign-up", { email: "a@b.com", password: PW }, { origin: "http://test" }),
+    );
+    const sid = sessionIdFromSetCookie(up.headers.get("set-cookie"));
+    expect(logs.some((log) => log.message.includes("CSRF"))).toBe(false);
+
+    const change = await handler(
+      authRequest("change-password", { currentPassword: PW, newPassword: PW2 }, asCookie(sid)),
+    );
+    expect(change.status).toBe(204);
+    expect(
+      logs.some((log) => log.level === "Warn" && log.message.includes("CSRF check (report mode)")),
+    ).toBe(true);
+
+    // What the Origin check refuses is still refused.
+    const evil = await handler(
+      authRequest(
+        "sign-up",
+        { email: "e@b.com", password: PW },
+        { "sec-fetch-site": "cross-site", origin: "https://evil.example" },
+      ),
+    );
+    expect(evil.status).toBe(403);
+  });
+
+  it("refuses the simple-request content types on a cookie-authenticated JSON:API route", async () => {
+    const handler = handlerFor(makeFixture());
+    const sid = await signUp(handler, "a@b.com");
+    const body = toJson({
+      data: {
+        type: "user-passwords",
+        id: "me",
+        attributes: { currentPassword: PW, newPassword: PW2 },
+      },
+    });
+    await inSequence(
+      [
+        "text/plain",
+        "text/plain; application/json",
+        "text/plain;charset=UTF-8",
+        "application/x-www-form-urlencoded",
+        "application/x-www-form-urlencoded; application/vnd.api+json",
+        "multipart/form-data; boundary=x",
+        "multipart/form-data; boundary=x; application/vnd.api+json",
+      ],
+      async (contentType) => {
+        const res = await handler(
+          new Request("http://test/users/me/password", {
+            method: "PATCH",
+            headers: { ...asCookie(sid), "content-type": contentType },
+            body,
+          }),
+        );
+        expect(res.status, contentType).toBe(415);
+      },
+    );
+    // The password is unchanged.
+    expect(
+      (await handler(authRequest("password", { email: "a@b.com", password: PW }))).status,
+    ).toBe(201);
   });
 });
 
@@ -5435,11 +5599,13 @@ describe("rate limits need a RateLimiter when make is called", () => {
 
   it("builds without a RateLimiter when the device service opts out, and leaves lookups and decisions unlimited", async () => {
     const fixture = makeFixture({ deviceAllowMissingRateLimiter: true });
-    const { handler } = HttpServer.make({
-      ipRateLimit: false,
-      services: fixture.featureServicesWithoutRateLimiter,
-      cookie: { secure: false },
-    });
+    const handler = asSameOriginBrowser(
+      HttpServer.make({
+        ipRateLimit: false,
+        services: fixture.featureServicesWithoutRateLimiter,
+        cookie: { secure: false },
+      }).handler,
+    );
     const sid = await signUp(handler, "device-unlimited@example.com");
     // An unknown code is a 400 every time: no limiter, by explicit choice.
     await Arr.reduce(Arr.range(1, 12), Promise.resolve(), async (previous) => {

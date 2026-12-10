@@ -21,6 +21,7 @@ import { memoryRateLimitStore } from "../testing/MemoryStores.ts";
 import { makeServerFixture, type ServerFixtureOptions } from "../client/testing/fixture.ts";
 import * as RemoteSession from "./RemoteSession.ts";
 import { API_KEY_AUTHORITY_ATTRIBUTES } from "./HttpServer.ts";
+import { asSameOriginBrowser } from "../testing/SameOriginBrowser.ts";
 
 const JSON_API = "application/vnd.api+json";
 const BASE = "http://auth.internal";
@@ -43,7 +44,7 @@ const server = (options: ServerFixtureOptions = {}) => {
     ...options,
     layer: Logger.layer([collector]),
   });
-  return { handler: fixture.handler, logs, fixture };
+  return { handler: asSameOriginBrowser(fixture.handler), logs, fixture };
 };
 
 /** Sign up `email`; answers the raw session token the cookie carries. */

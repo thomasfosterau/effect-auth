@@ -16,6 +16,12 @@ What the library guarantees, and what it leaves to the application, is in [ARCHI
 
 To invalidate every cache cookie at once, change `cookie.cache.version` and revoke the affected sessions (a valid session is simply re-cached). Without `cookie.cache.encrypt: true` the cookie is signed, not encrypted, so the browser can read what it carries.
 
+### The CSRF check reads Fetch Metadata first
+
+`Http.make` checks every write (any method but `GET`, `HEAD` and `OPTIONS`) before decoding it, and refuses it with `403`. A browser's `Sec-Fetch-Site` decides first: `same-origin` passes, `same-site` and `cross-site` pass only with an `Origin` that is the request's own or in `trustedOrigins`, and `none` or any other value is refused. Without it (an older browser, a non-browser caller), `Origin` must be the request's own or listed, then the `Referer`'s origin. A request with none of the three passes only when it carries no session cookie: curl and bearer or API-key callers send none. A server-side caller that forwards a browser's session cookie must forward its `Origin` or `Sec-Fetch-Site` with it, as `RemoteSession` and the SvelteKit actions do. The JSON:API routes also answer `415` to the content types a cross-site form can send (`text/plain`, `application/x-www-form-urlencoded`, `multipart/form-data`, with or without parameters). The OAuth token and revocation endpoints, dynamic registration and the SAML ACS are exempt, since cross-site callers post to them by design and each carries its own proof.
+
+To roll the Fetch Metadata check out, set `csrf: { fetchMetadata: "report" }`: each request it would refuse is logged as a warning (`CSRF check (report mode)`, with the reason) and only the `Origin` / `Referer` check is applied, under which a request with no origin signal passes. Switch back to the default, `"enforce"`, once the log is quiet.
+
 ### A double-submitted OIDC refresh signs the client out
 
 The OIDC provider rotates refresh tokens and treats any second use of one as reuse (RFC 6819 §5.2.2.3): it revokes the whole token family, every access token with it, and answers `invalid_grant`. That includes two requests that present the same token at once: both are refused, and the tokens the faster one was about to receive go with the family, so timing never decides whether a stolen token's family survives. A client that retries a refresh or sends it from two tabs therefore loses its tokens and must sign in again. Clients should serialize their refreshes.

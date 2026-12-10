@@ -67,6 +67,7 @@ import { isRecipientSendCapped } from "../RecipientSendLimit.ts";
 import { mergeNoStore, noStoreWithSetCookie } from "./CacheControl.ts";
 import * as S from "./HttpApiSchema.ts";
 import * as JsonApiErrors from "./JsonApiErrors.ts";
+import * as Csrf from "./Csrf.ts";
 import * as R from "./Resources.ts";
 import { AuthLifecycleService } from "../AuthLifecycle.ts";
 import { AuthenticationBucketStore, Hooks } from "../Hooks.ts";
@@ -402,6 +403,12 @@ const lastMethodCookieOptions = (cfg: ResolvedCookieConfig, maxAge: number) =>
 
 /** Name of the device session-list cookie. */
 const multiCookieName = (cfg: ResolvedCookieConfig): string => `${cfg.name}_multi`;
+
+/** The cookies that carry a session: the CSRF gate refuses them without an origin signal. */
+const sessionCookieNames = (cfg: ResolvedCookieConfig): ReadonlyArray<string> => [
+  cfg.name,
+  multiCookieName(cfg),
+];
 
 /**
  * Parse the device session-id list from the request: its distinct ids, at
@@ -6880,6 +6887,28 @@ const checkSignUpAttributes = (
 };
 
 /**
+ * How the Fetch Metadata CSRF check is applied: `"enforce"` (the default)
+ * refuses what it refuses; `"report"` logs a warning for each request it
+ * would refuse and applies only the `Origin` / `Referer` check, under which a
+ * request with no origin signal passes, for rolling it out.
+ *
+ * @since 0.13.0
+ * @category models
+ */
+export type FetchMetadataMode = "enforce" | "report";
+
+/**
+ * CSRF settings for {@link make}.
+ *
+ * @since 0.13.0
+ * @category models
+ */
+export interface CsrfOptions {
+  /** Default `"enforce"`. */
+  readonly fetchMetadata?: FetchMetadataMode;
+}
+
+/**
  * Options for the mountable auth Web handler.
  */
 export interface AuthWebHandlerOptions<E = never> {
@@ -7016,13 +7045,18 @@ export interface AuthWebHandlerOptions<E = never> {
    * Origins (e.g. `"https://app.example.com"`) allowed to make state-changing
    * requests, in addition to the request's own origin.
    *
-   * **CSRF protection**: browsers attach an `Origin` header to cross-origin
-   * (and most same-origin) mutating requests. When the header is present and
-   * matches neither the request URL's origin nor this list, the request is
-   * rejected with `403`. When `Origin` is absent but `Referer` is present
-   * (e.g. a plain HTML form submission), the `Referer` origin is used as a
-   * fallback. Requests with neither header (curl, server-to-server) are
-   * allowed through.
+   * **CSRF protection**: every request but a read (`GET`, `HEAD`,
+   * `OPTIONS`) is checked before it is decoded, and a refusal is `403`. A
+   * browser's `Sec-Fetch-Site` decides first: `same-origin` passes;
+   * `same-site` and `cross-site` pass only when `Origin` is the request's own
+   * origin or in this list; `none` (a navigation the user started) and any
+   * other value are refused. Without it (an older browser, a non-browser
+   * caller), `Origin` must be the request's own or listed, and failing that
+   * the `Referer`'s origin (a plain HTML form submission). A request with none
+   * of the three passes only when it carries no session cookie (curl, a
+   * bearer or API-key caller); one that forwards a browser's session cookie
+   * must forward its `Origin` or `Sec-Fetch-Site` too. {@link csrf} rolls the
+   * Fetch Metadata part out in report-only mode.
    *
    * Four protocol endpoints skip the check, since cross-site callers post to
    * them by design and each carries its own proof: `POST /oauth2/token`,
@@ -7036,6 +7070,8 @@ export interface AuthWebHandlerOptions<E = never> {
    * forwards the correct `Host` and the origin comparison is accurate.
    */
   readonly trustedOrigins?: ReadonlyArray<string>;
+  /** How the CSRF check (see {@link trustedOrigins}) is applied. */
+  readonly csrf?: CsrfOptions;
   /**
    * Maximum allowed request-body size in bytes. Default `65536` (64 KiB).
    * A request whose `Content-Length` exceeds it is refused with `413 Payload
@@ -7214,42 +7250,6 @@ const referenceResponse = (): Response =>
   });
 
 /**
- * CSRF guard for the web handler.
- *
- * Returns `true` when the request may proceed. Every state-changing request is
- * checked; a read (`GET`, `HEAD`, `OPTIONS`) mints nothing (a JWT is
- * `POST /tokens`), so it passes.
- */
-const isTrustedRequest = (request: Request, trustedOrigins: ReadonlyArray<string>): boolean => {
-  const method = request.method.toUpperCase();
-  if (method === "GET" || method === "HEAD" || method === "OPTIONS") return true;
-
-  const origin = request.headers.get("origin");
-
-  if (origin !== null) {
-    // An opaque "null" origin (sandboxed iframe, some redirects) is NOT trusted
-    // unless explicitly listed.
-    const requestOrigin = new URL(request.url).origin;
-    return origin === requestOrigin || trustedOrigins.includes(origin);
-  }
-
-  // No Origin header.  Use Referer as a fallback (plain HTML form submissions,
-  // older browsers).  If there is no Referer either the request is likely
-  // server-to-server (curl, API clients) — allow through.
-  const referer = request.headers.get("referer");
-  if (referer === null) return true;
-  return Result.getOrElse(
-    Result.try(() => {
-      const refererOrigin = new URL(referer).origin;
-      const requestOrigin = new URL(request.url).origin;
-      return refererOrigin === requestOrigin || trustedOrigins.includes(refererOrigin);
-    }),
-    // Malformed Referer — reject to be safe.
-    () => false,
-  );
-};
-
-/**
  * The protocol endpoints a cross-site caller posts to by design, which the
  * Origin gate leaves alone (paths inside the mount `prefix`). Each carries its
  * own proof and never acts on the session cookie: the token and revocation
@@ -7269,14 +7269,39 @@ const isOriginExempt = (method: string, path: string): boolean =>
     path === "/register" ||
     /^\/sso\/saml\/acs\/[^/]+$/.test(path));
 
-/** The Origin gate: an exempt protocol endpoint, or a trusted request. */
-const isOriginAllowed = (
+/**
+ * The CSRF gate's verdict for one request: whether to refuse it, and what
+ * `"report"` mode logs (a refusal the Fetch Metadata check would have made
+ * that the `Origin` / `Referer` check let through).
+ */
+interface CsrfVerdict {
+  readonly refuse: boolean;
+  readonly report: Option.Option<Csrf.CsrfRefusal>;
+}
+
+/** The CSRF gate: an exempt protocol endpoint passes, else {@link Csrf}'s checks decide. */
+const csrfVerdict = (
   request: Request,
   inner: string | null,
-  trustedOrigins: ReadonlyArray<string>,
-): boolean =>
-  (inner !== null && isOriginExempt(request.method, inner)) ||
-  isTrustedRequest(request, trustedOrigins);
+  context: Csrf.CsrfContext,
+  mode: FetchMetadataMode,
+): CsrfVerdict => {
+  if (inner !== null && isOriginExempt(request.method, inner)) {
+    return { refuse: false, report: Option.none() };
+  }
+  const refusal = Csrf.fetchMetadataRefusal(request, context);
+  if (mode === "enforce") return { refuse: Option.isSome(refusal), report: Option.none() };
+  const refuse = Option.isSome(Csrf.legacyRefusal(request, context));
+  return { refuse, report: refuse ? Option.none() : refusal };
+};
+
+/**
+ * A refusal `"report"` mode let through, for the router middleware to log
+ * under the application's logger.
+ */
+const CsrfReport: Context.Reference<Option.Option<Csrf.CsrfRefusal>> = Context.Reference<
+  Option.Option<Csrf.CsrfRefusal>
+>("@effect-auth/http/CsrfReport", { defaultValue: () => Option.none() });
 
 /**
  * A mounted auth handler, as {@link make} and {@link makeAsync} return it.
@@ -7464,6 +7489,12 @@ const serve = <E>(
     middleware: (effect) =>
       Effect.gen(function* () {
         const req = yield* HttpServerRequest.HttpServerRequest;
+        const csrfReport = yield* CsrfReport;
+        if (Option.isSome(csrfReport)) {
+          yield* Effect.logWarning(
+            "[effect-auth] CSRF check (report mode) would refuse this request",
+          ).pipe(Effect.annotateLogs({ reason: csrfReport.value, method: req.method }));
+        }
         const ip = resolveClientIP(req, options.trustedProxy);
         // The default Hooks' per-account buckets go to the RateLimiter's store
         // when there is one, so every process shares them.
@@ -7513,7 +7544,13 @@ const serve = <E>(
       }),
   });
 
-  const trustedOrigins = options.trustedOrigins ?? [];
+  const csrfContext: Csrf.CsrfContext = {
+    trustedOrigins: options.trustedOrigins ?? [],
+    sessionCookieNames: sessionCookieNames(
+      resolveCookieConfig(options.cookie, options.multiSession),
+    ),
+  };
+  const fetchMetadataMode = options.csrf?.fetchMetadata ?? "enforce";
   const prefix = options.prefix ?? "";
   const docs = options.docs ?? false;
   const maxBodySize = options.maxBodySize ?? 65536; // 64 KiB default
@@ -7542,9 +7579,13 @@ const serve = <E>(
       return Promise.resolve(Response.json({ message: "Not Found" }, { status: 404 }));
     }
 
-    if (!isOriginAllowed(request, inner, trustedOrigins)) {
+    const csrf = csrfVerdict(request, inner, csrfContext, fetchMetadataMode);
+    if (csrf.refuse) {
       return Promise.resolve(Response.json({ message: "Origin not allowed" }, { status: 403 }));
     }
+    const requestContext = Option.isSome(csrf.report)
+      ? Context.add(withPublicUrl, CsrfReport, csrf.report)
+      : withPublicUrl;
 
     // A declared length over the limit is refused before anything is read;
     // `readBodyWithin` below counts the bytes that actually arrive.
@@ -7573,10 +7614,10 @@ const serve = <E>(
       if (inner !== null && prefix !== "") {
         url.pathname = inner || "/";
         return web
-          .handler(new Request(url, read.success), withPublicUrl)
+          .handler(new Request(url, read.success), requestContext)
           .then(noStoreWithSetCookie);
       }
-      return web.handler(read.success, withPublicUrl).then(noStoreWithSetCookie);
+      return web.handler(read.success, requestContext).then(noStoreWithSetCookie);
     });
   };
   const dispose = (): Promise<void> => web.dispose().then(() => Effect.runPromise(release));
