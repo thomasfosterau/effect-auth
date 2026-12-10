@@ -3,6 +3,7 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SessionBinding from "../SessionBinding.ts";
 import * as DateTime from "effect/DateTime";
+import * as Order from "effect/Order";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -20,7 +21,7 @@ import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
-import { Base64 } from "effect/encoding";
+import { Base64, Base64Url } from "effect/encoding";
 import { resolveMessage } from "../Messages.ts";
 import type {
   AuthError,
@@ -88,6 +89,14 @@ import {
 } from "../DeviceAuthorization.ts";
 import { EmailOtpService } from "../email/EmailOtp.ts";
 import { MultiFactorService } from "../multifactor/MultiFactor.ts";
+import { PasskeySignInService } from "../multifactor/PasskeySignIn.ts";
+import {
+  type AuthenticationChallenge,
+  base64UrlDecode,
+  type RegistrationChallenge,
+  type WebAuthnCredential,
+  WebAuthnService,
+} from "../multifactor/WebAuthn.ts";
 import { PasswordHasher } from "../password/Password.ts";
 import { EmailVerificationService } from "../email/EmailVerification.ts";
 import { PasswordResetService } from "../password/PasswordReset.ts";
@@ -601,6 +610,15 @@ const resolveOptional = <I, S>(tag: Context.Key<I, S>, notEnabledMessage: string
 
 /** Resolve the magic link service, or fail with 404. */
 const resolveMagicLink = resolveOptional(MagicLinkService, "Magic link is not enabled");
+
+/** Resolve the WebAuthn service, or fail with 404. */
+const resolveWebAuthn = resolveOptional(WebAuthnService, "Passkeys are not enabled");
+
+/** Resolve the passkey sign-in service, or fail with 404. */
+const resolvePasskeySignIn = resolveOptional(
+  PasskeySignInService,
+  "Passkey sign-in is not enabled",
+);
 
 /** Resolve the email OTP service, or fail with 404. */
 const resolveEmailOtp = resolveOptional(EmailOtpService, "Email OTP is not enabled");
@@ -2513,6 +2531,38 @@ const signInWithGoogleOneTap = (credential: { readonly idToken: string; readonly
     return { ...result, needsEmailVerification: false, method: "google" } satisfies SignInOutcome;
   });
 
+/** A passkey assertion that does not verify, whatever the reason: `401`. */
+const passkeyRefused = () => Effect.fail(new S.Unauthorized({ message: "Passkey sign-in failed" }));
+
+/** Sign in with a passkey assertion for a `passkey-sign-ins` challenge. */
+const signInWithPasskey = (credential: {
+  readonly challenge: string;
+  readonly id: string;
+  readonly authenticatorData: string;
+  readonly clientDataJSON: string;
+  readonly signature: string;
+}) =>
+  Effect.flatMap(resolvePasskeySignIn, ({ service }) =>
+    service
+      .signIn(base64UrlDecode(credential.challenge), {
+        credentialId: base64UrlDecode(credential.id),
+        authenticatorData: base64UrlDecode(credential.authenticatorData),
+        clientDataJSON: base64UrlDecode(credential.clientDataJSON),
+        signature: base64UrlDecode(credential.signature),
+      })
+      .pipe(
+        Effect.catchTags({
+          WebAuthnVerificationError: passkeyRefused,
+          CredentialNotFoundError: passkeyRefused,
+          ChallengeNotFoundError: passkeyRefused,
+          ChallengeExpiredError: passkeyRefused,
+          AuthError: internalServerError,
+          ...hookFailures,
+        }),
+        Effect.map(passwordless("passkey")),
+      ),
+  );
+
 /** Sign in with the credential a `POST /sessions` carries. */
 const signInWith = ({ credential, rememberMe }: typeof SignInDocument.Type.data.attributes) =>
   Match.value(credential).pipe(
@@ -2524,6 +2574,7 @@ const signInWith = ({ credential, rememberMe }: typeof SignInDocument.Type.data.
       "magic-link": signInWithMagicLink,
       anonymous: () => signInAnonymously(),
       "google-one-tap": signInWithGoogleOneTap,
+      passkey: signInWithPasskey,
     }),
   );
 
@@ -4486,6 +4537,251 @@ export const apiKeysGroupLayer = (config?: CookieConfig, multiSession?: MultiSes
   );
 };
 
+/** The `passkeys` resource of a stored credential: never its public key or counter. */
+const passkeyResource = (credential: WebAuthnCredential): R.Passkey =>
+  R.Passkey.make({
+    id: credential.id,
+    attributes: {
+      createdAt: credential.createdAt,
+      ...definedKeys({
+        name: credential.name,
+        transports: credential.transports,
+        backupEligible: credential.backupEligible,
+        backupState: credential.backupState,
+        aaguid: credential.aaguid,
+      }),
+    },
+    relationships: { user: { data: R.User.ref(credential.userId) } },
+  });
+
+/** A registration challenge as the options for `navigator.credentials.create()`. */
+const passkeyRegistrationResource = (
+  registration: RegistrationChallenge,
+): R.PasskeyRegistration => {
+  const challenge = Base64Url.encode(registration.challenge);
+  return R.PasskeyRegistration.make({
+    id: challenge,
+    attributes: {
+      publicKey: {
+        challenge,
+        rp: registration.rp,
+        user: registration.user,
+        pubKeyCredParams: registration.pubKeyCredParams,
+        excludeCredentials: registration.excludeCredentials,
+        authenticatorSelection: registration.authenticatorSelection,
+        attestation: registration.attestation,
+        timeout: registration.timeout,
+      },
+      expiresAt: DateTime.toDateUtc(DateTime.makeUnsafe(registration.expiresAt)),
+    },
+  });
+};
+
+/** An authentication challenge as the options for `navigator.credentials.get()`. */
+const passkeySignInResource = (signIn: AuthenticationChallenge): R.PasskeySignIn => {
+  const challenge = Base64Url.encode(signIn.challenge);
+  return R.PasskeySignIn.make({
+    id: challenge,
+    attributes: {
+      publicKey: {
+        challenge,
+        rpId: signIn.rpId,
+        userVerification: signIn.userVerification,
+        timeout: signIn.timeout,
+        allowCredentials: signIn.allowCredentials,
+      },
+      expiresAt: DateTime.toDateUtc(DateTime.makeUnsafe(signIn.expiresAt)),
+    },
+  });
+};
+
+/**
+ * The name and display name the authenticator files a new passkey under:
+ * the account's email address, else its username or phone number, else its
+ * name or id.
+ */
+const passkeyUserOf = (user: Types.User) =>
+  Effect.map(userIdentifiers(user), (identifiers) => {
+    const name = Option.match(Arr.head(Arr.sort(identifiers, identifierPreference)), {
+      onNone: () => user.name ?? user.id,
+      onSome: (identifier) => identifier.value,
+    });
+    return { id: user.id, name, displayName: user.name ?? name };
+  });
+
+const IDENTIFIER_PREFERENCE: ReadonlyArray<Identifier["type"]> = ["email", "username", "phone"];
+
+/** Email before username before phone, verified before not. */
+const identifierPreference = Order.mapInput(
+  Order.Tuple([Order.Number, Order.Boolean]),
+  (identifier: Identifier) =>
+    [IDENTIFIER_PREFERENCE.indexOf(identifier.type), !identifier.verified] as const,
+);
+
+/** The WebAuthn failures of a credential change, as HTTP errors. */
+type PasskeyOwnerError =
+  | Errors.WebAuthnVerificationError
+  | Errors.ChallengeNotFoundError
+  | Errors.ChallengeExpiredError
+  | Errors.CredentialNotFoundError
+  | AuthError
+  | ImpersonationForbiddenError
+  | Errors.ReauthenticationRequiredError
+  | UnverifiedAccountError;
+
+const asPasskeyOwner = <A, R>(
+  self: Effect.Effect<A, PasskeyOwnerError, R>,
+): Effect.Effect<A, S.BadRequest | S.Forbidden | S.NotFound | S.InternalServerError, R> =>
+  Effect.catchTags(self, {
+    WebAuthnVerificationError: (e) => Effect.fail(new S.BadRequest({ message: e.message })),
+    ChallengeNotFoundError: (e) => Effect.fail(new S.BadRequest({ message: e.message })),
+    ChallengeExpiredError: (e) => Effect.fail(new S.BadRequest({ message: e.message })),
+    CredentialNotFoundError: () => Effect.fail(new S.NotFound({ message: "Passkey not found" })),
+    AuthError: (e) => internalServerError(e),
+    ImpersonationForbiddenError: forbiddenFor,
+    ReauthenticationRequiredError: forbiddenFor,
+    UnverifiedAccountError: forbiddenFor,
+  });
+
+/**
+ * The signed-in caller and the WebAuthn service: `401` without a session,
+ * `404` when passkeys are off.
+ */
+const passkeyOwner = (request: HttpServerRequest.HttpServerRequest, cfg: ResolvedCookieConfig) =>
+  Effect.gen(function* () {
+    const resolved = yield* requireSession(request, cfg);
+    const webAuthn = yield* resolveWebAuthn;
+    return { webAuthn: webAuthn.service, ...resolved };
+  });
+
+/**
+ * The caller's own passkey by id: another user's answers `404`, as an unknown
+ * id does.
+ */
+const ownPasskey = (
+  webAuthn: typeof WebAuthnService.Service,
+  userId: string,
+  credentialId: string,
+) =>
+  Effect.flatMap(storeFailure(webAuthn.listCredentials(userId)), (credentials) =>
+    Option.match(
+      Arr.findFirst(credentials, (credential) => credential.id === credentialId),
+      {
+        onNone: () => Effect.fail(new S.NotFound({ message: "Passkey not found" })),
+        onSome: Effect.succeed,
+      },
+    ),
+  );
+
+/**
+ * Layer implementing the `passkey-registrations` group (see
+ * `passkeyRegistrationsGroup` in `HttpApi.ts`).
+ */
+export const passkeyRegistrationsGroupLayer = (
+  config?: CookieConfig,
+  multiSession?: MultiSessionConfig,
+) => {
+  const cfg = resolveCookieConfig(config, multiSession);
+  return HttpApiBuilder.group(AuthApi, "passkey-registrations", (handlers) =>
+    handlers.handle("create", ({ request }) =>
+      Effect.gen(function* () {
+        const { webAuthn, user, session } = yield* passkeyOwner(request, cfg);
+        yield* refuseWhileImpersonating(session);
+        const registration = yield* asPasskeyOwner(
+          Effect.flatMap(passkeyUserOf(user), (passkeyUser) =>
+            webAuthn.generateRegistrationChallenge(passkeyUser),
+          ).pipe(actingAs(session)),
+        );
+        return Handlers.data(passkeyRegistrationResource(registration));
+      }).pipe(JsonApiErrors.mapHttpErrors),
+    ),
+  );
+};
+
+/** Layer implementing the `passkeys` group (see `passkeysGroup` in `HttpApi.ts`). */
+export const passkeysGroupLayer = (config?: CookieConfig, multiSession?: MultiSessionConfig) => {
+  const cfg = resolveCookieConfig(config, multiSession);
+  return HttpApiBuilder.group(AuthApi, "passkeys", (handlers) =>
+    handlers
+      .handle("list", ({ request }) =>
+        Effect.gen(function* () {
+          const { webAuthn, user } = yield* passkeyOwner(request, cfg);
+          const credentials = yield* storeFailure(webAuthn.listCredentials(user.id));
+          return Handlers.collection(credentials.map(passkeyResource));
+        }).pipe(JsonApiErrors.mapHttpErrors),
+      )
+      .handle("create", ({ payload, request }) =>
+        Effect.gen(function* () {
+          const { webAuthn, user, session } = yield* passkeyOwner(request, cfg);
+          yield* refuseWhileImpersonating(session);
+          const { name, credential } = payload.data.attributes;
+          const registered = yield* asPasskeyOwner(
+            webAuthn
+              .verifyRegistration(
+                user.id,
+                base64UrlDecode(payload.data.relationships.registration.data.id),
+                {
+                  credentialId: base64UrlDecode(credential.id),
+                  attestationObject: base64UrlDecode(credential.attestationObject),
+                  clientDataJSON: base64UrlDecode(credential.clientDataJSON),
+                },
+              )
+              .pipe(actingAs(session)),
+          );
+          const stored =
+            name === undefined
+              ? registered.credential
+              : yield* asPasskeyOwner(
+                  webAuthn.renameCredential(user.id, registered.credential.id, name),
+                );
+          return Handlers.data(passkeyResource(stored));
+        }).pipe(JsonApiErrors.mapHttpErrors),
+      )
+      .handle("update", ({ params, payload, request }) =>
+        Effect.gen(function* () {
+          const { webAuthn, user } = yield* passkeyOwner(request, cfg);
+          const credential = yield* ownPasskey(webAuthn, user.id, params.id);
+          const name = payload.data.attributes?.name;
+          if (name === undefined) return Handlers.data(passkeyResource(credential));
+          const renamed = yield* asPasskeyOwner(
+            webAuthn.renameCredential(user.id, credential.id, name),
+          );
+          return Handlers.data(passkeyResource(renamed));
+        }).pipe(JsonApiErrors.mapHttpErrors),
+      )
+      .handle("delete", ({ params, request }) =>
+        Effect.gen(function* () {
+          const { webAuthn, user, session } = yield* passkeyOwner(request, cfg);
+          yield* refuseWhileImpersonating(session);
+          const credential = yield* ownPasskey(webAuthn, user.id, params.id);
+          yield* asPasskeyOwner(
+            webAuthn.deleteCredential(user.id, credential.id).pipe(actingAs(session)),
+          );
+        }).pipe(JsonApiErrors.mapHttpErrors),
+      ),
+  );
+};
+
+/**
+ * Layer implementing the `passkey-sign-ins` group (see `passkeySignInsGroup`
+ * in `HttpApi.ts`).
+ */
+export const passkeySignInsGroupLayer = HttpApiBuilder.group(
+  AuthApi,
+  "passkey-sign-ins",
+  (handlers) =>
+    handlers.handle("create", () =>
+      Effect.gen(function* () {
+        const passkeys = yield* resolvePasskeySignIn;
+        // The challenge is this caller's alone: a cached answer would hand it
+        // to the next caller.
+        yield* noStore;
+        const signIn = yield* storeFailure(passkeys.service.begin());
+        return Handlers.data(passkeySignInResource(signIn));
+      }).pipe(JsonApiErrors.mapHttpErrors),
+    ),
+);
+
 /**
  * Layer implementing the `oauth-clients` group: the OIDC provider's client
  * registry, for administrators (see `oauthClientsGroup` in `HttpApi.ts`).
@@ -4809,6 +5105,9 @@ export const groupLayers = (
     userBansGroupLayer(config, multiSession),
     impersonationsGroupLayer(config, multiSession),
     apiKeysGroupLayer(config, multiSession),
+    passkeyRegistrationsGroupLayer(config, multiSession),
+    passkeysGroupLayer(config, multiSession),
+    passkeySignInsGroupLayer,
     oauthClientsGroupLayer(config, multiSession),
     ssoProvidersGroupLayer(config, multiSession),
     ssoAuthorizationsGroupLayer(config, multiSession),
@@ -6283,6 +6582,7 @@ export const defaultEndpointRules: ReadonlyArray<EndpointRateLimitRule> = [
   postRule("/reauthentications", 10, 15 * MINUTE_MS, 30 * MINUTE_MS),
   // Unauthenticated endpoints that write a store row or call out.
   postRule("/google-one-tap-nonces", 20, 10 * MINUTE_MS, 30 * MINUTE_MS),
+  postRule("/passkey-sign-ins", 20, 10 * MINUTE_MS, 30 * MINUTE_MS),
   postRule("/device/code", 10, 10 * MINUTE_MS, 30 * MINUTE_MS),
   // A device polls every few seconds until the user decides.
   postRule("/device/token", 300, 15 * MINUTE_MS, 15 * MINUTE_MS),

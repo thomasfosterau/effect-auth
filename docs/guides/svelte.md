@@ -23,7 +23,7 @@ See [the client guide](https://github.com/thomasfosterau/effect-auth/blob/trunk/
 
 ## Forms
 
-The package ships the six forms almost every app needs, so a login screen is a component rather than a morning's work.
+The package ships the forms almost every app needs, so a login screen is a component rather than a morning's work.
 
 | Component                  | Client call                                                   | `onSuccess` receives |
 | -------------------------- | ------------------------------------------------------------- | -------------------- |
@@ -107,6 +107,14 @@ Both send forms take an optional `captchaToken` getter, read when the form submi
 
 ```svelte
 <EmailOtpForm onSuccess={() => goto("/app")} />
+```
+
+`PasskeySignInForm` is one button that signs in with a passkey, routing a second-factor challenge to `onSecondFactor` as `SignInForm` does. With `conditional`, it also asks the browser, when the form mounts, to offer the passkeys in the autofill of an input marked `autocomplete="username webauthn"`; pressing the button or leaving the page cancels that request. `PasskeyRegistrationForm` adds a passkey to the signed-in account under an optional name; it needs a recent sign-in, so show `ReauthenticateForm` when it fails with `isReauthenticationRequired`.
+
+```svelte
+<PasskeySignInForm conditional onSuccess={() => goto("/app")} />
+
+<PasskeyRegistrationForm onSuccess={(passkey) => passkeys.push(passkey)} />
 ```
 
 ### Styling

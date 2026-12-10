@@ -10,7 +10,12 @@
 import * as Schema from "effect/Schema";
 import { Relationship, Resource } from "@thomasfosterau/effect-jsonapi";
 import { Attributes } from "../Types.ts";
-import { ApiKeyRateLimit, SamlCertificateWarningView } from "./HttpApiSchema.ts";
+import {
+  ApiKeyRateLimit,
+  PasskeyCreationOptions,
+  PasskeyRequestOptions,
+  SamlCertificateWarningView,
+} from "./HttpApiSchema.ts";
 
 /** An instant on the wire: epoch milliseconds, a `Date` in code. */
 const Instant = Schema.DateFromMillis;
@@ -839,3 +844,100 @@ export const Token = Resource.make("tokens", {
  * @category resources
  */
 export type Token = typeof Token.Type;
+
+/**
+ * A passkey (`passkeys`): `WebAuthn.WebAuthnCredential`, its base64url
+ * credential id as the id and its `userId` as the `user` relationship. The
+ * public key and the signature counter are never on the wire. `name` is the
+ * only attribute a client writes, at creation or through `PATCH`.
+ *
+ * @since 0.13.0
+ * @category resources
+ */
+export const Passkey = Resource.make("passkeys", {
+  id: Schema.String,
+  attributes: {
+    name: Resource.attribute(Schema.String, { resource: "optional", create: "optional" }),
+    createdAt: epochMillis,
+    transports: Resource.attribute(Schema.Array(Schema.String), {
+      resource: "optional",
+      create: false,
+      update: false,
+    }),
+    backupEligible: Resource.attribute(Schema.Boolean, {
+      resource: "optional",
+      create: false,
+      update: false,
+    }),
+    backupState: Resource.attribute(Schema.Boolean, {
+      resource: "optional",
+      create: false,
+      update: false,
+    }),
+    aaguid: Resource.attribute(Schema.String, {
+      resource: "optional",
+      create: false,
+      update: false,
+    }),
+  },
+  relationships: {
+    user: Relationship.one(() => User),
+  },
+});
+
+/**
+ * The decoded `passkeys` resource object.
+ *
+ * @since 0.13.0
+ * @category resources
+ */
+export type Passkey = typeof Passkey.Type;
+
+/**
+ * A passkey registration ceremony (`passkey-registrations`): the id is its
+ * challenge, base64url, and `publicKey` the options to pass to
+ * `navigator.credentials.create()`. `POST /passkeys` completes it.
+ *
+ * @since 0.13.0
+ * @category resources
+ */
+export const PasskeyRegistration = Resource.make("passkey-registrations", {
+  id: Schema.String,
+  attributes: {
+    publicKey: Resource.readOnlyAttribute(PasskeyCreationOptions),
+    expiresAt: instant,
+  },
+});
+
+/**
+ * The decoded `passkey-registrations` resource object.
+ *
+ * @since 0.13.0
+ * @category resources
+ */
+export type PasskeyRegistration = typeof PasskeyRegistration.Type;
+
+/**
+ * A passkey sign-in ceremony (`passkey-sign-ins`): the id is its challenge,
+ * base64url, and `publicKey` the options to pass to
+ * `navigator.credentials.get()`. A `POST /sessions` with a `passkey`
+ * credential completes it.
+ *
+ * @since 0.13.0
+ * @category resources
+ */
+export const PasskeySignIn = Resource.make("passkey-sign-ins", {
+  id: Schema.String,
+  attributes: {
+    publicKey: Resource.readOnlyAttribute(PasskeyRequestOptions),
+    expiresAt: instant,
+  },
+});
+
+/**
+ * The decoded `passkey-sign-ins` resource object.
+ *
+ * @since 0.13.0
+ * @category resources
+ */
+export type PasskeySignIn = typeof PasskeySignIn.Type;

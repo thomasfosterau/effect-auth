@@ -213,6 +213,23 @@ What the service enforces:
 - **The stored credential is the attested one.** Its id is the credential id inside the attestation, which must equal `response.credentialId`; an id already registered, to any user, is refused rather than overwritten. ES256 keys must be on P-256, and a `clientDataJSON` with `crossOrigin: true` is refused.
 - **Post-quantum passkeys are offered first where the runtime can verify them.** `pubKeyCredParams` lists ML-DSA-65, ML-DSA-44 and ML-DSA-87 (RFC 9964; COSE -49, -48, -50) ahead of ES256, RS256 and EdDSA, so an authenticator that supports ML-DSA creates a post-quantum passkey and every other one still gets a classical passkey. The service checks once, when its layer is built, that the `Signature` service can sign and verify ML-DSA: Node 24.7 or later does (with an `ExperimentalWarning` on first use), as does Cloudflare Workers with the `webcrypto_modern_algorithms` compatibility flag; elsewhere only the classical algorithms are offered. A registration may use only an algorithm the service offered. An ML-DSA passkey verifies only on such a runtime, so a deployment that has stored one must not move off it. `postQuantum: false` offers only the classical algorithms. Existing passkeys keep their algorithm; a user gets a post-quantum one by registering a new passkey.
 
+### Over HTTP
+
+Mount `WebAuthnService` and `PasskeySignInService` in the services `Http.make` serves and the passkey endpoints answer; without them they are `404`. `PasskeySignInService` needs `SessionService` and `UserStore` beside `WebAuthnService`.
+
+```ts skip-type-checking
+const PasskeysLive = Layer.provideMerge(
+  Auth.MultiFactor.PasskeySignInService.layer(),
+  WebAuthnLive,
+);
+```
+
+A registration is two requests: `POST /passkey-registrations` answers the options for `navigator.credentials.create()`, and `POST /passkeys` sends back the new credential with a `registration` relationship naming the challenge. A sign-in is `POST /passkey-sign-ins` for the options of `navigator.credentials.get()`, then `POST /sessions` with a `passkey` credential, which answers as every other sign-in does: the session cookie and `201`, or `202` with a second-factor challenge. The browser client's `passkeys.register()` and `passkeys.signIn()` run both halves ([client guide](client.md)). The [HTTP API guide](http-api.md) lists every status.
+
+- **A user-verified passkey stands for the second factor.** A sign-in whose assertion carries the UV flag (a PIN or biometric on the authenticator) skips the `SecondFactorGate`, since the passkey is then two factors on its own. An assertion without it goes through the gate like a password sign-in. `PasskeySignInService.layer({ userVerifiedSkipsSecondFactor: false })` gates every passkey sign-in.
+- **The sign-in challenge names no account.** `POST /passkey-sign-ins` leaves `allowCredentials` empty, so the browser offers whichever passkeys it holds for the site and the answer says nothing about who has one. That needs discoverable credentials: platform authenticators make them anyway, but a security key may not unless the registration asks for one, so set `WebAuthnConfig.residentKey: "preferred"` (or `"required"`) where users register security keys. The service's own defaults (`Auth.MultiFactor.WEBAUTHN_DEFAULTS`: a five-minute challenge, `userVerification: "preferred"`, no resident-key preference) are unchanged; each is a field of `WebAuthnConfig`.
+- **Every failed assertion looks the same.** An unknown or deleted passkey, an expired or replayed challenge and a bad signature all answer `401` "Passkey sign-in failed", and none sets a cookie.
+
 ## OAuth 2.0 social login
 
 ```typescript

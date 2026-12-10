@@ -12,6 +12,8 @@ import * as Http from "../../http/index.ts";
 import { testRootSecretLayer } from "../../testing/RootSecret.ts";
 import {
   memoryApiKeyStore,
+  memoryChallengeStore,
+  memoryCredentialStore,
   memoryDeviceAuthorizationStore,
   memoryPhoneOtpStore,
   memoryRateLimitStore,
@@ -106,6 +108,12 @@ export interface ServerFixtureOptions {
    * spend each proof's `jti`.
    */
   readonly sessionDpop?: Http.AuthWebHandlerOptions["sessionDpop"];
+  /**
+   * Mount passkeys: `WebAuthnService` for the relying party
+   * {@link FIXTURE_ORIGIN} and `PasskeySignInService` with this config
+   * (`true` for its defaults). Drive them with `makeSoftAuthenticator`.
+   */
+  readonly passkeys?: boolean | Auth.MultiFactor.PasskeySignInConfig;
 }
 
 /** The replay store `sessionDpop` needs, when the fixture is asked for it. */
@@ -119,6 +127,12 @@ const sessionDpopLayer = (options: ServerFixtureOptions) =>
 
 const sessionDpopOptions = (options: ServerFixtureOptions) =>
   options.sessionDpop === undefined ? {} : { sessionDpop: options.sessionDpop };
+
+/**
+ * The origin the fixture's passkeys belong to: give it to
+ * `makeSoftAuthenticator` and use it as the client's `baseUrl`.
+ */
+export const FIXTURE_ORIGIN = "http://client.test";
 
 export const makeServerFixture = (options: ServerFixtureOptions = {}) => {
   const usersById = MutableHashMap.empty<string, Auth.Types.User>();
@@ -559,12 +573,37 @@ export const makeServerFixture = (options: ServerFixtureOptions = {}) => {
     ),
   );
 
+  // Passkeys for FIXTURE_ORIGIN, over in-memory challenge and credential stores.
+  const passkeyCredentials = MutableHashMap.empty<string, Auth.MultiFactor.WebAuthnCredential>();
+  const webAuthnLayer = Auth.MultiFactor.WebAuthnService.layer({
+    relyingPartyId: new URL(FIXTURE_ORIGIN).hostname,
+    relyingPartyName: "Fixture",
+    expectedOrigin: FIXTURE_ORIGIN,
+  }).pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        core,
+        Layer.succeed(Auth.MultiFactor.ChallengeStore)(memoryChallengeStore()),
+        Layer.succeed(Auth.MultiFactor.CredentialStore)(memoryCredentialStore(passkeyCredentials)),
+      ),
+    ),
+  );
+  const passkeyLayer = Layer.provideMerge(
+    Auth.MultiFactor.PasskeySignInService.layer(
+      options.passkeys === undefined || options.passkeys === true || options.passkeys === false
+        ? {}
+        : options.passkeys,
+    ),
+    Layer.merge(core, webAuthnLayer),
+  );
+
   // The same store carries the per-recipient send caps.
   const services: Layer.Layer<Http.AuthServices> = Layer.mergeAll(
     core,
     options.features === true ? Layer.merge(featureLayer, rateLimiterLayer) : Layer.empty,
     options.organization === true ? organizationLayer : Layer.empty,
     options.apiKeys === true ? apiKeyLayer : Layer.empty,
+    options.passkeys === undefined || options.passkeys === false ? Layer.empty : passkeyLayer,
     options.layer ?? Layer.empty,
     sessionDpopLayer(options),
   ).pipe(Layer.provide(Layer.merge(rateLimitStoreLayer, testRootSecretLayer)));
@@ -606,6 +645,8 @@ export const makeServerFixture = (options: ServerFixtureOptions = {}) => {
     usersById,
     /** The API keys `apiKeys: true` stores, by id. */
     apiKeyRecords,
+    /** The passkeys `passkeys` stores, by id. */
+    passkeyCredentials,
     identifierRecords,
     registerUsername,
     /** Change-email verifications the server "sent" (newest last). */
@@ -660,3 +701,10 @@ export const makeCookieJarFetch = (
     return response;
   };
 };
+
+export {
+  makeSoftAuthenticator,
+  type SoftAuthenticator,
+  type SoftAuthenticatorOptions,
+  type SoftCredential,
+} from "./SoftAuthenticator.ts";
