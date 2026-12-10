@@ -17,7 +17,7 @@ import { PresentedDpopKey, requirePresentedKey } from "./SessionBinding.ts";
 import * as Errors from "./Errors.ts";
 import { Hooks, type HookError } from "./Hooks.ts";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
-import { tokenHasher } from "./TokenHash.ts";
+import { storedDigest, tokenDigests, tokenHasher } from "./TokenHash.ts";
 import { randomBase64UrlToken } from "./RandomToken.ts";
 import * as Obs from "./Observability.ts";
 import { SessionStore } from "./SessionStore.ts";
@@ -96,6 +96,7 @@ export const make = (
     }
     const sessionStore = yield* SessionStore;
     const hashToken = yield* tokenHasher;
+    const candidateDigests = yield* tokenDigests;
     const userStore = yield* UserStore;
     const hooks = yield* Hooks;
     const crypto = yield* SecureRandom.SecureRandom;
@@ -158,7 +159,8 @@ export const make = (
           // Look up the session by its token hash; never expose the raw token
           // to the store or to a hook. The hook observes or denies:
           // what it returns is not read back, so it cannot redirect the lookup.
-          const tokenHash = yield* hashToken(rawSessionId);
+          const digests = yield* candidateDigests(rawSessionId);
+          const tokenHash = yield* storedDigest(digests, sessionStore.get);
           yield* hooks.beforeValidateSession({ sessionId: tokenHash });
           const foundSession = yield* sessionStore.get(tokenHash);
           if (Option.isNone(foundSession)) {
@@ -308,7 +310,10 @@ export const make = (
         Effect.gen(function* () {
           // Every hook gets the stored id, so none can record the credential;
           // `beforeSignOut` observes or denies, and is not read back.
-          const storedId = yield* hashToken(rawSessionId);
+          const storedId = yield* storedDigest(
+            yield* candidateDigests(rawSessionId),
+            sessionStore.get,
+          );
           yield* hooks.beforeSignOut({ sessionId: storedId });
           yield* sessionStore.delete(storedId);
           yield* hooks.afterSignOut({ sessionId: storedId });

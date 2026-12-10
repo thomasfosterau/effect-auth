@@ -36,8 +36,9 @@ single algorithm. This record states how the library meets both (audit of Decemb
 6. **A crypto profile (`classic`, `fips`, `cnsa2`) bounds the algorithms**, checked when each
    service's layer is built (amended December 2026). `fips` refuses EdDSA and every password
    hasher but PBKDF2; `cnsa2` allows ES384 JWTs (until ML-DSA-87 reaches `effect/jose`), ML-DSA-87
-   passkeys and PBKDF2-SHA512. The SHA-256 digests, HMACs and HKDF are not yet switchable; a
-   SHA-384 suite uses the markers in item 5. See the
+   passkeys and PBKDF2-SHA512. Under `cnsa2` bearer-token digests are SHA-384, written
+   `sha384:<hex>` and looked up before the bare SHA-256 form, as item 5 foresaw. The HMACs and
+   HKDF are not yet switchable. See the
    [crypto profiles guide](../guides/crypto-profiles.md).
 
 ## Consequences

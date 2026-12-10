@@ -32,7 +32,16 @@ import { PasswordHasher } from "../password/Password.ts";
 import { storedPasswordVerifier } from "../password/DecoyVerify.ts";
 import * as PlatformCrypto from "../PlatformCrypto.ts";
 import * as RootSecret from "../RootSecret.ts";
-import { constantTimeHashEqual, hashToken, tokenHasher } from "../TokenHash.ts";
+import {
+  atStoredDigest,
+  constantTimeHashEqual,
+  hashToken,
+  lookupByToken,
+  sha256TokenHasher,
+  tokenDigests,
+  tokenHasher,
+  type TokenDigests,
+} from "../TokenHash.ts";
 import type * as Types from "../Types.ts";
 import { UserStore } from "../UserStore.ts";
 import { anyEmailValue, IdentifierStore } from "../Identifier.ts";
@@ -520,13 +529,15 @@ const findBackupCodeIndex = (hashes: readonly string[], candidateHash: string): 
 const hashedPendingStore = (
   store: typeof PendingMultiFactorStore.Service,
   hash: (token: string) => Effect.Effect<string>,
+  digests: TokenDigests,
 ): typeof PendingMultiFactorStore.Service => ({
   create: (pending) =>
     Effect.flatMap(hash(pending.token), (token) => store.create({ ...pending, token })),
-  get: (token) => Effect.flatMap(hash(token), store.get),
-  recordFailedAttempt: (token) => Effect.flatMap(hash(token), store.recordFailedAttempt),
-  consume: (token) => Effect.flatMap(hash(token), store.consume),
-  delete: (token) => Effect.flatMap(hash(token), store.delete),
+  get: lookupByToken(digests, store.get),
+  recordFailedAttempt: (token) =>
+    atStoredDigest(digests, store.get, store.recordFailedAttempt)(token),
+  consume: lookupByToken(digests, store.consume),
+  delete: (token) => atStoredDigest(digests, store.get, store.delete)(token),
   deleteByUserId: store.deleteByUserId,
 });
 
@@ -588,14 +599,19 @@ export const make = (
         Effect.ignore,
       );
     const digestToken = yield* tokenHasher;
+    const sha256Token = yield* sha256TokenHasher;
     const pepper = yield* RootSecret.pepperHasher;
     const pepperCandidates = yield* RootSecret.pepperCandidates;
     const hashBackup = (code: string): Effect.Effect<string> => pepper(normalizeBackupCode(code));
     const legacyHashBackup = (code: string): Effect.Effect<string> =>
-      digestToken(normalizeBackupCode(code));
+      sha256Token(normalizeBackupCode(code));
 
     const store = yield* MultiFactorStore;
-    const pendingStore = hashedPendingStore(yield* PendingMultiFactorStore, digestToken);
+    const pendingStore = hashedPendingStore(
+      yield* PendingMultiFactorStore,
+      digestToken,
+      yield* tokenDigests,
+    );
     const emailPasswordStore = yield* EmailPasswordStore;
     // Through `MultiAlgorithmVerifier` when present, so a hash written by a
     // previous hasher still verifies after a switch.
