@@ -789,7 +789,7 @@ describe("OrganizationService", () => {
   it("rejects accepting an expired invitation", async () => {
     seedEmail("invitee-user", "invitee@example.com");
 
-    const result = await runService({ invitationExpiresIn: -1000 }, (service) =>
+    const result = await runService({ invitationExpiresIn: 1 }, (service) =>
       Effect.gen(function* () {
         const organization = yield* service.createOrganization("owner-1", {
           name: "Acme",
@@ -799,6 +799,8 @@ describe("OrganizationService", () => {
           email: "invitee@example.com",
           role: "member",
         });
+        // Outlive the 1 ms lifetime.
+        yield* Effect.sleep("10 millis");
         const accept = yield* Effect.result(
           service.acceptInvitation("invitee-user", answer(invitation)),
         );

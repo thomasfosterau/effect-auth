@@ -2,6 +2,7 @@ import { assert, describe, it, expect, beforeEach } from "vite-plus/test";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Redacted from "effect/Redacted";
 import * as Option from "effect/Option";
@@ -72,6 +73,26 @@ beforeEach(() => {
 // ---------------------------------------------------------------------------
 
 describe("TrustedDeviceService", () => {
+  it.each([
+    ["shorter than 32 bytes", "too-short-secret"],
+    ["thirty-two spaces", " ".repeat(32)],
+    ["one character repeated", "a".repeat(64)],
+  ])("dies at build with TrustedDeviceConfigError for a secret %s", async (_label, secret) => {
+    const exit = await Effect.runPromiseExit(
+      Effect.provide(TrustedDevice.make({ secret: Redacted.make(secret) }), storeCtx),
+    );
+    assert(Exit.isFailure(exit));
+    expect(String(exit.cause)).toMatch(/TrustedDeviceConfigError/);
+  });
+
+  it("dies at build with LifetimeConfigError for a NaN maxAge", async () => {
+    const exit = await Effect.runPromiseExit(
+      Effect.provide(TrustedDevice.make({ ...testConfig, maxAge: Number.NaN }), storeCtx),
+    );
+    assert(Exit.isFailure(exit));
+    expect(String(exit.cause)).toMatch(/LifetimeConfigError.*TrustedDeviceConfig\.maxAge/s);
+  });
+
   it("issues a cookie and verifies it successfully", async () => {
     const program = Effect.gen(function* () {
       const service = yield* TrustedDevice.make(testConfig);

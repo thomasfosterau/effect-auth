@@ -22,6 +22,7 @@ import { DEFAULT_SERVER_ONLY_ATTRIBUTES, UserService } from "./User.ts";
 import { timingSafeEqualBytes } from "./TokenHash.ts";
 import { STANDING_ATTRIBUTES } from "./UserStanding.ts";
 import * as Types from "./Types.ts";
+import { lifetimeOrThrow } from "./Lifetime.ts";
 
 /** Cookie-cache configuration (part of `CookieConfig`). */
 export interface SessionCacheConfig {
@@ -83,7 +84,9 @@ export const resolveSessionCache = (
     });
   }
   return {
-    maxAge: config.maxAge ?? 5 * 60 * 1000,
+    maxAge: lifetimeOrThrow("SessionCacheConfig.maxAge", 5 * 60 * 1000, config.maxAge, {
+      allowZero: true,
+    }),
     secret: config.secret,
     version: config.version ?? "",
     encrypt: config.encrypt === true,

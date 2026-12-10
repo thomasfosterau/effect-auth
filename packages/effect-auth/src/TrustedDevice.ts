@@ -36,6 +36,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { Digest, Mac, SecureRandom } from "effect/crypto";
 import { Hex } from "effect/encoding";
 import * as Cipher from "./Cipher.ts";
@@ -47,6 +48,8 @@ import type * as Types from "./Types.ts";
 import { MultiFactorService } from "./multifactor/MultiFactor.ts";
 import { randomBase64UrlToken } from "./RandomToken.ts";
 import { type TrustedDeviceRecord, TrustedDeviceStore } from "./TrustedDeviceStore.ts";
+import { lifetime } from "./Lifetime.ts";
+import { weakSecretProblem } from "./RootSecret.ts";
 
 export { type TrustedDeviceRecord, TrustedDeviceStore } from "./TrustedDeviceStore.ts";
 
@@ -104,9 +107,24 @@ export interface TrustedDeviceConfig {
   /**
    * HMAC-SHA256 signing secret. Keep server-side and rotate periodically.
    * Rotating the secret automatically invalidates all outstanding device tokens.
+   * At least 32 bytes once trimmed, with at least eight distinct characters
+   * (as `AUTH_SECRET`); a weaker one makes the layer build die with
+   * {@link TrustedDeviceConfigError}.
    */
   readonly secret: Redacted.Redacted;
 }
+
+/**
+ * {@link TrustedDeviceService} was built with a `secret` shorter than 32
+ * bytes once trimmed, or with fewer than eight distinct characters. The layer
+ * build dies with it, so the app fails to start.
+ */
+export class TrustedDeviceConfigError extends Schema.TaggedError<
+  TrustedDeviceConfigError,
+  { readonly brand: unique symbol }
+>()("TrustedDeviceConfigError", {
+  message: Schema.String,
+}) {}
 
 /** The cookie value and expiry of a newly trusted device. */
 export interface TrustedDeviceIssueResult {
@@ -214,7 +232,15 @@ export const make = (
   TrustedDeviceStore | SecureRandom.SecureRandom | Mac.Mac | Digest.Digest
 > =>
   Effect.gen(function* () {
-    const maxAge = config.maxAge ?? 30 * 24 * 60 * 60 * 1000;
+    const weak = weakSecretProblem("TrustedDeviceConfig.secret", Redacted.value(config.secret));
+    if (Option.isSome(weak)) {
+      return yield* Effect.die(new TrustedDeviceConfigError({ message: weak.value }));
+    }
+    const maxAge = yield* lifetime(
+      "TrustedDeviceConfig.maxAge",
+      30 * 24 * 60 * 60 * 1000,
+      config.maxAge,
+    );
     const store = yield* TrustedDeviceStore;
     const hashToken = yield* tokenHasher;
     const crypto = yield* SecureRandom.SecureRandom;
@@ -349,7 +375,7 @@ export const gate = (
  *     EmailPasswordService.layer(),
  *     TrustedDeviceWithMultiFactorGateLayer.pipe(
  *       Layer.provide(
- *         TrustedDeviceService.layer({ secret: Redacted.make("example-trusted-device-secret") }).pipe(
+ *         TrustedDeviceService.layer({ secret: Redacted.make("example-trusted-device-secret-0123456789") }).pipe(
  *           Layer.provide(trustedDeviceStore),
  *         ),
  *       ),

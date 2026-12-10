@@ -20,6 +20,7 @@ import { SessionService } from "./SessionService.ts";
 import type { HookError } from "./Hooks.ts";
 import { tokenHasher } from "./TokenHash.ts";
 import { randomBase64UrlToken } from "./RandomToken.ts";
+import { lifetime } from "./Lifetime.ts";
 
 /** Lifecycle status of a device authorization request. */
 export type DeviceAuthorizationStatus = "pending" | "approved" | "denied";
@@ -404,7 +405,11 @@ const make = (
   DeviceAuthorizationStore | SessionService | SecureRandom.SecureRandom | Digest.Digest
 > =>
   Effect.gen(function* () {
-    const expiresIn = config.expiresIn ?? 30 * 60 * 1000;
+    const expiresIn = yield* lifetime(
+      "DeviceAuthorizationConfig.expiresIn",
+      30 * 60 * 1000,
+      config.expiresIn,
+    );
     const interval = config.interval ?? 5;
     const userCodeLength = config.userCodeLength ?? 8;
     const alphabet = config.userCodeAlphabet ?? DEFAULT_ALPHABET;

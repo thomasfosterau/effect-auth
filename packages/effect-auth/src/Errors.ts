@@ -802,6 +802,21 @@ export class SessionConfigError extends Schema.TaggedError<
 }) {}
 
 /**
+ * A service was built with a lifetime option (an `expiresIn`, a `maxAge`, a
+ * TTL) that is not a finite, positive number of milliseconds: `NaN` from an
+ * unset `Number(env)`, for example, would make every token it issues
+ * permanent. The layer build dies with it, naming the option, so the app fails
+ * to start.
+ */
+export class LifetimeConfigError extends Schema.TaggedError<
+  LifetimeConfigError,
+  { readonly brand: unique symbol }
+>()("LifetimeConfigError", {
+  option: Schema.String,
+  message: Schema.String,
+}) {}
+
+/**
  * A rate limit is configured with no `RateLimiter` in `services`, so it could not
  * run. The limits are `Http.make`'s `ipRateLimit` (on unless it is
  * `false`), the dynamic client

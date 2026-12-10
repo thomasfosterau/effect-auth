@@ -22,6 +22,7 @@ import { SessionService } from "./SessionService.ts";
 import type * as Types from "./Types.ts";
 import { UserStore } from "./UserStore.ts";
 import { definedKeys } from "./DefinedKeys.ts";
+import { lifetime } from "./Lifetime.ts";
 
 // ---------------------------------------------------------------------------
 // Store record
@@ -158,7 +159,11 @@ export const make = (
   OneTimeTokenStore | SecureRandom.SecureRandom | Digest.Digest
 > =>
   Effect.gen(function* () {
-    const defaultExpiresIn = config.expiresIn ?? 15 * 60 * 1000;
+    const defaultExpiresIn = yield* lifetime(
+      "OneTimeTokenConfig.expiresIn",
+      15 * 60 * 1000,
+      config.expiresIn,
+    );
     const store = yield* OneTimeTokenStore;
     const hashToken = yield* tokenHasher;
     const crypto = yield* SecureRandom.SecureRandom;
@@ -170,7 +175,11 @@ export const make = (
         (subject: string, options?: OneTimeTokenGenerateOptions) =>
           Effect.gen(function* () {
             const rawToken = yield* generateRawToken();
-            const expiresIn = options?.expiresIn ?? defaultExpiresIn;
+            const expiresIn = yield* lifetime(
+              "OneTimeTokenGenerateOptions.expiresIn",
+              defaultExpiresIn,
+              options?.expiresIn,
+            );
             const now = yield* Clock.currentTimeMillis;
             const record: OneTimeTokenRecord = {
               token: yield* hashToken(rawToken),

@@ -30,6 +30,7 @@ import { ensureUserRemovable, purgeUser, userPurgeStores } from "./UserPurge.ts"
 import { normalizeEmail } from "./Normalize.ts";
 import * as Identifier from "./Identifier.ts";
 import { definedKeys } from "./DefinedKeys.ts";
+import { lifetime } from "./Lifetime.ts";
 
 /** Which flow a pending token belongs to. */
 export type AccountTokenPurpose = "change-email" | "delete-account";
@@ -294,10 +295,22 @@ const make = (
   | Digest.Digest
 > =>
   Effect.gen(function* () {
-    const changeEmailExpiresIn = config.changeEmailExpiresIn ?? 60 * 60 * 1000;
-    const deleteAccountExpiresIn = config.deleteAccountExpiresIn ?? 60 * 60 * 1000;
+    const changeEmailExpiresIn = yield* lifetime(
+      "AccountManagementConfig.changeEmailExpiresIn",
+      60 * 60 * 1000,
+      config.changeEmailExpiresIn,
+    );
+    const deleteAccountExpiresIn = yield* lifetime(
+      "AccountManagementConfig.deleteAccountExpiresIn",
+      60 * 60 * 1000,
+      config.deleteAccountExpiresIn,
+    );
     const revokeSessionsOnEmailChange = config.revokeSessionsOnEmailChange ?? true;
-    const reauthenticationMaxAge = config.reauthenticationMaxAge ?? 5 * 60 * 1000;
+    const reauthenticationMaxAge = yield* lifetime(
+      "AccountManagementConfig.reauthenticationMaxAge",
+      5 * 60 * 1000,
+      config.reauthenticationMaxAge,
+    );
 
     const users = yield* UserServiceStore;
     const identifiers = yield* Identifier.IdentifierStore;

@@ -532,11 +532,13 @@ describe("MultiFactorService", () => {
           const service = yield* MultiFactor.make({
             issuer: "TestApp",
             skipVerificationOnEnable: true,
-            pendingExpiresIn: -1000, // Already expired on creation
+            pendingExpiresIn: 1,
           });
 
           const { secret } = yield* service.enable("user-2fa-6", "correct-password");
           const challenge = yield* service.beginChallenge("user-2fa-6");
+          // Outlive the 1 ms lifetime.
+          yield* Effect.sleep("10 millis");
 
           const code = yield* generateTotp(secret);
           return yield* Effect.result(service.verifyTotp(challenge.token, code));

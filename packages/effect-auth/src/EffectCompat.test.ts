@@ -85,7 +85,7 @@ describe("Effect floor compatibility", () => {
 
   it("reads the trusted-device, multi-factor and OAuth configs from the environment", async () => {
     const env = withEnv({
-      TRUSTED_DEVICE_SECRET: "device-secret",
+      TRUSTED_DEVICE_SECRET: "device-secret-0123456789abcdefghij",
       TWO_FACTOR_ISSUER: "Acme",
       OAUTH_AUTO_LINK_BY_VERIFIED_EMAIL: "false",
       OAUTH_ENCRYPT_TOKENS_SECRET: "token-secret",
@@ -95,7 +95,7 @@ describe("Effect floor compatibility", () => {
         concurrency: 1,
       }).pipe(Effect.provide(env)),
     );
-    expect(Redacted.value(device.secret)).toBe("device-secret");
+    expect(Redacted.value(device.secret)).toBe("device-secret-0123456789abcdefghij");
     expect(device.maxAge).toBe(30 * 24 * 60 * 60 * 1000);
     expect(mfa.issuer).toBe("Acme");
     expect(mfa.encryptSecret).toBeUndefined();
@@ -114,7 +114,7 @@ describe("Effect floor compatibility", () => {
     );
     const env = withEnv({
       JWT_ISSUER: "https://issuer.test",
-      TRUSTED_DEVICE_SECRET: "device-secret",
+      TRUSTED_DEVICE_SECRET: "device-secret-0123456789abcdefghij",
     });
     const built = Layer.mergeAll(JwtService.layerFromEnv, TrustedDeviceService.layerFromEnv).pipe(
       Layer.provide(stores),

@@ -205,3 +205,47 @@ describe("pbkdf2 stored iteration limit", () => {
     },
   );
 });
+
+const withLengths = (saltBytes: number, keyBytes: number) =>
+  `pbkdf2-sha256$1000$${"00".repeat(saltBytes)}$${"00".repeat(keyBytes)}`;
+
+describe("pbkdf2 stored salt and digest lengths", () => {
+  it.each([
+    ["a 1-byte digest, which random passwords match", 1, 16],
+    ["a 15-byte digest", 15, 16],
+    ["a 65-byte digest, a third pass of the KDF", 65, 16],
+    ["a 640-byte digest, 20 passes of the KDF", 640, 16],
+    ["a 7-byte salt", 32, 7],
+    ["a 65-byte salt", 32, 65],
+  ])("refuses %s as a HashingError before running the KDF", async (_label, keyBytes, saltBytes) => {
+    const hash = withLengths(saltBytes, keyBytes);
+    const result = await Effect.runPromise(Effect.result(pbkdf2Hasher().verify("pw", hash)));
+    assert(Result.isFailure(result));
+    expect(result.failure._tag).toBe("HashingError");
+    expect(derive).not.toHaveBeenCalled();
+    expect(pbkdf2Hasher().needsRehash?.(hash)).toBe(true);
+  });
+
+  it("refuses a stored hash longer than 512 characters before parsing it", async () => {
+    const hash = `pbkdf2-sha256$1000$${SALT}$${KEY}${"0".repeat(512)}`;
+    const result = await Effect.runPromise(Effect.result(pbkdf2Hasher().verify("pw", hash)));
+    assert(Result.isFailure(result));
+    expect(result.failure._tag).toBe("HashingError");
+    expect(derive).not.toHaveBeenCalled();
+    expect(pbkdf2Hasher().needsRehash?.(hash)).toBe(true);
+  });
+
+  it.each([
+    [16, 8],
+    [64, 64],
+  ])("verifies a %i-byte digest with a %i-byte salt", async (keyBytes, saltBytes) => {
+    const hash = withLengths(saltBytes, keyBytes);
+    expect(await Effect.runPromise(pbkdf2Hasher().verify("pw", hash))).toBe(true);
+    expect(derive.mock.calls[0]?.[2].length).toBe(keyBytes);
+  });
+
+  it("a substituted KDF that answers an empty key verifies nothing", async () => {
+    derive.mockImplementation(() => Effect.succeed(new Uint8Array(0)));
+    expect(await Effect.runPromise(pbkdf2Hasher().verify("pw", stored("1000")))).toBe(false);
+  });
+});

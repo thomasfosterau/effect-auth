@@ -25,6 +25,7 @@ import { TrustedDeviceService } from "../TrustedDevice.ts";
 import * as TrustedDevice from "../TrustedDevice.ts";
 import type * as Types from "../Types.ts";
 import { randomBase64UrlToken } from "../RandomToken.ts";
+import { lifetime } from "../Lifetime.ts";
 
 // ---------------------------------------------------------------------------
 // Error
@@ -199,7 +200,11 @@ export const make = (
 > =>
   Effect.gen(function* () {
     const otpLength = config.otpLength ?? 6;
-    const expiresIn = config.expiresIn ?? 5 * 60 * 1000;
+    const expiresIn = yield* lifetime(
+      "OtpSecondFactorConfig.expiresIn",
+      5 * 60 * 1000,
+      config.expiresIn,
+    );
     const maxAttempts = config.maxAttempts ?? 3;
 
     const digestToken = yield* tokenHasher;
@@ -439,7 +444,7 @@ export const OtpSecondFactorGateLayer: Layer.Layer<
  *     EmailPasswordService.layer(),
  *     TrustedDeviceWithOtpSecondFactorGateLayer.pipe(
  *       Layer.provide(
- *         TrustedDeviceService.layer({ secret: Redacted.make("example-trusted-device-secret") }).pipe(
+ *         TrustedDeviceService.layer({ secret: Redacted.make("example-trusted-device-secret-0123456789") }).pipe(
  *           Layer.provide(trustedDeviceStore),
  *         ),
  *       ),

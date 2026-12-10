@@ -35,6 +35,7 @@ import { UserStore } from "./UserStore.ts";
 import { constantTimeHashEqual, tokenHasher } from "./TokenHash.ts";
 import type * as Types from "./Types.ts";
 import { normalizeDomain, normalizeEmail } from "./Normalize.ts";
+import { lifetime } from "./Lifetime.ts";
 
 /**
  * Organization error
@@ -1580,7 +1581,11 @@ export const make = (
     const membershipLimit = config.membershipLimit ?? 100;
     const pendingInvitationLimit = config.pendingInvitationLimit ?? 100;
     const invitationResendCooldown = config.invitationResendCooldown ?? 60 * 1000;
-    const invitationExpiresIn = config.invitationExpiresIn ?? 48 * 60 * 60 * 1000; // 48 hours
+    const invitationExpiresIn = yield* lifetime(
+      "OrganizationConfig.invitationExpiresIn",
+      48 * 60 * 60 * 1000,
+      config.invitationExpiresIn,
+    );
     const creatorRole = yield* OrganizationOwnerRole;
     if (config.creatorRole !== undefined && config.creatorRole !== creatorRole) {
       return yield* Effect.die(
