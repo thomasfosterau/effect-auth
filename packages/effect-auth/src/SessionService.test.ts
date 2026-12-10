@@ -121,7 +121,8 @@ describe("SessionService", () => {
 
     // The record carries the stored id; the token travels beside it.
     expect(session.id).toBe(sha256Hex(token));
-    expect(token).toMatch(/^[0-9a-f]{40}$/);
+    // 32 random bytes, base64url without padding.
+    expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(session.userId).toBe("user1");
     expect(session.expiresAt).toBeInstanceOf(Date);
     expect(session.attributes.ip).toBe("127.0.0.1");
