@@ -11,7 +11,10 @@ import { makeIdentifier, memoryIdentifierStore } from "./Identifier.ts";
 import { MultiFactorStore, type MultiFactorRecord } from "./multifactor/MultiFactor.ts";
 import { CredentialStore, type WebAuthnCredential } from "./multifactor/WebAuthn.ts";
 import type { OAuthAccount } from "./oauth/OAuthAccount.ts";
+import { DeviceAuthorizationStore } from "./DeviceAuthorization.ts";
+import { EmailVerificationStore } from "./email/EmailVerification.ts";
 import {
+  OidcCodeStore,
   type OidcConsent,
   OidcConsentStore,
   type OidcToken,
@@ -19,9 +22,11 @@ import {
 } from "./OidcProvider.ts";
 import {
   memoryApiKeyStore,
+  memoryDeviceAuthorizationStore,
   memoryEmailPasswordStore,
   memoryMultiFactorStore,
   memoryOAuthAccountStore,
+  memoryOidcCodeStore,
   memoryOidcConsentStore,
   memoryOidcTokenStore,
   memoryTrustedDeviceStore,
@@ -404,7 +409,72 @@ describe("proveAddress: the first proof removes the earlier holder's phone and O
   });
 });
 
+/** A per-user store that records whom it deleted for. */
+const recorder = () => {
+  const deleted: Array<string> = [];
+  return {
+    deleted,
+    store: { deleteByUserId: (userId: string) => Effect.sync(() => void deleted.push(userId)) },
+  };
+};
+
+describe("proveAddress: the first proof removes the earlier holder's pending grants", () => {
+  it.each([
+    ["an approved device grant not yet polled", "deviceGrants"],
+    ["an OIDC authorization code not yet exchanged", "oidcCodes"],
+    ["a one-time token that would redeem for a session", "oneTimeTokens"],
+    ["a pending email-change or deletion token", "accountTokens"],
+    ["a password-reset token", "passwordResets"],
+  ] as const)("removes %s", (_, kind) => {
+    const f = fixture(false);
+    const grants = recorder();
+    f.prove({ ...f.base, [kind]: grants.store });
+    expect(grants.deleted).toEqual([SQUATTER]);
+  });
+
+  it("removes none of them from an account whose address is already verified", () => {
+    const f = fixture(true);
+    const grants = recorder();
+    f.prove({
+      ...f.base,
+      deviceGrants: grants.store,
+      oidcCodes: grants.store,
+      oneTimeTokens: grants.store,
+      accountTokens: grants.store,
+      passwordResets: grants.store,
+    });
+    expect(grants.deleted).toEqual([]);
+  });
+});
+
 describe("firstProofServices", () => {
+  it("resolves the pending-grant stores too, and never the email verifications sent to the prover", () => {
+    const f = fixture(false);
+    const devices = memoryDeviceAuthorizationStore();
+    const codes = memoryOidcCodeStore();
+    const resolved = Effect.runSync(
+      firstProofServices(f.base).pipe(
+        Effect.provide(
+          Context.merge(
+            Context.make(DeviceAuthorizationStore, devices),
+            Context.merge(
+              Context.make(OidcCodeStore, codes),
+              Context.make(EmailVerificationStore, {
+                create: Effect.succeed,
+                get: () => Effect.succeedNone,
+                consume: () => Effect.succeedNone,
+                delete: () => Effect.void,
+                deleteByUserId: () => Effect.void,
+                getLatestByUserId: () => Effect.succeedNone,
+              }),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(resolved).toEqual({ ...f.base, deviceGrants: devices, oidcCodes: codes });
+  });
+
   it("adds each credential store the context provides to the caller's services, and leaves the rest undefined", () => {
     const f = fixture(false);
     const resolved = Effect.runSync(

@@ -31,37 +31,15 @@ import { normalizeEmail } from "./Normalize.ts";
 import * as Identifier from "./Identifier.ts";
 import { definedKeys } from "./DefinedKeys.ts";
 import { lifetime } from "./Lifetime.ts";
+import { evictionStores, revokePendingGrants } from "./Eviction.ts";
 
-/** Which flow a pending token belongs to. */
-export type AccountTokenPurpose = "change-email" | "delete-account";
+import { AccountManagementStore } from "./AccountManagementStore.ts";
 
-/**
- * A pending, single-use account-management token. `newEmail` is only present
- * for `change-email` tokens.
- */
-export interface AccountToken {
-  /** The token's SHA-256 digest, the store key; the raw token is only emailed. */
-  readonly token: string;
-  readonly userId: string;
-  readonly purpose: AccountTokenPurpose;
-  readonly newEmail?: string;
-  readonly createdAt: number;
-  readonly expiresAt: number;
-}
-
-/**
- * Persistence for pending account-management tokens. Implement over your
- * database; keys are the opaque token strings.
- */
-export class AccountManagementStore extends Context.Service<
+export {
+  type AccountToken,
+  type AccountTokenPurpose,
   AccountManagementStore,
-  {
-    readonly create: (token: AccountToken) => Effect.Effect<AccountToken, Errors.AuthError>;
-    readonly get: (token: string) => Effect.Effect<Option.Option<AccountToken>, Errors.AuthError>;
-    readonly delete: (token: string) => Effect.Effect<void, Errors.AuthError>;
-    readonly deleteByUserId: (userId: string) => Effect.Effect<void, Errors.AuthError>;
-  }
->()("@effect-auth/AccountManagementStore") {}
+} from "./AccountManagementStore.ts";
 
 /** Raised when a confirm token is missing, expired, or of the wrong purpose. */
 export class AccountTokenError extends Schema.TaggedError<
@@ -224,6 +202,11 @@ export class AccountManagementService extends Context.Service<
      * whose claim finds the address already theirs converges the same way.
      * Either way the new address ends verified.
      *
+     * A confirmed change revokes the user's trusted devices and every pending
+     * grant (reset links, other email-change and deletion tokens, unexchanged
+     * OIDC codes, device grants, one-time tokens), so nothing minted for the
+     * previous address outlives it.
+     *
      * Every identifier store supports it, including one that holds a single
      * email per user (the single-table store in
      * `@thomasfosterau/effect-auth-drizzle`), whose `replace` rewrites that
@@ -323,6 +306,7 @@ const make = (
     const users = yield* UserServiceStore;
     const identifiers = yield* Identifier.IdentifierStore;
     const store = hashedAccountTokens(yield* AccountManagementStore, yield* tokenHasher);
+    const eviction = yield* evictionStores;
     const sessions = yield* SessionService;
     const crypto = yield* SecureRandom.SecureRandom;
     // Optional, so an app that wires no plugins needs no `Hooks` layer.
@@ -336,7 +320,6 @@ const make = (
       : undefined;
     const purgeServices = {
       ...(yield* userPurgeStores),
-      accountTokens: store,
       identifiers: Option.some(identifiers),
       revokeSessions: sessions.invalidateUserSessions,
       deleteUser: users.delete,
@@ -582,6 +565,13 @@ const make = (
 
         // Single-use.
         yield* store.delete(token);
+        // A link, code or trusted device minted for the previous address of
+        // record (a reset link, another change or a deletion token, a device
+        // grant) must not outlive the change.
+        yield* revokePendingGrants(eviction, user.id);
+        if (eviction.trustedDevices !== undefined) {
+          yield* eviction.trustedDevices.deleteByUserId(user.id);
+        }
 
         if (revokeSessionsOnEmailChange) {
           yield* sessions.invalidateUserSessions(user.id);
@@ -725,7 +715,6 @@ export const accountDeletionLayer: Layer.Layer<
     const sessions = yield* SessionService;
     const purgeServices = definedKeys({
       ...(yield* userPurgeStores),
-      accountTokens: Option.getOrUndefined(yield* Effect.serviceOption(AccountManagementStore)),
       identifiers: Option.some(yield* Identifier.IdentifierStore),
       revokeSessions: sessions.invalidateUserSessions,
       deleteUser: users.delete,

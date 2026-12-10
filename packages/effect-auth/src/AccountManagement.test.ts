@@ -273,6 +273,24 @@ describe("AccountManagement — change email", () => {
     ]);
   });
 
+  it("a confirmed change ends every other pending change and deletion token", async () => {
+    const h = makeHarness();
+    // An earlier holder's change to an address they control, then the owner's own.
+    const { token: earlier } = await run(h, (svc) =>
+      svc.requestEmailChange("user-1", "squatter@evil.test", signedIn("user-1")),
+    );
+    await run(h, (svc) => svc.requestAccountDeletion("user-1"));
+    const { token } = await run(h, (svc) =>
+      svc.requestEmailChange("user-1", "alice-owner@example.com", signedIn("user-1")),
+    );
+
+    await run(h, (svc) => svc.confirmEmailChange(token, "user-1"));
+
+    expect(MutableHashMap.size(h.tokens)).toBe(0);
+    const err = await run(h, (svc) => Effect.flip(svc.confirmEmailChange(earlier, "user-1")));
+    expect(err).toBeInstanceOf(AccountTokenError);
+  });
+
   it("rejects a target email already in use by another account", async () => {
     const h = makeHarness();
     const err = await run(h, (svc) =>
