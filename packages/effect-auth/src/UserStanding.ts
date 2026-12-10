@@ -6,6 +6,7 @@
  *
  * @module user-standing
  */
+import * as Arr from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as P from "effect/Predicate";
@@ -30,16 +31,17 @@ export const STANDING_ATTRIBUTES: ReadonlyArray<string> = [
  * `User.attributes` key set to `true` on a user who may only authenticate
  * with a phishing-resistant method (ISM-2011): `SessionService.createSession`
  * refuses them an interactive session whose proof names no
- * {@link PHISHING_RESISTANT_METHOD}, and `ReauthenticationService` refuses
+ * one of the {@link PHISHING_RESISTANT_METHODS}, and `ReauthenticationService` refuses
  * them any other step-up. `AdminService.setPhishingResistantOnly` writes it.
  */
 export const PHISHING_RESISTANT_ONLY_ATTRIBUTE = "phishingResistantOnly";
 
 /**
- * The proof method a {@link PHISHING_RESISTANT_ONLY_ATTRIBUTE} user may sign
- * in or step up with: a passkey, whose signature is bound to the origin.
+ * The proof methods a {@link PHISHING_RESISTANT_ONLY_ATTRIBUTE} user may sign
+ * in or step up with: a passkey, whose signature is bound to the origin, and a
+ * smartcard certificate, whose key signs the TLS handshake with this server.
  */
-const PHISHING_RESISTANT_METHOD = "passkey";
+const PHISHING_RESISTANT_METHODS: ReadonlyArray<string> = ["passkey", "client-certificate"];
 
 /**
  * `User.attributes` key holding the instant (epoch milliseconds) by which an
@@ -56,18 +58,19 @@ const isPhishingResistantOnly = (user: Types.User): boolean =>
 /**
  * Succeed when `user` may authenticate with a proof naming `methods`: always,
  * unless {@link isPhishingResistantOnly}, when one of `methods` must be
- * {@link PHISHING_RESISTANT_METHOD}. Otherwise fail with
+ * one of the {@link PHISHING_RESISTANT_METHODS}. Otherwise fail with
  * `PhishingResistantRequiredError`.
  */
 export const requirePermittedMethods = (
   user: Types.User,
   methods: ReadonlyArray<string>,
 ): Effect.Effect<void, Errors.PhishingResistantRequiredError> =>
-  !isPhishingResistantOnly(user) || methods.some((method) => method === PHISHING_RESISTANT_METHOD)
+  !isPhishingResistantOnly(user) ||
+  methods.some((method) => Arr.contains(PHISHING_RESISTANT_METHODS, method))
     ? Effect.void
     : Effect.fail(
         new Errors.PhishingResistantRequiredError({
-          message: "This account must sign in with a passkey",
+          message: "This account must sign in with a passkey or smartcard",
         }),
       );
 

@@ -13,6 +13,7 @@ import { testRootSecretLayer } from "../../testing/RootSecret.ts";
 import {
   memoryApiKeyStore,
   memoryChallengeStore,
+  memoryClientCertificateStore,
   memoryCredentialStore,
   memoryDeviceAuthorizationStore,
   memoryPhoneOtpStore,
@@ -127,6 +128,16 @@ export interface ServerFixtureOptions {
     Auth.MultiFactor.WebAuthnConfig,
     "relyingPartyId" | "relyingPartyName" | "expectedOrigin"
   >;
+  /**
+   * Mount smartcard sign-in: `ClientCertificateVerifier` with `verifier` and
+   * `ClientCertificateSignInService` with `signIn`, over an in-memory binding
+   * store (`clientCertificateBindings`). A request carries the certificate in
+   * the header `verifier.forwarded` names, as the proxy would forward it.
+   */
+  readonly clientCertificates?: {
+    readonly verifier: Auth.ClientCertificate.ClientCertificateConfig;
+    readonly signIn?: Auth.ClientCertificate.ClientCertificateSignInConfig;
+  };
 }
 
 /** The replay store `sessionDpop` and `deviceBoundSessions` need, when the fixture is asked for either. */
@@ -144,6 +155,34 @@ const keyBindingOptions = (options: ServerFixtureOptions) => ({
     deviceBoundSessions: options.deviceBoundSessions,
   }),
 });
+
+/** The smartcard sign-in service over `core`, when `options.clientCertificates` asks for it. */
+const clientCertificateServices = <ROut, E, RIn>(
+  options: ServerFixtureOptions,
+  core: Layer.Layer<ROut, E, RIn>,
+  bindings: MutableHashMap.MutableHashMap<
+    string,
+    Auth.ClientCertificateStore.ClientCertificateBinding
+  >,
+) =>
+  options.clientCertificates === undefined
+    ? Layer.empty
+    : Layer.provideMerge(
+        Auth.ClientCertificate.ClientCertificateSignInService.layer(
+          options.clientCertificates.signIn,
+        ),
+        Layer.mergeAll(
+          core,
+          Layer.orDie(
+            Auth.ClientCertificate.ClientCertificateVerifier.layer(
+              options.clientCertificates.verifier,
+            ),
+          ),
+          Layer.succeed(Auth.ClientCertificateStore.ClientCertificateStore)(
+            memoryClientCertificateStore(bindings),
+          ),
+        ),
+      ).pipe(Layer.provide(Auth.PlatformCrypto.layer));
 
 /**
  * The origin the fixture's passkeys belong to: give it to
@@ -615,6 +654,16 @@ export const makeServerFixture = (options: ServerFixtureOptions = {}) => {
     Layer.merge(core, webAuthnLayer),
   );
 
+  const clientCertificateBindings = MutableHashMap.empty<
+    string,
+    Auth.ClientCertificateStore.ClientCertificateBinding
+  >();
+  const clientCertificateLayer = clientCertificateServices(
+    options,
+    core,
+    clientCertificateBindings,
+  );
+
   // The same store carries the per-recipient send caps.
   const services: Layer.Layer<Http.AuthServices> = Layer.mergeAll(
     core,
@@ -622,6 +671,7 @@ export const makeServerFixture = (options: ServerFixtureOptions = {}) => {
     options.organization === true ? organizationLayer : Layer.empty,
     options.apiKeys === true ? apiKeyLayer : Layer.empty,
     options.passkeys === undefined || options.passkeys === false ? Layer.empty : passkeyLayer,
+    clientCertificateLayer,
     options.layer ?? Layer.empty,
     keyBindingLayer(options),
     options.deviceBoundSessions === undefined
@@ -671,6 +721,8 @@ export const makeServerFixture = (options: ServerFixtureOptions = {}) => {
     apiKeyRecords,
     /** The passkeys `passkeys` stores, by id. */
     passkeyCredentials,
+    /** The smartcard bindings `clientCertificates` stores, by id. */
+    clientCertificateBindings,
     identifierRecords,
     registerUsername,
     /** Change-email verifications the server "sent" (newest last). */

@@ -82,6 +82,10 @@ import { RateLimitStore, type TokenBucketConfig } from "../RateLimit.ts";
 import { type SessionLimit, SessionStore } from "../SessionStore.ts";
 import { type TrustedDeviceRecord, TrustedDeviceStore } from "../TrustedDevice.ts";
 import { AccountActivityStore, type IdleAccount } from "../AccountActivityStore.ts";
+import {
+  type ClientCertificateBinding,
+  ClientCertificateStore,
+} from "../ClientCertificateStore.ts";
 import type * as Types from "../Types.ts";
 import { UserServiceStore } from "../User.ts";
 import { UserStore } from "../UserStore.ts";
@@ -3456,6 +3460,30 @@ export const trustedDeviceStoreConformance = <E = never, R = never>(
     }),
     write: (store, record) => store.upsert(record),
     read: (store, record) => store.getByTokenHash(record.tokenHash),
+    purge: (store, userId) => store.deleteByUserId(userId),
+  });
+
+/**
+ * The `ClientCertificateStore` per-user delete: `deleteByUserId` removes
+ * every smartcard binding of that user, and only theirs.
+ *
+ * @since 0.13.0
+ * @category suites
+ */
+export const clientCertificateStoreConformance = <E = never, R = never>(
+  options?: ConformanceOptions<E, R>,
+): ConformanceSuite<E, R | ClientCertificateStore> =>
+  perUserDeleteSuite("ClientCertificateStore", options, ClientCertificateStore, {
+    records: "certificate bindings",
+    make: (userId): ClientCertificateBinding => ({
+      id: uuid(),
+      userId,
+      kind: "fingerprint",
+      value: digest(),
+      createdAt: at(),
+    }),
+    write: (store, record) => store.create(record),
+    read: (store, record) => store.findByValue(record.kind, record.value),
     purge: (store, userId) => store.deleteByUserId(userId),
   });
 

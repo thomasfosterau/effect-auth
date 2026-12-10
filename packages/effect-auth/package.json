@@ -81,6 +81,14 @@
       "types": "./dist/Cipher.d.ts",
       "import": "./dist/Cipher.js"
     },
+    "./ClientCertificate": {
+      "types": "./dist/ClientCertificate.d.ts",
+      "import": "./dist/ClientCertificate.js"
+    },
+    "./ClientCertificateStore": {
+      "types": "./dist/ClientCertificateStore.d.ts",
+      "import": "./dist/ClientCertificateStore.js"
+    },
     "./ClientContext": {
       "types": "./dist/ClientContext.d.ts",
       "import": "./dist/ClientContext.js"

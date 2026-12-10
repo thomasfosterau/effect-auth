@@ -74,6 +74,7 @@ export {
   phoneOtpStoreConformance,
   sessionStoreConformance,
   trustedDeviceStoreConformance,
+  clientCertificateStoreConformance,
   userServiceStoreConformance,
   userStoreConformance,
 } from "./StoreConformance.ts";
@@ -82,6 +83,7 @@ export {
   type MemoryUserTable,
   layer as memoryStores,
   memoryAccountActivityStore,
+  memoryClientCertificateStore,
   memoryAccountManagementStore,
   memoryApiKeyStore,
   memoryAuditStore,
