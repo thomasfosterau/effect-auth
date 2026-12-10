@@ -12,10 +12,12 @@ import type * as Types from "./Types.ts";
 import {
   AUTHENTICATION_METHODS_ATTRIBUTE,
   CREDENTIAL_CLASS_ATTRIBUTE,
+  DPOP_JKT_ATTRIBUTE,
   IMPERSONATED_BY_ATTRIBUTE,
   IMPERSONATOR_SESSION_ATTRIBUTE,
   SESSION_ISSUANCE_ATTRIBUTES,
 } from "./Types.ts";
+import { PresentedDpopKey, requirePresentedKey } from "./SessionBinding.ts";
 import * as Errors from "./Errors.ts";
 import { Hooks, type HookError } from "./Hooks.ts";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
@@ -130,7 +132,12 @@ export const make = (
               attributes: rawAttributes,
             });
 
-            const attributes = args.attributes ?? {};
+            // A request that proved a DPoP key binds what it is issued to it.
+            const presentedKey = yield* PresentedDpopKey;
+            const attributes = Option.match(presentedKey, {
+              onNone: () => args.attributes ?? {},
+              onSome: (key) => ({ ...args.attributes, [DPOP_JKT_ATTRIBUTE]: key.thumbprint }),
+            });
             // A banned or SCIM-deactivated user gets no session, whichever
             // sign-in method asked for it; a phishing-resistant-only user
             // gets one only from a proof that resists phishing.
@@ -195,6 +202,8 @@ export const make = (
             });
           }
           const session = foundSession.value;
+          // A DPoP-bound session answers only a proof by its key.
+          yield* requirePresentedKey(session);
 
           // Check if session is expired
           const nowUtc = yield* DateTime.now;

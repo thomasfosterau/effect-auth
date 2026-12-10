@@ -15,6 +15,7 @@ import { KeyValueStore } from "effect/persistence";
 import * as ApiKey from "../ApiKey.ts";
 import { DeviceAuthorizationStore } from "../DeviceAuthorization.ts";
 import { AuditStore } from "../AuditLog.ts";
+import { DualAuthorizationStore } from "../DualAuthorization.ts";
 import * as Errors from "../Errors.ts";
 import { type Identifier, IdentifierStore } from "../Identifier.ts";
 import { IdentifierStoreKV } from "../KeyValueStores.ts";
@@ -85,6 +86,9 @@ register(Testing.auditStoreConformance(), () =>
 );
 register(Testing.deviceAuthorizationStoreConformance(), () =>
   Layer.succeed(DeviceAuthorizationStore, Testing.memoryDeviceAuthorizationStore()),
+);
+register(Testing.dualAuthorizationStoreConformance(), () =>
+  Layer.succeed(DualAuthorizationStore, Testing.memoryDualAuthorizationStore()),
 );
 register(Testing.identifierStoreConformance(), () =>
   IdentifierStoreKV.pipe(Layer.provide(KeyValueStore.layerMemory)),

@@ -105,6 +105,10 @@
       "types": "./dist/DeviceAuthorization.d.ts",
       "import": "./dist/DeviceAuthorization.js"
     },
+    "./DualAuthorization": {
+      "types": "./dist/DualAuthorization.d.ts",
+      "import": "./dist/DualAuthorization.js"
+    },
     "./Email": {
       "types": "./dist/email/index.d.ts",
       "import": "./dist/email/index.js"
@@ -284,6 +288,10 @@
     "./Scim": {
       "types": "./dist/Scim.d.ts",
       "import": "./dist/Scim.js"
+    },
+    "./SessionBinding": {
+      "types": "./dist/SessionBinding.d.ts",
+      "import": "./dist/SessionBinding.js"
     },
     "./SessionContext": {
       "types": "./dist/SessionContext.d.ts",

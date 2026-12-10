@@ -17,6 +17,7 @@
     "src/testing/Rfc7515.ts",
     "src/testing/Sha256.ts",
     "src/testing/TestCrypto.ts",
+    "src/testing/TestDpop.ts",
     "src/testing/WireFormat.ts",
     "src/sql/testing"
   ]

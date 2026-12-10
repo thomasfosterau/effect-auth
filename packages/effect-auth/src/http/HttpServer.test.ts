@@ -115,6 +115,7 @@ import {
   EmailVerificationError,
   RateLimiterConfigError,
   ServicesBuildPendingError,
+  SessionConfigError,
   SignUpAttributesConfigError,
 } from "../Errors.ts";
 import { IPRateLimitPlugin } from "../plugins/IPRateLimit.ts";
@@ -5187,6 +5188,16 @@ describe("Http.make refuses to start without the IP limit's dependencies", () =>
   it("throws ClientAddressConfigError when given neither a client address source nor ipRateLimit: false", () => {
     expect(() => HttpServer.make({ services: limiter() })).toThrow(ClientAddressConfigError);
     expect(() => HttpServer.make({ services: limiter() })).toThrow(/ipRateLimit: false/);
+  });
+
+  it("throws SessionConfigError for sessionDpop with no OidcJwtReplayStore", () => {
+    const services = makeFixture().services;
+    expect(() => HttpServer.make({ services, ipRateLimit: false, sessionDpop: true })).toThrow(
+      SessionConfigError,
+    );
+    expect(() =>
+      HttpServer.make({ services, ipRateLimit: false, sessionDpop: false }),
+    ).not.toThrow();
   });
 
   it("throws RateLimiterConfigError when given no RateLimiter and no ipRateLimit: false", () => {
