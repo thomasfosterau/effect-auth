@@ -137,6 +137,7 @@ import {
 import {
   type RegisterProviderInput,
   type RegisterSamlProviderInput,
+  samlCertificateWarnings,
   SsoService,
   type SsoError,
   type SsoProvider,
@@ -826,9 +827,13 @@ const samlConnection = <Algorithm extends string>(p: {
  * the `protocol` union at a time. Neither arm carries a secret: the OIDC arm
  * drops `clientSecret`, and both drop the registrar's `userId`.
  */
-const ssoProviderAttributes = (p: SsoProvider): R.SsoProvider["attributes"] =>
+const ssoProviderAttributes = (p: SsoProvider, now: number): R.SsoProvider["attributes"] =>
   p.protocol === "saml"
-    ? { ...samlConnection(p), createdAt: p.createdAt }
+    ? {
+        ...samlConnection(p),
+        certificateWarnings: samlCertificateWarnings(p, now),
+        createdAt: p.createdAt,
+      }
     : {
         issuer: p.issuer,
         domain: p.domain,
@@ -844,10 +849,10 @@ const ssoProviderAttributes = (p: SsoProvider): R.SsoProvider["attributes"] =>
       };
 
 /** The `sso-providers` resource of a connection, its `organizationId` as a relationship. */
-const ssoProviderResource = (provider: SsoProvider): R.SsoProvider =>
+const ssoProviderResource = (provider: SsoProvider, now: number): R.SsoProvider =>
   R.SsoProvider.make({
     id: provider.id,
-    attributes: ssoProviderAttributes(provider),
+    attributes: ssoProviderAttributes(provider, now),
     relationships: {
       organization: {
         data:
@@ -4410,7 +4415,7 @@ export const ssoProvidersGroupLayer = (
                     oidcRegistration(attributes, organizationId),
                   ),
                 );
-          return Handlers.data(ssoProviderResource(provider));
+          return Handlers.data(ssoProviderResource(provider, yield* Clock.currentTimeMillis));
         }).pipe(JsonApiErrors.mapHttpErrors),
       )
       .handle("update", ({ params, payload, request }) =>
@@ -4424,7 +4429,7 @@ export const ssoProvidersGroupLayer = (
               ...(idpCertificates !== undefined && { idpCertificates }),
             }),
           );
-          return Handlers.data(ssoProviderResource(provider));
+          return Handlers.data(ssoProviderResource(provider, yield* Clock.currentTimeMillis));
         }).pipe(JsonApiErrors.mapHttpErrors),
       )
       .handle("delete", ({ params, request }) =>

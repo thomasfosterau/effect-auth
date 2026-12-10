@@ -333,7 +333,10 @@ describe("the JSON:API resources", () => {
 
   it("sso-providers carry both SsoProvider arms but the secret, organizationId as a relationship", () => {
     expect(
-      storeFacingKeys(Resources.SsoProvider, { foreignKeys: { organization: "organizationId" } }),
+      storeFacingKeys(Resources.SsoProvider, {
+        derived: ["certificateWarnings"],
+        foreignKeys: { organization: "organizationId" },
+      }),
     ).toStrictEqual(carried(ssoProviderKeys));
   });
 

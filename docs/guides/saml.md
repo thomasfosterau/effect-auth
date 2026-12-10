@@ -131,6 +131,26 @@ rejection, not a warning:
 `src/saml/Verifier.test.ts` reproduces the corresponding attack shapes against
 hand-built, signed XML fixtures.
 
+## Pinned certificates
+
+`registerSamlProvider` and `updateProvider` judge each `idpCertificates` entry
+(a PEM `CERTIFICATE` or `PUBLIC KEY`, or a certificate's bare base64) when it is
+pinned, following the
+[OWASP SAML cheat sheet](https://cheatsheetseries.owasp.org/cheatsheets/SAML_Security_Cheat_Sheet.html):
+
+- **Refused:** an entry that does not parse, an RSA key under 2048 bits, and a
+  CA certificate (`basicConstraints CA:TRUE`). Pin the IdP's own signing
+  certificate, not the CA that issued it.
+- **Warned:** a certificate whose `keyUsage` leaves out `digitalSignature`,
+  and one past its `notAfter` or within 30 days of it. Each is logged when the
+  connection is registered or rotated, and `Sso.samlCertificateWarnings`
+  (the `certificateWarnings` attribute of an `sso-providers` answer) lists them.
+
+Warnings never stop a sign-in: a pinned key is trusted as pinned, so an IdP
+whose self-signed certificate has expired keeps working. Rotate before
+`notAfter` by pinning the new certificate beside the old one, then dropping the
+old one once the IdP has switched.
+
 ## Encrypted assertions
 
 Not supported in this version. Configure the IdP for **signed, unencrypted**
