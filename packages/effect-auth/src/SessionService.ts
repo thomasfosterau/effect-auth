@@ -14,6 +14,7 @@ import {
   SESSION_ISSUANCE_ATTRIBUTES,
 } from "./Types.ts";
 import { PresentedDpopKey, requirePresentedKey } from "./SessionBinding.ts";
+import { requireBoundCookie } from "./DeviceBoundSession.ts";
 import * as Errors from "./Errors.ts";
 import { Hooks, type HookError } from "./Hooks.ts";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
@@ -170,6 +171,8 @@ export const make = (
           const session = foundSession.value;
           // A DPoP-bound session answers only a proof by its key.
           yield* requirePresentedKey(session);
+          // A device-bound session answers only beside its current bound cookie.
+          yield* requireBoundCookie(session);
 
           // Check if session is expired
           const nowUtc = yield* DateTime.now;

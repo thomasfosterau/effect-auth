@@ -198,15 +198,18 @@ const holdsGateAttribute = (user: Types.User, gate: HashSet.HashSet<string>): bo
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const decodePayloadJson = Schema.decodeUnknownOption(Schema.fromJsonString(SerializedPayload));
 
-const isDpopBound = (session: Types.Session): boolean =>
-  session.attributes[Types.DPOP_JKT_ATTRIBUTE] !== undefined;
+/** A session bound to a client key (DPoP or a device-bound session), which every request must prove. */
+const isKeyBound = (session: Types.Session): boolean =>
+  session.attributes[Types.DPOP_JKT_ATTRIBUTE] !== undefined ||
+  session.attributes[Types.DEVICE_BOUND_KEY_ATTRIBUTE] !== undefined;
 
 /**
  * Serialize + sign a `SessionWithUser` into the cache cookie value. Returns
  * `undefined`, and nothing should be cached, when the user holds one of the
  * `gateAttributes` (default {@link DEFAULT_SERVER_ONLY_ATTRIBUTES} and the
- * standing keys), or the session is bound to a DPoP key
- * (`Types.DPOP_JKT_ATTRIBUTE`), which every request must prove.
+ * standing keys), or the session is bound to a client key
+ * (`Types.DPOP_JKT_ATTRIBUTE`, `Types.DEVICE_BOUND_KEY_ATTRIBUTE`), which
+ * every request must prove.
  * `primarySessionId` is the primary session's stored id (the digest of its
  * token), as {@link decodeSessionCacheCookie} is given it.
  */
@@ -220,7 +223,7 @@ export const encodeSessionCacheCookie = (
   Effect.gen(function* () {
     const s = value.session;
     const u = value.user;
-    if (holdsGateAttribute(u, gateAttributes) || isDpopBound(s)) return undefined;
+    if (holdsGateAttribute(u, gateAttributes) || isKeyBound(s)) return undefined;
     const payload = {
       v: PAYLOAD_VERSION,
       e: cache.version,
@@ -250,7 +253,7 @@ export const encodeSessionCacheCookie = (
  * Verify + parse a cache cookie. Answers `None` (falling back to store
  * validation) on a bad signature, a version, epoch or expiry mismatch, an
  * encryption setting the cookie was not issued under, an expired underlying
- * session, a DPoP-bound session, a `sid` that doesn't match `primarySessionId`, or a user holding
+ * session, a key-bound session, a `sid` that doesn't match `primarySessionId`, or a user holding
  * one of the `gateAttributes` (default {@link DEFAULT_SERVER_ONLY_ATTRIBUTES} and the
  * standing keys).
  */
@@ -313,8 +316,8 @@ const restoreSnapshot = (
   };
   // Honour the session's own expiry even within the cache window.
   if (now > session.expiresAt.getTime()) return Option.none();
-  // A DPoP-bound session is validated against its key's proof every time.
-  if (isDpopBound(session)) return Option.none();
+  // A key-bound session is validated against its key's proof every time.
+  if (isKeyBound(session)) return Option.none();
 
   const su = payload.user;
   const user: Types.User = {

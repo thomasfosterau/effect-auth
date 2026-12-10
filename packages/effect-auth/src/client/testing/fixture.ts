@@ -102,19 +102,28 @@ export interface ServerFixtureOptions {
    * spend each proof's `jti`.
    */
   readonly sessionDpop?: Http.AuthWebHandlerOptions["sessionDpop"];
+  /**
+   * `Http.make`'s `deviceBoundSessions`, with the fixture's root secret and
+   * session store and an in-memory `OidcJwtReplayStore` in `services`.
+   */
+  readonly deviceBoundSessions?: Http.AuthWebHandlerOptions["deviceBoundSessions"];
 }
 
-/** The replay store `sessionDpop` needs, when the fixture is asked for it. */
-const sessionDpopLayer = (options: ServerFixtureOptions) =>
-  options.sessionDpop === undefined
+/** The replay store `sessionDpop` and `deviceBoundSessions` need, when the fixture is asked for either. */
+const keyBindingLayer = (options: ServerFixtureOptions) =>
+  options.sessionDpop === undefined && options.deviceBoundSessions === undefined
     ? Layer.empty
     : Layer.succeed(
         Auth.OidcProvider.OidcJwtReplayStore,
         Auth.OidcProvider.memoryOidcJwtReplayStore(),
       );
 
-const sessionDpopOptions = (options: ServerFixtureOptions) =>
-  options.sessionDpop === undefined ? {} : { sessionDpop: options.sessionDpop };
+const keyBindingOptions = (options: ServerFixtureOptions) => ({
+  ...(options.sessionDpop !== undefined && { sessionDpop: options.sessionDpop }),
+  ...(options.deviceBoundSessions !== undefined && {
+    deviceBoundSessions: options.deviceBoundSessions,
+  }),
+});
 
 export const makeServerFixture = (options: ServerFixtureOptions = {}) => {
   const usersById = MutableHashMap.empty<string, Auth.Types.User>();
@@ -562,7 +571,13 @@ export const makeServerFixture = (options: ServerFixtureOptions = {}) => {
     options.organization === true ? organizationLayer : Layer.empty,
     options.apiKeys === true ? apiKeyLayer : Layer.empty,
     options.layer ?? Layer.empty,
-    sessionDpopLayer(options),
+    keyBindingLayer(options),
+    options.deviceBoundSessions === undefined
+      ? Layer.empty
+      : Layer.merge(
+          Layer.succeed(Auth.SessionStore.SessionStore)(sessionStore),
+          testRootSecretLayer,
+        ),
   ).pipe(Layer.provide(Layer.merge(rateLimitStoreLayer, testRootSecretLayer)));
 
   // The fixture runs one in-process client, with no client address, so the
@@ -577,7 +592,7 @@ export const makeServerFixture = (options: ServerFixtureOptions = {}) => {
     ...(options.apiKeyClientAttributes !== undefined && {
       apiKeyClientAttributes: options.apiKeyClientAttributes,
     }),
-    ...sessionDpopOptions(options),
+    ...keyBindingOptions(options),
   });
 
   /**

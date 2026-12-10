@@ -5200,6 +5200,20 @@ describe("Http.make refuses to start without the IP limit's dependencies", () =>
     ).not.toThrow();
   });
 
+  it("throws SessionConfigError naming what deviceBoundSessions lacks, and on a bad lifetime", () => {
+    const services = makeFixture().services;
+    expect(() =>
+      HttpServer.make({ services, ipRateLimit: false, deviceBoundSessions: true }),
+    ).toThrow(/OidcJwtReplayStore/);
+    expect(() =>
+      HttpServer.make({
+        services,
+        ipRateLimit: false,
+        deviceBoundSessions: { boundCookieMaxAge: 0 },
+      }),
+    ).toThrow(SessionConfigError);
+  });
+
   it("throws RateLimiterConfigError when given no RateLimiter and no ipRateLimit: false", () => {
     const services = makeFixture().services;
     expect(() => HttpServer.make({ services, trustedProxy: ClientIP.cloudflare })).toThrow(

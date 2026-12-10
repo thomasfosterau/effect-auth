@@ -1772,6 +1772,23 @@ export const authGroup = HttpApiGroup.make("auth").add(
     success: HttpApiSchema.NoContent,
     error: [S.NotFoundError, S.TooManyRequestsError],
   }),
+  // --- Device Bound Session Credentials (W3C DBSC). 404 unless `Http.make`'s
+  // --- `deviceBoundSessions` is on. The browser calls them itself, with the
+  // --- proof in a header and no body, and reads the status and headers the
+  // --- specification fixes: declared NoContent, the handlers return the raw
+  // --- responses.
+  // Registration: binds the session cookie's session to the proved key and
+  // answers the session instructions (JSON) with the first bound cookie.
+  HttpApiEndpoint.post("deviceBoundSessionRegistration", "/device-bound-sessions", {
+    success: HttpApiSchema.NoContent,
+    error: [S.NotFoundError],
+  }),
+  // Refresh: answers `403` with a `Secure-Session-Challenge` until the
+  // request proves the bound key over it, then a fresh bound cookie.
+  HttpApiEndpoint.post("deviceBoundSessionRefresh", "/device-bound-sessions/refresh", {
+    success: HttpApiSchema.NoContent,
+    error: [S.NotFoundError],
+  }),
   // This SP's `EntityDescriptor` for a SAML connection, as XML.
   HttpApiEndpoint.get("samlMetadata", "/sso/saml/metadata/:providerId", {
     params: { providerId: Schema.String },

@@ -33,7 +33,8 @@ export type Purpose =
   | "oauth-tokens"
   | "jwt-private-key"
   | "sso-client-secret"
-  | "audit-checkpoint";
+  | "audit-checkpoint"
+  | "device-bound-session";
 
 const PURPOSES: ReadonlyArray<Purpose> = [
   "otp-pepper",
@@ -44,6 +45,7 @@ const PURPOSES: ReadonlyArray<Purpose> = [
   "jwt-private-key",
   "sso-client-secret",
   "audit-checkpoint",
+  "device-bound-session",
 ];
 
 /** The shortest root secret accepted, in UTF-8 bytes: 256 bits of hex or base64 text. */
@@ -312,6 +314,18 @@ const macsWith = (
         return Arr.prepend(others, yield* current(data));
       });
   });
+
+/**
+ * HMAC-SHA256 under the `device-bound-session` key: the current key's tag
+ * first, then each previous secret's, newest first. Device-bound session
+ * challenges and bound cookies are signed with the first and accepted under
+ * any (`DeviceBoundSession.ts`).
+ */
+export const deviceBoundSessionMacs: Effect.Effect<
+  (data: Uint8Array) => Effect.Effect<Arr.NonEmptyReadonlyArray<Uint8Array>>,
+  never,
+  RootSecret | Mac.Mac
+> = macsWith("device-bound-session");
 
 /**
  * The keyed digest of a short secret (an OTP, a backup code): hex

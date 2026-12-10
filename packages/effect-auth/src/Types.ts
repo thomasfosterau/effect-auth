@@ -132,6 +132,12 @@ export const AUTHENTICATION_METHODS_ATTRIBUTE = "authenticationMethods";
 /** The session attribute a device grant's client and scopes are recorded under. */
 export const DEVICE_GRANT_ATTRIBUTE = "deviceGrant";
 
+/**
+ * The session attribute holding the public JWK a device-bound session's
+ * credential is bound to (Device Bound Session Credentials).
+ */
+export const DEVICE_BOUND_KEY_ATTRIBUTE = "deviceBoundKey";
+
 /** The session attribute naming the administrator an impersonation acts for. */
 export const IMPERSONATED_BY_ATTRIBUTE = "impersonatedBy";
 
@@ -163,6 +169,7 @@ export const SESSION_ISSUANCE_ATTRIBUTES: ReadonlyArray<string> = [
   AUTHENTICATED_AT_ATTRIBUTE,
   AUTHENTICATION_METHODS_ATTRIBUTE,
   CREDENTIAL_CLASS_ATTRIBUTE,
+  DEVICE_BOUND_KEY_ATTRIBUTE,
   DEVICE_GRANT_ATTRIBUTE,
   DPOP_JKT_ATTRIBUTE,
   IMPERSONATED_BY_ATTRIBUTE,

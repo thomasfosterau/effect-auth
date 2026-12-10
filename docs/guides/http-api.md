@@ -72,6 +72,29 @@ A sign-in (`POST /sessions`, `POST /users`) or device-token request that carries
 
 A proof's `htu` names the URL the client called. Behind a proxy that rewrites the origin, set the public one with `sessionDpop: { origin: "https://auth.example.com" }`. The in-memory replay store is good for one process only: behind several, use a shared store. A host that serves the HTTP groups without `Http.make` checks proofs with `SessionBinding.verifyDpopProof` and provides `SessionBinding.PresentedDpopKey` itself.
 
+## Sessions bound to a browser's device key (DBSC)
+
+A session cookie works for whoever copies it out of the browser. [Device Bound Session Credentials](https://w3c.github.io/webappsec-dbsc/) let a supporting browser bind the session to a key in its secure hardware, so a stolen cookie stops working within minutes. It is off by default. Turn it on with `deviceBoundSessions`, and give `services` a `RootSecret`, an `OidcJwtReplayStore` to spend each proof's challenge and the `SessionStore` the binding is written to; without them, `make` throws `SessionConfigError` naming what is missing:
+
+```typescript
+const { handler } = Http.make({
+  services: Layer.mergeAll(
+    services,
+    rootSecretLayer,
+    sessionStoreLayer,
+    Layer.succeed(
+      Auth.OidcProvider.OidcJwtReplayStore,
+      Auth.OidcProvider.memoryOidcJwtReplayStore(),
+    ),
+  ),
+  deviceBoundSessions: true,
+});
+```
+
+Every response that issues a session then carries `Secure-Session-Registration`. A supporting browser registers at `POST /device-bound-sessions`, proving its key over the challenge, and gets the session instructions and a bound cookie (`<session cookie>_dbsc`, ten minutes by default; set `deviceBoundSessions: { boundCookieMaxAge }` in seconds). From then on the session validates only beside a current bound cookie, which the browser renews at `POST /device-bound-sessions/refresh` with a fresh proof by the same key; the session cookie alone answers `401`. A browser without support keeps an ordinary session, unless you set `deviceBoundSessions: { required: true }`: then a session presented through the session cookie is refused (`401`) once it is `registrationWindow` seconds old (default 60) and still unbound, so only browsers that bind stay signed in. A bearer presentation (`Authorization`) is never held to it. The session cookie cache never holds a bound session.
+
+The bound cookie names the session cookie's session, so a device-bound session is the browser's primary one: a session reached through the multi-session list is not bound. A host that validates sessions without `Http.make` provides `DeviceBoundSession.PresentedBoundCookie` itself (`DeviceBoundSession.verifyBoundCookie`), or a bound session never validates there. The in-memory replay store is good for one process only.
+
 ## HTTP endpoint reference
 
 The included HTTP API speaks [JSON:API](https://jsonapi.org/) through `@thomasfosterau/effect-jsonapi`, an optional peer that only the `./http` subpath needs. Every endpoint is one of two tiers ([ADR-0024](https://github.com/thomasfosterau/effect-auth/blob/trunk/docs/adr/0024-json-api-http-tier.md)): a JSON:API resource operation, or an endpoint whose wire format another specification fixes. The paths below are relative to the mount prefix (`/api/auth` by default). Upgrading from routes that are gone: the [migration guide](https://github.com/thomasfosterau/effect-auth/blob/trunk/docs/guides/jsonapi-migration.md) maps every old endpoint to its replacement.
