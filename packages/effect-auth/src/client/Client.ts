@@ -652,6 +652,14 @@ export interface AuthClient {
   readonly signOut: () => Promise<void>;
   /** Guest sign-in — creates an anonymous user + session. 404 when unconfigured. */
   readonly signInAnonymous: () => Promise<AuthResult>;
+  /**
+   * Sign in with the smartcard certificate the browser presented to the
+   * TLS-terminating proxy, which forwards it; `404` unless the server mounted
+   * `ClientCertificateSignInService`.
+   */
+  readonly signInClientCertificate: (options?: {
+    readonly rememberMe?: boolean;
+  }) => Promise<AuthResult>;
   /** Username + password sign-in. 404 when unconfigured. */
   readonly signInUsername: (payload: Http.UsernameSignInPayload) => Promise<AuthResult>;
   /** The session and its user; `None` when not authenticated (401). */
@@ -1398,6 +1406,8 @@ export const createAuthClient = (options: AuthClientOptions): AuthClient => {
         await jsonApi<void>("DELETE", "/sessions/current");
       }),
     signInAnonymous: () => signInWith({ method: "anonymous" }),
+    signInClientCertificate: ({ rememberMe } = {}) =>
+      signInWith({ method: "client-certificate" }, rememberMe),
     signInUsername: ({ username, password, captchaToken, rememberMe }) =>
       signInWith(
         {

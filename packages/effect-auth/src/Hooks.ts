@@ -170,7 +170,8 @@ export interface VerifyEmailArgs {
  * (`"username"`), one-time-code verification by email (`"email-otp"`:
  * sign-in, and `EmailOtpService.check` for every purpose) or SMS
  * (`"phone-otp"`), magic-link sign-in (`"magic-link"`), passkey sign-in
- * (`"passkey"`: `WebAuthnService.verifyAuthentication`), and the redemption
+ * (`"passkey"`: `WebAuthnService.verifyAuthentication`), smartcard sign-in
+ * (`"client-certificate"`: `ClientCertificateSignInService.signIn`), and the redemption
  * of a second-factor challenge (`"second-factor"`: TOTP, a backup code, or
  * the OTP second factor).
  */
@@ -181,6 +182,7 @@ export type AuthenticationMethod =
   | "phone-otp"
   | "magic-link"
   | "passkey"
+  | "client-certificate"
   | "second-factor";
 
 /**
@@ -716,7 +718,7 @@ const authenticationBucket = (
           : `${attempt.identifier.type}:${attempt.identifier.value}`,
       ),
     ),
-    Match.when(Match.is("magic-link", "passkey"), () => undefined),
+    Match.when(Match.is("magic-link", "passkey", "client-certificate"), () => undefined),
     Match.exhaustive,
   );
 };

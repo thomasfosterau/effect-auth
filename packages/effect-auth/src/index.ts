@@ -121,6 +121,10 @@ export * as Saml from "./Saml.ts";
 export * as GoogleOneTap from "./GoogleOneTap.ts";
 /** Cloudflare Access sign-in. */
 export * as CloudflareAccess from "./CloudflareAccess.ts";
+/** Smartcard (PIV/CAC) client-certificate sign-in. */
+export * as ClientCertificate from "./ClientCertificate.ts";
+/** The bindings that map a smartcard certificate to a user. */
+export * as ClientCertificateStore from "./ClientCertificateStore.ts";
 /** The bounds on every outbound request (timeout, body cap) and their override. */
 export * as OutboundHttp from "./OutboundHttp.ts";
 /** Anonymous (guest) sign-in. */

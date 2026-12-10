@@ -80,6 +80,10 @@ import {
 import { type PhoneOtpPurpose, type PhoneOtpRecord, PhoneOtpStore } from "../PhoneOtp.ts";
 import { planSessionLimit, SessionStore } from "../SessionStore.ts";
 import { AccountActivityStore, type IdleAccount } from "../AccountActivityStore.ts";
+import {
+  type ClientCertificateBinding,
+  ClientCertificateStore,
+} from "../ClientCertificateStore.ts";
 import { TrustedDeviceStore, type TrustedDeviceRecord } from "../TrustedDevice.ts";
 import type * as Types from "../Types.ts";
 import { UserServiceStore, applyAttributesUpdate, applyProfileUpdate } from "../User.ts";
@@ -400,6 +404,51 @@ export const memoryAccountActivityStore = (
       ).slice(0, limit),
     ),
   deleteByUserId: (userId) => Effect.sync(() => void MutableHashMap.remove(signIns, userId)),
+});
+
+/**
+ * `ClientCertificateStore` over a `MutableHashMap` keyed by the binding's id;
+ * `create` refuses a `(kind, value)` another binding holds.
+ *
+ * @since 0.13.0
+ * @category constructors
+ */
+export const memoryClientCertificateStore = (
+  bindings: MutableHashMap.MutableHashMap<
+    string,
+    ClientCertificateBinding
+  > = MutableHashMap.empty(),
+): typeof ClientCertificateStore.Service => ({
+  create: (binding) =>
+    Effect.suspend(() =>
+      Arr.some(
+        Arr.fromIterable(MutableHashMap.values(bindings)),
+        (held) => held.kind === binding.kind && held.value === binding.value,
+      )
+        ? Effect.fail(new Errors.AuthError({ message: "Certificate binding already exists" }))
+        : Effect.sync(() => (MutableHashMap.set(bindings, binding.id, binding), binding)),
+    ),
+  findByValue: (kind, value) =>
+    Effect.sync(() =>
+      Arr.findFirst(
+        MutableHashMap.values(bindings),
+        (held) => held.kind === kind && held.value === value,
+      ),
+    ),
+  listByUserId: (userId) =>
+    Effect.sync(() =>
+      Arr.filter(
+        Arr.fromIterable(MutableHashMap.values(bindings)),
+        (held) => held.userId === userId,
+      ),
+    ),
+  delete: (id) => Effect.sync(() => void MutableHashMap.remove(bindings, id)),
+  deleteByUserId: (userId) =>
+    Effect.sync(() =>
+      Arr.fromIterable(MutableHashMap.values(bindings))
+        .filter((held) => held.userId === userId)
+        .forEach((held) => MutableHashMap.remove(bindings, held.id)),
+    ),
 });
 
 /**

@@ -22,6 +22,7 @@ import {
 } from "./OidcProvider.ts";
 import {
   memoryApiKeyStore,
+  memoryClientCertificateStore,
   memoryDeviceAuthorizationStore,
   memoryEmailPasswordStore,
   memoryMultiFactorStore,
@@ -143,6 +144,7 @@ const fixture = (verified: boolean) => {
   const credentials = {
     oauthAccounts: memoryOAuthAccountStore(table, accounts),
     passkeys: memoryPasskeyStore(passkeys),
+    clientCertificates: memoryClientCertificateStore(),
     apiKeys: memoryApiKeyStore(keys),
     multiFactor: memoryMultiFactorStore(enrolments),
     trustedDevices: memoryTrustedDeviceStore(devices),
@@ -181,6 +183,13 @@ const fixture = (verified: boolean) => {
               credentials.oauthAccounts.create(oauthAccount(userId, "github")),
               credentials.oauthAccounts.create(oauthAccount(userId, "gitlab")),
               credentials.passkeys.create(passkey(userId, `passkey-${userId}`)),
+              credentials.clientCertificates.create({
+                id: `card-${userId}`,
+                userId,
+                kind: "fasc-n",
+                value: `fasc-n-${userId}`,
+                createdAt: DateTime.toDateUtc(DateTime.makeUnsafe(0)),
+              }),
               credentials.apiKeys.create(apiKey(userId, `key-${userId}`)),
               credentials.multiFactor.upsert(enrolment(userId)),
               credentials.trustedDevices.upsert(trustedDevice(userId, `device-${userId}`)),
@@ -218,6 +227,9 @@ const fixture = (verified: boolean) => {
             .map((account) => account.provider)
             .toSorted(),
           passkeys: (yield* credentials.passkeys.listByUserId(userId)).map((p) => p.id),
+          clientCertificates: (yield* credentials.clientCertificates.listByUserId(userId)).map(
+            (binding) => binding.id,
+          ),
           apiKeys: (yield* credentials.apiKeys.listByUserId(userId)).map((key) => key.id),
           multiFactor: Option.isSome(yield* credentials.multiFactor.get(userId)),
           trustedDevice: Option.isSome(
@@ -259,6 +271,7 @@ const fixture = (verified: boolean) => {
 const untouched = (userId: string) => ({
   oauthAccounts: ["github", "gitlab"],
   passkeys: [`passkey-${userId}`],
+  clientCertificates: [`card-${userId}`],
   apiKeys: [`key-${userId}`],
   multiFactor: true,
   trustedDevice: true,
@@ -276,6 +289,13 @@ describe("proveAddress: the first proof removes the earlier holder's credentials
     const f = fixture(false);
     f.prove({ ...f.base, passkeys: f.credentials.passkeys });
     expect(f.holdings(SQUATTER).passkeys).toEqual([]);
+    expect(f.holdings(BYSTANDER)).toEqual(untouched(BYSTANDER));
+  });
+
+  it("removes the account's smartcard certificate bindings", () => {
+    const f = fixture(false);
+    f.prove({ ...f.base, clientCertificates: f.credentials.clientCertificates });
+    expect(f.holdings(SQUATTER).clientCertificates).toEqual([]);
     expect(f.holdings(BYSTANDER)).toEqual(untouched(BYSTANDER));
   });
 
@@ -306,6 +326,7 @@ describe("proveAddress: the first proof removes the earlier holder's credentials
     expect(f.holdings(SQUATTER)).toEqual({
       oauthAccounts: [],
       passkeys: [],
+      clientCertificates: [],
       apiKeys: [],
       multiFactor: false,
       trustedDevice: false,

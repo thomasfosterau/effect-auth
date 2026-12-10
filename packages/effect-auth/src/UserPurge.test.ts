@@ -35,6 +35,7 @@ import { IdentifierStore, lookupIdentifier, makeIdentifier } from "./Identifier.
 import { MagicLinkService, MagicLinkStore, MagicLinkUserStore } from "./MagicLink.ts";
 import { MultiFactorStore } from "./multifactor/MultiFactor.ts";
 import { CredentialStore } from "./multifactor/WebAuthn.ts";
+import { ClientCertificateStore } from "./ClientCertificateStore.ts";
 import { OAuthAccountStore } from "./oauth/OAuthAccount.ts";
 import { DeviceAuthorizationStore } from "./DeviceAuthorization.ts";
 import { OidcCodeStore, OidcConsentStore, OidcTokenStore } from "./OidcProvider.ts";
@@ -191,6 +192,7 @@ const stores = Layer.mergeAll(
   inlineDeliveryScheduler,
   Layer.succeed(PhoneOtpStore, Testing.memoryPhoneOtpStore()),
   Layer.succeed(DeviceAuthorizationStore, Testing.memoryDeviceAuthorizationStore()),
+  Layer.succeed(ClientCertificateStore, Testing.memoryClientCertificateStore()),
   Layer.succeed(
     AccountActivityStore,
     Testing.memoryAccountActivityStore(Testing.memoryUserTable()),
@@ -353,6 +355,13 @@ const seed = (user: Types.User, email: string, outbox: Outbox) =>
       counter: 0,
       createdAt: at,
     });
+    yield* (yield* ClientCertificateStore).create({
+      id: globalThis.crypto.randomUUID(),
+      userId: user.id,
+      kind: "fingerprint",
+      value: `fingerprint-${user.id}`,
+      createdAt: now,
+    });
     yield* (yield* MultiFactorStore).upsert({
       userId: user.id,
       secret: "JBSWY3DPEHPK3PXP",
@@ -489,6 +498,7 @@ const inventory = (seeded: Seeded) =>
       apiKeys: (yield* (yield* ApiKeyStore).listByUserId(id)).length,
       oauthAccounts: (yield* (yield* OAuthAccountStore).getByUserId(id)).length,
       passkeys: (yield* (yield* CredentialStore).listByUserId(id)).length,
+      clientCertificates: (yield* (yield* ClientCertificateStore).listByUserId(id)).length,
       multiFactor: count(yield* (yield* MultiFactorStore).get(id)),
       trustedDevices: count(yield* (yield* TrustedDeviceStore).getByTokenHash(seeded.deviceHash)),
       accountActivity: count(yield* (yield* AccountActivityStore).lastSignIn(id)),
@@ -521,6 +531,7 @@ const held = {
   apiKeys: 1,
   oauthAccounts: 1,
   passkeys: 1,
+  clientCertificates: 1,
   multiFactor: 1,
   trustedDevices: 1,
   accountActivity: 1,
@@ -547,6 +558,7 @@ const nothing = {
   apiKeys: 0,
   oauthAccounts: 0,
   passkeys: 0,
+  clientCertificates: 0,
   multiFactor: 0,
   trustedDevices: 0,
   accountActivity: 0,

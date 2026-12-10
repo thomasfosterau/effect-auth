@@ -94,6 +94,7 @@ import {
 import { EmailOtpService } from "../email/EmailOtp.ts";
 import { MultiFactorService } from "../multifactor/MultiFactor.ts";
 import { PasskeySignInService } from "../multifactor/PasskeySignIn.ts";
+import { ClientCertificateSignInService } from "../ClientCertificate.ts";
 import {
   type AuthenticationChallenge,
   base64UrlDecode,
@@ -2668,6 +2669,31 @@ const signInWithPasskey = (credential: {
       ),
   );
 
+/** Resolve the smartcard sign-in service, or fail with 404. */
+const resolveClientCertificate = resolveOptional(
+  ClientCertificateSignInService,
+  "Smartcard sign-in is not enabled",
+);
+
+/** A certificate that does not sign anyone in, whatever the reason: `401`. */
+const certificateRefused = () =>
+  Effect.fail(new S.Unauthorized({ message: "Smartcard sign-in failed" }));
+
+/** Sign in with the smartcard certificate the proxy forwarded with the request. */
+const signInWithClientCertificate = () =>
+  Effect.gen(function* () {
+    const { service } = yield* resolveClientCertificate;
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    return yield* service.signIn(fromHeaders(request.headers)).pipe(
+      Effect.catchTags({
+        ClientCertificateError: certificateRefused,
+        AuthError: internalServerError,
+        ...hookFailures,
+      }),
+      Effect.map(passwordless("client-certificate")),
+    );
+  });
+
 /** Sign in with the credential a `POST /sessions` carries. */
 const signInWith = (
   { credential, rememberMe }: typeof SignInDocument.Type.data.attributes,
@@ -2683,6 +2709,7 @@ const signInWith = (
       anonymous: () => signInAnonymously(),
       "google-one-tap": signInWithGoogleOneTap,
       passkey: signInWithPasskey,
+      "client-certificate": signInWithClientCertificate,
     }),
   );
 

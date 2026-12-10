@@ -1,11 +1,16 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { Jwk } from "effect/jose";
+import { Signature } from "effect/crypto";
+import * as ClientCertificate from "./ClientCertificate.ts";
+import * as PlatformCrypto from "./PlatformCrypto.ts";
+import * as X509 from "./testing/X509Builder.ts";
 import * as CryptoProfile from "./CryptoProfile.ts";
 import { EmailPasswordService } from "./email/EmailPassword.ts";
 import { Hooks } from "./Hooks.ts";
@@ -207,5 +212,43 @@ describe("crypto profiles: passkeys", () => {
     // The allow-list never widens the profile.
     const widened = await accepted("fips", [-8, -7]);
     expect(Exit.isSuccess(widened) && widened.value).toEqual([-7]);
+  });
+});
+
+/** Whether a one-step path signed on `curve` verifies under `profile`. */
+const verifiesUnder = (profile: CryptoProfile.Profile, curve: Signature.Ecdsa) =>
+  Effect.gen(function* () {
+    const root = yield* X509.makeSigner("Root", curve);
+    const leaf = yield* X509.makeSigner("Leaf", curve);
+    const now = yield* Clock.currentTimeMillis;
+    const valid = { notBefore: now - 60_000, notAfter: now + 3_600_000 };
+    const anchor = yield* X509.certificate({
+      subject: root,
+      issuer: root,
+      ...valid,
+      extensions: [X509.basicConstraints(true), X509.keyUsage(5, 6)],
+    });
+    const card = yield* X509.certificate({
+      subject: leaf,
+      issuer: root,
+      ...valid,
+      extensions: [X509.basicConstraints(false), X509.keyUsage(0)],
+    });
+    const verifier = yield* ClientCertificate.make({
+      trustAnchors: [anchor],
+      forwarded: { trustNetwork: true },
+      revocation: "none",
+    });
+    return yield* verifier.verify([card]).pipe(
+      Effect.as(true),
+      Effect.catchTag("ClientCertificateError", () => Effect.succeed(false)),
+    );
+  }).pipe(Effect.provide(CryptoProfile.layer(profile)), PlatformCrypto.provide, Effect.runPromise);
+
+describe("crypto profiles: client certificates", () => {
+  it("cnsa2 accepts a P-384 path and refuses a P-256 one; classic accepts both", async () => {
+    expect(await verifiesUnder("cnsa2", Signature.ecdsaP384)).toBe(true);
+    expect(await verifiesUnder("cnsa2", Signature.ecdsaP256)).toBe(false);
+    expect(await verifiesUnder("classic", Signature.ecdsaP256)).toBe(true);
   });
 });

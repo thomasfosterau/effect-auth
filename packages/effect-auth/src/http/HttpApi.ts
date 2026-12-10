@@ -93,6 +93,9 @@ const SignInMeta = Schema.Struct({
  * - `anonymous`: a guest user, created on the spot.
  * - `google-one-tap`: a Google-signed id token and the nonce from
  *   `POST /google-one-tap-nonces`.
+ * - `passkey`: an assertion for a `passkey-sign-ins` challenge.
+ * - `client-certificate`: the smartcard certificate the TLS-terminating
+ *   proxy forwards with the request; the body carries nothing else.
  */
 export const SignInCredential = Schema.Union([
   Schema.Struct({
@@ -134,6 +137,7 @@ export const SignInCredential = Schema.Union([
     clientDataJSON: S.WebAuthnInput,
     signature: S.WebAuthnInput,
   }),
+  Schema.Struct({ method: Schema.Literal("client-certificate") }),
 ]);
 export type SignInCredential = typeof SignInCredential.Type;
 

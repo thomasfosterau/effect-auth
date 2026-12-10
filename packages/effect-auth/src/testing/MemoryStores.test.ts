@@ -11,6 +11,7 @@ import * as R from "effect/Record";
 import { TestClock } from "effect/testing";
 import { AccountActivityStore } from "../AccountActivityStore.ts";
 import { ApiKeyStore } from "../ApiKey.ts";
+import { ClientCertificateStore } from "../ClientCertificateStore.ts";
 import { EmailPasswordService } from "../email/EmailPassword.ts";
 import { Hooks } from "../Hooks.ts";
 import { IdentifierStore, memoryIdentifierStore } from "../Identifier.ts";
@@ -102,6 +103,9 @@ register(Testing.oauthAccountStoreConformance(), () => Testing.memoryStores);
 register(Testing.credentialStoreConformance(), () => Testing.memoryStores);
 register(Testing.multiFactorStoreConformance(), () => Testing.memoryStores);
 register(Testing.trustedDeviceStoreConformance(), () => Testing.memoryStores);
+register(Testing.clientCertificateStoreConformance(), () =>
+  Layer.succeed(ClientCertificateStore, Testing.memoryClientCertificateStore()),
+);
 register(Testing.oidcTokenStoreConformance(), () => Testing.memoryStores);
 register(Testing.oidcConsentStoreConformance(), () => Testing.memoryStores);
 register(Testing.emailVerificationStoreConformance(), () => Testing.memoryStores);

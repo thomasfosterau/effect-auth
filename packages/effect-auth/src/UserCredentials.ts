@@ -10,6 +10,7 @@ import * as Option from "effect/Option";
 import { AccountActivityStore } from "./AccountActivityStore.ts";
 import { AccountManagementStore } from "./AccountManagementStore.ts";
 import { ApiKeyStore } from "./ApiKey.ts";
+import { ClientCertificateStore } from "./ClientCertificateStore.ts";
 import { definedKeys } from "./DefinedKeys.ts";
 import type * as Errors from "./Errors.ts";
 import { EmailVerificationStore } from "./email/EmailVerification.ts";
@@ -33,6 +34,8 @@ export interface UserCredentialStores {
   readonly accountActivity?: PerUser;
   readonly oauthAccounts?: PerUser;
   readonly passkeys?: PerUser;
+  /** The smartcard certificates bound to the user. */
+  readonly clientCertificates?: PerUser;
   readonly apiKeys?: PerUser;
   readonly multiFactor?: Pick<typeof MultiFactorStore.Service, "delete">;
   readonly trustedDevices?: PerUser;
@@ -63,6 +66,7 @@ export const userCredentialStores: Effect.Effect<UserCredentialStores> = Effect.
       accountActivity: Effect.serviceOption(AccountActivityStore),
       oauthAccounts: Effect.serviceOption(OAuthAccountStore),
       passkeys: Effect.serviceOption(CredentialStore),
+      clientCertificates: Effect.serviceOption(ClientCertificateStore),
       apiKeys: Effect.serviceOption(ApiKeyStore),
       multiFactor: Effect.serviceOption(MultiFactorStore),
       trustedDevices: Effect.serviceOption(TrustedDeviceStore),
@@ -82,6 +86,7 @@ export const userCredentialStores: Effect.Effect<UserCredentialStores> = Effect.
       accountActivity: Option.getOrUndefined(found.accountActivity),
       oauthAccounts: Option.getOrUndefined(found.oauthAccounts),
       passkeys: Option.getOrUndefined(found.passkeys),
+      clientCertificates: Option.getOrUndefined(found.clientCertificates),
       apiKeys: Option.getOrUndefined(found.apiKeys),
       multiFactor: Option.getOrUndefined(found.multiFactor),
       trustedDevices: Option.getOrUndefined(found.trustedDevices),
@@ -109,6 +114,7 @@ export const deleteCredentials = (
       perUser(userId, stores.accountActivity),
       perUser(userId, stores.oauthAccounts),
       perUser(userId, stores.passkeys),
+      perUser(userId, stores.clientCertificates),
       perUser(userId, stores.apiKeys),
       stores.multiFactor === undefined ? Effect.void : stores.multiFactor.delete(userId),
       perUser(userId, stores.trustedDevices),
