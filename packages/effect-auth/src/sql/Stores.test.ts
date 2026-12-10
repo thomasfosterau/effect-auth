@@ -2351,6 +2351,7 @@ const storeContract = (engine: StoreEngine): void => {
       // Organizations and domain claims, the tables row-level security reads.
       Testing.organizationStoreConformance({ seedUser }),
       Testing.organizationDomainStoreConformance(),
+      Testing.tokenBucketStoreConformance(),
     ];
     Arr.forEach(suites, (suite) => {
       describe(`${suite.contract} conformance`, () => {

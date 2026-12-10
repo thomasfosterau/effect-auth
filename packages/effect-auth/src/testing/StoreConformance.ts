@@ -72,6 +72,7 @@ import {
   type Team,
   type TeamMember,
 } from "../Organization.ts";
+import { RateLimitStore, type TokenBucketConfig } from "../RateLimit.ts";
 import { SessionStore } from "../SessionStore.ts";
 import { type TrustedDeviceRecord, TrustedDeviceStore } from "../TrustedDevice.ts";
 import type * as Types from "../Types.ts";
@@ -3960,6 +3961,88 @@ export const deviceAuthorizationStoreConformance = <E = never, R = never>(
             "the deleted request",
             yield* store.getByDeviceCode(record.deviceCode),
             null,
+          );
+        }),
+    },
+  ]);
+
+// ---------------------------------------------------------------------------
+// RateLimitStore token buckets
+// ---------------------------------------------------------------------------
+
+const bucket: TokenBucketConfig = { capacity: 3, refillIntervalMs: 60 * 1000 };
+
+/** Take one token from `key` at `offset` ms past the base instant, answering whether it was granted. */
+const takeAt = Effect.fn(function* (key: string, offset: number) {
+  const store = yield* RateLimitStore;
+  const take = yield* store.takeToken(key, bucket, at(offset).getTime());
+  return take.granted;
+});
+
+/**
+ * The `RateLimitStore.takeToken` contract `RateLimiter.takeToken` relies on
+ * (`RateLimit.takeFromBucket`): a new bucket grants `capacity` takes and then
+ * refuses; one token comes back per whole interval and a refusal costs
+ * nothing; a bucket is apart from other keys and from the fixed-window entry
+ * of its own key; and of concurrent takes on one bucket exactly `capacity`
+ * are granted.
+ *
+ * @since 0.13.0
+ * @category suites
+ */
+export const tokenBucketStoreConformance = <E = never, R = never>(
+  options?: ConformanceOptions<E, R>,
+): ConformanceSuite<E, R | RateLimitStore> =>
+  suite<E, R, RateLimitStore>("RateLimitStore token buckets", options, [
+    {
+      name: "a bucket grants its capacity, refills one token an interval and refusals cost nothing",
+      run: () =>
+        Effect.gen(function* () {
+          const key = uuid();
+          const minute = bucket.refillIntervalMs;
+          const burst = yield* Effect.forEach([0, 1, 2, 3, 4], (i) => takeAt(key, i), {
+            concurrency: 1,
+          });
+          yield* expectEqual("a burst on a new bucket", burst, [true, true, true, false, false]);
+          // Two refusals did not push the next token back.
+          yield* expectEqual("one interval after the first take", yield* takeAt(key, minute), true);
+          yield* expectEqual("no second token yet", yield* takeAt(key, minute + 1), false);
+          yield* expectEqual(
+            "a full bucket again, long after",
+            yield* Effect.forEach([0, 1, 2, 3], (i) => takeAt(key, 10 * minute + i), {
+              concurrency: 1,
+            }),
+            [true, true, true, false],
+          );
+        }),
+    },
+    {
+      name: "a bucket is apart from other buckets and from its key's fixed-window entry",
+      run: () =>
+        Effect.gen(function* () {
+          const store = yield* RateLimitStore;
+          const key = uuid();
+          const other = uuid();
+          yield* Effect.forEach([0, 1, 2], (i) => takeAt(key, i), { concurrency: 1 });
+          yield* expectEqual("another bucket", yield* takeAt(other, 3), true);
+          yield* expectEqual("the key's window entry", yield* store.get(key), null);
+          yield* store.increment(key, 60);
+          yield* expectEqual("the bucket, after a window count", yield* takeAt(key, 4), false);
+        }),
+    },
+    {
+      name: "of concurrent takes on one bucket, exactly its capacity are granted",
+      run: () =>
+        Effect.gen(function* () {
+          const key = uuid();
+          const granted = yield* Effect.all(
+            Arr.makeBy(bucket.capacity + 5, () => takeAt(key, 0)),
+            { concurrency: "unbounded" },
+          );
+          yield* expectEqual(
+            "takes granted",
+            Arr.filter(granted, (g) => g).length,
+            bucket.capacity,
           );
         }),
     },

@@ -782,6 +782,7 @@ describe("KeyValueStores", () => {
       emailOtps: 0,
       emailOtpFailures: 0,
       rateLimits: 0,
+      tokenBuckets: 0,
       googleOneTapNonces: 0,
     };
 
@@ -1143,3 +1144,4 @@ const registerYielding = <E, R>(
 registerYielding(Testing.challengeStoreConformance(), ChallengeStoreKV);
 registerYielding(Testing.emailOtpStoreConformance(), EmailOtpStoreKV);
 registerYielding(Testing.googleOneTapNonceStoreConformance(), GoogleOneTapNonceStoreKV);
+registerYielding(Testing.tokenBucketStoreConformance(), RateLimitStoreKV);

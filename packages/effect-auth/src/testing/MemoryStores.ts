@@ -33,7 +33,12 @@ import {
   type DeviceAuthorizationRecord,
   DeviceAuthorizationStore,
 } from "../DeviceAuthorization.ts";
-import { type RateLimitEntry, RateLimitStore } from "../RateLimit.ts";
+import {
+  type RateLimitEntry,
+  RateLimitStore,
+  takeFromBucket,
+  type TokenBucketState,
+} from "../RateLimit.ts";
 import { MultiFactorStore, type MultiFactorRecord } from "../multifactor/MultiFactor.ts";
 import {
   applyCredentialUse,
@@ -483,14 +488,16 @@ export const memoryOtpSecondFactorStore = (
 /**
  * `RateLimitStore` over a map, for the per-recipient send caps and the
  * limiters in a test: `increment` starts a new window when there is none or
- * it has expired, as the contract requires. Pass `entries` to read the
- * keys a test wrote.
+ * it has expired, as the contract requires, and `takeToken` keeps its token
+ * buckets in `buckets`. Pass `entries` (or `buckets`) to read the keys a
+ * test wrote.
  *
  * @since 0.3.0
  * @category constructors
  */
 export const memoryRateLimitStore = (
   entries: MutableHashMap.MutableHashMap<string, RateLimitEntry> = MutableHashMap.empty(),
+  buckets: MutableHashMap.MutableHashMap<string, TokenBucketState> = MutableHashMap.empty(),
 ): typeof RateLimitStore.Service => ({
   get: (key) => Effect.sync(() => MutableHashMap.get(entries, key)),
   set: (key, entry) => Effect.sync(() => void MutableHashMap.set(entries, key, entry)),
@@ -507,6 +514,12 @@ export const memoryRateLimitStore = (
       }),
     ),
   delete: (key) => Effect.sync(() => void MutableHashMap.remove(entries, key)),
+  takeToken: (key, config, now) =>
+    Effect.sync(() => {
+      const taken = takeFromBucket(MutableHashMap.get(buckets, key), config, now);
+      MutableHashMap.set(buckets, key, taken.state);
+      return taken;
+    }),
 });
 
 /**

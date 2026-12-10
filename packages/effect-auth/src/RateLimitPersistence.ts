@@ -55,7 +55,12 @@ import * as Layer from "effect/Layer";
 import * as P from "effect/Predicate";
 import { RateLimiter as PersistenceRateLimiter } from "effect/persistence";
 import { AuthError, RateLimitError } from "./Errors.ts";
-import { RATE_LIMIT_EXCEEDED_MESSAGE, RateLimiter, type RateLimitConfig } from "./RateLimit.ts";
+import {
+  RATE_LIMIT_EXCEEDED_MESSAGE,
+  RateLimiter,
+  type RateLimitConfig,
+  type TokenBucketConfig,
+} from "./RateLimit.ts";
 
 /** Map the persistence limiter's error onto effect-auth's error channel. */
 const toError = (error: PersistenceRateLimiter.RateLimiterError): RateLimitError | AuthError => {
@@ -181,6 +186,20 @@ export const rateLimiterPersistence: Effect.Effect<
         const result = yield* limiter.consume({ ...consumeOptions(key, config), tokens: 0 });
         return result.remaining;
       }).pipe(Effect.orElseSucceed(() => 0)),
+
+    // The backend's token bucket refills continuously at `capacity` tokens a
+    // `capacity * refillIntervalMs` window: one token an interval, as the
+    // core's whole-interval refill, without the rounding.
+    takeToken: (key: string, config: TokenBucketConfig) =>
+      limiter
+        .consume({
+          key: `${key}:bucket`,
+          limit: config.capacity,
+          window: Duration.millis(config.capacity * config.refillIntervalMs),
+          algorithm: "token-bucket",
+          onExceeded: "fail",
+        })
+        .pipe(Effect.mapError(toError), Effect.asVoid),
   };
 
   return impl;

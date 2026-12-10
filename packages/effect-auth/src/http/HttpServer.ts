@@ -64,7 +64,7 @@ import * as S from "./HttpApiSchema.ts";
 import * as JsonApiErrors from "./JsonApiErrors.ts";
 import * as R from "./Resources.ts";
 import { AuthLifecycleService } from "../AuthLifecycle.ts";
-import { Hooks } from "../Hooks.ts";
+import { AuthenticationBucketStore, Hooks } from "../Hooks.ts";
 import { clientAddressKeyedPlugins } from "../HooksClientAddress.ts";
 import { SessionService } from "../SessionService.ts";
 import { EmailPasswordService, type SessionOrChallenge } from "../email/EmailPassword.ts";
@@ -6526,10 +6526,21 @@ const serve = <E>(
       Effect.gen(function* () {
         const req = yield* HttpServerRequest.HttpServerRequest;
         const ip = resolveClientIP(req, options.trustedProxy);
+        // The default Hooks' per-account buckets go to the RateLimiter's store
+        // when there is one, so every process shares them.
+        const limiter = yield* Effect.serviceOption(RateLimiter);
+        const bucketStore = yield* AuthenticationBucketStore;
         // Provide the resolved ClientIP to all downstream effects (the IP
         // limit, hooks, handlers).
         return yield* effect.pipe(
           Effect.provideService(ClientIP, { ip }),
+          Effect.provideService(
+            AuthenticationBucketStore,
+            Option.orElse(
+              Option.map(limiter, (rateLimiter) => rateLimiter.takeToken),
+              () => bucketStore,
+            ),
+          ),
           Effect.provideService(ClientHiddenAttributes, clientHiddenAttributes),
           Effect.provideService(ApiKeyClientAttributes, apiKeyClientAttributes),
         );

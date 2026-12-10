@@ -61,6 +61,7 @@ export {
   oidcConsentStoreConformance,
   oidcTokenStoreConformance,
   oneTimeTokenStoreConformance,
+  tokenBucketStoreConformance,
   organizationDomainStoreConformance,
   organizationStoreConformance,
   otpSecondFactorStoreConformance,
