@@ -20,6 +20,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Formatter from "effect/Formatter";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
@@ -60,15 +61,15 @@ const GROUP = "g-club";
 /** An account the follower follows, for reference rows. */
 const FOLLOWED = "u-followed";
 
-const VIEWERS: ReadonlyArray<readonly [string, AppUser | null]> = [
-  ["anonymous", null],
-  ["owner", { id: OWNER, role: "user" }],
-  ["stranger", { id: "u-stranger", role: "user" }],
-  ["follower", { id: "u-follower", role: "user" }],
-  ["group member", { id: "u-member", role: "user" }],
-  ["contributor", { id: "u-contributor", role: "contributor" }],
-  ["moderator", { id: "u-moderator", role: "moderator" }],
-  ["off-ladder", { id: "u-odd", role: "superadmin" }],
+const VIEWERS: ReadonlyArray<readonly [string, Option.Option<AppUser>]> = [
+  ["anonymous", Option.none()],
+  ["owner", Option.some({ id: OWNER, role: "user" })],
+  ["stranger", Option.some({ id: "u-stranger", role: "user" })],
+  ["follower", Option.some({ id: "u-follower", role: "user" })],
+  ["group member", Option.some({ id: "u-member", role: "user" })],
+  ["contributor", Option.some({ id: "u-contributor", role: "contributor" })],
+  ["moderator", Option.some({ id: "u-moderator", role: "moderator" })],
+  ["off-ladder", Option.some({ id: "u-odd", role: "superadmin" })],
 ];
 
 /** The relation graph the `graph` seams answer from. */
@@ -86,9 +87,6 @@ const answer = (mode: SeamMode, graph: boolean): boolean =>
 /** The view-private rung, written from the ladder: moderator and above. */
 const atViewPrivate = (viewer: AppUser): boolean =>
   viewer.role === "moderator" || viewer.role === "admin";
-
-const label = (parts: Readonly<Record<string, string | boolean | null | undefined>>): string =>
-  Arr.map(R.toEntries(parts), ([key, value]) => `${key}=${String(value)}`).join(" ");
 
 // ---------------------------------------------------------------------------
 // Spy seams
@@ -135,7 +133,7 @@ const spySeams = (
 
 const runAs = <A>(
   effect: Effect.Effect<A, never, CurrentViewer>,
-  viewer: AppUser | null,
+  viewer: Option.Option<AppUser>,
   follower: SeamMode,
   member: SeamMode,
   calls: Array<SeamCall> = [],
@@ -153,16 +151,16 @@ const runAs = <A>(
 /** A seam call the rules forbid, described; `[]` when every call was allowed. */
 const forbiddenCalls = (
   calls: ReadonlyArray<SeamCall>,
-  viewer: AppUser | null,
-  allowed: { readonly follower: string | undefined; readonly member: string | undefined },
+  viewer: Option.Option<AppUser>,
+  allowed: ReturnType<typeof ownedAllowedQuestions> | ReturnType<typeof referenceAllowedQuestions>,
 ): ReadonlyArray<string> =>
   Arr.flatMap(calls, (call) => {
     const expected = call.seam === "follower" ? allowed.follower : allowed.member;
     const ok =
-      viewer !== null &&
+      Option.isSome(viewer) &&
       P.isString(call.account) &&
       P.isString(call.subject) &&
-      call.account === viewer.id &&
+      call.account === viewer.value.id &&
       expected !== undefined &&
       call.subject === expected;
     return ok ? [] : [`${call.seam}(${String(call.account)}, ${String(call.subject)})`];
@@ -172,7 +170,7 @@ const forbiddenCalls = (
 const compiledAdmits = (
   compiled: ReadScope.Compiled,
   columns: ReadScope.Row,
-  viewer: AppUser | null,
+  viewer: Option.Option<AppUser>,
   follower: SeamMode,
   member: SeamMode,
 ): boolean | "inexact" => {
@@ -181,24 +179,24 @@ const compiledAdmits = (
     compiled.scope,
     columns,
     (set, value) =>
-      viewer !== null &&
+      Option.isSome(viewer) &&
       P.isString(value) &&
       (set === "following"
-        ? answer(follower, graphFollows(viewer.id, value))
-        : set === "groups" && answer(member, graphMember(viewer.id, value))),
+        ? answer(follower, graphFollows(viewer.value.id, value))
+        : set === "groups" && answer(member, graphMember(viewer.value.id, value))),
   );
 };
 
 const compileFor = (
   policies: ReadonlyArray<Policy.DeclarativePolicy>,
   binding: ReadScope.Binding,
-  viewer: AppUser | null,
+  viewer: Option.Option<AppUser>,
   context: Readonly<Record<string, Entity.AttributeValue>> = {},
 ): ReadScope.Compiled => {
-  const principal =
-    viewer === null
-      ? Entity.entity(Entity.ref("Anonymous", "anonymous"))
-      : guards.principal(viewer);
+  const principal = Option.match(viewer, {
+    onNone: () => Entity.entity(Entity.ref("Anonymous", "anonymous")),
+    onSome: guards.principal,
+  });
   return ReadScope.compile(policies, binding, {
     principal: principal.ref,
     action: Entity.ref("Action", "read"),
@@ -293,14 +291,16 @@ const ownedForAccount = (
 /** The owned read rule. */
 const expectedOwned = (
   row: OwnedAccess.OwnedRow,
-  viewer: AppUser | null,
+  viewer: Option.Option<AppUser>,
   follower: SeamMode,
   member: SeamMode,
 ): boolean =>
-  viewer === null
-    ? ownedPublic(row)
-    : atViewPrivate(viewer) ||
-      ownedForAccount(row, viewer.id, seamRelations(viewer.id, follower, member));
+  Option.match(viewer, {
+    onNone: () => ownedPublic(row),
+    onSome: (user) =>
+      atViewPrivate(user) ||
+      ownedForAccount(row, user.id, seamRelations(user.id, follower, member)),
+  });
 
 /** The only seam questions the rules allow for an owned row. */
 const ownedAllowedQuestions = (row: OwnedAccess.OwnedRow) => ({
@@ -348,7 +348,7 @@ describe("owned rows: canView matches the read rule on every cell", () => {
       const actual = runAs(owned.canView(row), viewer, follower, member, calls);
       const expected = expectedOwned(row, viewer, follower, member);
       const bad = forbiddenCalls(calls, viewer, ownedAllowedQuestions(row));
-      const where = label({ viewer: name, ...row, follower, member });
+      const where = Formatter.format({ viewer: name, ...row, follower, member });
       return [
         ...(actual === expected ? [] : [`${where}: canView ${actual}, rule ${expected}`]),
         ...Arr.map(bad, (call) => `${where}: forbidden seam call ${call}`),
@@ -387,10 +387,17 @@ describe("owned rows: canView matches the read rule on every cell", () => {
 
   it("does not turn a missing owner into an id the anonymous principal or an empty id matches", () => {
     const noOwner = { ownerId: undefined, visibility: "private" } as const;
-    expect(runAs(owned.canView(noOwner), null, "always", "always")).toBe(false);
-    expect(runAs(owned.canView(noOwner), { id: "", role: "user" }, "always", "always")).toBe(false);
+    expect(runAs(owned.canView(noOwner), Option.none(), "always", "always")).toBe(false);
     expect(
-      runAs(owned.canView(noOwner), { id: "anonymous", role: "user" }, "always", "always"),
+      runAs(owned.canView(noOwner), Option.some({ id: "", role: "user" }), "always", "always"),
+    ).toBe(false);
+    expect(
+      runAs(
+        owned.canView(noOwner),
+        Option.some({ id: "anonymous", role: "user" }),
+        "always",
+        "always",
+      ),
     ).toBe(false);
   });
 
@@ -404,7 +411,9 @@ describe("owned rows: canView matches the read rule on every cell", () => {
             const expected = expectedOwned(row, viewer, follower, member);
             return actual === expected
               ? []
-              : [`${label({ viewer: name, ...row, follower, member })}: compiled ${actual}`];
+              : [
+                  `${Formatter.format({ viewer: name, ...row, follower, member })}: compiled ${actual}`,
+                ];
           }),
         ),
       );
@@ -421,7 +430,7 @@ describe("owned rows: canView matches the read rule on every cell", () => {
             ownedScopeAdmits(scope, row, follower, member) ===
             expectedOwned(row, viewer, follower, member)
               ? []
-              : [label({ viewer: name, ...row, follower, member })],
+              : [Formatter.format({ viewer: name, ...row, follower, member })],
           );
         }),
       ),
@@ -435,19 +444,25 @@ describe("owned rows: canView matches the read rule on every cell", () => {
 // ---------------------------------------------------------------------------
 
 /** The followers-of cases, relative to the viewer: itself, an account it follows, another, none. */
-const followersOfCases = (viewer: AppUser | null): ReadonlyArray<string | undefined> => [
+const followersOfCases = (viewer: Option.Option<AppUser>): ReadonlyArray<Option.Option<string>> => [
   // Anonymous has no id: use the anonymous sentinel, which must name nobody.
-  viewer?.id ?? "anonymous",
-  FOLLOWED,
-  "u-elsewhere",
-  undefined,
+  Option.some(Option.match(viewer, { onNone: () => "anonymous", onSome: (user) => user.id })),
+  Option.some(FOLLOWED),
+  Option.some("u-elsewhere"),
+  Option.none(),
 ];
 
-const referenceRowsFor = (viewer: AppUser | null): ReadonlyArray<ReferenceAccess.ReferenceRow> =>
-  Arr.flatMap([undefined, ...VISIBILITIES], (visibility) =>
+const referenceRowsFor = (
+  viewer: Option.Option<AppUser>,
+): ReadonlyArray<ReferenceAccess.ReferenceRow> =>
+  Arr.flatMap([Option.none(), ...Arr.map(VISIBILITIES, Option.some)], (visibility) =>
     Arr.flatMap(followersOfCases(viewer), (followersOf) =>
-      Arr.map([GROUP, "g-other", undefined], (groupId) =>
-        definedKeys({ visibility, followersOf, groupId }),
+      Arr.map([Option.some(GROUP), Option.some("g-other"), Option.none()], (groupId) =>
+        definedKeys({
+          visibility: Option.getOrUndefined(visibility),
+          followersOf: Option.getOrUndefined(followersOf),
+          groupId: Option.getOrUndefined(groupId),
+        }),
       ),
     ),
   );
@@ -474,18 +489,21 @@ const referenceOpen = (row: ReferenceAccess.ReferenceRow): boolean =>
 /** The reference read rule. */
 const expectedReference = (
   row: ReferenceAccess.ReferenceRow,
-  viewer: AppUser | null,
+  viewer: Option.Option<AppUser>,
   follower: SeamMode,
   member: SeamMode,
 ): boolean =>
   referenceOpen(row) ||
-  (viewer !== null &&
-    (atViewPrivate(viewer) ||
+  Option.exists(
+    viewer,
+    (user) =>
+      atViewPrivate(user) ||
       referenceAudience[row.visibility ?? "private"](
         row,
-        viewer.id,
-        seamRelations(viewer.id, follower, member),
-      )));
+        user.id,
+        seamRelations(user.id, follower, member),
+      ),
+  );
 
 const referenceAllowedQuestions = (row: ReferenceAccess.ReferenceRow) => ({
   follower: row.visibility === "followers" ? row.followersOf : undefined,
@@ -524,7 +542,7 @@ describe("reference rows: canView matches the read rule on every cell", () => {
   );
 
   it("covers the full matrix", () => {
-    expect(referenceRowsFor(null)).toHaveLength(5 * 4 * 3);
+    expect(referenceRowsFor(Option.none())).toHaveLength(5 * 4 * 3);
     expect(cells).toHaveLength(60 * 8 * 4 * 4);
   });
 
@@ -534,7 +552,7 @@ describe("reference rows: canView matches the read rule on every cell", () => {
       const actual = runAs(reference.canView(row), viewer, follower, member, calls);
       const expected = expectedReference(row, viewer, follower, member);
       const bad = forbiddenCalls(calls, viewer, referenceAllowedQuestions(row));
-      const where = label({ viewer: name, ...row, follower, member });
+      const where = Formatter.format({ viewer: name, ...row, follower, member });
       return [
         ...(actual === expected ? [] : [`${where}: canView ${actual}, rule ${expected}`]),
         ...Arr.map(bad, (call) => `${where}: forbidden seam call ${call}`),
@@ -545,10 +563,11 @@ describe("reference rows: canView matches the read rule on every cell", () => {
 
   it("the followers-of account reads its followers rows and not its private rows", () => {
     const account = { id: "u-corpus", role: "user" };
+    const viewer = Option.some(account);
     const row = (visibility: OwnedAccess.Visibility) => ({ visibility, followersOf: account.id });
-    expect(runAs(reference.canView(row("followers")), account, "never", "never")).toBe(true);
-    expect(runAs(reference.canView(row("private")), account, "always", "always")).toBe(false);
-    expect(runAs(reference.canView(row("group")), account, "always", "never")).toBe(false);
+    expect(runAs(reference.canView(row("followers")), viewer, "never", "never")).toBe(true);
+    expect(runAs(reference.canView(row("private")), viewer, "always", "always")).toBe(false);
+    expect(runAs(reference.canView(row("group")), viewer, "always", "never")).toBe(false);
   });
 
   it("ReadScope.compile over policies admits exactly the rows canView does", () => {
@@ -573,7 +592,9 @@ describe("reference rows: canView matches the read rule on every cell", () => {
             const expected = expectedReference(row, viewer, follower, member);
             return actual === expected
               ? []
-              : [`${label({ viewer: name, ...row, follower, member })}: compiled ${actual}`];
+              : [
+                  `${Formatter.format({ viewer: name, ...row, follower, member })}: compiled ${actual}`,
+                ];
           }),
         ),
       );
@@ -583,7 +604,7 @@ describe("reference rows: canView matches the read rule on every cell", () => {
 
   it("a compiled scope reads a NULL visibility column as private, and fails closed without the unscoped fact", () => {
     const columns = { visibility: null, followersOf: null, group: null };
-    const stranger = { id: "u-stranger", role: "user" };
+    const stranger = Option.some({ id: "u-stranger", role: "user" });
     expect(
       compiledAdmits(
         compileFor(reference.policies, reference.binding, stranger, { unscoped: false }),
@@ -595,9 +616,9 @@ describe("reference rows: canView matches the read rule on every cell", () => {
     ).toBe(false);
     expect(
       compiledAdmits(
-        compileFor(reference.policies, reference.binding, null),
+        compileFor(reference.policies, reference.binding, Option.none()),
         { visibility: "private", followersOf: null, group: null },
-        null,
+        Option.none(),
         "absent",
         "absent",
       ),
@@ -613,7 +634,7 @@ describe("reference rows: canView matches the read rule on every cell", () => {
             referenceScopeAdmits(scope, row, follower, member) ===
             expectedReference(row, viewer, follower, member)
               ? []
-              : [label({ viewer: name, ...row, follower, member })],
+              : [Formatter.format({ viewer: name, ...row, follower, member })],
           );
         }),
       ),
@@ -628,17 +649,18 @@ describe("reference rows: canView matches the read rule on every cell", () => {
 
 /** The read scope the rule gives a viewer, with or without each seam. */
 const expectedScope = (
-  viewer: AppUser | null,
+  viewer: Option.Option<AppUser>,
   follower: boolean,
   member: boolean,
 ): OwnedAccess.OwnedReadScope => {
-  if (viewer === null) return { kind: "public" };
-  if (atViewPrivate(viewer)) return { kind: "all" };
+  if (Option.isNone(viewer)) return { kind: "public" };
+  const user = viewer.value;
+  if (atViewPrivate(user)) return { kind: "all" };
   return {
     kind: "member",
-    userId: viewer.id,
-    following: follower ? OwnedAccess.subquery(`following(${viewer.id})`) : OwnedAccess.nobody,
-    groups: member ? OwnedAccess.subquery(`groups(${viewer.id})`) : OwnedAccess.nobody,
+    userId: user.id,
+    following: follower ? OwnedAccess.subquery(`following(${user.id})`) : OwnedAccess.nobody,
+    groups: member ? OwnedAccess.subquery(`groups(${user.id})`) : OwnedAccess.nobody,
   };
 };
 
@@ -654,14 +676,14 @@ describe("read scope: both readScopes for every viewer and seam presence", () =>
     Arr.forEach(cells, ({ name, viewer, follower, member }) => {
       const modes = [follower ? "graph" : "absent", member ? "graph" : "absent"] as const;
       const expected = expectedScope(viewer, follower, member);
-      const where = label({ viewer: name, follower, member });
+      const where = Formatter.format({ viewer: name, follower, member });
       expect(runAs(owned.readScope, viewer, ...modes), `owned ${where}`).toEqual(expected);
       expect(runAs(reference.readScope, viewer, ...modes), `reference ${where}`).toEqual(expected);
     });
   });
 
   it("the explicit never layers are the same fail-closed sets", () => {
-    const viewer = { id: "u-stranger", role: "user" };
+    const viewer = Option.some({ id: "u-stranger", role: "user" });
     const scope = Effect.runSync(
       owned.readScope.pipe(
         Effect.provide(
@@ -699,8 +721,9 @@ describe("read scope: both readScopes for every viewer and seam presence", () =>
 describe("serveability: publiclyServeable(OwnedAccess.serveableAxes)", () => {
   /** The attribute is left out of the representation (no wire value is this string). */
   const ABSENT = "<absent>";
-  type Value = string | boolean | null | undefined;
-  const visibilities: ReadonlyArray<Value> = [
+  // Wire values as a JSON body may carry them, `null` and a key set to
+  // `undefined` included.
+  const visibilities = [
     ABSENT,
     undefined,
     null,
@@ -708,10 +731,15 @@ describe("serveability: publiclyServeable(OwnedAccess.serveableAxes)", () => {
     "followers",
     "group",
     "private",
-  ];
-  const drafts: ReadonlyArray<Value> = [ABSENT, undefined, false, true, null];
-  const moderationStates: ReadonlyArray<Value> = [ABSENT, "approved", "pending", null];
-  const deletedAts: ReadonlyArray<Value> = [ABSENT, null, "2026-11-11T00:00:00Z"];
+  ] as const;
+  const drafts = [ABSENT, undefined, false, true, null] as const;
+  const moderationStates = [ABSENT, "approved", "pending", null] as const;
+  const deletedAts = [ABSENT, null, "2026-11-11T00:00:00Z"] as const;
+  type Value =
+    | (typeof visibilities)[number]
+    | (typeof drafts)[number]
+    | (typeof moderationStates)[number]
+    | (typeof deletedAts)[number];
 
   /** Serveable, per CACHE-AUTH-005 without the publish stamp. */
   const expected = (
@@ -746,7 +774,7 @@ describe("serveability: publiclyServeable(OwnedAccess.serveableAxes)", () => {
       };
       return serveable(attributes) === expected(visibility, draft, moderationState, deletedAt)
         ? []
-        : [label({ visibility, draft, moderationState, deletedAt })];
+        : [Formatter.format({ visibility, draft, moderationState, deletedAt })];
     });
     expect(failures).toEqual([]);
   });
@@ -781,8 +809,8 @@ describe("the four role axes fail closed on a role outside the ladder", () => {
     Arr.forEach(R.values(Axes), (axis) => {
       Arr.forEach(offLadder, (role) => {
         const viewer = { id: "u-odd", role };
-        expect(guards.decideRole(viewer, axis), `${role} @ ${axis.name}`).toBe(false);
-        expect(guards.decideOwnerOrRole(viewer, OWNER, axis)).toBe(false);
+        expect(guards.decideRole(Option.some(viewer), axis), `${role} @ ${axis.name}`).toBe(false);
+        expect(guards.decideOwnerOrRole(Option.some(viewer), Option.some(OWNER), axis)).toBe(false);
         const gate = Effect.runSyncExit(
           guards
             .requireOwnerOrRole(OWNER, axis)
@@ -794,9 +822,15 @@ describe("the four role axes fail closed on a role outside the ladder", () => {
   });
 
   it("and the rungs on the ladder answer as declared", () => {
-    expect(guards.decideRole({ id: "m", role: "moderator" }, Axes.moderate)).toBe(true);
-    expect(guards.decideRole({ id: "c", role: "contributor" }, Axes.writeCorpus)).toBe(true);
-    expect(guards.decideRole({ id: "c", role: "contributor" }, Axes.viewDeleted)).toBe(false);
+    expect(guards.decideRole(Option.some({ id: "m", role: "moderator" }), Axes.moderate)).toBe(
+      true,
+    );
+    expect(guards.decideRole(Option.some({ id: "c", role: "contributor" }), Axes.writeCorpus)).toBe(
+      true,
+    );
+    expect(guards.decideRole(Option.some({ id: "c", role: "contributor" }), Axes.viewDeleted)).toBe(
+      false,
+    );
   });
 });
 // ---------------------------------------------------------------------------

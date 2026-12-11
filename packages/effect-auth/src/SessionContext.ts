@@ -215,7 +215,8 @@ export const anonymousLayer: Layer.Layer<MaybeCurrentSession> = Layer.succeed(
 
 /**
  * Provide the read-path context from whatever the app's edge produced: a
- * resolved session, an `Option` of one, or `null`/`undefined`.
+ * resolved session or an `Option` of one (convert a `null` with
+ * `Option.fromNullishOr`).
  *
  * Provides {@link MaybeCurrentSession} only. The richer services
  * ({@link CurrentUser}, `CurrentPrincipal`) are *conditional* on a session
@@ -226,7 +227,7 @@ export const anonymousLayer: Layer.Layer<MaybeCurrentSession> = Layer.succeed(
  * @example
  * ```ts
  * import assert from "node:assert/strict"
- * import { Effect } from "effect"
+ * import { Effect, Option } from "effect"
  * import { SessionContext } from "@thomasfosterau/effect-auth"
  * import { type SessionWithUser } from "@thomasfosterau/effect-auth/Types"
  * import * as DateTime from "effect/DateTime"
@@ -249,8 +250,8 @@ export const anonymousLayer: Layer.Layer<MaybeCurrentSession> = Layer.succeed(
  *   locals: { session: signedIn },
  * }
  *
- * const context = SessionContext.layer(event.locals.session)
- * const anonymousContext = SessionContext.layer(null)
+ * const context = SessionContext.layer(Option.fromNullishOr(event.locals.session))
+ * const anonymousContext = SessionContext.layer(Option.none())
  *
  * await Effect.runPromise(
  *   Effect.gen(function* () {
@@ -268,7 +269,7 @@ export const anonymousLayer: Layer.Layer<MaybeCurrentSession> = Layer.succeed(
  * @category layers
  */
 export const layer = (
-  resolved: Types.SessionWithUser | Option.Option<Types.SessionWithUser> | null | undefined,
+  resolved: Types.SessionWithUser | Option.Option<Types.SessionWithUser>,
 ): Layer.Layer<MaybeCurrentSession> => Layer.succeed(MaybeCurrentSession, toOption(resolved));
 
 /**
@@ -318,16 +319,16 @@ export const userSessionLayer = (
 // ---------------------------------------------------------------------------
 
 /**
- * Normalize the several shapes an app edge hands back — a resolved session, an
- * `Option`, `null`, `undefined` — into one `Option`.
+ * Normalize the two shapes an app edge hands back, a resolved session or an
+ * `Option` of one, into one `Option`. An edge holding `null` or `undefined`
+ * converts it first with `Option.fromNullishOr`.
  *
  * @since 0.1.0
  * @category conversions
  */
 export const toOption = (
-  resolved: Types.SessionWithUser | Option.Option<Types.SessionWithUser> | null | undefined,
+  resolved: Types.SessionWithUser | Option.Option<Types.SessionWithUser>,
 ): Option.Option<Types.SessionWithUser> => {
-  if (resolved === null || resolved === undefined) return Option.none();
   // An `Option` is distinguishable from a `SessionWithUser` by its tag; a
   // resolved session is a plain struct with `session`/`user` keys.
   return Option.isOption(resolved) ? resolved : Option.some(resolved);
@@ -428,8 +429,7 @@ export const requireCurrentSession: Effect.Effect<
 
 /**
  * Provide an application-declared viewer service from whatever the edge
- * produced: the app's own user, an `Option` of one, or `null` / `undefined`
- * for anonymous.
+ * produced: the app's own user, or an `Option` of one (`None` for anonymous).
  *
  * The viewer service is the application's, not this library's, because its
  * user type is: an app declares
@@ -453,7 +453,7 @@ export const requireCurrentSession: Effect.Effect<
  * // A job or a test running as a known account:
  * const asModerator = Auth.SessionContext.viewerLayer(CurrentViewer, { id: "u1", role: "moderator" })
  * // …and as nobody:
- * const asAnonymous = Auth.SessionContext.viewerLayer(CurrentViewer, null)
+ * const asAnonymous = Auth.SessionContext.viewerLayer(CurrentViewer, Option.none())
  *
  * const viewer = Effect.gen(function* () {
  *   return yield* CurrentViewer
@@ -475,9 +475,8 @@ export const requireCurrentSession: Effect.Effect<
  */
 export const viewerLayer = <Id, User>(
   viewer: Context.Key<Id, Option.Option<User>>,
-  user: User | Option.Option<User> | null | undefined,
+  user: NoInfer<User> | Option.Option<NoInfer<User>>,
 ): Layer.Layer<Id> => {
-  if (user === null || user === undefined) return Layer.succeed(viewer, Option.none());
   if (Option.isOption(user)) {
     return Layer.succeed(viewer, user);
   }

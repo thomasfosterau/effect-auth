@@ -86,30 +86,34 @@ export interface CaptchaConfig {
   readonly expectedAction?: string | Partial<Record<CaptchaEndpoint, string>>;
 }
 
-/** Why `config` cannot protect anything, or `undefined` when it can. */
-const configProblem = (config: CaptchaConfig): string | undefined => {
+/** Why `config` cannot protect anything, or `None` when it can. */
+const configProblem = (config: CaptchaConfig): Option.Option<string> => {
   if (
     config.minScore !== undefined &&
     !(Number.isFinite(config.minScore) && config.minScore >= 0 && config.minScore <= 1)
   ) {
-    return `CaptchaPlugin: minScore must be a number from 0 to 1, got ${String(config.minScore)}`;
+    return Option.some(
+      `CaptchaPlugin: minScore must be a number from 0 to 1, got ${String(config.minScore)}`,
+    );
   }
   if (
     config.provider === "google-recaptcha" &&
     config.recaptchaVersion === 3 &&
     config.minScore === undefined
   ) {
-    return (
+    return Option.some(
       "CaptchaPlugin: reCAPTCHA v3 answers success: true for every genuine token, bots included, " +
-      "so it needs a minScore (for example 0.5) to refuse anything"
+        "so it needs a minScore (for example 0.5) to refuse anything",
     );
   }
-  return undefined;
+  return Option.none();
 };
 
 /** The action `endpoint`'s tokens must carry, if one is configured. */
-const actionFor = (config: CaptchaConfig, endpoint: CaptchaEndpoint): string | undefined =>
-  P.isString(config.expectedAction) ? config.expectedAction : config.expectedAction?.[endpoint];
+const actionFor = (config: CaptchaConfig, endpoint: CaptchaEndpoint): Option.Option<string> =>
+  P.isString(config.expectedAction)
+    ? Option.some(config.expectedAction)
+    : Option.fromUndefinedOr(config.expectedAction?.[endpoint]);
 
 /**
  * The siteverify answer fields the checks read. Every provider answers
@@ -142,7 +146,7 @@ const accepts = (
     if (answer.hostname === undefined || !Arr.contains(hostnames, answer.hostname)) return false;
   }
   const action = actionFor(config, endpoint);
-  if (action !== undefined && answer.action !== action) return false;
+  if (Option.isSome(action) && answer.action !== action.value) return false;
   return config.minScore === undefined
     ? answer.score === undefined
     : answer.score !== undefined && answer.score >= config.minScore;
@@ -165,21 +169,22 @@ export const CaptchaPlugin = (config: CaptchaConfig) => {
   return Hooks.makePlugin(
     Effect.gen(function* () {
       const problem = configProblem(config);
-      if (problem !== undefined) {
-        return yield* Effect.die(new CaptchaConfigError({ message: problem }));
+      if (Option.isSome(problem)) {
+        return yield* Effect.die(new CaptchaConfigError({ message: problem.value }));
       }
       const outbound = yield* OutboundHttp.resolve();
 
       const verify = (
         endpoint: CaptchaEndpoint,
-        token: string | undefined,
+        token?: string,
       ): Effect.Effect<void, CaptchaError> =>
         Effect.gen(function* () {
           if (token === undefined || token === "") {
             return yield* new CaptchaError({ message: "Captcha verification failed" });
           }
-          const clientIp = yield* Effect.serviceOption(ClientIP);
-          const remoteip = Option.isSome(clientIp) ? clientIp.value.ip : undefined;
+          const remoteip = Option.getOrUndefined(
+            Option.flatMap(yield* Effect.serviceOption(ClientIP), (resolved) => resolved.ip),
+          );
           const passed = yield* OutboundHttp.send(
             outbound.client,
             HttpClientRequest.post(url).pipe(

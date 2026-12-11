@@ -62,13 +62,25 @@ const contributor = user("contributor");
 const member = user("user", "u-member");
 const otherMember = user("user", "u-other");
 
-const as = (viewer: AppUser | null) => SessionContext.viewerLayer(CurrentViewer, viewer);
+/** The signed-out viewer. */
+const anonymous = Option.none<AppUser>();
 
-const run = <A>(effect: Effect.Effect<A, never, CurrentViewer>, viewer: AppUser | null): A =>
-  Effect.runSync(effect.pipe(Effect.provide(as(viewer))));
+/** A viewer as the gates' pure deciders take it. */
+const viewing = (viewer: AppUser | Option.Option<AppUser>): Option.Option<AppUser> =>
+  Option.isOption(viewer) ? viewer : Option.some(viewer);
 
-const runGate = <A, E>(gate: Effect.Effect<A, E, CurrentViewer>, viewer: AppUser | null) =>
-  Effect.runSyncExit(gate.pipe(Effect.provide(as(viewer))));
+const as = (viewer: AppUser | Option.Option<AppUser>) =>
+  SessionContext.viewerLayer(CurrentViewer, viewer);
+
+const run = <A>(
+  effect: Effect.Effect<A, never, CurrentViewer>,
+  viewer: AppUser | Option.Option<AppUser>,
+): A => Effect.runSync(effect.pipe(Effect.provide(as(viewer))));
+
+const runGate = <A, E>(
+  gate: Effect.Effect<A, E, CurrentViewer>,
+  viewer: AppUser | Option.Option<AppUser>,
+) => Effect.runSyncExit(gate.pipe(Effect.provide(as(viewer))));
 
 /** A failure's `_tag`; a failure without one fails the test. */
 const decodeTagged = Schema.decodeUnknownSync(Schema.Struct({ _tag: Schema.String }));
@@ -102,7 +114,7 @@ describe("requireRoleAtLeast", () => {
 
   it("fails Unauthorized (not Forbidden) for an anonymous request, at every rung", () => {
     Arr.forEach(Roles.rungs, (min) => {
-      expect(tagOf(runGate(guards.requireRoleAtLeast(min), null))).toBe("Unauthorized");
+      expect(tagOf(runGate(guards.requireRoleAtLeast(min), anonymous))).toBe("Unauthorized");
     });
   });
 
@@ -125,7 +137,7 @@ describe("the named gates", () => {
           admitted.some((rung) => rung === held),
         );
       });
-      expect(tagOf(runGate(gate, null))).toBe("Unauthorized");
+      expect(tagOf(runGate(gate, anonymous))).toBe("Unauthorized");
       expect(tagOf(runGate(gate, user("superadmin")))).toBe("Forbidden");
     });
   });
@@ -145,7 +157,7 @@ describe("requireUser", () => {
   });
 
   it("fails Unauthorized when no viewer is on the request", () => {
-    expect(tagOf(runGate(guards.requireUser, null))).toBe("Unauthorized");
+    expect(tagOf(runGate(guards.requireUser, anonymous))).toBe("Unauthorized");
   });
 });
 
@@ -170,7 +182,7 @@ describe("requireOwnerOrRole (the owned-material write gate)", () => {
   });
 
   it("fails Unauthorized for an anonymous request", () => {
-    expect(tagOf(runGate(gate, null))).toBe("Unauthorized");
+    expect(tagOf(runGate(gate, anonymous))).toBe("Unauthorized");
   });
 });
 
@@ -182,14 +194,14 @@ describe("the read-path predicates", () => {
       expect(run(guards.hasRoleAtLeast(axis), moderator)).toBe(true);
       expect(run(guards.hasRoleAtLeast(axis), contributor)).toBe(false);
       expect(run(guards.hasRoleAtLeast(axis), member)).toBe(false);
-      expect(run(guards.hasRoleAtLeast(axis), null)).toBe(false);
+      expect(run(guards.hasRoleAtLeast(axis), anonymous)).toBe(false);
     });
   });
 
   it("isAdminViewer asks for the admin rung literally — no lower rung satisfies it", () => {
     const isAdminViewer = guards.hasRoleAtLeast("admin");
     expect(run(isAdminViewer, admin)).toBe(true);
-    Arr.forEach([moderator, contributor, member, null], (viewer) => {
+    Arr.forEach([moderator, contributor, member, anonymous], (viewer) => {
       expect(run(isAdminViewer, viewer)).toBe(false);
     });
   });
@@ -199,14 +211,14 @@ describe("the read-path predicates", () => {
     expect(run(predicate, member)).toBe(true);
     expect(run(predicate, moderator)).toBe(true);
     expect(run(predicate, otherMember)).toBe(false);
-    expect(run(predicate, null)).toBe(false);
+    expect(run(predicate, anonymous)).toBe(false);
   });
 
   it("isSignedIn and viewer read the viewer, anonymous as a value", () => {
     expect(run(guards.isSignedIn, member)).toBe(true);
-    expect(run(guards.isSignedIn, null)).toBe(false);
+    expect(run(guards.isSignedIn, anonymous)).toBe(false);
     expect(run(guards.viewer, member)).toEqual(Option.some(member));
-    expect(run(guards.viewer, null)).toEqual(Option.none());
+    expect(run(guards.viewer, anonymous)).toEqual(Option.none());
   });
 });
 
@@ -233,7 +245,7 @@ const decideWithAuthorizer = (
   );
 
 describe("guards and the policy kernel", () => {
-  const viewers = [admin, moderator, contributor, member, user("superadmin"), null];
+  const viewers = [admin, moderator, contributor, member, user("superadmin"), anonymous];
 
   it("run with no EntityResolver, Authorizer or PolicyStore in context", () => {
     // The gate's only requirement is the viewer service: the type says so,
@@ -249,7 +261,7 @@ describe("guards and the policy kernel", () => {
       Arr.forEach(viewers, (viewer) => {
         const gateAdmits = Exit.isSuccess(runGate(guards.requireRoleAtLeast(axis), viewer));
         expect(run(guards.hasRoleAtLeast(axis), viewer)).toBe(gateAdmits);
-        expect(guards.decideRole(viewer, axis)).toBe(gateAdmits);
+        expect(guards.decideRole(viewing(viewer), axis)).toBe(gateAdmits);
       });
       Arr.forEach(viewers, (viewer) => {
         const gateAdmits = Exit.isSuccess(
@@ -266,12 +278,12 @@ describe("guards and the policy kernel", () => {
     });
     Arr.forEach(R.values(Axes), (axis) => {
       Arr.forEach(viewers, (viewer) => {
-        if (viewer === null) return;
+        if (Option.isOption(viewer)) return;
         expect(decideWithAuthorizer(viewer, guards.policies.roleAtLeast(axis), doc)).toBe(
-          guards.decideRole(viewer, axis),
+          guards.decideRole(Option.some(viewer), axis),
         );
         expect(decideWithAuthorizer(viewer, guards.policies.ownerOrRole(axis), doc)).toBe(
-          guards.decideOwnerOrRole(viewer, member.id, axis),
+          guards.decideOwnerOrRole(Option.some(viewer), Option.some(member.id), axis),
         );
       });
     });
@@ -281,32 +293,30 @@ describe("guards and the policy kernel", () => {
 describe("the capability hooks", () => {
   it("roleCapabilities advertises exactly what the rung gate admits", () => {
     const hook = guards.roleCapabilities(Axes.corpusWrite);
-    expect(hook(contributor)).toEqual({ canEdit: true, canDelete: true });
-    expect(hook(member)).toEqual({ canEdit: false, canDelete: false });
-    expect(hook(null)).toEqual({ canEdit: false, canDelete: false });
-    expect(hook(undefined)).toEqual({ canEdit: false, canDelete: false });
+    expect(hook(Option.some(contributor))).toEqual({ canEdit: true, canDelete: true });
+    expect(hook(Option.some(member))).toEqual({ canEdit: false, canDelete: false });
+    expect(hook(anonymous)).toEqual({ canEdit: false, canDelete: false });
   });
 
   it("roleCapabilities follows its axis: a family gated above corpus-write says so", () => {
     // `pages` gates on moderate; inheriting the corpus-write
     // default advertised canEdit to a contributor the operation refused.
-    expect(guards.roleCapabilities(Axes.moderate)(contributor).canEdit).toBe(false);
+    expect(guards.roleCapabilities(Axes.moderate)(Option.some(contributor)).canEdit).toBe(false);
     expect(Exit.isFailure(runGate(requireModerator, contributor))).toBe(true);
   });
 
   it("ownedCapabilities is requireOwnerOrRole restated as meta", () => {
-    const hook = guards.ownedCapabilities(
-      Axes.moderate,
-      (resource: { readonly owner?: string }) => resource.owner,
+    const hook = guards.ownedCapabilities(Axes.moderate, (resource: { readonly owner?: string }) =>
+      Option.fromUndefinedOr(resource.owner),
     );
     const mine = { owner: member.id };
-    expect(hook(mine, member)).toEqual({ canEdit: true, canDelete: true });
-    expect(hook(mine, moderator)).toEqual({ canEdit: true, canDelete: true });
-    expect(hook(mine, otherMember)).toEqual({ canEdit: false, canDelete: false });
-    expect(hook(mine, null)).toEqual({ canEdit: false, canDelete: false });
+    expect(hook(mine, Option.some(member))).toEqual({ canEdit: true, canDelete: true });
+    expect(hook(mine, Option.some(moderator))).toEqual({ canEdit: true, canDelete: true });
+    expect(hook(mine, Option.some(otherMember))).toEqual({ canEdit: false, canDelete: false });
+    expect(hook(mine, anonymous)).toEqual({ canEdit: false, canDelete: false });
     // No owner on the representation: nothing for a stranger, still the rung.
-    expect(hook({}, otherMember)).toEqual({ canEdit: false, canDelete: false });
-    expect(hook({}, moderator)).toEqual({ canEdit: true, canDelete: true });
+    expect(hook({}, Option.some(otherMember))).toEqual({ canEdit: false, canDelete: false });
+    expect(hook({}, Option.some(moderator))).toEqual({ canEdit: true, canDelete: true });
   });
 });
 
@@ -334,7 +344,7 @@ describe("the viewer seam (SessionContext)", () => {
   >()("@test/LibraryViewer") {}
   const libraryGuards = Guard.make({ ladder: Roles, viewer: LibraryViewer });
 
-  const fromSession = (resolved: Types.SessionWithUser | null) =>
+  const fromSession = (resolved: Types.SessionWithUser | Option.Option<Types.SessionWithUser>) =>
     SessionContext.viewerFromSession(LibraryViewer, SessionContext.withRole()).pipe(
       Layer.provide(SessionContext.layer(resolved)),
     );
@@ -360,19 +370,19 @@ describe("the viewer seam (SessionContext)", () => {
 
   it("an anonymous session is an anonymous viewer", () => {
     expect(
-      tagOf(Effect.runSyncExit(Effect.provide(libraryGuards.requireUser, fromSession(null)))),
+      tagOf(
+        Effect.runSyncExit(Effect.provide(libraryGuards.requireUser, fromSession(Option.none()))),
+      ),
     ).toBe("Unauthorized");
   });
 
-  it("viewerLayer accepts the app's user, an Option of one, or null", () => {
+  it("viewerLayer accepts the app's user or an Option of one", () => {
     Arr.forEach([member, Option.some(member)], (given) => {
       const layer = SessionContext.viewerLayer(CurrentViewer, given);
       expect(Effect.runSync(Effect.provide(guards.viewer, layer))).toEqual(Option.some(member));
     });
-    Arr.forEach([null, undefined, Option.none<AppUser>()], (given) => {
-      const layer = SessionContext.viewerLayer(CurrentViewer, given);
-      expect(Effect.runSync(Effect.provide(guards.viewer, layer))).toEqual(Option.none());
-    });
+    const layer = SessionContext.viewerLayer(CurrentViewer, anonymous);
+    expect(Effect.runSync(Effect.provide(guards.viewer, layer))).toEqual(Option.none());
   });
 });
 

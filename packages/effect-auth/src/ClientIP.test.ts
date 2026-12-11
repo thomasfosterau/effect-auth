@@ -115,20 +115,22 @@ describe("cidrContains", () => {
 
 describe("resolveClientIP — no config (secure default)", () => {
   it("returns the remote address", () => {
-    expect(resolveClientIP(req("1.2.3.4", "9.10.11.12"))).toBe("9.10.11.12");
+    expect(resolveClientIP(req("1.2.3.4", "9.10.11.12"))).toEqual(Option.some("9.10.11.12"));
   });
 
   it("IGNORES X-Forwarded-For entirely", () => {
     const spoofed = req("evil.ip.attacker.example", "9.10.11.12");
-    expect(resolveClientIP(spoofed)).toBe("9.10.11.12");
+    expect(resolveClientIP(spoofed)).toEqual(Option.some("9.10.11.12"));
   });
 
   it("returns undefined when there is no remote address", () => {
-    expect(resolveClientIP(req(undefined, undefined))).toBeUndefined();
+    expect(resolveClientIP(req(undefined, undefined))).toEqual(Option.none());
   });
 
   it("normalizes IPv4-mapped remote address", () => {
-    expect(resolveClientIP(req(undefined, "::ffff:192.168.1.1"))).toBe("192.168.1.1");
+    expect(resolveClientIP(req(undefined, "::ffff:192.168.1.1"))).toEqual(
+      Option.some("192.168.1.1"),
+    );
   });
 });
 
@@ -143,7 +145,7 @@ describe("resolveClientIP — hopCount", () => {
     const result = resolveClientIP(req("1.2.3.4, 5.6.7.8", "9.10.11.12"), {
       hopCount: 1,
     });
-    expect(result).toBe("5.6.7.8");
+    expect(result).toEqual(Option.some("5.6.7.8"));
   });
 
   it("hopCount:2 skips 2 from right", () => {
@@ -152,7 +154,7 @@ describe("resolveClientIP — hopCount", () => {
     const result = resolveClientIP(req("1.2.3.4, 5.6.7.8", "9.10.11.12"), {
       hopCount: 2,
     });
-    expect(result).toBe("1.2.3.4");
+    expect(result).toEqual(Option.some("1.2.3.4"));
   });
 
   it("hopCount:0 returns remote address", () => {
@@ -161,13 +163,13 @@ describe("resolveClientIP — hopCount", () => {
     const result = resolveClientIP(req("1.2.3.4, 5.6.7.8", "9.10.11.12"), {
       hopCount: 0,
     });
-    expect(result).toBe("9.10.11.12");
+    expect(result).toEqual(Option.some("9.10.11.12"));
   });
 
   it("returns undefined when hopCount exceeds chain length", () => {
     // Chain: [5.6.7.8, 9.10.11.12(remote)] — only 2 entries
     const result = resolveClientIP(req("5.6.7.8", "9.10.11.12"), { hopCount: 5 });
-    expect(result).toBeUndefined();
+    expect(result).toEqual(Option.none());
   });
 
   it("does NOT allow spoofing by prepending extra IPs beyond the hop count", () => {
@@ -177,34 +179,40 @@ describe("resolveClientIP — hopCount", () => {
     const result = resolveClientIP(req("6.6.6.6, 7.7.7.7, 10.0.0.100", "9.10.11.12"), {
       hopCount: 1,
     });
-    expect(result).toBe("10.0.0.100");
+    expect(result).toEqual(Option.some("10.0.0.100"));
   });
 
   it("ignores client-written garbage to the left of the selected entry", () => {
-    expect(resolveClientIP(req("garbage, 203.0.113.9", "9.10.11.12"), { hopCount: 1 })).toBe(
-      "203.0.113.9",
+    expect(resolveClientIP(req("garbage, 203.0.113.9", "9.10.11.12"), { hopCount: 1 })).toEqual(
+      Option.some("203.0.113.9"),
     );
   });
 
   it("resolves no address when the selected entry is not an IP literal", () => {
-    expect(resolveClientIP(req("garbage", "9.10.11.12"), { hopCount: 1 })).toBeUndefined();
-    expect(resolveClientIP(req("203.0.113.9:443", "9.10.11.12"), { hopCount: 1 })).toBeUndefined();
-    expect(resolveClientIP(req("[2001:db8::1]", "9.10.11.12"), { hopCount: 1 })).toBeUndefined();
+    expect(resolveClientIP(req("garbage", "9.10.11.12"), { hopCount: 1 })).toEqual(Option.none());
+    expect(resolveClientIP(req("203.0.113.9:443", "9.10.11.12"), { hopCount: 1 })).toEqual(
+      Option.none(),
+    );
+    expect(resolveClientIP(req("[2001:db8::1]", "9.10.11.12"), { hopCount: 1 })).toEqual(
+      Option.none(),
+    );
   });
 
   it("resolves no address when an entry a trusted proxy wrote is not an IP literal", () => {
     // hopCount:2 trusts the socket peer and the proxy before it; that proxy's
     // entry (`unknown`) is not an address, so the chain is not what was configured.
-    expect(
-      resolveClientIP(req("203.0.113.9, unknown", "9.10.11.12"), { hopCount: 2 }),
-    ).toBeUndefined();
+    expect(resolveClientIP(req("203.0.113.9, unknown", "9.10.11.12"), { hopCount: 2 })).toEqual(
+      Option.none(),
+    );
   });
 
   it.each([-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY])(
     "resolves no address for hopCount %s",
     (hopCount) => {
-      expect(resolveClientIP(req("203.0.113.9", "9.10.11.12"), { hopCount })).toBeUndefined();
-      expect(resolveClientIP(req("203.0.113.9", undefined), { hopCount })).toBeUndefined();
+      expect(resolveClientIP(req("203.0.113.9", "9.10.11.12"), { hopCount })).toEqual(
+        Option.none(),
+      );
+      expect(resolveClientIP(req("203.0.113.9", undefined), { hopCount })).toEqual(Option.none());
     },
   );
 
@@ -215,7 +223,7 @@ describe("resolveClientIP — hopCount", () => {
     };
     const result = resolveClientIP(r, { header: "x-real-ip", hopCount: 1 });
     // Chain: [1.2.3.4, 9.10.11.12(remote)] — hopCount:1 → index 0 → 1.2.3.4
-    expect(result).toBe("1.2.3.4");
+    expect(result).toEqual(Option.some("1.2.3.4"));
   });
 });
 
@@ -225,58 +233,66 @@ describe("resolveClientIP — hopCount without a socket address", () => {
   const oneHop = { hopCount: 1 };
 
   it("takes the header's last entry for an honest client behind one proxy", () => {
-    expect(resolveClientIP(req("203.0.113.9", undefined), oneHop)).toBe("203.0.113.9");
+    expect(resolveClientIP(req("203.0.113.9", undefined), oneHop)).toEqual(
+      Option.some("203.0.113.9"),
+    );
   });
 
   it("is not moved by a value the client prepends", () => {
     Arr.forEach(Arr.range(1, 13), (i) => {
-      expect(resolveClientIP(req(`10.9.9.${i}, 203.0.113.9`, undefined), oneHop)).toBe(
-        "203.0.113.9",
+      expect(resolveClientIP(req(`10.9.9.${i}, 203.0.113.9`, undefined), oneHop)).toEqual(
+        Option.some("203.0.113.9"),
       );
     });
   });
 
   it("never keys on a prepended non-address", () => {
-    expect(resolveClientIP(req("garbage, 203.0.113.9", undefined), oneHop)).toBe("203.0.113.9");
+    expect(resolveClientIP(req("garbage, 203.0.113.9", undefined), oneHop)).toEqual(
+      Option.some("203.0.113.9"),
+    );
   });
 
   it("counts every trusted hop from the header's end", () => {
     // client → proxy A (writes 203.0.113.9) → proxy B (writes 10.0.0.1) → app
     expect(
       resolveClientIP(req("198.51.100.1, 203.0.113.9, 10.0.0.1", undefined), { hopCount: 2 }),
-    ).toBe("203.0.113.9");
+    ).toEqual(Option.some("203.0.113.9"));
   });
 
   it("resolves no address for hopCount 0, which trusts no header entry", () => {
-    expect(resolveClientIP(req("203.0.113.9", undefined), { hopCount: 0 })).toBeUndefined();
+    expect(resolveClientIP(req("203.0.113.9", undefined), { hopCount: 0 })).toEqual(Option.none());
   });
 
   it("resolves no address when hopCount exceeds the header", () => {
-    expect(resolveClientIP(req("203.0.113.9", undefined), { hopCount: 2 })).toBeUndefined();
+    expect(resolveClientIP(req("203.0.113.9", undefined), { hopCount: 2 })).toEqual(Option.none());
   });
 
   it("resolves no address when the selected or a trusted entry is not an IP literal", () => {
-    expect(resolveClientIP(req("garbage", undefined), oneHop)).toBeUndefined();
-    expect(resolveClientIP(req("203.0.113.9, garbage", undefined), oneHop)).toBeUndefined();
-    expect(
-      resolveClientIP(req("203.0.113.9, garbage", undefined), { hopCount: 2 }),
-    ).toBeUndefined();
+    expect(resolveClientIP(req("garbage", undefined), oneHop)).toEqual(Option.none());
+    expect(resolveClientIP(req("203.0.113.9, garbage", undefined), oneHop)).toEqual(Option.none());
+    expect(resolveClientIP(req("203.0.113.9, garbage", undefined), { hopCount: 2 })).toEqual(
+      Option.none(),
+    );
   });
 
   it("resolves no address when the header is missing or holds only separators", () => {
-    expect(resolveClientIP(req(undefined, undefined), oneHop)).toBeUndefined();
-    expect(resolveClientIP(req(" , ", undefined), oneHop)).toBeUndefined();
+    expect(resolveClientIP(req(undefined, undefined), oneHop)).toEqual(Option.none());
+    expect(resolveClientIP(req(" , ", undefined), oneHop)).toEqual(Option.none());
   });
 
   it("skips empty list elements", () => {
-    expect(resolveClientIP(req("198.51.100.1,, 203.0.113.9 ,", undefined), oneHop)).toBe(
-      "203.0.113.9",
+    expect(resolveClientIP(req("198.51.100.1,, 203.0.113.9 ,", undefined), oneHop)).toEqual(
+      Option.some("203.0.113.9"),
     );
   });
 
   it("canonicalises the selected address, so one visitor has one key", () => {
-    expect(resolveClientIP(req("2001:DB8:0:0:0:0:0:1", undefined), oneHop)).toBe("2001:db8::1");
-    expect(resolveClientIP(req("::ffff:203.0.113.9", undefined), oneHop)).toBe("203.0.113.9");
+    expect(resolveClientIP(req("2001:DB8:0:0:0:0:0:1", undefined), oneHop)).toEqual(
+      Option.some("2001:db8::1"),
+    );
+    expect(resolveClientIP(req("::ffff:203.0.113.9", undefined), oneHop)).toEqual(
+      Option.some("203.0.113.9"),
+    );
   });
 
   it("resolves the same way through clientIPLayer over a real Web Request", async () => {
@@ -294,7 +310,7 @@ describe("resolveClientIP — hopCount without a socket address", () => {
         Effect.provideService(HttpServerRequest.HttpServerRequest, request),
       ),
     );
-    expect(resolved).toBe("203.0.113.9");
+    expect(resolved).toEqual(Option.some("203.0.113.9"));
   });
 });
 
@@ -307,48 +323,56 @@ describe("resolveClientIP — trustedProxyCidrs", () => {
 
   it("returns first untrusted IP walking right-to-left", () => {
     // remote=10.0.0.200 (trusted), xff last=10.0.0.100 (trusted), first=1.2.3.4 (client)
-    expect(resolveClientIP(req("1.2.3.4, 10.0.0.100", "10.0.0.200"), trusted10)).toBe("1.2.3.4");
+    expect(resolveClientIP(req("1.2.3.4, 10.0.0.100", "10.0.0.200"), trusted10)).toEqual(
+      Option.some("1.2.3.4"),
+    );
   });
 
   it("prevents XFF spoofing — stops at first untrusted from the right", () => {
     // Remote is untrusted (attacker directly connected), XFF is attacker-crafted
     const result = resolveClientIP(req("198.51.100.7, 10.0.0.100", "6.6.6.6"), trusted10);
     // Chain right-to-left: 6.6.6.6 (NOT in 10/8) → stop, return it
-    expect(result).toBe("6.6.6.6");
+    expect(result).toEqual(Option.some("6.6.6.6"));
   });
 
   it("resolves no address when the first untrusted entry is not an IP literal", () => {
     // Without validation this keyed the limit on the literal `garbage`.
-    expect(resolveClientIP(req("garbage, 10.0.0.100", "10.0.0.200"), trusted10)).toBeUndefined();
+    expect(resolveClientIP(req("garbage, 10.0.0.100", "10.0.0.200"), trusted10)).toEqual(
+      Option.none(),
+    );
   });
 
   it("does not skip a non-address to reach an entry further left", () => {
     expect(
       resolveClientIP(req("198.51.100.7, garbage, 10.0.0.100", "10.0.0.200"), trusted10),
-    ).toBeUndefined();
+    ).toEqual(Option.none());
   });
 
   it("walks the header alone when there is no socket address", () => {
-    expect(resolveClientIP(req("198.51.100.7, 10.0.0.100", undefined), trusted10)).toBe(
-      "198.51.100.7",
+    expect(resolveClientIP(req("198.51.100.7, 10.0.0.100", undefined), trusted10)).toEqual(
+      Option.some("198.51.100.7"),
     );
-    expect(resolveClientIP(req("10.0.0.1, 10.0.0.2", undefined), trusted10)).toBeUndefined();
+    expect(resolveClientIP(req("10.0.0.1, 10.0.0.2", undefined), trusted10)).toEqual(Option.none());
   });
 
   it("returns undefined when all IPs are trusted proxies", () => {
     // Every IP in the chain is a proxy — can't determine real client
-    expect(resolveClientIP(req("10.0.0.1, 10.0.0.2", "10.0.0.3"), trusted10)).toBeUndefined();
+    expect(resolveClientIP(req("10.0.0.1, 10.0.0.2", "10.0.0.3"), trusted10)).toEqual(
+      Option.none(),
+    );
   });
 
   it("handles multiple CIDRs", () => {
     const config = { trustedProxyCidrs: ["10.0.0.0/8", "172.16.0.0/12"] };
-    expect(resolveClientIP(req("1.2.3.4, 172.16.5.1", "10.99.0.1"), config)).toBe("1.2.3.4");
+    expect(resolveClientIP(req("1.2.3.4, 172.16.5.1", "10.99.0.1"), config)).toEqual(
+      Option.some("1.2.3.4"),
+    );
   });
 
   it("normalizes IPv4-mapped IPv6 remote address before CIDR check", () => {
     // Remote is ::ffff:10.0.0.200 → normalized to 10.0.0.200 → trusted
     const result = resolveClientIP(req("1.2.3.4", "::ffff:10.0.0.200"), trusted10);
-    expect(result).toBe("1.2.3.4");
+    expect(result).toEqual(Option.some("1.2.3.4"));
   });
 
   it("uses a custom header", () => {
@@ -360,7 +384,7 @@ describe("resolveClientIP — trustedProxyCidrs", () => {
       header: "cf-connecting-ip",
       trustedProxyCidrs: ["10.0.0.0/8"],
     });
-    expect(result).toBe("1.2.3.4");
+    expect(result).toEqual(Option.some("1.2.3.4"));
   });
 
   it("falls back to remote address when XFF header is absent", () => {
@@ -368,7 +392,7 @@ describe("resolveClientIP — trustedProxyCidrs", () => {
       headers: {},
       remoteAddress: Option.some("9.10.11.12"),
     };
-    expect(resolveClientIP(r, trusted10)).toBe("9.10.11.12");
+    expect(resolveClientIP(r, trusted10)).toEqual(Option.some("9.10.11.12"));
   });
 });
 
@@ -387,17 +411,17 @@ describe("resolveClientIP — IPv6", () => {
     const result = resolveClientIP(req("2001:DB8::1", "::ffff:10.0.0.1"), {
       trustedProxyCidrs: ["10.0.0.0/8"],
     });
-    expect(result).toBe("2001:db8::1");
+    expect(result).toEqual(Option.some("2001:db8::1"));
   });
 
   it("canonicalises the socket address as it does a header entry", () => {
     Arr.forEach(["2001:DB8:0:0:0:0:0:1", "2001:db8::0:1", "2001:db8:0000::1"], (spelling) => {
-      expect(fromSocket(spelling)).toBe("2001:db8::1");
-      expect(fromSocket(spelling)).toBe(fromHeader(spelling));
+      expect(fromSocket(spelling)).toEqual(Option.some("2001:db8::1"));
+      expect(fromSocket(spelling)).toEqual(fromHeader(spelling));
     });
-    expect(fromSocket("fe80::1%eth0")).toBe("fe80::1");
-    expect(fromSocket("::FFFF:192.0.2.1")).toBe("192.0.2.1");
-    expect(fromSocket("0:0:0:0:0:ffff:c000:201")).toBe("192.0.2.1");
+    expect(fromSocket("fe80::1%eth0")).toEqual(Option.some("fe80::1"));
+    expect(fromSocket("::FFFF:192.0.2.1")).toEqual(Option.some("192.0.2.1"));
+    expect(fromSocket("0:0:0:0:0:ffff:c000:201")).toEqual(Option.some("192.0.2.1"));
   });
 
   it("matches IPv6 loopback in CIDR", () => {
@@ -405,7 +429,7 @@ describe("resolveClientIP — IPv6", () => {
       resolveClientIP(req("2001:db8::1", "::1"), {
         trustedProxyCidrs: ["::1/128"],
       }),
-    ).toBe("2001:db8::1");
+    ).toEqual(Option.some("2001:db8::1"));
   });
 });
 
@@ -430,9 +454,9 @@ const resolve = (value: string) =>
 
 describe("ClientIP.cloudflare (opt-in single trusted header)", () => {
   it("uses CF-Connecting-IP when it holds one IP", () => {
-    expect(resolveClientIP(edge({ "cf-connecting-ip": "203.0.113.7" }), ClientIP.cloudflare)).toBe(
-      "203.0.113.7",
-    );
+    expect(
+      resolveClientIP(edge({ "cf-connecting-ip": "203.0.113.7" }), ClientIP.cloudflare),
+    ).toEqual(Option.some("203.0.113.7"));
   });
 
   it("ignores X-Forwarded-For and every other forwarded header", () => {
@@ -441,23 +465,25 @@ describe("ClientIP.cloudflare (opt-in single trusted header)", () => {
       "x-real-ip": "7.7.7.7",
       forwarded: "for=8.8.8.8",
     });
-    expect(resolveClientIP(spoofed, ClientIP.cloudflare)).toBe("10.0.0.50");
+    expect(resolveClientIP(spoofed, ClientIP.cloudflare)).toEqual(Option.some("10.0.0.50"));
   });
 
   it("is ignored when no trusted proxy is configured (secure default)", () => {
-    expect(resolveClientIP(edge({ "cf-connecting-ip": "203.0.113.7" }))).toBe("10.0.0.50");
+    expect(resolveClientIP(edge({ "cf-connecting-ip": "203.0.113.7" }))).toEqual(
+      Option.some("10.0.0.50"),
+    );
   });
 
   it("falls back to the socket address when the header is absent", () => {
-    expect(resolveClientIP(edge({}), ClientIP.cloudflare)).toBe("10.0.0.50");
+    expect(resolveClientIP(edge({}), ClientIP.cloudflare)).toEqual(Option.some("10.0.0.50"));
   });
 
   it("falls back to the socket address when the header is empty or blank", () => {
-    expect(resolveClientIP(edge({ "cf-connecting-ip": "" }), ClientIP.cloudflare)).toBe(
-      "10.0.0.50",
+    expect(resolveClientIP(edge({ "cf-connecting-ip": "" }), ClientIP.cloudflare)).toEqual(
+      Option.some("10.0.0.50"),
     );
-    expect(resolveClientIP(edge({ "cf-connecting-ip": "   " }), ClientIP.cloudflare)).toBe(
-      "10.0.0.50",
+    expect(resolveClientIP(edge({ "cf-connecting-ip": "   " }), ClientIP.cloudflare)).toEqual(
+      Option.some("10.0.0.50"),
     );
   });
 
@@ -465,10 +491,10 @@ describe("ClientIP.cloudflare (opt-in single trusted header)", () => {
     // A client can prepend anything to a list, so the first entry is attacker-chosen.
     expect(
       resolveClientIP(edge({ "cf-connecting-ip": "6.6.6.6, 203.0.113.7" }), ClientIP.cloudflare),
-    ).toBe("10.0.0.50");
+    ).toEqual(Option.some("10.0.0.50"));
     expect(
       resolveClientIP(edge({ "cf-connecting-ip": "6.6.6.6,203.0.113.7" }), ClientIP.cloudflare),
-    ).toBe("10.0.0.50");
+    ).toEqual(Option.some("10.0.0.50"));
   });
 
   it.each([
@@ -487,77 +513,83 @@ describe("ClientIP.cloudflare (opt-in single trusted header)", () => {
     ["a mapped prefix with a non-IPv4 tail", "::ffff:example"],
     ["two addresses separated by a space", "203.0.113.7 6.6.6.6"],
   ])("falls back to the socket address for %s", (_label, value) => {
-    expect(resolveClientIP(edge({ "cf-connecting-ip": value }), ClientIP.cloudflare)).toBe(
-      "10.0.0.50",
+    expect(resolveClientIP(edge({ "cf-connecting-ip": value }), ClientIP.cloudflare)).toEqual(
+      Option.some("10.0.0.50"),
     );
   });
 
   it("accepts IPv4, IPv6 and IPv4-mapped literals, normalised like other resolved addresses", () => {
-    expect(resolveCloudflare("198.51.100.7")).toBe("198.51.100.7");
-    expect(resolveCloudflare("  198.51.100.7  ")).toBe("198.51.100.7");
-    expect(resolveCloudflare("2001:DB8::1")).toBe("2001:db8::1");
-    expect(resolveCloudflare("::1")).toBe("::1");
+    expect(resolveCloudflare("198.51.100.7")).toEqual(Option.some("198.51.100.7"));
+    expect(resolveCloudflare("  198.51.100.7  ")).toEqual(Option.some("198.51.100.7"));
+    expect(resolveCloudflare("2001:DB8::1")).toEqual(Option.some("2001:db8::1"));
+    expect(resolveCloudflare("::1")).toEqual(Option.some("::1"));
     // RFC 5952: a single zero group is not compressed.
-    expect(resolveCloudflare("1:2:3:4:5:6:7::")).toBe("1:2:3:4:5:6:7:0");
-    expect(resolveCloudflare("::FFFF:203.0.113.7")).toBe("203.0.113.7");
-    expect(resolveCloudflare("::ffff:203.0.113.7")).toBe("203.0.113.7");
+    expect(resolveCloudflare("1:2:3:4:5:6:7::")).toEqual(Option.some("1:2:3:4:5:6:7:0"));
+    expect(resolveCloudflare("::FFFF:203.0.113.7")).toEqual(Option.some("203.0.113.7"));
+    expect(resolveCloudflare("::ffff:203.0.113.7")).toEqual(Option.some("203.0.113.7"));
   });
 
   it("canonicalises IPv6 (RFC 5952) so one visitor gets one key however the address is written", () => {
-    expect(resolve("2001:0db8:0000:0000:0000:0000:0000:0001")).toBe("2001:db8::1");
-    expect(resolve("2001:0db8::0001")).toBe("2001:db8::1");
-    expect(resolve("2001:db8:0:0:1:0:0:1")).toBe("2001:db8::1:0:0:1");
-    expect(resolve("0:0:0:0:0:0:0:1")).toBe("::1");
+    expect(resolve("2001:0db8:0000:0000:0000:0000:0000:0001")).toEqual(Option.some("2001:db8::1"));
+    expect(resolve("2001:0db8::0001")).toEqual(Option.some("2001:db8::1"));
+    expect(resolve("2001:db8:0:0:1:0:0:1")).toEqual(Option.some("2001:db8::1:0:0:1"));
+    expect(resolve("0:0:0:0:0:0:0:1")).toEqual(Option.some("::1"));
     // The longest zero run is compressed, not the first.
-    expect(resolve("2001:0:0:1:0:0:0:1")).toBe("2001:0:0:1::1");
+    expect(resolve("2001:0:0:1:0:0:0:1")).toEqual(Option.some("2001:0:0:1::1"));
     // Every spelling of an IPv4-mapped address unwraps to dotted IPv4, as the
     // socket path does.
-    expect(resolve("0:0:0:0:0:ffff:203.0.113.7")).toBe("203.0.113.7");
-    expect(resolve("::ffff:cb00:7107")).toBe("203.0.113.7");
-    expect(resolve("::FFFF:CB00:7107")).toBe("203.0.113.7");
+    expect(resolve("0:0:0:0:0:ffff:203.0.113.7")).toEqual(Option.some("203.0.113.7"));
+    expect(resolve("::ffff:cb00:7107")).toEqual(Option.some("203.0.113.7"));
+    expect(resolve("::FFFF:CB00:7107")).toEqual(Option.some("203.0.113.7"));
   });
 
   it("refuses duplicate headers, which the Fetch API joins with a comma", () => {
     const headers = new Headers();
     headers.append("cf-connecting-ip", "203.0.113.7");
     headers.append("cf-connecting-ip", "6.6.6.6");
-    expect(resolveClientIP(edge(R.fromEntries(headers)), ClientIP.cloudflare)).toBe("10.0.0.50");
+    expect(resolveClientIP(edge(R.fromEntries(headers)), ClientIP.cloudflare)).toEqual(
+      Option.some("10.0.0.50"),
+    );
   });
 
   it("reads only an own header property, never an inherited one", () => {
     const inherited: Record<string, string> = Object.create({ "cf-connecting-ip": "203.0.113.7" });
-    expect(resolveClientIP(edge(inherited), ClientIP.cloudflare)).toBe("10.0.0.50");
+    expect(resolveClientIP(edge(inherited), ClientIP.cloudflare)).toEqual(Option.some("10.0.0.50"));
   });
 
   it("never reads an inherited key as the forwarded-list header either", () => {
-    expect(resolveClientIP(edge({}), { header: "constructor", hopCount: 1 })).toBe("10.0.0.50");
+    expect(resolveClientIP(edge({}), { header: "constructor", hopCount: 1 })).toEqual(
+      Option.some("10.0.0.50"),
+    );
   });
 
   it("ignores inherited object keys as header names", () => {
-    expect(resolveClientIP(edge({}), ClientIP.trustedHeader("constructor"))).toBe("10.0.0.50");
+    expect(resolveClientIP(edge({}), ClientIP.trustedHeader("constructor"))).toEqual(
+      Option.some("10.0.0.50"),
+    );
   });
 
   it("trims only HTTP whitespace (SP and HTAB) around the value", () => {
-    expect(resolveCloudflare("\t203.0.113.7 ")).toBe("203.0.113.7");
-    expect(resolveCloudflare("\u00a0203.0.113.7")).toBe("10.0.0.50");
+    expect(resolveCloudflare("\t203.0.113.7 ")).toEqual(Option.some("203.0.113.7"));
+    expect(resolveCloudflare("\u00a0203.0.113.7")).toEqual(Option.some("10.0.0.50"));
   });
 
   it("accepts an IPv6 address with an embedded IPv4 tail, in hex-group form", () => {
-    expect(resolveClientIP(edge({ "cf-connecting-ip": "::1.2.3.4" }), ClientIP.cloudflare)).toBe(
-      "::102:304",
+    expect(resolveClientIP(edge({ "cf-connecting-ip": "::1.2.3.4" }), ClientIP.cloudflare)).toEqual(
+      Option.some("::102:304"),
     );
   });
 
   it("uses the header's address even when there is no socket address", () => {
     expect(
       resolveClientIP(edge({ "cf-connecting-ip": "203.0.113.7" }, null), ClientIP.cloudflare),
-    ).toBe("203.0.113.7");
+    ).toEqual(Option.some("203.0.113.7"));
   });
 
   it("returns undefined when the header is unusable and there is no socket address", () => {
     expect(
       resolveClientIP(edge({ "cf-connecting-ip": "6.6.6.6, 7.7.7.7" }, null), ClientIP.cloudflare),
-    ).toBeUndefined();
+    ).toEqual(Option.none());
   });
 });
 
@@ -570,8 +602,12 @@ describe("ClientIP.trustedHeader", () => {
 
   it("reads only the named header", () => {
     const realIp = ClientIP.trustedHeader("x-real-ip");
-    expect(resolveClientIP(edge({ "x-real-ip": "203.0.113.7" }), realIp)).toBe("203.0.113.7");
-    expect(resolveClientIP(edge({ "cf-connecting-ip": "203.0.113.7" }), realIp)).toBe("10.0.0.50");
+    expect(resolveClientIP(edge({ "x-real-ip": "203.0.113.7" }), realIp)).toEqual(
+      Option.some("203.0.113.7"),
+    );
+    expect(resolveClientIP(edge({ "cf-connecting-ip": "203.0.113.7" }), realIp)).toEqual(
+      Option.some("10.0.0.50"),
+    );
   });
 
   it("is the same configuration as the cloudflare preset for that header", () => {
@@ -593,7 +629,7 @@ describe("clientIPLayer with a trusted header", () => {
     await Effect.runPromise(
       Effect.gen(function* () {
         const { ip } = yield* ClientIP;
-        expect(ip).toBe("203.0.113.7");
+        expect(ip).toEqual(Option.some("203.0.113.7"));
       }).pipe(
         Effect.provide(clientIPLayer(ClientIP.cloudflare)),
         Effect.provideService(HttpServerRequest.HttpServerRequest, request),

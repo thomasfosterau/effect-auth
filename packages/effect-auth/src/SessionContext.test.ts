@@ -235,8 +235,6 @@ describe("SessionContext.layer", () => {
     ["a resolved session", resolved, true],
     ["an Option.some", Option.some(resolved), true],
     ["an Option.none", Option.none<Types.SessionWithUser>(), false],
-    ["null", null, false],
-    ["undefined", undefined, false],
   ])("normalizes %s", async (_label, input, expected) => {
     const authenticated = await Effect.runPromise(
       SessionContext.isAuthenticated.pipe(Effect.provide(SessionContext.layer(input))),
@@ -246,7 +244,6 @@ describe("SessionContext.layer", () => {
 
   it("toOption is the same normalization, exposed", () => {
     expect(SessionContext.toOption(resolved)).toStrictEqual(Option.some(resolved));
-    expect(SessionContext.toOption(null)).toStrictEqual(Option.none());
     expect(SessionContext.toOption(Option.none())).toStrictEqual(Option.none());
   });
 });

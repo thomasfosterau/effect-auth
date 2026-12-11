@@ -433,19 +433,18 @@ export const hashApiKey = hashToken;
  * non-empty requirement.
  */
 const hasRequiredPermissions = (
-  granted: Record<string, readonly string[]> | undefined,
+  granted: Option.Option<Record<string, readonly string[]>>,
   required: Record<string, readonly string[]>,
 ): boolean =>
-  Arr.every(R.toEntries(required), ([resource, actions]) => {
-    if (Arr.isReadonlyArrayEmpty(actions)) {
-      return true;
-    }
-    const grantedActions = granted?.[resource];
-    if (!grantedActions) {
-      return false;
-    }
-    return Arr.every(actions, (action) => grantedActions.includes(action));
-  });
+  Arr.every(
+    R.toEntries(required),
+    ([resource, actions]) =>
+      Arr.isReadonlyArrayEmpty(actions) ||
+      Option.exists(
+        Option.flatMap(granted, (permissions) => R.get(permissions, resource)),
+        (grantedActions) => Arr.every(actions, (action) => grantedActions.includes(action)),
+      ),
+  );
 
 /** A key that passed {@link checkAt}: with its due refill, and that refill. */
 interface Passed {
@@ -461,7 +460,7 @@ interface Passed {
  */
 const checkAt = (
   apiKey: ApiKey,
-  requiredPermissions: Record<string, readonly string[]> | undefined,
+  requiredPermissions: Option.Option<Record<string, readonly string[]>>,
   now: DateTime.Utc,
 ): ApiKeyVerifyResult | Passed => {
   if (!apiKey.enabled) {
@@ -479,7 +478,12 @@ const checkAt = (
     return refused("API key has no remaining uses", "exhausted");
   }
 
-  if (requiredPermissions && !hasRequiredPermissions(key.permissions, requiredPermissions)) {
+  if (
+    Option.exists(
+      requiredPermissions,
+      (required) => !hasRequiredPermissions(Option.fromUndefinedOr(key.permissions), required),
+    )
+  ) {
     return refused("API key is missing required permissions", "missing-permissions");
   }
 
@@ -492,7 +496,7 @@ const checkAt = (
  */
 const checkRecord = (
   apiKey: ApiKey,
-  requiredPermissions: Record<string, readonly string[]> | undefined,
+  requiredPermissions: Option.Option<Record<string, readonly string[]>>,
 ): Effect.Effect<
   | { readonly refused: ApiKeyVerifyResult }
   | (Passed & { readonly refused?: undefined; readonly now: DateTime.Utc })
@@ -600,7 +604,7 @@ export const make = (
      */
     const spend = (
       checked: Passed & { readonly now: DateTime.Utc },
-      requiredPermissions: Record<string, readonly string[]> | undefined,
+      requiredPermissions: Option.Option<Record<string, readonly string[]>>,
       attempt = 1,
     ): Effect.Effect<ApiKeyVerifyResult, Errors.AuthError> =>
       Effect.gen(function* () {
@@ -650,7 +654,7 @@ export const make = (
      */
     const lookupAndCheck = (
       plaintextKey: string,
-      requiredPermissions: Record<string, readonly string[]> | undefined,
+      requiredPermissions: Option.Option<Record<string, readonly string[]>>,
     ) =>
       Effect.flatMap(lookup(plaintextKey), (apiKey) =>
         Option.isNone(apiKey)
@@ -722,16 +726,18 @@ export const make = (
         plaintextKey: string,
         requiredPermissions?: Record<string, readonly string[]>,
       ) {
-        const checked = yield* lookupAndCheck(plaintextKey, requiredPermissions);
+        const required = Option.fromUndefinedOr(requiredPermissions);
+        const checked = yield* lookupAndCheck(plaintextKey, required);
         if (checked.refused !== undefined) return checked.refused;
-        return yield* spend(checked, requiredPermissions);
+        return yield* spend(checked, required);
       }),
 
       check: Effect.fn("ApiKeyService.check")(function* (
         plaintextKey: string,
         requiredPermissions?: Record<string, readonly string[]>,
       ) {
-        const checked = yield* lookupAndCheck(plaintextKey, requiredPermissions);
+        const required = Option.fromUndefinedOr(requiredPermissions);
+        const checked = yield* lookupAndCheck(plaintextKey, required);
         if (checked.refused !== undefined) return checked.refused;
         return { valid: true, apiKey: checked.key } satisfies ApiKeyVerifyResult;
       }),
@@ -744,7 +750,8 @@ export const make = (
         // or under-permitted key is refused as such whatever its bucket holds
         // (and spends no token): only a key that would otherwise pass is ever
         // `rate-limited`.
-        const checked = yield* lookupAndCheck(plaintextKey, requiredPermissions);
+        const required = Option.fromUndefinedOr(requiredPermissions);
+        const checked = yield* lookupAndCheck(plaintextKey, required);
         if (checked.refused !== undefined) return checked.refused;
         const apiKey = checked.key;
 
@@ -766,7 +773,7 @@ export const make = (
           }
         }
 
-        return yield* spend(checked, requiredPermissions);
+        return yield* spend(checked, required);
       }),
 
       get: Effect.fn("ApiKeyService.get")(function* (keyId: string) {

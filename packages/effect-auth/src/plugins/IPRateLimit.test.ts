@@ -79,7 +79,7 @@ const signUp: SignUpInput = { email: "u@example.com", password: "pw" };
  * `Effect.provideService(ClientIP, { ip })` simulates what the HTTP middleware
  * does per-request so `Effect.serviceOption(ClientIP)` finds the value.
  */
-const callSignIn = (ip: string | undefined) =>
+const callSignIn = (ip: Option.Option<string>) =>
   Effect.gen(function* () {
     const hooks = yield* Hooks;
     return yield* hooks.beforeAuthenticate(signIn).pipe(
@@ -101,7 +101,7 @@ describe("IPRateLimitPlugin", () => {
     Effect.runPromise(
       // Default sign-in limit: 5 per 15 min
       Effect.forEach(
-        Arr.makeBy(5, () => "1.2.3.4"),
+        Arr.makeBy(5, () => Option.some("1.2.3.4")),
         (ip) => callSignIn(ip).pipe(Effect.map((result) => expect(result).toBe("ok"))),
         { concurrency: 1, discard: true },
       ).pipe(Effect.provide(makeHooksLayer())),
@@ -111,13 +111,13 @@ describe("IPRateLimitPlugin", () => {
     Effect.runPromise(
       Effect.gen(function* () {
         yield* Effect.forEach(
-          Arr.makeBy(5, () => "5.6.7.8"),
+          Arr.makeBy(5, () => Option.some("5.6.7.8")),
           (ip) => callSignIn(ip).pipe(Effect.map((result) => expect(result).toBe("ok"))),
           { concurrency: 1, discard: true },
         );
         // 6th and 7th attempts should be blocked
-        expect(yield* callSignIn("5.6.7.8")).toBe("limited");
-        expect(yield* callSignIn("5.6.7.8")).toBe("limited");
+        expect(yield* callSignIn(Option.some("5.6.7.8"))).toBe("limited");
+        expect(yield* callSignIn(Option.some("5.6.7.8"))).toBe("limited");
       }).pipe(Effect.provide(makeHooksLayer())),
     ));
 
@@ -128,20 +128,22 @@ describe("IPRateLimitPlugin", () => {
         // Ten address-less sign-ins: each is refused, none is let through unlimited
         // or counted under a bucket that other callers share.
         yield* Effect.forEach(
-          Arr.makeBy(10, () => undefined),
+          Arr.makeBy(10, () => Option.none<string>()),
           (ip) => callSignIn(ip).pipe(Effect.map((result) => expect(result).toBe("limited"))),
           { concurrency: 1, discard: true },
         );
         const hooks = yield* Hooks;
         const err = yield* Effect.flip(
-          hooks.beforeAuthenticate(signIn).pipe(Effect.provideService(ClientIP, { ip: undefined })),
+          hooks
+            .beforeAuthenticate(signIn)
+            .pipe(Effect.provideService(ClientIP, { ip: Option.none() })),
         );
         expect(err).toBeInstanceOf(RateLimitError);
         expect(err).toMatchObject({ key: "ip:signin" });
         // None of the refusals touched the store.
         expect(Arr.fromIterable(MutableHashMap.keys(entries))).toEqual([]);
         // A visitor with an address is still keyed on their own budget.
-        expect(yield* callSignIn("198.51.100.4")).toBe("ok");
+        expect(yield* callSignIn(Option.some("198.51.100.4"))).toBe("ok");
         expect(Arr.fromIterable(MutableHashMap.keys(entries))).toEqual(["ip:signin:198.51.100.4"]);
       }).pipe(Effect.provide(makeHooksLayer(undefined, entries))),
     );
@@ -183,7 +185,7 @@ describe("IPRateLimitPlugin", () => {
           userId: "u1",
         };
         const attempt = hooks.beforeAuthenticate(passkey).pipe(
-          Effect.provideService(ClientIP, { ip: "9.9.9.9" }),
+          Effect.provideService(ClientIP, { ip: Option.some("9.9.9.9") }),
           Effect.map(() => "ok" as const),
           Effect.catchTag("RateLimitError", () => Effect.succeed("limited" as const)),
         );
@@ -203,7 +205,7 @@ describe("IPRateLimitPlugin", () => {
       Effect.gen(function* () {
         // Exhaust ip1's limit (5 requests)
         yield* Effect.forEach(
-          Arr.makeBy(5, () => "10.0.0.1"),
+          Arr.makeBy(5, () => Option.some("10.0.0.1")),
           callSignIn,
           {
             concurrency: 1,
@@ -211,8 +213,8 @@ describe("IPRateLimitPlugin", () => {
           },
         );
         // ip1 is now limited, ip2 is not
-        expect(yield* callSignIn("10.0.0.1")).toBe("limited");
-        expect(yield* callSignIn("10.0.0.2")).toBe("ok");
+        expect(yield* callSignIn(Option.some("10.0.0.1"))).toBe("limited");
+        expect(yield* callSignIn(Option.some("10.0.0.2"))).toBe("ok");
       }).pipe(Effect.provide(makeHooksLayer())),
     ));
 
@@ -227,13 +229,15 @@ describe("IPRateLimitPlugin", () => {
           (input) =>
             hooks
               .beforeAuthenticate(input)
-              .pipe(Effect.provideService(ClientIP, { ip: "9.9.9.9" }), Effect.ignore),
+              .pipe(Effect.provideService(ClientIP, { ip: Option.some("9.9.9.9") }), Effect.ignore),
           { concurrency: 1, discard: true },
         );
 
         // 6th attempt should fail with RateLimitError
         const err = yield* Effect.flip(
-          hooks.beforeAuthenticate(signIn).pipe(Effect.provideService(ClientIP, { ip: "9.9.9.9" })),
+          hooks
+            .beforeAuthenticate(signIn)
+            .pipe(Effect.provideService(ClientIP, { ip: Option.some("9.9.9.9") })),
         );
 
         expect(err).toBeInstanceOf(RateLimitError);
@@ -244,7 +248,7 @@ describe("IPRateLimitPlugin", () => {
     Effect.runPromise(
       Effect.gen(function* () {
         // Custom: only 2 sign-in attempts allowed
-        const call = callSignIn("3.3.3.3");
+        const call = callSignIn(Option.some("3.3.3.3"));
         expect(yield* call).toBe("ok");
         expect(yield* call).toBe("ok");
         expect(yield* call).toBe("limited"); // 3rd attempt exceeds limit of 2
@@ -258,13 +262,13 @@ describe("IPRateLimitPlugin", () => {
       Effect.gen(function* () {
         // 14 addresses in 2001:db8:1:1::/64: only the first 5 pass.
         const results = yield* Effect.forEach(
-          Arr.makeBy(14, (i) => `2001:db8:1:1::${i.toString(16)}`),
+          Arr.makeBy(14, (i) => Option.some(`2001:db8:1:1::${i.toString(16)}`)),
           callSignIn,
           { concurrency: 1 },
         );
         expect(results.filter((r) => r === "ok")).toHaveLength(5);
         // Another /64 has its own budget.
-        expect(yield* callSignIn("2001:db8:1:2::1")).toBe("ok");
+        expect(yield* callSignIn(Option.some("2001:db8:1:2::1"))).toBe("ok");
       }).pipe(Effect.provide(makeHooksLayer())),
     ));
 
@@ -272,13 +276,13 @@ describe("IPRateLimitPlugin", () => {
     Effect.runPromise(
       Effect.gen(function* () {
         yield* Effect.forEach(
-          Arr.makeBy(5, (i) => `2001:db8:1:${(i + 1).toString(16)}::1`),
+          Arr.makeBy(5, (i) => Option.some(`2001:db8:1:${(i + 1).toString(16)}::1`)),
           callSignIn,
           { concurrency: 1, discard: true },
         );
         // A different /64 in the same /56 is limited too.
-        expect(yield* callSignIn("2001:db8:1:ff::1")).toBe("limited");
-        expect(yield* callSignIn("2001:db8:1:100::1")).toBe("ok");
+        expect(yield* callSignIn(Option.some("2001:db8:1:ff::1"))).toBe("limited");
+        expect(yield* callSignIn(Option.some("2001:db8:1:100::1"))).toBe("ok");
       }).pipe(Effect.provide(makeHooksLayer({ ipv6PrefixLength: 56 }))),
     ));
 
@@ -286,15 +290,15 @@ describe("IPRateLimitPlugin", () => {
     Effect.runPromise(
       Effect.gen(function* () {
         yield* Effect.forEach(
-          Arr.makeBy(5, () => "2001:db8::1"),
+          Arr.makeBy(5, () => Option.some("2001:db8::1")),
           callSignIn,
           {
             concurrency: 1,
             discard: true,
           },
         );
-        expect(yield* callSignIn("2001:db8::1")).toBe("limited");
-        expect(yield* callSignIn("2001:db8::2")).toBe("ok");
+        expect(yield* callSignIn(Option.some("2001:db8::1"))).toBe("limited");
+        expect(yield* callSignIn(Option.some("2001:db8::2"))).toBe("ok");
       }).pipe(Effect.provide(makeHooksLayer({ ipv6PrefixLength: 128 }))),
     ));
 

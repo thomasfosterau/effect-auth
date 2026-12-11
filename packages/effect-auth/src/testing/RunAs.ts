@@ -1,7 +1,7 @@
 /**
  * Run an `Effect` as a fixture principal, to test guards, policies and
  * session-aware reads without HTTP. {@link runAs} provides the session context
- * as the required-auth middleware does (`null` is anonymous); {@link
+ * as the required-auth middleware does (`Option.none()` is anonymous); {@link
  * runAsViewer} also provides the app's own viewer. The session starts now and
  * lasts 24 hours.
  *
@@ -11,7 +11,7 @@ import type * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import type * as Option from "effect/Option";
+import * as Option from "effect/Option";
 import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
 import type { CredentialClass, CurrentCredential, CurrentPrincipal } from "../Authorizer.ts";
@@ -79,9 +79,13 @@ export const sessionFor = (
     user,
   }));
 
+/** A fixture user or an `Option` of one, as an `Option`. */
+const asOption = <User>(user: User | Option.Option<User>): Option.Option<User> =>
+  Option.isOption(user) ? user : Option.some(user);
+
 const authenticated = (
   user: (now: DateTime.Utc) => Types.User,
-  options: RunAsOptions | undefined,
+  options?: RunAsOptions,
 ): Layer.Layer<AuthenticatedServices> =>
   Layer.unwrap(
     DateTime.now.pipe(
@@ -99,31 +103,34 @@ const authenticated = (
 
 /**
  * The session context for a fixture principal, as a layer: the anonymous
- * context for `null` / `undefined`, the full authenticated context for a user.
+ * context for `Option.none()`, the full authenticated context for a user.
  *
  * @since 0.1.0
  * @category layers
  */
-export function layerAs(user: null | undefined): Layer.Layer<SessionContext.MaybeCurrentSession>;
+export function layerAs(
+  user: Option.Option<never>,
+): Layer.Layer<SessionContext.MaybeCurrentSession>;
 export function layerAs(
   user: Types.User,
   options?: RunAsOptions,
 ): Layer.Layer<AuthenticatedServices>;
 export function layerAs(
-  user: Types.User | null | undefined,
+  user: Types.User | Option.Option<Types.User>,
   options?: RunAsOptions,
 ): Layer.Layer<AuthenticatedServices> | Layer.Layer<SessionContext.MaybeCurrentSession>;
 export function layerAs(
-  user: Types.User | null | undefined,
+  user: Types.User | Option.Option<Types.User>,
   options?: RunAsOptions,
 ): Layer.Layer<AuthenticatedServices> | Layer.Layer<SessionContext.MaybeCurrentSession> {
-  return user === null || user === undefined
-    ? SessionContext.anonymousLayer
-    : authenticated(() => user, options);
+  return Option.match(asOption(user), {
+    onNone: () => SessionContext.anonymousLayer,
+    onSome: (signedIn) => authenticated(() => signedIn, options),
+  });
 }
 
 /**
- * Run an effect as a fixture user, or anonymously for `null` / `undefined`.
+ * Run an effect as a fixture user, or anonymously for `Option.none()`.
  *
  * Signed in, the effect sees the same services the required-auth middleware
  * provides ({@link AuthenticatedServices}). Anonymous, it sees only
@@ -134,7 +141,7 @@ export function layerAs(
  * @example
  * ```ts
  * import assert from "node:assert/strict"
- * import { Effect } from "effect"
+ * import { Effect, Option } from "effect"
  * import { SessionContext } from "@thomasfosterau/effect-auth"
  * import { type User } from "@thomasfosterau/effect-auth/Types"
  * import * as Testing from "@thomasfosterau/effect-auth/testing"
@@ -148,14 +155,14 @@ export function layerAs(
  * )
  *
  * assert.equal(await Effect.runPromise(greeting.pipe(Testing.runAs(ada))), "hello u-ada")
- * assert.equal(await Effect.runPromise(greeting.pipe(Testing.runAs(null))), "hello stranger")
+ * assert.equal(await Effect.runPromise(greeting.pipe(Testing.runAs(Option.none()))), "hello stranger")
  * ```
  *
  * @since 0.1.0
  * @category combinators
  */
 export function runAs(
-  user: null | undefined,
+  user: Option.Option<never>,
 ): <A, E, R>(
   effect: Effect.Effect<A, E, R>,
 ) => Effect.Effect<A, E, Exclude<R, SessionContext.MaybeCurrentSession>>;
@@ -166,13 +173,13 @@ export function runAs(
   effect: Effect.Effect<A, E, R>,
 ) => Effect.Effect<A, E, Exclude<R, AuthenticatedServices>>;
 export function runAs(
-  user: Types.User | null | undefined,
+  user: Types.User | Option.Option<Types.User>,
   options?: RunAsOptions,
 ): <A, E, R>(
   effect: Effect.Effect<A, E, R>,
 ) => Effect.Effect<A, E, Exclude<R, SessionContext.MaybeCurrentSession>>;
 export function runAs(
-  user: Types.User | null | undefined,
+  user: Types.User | Option.Option<Types.User>,
   options?: RunAsOptions,
 ):
   | (<A, E, R>(
@@ -181,10 +188,11 @@ export function runAs(
   | (<A, E, R>(
       effect: Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E, Exclude<R, SessionContext.MaybeCurrentSession>>) {
-  if (user === null || user === undefined) {
+  const signedIn = asOption(user);
+  if (Option.isNone(signedIn)) {
     return (effect) => Effect.provide(effect, SessionContext.anonymousLayer);
   }
-  const context = layerAs(user, options);
+  const context = layerAs(signedIn.value, options);
   return (effect) => Effect.provide(effect, context);
 }
 
@@ -237,7 +245,7 @@ const defaultToUser = (viewer: ViewerFixture, now: DateTime.Utc): Types.User => 
  */
 export function viewerLayerAs<Id, User extends ViewerFixture>(
   viewer: Context.Key<Id, Option.Option<User>>,
-  user: null | undefined,
+  user: Option.Option<never>,
 ): Layer.Layer<Id | SessionContext.MaybeCurrentSession>;
 export function viewerLayerAs<Id, User extends ViewerFixture>(
   viewer: Context.Key<Id, Option.Option<User>>,
@@ -246,28 +254,29 @@ export function viewerLayerAs<Id, User extends ViewerFixture>(
 ): Layer.Layer<Id | AuthenticatedServices>;
 export function viewerLayerAs<Id, User extends ViewerFixture>(
   viewer: Context.Key<Id, Option.Option<User>>,
-  user: NoInfer<User> | null | undefined,
+  user: NoInfer<User> | Option.Option<NoInfer<User>>,
   options?: ViewerOptions<NoInfer<User>>,
 ): Layer.Layer<Id | AuthenticatedServices> | Layer.Layer<Id | SessionContext.MaybeCurrentSession>;
 export function viewerLayerAs<Id, User extends ViewerFixture>(
   viewer: Context.Key<Id, Option.Option<User>>,
-  user: User | null | undefined,
+  user: User | Option.Option<User>,
   options?: ViewerOptions<User>,
 ): Layer.Layer<Id | AuthenticatedServices> | Layer.Layer<Id | SessionContext.MaybeCurrentSession> {
-  const viewerContext = SessionContext.viewerLayer(viewer, user);
-  if (user === null || user === undefined) {
+  const signedIn = asOption(user);
+  const viewerContext = SessionContext.viewerLayer(viewer, signedIn);
+  if (Option.isNone(signedIn)) {
     return Layer.merge(viewerContext, SessionContext.anonymousLayer);
   }
   const toUser = options?.toUser ?? defaultToUser;
   return Layer.merge(
     viewerContext,
-    authenticated((now) => toUser(user, now), options),
+    authenticated((now) => toUser(signedIn.value, now), options),
   );
 }
 
 /**
  * Run an effect as a fixture viewer of the application's own viewer service,
- * or anonymously for `null` / `undefined`.
+ * or anonymously for `Option.none()`.
  *
  * The one call an app needs to test its `Guard` gates: the viewer service is
  * provided through `SessionContext.viewerLayer`, and the session context for
@@ -295,7 +304,7 @@ export function viewerLayerAs<Id, User extends ViewerFixture>(
  *   Testing.runAsViewer(CurrentViewer, { id: "u-1", role: "moderator" }),
  * )
  * const asMember = moderate.pipe(Testing.runAsViewer(CurrentViewer, { id: "u-2", role: "user" }))
- * const asNobody = moderate.pipe(Testing.runAsViewer(CurrentViewer, null))
+ * const asNobody = moderate.pipe(Testing.runAsViewer(CurrentViewer, Option.none()))
  *
  * assert.ok(Exit.isSuccess(await Effect.runPromiseExit(asModerator)))
  * assert.ok(Exit.isFailure(await Effect.runPromiseExit(asMember)))
@@ -307,7 +316,7 @@ export function viewerLayerAs<Id, User extends ViewerFixture>(
  */
 export function runAsViewer<Id, User extends ViewerFixture>(
   viewer: Context.Key<Id, Option.Option<User>>,
-  user: null | undefined,
+  user: Option.Option<never>,
 ): <A, E, R>(
   effect: Effect.Effect<A, E, R>,
 ) => Effect.Effect<A, E, Exclude<R, Id | SessionContext.MaybeCurrentSession>>;
@@ -320,14 +329,14 @@ export function runAsViewer<Id, User extends ViewerFixture>(
 ) => Effect.Effect<A, E, Exclude<R, Id | AuthenticatedServices>>;
 export function runAsViewer<Id, User extends ViewerFixture>(
   viewer: Context.Key<Id, Option.Option<User>>,
-  user: NoInfer<User> | null | undefined,
+  user: NoInfer<User> | Option.Option<NoInfer<User>>,
   options?: ViewerOptions<NoInfer<User>>,
 ): <A, E, R>(
   effect: Effect.Effect<A, E, R>,
 ) => Effect.Effect<A, E, Exclude<R, Id | SessionContext.MaybeCurrentSession>>;
 export function runAsViewer<Id, User extends ViewerFixture>(
   viewer: Context.Key<Id, Option.Option<User>>,
-  user: User | null | undefined,
+  user: User | Option.Option<User>,
   options?: ViewerOptions<User>,
 ):
   | (<A, E, R>(
@@ -336,11 +345,14 @@ export function runAsViewer<Id, User extends ViewerFixture>(
   | (<A, E, R>(
       effect: Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E, Exclude<R, Id | SessionContext.MaybeCurrentSession>>) {
-  const viewerContext = SessionContext.viewerLayer(viewer, user);
-  if (user === null || user === undefined) {
-    const context = Layer.merge(viewerContext, SessionContext.anonymousLayer);
+  const signedIn = asOption(user);
+  if (Option.isNone(signedIn)) {
+    const context = Layer.merge(
+      SessionContext.viewerLayer(viewer, signedIn),
+      SessionContext.anonymousLayer,
+    );
     return (effect) => Effect.provide(effect, context);
   }
-  const context = viewerLayerAs(viewer, user, options);
+  const context = viewerLayerAs(viewer, signedIn.value, options);
   return (effect) => Effect.provide(effect, context);
 }

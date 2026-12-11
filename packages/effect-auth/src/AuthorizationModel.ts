@@ -8,6 +8,7 @@
  * @module authorization-model
  */
 import * as Match from "effect/Match";
+import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Arr from "effect/Array";
 import * as P from "effect/Predicate";
@@ -171,12 +172,12 @@ const attrOperands = (condition: Condition.Condition): ReadonlyArray<Condition.A
     P.isTagged(operand, "Attr"),
   );
 
-const pinnedType = (scope: Scope): string | null =>
+const pinnedType = (scope: Scope): Option.Option<string> =>
   Match.valueTags(scope, {
-    is: ({ entityType }): string | null => entityType,
-    eq: ({ ref }): string | null => ref.type,
-    any: (): string | null => null,
-    in: (): string | null => null,
+    is: ({ entityType }) => Option.some(entityType),
+    eq: ({ ref }) => Option.some(ref.type),
+    any: () => Option.none<string>(),
+    in: () => Option.none<string>(),
   });
 
 /**
@@ -194,11 +195,12 @@ const validateAttributes = (
 ): ReadonlyArray<ValidationIssue> => {
   const attrs = attrOperands(condition);
   return Arr.flatMap(["principal", "resource"] as const, (slot) => {
-    const type = pinnedType(policy[slot]);
-    const fields =
-      type === null || !Object.hasOwn(model.entities, type)
-        ? undefined
-        : model.entities[type]?.attributes?.fields;
+    const pinned = pinnedType(policy[slot]);
+    if (Option.isNone(pinned)) return [];
+    const type = pinned.value;
+    const fields = Object.hasOwn(model.entities, type)
+      ? model.entities[type]?.attributes?.fields
+      : undefined;
     if (fields === undefined) return [];
     return Arr.filterMap(attrs, (attr) => {
       if (attr.of !== slot) return Result.failVoid;
@@ -233,11 +235,11 @@ const validateAppliesTo = (
     allowed: ReadonlyArray<string>,
   ): ReadonlyArray<ValidationIssue> => {
     const pinned = pinnedType(scope);
-    return pinned !== null && !allowed.includes(pinned)
+    return Option.isSome(pinned) && !allowed.includes(pinned.value)
       ? [
           {
             policyId: policy.id,
-            message: `action "${actionId}" does not apply to ${slot} type "${pinned}" (appliesTo: ${allowed.join(", ")})`,
+            message: `action "${actionId}" does not apply to ${slot} type "${pinned.value}" (appliesTo: ${allowed.join(", ")})`,
           },
         ]
       : [];

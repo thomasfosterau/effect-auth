@@ -188,7 +188,7 @@ describe("beforeAuthenticate on username sign-in", () => {
         });
       }).pipe(
         Effect.provide(services(IPRateLimitPlugin({ signIn: { maxRequests: 2, window: 60_000 } }))),
-        Effect.provideService(ClientIP, { ip: "203.0.113.9" }),
+        Effect.provideService(ClientIP, { ip: Option.some("203.0.113.9") }),
       ),
     );
     expect(outcomes).toEqual(["ok", "ok", "RateLimitError"]);
@@ -539,7 +539,7 @@ describe("magic link and one-time codes under an account lock", () => {
             ]),
           ),
         ),
-        Effect.provideService(ClientIP, { ip: "203.0.113.9" }),
+        Effect.provideService(ClientIP, { ip: Option.some("203.0.113.9") }),
       ),
     );
     // The two code guesses spend the rest of the address's budget; the
@@ -638,7 +638,7 @@ describe("unknown challenges and tokens reach the per-IP limit", () => {
         Effect.provide(
           services(IPRateLimitPlugin({ secondFactor: { maxRequests: 2, window: 60_000 } })),
         ),
-        Effect.provideService(ClientIP, { ip: "203.0.113.9" }),
+        Effect.provideService(ClientIP, { ip: Option.some("203.0.113.9") }),
       ),
     );
     expect(answers).toEqual(["MultiFactorError", "MultiFactorError", "RateLimitError"]);
@@ -657,7 +657,7 @@ describe("unknown challenges and tokens reach the per-IP limit", () => {
         Effect.provide(
           passwordless(IPRateLimitPlugin({ signIn: { maxRequests: 2, window: 60_000 } })),
         ),
-        Effect.provideService(ClientIP, { ip: "203.0.113.9" }),
+        Effect.provideService(ClientIP, { ip: Option.some("203.0.113.9") }),
       ),
     );
     expect(answers).toEqual(["MagicLinkError", "MagicLinkError", "RateLimitError"]);

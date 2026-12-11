@@ -77,9 +77,14 @@ describe("derToP1363", () => {
     Arr.forEach(Arr.range(0, 63), (i) => {
       const message = enc(`message-${i}`);
       const p1363 = Cipher.derToP1363(crypto.sign("sha256", message, privateKey), 32);
-      assert(p1363 !== undefined && p1363.length === 64);
+      assert(Option.isSome(p1363) && p1363.value.length === 64);
       expect(
-        crypto.verify("sha256", message, { key: publicKey, dsaEncoding: "ieee-p1363" }, p1363),
+        crypto.verify(
+          "sha256",
+          message,
+          { key: publicKey, dsaEncoding: "ieee-p1363" },
+          p1363.value,
+        ),
       ).toBe(true);
     });
   });
@@ -97,7 +102,7 @@ describe("derToP1363", () => {
       [0x30, 0x26, 0x02, 0x21, ...Arr.replicate(0x11, 33), 0x02, 0x01, 0x01],
     ],
   ])("refuses %s", (_label, bytes) => {
-    expect(Cipher.derToP1363(new Uint8Array(bytes), 32)).toBeUndefined();
+    expect(Cipher.derToP1363(new Uint8Array(bytes), 32)).toEqual(Option.none());
   });
 });
 
