@@ -5,6 +5,7 @@
  *
  * @internal
  */
+import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";
@@ -53,8 +54,7 @@ export interface OidcSsoProvider {
   readonly organizationId?: string;
   /** User id of the admin who registered the connection. */
   readonly userId: string;
-  /** Epoch milliseconds. */
-  readonly createdAt: number;
+  readonly createdAt: DateTime.Utc;
 }
 
 /**
@@ -93,8 +93,7 @@ export interface SamlSsoProvider {
   readonly organizationId?: string;
   /** User id of the admin who registered the connection. */
   readonly userId: string;
-  /** Epoch milliseconds. */
-  readonly createdAt: number;
+  readonly createdAt: DateTime.Utc;
 }
 
 /**

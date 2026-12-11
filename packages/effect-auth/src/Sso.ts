@@ -758,7 +758,7 @@ export const make = (
               () => "member",
             ),
           status: "active",
-          createdAt: yield* Clock.currentTimeMillis,
+          createdAt: yield* DateTime.now,
         };
         yield* orgStore.value.createMember(member);
       },
@@ -1096,7 +1096,7 @@ export const make = (
           ...(input.requireEmailVerified === false && { requireEmailVerified: false }),
           ...(input.organizationId !== undefined && { organizationId: input.organizationId }),
           userId: registrarUserId,
-          createdAt: yield* Clock.currentTimeMillis,
+          createdAt: yield* DateTime.now,
         };
         // The store speaks the `SsoProvider` union; narrow the record it
         // hands back to the arm we asked it to persist.
@@ -1153,7 +1153,7 @@ export const make = (
           ...(input.forceAuthn !== undefined && { forceAuthn: input.forceAuthn }),
           ...(input.organizationId !== undefined && { organizationId: input.organizationId }),
           userId: registrarUserId,
-          createdAt: yield* Clock.currentTimeMillis,
+          createdAt: yield* DateTime.now,
         };
         const created = yield* store.create(provider);
         if (created.protocol !== "saml") {

@@ -2725,7 +2725,7 @@ const rowToOrganization =
         name: row.name,
         slug: row.slug,
         metadata,
-        createdAt: row.created_at,
+        createdAt: DateTime.makeUnsafe(row.created_at),
         ...definedKeys({
           logo: row.logo ?? undefined,
           defaultRole: row.default_role ?? undefined,
@@ -2755,7 +2755,7 @@ const rowToMember =
         organizationId: row.organization_id,
         userId: row.user_id,
         role: row.role,
-        createdAt: row.created_at,
+        createdAt: DateTime.makeUnsafe(row.created_at),
         ...definedKeys({
           status: Option.getOrUndefined(status),
           previousRole: row.previous_role ?? undefined,
@@ -2794,9 +2794,11 @@ const rowToInvitation =
         role: row.role,
         status,
         inviterId: row.inviter_id,
-        expiresAt: row.expires_at,
-        createdAt: row.created_at,
-        ...definedKeys({ sentAt: row.sent_at ?? undefined }),
+        expiresAt: DateTime.makeUnsafe(row.expires_at),
+        createdAt: DateTime.makeUnsafe(row.created_at),
+        ...definedKeys({
+          sentAt: row.sent_at == null ? undefined : DateTime.makeUnsafe(row.sent_at),
+        }),
       })),
     );
 
@@ -2812,8 +2814,8 @@ const rowToTeam = (row: TeamRow): Auth.Organization.Team => ({
   id: row.id,
   organizationId: row.organization_id,
   name: row.name,
-  createdAt: row.created_at,
-  updatedAt: row.updated_at,
+  createdAt: DateTime.makeUnsafe(row.created_at),
+  updatedAt: DateTime.makeUnsafe(row.updated_at),
 });
 
 interface TeamMemberRow {
@@ -2827,7 +2829,7 @@ const rowToTeamMember = (row: TeamMemberRow): Auth.Organization.TeamMember => ({
   id: row.id,
   teamId: row.team_id,
   userId: row.user_id,
-  createdAt: row.created_at,
+  createdAt: DateTime.makeUnsafe(row.created_at),
 });
 
 interface OrgRoleRow {
@@ -2848,8 +2850,8 @@ const rowToOrgRole =
         organizationId: row.organization_id,
         role: row.role,
         permissions,
-        createdAt: row.created_at,
-        updatedAt: row.updated_at,
+        createdAt: DateTime.makeUnsafe(row.created_at),
+        updatedAt: DateTime.makeUnsafe(row.updated_at),
       })),
     );
 
@@ -2895,7 +2897,7 @@ export const makeOrganizationStore: Effect.Effect<
       asVoid(
         "organization.createOrganization",
         sql`INSERT INTO auth_organizations (id, name, slug, logo, metadata, default_role, jit_provisioning, created_at)
-            VALUES (${organization.id}, ${organization.name}, ${organization.slug}, ${organization.logo ?? null}, ${encodeAttributes(organization.metadata)}, ${organization.defaultRole ?? null}, ${organization.jitProvisioning === undefined ? null : organization.jitProvisioning ? 1 : 0}, ${organization.createdAt})`,
+            VALUES (${organization.id}, ${organization.name}, ${organization.slug}, ${organization.logo ?? null}, ${encodeAttributes(organization.metadata)}, ${organization.defaultRole ?? null}, ${organization.jitProvisioning === undefined ? null : organization.jitProvisioning ? 1 : 0}, ${DateTime.toEpochMillis(organization.createdAt)})`,
       ).pipe(Effect.as(organization)),
     getOrganizationById: (organizationId) =>
       getOrganization("organization.getOrganizationById", sql`id = ${organizationId}`),
@@ -2955,7 +2957,7 @@ export const makeOrganizationStore: Effect.Effect<
       asVoid(
         "organization.createMember",
         sql`INSERT INTO auth_organization_members (id, organization_id, user_id, role, status, previous_role, created_at)
-            VALUES (${member.id}, ${member.organizationId}, ${member.userId}, ${member.role}, ${member.status ?? null}, ${member.previousRole ?? null}, ${member.createdAt})`,
+            VALUES (${member.id}, ${member.organizationId}, ${member.userId}, ${member.role}, ${member.status ?? null}, ${member.previousRole ?? null}, ${DateTime.toEpochMillis(member.createdAt)})`,
       ).pipe(Effect.as(member)),
     getMember: (organizationId, userId) =>
       getMember(
@@ -3008,7 +3010,7 @@ export const makeOrganizationStore: Effect.Effect<
       asVoid(
         "organization.createInvitation",
         sql`INSERT INTO auth_organization_invitations (id, organization_id, email, token_hash, role, status, inviter_id, expires_at, created_at, sent_at)
-            VALUES (${invitation.id}, ${invitation.organizationId}, ${invitation.email}, ${invitation.tokenHash}, ${invitation.role}, ${invitation.status}, ${invitation.inviterId}, ${invitation.expiresAt}, ${invitation.createdAt}, ${invitation.sentAt ?? null})`,
+            VALUES (${invitation.id}, ${invitation.organizationId}, ${invitation.email}, ${invitation.tokenHash}, ${invitation.role}, ${invitation.status}, ${invitation.inviterId}, ${DateTime.toEpochMillis(invitation.expiresAt)}, ${DateTime.toEpochMillis(invitation.createdAt)}, ${invitation.sentAt === undefined ? null : DateTime.toEpochMillis(invitation.sentAt)})`,
       ).pipe(Effect.as(invitation)),
     getInvitation: (invitationId) =>
       firstRow(
@@ -3025,8 +3027,8 @@ export const makeOrganizationStore: Effect.Effect<
               role = ${invitation.role},
               status = ${invitation.status},
               inviter_id = ${invitation.inviterId},
-              expires_at = ${invitation.expiresAt},
-              sent_at = ${invitation.sentAt ?? null}
+              expires_at = ${DateTime.toEpochMillis(invitation.expiresAt)},
+              sent_at = ${invitation.sentAt === undefined ? null : DateTime.toEpochMillis(invitation.sentAt)}
             WHERE id = ${invitation.id}`,
       ).pipe(Effect.as(invitation)),
     listInvitationsByOrganization: (organizationId) =>
@@ -3041,7 +3043,7 @@ export const makeOrganizationStore: Effect.Effect<
       asVoid(
         "organization.createTeam",
         sql`INSERT INTO auth_teams (id, organization_id, name, created_at, updated_at)
-            VALUES (${team.id}, ${team.organizationId}, ${team.name}, ${team.createdAt}, ${team.updatedAt})`,
+            VALUES (${team.id}, ${team.organizationId}, ${team.name}, ${DateTime.toEpochMillis(team.createdAt)}, ${DateTime.toEpochMillis(team.updatedAt)})`,
       ).pipe(Effect.as(team)),
     getTeam: (teamId) =>
       firstRow(
@@ -3054,8 +3056,8 @@ export const makeOrganizationStore: Effect.Effect<
         sql<TeamRow>`UPDATE auth_teams SET
               organization_id = ${team.organizationId},
               name = ${team.name},
-              created_at = ${team.createdAt},
-              updated_at = ${team.updatedAt}
+              created_at = ${DateTime.toEpochMillis(team.createdAt)},
+              updated_at = ${DateTime.toEpochMillis(team.updatedAt)}
             WHERE id = ${team.id}
             RETURNING *`,
       ).pipe(Effect.map(Option.map(rowToTeam))),
@@ -3083,7 +3085,7 @@ export const makeOrganizationStore: Effect.Effect<
       asVoid(
         "organization.addTeamMember",
         sql`INSERT INTO auth_team_members (id, team_id, user_id, created_at)
-            VALUES (${teamMember.id}, ${teamMember.teamId}, ${teamMember.userId}, ${teamMember.createdAt})`,
+            VALUES (${teamMember.id}, ${teamMember.teamId}, ${teamMember.userId}, ${DateTime.toEpochMillis(teamMember.createdAt)})`,
       ).pipe(Effect.as(teamMember)),
     getTeamMemberById: (teamMemberId) =>
       firstRow(
@@ -3115,7 +3117,7 @@ export const makeOrganizationStore: Effect.Effect<
       firstRow(
         "organization.upsertOrgRole",
         sql<OrgRoleRow>`INSERT INTO auth_organization_roles (id, organization_id, role, permissions, created_at, updated_at)
-            VALUES (${orgRole.id}, ${orgRole.organizationId}, ${orgRole.role}, ${encodeStringList(orgRole.permissions)}, ${orgRole.createdAt}, ${orgRole.updatedAt})
+            VALUES (${orgRole.id}, ${orgRole.organizationId}, ${orgRole.role}, ${encodeStringList(orgRole.permissions)}, ${DateTime.toEpochMillis(orgRole.createdAt)}, ${DateTime.toEpochMillis(orgRole.updatedAt)})
             ON CONFLICT (organization_id, role) DO UPDATE SET
               permissions = excluded.permissions,
               updated_at = excluded.updated_at
@@ -3174,10 +3176,10 @@ const rowToOrganizationDomain =
         domain: row.domain,
         verificationState,
         verificationStrategy,
-        createdAt: row.created_at,
+        createdAt: DateTime.makeUnsafe(row.created_at),
         ...definedKeys({
           verificationToken: row.verification_token ?? undefined,
-          verifiedAt: row.verified_at ?? undefined,
+          verifiedAt: row.verified_at == null ? undefined : DateTime.makeUnsafe(row.verified_at),
           attestedBy: row.attested_by ?? undefined,
         }),
       })),
@@ -3210,7 +3212,7 @@ export const makeOrganizationDomainStore: Effect.Effect<
       asVoid(
         "organizationDomain.create",
         sql`INSERT INTO auth_organization_domains (id, organization_id, domain, verification_state, verification_strategy, verification_token, created_at, verified_at, attested_by)
-            VALUES (${domain.id}, ${domain.organizationId}, ${domain.domain}, ${domain.verificationState}, ${domain.verificationStrategy}, ${domain.verificationToken ?? null}, ${domain.createdAt}, ${domain.verifiedAt ?? null}, ${domain.attestedBy ?? null})`,
+            VALUES (${domain.id}, ${domain.organizationId}, ${domain.domain}, ${domain.verificationState}, ${domain.verificationStrategy}, ${domain.verificationToken ?? null}, ${DateTime.toEpochMillis(domain.createdAt)}, ${domain.verifiedAt === undefined ? null : DateTime.toEpochMillis(domain.verifiedAt)}, ${domain.attestedBy ?? null})`,
       ).pipe(Effect.as(domain)),
     getById: (domainId) => one("organizationDomain.getById", sql`id = ${domainId}`),
     getVerifiedByDomain: (domain) =>
@@ -3230,7 +3232,7 @@ export const makeOrganizationDomainStore: Effect.Effect<
               verification_state = ${domain.verificationState},
               verification_strategy = ${domain.verificationStrategy},
               verification_token = ${domain.verificationToken ?? null},
-              verified_at = ${domain.verifiedAt ?? null},
+              verified_at = ${domain.verifiedAt === undefined ? null : DateTime.toEpochMillis(domain.verifiedAt)},
               attested_by = ${domain.attestedBy ?? null}
             WHERE id = ${domain.id}`,
       ).pipe(Effect.as(domain)),

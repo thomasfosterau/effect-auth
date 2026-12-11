@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vite-plus/test";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -13,14 +14,32 @@ const ACME = "org-acme";
 const GLOBEX = "org-globex";
 
 const organizations: ReadonlyArray<Organization> = [
-  { id: ACME, name: "Acme", slug: "acme", metadata: {}, createdAt: 1 },
-  { id: GLOBEX, name: "Globex", slug: "globex", metadata: {}, createdAt: 2 },
+  { id: ACME, name: "Acme", slug: "acme", metadata: {}, createdAt: DateTime.makeUnsafe(1) },
+  { id: GLOBEX, name: "Globex", slug: "globex", metadata: {}, createdAt: DateTime.makeUnsafe(2) },
 ];
 
 const members: ReadonlyArray<Member> = [
-  { id: "m1", organizationId: ACME, userId: "alice", role: "admin", createdAt: 1 },
-  { id: "m2", organizationId: GLOBEX, userId: "alice", role: "member", createdAt: 1 },
-  { id: "m3", organizationId: ACME, userId: "bob", role: "member", createdAt: 1 },
+  {
+    id: "m1",
+    organizationId: ACME,
+    userId: "alice",
+    role: "admin",
+    createdAt: DateTime.makeUnsafe(1),
+  },
+  {
+    id: "m2",
+    organizationId: GLOBEX,
+    userId: "alice",
+    role: "member",
+    createdAt: DateTime.makeUnsafe(1),
+  },
+  {
+    id: "m3",
+    organizationId: ACME,
+    userId: "bob",
+    role: "member",
+    createdAt: DateTime.makeUnsafe(1),
+  },
   // Deactivated: the row is still there, the authority is not.
   {
     id: "m4",
@@ -29,13 +48,25 @@ const members: ReadonlyArray<Member> = [
     role: "member",
     status: "inactive",
     previousRole: "admin",
-    createdAt: 1,
+    createdAt: DateTime.makeUnsafe(1),
   },
 ];
 
 const teams: ReadonlyArray<Team> = [
-  { id: "team-eng", organizationId: ACME, name: "Engineering", createdAt: 1, updatedAt: 1 },
-  { id: "team-ops", organizationId: GLOBEX, name: "Ops", createdAt: 1, updatedAt: 1 },
+  {
+    id: "team-eng",
+    organizationId: ACME,
+    name: "Engineering",
+    createdAt: DateTime.makeUnsafe(1),
+    updatedAt: DateTime.makeUnsafe(1),
+  },
+  {
+    id: "team-ops",
+    organizationId: GLOBEX,
+    name: "Ops",
+    createdAt: DateTime.makeUnsafe(1),
+    updatedAt: DateTime.makeUnsafe(1),
+  },
 ];
 
 const teamMemberships: ReadonlyArray<{ teamId: string; userId: string }> = [

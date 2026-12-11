@@ -576,7 +576,7 @@ const storeContract = (engine: StoreEngine): void => {
       const result = await run(
         Effect.gen(function* () {
           const store = yield* Auth.Organization.OrganizationStore;
-          const now = yield* Clock.currentTimeMillis;
+          const now = yield* DateTime.now;
           const organization = yield* store.createOrganization({
             id: crypto.randomUUID(),
             name: "Acme",
@@ -635,16 +635,16 @@ const storeContract = (engine: StoreEngine): void => {
             organizationId: "org-1",
             role: "auditor",
             permissions: ["team:create"],
-            createdAt: 1000,
-            updatedAt: 1000,
+            createdAt: DateTime.makeUnsafe(1000),
+            updatedAt: DateTime.makeUnsafe(1000),
           });
           const replaced = yield* store.upsertOrgRole({
             id: "role-2",
             organizationId: "org-1",
             role: "auditor",
             permissions: [],
-            createdAt: 2000,
-            updatedAt: 2000,
+            createdAt: DateTime.makeUnsafe(2000),
+            updatedAt: DateTime.makeUnsafe(2000),
           });
           return { first, replaced, roles: yield* store.listOrgRoles("org-1") };
         }),
@@ -654,8 +654,8 @@ const storeContract = (engine: StoreEngine): void => {
         organizationId: "org-1",
         role: "auditor",
         permissions: [],
-        createdAt: 1000,
-        updatedAt: 2000,
+        createdAt: DateTime.makeUnsafe(1000),
+        updatedAt: DateTime.makeUnsafe(2000),
       };
       expect(result.replaced).toEqual(expected);
       expect(result.roles).toEqual([expected]);
@@ -666,7 +666,7 @@ const storeContract = (engine: StoreEngine): void => {
         Effect.gen(function* () {
           const domains = yield* Auth.Organization.OrganizationDomainStore;
           const organizations = yield* Auth.Organization.OrganizationStore;
-          const now = yield* Clock.currentTimeMillis;
+          const now = yield* DateTime.now;
           const claim = (organizationId: string, verificationState: "pending" | "verified") => ({
             id: crypto.randomUUID(),
             organizationId,
@@ -704,7 +704,7 @@ const storeContract = (engine: StoreEngine): void => {
           const store = yield* Auth.Organization.OrganizationStore;
           const user = yield* makeUser("purge-member@example.com");
           const owner = yield* makeUser("purge-owner@example.com");
-          const now = yield* Clock.currentTimeMillis;
+          const now = yield* DateTime.now;
           const organization = yield* store.createOrganization({
             id: crypto.randomUUID(),
             name: "Acme",

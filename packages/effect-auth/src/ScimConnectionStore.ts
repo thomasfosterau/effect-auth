@@ -5,6 +5,7 @@
  *
  * @internal
  */
+import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";
@@ -20,10 +21,9 @@ export interface ScimConnection {
   readonly organizationId: string;
   /** SHA-256 hex digest of the bearer provisioning token; the raw token is never stored. */
   readonly tokenHash: string;
-  /** Epoch milliseconds. */
-  readonly createdAt: number;
-  /** Epoch milliseconds; refreshed on each authenticated request. */
-  readonly lastUsedAt?: number;
+  readonly createdAt: DateTime.Utc;
+  /** Refreshed on each authenticated request. */
+  readonly lastUsedAt?: DateTime.Utc;
 }
 
 /**
