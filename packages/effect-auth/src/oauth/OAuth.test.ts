@@ -1248,8 +1248,8 @@ describe("OAuthService encryptTokens", () => {
       providerId: "gh-1",
       accessToken: encAccess,
       refreshToken: encRefresh,
-      createdAt: DateTime.toEpochMillis(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toEpochMillis(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
     });
 
     const service = await runPromiseHttp(
@@ -1307,8 +1307,8 @@ describe("OAuthService encryptTokens", () => {
       providerId: "gh-1",
       accessToken: PLAIN_ACCESS,
       refreshToken: PLAIN_REFRESH,
-      createdAt: DateTime.toEpochMillis(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toEpochMillis(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
     });
 
     const service = await runPromiseHttp(
@@ -1355,8 +1355,8 @@ describe("OAuthService encryptTokens", () => {
       providerId: "gh-2",
       accessToken: await Effect.runPromise(customCipher.encrypt("old-access")),
       refreshToken: encRefresh,
-      createdAt: DateTime.toEpochMillis(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toEpochMillis(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
     });
 
     const service = await runPromiseHttp(
@@ -1392,8 +1392,8 @@ const baseAccount = (overrides?: Partial<OAuthAccount>): OAuthAccount => ({
   provider: "github",
   providerId: "gh-1",
   accessToken: "at",
-  createdAt: DateTime.toEpochMillis(DateTime.nowUnsafe()),
-  updatedAt: DateTime.toEpochMillis(DateTime.nowUnsafe()),
+  createdAt: DateTime.nowUnsafe(),
+  updatedAt: DateTime.nowUnsafe(),
   ...overrides,
 });
 
@@ -2118,7 +2118,7 @@ describe("OAuthService linking controls", () => {
 
   it("answers a second-factor challenge, and no session, for a linked user the gate requires one of", async () => {
     const user = makeUser({ id: "enrolled-user" });
-    const now = DateTime.toEpochMillis(DateTime.nowUnsafe());
+    const now = DateTime.nowUnsafe();
     const minted: Array<string> = [];
     const challenged: Array<string> = [];
     const signIn = (gate: Layer.Layer<SecondFactorGate>) =>
@@ -2539,8 +2539,8 @@ describe("OAuthService handleCallback and generateAuthorizationUrl", () => {
         provider: "github",
         providerId: "gh-9",
         accessToken: "rival-at",
-        createdAt: 1,
-        updatedAt: 1,
+        createdAt: DateTime.makeUnsafe(1),
+        updatedAt: DateTime.makeUnsafe(1),
       };
       const accounts = memoryOAuthAccountStore();
       await Effect.runPromise(accounts.create(rival));
@@ -2583,7 +2583,12 @@ describe("OAuthService handleCallback and generateAuthorizationUrl", () => {
         picture: "https://img/p.png",
         refreshToken: "rt-1",
       });
-      expect(result.account.expiresAt).toBeGreaterThan(result.account.createdAt);
+      expect(
+        DateTime.isGreaterThan(
+          result.account.expiresAt ?? result.account.createdAt,
+          result.account.createdAt,
+        ),
+      ).toBe(true);
     });
 
     it("refreshes the tokens of an existing account", async () => {
@@ -2594,8 +2599,8 @@ describe("OAuthService handleCallback and generateAuthorizationUrl", () => {
         provider: "github",
         providerId: "gh-9",
         accessToken: "old-at",
-        createdAt: 1,
-        updatedAt: 1,
+        createdAt: DateTime.makeUnsafe(1),
+        updatedAt: DateTime.makeUnsafe(1),
       };
       const accounts = makeAccounts(existing);
       const service = await makeService(store, accounts.store);
@@ -2613,7 +2618,7 @@ describe("OAuthService handleCallback and generateAuthorizationUrl", () => {
         accessToken: "new-at",
         refreshToken: "rt-2",
       });
-      expect(result.account.updatedAt).toBeGreaterThan(1);
+      expect(DateTime.isGreaterThan(result.account.updatedAt, DateTime.makeUnsafe(1))).toBe(true);
       // The store holds the same account with its tokens sealed.
       const stored = Option.getOrUndefined(MutableHashMap.get(accounts.accounts, "github:gh-9"));
       expect(stored).toEqual({
@@ -2980,8 +2985,8 @@ describe("OAuthService first proof over the real services", () => {
               provider: "gitlab",
               providerId: "gl-squatter",
               accessToken: "squatter-access",
-              createdAt: 0,
-              updatedAt: 0,
+              createdAt: DateTime.makeUnsafe(0),
+              updatedAt: DateTime.makeUnsafe(0),
             });
             yield* apiKeys.create({
               id: "squatter-key",
@@ -2990,15 +2995,15 @@ describe("OAuthService first proof over the real services", () => {
               userId: user.id,
               enabled: true,
               metadata: {},
-              createdAt: 0,
-              updatedAt: 0,
+              createdAt: DateTime.makeUnsafe(0),
+              updatedAt: DateTime.makeUnsafe(0),
             });
             yield* multiFactor.upsert({
               userId: user.id,
               secret: "JBSWY3DPEHPK3PXP",
               backupCodes: ["backup-code-hash"],
               verified: true,
-              createdAt: 0,
+              createdAt: DateTime.makeUnsafe(0),
             });
             yield* trustedDevices.upsert({
               tokenHash: "squatter-device",

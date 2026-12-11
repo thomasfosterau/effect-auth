@@ -8,7 +8,6 @@
 
 import * as CryptoProfile from "../CryptoProfile.ts";
 import * as DateTime from "effect/DateTime";
-import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
@@ -92,7 +91,7 @@ export interface MultiFactorRecord {
   readonly backupCodes: readonly string[];
   /** False until the first successful TOTP confirmation */
   readonly verified: boolean;
-  readonly createdAt: number;
+  readonly createdAt: DateTime.Utc;
   /**
    * The TOTP time-step counter of the last accepted code. Any code whose
    * matched counter is ≤ this value is a replay and must be rejected.
@@ -864,7 +863,7 @@ export const make = (
           secret: storedSecret,
           backupCodes: yield* Effect.forEach(backupCodes, hashBackup, { concurrency: "unbounded" }),
           verified: skipVerificationOnEnable,
-          createdAt: yield* Clock.currentTimeMillis,
+          createdAt: yield* DateTime.now,
         };
 
         yield* store.upsert(record);

@@ -1,7 +1,7 @@
 /**
  * Drizzle `ApiKeyStore` (a dialect's {@link Tables}, or a table mapped with
  * `defineApiKeyTable`). It stores only the key's digest; `NULL` fields read
- * back absent and instants as epoch milliseconds. `recordUse` is one guarded
+ * back absent and instants as `DateTime.Utc`. `recordUse` is one guarded
  * `UPDATE`, which on MySQL needs mysql2's matched-rows count.
  */
 
@@ -26,12 +26,13 @@ import { tables as defaultTables } from "./PgSchema.ts";
 /** What a key read projects, under the store's own field names. */
 type ApiKeyRow = DrizzleSelected<ApiKeyColumns>;
 
-const instant = (millis: number): Date => DateTime.toDateUtc(DateTime.makeUnsafe(millis));
+const instant: (value: DateTime.Utc) => Date = DateTime.toDateUtc;
 
-const toDate = (millis: number | undefined): Date | null =>
-  millis === undefined ? null : instant(millis);
+const toDate = (value: DateTime.Utc | undefined): Date | null =>
+  value === undefined ? null : instant(value);
 
-const toMillis = (date: Date | null): number | null => (date === null ? null : date.getTime());
+const fromColumn = (date: Date | null): DateTime.Utc | null =>
+  date === null ? null : DateTime.fromDateUnsafe(date);
 
 /** The optional fields of a row, `NULL`s dropped. */
 const optionalFields = (row: ApiKeyRow): Partial<Auth.ApiKey.ApiKey> =>
@@ -39,14 +40,14 @@ const optionalFields = (row: ApiKeyRow): Partial<Auth.ApiKey.ApiKey> =>
     {
       name: row.name,
       prefix: row.prefix,
-      expiresAt: toMillis(row.expiresAt),
-      lastUsedAt: toMillis(row.lastUsedAt),
+      expiresAt: fromColumn(row.expiresAt),
+      lastUsedAt: fromColumn(row.lastUsedAt),
       permissions: row.permissions,
       remaining: row.remaining,
       refillAmount: row.refillAmount,
       refillInterval: row.refillInterval,
       refillMax: row.refillMax,
-      lastRefillAt: toMillis(row.lastRefillAt),
+      lastRefillAt: fromColumn(row.lastRefillAt),
     },
     (value) => value !== null,
   );
@@ -63,8 +64,8 @@ const toApiKey = (row: ApiKeyRow): Auth.ApiKey.ApiKey => ({
   userId: row.userId,
   enabled: row.enabled,
   metadata: row.metadata ?? {},
-  createdAt: row.createdAt.getTime(),
-  updatedAt: row.updatedAt.getTime(),
+  createdAt: DateTime.fromDateUnsafe(row.createdAt),
+  updatedAt: DateTime.fromDateUnsafe(row.updatedAt),
   ...optionalFields(row),
   ...rateLimitOf(row),
 });

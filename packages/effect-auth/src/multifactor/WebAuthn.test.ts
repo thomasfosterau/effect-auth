@@ -375,7 +375,7 @@ describe("WebAuthn Service", () => {
             publicKey: globalThis.crypto.getRandomValues(new Uint8Array(65)),
             algorithm: -7, // ES256
             counter: 0,
-            createdAt: yield* Clock.currentTimeMillis,
+            createdAt: yield* DateTime.now,
           };
 
           yield* mockCredentialStore.create(mockCredential);
@@ -399,7 +399,7 @@ describe("WebAuthn Service", () => {
               publicKey: globalThis.crypto.getRandomValues(new Uint8Array(65)),
               algorithm: -7,
               counter: 0,
-              createdAt: yield* Clock.currentTimeMillis,
+              createdAt: yield* DateTime.now,
             },
             {
               id: "cred-2",
@@ -407,7 +407,7 @@ describe("WebAuthn Service", () => {
               publicKey: globalThis.crypto.getRandomValues(new Uint8Array(65)),
               algorithm: -7,
               counter: 0,
-              createdAt: yield* Clock.currentTimeMillis,
+              createdAt: yield* DateTime.now,
             },
           ];
 
@@ -434,7 +434,7 @@ describe("WebAuthn Service", () => {
             publicKey: globalThis.crypto.getRandomValues(new Uint8Array(65)),
             algorithm: -7,
             counter: 5,
-            createdAt: yield* Clock.currentTimeMillis,
+            createdAt: yield* DateTime.now,
           };
 
           yield* mockCredentialStore.create(mockCredential);
@@ -513,7 +513,7 @@ describe("WebAuthn Service", () => {
             publicKey: globalThis.crypto.getRandomValues(new Uint8Array(65)),
             algorithm: -7,
             counter: 0,
-            createdAt: yield* Clock.currentTimeMillis,
+            createdAt: yield* DateTime.now,
           };
           const cred2: WebAuthnCredential = {
             id: "cred-b",
@@ -521,7 +521,7 @@ describe("WebAuthn Service", () => {
             publicKey: globalThis.crypto.getRandomValues(new Uint8Array(65)),
             algorithm: -7,
             counter: 0,
-            createdAt: yield* Clock.currentTimeMillis,
+            createdAt: yield* DateTime.now,
           };
           const other: WebAuthnCredential = {
             id: "cred-c",
@@ -529,7 +529,7 @@ describe("WebAuthn Service", () => {
             publicKey: globalThis.crypto.getRandomValues(new Uint8Array(65)),
             algorithm: -7,
             counter: 0,
-            createdAt: yield* Clock.currentTimeMillis,
+            createdAt: yield* DateTime.now,
           };
           yield* mockCredentialStore.create(cred1);
           yield* mockCredentialStore.create(cred2);
@@ -560,7 +560,7 @@ describe("WebAuthn Service", () => {
             publicKey: globalThis.crypto.getRandomValues(new Uint8Array(65)),
             algorithm: -7,
             counter: 0,
-            createdAt: yield* Clock.currentTimeMillis,
+            createdAt: yield* DateTime.now,
           };
           yield* mockCredentialStore.create(cred);
 
@@ -598,7 +598,7 @@ describe("WebAuthn Service", () => {
             publicKey: globalThis.crypto.getRandomValues(new Uint8Array(65)),
             algorithm: -7,
             counter: 0,
-            createdAt: yield* Clock.currentTimeMillis,
+            createdAt: yield* DateTime.now,
           };
           yield* mockCredentialStore.create(cred);
 
@@ -621,7 +621,7 @@ describe("WebAuthn Service", () => {
             publicKey: globalThis.crypto.getRandomValues(new Uint8Array(65)),
             algorithm: -7,
             counter: 0,
-            createdAt: yield* Clock.currentTimeMillis,
+            createdAt: yield* DateTime.now,
           };
           yield* mockCredentialStore.create(cred);
 
@@ -647,7 +647,7 @@ describe("WebAuthn Service", () => {
             publicKey: globalThis.crypto.getRandomValues(new Uint8Array(65)),
             algorithm: -7,
             counter: 0,
-            createdAt: yield* Clock.currentTimeMillis,
+            createdAt: yield* DateTime.now,
           };
           yield* mockCredentialStore.create(cred);
 

@@ -102,7 +102,7 @@ export interface WebAuthnCredential {
   /** Counter value to prevent replay attacks */
   counter: number;
   /** When the credential was created */
-  createdAt: number;
+  createdAt: DateTime.Utc;
   /** Optional credential name/label */
   name?: string;
   /** Transports this credential supports */
@@ -1405,7 +1405,7 @@ export const make = (
               publicKey: attested.publicKey,
               algorithm: attested.algorithm,
               counter: authenticatorData.signatureCounter,
-              createdAt: yield* Clock.currentTimeMillis,
+              createdAt: yield* DateTime.now,
               backupEligible: flags.backupEligible,
               backupState: flags.backupState,
               aaguid: attested.aaguid,

@@ -228,8 +228,8 @@ const purge = (outcome: "fail" | "commit"): Promise<Held> =>
           userId: user.id,
           enabled: true,
           metadata: {},
-          createdAt: now.getTime(),
-          updatedAt: now.getTime(),
+          createdAt: DateTime.fromDateUnsafe(now),
+          updatedAt: DateTime.fromDateUnsafe(now),
         });
         yield* sessions.createSession(user.id);
 

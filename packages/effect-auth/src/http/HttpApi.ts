@@ -1529,6 +1529,7 @@ export const apiKeysGroup = Group.make(
   Endpoint.update(R.ApiKey, {
     payload: boundedPayload(R.ApiKey.updatePayload, {
       name: S.NameInput,
+      expiresAt: S.InstantInput,
       metadata: S.AttributesInput,
       permissions: S.PermissionsInput,
     }),

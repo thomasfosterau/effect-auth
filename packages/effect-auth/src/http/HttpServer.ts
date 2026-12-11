@@ -1186,14 +1186,14 @@ const apiKeyResource = (k: ApiKey): R.ApiKey =>
       ...(k.prefix !== undefined && { prefix: k.prefix }),
       start: k.start,
       enabled: k.enabled,
-      ...(k.expiresAt !== undefined && { expiresAt: k.expiresAt }),
-      ...(k.lastUsedAt !== undefined && { lastUsedAt: k.lastUsedAt }),
+      ...(k.expiresAt !== undefined && { expiresAt: DateTime.toEpochMillis(k.expiresAt) }),
+      ...(k.lastUsedAt !== undefined && { lastUsedAt: DateTime.toEpochMillis(k.lastUsedAt) }),
       ...(k.permissions !== undefined && { permissions: k.permissions }),
       metadata: k.metadata,
       ...(k.remaining !== undefined && { remaining: k.remaining }),
       ...(k.rateLimit !== undefined && { rateLimit: k.rateLimit }),
-      createdAt: k.createdAt,
-      updatedAt: k.updatedAt,
+      createdAt: DateTime.toEpochMillis(k.createdAt),
+      updatedAt: DateTime.toEpochMillis(k.updatedAt),
     },
     relationships: { user: { data: R.User.ref(k.userId) } },
   });
@@ -4230,7 +4230,7 @@ const apiKeyCreateOptions = (a: S.ApiKeyCreatePayload): ApiKeyCreateOptions => (
 const apiKeyUpdate = (a: S.ApiKeyUpdatePayload): ApiKeyUpdate => ({
   ...apiKeySettings(a),
   ...(a.enabled !== undefined && { enabled: a.enabled }),
-  ...(a.expiresAt !== undefined && { expiresAt: a.expiresAt }),
+  ...(a.expiresAt !== undefined && { expiresAt: DateTime.makeUnsafe(a.expiresAt) }),
 });
 
 /** The attributes of `POST /oauth-clients`, as the provider's registration input. */
@@ -4714,7 +4714,7 @@ const passkeyResource = (credential: WebAuthnCredential): R.Passkey =>
   R.Passkey.make({
     id: credential.id,
     attributes: {
-      createdAt: credential.createdAt,
+      createdAt: DateTime.toEpochMillis(credential.createdAt),
       ...definedKeys({
         name: credential.name,
         transports: credential.transports,
@@ -5155,7 +5155,10 @@ export const tokensGroupLayer = (config?: CookieConfig, multiSession?: MultiSess
         );
         // A token is not stored: its id is its digest, never the token itself.
         return Handlers.data(
-          R.Token.make({ id: yield* digestToken(token), attributes: { token, expiresAt } }),
+          R.Token.make({
+            id: yield* digestToken(token),
+            attributes: { token, expiresAt: DateTime.toEpochMillis(expiresAt) },
+          }),
         );
       }).pipe(JsonApiErrors.mapHttpErrors),
     ),

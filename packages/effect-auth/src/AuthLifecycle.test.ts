@@ -1033,15 +1033,15 @@ describe("AuthLifecycleService.verifyEmail on an address's first proof", () => {
           userId: user.id,
           enabled: true,
           metadata: {},
-          createdAt: 0,
-          updatedAt: 0,
+          createdAt: DateTime.makeUnsafe(0),
+          updatedAt: DateTime.makeUnsafe(0),
         });
         yield* multiFactor.upsert({
           userId: user.id,
           secret: "JBSWY3DPEHPK3PXP",
           backupCodes: ["backup-code-hash"],
           verified: true,
-          createdAt: 0,
+          createdAt: DateTime.makeUnsafe(0),
         });
         const verification = yield* EmailVerificationService;
         const { token } = yield* verification.createVerification(user.id, VICTIM);

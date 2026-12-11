@@ -119,6 +119,22 @@ export const IdentifierInput = boundedString(MAX_IDENTIFIER_LENGTH);
  */
 export const NameInput = boundedString(MAX_NAME_LENGTH);
 
+/** The largest epoch-millisecond instant a JavaScript `Date` holds, either side of the epoch. */
+const MAX_INSTANT_MS = 8.64e15;
+
+/**
+ * A request's instant, in epoch milliseconds: finite and within the range a
+ * `DateTime` holds, so converting it never throws.
+ *
+ * @since 0.13.0
+ * @category schemas
+ */
+export const InstantInput = decodeBound(
+  Schema.Finite,
+  (value) => Math.abs(value) <= MAX_INSTANT_MS,
+  "Expected an instant within the range of a date",
+);
+
 /**
  * A request's token, code, id or other opaque value.
  *
@@ -1240,7 +1256,7 @@ export type ApiKeyCreatePayload = typeof ApiKeyCreatePayload.Type;
 export const ApiKeyUpdatePayload = Schema.Struct({
   name: Schema.optional(NameInput),
   enabled: Schema.optional(Schema.Boolean),
-  expiresAt: Schema.optional(Schema.Finite),
+  expiresAt: Schema.optional(InstantInput),
   permissions: Schema.optional(PermissionsInput),
   metadata: Schema.optional(AttributesInput),
   remaining: Schema.optional(Schema.Finite),

@@ -219,8 +219,8 @@ const key = (id: string, owner: string): Auth.ApiKey.ApiKey => ({
   userId: owner,
   enabled: true,
   metadata: {},
-  createdAt: 0,
-  updatedAt: 0,
+  createdAt: DateTime.makeUnsafe(0),
+  updatedAt: DateTime.makeUnsafe(0),
 });
 
 const token = (owner: string) => ({
@@ -297,8 +297,8 @@ describe("an application's own API key and token tables", () => {
             userId: globalThis.crypto.randomUUID(),
             enabled: true,
             metadata: {},
-            createdAt: 0,
-            updatedAt: 0,
+            createdAt: DateTime.makeUnsafe(0),
+            updatedAt: DateTime.makeUnsafe(0),
           }),
         ).pipe(Effect.provide(stores.pipe(Layer.provide(databaseLayer(drizzle({ client })))))),
       ),

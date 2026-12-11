@@ -1128,22 +1128,22 @@ const baseApiKey = (userId: string): ApiKey.ApiKey => ({
   userId,
   enabled: true,
   metadata: { purpose: "conformance" },
-  createdAt: at().getTime(),
-  updatedAt: at().getTime(),
+  createdAt: instant(),
+  updatedAt: instant(),
 });
 
 /** Every optional field set, so a store's round trip is checked for each. */
 const fullApiKeyFields = () => ({
   name: "CI deploy key",
   prefix: "app_",
-  expiresAt: at(24 * 60 * 60 * 1000).getTime(),
-  lastUsedAt: at(1000).getTime(),
+  expiresAt: instant(24 * 60 * 60 * 1000),
+  lastUsedAt: instant(1000),
   permissions: { projects: ["read", "write"] },
   remaining: 10,
   refillAmount: 5,
   refillInterval: 60_000,
   refillMax: 10,
-  lastRefillAt: at().getTime(),
+  lastRefillAt: instant(),
   rateLimit: { maxRequests: 100, windowMs: 60_000 },
 });
 
@@ -1210,11 +1210,11 @@ export const apiKeyStoreConformance = <E = never, R = never>(
             ...key,
             name: "renamed",
             enabled: false,
-            lastUsedAt: at(5000).getTime(),
+            lastUsedAt: instant(5000),
             remaining: 3,
-            lastRefillAt: at(5000).getTime(),
+            lastRefillAt: instant(5000),
             metadata: { purpose: "rotated" },
-            updatedAt: at(5000).getTime(),
+            updatedAt: instant(5000),
           };
           yield* expectEqual("update", yield* store.update(changed), changed);
           yield* expectEqual("get after update", yield* store.get(key.id), changed);
@@ -1276,11 +1276,11 @@ export const apiKeyStoreConformance = <E = never, R = never>(
             ...key,
             name: "narrowed",
             permissions: { projects: ["read"] },
-            expiresAt: at(12 * 60 * 60 * 1000).getTime(),
-            updatedAt: at(1500).getTime(),
+            expiresAt: instant(12 * 60 * 60 * 1000),
+            updatedAt: instant(1500),
           };
           yield* store.update(edited);
-          const usedAt = at(2000).getTime();
+          const usedAt = instant(2000);
           const spent: ApiKey.ApiKey = {
             ...edited,
             remaining: 9,
@@ -1305,7 +1305,7 @@ export const apiKeyStoreConformance = <E = never, R = never>(
           const store = yield* ApiKey.ApiKeyStore;
           const userId = yield* newUser();
           const base = makeApiKey(userId, true);
-          const usedAt = at(2000).getTime();
+          const usedAt = instant(2000);
           yield* expectEqual(
             "recordUse of an unknown key",
             yield* store.recordUse(uuid(), { usedAt }),
@@ -1320,7 +1320,7 @@ export const apiKeyStoreConformance = <E = never, R = never>(
             [
               "an expired key",
               { ...base, id: uuid(), keyHash: digest() },
-              { usedAt: at(48 * 60 * 60 * 1000).getTime() },
+              { usedAt: instant(48 * 60 * 60 * 1000) },
             ],
             [
               "an exhausted key",
@@ -1332,7 +1332,7 @@ export const apiKeyStoreConformance = <E = never, R = never>(
               { ...base, id: uuid(), keyHash: digest(), remaining: 0 },
               {
                 usedAt,
-                refill: { from: at(-60_000).getTime(), to: at().getTime(), amount: 5, max: 10 },
+                refill: { from: instant(-60_000), to: instant(), amount: 5, max: 10 },
               },
             ],
           ];
@@ -1359,8 +1359,8 @@ export const apiKeyStoreConformance = <E = never, R = never>(
           const store = yield* ApiKey.ApiKeyStore;
           const key: ApiKey.ApiKey = { ...makeApiKey(yield* newUser(), true), remaining: 0 };
           yield* store.create(key);
-          const usedAt = at(130_000).getTime();
-          const refill = { from: at().getTime(), to: at(120_000).getTime(), amount: 10, max: 3 };
+          const usedAt = instant(130_000);
+          const refill = { from: instant(), to: instant(120_000), amount: 10, max: 3 };
           const spent: ApiKey.ApiKey = {
             ...key,
             remaining: 2,
@@ -1395,7 +1395,7 @@ export const apiKeyStoreConformance = <E = never, R = never>(
           const store = yield* ApiKey.ApiKeyStore;
           const key: ApiKey.ApiKey = { ...makeApiKey(yield* newUser(), true), remaining: 3 };
           yield* store.create(key);
-          const usedAt = at(2000).getTime();
+          const usedAt = instant(2000);
           const spends = yield* Effect.all(
             Arr.makeBy(apiKeyRacers, () => store.recordUse(key.id, { usedAt })),
             { concurrency: "unbounded" },
@@ -2905,8 +2905,8 @@ const makeOAuthAccount = (userId: string): OAuthAccount => ({
   providerId: uuid(),
   accessToken: digest(),
   refreshToken: digest(),
-  createdAt: at().getTime(),
-  updatedAt: at().getTime(),
+  createdAt: instant(),
+  updatedAt: instant(),
 });
 
 /**
@@ -2961,8 +2961,8 @@ export const oauthAccountStoreConformance = <E = never, R = never>(
             email: "refreshed@example.test",
             accessToken: digest(),
             refreshToken: digest(),
-            expiresAt: at(60 * 60 * 1000).getTime(),
-            updatedAt: at(1000).getTime(),
+            expiresAt: instant(60 * 60 * 1000),
+            updatedAt: instant(1000),
           };
           const expected: OAuthAccount = { ...refreshed, userId: owner };
           yield* expectEqual("update", yield* store.update(refreshed), expected);
@@ -3034,7 +3034,7 @@ const makePasskey = (userId: string): WebAuthnCredential => ({
   publicKey: new TextEncoder().encode(uuid()),
   algorithm: -7,
   counter: 0,
-  createdAt: at().getTime(),
+  createdAt: instant(),
   backupEligible: true,
   backupState: true,
   aaguid: "fbfc3007-154e-4ecc-8c0b-6e020557d7bd",
@@ -3181,7 +3181,7 @@ const makeEnrolment = (userId: string): MultiFactorRecord => ({
   secret: "JBSWY3DPEHPK3PXP",
   backupCodes: [digest(), digest()],
   verified: true,
-  createdAt: at().getTime(),
+  createdAt: instant(),
 });
 
 /** `userId`'s stored enrolment, its backup codes as a plain array. */

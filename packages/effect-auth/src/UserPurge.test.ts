@@ -343,8 +343,8 @@ const seed = (user: Types.User, email: string, outbox: Outbox) =>
       providerId: globalThis.crypto.randomUUID(),
       accessToken: "provider-access-token",
       refreshToken: "provider-refresh-token",
-      createdAt: at,
-      updatedAt: at,
+      createdAt: DateTime.makeUnsafe(at),
+      updatedAt: DateTime.makeUnsafe(at),
     });
     yield* (yield* CredentialStore).create({
       id: globalThis.crypto.randomUUID(),
@@ -352,7 +352,7 @@ const seed = (user: Types.User, email: string, outbox: Outbox) =>
       publicKey: new Uint8Array([1, 2, 3]),
       algorithm: -7,
       counter: 0,
-      createdAt: at,
+      createdAt: DateTime.makeUnsafe(at),
     });
     yield* (yield* ClientCertificateStore).create({
       id: globalThis.crypto.randomUUID(),
@@ -366,7 +366,7 @@ const seed = (user: Types.User, email: string, outbox: Outbox) =>
       secret: "JBSWY3DPEHPK3PXP",
       backupCodes: ["backup-code-hash"],
       verified: true,
-      createdAt: at,
+      createdAt: DateTime.makeUnsafe(at),
     });
     yield* (yield* AccountActivityStore).recordSignIn(
       user.id,

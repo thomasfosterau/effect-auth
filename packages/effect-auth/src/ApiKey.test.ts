@@ -3,6 +3,7 @@ import { assert, describe, it, expect, beforeEach } from "vite-plus/test";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as MutableHashMap from "effect/MutableHashMap";
@@ -498,7 +499,7 @@ describe("ApiKeyService", () => {
 
         // Simulate 1 interval having elapsed
         yield* service.update("user-1", apiKey.id, {
-          lastRefillAt: (yield* Clock.currentTimeMillis) - 60_001,
+          lastRefillAt: DateTime.subtract(yield* DateTime.now, { milliseconds: 60_001 }),
         });
 
         const afterRefill = yield* service.verify(key);
@@ -528,7 +529,7 @@ describe("ApiKeyService", () => {
 
         // Simulate 4 intervals elapsed (4 * 3 = 12, capped at refillMax 10)
         yield* service.update("user-1", apiKey.id, {
-          lastRefillAt: (yield* Clock.currentTimeMillis) - 4 * 60_001,
+          lastRefillAt: DateTime.subtract(yield* DateTime.now, { milliseconds: 4 * 60_001 }),
         });
 
         const afterRefill = yield* service.verify(key);
@@ -556,7 +557,7 @@ describe("ApiKeyService", () => {
 
         // Simulate 1 interval elapsed: 4 + 10 = 14, capped at refillMax 5
         yield* service.update("user-1", apiKey.id, {
-          lastRefillAt: (yield* Clock.currentTimeMillis) - 60_001,
+          lastRefillAt: DateTime.subtract(yield* DateTime.now, { milliseconds: 60_001 }),
         });
 
         const afterRefill = yield* service.verify(key);
@@ -580,7 +581,9 @@ describe("ApiKeyService", () => {
 
         // Simulate 2.7 intervals elapsed — only 2 full ticks should apply
         yield* service.update("user-1", apiKey.id, {
-          lastRefillAt: (yield* Clock.currentTimeMillis) - Math.floor(2.7 * 60_000),
+          lastRefillAt: DateTime.subtract(yield* DateTime.now, {
+            milliseconds: Math.floor(2.7 * 60_000),
+          }),
         });
 
         const afterRefill = yield* service.verify(key);
@@ -813,7 +816,7 @@ describe("ApiKeyService", () => {
             refillMax: 5,
           });
           yield* service.update("user-1", apiKey.id, {
-            lastRefillAt: (yield* Clock.currentTimeMillis) - 60_001,
+            lastRefillAt: DateTime.subtract(yield* DateTime.now, { milliseconds: 60_001 }),
           });
           const slow = yield* withSlowReads();
           const verdicts = yield* Effect.all(

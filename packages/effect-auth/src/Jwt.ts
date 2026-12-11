@@ -7,6 +7,7 @@
  * @module jwt
  */
 
+import * as DateTime from "effect/DateTime";
 import * as Arr from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
@@ -86,13 +87,13 @@ export interface JwtKeyPair {
   readonly publicKey: Jwk.PublicJwk;
   /** The private key, encrypted at rest; never plaintext for keys this library writes */
   readonly privateKey: string;
-  readonly createdAt: number;
+  readonly createdAt: DateTime.Utc;
   /**
-   * Unix ms time the key stopped signing ({@link JwtService.rotateKey}). It
+   * When the key stopped signing ({@link JwtService.rotateKey}). It
    * still verifies, and stays in the JWKS, until a token it signed last has
    * expired: `retiredAt` plus the service's `expiresIn` and clock-skew leeway.
    */
-  readonly retiredAt?: number;
+  readonly retiredAt?: DateTime.Utc;
 }
 
 /**
@@ -103,7 +104,7 @@ export interface GeneratedJwtKeyPair {
   readonly algorithm: JwtAlgorithm;
   readonly publicKey: Jwk.PublicJwk;
   readonly privateKey: Redacted.Redacted<Jwk.PrivateJwk>;
-  readonly createdAt: number;
+  readonly createdAt: DateTime.Utc;
 }
 
 /**
@@ -124,7 +125,7 @@ export class JwtKeyStore extends Context.Service<
      * Record that the key `id` stopped signing at `retiredAt`. A key already
      * retired keeps its earlier time; an unknown id changes nothing.
      */
-    readonly retire: (id: string, retiredAt: number) => Effect.Effect<void, Errors.AuthError>;
+    readonly retire: (id: string, retiredAt: DateTime.Utc) => Effect.Effect<void, Errors.AuthError>;
   }
 >()("@effect-auth/JwtKeyStore") {}
 
@@ -168,11 +169,11 @@ export interface JwtConfig {
 }
 
 /**
- * A signed token plus its expiry (Unix ms).
+ * A signed token plus its expiry.
  */
 export interface JwtSignResult {
   readonly token: string;
-  readonly expiresAt: number;
+  readonly expiresAt: DateTime.Utc;
 }
 
 /**
@@ -397,7 +398,7 @@ export const generateKeyPair = (
       algorithm,
       publicKey: pair.publicKey,
       privateKey: pair.privateKey,
-      createdAt: yield* Clock.currentTimeMillis,
+      createdAt: yield* DateTime.now,
     };
   });
 
@@ -609,7 +610,7 @@ export const keyStoreSigner = (
         const previous = yield* store.getActive;
         const pair = yield* createKey();
         if (Option.isSome(previous) && previous.value.id !== pair.id) {
-          yield* store.retire(previous.value.id, yield* Clock.currentTimeMillis);
+          yield* store.retire(previous.value.id, yield* DateTime.now);
         }
         return signerKeyOf(pair);
       }).pipe(asSignerError),
@@ -681,14 +682,19 @@ export const makeWithSigner = (
      * each retired one until a token it signed when it retired has expired.
      */
     const verifyingKeys = Effect.fn("JwtService.verifyingKeys")(function* () {
-      const now = yield* Clock.currentTimeMillis;
+      const now = yield* DateTime.now;
       return Arr.filter(
         yield* Effect.mapError(signer.keys, (error) =>
           P.isTagged(error, "SignerError")
             ? new Errors.AuthError({ message: error.message, cause: error })
             : error,
         ),
-        (key) => key.retiredAt === undefined || now <= key.retiredAt + expiresIn + leewayMs,
+        (key) =>
+          key.retiredAt === undefined ||
+          DateTime.isLessThanOrEqualTo(
+            now,
+            DateTime.add(key.retiredAt, { milliseconds: expiresIn + leewayMs }),
+          ),
       );
     });
 
@@ -712,7 +718,7 @@ export const makeWithSigner = (
               }),
             ),
       ).pipe(asJwtError);
-      return { token, expiresAt: exp * 1000 } satisfies JwtSignResult;
+      return { token, expiresAt: DateTime.makeUnsafe(exp * 1000) } satisfies JwtSignResult;
     });
 
     return {
