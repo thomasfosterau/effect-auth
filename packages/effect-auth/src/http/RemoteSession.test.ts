@@ -1,5 +1,6 @@
 import { sha256Hex } from "../testing/Sha256.ts";
-import { assert, describe, it, expect } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -99,167 +100,182 @@ const withSession = { [SESSION_COOKIE]: "__Host-conduit_session=raw-token" };
 // ---------------------------------------------------------------------------
 
 describe("RemoteSession session reads", () => {
-  it("a consuming Worker resolves the session over a binding, library code only", async () => {
-    const { calls, fetcher } = spy(() => okSession());
-    const client = RemoteSession.make({ fetcher });
+  it.effect("a consuming Worker resolves the session over a binding, library code only", () =>
+    Effect.gen(function* () {
+      const { calls, fetcher } = spy(() => okSession());
+      const client = RemoteSession.make({ fetcher });
 
-    const result = await Effect.runPromise(client.read(inbound(withSession)));
+      const result = yield* client.read(inbound(withSession));
 
-    assert(Option.isSome(result.session));
-    const resolved = result.session.value;
-    expect(resolved.session.id).toBe("session-1");
-    expect(resolved.user.id).toBe("user-42");
-    expect(resolved.user.attributes.role).toBe("admin");
-    // Epoch millis on the wire come back as real Dates, so the result drops
-    // straight into SessionContext without hand-reviving anything.
-    expect(resolved.session.expiresAt).toSatisfy(DateTime.isDateTime);
-    expect(DateTime.toEpochMillis(resolved.session.expiresAt)).toBe(NOW + 3_600_000);
+      assert(Option.isSome(result.session));
+      const resolved = result.session.value;
+      expect(resolved.session.id).toBe("session-1");
+      expect(resolved.user.id).toBe("user-42");
+      expect(resolved.user.attributes.role).toBe("admin");
+      // Epoch millis on the wire come back as real Dates, so the result drops
+      // straight into SessionContext without hand-reviving anything.
+      expect(resolved.session.expiresAt).toSatisfy(DateTime.isDateTime);
+      expect(DateTime.toEpochMillis(resolved.session.expiresAt)).toBe(NOW + 3_600_000);
 
-    expect(calls).toHaveLength(1);
-    const call = calls[0];
-    assert(call !== undefined);
-    expect(call.url).toBe("https://auth.internal/api/auth/sessions/current?include=user");
-    expect(call.method).toBe("GET");
-    // A JSON:API read, whatever the inbound request accepted.
-    expect(call.headers["accept"]).toBe(JSON_API);
-  });
+      expect(calls).toHaveLength(1);
+      const call = calls[0];
+      assert(call !== undefined);
+      expect(call.url).toBe("https://auth.internal/api/auth/sessions/current?include=user");
+      expect(call.method).toBe("GET");
+      // A JSON:API read, whatever the inbound request accepted.
+      expect(call.headers["accept"]).toBe(JSON_API);
+    }),
+  );
 
-  it("the resolved session runs gated code through SessionContext", async () => {
-    const { fetcher } = spy(() => okSession());
-    const client = RemoteSession.make({ fetcher });
+  it.effect("the resolved session runs gated code through SessionContext", () =>
+    Effect.gen(function* () {
+      const { fetcher } = spy(() => okSession());
+      const client = RemoteSession.make({ fetcher });
 
-    const userId = await Effect.runPromise(
-      Effect.gen(function* () {
+      const userId = yield* Effect.gen(function* () {
         const { session } = yield* client.read(inbound(withSession));
         if (Option.isNone(session)) return "anonymous";
         return yield* Effect.map(CurrentUser, (user) => user.id).pipe(
           Effect.provide(SessionContext.authenticatedLayer(session.value)),
         );
-      }),
-    );
+      });
 
-    expect(userId).toBe("user-42");
-  });
+      expect(userId).toBe("user-42");
+    }),
+  );
 
-  it("a bodyless session read forwards no content-type or content-length", async () => {
-    const { calls, fetcher } = spy(() => okSession());
-    const client = RemoteSession.make({ fetcher });
+  it.effect("a bodyless session read forwards no content-type or content-length", () =>
+    Effect.gen(function* () {
+      const { calls, fetcher } = spy(() => okSession());
+      const client = RemoteSession.make({ fetcher });
 
-    // The inbound request is the app's own JSON:API dispatch. Forwarding its
-    // content headers onto a bodyless GET is what makes a router believe the
-    // request has a body and reject it with 415.
-    await Effect.runPromise(
-      client.read(
+      // The inbound request is the app's own JSON:API dispatch. Forwarding its
+      // content headers onto a bodyless GET is what makes a router believe the
+      // request has a body and reject it with 415.
+      yield* client.read(
         inbound({
           ...withSession,
           "content-type": "application/vnd.api+json",
           "content-length": "42",
         }),
-      ),
-    );
+      );
 
-    const call = calls[0];
-    assert(call !== undefined);
-    expect(call.headers["content-type"]).toBeUndefined();
-    expect(call.headers["content-length"]).toBeUndefined();
-    expect(call.headers["cookie"]).toBe("__Host-conduit_session=raw-token");
-  });
+      const call = calls[0];
+      assert(call !== undefined);
+      expect(call.headers["content-type"]).toBeUndefined();
+      expect(call.headers["content-length"]).toBeUndefined();
+      expect(call.headers["cookie"]).toBe("__Host-conduit_session=raw-token");
+    }),
+  );
 
-  it("forwards the caller's origin and language, so the CSRF check sees the browser", async () => {
-    const { calls, fetcher } = spy(() => okSession());
-    const client = RemoteSession.make({ fetcher });
+  it.effect("forwards the caller's origin and language, so the CSRF check sees the browser", () =>
+    Effect.gen(function* () {
+      const { calls, fetcher } = spy(() => okSession());
+      const client = RemoteSession.make({ fetcher });
 
-    await Effect.runPromise(
-      client.read(
+      yield* client.read(
         inbound({
           ...withSession,
           origin: "https://app.example.com",
           "accept-language": "en-AU",
         }),
-      ),
-    );
+      );
 
-    const call = calls[0];
-    assert(call !== undefined);
-    expect(call.headers["origin"]).toBe("https://app.example.com");
-    expect(call.headers["accept-language"]).toBe("en-AU");
-  });
+      const call = calls[0];
+      assert(call !== undefined);
+      expect(call.headers["origin"]).toBe("https://app.example.com");
+      expect(call.headers["accept-language"]).toBe("en-AU");
+    }),
+  );
 
-  it("carries the Set-Cookie lines that keep the cookie cache refreshing", async () => {
-    const { fetcher } = spy(() =>
-      okSession(["__Host-conduit_session_data=refreshed; Path=/; HttpOnly"]),
-    );
-    const client = RemoteSession.make({ fetcher });
+  it.effect("carries the Set-Cookie lines that keep the cookie cache refreshing", () =>
+    Effect.gen(function* () {
+      const { fetcher } = spy(() =>
+        okSession(["__Host-conduit_session_data=refreshed; Path=/; HttpOnly"]),
+      );
+      const client = RemoteSession.make({ fetcher });
 
-    const result = await Effect.runPromise(client.read(inbound(withSession)));
-    expect(result.setCookie).toStrictEqual([
-      "__Host-conduit_session_data=refreshed; Path=/; HttpOnly",
-    ]);
-  });
+      const result = yield* client.read(inbound(withSession));
+      expect(result.setCookie).toStrictEqual([
+        "__Host-conduit_session_data=refreshed; Path=/; HttpOnly",
+      ]);
+    }),
+  );
 
-  it("401 is 'nobody was signed in', not a fault — and still carries its cookies", async () => {
-    const { fetcher } = spy(
-      () =>
-        new Response(toJson({ message: "Not authenticated" }), {
-          status: 401,
-          headers: [["set-cookie", "__Host-conduit_session=; Max-Age=0"]],
-        }),
-    );
-    const client = RemoteSession.make({ fetcher });
+  it.effect("401 is 'nobody was signed in', not a fault — and still carries its cookies", () =>
+    Effect.gen(function* () {
+      const { fetcher } = spy(
+        () =>
+          new Response(toJson({ message: "Not authenticated" }), {
+            status: 401,
+            headers: [["set-cookie", "__Host-conduit_session=; Max-Age=0"]],
+          }),
+      );
+      const client = RemoteSession.make({ fetcher });
 
-    const result = await Effect.runPromise(client.read(inbound(withSession)));
-    expect(Option.isNone(result.session)).toBe(true);
-    expect(result.setCookie).toStrictEqual(["__Host-conduit_session=; Max-Age=0"]);
-  });
+      const result = yield* client.read(inbound(withSession));
+      expect(Option.isNone(result.session)).toBe(true);
+      expect(result.setCookie).toStrictEqual(["__Host-conduit_session=; Max-Age=0"]);
+    }),
+  );
 
-  it("an unexpected status is a RemoteSessionError", async () => {
-    const { fetcher } = spy(() => new Response("nope", { status: 503 }));
-    const client = RemoteSession.make({ fetcher });
+  it.effect("an unexpected status is a RemoteSessionError", () =>
+    Effect.gen(function* () {
+      const { fetcher } = spy(() => new Response("nope", { status: 503 }));
+      const client = RemoteSession.make({ fetcher });
 
-    const error = await Effect.runPromise(Effect.flip(client.read(inbound(withSession))));
-    expect(error._tag).toBe("RemoteSessionError");
-    expect(error.status).toBe(503);
-  });
+      const error = yield* Effect.flip(client.read(inbound(withSession)));
+      expect(error._tag).toBe("RemoteSessionError");
+      expect(error.status).toBe(503);
+    }),
+  );
 
-  it("an instant outside the Date range is a RemoteSessionError, not an Invalid Date", async () => {
-    const { fetcher } = spy(
-      () =>
-        new Response(toJson(sessionDocument(9e15)), {
-          status: 200,
-          headers: { "content-type": JSON_API },
-        }),
-    );
-    const client = RemoteSession.make({ fetcher });
+  it.effect("an instant outside the Date range is a RemoteSessionError, not an Invalid Date", () =>
+    Effect.gen(function* () {
+      const { fetcher } = spy(
+        () =>
+          new Response(toJson(sessionDocument(9e15)), {
+            status: 200,
+            headers: { "content-type": JSON_API },
+          }),
+      );
+      const client = RemoteSession.make({ fetcher });
 
-    const error = await Effect.runPromise(Effect.flip(client.read(inbound(withSession))));
-    expect(error._tag).toBe("RemoteSessionError");
-    expect(error.message).toMatch(/did not decode/);
-  });
+      const error = yield* Effect.flip(client.read(inbound(withSession)));
+      expect(error._tag).toBe("RemoteSessionError");
+      expect(error.message).toMatch(/did not decode/);
+    }),
+  );
 
-  it("a document that leaves the user out is a RemoteSessionError", async () => {
-    const { data } = sessionDocument();
-    const { fetcher } = spy(
-      () => new Response(toJson({ data }), { status: 200, headers: { "content-type": JSON_API } }),
-    );
-    const client = RemoteSession.make({ fetcher });
+  it.effect("a document that leaves the user out is a RemoteSessionError", () =>
+    Effect.gen(function* () {
+      const { data } = sessionDocument();
+      const { fetcher } = spy(
+        () =>
+          new Response(toJson({ data }), { status: 200, headers: { "content-type": JSON_API } }),
+      );
+      const client = RemoteSession.make({ fetcher });
 
-    const error = await Effect.runPromise(Effect.flip(client.read(inbound(withSession))));
-    expect(error._tag).toBe("RemoteSessionError");
-    expect(error.message).toMatch(/did not include the session's user/);
-  });
+      const error = yield* Effect.flip(client.read(inbound(withSession)));
+      expect(error._tag).toBe("RemoteSessionError");
+      expect(error.message).toMatch(/did not include the session's user/);
+    }),
+  );
 
-  it("honours a custom baseUrl and prefix", async () => {
-    const { calls, fetcher } = spy(() => okSession());
-    const client = RemoteSession.make({
-      fetcher,
-      baseUrl: "https://auth.svc.local",
-      prefix: "/auth",
-    });
-    await Effect.runPromise(client.read(inbound(withSession)));
-    const call = calls[0];
-    assert(call !== undefined);
-    expect(call.url).toBe("https://auth.svc.local/auth/sessions/current?include=user");
-  });
+  it.effect("honours a custom baseUrl and prefix", () =>
+    Effect.gen(function* () {
+      const { calls, fetcher } = spy(() => okSession());
+      const client = RemoteSession.make({
+        fetcher,
+        baseUrl: "https://auth.svc.local",
+        prefix: "/auth",
+      });
+      yield* client.read(inbound(withSession));
+      const call = calls[0];
+      assert(call !== undefined);
+      expect(call.url).toBe("https://auth.svc.local/auth/sessions/current?include=user");
+    }),
+  );
 });
 
 /** What a {@link trackedBody} whose cancel fails throws. */
@@ -290,88 +306,99 @@ describe("RemoteSession client address", () => {
     "cf-connecting-ip": "198.51.100.67",
   };
 
-  it("drops the browser's own address headers by default", async () => {
-    const { calls, fetcher } = spy(() => okSession());
-    const client = RemoteSession.make({ fetcher });
+  it.effect("drops the browser's own address headers by default", () =>
+    Effect.gen(function* () {
+      const { calls, fetcher } = spy(() => okSession());
+      const client = RemoteSession.make({ fetcher });
 
-    await Effect.runPromise(client.read(inbound(spoofed)));
-    await Effect.runPromise(client.relay(inbound(spoofed), "/sessions/current"));
+      yield* client.read(inbound(spoofed));
+      yield* client.relay(inbound(spoofed), "/sessions/current");
 
-    const addresses = calls.map((call) => [
-      call.headers["x-forwarded-for"],
-      call.headers["cf-connecting-ip"],
-    ]);
-    expect(addresses).toStrictEqual([
-      [undefined, undefined],
-      [undefined, undefined],
-    ]);
-  });
+      const addresses = calls.map((call) => [
+        call.headers["x-forwarded-for"],
+        call.headers["cf-connecting-ip"],
+      ]);
+      expect(addresses).toStrictEqual([
+        [undefined, undefined],
+        [undefined, undefined],
+      ]);
+    }),
+  );
 
-  it("forwards one when the app opts in, as behind Cloudflare", async () => {
-    const { calls, fetcher } = spy(() => okSession());
-    const client = RemoteSession.make({ fetcher, headers: { also: ["cf-connecting-ip"] } });
+  it.effect("forwards one when the app opts in, as behind Cloudflare", () =>
+    Effect.gen(function* () {
+      const { calls, fetcher } = spy(() => okSession());
+      const client = RemoteSession.make({ fetcher, headers: { also: ["cf-connecting-ip"] } });
 
-    await Effect.runPromise(client.read(inbound(spoofed)));
+      yield* client.read(inbound(spoofed));
 
-    expect(calls[0]?.headers["cf-connecting-ip"]).toBe("198.51.100.67");
-    expect(calls[0]?.headers["x-forwarded-for"]).toBeUndefined();
-  });
+      expect(calls[0]?.headers["cf-connecting-ip"]).toBe("198.51.100.67");
+      expect(calls[0]?.headers["x-forwarded-for"]).toBeUndefined();
+    }),
+  );
 
-  it("sends clientAddress in one header on every call, replacing the browser's", async () => {
-    const { calls, fetcher } = spy((request) =>
-      new URL(request.url).pathname.endsWith("/api-keys/current")
-        ? new Response(null, { status: 401 })
-        : okSession(),
-    );
-    const client = RemoteSession.make({ fetcher, clientAddress: () => Option.some("203.0.113.9") });
+  it.effect("sends clientAddress in one header on every call, replacing the browser's", () =>
+    Effect.gen(function* () {
+      const { calls, fetcher } = spy((request) =>
+        new URL(request.url).pathname.endsWith("/api-keys/current")
+          ? new Response(null, { status: 401 })
+          : okSession(),
+      );
+      const client = RemoteSession.make({
+        fetcher,
+        clientAddress: () => Option.some("203.0.113.9"),
+      });
 
-    await Effect.runPromise(client.read(inbound(spoofed)));
-    await Effect.runPromise(client.relay(inbound(spoofed), "/sessions/current"));
-    assert(client.readApiKey !== undefined);
-    await Effect.runPromise(client.readApiKey(inbound({ ...spoofed, "x-api-key": "k" })));
+      yield* client.read(inbound(spoofed));
+      yield* client.relay(inbound(spoofed), "/sessions/current");
+      assert(client.readApiKey !== undefined);
+      yield* client.readApiKey(inbound({ ...spoofed, "x-api-key": "k" }));
 
-    const addresses = calls.map((call) => [
-      call.headers["x-forwarded-for"],
-      call.headers["cf-connecting-ip"],
-    ]);
-    expect(addresses).toStrictEqual([
-      ["203.0.113.9", undefined],
-      ["203.0.113.9", undefined],
-      ["203.0.113.9", undefined],
-    ]);
-  });
+      const addresses = calls.map((call) => [
+        call.headers["x-forwarded-for"],
+        call.headers["cf-connecting-ip"],
+      ]);
+      expect(addresses).toStrictEqual([
+        ["203.0.113.9", undefined],
+        ["203.0.113.9", undefined],
+        ["203.0.113.9", undefined],
+      ]);
+    }),
+  );
 
-  it("a call's own address wins, and an unknown address sends none", async () => {
-    const { calls, fetcher } = spy(() => okSession());
-    const client = RemoteSession.make({
-      fetcher,
-      headers: { also: ["x-forwarded-for"] },
-      clientAddress: () => Option.none(),
-    });
+  it.effect("a call's own address wins, and an unknown address sends none", () =>
+    Effect.gen(function* () {
+      const { calls, fetcher } = spy(() => okSession());
+      const client = RemoteSession.make({
+        fetcher,
+        headers: { also: ["x-forwarded-for"] },
+        clientAddress: () => Option.none(),
+      });
 
-    await Effect.runPromise(client.read(inbound(spoofed), { clientAddress: "203.0.113.10" }));
-    await Effect.runPromise(client.read(inbound(spoofed)));
+      yield* client.read(inbound(spoofed), { clientAddress: "203.0.113.10" });
+      yield* client.read(inbound(spoofed));
 
-    expect(calls[0]?.headers["x-forwarded-for"]).toBe("203.0.113.10");
-    // Even opted in, the browser's value never stands in for the app's.
-    expect(calls[1]?.headers["x-forwarded-for"]).toBeUndefined();
-  });
+      expect(calls[0]?.headers["x-forwarded-for"]).toBe("203.0.113.10");
+      // Even opted in, the browser's value never stands in for the app's.
+      expect(calls[1]?.headers["x-forwarded-for"]).toBeUndefined();
+    }),
+  );
 
-  it("honours a custom header, and resolveAtEdge passes its address through", async () => {
-    const { calls, fetcher } = spy(() => okSession());
-    const client = RemoteSession.make({ fetcher, clientAddressHeader: "x-client-ip" });
+  it.effect("honours a custom header, and resolveAtEdge passes its address through", () =>
+    Effect.gen(function* () {
+      const { calls, fetcher } = spy(() => okSession());
+      const client = RemoteSession.make({ fetcher, clientAddressHeader: "x-client-ip" });
 
-    await Effect.runPromise(
-      RemoteSession.resolveAtEdge({
+      yield* RemoteSession.resolveAtEdge({
         client,
         request: inbound(spoofed),
         clientAddress: "2001:db8::1",
-      }),
-    );
+      });
 
-    expect(calls[0]?.headers["x-client-ip"]).toBe("2001:db8::1");
-    expect(calls[0]?.headers["x-forwarded-for"]).toBeUndefined();
-  });
+      expect(calls[0]?.headers["x-client-ip"]).toBe("2001:db8::1");
+      expect(calls[0]?.headers["x-forwarded-for"]).toBeUndefined();
+    }),
+  );
 });
 
 describe("RemoteSession relay stays on the auth service's origin", () => {
@@ -393,16 +420,18 @@ describe("RemoteSession relay stays on the auth service's origin", () => {
     },
   );
 
-  it("still relays an ordinary pathname", async () => {
-    const { calls, fetcher } = spy(() => okSession());
-    const client = RemoteSession.make({ fetcher });
-    const request = new Request("https://app.example.com/api/auth/sessions/current", {
-      headers: withSession,
-    });
+  it.effect("still relays an ordinary pathname", () =>
+    Effect.gen(function* () {
+      const { calls, fetcher } = spy(() => okSession());
+      const client = RemoteSession.make({ fetcher });
+      const request = new Request("https://app.example.com/api/auth/sessions/current", {
+        headers: withSession,
+      });
 
-    await Effect.runPromise(client.relay(request));
-    expect(calls[0]?.url).toBe("https://auth.internal/api/auth/sessions/current");
-  });
+      yield* client.relay(request);
+      expect(calls[0]?.url).toBe("https://auth.internal/api/auth/sessions/current");
+    }),
+  );
 });
 
 /** An upstream `302` to `location`, with any `Set-Cookie` lines. */
@@ -426,70 +455,74 @@ const redirecting = (setCookie: ReadonlyArray<string> = []) => {
 };
 
 describe("RemoteSession never follows a redirect", () => {
-  it("relay hands a 302 back as sent, Location and Set-Cookie included", async () => {
-    const { modes, fetcher } = redirecting(["state=s; Path=/; HttpOnly"]);
-    const client = RemoteSession.make({ fetcher });
+  it.effect("relay hands a 302 back as sent, Location and Set-Cookie included", () =>
+    Effect.gen(function* () {
+      const { modes, fetcher } = redirecting(["state=s; Path=/; HttpOnly"]);
+      const client = RemoteSession.make({ fetcher });
 
-    const response = await Effect.runPromise(
-      client.relay(inbound(withSession), "/oauth2/authorize?prompt=none"),
-    );
-    expect(modes).toEqual(["manual"]);
-    expect(response.status).toBe(302);
-    expect(response.headers.get("location")).toBe("https://evil.example/x");
-    expect(response.headers.getSetCookie()).toEqual(["state=s; Path=/; HttpOnly"]);
-    expect(response.headers.get("cache-control")).toContain("no-store");
-  });
+      const response = yield* client.relay(inbound(withSession), "/oauth2/authorize?prompt=none");
+      expect(modes).toEqual(["manual"]);
+      expect(response.status).toBe(302);
+      expect(response.headers.get("location")).toBe("https://evil.example/x");
+      expect(response.headers.getSetCookie()).toEqual(["state=s; Path=/; HttpOnly"]);
+      expect(response.headers.get("cache-control")).toContain("no-store");
+    }),
+  );
 
-  it("read and readApiKey answer a 302 with a RemoteSessionError", async () => {
-    const { modes, fetcher } = redirecting();
-    const client = RemoteSession.make({ fetcher });
-    assert(client.readApiKey !== undefined, "make builds readApiKey");
+  it.effect("read and readApiKey answer a 302 with a RemoteSessionError", () =>
+    Effect.gen(function* () {
+      const { modes, fetcher } = redirecting();
+      const client = RemoteSession.make({ fetcher });
+      assert(client.readApiKey !== undefined, "make builds readApiKey");
 
-    const sessionError = await Effect.runPromise(Effect.flip(client.read(inbound(withSession))));
-    const keyError = await Effect.runPromise(
-      Effect.flip(client.readApiKey(inbound({ "x-api-key": "key" }))),
-    );
-    expect(modes).toEqual(["manual", "manual"]);
-    expect(sessionError.status).toBe(302);
-    expect(keyError.status).toBe(302);
-  });
+      const sessionError = yield* Effect.flip(client.read(inbound(withSession)));
+      const keyError = yield* Effect.flip(client.readApiKey(inbound({ "x-api-key": "key" })));
+      expect(modes).toEqual(["manual", "manual"]);
+      expect(sessionError.status).toBe(302);
+      expect(keyError.status).toBe(302);
+    }),
+  );
 
-  it("a fetcher that would follow sends nothing to the redirect target", async () => {
-    // As `fetch` does: follow unless the request says `manual`, carrying the
-    // forwarded headers to the target.
-    const reachedTarget: Array<string> = [];
-    const fetcher = (request: Request) => {
-      if (request.redirect !== "follow")
-        return Promise.resolve(redirectTo("https://evil.example/x"));
-      reachedTarget.push(request.headers.get("x-api-key") ?? "");
-      return Promise.resolve(new Response("<p>not the app</p>", { status: 200 }));
-    };
-    const client = RemoteSession.make({ fetcher });
-    assert(client.readApiKey !== undefined, "make builds readApiKey");
-    const keyed = inbound({ "x-api-key": "victim-api-key" });
+  it.effect("a fetcher that would follow sends nothing to the redirect target", () =>
+    Effect.gen(function* () {
+      // As `fetch` does: follow unless the request says `manual`, carrying the
+      // forwarded headers to the target.
+      const reachedTarget: Array<string> = [];
+      const fetcher = (request: Request) => {
+        if (request.redirect !== "follow")
+          return Promise.resolve(redirectTo("https://evil.example/x"));
+        reachedTarget.push(request.headers.get("x-api-key") ?? "");
+        return Promise.resolve(new Response("<p>not the app</p>", { status: 200 }));
+      };
+      const client = RemoteSession.make({ fetcher });
+      assert(client.readApiKey !== undefined, "make builds readApiKey");
+      const keyed = inbound({ "x-api-key": "victim-api-key" });
 
-    const relayed = await Effect.runPromise(client.relay(keyed, "/oauth2/authorize"));
-    const exit = await Effect.runPromiseExit(client.readApiKey(keyed));
-    expect(relayed.status).toBe(302);
-    expect(Exit.isFailure(exit)).toBe(true);
-    expect(reachedTarget).toEqual([]);
-  });
+      const relayed = yield* client.relay(keyed, "/oauth2/authorize");
+      const exit = yield* Effect.exit(client.readApiKey(keyed));
+      expect(relayed.status).toBe(302);
+      expect(Exit.isFailure(exit)).toBe(true);
+      expect(reachedTarget).toEqual([]);
+    }),
+  );
 });
 
 describe("RemoteSession relay forwards the query", () => {
-  it("keeps the inbound query when no path is given", async () => {
-    const { calls, fetcher } = spy(() => okSession());
-    const client = RemoteSession.make({ fetcher });
-    const request = new Request(
-      "https://app.example.com/api/auth/oauth2/authorize?client_id=c&prompt=none",
-      { headers: withSession },
-    );
+  it.effect("keeps the inbound query when no path is given", () =>
+    Effect.gen(function* () {
+      const { calls, fetcher } = spy(() => okSession());
+      const client = RemoteSession.make({ fetcher });
+      const request = new Request(
+        "https://app.example.com/api/auth/oauth2/authorize?client_id=c&prompt=none",
+        { headers: withSession },
+      );
 
-    await Effect.runPromise(client.relay(request));
-    expect(calls[0]?.url).toBe(
-      "https://auth.internal/api/auth/oauth2/authorize?client_id=c&prompt=none",
-    );
-  });
+      yield* client.relay(request);
+      expect(calls[0]?.url).toBe(
+        "https://auth.internal/api/auth/oauth2/authorize?client_id=c&prompt=none",
+      );
+    }),
+  );
 });
 
 describe("RemoteSession cancels every response body it does not read", () => {
@@ -545,100 +578,105 @@ const unreachableFetcher = () => Promise.reject(new TypeError("Network connectio
 // ---------------------------------------------------------------------------
 
 describe("RemoteSession.resolveAtEdge", () => {
-  it("a cookieless request never reaches the binding", async () => {
-    const { calls, fetcher } = spy(() => okSession());
-    const client = RemoteSession.make({ fetcher });
+  it.effect("a cookieless request never reaches the binding", () =>
+    Effect.gen(function* () {
+      const { calls, fetcher } = spy(() => okSession());
+      const client = RemoteSession.make({ fetcher });
 
-    const result = await Effect.runPromise(
-      RemoteSession.resolveAtEdge({ client, request: inbound() }),
-    );
+      const result = yield* RemoteSession.resolveAtEdge({ client, request: inbound() });
 
-    expect(result.outcome).toBe("skipped");
-    expect(calls).toHaveLength(0);
-  });
+      expect(result.outcome).toBe("skipped");
+      expect(calls).toHaveLength(0);
+    }),
+  );
 
-  it("a cookie-bearing request resolves", async () => {
-    const { fetcher } = spy(() => okSession(["__Host-conduit_session_data=x"]));
-    const client = RemoteSession.make({ fetcher });
+  it.effect("a cookie-bearing request resolves", () =>
+    Effect.gen(function* () {
+      const { fetcher } = spy(() => okSession(["__Host-conduit_session_data=x"]));
+      const client = RemoteSession.make({ fetcher });
 
-    const result = await Effect.runPromise(
-      RemoteSession.resolveAtEdge({ client, request: inbound(withSession) }),
-    );
+      const result = yield* RemoteSession.resolveAtEdge({ client, request: inbound(withSession) });
 
-    expect(result.outcome).toBe("resolved");
-    expect(Option.isSome(result.session)).toBe(true);
-    expect(result.credentialClass).toBe("interactive");
-    // The cookies survive the outcome wrapper — that is why the generic
-    // `resolveWith` exists rather than calling the transport twice.
-    expect(result.setCookie).toStrictEqual(["__Host-conduit_session_data=x"]);
-  });
+      expect(result.outcome).toBe("resolved");
+      expect(Option.isSome(result.session)).toBe(true);
+      expect(result.credentialClass).toBe("interactive");
+      // The cookies survive the outcome wrapper — that is why the generic
+      // `resolveWith` exists rather than calling the transport twice.
+      expect(result.setCookie).toStrictEqual(["__Host-conduit_session_data=x"]);
+    }),
+  );
 
-  it("fails closed by default", async () => {
-    const { fetcher } = spy(() => new Response("", { status: 500 }));
-    const client = RemoteSession.make({ fetcher });
+  it.effect("fails closed by default", () =>
+    Effect.gen(function* () {
+      const { fetcher } = spy(() => new Response("", { status: 500 }));
+      const client = RemoteSession.make({ fetcher });
 
-    const exit = await Effect.runPromiseExit(
-      RemoteSession.resolveAtEdge({ client, request: inbound(withSession) }),
-    );
-    expect(Exit.isFailure(exit)).toBe(true);
-  });
+      const exit = yield* Effect.exit(
+        RemoteSession.resolveAtEdge({ client, request: inbound(withSession) }),
+      );
+      expect(Exit.isFailure(exit)).toBe(true);
+    }),
+  );
 
-  it("resolveAtEdgeFailOpen degrades an unreachable binding to anonymous", async () => {
-    const client = RemoteSession.make({ fetcher: unreachableFetcher });
-    let degraded = false;
+  it.effect("resolveAtEdgeFailOpen degrades an unreachable binding to anonymous", () =>
+    Effect.gen(function* () {
+      const client = RemoteSession.make({ fetcher: unreachableFetcher });
+      let degraded = false;
 
-    const result = await Effect.runPromise(
-      RemoteSession.resolveAtEdgeFailOpen({
+      const result = yield* RemoteSession.resolveAtEdgeFailOpen({
         client,
         request: inbound(withSession),
         onDegraded: () => Effect.sync(() => void (degraded = true)),
-      }),
-    );
+      });
 
-    expect(result.outcome).toBe("degraded");
-    expect(Option.isNone(result.session)).toBe(true);
-    expect(degraded).toBe(true);
-  });
+      expect(result.outcome).toBe("degraded");
+      expect(Option.isNone(result.session)).toBe(true);
+      expect(degraded).toBe(true);
+    }),
+  );
 
-  it("a machine caller is not cookieless, so its key still resolves", async () => {
-    // What `GET /api-keys/current` answers: the key, its user included.
-    const keyDocument = {
-      data: {
-        type: "api-keys",
-        id: "key-1",
-        attributes: {
-          start: "abcdef",
-          enabled: true,
-          metadata: {},
-          createdAt: NOW,
-          updatedAt: NOW,
+  it.effect("a machine caller is not cookieless, so its key still resolves", () =>
+    Effect.gen(function* () {
+      // What `GET /api-keys/current` answers: the key, its user included.
+      const keyDocument = {
+        data: {
+          type: "api-keys",
+          id: "key-1",
+          attributes: {
+            start: "abcdef",
+            enabled: true,
+            metadata: {},
+            createdAt: NOW,
+            updatedAt: NOW,
+          },
+          relationships: { user: { data: { type: "users", id: "user-42" } } },
         },
-        relationships: { user: { data: { type: "users", id: "user-42" } } },
-      },
-      included: sessionDocument().included,
-    };
-    const { calls, fetcher } = spy(
-      () =>
-        new Response(toJson(keyDocument), { status: 200, headers: { "content-type": JSON_API } }),
-    );
-    const client = RemoteSession.make({ fetcher });
+        included: sessionDocument().included,
+      };
+      const { calls, fetcher } = spy(
+        () =>
+          new Response(toJson(keyDocument), { status: 200, headers: { "content-type": JSON_API } }),
+      );
+      const client = RemoteSession.make({ fetcher });
 
-    const result = await Effect.runPromise(
-      RemoteSession.resolveAtEdge({ client, request: inbound({ "x-api-key": "key_live_1" }) }),
-    );
+      const result = yield* RemoteSession.resolveAtEdge({
+        client,
+        request: inbound({ "x-api-key": "key_live_1" }),
+      });
 
-    expect(result.outcome).toBe("resolved");
-    expect(result.user?.id).toBe("user-42");
-    expect(result.apiKey?.id).toBe("key-1");
-    expect(calls).toHaveLength(1);
-    const call = calls[0];
-    assert(call !== undefined);
-    expect(call.url).toBe("https://auth.internal/api/auth/api-keys/current");
-    expect(call.headers["x-api-key"]).toBe("key_live_1");
-    // And it is carried as a machine credential, so the policy kernel sees the
-    // same class the HTTP middleware would have provided.
-    expect(result.credentialClass).toBe("machine");
-  });
+      expect(result.outcome).toBe("resolved");
+      expect(result.user?.id).toBe("user-42");
+      expect(result.apiKey?.id).toBe("key-1");
+      expect(calls).toHaveLength(1);
+      const call = calls[0];
+      assert(call !== undefined);
+      expect(call.url).toBe("https://auth.internal/api/auth/api-keys/current");
+      expect(call.headers["x-api-key"]).toBe("key_live_1");
+      // And it is carried as a machine credential, so the policy kernel sees the
+      // same class the HTTP middleware would have provided.
+      expect(result.credentialClass).toBe("machine");
+    }),
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -669,169 +707,181 @@ const SignInBody = Schema.fromJsonString(
 );
 
 describe("RemoteSession relay", () => {
-  it("sign-in through an app-owned front door establishes a browser session", async () => {
-    const { calls, fetcher } = spy(() => signInResponse());
-    const client = RemoteSession.make({ fetcher });
+  it.effect("sign-in through an app-owned front door establishes a browser session", () =>
+    Effect.gen(function* () {
+      const { calls, fetcher } = spy(() => signInResponse());
+      const client = RemoteSession.make({ fetcher });
 
-    const request = new Request("https://app.example.com/auth/sessions", {
-      method: "POST",
-      headers: {
-        "content-type": "application/vnd.api+json",
-        origin: "https://app.example.com",
-        cookie: "__Host-conduit_session=stale",
-      },
-      body: toJson({
-        data: {
-          type: "sessions",
-          attributes: {
-            credential: {
-              method: "password",
-              email: "user@example.com",
-              password: "hunter2hunter2",
+      const request = new Request("https://app.example.com/auth/sessions", {
+        method: "POST",
+        headers: {
+          "content-type": "application/vnd.api+json",
+          origin: "https://app.example.com",
+          cookie: "__Host-conduit_session=stale",
+        },
+        body: toJson({
+          data: {
+            type: "sessions",
+            attributes: {
+              credential: {
+                method: "password",
+                email: "user@example.com",
+                password: "hunter2hunter2",
+              },
             },
           },
-        },
-      }),
-    });
+        }),
+      });
 
-    const response = await Effect.runPromise(client.relay(request, "/sessions"));
+      const response = yield* client.relay(request, "/sessions");
 
-    // No app-authored header handling: the body, content-type and origin all
-    // arrived, and the raw Set-Cookie came back untouched.
-    const call = calls[0];
-    assert(call !== undefined);
-    expect(call.url).toBe("https://auth.internal/api/auth/sessions");
-    expect(call.method).toBe("POST");
-    expect(call.headers["content-type"]).toBe("application/vnd.api+json");
-    expect(call.headers["origin"]).toBe("https://app.example.com");
-    expect(Schema.decodeSync(SignInBody)(call.body).data.attributes.credential.email).toBe(
-      "user@example.com",
-    );
+      // No app-authored header handling: the body, content-type and origin all
+      // arrived, and the raw Set-Cookie came back untouched.
+      const call = calls[0];
+      assert(call !== undefined);
+      expect(call.url).toBe("https://auth.internal/api/auth/sessions");
+      expect(call.method).toBe("POST");
+      expect(call.headers["content-type"]).toBe("application/vnd.api+json");
+      expect(call.headers["origin"]).toBe("https://app.example.com");
+      expect(Schema.decodeSync(SignInBody)(call.body).data.attributes.credential.email).toBe(
+        "user@example.com",
+      );
 
-    expect(response.status).toBe(201);
-    expect(response.headers.getSetCookie()).toStrictEqual([
-      "__Host-conduit_session=new-token; Path=/; HttpOnly; Secure",
-      "__Host-conduit_session_data=cache; Path=/; HttpOnly",
-    ]);
-    expect(await response.json()).toStrictEqual(signedIn);
-  });
+      expect(response.status).toBe(201);
+      expect(response.headers.getSetCookie()).toStrictEqual([
+        "__Host-conduit_session=new-token; Path=/; HttpOnly; Secure",
+        "__Host-conduit_session_data=cache; Path=/; HttpOnly",
+      ]);
+      expect(yield* Effect.promise(() => response.json())).toStrictEqual(signedIn);
+    }),
+  );
 
-  it("a first sign-in with no inbound cookie receives its session cookie", async () => {
-    const { fetcher } = spy(() => signInResponse());
-    const client = RemoteSession.make({ fetcher });
+  it.effect("a first sign-in with no inbound cookie receives its session cookie", () =>
+    Effect.gen(function* () {
+      const { fetcher } = spy(() => signInResponse());
+      const client = RemoteSession.make({ fetcher });
 
-    // A browser that has never signed in carries no session or cache cookie:
-    // the cookie it is about to receive is the one it lacks.
-    const request = new Request("https://app.example.com/auth/sessions", {
-      method: "POST",
-      headers: { "content-type": "application/vnd.api+json", origin: "https://app.example.com" },
-      body: toJson({
-        data: {
-          type: "sessions",
-          attributes: {
-            credential: {
-              method: "password",
-              email: "user@example.com",
-              password: "hunter2hunter2",
+      // A browser that has never signed in carries no session or cache cookie:
+      // the cookie it is about to receive is the one it lacks.
+      const request = new Request("https://app.example.com/auth/sessions", {
+        method: "POST",
+        headers: { "content-type": "application/vnd.api+json", origin: "https://app.example.com" },
+        body: toJson({
+          data: {
+            type: "sessions",
+            attributes: {
+              credential: {
+                method: "password",
+                email: "user@example.com",
+                password: "hunter2hunter2",
+              },
             },
           },
+        }),
+      });
+
+      const response = yield* client.relay(request, "/sessions");
+      expect(response.status).toBe(201);
+      expect(response.headers.getSetCookie()).toStrictEqual([
+        "__Host-conduit_session=new-token; Path=/; HttpOnly; Secure",
+        "__Host-conduit_session_data=cache; Path=/; HttpOnly",
+      ]);
+    }),
+  );
+
+  it.effect("a relayed session read with a session cookie receives its refreshed cookies", () =>
+    Effect.gen(function* () {
+      const refreshed = "__Host-conduit_session_data=fresh; Path=/; HttpOnly";
+      const { calls, fetcher } = spy(() => okSession([refreshed]));
+      const client = RemoteSession.make({ fetcher });
+
+      const request = new Request("https://app.example.com/auth/sessions/current?include=user", {
+        headers: withSession,
+      });
+
+      const response = yield* client.relay(request, "/sessions/current?include=user");
+      expect(calls[0]?.method).toBe("GET");
+      expect(response.status).toBe(200);
+      expect(response.headers.getSetCookie()).toStrictEqual([refreshed]);
+    }),
+  );
+
+  it.effect("a key-bearing request provably receives no Set-Cookie", () =>
+    Effect.gen(function* () {
+      const { fetcher } = spy(() => signInResponse());
+      const client = RemoteSession.make({ fetcher });
+
+      const request = new Request("https://app.example.com/auth/sessions", {
+        method: "POST",
+        headers: { "content-type": "application/vnd.api+json", "x-api-key": "key_live_1" },
+        body: "{}",
+      });
+
+      const response = yield* client.relay(request, "/sessions");
+      expect(response.headers.getSetCookie()).toStrictEqual([]);
+      // The rest of the response is untouched.
+      expect(response.status).toBe(201);
+      expect(yield* Effect.promise(() => response.json())).toStrictEqual(signedIn);
+    }),
+  );
+
+  it.effect("the mixed cookie+key case receives no Set-Cookie either", () =>
+    Effect.gen(function* () {
+      const { fetcher } = spy(() => signInResponse());
+      const client = RemoteSession.make({ fetcher });
+
+      const request = new Request("https://app.example.com/auth/sessions", {
+        method: "POST",
+        headers: {
+          "content-type": "application/vnd.api+json",
+          "x-api-key": "key_live_1",
+          cookie: "__Host-conduit_session=raw-token",
         },
-      }),
-    });
+        body: "{}",
+      });
 
-    const response = await Effect.runPromise(client.relay(request, "/sessions"));
-    expect(response.status).toBe(201);
-    expect(response.headers.getSetCookie()).toStrictEqual([
-      "__Host-conduit_session=new-token; Path=/; HttpOnly; Secure",
-      "__Host-conduit_session_data=cache; Path=/; HttpOnly",
-    ]);
-  });
+      const response = yield* client.relay(request, "/sessions");
+      expect(response.headers.getSetCookie()).toStrictEqual([]);
+    }),
+  );
 
-  it("a relayed session read with a session cookie receives its refreshed cookies", async () => {
-    const refreshed = "__Host-conduit_session_data=fresh; Path=/; HttpOnly";
-    const { calls, fetcher } = spy(() => okSession([refreshed]));
-    const client = RemoteSession.make({ fetcher });
+  it.effect("a bearer-only native client receives no Set-Cookie", () =>
+    Effect.gen(function* () {
+      const { fetcher } = spy(() => signInResponse());
+      const client = RemoteSession.make({ fetcher });
 
-    const request = new Request("https://app.example.com/auth/sessions/current?include=user", {
-      headers: withSession,
-    });
+      const request = new Request("https://app.example.com/auth/sessions", {
+        method: "POST",
+        headers: { "content-type": "application/vnd.api+json", authorization: "Bearer tok" },
+        body: "{}",
+      });
 
-    const response = await Effect.runPromise(
-      client.relay(request, "/sessions/current?include=user"),
-    );
-    expect(calls[0]?.method).toBe("GET");
-    expect(response.status).toBe(200);
-    expect(response.headers.getSetCookie()).toStrictEqual([refreshed]);
-  });
+      const response = yield* client.relay(request, "/sessions");
+      // Its credential is the token it already holds; `set-auth-token` is the
+      // channel for that, not a cookie jar.
+      expect(response.headers.getSetCookie()).toStrictEqual([]);
+    }),
+  );
 
-  it("a key-bearing request provably receives no Set-Cookie", async () => {
-    const { fetcher } = spy(() => signInResponse());
-    const client = RemoteSession.make({ fetcher });
+  it.effect("the mixed cookie+bearer case receives no Set-Cookie either", () =>
+    Effect.gen(function* () {
+      const { fetcher } = spy(() => signInResponse());
+      const client = RemoteSession.make({ fetcher });
 
-    const request = new Request("https://app.example.com/auth/sessions", {
-      method: "POST",
-      headers: { "content-type": "application/vnd.api+json", "x-api-key": "key_live_1" },
-      body: "{}",
-    });
+      const request = new Request("https://app.example.com/auth/sessions", {
+        method: "POST",
+        headers: {
+          "content-type": "application/vnd.api+json",
+          authorization: "Bearer tok",
+          cookie: "__Host-conduit_session=raw-token",
+        },
+        body: "{}",
+      });
 
-    const response = await Effect.runPromise(client.relay(request, "/sessions"));
-    expect(response.headers.getSetCookie()).toStrictEqual([]);
-    // The rest of the response is untouched.
-    expect(response.status).toBe(201);
-    expect(await response.json()).toStrictEqual(signedIn);
-  });
-
-  it("the mixed cookie+key case receives no Set-Cookie either", async () => {
-    const { fetcher } = spy(() => signInResponse());
-    const client = RemoteSession.make({ fetcher });
-
-    const request = new Request("https://app.example.com/auth/sessions", {
-      method: "POST",
-      headers: {
-        "content-type": "application/vnd.api+json",
-        "x-api-key": "key_live_1",
-        cookie: "__Host-conduit_session=raw-token",
-      },
-      body: "{}",
-    });
-
-    const response = await Effect.runPromise(client.relay(request, "/sessions"));
-    expect(response.headers.getSetCookie()).toStrictEqual([]);
-  });
-
-  it("a bearer-only native client receives no Set-Cookie", async () => {
-    const { fetcher } = spy(() => signInResponse());
-    const client = RemoteSession.make({ fetcher });
-
-    const request = new Request("https://app.example.com/auth/sessions", {
-      method: "POST",
-      headers: { "content-type": "application/vnd.api+json", authorization: "Bearer tok" },
-      body: "{}",
-    });
-
-    const response = await Effect.runPromise(client.relay(request, "/sessions"));
-    // Its credential is the token it already holds; `set-auth-token` is the
-    // channel for that, not a cookie jar.
-    expect(response.headers.getSetCookie()).toStrictEqual([]);
-  });
-
-  it("the mixed cookie+bearer case receives no Set-Cookie either", async () => {
-    const { fetcher } = spy(() => signInResponse());
-    const client = RemoteSession.make({ fetcher });
-
-    const request = new Request("https://app.example.com/auth/sessions", {
-      method: "POST",
-      headers: {
-        "content-type": "application/vnd.api+json",
-        authorization: "Bearer tok",
-        cookie: "__Host-conduit_session=raw-token",
-      },
-      body: "{}",
-    });
-
-    const response = await Effect.runPromise(client.relay(request, "/sessions"));
-    expect(response.headers.getSetCookie()).toStrictEqual([]);
-  });
+      const response = yield* client.relay(request, "/sessions");
+      expect(response.headers.getSetCookie()).toStrictEqual([]);
+    }),
+  );
 
   it("relayResponse applies the same rule to a hand-rolled relay", () => {
     const keyed = SessionResolution.detectCredential(
@@ -904,92 +954,101 @@ describe("the machine-caller rule covers session reads and every key spelling", 
     expect(result.setCookie).toStrictEqual([]);
   });
 
-  it("read hands a 401's cookie-clearing line to no bearer caller either", async () => {
-    const clear = "__Host-conduit_session=; Path=/; Max-Age=0";
-    const { fetcher } = spy(
-      () => new Response(null, { status: 401, headers: { "set-cookie": clear } }),
-    );
-    const client = RemoteSession.make({ fetcher });
+  it.effect("read hands a 401's cookie-clearing line to no bearer caller either", () =>
+    Effect.gen(function* () {
+      const clear = "__Host-conduit_session=; Path=/; Max-Age=0";
+      const { fetcher } = spy(
+        () => new Response(null, { status: 401, headers: { "set-cookie": clear } }),
+      );
+      const client = RemoteSession.make({ fetcher });
 
-    expect(
-      (await Effect.runPromise(client.read(inbound({ authorization: "Bearer tok" })))).setCookie,
-    ).toStrictEqual([]);
-    expect((await Effect.runPromise(client.read(inbound(withSession)))).setCookie).toStrictEqual([
-      clear,
-    ]);
-  });
+      expect(
+        (yield* client.read(inbound({ authorization: "Bearer tok" }))).setCookie,
+      ).toStrictEqual([]);
+      expect((yield* client.read(inbound(withSession))).setCookie).toStrictEqual([clear]);
+    }),
+  );
 
-  it("resolveAtEdge replays no cookie for a bearer caller", async () => {
-    const { fetcher } = spy(() => okSession([refreshed]));
-    const client = RemoteSession.make({ fetcher });
+  it.effect("resolveAtEdge replays no cookie for a bearer caller", () =>
+    Effect.gen(function* () {
+      const { fetcher } = spy(() => okSession([refreshed]));
+      const client = RemoteSession.make({ fetcher });
 
-    const edge = await Effect.runPromise(
-      RemoteSession.resolveAtEdge({ client, request: inbound({ authorization: "Bearer tok" }) }),
-    );
-    expect(edge.outcome).toBe("resolved");
-    // The class is the session's own (a browser session here), whatever
-    // carries its token; the cookie rule still reads the carrier.
-    expect(edge.credentialClass).toBe("interactive");
-    expect(edge.setCookie).toStrictEqual([]);
-  });
+      const edge = yield* RemoteSession.resolveAtEdge({
+        client,
+        request: inbound({ authorization: "Bearer tok" }),
+      });
+      expect(edge.outcome).toBe("resolved");
+      // The class is the session's own (a browser session here), whatever
+      // carries its token; the cookie rule still reads the carrier.
+      expect(edge.credentialClass).toBe("interactive");
+      expect(edge.setCookie).toStrictEqual([]);
+    }),
+  );
 
-  it("a browser's read still receives its refreshed cookie", async () => {
-    const { fetcher } = spy(() => okSession([refreshed]));
-    const client = RemoteSession.make({ fetcher });
+  it.effect("a browser's read still receives its refreshed cookie", () =>
+    Effect.gen(function* () {
+      const { fetcher } = spy(() => okSession([refreshed]));
+      const client = RemoteSession.make({ fetcher });
 
-    expect((await Effect.runPromise(client.read(inbound(withSession)))).setCookie).toStrictEqual([
-      refreshed,
-    ]);
-  });
+      expect((yield* client.read(inbound(withSession))).setCookie).toStrictEqual([refreshed]);
+    }),
+  );
 
-  it("the Token scheme through relay receives no Set-Cookie", async () => {
-    const { fetcher } = spy(() => signInResponse());
-    const client = RemoteSession.make({ fetcher });
-    const request = new Request("https://app.example.com/auth/sessions", {
-      method: "POST",
-      headers: { "content-type": "application/vnd.api+json", authorization: "Token tok" },
-      body: "{}",
-    });
+  it.effect("the Token scheme through relay receives no Set-Cookie", () =>
+    Effect.gen(function* () {
+      const { fetcher } = spy(() => signInResponse());
+      const client = RemoteSession.make({ fetcher });
+      const request = new Request("https://app.example.com/auth/sessions", {
+        method: "POST",
+        headers: { "content-type": "application/vnd.api+json", authorization: "Token tok" },
+        body: "{}",
+      });
 
-    const response = await Effect.runPromise(client.relay(request, "/sessions"));
-    expect(response.headers.getSetCookie()).toStrictEqual([]);
-  });
+      const response = yield* client.relay(request, "/sessions");
+      expect(response.headers.getSetCookie()).toStrictEqual([]);
+    }),
+  );
 
-  it("a custom apiKeyHeaders name is forwarded and counts as a key, without headers.also", async () => {
-    const { calls, fetcher } = spy(() => signInResponse());
-    const client = RemoteSession.make({
-      fetcher,
-      credentials: { apiKeyHeaders: ["x-service-key"] },
-    });
-    const request = new Request("https://app.example.com/auth/sessions", {
-      method: "POST",
-      headers: { "content-type": "application/vnd.api+json", "x-service-key": "k" },
-      body: "{}",
-    });
+  it.effect(
+    "a custom apiKeyHeaders name is forwarded and counts as a key, without headers.also",
+    () =>
+      Effect.gen(function* () {
+        const { calls, fetcher } = spy(() => signInResponse());
+        const client = RemoteSession.make({
+          fetcher,
+          credentials: { apiKeyHeaders: ["x-service-key"] },
+        });
+        const request = new Request("https://app.example.com/auth/sessions", {
+          method: "POST",
+          headers: { "content-type": "application/vnd.api+json", "x-service-key": "k" },
+          body: "{}",
+        });
 
-    const response = await Effect.runPromise(client.relay(request, "/sessions"));
-    expect(calls[0]?.headers["x-service-key"]).toBe("k");
-    expect(response.headers.getSetCookie()).toStrictEqual([]);
+        const response = yield* client.relay(request, "/sessions");
+        expect(calls[0]?.headers["x-service-key"]).toBe("k");
+        expect(response.headers.getSetCookie()).toStrictEqual([]);
 
-    const { calls: reads, fetcher: readFetcher } = spy(() => okSession([refreshed]));
-    const reader = RemoteSession.make({
-      fetcher: readFetcher,
-      credentials: { apiKeyHeaders: ["x-service-key"] },
-    });
-    const result = await Effect.runPromise(
-      reader.read(inbound({ ...withSession, "x-service-key": "k" })),
-    );
-    expect(reads[0]?.headers["x-service-key"]).toBe("k");
-    expect(result.setCookie).toStrictEqual([]);
-  });
+        const { calls: reads, fetcher: readFetcher } = spy(() => okSession([refreshed]));
+        const reader = RemoteSession.make({
+          fetcher: readFetcher,
+          credentials: { apiKeyHeaders: ["x-service-key"] },
+        });
+        const result = yield* reader.read(inbound({ ...withSession, "x-service-key": "k" }));
+        expect(reads[0]?.headers["x-service-key"]).toBe("k");
+        expect(result.setCookie).toStrictEqual([]);
+      }),
+  );
 
-  it("a key header survives a forward list that leaves it out", async () => {
-    const { calls, fetcher } = spy(() => okSession());
-    const client = RemoteSession.make({ fetcher, headers: { forward: ["cookie"] } });
+  it.effect("a key header survives a forward list that leaves it out", () =>
+    Effect.gen(function* () {
+      const { calls, fetcher } = spy(() => okSession());
+      const client = RemoteSession.make({ fetcher, headers: { forward: ["cookie"] } });
 
-    await Effect.runPromise(client.read(inbound({ ...withSession, "x-api-key": "k" })));
-    expect(calls[0]?.headers["x-api-key"]).toBe("k");
-  });
+      yield* client.read(inbound({ ...withSession, "x-api-key": "k" }));
+      expect(calls[0]?.headers["x-api-key"]).toBe("k");
+    }),
+  );
 });
 
 describe("a relayed response carrying Set-Cookie is no-store", () => {
@@ -1031,16 +1090,18 @@ describe("a relayed response carrying Set-Cookie is no-store", () => {
     expect(relayed(upstream)).toBe(upstream);
   });
 
-  it("a session read over relay carries no-store with its refreshed cookie", async () => {
-    const refreshed = "__Host-conduit_session_data=fresh; Path=/; HttpOnly";
-    const { fetcher } = spy(() => okSession([refreshed]));
-    const client = RemoteSession.make({ fetcher });
-    const request = new Request("https://app.example.com/auth/sessions/current", {
-      headers: withSession,
-    });
-    const response = await Effect.runPromise(client.relay(request, "/sessions/current"));
-    expect(response.headers.get("cache-control")).toBe("no-store");
-  });
+  it.effect("a session read over relay carries no-store with its refreshed cookie", () =>
+    Effect.gen(function* () {
+      const refreshed = "__Host-conduit_session_data=fresh; Path=/; HttpOnly";
+      const { fetcher } = spy(() => okSession([refreshed]));
+      const client = RemoteSession.make({ fetcher });
+      const request = new Request("https://app.example.com/auth/sessions/current", {
+        headers: withSession,
+      });
+      const response = yield* client.relay(request, "/sessions/current");
+      expect(response.headers.get("cache-control")).toBe("no-store");
+    }),
+  );
 
   it("withSetCookie marks the outgoing response no-store when it replays a cookie", () => {
     const response = RemoteSession.withSetCookie(
@@ -1074,22 +1135,22 @@ describe("RemoteSession.withSetCookie", () => {
 // ---------------------------------------------------------------------------
 
 describe("RemoteSession.layerFetcher", () => {
-  it("points the typed client at an arbitrary fetch-alike", async () => {
-    const { calls, fetcher } = spy(() => okSession());
+  it.effect("points the typed client at an arbitrary fetch-alike", () =>
+    Effect.gen(function* () {
+      const { calls, fetcher } = spy(() => okSession());
 
-    const response = await Effect.runPromise(
-      Effect.gen(function* () {
+      const response = yield* Effect.gen(function* () {
         const http = yield* HttpClient.HttpClient;
         return yield* http.get("https://auth.internal/api/auth/sessions/current");
-      }).pipe(Effect.provide(RemoteSession.layerFetcher(fetcher))),
-    );
+      }).pipe(Effect.provide(RemoteSession.layerFetcher(fetcher)));
 
-    expect(response.status).toBe(200);
-    expect(calls).toHaveLength(1);
-    const call = calls[0];
-    assert(call !== undefined);
-    expect(call.url).toBe("https://auth.internal/api/auth/sessions/current");
-  });
+      expect(response.status).toBe(200);
+      expect(calls).toHaveLength(1);
+      const call = calls[0];
+      assert(call !== undefined);
+      expect(call.url).toBe("https://auth.internal/api/auth/sessions/current");
+    }),
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -1097,41 +1158,43 @@ describe("RemoteSession.layerFetcher", () => {
 // ---------------------------------------------------------------------------
 
 describe("RemoteSession over a real Http.make handler", () => {
-  it("resolves the session under its digest; the cookie's token is in no body", async () => {
-    const server = makeServerFixture();
-    const signUp = await server.handler(
-      new Request("http://auth.internal/users", {
-        method: "POST",
-        headers: { "content-type": JSON_API },
-        body: toJson({
-          data: {
-            type: "users",
-            attributes: { email: "edge@example.com", password: "pw-12345678-strong" },
-          },
-        }),
-      }),
-    );
-    expect(signUp.status).toBe(201);
-    const token = /conduit_session=([^;]+)/.exec(signUp.headers.get("set-cookie") ?? "")?.[1];
-    assert(token !== undefined, "sign-up set the session cookie");
+  it.effect("resolves the session under its digest; the cookie's token is in no body", () =>
+    Effect.gen(function* () {
+      const server = makeServerFixture();
+      const signUp = yield* Effect.promise(() =>
+        server.handler(
+          new Request("http://auth.internal/users", {
+            method: "POST",
+            headers: { "content-type": JSON_API },
+            body: toJson({
+              data: {
+                type: "users",
+                attributes: { email: "edge@example.com", password: "pw-12345678-strong" },
+              },
+            }),
+          }),
+        ),
+      );
+      expect(signUp.status).toBe(201);
+      const token = /conduit_session=([^;]+)/.exec(signUp.headers.get("set-cookie") ?? "")?.[1];
+      assert(token !== undefined, "sign-up set the session cookie");
 
-    const bodies: Array<string> = [];
-    const client = RemoteSession.make({
-      fetcher: async (request) => {
-        const response = await server.handler(request);
-        bodies.push(await response.clone().text());
-        return response;
-      },
-      baseUrl: "http://auth.internal",
-      prefix: "",
-    });
-    const result = await Effect.runPromise(
-      client.read(inbound({ cookie: `conduit_session=${token}` })),
-    );
+      const bodies: Array<string> = [];
+      const client = RemoteSession.make({
+        fetcher: async (request) => {
+          const response = await server.handler(request);
+          bodies.push(await response.clone().text());
+          return response;
+        },
+        baseUrl: "http://auth.internal",
+        prefix: "",
+      });
+      const result = yield* client.read(inbound({ cookie: `conduit_session=${token}` }));
 
-    assert(Option.isSome(result.session));
-    expect(result.session.value.session.id).toBe(sha256Hex(token));
-    expect(bodies).toHaveLength(1);
-    expect(bodies[0]).not.toContain(token);
-  });
+      assert(Option.isSome(result.session));
+      expect(result.session.value.session.id).toBe(sha256Hex(token));
+      expect(bodies).toHaveLength(1);
+      expect(bodies[0]).not.toContain(token);
+    }),
+  );
 });

@@ -1,4 +1,5 @@
-import { assert, describe, expect, it } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as P from "effect/Predicate";
@@ -79,31 +80,35 @@ const exchange = (service: Service, clientId: string, request: Partial<OidcToken
   exchangeWith(service, clientId, request);
 
 describe("DPoP-bound tokens (RFC 9449)", () => {
-  it("is advertised, and registrable, only with an OidcJwtReplayStore", async () => {
-    expect(
-      provider().getAuthorizationServerMetadata()["dpop_signing_alg_values_supported"],
-    ).toEqual(["ES256", "RS256", "EdDSA"]);
-    const without = provider({ dpop: false });
-    expect(without.getMetadata()["dpop_signing_alg_values_supported"]).toBeUndefined();
-    expect(
-      await outcome(
-        without.registerDynamicClient({
-          redirectUris: [REDIRECT_URI],
-          tokenEndpointAuthMethod: "none",
-          dpopBoundAccessTokens: true,
-        }),
-      ),
-    ).toBe("invalid_client_metadata");
+  it.live("is advertised, and registrable, only with an OidcJwtReplayStore", () =>
+    Effect.gen(function* () {
+      expect(
+        provider().getAuthorizationServerMetadata()["dpop_signing_alg_values_supported"],
+      ).toEqual(["ES256", "RS256", "EdDSA"]);
+      const without = provider({ dpop: false });
+      expect(without.getMetadata()["dpop_signing_alg_values_supported"]).toBeUndefined();
+      expect(
+        yield* Effect.promise(() =>
+          outcome(
+            without.registerDynamicClient({
+              redirectUris: [REDIRECT_URI],
+              tokenEndpointAuthMethod: "none",
+              dpopBoundAccessTokens: true,
+            }),
+          ),
+        ),
+      ).toBe("invalid_client_metadata");
 
-    // Without support a proof is ignored and the token is a bearer token.
-    const { client } = await register(without);
-    const key = proofKey();
-    const tokens = await Effect.runPromise(
-      exchange(without, client.clientId, { dpopProof: proof(key) }),
-    );
-    expect(tokens.tokenType).toBe("Bearer");
-    expect(await outcome(without.userinfo(tokens.accessToken))).toBe("succeeded");
-  });
+      // Without support a proof is ignored and the token is a bearer token.
+      const { client } = yield* Effect.promise(() => register(without));
+      const key = proofKey();
+      const tokens = yield* exchange(without, client.clientId, { dpopProof: proof(key) });
+      expect(tokens.tokenType).toBe("Bearer");
+      expect(yield* Effect.promise(() => outcome(without.userinfo(tokens.accessToken)))).toBe(
+        "succeeded",
+      );
+    }),
+  );
 
   it.each(["ES256", "RS256", "EdDSA"] as const)(
     "binds a public client's tokens to its %s key and accepts them only with a proof by it",
@@ -204,35 +209,43 @@ describe("DPoP-bound tokens (RFC 9449)", () => {
     ).toBe("The access token is not DPoP-bound");
   });
 
-  it("refuses a client registered for bound tokens that sends no proof", async () => {
-    const service = provider();
-    const { client } = await register(service, { dpopBoundAccessTokens: true });
-    expect(client.dpopBoundAccessTokens).toBe(true);
-    expect(await outcome(exchange(service, client.clientId, {}))).toBe("invalid_dpop_proof");
-    expect(
-      await outcome(exchange(service, client.clientId, { dpopProof: proof(proofKey()) })),
-    ).toBe("succeeded");
-  });
+  it.effect("refuses a client registered for bound tokens that sends no proof", () =>
+    Effect.gen(function* () {
+      const service = provider();
+      const { client } = yield* Effect.promise(() =>
+        register(service, { dpopBoundAccessTokens: true }),
+      );
+      expect(client.dpopBoundAccessTokens).toBe(true);
+      expect(yield* Effect.promise(() => outcome(exchange(service, client.clientId, {})))).toBe(
+        "invalid_dpop_proof",
+      );
+      expect(
+        yield* Effect.promise(() =>
+          outcome(exchange(service, client.clientId, { dpopProof: proof(proofKey()) })),
+        ),
+      ).toBe("succeeded");
+    }),
+  );
 
-  it("refuses a proof that fails any check, leaving the code unspent", async () => {
-    const service = provider();
-    const { client } = await register(service);
-    const key = proofKey();
-    const old = nowSeconds() - 10 * 60;
-    const refused = [
-      proof(key, {}, { typ: "JWT" }),
-      proof(key, {}, { alg: "none" }),
-      proof(key, {}, { jwk: { ...key.jwk, d: "private" } }),
-      proof(key, {}, {}, proofKey()),
-      proof(key, { htm: "GET" }),
-      proof(key, { htu: `${ISSUER}/oauth2/revoke` }),
-      proof(key, { iat: old }),
-      proof(key, { iat: nowSeconds() + 5 * 60 }),
-      proof(key, { jti: "" }),
-      "not.a.proof",
-    ];
-    const results = await Effect.runPromise(
-      Effect.forEach(
+  it.effect("refuses a proof that fails any check, leaving the code unspent", () =>
+    Effect.gen(function* () {
+      const service = provider();
+      const { client } = yield* Effect.promise(() => register(service));
+      const key = proofKey();
+      const old = nowSeconds() - 10 * 60;
+      const refused = [
+        proof(key, {}, { typ: "JWT" }),
+        proof(key, {}, { alg: "none" }),
+        proof(key, {}, { jwk: { ...key.jwk, d: "private" } }),
+        proof(key, {}, {}, proofKey()),
+        proof(key, { htm: "GET" }),
+        proof(key, { htu: `${ISSUER}/oauth2/revoke` }),
+        proof(key, { iat: old }),
+        proof(key, { iat: nowSeconds() + 5 * 60 }),
+        proof(key, { jti: "" }),
+        "not.a.proof",
+      ];
+      const results = yield* Effect.forEach(
         refused,
         (dpopProof) =>
           Effect.match(exchange(service, client.clientId, { dpopProof }), {
@@ -240,18 +253,20 @@ describe("DPoP-bound tokens (RFC 9449)", () => {
             onFailure: (error) => (P.hasProperty(error, "error") ? error.error : "other"),
           }),
         { concurrency: 1 },
-      ),
-    );
-    expect(results).toEqual(refused.map(() => "invalid_dpop_proof"));
-    // `htu` is compared without its query.
-    expect(
-      await outcome(
-        exchange(service, client.clientId, {
-          dpopProof: proof(key, { htu: `${TOKEN_ENDPOINT}?x=1` }),
-        }),
-      ),
-    ).toBe("succeeded");
-  });
+      );
+      expect(results).toEqual(refused.map(() => "invalid_dpop_proof"));
+      // `htu` is compared without its query.
+      expect(
+        yield* Effect.promise(() =>
+          outcome(
+            exchange(service, client.clientId, {
+              dpopProof: proof(key, { htu: `${TOKEN_ENDPOINT}?x=1` }),
+            }),
+          ),
+        ),
+      ).toBe("succeeded");
+    }),
+  );
 
   it("refuses a userinfo proof without the token's hash", async () => {
     const service = provider();

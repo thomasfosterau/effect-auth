@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as ClientContext from "./ClientContext.ts";
@@ -9,10 +10,8 @@ const FIREFOX_MAC =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 14.6; rv:133.0) Gecko/20100101 Firefox/133.0";
 
 const summarizeWithSecret = (request: ClientContext.ClientRequest) =>
-  Effect.runPromise(
-    Effect.flatMap(ClientContext.summarizer, (summarize) => summarize(request)).pipe(
-      Effect.provide(testRootSecretLayer),
-    ),
+  Effect.flatMap(ClientContext.summarizer, (summarize) => summarize(request)).pipe(
+    Effect.provide(testRootSecretLayer),
   );
 
 const network = (summary: Option.Option<ClientContext.ClientContext>) =>
@@ -56,40 +55,44 @@ describe("normalizeCountry", () => {
 });
 
 describe("summarizer", () => {
-  it("records a keyed network, shared within a /24 and never the address", async () => {
-    const a = await summarizeWithSecret({ address: "203.0.113.7" });
-    const b = await summarizeWithSecret({ address: "203.0.113.200" });
-    const c = await summarizeWithSecret({ address: "203.0.114.7" });
+  it.effect("records a keyed network, shared within a /24 and never the address", () =>
+    Effect.gen(function* () {
+      const a = yield* summarizeWithSecret({ address: "203.0.113.7" });
+      const b = yield* summarizeWithSecret({ address: "203.0.113.200" });
+      const c = yield* summarizeWithSecret({ address: "203.0.114.7" });
 
-    expect(Option.isSome(network(a))).toBe(true);
-    expect(network(a)).toEqual(network(b));
-    expect(network(a)).not.toEqual(network(c));
-    expect(Option.exists(network(a), (digest) => digest.includes("203.0.113"))).toBe(false);
-  });
+      expect(Option.isSome(network(a))).toBe(true);
+      expect(network(a)).toEqual(network(b));
+      expect(network(a)).not.toEqual(network(c));
+      expect(Option.exists(network(a), (digest) => digest.includes("203.0.113"))).toBe(false);
+    }),
+  );
 
-  it("records no network without a root secret to key it", async () => {
-    const summary = await Effect.runPromise(
-      Effect.flatMap(ClientContext.summarizer, (summarize) =>
+  it.effect("records no network without a root secret to key it", () =>
+    Effect.gen(function* () {
+      const summary = yield* Effect.flatMap(ClientContext.summarizer, (summarize) =>
         summarize({ address: "203.0.113.7", userAgent: FIREFOX_MAC }),
-      ),
-    );
-    expect(summary).toEqual(Option.some({ userAgent: "Firefox on macOS" }));
-  });
+      );
+      expect(summary).toEqual(Option.some({ userAgent: "Firefox on macOS" }));
+    }),
+  );
 
-  it("answers None when nothing about the client is known", async () => {
-    expect(await summarizeWithSecret({ userAgent: "curl/8.7.1", country: "XX" })).toEqual(
-      Option.none(),
-    );
-  });
+  it.effect("answers None when nothing about the client is known", () =>
+    Effect.gen(function* () {
+      expect(yield* summarizeWithSecret({ userAgent: "curl/8.7.1", country: "XX" })).toEqual(
+        Option.none(),
+      );
+    }),
+  );
 
-  it("keys the network with the root secret", async () => {
-    const other = await Effect.runPromise(
-      Effect.flatMap(ClientContext.summarizer, (summarize) =>
+  it.effect("keys the network with the root secret", () =>
+    Effect.gen(function* () {
+      const other = yield* Effect.flatMap(ClientContext.summarizer, (summarize) =>
         summarize({ address: "203.0.113.7" }),
-      ).pipe(Effect.provide(RootSecret.layer("fedcba9876543210".repeat(4))), Effect.orDie),
-    );
-    expect(other).not.toEqual(await summarizeWithSecret({ address: "203.0.113.7" }));
-  });
+      ).pipe(Effect.provide(RootSecret.layer("fedcba9876543210".repeat(4))), Effect.orDie);
+      expect(other).not.toEqual(yield* summarizeWithSecret({ address: "203.0.113.7" }));
+    }),
+  );
 });
 
 describe("cloudflareCountry", () => {

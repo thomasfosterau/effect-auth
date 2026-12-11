@@ -3,7 +3,8 @@
  * against deliberately broken ones, which they must fail. effect-auth/sql runs
  * the same suites over SQLite and PostgreSQL (`packages/effect-auth/src/sql/Stores.test.ts`).
  */
-import { assert, describe, expect, it } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as MutableHashMap from "effect/MutableHashMap";
@@ -127,30 +128,34 @@ register(Testing.oneTimeTokenStoreConformance(), () =>
 );
 
 describe("the suites share one store", () => {
-  it("runs every case of a suite against a single store instance", async () => {
-    const layer = Layer.succeed(SessionStore, sessionStore());
-    const allCases = Arr.reduce(
-      Testing.sessionStoreConformance().cases,
-      Promise.resolve(),
-      async (previous, testCase) => {
-        await previous;
-        await Effect.runPromise(testCase.run.pipe(Effect.provide(layer)));
-      },
-    );
-    await expect(allCases).resolves.toBeUndefined();
-  });
+  it.effect("runs every case of a suite against a single store instance", () =>
+    Effect.gen(function* () {
+      const layer = Layer.succeed(SessionStore, sessionStore());
+      const allCases = Arr.reduce(
+        Testing.sessionStoreConformance().cases,
+        Promise.resolve(),
+        async (previous, testCase) => {
+          await previous;
+          await Effect.runPromise(testCase.run.pipe(Effect.provide(layer)));
+        },
+      );
+      yield* Effect.promise(() => expect(allCases).resolves.toBeUndefined());
+    }),
+  );
 
-  it("calls seedUser for every user a case touches", async () => {
-    const seeded: Array<string> = [];
-    const suite = Testing.sessionStoreConformance({
-      seedUser: (user) => Effect.sync(() => void seeded.push(user.id)),
-    });
-    const listing = suite.cases.find((testCase) => testCase.name.startsWith("listByUserId"));
-    assert(listing !== undefined, "the suite has a listByUserId case");
+  it.effect("calls seedUser for every user a case touches", () =>
+    Effect.gen(function* () {
+      const seeded: Array<string> = [];
+      const suite = Testing.sessionStoreConformance({
+        seedUser: (user) => Effect.sync(() => void seeded.push(user.id)),
+      });
+      const listing = suite.cases.find((testCase) => testCase.name.startsWith("listByUserId"));
+      assert(listing !== undefined, "the suite has a listByUserId case");
 
-    await Effect.runPromise(listing.run.pipe(Effect.provideService(SessionStore, sessionStore())));
-    expect(seeded).toHaveLength(2);
-  });
+      yield* listing.run.pipe(Effect.provideService(SessionStore, sessionStore()));
+      expect(seeded).toHaveLength(2);
+    }),
+  );
 });
 
 /** The names of the cases a store fails, with the first message. */
@@ -174,184 +179,249 @@ const accountKey = (account: OAuthAccount) => `${account.provider}\u0000${accoun
 const key = (account: OAuthAccount) => `${account.provider}\u0000${account.providerId}`;
 
 describe("a broken store fails its suite", () => {
-  it("a SessionStore that drops attributes fails the round trip with a ConformanceError", async () => {
-    const failed = await failures(Testing.sessionStoreConformance(), () => {
-      const inner = sessionStore();
-      return Layer.succeed(SessionStore, {
-        ...inner,
-        create: (session) => inner.create({ ...session, attributes: {} }),
-      });
-    });
-    expect(failed.map((failure) => failure.name)).toContain(
-      "create returns the session, and get reads it back with its dates and attributes",
-    );
-    expect(failed[0]?.error).toEqual(
-      expect.objectContaining({ _tag: "ConformanceError", contract: "SessionStore" }),
-    );
-  });
-
-  it("a SessionStore whose deleteByUserId deletes everyone's sessions fails", async () => {
-    const failed = await failures(Testing.sessionStoreConformance(), () => {
-      const inner = sessionStore();
-      const ids = MutableHashSet.empty<string>();
-      return Layer.succeed(SessionStore, {
-        ...inner,
-        create: (session) => (MutableHashSet.add(ids, session.id), inner.create(session)),
-        deleteByUserId: () =>
-          Effect.forEach(Arr.fromIterable(ids), (id) => inner.delete(id), {
-            concurrency: 1,
-            discard: true,
+  it.effect(
+    "a SessionStore that drops attributes fails the round trip with a ConformanceError",
+    () =>
+      Effect.gen(function* () {
+        const failed = yield* Effect.promise(() =>
+          failures(Testing.sessionStoreConformance(), () => {
+            const inner = sessionStore();
+            return Layer.succeed(SessionStore, {
+              ...inner,
+              create: (session) => inner.create({ ...session, attributes: {} }),
+            });
           }),
-      });
-    });
-    expect(failed.map((failure) => failure.name)).toEqual([
-      "deleteByUserId removes that user's sessions only, and is a no-op for a user with none",
-    ]);
-  });
-
-  it("an IdentifierStore that swallows its unique-constraint error fails the uniqueness case", async () => {
-    const failed = await failures(Testing.identifierStoreConformance(), () =>
-      Layer.effect(
-        IdentifierStore,
-        Effect.map(Effect.service(IdentifierStore), (inner) => ({
-          ...inner,
-          create: (identifier: Identifier) =>
-            inner.create(identifier).pipe(Effect.orElseSucceed(() => identifier)),
-        })),
-      ).pipe(Layer.provide(IdentifierStoreKV), Layer.provide(KeyValueStore.layerMemory)),
-    );
-    expect(failed.map((failure) => failure.name)).toEqual([
-      "create refuses a claimed (type, value) with AuthError, which claimIdentifier reports as taken",
-    ]);
-  });
-
-  it("an ApiKeyStore whose getByHash misses fails", async () => {
-    const failed = await failures(Testing.apiKeyStoreConformance(), () => {
-      const inner = Testing.memoryApiKeyStore();
-      return Layer.succeed(ApiKey.ApiKeyStore, { ...inner, getByHash: () => Effect.succeedNone });
-    });
-    expect(failed.map((failure) => failure.name)).toEqual([
-      "create returns the key, and get and getByHash read it back with every field",
-    ]);
-  });
-
-  it("an ApiKeyStore whose deleteByUserId keeps the keys, or deletes everyone's, fails the per-user delete case", async () => {
-    const perUser =
-      "deleteByUserId removes that user's keys only, and is a no-op for a user with none";
-    const keeping = await failures(Testing.apiKeyStoreConformance(), () =>
-      Layer.succeed(ApiKey.ApiKeyStore, {
-        ...Testing.memoryApiKeyStore(),
-        deleteByUserId: () => Effect.void,
+        );
+        expect(failed.map((failure) => failure.name)).toContain(
+          "create returns the session, and get reads it back with its dates and attributes",
+        );
+        expect(failed[0]?.error).toEqual(
+          expect.objectContaining({ _tag: "ConformanceError", contract: "SessionStore" }),
+        );
       }),
-    );
-    expect(keeping.map((failure) => failure.name)).toEqual([perUser]);
-    const sweeping = await failures(Testing.apiKeyStoreConformance(), () => {
-      const keys = MutableHashMap.empty<string, ApiKey.ApiKey>();
-      return Layer.succeed(ApiKey.ApiKeyStore, {
-        ...Testing.memoryApiKeyStore(keys),
-        deleteByUserId: () => Effect.sync(() => MutableHashMap.clear(keys)),
-      });
-    });
-    expect(sweeping.map((failure) => failure.name)).toEqual([perUser]);
-  });
+  );
 
-  it("an OAuthAccountStore whose deleteByUserId is a no-op fails its suite", async () => {
-    const failed = await failures(Testing.oauthAccountStoreConformance(), () =>
-      Layer.succeed(OAuthAccountStore, {
-        ...Testing.memoryOAuthAccountStore(),
-        deleteByUserId: () => Effect.void,
-      }),
-    );
-    expect(failed.map((failure) => failure.name)).toEqual([
-      "deleteByUserId removes that user's provider links only, and is a no-op for a user with none",
-    ]);
-  });
+  it.effect("a SessionStore whose deleteByUserId deletes everyone's sessions fails", () =>
+    Effect.gen(function* () {
+      const failed = yield* Effect.promise(() =>
+        failures(Testing.sessionStoreConformance(), () => {
+          const inner = sessionStore();
+          const ids = MutableHashSet.empty<string>();
+          return Layer.succeed(SessionStore, {
+            ...inner,
+            create: (session) => (MutableHashSet.add(ids, session.id), inner.create(session)),
+            deleteByUserId: () =>
+              Effect.forEach(Arr.fromIterable(ids), (id) => inner.delete(id), {
+                concurrency: 1,
+                discard: true,
+              }),
+          });
+        }),
+      );
+      expect(failed.map((failure) => failure.name)).toEqual([
+        "deleteByUserId removes that user's sessions only, and is a no-op for a user with none",
+      ]);
+    }),
+  );
 
-  it("an OAuthAccountStore whose create and update upsert on (provider, providerId) fails its suite", async () => {
-    const failed = await failures(Testing.oauthAccountStoreConformance(), () => {
-      const accounts = MutableHashMap.empty<string, OAuthAccount>();
-      const upsert = (account: OAuthAccount) =>
-        Effect.sync(() => (MutableHashMap.set(accounts, key(account), account), account));
-      return Layer.succeed(OAuthAccountStore, {
-        ...Testing.memoryOAuthAccountStore(undefined, accounts),
-        create: upsert,
-        update: (account) => Effect.map(upsert(account), Option.some),
-      });
-    });
-    expect(failed.map((failure) => failure.name)).toEqual([
-      "create refuses a provider account already linked with AuthError, and the link keeps its user",
-      "update refreshes tokens and profile by id, never changes userId, and never creates",
-    ]);
-  });
-
-  it("an OAuthAccountStore whose linkToUser moves another user's link fails its suite", async () => {
-    const failed = await failures(Testing.oauthAccountStoreConformance(), () => {
-      const accounts = MutableHashMap.empty<string, OAuthAccount>();
-      return Layer.succeed(OAuthAccountStore, {
-        ...Testing.memoryOAuthAccountStore(undefined, accounts),
-        linkToUser: (userId, account) =>
-          Effect.sync(() => {
-            const stored = MutableHashMap.get(accounts, accountKey(account));
-            if (Option.isSome(stored)) {
-              MutableHashMap.set(accounts, accountKey(account), { ...stored.value, userId });
-            }
-          }),
-      });
-    });
-    expect(failed.map((failure) => failure.name)).toEqual([
-      "linkToUser links an unlinked account, and refuses one another user holds with AuthError",
-    ]);
-  });
-
-  it("a SessionStore whose update is a bare set fails the update-of-a-deleted-session case", async () => {
-    const failed = await failures(Testing.sessionStoreConformance(), () => {
-      const sessions = MutableHashMap.empty<string, Types.Session>();
-      return Layer.succeed(SessionStore, {
-        ...memorySessionStore(sessions),
-        update: (session) =>
-          Effect.sync(() => (MutableHashMap.set(sessions, session.id, session), session)),
-      });
-    });
-    expect(failed.map((failure) => failure.name)).toEqual([
-      "update of a session deleted meanwhile creates nothing",
-    ]);
-  });
-
-  it("a PhoneOtpStore whose upsert resets the failure budget fails the failure-budget case", async () => {
-    const failed = await failures(Testing.phoneOtpStoreConformance(), () => {
-      const failureBudgets = MutableHashMap.empty<string, Types.OtpFailures>();
-      const inner = Testing.memoryPhoneOtpStore(MutableHashMap.empty(), failureBudgets);
-      // The naive shape: the count lives with the code, so a resend clears it.
-      return Layer.succeed(PhoneOtpStore, {
-        ...inner,
-        upsert: (record) =>
-          Effect.andThen(
-            Effect.sync(() => MutableHashMap.clear(failureBudgets)),
-            inner.upsert(record),
+  it.effect(
+    "an IdentifierStore that swallows its unique-constraint error fails the uniqueness case",
+    () =>
+      Effect.gen(function* () {
+        const failed = yield* Effect.promise(() =>
+          failures(Testing.identifierStoreConformance(), () =>
+            Layer.effect(
+              IdentifierStore,
+              Effect.map(Effect.service(IdentifierStore), (inner) => ({
+                ...inner,
+                create: (identifier: Identifier) =>
+                  inner.create(identifier).pipe(Effect.orElseSucceed(() => identifier)),
+              })),
+            ).pipe(Layer.provide(IdentifierStoreKV), Layer.provide(KeyValueStore.layerMemory)),
           ),
-      });
-    });
-    expect(failed.map((failure) => failure.name)).toEqual([
-      "the failure budget survives upsert, incrementAttempts and delete of the pair's record",
-    ]);
-  });
-
-  it("a OneTimeTokenStore whose consume is a get then a delete fails the race case", async () => {
-    const failed = await failures(Testing.oneTimeTokenStoreConformance(), () =>
-      Layer.succeed(OneTimeTokenStore, oneTimeTokenStore(true)),
-    );
-    expect(failed.map((failure) => failure.name)).toEqual([
-      "concurrent consumes of one one-time token hand it to exactly one caller",
-    ]);
-  });
-
-  it("a store that fails unexpectedly fails the case with its own AuthError", async () => {
-    const failed = await failures(Testing.userStoreConformance({ seedUser }), () =>
-      Layer.succeed(UserStore, {
-        get: () => Effect.fail(new Errors.AuthError({ message: "database down" })),
+        );
+        expect(failed.map((failure) => failure.name)).toEqual([
+          "create refuses a claimed (type, value) with AuthError, which claimIdentifier reports as taken",
+        ]);
       }),
-    );
-    expect(failed).toHaveLength(3);
-    expect(failed.every((failure) => failure.error instanceof Errors.AuthError)).toBe(true);
-  });
+  );
+
+  it.effect("an ApiKeyStore whose getByHash misses fails", () =>
+    Effect.gen(function* () {
+      const failed = yield* Effect.promise(() =>
+        failures(Testing.apiKeyStoreConformance(), () => {
+          const inner = Testing.memoryApiKeyStore();
+          return Layer.succeed(ApiKey.ApiKeyStore, {
+            ...inner,
+            getByHash: () => Effect.succeedNone,
+          });
+        }),
+      );
+      expect(failed.map((failure) => failure.name)).toEqual([
+        "create returns the key, and get and getByHash read it back with every field",
+      ]);
+    }),
+  );
+
+  it.effect(
+    "an ApiKeyStore whose deleteByUserId keeps the keys, or deletes everyone's, fails the per-user delete case",
+    () =>
+      Effect.gen(function* () {
+        const perUser =
+          "deleteByUserId removes that user's keys only, and is a no-op for a user with none";
+        const keeping = yield* Effect.promise(() =>
+          failures(Testing.apiKeyStoreConformance(), () =>
+            Layer.succeed(ApiKey.ApiKeyStore, {
+              ...Testing.memoryApiKeyStore(),
+              deleteByUserId: () => Effect.void,
+            }),
+          ),
+        );
+        expect(keeping.map((failure) => failure.name)).toEqual([perUser]);
+        const sweeping = yield* Effect.promise(() =>
+          failures(Testing.apiKeyStoreConformance(), () => {
+            const keys = MutableHashMap.empty<string, ApiKey.ApiKey>();
+            return Layer.succeed(ApiKey.ApiKeyStore, {
+              ...Testing.memoryApiKeyStore(keys),
+              deleteByUserId: () => Effect.sync(() => MutableHashMap.clear(keys)),
+            });
+          }),
+        );
+        expect(sweeping.map((failure) => failure.name)).toEqual([perUser]);
+      }),
+  );
+
+  it.effect("an OAuthAccountStore whose deleteByUserId is a no-op fails its suite", () =>
+    Effect.gen(function* () {
+      const failed = yield* Effect.promise(() =>
+        failures(Testing.oauthAccountStoreConformance(), () =>
+          Layer.succeed(OAuthAccountStore, {
+            ...Testing.memoryOAuthAccountStore(),
+            deleteByUserId: () => Effect.void,
+          }),
+        ),
+      );
+      expect(failed.map((failure) => failure.name)).toEqual([
+        "deleteByUserId removes that user's provider links only, and is a no-op for a user with none",
+      ]);
+    }),
+  );
+
+  it.effect(
+    "an OAuthAccountStore whose create and update upsert on (provider, providerId) fails its suite",
+    () =>
+      Effect.gen(function* () {
+        const failed = yield* Effect.promise(() =>
+          failures(Testing.oauthAccountStoreConformance(), () => {
+            const accounts = MutableHashMap.empty<string, OAuthAccount>();
+            const upsert = (account: OAuthAccount) =>
+              Effect.sync(() => (MutableHashMap.set(accounts, key(account), account), account));
+            return Layer.succeed(OAuthAccountStore, {
+              ...Testing.memoryOAuthAccountStore(undefined, accounts),
+              create: upsert,
+              update: (account) => Effect.map(upsert(account), Option.some),
+            });
+          }),
+        );
+        expect(failed.map((failure) => failure.name)).toEqual([
+          "create refuses a provider account already linked with AuthError, and the link keeps its user",
+          "update refreshes tokens and profile by id, never changes userId, and never creates",
+        ]);
+      }),
+  );
+
+  it.effect("an OAuthAccountStore whose linkToUser moves another user's link fails its suite", () =>
+    Effect.gen(function* () {
+      const failed = yield* Effect.promise(() =>
+        failures(Testing.oauthAccountStoreConformance(), () => {
+          const accounts = MutableHashMap.empty<string, OAuthAccount>();
+          return Layer.succeed(OAuthAccountStore, {
+            ...Testing.memoryOAuthAccountStore(undefined, accounts),
+            linkToUser: (userId, account) =>
+              Effect.sync(() => {
+                const stored = MutableHashMap.get(accounts, accountKey(account));
+                if (Option.isSome(stored)) {
+                  MutableHashMap.set(accounts, accountKey(account), { ...stored.value, userId });
+                }
+              }),
+          });
+        }),
+      );
+      expect(failed.map((failure) => failure.name)).toEqual([
+        "linkToUser links an unlinked account, and refuses one another user holds with AuthError",
+      ]);
+    }),
+  );
+
+  it.effect(
+    "a SessionStore whose update is a bare set fails the update-of-a-deleted-session case",
+    () =>
+      Effect.gen(function* () {
+        const failed = yield* Effect.promise(() =>
+          failures(Testing.sessionStoreConformance(), () => {
+            const sessions = MutableHashMap.empty<string, Types.Session>();
+            return Layer.succeed(SessionStore, {
+              ...memorySessionStore(sessions),
+              update: (session) =>
+                Effect.sync(() => (MutableHashMap.set(sessions, session.id, session), session)),
+            });
+          }),
+        );
+        expect(failed.map((failure) => failure.name)).toEqual([
+          "update of a session deleted meanwhile creates nothing",
+        ]);
+      }),
+  );
+
+  it.effect(
+    "a PhoneOtpStore whose upsert resets the failure budget fails the failure-budget case",
+    () =>
+      Effect.gen(function* () {
+        const failed = yield* Effect.promise(() =>
+          failures(Testing.phoneOtpStoreConformance(), () => {
+            const failureBudgets = MutableHashMap.empty<string, Types.OtpFailures>();
+            const inner = Testing.memoryPhoneOtpStore(MutableHashMap.empty(), failureBudgets);
+            // The naive shape: the count lives with the code, so a resend clears it.
+            return Layer.succeed(PhoneOtpStore, {
+              ...inner,
+              upsert: (record) =>
+                Effect.andThen(
+                  Effect.sync(() => MutableHashMap.clear(failureBudgets)),
+                  inner.upsert(record),
+                ),
+            });
+          }),
+        );
+        expect(failed.map((failure) => failure.name)).toEqual([
+          "the failure budget survives upsert, incrementAttempts and delete of the pair's record",
+        ]);
+      }),
+  );
+
+  it.effect("a OneTimeTokenStore whose consume is a get then a delete fails the race case", () =>
+    Effect.gen(function* () {
+      const failed = yield* Effect.promise(() =>
+        failures(Testing.oneTimeTokenStoreConformance(), () =>
+          Layer.succeed(OneTimeTokenStore, oneTimeTokenStore(true)),
+        ),
+      );
+      expect(failed.map((failure) => failure.name)).toEqual([
+        "concurrent consumes of one one-time token hand it to exactly one caller",
+      ]);
+    }),
+  );
+
+  it.effect("a store that fails unexpectedly fails the case with its own AuthError", () =>
+    Effect.gen(function* () {
+      const failed = yield* Effect.promise(() =>
+        failures(Testing.userStoreConformance({ seedUser }), () =>
+          Layer.succeed(UserStore, {
+            get: () => Effect.fail(new Errors.AuthError({ message: "database down" })),
+          }),
+        ),
+      );
+      expect(failed).toHaveLength(3);
+      expect(failed.every((failure) => failure.error instanceof Errors.AuthError)).toBe(true);
+    }),
+  );
 });

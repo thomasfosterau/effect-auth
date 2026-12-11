@@ -1,4 +1,5 @@
-import { describe, it, expect, assert } from "vite-plus/test";
+import { describe, expect, assert } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as crypto from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -71,8 +72,8 @@ const hasherWith = (options?: Argon2Options) => {
   const { kdf, calls } = nodeKdf();
   return { hasher: argon2idHasher(cryptoPasswords(kdf, options), options), calls };
 };
-const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(effect);
-const runExit = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromiseExit(effect);
+const run = <A, E>(effect: Effect.Effect<A, E>) => effect;
+const runExit = <A, E>(effect: Effect.Effect<A, E>) => Effect.exit(effect);
 
 // Written by effect-auth-argon2 (hash-wasm 4.13.0 through 0.1.x, the RustCrypto
 // kernel since): stored hashes from that package must keep verifying.
@@ -96,63 +97,81 @@ const legacyArgon2id = [
 ];
 
 describe.skipIf(!hasArgon2)("argon2idHasher derivation", () => {
-  it("round-trips and rejects a wrong password", async () => {
-    const { hasher } = hasherWith(cheap);
-    const { hash, algorithm } = await run(hasher.hash("correct horse"));
-    expect(algorithm).toBe("argon2id");
-    expect(hash).toMatch(/^\$argon2id\$v=19\$m=256,t=1,p=1\$[A-Za-z0-9+/]{22}\$[A-Za-z0-9+/]{43}$/);
-    expect(await run(hasher.verify("correct horse", hash))).toBe(true);
-    expect(await run(hasher.verify("correct hors", hash))).toBe(false);
-  });
+  it.effect("round-trips and rejects a wrong password", () =>
+    Effect.gen(function* () {
+      const { hasher } = hasherWith(cheap);
+      const { hash, algorithm } = yield* run(hasher.hash("correct horse"));
+      expect(algorithm).toBe("argon2id");
+      expect(hash).toMatch(
+        /^\$argon2id\$v=19\$m=256,t=1,p=1\$[A-Za-z0-9+/]{22}\$[A-Za-z0-9+/]{43}$/,
+      );
+      expect(yield* run(hasher.verify("correct horse", hash))).toBe(true);
+      expect(yield* run(hasher.verify("correct hors", hash))).toBe(false);
+    }),
+  );
 
-  it("draws a fresh salt for every hash", async () => {
-    const { hasher } = hasherWith(cheap);
-    const a = await run(hasher.hash("same"));
-    const b = await run(hasher.hash("same"));
-    expect(a.hash).not.toBe(b.hash);
-  });
+  it.effect("draws a fresh salt for every hash", () =>
+    Effect.gen(function* () {
+      const { hasher } = hasherWith(cheap);
+      const a = yield* run(hasher.hash("same"));
+      const b = yield* run(hasher.hash("same"));
+      expect(a.hash).not.toBe(b.hash);
+    }),
+  );
 
   it.each(legacyArgon2id)("verifies a stored effect-auth-argon2 hash ($hash)", async (fixture) => {
     const { hasher } = hasherWith();
-    expect(await run(hasher.verify(fixture.password, fixture.hash))).toBe(true);
-    expect(await run(hasher.verify(`${fixture.password}!`, fixture.hash))).toBe(false);
-  });
-
-  it("reads the costs from the stored hash, not the options", async () => {
-    const { hasher: writer } = hasherWith(cheap);
-    const { hash } = await run(writer.hash("pw"));
-    const { hasher: reader } = hasherWith({ memoryCost: 512, timeCost: 2 });
-    expect(await run(reader.verify("pw", hash))).toBe(true);
-    expect(reader.needsRehash?.(hash)).toBe(true);
-    expect(writer.needsRehash?.(hash)).toBe(false);
-  });
-
-  it("works as a layer over the Kdf service", async () => {
-    const { kdf } = nodeKdf();
-    const program = Effect.gen(function* () {
-      const hasher = yield* PasswordHasher;
-      const { hash } = yield* hasher.hash("pw");
-      return yield* hasher.verify("pw", hash);
-    }).pipe(
-      Effect.provide(argon2idHasherLayer(cheap).pipe(Layer.provide(Layer.succeed(Kdf.Kdf, kdf)))),
+    expect(await Effect.runPromise(run(hasher.verify(fixture.password, fixture.hash)))).toBe(true);
+    expect(await Effect.runPromise(run(hasher.verify(`${fixture.password}!`, fixture.hash)))).toBe(
+      false,
     );
-    expect(await run(program)).toBe(true);
   });
+
+  it.effect("reads the costs from the stored hash, not the options", () =>
+    Effect.gen(function* () {
+      const { hasher: writer } = hasherWith(cheap);
+      const { hash } = yield* run(writer.hash("pw"));
+      const { hasher: reader } = hasherWith({ memoryCost: 512, timeCost: 2 });
+      expect(yield* run(reader.verify("pw", hash))).toBe(true);
+      expect(reader.needsRehash?.(hash)).toBe(true);
+      expect(writer.needsRehash?.(hash)).toBe(false);
+    }),
+  );
+
+  it.effect("works as a layer over the Kdf service", () =>
+    Effect.gen(function* () {
+      const { kdf } = nodeKdf();
+      const program = Effect.gen(function* () {
+        const hasher = yield* PasswordHasher;
+        const { hash } = yield* hasher.hash("pw");
+        return yield* hasher.verify("pw", hash);
+      }).pipe(
+        Effect.provide(argon2idHasherLayer(cheap).pipe(Layer.provide(Layer.succeed(Kdf.Kdf, kdf)))),
+      );
+      expect(yield* run(program)).toBe(true);
+    }),
+  );
 });
 
 describe("argon2idHasher refusals", () => {
-  it("refuses a stored hash over the ceiling before the KDF", async () => {
-    const { hasher, calls } = hasherWith();
-    const salt = "MDEyMzQ1Njc4OWFiY2RlZg";
-    const digest = "gy5SuVm5Z7Vw7keB9se9p87QGcomaseB/S2U1OhTsM0";
-    const exits = await Promise.all(
-      ["m=4194304,t=2,p=1", "m=19456,t=11,p=1", "m=19456,t=2,p=9"].map((params) =>
-        runExit(hasher.verify("pw", `$argon2id$v=19$${params}$${salt}$${digest}`)),
-      ),
-    );
-    expect(exits.every(Exit.isFailure)).toBe(true);
-    expect(calls()).toBe(0);
-  });
+  it.effect("refuses a stored hash over the ceiling before the KDF", () =>
+    Effect.gen(function* () {
+      const { hasher, calls } = hasherWith();
+      const salt = "MDEyMzQ1Njc4OWFiY2RlZg";
+      const digest = "gy5SuVm5Z7Vw7keB9se9p87QGcomaseB/S2U1OhTsM0";
+      const exits = yield* Effect.promise(() =>
+        Promise.all(
+          ["m=4194304,t=2,p=1", "m=19456,t=11,p=1", "m=19456,t=2,p=9"].map((params) =>
+            Effect.runPromise(
+              runExit(hasher.verify("pw", `$argon2id$v=19$${params}$${salt}$${digest}`)),
+            ),
+          ),
+        ),
+      );
+      expect(exits.every(Exit.isFailure)).toBe(true);
+      expect(calls()).toBe(0);
+    }),
+  );
 
   it.each([
     "$argon2i$v=19$m=4096,t=3,p=1$c2FsdHNhbHRzYWx0c2FsdA$VBRqg4+btGy7IwGibYuU9f0M9kmWU0rIiVedJHJJyHI",
@@ -168,23 +187,25 @@ describe("argon2idHasher refusals", () => {
     `$argon2id$v=19$m=19456,t=2,p=1$MDEyMzQ1Njc4OWFiY2RlZg$${"A".repeat(600)}`,
   ])("fails, never returns false, on an unverifiable hash: %s", async (hash) => {
     const { hasher, calls } = hasherWith();
-    const exit = await runExit(hasher.verify("pw", hash));
+    const exit = await Effect.runPromise(runExit(hasher.verify("pw", hash)));
     assert(Exit.isFailure(exit));
     expect(calls()).toBe(0);
     expect(hasher.needsRehash?.(hash)).toBe(true);
   });
 
-  it("refuses empty inputs and caps the password before the KDF", async () => {
-    const { hasher, calls } = hasherWith();
-    const stored =
-      "$argon2id$v=19$m=19456,t=2,p=1$MDEyMzQ1Njc4OWFiY2RlZg$gy5SuVm5Z7Vw7keB9se9p87QGcomaseB/S2U1OhTsM0";
-    assert(Exit.isFailure(await runExit(hasher.hash(""))));
-    assert(Exit.isFailure(await runExit(hasher.hash("x".repeat(1025)))));
-    assert(Exit.isFailure(await runExit(hasher.verify("", stored))));
-    assert(Exit.isFailure(await runExit(hasher.verify("pw", ""))));
-    expect(await run(hasher.verify("x".repeat(1025), stored))).toBe(false);
-    expect(calls()).toBe(0);
-  });
+  it.effect("refuses empty inputs and caps the password before the KDF", () =>
+    Effect.gen(function* () {
+      const { hasher, calls } = hasherWith();
+      const stored =
+        "$argon2id$v=19$m=19456,t=2,p=1$MDEyMzQ1Njc4OWFiY2RlZg$gy5SuVm5Z7Vw7keB9se9p87QGcomaseB/S2U1OhTsM0";
+      assert(Exit.isFailure(yield* runExit(hasher.hash(""))));
+      assert(Exit.isFailure(yield* runExit(hasher.hash("x".repeat(1025)))));
+      assert(Exit.isFailure(yield* runExit(hasher.verify("", stored))));
+      assert(Exit.isFailure(yield* runExit(hasher.verify("pw", ""))));
+      expect(yield* run(hasher.verify("x".repeat(1025), stored))).toBe(false);
+      expect(calls()).toBe(0);
+    }),
+  );
 
   it("throws on a configuration whose hashes would not verify", () => {
     const { kdf } = nodeKdf();
@@ -197,13 +218,15 @@ describe("argon2idHasher refusals", () => {
     expect(make(argon2DefaultProfile)).not.toThrow();
   });
 
-  it("fails with a HashingError on a Kdf without Argon2id", async () => {
-    const program = Effect.gen(function* () {
-      const hasher = yield* PasswordHasher;
-      return yield* hasher.hash("pw");
-    }).pipe(Effect.provide(argon2idHasherLayer().pipe(Layer.provide(Kdf.layerWebCrypto))));
-    const exit = await runExit(program);
-    assert(Exit.isFailure(exit));
-    expect(String(exit.cause)).toContain("NodeCrypto.layerKdf");
-  });
+  it.effect("fails with a HashingError on a Kdf without Argon2id", () =>
+    Effect.gen(function* () {
+      const program = Effect.gen(function* () {
+        const hasher = yield* PasswordHasher;
+        return yield* hasher.hash("pw");
+      }).pipe(Effect.provide(argon2idHasherLayer().pipe(Layer.provide(Kdf.layerWebCrypto))));
+      const exit = yield* runExit(program);
+      assert(Exit.isFailure(exit));
+      expect(String(exit.cause)).toContain("NodeCrypto.layerKdf");
+    }),
+  );
 });

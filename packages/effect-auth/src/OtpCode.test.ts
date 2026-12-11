@@ -1,5 +1,6 @@
 import { sha256Hex } from "./testing/Sha256.ts";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -33,43 +34,45 @@ const verify = (store: typeof PhoneOtpStore.Service, guess: string) =>
   }).pipe(Effect.result);
 
 describe("verifyCode under concurrency", () => {
-  it("compares at most maxAttempts of a concurrent burst, so a guess past the cap fails even when right", async () => {
-    const store = slowReads();
-    const outcomes = await Effect.runPromise(
+  it.effect(
+    "compares at most maxAttempts of a concurrent burst, so a guess past the cap fails even when right",
+    () =>
       Effect.gen(function* () {
-        const now = yield* Clock.currentTimeMillis;
-        yield* store.upsert({
-          phoneNumber,
-          purpose,
-          otpHash: sha256Hex(code),
-          attempts: 0,
-          createdAt: DateTime.makeUnsafe(now),
-          expiresAt: DateTime.makeUnsafe(now + 60_000),
+        const store = slowReads();
+        const outcomes = yield* Effect.gen(function* () {
+          const now = yield* Clock.currentTimeMillis;
+          yield* store.upsert({
+            phoneNumber,
+            purpose,
+            otpHash: sha256Hex(code),
+            attempts: 0,
+            createdAt: DateTime.makeUnsafe(now),
+            expiresAt: DateTime.makeUnsafe(now + 60_000),
+          });
+          // Nine wrong guesses, then the right one: every guess reads the code
+          // before any is counted, as a burst of parallel requests does.
+          const guesses = [...Arr.makeBy(9, (i) => String(100_000 + i)), code];
+          return yield* Effect.forEach(guesses, (guess) => verify(store, guess), {
+            concurrency: "unbounded",
+          });
         });
-        // Nine wrong guesses, then the right one: every guess reads the code
-        // before any is counted, as a burst of parallel requests does.
-        const guesses = [...Arr.makeBy(9, (i) => String(100_000 + i)), code];
-        return yield* Effect.forEach(guesses, (guess) => verify(store, guess), {
-          concurrency: "unbounded",
-        });
+
+        // Three guesses were compared (two mismatches, and the third wrong one
+        // exhausted the code); every later one was refused uncompared, the right
+        // one among them.
+        expect(outcomes.filter(Result.isSuccess)).toHaveLength(0);
+        const reasons = outcomes.flatMap((outcome) =>
+          Result.isFailure(outcome) ? [outcome.failure] : [],
+        );
+        expect(reasons.filter((reason) => reason === "mismatch")).toHaveLength(2);
+        expect(reasons.filter((reason) => reason !== "mismatch")).toHaveLength(8);
       }),
-    );
+  );
 
-    // Three guesses were compared (two mismatches, and the third wrong one
-    // exhausted the code); every later one was refused uncompared, the right
-    // one among them.
-    expect(outcomes.filter(Result.isSuccess)).toHaveLength(0);
-    const reasons = outcomes.flatMap((outcome) =>
-      Result.isFailure(outcome) ? [outcome.failure] : [],
-    );
-    expect(reasons.filter((reason) => reason === "mismatch")).toHaveLength(2);
-    expect(reasons.filter((reason) => reason !== "mismatch")).toHaveLength(8);
-  });
-
-  it("still accepts the right code within the cap", async () => {
-    const store = slowReads();
-    const outcome = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("still accepts the right code within the cap", () =>
+    Effect.gen(function* () {
+      const store = slowReads();
+      const outcome = yield* Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
         yield* store.upsert({
           phoneNumber,
@@ -80,8 +83,8 @@ describe("verifyCode under concurrency", () => {
           expiresAt: DateTime.makeUnsafe(now + 60_000),
         });
         return yield* verify(store, code);
-      }),
-    );
-    expect(Result.isSuccess(outcome)).toBe(true);
-  });
+      });
+      expect(Result.isSuccess(outcome)).toBe(true);
+    }),
+  );
 });

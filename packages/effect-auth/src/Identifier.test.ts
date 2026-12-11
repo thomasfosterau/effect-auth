@@ -1,4 +1,5 @@
-import { describe, it, expect } from "vite-plus/test";
+import { describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -50,219 +51,271 @@ const mkIdentifier = (overrides: Partial<Identifier> = {}): Identifier => ({
 // ---------------------------------------------------------------------------
 
 describe("IdentifierStoreKV", () => {
-  it("create and getByValue roundtrip", async () => {
-    const identifier = mkIdentifier();
-    const result = await run(
-      Effect.gen(function* () {
-        const store = yield* IdentifierStore;
-        yield* store.create(identifier);
-        return yield* store.getByValue("email", "alice@example.com");
-      }),
-    );
-    expect(Option.isNone(result)).toBe(false);
-    expect(Option.getOrUndefined(result)?.id).toBe("id-1");
-    expect(Option.getOrUndefined(result)?.userId).toBe("user-1");
-    expect(Option.getOrUndefined(result)?.type).toBe("email");
-    expect(Option.getOrUndefined(result)?.value).toBe("alice@example.com");
-    expect(Option.getOrUndefined(result)?.verified).toBe(false);
-    expect(Option.getOrUndefined(result)?.createdAt).toEqual(now);
-  });
+  it.effect("create and getByValue roundtrip", () =>
+    Effect.gen(function* () {
+      const identifier = mkIdentifier();
+      const result = yield* Effect.promise(() =>
+        run(
+          Effect.gen(function* () {
+            const store = yield* IdentifierStore;
+            yield* store.create(identifier);
+            return yield* store.getByValue("email", "alice@example.com");
+          }),
+        ),
+      );
+      expect(Option.isNone(result)).toBe(false);
+      expect(Option.getOrUndefined(result)?.id).toBe("id-1");
+      expect(Option.getOrUndefined(result)?.userId).toBe("user-1");
+      expect(Option.getOrUndefined(result)?.type).toBe("email");
+      expect(Option.getOrUndefined(result)?.value).toBe("alice@example.com");
+      expect(Option.getOrUndefined(result)?.verified).toBe(false);
+      expect(Option.getOrUndefined(result)?.createdAt).toEqual(now);
+    }),
+  );
 
-  it("getByValue returns null for unknown (type, value)", async () => {
-    const result = await run(
-      Effect.gen(function* () {
-        const store = yield* IdentifierStore;
-        return yield* store.getByValue("email", "unknown@example.com");
-      }),
-    );
-    expect(Option.isNone(result)).toBe(true);
-  });
+  it.effect("getByValue returns null for unknown (type, value)", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.promise(() =>
+        run(
+          Effect.gen(function* () {
+            const store = yield* IdentifierStore;
+            return yield* store.getByValue("email", "unknown@example.com");
+          }),
+        ),
+      );
+      expect(Option.isNone(result)).toBe(true);
+    }),
+  );
 
-  it("listByUser returns empty array for unknown user", async () => {
-    const result = await run(
-      Effect.gen(function* () {
-        const store = yield* IdentifierStore;
-        return yield* store.listByUser("no-such-user");
-      }),
-    );
-    expect(result).toEqual([]);
-  });
+  it.effect("listByUser returns empty array for unknown user", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.promise(() =>
+        run(
+          Effect.gen(function* () {
+            const store = yield* IdentifierStore;
+            return yield* store.listByUser("no-such-user");
+          }),
+        ),
+      );
+      expect(result).toEqual([]);
+    }),
+  );
 
-  it("listByUser returns all identifiers for a user sorted by createdAt", async () => {
-    const a = mkIdentifier({
-      id: "id-email",
-      type: "email",
-      value: "alice@example.com",
-      createdAt: DateTime.makeUnsafe("2026-07-04T01:00:00.000Z"),
-    });
-    const b = mkIdentifier({
-      id: "id-username",
-      type: "username",
-      value: "alice",
-      createdAt: DateTime.makeUnsafe("2026-07-04T02:00:00.000Z"),
-    });
-    const c = mkIdentifier({
-      id: "id-phone",
-      type: "phone",
-      value: "+61400000000",
-      createdAt: DateTime.makeUnsafe("2026-07-04T00:30:00.000Z"),
-    });
-    const result = await run(
-      Effect.gen(function* () {
-        const store = yield* IdentifierStore;
-        yield* store.create(a);
-        yield* store.create(b);
-        yield* store.create(c);
-        return yield* store.listByUser("user-1");
-      }),
-    );
-    expect(result).toHaveLength(3);
-    // ordered by createdAt ascending
-    expect(result[0]?.id).toBe("id-phone");
-    expect(result[1]?.id).toBe("id-email");
-    expect(result[2]?.id).toBe("id-username");
-  });
+  it.effect("listByUser returns all identifiers for a user sorted by createdAt", () =>
+    Effect.gen(function* () {
+      const a = mkIdentifier({
+        id: "id-email",
+        type: "email",
+        value: "alice@example.com",
+        createdAt: DateTime.makeUnsafe("2026-07-04T01:00:00.000Z"),
+      });
+      const b = mkIdentifier({
+        id: "id-username",
+        type: "username",
+        value: "alice",
+        createdAt: DateTime.makeUnsafe("2026-07-04T02:00:00.000Z"),
+      });
+      const c = mkIdentifier({
+        id: "id-phone",
+        type: "phone",
+        value: "+61400000000",
+        createdAt: DateTime.makeUnsafe("2026-07-04T00:30:00.000Z"),
+      });
+      const result = yield* Effect.promise(() =>
+        run(
+          Effect.gen(function* () {
+            const store = yield* IdentifierStore;
+            yield* store.create(a);
+            yield* store.create(b);
+            yield* store.create(c);
+            return yield* store.listByUser("user-1");
+          }),
+        ),
+      );
+      expect(result).toHaveLength(3);
+      // ordered by createdAt ascending
+      expect(result[0]?.id).toBe("id-phone");
+      expect(result[1]?.id).toBe("id-email");
+      expect(result[2]?.id).toBe("id-username");
+    }),
+  );
 
-  it("listByUser only returns identifiers for the requested user", async () => {
-    const a = mkIdentifier({ id: "id-u1", userId: "user-1", value: "a@example.com" });
-    const b = mkIdentifier({ id: "id-u2", userId: "user-2", value: "b@example.com" });
-    const result = await run(
-      Effect.gen(function* () {
-        const store = yield* IdentifierStore;
-        yield* store.create(a);
-        yield* store.create(b);
-        return yield* store.listByUser("user-1");
-      }),
-    );
-    expect(result).toHaveLength(1);
-    expect(result[0]?.id).toBe("id-u1");
-  });
+  it.effect("listByUser only returns identifiers for the requested user", () =>
+    Effect.gen(function* () {
+      const a = mkIdentifier({ id: "id-u1", userId: "user-1", value: "a@example.com" });
+      const b = mkIdentifier({ id: "id-u2", userId: "user-2", value: "b@example.com" });
+      const result = yield* Effect.promise(() =>
+        run(
+          Effect.gen(function* () {
+            const store = yield* IdentifierStore;
+            yield* store.create(a);
+            yield* store.create(b);
+            return yield* store.listByUser("user-1");
+          }),
+        ),
+      );
+      expect(result).toHaveLength(1);
+      expect(result[0]?.id).toBe("id-u1");
+    }),
+  );
 
   // -------------------------------------------------------------------------
   // setVerified
   // -------------------------------------------------------------------------
 
-  it("setVerified marks an identifier as verified and records verifiedAt", async () => {
-    const identifier = mkIdentifier();
-    const verifiedAt = DateTime.makeUnsafe("2026-07-04T12:00:00.000Z");
-    const result = await run(
-      Effect.gen(function* () {
-        const store = yield* IdentifierStore;
-        yield* store.create(identifier);
-        return yield* store.setVerified("id-1", verifiedAt);
-      }),
-    );
-    expect(Option.isNone(result)).toBe(false);
-    expect(Option.getOrUndefined(result)?.verified).toBe(true);
-    expect(Option.getOrUndefined(result)?.verifiedAt).toEqual(verifiedAt);
-  });
+  it.effect("setVerified marks an identifier as verified and records verifiedAt", () =>
+    Effect.gen(function* () {
+      const identifier = mkIdentifier();
+      const verifiedAt = DateTime.makeUnsafe("2026-07-04T12:00:00.000Z");
+      const result = yield* Effect.promise(() =>
+        run(
+          Effect.gen(function* () {
+            const store = yield* IdentifierStore;
+            yield* store.create(identifier);
+            return yield* store.setVerified("id-1", verifiedAt);
+          }),
+        ),
+      );
+      expect(Option.isNone(result)).toBe(false);
+      expect(Option.getOrUndefined(result)?.verified).toBe(true);
+      expect(Option.getOrUndefined(result)?.verifiedAt).toEqual(verifiedAt);
+    }),
+  );
 
-  it("setVerified returns null for unknown id", async () => {
-    const result = await run(
-      Effect.gen(function* () {
-        const store = yield* IdentifierStore;
-        return yield* store.setVerified("no-such-id", yield* DateTime.now);
-      }),
-    );
-    expect(Option.isNone(result)).toBe(true);
-  });
+  it.effect("setVerified returns null for unknown id", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.promise(() =>
+        run(
+          Effect.gen(function* () {
+            const store = yield* IdentifierStore;
+            return yield* store.setVerified("no-such-id", yield* DateTime.now);
+          }),
+        ),
+      );
+      expect(Option.isNone(result)).toBe(true);
+    }),
+  );
 
-  it("setVerified preserves the updated record in getByValue", async () => {
-    const identifier = mkIdentifier();
-    const verifiedAt = DateTime.makeUnsafe("2026-07-04T12:00:00.000Z");
-    const fetched = await run(
-      Effect.gen(function* () {
-        const store = yield* IdentifierStore;
-        yield* store.create(identifier);
-        yield* store.setVerified("id-1", verifiedAt);
-        return yield* store.getByValue("email", "alice@example.com");
-      }),
-    );
-    expect(Option.getOrUndefined(fetched)?.verified).toBe(true);
-    expect(Option.getOrUndefined(fetched)?.verifiedAt).toEqual(verifiedAt);
-  });
+  it.effect("setVerified preserves the updated record in getByValue", () =>
+    Effect.gen(function* () {
+      const identifier = mkIdentifier();
+      const verifiedAt = DateTime.makeUnsafe("2026-07-04T12:00:00.000Z");
+      const fetched = yield* Effect.promise(() =>
+        run(
+          Effect.gen(function* () {
+            const store = yield* IdentifierStore;
+            yield* store.create(identifier);
+            yield* store.setVerified("id-1", verifiedAt);
+            return yield* store.getByValue("email", "alice@example.com");
+          }),
+        ),
+      );
+      expect(Option.getOrUndefined(fetched)?.verified).toBe(true);
+      expect(Option.getOrUndefined(fetched)?.verifiedAt).toEqual(verifiedAt);
+    }),
+  );
 
   // -------------------------------------------------------------------------
   // delete
   // -------------------------------------------------------------------------
 
-  it("delete removes a single identifier and clears indexes", async () => {
-    const identifier = mkIdentifier();
-    const result = await run(
-      Effect.gen(function* () {
-        const store = yield* IdentifierStore;
-        yield* store.create(identifier);
-        yield* store.delete("id-1");
-        const byValue = yield* store.getByValue("email", "alice@example.com");
-        const byUser = yield* store.listByUser("user-1");
-        return { byValue, byUser };
-      }),
-    );
-    expect(Option.isNone(result.byValue)).toBe(true);
-    expect(result.byUser).toHaveLength(0);
-  });
+  it.effect("delete removes a single identifier and clears indexes", () =>
+    Effect.gen(function* () {
+      const identifier = mkIdentifier();
+      const result = yield* Effect.promise(() =>
+        run(
+          Effect.gen(function* () {
+            const store = yield* IdentifierStore;
+            yield* store.create(identifier);
+            yield* store.delete("id-1");
+            const byValue = yield* store.getByValue("email", "alice@example.com");
+            const byUser = yield* store.listByUser("user-1");
+            return { byValue, byUser };
+          }),
+        ),
+      );
+      expect(Option.isNone(result.byValue)).toBe(true);
+      expect(result.byUser).toHaveLength(0);
+    }),
+  );
 
-  it("delete is a no-op for unknown id", async () => {
-    await expect(
-      run(
-        Effect.gen(function* () {
-          const store = yield* IdentifierStore;
-          return yield* store.delete("no-such-id");
-        }),
-      ),
-    ).resolves.toBeUndefined();
-  });
+  it.effect("delete is a no-op for unknown id", () =>
+    Effect.gen(function* () {
+      yield* Effect.promise(() =>
+        expect(
+          run(
+            Effect.gen(function* () {
+              const store = yield* IdentifierStore;
+              return yield* store.delete("no-such-id");
+            }),
+          ),
+        ).resolves.toBeUndefined(),
+      );
+    }),
+  );
 
   // -------------------------------------------------------------------------
   // deleteByUser
   // -------------------------------------------------------------------------
 
-  it("deleteByUser removes all identifiers for a user", async () => {
-    const a = mkIdentifier({ id: "id-1", value: "a@example.com" });
-    const b = mkIdentifier({ id: "id-2", type: "username", value: "alice" });
-    const result = await run(
-      Effect.gen(function* () {
-        const store = yield* IdentifierStore;
-        yield* store.create(a);
-        yield* store.create(b);
-        yield* store.deleteByUser("user-1");
-        const byUser = yield* store.listByUser("user-1");
-        const byEmail = yield* store.getByValue("email", "a@example.com");
-        const byUsername = yield* store.getByValue("username", "alice");
-        return { byUser, byEmail, byUsername };
-      }),
-    );
-    expect(result.byUser).toHaveLength(0);
-    expect(Option.isNone(result.byEmail)).toBe(true);
-    expect(Option.isNone(result.byUsername)).toBe(true);
-  });
+  it.effect("deleteByUser removes all identifiers for a user", () =>
+    Effect.gen(function* () {
+      const a = mkIdentifier({ id: "id-1", value: "a@example.com" });
+      const b = mkIdentifier({ id: "id-2", type: "username", value: "alice" });
+      const result = yield* Effect.promise(() =>
+        run(
+          Effect.gen(function* () {
+            const store = yield* IdentifierStore;
+            yield* store.create(a);
+            yield* store.create(b);
+            yield* store.deleteByUser("user-1");
+            const byUser = yield* store.listByUser("user-1");
+            const byEmail = yield* store.getByValue("email", "a@example.com");
+            const byUsername = yield* store.getByValue("username", "alice");
+            return { byUser, byEmail, byUsername };
+          }),
+        ),
+      );
+      expect(result.byUser).toHaveLength(0);
+      expect(Option.isNone(result.byEmail)).toBe(true);
+      expect(Option.isNone(result.byUsername)).toBe(true);
+    }),
+  );
 
-  it("deleteByUser does not affect other users", async () => {
-    const a = mkIdentifier({ id: "id-u1", userId: "user-1", value: "a@example.com" });
-    const b = mkIdentifier({ id: "id-u2", userId: "user-2", value: "b@example.com" });
-    const result = await run(
-      Effect.gen(function* () {
-        const store = yield* IdentifierStore;
-        yield* store.create(a);
-        yield* store.create(b);
-        yield* store.deleteByUser("user-1");
-        return yield* store.listByUser("user-2");
-      }),
-    );
-    expect(result).toHaveLength(1);
-    expect(result[0]?.id).toBe("id-u2");
-  });
+  it.effect("deleteByUser does not affect other users", () =>
+    Effect.gen(function* () {
+      const a = mkIdentifier({ id: "id-u1", userId: "user-1", value: "a@example.com" });
+      const b = mkIdentifier({ id: "id-u2", userId: "user-2", value: "b@example.com" });
+      const result = yield* Effect.promise(() =>
+        run(
+          Effect.gen(function* () {
+            const store = yield* IdentifierStore;
+            yield* store.create(a);
+            yield* store.create(b);
+            yield* store.deleteByUser("user-1");
+            return yield* store.listByUser("user-2");
+          }),
+        ),
+      );
+      expect(result).toHaveLength(1);
+      expect(result[0]?.id).toBe("id-u2");
+    }),
+  );
 
-  it("deleteByUser is a no-op for unknown user", async () => {
-    await expect(
-      run(
-        Effect.gen(function* () {
-          const store = yield* IdentifierStore;
-          return yield* store.deleteByUser("no-such-user");
-        }),
-      ),
-    ).resolves.toBeUndefined();
-  });
+  it.effect("deleteByUser is a no-op for unknown user", () =>
+    Effect.gen(function* () {
+      yield* Effect.promise(() =>
+        expect(
+          run(
+            Effect.gen(function* () {
+              const store = yield* IdentifierStore;
+              return yield* store.deleteByUser("no-such-user");
+            }),
+          ),
+        ).resolves.toBeUndefined(),
+      );
+    }),
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -284,125 +337,145 @@ const emailIdentifier = (userId: string, value: string, verified = false) =>
   });
 
 Arr.forEach(replaceStores, ([label, makeLayer]) => {
-  const runOn = <A, E>(effect: Effect.Effect<A, E, IdentifierStore>): Promise<A> =>
-    Effect.runPromise(effect.pipe(Effect.provide(makeLayer())));
+  const runOn = <A, E>(effect: Effect.Effect<A, E, IdentifierStore>) =>
+    effect.pipe(Effect.provide(makeLayer()));
 
   describe(`${label}: replace`, () => {
-    it("swaps the user's identifier for the new one and releases the old value", async () => {
-      const result = await runOn(
+    it.effect("swaps the user's identifier for the new one and releases the old value", () =>
+      Effect.gen(function* () {
+        const result = yield* runOn(
+          Effect.gen(function* () {
+            const store = yield* IdentifierStore;
+            const alice = yield* store.create(emailIdentifier("user-1", "alice@example.com"));
+            const replaced = yield* store.replace(
+              alice,
+              emailIdentifier("user-1", "alice-new@example.com", true),
+            );
+            return {
+              replaced,
+              listed: yield* store.listByUser("user-1"),
+              old: yield* store.getByValue("email", "alice@example.com"),
+            };
+          }),
+        );
+        expect(Option.getOrUndefined(result.replaced)?.value).toBe("alice-new@example.com");
+        expect(result.listed.map((i) => [i.value, i.verified])).toEqual([
+          ["alice-new@example.com", true],
+        ]);
+        expect(Option.isNone(result.old)).toBe(true);
+      }),
+    );
+
+    it.effect(
+      "refuses a value another user holds with AuthError (IdentifierTakenError through replaceIdentifier) and keeps the old one",
+      () =>
         Effect.gen(function* () {
-          const store = yield* IdentifierStore;
-          const alice = yield* store.create(emailIdentifier("user-1", "alice@example.com"));
-          const replaced = yield* store.replace(
-            alice,
-            emailIdentifier("user-1", "alice-new@example.com", true),
+          const result = yield* runOn(
+            Effect.gen(function* () {
+              const store = yield* IdentifierStore;
+              const alice = yield* store.create(
+                emailIdentifier("user-1", "alice@example.com", true),
+              );
+              yield* store.create(emailIdentifier("user-2", "bob@example.com"));
+              return {
+                refused: yield* Effect.flip(
+                  store.replace(alice, emailIdentifier("user-1", "bob@example.com")),
+                ),
+                taken: yield* Effect.flip(
+                  replaceIdentifier(store, alice, emailIdentifier("user-1", "bob@example.com")),
+                ),
+                listed: yield* store.listByUser("user-1"),
+                bob: yield* store.getByValue("email", "bob@example.com"),
+              };
+            }),
           );
-          return {
-            replaced,
-            listed: yield* store.listByUser("user-1"),
-            old: yield* store.getByValue("email", "alice@example.com"),
-          };
+          expect(result.refused._tag).toBe("AuthError");
+          expect(result.taken._tag).toBe("IdentifierTakenError");
+          expect(result.listed.map((i) => [i.value, i.verified])).toEqual([
+            ["alice@example.com", true],
+          ]);
+          expect(Option.getOrUndefined(result.bob)?.userId).toBe("user-2");
         }),
-      );
-      expect(Option.getOrUndefined(result.replaced)?.value).toBe("alice-new@example.com");
-      expect(result.listed.map((i) => [i.value, i.verified])).toEqual([
-        ["alice-new@example.com", true],
-      ]);
-      expect(Option.isNone(result.old)).toBe(true);
-    });
+    );
 
-    it("refuses a value another user holds with AuthError (IdentifierTakenError through replaceIdentifier) and keeps the old one", async () => {
-      const result = await runOn(
+    it.effect(
+      "resolves to null for an identifier the user no longer holds (IdentifierNotFoundError through replaceIdentifier), writing nothing",
+      () =>
         Effect.gen(function* () {
-          const store = yield* IdentifierStore;
-          const alice = yield* store.create(emailIdentifier("user-1", "alice@example.com", true));
-          yield* store.create(emailIdentifier("user-2", "bob@example.com"));
-          return {
-            refused: yield* Effect.flip(
-              store.replace(alice, emailIdentifier("user-1", "bob@example.com")),
-            ),
-            taken: yield* Effect.flip(
-              replaceIdentifier(store, alice, emailIdentifier("user-1", "bob@example.com")),
-            ),
-            listed: yield* store.listByUser("user-1"),
-            bob: yield* store.getByValue("email", "bob@example.com"),
-          };
+          const result = yield* runOn(
+            Effect.gen(function* () {
+              const store = yield* IdentifierStore;
+              const alice = yield* store.create(emailIdentifier("user-1", "alice@example.com"));
+              const stale = { ...alice, value: "alice-old@example.com" };
+              return {
+                replaced: yield* store.replace(
+                  stale,
+                  emailIdentifier("user-1", "alice-new@example.com"),
+                ),
+                notFound: yield* Effect.flip(
+                  replaceIdentifier(
+                    store,
+                    stale,
+                    emailIdentifier("user-1", "alice-new@example.com"),
+                  ),
+                ),
+                listed: yield* store.listByUser("user-1"),
+              };
+            }),
+          );
+          expect(Option.isNone(result.replaced)).toBe(true);
+          expect(result.notFound._tag).toBe("IdentifierNotFoundError");
+          expect(result.listed.map((i) => i.value)).toEqual(["alice@example.com"]);
         }),
-      );
-      expect(result.refused._tag).toBe("AuthError");
-      expect(result.taken._tag).toBe("IdentifierTakenError");
-      expect(result.listed.map((i) => [i.value, i.verified])).toEqual([
-        ["alice@example.com", true],
-      ]);
-      expect(Option.getOrUndefined(result.bob)?.userId).toBe("user-2");
-    });
+    );
 
-    it("resolves to null for an identifier the user no longer holds (IdentifierNotFoundError through replaceIdentifier), writing nothing", async () => {
-      const result = await runOn(
+    it.effect(
+      "refuses a replacement for another user, of another type, with the same id, or of the same value",
+      () =>
         Effect.gen(function* () {
-          const store = yield* IdentifierStore;
-          const alice = yield* store.create(emailIdentifier("user-1", "alice@example.com"));
-          const stale = { ...alice, value: "alice-old@example.com" };
-          return {
-            replaced: yield* store.replace(
-              stale,
-              emailIdentifier("user-1", "alice-new@example.com"),
-            ),
-            notFound: yield* Effect.flip(
-              replaceIdentifier(store, stale, emailIdentifier("user-1", "alice-new@example.com")),
-            ),
-            listed: yield* store.listByUser("user-1"),
-          };
+          const result = yield* runOn(
+            Effect.gen(function* () {
+              const store = yield* IdentifierStore;
+              const alice = yield* store.create(emailIdentifier("user-1", "alice@example.com"));
+              return {
+                otherUser: yield* Effect.flip(
+                  store.replace(alice, emailIdentifier("user-2", "x@example.com")),
+                ),
+                otherType: yield* Effect.flip(
+                  store.replace(
+                    alice,
+                    makeIdentifier({
+                      userId: "user-1",
+                      type: "username",
+                      value: "alice",
+                      now: yield* DateTime.now,
+                    }),
+                  ),
+                ),
+                // Reusing `from`'s id would make the claim overwrite `from`, so the
+                // release would take the replacement with it.
+                sameId: yield* Effect.flip(
+                  store.replace(alice, {
+                    ...emailIdentifier("user-1", "alice-new@example.com"),
+                    id: alice.id,
+                  }),
+                ),
+                sameValue: yield* Effect.flip(
+                  store.replace(alice, emailIdentifier("user-1", "alice@example.com", true)),
+                ),
+                listed: yield* store.listByUser("user-1"),
+              };
+            }),
+          );
+          expect(result.otherUser._tag).toBe("AuthError");
+          expect(result.otherType._tag).toBe("AuthError");
+          expect(result.sameId._tag).toBe("AuthError");
+          expect(result.sameValue._tag).toBe("AuthError");
+          expect(result.listed.map((i) => [i.value, i.verified])).toEqual([
+            ["alice@example.com", false],
+          ]);
         }),
-      );
-      expect(Option.isNone(result.replaced)).toBe(true);
-      expect(result.notFound._tag).toBe("IdentifierNotFoundError");
-      expect(result.listed.map((i) => i.value)).toEqual(["alice@example.com"]);
-    });
-
-    it("refuses a replacement for another user, of another type, with the same id, or of the same value", async () => {
-      const result = await runOn(
-        Effect.gen(function* () {
-          const store = yield* IdentifierStore;
-          const alice = yield* store.create(emailIdentifier("user-1", "alice@example.com"));
-          return {
-            otherUser: yield* Effect.flip(
-              store.replace(alice, emailIdentifier("user-2", "x@example.com")),
-            ),
-            otherType: yield* Effect.flip(
-              store.replace(
-                alice,
-                makeIdentifier({
-                  userId: "user-1",
-                  type: "username",
-                  value: "alice",
-                  now: DateTime.nowUnsafe(),
-                }),
-              ),
-            ),
-            // Reusing `from`'s id would make the claim overwrite `from`, so the
-            // release would take the replacement with it.
-            sameId: yield* Effect.flip(
-              store.replace(alice, {
-                ...emailIdentifier("user-1", "alice-new@example.com"),
-                id: alice.id,
-              }),
-            ),
-            sameValue: yield* Effect.flip(
-              store.replace(alice, emailIdentifier("user-1", "alice@example.com", true)),
-            ),
-            listed: yield* store.listByUser("user-1"),
-          };
-        }),
-      );
-      expect(result.otherUser._tag).toBe("AuthError");
-      expect(result.otherType._tag).toBe("AuthError");
-      expect(result.sameId._tag).toBe("AuthError");
-      expect(result.sameValue._tag).toBe("AuthError");
-      expect(result.listed.map((i) => [i.value, i.verified])).toEqual([
-        ["alice@example.com", false],
-      ]);
-    });
+    );
   });
 });
 
@@ -499,113 +572,117 @@ const seeded = () => {
 };
 
 describe("lookupIdentifier", () => {
-  it("passes an exact match through", async () => {
-    const { bob, store } = seeded();
-    expect(await Effect.runPromise(lookupIdentifier(store, "email", "bob@example.com"))).toEqual(
-      Option.some(bob),
-    );
-  });
+  it.effect("passes an exact match through", () =>
+    Effect.gen(function* () {
+      const { bob, store } = seeded();
+      expect(yield* lookupIdentifier(store, "email", "bob@example.com")).toEqual(Option.some(bob));
+    }),
+  );
 
-  it("treats a record the store matched by case, accent or width as a miss", async () => {
-    const { bob, store } = seeded();
-    // The store itself answers with Bob's record, as a `_ai_ci` column would.
-    expect(await Effect.runPromise(store.getByValue("email", "bob@exämple.com"))).toEqual(
-      Option.some(bob),
-    );
-    const lookups = await Effect.runPromise(
-      Effect.forEach(
+  it.effect("treats a record the store matched by case, accent or width as a miss", () =>
+    Effect.gen(function* () {
+      const { bob, store } = seeded();
+      // The store itself answers with Bob's record, as a `_ai_ci` column would.
+      expect(yield* store.getByValue("email", "bob@exämple.com")).toEqual(Option.some(bob));
+      const lookups = yield* Effect.forEach(
         ["bob@exämple.com", "BOB@example.com", "ｂｏｂ@example.com"],
         (value) => lookupIdentifier(store, "email", value),
         { concurrency: 1 },
-      ),
-    );
-    expect(lookups.map(Option.isNone)).toEqual([true, true, true]);
-  });
+      );
+      expect(lookups.map(Option.isNone)).toEqual([true, true, true]);
+    }),
+  );
 
-  it("treats a record of another type as a miss", async () => {
-    const store: typeof IdentifierStore.Service = {
-      ...memoryIdentifierStore(),
-      getByValue: () =>
-        Effect.succeed(Option.fromNullishOr(mkIdentifier({ type: "username", value: "bob" }))),
-    };
-    expect(Option.isNone(await Effect.runPromise(lookupIdentifier(store, "email", "bob")))).toBe(
-      true,
-    );
-  });
+  it.effect("treats a record of another type as a miss", () =>
+    Effect.gen(function* () {
+      const store: typeof IdentifierStore.Service = {
+        ...memoryIdentifierStore(),
+        getByValue: () =>
+          Effect.succeed(Option.fromNullishOr(mkIdentifier({ type: "username", value: "bob" }))),
+      };
+      expect(Option.isNone(yield* lookupIdentifier(store, "email", "bob"))).toBe(true);
+    }),
+  );
 
-  it("keeps resolveUserByIdentifier and claimIdentifier off the look-alike's owner", async () => {
-    const { store } = seeded();
+  it.effect("keeps resolveUserByIdentifier and claimIdentifier off the look-alike's owner", () =>
+    Effect.gen(function* () {
+      const { store } = seeded();
 
-    expect(
-      Option.isNone(
-        await Effect.runPromise(
-          resolveUserByIdentifier(store, getUser, "email", "bob@exämple.com"),
-        ),
-      ),
-    ).toBe(true);
-    // The look-alike is not reported as Bob's: it is a value of its own.
-    const claimed = await Effect.runPromise(
-      claimIdentifier(
+      expect(
+        Option.isNone(yield* resolveUserByIdentifier(store, getUser, "email", "bob@exämple.com")),
+      ).toBe(true);
+      // The look-alike is not reported as Bob's: it is a value of its own.
+      const claimed = yield* claimIdentifier(
         store,
         mkIdentifier({ id: "id-eve", userId: "user-eve", value: "bob@exämple.com" }),
-      ),
-    );
-    expect(claimed.userId).toBe("user-eve");
-  });
+      );
+      expect(claimed.userId).toBe("user-eve");
+    }),
+  );
 
-  it("is the only way a core service reads an identifier by value", async () => {
-    // Stores implement `getByValue`; everything else goes through
-    // `lookupIdentifier`, so a loosely comparing store never redirects a flow.
-    const root = import.meta.dirname;
-    const sources = (await readdir(root, { recursive: true })).filter((file) =>
-      file.endsWith(".ts"),
-    );
-    const callers = sources.filter(
-      (file) =>
-        !file.endsWith(".test.ts") &&
-        !file.startsWith(`testing${path.sep}`) &&
-        !file.startsWith(`sql${path.sep}`) &&
-        file !== "Identifier.ts" &&
-        file !== "KeyValueStores.ts",
-    );
-    const texts = await Promise.all(callers.map((file) => readFile(path.join(root, file), "utf8")));
-    const offenders = callers.filter((_, index) => /\.getByValue\(/.test(texts[index] ?? ""));
-    expect(callers.length).toBeGreaterThan(50);
-    expect(offenders).toEqual([]);
-  });
+  it.effect("is the only way a core service reads an identifier by value", () =>
+    Effect.gen(function* () {
+      // Stores implement `getByValue`; everything else goes through
+      // `lookupIdentifier`, so a loosely comparing store never redirects a flow.
+      const root = import.meta.dirname;
+      const sources = (yield* Effect.promise(() => readdir(root, { recursive: true }))).filter(
+        (file) => file.endsWith(".ts"),
+      );
+      const callers = sources.filter(
+        (file) =>
+          !file.endsWith(".test.ts") &&
+          !file.startsWith(`testing${path.sep}`) &&
+          !file.startsWith(`sql${path.sep}`) &&
+          file !== "Identifier.ts" &&
+          file !== "KeyValueStores.ts",
+      );
+      const texts = yield* Effect.promise(() =>
+        Promise.all(callers.map((file) => readFile(path.join(root, file), "utf8"))),
+      );
+      const offenders = callers.filter((_, index) => /\.getByValue\(/.test(texts[index] ?? ""));
+      expect(callers.length).toBeGreaterThan(50);
+      expect(offenders).toEqual([]);
+    }),
+  );
 });
 
 /** The `onDangling` error the owner tests expect. */
 const dangling = () => "dangling" as const;
 
 describe("findIdentifierOwner", () => {
-  it("resolves the exact holder and its owner", async () => {
-    const { bob, store } = seeded();
-    const found = await Effect.runPromise(
-      findIdentifierOwner(store, getUser, "email", "bob@example.com", dangling),
-    );
-    expect(Option.getOrUndefined(found)?.identifier).toEqual(bob);
-    expect(Option.getOrUndefined(found)?.user?.id).toBe("user-bob");
-  });
+  it.effect("resolves the exact holder and its owner", () =>
+    Effect.gen(function* () {
+      const { bob, store } = seeded();
+      const found = yield* findIdentifierOwner(
+        store,
+        getUser,
+        "email",
+        "bob@example.com",
+        dangling,
+      );
+      expect(Option.getOrUndefined(found)?.identifier).toEqual(bob);
+      expect(Option.getOrUndefined(found)?.user?.id).toBe("user-bob");
+    }),
+  );
 
-  it("is none for an unclaimed value, look-alikes included", async () => {
-    const { store } = seeded();
-    expect(
-      Option.isNone(
-        await Effect.runPromise(
-          findIdentifierOwner(store, getUser, "email", "bob@exämple.com", dangling),
+  it.effect("is none for an unclaimed value, look-alikes included", () =>
+    Effect.gen(function* () {
+      const { store } = seeded();
+      expect(
+        Option.isNone(
+          yield* findIdentifierOwner(store, getUser, "email", "bob@exämple.com", dangling),
         ),
-      ),
-    ).toBe(true);
-  });
+      ).toBe(true);
+    }),
+  );
 
-  it("fails with onDangling when the holder's owner is gone", async () => {
-    const { store } = seeded();
-    const failure = await Effect.runPromise(
-      Effect.flip(
+  it.effect("fails with onDangling when the holder's owner is gone", () =>
+    Effect.gen(function* () {
+      const { store } = seeded();
+      const failure = yield* Effect.flip(
         findIdentifierOwner(store, () => Effect.succeedNone, "email", "bob@example.com", dangling),
-      ),
-    );
-    expect(failure).toBe("dangling");
-  });
+      );
+      expect(failure).toBe("dangling");
+    }),
+  );
 });

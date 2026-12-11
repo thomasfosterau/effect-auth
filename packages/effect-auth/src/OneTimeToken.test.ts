@@ -1,5 +1,6 @@
 import { sha256Hex } from "./testing/Sha256.ts";
-import { assert, describe, it, expect, beforeEach } from "vite-plus/test";
+import { assert, describe, expect, beforeEach } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import { exemptFromSecondFactor } from "./email/EmailPassword.ts";
 import { enrolledGate, testChallenge } from "./testing/SecondFactor.ts";
 import * as Context from "effect/Context";
@@ -80,25 +81,27 @@ describe("OneTimeTokenService", () => {
     expect(String(exit.cause)).toMatch(/LifetimeConfigError.*OneTimeTokenConfig\.expiresIn/s);
   });
 
-  it("dies on a per-token expiresIn that is not a positive lifetime", async () => {
-    const exit = await Effect.runPromiseExit(
-      Effect.provide(
-        Effect.flatMap(makeOneTimeTokenService({}), (service) =>
-          service.generate("user-1", { expiresIn: Number.NaN }),
+  it.effect("dies on a per-token expiresIn that is not a positive lifetime", () =>
+    Effect.gen(function* () {
+      const exit = yield* Effect.exit(
+        Effect.provide(
+          Effect.flatMap(makeOneTimeTokenService({}), (service) =>
+            service.generate("user-1", { expiresIn: Number.NaN }),
+          ),
+          makeTestContext(),
         ),
-        makeTestContext(),
-      ),
-    );
-    assert(Exit.isFailure(exit));
-    expect(String(exit.cause)).toMatch(/LifetimeConfigError/);
-    expect(MutableHashMap.size(oneTimeTokens)).toBe(0);
-  });
+      );
+      assert(Exit.isFailure(exit));
+      expect(String(exit.cause)).toMatch(/LifetimeConfigError/);
+      expect(MutableHashMap.size(oneTimeTokens)).toBe(0);
+    }),
+  );
 
-  it("should generate and verify a token (happy path)", async () => {
-    const testContext = makeTestContext();
+  it.effect("should generate and verify a token (happy path)", () =>
+    Effect.gen(function* () {
+      const testContext = makeTestContext();
 
-    await Effect.runPromise(
-      Effect.provide(
+      yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* makeOneTimeTokenService({});
 
@@ -114,18 +117,18 @@ describe("OneTimeTokenService", () => {
           expect(result.metadata).toEqual({ purpose: "invite" });
         }),
         testContext,
-      ),
-    );
+      );
 
-    // Token is consumed — store should be empty.
-    expect(MutableHashMap.size(oneTimeTokens)).toBe(0);
-  });
+      // Token is consumed — store should be empty.
+      expect(MutableHashMap.size(oneTimeTokens)).toBe(0);
+    }),
+  );
 
-  it("should generate without metadata", async () => {
-    const testContext = makeTestContext();
+  it.effect("should generate without metadata", () =>
+    Effect.gen(function* () {
+      const testContext = makeTestContext();
 
-    await Effect.runPromise(
-      Effect.provide(
+      yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* makeOneTimeTokenService({});
           const rawToken = yield* service.generate("user-2");
@@ -134,34 +137,34 @@ describe("OneTimeTokenService", () => {
           expect(result.metadata).toBeUndefined();
         }),
         testContext,
-      ),
-    );
-  });
+      );
+    }),
+  );
 
-  it("should store only the hash, not the raw token", async () => {
-    const testContext = makeTestContext();
-    let rawToken = "";
+  it.effect("should store only the hash, not the raw token", () =>
+    Effect.gen(function* () {
+      const testContext = makeTestContext();
+      let rawToken = "";
 
-    await Effect.runPromise(
-      Effect.provide(
+      yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* makeOneTimeTokenService({});
           rawToken = yield* service.generate("user-hash-check");
         }),
         testContext,
-      ),
-    );
+      );
 
-    const stored = Array.from(MutableHashMap.values(oneTimeTokens))[0];
-    expect(stored?.token).toBe(sha256Hex(rawToken));
-    expect(stored?.token).not.toBe(rawToken);
-  });
+      const stored = Array.from(MutableHashMap.values(oneTimeTokens))[0];
+      expect(stored?.token).toBe(sha256Hex(rawToken));
+      expect(stored?.token).not.toBe(rawToken);
+    }),
+  );
 
-  it("should reject reuse of a verified token", async () => {
-    const testContext = makeTestContext();
+  it.effect("should reject reuse of a verified token", () =>
+    Effect.gen(function* () {
+      const testContext = makeTestContext();
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* makeOneTimeTokenService({});
           const rawToken = yield* service.generate("user-reuse");
@@ -173,72 +176,72 @@ describe("OneTimeTokenService", () => {
           return yield* Effect.result(service.verify(rawToken));
         }),
         testContext,
-      ),
-    );
+      );
 
-    expect(result._tag).toBe("Failure");
-    assert(Result.isFailure(result));
-    expect(result.failure._tag).toBe("OneTimeTokenError");
-    expect(result.failure.message).toBe("Invalid or expired token");
-  });
+      expect(result._tag).toBe("Failure");
+      assert(Result.isFailure(result));
+      expect(result.failure._tag).toBe("OneTimeTokenError");
+      expect(result.failure.message).toBe("Invalid or expired token");
+    }),
+  );
 
-  it("should reject an expired token", async () => {
-    const testContext = makeTestContext();
+  it.effect("should reject an expired token", () =>
+    Effect.gen(function* () {
+      const testContext = makeTestContext();
 
-    // Seed a pre-expired record directly into the store.
-    const expiredHash = sha256Hex("expired-raw-token");
-    MutableHashMap.set(oneTimeTokens, expiredHash, {
-      token: expiredHash,
-      subject: "user-expired",
-      createdAt: DateTime.subtract(DateTime.nowUnsafe(), { milliseconds: 20_000 }),
-      expiresAt: DateTime.subtract(DateTime.nowUnsafe(), { milliseconds: 10_000 }),
-    });
+      // Seed a pre-expired record directly into the store.
+      const expiredHash = sha256Hex("expired-raw-token");
+      MutableHashMap.set(oneTimeTokens, expiredHash, {
+        token: expiredHash,
+        subject: "user-expired",
+        createdAt: DateTime.subtract(yield* DateTime.now, { milliseconds: 20_000 }),
+        expiresAt: DateTime.subtract(yield* DateTime.now, { milliseconds: 10_000 }),
+      });
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* makeOneTimeTokenService({});
           return yield* Effect.result(service.verify("expired-raw-token"));
         }),
         testContext,
-      ),
-    );
+      );
 
-    expect(result._tag).toBe("Failure");
-    assert(Result.isFailure(result));
-    expect(result.failure._tag).toBe("OneTimeTokenError");
-    expect(result.failure.message).toBe("Invalid or expired token");
-    // Expired token is consumed (deleted) on lookup — store must be empty.
-    expect(MutableHashMap.size(oneTimeTokens)).toBe(0);
-  });
+      expect(result._tag).toBe("Failure");
+      assert(Result.isFailure(result));
+      expect(result.failure._tag).toBe("OneTimeTokenError");
+      expect(result.failure.message).toBe("Invalid or expired token");
+      // Expired token is consumed (deleted) on lookup — store must be empty.
+      expect(MutableHashMap.size(oneTimeTokens)).toBe(0);
+    }),
+  );
 
-  it("should reject a completely unknown token (anti-enumeration)", async () => {
-    const testContext = makeTestContext();
+  it.effect("should reject a completely unknown token (anti-enumeration)", () =>
+    Effect.gen(function* () {
+      const testContext = makeTestContext();
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* makeOneTimeTokenService({});
           return yield* Effect.result(service.verify("token-that-was-never-issued"));
         }),
         testContext,
-      ),
-    );
+      );
 
-    expect(result._tag).toBe("Failure");
-    assert(Result.isFailure(result));
-    expect(result.failure._tag).toBe("OneTimeTokenError");
-    // Same generic message for all failure cases — no hint of why it failed.
-    expect(result.failure.message).toBe("Invalid or expired token");
-  });
+      expect(result._tag).toBe("Failure");
+      assert(Result.isFailure(result));
+      expect(result.failure._tag).toBe("OneTimeTokenError");
+      // Same generic message for all failure cases — no hint of why it failed.
+      expect(result.failure.message).toBe("Invalid or expired token");
+    }),
+  );
 
-  it("should respect custom expiresIn config", async () => {
-    const testContext = makeTestContext();
+  it.effect("should respect custom expiresIn config", () =>
+    Effect.gen(function* () {
+      const testContext = makeTestContext();
 
-    // 1-second TTL — seed via generate so the record is in the store.
+      // 1-second TTL — seed via generate so the record is in the store.
 
-    await Effect.runPromise(
-      Effect.provide(
+      yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* makeOneTimeTokenService({ expiresIn: 1_000 });
           const rawToken = yield* service.generate("user-ttl");
@@ -251,15 +254,15 @@ describe("OneTimeTokenService", () => {
           ).toBe(1_000);
         }),
         testContext,
-      ),
-    );
-  });
+      );
+    }),
+  );
 
-  it("should allow per-token expiresIn override", async () => {
-    const testContext = makeTestContext();
+  it.effect("should allow per-token expiresIn override", () =>
+    Effect.gen(function* () {
+      const testContext = makeTestContext();
 
-    await Effect.runPromise(
-      Effect.provide(
+      yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* makeOneTimeTokenService({ expiresIn: 60_000 });
           const rawToken = yield* service.generate("user-override", { expiresIn: 5_000 });
@@ -271,9 +274,9 @@ describe("OneTimeTokenService", () => {
           ).toBe(5_000);
         }),
         testContext,
-      ),
-    );
-  });
+      );
+    }),
+  );
 });
 
 describe("redeemOneTimeTokenForSession", () => {
@@ -315,60 +318,62 @@ describe("redeemOneTimeTokenForSession", () => {
     MutableHashMap.set(users, "u-1", { id: "u-1", createdAt: now, updatedAt: now, attributes: {} });
   });
 
-  it("mints a session for a token whose user exists", async () => {
-    const subject = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("mints a session for a token whose user exists", () =>
+    Effect.gen(function* () {
+      const subject = yield* Effect.gen(function* () {
         const rawToken = yield* (yield* OneTimeTokenService).generate("u-1");
         return (yield* redeemOneTimeTokenForSession(rawToken)).subject;
-      }).pipe(Effect.provide(services)),
-    );
-    expect(subject).toBe("u-1");
-    expect(MutableHashMap.size(sessions)).toBe(1);
-  });
+      }).pipe(Effect.provide(services));
+      expect(subject).toBe("u-1");
+      expect(MutableHashMap.size(sessions)).toBe(1);
+    }),
+  );
 
-  it("answers a second-factor challenge, and no session, for a user the gate requires one of", async () => {
-    const challenged: Array<string> = [];
-    const redeem = Effect.fn("redeem")(function* () {
-      const rawToken = yield* (yield* OneTimeTokenService).generate("u-1");
-      return yield* redeemOneTimeTokenForSession(rawToken);
-    });
-
-    const gated = await Effect.runPromise(
-      redeem().pipe(Effect.provide(Layer.merge(services, enrolledGate(challenged)))),
-    );
-    expect(gated.secondFactor).toEqual(testChallenge);
-    expect(gated.token).toBeUndefined();
-    expect(challenged).toEqual(["u-1"]);
-    expect(MutableHashMap.size(sessions)).toBe(0);
-
-    const exempt = await Effect.runPromise(
-      redeem().pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            services,
-            enrolledGate(challenged),
-            exemptFromSecondFactor("one-time-token"),
-          ),
-        ),
-      ),
-    );
-    expect(exempt.session?.userId).toBe("u-1");
-    expect(MutableHashMap.size(sessions)).toBe(1);
-  });
-
-  it("refuses a token whose user was deleted after issue, as an unknown token", async () => {
-    const result = await Effect.runPromise(
+  it.effect(
+    "answers a second-factor challenge, and no session, for a user the gate requires one of",
+    () =>
       Effect.gen(function* () {
+        const challenged: Array<string> = [];
+        const redeem = Effect.fn("redeem")(function* () {
+          const rawToken = yield* (yield* OneTimeTokenService).generate("u-1");
+          return yield* redeemOneTimeTokenForSession(rawToken);
+        });
+
+        const gated = yield* redeem().pipe(
+          Effect.provide(Layer.merge(services, enrolledGate(challenged))),
+        );
+        expect(gated.secondFactor).toEqual(testChallenge);
+        expect(gated.token).toBeUndefined();
+        expect(challenged).toEqual(["u-1"]);
+        expect(MutableHashMap.size(sessions)).toBe(0);
+
+        const exempt = yield* redeem().pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              services,
+              enrolledGate(challenged),
+              exemptFromSecondFactor("one-time-token"),
+            ),
+          ),
+        );
+        expect(exempt.session?.userId).toBe("u-1");
+        expect(MutableHashMap.size(sessions)).toBe(1);
+      }),
+  );
+
+  it.effect("refuses a token whose user was deleted after issue, as an unknown token", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.gen(function* () {
         const rawToken = yield* (yield* OneTimeTokenService).generate("u-1");
         MutableHashMap.remove(users, "u-1");
         return yield* Effect.result(redeemOneTimeTokenForSession(rawToken));
-      }).pipe(Effect.provide(services)),
-    );
-    assert(Result.isFailure(result));
-    expect(result.failure._tag).toBe("OneTimeTokenError");
-    expect(result.failure.message).toBe("Invalid or expired token");
-    expect(MutableHashMap.size(sessions)).toBe(0);
-    // The token was consumed: a recreated user cannot be signed in with it.
-    expect(MutableHashMap.size(oneTimeTokens)).toBe(0);
-  });
+      }).pipe(Effect.provide(services));
+      assert(Result.isFailure(result));
+      expect(result.failure._tag).toBe("OneTimeTokenError");
+      expect(result.failure.message).toBe("Invalid or expired token");
+      expect(MutableHashMap.size(sessions)).toBe(0);
+      // The token was consumed: a recreated user cannot be signed in with it.
+      expect(MutableHashMap.size(oneTimeTokens)).toBe(0);
+    }),
+  );
 });

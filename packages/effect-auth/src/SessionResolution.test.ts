@@ -1,4 +1,5 @@
-import { describe, it, expect } from "vite-plus/test";
+import { describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -39,6 +40,25 @@ const request = (headers: Record<string, string>) =>
 // ---------------------------------------------------------------------------
 // 1. Does this request carry a credential at all?
 // ---------------------------------------------------------------------------
+
+/** A binding that throws, as an unreachable network call does. */
+const throwingBinding = Effect.sync((): Option.Option<Types.SessionWithUser> => {
+  throw new TypeError("Network connection lost.");
+});
+
+/** The outcome `resolveFailOpen` reports for a credential and a resolution. */
+const outcomeOf = (
+  credential: boolean,
+  resolveEffect: Effect.Effect<Option.Option<Types.SessionWithUser>, Unreachable>,
+) =>
+  Effect.map(
+    SessionResolution.resolveFailOpen({
+      credential,
+      resolve: resolveEffect,
+      onDegraded: () => Effect.void,
+    }),
+    (result) => result.outcome,
+  );
 
 describe("SessionResolution.detectCredential", () => {
   it("a cookieless request carries nothing — the fast path is expressible", () => {
@@ -232,137 +252,127 @@ class Unreachable {
 }
 
 describe("SessionResolution.resolve (fail closed)", () => {
-  it("no credential → skipped, and the resolver never runs", async () => {
-    let ran = false;
-    const result = await Effect.runPromise(
-      SessionResolution.resolve({
+  it.effect("no credential → skipped, and the resolver never runs", () =>
+    Effect.gen(function* () {
+      let ran = false;
+      const result = yield* SessionResolution.resolve({
         credential: false,
         resolve: Effect.sync(() => {
           ran = true;
           return Option.some(resolved);
         }),
-      }),
-    );
-    expect(result.outcome).toBe("skipped");
-    expect(Option.isNone(result.session)).toBe(true);
-    expect(ran).toBe(false);
-  });
+      });
+      expect(result.outcome).toBe("skipped");
+      expect(Option.isNone(result.session)).toBe(true);
+      expect(ran).toBe(false);
+    }),
+  );
 
-  it("ran and found a session → resolved", async () => {
-    const result = await Effect.runPromise(
-      SessionResolution.resolve({
+  it.effect("ran and found a session → resolved", () =>
+    Effect.gen(function* () {
+      const result = yield* SessionResolution.resolve({
         credential: true,
         resolve: Effect.succeedSome(resolved),
-      }),
-    );
-    expect(result.outcome).toBe("resolved");
-    expect(result.session).toStrictEqual(Option.some(resolved));
-  });
+      });
+      expect(result.outcome).toBe("resolved");
+      expect(result.session).toStrictEqual(Option.some(resolved));
+    }),
+  );
 
-  it("ran and found nothing → anonymous, distinct from skipped", async () => {
-    const result = await Effect.runPromise(
-      SessionResolution.resolve({
+  it.effect("ran and found nothing → anonymous, distinct from skipped", () =>
+    Effect.gen(function* () {
+      const result = yield* SessionResolution.resolve({
         credential: true,
         resolve: Effect.succeed(Option.none<Types.SessionWithUser>()),
-      }),
-    );
-    // A stale cookie still paid the round trip. Folding this into `skipped`
-    // would corrupt the duration bucket.
-    expect(result.outcome).toBe("anonymous");
-  });
+      });
+      // A stale cookie still paid the round trip. Folding this into `skipped`
+      // would corrupt the duration bucket.
+      expect(result.outcome).toBe("anonymous");
+    }),
+  );
 
-  it("a fault stays in the error channel", async () => {
-    const exit = await Effect.runPromiseExit(
-      SessionResolution.resolve({
-        credential: true,
-        resolve: Effect.fail(new Unreachable()),
-      }),
-    );
-    expect(Exit.isFailure(exit)).toBe(true);
-  });
+  it.effect("a fault stays in the error channel", () =>
+    Effect.gen(function* () {
+      const exit = yield* Effect.exit(
+        SessionResolution.resolve({
+          credential: true,
+          resolve: Effect.fail(new Unreachable()),
+        }),
+      );
+      expect(Exit.isFailure(exit)).toBe(true);
+    }),
+  );
 
-  it("accepts a CredentialPresence directly", async () => {
-    const result = await Effect.runPromise(
-      SessionResolution.resolve({
+  it.effect("accepts a CredentialPresence directly", () =>
+    Effect.gen(function* () {
+      const result = yield* SessionResolution.resolve({
         credential: SessionResolution.detectCredential(request({})),
         resolve: Effect.succeedSome(resolved),
-      }),
-    );
-    expect(result.outcome).toBe("skipped");
-  });
+      });
+      expect(result.outcome).toBe("skipped");
+    }),
+  );
 });
 
 describe("SessionResolution.resolveFailOpen", () => {
-  it("a typed failure degrades to anonymous and calls onDegraded", async () => {
-    const seen: Array<Cause.Cause<Unreachable>> = [];
-    const result = await Effect.runPromise(
-      SessionResolution.resolveFailOpen({
+  it.effect("a typed failure degrades to anonymous and calls onDegraded", () =>
+    Effect.gen(function* () {
+      const seen: Array<Cause.Cause<Unreachable>> = [];
+      const result = yield* SessionResolution.resolveFailOpen({
         credential: true,
         resolve: Effect.fail(new Unreachable()),
         onDegraded: (cause) => Effect.sync(() => void seen.push(cause)),
-      }),
-    );
-    expect(result.outcome).toBe("degraded");
-    expect(Option.isNone(result.session)).toBe(true);
-    expect(seen).toHaveLength(1);
-  });
+      });
+      expect(result.outcome).toBe("degraded");
+      expect(Option.isNone(result.session)).toBe(true);
+      expect(seen).toHaveLength(1);
+    }),
+  );
 
-  it("a defect degrades too — an unreachable binding throws rather than fails", async () => {
-    let degraded = false;
-    const result = await Effect.runPromise(
-      SessionResolution.resolveFailOpen({
+  it.effect("a defect degrades too — an unreachable binding throws rather than fails", () =>
+    Effect.gen(function* () {
+      let degraded = false;
+      const result = yield* SessionResolution.resolveFailOpen({
         credential: true,
-        resolve: Effect.sync((): Option.Option<Types.SessionWithUser> => {
-          throw new TypeError("Network connection lost.");
-        }),
+        resolve: throwingBinding,
         onDegraded: () => Effect.sync(() => void (degraded = true)),
-      }),
-    );
-    expect(result.outcome).toBe("degraded");
-    expect(degraded).toBe(true);
-  });
+      });
+      expect(result.outcome).toBe("degraded");
+      expect(degraded).toBe(true);
+    }),
+  );
 
-  it("a skip never calls onDegraded", async () => {
-    let degraded = false;
-    const result = await Effect.runPromise(
-      SessionResolution.resolveFailOpen({
+  it.effect("a skip never calls onDegraded", () =>
+    Effect.gen(function* () {
+      let degraded = false;
+      const result = yield* SessionResolution.resolveFailOpen({
         credential: false,
         resolve: Effect.fail(new Unreachable()),
         onDegraded: () => Effect.sync(() => void (degraded = true)),
-      }),
-    );
-    expect(result.outcome).toBe("skipped");
-    expect(degraded).toBe(false);
-  });
+      });
+      expect(result.outcome).toBe("skipped");
+      expect(degraded).toBe(false);
+    }),
+  );
 
-  it("the happy path is unchanged", async () => {
-    const result = await Effect.runPromise(
-      SessionResolution.resolveFailOpen({
+  it.effect("the happy path is unchanged", () =>
+    Effect.gen(function* () {
+      const result = yield* SessionResolution.resolveFailOpen({
         credential: true,
         resolve: Effect.succeedSome(resolved),
         onDegraded: () => Effect.void,
-      }),
-    );
-    expect(result.outcome).toBe("resolved");
-    expect(result.session).toStrictEqual(Option.some(resolved));
-  });
+      });
+      expect(result.outcome).toBe("resolved");
+      expect(result.session).toStrictEqual(Option.some(resolved));
+    }),
+  );
 
-  it("the four outcomes are the four states, derived in one place", async () => {
-    const run = (
-      credential: boolean,
-      resolveEffect: Effect.Effect<Option.Option<Types.SessionWithUser>, Unreachable>,
-    ) =>
-      Effect.runPromise(
-        SessionResolution.resolveFailOpen({
-          credential,
-          resolve: resolveEffect,
-          onDegraded: () => Effect.void,
-        }),
-      ).then((r) => r.outcome);
-
-    expect(await run(false, Effect.succeedSome(resolved))).toBe("skipped");
-    expect(await run(true, Effect.succeedSome(resolved))).toBe("resolved");
-    expect(await run(true, Effect.succeedNone)).toBe("anonymous");
-    expect(await run(true, Effect.fail(new Unreachable()))).toBe("degraded");
-  });
+  it.effect("the four outcomes are the four states, derived in one place", () =>
+    Effect.gen(function* () {
+      expect(yield* outcomeOf(false, Effect.succeedSome(resolved))).toBe("skipped");
+      expect(yield* outcomeOf(true, Effect.succeedSome(resolved))).toBe("resolved");
+      expect(yield* outcomeOf(true, Effect.succeedNone)).toBe("anonymous");
+      expect(yield* outcomeOf(true, Effect.fail(new Unreachable()))).toBe("degraded");
+    }),
+  );
 });

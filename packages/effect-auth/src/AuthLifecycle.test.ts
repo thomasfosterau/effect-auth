@@ -1,5 +1,6 @@
 import { memoryUserUpdates } from "./testing/MemoryStores.ts";
-import { assert, beforeEach, describe, expect, it } from "vite-plus/test";
+import { assert, beforeEach, describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -51,6 +52,7 @@ import { memoryApiKeyStore, memoryMultiFactorStore } from "./testing/MemoryStore
 import { memorySessionStore } from "./testing/MemoryStores.ts";
 import type { SessionTouch } from "./SessionStore.ts";
 import { definedKeys } from "./DefinedKeys.ts";
+import { atTestEpoch } from "./testing/TestEpoch.ts";
 
 /** The no-op hooks, with the detached sends run in place so a test reads them on return. */
 const TestHooks = Layer.merge(Hooks.Unthrottled, inlineDeliveryScheduler);
@@ -336,11 +338,11 @@ describe("AuthLifecycleService", () => {
     sentEmails.splice(0, sentEmails.length);
   });
 
-  it("should sign up and require verification when configured", async () => {
-    const testContext = await makeTestContext();
+  it.effect("should sign up and require verification when configured", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* AuthLifecycle.make({
             requireEmailVerification: true,
@@ -353,37 +355,38 @@ describe("AuthLifecycleService", () => {
           });
         }),
         testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+      ).pipe(Effect.provide(TestHooks));
 
-    expect(result.needsEmailVerification).toBe(true);
-    expect(result.session).toBeUndefined();
-    expect(sentEmails.length).toBe(1);
-    expect(sentEmails[0]?.email).toBe("new@example.com");
-    // Sign-up claims an (unverified) email identifier for the new user.
-    expect(findEmailIdentifier("new@example.com")).toEqual(
-      Option.some(expect.objectContaining({ userId: result.user.id, verified: false })),
-    );
-  });
+      expect(result.needsEmailVerification).toBe(true);
+      expect(result.session).toBeUndefined();
+      expect(sentEmails.length).toBe(1);
+      expect(sentEmails[0]?.email).toBe("new@example.com");
+      // Sign-up claims an (unverified) email identifier for the new user.
+      expect(findEmailIdentifier("new@example.com")).toEqual(
+        Option.some(expect.objectContaining({ userId: result.user.id, verified: false })),
+      );
+    }),
+  );
 
-  it("a sign-up for an address held unverified answers with none of the holder's data", async () => {
-    const testContext = await makeTestContext();
+  it.effect("a sign-up for an address held unverified answers with none of the holder's data", () =>
+    Effect.gen(function* () {
+      yield* atTestEpoch;
+      const testContext = yield* Effect.promise(() => makeTestContext());
 
-    // An earlier sign-up for the address whose verification never completed,
-    // with a profile of its own.
-    const pending: User = {
-      id: "user-pending",
-      name: "Pending Holder",
-      image: "https://example.com/pending.png",
-      createdAt: DateTime.makeUnsafe("2020-01-01T00:00:00Z"),
-      updatedAt: DateTime.makeUnsafe("2021-01-01T00:00:00Z"),
-      attributes: { plan: "enterprise", secret: "holder-only" },
-    };
-    MutableHashMap.set(users, pending.id, pending);
-    addEmailIdentifier(pending.id, "pending@example.com", false);
+      // An earlier sign-up for the address whose verification never completed,
+      // with a profile of its own.
+      const pending: User = {
+        id: "user-pending",
+        name: "Pending Holder",
+        image: "https://example.com/pending.png",
+        createdAt: DateTime.makeUnsafe("2020-01-01T00:00:00Z"),
+        updatedAt: DateTime.makeUnsafe("2021-01-01T00:00:00Z"),
+        attributes: { plan: "enterprise", secret: "holder-only" },
+      };
+      MutableHashMap.set(users, pending.id, pending);
+      addEmailIdentifier(pending.id, "pending@example.com", false);
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* AuthLifecycle.make({ requireEmailVerification: true });
           return yield* service.signUp({
@@ -394,48 +397,48 @@ describe("AuthLifecycleService", () => {
           });
         }),
         testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+      ).pipe(Effect.provide(TestHooks));
 
-    // The answer is a stand-in built from the caller's own input: a fresh id,
-    // the submitted name and attributes, no image, and one new timestamp.
-    expect(result.user.id).not.toBe(pending.id);
-    expect(result.user.id).toMatch(
-      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
-    );
-    expect(result.user.name).toBe("Probe");
-    expect(result.user.image).toBeUndefined();
-    expect(result.user.attributes).toEqual({ plan: "free" });
-    expect(result.user.createdAt).toEqual(result.user.updatedAt);
-    expect(DateTime.toEpochMillis(result.user.createdAt)).toBeGreaterThan(
-      DateTime.toEpochMillis(pending.updatedAt),
-    );
-    expect(result.identifier).toEqual({ type: "email", value: "pending@example.com" });
-    expect(result.needsEmailVerification).toBe(true);
-    expect(result.session).toBeUndefined();
-    // The holder's record is untouched, and the verification is re-issued to
-    // the holder, not to the stand-in.
-    expect(Option.getOrUndefined(MutableHashMap.get(users, pending.id))).toEqual(pending);
-    expect(sentEmails.map((sent) => sent.email)).toEqual(["pending@example.com"]);
-    expect(Arr.fromIterable(MutableHashMap.values(verifications)).map((v) => v.userId)).toEqual([
-      pending.id,
-    ]);
-  });
+      // The answer is a stand-in built from the caller's own input: a fresh id,
+      // the submitted name and attributes, no image, and one new timestamp.
+      expect(result.user.id).not.toBe(pending.id);
+      expect(result.user.id).toMatch(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+      );
+      expect(result.user.name).toBe("Probe");
+      expect(result.user.image).toBeUndefined();
+      expect(result.user.attributes).toEqual({ plan: "free" });
+      expect(result.user.createdAt).toEqual(result.user.updatedAt);
+      expect(DateTime.toEpochMillis(result.user.createdAt)).toBeGreaterThan(
+        DateTime.toEpochMillis(pending.updatedAt),
+      );
+      expect(result.identifier).toEqual({ type: "email", value: "pending@example.com" });
+      expect(result.needsEmailVerification).toBe(true);
+      expect(result.session).toBeUndefined();
+      // The holder's record is untouched, and the verification is re-issued to
+      // the holder, not to the stand-in.
+      expect(Option.getOrUndefined(MutableHashMap.get(users, pending.id))).toEqual(pending);
+      expect(sentEmails.map((sent) => sent.email)).toEqual(["pending@example.com"]);
+      expect(Arr.fromIterable(MutableHashMap.values(verifications)).map((v) => v.userId)).toEqual([
+        pending.id,
+      ]);
+    }),
+  );
 
-  it("a sign-up for an address held verified fails with EmailInUseError", async () => {
-    const testContext = await makeTestContext();
+  it.effect("a sign-up for an address held verified fails with EmailInUseError", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
 
-    const holder: User = {
-      id: "user-holder",
-      createdAt: DateTime.nowUnsafe(),
-      updatedAt: DateTime.nowUnsafe(),
-      attributes: {},
-    };
-    MutableHashMap.set(users, holder.id, holder);
-    addEmailIdentifier(holder.id, "held@example.com", true);
+      const holder: User = {
+        id: "user-holder",
+        createdAt: yield* DateTime.now,
+        updatedAt: yield* DateTime.now,
+        attributes: {},
+      };
+      MutableHashMap.set(users, holder.id, holder);
+      addEmailIdentifier(holder.id, "held@example.com", true);
 
-    const error = await Effect.runPromise(
-      Effect.flip(
+      const error = yield* Effect.flip(
         Effect.provide(
           Effect.gen(function* () {
             const service = yield* AuthLifecycle.make({ requireEmailVerification: true });
@@ -446,32 +449,34 @@ describe("AuthLifecycleService", () => {
           }),
           testContext,
         ),
-      ).pipe(Effect.provide(TestHooks)),
-    );
+      ).pipe(Effect.provide(TestHooks));
 
-    expect(error._tag).toBe("EmailInUseError");
-    expect(sentEmails).toEqual([]);
-  });
+      expect(error._tag).toBe("EmailInUseError");
+      expect(sentEmails).toEqual([]);
+    }),
+  );
 
-  it("should return verification-needed on sign-in and resend when enabled", async () => {
-    const testContext = await makeTestContext({ requireEmailVerification: true });
+  it.effect("should return verification-needed on sign-in and resend when enabled", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() =>
+        makeTestContext({ requireEmailVerification: true }),
+      );
 
-    const hasher = Password.pbkdf2Hasher({ iterations: 1000 });
-    const hashResult = await Effect.runPromise(hasher.hash("password-123-strong"));
+      const hasher = Password.pbkdf2Hasher({ iterations: 1000 });
+      const hashResult = yield* hasher.hash("password-123-strong");
 
-    const user: User = {
-      id: "user-sign-in-unverified",
-      createdAt: DateTime.nowUnsafe(),
-      updatedAt: DateTime.nowUnsafe(),
-      attributes: {},
-    };
+      const user: User = {
+        id: "user-sign-in-unverified",
+        createdAt: yield* DateTime.now,
+        updatedAt: yield* DateTime.now,
+        attributes: {},
+      };
 
-    MutableHashMap.set(users, user.id, user);
-    addEmailIdentifier(user.id, "signin@example.com", false);
-    MutableHashMap.set(passwordHashes, user.id, hashResult.hash);
+      MutableHashMap.set(users, user.id, user);
+      addEmailIdentifier(user.id, "signin@example.com", false);
+      MutableHashMap.set(passwordHashes, user.id, hashResult.hash);
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* AuthLifecycle.make({
             requireEmailVerification: true,
@@ -484,34 +489,36 @@ describe("AuthLifecycleService", () => {
           });
         }),
         testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+      ).pipe(Effect.provide(TestHooks));
 
-    expect(result.needsEmailVerification).toBe(true);
-    expect(result.session).toBeUndefined();
-    expect(result.user.id).toBe(user.id);
-    expect(sentEmails.length).toBe(1);
-    expect(sentEmails[0]?.email).toBe("signin@example.com");
-  });
+      expect(result.needsEmailVerification).toBe(true);
+      expect(result.session).toBeUndefined();
+      expect(result.user.id).toBe(user.id);
+      expect(sentEmails.length).toBe(1);
+      expect(sentEmails[0]?.email).toBe("signin@example.com");
+    }),
+  );
 
   // The default 60 s resend cooldown: a second sign-in and a duplicate
   // sign-up inside it answer as before and send nothing more.
-  it("holds the sign-in and sign-up resends back inside the cooldown, answering alike", async () => {
-    const testContext = await makeTestContext({ requireEmailVerification: true });
-    const hashResult = await Effect.runPromise(
-      Password.pbkdf2Hasher({ iterations: 1000 }).hash("password-123-strong"),
-    );
-    MutableHashMap.set(users, "user-cooldown", {
-      id: "user-cooldown",
-      createdAt: DateTime.nowUnsafe(),
-      updatedAt: DateTime.nowUnsafe(),
-      attributes: {},
-    });
-    addEmailIdentifier("user-cooldown", "cooldown@example.com", false);
-    MutableHashMap.set(passwordHashes, "user-cooldown", hashResult.hash);
+  it.effect("holds the sign-in and sign-up resends back inside the cooldown, answering alike", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() =>
+        makeTestContext({ requireEmailVerification: true }),
+      );
+      const hashResult = yield* Password.pbkdf2Hasher({ iterations: 1000 }).hash(
+        "password-123-strong",
+      );
+      MutableHashMap.set(users, "user-cooldown", {
+        id: "user-cooldown",
+        createdAt: yield* DateTime.now,
+        updatedAt: yield* DateTime.now,
+        attributes: {},
+      });
+      addEmailIdentifier("user-cooldown", "cooldown@example.com", false);
+      MutableHashMap.set(passwordHashes, "user-cooldown", hashResult.hash);
 
-    const results = await Effect.runPromise(
-      Effect.provide(
+      const results = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* AuthLifecycle.make({
             requireEmailVerification: true,
@@ -531,35 +538,34 @@ describe("AuthLifecycleService", () => {
           ];
         }),
         testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+      ).pipe(Effect.provide(TestHooks));
 
-    expect(results.map((result) => result.needsEmailVerification)).toEqual([true, true, true]);
-    expect(sentEmails.map((sent) => sent.email)).toEqual(["cooldown@example.com"]);
-    expect(MutableHashMap.size(verifications)).toBe(1);
-  });
+      expect(results.map((result) => result.needsEmailVerification)).toEqual([true, true, true]);
+      expect(sentEmails.map((sent) => sent.email)).toEqual(["cooldown@example.com"]);
+      expect(MutableHashMap.size(verifications)).toBe(1);
+    }),
+  );
 
   // The per-recipient cap: past five resends in the hour, a sign-in and
   // a duplicate sign-up answer as before and send nothing more.
-  it("holds the sign-in and sign-up resends back past the send cap, answering alike", async () => {
-    const testContext = await makeTestContext(
-      { requireEmailVerification: true },
-      { resendCooldown: 0 },
-    );
-    const hashResult = await Effect.runPromise(
-      Password.pbkdf2Hasher({ iterations: 1000 }).hash("password-123-strong"),
-    );
-    MutableHashMap.set(users, "user-capped", {
-      id: "user-capped",
-      createdAt: DateTime.nowUnsafe(),
-      updatedAt: DateTime.nowUnsafe(),
-      attributes: {},
-    });
-    addEmailIdentifier("user-capped", "capped@example.com", false);
-    MutableHashMap.set(passwordHashes, "user-capped", hashResult.hash);
+  it.effect("holds the sign-in and sign-up resends back past the send cap, answering alike", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() =>
+        makeTestContext({ requireEmailVerification: true }, { resendCooldown: 0 }),
+      );
+      const hashResult = yield* Password.pbkdf2Hasher({ iterations: 1000 }).hash(
+        "password-123-strong",
+      );
+      MutableHashMap.set(users, "user-capped", {
+        id: "user-capped",
+        createdAt: yield* DateTime.now,
+        updatedAt: yield* DateTime.now,
+        attributes: {},
+      });
+      addEmailIdentifier("user-capped", "capped@example.com", false);
+      MutableHashMap.set(passwordHashes, "user-capped", hashResult.hash);
 
-    const results = await Effect.runPromise(
-      Effect.provide(
+      const results = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* AuthLifecycle.make({
             requireEmailVerification: true,
@@ -578,41 +584,41 @@ describe("AuthLifecycleService", () => {
           });
         }),
         testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+      ).pipe(Effect.provide(TestHooks));
 
-    expect(results.map((result) => result.needsEmailVerification)).toEqual(
-      Arr.makeBy(7, () => true),
-    );
-    expect(sentEmails.map((sent) => sent.email)).toEqual(Arr.makeBy(5, () => "capped@example.com"));
-  });
+      expect(results.map((result) => result.needsEmailVerification)).toEqual(
+        Arr.makeBy(7, () => true),
+      );
+      expect(sentEmails.map((sent) => sent.email)).toEqual(
+        Arr.makeBy(5, () => "capped@example.com"),
+      );
+    }),
+  );
 
-  it("should verify token and auto sign in", async () => {
-    const testContext = await makeTestContext();
+  it.effect("should verify token and auto sign in", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
 
-    const user: User = {
-      id: "user-verify",
-      createdAt: DateTime.nowUnsafe(),
-      updatedAt: DateTime.nowUnsafe(),
-      attributes: {},
-    };
+      const user: User = {
+        id: "user-verify",
+        createdAt: yield* DateTime.now,
+        updatedAt: yield* DateTime.now,
+        attributes: {},
+      };
 
-    MutableHashMap.set(users, user.id, user);
-    addEmailIdentifier(user.id, "verify@example.com", false);
+      MutableHashMap.set(users, user.id, user);
+      addEmailIdentifier(user.id, "verify@example.com", false);
 
-    const token = await Effect.runPromise(
-      Effect.provide(
+      const token = yield* Effect.provide(
         Effect.gen(function* () {
           const verification = yield* EmailVerificationService;
           const created = yield* verification.createVerification(user.id, "verify@example.com");
           return created.token;
         }),
         testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+      ).pipe(Effect.provide(TestHooks));
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* AuthLifecycle.make({
             autoSignInAfterVerification: true,
@@ -620,65 +626,67 @@ describe("AuthLifecycleService", () => {
           return yield* service.verifyEmail({ token });
         }),
         testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+      ).pipe(Effect.provide(TestHooks));
 
-    expect(result.user.id).toBe(user.id);
-    expect(result.session).toBeDefined();
-    expect(result.needsEmailVerification).toBe(false);
-    // The email identifier was promoted to verified.
-    expect(
-      Option.map(findEmailIdentifier("verify@example.com"), (found) => found.verified),
-    ).toEqual(Option.some(true));
-  });
+      expect(result.user.id).toBe(user.id);
+      expect(result.session).toBeDefined();
+      expect(result.needsEmailVerification).toBe(false);
+      // The email identifier was promoted to verified.
+      expect(
+        Option.map(findEmailIdentifier("verify@example.com"), (found) => found.verified),
+      ).toEqual(Option.some(true));
+    }),
+  );
 
-  it("answers the sign-in after verification with a challenge when the gate requires one", async () => {
-    const testContext = await makeTestContext();
-    const now = DateTime.nowUnsafe();
-    const user: User = { id: "user-gated", createdAt: now, updatedAt: now, attributes: {} };
-    MutableHashMap.set(users, user.id, user);
-    addEmailIdentifier(user.id, "gated@example.com", false);
-    const challenged: Array<string> = [];
+  it.effect(
+    "answers the sign-in after verification with a challenge when the gate requires one",
+    () =>
+      Effect.gen(function* () {
+        const testContext = yield* Effect.promise(() => makeTestContext());
+        const now = yield* DateTime.now;
+        const user: User = { id: "user-gated", createdAt: now, updatedAt: now, attributes: {} };
+        MutableHashMap.set(users, user.id, user);
+        addEmailIdentifier(user.id, "gated@example.com", false);
+        const challenged: Array<string> = [];
 
-    const result = await Effect.runPromise(
-      Effect.provide(
-        Effect.gen(function* () {
-          const verification = yield* EmailVerificationService;
-          const created = yield* verification.createVerification(user.id, "gated@example.com");
-          const service = yield* AuthLifecycle.make({ autoSignInAfterVerification: true });
-          return yield* service.verifyEmail({ token: created.token });
-        }),
-        testContext,
-      ).pipe(Effect.provide(Layer.merge(TestHooks, enrolledGate(challenged)))),
-    );
+        const result = yield* Effect.provide(
+          Effect.gen(function* () {
+            const verification = yield* EmailVerificationService;
+            const created = yield* verification.createVerification(user.id, "gated@example.com");
+            const service = yield* AuthLifecycle.make({ autoSignInAfterVerification: true });
+            return yield* service.verifyEmail({ token: created.token });
+          }),
+          testContext,
+        ).pipe(Effect.provide(Layer.merge(TestHooks, enrolledGate(challenged))));
 
-    expect(result.secondFactor).toEqual(testChallenge);
-    expect(result.session).toBeUndefined();
-    expect(challenged).toEqual([user.id]);
-    expect(Option.map(findEmailIdentifier("gated@example.com"), (found) => found.verified)).toEqual(
-      Option.some(true),
-    );
-  });
+        expect(result.secondFactor).toEqual(testChallenge);
+        expect(result.session).toBeUndefined();
+        expect(challenged).toEqual([user.id]);
+        expect(
+          Option.map(findEmailIdentifier("gated@example.com"), (found) => found.verified),
+        ).toEqual(Option.some(true));
+      }),
+  );
 
-  it("should sign in verified users normally", async () => {
-    const testContext = await makeTestContext();
+  it.effect("should sign in verified users normally", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
 
-    const hasher = Password.pbkdf2Hasher({ iterations: 1000 });
-    const hashResult = await Effect.runPromise(hasher.hash("verified-password-123"));
+      const hasher = Password.pbkdf2Hasher({ iterations: 1000 });
+      const hashResult = yield* hasher.hash("verified-password-123");
 
-    const user: User = {
-      id: "user-verified",
-      createdAt: DateTime.nowUnsafe(),
-      updatedAt: DateTime.nowUnsafe(),
-      attributes: {},
-    };
+      const user: User = {
+        id: "user-verified",
+        createdAt: yield* DateTime.now,
+        updatedAt: yield* DateTime.now,
+        attributes: {},
+      };
 
-    MutableHashMap.set(users, user.id, user);
-    addEmailIdentifier(user.id, "verified@example.com", true);
-    MutableHashMap.set(passwordHashes, user.id, hashResult.hash);
+      MutableHashMap.set(users, user.id, user);
+      addEmailIdentifier(user.id, "verified@example.com", true);
+      MutableHashMap.set(passwordHashes, user.id, hashResult.hash);
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* AuthLifecycle.make({
             requireEmailVerification: true,
@@ -690,13 +698,13 @@ describe("AuthLifecycleService", () => {
           });
         }),
         testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+      ).pipe(Effect.provide(TestHooks));
 
-    expect(result.needsEmailVerification).toBe(false);
-    expect(result.session).toBeDefined();
-    expect(result.user.id).toBe(user.id);
-  });
+      expect(result.needsEmailVerification).toBe(false);
+      expect(result.session).toBeDefined();
+      expect(result.user.id).toBe(user.id);
+    }),
+  );
 });
 
 /** A `Hooks` layer recording the user id each verification hook sees. */
@@ -818,81 +826,85 @@ describe("AuthLifecycleService.signUp for a held address under antiEnumeration",
     },
   );
 
-  it("caps the existing-account notice per address and answers a capped sign-up as any other", async () => {
-    seedHolder(true);
-    const context = await makeTestContext({ antiEnumeration: true });
-    const notices: string[] = [];
-
-    const answers = await Effect.runPromise(
+  it.effect(
+    "caps the existing-account notice per address and answers a capped sign-up as any other",
+    () =>
       Effect.gen(function* () {
-        const service = yield* AuthLifecycle.make({
-          requireEmailVerification: true,
-          sendExistingAccountNotice: (email) => Effect.sync(() => void notices.push(email)),
-          recipientSendLimit: { max: 2, window: 60_000 },
-        });
-        return yield* Effect.forEach(
-          Arr.range(1, 3),
-          () => service.signUp({ email: HELD, password: PASSWORD, name: "Probe" }),
-          { concurrency: 1 },
-        );
-      }).pipe(Effect.provide(context), Effect.provide(TestHooks)),
-    );
+        seedHolder(true);
+        const context = yield* Effect.promise(() => makeTestContext({ antiEnumeration: true }));
+        const notices: string[] = [];
 
-    expect(notices).toEqual([HELD, HELD]);
-    expect(answers.map((answer) => answer.needsEmailVerification)).toEqual([true, true, true]);
-  });
+        const answers = yield* Effect.gen(function* () {
+          const service = yield* AuthLifecycle.make({
+            requireEmailVerification: true,
+            sendExistingAccountNotice: (email) => Effect.sync(() => void notices.push(email)),
+            recipientSendLimit: { max: 2, window: 60_000 },
+          });
+          return yield* Effect.forEach(
+            Arr.range(1, 3),
+            () => service.signUp({ email: HELD, password: PASSWORD, name: "Probe" }),
+            { concurrency: 1 },
+          );
+        }).pipe(Effect.provide(context), Effect.provide(TestHooks));
 
-  it("without sendExistingAccountNotice, the holder is sent nothing", async () => {
-    seedHolder(true);
-    const context = await makeTestContext({ antiEnumeration: true });
+        expect(notices).toEqual([HELD, HELD]);
+        expect(answers.map((answer) => answer.needsEmailVerification)).toEqual([true, true, true]);
+      }),
+  );
 
-    const { held } = await Effect.runPromise(
-      signUpFreshThenHeld({ requireEmailVerification: true }, context),
-    );
+  it.effect("without sendExistingAccountNotice, the holder is sent nothing", () =>
+    Effect.gen(function* () {
+      seedHolder(true);
+      const context = yield* Effect.promise(() => makeTestContext({ antiEnumeration: true }));
 
-    expect(held.needsEmailVerification).toBe(true);
-    expect(sentEmails.map((sent) => sent.email)).toEqual([FRESH]);
-    expect(
-      Arr.fromIterable(MutableHashMap.values(verifications)).map((record) => record.email),
-    ).toEqual([FRESH]);
-  });
+      const { held } = yield* signUpFreshThenHeld({ requireEmailVerification: true }, context);
 
-  it("with verification off, neither sign-up sends anything", async () => {
-    seedHolder(true);
-    const context = await makeTestContext({ antiEnumeration: true });
-    const notices: string[] = [];
+      expect(held.needsEmailVerification).toBe(true);
+      expect(sentEmails.map((sent) => sent.email)).toEqual([FRESH]);
+      expect(
+        Arr.fromIterable(MutableHashMap.values(verifications)).map((record) => record.email),
+      ).toEqual([FRESH]);
+    }),
+  );
 
-    await Effect.runPromise(
-      signUpFreshThenHeld(
+  it.effect("with verification off, neither sign-up sends anything", () =>
+    Effect.gen(function* () {
+      seedHolder(true);
+      const context = yield* Effect.promise(() => makeTestContext({ antiEnumeration: true }));
+      const notices: string[] = [];
+
+      yield* signUpFreshThenHeld(
         { sendExistingAccountNotice: (email) => Effect.sync(() => void notices.push(email)) },
         context,
-      ),
-    );
+      );
 
-    expect(notices).toEqual([]);
-    expect(sentEmails).toEqual([]);
-    expect(MutableHashMap.size(verifications)).toBe(0);
-  });
+      expect(notices).toEqual([]);
+      expect(sentEmails).toEqual([]);
+      expect(MutableHashMap.size(verifications)).toBe(0);
+    }),
+  );
 
-  it("a failed send fails neither answer; both failures reach afterDeliveryFailure", async () => {
-    seedHolder(true);
-    const failures: DeliveryFailure[] = [];
-    const recording = makePlugin({
-      afterDeliveryFailure: Hooks.tap((failure: DeliveryFailure) =>
-        Effect.sync(() => void failures.push(failure)),
-      ),
-    }).pipe(Layer.provide(Hooks.Default));
-    const context = await makeTestContext(
-      { antiEnumeration: true },
-      {
-        sendEmail: () =>
-          Effect.fail(new EmailVerificationError({ message: "provider down (verification)" })),
-        hooks: recording,
-      },
-    );
+  it.effect("a failed send fails neither answer; both failures reach afterDeliveryFailure", () =>
+    Effect.gen(function* () {
+      seedHolder(true);
+      const failures: DeliveryFailure[] = [];
+      const recording = makePlugin({
+        afterDeliveryFailure: Hooks.tap((failure: DeliveryFailure) =>
+          Effect.sync(() => void failures.push(failure)),
+        ),
+      }).pipe(Layer.provide(Hooks.Default));
+      const context = yield* Effect.promise(() =>
+        makeTestContext(
+          { antiEnumeration: true },
+          {
+            sendEmail: () =>
+              Effect.fail(new EmailVerificationError({ message: "provider down (verification)" })),
+            hooks: recording,
+          },
+        ),
+      );
 
-    const results = await Effect.runPromise(
-      Effect.gen(function* () {
+      const results = yield* Effect.gen(function* () {
         const service = yield* AuthLifecycle.make({
           requireEmailVerification: true,
           sendExistingAccountNotice: () =>
@@ -904,16 +916,16 @@ describe("AuthLifecycleService.signUp for a held address under antiEnumeration",
       }).pipe(
         Effect.provide(context),
         Effect.provide(Layer.merge(recording, inlineDeliveryScheduler)),
-      ),
-    );
+      );
 
-    expect(results.fresh.needsEmailVerification).toBe(true);
-    expect(results.held.needsEmailVerification).toBe(true);
-    expect(failures.map((failure) => failure.purpose).toSorted()).toEqual([
-      "email-verification",
-      "existing-account",
-    ]);
-  });
+      expect(results.fresh.needsEmailVerification).toBe(true);
+      expect(results.held.needsEmailVerification).toBe(true);
+      expect(failures.map((failure) => failure.purpose).toSorted()).toEqual([
+        "email-verification",
+        "existing-account",
+      ]);
+    }),
+  );
 });
 
 const sessionsOf = (userId: string) =>
@@ -934,11 +946,13 @@ describe("AuthLifecycleService.verifyEmail on an address's first proof", () => {
     sentEmails.splice(0, sentEmails.length);
   });
 
-  it("a squatter's password and sessions do not survive the victim's verification", async () => {
-    const context = await makeTestContext({ requireEmailVerification: true });
+  it.effect("a squatter's password and sessions do not survive the victim's verification", () =>
+    Effect.gen(function* () {
+      const context = yield* Effect.promise(() =>
+        makeTestContext({ requireEmailVerification: true }),
+      );
 
-    const outcome = await Effect.runPromise(
-      Effect.gen(function* () {
+      const outcome = yield* Effect.gen(function* () {
         const service = yield* AuthLifecycle.make({ requireEmailVerification: true });
         const manager = yield* SessionService;
         const emailPassword = yield* EmailPasswordService;
@@ -978,66 +992,68 @@ describe("AuthLifecycleService.verifyEmail on an address's first proof", () => {
           sessionsAfterVerify,
           victimSignIn,
         };
-      }).pipe(Effect.provide(context), Effect.provide(TestHooks)),
-    );
+      }).pipe(Effect.provide(context), Effect.provide(TestHooks));
 
-    expect(outcome.squatterSessions).toBe(1);
-    expect(outcome.recovered.needsEmailVerification).toBe(true);
-    expect(outcome.link.email).toBe(VICTIM);
-    expect(outcome.verified.user.id).toBe(outcome.squat.user.id);
-    expect(outcome.verified.session).toBeDefined();
-    expect(outcome.attackerSignIn).toBeInstanceOf(InvalidCredentialsError);
-    // Only the session the verification issued is left.
-    expect(outcome.sessionsAfterVerify).toBe(1);
-    expect(outcome.victimSignIn.user.id).toBe(outcome.squat.user.id);
-  });
+      expect(outcome.squatterSessions).toBe(1);
+      expect(outcome.recovered.needsEmailVerification).toBe(true);
+      expect(outcome.link.email).toBe(VICTIM);
+      expect(outcome.verified.user.id).toBe(outcome.squat.user.id);
+      expect(outcome.verified.session).toBeDefined();
+      expect(outcome.attackerSignIn).toBeInstanceOf(InvalidCredentialsError);
+      // Only the session the verification issued is left.
+      expect(outcome.sessionsAfterVerify).toBe(1);
+      expect(outcome.victimSignIn.user.id).toBe(outcome.squat.user.id);
+    }),
+  );
 
-  it("without auto sign-in, the first proof still clears the password and revokes every session", async () => {
-    const context = await makeTestContext();
-    const user: User = {
-      id: "user-1",
-      createdAt: DateTime.nowUnsafe(),
-      updatedAt: DateTime.nowUnsafe(),
-      attributes: {},
-    };
-    MutableHashMap.set(users, user.id, user);
-    addEmailIdentifier(user.id, VICTIM, false);
-    MutableHashMap.set(passwordHashes, user.id, "squatter-hash");
-
-    const result = await Effect.runPromise(
+  it.effect(
+    "without auto sign-in, the first proof still clears the password and revokes every session",
+    () =>
       Effect.gen(function* () {
-        const manager = yield* SessionService;
-        yield* manager.createSession(user.id);
-        const verification = yield* EmailVerificationService;
-        const { token } = yield* verification.createVerification(user.id, VICTIM);
-        const service = yield* AuthLifecycle.make({ autoSignInAfterVerification: false });
-        return yield* service.verifyEmail({ token });
-      }).pipe(Effect.provide(context), Effect.provide(TestHooks)),
-    );
+        const context = yield* Effect.promise(() => makeTestContext());
+        const user: User = {
+          id: "user-1",
+          createdAt: yield* DateTime.now,
+          updatedAt: yield* DateTime.now,
+          attributes: {},
+        };
+        MutableHashMap.set(users, user.id, user);
+        addEmailIdentifier(user.id, VICTIM, false);
+        MutableHashMap.set(passwordHashes, user.id, "squatter-hash");
 
-    expect(result.session).toBeUndefined();
-    expect(MutableHashMap.has(passwordHashes, user.id)).toBe(false);
-    expect(MutableHashMap.size(sessions)).toBe(0);
-    expect(Option.map(findEmailIdentifier(VICTIM), (found) => found.verified)).toEqual(
-      Option.some(true),
-    );
-  });
+        const result = yield* Effect.gen(function* () {
+          const manager = yield* SessionService;
+          yield* manager.createSession(user.id);
+          const verification = yield* EmailVerificationService;
+          const { token } = yield* verification.createVerification(user.id, VICTIM);
+          const service = yield* AuthLifecycle.make({ autoSignInAfterVerification: false });
+          return yield* service.verifyEmail({ token });
+        }).pipe(Effect.provide(context), Effect.provide(TestHooks));
 
-  it("the first proof also removes the squatter's API keys and multi-factor enrolment", async () => {
-    const context = await makeTestContext();
-    const user: User = {
-      id: "user-1",
-      createdAt: DateTime.nowUnsafe(),
-      updatedAt: DateTime.nowUnsafe(),
-      attributes: {},
-    };
-    MutableHashMap.set(users, user.id, user);
-    addEmailIdentifier(user.id, VICTIM, false);
-    const apiKeys = memoryApiKeyStore();
-    const multiFactor = memoryMultiFactorStore();
+        expect(result.session).toBeUndefined();
+        expect(MutableHashMap.has(passwordHashes, user.id)).toBe(false);
+        expect(MutableHashMap.size(sessions)).toBe(0);
+        expect(Option.map(findEmailIdentifier(VICTIM), (found) => found.verified)).toEqual(
+          Option.some(true),
+        );
+      }),
+  );
 
-    const left = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("the first proof also removes the squatter's API keys and multi-factor enrolment", () =>
+    Effect.gen(function* () {
+      const context = yield* Effect.promise(() => makeTestContext());
+      const user: User = {
+        id: "user-1",
+        createdAt: yield* DateTime.now,
+        updatedAt: yield* DateTime.now,
+        attributes: {},
+      };
+      MutableHashMap.set(users, user.id, user);
+      addEmailIdentifier(user.id, VICTIM, false);
+      const apiKeys = memoryApiKeyStore();
+      const multiFactor = memoryMultiFactorStore();
+
+      const left = yield* Effect.gen(function* () {
         yield* apiKeys.create({
           id: "squatter-key",
           start: "abcdef",
@@ -1068,29 +1084,29 @@ describe("AuthLifecycleService.verifyEmail on an address's first proof", () => {
         Effect.provideService(MultiFactorStore, multiFactor),
         Effect.provide(context),
         Effect.provide(TestHooks),
-      ),
-    );
+      );
 
-    expect(left).toEqual({ apiKeys: [], multiFactor: null });
-    expect(Option.map(findEmailIdentifier(VICTIM), (found) => found.verified)).toEqual(
-      Option.some(true),
-    );
-  });
+      expect(left).toEqual({ apiKeys: [], multiFactor: null });
+      expect(Option.map(findEmailIdentifier(VICTIM), (found) => found.verified)).toEqual(
+        Option.some(true),
+      );
+    }),
+  );
 
-  it("verifying an address already verified leaves the password and sessions alone", async () => {
-    const context = await makeTestContext();
-    const user: User = {
-      id: "user-1",
-      createdAt: DateTime.nowUnsafe(),
-      updatedAt: DateTime.nowUnsafe(),
-      attributes: {},
-    };
-    MutableHashMap.set(users, user.id, user);
-    addEmailIdentifier(user.id, VICTIM, true);
-    MutableHashMap.set(passwordHashes, user.id, "owner-hash");
+  it.effect("verifying an address already verified leaves the password and sessions alone", () =>
+    Effect.gen(function* () {
+      const context = yield* Effect.promise(() => makeTestContext());
+      const user: User = {
+        id: "user-1",
+        createdAt: yield* DateTime.now,
+        updatedAt: yield* DateTime.now,
+        attributes: {},
+      };
+      MutableHashMap.set(users, user.id, user);
+      addEmailIdentifier(user.id, VICTIM, true);
+      MutableHashMap.set(passwordHashes, user.id, "owner-hash");
 
-    await Effect.runPromise(
-      Effect.gen(function* () {
+      yield* Effect.gen(function* () {
         const manager = yield* SessionService;
         yield* manager.createSession(user.id);
         const verification = yield* EmailVerificationService;
@@ -1104,9 +1120,9 @@ describe("AuthLifecycleService.verifyEmail on an address's first proof", () => {
         // The session held before and the one the verification issued.
         expect(MutableHashMap.size(sessions)).toBe(2);
         expect(result.session).toBeDefined();
-      }).pipe(Effect.provide(context), Effect.provide(TestHooks)),
-    );
-  });
+      }).pipe(Effect.provide(context), Effect.provide(TestHooks));
+    }),
+  );
 });
 
 const seed = (id: string, email: string, verified: boolean) => {
@@ -1154,30 +1170,36 @@ describe("AuthLifecycleService.signUp recovers the address the beforeSignUp hook
     );
   };
 
-  it("re-issues the verification of the rewritten address's unverified holder", async () => {
-    seed("user-rewritten", "alice@example.com", false);
+  it.effect("re-issues the verification of the rewritten address's unverified holder", () =>
+    Effect.gen(function* () {
+      seed("user-rewritten", "alice@example.com", false);
 
-    const result = await signUp("alice+promo@example.com");
+      const result = yield* Effect.promise(() => signUp("alice+promo@example.com"));
 
-    assert(Result.isSuccess(result));
-    expect(result.success.identifier).toEqual({ type: "email", value: "alice@example.com" });
-    expect(sentEmails.map((sent) => sent.email)).toEqual(["alice@example.com"]);
-    expect(Arr.fromIterable(MutableHashMap.values(verifications)).map((v) => v.userId)).toEqual([
-      "user-rewritten",
-    ]);
-  });
+      assert(Result.isSuccess(result));
+      expect(result.success.identifier).toEqual({ type: "email", value: "alice@example.com" });
+      expect(sentEmails.map((sent) => sent.email)).toEqual(["alice@example.com"]);
+      expect(Arr.fromIterable(MutableHashMap.values(verifications)).map((v) => v.userId)).toEqual([
+        "user-rewritten",
+      ]);
+    }),
+  );
 
-  it("fails with EmailInUseError when the rewritten address is held verified, whoever holds the raw one", async () => {
-    seed("user-raw", "alice+promo@example.com", false);
-    seed("user-rewritten", "alice@example.com", true);
+  it.effect(
+    "fails with EmailInUseError when the rewritten address is held verified, whoever holds the raw one",
+    () =>
+      Effect.gen(function* () {
+        seed("user-raw", "alice+promo@example.com", false);
+        seed("user-rewritten", "alice@example.com", true);
 
-    const result = await signUp("alice+promo@example.com");
+        const result = yield* Effect.promise(() => signUp("alice+promo@example.com"));
 
-    assert(Result.isFailure(result));
-    expect(result.failure._tag).toBe("EmailInUseError");
-    expect(sentEmails).toEqual([]);
-    expect(MutableHashMap.size(verifications)).toBe(0);
-  });
+        assert(Result.isFailure(result));
+        expect(result.failure._tag).toBe("EmailInUseError");
+        expect(sentEmails).toEqual([]);
+        expect(MutableHashMap.size(verifications)).toBe(0);
+      }),
+  );
 });
 
 describe("AuthLifecycleService.signUp never stores authority-bearing attributes", () => {
@@ -1218,37 +1240,43 @@ describe("AuthLifecycleService.signUp never stores authority-bearing attributes"
       ).pipe(Effect.provide(TestHooks)),
     );
 
-  it("strips the UserService's server-only attributes, which EmailPasswordService never saw, and the ban, SCIM and anonymous keys", async () => {
-    const testContext = await makeTestContext(
-      {},
-      { userService: { serverOnlyAttributes: ["role", "tier"] } },
-    );
+  it.effect(
+    "strips the UserService's server-only attributes, which EmailPasswordService never saw, and the ban, SCIM and anonymous keys",
+    () =>
+      Effect.gen(function* () {
+        const testContext = yield* Effect.promise(() =>
+          makeTestContext({}, { userService: { serverOnlyAttributes: ["role", "tier"] } }),
+        );
 
-    const result = await signUp(testContext, "fresh@example.com");
+        const result = yield* Effect.promise(() => signUp(testContext, "fresh@example.com"));
 
-    expect(result.user.attributes).toEqual({ plan: "pro" });
-    expect(Option.getOrUndefined(MutableHashMap.get(users, result.user.id))?.attributes).toEqual({
-      plan: "pro",
-    });
-  });
+        expect(result.user.attributes).toEqual({ plan: "pro" });
+        expect(
+          Option.getOrUndefined(MutableHashMap.get(users, result.user.id))?.attributes,
+        ).toEqual({
+          plan: "pro",
+        });
+      }),
+  );
 
-  it("answers an address held unverified with a stand-in stripped the same way", async () => {
-    const testContext = await makeTestContext(
-      {},
-      { userService: { serverOnlyAttributes: ["role", "tier"] } },
-    );
-    const holder: User = {
-      id: "user-holder",
-      createdAt: DateTime.nowUnsafe(),
-      updatedAt: DateTime.nowUnsafe(),
-      attributes: {},
-    };
-    MutableHashMap.set(users, holder.id, holder);
-    addEmailIdentifier(holder.id, "held@example.com", false);
+  it.effect("answers an address held unverified with a stand-in stripped the same way", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() =>
+        makeTestContext({}, { userService: { serverOnlyAttributes: ["role", "tier"] } }),
+      );
+      const holder: User = {
+        id: "user-holder",
+        createdAt: yield* DateTime.now,
+        updatedAt: yield* DateTime.now,
+        attributes: {},
+      };
+      MutableHashMap.set(users, holder.id, holder);
+      addEmailIdentifier(holder.id, "held@example.com", false);
 
-    const result = await signUp(testContext, "held@example.com");
+      const result = yield* Effect.promise(() => signUp(testContext, "held@example.com"));
 
-    expect(result.user.id).not.toBe(holder.id);
-    expect(result.user.attributes).toEqual({ plan: "pro" });
-  });
+      expect(result.user.id).not.toBe(holder.id);
+      expect(result.user.attributes).toEqual({ plan: "pro" });
+    }),
+  );
 });

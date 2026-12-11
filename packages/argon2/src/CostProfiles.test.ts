@@ -1,4 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from "vite-plus/test";
+import { describe, expect, vi, beforeEach } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import { Password } from "@thomasfosterau/effect-auth";
@@ -35,36 +36,40 @@ const expectCosts = (costs: Argon2.Common.Argon2Profile) => {
 };
 
 describe("cost profiles reach the KDF", () => {
-  it("argon2Hasher() derives with m = 19456, t = 2, p = 1", async () => {
-    await Effect.runPromise(Argon2.Argon2.argon2Hasher().hash("default-profile"));
-    expectCosts({ memoryCost: 19456, timeCost: 2, parallelism: 1 });
-  });
+  it.effect("argon2Hasher() derives with m = 19456, t = 2, p = 1", () =>
+    Effect.gen(function* () {
+      yield* Argon2.Argon2.argon2Hasher().hash("default-profile");
+      expectCosts({ memoryCost: 19456, timeCost: 2, parallelism: 1 });
+    }),
+  );
 
-  it("argon2Hasher(serverProfile) derives with m = 65536, t = 3, p = 1", async () => {
-    await Effect.runPromise(
-      Argon2.Argon2.argon2Hasher(Argon2.Common.serverProfile).hash("server-profile"),
-    );
-    expectCosts({ memoryCost: 65536, timeCost: 3, parallelism: 1 });
-  });
+  it.effect("argon2Hasher(serverProfile) derives with m = 65536, t = 3, p = 1", () =>
+    Effect.gen(function* () {
+      yield* Argon2.Argon2.argon2Hasher(Argon2.Common.serverProfile).hash("server-profile");
+      expectCosts({ memoryCost: 65536, timeCost: 3, parallelism: 1 });
+    }),
+  );
 
-  it("argon2HasherLayer() uses the default profile", async () => {
-    await Effect.runPromise(
-      Effect.provide(
+  it.effect("argon2HasherLayer() uses the default profile", () =>
+    Effect.gen(function* () {
+      yield* Effect.provide(
         Effect.gen(function* () {
           const hasher = yield* Password.PasswordHasher;
           return yield* hasher.hash("through-the-layer");
         }),
         Argon2.Argon2.argon2HasherLayer(),
-      ),
-    );
-    expectCosts({ memoryCost: 19456, timeCost: 2, parallelism: 1 });
-  });
+      );
+      expectCosts({ memoryCost: 19456, timeCost: 2, parallelism: 1 });
+    }),
+  );
 
-  it("draws a fresh salt for every hash", async () => {
-    const hasher = Argon2.Argon2.argon2Hasher();
-    await Effect.runPromise(hasher.hash("same"));
-    await Effect.runPromise(hasher.hash("same"));
-    const [first, second] = kdf.mock.calls.map(([, salt]) => salt);
-    expect(first).not.toEqual(second);
-  });
+  it.effect("draws a fresh salt for every hash", () =>
+    Effect.gen(function* () {
+      const hasher = Argon2.Argon2.argon2Hasher();
+      yield* hasher.hash("same");
+      yield* hasher.hash("same");
+      const [first, second] = kdf.mock.calls.map(([, salt]) => salt);
+      expect(first).not.toEqual(second);
+    }),
+  );
 });

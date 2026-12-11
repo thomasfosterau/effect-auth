@@ -5,7 +5,8 @@
  * its addresses) for the user being deleted and for a bystander.
  */
 import { sha256Hex } from "./testing/Sha256.ts";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -610,181 +611,226 @@ const request = (method: string, path: string, sessionToken: string, body?: Sche
   });
 
 describe("every path that deletes a user deletes everything the account holds", () => {
-  it("AdminService.removeUser", async () => {
-    const { run, outbox } = await harness();
-    await run(
-      Effect.gen(function* () {
-        const { doomed, bystander, before } = yield* seedAccounts(outbox);
-        expect(before).toEqual(held);
-        const { admin } = yield* seedAdmin();
-        yield* (yield* AdminService).removeUser(admin, doomed.user.id);
-        expect(yield* inventory(doomed)).toEqual(nothing);
-        expect(yield* inventory(bystander)).toEqual(held);
-      }),
-    );
-  });
+  it.effect("AdminService.removeUser", () =>
+    Effect.gen(function* () {
+      const { run, outbox } = yield* Effect.promise(() => harness());
+      yield* Effect.promise(() =>
+        run(
+          Effect.gen(function* () {
+            const { doomed, bystander, before } = yield* seedAccounts(outbox);
+            expect(before).toEqual(held);
+            const { admin } = yield* seedAdmin();
+            yield* (yield* AdminService).removeUser(admin, doomed.user.id);
+            expect(yield* inventory(doomed)).toEqual(nothing);
+            expect(yield* inventory(bystander)).toEqual(held);
+          }),
+        ),
+      );
+    }),
+  );
 
-  it("HTTP DELETE /admin/users/:id", async () => {
-    const { run, handler, outbox } = await harness();
-    const { doomed, bystander, before, adminToken } = await run(
-      Effect.gen(function* () {
-        const seeded = yield* seedAccounts(outbox);
-        const { token } = yield* seedAdmin();
-        return { ...seeded, adminToken: token };
-      }),
-    );
-    expect(before).toEqual(held);
-    const response = await handler(request("DELETE", `/admin/users/${doomed.user.id}`, adminToken));
-    expect(response.status).toBe(204);
-    expect(await run(inventory(doomed))).toEqual(nothing);
-    expect(await run(inventory(bystander))).toEqual(held);
-  });
+  it.effect("HTTP DELETE /admin/users/:id", () =>
+    Effect.gen(function* () {
+      const { run, handler, outbox } = yield* Effect.promise(() => harness());
+      const { doomed, bystander, before, adminToken } = yield* Effect.promise(() =>
+        run(
+          Effect.gen(function* () {
+            const seeded = yield* seedAccounts(outbox);
+            const { token } = yield* seedAdmin();
+            return { ...seeded, adminToken: token };
+          }),
+        ),
+      );
+      expect(before).toEqual(held);
+      const response = yield* Effect.promise(() =>
+        handler(request("DELETE", `/admin/users/${doomed.user.id}`, adminToken)),
+      );
+      expect(response.status).toBe(204);
+      expect(yield* Effect.promise(() => run(inventory(doomed)))).toEqual(nothing);
+      expect(yield* Effect.promise(() => run(inventory(bystander)))).toEqual(held);
+    }),
+  );
 
-  it("AccountManagementService.confirmAccountDeletion", async () => {
-    const { run, outbox } = await harness();
-    await run(
-      Effect.gen(function* () {
-        const { doomed, bystander, before } = yield* seedAccounts(outbox);
-        expect(before).toEqual(held);
-        const accounts = yield* AccountManagementService;
-        const { token } = yield* accounts.requestAccountDeletion(doomed.user.id);
-        expect(yield* accounts.confirmAccountDeletion(token)).toEqual({
-          userId: doomed.user.id,
-        });
-        expect(yield* inventory(doomed)).toEqual(nothing);
-        expect(yield* inventory(bystander)).toEqual(held);
-        // The token was spent with the rest.
-        expect(Option.isNone(yield* (yield* AccountManagementStore).get(token))).toBe(true);
-      }),
-    );
-  });
+  it.effect("AccountManagementService.confirmAccountDeletion", () =>
+    Effect.gen(function* () {
+      const { run, outbox } = yield* Effect.promise(() => harness());
+      yield* Effect.promise(() =>
+        run(
+          Effect.gen(function* () {
+            const { doomed, bystander, before } = yield* seedAccounts(outbox);
+            expect(before).toEqual(held);
+            const accounts = yield* AccountManagementService;
+            const { token } = yield* accounts.requestAccountDeletion(doomed.user.id);
+            expect(yield* accounts.confirmAccountDeletion(token)).toEqual({
+              userId: doomed.user.id,
+            });
+            expect(yield* inventory(doomed)).toEqual(nothing);
+            expect(yield* inventory(bystander)).toEqual(held);
+            // The token was spent with the rest.
+            expect(Option.isNone(yield* (yield* AccountManagementStore).get(token))).toBe(true);
+          }),
+        ),
+      );
+    }),
+  );
 
-  it("HTTP POST /account-deletions, then POST /account-deletions/redemptions", async () => {
-    const { run, handler, outbox } = await harness();
-    const { doomed, bystander, before } = await run(seedAccounts(outbox));
-    expect(before).toEqual(held);
-    const requested = await handler(
-      request("POST", "/account-deletions", doomed.sessionToken, {
-        data: { type: "account-deletions" },
-      }),
-    );
-    expect(requested.status).toBe(202);
-    const redeemed = await handler(
-      request("POST", "/account-deletions/redemptions", doomed.sessionToken, {
-        data: {
-          type: "account-deletion-redemptions",
-          attributes: { token: sent(outbox.deletions, doomed.user.id) },
-        },
-      }),
-    );
-    expect(redeemed.status).toBe(204);
-    expect(await run(inventory(doomed))).toEqual(nothing);
-    expect(await run(inventory(bystander))).toEqual(held);
-  });
+  it.effect("HTTP POST /account-deletions, then POST /account-deletions/redemptions", () =>
+    Effect.gen(function* () {
+      const { run, handler, outbox } = yield* Effect.promise(() => harness());
+      const { doomed, bystander, before } = yield* Effect.promise(() => run(seedAccounts(outbox)));
+      expect(before).toEqual(held);
+      const requested = yield* Effect.promise(() =>
+        handler(
+          request("POST", "/account-deletions", doomed.sessionToken, {
+            data: { type: "account-deletions" },
+          }),
+        ),
+      );
+      expect(requested.status).toBe(202);
+      const redeemed = yield* Effect.promise(() =>
+        handler(
+          request("POST", "/account-deletions/redemptions", doomed.sessionToken, {
+            data: {
+              type: "account-deletion-redemptions",
+              attributes: { token: sent(outbox.deletions, doomed.user.id) },
+            },
+          }),
+        ),
+      );
+      expect(redeemed.status).toBe(204);
+      expect(yield* Effect.promise(() => run(inventory(doomed)))).toEqual(nothing);
+      expect(yield* Effect.promise(() => run(inventory(bystander)))).toEqual(held);
+    }),
+  );
 
-  it("AnonymousService.linkAccount deletes the anonymous user and what it holds", async () => {
-    const { run, outbox } = await harness();
-    await run(
-      Effect.gen(function* () {
-        const { bystander } = yield* seedAccounts(outbox);
-        const anonymous = yield* AnonymousService;
-        const { user } = yield* anonymous.signInAnonymous();
-        const guest = yield* seed(user, "guest@example.com", outbox);
-        yield* anonymous.linkAccount(user, bystander.user);
-        expect(yield* inventory(guest)).toEqual(nothing);
-        expect(yield* inventory(bystander)).toEqual(held);
-      }),
-    );
-  });
+  it.effect("AnonymousService.linkAccount deletes the anonymous user and what it holds", () =>
+    Effect.gen(function* () {
+      const { run, outbox } = yield* Effect.promise(() => harness());
+      yield* Effect.promise(() =>
+        run(
+          Effect.gen(function* () {
+            const { bystander } = yield* seedAccounts(outbox);
+            const anonymous = yield* AnonymousService;
+            const { user } = yield* anonymous.signInAnonymous();
+            const guest = yield* seed(user, "guest@example.com", outbox);
+            yield* anonymous.linkAccount(user, bystander.user);
+            expect(yield* inventory(guest)).toEqual(nothing);
+            expect(yield* inventory(bystander)).toEqual(held);
+          }),
+        ),
+      );
+    }),
+  );
 
-  it("UserService.deleteUser, through AccountDeletion", async () => {
-    const { run, outbox } = await harness();
-    await run(
-      Effect.gen(function* () {
-        const { doomed, bystander, before } = yield* seedAccounts(outbox);
-        expect(before).toEqual(held);
-        yield* (yield* UserService).deleteUser(doomed.user.id);
-        expect(yield* inventory(doomed)).toEqual(nothing);
-        expect(yield* inventory(bystander)).toEqual(held);
-      }),
-    );
-  });
+  it.effect("UserService.deleteUser, through AccountDeletion", () =>
+    Effect.gen(function* () {
+      const { run, outbox } = yield* Effect.promise(() => harness());
+      yield* Effect.promise(() =>
+        run(
+          Effect.gen(function* () {
+            const { doomed, bystander, before } = yield* seedAccounts(outbox);
+            expect(before).toEqual(held);
+            yield* (yield* UserService).deleteUser(doomed.user.id);
+            expect(yield* inventory(doomed)).toEqual(nothing);
+            expect(yield* inventory(bystander)).toEqual(held);
+          }),
+        ),
+      );
+    }),
+  );
 
-  it("AccountDeletion.deleteUser", async () => {
-    const { run, outbox } = await harness();
-    await run(
-      Effect.gen(function* () {
-        const { doomed, bystander, before } = yield* seedAccounts(outbox);
-        expect(before).toEqual(held);
-        yield* (yield* AccountDeletion).deleteUser(doomed.user.id);
-        expect(yield* inventory(doomed)).toEqual(nothing);
-        expect(yield* inventory(bystander)).toEqual(held);
-      }),
-    );
-  });
+  it.effect("AccountDeletion.deleteUser", () =>
+    Effect.gen(function* () {
+      const { run, outbox } = yield* Effect.promise(() => harness());
+      yield* Effect.promise(() =>
+        run(
+          Effect.gen(function* () {
+            const { doomed, bystander, before } = yield* seedAccounts(outbox);
+            expect(before).toEqual(held);
+            yield* (yield* AccountDeletion).deleteUser(doomed.user.id);
+            expect(yield* inventory(doomed)).toEqual(nothing);
+            expect(yield* inventory(bystander)).toEqual(held);
+          }),
+        ),
+      );
+    }),
+  );
 
-  it("the user row goes last: a failing delete leaves the user, and a retry finishes", async () => {
-    let failDelete = true;
-    const { run, outbox } = await harness(() => failDelete);
-    await run(
-      Effect.gen(function* () {
-        const { doomed, before } = yield* seedAccounts(outbox);
-        expect(before).toEqual(held);
-        const { admin } = yield* seedAdmin();
-        const removal = (yield* AdminService).removeUser(admin, doomed.user.id);
-        const failure = yield* Effect.flip(removal);
-        expect(failure.message).toBe("user delete failed");
-        // Everything but the row is gone; no row names a missing user.
-        expect(yield* inventory(doomed)).toEqual({ ...nothing, user: 1 });
-        failDelete = false;
-        yield* removal;
-        expect(yield* inventory(doomed)).toEqual(nothing);
-      }),
-    );
-  });
+  it.effect("the user row goes last: a failing delete leaves the user, and a retry finishes", () =>
+    Effect.gen(function* () {
+      let failDelete = true;
+      const { run, outbox } = yield* Effect.promise(() => harness(() => failDelete));
+      yield* Effect.promise(() =>
+        run(
+          Effect.gen(function* () {
+            const { doomed, before } = yield* seedAccounts(outbox);
+            expect(before).toEqual(held);
+            const { admin } = yield* seedAdmin();
+            const removal = (yield* AdminService).removeUser(admin, doomed.user.id);
+            const failure = yield* Effect.flip(removal);
+            expect(failure.message).toBe("user delete failed");
+            // Everything but the row is gone; no row names a missing user.
+            expect(yield* inventory(doomed)).toEqual({ ...nothing, user: 1 });
+            failDelete = false;
+            yield* removal;
+            expect(yield* inventory(doomed)).toEqual(nothing);
+          }),
+        ),
+      );
+    }),
+  );
 });
 
 describe("a deleted user's address can be claimed again, and nothing sent before reaches the new account", () => {
-  it("the email signs up again; the old reset, verification, magic link and code all fail", async () => {
-    const { run, outbox } = await harness();
-    await run(
+  it.effect(
+    "the email signs up again; the old reset, verification, magic link and code all fail",
+    () =>
       Effect.gen(function* () {
-        const { doomed } = yield* seedAccounts(outbox);
-        const { admin } = yield* seedAdmin();
-        yield* (yield* AdminService).removeUser(admin, doomed.user.id);
+        const { run, outbox } = yield* Effect.promise(() => harness());
+        yield* Effect.promise(() =>
+          run(
+            Effect.gen(function* () {
+              const { doomed } = yield* seedAccounts(outbox);
+              const { admin } = yield* seedAdmin();
+              yield* (yield* AdminService).removeUser(admin, doomed.user.id);
 
-        // A new account claims the address.
-        const signedUp = yield* (yield* EmailPasswordService).signUp({
-          email: doomed.email,
-          password: "a new and different passphrase",
-        });
-        expect(signedUp.user.id).not.toBe(doomed.user.id);
-        const holder = yield* lookupIdentifier(yield* IdentifierStore, "email", doomed.email);
-        expect(Option.getOrUndefined(holder)?.userId).toBe(signedUp.user.id);
+              // A new account claims the address.
+              const signedUp = yield* (yield* EmailPasswordService).signUp({
+                email: doomed.email,
+                password: "a new and different passphrase",
+              });
+              expect(signedUp.user.id).not.toBe(doomed.user.id);
+              const holder = yield* lookupIdentifier(yield* IdentifierStore, "email", doomed.email);
+              expect(Option.getOrUndefined(holder)?.userId).toBe(signedUp.user.id);
 
-        // Nothing sent to the old account works, for it or for the new one.
-        const reset = yield* Effect.flip(
-          (yield* PasswordResetService).resetPassword(doomed.resetToken, "taken over at last"),
-        );
-        expect(reset._tag).toBe("PasswordResetError");
-        const verified = yield* Effect.flip(
-          (yield* EmailVerificationService).verifyToken(doomed.verificationToken),
-        );
-        expect(verified._tag).toBe("EmailVerificationError");
-        const link = yield* Effect.flip((yield* MagicLinkService).verify(doomed.magicLink));
-        expect(link._tag).toBe("MagicLinkError");
-        const code = yield* Effect.flip(
-          (yield* EmailOtpService).signIn(doomed.email, doomed.emailOtp),
-        );
-        expect(code._tag).toBe("EmailOtpError");
+              // Nothing sent to the old account works, for it or for the new one.
+              const reset = yield* Effect.flip(
+                (yield* PasswordResetService).resetPassword(
+                  doomed.resetToken,
+                  "taken over at last",
+                ),
+              );
+              expect(reset._tag).toBe("PasswordResetError");
+              const verified = yield* Effect.flip(
+                (yield* EmailVerificationService).verifyToken(doomed.verificationToken),
+              );
+              expect(verified._tag).toBe("EmailVerificationError");
+              const link = yield* Effect.flip((yield* MagicLinkService).verify(doomed.magicLink));
+              expect(link._tag).toBe("MagicLinkError");
+              const code = yield* Effect.flip(
+                (yield* EmailOtpService).signIn(doomed.email, doomed.emailOtp),
+              );
+              expect(code._tag).toBe("EmailOtpError");
 
-        // No session was minted for the new account by any of them.
-        expect(yield* (yield* SessionStore).listByUserId(signedUp.user.id)).toHaveLength(
-          signedUp.session === undefined ? 0 : 1,
+              // No session was minted for the new account by any of them.
+              expect(yield* (yield* SessionStore).listByUserId(signedUp.user.id)).toHaveLength(
+                signedUp.session === undefined ? 0 : 1,
+              );
+            }),
+          ),
         );
       }),
-    );
-  });
+  );
 });
 
 const expectLastOwner = (error: { readonly _tag: string }, acme: string) => {
@@ -867,100 +913,126 @@ describe("the last owner of an organization that has other members is not delete
     );
   });
 
-  it("AnonymousService.linkAccount refuses before its callback, and keeps the guest", async () => {
-    const { run, outbox } = await harness();
-    await run(
-      Effect.gen(function* () {
-        const { bystander } = yield* seedAccounts(outbox);
-        const anonymous = yield* AnonymousService;
-        const { user } = yield* anonymous.signInAnonymous();
-        const guest = yield* seed(user, "guest@example.com", outbox);
-        const acme = yield* createOrganization("Acme");
-        yield* addMember(acme, user.id, "owner");
-        yield* addMember(acme, bystander.user.id, "member");
-        const before = yield* inventory(guest);
-        expectLastOwner(yield* Effect.flip(anonymous.linkAccount(user, bystander.user)), acme);
-        expect(yield* inventory(guest)).toEqual(before);
-      }),
-    );
-  });
+  it.effect("AnonymousService.linkAccount refuses before its callback, and keeps the guest", () =>
+    Effect.gen(function* () {
+      const { run, outbox } = yield* Effect.promise(() => harness());
+      yield* Effect.promise(() =>
+        run(
+          Effect.gen(function* () {
+            const { bystander } = yield* seedAccounts(outbox);
+            const anonymous = yield* AnonymousService;
+            const { user } = yield* anonymous.signInAnonymous();
+            const guest = yield* seed(user, "guest@example.com", outbox);
+            const acme = yield* createOrganization("Acme");
+            yield* addMember(acme, user.id, "owner");
+            yield* addMember(acme, bystander.user.id, "member");
+            const before = yield* inventory(guest);
+            expectLastOwner(yield* Effect.flip(anonymous.linkAccount(user, bystander.user)), acme);
+            expect(yield* inventory(guest)).toEqual(before);
+          }),
+        ),
+      );
+    }),
+  );
 
-  it("HTTP DELETE /admin/users/:id answers 409", async () => {
-    const { run, handler, outbox } = await harness();
-    const { seeded, adminToken } = await run(
-      Effect.gen(function* () {
-        const shared = yield* seedSharedOrganization(outbox);
-        const { token } = yield* seedAdmin();
-        return { seeded: shared, adminToken: token };
-      }),
-    );
-    const response = await handler(
-      request("DELETE", `/admin/users/${seeded.doomed.user.id}`, adminToken),
-    );
-    expect(response.status).toBe(409);
-    expect(await response.text()).toContain("Acme");
-    await run(untouched(seeded));
-  });
+  it.effect("HTTP DELETE /admin/users/:id answers 409", () =>
+    Effect.gen(function* () {
+      const { run, handler, outbox } = yield* Effect.promise(() => harness());
+      const { seeded, adminToken } = yield* Effect.promise(() =>
+        run(
+          Effect.gen(function* () {
+            const shared = yield* seedSharedOrganization(outbox);
+            const { token } = yield* seedAdmin();
+            return { seeded: shared, adminToken: token };
+          }),
+        ),
+      );
+      const response = yield* Effect.promise(() =>
+        handler(request("DELETE", `/admin/users/${seeded.doomed.user.id}`, adminToken)),
+      );
+      expect(response.status).toBe(409);
+      expect(yield* Effect.promise(() => response.text())).toContain("Acme");
+      yield* Effect.promise(() => run(untouched(seeded)));
+    }),
+  );
 
-  it("HTTP POST /account-deletions/redemptions answers 409", async () => {
-    const { run, handler, outbox } = await harness();
-    const seeded = await run(seedSharedOrganization(outbox));
-    await handler(
-      request("POST", "/account-deletions", seeded.doomed.sessionToken, {
-        data: { type: "account-deletions" },
-      }),
-    );
-    const redeemed = await handler(
-      request("POST", "/account-deletions/redemptions", seeded.doomed.sessionToken, {
-        data: {
-          type: "account-deletion-redemptions",
-          attributes: { token: sent(outbox.deletions, seeded.doomed.user.id) },
-        },
-      }),
-    );
-    expect(redeemed.status).toBe(409);
-    await run(untouched(seeded));
-  });
+  it.effect("HTTP POST /account-deletions/redemptions answers 409", () =>
+    Effect.gen(function* () {
+      const { run, handler, outbox } = yield* Effect.promise(() => harness());
+      const seeded = yield* Effect.promise(() => run(seedSharedOrganization(outbox)));
+      yield* Effect.promise(() =>
+        handler(
+          request("POST", "/account-deletions", seeded.doomed.sessionToken, {
+            data: { type: "account-deletions" },
+          }),
+        ),
+      );
+      const redeemed = yield* Effect.promise(() =>
+        handler(
+          request("POST", "/account-deletions/redemptions", seeded.doomed.sessionToken, {
+            data: {
+              type: "account-deletion-redemptions",
+              attributes: { token: sent(outbox.deletions, seeded.doomed.user.id) },
+            },
+          }),
+        ),
+      );
+      expect(redeemed.status).toBe(409);
+      yield* Effect.promise(() => run(untouched(seeded)));
+    }),
+  );
 
-  it("another active owner lets the user go, and the organization keeps its members", async () => {
-    const { run, outbox } = await harness();
-    await run(
-      Effect.gen(function* () {
-        const seeded = yield* seedSharedOrganization(outbox);
-        yield* addMember(seeded.acme, globalThis.crypto.randomUUID(), "owner");
-        yield* (yield* AccountDeletion).deleteUser(seeded.doomed.user.id);
-        expect(yield* inventory(seeded.doomed)).toEqual(nothing);
-        const left = yield* (yield* OrganizationStore).listMembersByOrganization(seeded.acme);
-        expect(left.map((m) => m.role).toSorted()).toEqual(["member", "owner"]);
-      }),
-    );
-  });
+  it.effect("another active owner lets the user go, and the organization keeps its members", () =>
+    Effect.gen(function* () {
+      const { run, outbox } = yield* Effect.promise(() => harness());
+      yield* Effect.promise(() =>
+        run(
+          Effect.gen(function* () {
+            const seeded = yield* seedSharedOrganization(outbox);
+            yield* addMember(seeded.acme, globalThis.crypto.randomUUID(), "owner");
+            yield* (yield* AccountDeletion).deleteUser(seeded.doomed.user.id);
+            expect(yield* inventory(seeded.doomed)).toEqual(nothing);
+            const left = yield* (yield* OrganizationStore).listMembersByOrganization(seeded.acme);
+            expect(left.map((m) => m.role).toSorted()).toEqual(["member", "owner"]);
+          }),
+        ),
+      );
+    }),
+  );
 
-  it("a deactivated owner does not count as another owner", async () => {
-    const { run, outbox } = await harness();
-    await run(
-      Effect.gen(function* () {
-        const seeded = yield* seedSharedOrganization(outbox);
-        yield* addMember(seeded.acme, globalThis.crypto.randomUUID(), "owner", "inactive");
-        expectLastOwner(
-          yield* Effect.flip((yield* AccountDeletion).deleteUser(seeded.doomed.user.id)),
-          seeded.acme,
-        );
-      }),
-    );
-  });
+  it.effect("a deactivated owner does not count as another owner", () =>
+    Effect.gen(function* () {
+      const { run, outbox } = yield* Effect.promise(() => harness());
+      yield* Effect.promise(() =>
+        run(
+          Effect.gen(function* () {
+            const seeded = yield* seedSharedOrganization(outbox);
+            yield* addMember(seeded.acme, globalThis.crypto.randomUUID(), "owner", "inactive");
+            expectLastOwner(
+              yield* Effect.flip((yield* AccountDeletion).deleteUser(seeded.doomed.user.id)),
+              seeded.acme,
+            );
+          }),
+        ),
+      );
+    }),
+  );
 
-  it("a deactivated owner's own membership does not hold the deletion back", async () => {
-    const { run, outbox } = await harness();
-    await run(
-      Effect.gen(function* () {
-        const { doomed, bystander } = yield* seedAccounts(outbox);
-        const acme = yield* createOrganization("Acme");
-        yield* addMember(acme, doomed.user.id, "owner", "inactive");
-        yield* addMember(acme, bystander.user.id, "member");
-        yield* (yield* AccountDeletion).deleteUser(doomed.user.id);
-        expect(yield* inventory(doomed)).toEqual(nothing);
-      }),
-    );
-  });
+  it.effect("a deactivated owner's own membership does not hold the deletion back", () =>
+    Effect.gen(function* () {
+      const { run, outbox } = yield* Effect.promise(() => harness());
+      yield* Effect.promise(() =>
+        run(
+          Effect.gen(function* () {
+            const { doomed, bystander } = yield* seedAccounts(outbox);
+            const acme = yield* createOrganization("Acme");
+            yield* addMember(acme, doomed.user.id, "owner", "inactive");
+            yield* addMember(acme, bystander.user.id, "member");
+            yield* (yield* AccountDeletion).deleteUser(doomed.user.id);
+            expect(yield* inventory(doomed)).toEqual(nothing);
+          }),
+        ),
+      );
+    }),
+  );
 });

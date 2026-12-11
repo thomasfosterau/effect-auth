@@ -1,4 +1,5 @@
-import { assert, describe, expect, it } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -35,36 +36,42 @@ const impersonation = sessionWith({
 const outcome = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(Effect.result(effect));
 
 describe("Impersonation.guardCurrentSession", () => {
-  it("passes with no session in context", async () => {
-    expect(Result.isSuccess(await outcome(Impersonation.guardCurrentSession))).toBe(true);
-    const anonymous = Impersonation.guardCurrentSession.pipe(
-      Effect.provide(SessionContext.anonymousLayer),
-    );
-    expect(Result.isSuccess(await outcome(anonymous))).toBe(true);
-  });
+  it.effect("passes with no session in context", () =>
+    Effect.gen(function* () {
+      expect(
+        Result.isSuccess(yield* Effect.promise(() => outcome(Impersonation.guardCurrentSession))),
+      ).toBe(true);
+      const anonymous = Impersonation.guardCurrentSession.pipe(
+        Effect.provide(SessionContext.anonymousLayer),
+      );
+      expect(Result.isSuccess(yield* Effect.promise(() => outcome(anonymous)))).toBe(true);
+    }),
+  );
 
-  it("refuses an impersonation in CurrentSession or MaybeCurrentSession", async () => {
-    const cases = [
-      Impersonation.guardCurrentSession.pipe(
-        Effect.provide(Layer.succeed(CurrentSession, impersonation)),
-      ),
-      Impersonation.guardCurrentSession.pipe(
-        Effect.provide(
-          Layer.succeed(MaybeCurrentSession, Option.some({ session: impersonation, user })),
+  it.effect("refuses an impersonation in CurrentSession or MaybeCurrentSession", () =>
+    Effect.gen(function* () {
+      const cases = [
+        Impersonation.guardCurrentSession.pipe(
+          Effect.provide(Layer.succeed(CurrentSession, impersonation)),
         ),
-      ),
-    ];
-    const results = await Promise.all(cases.map(outcome));
-    Arr.forEach(results, (result) => {
-      assert(Result.isFailure(result));
-      expect(result.failure._tag).toBe("ImpersonationForbiddenError");
-      expect(result.failure.code).toBe("IMPERSONATION_FORBIDDEN");
-    });
-    const allowed = Impersonation.guardCurrentSession.pipe(
-      Effect.provide(Layer.succeed(CurrentSession, plain)),
-    );
-    expect(Result.isSuccess(await outcome(allowed))).toBe(true);
-  });
+        Impersonation.guardCurrentSession.pipe(
+          Effect.provide(
+            Layer.succeed(MaybeCurrentSession, Option.some({ session: impersonation, user })),
+          ),
+        ),
+      ];
+      const results = yield* Effect.promise(() => Promise.all(cases.map(outcome)));
+      Arr.forEach(results, (result) => {
+        assert(Result.isFailure(result));
+        expect(result.failure._tag).toBe("ImpersonationForbiddenError");
+        expect(result.failure.code).toBe("IMPERSONATION_FORBIDDEN");
+      });
+      const allowed = Impersonation.guardCurrentSession.pipe(
+        Effect.provide(Layer.succeed(CurrentSession, plain)),
+      );
+      expect(Result.isSuccess(yield* Effect.promise(() => outcome(allowed)))).toBe(true);
+    }),
+  );
 });
 
 const runApiKeyWrites = (session: Types.Session) =>
@@ -84,23 +91,27 @@ const runApiKeyWrites = (session: Types.Session) =>
   }).pipe(Effect.provide(apiKeyServiceLayer({ users: [user] })), Effect.runPromise);
 
 describe("a guarded service under an impersonation session", () => {
-  it("refuses API key creation, changes and deletion", async () => {
-    const results = await runApiKeyWrites(impersonation);
-    const failures: ReadonlyArray<Result.Result<unknown, { readonly _tag: string }>> = [
-      results.create,
-      results.update,
-      results.remove,
-    ];
-    Arr.forEach(failures, (result) => {
-      assert(Result.isFailure(result));
-      expect(result.failure._tag).toBe("ImpersonationForbiddenError");
-    });
-  });
+  it.effect("refuses API key creation, changes and deletion", () =>
+    Effect.gen(function* () {
+      const results = yield* Effect.promise(() => runApiKeyWrites(impersonation));
+      const failures: ReadonlyArray<Result.Result<unknown, { readonly _tag: string }>> = [
+        results.create,
+        results.update,
+        results.remove,
+      ];
+      Arr.forEach(failures, (result) => {
+        assert(Result.isFailure(result));
+        expect(result.failure._tag).toBe("ImpersonationForbiddenError");
+      });
+    }),
+  );
 
-  it("allows them from the user's own session", async () => {
-    const results = await runApiKeyWrites(plain);
-    expect(
-      Arr.map([results.create, results.update, results.remove], (result) => result._tag),
-    ).toEqual(["Success", "Success", "Success"]);
-  });
+  it.effect("allows them from the user's own session", () =>
+    Effect.gen(function* () {
+      const results = yield* Effect.promise(() => runApiKeyWrites(plain));
+      expect(
+        Arr.map([results.create, results.update, results.remove], (result) => result._tag),
+      ).toEqual(["Success", "Success", "Success"]);
+    }),
+  );
 });

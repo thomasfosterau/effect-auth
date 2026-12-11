@@ -1,4 +1,5 @@
-import { describe, it, expect } from "vite-plus/test";
+import { describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -77,41 +78,43 @@ const proofOf = (session: Types.Session, credentialClass?: "machine") =>
   );
 
 describe("SessionContext.authenticatedLayer", () => {
-  it("runs gated code in a runtime that never saw an HTTP request", async () => {
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("runs gated code in a runtime that never saw an HTTP request", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.gen(function* () {
         const session = yield* CurrentSession;
         const user = yield* CurrentUser;
         const maybe = yield* MaybeCurrentSession;
         return { sessionId: session.id, userId: user.id, maybe };
-      }).pipe(Effect.provide(SessionContext.authenticatedLayer(resolved))),
-    );
+      }).pipe(Effect.provide(SessionContext.authenticatedLayer(resolved)));
 
-    expect(result.sessionId).toBe("session-1");
-    expect(result.userId).toBe(USER_ID);
-    expect(result.maybe).toStrictEqual(Option.some(resolved));
-  });
+      expect(result.sessionId).toBe("session-1");
+      expect(result.userId).toBe(USER_ID);
+      expect(result.maybe).toStrictEqual(Option.some(resolved));
+    }),
+  );
 
-  it('derives CurrentPrincipal as User::"<user.id>"', async () => {
-    const principal = await Effect.runPromise(
-      CurrentPrincipal.pipe(Effect.provide(SessionContext.authenticatedLayer(resolved))),
-    );
-    expect(principal).toStrictEqual(Entity.ref("User", USER_ID));
-  });
+  it.effect('derives CurrentPrincipal as User::"<user.id>"', () =>
+    Effect.gen(function* () {
+      const principal = yield* CurrentPrincipal.pipe(
+        Effect.provide(SessionContext.authenticatedLayer(resolved)),
+      );
+      expect(principal).toStrictEqual(Entity.ref("User", USER_ID));
+    }),
+  );
 
-  it("the derived principal drives an end-to-end Authorizer.check", async () => {
-    const authorizerLayer = Authorizer.layer({
-      policies: [
-        Policy.permit({
-          id: "self-read",
-          action: Policy.eq(Entity.ref("Action", "profile:read")),
-          resource: Policy.eq(Entity.ref("User", USER_ID)),
-        }),
-      ],
-    });
+  it.effect("the derived principal drives an end-to-end Authorizer.check", () =>
+    Effect.gen(function* () {
+      const authorizerLayer = Authorizer.layer({
+        policies: [
+          Policy.permit({
+            id: "self-read",
+            action: Policy.eq(Entity.ref("Action", "profile:read")),
+            resource: Policy.eq(Entity.ref("User", USER_ID)),
+          }),
+        ],
+      });
 
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
+      const result = yield* Effect.gen(function* () {
         const authorizer = yield* Authorizer;
         return {
           allowed: yield* authorizer.check({
@@ -127,31 +130,33 @@ describe("SessionContext.authenticatedLayer", () => {
         Effect.provide(
           Layer.mergeAll(authorizerLayer, SessionContext.authenticatedLayer(resolved)),
         ),
-      ),
-    );
+      );
 
-    expect(result.allowed).toBe(true);
-    expect(result.denied).toBe(false);
-  });
+      expect(result.allowed).toBe(true);
+      expect(result.denied).toBe(false);
+    }),
+  );
 
-  it("provides CurrentCredential, defaulting to interactive", async () => {
-    const credential = await Effect.runPromise(
-      CurrentCredential.pipe(Effect.provide(SessionContext.authenticatedLayer(resolved))),
-    );
-    expect(credential).toBe("interactive");
-  });
+  it.effect("provides CurrentCredential, defaulting to interactive", () =>
+    Effect.gen(function* () {
+      const credential = yield* CurrentCredential.pipe(
+        Effect.provide(SessionContext.authenticatedLayer(resolved)),
+      );
+      expect(credential).toBe("interactive");
+    }),
+  );
 
-  it("a machine caller's credential class is carried, not assumed", async () => {
-    // The middleware derives this from the Authorization header; an app edge
-    // that provides the context by hand has to be able to say the same thing,
-    // or an API key silently reads as an interactive session.
-    const credential = await Effect.runPromise(
-      CurrentCredential.pipe(
+  it.effect("a machine caller's credential class is carried, not assumed", () =>
+    Effect.gen(function* () {
+      // The middleware derives this from the Authorization header; an app edge
+      // that provides the context by hand has to be able to say the same thing,
+      // or an API key silently reads as an interactive session.
+      const credential = yield* CurrentCredential.pipe(
         Effect.provide(SessionContext.authenticatedLayer(resolved, { credentialClass: "machine" })),
-      ),
-    );
-    expect(credential).toBe("machine");
-  });
+      );
+      expect(credential).toBe("machine");
+    }),
+  );
 
   it("provides the session's last proof only when it is the holder's own", async () => {
     const proved = {
@@ -172,12 +177,14 @@ describe("SessionContext.authenticatedLayer", () => {
     ).toBe(true);
   });
 
-  it("the read-path effect sees the resolved user", async () => {
-    const allowed = await Effect.runPromise(
-      canViewDeleted.pipe(Effect.provide(SessionContext.authenticatedLayer(resolved))),
-    );
-    expect(allowed).toBe(true);
-  });
+  it.effect("the read-path effect sees the resolved user", () =>
+    Effect.gen(function* () {
+      const allowed = yield* canViewDeleted.pipe(
+        Effect.provide(SessionContext.authenticatedLayer(resolved)),
+      );
+      expect(allowed).toBe(true);
+    }),
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -185,45 +192,55 @@ describe("SessionContext.authenticatedLayer", () => {
 // ---------------------------------------------------------------------------
 
 describe("SessionContext.anonymousLayer", () => {
-  it("the same read-path effect answers false instead of failing", async () => {
-    const exit = await Effect.runPromiseExit(
-      canViewDeleted.pipe(Effect.provide(SessionContext.anonymousLayer)),
-    );
-    expect(exit).toStrictEqual(Exit.succeed(false));
-  });
+  it.effect("the same read-path effect answers false instead of failing", () =>
+    Effect.gen(function* () {
+      const exit = yield* Effect.exit(
+        canViewDeleted.pipe(Effect.provide(SessionContext.anonymousLayer)),
+      );
+      expect(exit).toStrictEqual(Exit.succeed(false));
+    }),
+  );
 
-  it("currentUserOption is None and isAuthenticated is false", async () => {
-    const program = Effect.all([SessionContext.currentUserOption, SessionContext.isAuthenticated], {
-      concurrency: 1,
-    });
-    const [user, authenticated] = await Effect.runPromise(
-      program.pipe(Effect.provide(SessionContext.anonymousLayer)),
-    );
-    expect(user).toStrictEqual(Option.none());
-    expect(authenticated).toBe(false);
-  });
+  it.effect("currentUserOption is None and isAuthenticated is false", () =>
+    Effect.gen(function* () {
+      const program = Effect.all(
+        [SessionContext.currentUserOption, SessionContext.isAuthenticated],
+        {
+          concurrency: 1,
+        },
+      );
+      const [user, authenticated] = yield* program.pipe(
+        Effect.provide(SessionContext.anonymousLayer),
+      );
+      expect(user).toStrictEqual(Option.none());
+      expect(authenticated).toBe(false);
+    }),
+  );
 
-  it("requireCurrentUser turns the anonymous branch into NotAuthenticatedError", async () => {
-    const exit = await Effect.runPromiseExit(
-      requireCurrentUser.pipe(Effect.provide(SessionContext.anonymousLayer)),
-    );
-    expect(Exit.isFailure(exit)).toBe(true);
-    const error = await Effect.runPromise(
-      requireCurrentUser.pipe(Effect.provide(SessionContext.anonymousLayer), Effect.flip),
-    );
-    expect(error._tag).toBe("NotAuthenticatedError");
-    expect(error.code).toBe("NOT_AUTHENTICATED");
-  });
-
-  it("requireCurrentSession likewise", async () => {
-    const error = await Effect.runPromise(
-      SessionContext.requireCurrentSession.pipe(
+  it.effect("requireCurrentUser turns the anonymous branch into NotAuthenticatedError", () =>
+    Effect.gen(function* () {
+      const exit = yield* Effect.exit(
+        requireCurrentUser.pipe(Effect.provide(SessionContext.anonymousLayer)),
+      );
+      expect(Exit.isFailure(exit)).toBe(true);
+      const error = yield* requireCurrentUser.pipe(
         Effect.provide(SessionContext.anonymousLayer),
         Effect.flip,
-      ),
-    );
-    expect(error._tag).toBe("NotAuthenticatedError");
-  });
+      );
+      expect(error._tag).toBe("NotAuthenticatedError");
+      expect(error.code).toBe("NOT_AUTHENTICATED");
+    }),
+  );
+
+  it.effect("requireCurrentSession likewise", () =>
+    Effect.gen(function* () {
+      const error = yield* SessionContext.requireCurrentSession.pipe(
+        Effect.provide(SessionContext.anonymousLayer),
+        Effect.flip,
+      );
+      expect(error._tag).toBe("NotAuthenticatedError");
+    }),
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -253,27 +270,27 @@ describe("SessionContext.layer", () => {
 // ---------------------------------------------------------------------------
 
 describe("SessionContext.userLayer", () => {
-  it("provides CurrentUser and CurrentPrincipal without inventing a session", async () => {
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("provides CurrentUser and CurrentPrincipal without inventing a session", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.gen(function* () {
         const user = yield* CurrentUser;
         const principal = yield* CurrentPrincipal;
         return { user, principal };
-      }).pipe(Effect.provide(SessionContext.userLayer(testUser))),
-    );
+      }).pipe(Effect.provide(SessionContext.userLayer(testUser)));
 
-    expect(result.user.id).toBe(USER_ID);
-    expect(result.principal).toStrictEqual(Entity.ref("User", USER_ID));
-  });
+      expect(result.user.id).toBe(USER_ID);
+      expect(result.principal).toStrictEqual(Entity.ref("User", USER_ID));
+    }),
+  );
 });
 
 describe("SessionContext.userSessionLayer", () => {
-  it("is authenticatedLayer from the two halves an edge carries apart", async () => {
-    const result = await Effect.runPromise(
-      MaybeCurrentSession.pipe(
+  it.effect("is authenticatedLayer from the two halves an edge carries apart", () =>
+    Effect.gen(function* () {
+      const result = yield* MaybeCurrentSession.pipe(
         Effect.provide(SessionContext.userSessionLayer(testSession, testUser)),
-      ),
-    );
-    expect(result).toStrictEqual(Option.some(resolved));
-  });
+      );
+      expect(result).toStrictEqual(Option.some(resolved));
+    }),
+  );
 });

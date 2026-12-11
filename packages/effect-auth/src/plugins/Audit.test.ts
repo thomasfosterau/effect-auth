@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Layer from "effect/Layer";
@@ -87,84 +88,100 @@ describe("AuditPlugin afterWrite", () => {
 });
 
 describe("AuditPlugin under the OWASP Logging Vocabulary", () => {
-  it("logs a failed sign-in as authn_login_fail with the user, the reason and the client address", async () => {
-    const records = await captureLogs(
+  it.effect(
+    "logs a failed sign-in as authn_login_fail with the user, the reason and the client address",
+    () =>
       Effect.gen(function* () {
-        const hooks = yield* Hooks;
-        yield* hooks.afterAuthenticationFailure({
-          method: "email-password",
-          identifier: { type: "email", value: "ada@example.com" },
-          userId: "u-1",
-          reason: "invalid-credentials",
-        });
-      }).pipe(Effect.provideService(ClientIP, { ip: Option.some("203.0.113.9") })),
-    );
-    expect(records).toEqual([
-      [
-        "authn_login_fail",
-        {
-          event: "authn_login_fail:u-1",
-          alias: "auth.signInFailed",
-          method: "email-password",
-          reason: "invalid-credentials",
-          userId: "u-1",
-          // The type, never the address.
-          identifierType: "email",
-          sourceIp: "203.0.113.9",
-        },
-      ],
-    ]);
-  });
-
-  it("logs a session evicted by the per-user cap as session_expired, naming its replacement", async () => {
-    const records = await captureLogs(
-      Effect.gen(function* () {
-        const hooks = yield* Hooks;
-        yield* hooks.afterSessionEvicted({
-          userId: "u-1",
-          sessionId: "old-digest",
-          replacedBy: "new-digest",
-          reason: "session-limit",
-        });
+        const records = yield* Effect.promise(() =>
+          captureLogs(
+            Effect.gen(function* () {
+              const hooks = yield* Hooks;
+              yield* hooks.afterAuthenticationFailure({
+                method: "email-password",
+                identifier: { type: "email", value: "ada@example.com" },
+                userId: "u-1",
+                reason: "invalid-credentials",
+              });
+            }).pipe(Effect.provideService(ClientIP, { ip: Option.some("203.0.113.9") })),
+          ),
+        );
+        expect(records).toEqual([
+          [
+            "authn_login_fail",
+            {
+              event: "authn_login_fail:u-1",
+              alias: "auth.signInFailed",
+              method: "email-password",
+              reason: "invalid-credentials",
+              userId: "u-1",
+              // The type, never the address.
+              identifierType: "email",
+              sourceIp: "203.0.113.9",
+            },
+          ],
+        ]);
       }),
-    );
-    expect(records).toEqual([
-      [
-        "session_expired",
-        expect.objectContaining({
-          event: "session_expired:u-1,session_limit",
-          alias: "auth.sessionEvicted",
-          sessionId: "old-digest",
-          replacedBy: "new-digest",
-        }),
-      ],
-    ]);
-  });
+  );
 
-  it("logs a lock as authn_login_lock and an unknown handle with no user", async () => {
-    const records = await captureLogs(
+  it.effect(
+    "logs a session evicted by the per-user cap as session_expired, naming its replacement",
+    () =>
       Effect.gen(function* () {
-        const hooks = yield* Hooks;
-        yield* hooks.afterAuthenticationFailure({
-          method: "username",
-          userId: "u-1",
-          reason: "locked",
-        });
-        yield* hooks.afterAuthenticationFailure({
-          method: "email-password",
-          identifier: { type: "email", value: "nobody@example.com" },
-          reason: "invalid-credentials",
-        });
+        const records = yield* Effect.promise(() =>
+          captureLogs(
+            Effect.gen(function* () {
+              const hooks = yield* Hooks;
+              yield* hooks.afterSessionEvicted({
+                userId: "u-1",
+                sessionId: "old-digest",
+                replacedBy: "new-digest",
+                reason: "session-limit",
+              });
+            }),
+          ),
+        );
+        expect(records).toEqual([
+          [
+            "session_expired",
+            expect.objectContaining({
+              event: "session_expired:u-1,session_limit",
+              alias: "auth.sessionEvicted",
+              sessionId: "old-digest",
+              replacedBy: "new-digest",
+            }),
+          ],
+        ]);
       }),
-    );
-    expect(records).toEqual([
-      ["authn_login_lock", expect.objectContaining({ event: "authn_login_lock:u-1,maxretries" })],
-      [
-        "authn_login_fail",
-        expect.objectContaining({ event: "authn_login_fail", identifierType: "email" }),
-      ],
-    ]);
-  });
+  );
+
+  it.effect("logs a lock as authn_login_lock and an unknown handle with no user", () =>
+    Effect.gen(function* () {
+      const records = yield* Effect.promise(() =>
+        captureLogs(
+          Effect.gen(function* () {
+            const hooks = yield* Hooks;
+            yield* hooks.afterAuthenticationFailure({
+              method: "username",
+              userId: "u-1",
+              reason: "locked",
+            });
+            yield* hooks.afterAuthenticationFailure({
+              method: "email-password",
+              identifier: { type: "email", value: "nobody@example.com" },
+              reason: "invalid-credentials",
+            });
+          }),
+        ),
+      );
+      expect(records).toEqual([
+        ["authn_login_lock", expect.objectContaining({ event: "authn_login_lock:u-1,maxretries" })],
+        [
+          "authn_login_fail",
+          expect.objectContaining({ event: "authn_login_fail", identifierType: "email" }),
+        ],
+      ]);
+    }),
+  );
 
   it("logs an authorization denial as authz_fail, and an allowed decision not at all", async () => {
     const records = await captureLogs(
@@ -220,7 +237,7 @@ const auditedWrite: WriteEvent = {
 
 /** `recordWrite` under `AuditLogPlugin` over `store`, logging nowhere. */
 const writeAudited = (store: typeof AuditLog.AuditStore.Service, strict: boolean) =>
-  Effect.runPromiseExit(
+  Effect.exit(
     recordWrite(auditedWrite).pipe(
       Effect.provide(
         Layer.mergeAll(
@@ -236,7 +253,7 @@ const writeAudited = (store: typeof AuditLog.AuditStore.Service, strict: boolean
 
 /** A default-deny check, its denial recorded through `auditAuthorizationDecisionTo`. */
 const decideAudited = (store: typeof AuditLog.AuditStore.Service, strict: boolean) =>
-  Effect.runPromiseExit(
+  Effect.exit(
     Authorizer.use((authorizer) =>
       authorizer.check({ action: "read", resource: Entity.ref("Doc", "d-1") }),
     ).pipe(
@@ -258,37 +275,45 @@ const decideAudited = (store: typeof AuditLog.AuditStore.Service, strict: boolea
   );
 
 describe("AuditLogPlugin", () => {
-  it("appends each event it logs to the chain, without the legacy alias", async () => {
-    const records: Array<AuditLog.AuditRecord> = [];
-    expect(Exit.isSuccess(await writeAudited(memoryAuditStore(records), false))).toBe(true);
-    expect(records).toMatchObject([
-      {
-        sequence: 1,
-        event: "auth.write",
-        level: "info",
-        fields: {
-          principal: 'User::"u-1"',
-          system: false,
-          action: "page:write",
-          resource: 'Page::"p-1"',
+  it.effect("appends each event it logs to the chain, without the legacy alias", () =>
+    Effect.gen(function* () {
+      const records: Array<AuditLog.AuditRecord> = [];
+      expect(Exit.isSuccess(yield* writeAudited(memoryAuditStore(records), false))).toBe(true);
+      expect(records).toMatchObject([
+        {
+          sequence: 1,
+          event: "auth.write",
+          level: "info",
+          fields: {
+            principal: 'User::"u-1"',
+            system: false,
+            action: "page:write",
+            resource: 'Page::"p-1"',
+          },
         },
-      },
-    ]);
-  });
+      ]);
+    }),
+  );
 
-  it("lets the operation through when the append fails, by default", async () => {
-    expect(Exit.isSuccess(await writeAudited(failingAuditStore, false))).toBe(true);
-  });
+  it.effect("lets the operation through when the append fails, by default", () =>
+    Effect.gen(function* () {
+      expect(Exit.isSuccess(yield* writeAudited(failingAuditStore, false))).toBe(true);
+    }),
+  );
 
-  it("fails the operation when the append fails, under strict", async () => {
-    expect(Exit.isFailure(await writeAudited(failingAuditStore, true))).toBe(true);
-  });
+  it.effect("fails the operation when the append fails, under strict", () =>
+    Effect.gen(function* () {
+      expect(Exit.isFailure(yield* writeAudited(failingAuditStore, true))).toBe(true);
+    }),
+  );
 
-  it("records authorization denials, and fails the check under strict", async () => {
-    const records: Array<AuditLog.AuditRecord> = [];
-    expect(await decideAudited(memoryAuditStore(records), false)).toEqual(Exit.succeed(false));
-    expect(records).toMatchObject([{ event: "authz_fail", level: "error" }]);
-    expect(await decideAudited(failingAuditStore, false)).toEqual(Exit.succeed(false));
-    expect(Exit.isFailure(await decideAudited(failingAuditStore, true))).toBe(true);
-  });
+  it.effect("records authorization denials, and fails the check under strict", () =>
+    Effect.gen(function* () {
+      const records: Array<AuditLog.AuditRecord> = [];
+      expect(yield* decideAudited(memoryAuditStore(records), false)).toEqual(Exit.succeed(false));
+      expect(records).toMatchObject([{ event: "authz_fail", level: "error" }]);
+      expect(yield* decideAudited(failingAuditStore, false)).toEqual(Exit.succeed(false));
+      expect(Exit.isFailure(yield* decideAudited(failingAuditStore, true))).toBe(true);
+    }),
+  );
 });

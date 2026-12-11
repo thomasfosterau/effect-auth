@@ -1,4 +1,5 @@
-import { assert, describe, it, expect, onTestFinished } from "vite-plus/test";
+import { assert, describe, expect, onTestFinished } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -162,11 +163,13 @@ const runGate = <Id extends string>(
 // ---------------------------------------------------------------------------
 
 describe("makeAuthorizationMiddleware – allow path", () => {
-  it("the resource owner is authorized and the handler runs unchanged", async () => {
-    const Guard = makeAuthorizationMiddleware("Guard", { action: readDoc, resource: doc1 });
-    const response = await Effect.runPromise(runGate(Guard, { principal: alice }));
-    expect(response.status).toBe(200);
-  });
+  it.effect("the resource owner is authorized and the handler runs unchanged", () =>
+    Effect.gen(function* () {
+      const Guard = makeAuthorizationMiddleware("Guard", { action: readDoc, resource: doc1 });
+      const response = yield* runGate(Guard, { principal: alice });
+      expect(response.status).toBe(200);
+    }),
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -174,40 +177,51 @@ describe("makeAuthorizationMiddleware – allow path", () => {
 // ---------------------------------------------------------------------------
 
 describe("makeAuthorizationMiddleware – deny path", () => {
-  it("a non-owner is refused with 403 Forbidden and a constant message (default-deny)", async () => {
-    const Guard = makeAuthorizationMiddleware("Guard", { action: readDoc, resource: doc1 });
-    const error = await Effect.runPromise(runGate(Guard, { principal: bob }).pipe(Effect.flip));
-    expect(error._tag).toBe("Forbidden");
-    expect(error.message).toBe("Not authorized");
-    expect(error.code).toBeUndefined();
-  });
+  it.effect("a non-owner is refused with 403 Forbidden and a constant message (default-deny)", () =>
+    Effect.gen(function* () {
+      const Guard = makeAuthorizationMiddleware("Guard", { action: readDoc, resource: doc1 });
+      const error = yield* runGate(Guard, { principal: bob }).pipe(Effect.flip);
+      expect(error._tag).toBe("Forbidden");
+      expect(error.message).toBe("Not authorized");
+      expect(error.code).toBeUndefined();
+    }),
+  );
 
-  it("the wire error carries only message/code — never the policy trace (determining/outcomes)", async () => {
-    const Guard = makeAuthorizationMiddleware("Guard", { action: readDoc, resource: doc1 });
-    const error = await Effect.runPromise(runGate(Guard, { principal: bob }).pipe(Effect.flip));
-    expect(error._tag).toBe("Forbidden");
-    expect(P.isString(error.message)).toBe(true);
-    expect(error).not.toHaveProperty("decision");
-    expect(error).not.toHaveProperty("determining");
-    expect(error).not.toHaveProperty("outcomes");
-  });
+  it.effect(
+    "the wire error carries only message/code — never the policy trace (determining/outcomes)",
+    () =>
+      Effect.gen(function* () {
+        const Guard = makeAuthorizationMiddleware("Guard", { action: readDoc, resource: doc1 });
+        const error = yield* runGate(Guard, { principal: bob }).pipe(Effect.flip);
+        expect(error._tag).toBe("Forbidden");
+        expect(P.isString(error.message)).toBe(true);
+        expect(error).not.toHaveProperty("decision");
+        expect(error).not.toHaveProperty("determining");
+        expect(error).not.toHaveProperty("outcomes");
+      }),
+  );
 
-  it("an explicit forbid answers exactly as a default deny, so the policy set stays private", async () => {
-    const forbidPolicy = Policy.forbid({
-      id: "no-doc1",
-      action: Policy.eq(Entity.ref("Action", readDoc)),
-    });
-    const layer = Authorizer.layer({ policies: [ownerPolicy, forbidPolicy] }).pipe(
-      Layer.provide(Layer.succeed(EntityResolver)(resolver)),
-    );
-    const Guard = makeAuthorizationMiddleware("Guard", { action: readDoc, resource: doc1 });
-    const error = await Effect.runPromise(
-      runGate(Guard, { principal: alice, overrideAuthorizerLayer: layer }).pipe(Effect.flip),
-    );
-    expect(error._tag).toBe("Forbidden");
-    expect(error.message).toBe("Not authorized");
-    expect(error.code).toBeUndefined();
-  });
+  it.effect(
+    "an explicit forbid answers exactly as a default deny, so the policy set stays private",
+    () =>
+      Effect.gen(function* () {
+        const forbidPolicy = Policy.forbid({
+          id: "no-doc1",
+          action: Policy.eq(Entity.ref("Action", readDoc)),
+        });
+        const layer = Authorizer.layer({ policies: [ownerPolicy, forbidPolicy] }).pipe(
+          Layer.provide(Layer.succeed(EntityResolver)(resolver)),
+        );
+        const Guard = makeAuthorizationMiddleware("Guard", { action: readDoc, resource: doc1 });
+        const error = yield* runGate(Guard, {
+          principal: alice,
+          overrideAuthorizerLayer: layer,
+        }).pipe(Effect.flip);
+        expect(error._tag).toBe("Forbidden");
+        expect(error.message).toBe("Not authorized");
+        expect(error.code).toBeUndefined();
+      }),
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -215,15 +229,19 @@ describe("makeAuthorizationMiddleware – deny path", () => {
 // ---------------------------------------------------------------------------
 
 describe("makeAuthorizationMiddleware – composition with AuthMiddleware", () => {
-  it("without CurrentPrincipal in context (not composed after AuthMiddleware), the gate fails rather than silently allowing", async () => {
-    const Guard = makeAuthorizationMiddleware("Guard", { action: readDoc, resource: doc1 });
-    // No principal resolved (e.g. a route that forgot `AuthMiddleware`): the
-    // stand-in's reads are defects, as reading an unprovided `CurrentPrincipal`
-    // is, and the request must not reach the handler.
-    const exit = await Effect.runPromiseExit(runGate(Guard));
-    assert(Exit.isFailure(exit), "the gate did not let the request through");
-    expect(Cause.hasDies(exit.cause)).toBe(true);
-  });
+  it.effect(
+    "without CurrentPrincipal in context (not composed after AuthMiddleware), the gate fails rather than silently allowing",
+    () =>
+      Effect.gen(function* () {
+        const Guard = makeAuthorizationMiddleware("Guard", { action: readDoc, resource: doc1 });
+        // No principal resolved (e.g. a route that forgot `AuthMiddleware`): the
+        // stand-in's reads are defects, as reading an unprovided `CurrentPrincipal`
+        // is, and the request must not reach the handler.
+        const exit = yield* Effect.exit(runGate(Guard));
+        assert(Exit.isFailure(exit), "the gate did not let the request through");
+        expect(Cause.hasDies(exit.cause)).toBe(true);
+      }),
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -240,50 +258,52 @@ describe("makeAuthorizationMiddleware – dynamic AuthorizeInput", () => {
     resource: Entity.ref("Document", request.headers["x-doc-id"] ?? "doc-1"),
   }));
 
-  it("sync function-of-request: the resource differs per request (allow)", async () => {
-    const response = await Effect.runPromise(
-      runGate(byHeader, {
+  it.effect("sync function-of-request: the resource differs per request (allow)", () =>
+    Effect.gen(function* () {
+      const response = yield* runGate(byHeader, {
         principal: alice,
         request: makeWebRequest({ "x-doc-id": "doc-1" }),
+      });
+      expect(response.status).toBe(200);
+    }),
+  );
+
+  it.effect(
+    "sync function-of-request: the resource differs per request (deny — alice does not own doc-2)",
+    () =>
+      Effect.gen(function* () {
+        const error = yield* runGate(byHeader, {
+          principal: alice,
+          request: makeWebRequest({ "x-doc-id": "doc-2" }),
+        }).pipe(Effect.flip);
+        expect(error._tag).toBe("Forbidden");
       }),
-    );
-    expect(response.status).toBe(200);
-  });
+  );
 
-  it("sync function-of-request: the resource differs per request (deny — alice does not own doc-2)", async () => {
-    const error = await Effect.runPromise(
-      runGate(byHeader, {
-        principal: alice,
-        request: makeWebRequest({ "x-doc-id": "doc-2" }),
-      }).pipe(Effect.flip),
-    );
-    expect(error._tag).toBe("Forbidden");
-  });
+  it.effect(
+    "effectful function-of-request (request) => Effect<AuthorizeInput>: allow and deny both resolve correctly",
+    () =>
+      Effect.gen(function* () {
+        const byHeaderEffectful = makeAuthorizationMiddleware("byHeaderEffectful", (request) =>
+          Effect.succeed({
+            action: readDoc,
+            resource: Entity.ref("Document", request.headers["x-doc-id"] ?? "doc-1"),
+          }),
+        );
 
-  it("effectful function-of-request (request) => Effect<AuthorizeInput>: allow and deny both resolve correctly", async () => {
-    const byHeaderEffectful = makeAuthorizationMiddleware("byHeaderEffectful", (request) =>
-      Effect.succeed({
-        action: readDoc,
-        resource: Entity.ref("Document", request.headers["x-doc-id"] ?? "doc-1"),
+        const allowedResponse = yield* runGate(byHeaderEffectful, {
+          principal: bob,
+          request: makeWebRequest({ "x-doc-id": "doc-2" }),
+        });
+        expect(allowedResponse.status).toBe(200);
+
+        const deniedError = yield* runGate(byHeaderEffectful, {
+          principal: bob,
+          request: makeWebRequest({ "x-doc-id": "doc-1" }),
+        }).pipe(Effect.flip);
+        expect(deniedError._tag).toBe("Forbidden");
       }),
-    );
-
-    const allowedResponse = await Effect.runPromise(
-      runGate(byHeaderEffectful, {
-        principal: bob,
-        request: makeWebRequest({ "x-doc-id": "doc-2" }),
-      }),
-    );
-    expect(allowedResponse.status).toBe(200);
-
-    const deniedError = await Effect.runPromise(
-      runGate(byHeaderEffectful, {
-        principal: bob,
-        request: makeWebRequest({ "x-doc-id": "doc-1" }),
-      }).pipe(Effect.flip),
-    );
-    expect(deniedError._tag).toBe("Forbidden");
-  });
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -291,16 +311,26 @@ describe("makeAuthorizationMiddleware – dynamic AuthorizeInput", () => {
 // ---------------------------------------------------------------------------
 
 describe("makeAuthorizationMiddleware – instance isolation", () => {
-  it("two instances guarding different resources are independent (no shared tag collision)", async () => {
-    const GuardDoc1 = makeAuthorizationMiddleware("GuardDoc1", { action: readDoc, resource: doc1 });
-    const GuardDoc2 = makeAuthorizationMiddleware("GuardDoc2", { action: readDoc, resource: doc2 });
+  it.effect(
+    "two instances guarding different resources are independent (no shared tag collision)",
+    () =>
+      Effect.gen(function* () {
+        const GuardDoc1 = makeAuthorizationMiddleware("GuardDoc1", {
+          action: readDoc,
+          resource: doc1,
+        });
+        const GuardDoc2 = makeAuthorizationMiddleware("GuardDoc2", {
+          action: readDoc,
+          resource: doc2,
+        });
 
-    const aliceOnDoc1 = await Effect.runPromiseExit(runGate(GuardDoc1, { principal: alice }));
-    const aliceOnDoc2 = await Effect.runPromiseExit(runGate(GuardDoc2, { principal: alice }));
+        const aliceOnDoc1 = yield* Effect.exit(runGate(GuardDoc1, { principal: alice }));
+        const aliceOnDoc2 = yield* Effect.exit(runGate(GuardDoc2, { principal: alice }));
 
-    expect(Exit.isSuccess(aliceOnDoc1)).toBe(true);
-    expect(Exit.isFailure(aliceOnDoc2)).toBe(true);
-  });
+        expect(Exit.isSuccess(aliceOnDoc1)).toBe(true);
+        expect(Exit.isFailure(aliceOnDoc2)).toBe(true);
+      }),
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -372,26 +402,42 @@ describe("makeAuthorizationMiddleware – served through an HttpApi", () => {
     return HttpRouter.toWebHandler(app);
   };
 
-  it("the owner is served the handler for their own doc and refused another's with 403", async () => {
-    const { handler, dispose } = serveDocs(alice);
-    onTestFinished(dispose);
-    const own = await handler(new Request("http://localhost/docs/doc-1"));
-    expect(own.status).toBe(200);
-    const other = await handler(new Request("http://localhost/docs/doc-2"));
-    expect(other.status).toBe(403);
-    const body = await other.text();
-    expect(body).toContain("Not authorized");
-    expect(body).not.toContain("default-deny");
-  });
+  it.effect(
+    "the owner is served the handler for their own doc and refused another's with 403",
+    () =>
+      Effect.gen(function* () {
+        const { handler, dispose } = serveDocs(alice);
+        onTestFinished(dispose);
+        const own = yield* Effect.promise(() =>
+          handler(new Request("http://localhost/docs/doc-1")),
+        );
+        expect(own.status).toBe(200);
+        const other = yield* Effect.promise(() =>
+          handler(new Request("http://localhost/docs/doc-2")),
+        );
+        expect(other.status).toBe(403);
+        const body = yield* Effect.promise(() => other.text());
+        expect(body).toContain("Not authorized");
+        expect(body).not.toContain("default-deny");
+      }),
+  );
 
-  it("the resource is read per request from the path: a different principal gets the reverse", async () => {
-    const { handler, dispose } = serveDocs(bob);
-    onTestFinished(dispose);
-    const denied = await handler(new Request("http://localhost/docs/doc-1"));
-    expect(denied.status).toBe(403);
-    const allowed = await handler(new Request("http://localhost/docs/doc-2"));
-    expect(allowed.status).toBe(200);
-  });
+  it.effect(
+    "the resource is read per request from the path: a different principal gets the reverse",
+    () =>
+      Effect.gen(function* () {
+        const { handler, dispose } = serveDocs(bob);
+        onTestFinished(dispose);
+        const denied = yield* Effect.promise(() =>
+          handler(new Request("http://localhost/docs/doc-1")),
+        );
+        expect(denied.status).toBe(403);
+        const allowed = yield* Effect.promise(() =>
+          handler(new Request("http://localhost/docs/doc-2")),
+        );
+        expect(allowed.status).toBe(200);
+      }),
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -426,25 +472,32 @@ describe("makeAuthorizationMiddleware – guard identity", () => {
     handlers.handle("getDoc", () => Effect.succeed("ok")),
   );
 
-  it("attaching RequireDocRead and providing its own layer type-checks, builds and serves a request", async () => {
-    const app = HttpApiBuilder.layer(DocsApi).pipe(
-      Layer.provide(docsImpl),
-      Layer.provide(
-        Layer.mergeAll(
-          RequireDocRead.layer,
-          authorizerLayer,
-          Layer.succeed(CurrentPrincipal, alice),
-        ),
-      ),
-      Layer.provide(platform),
-    );
-    const { handler, dispose } = HttpRouter.toWebHandler(app);
-    onTestFinished(dispose);
-    // `alice` owns doc-1, the resource RequireDocRead guards, so the handler runs.
-    const response = await handler(new Request("http://localhost/docs/doc-1"));
-    expect(response.status).toBe(200);
-  });
+  it.effect(
+    "attaching RequireDocRead and providing its own layer type-checks, builds and serves a request",
+    () =>
+      Effect.gen(function* () {
+        const app = HttpApiBuilder.layer(DocsApi).pipe(
+          Layer.provide(docsImpl),
+          Layer.provide(
+            Layer.mergeAll(
+              RequireDocRead.layer,
+              authorizerLayer,
+              Layer.succeed(CurrentPrincipal, alice),
+            ),
+          ),
+          Layer.provide(platform),
+        );
+        const { handler, dispose } = HttpRouter.toWebHandler(app);
+        onTestFinished(dispose);
+        // `alice` owns doc-1, the resource RequireDocRead guards, so the handler runs.
+        const response = yield* Effect.promise(() =>
+          handler(new Request("http://localhost/docs/doc-1")),
+        );
+        expect(response.status).toBe(200);
+      }),
+  );
 
+  // A plain test: the build's missing requirement is the point, so it cannot be an Effect test's.
   it("attaching RequireDocRead and providing only RequireDocWrite's layer is a type error, and the build names the missing guard", async () => {
     const app = HttpApiBuilder.layer(DocsApi).pipe(
       Layer.provide(docsImpl),

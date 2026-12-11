@@ -1,4 +1,5 @@
-import { describe, it, expect } from "vite-plus/test";
+import { describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -27,15 +28,15 @@ const failureCount = (purpose: string) =>
   );
 
 describe("makeDetachedSend", () => {
-  it("hands the send to the provided scheduler and returns without running it", async () => {
-    const scheduled: Array<Effect.Effect<void>> = [];
-    let sent = 0;
-    const scheduler = Layer.succeed(DeliveryScheduler, {
-      schedule: (task) => Effect.sync(() => void scheduled.push(task)),
-    });
+  it.effect("hands the send to the provided scheduler and returns without running it", () =>
+    Effect.gen(function* () {
+      const scheduled: Array<Effect.Effect<void>> = [];
+      let sent = 0;
+      const scheduler = Layer.succeed(DeliveryScheduler, {
+        schedule: (task) => Effect.sync(() => void scheduled.push(task)),
+      });
 
-    await Effect.runPromise(
-      Effect.gen(function* () {
+      yield* Effect.gen(function* () {
         const detached = yield* makeDetachedSend;
         yield* detached(
           "magic-link",
@@ -45,23 +46,23 @@ describe("makeDetachedSend", () => {
         expect(sent).toBe(0);
         yield* Effect.all(scheduled, { concurrency: 1, discard: true });
         expect(sent).toBe(1);
-      }).pipe(Effect.provide(scheduler)),
-    );
-  });
+      }).pipe(Effect.provide(scheduler));
+    }),
+  );
 
-  it("reads the scheduler from the calling fiber, not from where it was built", async () => {
-    let scheduled = 0;
-    const perRequest = Layer.succeed(DeliveryScheduler, {
-      schedule: () => Effect.sync(() => void scheduled++),
-    });
+  it.effect("reads the scheduler from the calling fiber, not from where it was built", () =>
+    Effect.gen(function* () {
+      let scheduled = 0;
+      const perRequest = Layer.succeed(DeliveryScheduler, {
+        schedule: () => Effect.sync(() => void scheduled++),
+      });
 
-    const detached = await Effect.runPromise(makeDetachedSend);
-    await Effect.runPromise(
-      detached("password-reset", Effect.void).pipe(Effect.provide(perRequest)),
-    );
+      const detached = yield* makeDetachedSend;
+      yield* detached("password-reset", Effect.void).pipe(Effect.provide(perRequest));
 
-    expect(scheduled).toBe(1);
-  });
+      expect(scheduled).toBe(1);
+    }),
+  );
 
   it("returns even when the send never finishes, with no scheduler provided", async () => {
     const detached = await Effect.runPromise(makeDetachedSend);
@@ -74,23 +75,25 @@ describe("makeDetachedSend", () => {
     expect(outcome).toBe("returned");
   });
 
-  it("never fails the caller; a failed send is counted and reaches afterDeliveryFailure", async () => {
-    const hooks = recordingHooks();
-    const purpose = "email-otp:forget-password";
-    const before = await Effect.runPromise(failureCount(purpose));
-    const cause = new AuthError({ message: "provider down" });
-
-    const outcome = await Effect.runPromise(
+  it.effect(
+    "never fails the caller; a failed send is counted and reaches afterDeliveryFailure",
+    () =>
       Effect.gen(function* () {
-        const detached = yield* makeDetachedSend;
-        return yield* detached(purpose, Effect.fail(cause));
-      }).pipe(Effect.provide(Layer.merge(hooks.layer, inlineDeliveryScheduler))),
-    );
+        const hooks = recordingHooks();
+        const purpose = "email-otp:forget-password";
+        const before = yield* failureCount(purpose);
+        const cause = new AuthError({ message: "provider down" });
 
-    expect(outcome).toBeUndefined();
-    expect(await Effect.runPromise(failureCount(purpose))).toBe(before + 1);
-    expect(hooks.failures).toEqual([{ purpose, cause }]);
-  });
+        const outcome = yield* Effect.gen(function* () {
+          const detached = yield* makeDetachedSend;
+          return yield* detached(purpose, Effect.fail(cause));
+        }).pipe(Effect.provide(Layer.merge(hooks.layer, inlineDeliveryScheduler)));
+
+        expect(outcome).toBeUndefined();
+        expect(yield* failureCount(purpose)).toBe(before + 1);
+        expect(hooks.failures).toEqual([{ purpose, cause }]);
+      }),
+  );
 });
 
 describe("DeliveryScheduler.waitUntil", () => {
@@ -146,36 +149,37 @@ describe("DeliveryScheduler.forkDetach", () => {
 });
 
 describe("DeliveryScheduler.layer", () => {
-  it("returns before the send runs, and closing the layer awaits the send", async () => {
-    let sent = false;
+  // Live: closing the layer waits on the send in real time.
+  it.live("returns before the send runs, and closing the layer awaits the send", () =>
+    Effect.gen(function* () {
+      let sent = false;
 
-    await Effect.runPromise(
-      Effect.gen(function* () {
+      yield* Effect.gen(function* () {
         const detached = yield* makeDetachedSend;
         yield* detached(
           "password-reset",
           Effect.sleep("20 millis").pipe(Effect.andThen(Effect.sync(() => void (sent = true)))),
         );
         expect(sent).toBe(false);
-      }).pipe(Effect.provide(DeliveryScheduler.layer())),
-    );
+      }).pipe(Effect.provide(DeliveryScheduler.layer()));
 
-    expect(sent).toBe(true);
-  });
+      expect(sent).toBe(true);
+    }),
+  );
 
-  it("interrupts a send still running when the shutdown timeout passes", async () => {
-    let interrupted = false;
+  it.live("interrupts a send still running when the shutdown timeout passes", () =>
+    Effect.gen(function* () {
+      let interrupted = false;
 
-    await Effect.runPromise(
-      Effect.gen(function* () {
+      yield* Effect.gen(function* () {
         const detached = yield* makeDetachedSend;
         yield* detached(
           "magic-link",
           Effect.never.pipe(Effect.onInterrupt(() => Effect.sync(() => void (interrupted = true)))),
         );
-      }).pipe(Effect.provide(DeliveryScheduler.layer({ shutdownTimeout: "10 millis" }))),
-    );
+      }).pipe(Effect.provide(DeliveryScheduler.layer({ shutdownTimeout: "10 millis" })));
 
-    expect(interrupted).toBe(true);
-  });
+      expect(interrupted).toBe(true);
+    }),
+  );
 });

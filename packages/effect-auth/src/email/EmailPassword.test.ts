@@ -1,6 +1,7 @@
 import { sha256Hex } from "../testing/Sha256.ts";
 import { testCryptoLayer } from "../testing/TestCrypto.ts";
-import { describe, it, expect, beforeEach, assert } from "vite-plus/test";
+import { describe, expect, beforeEach, assert } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -181,11 +182,11 @@ describe("EmailPasswordService", () => {
     createdWith.length = 0;
   });
 
-  it("should sign up and create a session by default", async () => {
-    const testContext = await makeTestContext();
+  it.effect("should sign up and create a session by default", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
 
-    await Effect.runPromise(
-      Effect.provide(
+      yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* EmailPassword.make();
 
@@ -212,138 +213,146 @@ describe("EmailPasswordService", () => {
           ]);
         }),
         testContext,
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
-  });
+      ).pipe(Effect.provide(Hooks.Default));
+    }),
+  );
 
-  it("stores an internationalised address in normalised form, so its other spellings sign in", async () => {
-    const testContext = await makeTestContext();
-
-    const result = await Effect.runPromise(
+  it.effect(
+    "stores an internationalised address in normalised form, so its other spellings sign in",
+    () =>
       Effect.gen(function* () {
-        const service = yield* EmailPassword.make();
-        // A decomposed "a" + combining diaeresis in the domain, a precomposed one in the local part.
-        const signedUp = yield* service.signUp({
-          email: "J\u00e4ger@Exa\u0308mple.COM",
-          password: "strong-password-123",
+        const testContext = yield* Effect.promise(() => makeTestContext());
+
+        const result = yield* Effect.gen(function* () {
+          const service = yield* EmailPassword.make();
+          // A decomposed "a" + combining diaeresis in the domain, a precomposed one in the local part.
+          const signedUp = yield* service.signUp({
+            email: "J\u00e4ger@Exa\u0308mple.COM",
+            password: "strong-password-123",
+          });
+          const signedIn = yield* service.signIn({
+            email: "ja\u0308ger@xn--exmple-cua.com",
+            password: "strong-password-123",
+          });
+          return { signedUp, signedIn };
+        }).pipe(Effect.provide(testContext), Effect.provide(Hooks.Default));
+
+        expect(result.signedUp.identifier).toEqual({
+          type: "email",
+          value: "j\u00e4ger@xn--exmple-cua.com",
         });
-        const signedIn = yield* service.signIn({
-          email: "ja\u0308ger@xn--exmple-cua.com",
-          password: "strong-password-123",
-        });
-        return { signedUp, signedIn };
-      }).pipe(Effect.provide(testContext), Effect.provide(Hooks.Default)),
-    );
+        expect(result.signedIn.user.id).toBe(result.signedUp.user.id);
+      }),
+  );
 
-    expect(result.signedUp.identifier).toEqual({
-      type: "email",
-      value: "j\u00e4ger@xn--exmple-cua.com",
-    });
-    expect(result.signedIn.user.id).toBe(result.signedUp.user.id);
-  });
-
-  it("fails with EmailInUseError when the store's writer returns the existing owner, and leaves the owner untouched", async () => {
-    // A writer that upserts on the address. The owner's row lands between the
-    // sign-up's pre-check and its insert, so the upsert returns the owner and
-    // reports that it inserted nothing.
-    const owner: User = {
-      id: "owner",
-      createdAt: DateTime.nowUnsafe(),
-      updatedAt: DateTime.nowUnsafe(),
-      attributes: {},
-    };
-    const upsertingStore: typeof EmailPasswordStore.Service = {
-      ...emailPasswordStore,
-      createUser: () =>
-        Effect.sync(() => {
-          MutableHashMap.set(users, owner.id, owner);
-          seedEmailIdentifier(owner.id, "owner@example.com", false);
-          MutableHashMap.set(passwordHashes, owner.id, "owner-hash");
-          return { user: owner, created: false };
-        }),
-    };
-    const testContext = await makeTestContext(upsertingStore);
-
-    const result = await Effect.runPromise(
+  it.effect(
+    "fails with EmailInUseError when the store's writer returns the existing owner, and leaves the owner untouched",
+    () =>
       Effect.gen(function* () {
-        const service = yield* EmailPassword.make();
-        return yield* Effect.result(
-          service.signUp({ email: "owner@example.com", password: "attacker-password-123" }),
+        // A writer that upserts on the address. The owner's row lands between the
+        // sign-up's pre-check and its insert, so the upsert returns the owner and
+        // reports that it inserted nothing.
+        const owner: User = {
+          id: "owner",
+          createdAt: yield* DateTime.now,
+          updatedAt: yield* DateTime.now,
+          attributes: {},
+        };
+        const upsertingStore: typeof EmailPasswordStore.Service = {
+          ...emailPasswordStore,
+          createUser: () =>
+            Effect.sync(() => {
+              MutableHashMap.set(users, owner.id, owner);
+              seedEmailIdentifier(owner.id, "owner@example.com", false);
+              MutableHashMap.set(passwordHashes, owner.id, "owner-hash");
+              return { user: owner, created: false };
+            }),
+        };
+        const testContext = yield* Effect.promise(() => makeTestContext(upsertingStore));
+
+        const result = yield* Effect.gen(function* () {
+          const service = yield* EmailPassword.make();
+          return yield* Effect.result(
+            service.signUp({ email: "owner@example.com", password: "attacker-password-123" }),
+          );
+        }).pipe(Effect.provide(testContext), Effect.provide(Hooks.Default));
+
+        expect(result._tag).toBe("Failure");
+        assert(Result.isFailure(result));
+        expect(result.failure._tag).toBe("EmailInUseError");
+        // No password, session or second identifier landed on the owner.
+        expect(Option.getOrUndefined(MutableHashMap.get(passwordHashes, owner.id))).toBe(
+          "owner-hash",
         );
-      }).pipe(Effect.provide(testContext), Effect.provide(Hooks.Default)),
-    );
+        expect(MutableHashMap.size(sessions)).toBe(0);
+        expect(
+          Array.from(MutableHashMap.values(identifierRecords)).map(({ userId, verified }) => ({
+            userId,
+            verified,
+          })),
+        ).toEqual([{ userId: owner.id, verified: false }]);
+      }),
+  );
 
-    expect(result._tag).toBe("Failure");
-    assert(Result.isFailure(result));
-    expect(result.failure._tag).toBe("EmailInUseError");
-    // No password, session or second identifier landed on the owner.
-    expect(Option.getOrUndefined(MutableHashMap.get(passwordHashes, owner.id))).toBe("owner-hash");
-    expect(MutableHashMap.size(sessions)).toBe(0);
-    expect(
-      Array.from(MutableHashMap.values(identifierRecords)).map(({ userId, verified }) => ({
-        userId,
-        verified,
-      })),
-    ).toEqual([{ userId: owner.id, verified: false }]);
-  });
-
-  it("refuses an address with a second @ at sign-up and sign-in, before any lookup", async () => {
-    const testContext = await makeTestContext();
-    const email = "victim@acme.test@evil.example";
-    const failures = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("refuses an address with a second @ at sign-up and sign-in, before any lookup", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const email = "victim@acme.test@evil.example";
+      const failures = yield* Effect.gen(function* () {
         const service = yield* EmailPassword.make();
         const signUp = yield* Effect.flip(service.signUp({ email, password: "a-strong-password" }));
         const signIn = yield* Effect.flip(service.signIn({ email, password: "a-strong-password" }));
         return [signUp, signIn];
-      }).pipe(Effect.provide(testContext), Effect.provide(Hooks.Default)),
-    );
-    const refusal = { _tag: "InvalidInputError", message: "Email must contain exactly one '@'" };
-    expect(failures).toMatchObject([refusal, refusal]);
-    expect(MutableHashMap.size(users)).toBe(0);
-  });
+      }).pipe(Effect.provide(testContext), Effect.provide(Hooks.Default));
+      const refusal = { _tag: "InvalidInputError", message: "Email must contain exactly one '@'" };
+      expect(failures).toMatchObject([refusal, refusal]);
+      expect(MutableHashMap.size(users)).toBe(0);
+    }),
+  );
 
-  it("under the strict policy, refuses an address it would otherwise rewrite and keeps one it accepts", async () => {
-    const testContext = await makeTestContext();
-    const [refused, accepted] = await Effect.runPromise(
+  it.effect(
+    "under the strict policy, refuses an address it would otherwise rewrite and keeps one it accepts",
+    () =>
       Effect.gen(function* () {
-        const service = yield* EmailPassword.make();
-        return [
-          yield* Effect.flip(
-            service.signUp({ email: "Ada@Example.com", password: "a-strong-password" }),
-          ),
-          yield* service.signUp({ email: "ada+work@example.com", password: "a-strong-password" }),
-        ] as const;
-      }).pipe(
-        Effect.provide(testContext),
-        Effect.provide(Hooks.Default),
-        Effect.provideService(EmailPolicy, "strict"),
-      ),
-    );
-    expect(refused).toMatchObject({ _tag: "InvalidInputError", field: "email" });
-    expect(accepted.identifier).toEqual({ type: "email", value: "ada+work@example.com" });
-    expect(MutableHashMap.size(users)).toBe(1);
-  });
+        const testContext = yield* Effect.promise(() => makeTestContext());
+        const [refused, accepted] = yield* Effect.gen(function* () {
+          const service = yield* EmailPassword.make();
+          return [
+            yield* Effect.flip(
+              service.signUp({ email: "Ada@Example.com", password: "a-strong-password" }),
+            ),
+            yield* service.signUp({ email: "ada+work@example.com", password: "a-strong-password" }),
+          ] as const;
+        }).pipe(
+          Effect.provide(testContext),
+          Effect.provide(Hooks.Default),
+          Effect.provideService(EmailPolicy, "strict"),
+        );
+        expect(refused).toMatchObject({ _tag: "InvalidInputError", field: "email" });
+        expect(accepted.identifier).toEqual({ type: "email", value: "ada+work@example.com" });
+        expect(MutableHashMap.size(users)).toBe(1);
+      }),
+  );
 
-  it("should sign in an existing user", async () => {
-    const testContext = await makeTestContext();
+  it.effect("should sign in an existing user", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
 
-    const hasher = Password.pbkdf2Hasher({ iterations: 1000 });
-    const hashResult = await Effect.runPromise(hasher.hash("sign-in-password"));
+      const hasher = Password.pbkdf2Hasher({ iterations: 1000 });
+      const hashResult = yield* hasher.hash("sign-in-password");
 
-    const user: User = {
-      id: "user-existing",
-      createdAt: DateTime.nowUnsafe(),
-      updatedAt: DateTime.nowUnsafe(),
-      attributes: {},
-    };
+      const user: User = {
+        id: "user-existing",
+        createdAt: yield* DateTime.now,
+        updatedAt: yield* DateTime.now,
+        attributes: {},
+      };
 
-    MutableHashMap.set(users, user.id, user);
-    seedEmailIdentifier(user.id, "existing@example.com", true);
-    MutableHashMap.set(passwordHashes, user.id, hashResult.hash);
+      MutableHashMap.set(users, user.id, user);
+      seedEmailIdentifier(user.id, "existing@example.com", true);
+      MutableHashMap.set(passwordHashes, user.id, hashResult.hash);
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* EmailPassword.make({
             requireEmailVerification: true,
@@ -354,32 +363,32 @@ describe("EmailPasswordService", () => {
           });
         }),
         testContext,
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
+      ).pipe(Effect.provide(Hooks.Default));
 
-    expect(result.user.id).toBe(user.id);
-    expect(result.session).toBeDefined();
-  });
+      expect(result.user.id).toBe(user.id);
+      expect(result.session).toBeDefined();
+    }),
+  );
 
-  it("should reject invalid credentials", async () => {
-    const testContext = await makeTestContext();
+  it.effect("should reject invalid credentials", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
 
-    const hasher = Password.pbkdf2Hasher({ iterations: 1000 });
-    const hashResult = await Effect.runPromise(hasher.hash("correct-password"));
+      const hasher = Password.pbkdf2Hasher({ iterations: 1000 });
+      const hashResult = yield* hasher.hash("correct-password");
 
-    const user: User = {
-      id: "user-invalid-cred",
-      createdAt: DateTime.nowUnsafe(),
-      updatedAt: DateTime.nowUnsafe(),
-      attributes: {},
-    };
+      const user: User = {
+        id: "user-invalid-cred",
+        createdAt: yield* DateTime.now,
+        updatedAt: yield* DateTime.now,
+        attributes: {},
+      };
 
-    MutableHashMap.set(users, user.id, user);
-    seedEmailIdentifier(user.id, "invalid@example.com", true);
-    MutableHashMap.set(passwordHashes, user.id, hashResult.hash);
+      MutableHashMap.set(users, user.id, user);
+      seedEmailIdentifier(user.id, "invalid@example.com", true);
+      MutableHashMap.set(passwordHashes, user.id, hashResult.hash);
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* EmailPassword.make();
           return yield* Effect.result(
@@ -390,33 +399,33 @@ describe("EmailPasswordService", () => {
           );
         }),
         testContext,
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
+      ).pipe(Effect.provide(Hooks.Default));
 
-    expect(result._tag).toBe("Failure");
-    assert(Result.isFailure(result));
-    expect(result.failure._tag).toBe("InvalidCredentialsError");
-  });
+      expect(result._tag).toBe("Failure");
+      assert(Result.isFailure(result));
+      expect(result.failure._tag).toBe("InvalidCredentialsError");
+    }),
+  );
 
-  it("should block sign-in for unverified email when required", async () => {
-    const testContext = await makeTestContext();
+  it.effect("should block sign-in for unverified email when required", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
 
-    const hasher = Password.pbkdf2Hasher({ iterations: 1000 });
-    const hashResult = await Effect.runPromise(hasher.hash("password-123-strong"));
+      const hasher = Password.pbkdf2Hasher({ iterations: 1000 });
+      const hashResult = yield* hasher.hash("password-123-strong");
 
-    const user: User = {
-      id: "user-unverified",
-      createdAt: DateTime.nowUnsafe(),
-      updatedAt: DateTime.nowUnsafe(),
-      attributes: {},
-    };
+      const user: User = {
+        id: "user-unverified",
+        createdAt: yield* DateTime.now,
+        updatedAt: yield* DateTime.now,
+        attributes: {},
+      };
 
-    MutableHashMap.set(users, user.id, user);
-    seedEmailIdentifier(user.id, "unverified@example.com", false);
-    MutableHashMap.set(passwordHashes, user.id, hashResult.hash);
+      MutableHashMap.set(users, user.id, user);
+      seedEmailIdentifier(user.id, "unverified@example.com", false);
+      MutableHashMap.set(passwordHashes, user.id, hashResult.hash);
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* EmailPassword.make({
             requireEmailVerification: true,
@@ -429,13 +438,13 @@ describe("EmailPasswordService", () => {
           );
         }),
         testContext,
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
+      ).pipe(Effect.provide(Hooks.Default));
 
-    expect(result._tag).toBe("Failure");
-    assert(Result.isFailure(result));
-    expect(result.failure._tag).toBe("EmailNotVerifiedError");
-  });
+      expect(result._tag).toBe("Failure");
+      assert(Result.isFailure(result));
+      expect(result.failure._tag).toBe("EmailNotVerifiedError");
+    }),
+  );
 });
 
 describe("EmailPasswordService.changePassword revokes sessions and trusted devices", () => {
@@ -494,23 +503,33 @@ describe("EmailPasswordService.changePassword revokes sessions and trusted devic
     return { ...remaining, revokedDevices, revokedKeys, revokedTokens };
   };
 
-  it("by default keeps only the current session and revokes every trusted device", async () => {
-    const { userId, current, ids, revokedDevices } = await changeWith();
-    expect(ids).toEqual([current]);
-    expect(revokedDevices).toEqual([userId]);
-  });
+  it.effect("by default keeps only the current session and revokes every trusted device", () =>
+    Effect.gen(function* () {
+      const { userId, current, ids, revokedDevices } = yield* Effect.promise(() => changeWith());
+      expect(ids).toEqual([current]);
+      expect(revokedDevices).toEqual([userId]);
+    }),
+  );
 
-  it("with revokeOtherSessions: false keeps both", async () => {
-    const { ids, revokedDevices } = await changeWith(false);
-    expect(ids).toHaveLength(2);
-    expect(revokedDevices).toEqual([]);
-  });
+  it.effect("with revokeOtherSessions: false keeps both", () =>
+    Effect.gen(function* () {
+      const { ids, revokedDevices } = yield* Effect.promise(() => changeWith(false));
+      expect(ids).toHaveLength(2);
+      expect(revokedDevices).toEqual([]);
+    }),
+  );
 
-  it("revokes API keys and pending email-change tokens whatever revokeOtherSessions says", async () => {
-    const { userId, revokedKeys, revokedTokens } = await changeWith(false);
-    expect(revokedKeys).toEqual([userId]);
-    expect(revokedTokens).toEqual([userId]);
-  });
+  it.effect(
+    "revokes API keys and pending email-change tokens whatever revokeOtherSessions says",
+    () =>
+      Effect.gen(function* () {
+        const { userId, revokedKeys, revokedTokens } = yield* Effect.promise(() =>
+          changeWith(false),
+        );
+        expect(revokedKeys).toEqual([userId]);
+        expect(revokedTokens).toEqual([userId]);
+      }),
+  );
 });
 
 /** A plugin that records each new password it sees and refuses `refuse`. */
@@ -528,15 +547,17 @@ const guard = (seen: Array<string>, refuse: string) => {
   ]).pipe(Layer.provide(Hooks.Default));
 };
 
-const run = async <A, E>(
+const run = <A, E>(
   hooks: Layer.Layer<Hooks>,
   f: (service: typeof EmailPassword.EmailPasswordService.Service) => Effect.Effect<A, E>,
 ) =>
-  Effect.runPromise(
-    Effect.gen(function* () {
-      return yield* f(yield* EmailPassword.make());
-    }).pipe(Effect.provide(await makeTestContext()), Effect.provide(hooks)),
-  );
+  Effect.flatMap(
+    Effect.promise(() => makeTestContext()),
+    (context) =>
+      Effect.gen(function* () {
+        return yield* f(yield* EmailPassword.make());
+      }).pipe(Effect.provide(context)),
+  ).pipe(Effect.provide(hooks));
 
 describe("EmailPasswordService — change and set password hooks and legacy hashes", () => {
   beforeEach(() => {
@@ -549,102 +570,112 @@ describe("EmailPasswordService — change and set password hooks and legacy hash
   const credentials = { email: "ada@example.com", password: "old-password-123" };
   const NEW = "new-password-456";
 
-  it("changePassword runs beforeChangePassword after the current password verifies", async () => {
-    const seen: Array<string> = [];
-    const outcome = await run(guard(seen, NEW), (service) =>
+  it.effect("changePassword runs beforeChangePassword after the current password verifies", () =>
+    Effect.gen(function* () {
+      const seen: Array<string> = [];
+      const outcome = yield* run(guard(seen, NEW), (service) =>
+        Effect.gen(function* () {
+          const { user } = yield* service.signUp(credentials);
+          const wrong = yield* Effect.flip(
+            service.changePassword({
+              userId: user.id,
+              currentPassword: "nope",
+              newPassword: NEW,
+            }),
+          );
+          const refused = yield* Effect.flip(
+            service.changePassword({
+              userId: user.id,
+              currentPassword: credentials.password,
+              newPassword: NEW,
+            }),
+          );
+          return { userId: user.id, wrong, refused };
+        }),
+      );
+      expect(outcome.wrong).toBeInstanceOf(Errors.InvalidCredentialsError);
+      expect(outcome.refused).toBeInstanceOf(Errors.PwnedPasswordError);
+      // The wrong current password never reached the hook.
+      expect(seen).toEqual([`${outcome.userId}:${NEW}`]);
+      // The refused password was not stored: the old one still signs in.
+      yield* run(Hooks.Default, (service) => service.signIn(credentials));
+    }),
+  );
+
+  it.effect("setPassword runs beforeSetPassword, and a refusal stores nothing", () =>
+    Effect.gen(function* () {
+      const seen: Array<string> = [];
+      const userId = "no-password-user";
+      const refused = yield* run(guard(seen, NEW), (service) =>
+        Effect.flip(service.setPassword(userId, NEW)),
+      );
+      expect(refused).toBeInstanceOf(Errors.PwnedPasswordError);
+      expect(seen).toEqual([`${userId}:${NEW}`]);
+      expect(Option.isNone(MutableHashMap.get(passwordHashes, userId))).toBe(true);
+
+      yield* run(guard(seen, NEW), (service) => service.setPassword(userId, "fine-password-789"));
+      expect(Option.isSome(MutableHashMap.get(passwordHashes, userId))).toBe(true);
+    }),
+  );
+
+  it.effect(
+    "signIn fires afterPasswordVerified only for a correct password, before any session",
+    () =>
       Effect.gen(function* () {
-        const { user } = yield* service.signUp(credentials);
-        const wrong = yield* Effect.flip(
-          service.changePassword({ userId: user.id, currentPassword: "nope", newPassword: NEW }),
-        );
-        const refused = yield* Effect.flip(
-          service.changePassword({
-            userId: user.id,
-            currentPassword: credentials.password,
-            newPassword: NEW,
+        const seen: Array<string> = [];
+        const refuseAll = composePlugins([
+          makePlugin({
+            afterPasswordVerified: (args) =>
+              Effect.sync(() => void seen.push(`${args.method}:${args.password}`)).pipe(
+                Effect.andThen(Effect.fail(new Errors.PwnedPasswordError({ message: "breached" }))),
+              ),
+          }),
+        ]).pipe(Layer.provide(Hooks.Default));
+        yield* run(Hooks.Default, (service) => service.signUp(credentials));
+        MutableHashMap.clear(sessions);
+        const outcome = yield* run(refuseAll, (service) =>
+          Effect.gen(function* () {
+            const wrong = yield* Effect.flip(
+              service.signIn({ email: credentials.email, password: "not-the-password" }),
+            );
+            const refused = yield* Effect.flip(service.signIn(credentials));
+            return { wrong, refused };
           }),
         );
-        return { userId: user.id, wrong, refused };
+        expect(outcome.wrong).toBeInstanceOf(Errors.InvalidCredentialsError);
+        expect(outcome.refused).toBeInstanceOf(Errors.PwnedPasswordError);
+        // The wrong password never reached the hook, and the refusal issued no session.
+        expect(seen).toEqual([`email-password:${credentials.password}`]);
+        expect(MutableHashMap.size(sessions)).toBe(0);
       }),
-    );
-    expect(outcome.wrong).toBeInstanceOf(Errors.InvalidCredentialsError);
-    expect(outcome.refused).toBeInstanceOf(Errors.PwnedPasswordError);
-    // The wrong current password never reached the hook.
-    expect(seen).toEqual([`${outcome.userId}:${NEW}`]);
-    // The refused password was not stored: the old one still signs in.
-    await run(Hooks.Default, (service) => service.signIn(credentials));
-  });
+  );
 
-  it("setPassword runs beforeSetPassword, and a refusal stores nothing", async () => {
-    const seen: Array<string> = [];
-    const userId = "no-password-user";
-    const refused = await run(guard(seen, NEW), (service) =>
-      Effect.flip(service.setPassword(userId, NEW)),
-    );
-    expect(refused).toBeInstanceOf(Errors.PwnedPasswordError);
-    expect(seen).toEqual([`${userId}:${NEW}`]);
-    expect(Option.isNone(MutableHashMap.get(passwordHashes, userId))).toBe(true);
-
-    await run(guard(seen, NEW), (service) => service.setPassword(userId, "fine-password-789"));
-    expect(Option.isSome(MutableHashMap.get(passwordHashes, userId))).toBe(true);
-  });
-
-  it("signIn fires afterPasswordVerified only for a correct password, before any session", async () => {
-    const seen: Array<string> = [];
-    const refuseAll = composePlugins([
-      makePlugin({
-        afterPasswordVerified: (args) =>
-          Effect.sync(() => void seen.push(`${args.method}:${args.password}`)).pipe(
-            Effect.andThen(Effect.fail(new Errors.PwnedPasswordError({ message: "breached" }))),
-          ),
-      }),
-    ]).pipe(Layer.provide(Hooks.Default));
-    await run(Hooks.Default, (service) => service.signUp(credentials));
-    MutableHashMap.clear(sessions);
-    const outcome = await run(refuseAll, (service) =>
+  it.effect(
+    "changePassword verifies a hash written by a previous hasher through MultiAlgorithmVerifier",
+    () =>
       Effect.gen(function* () {
-        const wrong = yield* Effect.flip(
-          service.signIn({ email: credentials.email, password: "not-the-password" }),
+        const legacy = Password.pbkdf2Hasher({ iterations: 1000 });
+        const current = Scrypt.scryptHasher({ cost: 16384 });
+        const userId = "legacy-user";
+        MutableHashMap.set(passwordHashes, userId, (yield* legacy.hash(credentials.password)).hash);
+        const context = Context.add(
+          Context.add(yield* Effect.promise(() => makeTestContext()), PasswordHasher, current),
+          MultiAlgorithmVerifier,
+          Password.multiAlgorithmVerifier([legacy, current]),
         );
-        const refused = yield* Effect.flip(service.signIn(credentials));
-        return { wrong, refused };
+        yield* Effect.gen(function* () {
+          const service = yield* EmailPassword.make();
+          yield* service.changePassword({
+            userId,
+            currentPassword: credentials.password,
+            newPassword: NEW,
+          });
+        }).pipe(Effect.provide(context), Effect.provide(Hooks.Default));
+        const stored = MutableHashMap.get(passwordHashes, userId);
+        assert(Option.isSome(stored), "the new hash is stored");
+        expect(yield* current.verify(NEW, stored.value)).toBe(true);
       }),
-    );
-    expect(outcome.wrong).toBeInstanceOf(Errors.InvalidCredentialsError);
-    expect(outcome.refused).toBeInstanceOf(Errors.PwnedPasswordError);
-    // The wrong password never reached the hook, and the refusal issued no session.
-    expect(seen).toEqual([`email-password:${credentials.password}`]);
-    expect(MutableHashMap.size(sessions)).toBe(0);
-  });
-
-  it("changePassword verifies a hash written by a previous hasher through MultiAlgorithmVerifier", async () => {
-    const legacy = Password.pbkdf2Hasher({ iterations: 1000 });
-    const current = Scrypt.scryptHasher({ cost: 16384 });
-    const userId = "legacy-user";
-    MutableHashMap.set(
-      passwordHashes,
-      userId,
-      (await Effect.runPromise(legacy.hash(credentials.password))).hash,
-    );
-    const context = Context.add(
-      Context.add(await makeTestContext(), PasswordHasher, current),
-      MultiAlgorithmVerifier,
-      Password.multiAlgorithmVerifier([legacy, current]),
-    );
-    await Effect.runPromise(
-      Effect.gen(function* () {
-        const service = yield* EmailPassword.make();
-        yield* service.changePassword({
-          userId,
-          currentPassword: credentials.password,
-          newPassword: NEW,
-        });
-      }).pipe(Effect.provide(context), Effect.provide(Hooks.Default)),
-    );
-    const stored = MutableHashMap.get(passwordHashes, userId);
-    assert(Option.isSome(stored), "the new hash is stored");
-    expect(await Effect.runPromise(current.verify(NEW, stored.value))).toBe(true);
-  });
+  );
 });
 
 /** The session as if it had been created `ms` earlier. */
@@ -675,30 +706,34 @@ describe("EmailPasswordService.changePassword for an account without a password"
       return { userId: current.user.id, session: current.session };
     });
 
-  it("sets the password on a fresh session through beforeSetPassword, and revokes the other sessions", async () => {
-    const seen: Array<string> = [];
-    const outcome = await run(guard(seen, "refused-password"), (service) =>
+  it.effect(
+    "sets the password on a fresh session through beforeSetPassword, and revokes the other sessions",
+    () =>
       Effect.gen(function* () {
-        const { userId, session } = yield* passwordless(service);
-        yield* service.changePassword({
-          userId,
-          newPassword: NEW,
-          session,
-          currentSessionId: session.id,
-        });
-        return { userId, kept: session.id };
+        const seen: Array<string> = [];
+        const outcome = yield* run(guard(seen, "refused-password"), (service) =>
+          Effect.gen(function* () {
+            const { userId, session } = yield* passwordless(service);
+            yield* service.changePassword({
+              userId,
+              newPassword: NEW,
+              session,
+              currentSessionId: session.id,
+            });
+            return { userId, kept: session.id };
+          }),
+        );
+        expect(seen).toEqual([`${outcome.userId}:${NEW}`]);
+        const left = Arr.filter(
+          Arr.fromIterable(MutableHashMap.values(sessions)),
+          (s) => s.userId === outcome.userId,
+        );
+        expect(left.map((s) => s.id)).toEqual([outcome.kept]);
+        yield* run(Hooks.Default, (service) =>
+          service.signIn({ email: credentials.email, password: NEW }),
+        );
       }),
-    );
-    expect(seen).toEqual([`${outcome.userId}:${NEW}`]);
-    const left = Arr.filter(
-      Arr.fromIterable(MutableHashMap.values(sessions)),
-      (s) => s.userId === outcome.userId,
-    );
-    expect(left.map((s) => s.id)).toEqual([outcome.kept]);
-    await run(Hooks.Default, (service) =>
-      service.signIn({ email: credentials.email, password: NEW }),
-    );
-  });
+  );
 
   it.each([
     ["no session", (): Option.Option<Session> => Option.none()],
@@ -719,19 +754,21 @@ describe("EmailPasswordService.changePassword for an account without a password"
     ],
   ])("refuses %s and stores nothing", async (_label, proofFrom) => {
     const seen: Array<string> = [];
-    const outcome = await run(guard(seen, "refused-password"), (service) =>
-      Effect.gen(function* () {
-        const { userId, session } = yield* passwordless(service);
-        const proof = proofFrom(session);
-        const failure = yield* Effect.flip(
-          service.changePassword({
-            userId,
-            newPassword: NEW,
-            ...(Option.isSome(proof) && { session: proof.value }),
-          }),
-        );
-        return { userId, failure };
-      }),
+    const outcome = await Effect.runPromise(
+      run(guard(seen, "refused-password"), (service) =>
+        Effect.gen(function* () {
+          const { userId, session } = yield* passwordless(service);
+          const proof = proofFrom(session);
+          const failure = yield* Effect.flip(
+            service.changePassword({
+              userId,
+              newPassword: NEW,
+              ...(Option.isSome(proof) && { session: proof.value }),
+            }),
+          );
+          return { userId, failure };
+        }),
+      ),
     );
     expect(outcome.failure).toBeInstanceOf(Errors.ReauthenticationRequiredError);
     expect(seen).toEqual([]);
@@ -757,33 +794,42 @@ describe("EmailPasswordService.changePassword for an account without a password"
     expect(outcome).toBeInstanceOf(Errors.ReauthenticationRequiredError);
   });
 
-  it("still requires the current password once one is set, however fresh the session", async () => {
-    const seen: Array<string> = [];
-    const error = await run(guard(seen, "refused-password"), (service) =>
-      Effect.gen(function* () {
-        const { user, session } = yield* service.signUp(credentials);
-        assert(session !== undefined);
-        return yield* Effect.flip(
-          service.changePassword({ userId: user.id, newPassword: NEW, session }),
-        );
-      }),
-    );
-    expect(error).toBeInstanceOf(Errors.ReauthenticationRequiredError);
-    expect(seen).toEqual([]);
-    await run(Hooks.Default, (service) => service.signIn(credentials));
-  });
+  it.effect("still requires the current password once one is set, however fresh the session", () =>
+    Effect.gen(function* () {
+      const seen: Array<string> = [];
+      const error = yield* run(guard(seen, "refused-password"), (service) =>
+        Effect.gen(function* () {
+          const { user, session } = yield* service.signUp(credentials);
+          assert(session !== undefined);
+          return yield* Effect.flip(
+            service.changePassword({ userId: user.id, newPassword: NEW, session }),
+          );
+        }),
+      );
+      expect(error).toBeInstanceOf(Errors.ReauthenticationRequiredError);
+      expect(seen).toEqual([]);
+      yield* run(Hooks.Default, (service) => service.signIn(credentials));
+    }),
+  );
 
-  it("rejects a current password when the account has none", async () => {
-    const error = await run(Hooks.Default, (service) =>
-      Effect.gen(function* () {
-        const { userId, session } = yield* passwordless(service);
-        return yield* Effect.flip(
-          service.changePassword({ userId, currentPassword: "guess", newPassword: NEW, session }),
-        );
-      }),
-    );
-    expect(error).toBeInstanceOf(Errors.InvalidCredentialsError);
-  });
+  it.effect("rejects a current password when the account has none", () =>
+    Effect.gen(function* () {
+      const error = yield* run(Hooks.Default, (service) =>
+        Effect.gen(function* () {
+          const { userId, session } = yield* passwordless(service);
+          return yield* Effect.flip(
+            service.changePassword({
+              userId,
+              currentPassword: "guess",
+              newPassword: NEW,
+              session,
+            }),
+          );
+        }),
+      );
+      expect(error).toBeInstanceOf(Errors.InvalidCredentialsError);
+    }),
+  );
 });
 
 describe("EmailPasswordService constant-work sign-in", () => {
@@ -794,20 +840,20 @@ describe("EmailPasswordService constant-work sign-in", () => {
     MutableHashMap.clear(sessions);
   });
 
-  it("calls passwordHasher.verify even when the email does not exist", async () => {
-    let verifyCalls = 0;
-    const realHasher = Password.pbkdf2Hasher({ iterations: 1000 });
-    const spyHasher: typeof PasswordHasher.Service = {
-      algorithm: realHasher.algorithm,
-      hash: (password) => realHasher.hash(password),
-      verify: (password, hash) => {
-        verifyCalls++;
-        return realHasher.verify(password, hash);
-      },
-    };
+  it.effect("calls passwordHasher.verify even when the email does not exist", () =>
+    Effect.gen(function* () {
+      let verifyCalls = 0;
+      const realHasher = Password.pbkdf2Hasher({ iterations: 1000 });
+      const spyHasher: typeof PasswordHasher.Service = {
+        algorithm: realHasher.algorithm,
+        hash: (password) => realHasher.hash(password),
+        verify: (password, hash) => {
+          verifyCalls++;
+          return realHasher.verify(password, hash);
+        },
+      };
 
-    const sessionManager = await Effect.runPromise(
-      Effect.provide(
+      const sessionManager = yield* Effect.provide(
         make({ sessionExpiresIn: { activePeriod: 86400000, idlePeriod: 43200000 } }),
         Context.merge(
           Context.merge(
@@ -816,28 +862,26 @@ describe("EmailPasswordService constant-work sign-in", () => {
           ),
           PlatformCrypto.context(),
         ),
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
+      ).pipe(Effect.provide(Hooks.Default));
 
-    const ctx = Context.merge(
-      Context.make(SessionService, sessionManager),
-      Context.merge(
-        Context.merge(
-          Context.make(EmailPasswordStore, emailPasswordStore),
-          Context.make(PasswordHasher, spyHasher),
-        ),
+      const ctx = Context.merge(
+        Context.make(SessionService, sessionManager),
         Context.merge(
           Context.merge(
-            Context.make(UserStore, userStore),
-            Context.make(IdentifierStore, identifierStore),
+            Context.make(EmailPasswordStore, emailPasswordStore),
+            Context.make(PasswordHasher, spyHasher),
           ),
-          PlatformCrypto.context(),
+          Context.merge(
+            Context.merge(
+              Context.make(UserStore, userStore),
+              Context.make(IdentifierStore, identifierStore),
+            ),
+            PlatformCrypto.context(),
+          ),
         ),
-      ),
-    );
+      );
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* EmailPassword.make();
           return yield* Effect.result(
@@ -845,37 +889,37 @@ describe("EmailPasswordService constant-work sign-in", () => {
           );
         }),
         ctx,
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
+      ).pipe(Effect.provide(Hooks.Default));
 
-    expect(result._tag).toBe("Failure");
-    expect(verifyCalls).toBeGreaterThanOrEqual(1);
-  });
+      expect(result._tag).toBe("Failure");
+      expect(verifyCalls).toBeGreaterThanOrEqual(1);
+    }),
+  );
 
-  it("calls passwordHasher.verify even when the user has no password hash", async () => {
-    let verifyCalls = 0;
-    const realHasher = Password.pbkdf2Hasher({ iterations: 1000 });
-    const spyHasher: typeof PasswordHasher.Service = {
-      algorithm: realHasher.algorithm,
-      hash: (password) => realHasher.hash(password),
-      verify: (password, hash) => {
-        verifyCalls++;
-        return realHasher.verify(password, hash);
-      },
-    };
+  it.effect("calls passwordHasher.verify even when the user has no password hash", () =>
+    Effect.gen(function* () {
+      let verifyCalls = 0;
+      const realHasher = Password.pbkdf2Hasher({ iterations: 1000 });
+      const spyHasher: typeof PasswordHasher.Service = {
+        algorithm: realHasher.algorithm,
+        hash: (password) => realHasher.hash(password),
+        verify: (password, hash) => {
+          verifyCalls++;
+          return realHasher.verify(password, hash);
+        },
+      };
 
-    const user: User = {
-      id: "user-nohash",
-      createdAt: DateTime.nowUnsafe(),
-      updatedAt: DateTime.nowUnsafe(),
-      attributes: {},
-    };
-    MutableHashMap.set(users, user.id, user);
-    seedEmailIdentifier(user.id, "nohash@example.com", true);
-    // Intentionally no password hash stored for this user.
+      const user: User = {
+        id: "user-nohash",
+        createdAt: yield* DateTime.now,
+        updatedAt: yield* DateTime.now,
+        attributes: {},
+      };
+      MutableHashMap.set(users, user.id, user);
+      seedEmailIdentifier(user.id, "nohash@example.com", true);
+      // Intentionally no password hash stored for this user.
 
-    const sessionManager = await Effect.runPromise(
-      Effect.provide(
+      const sessionManager = yield* Effect.provide(
         make({ sessionExpiresIn: { activePeriod: 86400000, idlePeriod: 43200000 } }),
         Context.merge(
           Context.merge(
@@ -884,28 +928,26 @@ describe("EmailPasswordService constant-work sign-in", () => {
           ),
           PlatformCrypto.context(),
         ),
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
+      ).pipe(Effect.provide(Hooks.Default));
 
-    const ctx = Context.merge(
-      Context.make(SessionService, sessionManager),
-      Context.merge(
-        Context.merge(
-          Context.make(EmailPasswordStore, emailPasswordStore),
-          Context.make(PasswordHasher, spyHasher),
-        ),
+      const ctx = Context.merge(
+        Context.make(SessionService, sessionManager),
         Context.merge(
           Context.merge(
-            Context.make(UserStore, userStore),
-            Context.make(IdentifierStore, identifierStore),
+            Context.make(EmailPasswordStore, emailPasswordStore),
+            Context.make(PasswordHasher, spyHasher),
           ),
-          PlatformCrypto.context(),
+          Context.merge(
+            Context.merge(
+              Context.make(UserStore, userStore),
+              Context.make(IdentifierStore, identifierStore),
+            ),
+            PlatformCrypto.context(),
+          ),
         ),
-      ),
-    );
+      );
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* EmailPassword.make();
           return yield* Effect.result(
@@ -913,12 +955,12 @@ describe("EmailPasswordService constant-work sign-in", () => {
           );
         }),
         ctx,
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
+      ).pipe(Effect.provide(Hooks.Default));
 
-    expect(result._tag).toBe("Failure");
-    expect(verifyCalls).toBeGreaterThanOrEqual(1);
-  });
+      expect(result._tag).toBe("Failure");
+      expect(verifyCalls).toBeGreaterThanOrEqual(1);
+    }),
+  );
 });
 
 describe("EmailPasswordService second-factor gate", () => {
@@ -929,119 +971,126 @@ describe("EmailPasswordService second-factor gate", () => {
     MutableHashMap.clear(sessions);
   });
 
-  it("returns a second-factor challenge instead of a session when the gate requires it", async () => {
-    const { SecondFactorGate } = await import("./EmailPassword.ts");
-    const testContext = await makeTestContext();
-
-    const hasher = Password.pbkdf2Hasher({ iterations: 1000 });
-    const hashResult = await Effect.runPromise(hasher.hash("gate-password"));
-
-    const user: User = {
-      id: "user-gated",
-      createdAt: DateTime.nowUnsafe(),
-      updatedAt: DateTime.nowUnsafe(),
-      attributes: {},
-    };
-    MutableHashMap.set(users, user.id, user);
-    seedEmailIdentifier(user.id, "gated@example.com", true);
-    MutableHashMap.set(passwordHashes, user.id, hashResult.hash);
-
-    const gate = {
-      required: (candidate: User) => Effect.succeed(candidate.id === user.id),
-      begin: () =>
-        Effect.succeed({
-          token: "pending-token",
-          expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 60_000 }),
-        }),
-    };
-
-    const result = await Effect.runPromise(
-      Effect.provide(
-        Effect.gen(function* () {
-          const service = yield* EmailPassword.make();
-          return yield* service.signIn({ email: "gated@example.com", password: "gate-password" });
-        }),
-        Context.merge(testContext, Context.make(SecondFactorGate, gate)),
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
-
-    expect(result.session).toBeUndefined();
-    expect(result.secondFactor).toEqual({
-      token: "pending-token",
-      expiresAt: expect.any(Object),
-    });
-    // No session may be created until the second factor is redeemed.
-    expect(MutableHashMap.size(sessions)).toBe(0);
-  });
-
-  it("honours a gate provided to the service's layer but absent from the request context", async () => {
-    const { SecondFactorGate } = await import("./EmailPassword.ts");
-    const testContext = await makeTestContext();
-
-    const hasher = Password.pbkdf2Hasher({ iterations: 1000 });
-    const hashResult = await Effect.runPromise(hasher.hash("built-gate-password"));
-
-    const user: User = {
-      id: "user-built-gate",
-      createdAt: DateTime.nowUnsafe(),
-      updatedAt: DateTime.nowUnsafe(),
-      attributes: {},
-    };
-    MutableHashMap.set(users, user.id, user);
-    seedEmailIdentifier(user.id, "built-gate@example.com", true);
-    MutableHashMap.set(passwordHashes, user.id, hashResult.hash);
-
-    const gate = {
-      required: () => Effect.succeed(true),
-      begin: () => Effect.succeed({ token: "built-gate", expiresAt: DateTime.makeUnsafe(0) }),
-    };
-
-    // `Layer.provide(gate)`: the gate is in context only while the layer is built.
-    const result = await Effect.runPromise(
+  it.effect(
+    "returns a second-factor challenge instead of a session when the gate requires it",
+    () =>
       Effect.gen(function* () {
-        const service = yield* EmailPassword.make().pipe(
-          Effect.provideService(SecondFactorGate, gate),
-        );
-        return yield* service.signIn({
-          email: "built-gate@example.com",
-          password: "built-gate-password",
+        const { SecondFactorGate } = yield* Effect.promise(() => import("./EmailPassword.ts"));
+        const testContext = yield* Effect.promise(() => makeTestContext());
+
+        const hasher = Password.pbkdf2Hasher({ iterations: 1000 });
+        const hashResult = yield* hasher.hash("gate-password");
+
+        const user: User = {
+          id: "user-gated",
+          createdAt: yield* DateTime.now,
+          updatedAt: yield* DateTime.now,
+          attributes: {},
+        };
+        MutableHashMap.set(users, user.id, user);
+        seedEmailIdentifier(user.id, "gated@example.com", true);
+        MutableHashMap.set(passwordHashes, user.id, hashResult.hash);
+
+        const gate = {
+          required: (candidate: User) => Effect.succeed(candidate.id === user.id),
+          begin: () =>
+            Effect.succeed({
+              token: "pending-token",
+              expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 60_000 }),
+            }),
+        };
+
+        const result = yield* Effect.provide(
+          Effect.gen(function* () {
+            const service = yield* EmailPassword.make();
+            return yield* service.signIn({ email: "gated@example.com", password: "gate-password" });
+          }),
+          Context.merge(testContext, Context.make(SecondFactorGate, gate)),
+        ).pipe(Effect.provide(Hooks.Default));
+
+        expect(result.session).toBeUndefined();
+        expect(result.secondFactor).toEqual({
+          token: "pending-token",
+          expiresAt: expect.any(Object),
         });
-      }).pipe(Effect.provide(testContext), Effect.provide(Hooks.Default)),
-    );
+        // No session may be created until the second factor is redeemed.
+        expect(MutableHashMap.size(sessions)).toBe(0);
+      }),
+  );
 
-    expect(result.session).toBeUndefined();
-    expect(result.secondFactor).toEqual({ token: "built-gate", expiresAt: DateTime.makeUnsafe(0) });
-    expect(MutableHashMap.size(sessions)).toBe(0);
-  });
+  it.effect(
+    "honours a gate provided to the service's layer but absent from the request context",
+    () =>
+      Effect.gen(function* () {
+        const { SecondFactorGate } = yield* Effect.promise(() => import("./EmailPassword.ts"));
+        const testContext = yield* Effect.promise(() => makeTestContext());
 
-  it("creates a session normally when the gate does not require a second factor", async () => {
-    const { SecondFactorGate } = await import("./EmailPassword.ts");
-    const testContext = await makeTestContext();
+        const hasher = Password.pbkdf2Hasher({ iterations: 1000 });
+        const hashResult = yield* hasher.hash("built-gate-password");
 
-    const hasher = Password.pbkdf2Hasher({ iterations: 1000 });
-    const hashResult = await Effect.runPromise(hasher.hash("no-gate-password"));
+        const user: User = {
+          id: "user-built-gate",
+          createdAt: yield* DateTime.now,
+          updatedAt: yield* DateTime.now,
+          attributes: {},
+        };
+        MutableHashMap.set(users, user.id, user);
+        seedEmailIdentifier(user.id, "built-gate@example.com", true);
+        MutableHashMap.set(passwordHashes, user.id, hashResult.hash);
 
-    const user: User = {
-      id: "user-ungated",
-      createdAt: DateTime.nowUnsafe(),
-      updatedAt: DateTime.nowUnsafe(),
-      attributes: {},
-    };
-    MutableHashMap.set(users, user.id, user);
-    seedEmailIdentifier(user.id, "ungated@example.com", true);
-    MutableHashMap.set(passwordHashes, user.id, hashResult.hash);
+        const gate = {
+          required: () => Effect.succeed(true),
+          begin: () => Effect.succeed({ token: "built-gate", expiresAt: DateTime.makeUnsafe(0) }),
+        };
 
-    const gate = {
-      required: () => Effect.succeed(false),
-      begin: () =>
-        Effect.succeed({
-          token: "unused",
-          expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 60_000 }),
-        }),
-    };
+        // `Layer.provide(gate)`: the gate is in context only while the layer is built.
+        const result = yield* Effect.gen(function* () {
+          const service = yield* EmailPassword.make().pipe(
+            Effect.provideService(SecondFactorGate, gate),
+          );
+          return yield* service.signIn({
+            email: "built-gate@example.com",
+            password: "built-gate-password",
+          });
+        }).pipe(Effect.provide(testContext), Effect.provide(Hooks.Default));
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+        expect(result.session).toBeUndefined();
+        expect(result.secondFactor).toEqual({
+          token: "built-gate",
+          expiresAt: DateTime.makeUnsafe(0),
+        });
+        expect(MutableHashMap.size(sessions)).toBe(0);
+      }),
+  );
+
+  it.effect("creates a session normally when the gate does not require a second factor", () =>
+    Effect.gen(function* () {
+      const { SecondFactorGate } = yield* Effect.promise(() => import("./EmailPassword.ts"));
+      const testContext = yield* Effect.promise(() => makeTestContext());
+
+      const hasher = Password.pbkdf2Hasher({ iterations: 1000 });
+      const hashResult = yield* hasher.hash("no-gate-password");
+
+      const user: User = {
+        id: "user-ungated",
+        createdAt: yield* DateTime.now,
+        updatedAt: yield* DateTime.now,
+        attributes: {},
+      };
+      MutableHashMap.set(users, user.id, user);
+      seedEmailIdentifier(user.id, "ungated@example.com", true);
+      MutableHashMap.set(passwordHashes, user.id, hashResult.hash);
+
+      const gate = {
+        required: () => Effect.succeed(false),
+        begin: () =>
+          Effect.succeed({
+            token: "unused",
+            expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 60_000 }),
+          }),
+      };
+
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* EmailPassword.make();
           return yield* service.signIn({
@@ -1050,12 +1099,12 @@ describe("EmailPasswordService second-factor gate", () => {
           });
         }),
         Context.merge(testContext, Context.make(SecondFactorGate, gate)),
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
+      ).pipe(Effect.provide(Hooks.Default));
 
-    expect(result.secondFactor).toBeUndefined();
-    expect(result.session).toBeDefined();
-  });
+      expect(result.secondFactor).toBeUndefined();
+      expect(result.session).toBeDefined();
+    }),
+  );
 });
 
 describe("EmailPasswordService — migration and security hardening", () => {
@@ -1092,32 +1141,32 @@ describe("EmailPasswordService — migration and security hardening", () => {
     return `pbkdf2-sha256$${OLD_PBKDF2_ITERATIONS}$${Buffer.from(salt).toString("hex")}$${key.toString("hex")}`;
   };
 
-  it("verifies an old PBKDF2 hash and rehashes it to current params on sign-in", async () => {
-    // A configured count above the old one, so the stored hash is outdated and
-    // the upgrade must land on this configured count, not on the old one.
-    const testContext = Context.merge(
-      await makeTestContext(),
-      Context.make(
-        PasswordHasher,
-        Password.pbkdf2Hasher({ iterations: CURRENT_PBKDF2_ITERATIONS }),
-      ),
-    );
+  it.effect("verifies an old PBKDF2 hash and rehashes it to current params on sign-in", () =>
+    Effect.gen(function* () {
+      // A configured count above the old one, so the stored hash is outdated and
+      // the upgrade must land on this configured count, not on the old one.
+      const testContext = Context.merge(
+        yield* Effect.promise(() => makeTestContext()),
+        Context.make(
+          PasswordHasher,
+          Password.pbkdf2Hasher({ iterations: CURRENT_PBKDF2_ITERATIONS }),
+        ),
+      );
 
-    // Seed user with an old-style hash (fewer iterations, larger key).
-    const oldHash = await makeOldPbkdf2Hash("migration-password");
-    const user: User = {
-      id: "user-migration",
-      createdAt: DateTime.nowUnsafe(),
-      updatedAt: DateTime.nowUnsafe(),
-      attributes: {},
-    };
-    MutableHashMap.set(users, user.id, user);
-    seedEmailIdentifier(user.id, "migration@example.com", true);
-    MutableHashMap.set(passwordHashes, user.id, oldHash);
+      // Seed user with an old-style hash (fewer iterations, larger key).
+      const oldHash = yield* Effect.promise(() => makeOldPbkdf2Hash("migration-password"));
+      const user: User = {
+        id: "user-migration",
+        createdAt: yield* DateTime.now,
+        updatedAt: yield* DateTime.now,
+        attributes: {},
+      };
+      MutableHashMap.set(users, user.id, user);
+      seedEmailIdentifier(user.id, "migration@example.com", true);
+      MutableHashMap.set(passwordHashes, user.id, oldHash);
 
-    // Use the current PBKDF2 hasher — it detects the outdated hash via needsRehash.
-    const result = await Effect.runPromise(
-      Effect.provide(
+      // Use the current PBKDF2 hasher — it detects the outdated hash via needsRehash.
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* EmailPassword.make();
           return yield* service.signIn({
@@ -1126,177 +1175,183 @@ describe("EmailPasswordService — migration and security hardening", () => {
           });
         }),
         testContext,
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
+      ).pipe(Effect.provide(Hooks.Default));
 
-    expect(result.user.id).toBe(user.id);
-    expect(result.session).toBeDefined();
+      expect(result.user.id).toBe(user.id);
+      expect(result.session).toBeDefined();
 
-    // The stored hash must have been silently upgraded to the current params.
-    const updatedHash = Option.getOrUndefined(MutableHashMap.get(passwordHashes, user.id));
-    assert(updatedHash !== undefined, "the user has a password hash");
-    expect(updatedHash).not.toBe(oldHash);
-    expect(updatedHash.startsWith(`pbkdf2-sha256$${CURRENT_PBKDF2_ITERATIONS}$`)).toBe(true);
-    // ...including the current 32-byte key, not the seed's 64-byte one.
-    const key = updatedHash.split("$")[3];
-    assert(key !== undefined, "the hash encodes a key");
-    expect(Buffer.from(key, "hex").length).toBe(32);
-  });
+      // The stored hash must have been silently upgraded to the current params.
+      const updatedHash = Option.getOrUndefined(MutableHashMap.get(passwordHashes, user.id));
+      assert(updatedHash !== undefined, "the user has a password hash");
+      expect(updatedHash).not.toBe(oldHash);
+      expect(updatedHash.startsWith(`pbkdf2-sha256$${CURRENT_PBKDF2_ITERATIONS}$`)).toBe(true);
+      // ...including the current 32-byte key, not the seed's 64-byte one.
+      const key = updatedHash.split("$")[3];
+      assert(key !== undefined, "the hash encodes a key");
+      expect(Buffer.from(key, "hex").length).toBe(32);
+    }),
+  );
 
-  it("peppers an unpeppered hash on sign-in once the pepper is turned on", async () => {
-    const plain = Password.pbkdf2Hasher({ iterations: OLD_PBKDF2_ITERATIONS });
-    const peppered = await Effect.runPromise(
-      Effect.provide(Password.pepperedHasher(plain), testCryptoLayer),
-    );
-    const testContext = Context.merge(
-      await makeTestContext(),
-      Context.make(PasswordHasher, peppered),
-    );
-    const oldHash = (await Effect.runPromise(plain.hash("pepper-password"))).hash;
-    const user: User = {
-      id: "user-pepper",
-      createdAt: DateTime.nowUnsafe(),
-      updatedAt: DateTime.nowUnsafe(),
-      attributes: {},
-    };
-    MutableHashMap.set(users, user.id, user);
-    seedEmailIdentifier(user.id, "pepper@example.com", true);
-    MutableHashMap.set(passwordHashes, user.id, oldHash);
+  it.effect("peppers an unpeppered hash on sign-in once the pepper is turned on", () =>
+    Effect.gen(function* () {
+      const plain = Password.pbkdf2Hasher({ iterations: OLD_PBKDF2_ITERATIONS });
+      const peppered = yield* Effect.provide(Password.pepperedHasher(plain), testCryptoLayer);
+      const testContext = Context.merge(
+        yield* Effect.promise(() => makeTestContext()),
+        Context.make(PasswordHasher, peppered),
+      );
+      const oldHash = (yield* plain.hash("pepper-password")).hash;
+      const user: User = {
+        id: "user-pepper",
+        createdAt: yield* DateTime.now,
+        updatedAt: yield* DateTime.now,
+        attributes: {},
+      };
+      MutableHashMap.set(users, user.id, user);
+      seedEmailIdentifier(user.id, "pepper@example.com", true);
+      MutableHashMap.set(passwordHashes, user.id, oldHash);
 
-    const signIn = (password: string) =>
-      Effect.runPromiseExit(
-        Effect.provide(
+      const signIn = (password: string) =>
+        Effect.runPromiseExit(
+          Effect.provide(
+            Effect.gen(function* () {
+              const service = yield* EmailPassword.make();
+              return yield* service.signIn({ email: "pepper@example.com", password });
+            }),
+            testContext,
+          ).pipe(Effect.provide(Hooks.Default)),
+        );
+
+      expect(Exit.isSuccess(yield* Effect.promise(() => signIn("pepper-password")))).toBe(true);
+      const updatedHash = Option.getOrUndefined(MutableHashMap.get(passwordHashes, user.id));
+      assert(updatedHash !== undefined, "the user has a password hash");
+      expect(updatedHash.startsWith(`$${Password.PEPPERED_ALGORITHM}$`)).toBe(true);
+      expect(Exit.isSuccess(yield* Effect.promise(() => signIn("pepper-password")))).toBe(true);
+      expect(Exit.isFailure(yield* Effect.promise(() => signIn("wrong-password")))).toBe(true);
+    }),
+  );
+
+  it.effect(
+    "signs in with old PBKDF2 hash after switching default hasher to scrypt via MultiAlgorithmVerifier",
+    () =>
+      Effect.gen(function* () {
+        const testContext = yield* Effect.promise(() => makeTestContext());
+
+        const oldHash = yield* Effect.promise(() => makeOldPbkdf2Hash("switch-password"));
+        const user: User = {
+          id: "user-switch",
+          createdAt: yield* DateTime.now,
+          updatedAt: yield* DateTime.now,
+          attributes: {},
+        };
+        MutableHashMap.set(users, user.id, user);
+        seedEmailIdentifier(user.id, "switch@example.com", true);
+        MutableHashMap.set(passwordHashes, user.id, oldHash);
+
+        const scryptHasher = Scrypt.scryptHasher({ cost: 1024 });
+        const verifier = Password.multiAlgorithmVerifier([
+          Password.pbkdf2Hasher({ iterations: 1000 }),
+          scryptHasher,
+        ]);
+
+        // testContext has PBKDF2 as PasswordHasher; override with scrypt + add verifier.
+        // Context.merge(a, b) → b wins on conflict, so place the overrides second.
+        const ctx = Context.merge(
+          Context.merge(testContext, Context.make(PasswordHasher, scryptHasher)),
+          Context.make(MultiAlgorithmVerifier, verifier),
+        );
+
+        const result = yield* Effect.provide(
           Effect.gen(function* () {
             const service = yield* EmailPassword.make();
-            return yield* service.signIn({ email: "pepper@example.com", password });
+            return yield* service.signIn({
+              email: "switch@example.com",
+              password: "switch-password",
+            });
+          }),
+          ctx,
+        ).pipe(Effect.provide(Hooks.Default));
+
+        expect(result.user.id).toBe(user.id);
+        expect(result.session).toBeDefined();
+
+        // Hash must have been rehashed to scrypt by the active hasher.
+        const updatedHash = Option.getOrUndefined(MutableHashMap.get(passwordHashes, user.id));
+        assert(updatedHash !== undefined, "the user has a password hash");
+        expect(updatedHash.startsWith("scrypt$")).toBe(true);
+      }),
+  );
+
+  it.effect(
+    "returns InvalidCredentialsError (not a defect) when hash format is malformed on sign-in",
+    () =>
+      Effect.gen(function* () {
+        const testContext = yield* Effect.promise(() => makeTestContext());
+
+        const user: User = {
+          id: "user-malformed",
+          createdAt: yield* DateTime.now,
+          updatedAt: yield* DateTime.now,
+          attributes: {},
+        };
+        MutableHashMap.set(users, user.id, user);
+        seedEmailIdentifier(user.id, "malformed@example.com", true);
+        // Malformed hash: non-numeric iteration count — would previously cause a RangeError defect.
+        MutableHashMap.set(passwordHashes, user.id, "pbkdf2-sha256$notanumber$aabbcc$ddeeff");
+
+        const result = yield* Effect.provide(
+          Effect.gen(function* () {
+            const service = yield* EmailPassword.make();
+            return yield* Effect.result(
+              service.signIn({ email: "malformed@example.com", password: "any-password" }),
+            );
           }),
           testContext,
-        ).pipe(Effect.provide(Hooks.Default)),
-      );
+        ).pipe(Effect.provide(Hooks.Default));
 
-    expect(Exit.isSuccess(await signIn("pepper-password"))).toBe(true);
-    const updatedHash = Option.getOrUndefined(MutableHashMap.get(passwordHashes, user.id));
-    assert(updatedHash !== undefined, "the user has a password hash");
-    expect(updatedHash.startsWith(`$${Password.PEPPERED_ALGORITHM}$`)).toBe(true);
-    expect(Exit.isSuccess(await signIn("pepper-password"))).toBe(true);
-    expect(Exit.isFailure(await signIn("wrong-password"))).toBe(true);
-  });
+        expect(result._tag).toBe("Failure");
+        assert(Result.isFailure(result));
+        expect(result.failure._tag).toBe("InvalidCredentialsError");
+      }),
+  );
 
-  it("signs in with old PBKDF2 hash after switching default hasher to scrypt via MultiAlgorithmVerifier", async () => {
-    const testContext = await makeTestContext();
+  it.effect(
+    "returns InvalidCredentialsError (not defect) for an excessively long password on sign-in",
+    () =>
+      Effect.gen(function* () {
+        const testContext = yield* Effect.promise(() => makeTestContext());
+        const hasher = Password.pbkdf2Hasher({ iterations: 1000 });
+        const hashResult = yield* hasher.hash("real-password");
 
-    const oldHash = await makeOldPbkdf2Hash("switch-password");
-    const user: User = {
-      id: "user-switch",
-      createdAt: DateTime.nowUnsafe(),
-      updatedAt: DateTime.nowUnsafe(),
-      attributes: {},
-    };
-    MutableHashMap.set(users, user.id, user);
-    seedEmailIdentifier(user.id, "switch@example.com", true);
-    MutableHashMap.set(passwordHashes, user.id, oldHash);
+        const user: User = {
+          id: "user-long-pw",
+          createdAt: yield* DateTime.now,
+          updatedAt: yield* DateTime.now,
+          attributes: {},
+        };
+        MutableHashMap.set(users, user.id, user);
+        seedEmailIdentifier(user.id, "longpw@example.com", true);
+        MutableHashMap.set(passwordHashes, user.id, hashResult.hash);
 
-    const scryptHasher = Scrypt.scryptHasher({ cost: 1024 });
-    const verifier = Password.multiAlgorithmVerifier([
-      Password.pbkdf2Hasher({ iterations: 1000 }),
-      scryptHasher,
-    ]);
+        const result = yield* Effect.provide(
+          Effect.gen(function* () {
+            const service = yield* EmailPassword.make();
+            return yield* Effect.result(
+              service.signIn({
+                email: "longpw@example.com",
+                // 2000 'a' chars — well over MAX_PASSWORD_BYTES (1024)
+                password: "a".repeat(2000),
+              }),
+            );
+          }),
+          testContext,
+        ).pipe(Effect.provide(Hooks.Default));
 
-    // testContext has PBKDF2 as PasswordHasher; override with scrypt + add verifier.
-    // Context.merge(a, b) → b wins on conflict, so place the overrides second.
-    const ctx = Context.merge(
-      Context.merge(testContext, Context.make(PasswordHasher, scryptHasher)),
-      Context.make(MultiAlgorithmVerifier, verifier),
-    );
-
-    const result = await Effect.runPromise(
-      Effect.provide(
-        Effect.gen(function* () {
-          const service = yield* EmailPassword.make();
-          return yield* service.signIn({
-            email: "switch@example.com",
-            password: "switch-password",
-          });
-        }),
-        ctx,
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
-
-    expect(result.user.id).toBe(user.id);
-    expect(result.session).toBeDefined();
-
-    // Hash must have been rehashed to scrypt by the active hasher.
-    const updatedHash = Option.getOrUndefined(MutableHashMap.get(passwordHashes, user.id));
-    assert(updatedHash !== undefined, "the user has a password hash");
-    expect(updatedHash.startsWith("scrypt$")).toBe(true);
-  });
-
-  it("returns InvalidCredentialsError (not a defect) when hash format is malformed on sign-in", async () => {
-    const testContext = await makeTestContext();
-
-    const user: User = {
-      id: "user-malformed",
-      createdAt: DateTime.nowUnsafe(),
-      updatedAt: DateTime.nowUnsafe(),
-      attributes: {},
-    };
-    MutableHashMap.set(users, user.id, user);
-    seedEmailIdentifier(user.id, "malformed@example.com", true);
-    // Malformed hash: non-numeric iteration count — would previously cause a RangeError defect.
-    MutableHashMap.set(passwordHashes, user.id, "pbkdf2-sha256$notanumber$aabbcc$ddeeff");
-
-    const result = await Effect.runPromise(
-      Effect.provide(
-        Effect.gen(function* () {
-          const service = yield* EmailPassword.make();
-          return yield* Effect.result(
-            service.signIn({ email: "malformed@example.com", password: "any-password" }),
-          );
-        }),
-        testContext,
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
-
-    expect(result._tag).toBe("Failure");
-    assert(Result.isFailure(result));
-    expect(result.failure._tag).toBe("InvalidCredentialsError");
-  });
-
-  it("returns InvalidCredentialsError (not defect) for an excessively long password on sign-in", async () => {
-    const testContext = await makeTestContext();
-    const hasher = Password.pbkdf2Hasher({ iterations: 1000 });
-    const hashResult = await Effect.runPromise(hasher.hash("real-password"));
-
-    const user: User = {
-      id: "user-long-pw",
-      createdAt: DateTime.nowUnsafe(),
-      updatedAt: DateTime.nowUnsafe(),
-      attributes: {},
-    };
-    MutableHashMap.set(users, user.id, user);
-    seedEmailIdentifier(user.id, "longpw@example.com", true);
-    MutableHashMap.set(passwordHashes, user.id, hashResult.hash);
-
-    const result = await Effect.runPromise(
-      Effect.provide(
-        Effect.gen(function* () {
-          const service = yield* EmailPassword.make();
-          return yield* Effect.result(
-            service.signIn({
-              email: "longpw@example.com",
-              // 2000 'a' chars — well over MAX_PASSWORD_BYTES (1024)
-              password: "a".repeat(2000),
-            }),
-          );
-        }),
-        testContext,
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
-
-    expect(result._tag).toBe("Failure");
-    assert(Result.isFailure(result));
-    expect(result.failure._tag).toBe("InvalidCredentialsError");
-  });
+        expect(result._tag).toBe("Failure");
+        assert(Result.isFailure(result));
+        expect(result.failure._tag).toBe("InvalidCredentialsError");
+      }),
+  );
 });
 
 describe("EmailPasswordService - dangling session protection", () => {
@@ -1406,75 +1461,77 @@ describe("EmailPasswordService - dangling session protection", () => {
     MutableHashMap.clear(localSessions);
   });
 
-  it("signIn succeeds and returns the session even when afterSignIn hook fails (no dangling session)", async () => {
-    const ctx = await makeLocalContext();
-
-    // First, register a user.
-    const signUpResult = await Effect.runPromise(
+  it.effect(
+    "signIn succeeds and returns the session even when afterSignIn hook fails (no dangling session)",
+    () =>
       Effect.gen(function* () {
-        const svc = yield* EmailPassword.make();
-        return yield* svc.signUp({ email: "alice@example.com", password: "hunter2!hunter2!" });
-      }).pipe(Effect.provide(ctx), Effect.provide(Hooks.Default)),
-    );
-    expect(signUpResult.session).toBeDefined();
+        const ctx = yield* Effect.promise(() => makeLocalContext());
 
-    MutableHashMap.clear(localSessions); // clear sign-up session so we can inspect sign-in session cleanly
+        // First, register a user.
+        const signUpResult = yield* Effect.gen(function* () {
+          const svc = yield* EmailPassword.make();
+          return yield* svc.signUp({ email: "alice@example.com", password: "hunter2!hunter2!" });
+        }).pipe(Effect.provide(ctx), Effect.provide(Hooks.Default));
+        expect(signUpResult.session).toBeDefined();
 
-    // A failing afterSignIn hook.
-    const failingAfterSignIn = makePlugin({
-      afterSignIn: () => Effect.fail(new Errors.AuthError({ message: "hook boom" })),
-    });
+        MutableHashMap.clear(localSessions); // clear sign-up session so we can inspect sign-in session cleanly
 
-    const signInResult = await Effect.runPromise(
+        // A failing afterSignIn hook.
+        const failingAfterSignIn = makePlugin({
+          afterSignIn: () => Effect.fail(new Errors.AuthError({ message: "hook boom" })),
+        });
+
+        const signInResult = yield* Effect.gen(function* () {
+          const svc = yield* EmailPassword.make();
+          return yield* svc.signIn({ email: "alice@example.com", password: "hunter2!hunter2!" });
+        }).pipe(
+          Effect.provide(ctx),
+          Effect.provide(composePlugins([failingAfterSignIn]).pipe(Layer.provide(Hooks.Default))),
+        );
+
+        // signIn must succeed (no error propagated) even though the hook failed.
+        expect(signInResult.session).toBeDefined();
+        expect(signInResult.identifier).toEqual({ type: "email", value: "alice@example.com" });
+
+        // The session is live in the store — no dangling session.
+        expect(
+          signInResult.session && MutableHashMap.has(localSessions, signInResult.session.id),
+        ).toBe(true);
+        // The record carries the stored id; the token travels beside it.
+        expect(signInResult.session?.id).toBe(sha256Hex(signInResult.token ?? ""));
+      }),
+  );
+
+  it.effect(
+    "signUp succeeds and returns the session even when afterSignUp hook fails (no dangling session)",
+    () =>
       Effect.gen(function* () {
-        const svc = yield* EmailPassword.make();
-        return yield* svc.signIn({ email: "alice@example.com", password: "hunter2!hunter2!" });
-      }).pipe(
-        Effect.provide(ctx),
-        Effect.provide(composePlugins([failingAfterSignIn]).pipe(Layer.provide(Hooks.Default))),
-      ),
-    );
+        const ctx = yield* Effect.promise(() => makeLocalContext());
 
-    // signIn must succeed (no error propagated) even though the hook failed.
-    expect(signInResult.session).toBeDefined();
-    expect(signInResult.identifier).toEqual({ type: "email", value: "alice@example.com" });
+        const failingAfterSignUp = makePlugin({
+          afterSignUp: () => Effect.fail(new Errors.AuthError({ message: "hook boom" })),
+        });
 
-    // The session is live in the store — no dangling session.
-    expect(signInResult.session && MutableHashMap.has(localSessions, signInResult.session.id)).toBe(
-      true,
-    );
-    // The record carries the stored id; the token travels beside it.
-    expect(signInResult.session?.id).toBe(sha256Hex(signInResult.token ?? ""));
-  });
+        const signUpResult = yield* Effect.gen(function* () {
+          const svc = yield* EmailPassword.make();
+          return yield* svc.signUp({ email: "bob@example.com", password: "hunter2!hunter2!" });
+        }).pipe(
+          Effect.provide(ctx),
+          Effect.provide(composePlugins([failingAfterSignUp]).pipe(Layer.provide(Hooks.Default))),
+        );
 
-  it("signUp succeeds and returns the session even when afterSignUp hook fails (no dangling session)", async () => {
-    const ctx = await makeLocalContext();
+        // signUp must succeed (no error propagated) even though the hook failed.
+        expect(signUpResult.session).toBeDefined();
+        expect(signUpResult.identifier).toEqual({ type: "email", value: "bob@example.com" });
 
-    const failingAfterSignUp = makePlugin({
-      afterSignUp: () => Effect.fail(new Errors.AuthError({ message: "hook boom" })),
-    });
-
-    const signUpResult = await Effect.runPromise(
-      Effect.gen(function* () {
-        const svc = yield* EmailPassword.make();
-        return yield* svc.signUp({ email: "bob@example.com", password: "hunter2!hunter2!" });
-      }).pipe(
-        Effect.provide(ctx),
-        Effect.provide(composePlugins([failingAfterSignUp]).pipe(Layer.provide(Hooks.Default))),
-      ),
-    );
-
-    // signUp must succeed (no error propagated) even though the hook failed.
-    expect(signUpResult.session).toBeDefined();
-    expect(signUpResult.identifier).toEqual({ type: "email", value: "bob@example.com" });
-
-    // The session is live in the store — no dangling session.
-    expect(signUpResult.session && MutableHashMap.has(localSessions, signUpResult.session.id)).toBe(
-      true,
-    );
-    // The record carries the stored id; the token travels beside it.
-    expect(signUpResult.session?.id).toBe(sha256Hex(signUpResult.token ?? ""));
-  });
+        // The session is live in the store — no dangling session.
+        expect(
+          signUpResult.session && MutableHashMap.has(localSessions, signUpResult.session.id),
+        ).toBe(true);
+        // The record carries the stored id; the token travels beside it.
+        expect(signUpResult.session?.id).toBe(sha256Hex(signUpResult.token ?? ""));
+      }),
+  );
 });
 
 const signUpTwice = (testStore: typeof EmailPasswordStore.Service) =>
@@ -1501,11 +1558,11 @@ describe("EmailPasswordService — anti-enumeration sign-up mode", () => {
     MutableHashMap.clear(sessions);
   });
 
-  it("default mode: duplicate email still returns EmailInUseError (unchanged)", async () => {
-    const testContext = await makeTestContext();
+  it.effect("default mode: duplicate email still returns EmailInUseError (unchanged)", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* EmailPassword.make();
           yield* service.signUp({ email: "dup@example.com", password: "strong-password-123" });
@@ -1514,19 +1571,19 @@ describe("EmailPasswordService — anti-enumeration sign-up mode", () => {
           );
         }),
         testContext,
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
+      ).pipe(Effect.provide(Hooks.Default));
 
-    expect(result._tag).toBe("Failure");
-    assert(Result.isFailure(result));
-    expect(result.failure._tag).toBe("EmailInUseError");
-  });
+      expect(result._tag).toBe("Failure");
+      assert(Result.isFailure(result));
+      expect(result.failure._tag).toBe("EmailInUseError");
+    }),
+  );
 
-  it("antiEnumeration mode: fresh and duplicate sign-ups are indistinguishable", async () => {
-    const testContext = await makeTestContext();
+  it.effect("antiEnumeration mode: fresh and duplicate sign-ups are indistinguishable", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
 
-    await Effect.runPromise(
-      Effect.provide(
+      yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* EmailPassword.make({ antiEnumeration: true });
           const fresh = yield* service.signUp({
@@ -1567,24 +1624,24 @@ describe("EmailPasswordService — anti-enumeration sign-up mode", () => {
           expect(identifiersForEmail[0]?.userId).toBe(fresh.user.id);
         }),
         testContext,
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
-  });
+      ).pipe(Effect.provide(Hooks.Default));
+    }),
+  );
 
-  it("antiEnumeration mode: the duplicate branch still hashes the submitted password", async () => {
-    let hashCalls = 0;
-    const realHasher = Password.pbkdf2Hasher({ iterations: 1000 });
-    const spyHasher: typeof PasswordHasher.Service = {
-      algorithm: realHasher.algorithm,
-      hash: (password) => {
-        hashCalls++;
-        return realHasher.hash(password);
-      },
-      verify: (password, hash) => realHasher.verify(password, hash),
-    };
+  it.effect("antiEnumeration mode: the duplicate branch still hashes the submitted password", () =>
+    Effect.gen(function* () {
+      let hashCalls = 0;
+      const realHasher = Password.pbkdf2Hasher({ iterations: 1000 });
+      const spyHasher: typeof PasswordHasher.Service = {
+        algorithm: realHasher.algorithm,
+        hash: (password) => {
+          hashCalls++;
+          return realHasher.hash(password);
+        },
+        verify: (password, hash) => realHasher.verify(password, hash),
+      };
 
-    const sessionManager = await Effect.runPromise(
-      Effect.provide(
+      const sessionManager = yield* Effect.provide(
         make(sessionConfig),
         Context.merge(
           Context.merge(
@@ -1593,28 +1650,26 @@ describe("EmailPasswordService — anti-enumeration sign-up mode", () => {
           ),
           PlatformCrypto.context(),
         ),
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
+      ).pipe(Effect.provide(Hooks.Default));
 
-    const ctx = Context.merge(
-      Context.make(SessionService, sessionManager),
-      Context.merge(
-        Context.merge(
-          Context.make(EmailPasswordStore, emailPasswordStore),
-          Context.make(PasswordHasher, spyHasher),
-        ),
+      const ctx = Context.merge(
+        Context.make(SessionService, sessionManager),
         Context.merge(
           Context.merge(
-            Context.make(UserStore, userStore),
-            Context.make(IdentifierStore, identifierStore),
+            Context.make(EmailPasswordStore, emailPasswordStore),
+            Context.make(PasswordHasher, spyHasher),
           ),
-          PlatformCrypto.context(),
+          Context.merge(
+            Context.merge(
+              Context.make(UserStore, userStore),
+              Context.make(IdentifierStore, identifierStore),
+            ),
+            PlatformCrypto.context(),
+          ),
         ),
-      ),
-    );
+      );
 
-    await Effect.runPromise(
-      Effect.provide(
+      yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* EmailPassword.make({ antiEnumeration: true });
           yield* service.signUp({ email: "hash@example.com", password: "strong-password-123" });
@@ -1624,43 +1679,45 @@ describe("EmailPasswordService — anti-enumeration sign-up mode", () => {
           });
         }),
         ctx,
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
+      ).pipe(Effect.provide(Hooks.Default));
 
-    // One hash for the fresh branch, one for the duplicate branch.
-    expect(hashCalls).toBe(2);
-  });
+      // One hash for the fresh branch, one for the duplicate branch.
+      expect(hashCalls).toBe(2);
+    }),
+  );
 
-  it("antiEnumeration mode: the stand-in's id comes from the store's newUserId", async () => {
-    const minted: string[] = [];
-    const store: typeof EmailPasswordStore.Service = {
-      ...emailPasswordStore,
-      newUserId: () =>
-        Effect.sync(() => {
-          const id = `user-${MutableHashMap.size(users) + 1 + minted.length}`;
-          minted.push(id);
-          return id;
-        }),
-    };
+  it.effect("antiEnumeration mode: the stand-in's id comes from the store's newUserId", () =>
+    Effect.gen(function* () {
+      const minted: string[] = [];
+      const store: typeof EmailPasswordStore.Service = {
+        ...emailPasswordStore,
+        newUserId: () =>
+          Effect.sync(() => {
+            const id = `user-${MutableHashMap.size(users) + 1 + minted.length}`;
+            minted.push(id);
+            return id;
+          }),
+      };
 
-    const minting = await Effect.runPromise(signUpTwice(store));
-    expect(minting.fresh.user.id).toBe("user-1");
-    // Minted by the store, so it has the shape of the store's own ids, and
-    // it names no user.
-    expect(minted).toEqual([minting.duplicate.user.id]);
-    expect(minting.duplicate.user.id).toMatch(/^user-\d+$/);
-    expect(MutableHashMap.has(users, minting.duplicate.user.id)).toBe(false);
-    // One timestamp for both, as a store's `createUser` sets them.
-    expect(minting.duplicate.user.updatedAt).toBe(minting.duplicate.user.createdAt);
+      const minting = yield* signUpTwice(store);
+      expect(minting.fresh.user.id).toBe("user-1");
+      // Minted by the store, so it has the shape of the store's own ids, and
+      // it names no user.
+      expect(minted).toEqual([minting.duplicate.user.id]);
+      expect(minting.duplicate.user.id).toMatch(/^user-\d+$/);
+      expect(MutableHashMap.has(users, minting.duplicate.user.id)).toBe(false);
+      // One timestamp for both, as a store's `createUser` sets them.
+      expect(minting.duplicate.user.updatedAt).toBe(minting.duplicate.user.createdAt);
 
-    // Without the seam the stand-in's id is a random UUID.
-    MutableHashMap.clear(users);
-    MutableHashMap.clear(identifierRecords);
-    const fallback = await Effect.runPromise(signUpTwice(emailPasswordStore));
-    expect(fallback.duplicate.user.id).toMatch(
-      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
-    );
-  });
+      // Without the seam the stand-in's id is a random UUID.
+      MutableHashMap.clear(users);
+      MutableHashMap.clear(identifierRecords);
+      const fallback = yield* signUpTwice(emailPasswordStore);
+      expect(fallback.duplicate.user.id).toMatch(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+      );
+    }),
+  );
 
   // The address is found taken at the insert rather than at the pre-check.
   // Each store seeds the owner's row from inside `createUser`, after the
@@ -1803,29 +1860,29 @@ describe("EmailPasswordService — sign-up never stores authority-bearing attrib
     plan: "pro",
   };
 
-  it("drops role, the ban keys, the SCIM keys and isAnonymous, and keeps the rest", async () => {
-    const testContext = await makeTestContext();
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("drops role, the ban keys, the SCIM keys and isAnonymous, and keeps the rest", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const result = yield* Effect.gen(function* () {
         const service = yield* EmailPassword.make();
         return yield* service.signUp({
           email: "forge@example.com",
           password: "strong-password-123",
           attributes: forged,
         });
-      }).pipe(Effect.provide(testContext), Effect.provide(Hooks.Default)),
-    );
+      }).pipe(Effect.provide(testContext), Effect.provide(Hooks.Default));
 
-    expect(result.user.attributes).toEqual({ plan: "pro" });
-    expect(Option.getOrUndefined(MutableHashMap.get(users, result.user.id))?.attributes).toEqual({
-      plan: "pro",
-    });
-  });
+      expect(result.user.attributes).toEqual({ plan: "pro" });
+      expect(Option.getOrUndefined(MutableHashMap.get(users, result.user.id))?.attributes).toEqual({
+        plan: "pro",
+      });
+    }),
+  );
 
-  it("drops the UserService's own server-only attributes when it is in context", async () => {
-    const testContext = await makeTestContext();
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("drops the UserService's own server-only attributes when it is in context", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const result = yield* Effect.gen(function* () {
         const service = yield* EmailPassword.make();
         return yield* service.signUp({
           email: "tier@example.com",
@@ -1840,40 +1897,42 @@ describe("EmailPasswordService — sign-up never stores authority-bearing attrib
             Hooks.Default,
           ),
         ),
-      ),
-    );
+      );
 
-    expect(result.user.attributes).toEqual({ plan: "pro" });
-  });
+      expect(result.user.attributes).toEqual({ plan: "pro" });
+    }),
+  );
 
-  it("follows a UserService that opted out of server-only attributes, but still drops the ban and SCIM keys", async () => {
-    const testContext = await makeTestContext();
-    const result = await Effect.runPromise(
+  it.effect(
+    "follows a UserService that opted out of server-only attributes, but still drops the ban and SCIM keys",
+    () =>
       Effect.gen(function* () {
-        const service = yield* EmailPassword.make();
-        return yield* service.signUp({
-          email: "optout@example.com",
-          password: "strong-password-123",
-          attributes: forged,
-        });
-      }).pipe(
-        Effect.provide(
-          Layer.mergeAll(Layer.succeedContext(testContext), userServiceLayer([]), Hooks.Default),
-        ),
-      ),
-    );
+        const testContext = yield* Effect.promise(() => makeTestContext());
+        const result = yield* Effect.gen(function* () {
+          const service = yield* EmailPassword.make();
+          return yield* service.signUp({
+            email: "optout@example.com",
+            password: "strong-password-123",
+            attributes: forged,
+          });
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(Layer.succeedContext(testContext), userServiceLayer([]), Hooks.Default),
+          ),
+        );
 
-    expect(result.user.attributes).toEqual({ role: "admin", plan: "pro" });
-  });
+        expect(result.user.attributes).toEqual({ role: "admin", plan: "pro" });
+      }),
+  );
 
-  it("drops a role a beforeSignUp hook adds", async () => {
-    const testContext = await makeTestContext();
-    const promote = makePlugin({
-      beforeSignUp: (input) =>
-        Effect.succeed({ ...input, attributes: { ...input.attributes, role: "admin" } }),
-    });
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("drops a role a beforeSignUp hook adds", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const promote = makePlugin({
+        beforeSignUp: (input) =>
+          Effect.succeed({ ...input, attributes: { ...input.attributes, role: "admin" } }),
+      });
+      const result = yield* Effect.gen(function* () {
         const service = yield* EmailPassword.make();
         return yield* service.signUp({
           email: "hooked@example.com",
@@ -1883,35 +1942,37 @@ describe("EmailPasswordService — sign-up never stores authority-bearing attrib
       }).pipe(
         Effect.provide(testContext),
         Effect.provide(composePlugins([promote]).pipe(Layer.provide(Hooks.Default))),
-      ),
-    );
+      );
 
-    expect(result.user.attributes).toEqual({ plan: "pro" });
-  });
+      expect(result.user.attributes).toEqual({ plan: "pro" });
+    }),
+  );
 
-  it("answers an address another user holds with a stand-in stripped the same way (antiEnumeration)", async () => {
-    const testContext = await makeTestContext();
-    const { fresh, duplicate } = await Effect.runPromise(
+  it.effect(
+    "answers an address another user holds with a stand-in stripped the same way (antiEnumeration)",
+    () =>
       Effect.gen(function* () {
-        const service = yield* EmailPassword.make({ antiEnumeration: true });
-        return {
-          fresh: yield* service.signUp({
-            email: "standin@example.com",
-            password: "strong-password-123",
-            attributes: forged,
-          }),
-          duplicate: yield* service.signUp({
-            email: "standin@example.com",
-            password: "strong-password-456",
-            attributes: forged,
-          }),
-        };
-      }).pipe(Effect.provide(testContext), Effect.provide(Hooks.Default)),
-    );
+        const testContext = yield* Effect.promise(() => makeTestContext());
+        const { fresh, duplicate } = yield* Effect.gen(function* () {
+          const service = yield* EmailPassword.make({ antiEnumeration: true });
+          return {
+            fresh: yield* service.signUp({
+              email: "standin@example.com",
+              password: "strong-password-123",
+              attributes: forged,
+            }),
+            duplicate: yield* service.signUp({
+              email: "standin@example.com",
+              password: "strong-password-456",
+              attributes: forged,
+            }),
+          };
+        }).pipe(Effect.provide(testContext), Effect.provide(Hooks.Default));
 
-    expect(fresh.user.attributes).toEqual({ plan: "pro" });
-    expect(duplicate.user.attributes).toEqual(fresh.user.attributes);
-  });
+        expect(fresh.user.attributes).toEqual({ plan: "pro" });
+        expect(duplicate.user.attributes).toEqual(fresh.user.attributes);
+      }),
+  );
 });
 
 /** A sign-up for `policy@example.com` under `config`. */
@@ -1940,16 +2001,14 @@ const policyGate = (enrolled: boolean) =>
   });
 
 /** Run `effect` in the test context plus `extra`, as a `Result`. */
-const inPolicyContext = async <A, E>(
+const inPolicyContext = <A, E>(
   effect: Effect.Effect<A, E, Effect.Services<ReturnType<typeof EmailPassword.make>>>,
   extra: Context.Context<never> = Context.empty(),
 ) =>
-  Effect.runPromise(
-    Effect.result(effect).pipe(
-      Effect.provide(Context.merge(await makeTestContext(), extra)),
-      Effect.provide(Hooks.Default),
-    ),
-  );
+  Effect.flatMap(
+    Effect.promise(() => makeTestContext()),
+    (context) => Effect.result(effect).pipe(Effect.provide(Context.merge(context, extra))),
+  ).pipe(Effect.provide(Hooks.Default));
 
 /** The policy error a run failed with, if any. */
 const policyFailure = <A, E>(result: Result.Result<A, E>) =>
@@ -1982,74 +2041,89 @@ const clearStores = () => {
 describe("EmailPasswordService — the policy for a new password", () => {
   beforeEach(clearStores);
 
-  it("refuses a sign-up under 15 characters by default", async () => {
-    const short = policyFailure(await inPolicyContext(policySignUp("fourteen-chars")));
-    expect(short?.code).toBe("PASSWORD_TOO_SHORT");
-    expect(short?.params).toEqual({ minLength: 15 });
-    expect(Result.isSuccess(await inPolicyContext(policySignUp("fifteen-chars!!")))).toBe(true);
-  });
+  it.effect("refuses a sign-up under 15 characters by default", () =>
+    Effect.gen(function* () {
+      const short = policyFailure(yield* inPolicyContext(policySignUp("fourteen-chars")));
+      expect(short?.code).toBe("PASSWORD_TOO_SHORT");
+      expect(short?.params).toEqual({ minLength: 15 });
+      expect(Result.isSuccess(yield* inPolicyContext(policySignUp("fifteen-chars!!")))).toBe(true);
+    }),
+  );
 
-  it("counts code points of the NFC form, not UTF-16 units", async () => {
-    // Fifteen emoji are thirty UTF-16 units: within a maximum of 20 code points.
-    const emoji = "\u{1F511}".repeat(15);
-    const signedUp = await inPolicyContext(policySignUp(emoji, { maxPasswordLength: 20 }));
-    expect(Result.isSuccess(signedUp)).toBe(true);
-    clearStores();
-    // Fourteen letters with combining accents are fourteen code points once composed.
-    const decomposed = "é".repeat(14);
-    expect(policyFailure(await inPolicyContext(policySignUp(decomposed)))?.code).toBe(
-      "PASSWORD_TOO_SHORT",
-    );
-  });
-
-  it("refuses surrounding whitespace unless turned off, and never trims", async () => {
-    expect(policyFailure(await inPolicyContext(policySignUp(" correct horse battery")))?.code).toBe(
-      "PASSWORD_SURROUNDING_WHITESPACE",
-    );
-    expect(
-      policyFailure(await inPolicyContext(policySignUp("correct horse battery\t")))?.code,
-    ).toBe("PASSWORD_SURROUNDING_WHITESPACE");
-    const allowed = await inPolicyContext(
-      policySignUp(" correct horse battery ", { rejectSurroundingWhitespace: false }),
-    );
-    assert(Result.isSuccess(allowed), "the sign-up succeeds");
-    const stored = Option.getOrElse(
-      MutableHashMap.get(passwordHashes, allowed.success.user.id),
-      () => "",
-    );
-    const hasher = Password.pbkdf2Hasher({ iterations: 1000 });
-    expect(await Effect.runPromise(hasher.verify(" correct horse battery ", stored))).toBe(true);
-    expect(await Effect.runPromise(hasher.verify("correct horse battery", stored))).toBe(false);
-  });
-
-  it("takes a number as the minimum for every account", async () => {
-    const signedUp = await inPolicyContext(policySignUp("eight-ch", { minPasswordLength: 8 }));
-    expect(Result.isSuccess(signedUp)).toBe(true);
-  });
-
-  describe("on a password change, the minimum follows the second factor", () => {
-    it("8 with a second factor", async () => {
-      await seedPolicyUser();
-      const changed = await inPolicyContext(policyChange("ten-chars!"), policyGate(true));
-      expect(Result.isSuccess(changed)).toBe(true);
-    });
-
-    it("15 without one, or without a gate", async () => {
-      await seedPolicyUser();
-      expect(
-        policyFailure(await inPolicyContext(policyChange("ten-chars!"), policyGate(false)))?.code,
-      ).toBe("PASSWORD_TOO_SHORT");
-      expect(policyFailure(await inPolicyContext(policyChange("ten-chars!")))?.code).toBe(
+  it.effect("counts code points of the NFC form, not UTF-16 units", () =>
+    Effect.gen(function* () {
+      // Fifteen emoji are thirty UTF-16 units: within a maximum of 20 code points.
+      const emoji = "\u{1F511}".repeat(15);
+      const signedUp = yield* inPolicyContext(policySignUp(emoji, { maxPasswordLength: 20 }));
+      expect(Result.isSuccess(signedUp)).toBe(true);
+      clearStores();
+      // Fourteen letters with combining accents are fourteen code points once composed.
+      const decomposed = "é".repeat(14);
+      expect(policyFailure(yield* inPolicyContext(policySignUp(decomposed)))?.code).toBe(
         "PASSWORD_TOO_SHORT",
       );
-    });
+    }),
+  );
 
-    it("never under 8, second factor or not", async () => {
-      await seedPolicyUser();
+  it.effect("refuses surrounding whitespace unless turned off, and never trims", () =>
+    Effect.gen(function* () {
       expect(
-        policyFailure(await inPolicyContext(policyChange("seven-c"), policyGate(true)))?.code,
-      ).toBe("PASSWORD_TOO_SHORT");
-    });
+        policyFailure(yield* inPolicyContext(policySignUp(" correct horse battery")))?.code,
+      ).toBe("PASSWORD_SURROUNDING_WHITESPACE");
+      expect(
+        policyFailure(yield* inPolicyContext(policySignUp("correct horse battery\t")))?.code,
+      ).toBe("PASSWORD_SURROUNDING_WHITESPACE");
+      const allowed = yield* inPolicyContext(
+        policySignUp(" correct horse battery ", { rejectSurroundingWhitespace: false }),
+      );
+      assert(Result.isSuccess(allowed), "the sign-up succeeds");
+      const stored = Option.getOrElse(
+        MutableHashMap.get(passwordHashes, allowed.success.user.id),
+        () => "",
+      );
+      const hasher = Password.pbkdf2Hasher({ iterations: 1000 });
+      expect(yield* hasher.verify(" correct horse battery ", stored)).toBe(true);
+      expect(yield* hasher.verify("correct horse battery", stored)).toBe(false);
+    }),
+  );
+
+  it.effect("takes a number as the minimum for every account", () =>
+    Effect.gen(function* () {
+      const signedUp = yield* inPolicyContext(policySignUp("eight-ch", { minPasswordLength: 8 }));
+      expect(Result.isSuccess(signedUp)).toBe(true);
+    }),
+  );
+
+  describe("on a password change, the minimum follows the second factor", () => {
+    it.effect("8 with a second factor", () =>
+      Effect.gen(function* () {
+        yield* Effect.promise(() => seedPolicyUser());
+        const changed = yield* inPolicyContext(policyChange("ten-chars!"), policyGate(true));
+        expect(Result.isSuccess(changed)).toBe(true);
+      }),
+    );
+
+    it.effect("15 without one, or without a gate", () =>
+      Effect.gen(function* () {
+        yield* Effect.promise(() => seedPolicyUser());
+        expect(
+          policyFailure(yield* inPolicyContext(policyChange("ten-chars!"), policyGate(false)))
+            ?.code,
+        ).toBe("PASSWORD_TOO_SHORT");
+        expect(policyFailure(yield* inPolicyContext(policyChange("ten-chars!")))?.code).toBe(
+          "PASSWORD_TOO_SHORT",
+        );
+      }),
+    );
+
+    it.effect("never under 8, second factor or not", () =>
+      Effect.gen(function* () {
+        yield* Effect.promise(() => seedPolicyUser());
+        expect(
+          policyFailure(yield* inPolicyContext(policyChange("seven-c"), policyGate(true)))?.code,
+        ).toBe("PASSWORD_TOO_SHORT");
+      }),
+    );
   });
 });
 
@@ -2077,52 +2151,56 @@ describe("EmailPasswordService — passwords are hashed in NFC", () => {
   const composed = "café au lait, s'il vous plaît";
   const decomposed = composed.normalize("NFD");
 
-  it("a password typed decomposed signs in to an account made with it composed", async () => {
-    const testContext = await makeTestContext();
-    const result = await Effect.runPromise(
-      Effect.provide(
+  it.effect("a password typed decomposed signs in to an account made with it composed", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* EmailPassword.make();
           yield* service.signUp({ email: "nfc@example.com", password: composed });
           return yield* service.signIn({ email: "nfc@example.com", password: decomposed });
         }),
         testContext,
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
-    expect(result.session).toBeDefined();
-  });
+      ).pipe(Effect.provide(Hooks.Default));
+      expect(result.session).toBeDefined();
+    }),
+  );
 
-  it("a hash of the password as typed, from before normalisation, verifies and is replaced", async () => {
-    const testContext = await makeTestContext();
-    const user: User = {
-      id: "user-nfc",
-      createdAt: DateTime.nowUnsafe(),
-      updatedAt: DateTime.nowUnsafe(),
-      attributes: {},
-    };
-    MutableHashMap.set(users, user.id, user);
-    seedEmailIdentifier(user.id, "legacy@example.com", true);
-    // What a hasher wrote before it normalised: the decomposed form as typed.
-    const legacy = await legacyRawHash(decomposed);
-    MutableHashMap.set(passwordHashes, user.id, legacy);
+  it.effect(
+    "a hash of the password as typed, from before normalisation, verifies and is replaced",
+    () =>
+      Effect.gen(function* () {
+        const testContext = yield* Effect.promise(() => makeTestContext());
+        const user: User = {
+          id: "user-nfc",
+          createdAt: yield* DateTime.now,
+          updatedAt: yield* DateTime.now,
+          attributes: {},
+        };
+        MutableHashMap.set(users, user.id, user);
+        seedEmailIdentifier(user.id, "legacy@example.com", true);
+        // What a hasher wrote before it normalised: the decomposed form as typed.
+        const legacy = yield* Effect.promise(() => legacyRawHash(decomposed));
+        MutableHashMap.set(passwordHashes, user.id, legacy);
 
-    const result = await Effect.runPromise(
-      Effect.provide(
-        Effect.gen(function* () {
-          const service = yield* EmailPassword.make();
-          return yield* service.signIn({ email: "legacy@example.com", password: decomposed });
-        }),
-        testContext,
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
-    expect(result.session).toBeDefined();
+        const result = yield* Effect.provide(
+          Effect.gen(function* () {
+            const service = yield* EmailPassword.make();
+            return yield* service.signIn({ email: "legacy@example.com", password: decomposed });
+          }),
+          testContext,
+        ).pipe(Effect.provide(Hooks.Default));
+        expect(result.session).toBeDefined();
 
-    const replaced = Option.getOrElse(MutableHashMap.get(passwordHashes, user.id), () => "");
-    expect(replaced).not.toBe(legacy);
-    // The new hash is of the NFC form: it matches without the raw-form fallback.
-    const check = await Effect.runPromise(
-      Password.checkPassword(Password.pbkdf2Hasher({ iterations: 1000 }), decomposed, replaced),
-    );
-    expect(check).toEqual({ valid: true, rehash: false });
-  });
+        const replaced = Option.getOrElse(MutableHashMap.get(passwordHashes, user.id), () => "");
+        expect(replaced).not.toBe(legacy);
+        // The new hash is of the NFC form: it matches without the raw-form fallback.
+        const check = yield* Password.checkPassword(
+          Password.pbkdf2Hasher({ iterations: 1000 }),
+          decomposed,
+          replaced,
+        );
+        expect(check).toEqual({ valid: true, rehash: false });
+      }),
+  );
 });

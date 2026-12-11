@@ -1,5 +1,6 @@
 import { sha256Hex } from "./testing/Sha256.ts";
-import { assert, describe, it, expect, beforeEach } from "vite-plus/test";
+import { assert, describe, expect, beforeEach } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import { EmailPasswordStore, exemptFromSecondFactor } from "./email/EmailPassword.ts";
 import { enrolledGate, testChallenge } from "./testing/SecondFactor.ts";
 import {
@@ -275,56 +276,56 @@ describe("MagicLinkService", () => {
     createdWith.length = 0;
   });
 
-  it("should store a token and send a magic link for a new email", async () => {
-    const testContext = await makeTestContext();
+  it.effect("should store a token and send a magic link for a new email", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
 
-    await Effect.runPromise(
-      Effect.provide(
+      yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* MagicLink.make({ sendMagicLink: recordingSend });
           yield* service.send("new@example.com");
         }),
         testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+      ).pipe(Effect.provide(TestHooks));
 
-    expect(sentLinks.length).toBe(1);
-    expect(sentLinks[0]?.email).toBe("new@example.com");
-    expect(MutableHashMap.size(magicLinkTokens)).toBe(1);
+      expect(sentLinks.length).toBe(1);
+      expect(sentLinks[0]?.email).toBe("new@example.com");
+      expect(MutableHashMap.size(magicLinkTokens)).toBe(1);
 
-    // The store is keyed by hash; the sent token is the raw value.
-    const stored = Option.getOrUndefined(
-      MutableHashMap.get(magicLinkTokens, sha256Hex(recorded(sentLinks).token)),
-    );
-    expect(stored).toBeDefined();
-    expect(stored?.email).toBe("new@example.com");
-    expect(stored === undefined ? 0 : DateTime.toEpochMillis(stored.expiresAt)).toBeGreaterThan(
-      DateTime.toEpochMillis(DateTime.nowUnsafe()),
-    );
-  });
+      // The store is keyed by hash; the sent token is the raw value.
+      const stored = Option.getOrUndefined(
+        MutableHashMap.get(magicLinkTokens, sha256Hex(recorded(sentLinks).token)),
+      );
+      expect(stored).toBeDefined();
+      expect(stored?.email).toBe("new@example.com");
+      expect(stored === undefined ? 0 : DateTime.toEpochMillis(stored.expiresAt)).toBeGreaterThan(
+        DateTime.toEpochMillis(yield* DateTime.now),
+      );
+    }),
+  );
 
-  it("should normalize the email before sending", async () => {
-    const testContext = await makeTestContext();
+  it.effect("should normalize the email before sending", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
 
-    await Effect.runPromise(
-      Effect.provide(
+      yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* MagicLink.make({ sendMagicLink: recordingSend });
           yield* service.send("  Person@Example.COM  ");
         }),
         testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+      ).pipe(Effect.provide(TestHooks));
 
-    expect(sentLinks.length).toBe(1);
-    expect(sentLinks[0]?.email).toBe("person@example.com");
-  });
+      expect(sentLinks.length).toBe(1);
+      expect(sentLinks[0]?.email).toBe("person@example.com");
+    }),
+  );
 
-  it("should invalidate outstanding tokens when a new link is requested", async () => {
-    const testContext = await makeTestContext();
+  it.effect("should invalidate outstanding tokens when a new link is requested", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
 
-    await Effect.runPromise(
-      Effect.provide(
+      yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* MagicLink.make({
             sendMagicLink: recordingSend,
@@ -334,219 +335,229 @@ describe("MagicLinkService", () => {
           yield* service.send("repeat@example.com");
         }),
         testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+      ).pipe(Effect.provide(TestHooks));
 
-    expect(sentLinks.length).toBe(2);
-    // Only the latest token remains usable. Compare by hash (store key).
-    expect(MutableHashMap.size(magicLinkTokens)).toBe(1);
-    expect(MutableHashMap.has(magicLinkTokens, sha256Hex(recorded(sentLinks, 1).token))).toBe(true);
-    expect(MutableHashMap.has(magicLinkTokens, sha256Hex(recorded(sentLinks).token))).toBe(false);
-  });
+      expect(sentLinks.length).toBe(2);
+      // Only the latest token remains usable. Compare by hash (store key).
+      expect(MutableHashMap.size(magicLinkTokens)).toBe(1);
+      expect(MutableHashMap.has(magicLinkTokens, sha256Hex(recorded(sentLinks, 1).token))).toBe(
+        true,
+      );
+      expect(MutableHashMap.has(magicLinkTokens, sha256Hex(recorded(sentLinks).token))).toBe(false);
+    }),
+  );
 
-  it("should not send to unknown emails when sign-up is disabled, storing a marker token", async () => {
-    const testContext = await makeTestContext();
+  it.effect(
+    "should not send to unknown emails when sign-up is disabled, storing a marker token",
+    () =>
+      Effect.gen(function* () {
+        const testContext = yield* Effect.promise(() => makeTestContext());
 
-    // Anti-enumeration: succeeds without sending, and stores an undelivered
-    // marker token as it would a link's.
-    await Effect.runPromise(
-      Effect.provide(
-        Effect.gen(function* () {
-          const service = yield* MagicLink.make({
-            disableSignUp: true,
-            sendMagicLink: recordingSend,
-          });
-          yield* service.send("stranger@example.com");
-        }),
-        testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+        // Anti-enumeration: succeeds without sending, and stores an undelivered
+        // marker token as it would a link's.
+        yield* Effect.provide(
+          Effect.gen(function* () {
+            const service = yield* MagicLink.make({
+              disableSignUp: true,
+              sendMagicLink: recordingSend,
+            });
+            yield* service.send("stranger@example.com");
+          }),
+          testContext,
+        ).pipe(Effect.provide(TestHooks));
 
-    expect(sentLinks.length).toBe(0);
-    expect(
-      Arr.fromIterable(MutableHashMap.values(magicLinkTokens)).map((token) => token.email),
-    ).toEqual(["stranger@example.com"]);
-  });
+        expect(sentLinks.length).toBe(0);
+        expect(
+          Arr.fromIterable(MutableHashMap.values(magicLinkTokens)).map((token) => token.email),
+        ).toEqual(["stranger@example.com"]);
+      }),
+  );
 
   // Without a cooldown, the unknown branch must do the store work the
   // known branch does, or its timing reveals the account.
-  it("does the same store work to send to a known and an unknown email without a cooldown", async () => {
-    const testContext = await makeTestContext();
-    addUser({
-      id: "user-member",
-      createdAt: DateTime.nowUnsafe(),
-      updatedAt: DateTime.nowUnsafe(),
-      attributes: {},
-    });
-    addEmailIdentifier("user-member", "member@example.com", true);
+  it.effect(
+    "does the same store work to send to a known and an unknown email without a cooldown",
+    () =>
+      Effect.gen(function* () {
+        const testContext = yield* Effect.promise(() => makeTestContext());
+        addUser({
+          id: "user-member",
+          createdAt: yield* DateTime.now,
+          updatedAt: yield* DateTime.now,
+          attributes: {},
+        });
+        addEmailIdentifier("user-member", "member@example.com", true);
 
-    const { knownOps, unknownOps } = await Effect.runPromise(
-      Effect.provide(
+        const { knownOps, unknownOps } = yield* Effect.provide(
+          Effect.gen(function* () {
+            const service = yield* MagicLink.make({
+              disableSignUp: true,
+              resendCooldown: 0,
+              sendMagicLink: recordingSend,
+            });
+            yield* service.send("member@example.com");
+            const knownAddressOps = storeOps.splice(0);
+            yield* service.send("missing@example.com");
+            return { knownOps: knownAddressOps, unknownOps: storeOps.splice(0) };
+          }),
+          testContext,
+        ).pipe(Effect.provide(TestHooks));
+
+        expect(unknownOps).toEqual(knownOps);
+        expect(knownOps).toEqual(["deleteByEmail", "create"]);
+        expect(sentLinks.map((sent) => sent.email)).toEqual(["member@example.com"]);
+      }),
+  );
+
+  it.effect("should send to existing users when sign-up is disabled", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+
+      addUser({
+        id: "user-existing",
+        createdAt: yield* DateTime.now,
+        updatedAt: yield* DateTime.now,
+        attributes: {},
+      });
+      addEmailIdentifier("user-existing", "member@example.com", true);
+
+      yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* MagicLink.make({
             disableSignUp: true,
-            resendCooldown: 0,
-            sendMagicLink: recordingSend,
-          });
-          yield* service.send("member@example.com");
-          const knownAddressOps = storeOps.splice(0);
-          yield* service.send("missing@example.com");
-          return { knownOps: knownAddressOps, unknownOps: storeOps.splice(0) };
-        }),
-        testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
-
-    expect(unknownOps).toEqual(knownOps);
-    expect(knownOps).toEqual(["deleteByEmail", "create"]);
-    expect(sentLinks.map((sent) => sent.email)).toEqual(["member@example.com"]);
-  });
-
-  it("should send to existing users when sign-up is disabled", async () => {
-    const testContext = await makeTestContext();
-
-    addUser({
-      id: "user-existing",
-      createdAt: DateTime.nowUnsafe(),
-      updatedAt: DateTime.nowUnsafe(),
-      attributes: {},
-    });
-    addEmailIdentifier("user-existing", "member@example.com", true);
-
-    await Effect.runPromise(
-      Effect.provide(
-        Effect.gen(function* () {
-          const service = yield* MagicLink.make({
-            disableSignUp: true,
             sendMagicLink: recordingSend,
           });
           yield* service.send("member@example.com");
         }),
         testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+      ).pipe(Effect.provide(TestHooks));
 
-    expect(sentLinks.length).toBe(1);
-    expect(MutableHashMap.size(magicLinkTokens)).toBe(1);
-  });
+      expect(sentLinks.length).toBe(1);
+      expect(MutableHashMap.size(magicLinkTokens)).toBe(1);
+    }),
+  );
 
-  it("should verify a token, create a user with a verified email identifier and a session", async () => {
-    const testContext = await makeTestContext();
+  it.effect(
+    "should verify a token, create a user with a verified email identifier and a session",
+    () =>
+      Effect.gen(function* () {
+        const testContext = yield* Effect.promise(() => makeTestContext());
 
-    const result = await Effect.runPromise(
-      Effect.provide(
-        Effect.gen(function* () {
-          const service = yield* MagicLink.make({ sendMagicLink: recordingSend });
-          yield* service.send("fresh@example.com");
-          return yield* service.verify(recorded(sentLinks).token, {
-            sessionAttributes: { device: "test" },
-          });
-        }),
-        testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+        const result = yield* Effect.provide(
+          Effect.gen(function* () {
+            const service = yield* MagicLink.make({ sendMagicLink: recordingSend });
+            yield* service.send("fresh@example.com");
+            return yield* service.verify(recorded(sentLinks).token, {
+              sessionAttributes: { device: "test" },
+            });
+          }),
+          testContext,
+        ).pipe(Effect.provide(TestHooks));
 
-    // Magic link proves email ownership, so the new user's email identifier
-    // is created verified.
-    expect(findEmailIdentifier("fresh@example.com")).toEqual(
-      Option.some(expect.objectContaining({ userId: result.user.id, verified: true })),
-    );
-    // The store was handed the address to create the user with.
-    expect(createdWith).toEqual([
-      {
-        type: "email",
-        value: "fresh@example.com",
-        verified: true,
-        verifiedAt: expect.objectContaining({ _tag: "Utc" }),
-      },
-    ]);
-    expect(result.session?.userId).toBe(result.user.id);
-    expect(result.session?.attributes).toEqual({
-      device: "test",
-      authenticationMethods: ["magic-link"],
-    });
-    expect(MutableHashMap.size(sessions)).toBe(1);
-    // One-time use: token consumed.
-    expect(MutableHashMap.size(magicLinkTokens)).toBe(0);
-  });
+        // Magic link proves email ownership, so the new user's email identifier
+        // is created verified.
+        expect(findEmailIdentifier("fresh@example.com")).toEqual(
+          Option.some(expect.objectContaining({ userId: result.user.id, verified: true })),
+        );
+        // The store was handed the address to create the user with.
+        expect(createdWith).toEqual([
+          {
+            type: "email",
+            value: "fresh@example.com",
+            verified: true,
+            verifiedAt: expect.objectContaining({ _tag: "Utc" }),
+          },
+        ]);
+        expect(result.session?.userId).toBe(result.user.id);
+        expect(result.session?.attributes).toEqual({
+          device: "test",
+          authenticationMethods: ["magic-link"],
+        });
+        expect(MutableHashMap.size(sessions)).toBe(1);
+        // One-time use: token consumed.
+        expect(MutableHashMap.size(magicLinkTokens)).toBe(0);
+      }),
+  );
 
-  it("should sign in an existing user without creating a new one", async () => {
-    const testContext = await makeTestContext();
+  it.effect("should sign in an existing user without creating a new one", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
 
-    const existing: User = {
-      id: "user-known",
-      createdAt: DateTime.nowUnsafe(),
-      updatedAt: DateTime.nowUnsafe(),
-      attributes: {},
-    };
-    addUser(existing);
-    addEmailIdentifier("user-known", "known@example.com", false);
+      const existing: User = {
+        id: "user-known",
+        createdAt: yield* DateTime.now,
+        updatedAt: yield* DateTime.now,
+        attributes: {},
+      };
+      addUser(existing);
+      addEmailIdentifier("user-known", "known@example.com", false);
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* MagicLink.make({ sendMagicLink: recordingSend });
           yield* service.send("known@example.com");
           return yield* service.verify(recorded(sentLinks).token);
         }),
         testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+      ).pipe(Effect.provide(TestHooks));
 
-    expect(result.user.id).toBe("user-known");
-    expect(MutableHashMap.size(users)).toBe(1);
-    expect(result.session?.userId).toBe("user-known");
-    // The verified link proves ownership: the previously unverified email
-    // identifier is promoted to verified.
-    expect(Option.map(findEmailIdentifier("known@example.com"), (found) => found.verified)).toEqual(
-      Option.some(true),
-    );
-  });
+      expect(result.user.id).toBe("user-known");
+      expect(MutableHashMap.size(users)).toBe(1);
+      expect(result.session?.userId).toBe("user-known");
+      // The verified link proves ownership: the previously unverified email
+      // identifier is promoted to verified.
+      expect(
+        Option.map(findEmailIdentifier("known@example.com"), (found) => found.verified),
+      ).toEqual(Option.some(true));
+    }),
+  );
 
-  it("answers a second-factor challenge, and no session, for a user the gate requires one of", async () => {
-    const testContext = await makeTestContext();
-    addUser({
-      id: "user-enrolled",
-      createdAt: DateTime.nowUnsafe(),
-      updatedAt: DateTime.nowUnsafe(),
-      attributes: {},
-    });
-    addEmailIdentifier("user-enrolled", "enrolled@example.com", true);
-    const challenged: Array<string> = [];
+  it.effect(
+    "answers a second-factor challenge, and no session, for a user the gate requires one of",
+    () =>
+      Effect.gen(function* () {
+        const testContext = yield* Effect.promise(() => makeTestContext());
+        addUser({
+          id: "user-enrolled",
+          createdAt: yield* DateTime.now,
+          updatedAt: yield* DateTime.now,
+          attributes: {},
+        });
+        addEmailIdentifier("user-enrolled", "enrolled@example.com", true);
+        const challenged: Array<string> = [];
 
-    const result = await Effect.runPromise(
-      Effect.provide(
-        Effect.gen(function* () {
-          const service = yield* MagicLink.make({ sendMagicLink: recordingSend });
-          yield* service.send("enrolled@example.com");
-          return yield* service.verify(recorded(sentLinks).token);
-        }),
-        testContext,
-      ).pipe(Effect.provide(Layer.merge(TestHooks, enrolledGate(challenged)))),
-    );
+        const result = yield* Effect.provide(
+          Effect.gen(function* () {
+            const service = yield* MagicLink.make({ sendMagicLink: recordingSend });
+            yield* service.send("enrolled@example.com");
+            return yield* service.verify(recorded(sentLinks).token);
+          }),
+          testContext,
+        ).pipe(Effect.provide(Layer.merge(TestHooks, enrolledGate(challenged))));
 
-    expect(result.secondFactor).toEqual(testChallenge);
-    expect(result.session).toBeUndefined();
-    expect(result.token).toBeUndefined();
-    expect(challenged).toEqual(["user-enrolled"]);
-    expect(MutableHashMap.size(sessions)).toBe(0);
-    // The link is spent either way.
-    expect(MutableHashMap.size(magicLinkTokens)).toBe(0);
-  });
+        expect(result.secondFactor).toEqual(testChallenge);
+        expect(result.session).toBeUndefined();
+        expect(result.token).toBeUndefined();
+        expect(challenged).toEqual(["user-enrolled"]);
+        expect(MutableHashMap.size(sessions)).toBe(0);
+        // The link is spent either way.
+        expect(MutableHashMap.size(magicLinkTokens)).toBe(0);
+      }),
+  );
 
-  it("issues a session past the gate when the magic link is exempt from it", async () => {
-    const testContext = await makeTestContext();
-    addUser({
-      id: "user-enrolled",
-      createdAt: DateTime.nowUnsafe(),
-      updatedAt: DateTime.nowUnsafe(),
-      attributes: {},
-    });
-    addEmailIdentifier("user-enrolled", "enrolled@example.com", true);
-    const challenged: Array<string> = [];
+  it.effect("issues a session past the gate when the magic link is exempt from it", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      addUser({
+        id: "user-enrolled",
+        createdAt: yield* DateTime.now,
+        updatedAt: yield* DateTime.now,
+        attributes: {},
+      });
+      addEmailIdentifier("user-enrolled", "enrolled@example.com", true);
+      const challenged: Array<string> = [];
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* MagicLink.make({ sendMagicLink: recordingSend });
           yield* service.send("enrolled@example.com");
@@ -557,26 +568,26 @@ describe("MagicLinkService", () => {
         Effect.provide(
           Layer.mergeAll(TestHooks, enrolledGate(challenged), exemptFromSecondFactor("magic-link")),
         ),
-      ),
-    );
+      );
 
-    expect(result.secondFactor).toBeUndefined();
-    expect(result.session?.userId).toBe("user-enrolled");
-    expect(challenged).toEqual([]);
-  });
+      expect(result.secondFactor).toBeUndefined();
+      expect(result.session?.userId).toBe("user-enrolled");
+      expect(challenged).toEqual([]);
+    }),
+  );
 
-  it("never signs a look-alike address into the account a loose store matches it to", async () => {
-    const testContext = await makeTestContext();
-    addUser({
-      id: "user-bob",
-      createdAt: DateTime.nowUnsafe(),
-      updatedAt: DateTime.nowUnsafe(),
-      attributes: {},
-    });
-    addEmailIdentifier("user-bob", "bob@example.com", true);
+  it.effect("never signs a look-alike address into the account a loose store matches it to", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      addUser({
+        id: "user-bob",
+        createdAt: yield* DateTime.now,
+        updatedAt: yield* DateTime.now,
+        attributes: {},
+      });
+      addEmailIdentifier("user-bob", "bob@example.com", true);
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* MagicLink.make({ sendMagicLink: recordingSend });
           // The attacker holds `böb@example.com` (a local part keeps its accents);
@@ -588,189 +599,189 @@ describe("MagicLinkService", () => {
           Effect.provideService(IdentifierStore, looseCollationIdentifierStore(identifierRecords)),
         ),
         testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+      ).pipe(Effect.provide(TestHooks));
 
-    expect(sentLinks.map((sent) => sent.email)).toEqual(["böb@example.com"]);
-    // The link signs in a new account for the look-alike, never Bob's.
-    expect(result.user.id).not.toBe("user-bob");
-    expect(Option.map(findEmailIdentifier("böb@example.com"), (found) => found.userId)).toEqual(
-      Option.some(result.user.id),
-    );
-    expect(Option.map(findEmailIdentifier("bob@example.com"), (found) => found.userId)).toEqual(
-      Option.some("user-bob"),
-    );
-  });
+      expect(sentLinks.map((sent) => sent.email)).toEqual(["böb@example.com"]);
+      // The link signs in a new account for the look-alike, never Bob's.
+      expect(result.user.id).not.toBe("user-bob");
+      expect(Option.map(findEmailIdentifier("böb@example.com"), (found) => found.userId)).toEqual(
+        Option.some(result.user.id),
+      );
+      expect(Option.map(findEmailIdentifier("bob@example.com"), (found) => found.userId)).toEqual(
+        Option.some("user-bob"),
+      );
+    }),
+  );
 
-  it("runs beforeAuthenticate with the resolved user before the link is spent", async () => {
-    const testContext = await makeTestContext();
-    addUser({
-      id: "user-gated",
-      createdAt: DateTime.nowUnsafe(),
-      updatedAt: DateTime.nowUnsafe(),
-      attributes: {},
-    });
-    addEmailIdentifier("user-gated", "gated@example.com", true);
-    const seen: Array<AuthenticateAttempt> = [];
+  it.effect("runs beforeAuthenticate with the resolved user before the link is spent", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      addUser({
+        id: "user-gated",
+        createdAt: yield* DateTime.now,
+        updatedAt: yield* DateTime.now,
+        attributes: {},
+      });
+      addEmailIdentifier("user-gated", "gated@example.com", true);
+      const seen: Array<AuthenticateAttempt> = [];
 
-    const refused = await Effect.runPromise(
-      Effect.provide(
+      const refused = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* MagicLink.make({ sendMagicLink: recordingSend });
           yield* service.send("gated@example.com");
           return yield* Effect.flip(service.verify(recorded(sentLinks).token));
         }),
         testContext,
-      ).pipe(Effect.provide(authenticateGate(seen, true))),
-    );
+      ).pipe(Effect.provide(authenticateGate(seen, true)));
 
-    expect(refused).toBeInstanceOf(RateLimitError);
-    expect(seen).toEqual([
-      {
-        method: "magic-link",
-        identifier: { type: "email", value: "gated@example.com" },
-        userId: "user-gated",
-      },
-    ]);
-    // Refused before the link was spent: it still works once the gate opens.
-    expect(MutableHashMap.size(magicLinkTokens)).toBe(1);
-    expect(MutableHashMap.size(sessions)).toBe(0);
-  });
+      expect(refused).toBeInstanceOf(RateLimitError);
+      expect(seen).toEqual([
+        {
+          method: "magic-link",
+          identifier: { type: "email", value: "gated@example.com" },
+          userId: "user-gated",
+        },
+      ]);
+      // Refused before the link was spent: it still works once the gate opens.
+      expect(MutableHashMap.size(magicLinkTokens)).toBe(1);
+      expect(MutableHashMap.size(sessions)).toBe(0);
+    }),
+  );
 
-  it("clears a squatter's password, sessions and credentials on the address's first proof", async () => {
-    const testContext = await makeTestContext();
+  it.effect(
+    "clears a squatter's password, sessions and credentials on the address's first proof",
+    () =>
+      Effect.gen(function* () {
+        const testContext = yield* Effect.promise(() => makeTestContext());
 
-    // A squatter signed up with the address and a password they know, and
-    // holds a session; the address was never verified.
-    addUser({
-      id: "user-squat",
-      createdAt: DateTime.nowUnsafe(),
-      updatedAt: DateTime.nowUnsafe(),
-      attributes: {},
-    });
-    addEmailIdentifier("user-squat", "victim@example.com", false);
-    MutableHashMap.set(passwordHashes, "user-squat", "squatter-hash");
-    const now = DateTime.nowUnsafe();
-    // The squatter added a phone number they never proved, which would let
-    // them sign in by phone code; the first proof removes it.
-    const squatterPhone = makeIdentifier({
-      userId: "user-squat",
-      type: "phone",
-      value: "+15550000001",
-      now,
-    });
-    MutableHashMap.set(identifierRecords, squatterPhone.id, squatterPhone);
-    MutableHashMap.set(sessions, "squatter-session", {
-      id: "squatter-session",
-      userId: "user-squat",
-      expiresAt: DateTime.makeUnsafe(DateTime.toEpochMillis(now) + 3_600_000),
-      createdAt: now,
-      lastActivityAt: now,
-      attributes: {},
-    });
+        // A squatter signed up with the address and a password they know, and
+        // holds a session; the address was never verified.
+        addUser({
+          id: "user-squat",
+          createdAt: yield* DateTime.now,
+          updatedAt: yield* DateTime.now,
+          attributes: {},
+        });
+        addEmailIdentifier("user-squat", "victim@example.com", false);
+        MutableHashMap.set(passwordHashes, "user-squat", "squatter-hash");
+        const now = yield* DateTime.now;
+        // The squatter added a phone number they never proved, which would let
+        // them sign in by phone code; the first proof removes it.
+        const squatterPhone = makeIdentifier({
+          userId: "user-squat",
+          type: "phone",
+          value: "+15550000001",
+          now,
+        });
+        MutableHashMap.set(identifierRecords, squatterPhone.id, squatterPhone);
+        MutableHashMap.set(sessions, "squatter-session", {
+          id: "squatter-session",
+          userId: "user-squat",
+          expiresAt: DateTime.makeUnsafe(DateTime.toEpochMillis(now) + 3_600_000),
+          createdAt: now,
+          lastActivityAt: now,
+          attributes: {},
+        });
 
-    // The squatter also minted an API key, which the first proof removes.
-    const apiKeys = memoryApiKeyStore();
-    await Effect.runPromise(
-      apiKeys.create({
-        id: "squatter-key",
-        start: "abcdef",
-        keyHash: "squatter-key-hash",
-        userId: "user-squat",
-        enabled: true,
-        metadata: {},
-        createdAt: DateTime.makeUnsafe(0),
-        updatedAt: DateTime.makeUnsafe(0),
+        // The squatter also minted an API key, which the first proof removes.
+        const apiKeys = memoryApiKeyStore();
+        yield* apiKeys.create({
+          id: "squatter-key",
+          start: "abcdef",
+          keyHash: "squatter-key-hash",
+          userId: "user-squat",
+          enabled: true,
+          metadata: {},
+          createdAt: DateTime.makeUnsafe(0),
+          updatedAt: DateTime.makeUnsafe(0),
+        });
+
+        const result = yield* Effect.provide(
+          Effect.gen(function* () {
+            const service = yield* MagicLink.make({ sendMagicLink: recordingSend });
+            yield* service.send("victim@example.com");
+            return yield* service.verify(recorded(sentLinks).token);
+          }).pipe(Effect.provideService(ApiKeyStore, apiKeys)),
+          testContext,
+        ).pipe(Effect.provide(TestHooks));
+
+        // The holder of the address is signed in; the squatter's password and
+        // session are gone, so only the session just issued remains.
+        expect(result.user.id).toBe("user-squat");
+        expect(MutableHashMap.has(passwordHashes, "user-squat")).toBe(false);
+        expect(MutableHashMap.has(sessions, "squatter-session")).toBe(false);
+        expect(
+          Arr.fromIterable(MutableHashMap.values(sessions)).map((session) => session.userId),
+        ).toEqual(["user-squat"]);
+        expect(yield* apiKeys.listByUserId("user-squat")).toEqual([]);
+        expect(MutableHashMap.has(identifierRecords, squatterPhone.id)).toBe(false);
+        expect(
+          Option.map(findEmailIdentifier("victim@example.com"), (found) => found.verified),
+        ).toEqual(Option.some(true));
       }),
-    );
+  );
 
-    const result = await Effect.runPromise(
-      Effect.provide(
-        Effect.gen(function* () {
-          const service = yield* MagicLink.make({ sendMagicLink: recordingSend });
-          yield* service.send("victim@example.com");
-          return yield* service.verify(recorded(sentLinks).token);
-        }).pipe(Effect.provideService(ApiKeyStore, apiKeys)),
-        testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+  it.effect("keeps the password and sessions of an account whose address is already verified", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
 
-    // The holder of the address is signed in; the squatter's password and
-    // session are gone, so only the session just issued remains.
-    expect(result.user.id).toBe("user-squat");
-    expect(MutableHashMap.has(passwordHashes, "user-squat")).toBe(false);
-    expect(MutableHashMap.has(sessions, "squatter-session")).toBe(false);
-    expect(
-      Arr.fromIterable(MutableHashMap.values(sessions)).map((session) => session.userId),
-    ).toEqual(["user-squat"]);
-    expect(await Effect.runPromise(apiKeys.listByUserId("user-squat"))).toEqual([]);
-    expect(MutableHashMap.has(identifierRecords, squatterPhone.id)).toBe(false);
-    expect(
-      Option.map(findEmailIdentifier("victim@example.com"), (found) => found.verified),
-    ).toEqual(Option.some(true));
-  });
+      addUser({
+        id: "user-owner",
+        createdAt: yield* DateTime.now,
+        updatedAt: yield* DateTime.now,
+        attributes: {},
+      });
+      addEmailIdentifier("user-owner", "victim@example.com", true);
+      MutableHashMap.set(passwordHashes, "user-owner", "owner-hash");
 
-  it("keeps the password and sessions of an account whose address is already verified", async () => {
-    const testContext = await makeTestContext();
-
-    addUser({
-      id: "user-owner",
-      createdAt: DateTime.nowUnsafe(),
-      updatedAt: DateTime.nowUnsafe(),
-      attributes: {},
-    });
-    addEmailIdentifier("user-owner", "victim@example.com", true);
-    MutableHashMap.set(passwordHashes, "user-owner", "owner-hash");
-
-    await Effect.runPromise(
-      Effect.provide(
+      yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* MagicLink.make({ sendMagicLink: recordingSend });
           yield* service.send("victim@example.com");
           return yield* service.verify(recorded(sentLinks).token);
         }),
         testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+      ).pipe(Effect.provide(TestHooks));
 
-    expect(Option.getOrUndefined(MutableHashMap.get(passwordHashes, "user-owner"))).toBe(
-      "owner-hash",
-    );
-  });
+      expect(Option.getOrUndefined(MutableHashMap.get(passwordHashes, "user-owner"))).toBe(
+        "owner-hash",
+      );
+    }),
+  );
 
-  it("should reject expired tokens and delete them", async () => {
-    const testContext = await makeTestContext();
+  it.effect("should reject expired tokens and delete them", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
 
-    // Seed with the hash as key (the service looks up by hash).
-    MutableHashMap.set(magicLinkTokens, sha256Hex("expired-token"), {
-      token: sha256Hex("expired-token"),
-      email: "late@example.com",
-      createdAt: DateTime.subtract(DateTime.nowUnsafe(), { milliseconds: 10 * 60 * 1000 }),
-      expiresAt: DateTime.subtract(DateTime.nowUnsafe(), { milliseconds: 60 * 1000 }),
-    });
+      // Seed with the hash as key (the service looks up by hash).
+      MutableHashMap.set(magicLinkTokens, sha256Hex("expired-token"), {
+        token: sha256Hex("expired-token"),
+        email: "late@example.com",
+        createdAt: DateTime.subtract(yield* DateTime.now, { milliseconds: 10 * 60 * 1000 }),
+        expiresAt: DateTime.subtract(yield* DateTime.now, { milliseconds: 60 * 1000 }),
+      });
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* MagicLink.make({ sendMagicLink: recordingSend });
           return yield* Effect.result(service.verify("expired-token"));
         }),
         testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+      ).pipe(Effect.provide(TestHooks));
 
-    expect(result._tag).toBe("Failure");
-    assert(Result.isFailure(result));
-    expect(result.failure._tag).toBe("MagicLinkError");
-    expect(MutableHashMap.size(magicLinkTokens)).toBe(0);
-    expect(MutableHashMap.size(sessions)).toBe(0);
-  });
+      expect(result._tag).toBe("Failure");
+      assert(Result.isFailure(result));
+      expect(result.failure._tag).toBe("MagicLinkError");
+      expect(MutableHashMap.size(magicLinkTokens)).toBe(0);
+      expect(MutableHashMap.size(sessions)).toBe(0);
+    }),
+  );
 
-  it("should reject replayed tokens (one-time use)", async () => {
-    const testContext = await makeTestContext();
+  it.effect("should reject replayed tokens (one-time use)", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* MagicLink.make({ sendMagicLink: recordingSend });
           yield* service.send("once@example.com");
@@ -779,22 +790,22 @@ describe("MagicLinkService", () => {
           return yield* Effect.result(service.verify(token));
         }),
         testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+      ).pipe(Effect.provide(TestHooks));
 
-    expect(result._tag).toBe("Failure");
-    assert(Result.isFailure(result));
-    expect(result.failure._tag).toBe("MagicLinkError");
-    // Only the first verification created a session.
-    expect(MutableHashMap.size(sessions)).toBe(1);
-  });
+      expect(result._tag).toBe("Failure");
+      assert(Result.isFailure(result));
+      expect(result.failure._tag).toBe("MagicLinkError");
+      // Only the first verification created a session.
+      expect(MutableHashMap.size(sessions)).toBe(1);
+    }),
+  );
 
-  it("signs in only one of concurrent redemptions of one link", async () => {
-    const testContext = await makeTestContext();
-    slowReads = true;
+  it.effect("signs in only one of concurrent redemptions of one link", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      slowReads = true;
 
-    const results = await Effect.runPromise(
-      Effect.provide(
+      const results = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* MagicLink.make({ sendMagicLink: recordingSend });
           yield* service.send("race@example.com");
@@ -805,43 +816,43 @@ describe("MagicLinkService", () => {
           );
         }),
         testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+      ).pipe(Effect.provide(TestHooks));
 
-    expect(results.filter(Result.isSuccess)).toHaveLength(1);
-    expect(MutableHashMap.size(sessions)).toBe(1);
-  });
+      expect(results.filter(Result.isSuccess)).toHaveLength(1);
+      expect(MutableHashMap.size(sessions)).toBe(1);
+    }),
+  );
 
-  it("should fail for unknown tokens", async () => {
-    const testContext = await makeTestContext();
+  it.effect("should fail for unknown tokens", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* MagicLink.make({ sendMagicLink: recordingSend });
           return yield* Effect.result(service.verify("missing-token"));
         }),
         testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+      ).pipe(Effect.provide(TestHooks));
 
-    expect(result._tag).toBe("Failure");
-    assert(Result.isFailure(result));
-    expect(result.failure._tag).toBe("MagicLinkError");
-  });
+      expect(result._tag).toBe("Failure");
+      assert(Result.isFailure(result));
+      expect(result.failure._tag).toBe("MagicLinkError");
+    }),
+  );
 
-  it("should not create users at verification when sign-up is disabled", async () => {
-    const testContext = await makeTestContext();
+  it.effect("should not create users at verification when sign-up is disabled", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
 
-    MutableHashMap.set(magicLinkTokens, sha256Hex("orphan-token"), {
-      token: sha256Hex("orphan-token"),
-      email: "orphan@example.com",
-      createdAt: DateTime.nowUnsafe(),
-      expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 60 * 1000 }),
-    });
+      MutableHashMap.set(magicLinkTokens, sha256Hex("orphan-token"), {
+        token: sha256Hex("orphan-token"),
+        email: "orphan@example.com",
+        createdAt: yield* DateTime.now,
+        expiresAt: DateTime.add(yield* DateTime.now, { milliseconds: 60 * 1000 }),
+      });
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* MagicLink.make({
             disableSignUp: true,
@@ -850,22 +861,22 @@ describe("MagicLinkService", () => {
           return yield* Effect.result(service.verify("orphan-token"));
         }),
         testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+      ).pipe(Effect.provide(TestHooks));
 
-    expect(result._tag).toBe("Failure");
-    assert(Result.isFailure(result));
-    expect(result.failure._tag).toBe("MagicLinkError");
-    expect(MutableHashMap.size(users)).toBe(0);
-    expect(MutableHashMap.size(identifierRecords)).toBe(0);
-    expect(MutableHashMap.size(sessions)).toBe(0);
-  });
+      expect(result._tag).toBe("Failure");
+      assert(Result.isFailure(result));
+      expect(result.failure._tag).toBe("MagicLinkError");
+      expect(MutableHashMap.size(users)).toBe(0);
+      expect(MutableHashMap.size(identifierRecords)).toBe(0);
+      expect(MutableHashMap.size(sessions)).toBe(0);
+    }),
+  );
 
-  it("should fail with ResendTooSoonError when a resend is within the cooldown window", async () => {
-    const testContext = await makeTestContext();
+  it.effect("should fail with ResendTooSoonError when a resend is within the cooldown window", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* MagicLink.make({
             sendMagicLink: recordingSend,
@@ -875,34 +886,34 @@ describe("MagicLinkService", () => {
           return yield* Effect.result(service.send("user@example.com"));
         }),
         testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+      ).pipe(Effect.provide(TestHooks));
 
-    expect(result._tag).toBe("Failure");
-    assert(Result.isFailure(result));
-    expect(result.failure._tag).toBe("ResendTooSoonError");
-    assert(result.failure._tag === "ResendTooSoonError");
-    expect(Duration.toMillis(result.failure.retryAfter)).toBeGreaterThan(0);
-    expect(Duration.toMillis(result.failure.retryAfter)).toBeLessThanOrEqual(60_000);
-    // The original token is preserved — no replacement was issued.
-    expect(sentLinks.length).toBe(1);
-    expect(MutableHashMap.size(magicLinkTokens)).toBe(1);
-  });
+      expect(result._tag).toBe("Failure");
+      assert(Result.isFailure(result));
+      expect(result.failure._tag).toBe("ResendTooSoonError");
+      assert(result.failure._tag === "ResendTooSoonError");
+      expect(Duration.toMillis(result.failure.retryAfter)).toBeGreaterThan(0);
+      expect(Duration.toMillis(result.failure.retryAfter)).toBeLessThanOrEqual(60_000);
+      // The original token is preserved — no replacement was issued.
+      expect(sentLinks.length).toBe(1);
+      expect(MutableHashMap.size(magicLinkTokens)).toBe(1);
+    }),
+  );
 
-  it("should allow a resend after the cooldown window has elapsed", async () => {
-    const testContext = await makeTestContext();
+  it.effect("should allow a resend after the cooldown window has elapsed", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
 
-    // Seed a token whose createdAt is older than the 60 s cooldown.
-    const oldToken = sha256Hex("old-magic-token");
-    MutableHashMap.set(magicLinkTokens, oldToken, {
-      token: oldToken,
-      email: "user@example.com",
-      createdAt: DateTime.subtract(DateTime.nowUnsafe(), { milliseconds: 70_000 }),
-      expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 5 * 60 * 1000 }),
-    });
+      // Seed a token whose createdAt is older than the 60 s cooldown.
+      const oldToken = sha256Hex("old-magic-token");
+      MutableHashMap.set(magicLinkTokens, oldToken, {
+        token: oldToken,
+        email: "user@example.com",
+        createdAt: DateTime.subtract(yield* DateTime.now, { milliseconds: 70_000 }),
+        expiresAt: DateTime.add(yield* DateTime.now, { milliseconds: 5 * 60 * 1000 }),
+      });
 
-    await Effect.runPromise(
-      Effect.provide(
+      yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* MagicLink.make({
             sendMagicLink: recordingSend,
@@ -911,42 +922,42 @@ describe("MagicLinkService", () => {
           yield* service.send("user@example.com");
         }),
         testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+      ).pipe(Effect.provide(TestHooks));
 
-    // A fresh link was issued after the cooldown elapsed.
-    expect(sentLinks.length).toBe(1);
-    expect(MutableHashMap.size(magicLinkTokens)).toBe(1);
-    // The old token was replaced.
-    expect(MutableHashMap.has(magicLinkTokens, oldToken)).toBe(false);
-  });
+      // A fresh link was issued after the cooldown elapsed.
+      expect(sentLinks.length).toBe(1);
+      expect(MutableHashMap.size(magicLinkTokens)).toBe(1);
+      // The old token was replaced.
+      expect(MutableHashMap.has(magicLinkTokens, oldToken)).toBe(false);
+    }),
+  );
 
-  it("applies a 60 s cooldown when resendCooldown is not configured", async () => {
-    const testContext = await makeTestContext();
+  it.effect("applies a 60 s cooldown when resendCooldown is not configured", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* MagicLink.make({ sendMagicLink: recordingSend });
           yield* service.send("repeat@example.com");
           return yield* Effect.result(service.send("repeat@example.com"));
         }),
         testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+      ).pipe(Effect.provide(TestHooks));
 
-    assert(Result.isFailure(result));
-    assert(result.failure._tag === "ResendTooSoonError");
-    expect(Duration.toMillis(result.failure.retryAfter)).toBeGreaterThan(59_000);
-    expect(Duration.toMillis(result.failure.retryAfter)).toBeLessThanOrEqual(60_000);
-    expect(sentLinks.length).toBe(1);
-  });
+      assert(Result.isFailure(result));
+      assert(result.failure._tag === "ResendTooSoonError");
+      expect(Duration.toMillis(result.failure.retryAfter)).toBeGreaterThan(59_000);
+      expect(Duration.toMillis(result.failure.retryAfter)).toBeLessThanOrEqual(60_000);
+      expect(sentLinks.length).toBe(1);
+    }),
+  );
 
-  it("does not apply the cooldown when resendCooldown is 0", async () => {
-    const testContext = await makeTestContext();
+  it.effect("does not apply the cooldown when resendCooldown is 0", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
 
-    await Effect.runPromise(
-      Effect.provide(
+      yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* MagicLink.make({
             sendMagicLink: recordingSend,
@@ -956,71 +967,73 @@ describe("MagicLinkService", () => {
           yield* service.send("repeat@example.com");
         }),
         testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+      ).pipe(Effect.provide(TestHooks));
 
-    expect(sentLinks.length).toBe(2);
-    expect(MutableHashMap.size(magicLinkTokens)).toBe(1);
-  });
+      expect(sentLinks.length).toBe(2);
+      expect(MutableHashMap.size(magicLinkTokens)).toBe(1);
+    }),
+  );
 
   // With sign-up disabled, an unknown email must hit the cooldown exactly
   // as a known one does, or the second request's answer reveals the account.
-  it("answers a known and an unknown email alike within the cooldown when sign-up is disabled", async () => {
-    const testContext = await makeTestContext();
-    addUser({
-      id: "user-member",
-      createdAt: DateTime.nowUnsafe(),
-      updatedAt: DateTime.nowUnsafe(),
-      attributes: {},
-    });
-    addEmailIdentifier("user-member", "member@example.com", true);
+  it.effect(
+    "answers a known and an unknown email alike within the cooldown when sign-up is disabled",
+    () =>
+      Effect.gen(function* () {
+        const testContext = yield* Effect.promise(() => makeTestContext());
+        addUser({
+          id: "user-member",
+          createdAt: yield* DateTime.now,
+          updatedAt: yield* DateTime.now,
+          attributes: {},
+        });
+        addEmailIdentifier("user-member", "member@example.com", true);
 
-    const { known, unknown } = await Effect.runPromise(
-      Effect.provide(
-        Effect.gen(function* () {
-          const service = yield* MagicLink.make({
-            disableSignUp: true,
-            resendCooldown: 60_000,
-            sendMagicLink: recordingSend,
-          });
-          const twice = (email: string) =>
-            Effect.all([Effect.result(service.send(email)), Effect.result(service.send(email))], {
-              concurrency: 1,
+        const { known, unknown } = yield* Effect.provide(
+          Effect.gen(function* () {
+            const service = yield* MagicLink.make({
+              disableSignUp: true,
+              resendCooldown: 60_000,
+              sendMagicLink: recordingSend,
             });
-          return {
-            known: yield* twice("member@example.com"),
-            unknown: yield* twice("missing@example.com"),
-          };
-        }),
-        testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+            const twice = (email: string) =>
+              Effect.all([Effect.result(service.send(email)), Effect.result(service.send(email))], {
+                concurrency: 1,
+              });
+            return {
+              known: yield* twice("member@example.com"),
+              unknown: yield* twice("missing@example.com"),
+            };
+          }),
+          testContext,
+        ).pipe(Effect.provide(TestHooks));
 
-    expect(unknown.map(observable)).toEqual(known.map(observable));
-    expect(known.map(observable)).toEqual([
-      { _tag: "Success" },
-      {
-        _tag: "Failure",
-        error: "ResendTooSoonError",
-        message: "Please wait before requesting another magic link",
-      },
-    ]);
-    Arr.forEach([known[1], unknown[1]], (result) => {
-      expect(result._tag).toBe("Failure");
-      assert(Result.isFailure(result));
-      assert(P.isTagged(result.failure, "ResendTooSoonError"));
-      expect(Duration.toMillis(result.failure.retryAfter)).toBeGreaterThan(0);
-      expect(Duration.toMillis(result.failure.retryAfter)).toBeLessThanOrEqual(60_000);
-    });
-    // Only the account holder is sent a link; the unknown email holds an
-    // undelivered token as its cooldown marker.
-    expect(sentLinks.map((link) => link.email)).toEqual(["member@example.com"]);
-    expect(
-      Arr.sort(
-        Array.from(MutableHashMap.values(magicLinkTokens), (token) => token.email),
-        Order.String,
-      ),
-    ).toEqual(["member@example.com", "missing@example.com"]);
-    expect(MutableHashMap.size(users)).toBe(1);
-  });
+        expect(unknown.map(observable)).toEqual(known.map(observable));
+        expect(known.map(observable)).toEqual([
+          { _tag: "Success" },
+          {
+            _tag: "Failure",
+            error: "ResendTooSoonError",
+            message: "Please wait before requesting another magic link",
+          },
+        ]);
+        Arr.forEach([known[1], unknown[1]], (result) => {
+          expect(result._tag).toBe("Failure");
+          assert(Result.isFailure(result));
+          assert(P.isTagged(result.failure, "ResendTooSoonError"));
+          expect(Duration.toMillis(result.failure.retryAfter)).toBeGreaterThan(0);
+          expect(Duration.toMillis(result.failure.retryAfter)).toBeLessThanOrEqual(60_000);
+        });
+        // Only the account holder is sent a link; the unknown email holds an
+        // undelivered token as its cooldown marker.
+        expect(sentLinks.map((link) => link.email)).toEqual(["member@example.com"]);
+        expect(
+          Arr.sort(
+            Array.from(MutableHashMap.values(magicLinkTokens), (token) => token.email),
+            Order.String,
+          ),
+        ).toEqual(["member@example.com", "missing@example.com"]);
+        expect(MutableHashMap.size(users)).toBe(1);
+      }),
+  );
 });

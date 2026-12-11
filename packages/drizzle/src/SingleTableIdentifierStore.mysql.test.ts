@@ -17,7 +17,8 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Auth from "@thomasfosterau/effect-auth";
 import { databaseLayer } from "./Database.ts";
 import { binaryVarchar } from "./MySqlSchema.ts";
@@ -121,15 +122,10 @@ const runWith = <A, E>(
   proxy: Proxy,
   mapping: Parameters<typeof layer>[0],
   program: Effect.Effect<A, E, Auth.Identifier.IdentifierStore>,
-): Promise<A> =>
-  Effect.runPromise(
-    program.pipe(Effect.provide(layer(mapping).pipe(Layer.provide(databaseLayer(proxy.db))))),
-  );
+) => program.pipe(Effect.provide(layer(mapping).pipe(Layer.provide(databaseLayer(proxy.db)))));
 
-const run = <A, E>(
-  proxy: Proxy,
-  program: Effect.Effect<A, E, Auth.Identifier.IdentifierStore>,
-): Promise<A> => runWith(proxy, usersMapping, program);
+const run = <A, E>(proxy: Proxy, program: Effect.Effect<A, E, Auth.Identifier.IdentifierStore>) =>
+  runWith(proxy, usersMapping, program);
 
 const USER_ID = "5e1f0c3a-7b1d-4a53-9c0e-00000000000a";
 
@@ -138,117 +134,134 @@ const USER_ID = "5e1f0c3a-7b1d-4a53-9c0e-00000000000a";
 // ---------------------------------------------------------------------------
 
 describe("single-table MySQL / statements", () => {
-  it("looks an email up on users.email, and answers a NULL-email row with no identifier", async () => {
-    const proxy = makeProxy();
-    proxy.respondWith([
-      wireRow({
-        id: USER_ID,
-        email: "ada@example.com",
-        emailVerified: 1,
-        createdAt: "2026-01-01 00:00:00.000",
-      }),
-    ]);
-
-    const found = await run(
-      proxy,
+  it.effect(
+    "looks an email up on users.email, and answers a NULL-email row with no identifier",
+    () =>
       Effect.gen(function* () {
-        const store = yield* Auth.Identifier.IdentifierStore;
-        return yield* store.getByValue("email", "ada@example.com");
-      }),
-    );
+        const proxy = makeProxy();
+        proxy.respondWith([
+          wireRow({
+            id: USER_ID,
+            email: "ada@example.com",
+            emailVerified: 1,
+            createdAt: "2026-01-01 00:00:00.000",
+          }),
+        ]);
 
-    expect(proxy.statements).toHaveLength(1);
-    expect(proxy.statements[0]?.sql).toContain("`app_users`.`email` = ?");
-    expect(proxy.statements[0]?.params).toContain("ada@example.com");
-    // tinyint 1 read back as a real boolean; the id doubles as the identifier id.
-    expect(found).toEqual(
-      Option.some({
-        id: USER_ID,
-        userId: USER_ID,
-        type: "email",
-        value: "ada@example.com",
-        verified: true,
-        createdAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
-      }),
-    );
-  });
+        const found = yield* run(
+          proxy,
+          Effect.gen(function* () {
+            const store = yield* Auth.Identifier.IdentifierStore;
+            return yield* store.getByValue("email", "ada@example.com");
+          }),
+        );
 
-  it("holds no identifier for a row whose email is NULL", async () => {
-    const proxy = makeProxy();
-    proxy.respondWith([
-      wireRow({ id: USER_ID, email: null, emailVerified: 0, createdAt: "2026-01-01 00:00:00.000" }),
-    ]);
-
-    const listed = await run(
-      proxy,
-      Effect.gen(function* () {
-        const store = yield* Auth.Identifier.IdentifierStore;
-        return yield* store.listByUser(USER_ID);
-      }),
-    );
-
-    expect(listed).toEqual([]);
-    expect(proxy.statements[0]?.sql).toContain("is not null");
-  });
-
-  it("resolves a non-email type to null without sending a statement", async () => {
-    const proxy = makeProxy();
-
-    const found = await run(
-      proxy,
-      Effect.gen(function* () {
-        const store = yield* Auth.Identifier.IdentifierStore;
-        return yield* store.getByValue("username", "ada");
-      }),
-    );
-
-    expect(Option.isNone(found)).toBe(true);
-    expect(proxy.statements).toEqual([]);
-  });
-
-  it("refuses to create a non-email identifier without sending a statement", async () => {
-    const proxy = makeProxy();
-
-    const error = await run(
-      proxy,
-      Effect.gen(function* () {
-        const store = yield* Auth.Identifier.IdentifierStore;
-        return yield* Effect.flip(
-          store.create(
-            Auth.Identifier.makeIdentifier({
-              userId: USER_ID,
-              type: "phone",
-              value: "+61400000000",
-              now: DateTime.nowUnsafe(),
-            }),
-          ),
+        expect(proxy.statements).toHaveLength(1);
+        expect(proxy.statements[0]?.sql).toContain("`app_users`.`email` = ?");
+        expect(proxy.statements[0]?.params).toContain("ada@example.com");
+        // tinyint 1 read back as a real boolean; the id doubles as the identifier id.
+        expect(found).toEqual(
+          Option.some({
+            id: USER_ID,
+            userId: USER_ID,
+            type: "email",
+            value: "ada@example.com",
+            verified: true,
+            createdAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
+          }),
         );
       }),
-    );
+  );
 
-    expect(error._tag).toBe("IdentifierRefusedError");
-    expect(proxy.statements).toEqual([]);
-  });
+  it.effect("holds no identifier for a row whose email is NULL", () =>
+    Effect.gen(function* () {
+      const proxy = makeProxy();
+      proxy.respondWith([
+        wireRow({
+          id: USER_ID,
+          email: null,
+          emailVerified: 0,
+          createdAt: "2026-01-01 00:00:00.000",
+        }),
+      ]);
 
-  it("clears the address with an UPDATE of the two email columns, keeping the row", async () => {
-    const proxy = makeProxy();
+      const listed = yield* run(
+        proxy,
+        Effect.gen(function* () {
+          const store = yield* Auth.Identifier.IdentifierStore;
+          return yield* store.listByUser(USER_ID);
+        }),
+      );
 
-    await run(
-      proxy,
-      Effect.gen(function* () {
-        const store = yield* Auth.Identifier.IdentifierStore;
-        return yield* store.delete(USER_ID);
-      }),
-    );
+      expect(listed).toEqual([]);
+      expect(proxy.statements[0]?.sql).toContain("is not null");
+    }),
+  );
 
-    expect(proxy.statements).toHaveLength(1);
-    const [update] = proxy.statements;
-    expect(update?.sql).toBe(
-      "update `app_users` set `email` = ?, `email_verified` = ? where `app_users`.`id` = ?",
-    );
-    expect(update?.params).toEqual([null, false, USER_ID]);
-    expect(proxy.statements.some((statement) => /\bdelete\b/i.test(statement.sql))).toBe(false);
-  });
+  it.effect("resolves a non-email type to null without sending a statement", () =>
+    Effect.gen(function* () {
+      const proxy = makeProxy();
+
+      const found = yield* run(
+        proxy,
+        Effect.gen(function* () {
+          const store = yield* Auth.Identifier.IdentifierStore;
+          return yield* store.getByValue("username", "ada");
+        }),
+      );
+
+      expect(Option.isNone(found)).toBe(true);
+      expect(proxy.statements).toEqual([]);
+    }),
+  );
+
+  it.effect("refuses to create a non-email identifier without sending a statement", () =>
+    Effect.gen(function* () {
+      const proxy = makeProxy();
+
+      const error = yield* run(
+        proxy,
+        Effect.gen(function* () {
+          const store = yield* Auth.Identifier.IdentifierStore;
+          return yield* Effect.flip(
+            store.create(
+              Auth.Identifier.makeIdentifier({
+                userId: USER_ID,
+                type: "phone",
+                value: "+61400000000",
+                now: yield* DateTime.now,
+              }),
+            ),
+          );
+        }),
+      );
+
+      expect(error._tag).toBe("IdentifierRefusedError");
+      expect(proxy.statements).toEqual([]);
+    }),
+  );
+
+  it.effect("clears the address with an UPDATE of the two email columns, keeping the row", () =>
+    Effect.gen(function* () {
+      const proxy = makeProxy();
+
+      yield* run(
+        proxy,
+        Effect.gen(function* () {
+          const store = yield* Auth.Identifier.IdentifierStore;
+          return yield* store.delete(USER_ID);
+        }),
+      );
+
+      expect(proxy.statements).toHaveLength(1);
+      const [update] = proxy.statements;
+      expect(update?.sql).toBe(
+        "update `app_users` set `email` = ?, `email_verified` = ? where `app_users`.`id` = ?",
+      );
+      expect(update?.params).toEqual([null, false, USER_ID]);
+      expect(proxy.statements.some((statement) => /\bdelete\b/i.test(statement.sql))).toBe(false);
+    }),
+  );
 });
 
 describe("single-table MySQL / replace", () => {
@@ -268,101 +281,111 @@ describe("single-table MySQL / replace", () => {
     now: DateTime.nowUnsafe(),
   });
 
-  it("rewrites the address with one UPDATE guarded on the old address, then reads the row", async () => {
-    const proxy = makeProxy();
-    proxy.respondWith([
-      wireRow({
-        id: USER_ID,
-        email: "ada-new@example.com",
-        emailVerified: 1,
-        createdAt: "2026-01-01 00:00:00.000",
-      }),
-    ]);
-
-    const replaced = await run(
-      proxy,
+  it.effect(
+    "rewrites the address with one UPDATE guarded on the old address, then reads the row",
+    () =>
       Effect.gen(function* () {
-        const store = yield* Auth.Identifier.IdentifierStore;
-        return yield* store.replace(from, to);
+        const proxy = makeProxy();
+        proxy.respondWith([
+          wireRow({
+            id: USER_ID,
+            email: "ada-new@example.com",
+            emailVerified: 1,
+            createdAt: "2026-01-01 00:00:00.000",
+          }),
+        ]);
+
+        const replaced = yield* run(
+          proxy,
+          Effect.gen(function* () {
+            const store = yield* Auth.Identifier.IdentifierStore;
+            return yield* store.replace(from, to);
+          }),
+        );
+
+        expect(proxy.statements).toHaveLength(2);
+        const [update, read] = proxy.statements;
+        expect(update?.sql).toBe(
+          "update `app_users` set `email` = ?, `email_verified` = ? where ((`app_users`.`id` = ?) and (`app_users`.`email` = ?))",
+        );
+        expect(update?.params).toEqual(["ada-new@example.com", true, USER_ID, "ada@example.com"]);
+        expect(read?.sql).toMatch(/^select /);
+        expect(Option.getOrUndefined(replaced)?.id).toBe(USER_ID);
+        expect(Option.getOrUndefined(replaced)?.value).toBe("ada-new@example.com");
       }),
-    );
+  );
 
-    expect(proxy.statements).toHaveLength(2);
-    const [update, read] = proxy.statements;
-    expect(update?.sql).toBe(
-      "update `app_users` set `email` = ?, `email_verified` = ? where ((`app_users`.`id` = ?) and (`app_users`.`email` = ?))",
-    );
-    expect(update?.params).toEqual(["ada-new@example.com", true, USER_ID, "ada@example.com"]);
-    expect(read?.sql).toMatch(/^select /);
-    expect(Option.getOrUndefined(replaced)?.id).toBe(USER_ID);
-    expect(Option.getOrUndefined(replaced)?.value).toBe("ada-new@example.com");
-  });
+  it.effect("sends the same UPDATE on a NOT NULL column: no NULL is ever written", () =>
+    Effect.gen(function* () {
+      const proxy = makeProxy();
+      proxy.respondWith([
+        wireRow({
+          id: USER_ID,
+          email: "ada-new@example.com",
+          emailVerified: 1,
+          createdAt: "2026-01-01 00:00:00.000",
+        }),
+      ]);
 
-  it("sends the same UPDATE on a NOT NULL column: no NULL is ever written", async () => {
-    const proxy = makeProxy();
-    proxy.respondWith([
-      wireRow({
-        id: USER_ID,
-        email: "ada-new@example.com",
-        emailVerified: 1,
-        createdAt: "2026-01-01 00:00:00.000",
-      }),
-    ]);
+      yield* runWith(
+        proxy,
+        strictMapping,
+        Effect.gen(function* () {
+          const store = yield* Auth.Identifier.IdentifierStore;
+          return yield* store.replace(from, to);
+        }),
+      );
 
-    await runWith(
-      proxy,
-      strictMapping,
-      Effect.gen(function* () {
-        const store = yield* Auth.Identifier.IdentifierStore;
-        return yield* store.replace(from, to);
-      }),
-    );
+      expect(proxy.statements[0]?.sql).toBe(
+        "update `app_users_strict` set `email` = ?, `email_verified` = ? where ((`app_users_strict`.`id` = ?) and (`app_users_strict`.`email` = ?))",
+      );
+      expect(proxy.statements[0]?.params).not.toContain(null);
+    }),
+  );
 
-    expect(proxy.statements[0]?.sql).toBe(
-      "update `app_users_strict` set `email` = ?, `email_verified` = ? where ((`app_users_strict`.`id` = ?) and (`app_users_strict`.`email` = ?))",
-    );
-    expect(proxy.statements[0]?.params).not.toContain(null);
-  });
+  it.effect("writes the replacement's verification time when the column is mapped", () =>
+    Effect.gen(function* () {
+      const proxy = makeProxy();
+      const verifiedAt = DateTime.makeUnsafe("2026-01-02T09:30:00.000Z");
 
-  it("writes the replacement's verification time when the column is mapped", async () => {
-    const proxy = makeProxy();
-    const verifiedAt = DateTime.makeUnsafe("2026-01-02T09:30:00.000Z");
+      yield* runWith(
+        proxy,
+        verifiedMapping,
+        Effect.gen(function* () {
+          const store = yield* Auth.Identifier.IdentifierStore;
+          return yield* store.replace(from, { ...to, verifiedAt });
+        }),
+      );
 
-    await runWith(
-      proxy,
-      verifiedMapping,
-      Effect.gen(function* () {
-        const store = yield* Auth.Identifier.IdentifierStore;
-        return yield* store.replace(from, { ...to, verifiedAt });
-      }),
-    );
+      expect(proxy.statements[0]?.sql).toBe(
+        "update `app_users_verified` set `email` = ?, `email_verified` = ?, `email_verified_at` = ? where ((`app_users_verified`.`id` = ?) and (`app_users_verified`.`email` = ?))",
+      );
+      expect(proxy.statements[0]?.params).toEqual([
+        "ada-new@example.com",
+        true,
+        "2026-01-02 09:30:00.000",
+        USER_ID,
+        "ada@example.com",
+      ]);
+    }),
+  );
 
-    expect(proxy.statements[0]?.sql).toBe(
-      "update `app_users_verified` set `email` = ?, `email_verified` = ?, `email_verified_at` = ? where ((`app_users_verified`.`id` = ?) and (`app_users_verified`.`email` = ?))",
-    );
-    expect(proxy.statements[0]?.params).toEqual([
-      "ada-new@example.com",
-      true,
-      "2026-01-02 09:30:00.000",
-      USER_ID,
-      "ada@example.com",
-    ]);
-  });
+  it.effect("refuses a replacement for another user without sending a statement", () =>
+    Effect.gen(function* () {
+      const proxy = makeProxy();
 
-  it("refuses a replacement for another user without sending a statement", async () => {
-    const proxy = makeProxy();
+      const error = yield* run(
+        proxy,
+        Effect.gen(function* () {
+          const store = yield* Auth.Identifier.IdentifierStore;
+          return yield* Effect.flip(store.replace(from, { ...to, userId: "someone-else" }));
+        }),
+      );
 
-    const error = await run(
-      proxy,
-      Effect.gen(function* () {
-        const store = yield* Auth.Identifier.IdentifierStore;
-        return yield* Effect.flip(store.replace(from, { ...to, userId: "someone-else" }));
-      }),
-    );
-
-    expect(error._tag).toBe("AuthError");
-    expect(proxy.statements).toEqual([]);
-  });
+      expect(error._tag).toBe("AuthError");
+      expect(proxy.statements).toEqual([]);
+    }),
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -370,48 +393,54 @@ describe("single-table MySQL / replace", () => {
 // ---------------------------------------------------------------------------
 
 describe("single-table MySQL / NOT NULL email", () => {
-  it("refuses a targeted delete while the row holds the address, sending no UPDATE", async () => {
-    const proxy = makeProxy();
-    // The row exists and holds an address: the read the refusal depends on.
-    proxy.respondWith([
-      wireRow({
-        id: USER_ID,
-        email: "ada@example.com",
-        emailVerified: 0,
-        createdAt: "2026-01-01 00:00:00.000",
-      }),
-    ]);
+  it.effect("refuses a targeted delete while the row holds the address, sending no UPDATE", () =>
+    Effect.gen(function* () {
+      const proxy = makeProxy();
+      // The row exists and holds an address: the read the refusal depends on.
+      proxy.respondWith([
+        wireRow({
+          id: USER_ID,
+          email: "ada@example.com",
+          emailVerified: 0,
+          createdAt: "2026-01-01 00:00:00.000",
+        }),
+      ]);
 
-    const error = await runWith(
-      proxy,
-      strictMapping,
+      const error = yield* runWith(
+        proxy,
+        strictMapping,
+        Effect.gen(function* () {
+          const store = yield* Auth.Identifier.IdentifierStore;
+          return yield* Effect.flip(store.delete(USER_ID));
+        }),
+      );
+
+      expect(error._tag).toBe("AuthError");
+      expect(error.message).toContain("NOT NULL");
+      expect(proxy.statements).toHaveLength(1);
+      expect(proxy.statements[0]?.sql).toMatch(/^select /i);
+      expect(proxy.statements.some((statement) => /^update /i.test(statement.sql))).toBe(false);
+    }),
+  );
+
+  it.effect(
+    "sends no statement for deleteByUser, so account deletion's row delete removes the address",
+    () =>
       Effect.gen(function* () {
-        const store = yield* Auth.Identifier.IdentifierStore;
-        return yield* Effect.flip(store.delete(USER_ID));
+        const proxy = makeProxy();
+
+        yield* runWith(
+          proxy,
+          strictMapping,
+          Effect.gen(function* () {
+            const store = yield* Auth.Identifier.IdentifierStore;
+            return yield* store.deleteByUser(USER_ID);
+          }),
+        );
+
+        expect(proxy.statements).toEqual([]);
       }),
-    );
-
-    expect(error._tag).toBe("AuthError");
-    expect(error.message).toContain("NOT NULL");
-    expect(proxy.statements).toHaveLength(1);
-    expect(proxy.statements[0]?.sql).toMatch(/^select /i);
-    expect(proxy.statements.some((statement) => /^update /i.test(statement.sql))).toBe(false);
-  });
-
-  it("sends no statement for deleteByUser, so account deletion's row delete removes the address", async () => {
-    const proxy = makeProxy();
-
-    await runWith(
-      proxy,
-      strictMapping,
-      Effect.gen(function* () {
-        const store = yield* Auth.Identifier.IdentifierStore;
-        return yield* store.deleteByUser(USER_ID);
-      }),
-    );
-
-    expect(proxy.statements).toEqual([]);
-  });
+  );
 });
 
 const wireVerifiedRow = (verifiedAt: string | null) => [
@@ -423,67 +452,75 @@ const wireVerifiedRow = (verifiedAt: string | null) => [
 ];
 
 describe("single-table MySQL / mapped emailVerifiedAt", () => {
-  it("writes the verification time to its own column on setVerified, and reads it back", async () => {
-    const proxy = makeProxy();
-    proxy.respondWith([wireVerifiedRow("2026-01-02 09:30:00.000")]);
-    const verifiedAt = DateTime.makeUnsafe("2026-01-02T09:30:00.000Z");
-
-    const verified = await runWith(
-      proxy,
-      verifiedMapping,
+  it.effect(
+    "writes the verification time to its own column on setVerified, and reads it back",
+    () =>
       Effect.gen(function* () {
-        const store = yield* Auth.Identifier.IdentifierStore;
-        return yield* store.setVerified(USER_ID, verifiedAt);
+        const proxy = makeProxy();
+        proxy.respondWith([wireVerifiedRow("2026-01-02 09:30:00.000")]);
+        const verifiedAt = DateTime.makeUnsafe("2026-01-02T09:30:00.000Z");
+
+        const verified = yield* runWith(
+          proxy,
+          verifiedMapping,
+          Effect.gen(function* () {
+            const store = yield* Auth.Identifier.IdentifierStore;
+            return yield* store.setVerified(USER_ID, verifiedAt);
+          }),
+        );
+
+        const [update] = proxy.statements;
+        expect(update?.sql).toBe(
+          "update `app_users_verified` set `email_verified` = ?, `email_verified_at` = ? where ((`app_users_verified`.`id` = ?) and ((`app_users_verified`.`email` is not null)))",
+        );
+        expect(update?.params).toEqual([true, "2026-01-02 09:30:00.000", USER_ID]);
+        expect(Option.getOrUndefined(verified)?.verifiedAt).toEqual(verifiedAt);
       }),
-    );
+  );
 
-    const [update] = proxy.statements;
-    expect(update?.sql).toBe(
-      "update `app_users_verified` set `email_verified` = ?, `email_verified_at` = ? where ((`app_users_verified`.`id` = ?) and ((`app_users_verified`.`email` is not null)))",
-    );
-    expect(update?.params).toEqual([true, "2026-01-02 09:30:00.000", USER_ID]);
-    expect(Option.getOrUndefined(verified)?.verifiedAt).toEqual(verifiedAt);
-  });
+  it.effect("clears the verification time with the address on delete", () =>
+    Effect.gen(function* () {
+      const proxy = makeProxy();
 
-  it("clears the verification time with the address on delete", async () => {
-    const proxy = makeProxy();
+      yield* runWith(
+        proxy,
+        verifiedMapping,
+        Effect.gen(function* () {
+          const store = yield* Auth.Identifier.IdentifierStore;
+          return yield* store.delete(USER_ID);
+        }),
+      );
 
-    await runWith(
-      proxy,
-      verifiedMapping,
-      Effect.gen(function* () {
-        const store = yield* Auth.Identifier.IdentifierStore;
-        return yield* store.delete(USER_ID);
-      }),
-    );
+      expect(proxy.statements).toHaveLength(1);
+      expect(proxy.statements[0]?.sql).toBe(
+        "update `app_users_verified` set `email` = ?, `email_verified` = ?, `email_verified_at` = ? where `app_users_verified`.`id` = ?",
+      );
+      expect(proxy.statements[0]?.params).toEqual([null, false, null, USER_ID]);
+    }),
+  );
 
-    expect(proxy.statements).toHaveLength(1);
-    expect(proxy.statements[0]?.sql).toBe(
-      "update `app_users_verified` set `email` = ?, `email_verified` = ?, `email_verified_at` = ? where `app_users_verified`.`id` = ?",
-    );
-    expect(proxy.statements[0]?.params).toEqual([null, false, null, USER_ID]);
-  });
+  it.effect("writes no verification-time column when the mapping omits it", () =>
+    Effect.gen(function* () {
+      const proxy = makeProxy();
+      proxy.respondWith([
+        wireRow({
+          id: USER_ID,
+          email: "ada@example.com",
+          emailVerified: 1,
+          createdAt: "2026-01-01 00:00:00.000",
+        }),
+      ]);
 
-  it("writes no verification-time column when the mapping omits it", async () => {
-    const proxy = makeProxy();
-    proxy.respondWith([
-      wireRow({
-        id: USER_ID,
-        email: "ada@example.com",
-        emailVerified: 1,
-        createdAt: "2026-01-01 00:00:00.000",
-      }),
-    ]);
+      const verified = yield* run(
+        proxy,
+        Effect.gen(function* () {
+          const store = yield* Auth.Identifier.IdentifierStore;
+          return yield* store.setVerified(USER_ID, DateTime.makeUnsafe("2026-01-02T09:30:00.000Z"));
+        }),
+      );
 
-    const verified = await run(
-      proxy,
-      Effect.gen(function* () {
-        const store = yield* Auth.Identifier.IdentifierStore;
-        return yield* store.setVerified(USER_ID, DateTime.makeUnsafe("2026-01-02T09:30:00.000Z"));
-      }),
-    );
-
-    expect(proxy.statements[0]?.sql).not.toContain("email_verified_at");
-    expect(Option.exists(verified, (found) => "verifiedAt" in found)).toBe(false);
-  });
+      expect(proxy.statements[0]?.sql).not.toContain("email_verified_at");
+      expect(Option.exists(verified, (found) => "verifiedAt" in found)).toBe(false);
+    }),
+  );
 });

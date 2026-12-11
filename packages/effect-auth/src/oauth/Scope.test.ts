@@ -1,4 +1,5 @@
-import { describe, it, expect, assert } from "vite-plus/test";
+import { describe, expect, assert } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import {
@@ -64,17 +65,17 @@ describe("Scope", () => {
       ).resolves.toBeUndefined();
     });
 
-    it("fails with InsufficientScopeError when missing", async () => {
-      const result = await Effect.runPromise(
-        Effect.result(requireScope("read:user", "write:repo")),
-      );
+    it.effect("fails with InsufficientScopeError when missing", () =>
+      Effect.gen(function* () {
+        const result = yield* Effect.result(requireScope("read:user", "write:repo"));
 
-      expect(result._tag).toBe("Failure");
-      assert(Result.isFailure(result));
-      expect(result.failure._tag).toBe("InsufficientScopeError");
-      expect(result.failure.requiredScope).toBe("write:repo");
-      expect(result.failure.grantedScopes).toEqual(["read:user"]);
-    });
+        expect(result._tag).toBe("Failure");
+        assert(Result.isFailure(result));
+        expect(result.failure._tag).toBe("InsufficientScopeError");
+        expect(result.failure.requiredScope).toBe("write:repo");
+        expect(result.failure.grantedScopes).toEqual(["read:user"]);
+      }),
+    );
   });
 
   describe("requireAllScopes", () => {
@@ -84,20 +85,24 @@ describe("Scope", () => {
       ).resolves.toBeUndefined();
     });
 
-    it("reports missing scopes", async () => {
-      const result = await Effect.runPromise(Effect.result(requireAllScopes("a", ["a", "b", "c"])));
+    it.effect("reports missing scopes", () =>
+      Effect.gen(function* () {
+        const result = yield* Effect.result(requireAllScopes("a", ["a", "b", "c"]));
 
-      expect(result._tag).toBe("Failure");
-      assert(Result.isFailure(result));
-      expect(result.failure._tag).toBe("InsufficientScopeError");
-      expect(result.failure.requiredScope).toBe("b c");
-    });
+        expect(result._tag).toBe("Failure");
+        assert(Result.isFailure(result));
+        expect(result.failure._tag).toBe("InsufficientScopeError");
+        expect(result.failure.requiredScope).toBe("b c");
+      }),
+    );
 
-    it("denies on empty required list (fail-closed)", async () => {
-      const result = await Effect.runPromise(Effect.result(requireAllScopes("a b c", [])));
-      expect(result._tag).toBe("Failure");
-      assert(Result.isFailure(result));
-      expect(result.failure._tag).toBe("InsufficientScopeError");
-    });
+    it.effect("denies on empty required list (fail-closed)", () =>
+      Effect.gen(function* () {
+        const result = yield* Effect.result(requireAllScopes("a b c", []));
+        expect(result._tag).toBe("Failure");
+        assert(Result.isFailure(result));
+        expect(result.failure._tag).toBe("InsufficientScopeError");
+      }),
+    );
   });
 });

@@ -194,6 +194,9 @@ catalogs:
     '@effect/tsgo':
       specifier: 0.73.4
       version: 0.73.4
+    '@effect/vitest':
+      specifier: 4.2.1
+      version: 4.2.1
     '@electric-sql/pglite':
       specifier: ^0.6.0
       version: 0.6.0
@@ -352,6 +355,9 @@ importers:
       '@effect/docgen':
         specifier: 'catalog:'
         version: 4.1.5(@typescript/typescript6@6.0.2)(redis@6.3.0)(tsx@4.23.15)
+      '@effect/vitest':
+        specifier: 'catalog:'
+        version: 4.2.1(effect@4.2.1)(vitest@5.1.1)
       '@types/better-sqlite3':
         specifier: 'catalog:'
         version: 9.6.0
@@ -386,6 +392,9 @@ importers:
       '@effect/sql-pglite':
         specifier: 'catalog:'
         version: 4.1.5(effect@4.2.1)
+      '@effect/vitest':
+        specifier: 'catalog:'
+        version: 4.2.1(effect@4.2.1)(vitest@5.1.1)
       '@electric-sql/pglite':
         specifier: 'catalog:'
         version: 0.6.0
@@ -411,6 +420,9 @@ importers:
       '@effect/docgen':
         specifier: 'catalog:'
         version: 4.1.5(@typescript/typescript6@6.0.2)(redis@6.3.0)(tsx@4.23.15)
+      '@effect/vitest':
+        specifier: 'catalog:'
+        version: 4.2.1(effect@4.2.1)(vitest@5.1.1)
       '@thomasfosterau/argon2':
         specifier: 'catalog:'
         version: 0.1.1
@@ -439,6 +451,9 @@ importers:
       '@effect/docgen':
         specifier: 'catalog:'
         version: 4.1.5(@typescript/typescript6@6.0.2)(redis@6.3.0)(tsx@4.23.15)
+      '@effect/vitest':
+        specifier: 'catalog:'
+        version: 4.2.1(effect@4.2.1)(vitest@5.1.1)
       '@thomasfosterau/effect-auth-sveltekit':
         specifier: workspace:^
         version: link:../sveltekit
@@ -473,6 +488,9 @@ importers:
       '@effect/sql-pglite':
         specifier: 'catalog:'
         version: 4.1.5(effect@4.2.1)
+      '@effect/vitest':
+        specifier: 'catalog:'
+        version: 4.2.1(effect@4.2.1)(vitest@5.1.1)
       '@electric-sql/pglite':
         specifier: 'catalog:'
         version: 0.6.0
@@ -510,6 +528,9 @@ importers:
       '@effect/sql-pglite':
         specifier: 'catalog:'
         version: 4.1.5(effect@4.2.1)
+      '@effect/vitest':
+        specifier: 'catalog:'
+        version: 4.2.1(effect@4.2.1)(vitest@5.1.1)
       '@electric-sql/pglite':
         specifier: 'catalog:'
         version: 0.6.0
@@ -609,6 +630,9 @@ importers:
       '@effect/docgen':
         specifier: 'catalog:'
         version: 4.1.5(@typescript/typescript6@6.0.2)(redis@6.3.0)(tsx@4.23.15)
+      '@effect/vitest':
+        specifier: 'catalog:'
+        version: 4.2.1(effect@4.2.1)(vitest@5.1.1)
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11
@@ -1089,6 +1113,12 @@ packages:
   '@effect/tsgo@0.73.4':
     resolution: {integrity: sha512-geduC9fV5lEU14M7xo1av2wZx7zNbSslyAAxob3UMGUh3wUGJLme5emsjXULSILBbByt3HpMPaI0HaRFVPJBhg==}
     hasBin: true
+
+  '@effect/vitest@4.2.1':
+    resolution: {integrity: sha512-7F/u/v1xbegPssiyTjGUzpFe2U0V/+jJ4I0KgPPjdc4HNHb35fDPJBWd57Ok8GdT2EDF9n8DIa6EHMcFCCFQfg==}
+    peerDependencies:
+      effect: 4.2.1
+      vitest: 5.1.1
 
   '@electric-sql/pglite@0.5.17':
     resolution: {integrity: sha512-8SvKjiUjaU+0O0dbxjOfN+jXz14TEqDWbwDkYOW1aQ11y/ph2JvFVI27ABBo5nfw+ZfSqy4hKCNlbnbB1TDE+g==}
@@ -4544,6 +4574,11 @@ snapshots:
       '@effect/tsgo-linux-x64': 0.73.4
       '@effect/tsgo-win32-arm64': 0.73.4
       '@effect/tsgo-win32-x64': 0.73.4
+
+  '@effect/vitest@4.2.1(effect@4.2.1)(vitest@5.1.1)':
+    dependencies:
+      effect: 4.2.1
+      vitest: 5.1.1(@types/node@26.6.11)(@vitest/browser-preview@5.1.1)(@vitest/coverage-istanbul@5.1.1)(@vitest/ui@5.1.1)(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@26.6.11)(@typescript/typescript6@6.0.2)(@volar/typescript@2.4.30(@typescript/typescript6@6.0.2))(@vue/language-core@3.3.14)(esbuild@0.28.1)(tsx@4.23.15)(vue-tsc@3.3.14(@typescript/typescript6@6.0.2))(yaml@2.9.1))(jsdom@31.0.1(@noble/hashes@2.4.0))
 
   '@electric-sql/pglite@0.5.17': {}
 

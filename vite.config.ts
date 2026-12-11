@@ -98,6 +98,25 @@ export default defineConfig({
       // Assertion helpers are named `expect<What>` (`expectAgreement`,
       // `expectProviderError`, …) and assert inside.
       "vitest/expect-expect": ["error", { assertFunctionNames: ["expect", "expect*"] }],
+      // `@effect/vitest`'s test functions are test blocks too.
+      "vitest/no-standalone-expect": [
+        "error",
+        {
+          additionalTestBlockFunctions: [
+            "it.effect",
+            "it.effect.each",
+            "it.effect.only",
+            "it.effect.skip",
+            "it.effect.skipIf",
+            "it.live",
+            "it.live.each",
+            "it.live.skipIf",
+            "it.layer",
+            "it.prop",
+            "it.effect.prop",
+          ],
+        },
+      ],
 
       // ---- Effect preset: rules this codebase's conventions cut across ----
       // "Nothing" is an `Option`; an options-object member is `readonly x?: T`
@@ -177,7 +196,14 @@ export default defineConfig({
         // Type tests assert rejections with an expect-error directive, and
         // the barrel tests assert that a member is absent from a namespace.
         files: ["**/*.test.ts"],
-        rules: { "effect/avoid-ts-ignore": "off", "import/namespace": "off" },
+        rules: {
+          "effect/avoid-ts-ignore": "off",
+          "import/namespace": "off",
+          // In an `it.effect` test a rejected promise is a defect that fails
+          // the test, which is what a test wants; `tryPromise` would add an
+          // error type to every Web API call (`handler(request)`, `.json()`).
+          "effect/effect-promise-vs-trypromise": "off",
+        },
       },
       {
         // The alchemy engine suites run deploys outside alchemy's CLI: the

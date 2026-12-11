@@ -10,7 +10,8 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
+import { afterAll, beforeAll, beforeEach, describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Auth from "@thomasfosterau/effect-auth";
 import * as Testing from "@thomasfosterau/effect-auth/testing";
 import { conformance } from "./testing/Conformance.ts";
@@ -81,50 +82,54 @@ const seedUser = (
   );
 
 describe("UserStore", () => {
-  it("maps rows to users, omitting absent optional fields", async () => {
-    const result = await runWithDatabase((db) =>
-      Effect.gen(function* () {
-        yield* seedUser(db, {
+  it.effect("maps rows to users, omitting absent optional fields", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.promise(() =>
+        runWithDatabase((db) =>
+          Effect.gen(function* () {
+            yield* seedUser(db, {
+              id: "full",
+              name: "Ada",
+              image: "https://example.com/a.png",
+              attributes: { plan: "pro", flags: { beta: true } },
+              createdAt: date(0),
+              updatedAt: date(5000),
+            });
+            yield* seedUser(db, { id: "bare" });
+
+            const store = yield* Auth.UserStore.UserStore;
+            return {
+              full: yield* store.get("full"),
+              bare: yield* store.get("bare"),
+              missing: yield* store.get("ghost"),
+            };
+          }),
+        ),
+      );
+
+      expect(result.full).toEqual(
+        Option.some({
           id: "full",
           name: "Ada",
           image: "https://example.com/a.png",
+          createdAt: at(0),
+          updatedAt: at(5000),
           attributes: { plan: "pro", flags: { beta: true } },
-          createdAt: date(0),
-          updatedAt: date(5000),
-        });
-        yield* seedUser(db, { id: "bare" });
-
-        const store = yield* Auth.UserStore.UserStore;
-        return {
-          full: yield* store.get("full"),
-          bare: yield* store.get("bare"),
-          missing: yield* store.get("ghost"),
-        };
-      }),
-    );
-
-    expect(result.full).toEqual(
-      Option.some({
-        id: "full",
-        name: "Ada",
-        image: "https://example.com/a.png",
-        createdAt: at(0),
-        updatedAt: at(5000),
-        attributes: { plan: "pro", flags: { beta: true } },
-      }),
-    );
-    expect(result.bare).toEqual(
-      Option.some({
-        id: "bare",
-        createdAt: at(0),
-        updatedAt: at(0),
-        attributes: {},
-      }),
-    );
-    expect(Option.exists(result.bare, (found) => "name" in found)).toBe(false);
-    expect(Option.exists(result.bare, (found) => "image" in found)).toBe(false);
-    expect(Option.isNone(result.missing)).toBe(true);
-  });
+        }),
+      );
+      expect(result.bare).toEqual(
+        Option.some({
+          id: "bare",
+          createdAt: at(0),
+          updatedAt: at(0),
+          attributes: {},
+        }),
+      );
+      expect(Option.exists(result.bare, (found) => "name" in found)).toBe(false);
+      expect(Option.exists(result.bare, (found) => "image" in found)).toBe(false);
+      expect(Option.isNone(result.missing)).toBe(true);
+    }),
+  );
 });
 
 // The core's published UserStore suite: it writes its users straight into the

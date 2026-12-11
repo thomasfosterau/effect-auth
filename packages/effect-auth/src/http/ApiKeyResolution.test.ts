@@ -6,7 +6,8 @@
  * falls back to a session cookie the request also carries.
  */
 import { sha256Hex } from "../testing/Sha256.ts";
-import { assert, describe, expect, it } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -325,21 +326,31 @@ describe("GET /api-keys/current", () => {
     expect((await current(handler, cookie(adaToken))).status).toBe(401);
   });
 
-  it("never reads the key from the query string", async () => {
-    const { handler } = server();
-    const token = await signUp(handler, "ada@example.com");
-    const { key } = await createKey(handler, token);
-    const res = await current(handler, {}, `?api_key=${encodeURIComponent(key)}`);
-    expect(res.status).toBe(401);
-  });
+  it.effect("never reads the key from the query string", () =>
+    Effect.gen(function* () {
+      const { handler } = server();
+      const token = yield* Effect.promise(() => signUp(handler, "ada@example.com"));
+      const { key } = yield* Effect.promise(() => createKey(handler, token));
+      const res = yield* Effect.promise(() =>
+        current(handler, {}, `?api_key=${encodeURIComponent(key)}`),
+      );
+      expect(res.status).toBe(401);
+    }),
+  );
 
-  it("reads the configured API-key headers only", async () => {
-    const { handler } = server({ cookie: { apiKeyHeaders: ["x-service-key"] } });
-    const token = await signUp(handler, "ada@example.com");
-    const { key } = await createKey(handler, token);
-    expect((await current(handler, { "x-service-key": key })).status).toBe(200);
-    expect((await current(handler, { "x-api-key": key })).status).toBe(401);
-  });
+  it.effect("reads the configured API-key headers only", () =>
+    Effect.gen(function* () {
+      const { handler } = server({ cookie: { apiKeyHeaders: ["x-service-key"] } });
+      const token = yield* Effect.promise(() => signUp(handler, "ada@example.com"));
+      const { key } = yield* Effect.promise(() => createKey(handler, token));
+      expect((yield* Effect.promise(() => current(handler, { "x-service-key": key }))).status).toBe(
+        200,
+      );
+      expect((yield* Effect.promise(() => current(handler, { "x-api-key": key }))).status).toBe(
+        401,
+      );
+    }),
+  );
 
   it("answers 429 with Retry-After only for a real key over its own limit", async () => {
     const { handler } = server();
@@ -409,36 +420,45 @@ describe("GET /api-keys/current", () => {
     );
   });
 
-  it("answers 500 when the per-key limiter's store fails, never resolving the key", async () => {
-    const failing = { on: false };
-    const inner = memoryRateLimitStore();
-    const rateLimitStore: typeof Auth.RateLimit.RateLimitStore.Service = {
-      get: (key) => (failing.on ? broken() : inner.get(key)),
-      set: (key, entry, ttl) => (failing.on ? broken() : inner.set(key, entry, ttl)),
-      increment: (key, ttl) => (failing.on ? broken() : inner.increment(key, ttl)),
-      delete: (key) => (failing.on ? broken() : inner.delete(key)),
-      takeToken: (key, bucket, now) => (failing.on ? broken() : inner.takeToken(key, bucket, now)),
-    };
-    const { handler } = server({ rateLimitStore });
-    const token = await signUp(handler, "ada@example.com");
-    const limited = await createKey(handler, token, {
-      rateLimit: { maxRequests: 10, windowMs: 60_000 },
-    });
+  it.effect("answers 500 when the per-key limiter's store fails, never resolving the key", () =>
+    Effect.gen(function* () {
+      const failing = { on: false };
+      const inner = memoryRateLimitStore();
+      const rateLimitStore: typeof Auth.RateLimit.RateLimitStore.Service = {
+        get: (key) => (failing.on ? broken() : inner.get(key)),
+        set: (key, entry, ttl) => (failing.on ? broken() : inner.set(key, entry, ttl)),
+        increment: (key, ttl) => (failing.on ? broken() : inner.increment(key, ttl)),
+        delete: (key) => (failing.on ? broken() : inner.delete(key)),
+        takeToken: (key, bucket, now) =>
+          failing.on ? broken() : inner.takeToken(key, bucket, now),
+      };
+      const { handler } = server({ rateLimitStore });
+      const token = yield* Effect.promise(() => signUp(handler, "ada@example.com"));
+      const limited = yield* Effect.promise(() =>
+        createKey(handler, token, {
+          rateLimit: { maxRequests: 10, windowMs: 60_000 },
+        }),
+      );
 
-    failing.on = true;
-    const res = await current(handler, { "x-api-key": limited.key });
-    expect(res.status).toBe(500);
-    expect(res.headers.get("cache-control")).toBe("no-store");
-    expect(await res.text()).not.toContain(limited.key);
-  });
+      failing.on = true;
+      const res = yield* Effect.promise(() => current(handler, { "x-api-key": limited.key }));
+      expect(res.status).toBe(500);
+      expect(res.headers.get("cache-control")).toBe("no-store");
+      expect(yield* Effect.promise(() => res.text())).not.toContain(limited.key);
+    }),
+  );
 
-  it("answers 404, cookie or not, when no ApiKeyService is mounted", async () => {
-    const { handler } = server({ apiKeys: false });
-    const token = await signUp(handler, "ada@example.com");
-    const res = await current(handler, { "x-api-key": "ak_any", ...cookie(token) });
-    expect(res.status).toBe(404);
-    expect((await current(handler, cookie(token))).status).toBe(404);
-  });
+  it.effect("answers 404, cookie or not, when no ApiKeyService is mounted", () =>
+    Effect.gen(function* () {
+      const { handler } = server({ apiKeys: false });
+      const token = yield* Effect.promise(() => signUp(handler, "ada@example.com"));
+      const res = yield* Effect.promise(() =>
+        current(handler, { "x-api-key": "ak_any", ...cookie(token) }),
+      );
+      expect(res.status).toBe(404);
+      expect((yield* Effect.promise(() => current(handler, cookie(token)))).status).toBe(404);
+    }),
+  );
 });
 
 /** A client over `handler`, recording the requests it sends. */
@@ -461,109 +481,120 @@ const inbound = (headers: Record<string, string>) =>
   new Request("https://app.example.com/api/things", { headers });
 
 describe("RemoteSession's API-key path", () => {
-  it("resolves a key to its user, with no session, as a machine caller", async () => {
-    const { handler } = server();
-    const adaToken = await signUp(handler, "ada@example.com");
-    const bobToken = await signUp(handler, "bob@example.com");
-    const bobKey = await createKey(handler, bobToken, { name: "bot" });
-    const { client, sent } = remote(handler);
+  it.effect("resolves a key to its user, with no session, as a machine caller", () =>
+    Effect.gen(function* () {
+      const { handler } = server();
+      const adaToken = yield* Effect.promise(() => signUp(handler, "ada@example.com"));
+      const bobToken = yield* Effect.promise(() => signUp(handler, "bob@example.com"));
+      const bobKey = yield* Effect.promise(() => createKey(handler, bobToken, { name: "bot" }));
+      const { client, sent } = remote(handler);
 
-    const edge = await Effect.runPromise(
-      RemoteSession.resolveAtEdge({
+      const edge = yield* RemoteSession.resolveAtEdge({
         client,
         request: inbound({ "x-api-key": bobKey.key, ...cookie(adaToken) }),
-      }),
-    );
+      });
 
-    expect(edge.outcome).toBe("resolved");
-    expect(Option.isNone(edge.session)).toBe(true);
-    expect(edge.credentialClass).toBe("machine");
-    expect(edge.setCookie).toEqual([]);
-    assert(edge.apiKey !== undefined && edge.user !== undefined);
-    expect(edge.apiKey.id).toBe(bobKey.id);
-    expect(edge.apiKey.name).toBe("bot");
-    expect(edge.apiKey.userId).toBe(edge.user.id);
-    expect(edge.user.createdAt).toSatisfy(DateTime.isDateTime);
-    expect(edge.apiKey).not.toHaveProperty("keyHash");
-    // Only the six-character `start` of the key travels, never the key.
-    expect(edge.apiKey.start).toHaveLength(6);
-    expect(bobKey.key).toContain(edge.apiKey.start);
+      expect(edge.outcome).toBe("resolved");
+      expect(Option.isNone(edge.session)).toBe(true);
+      expect(edge.credentialClass).toBe("machine");
+      expect(edge.setCookie).toEqual([]);
+      assert(edge.apiKey !== undefined && edge.user !== undefined);
+      expect(edge.apiKey.id).toBe(bobKey.id);
+      expect(edge.apiKey.name).toBe("bot");
+      expect(edge.apiKey.userId).toBe(edge.user.id);
+      expect(edge.user.createdAt).toSatisfy(DateTime.isDateTime);
+      expect(edge.apiKey).not.toHaveProperty("keyHash");
+      // Only the six-character `start` of the key travels, never the key.
+      expect(edge.apiKey.start).toHaveLength(6);
+      expect(bobKey.key).toContain(edge.apiKey.start);
 
-    // One call, to the key endpoint, carrying the key and not the cookie.
-    expect(sent.map((request) => new URL(request.url).pathname)).toEqual(["/api-keys/current"]);
-    expect(sent[0]?.headers.get("x-api-key")).toBe(bobKey.key);
-    expect(sent[0]?.headers.get("cookie")).toBeNull();
-  });
+      // One call, to the key endpoint, carrying the key and not the cookie.
+      expect(sent.map((request) => new URL(request.url).pathname)).toEqual(["/api-keys/current"]);
+      expect(sent[0]?.headers.get("x-api-key")).toBe(bobKey.key);
+      expect(sent[0]?.headers.get("cookie")).toBeNull();
+    }),
+  );
 
-  it("reads a key the refusal answers as anonymous, never as the cookie's session", async () => {
-    const { handler } = server();
-    const token = await signUp(handler, "ada@example.com");
-    const { client } = remote(handler);
+  it.effect("reads a key the refusal answers as anonymous, never as the cookie's session", () =>
+    Effect.gen(function* () {
+      const { handler } = server();
+      const token = yield* Effect.promise(() => signUp(handler, "ada@example.com"));
+      const { client } = remote(handler);
 
-    const edge = await Effect.runPromise(
-      RemoteSession.resolveAtEdge({
+      const edge = yield* RemoteSession.resolveAtEdge({
         client,
         request: inbound({ "x-api-key": "ak_unknown", ...cookie(token) }),
+      });
+
+      expect(edge.outcome).toBe("anonymous");
+      expect(Option.isNone(edge.session)).toBe(true);
+      expect(edge.user).toBeUndefined();
+    }),
+  );
+
+  it.effect("forwards the configured key header", () =>
+    Effect.gen(function* () {
+      const { handler } = server({ cookie: { apiKeyHeaders: ["x-service-key"] } });
+      const token = yield* Effect.promise(() => signUp(handler, "ada@example.com"));
+      const { key } = yield* Effect.promise(() => createKey(handler, token));
+      const { client } = remote(handler, { credentials: { apiKeyHeaders: ["x-service-key"] } });
+
+      const edge = yield* RemoteSession.resolveAtEdge({
+        client,
+        request: inbound({ "x-service-key": key }),
+      });
+      expect(edge.outcome).toBe("resolved");
+    }),
+  );
+
+  it.effect(
+    "fails closed, not over to the cookie, when the auth service mounts no ApiKeyService",
+    () =>
+      Effect.gen(function* () {
+        const { handler } = server({ apiKeys: false });
+        const token = yield* Effect.promise(() => signUp(handler, "ada@example.com"));
+        const { client, sent } = remote(handler);
+        const request = inbound({ "x-api-key": "ak_any", ...cookie(token) });
+
+        const exit = yield* Effect.exit(RemoteSession.resolveAtEdge({ client, request }));
+        assert(Exit.isFailure(exit));
+        const error = exit.cause.reasons[0];
+        assert(error?._tag === "Fail");
+        expect(error.error).toMatchObject({ _tag: "RemoteSessionError", status: 404 });
+
+        // Failing open degrades to anonymous: the cookie's session is never read.
+        const degraded = yield* RemoteSession.resolveAtEdgeFailOpen({
+          client,
+          request,
+          onDegraded: () => Effect.void,
+        });
+        expect(degraded.outcome).toBe("degraded");
+        expect(Option.isNone(degraded.session)).toBe(true);
+        expect(degraded.user).toBeUndefined();
+        expect(sent.map((r) => new URL(r.url).pathname)).toEqual([
+          "/api-keys/current",
+          "/api-keys/current",
+        ]);
       }),
-    );
+  );
 
-    expect(edge.outcome).toBe("anonymous");
-    expect(Option.isNone(edge.session)).toBe(true);
-    expect(edge.user).toBeUndefined();
-  });
-
-  it("forwards the configured key header", async () => {
-    const { handler } = server({ cookie: { apiKeyHeaders: ["x-service-key"] } });
-    const token = await signUp(handler, "ada@example.com");
-    const { key } = await createKey(handler, token);
-    const { client } = remote(handler, { credentials: { apiKeyHeaders: ["x-service-key"] } });
-
-    const edge = await Effect.runPromise(
-      RemoteSession.resolveAtEdge({ client, request: inbound({ "x-service-key": key }) }),
-    );
-    expect(edge.outcome).toBe("resolved");
-  });
-
-  it("fails closed, not over to the cookie, when the auth service mounts no ApiKeyService", async () => {
-    const { handler } = server({ apiKeys: false });
-    const token = await signUp(handler, "ada@example.com");
-    const { client, sent } = remote(handler);
-    const request = inbound({ "x-api-key": "ak_any", ...cookie(token) });
-
-    const exit = await Effect.runPromiseExit(RemoteSession.resolveAtEdge({ client, request }));
-    assert(Exit.isFailure(exit));
-    const error = exit.cause.reasons[0];
-    assert(error?._tag === "Fail");
-    expect(error.error).toMatchObject({ _tag: "RemoteSessionError", status: 404 });
-
-    // Failing open degrades to anonymous: the cookie's session is never read.
-    const degraded = await Effect.runPromise(
-      RemoteSession.resolveAtEdgeFailOpen({ client, request, onDegraded: () => Effect.void }),
-    );
-    expect(degraded.outcome).toBe("degraded");
-    expect(Option.isNone(degraded.session)).toBe(true);
-    expect(degraded.user).toBeUndefined();
-    expect(sent.map((r) => new URL(r.url).pathname)).toEqual([
-      "/api-keys/current",
-      "/api-keys/current",
-    ]);
-  });
-
-  it("fails closed with a hand-built client that has no key read", async () => {
-    const { handler } = server();
-    const token = await signUp(handler, "ada@example.com");
-    const { client } = remote(handler);
-    const handBuilt: RemoteSession.RemoteSessionClient = {
-      credential: client.credential,
-      read: client.read,
-      relay: client.relay,
-    };
-    const exit = await Effect.runPromiseExit(
-      RemoteSession.resolveAtEdge({
-        client: handBuilt,
-        request: inbound({ "x-api-key": "ak_any", ...cookie(token) }),
-      }),
-    );
-    expect(Exit.isFailure(exit)).toBe(true);
-  });
+  it.effect("fails closed with a hand-built client that has no key read", () =>
+    Effect.gen(function* () {
+      const { handler } = server();
+      const token = yield* Effect.promise(() => signUp(handler, "ada@example.com"));
+      const { client } = remote(handler);
+      const handBuilt: RemoteSession.RemoteSessionClient = {
+        credential: client.credential,
+        read: client.read,
+        relay: client.relay,
+      };
+      const exit = yield* Effect.exit(
+        RemoteSession.resolveAtEdge({
+          client: handBuilt,
+          request: inbound({ "x-api-key": "ak_any", ...cookie(token) }),
+        }),
+      );
+      expect(Exit.isFailure(exit)).toBe(true);
+    }),
+  );
 });

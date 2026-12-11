@@ -11,7 +11,8 @@
  * its predicate, and an `Authorizer` handed the kit's own policies agree on
  * every viewer.
  */
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -389,11 +390,15 @@ describe("the viewer seam (SessionContext)", () => {
 });
 
 describe("the errors", () => {
-  it("are the HTTP tier's own classes, so a guard failure encodes at the edge untranslated", async () => {
-    const Http = await import("./http/HttpApiSchema.ts");
-    expect(Http.Unauthorized).toBe(Guard.Unauthorized);
-    expect(Http.Forbidden).toBe(Guard.Forbidden);
-  });
+  it.effect(
+    "are the HTTP tier's own classes, so a guard failure encodes at the edge untranslated",
+    () =>
+      Effect.gen(function* () {
+        const Http = yield* Effect.promise(() => import("./http/HttpApiSchema.ts"));
+        expect(Http.Unauthorized).toBe(Guard.Unauthorized);
+        expect(Http.Forbidden).toBe(Guard.Forbidden);
+      }),
+  );
 });
 
 describe("requireSystem", () => {
@@ -411,46 +416,52 @@ describe("requireSystem", () => {
   const gate = (action: string) => Guard.requireSystem({ action, resource: page });
 
   const runAuthorized = <A, E>(effect: Effect.Effect<A, E, Authorizer.Authorizer>) =>
-    Effect.runPromiseExit(effect.pipe(Effect.provide(authorizer)));
+    Effect.exit(effect.pipe(Effect.provide(authorizer)));
 
-  it("admits a granted system principal and yields its ref", async () => {
-    const exit = await runAuthorized(
-      gate("page:write").pipe(System.provide("translation-pipeline")),
-    );
-    expect(exit).toEqual(Exit.succeed(System.ref("translation-pipeline")));
-  });
+  it.effect("admits a granted system principal and yields its ref", () =>
+    Effect.gen(function* () {
+      const exit = yield* runAuthorized(
+        gate("page:write").pipe(System.provide("translation-pipeline")),
+      );
+      expect(exit).toEqual(Exit.succeed(System.ref("translation-pipeline")));
+    }),
+  );
 
-  it("refuses a system principal no policy grants the action with Forbidden", async () => {
-    expect(
-      tagOf(await runAuthorized(gate("page:write").pipe(System.provide("billing-cron")))),
-    ).toBe("Forbidden");
-    expect(
-      tagOf(await runAuthorized(gate("page:read").pipe(System.provide("translation-pipeline")))),
-    ).toBe("Forbidden");
-  });
+  it.effect("refuses a system principal no policy grants the action with Forbidden", () =>
+    Effect.gen(function* () {
+      expect(
+        tagOf(yield* runAuthorized(gate("page:write").pipe(System.provide("billing-cron")))),
+      ).toBe("Forbidden");
+      expect(
+        tagOf(yield* runAuthorized(gate("page:read").pipe(System.provide("translation-pipeline")))),
+      ).toBe("Forbidden");
+    }),
+  );
 
-  it("refuses a missing principal, and a user principal, with Unauthorized", async () => {
-    expect(tagOf(await runAuthorized(gate("page:write")))).toBe("Unauthorized");
-    expect(
-      tagOf(
-        await runAuthorized(
-          gate("page:read").pipe(Authorizer.CurrentPrincipal.provide(Entity.ref("User", "u-1"))),
+  it.effect("refuses a missing principal, and a user principal, with Unauthorized", () =>
+    Effect.gen(function* () {
+      expect(tagOf(yield* runAuthorized(gate("page:write")))).toBe("Unauthorized");
+      expect(
+        tagOf(
+          yield* runAuthorized(
+            gate("page:read").pipe(Authorizer.CurrentPrincipal.provide(Entity.ref("User", "u-1"))),
+          ),
         ),
-      ),
-    ).toBe("Unauthorized");
-  });
+      ).toBe("Unauthorized");
+    }),
+  );
 
-  it("logs the decision with the system principal's name", async () => {
-    const records: Array<string> = [];
-    const encodeJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
-    const collector = Logger.make((options) => void records.push(encodeJson(options.message)));
-    await Effect.runPromise(
-      gate("page:write").pipe(
+  it.effect("logs the decision with the system principal's name", () =>
+    Effect.gen(function* () {
+      const records: Array<string> = [];
+      const encodeJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
+      const collector = Logger.make((options) => void records.push(encodeJson(options.message)));
+      yield* gate("page:write").pipe(
         System.provide("translation-pipeline"),
         Effect.provide(Layer.merge(authorizer, Logger.layer([collector]))),
-      ),
-    );
-    expect(records.some((record) => record.includes("authorization.decision"))).toBe(true);
-    expect(records.some((record) => record.includes("translation-pipeline"))).toBe(true);
-  });
+      );
+      expect(records.some((record) => record.includes("authorization.decision"))).toBe(true);
+      expect(records.some((record) => record.includes("translation-pipeline"))).toBe(true);
+    }),
+  );
 });

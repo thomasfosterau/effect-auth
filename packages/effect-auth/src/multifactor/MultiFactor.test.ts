@@ -1,9 +1,11 @@
 import { sha256Hex } from "../testing/Sha256.ts";
-import { assert, describe, it, expect, beforeEach } from "vite-plus/test";
+import { assert, describe, expect, beforeEach } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as TestClock from "effect/testing/TestClock";
 import * as Exit from "effect/Exit";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Redacted from "effect/Redacted";
@@ -43,6 +45,7 @@ import type { Session, User, SessionConfig } from "../Types.ts";
 import { memorySessionStore } from "../testing/MemoryStores.ts";
 import type { SessionTouch } from "../SessionStore.ts";
 import { TrustedDeviceStore } from "../TrustedDevice.ts";
+import { atTestEpoch } from "../testing/TestEpoch.ts";
 
 const users = MutableHashMap.empty<string, User>();
 const identifiers = MutableHashMap.empty<string, Identifier>();
@@ -280,12 +283,13 @@ describe("MultiFactorService", () => {
     MutableHashMap.clear(sessions);
   });
 
-  it("should enable, confirm with a TOTP code, and report multi-factor as enabled", async () => {
-    const testContext = await makeTestContext();
-    await seedUser("user-2fa-1", "totp@example.com", "correct-password");
+  it.effect("should enable, confirm with a TOTP code, and report multi-factor as enabled", () =>
+    Effect.gen(function* () {
+      yield* atTestEpoch;
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      yield* Effect.promise(() => seedUser("user-2fa-1", "totp@example.com", "correct-password"));
 
-    await Effect.runPromise(
-      Effect.provide(
+      yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* MultiFactor.make({ issuer: "TestApp" });
 
@@ -324,39 +328,45 @@ describe("MultiFactorService", () => {
           expect(enabledAfterConfirm).toBe(true);
         }),
         testContext,
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
-  });
+      ).pipe(Effect.provide(Hooks.Default));
+    }),
+  );
 
-  it("should reject confirmEnable with an invalid code", async () => {
-    const testContext = await makeTestContext();
-    await seedUser("user-2fa-2", "badcode@example.com", "correct-password");
+  it.effect("should reject confirmEnable with an invalid code", () =>
+    Effect.gen(function* () {
+      yield* atTestEpoch;
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      yield* Effect.promise(() =>
+        seedUser("user-2fa-2", "badcode@example.com", "correct-password"),
+      );
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* MultiFactor.make({ issuer: "TestApp" });
           yield* service.enable("user-2fa-2", "correct-password");
           return yield* Effect.result(service.confirmEnable("user-2fa-2", "000000"));
         }),
         testContext,
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
+      ).pipe(Effect.provide(Hooks.Default));
 
-    expect(result._tag).toBe("Failure");
-    assert(Result.isFailure(result));
-    expect(result.failure._tag).toBe("MultiFactorError");
-    expect(
-      Option.getOrUndefined(MutableHashMap.get(multiFactorRecords, "user-2fa-2"))?.verified,
-    ).toBe(false);
-  });
+      expect(result._tag).toBe("Failure");
+      assert(Result.isFailure(result));
+      expect(result.failure._tag).toBe("MultiFactorError");
+      expect(
+        Option.getOrUndefined(MutableHashMap.get(multiFactorRecords, "user-2fa-2"))?.verified,
+      ).toBe(false);
+    }),
+  );
 
-  it("refuses to re-enrol a confirmed enrolment and keeps it in force", async () => {
-    const testContext = await makeTestContext();
-    await seedUser("user-2fa-reenrol", "reenrol@example.com", "correct-password");
+  it.effect("refuses to re-enrol a confirmed enrolment and keeps it in force", () =>
+    Effect.gen(function* () {
+      yield* atTestEpoch;
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      yield* Effect.promise(() =>
+        seedUser("user-2fa-reenrol", "reenrol@example.com", "correct-password"),
+      );
 
-    await Effect.runPromise(
-      Effect.provide(
+      yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* MultiFactor.make({ issuer: "TestApp" });
           const first = yield* service.enable("user-2fa-reenrol", "correct-password");
@@ -380,16 +390,19 @@ describe("MultiFactorService", () => {
           expect(record?.secret).toBe(sealedBefore);
         }),
         testContext,
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
-  });
+      ).pipe(Effect.provide(Hooks.Default));
+    }),
+  );
 
-  it("replaces an enrolment that was never confirmed", async () => {
-    const testContext = await makeTestContext();
-    await seedUser("user-2fa-restart", "restart@example.com", "correct-password");
+  it.effect("replaces an enrolment that was never confirmed", () =>
+    Effect.gen(function* () {
+      yield* atTestEpoch;
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      yield* Effect.promise(() =>
+        seedUser("user-2fa-restart", "restart@example.com", "correct-password"),
+      );
 
-    await Effect.runPromise(
-      Effect.provide(
+      yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* MultiFactor.make({ issuer: "TestApp" });
           const first = yield* service.enable("user-2fa-restart", "correct-password");
@@ -412,51 +425,59 @@ describe("MultiFactorService", () => {
           expect(record?.secret).not.toBe(firstSealed);
         }),
         testContext,
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
-  });
+      ).pipe(Effect.provide(Hooks.Default));
+    }),
+  );
 
-  it("should fail to enable with a wrong password", async () => {
-    const testContext = await makeTestContext();
-    await seedUser("user-2fa-3", "wrongpw@example.com", "correct-password");
+  it.effect("should fail to enable with a wrong password", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      yield* Effect.promise(() =>
+        seedUser("user-2fa-3", "wrongpw@example.com", "correct-password"),
+      );
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* MultiFactor.make({ issuer: "TestApp" });
           return yield* Effect.result(service.enable("user-2fa-3", "wrong-password"));
         }),
         testContext,
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
+      ).pipe(Effect.provide(Hooks.Default));
 
-    expect(result._tag).toBe("Failure");
-    assert(Result.isFailure(result));
-    expect(result.failure._tag).toBe("InvalidCredentialsError");
-    expect(MutableHashMap.size(multiFactorRecords)).toBe(0);
-  });
+      expect(result._tag).toBe("Failure");
+      assert(Result.isFailure(result));
+      expect(result.failure._tag).toBe("InvalidCredentialsError");
+      expect(MutableHashMap.size(multiFactorRecords)).toBe(0);
+    }),
+  );
 
-  it("should fail to disable with a wrong password and remove the record on success", async () => {
-    // Trusted devices are revoked by the successful disable only.
-    const revokedDevices: string[] = [];
-    const devices: typeof TrustedDeviceStore.Service = {
-      upsert: (record) => Effect.succeed(record),
-      getByTokenHash: () => Effect.succeedNone,
-      delete: () => Effect.void,
-      deleteByUserId: (userId) => Effect.sync(() => void revokedDevices.push(userId)),
-    };
-    // An email-change token minted while the factor guarded the account dies too.
-    const revokedTokens: string[] = [];
-    const testContext = Context.add(await makeTestContext(), TrustedDeviceStore, devices).pipe(
-      Context.add(AccountManagementStore, {
-        ...memoryAccountManagementStore(),
-        deleteByUserId: (userId) => Effect.sync(() => void revokedTokens.push(userId)),
-      }),
-    );
-    await seedUser("user-2fa-4", "disable@example.com", "correct-password");
+  it.effect("should fail to disable with a wrong password and remove the record on success", () =>
+    Effect.gen(function* () {
+      // Trusted devices are revoked by the successful disable only.
+      const revokedDevices: string[] = [];
+      const devices: typeof TrustedDeviceStore.Service = {
+        upsert: (record) => Effect.succeed(record),
+        getByTokenHash: () => Effect.succeedNone,
+        delete: () => Effect.void,
+        deleteByUserId: (userId) => Effect.sync(() => void revokedDevices.push(userId)),
+      };
+      // An email-change token minted while the factor guarded the account dies too.
+      const revokedTokens: string[] = [];
+      const testContext = Context.add(
+        yield* Effect.promise(() => makeTestContext()),
+        TrustedDeviceStore,
+        devices,
+      ).pipe(
+        Context.add(AccountManagementStore, {
+          ...memoryAccountManagementStore(),
+          deleteByUserId: (userId) => Effect.sync(() => void revokedTokens.push(userId)),
+        }),
+      );
+      yield* Effect.promise(() =>
+        seedUser("user-2fa-4", "disable@example.com", "correct-password"),
+      );
 
-    await Effect.runPromise(
-      Effect.provide(
+      yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* MultiFactor.make({
             issuer: "TestApp",
@@ -483,22 +504,24 @@ describe("MultiFactorService", () => {
           expect(revokedTokens).toEqual(["user-2fa-4"]);
         }),
         testContext,
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
-  });
+      ).pipe(Effect.provide(Hooks.Default));
+    }),
+  );
 
-  it("verifies a password hashed by a previous hasher through MultiAlgorithmVerifier", async () => {
-    // Seeded with PBKDF2; the configured hasher is now scrypt.
-    await seedUser("user-2fa-legacy", "legacy@example.com", "correct-password");
-    const current = scryptHasher({ cost: 16384 });
-    const testContext = Context.add(
-      Context.add(await makeTestContext(), PasswordHasher, current),
-      Password.MultiAlgorithmVerifier,
-      Password.multiAlgorithmVerifier([Password.pbkdf2Hasher({ iterations: 1000 }), current]),
-    );
+  it.effect("verifies a password hashed by a previous hasher through MultiAlgorithmVerifier", () =>
+    Effect.gen(function* () {
+      // Seeded with PBKDF2; the configured hasher is now scrypt.
+      yield* Effect.promise(() =>
+        seedUser("user-2fa-legacy", "legacy@example.com", "correct-password"),
+      );
+      const current = scryptHasher({ cost: 16384 });
+      const testContext = Context.add(
+        Context.add(yield* Effect.promise(() => makeTestContext()), PasswordHasher, current),
+        Password.MultiAlgorithmVerifier,
+        Password.multiAlgorithmVerifier([Password.pbkdf2Hasher({ iterations: 1000 }), current]),
+      );
 
-    const enabledAfterDisable = await Effect.runPromise(
-      Effect.provide(
+      const enabledAfterDisable = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* MultiFactor.make({
             issuer: "TestApp",
@@ -510,17 +533,20 @@ describe("MultiFactorService", () => {
           return yield* service.isEnabled("user-2fa-legacy");
         }),
         testContext,
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
-    expect(enabledAfterDisable).toBe(false);
-  });
+      ).pipe(Effect.provide(Hooks.Default));
+      expect(enabledAfterDisable).toBe(false);
+    }),
+  );
 
-  it("should create a session on the challenge + verifyTotp happy path", async () => {
-    const testContext = await makeTestContext();
-    await seedUser("user-2fa-5", "challenge@example.com", "correct-password");
+  it.effect("should create a session on the challenge + verifyTotp happy path", () =>
+    Effect.gen(function* () {
+      yield* atTestEpoch;
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      yield* Effect.promise(() =>
+        seedUser("user-2fa-5", "challenge@example.com", "correct-password"),
+      );
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* MultiFactor.make({
             issuer: "TestApp",
@@ -536,61 +562,72 @@ describe("MultiFactorService", () => {
           });
         }),
         testContext,
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
+      ).pipe(Effect.provide(Hooks.Default));
 
-    expect(result.userId).toBe("user-2fa-5");
-    expect(result.session.userId).toBe("user-2fa-5");
-    expect(result.session.attributes).toEqual({ device: "test", authenticationMethods: ["totp"] });
-    expect(MutableHashMap.size(sessions)).toBe(1);
-    // Pending token is consumed on success
-    expect(MutableHashMap.size(pendingChallenges)).toBe(0);
-  });
+      expect(result.userId).toBe("user-2fa-5");
+      expect(result.session.userId).toBe("user-2fa-5");
+      expect(result.session.attributes).toEqual({
+        device: "test",
+        authenticationMethods: ["totp"],
+      });
+      expect(MutableHashMap.size(sessions)).toBe(1);
+      // Pending token is consumed on success
+      expect(MutableHashMap.size(pendingChallenges)).toBe(0);
+    }),
+  );
 
-  it("verifyTotpCode accepts a fresh code once and refuses a wrong code and its replay", async () => {
-    const testContext = await makeTestContext();
-    await seedUser("user-2fa-reauth", "reauth@example.com", "correct-password");
+  it.effect(
+    "verifyTotpCode accepts a fresh code once and refuses a wrong code and its replay",
+    () =>
+      Effect.gen(function* () {
+        yield* atTestEpoch;
+        const testContext = yield* Effect.promise(() => makeTestContext());
+        yield* Effect.promise(() =>
+          seedUser("user-2fa-reauth", "reauth@example.com", "correct-password"),
+        );
 
-    const outcomes = await Effect.runPromise(
-      Effect.provide(
-        Effect.gen(function* () {
-          const service = yield* MultiFactor.make({
-            issuer: "TestApp",
-            skipVerificationOnEnable: true,
-          });
-          const notEnrolled = yield* Effect.exit(
-            service.verifyTotpCode("user-2fa-reauth", "000000"),
-          );
-          const { secret } = yield* service.enable("user-2fa-reauth", "correct-password");
-          const code = yield* generateTotp(secret);
-          const wrong = yield* Effect.exit(
-            service.verifyTotpCode("user-2fa-reauth", code === "000000" ? "111111" : "000000"),
-          );
-          const first = yield* Effect.exit(service.verifyTotpCode("user-2fa-reauth", code));
-          const replay = yield* Effect.exit(service.verifyTotpCode("user-2fa-reauth", code));
-          return { notEnrolled, wrong, first, replay };
-        }),
-        testContext,
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
+        const outcomes = yield* Effect.provide(
+          Effect.gen(function* () {
+            const service = yield* MultiFactor.make({
+              issuer: "TestApp",
+              skipVerificationOnEnable: true,
+            });
+            const notEnrolled = yield* Effect.exit(
+              service.verifyTotpCode("user-2fa-reauth", "000000"),
+            );
+            const { secret } = yield* service.enable("user-2fa-reauth", "correct-password");
+            const code = yield* generateTotp(secret);
+            const wrong = yield* Effect.exit(
+              service.verifyTotpCode("user-2fa-reauth", code === "000000" ? "111111" : "000000"),
+            );
+            const first = yield* Effect.exit(service.verifyTotpCode("user-2fa-reauth", code));
+            const replay = yield* Effect.exit(service.verifyTotpCode("user-2fa-reauth", code));
+            return { notEnrolled, wrong, first, replay };
+          }),
+          testContext,
+        ).pipe(Effect.provide(Hooks.Default));
 
-    expect(Exit.isFailure(outcomes.notEnrolled)).toBe(true);
-    expect(Exit.isFailure(outcomes.wrong)).toBe(true);
-    expect(Exit.isSuccess(outcomes.first)).toBe(true);
-    expect(Exit.isFailure(outcomes.replay)).toBe(true);
-    // A code spent re-authenticating never redeems a sign-in challenge either.
-    expect(
-      Option.getOrUndefined(MutableHashMap.get(multiFactorRecords, "user-2fa-reauth"))
-        ?.lastUsedCounter,
-    ).toBeDefined();
-  });
+        expect(Exit.isFailure(outcomes.notEnrolled)).toBe(true);
+        expect(Exit.isFailure(outcomes.wrong)).toBe(true);
+        expect(Exit.isSuccess(outcomes.first)).toBe(true);
+        expect(Exit.isFailure(outcomes.replay)).toBe(true);
+        // A code spent re-authenticating never redeems a sign-in challenge either.
+        expect(
+          Option.getOrUndefined(MutableHashMap.get(multiFactorRecords, "user-2fa-reauth"))
+            ?.lastUsedCounter,
+        ).toBeDefined();
+      }),
+  );
 
-  it("should reject an expired pending token", async () => {
-    const testContext = await makeTestContext();
-    await seedUser("user-2fa-6", "expired@example.com", "correct-password");
+  it.effect("should reject an expired pending token", () =>
+    Effect.gen(function* () {
+      yield* atTestEpoch;
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      yield* Effect.promise(() =>
+        seedUser("user-2fa-6", "expired@example.com", "correct-password"),
+      );
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* MultiFactor.make({
             issuer: "TestApp",
@@ -601,29 +638,30 @@ describe("MultiFactorService", () => {
           const { secret } = yield* service.enable("user-2fa-6", "correct-password");
           const challenge = yield* service.beginChallenge("user-2fa-6");
           // Outlive the 1 ms lifetime.
-          yield* Effect.sleep("10 millis");
+          yield* TestClock.adjust("10 millis");
 
           const code = yield* generateTotp(secret);
           return yield* Effect.result(service.verifyTotp(challenge.token, code));
         }),
         testContext,
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
+      ).pipe(Effect.provide(Hooks.Default));
 
-    expect(result._tag).toBe("Failure");
-    assert(Result.isFailure(result));
-    expect(result.failure._tag).toBe("MultiFactorError");
-    expect(MutableHashMap.size(sessions)).toBe(0);
-    // Expired tokens are deleted eagerly
-    expect(MutableHashMap.size(pendingChallenges)).toBe(0);
-  });
+      expect(result._tag).toBe("Failure");
+      assert(Result.isFailure(result));
+      expect(result.failure._tag).toBe("MultiFactorError");
+      expect(MutableHashMap.size(sessions)).toBe(0);
+      // Expired tokens are deleted eagerly
+      expect(MutableHashMap.size(pendingChallenges)).toBe(0);
+    }),
+  );
 
-  it("should reject a replayed pending token", async () => {
-    const testContext = await makeTestContext();
-    await seedUser("user-2fa-7", "replay@example.com", "correct-password");
+  it.effect("should reject a replayed pending token", () =>
+    Effect.gen(function* () {
+      yield* atTestEpoch;
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      yield* Effect.promise(() => seedUser("user-2fa-7", "replay@example.com", "correct-password"));
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* MultiFactor.make({
             issuer: "TestApp",
@@ -640,22 +678,25 @@ describe("MultiFactorService", () => {
           return yield* Effect.result(service.verifyTotp(challenge.token, replayCode));
         }),
         testContext,
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
+      ).pipe(Effect.provide(Hooks.Default));
 
-    expect(result._tag).toBe("Failure");
-    assert(Result.isFailure(result));
-    expect(result.failure._tag).toBe("MultiFactorError");
-    // Only the first verification created a session
-    expect(MutableHashMap.size(sessions)).toBe(1);
-  });
+      expect(result._tag).toBe("Failure");
+      assert(Result.isFailure(result));
+      expect(result.failure._tag).toBe("MultiFactorError");
+      // Only the first verification created a session
+      expect(MutableHashMap.size(sessions)).toBe(1);
+    }),
+  );
 
-  it("should reject a replayed TOTP code on a fresh challenge", async () => {
-    const testContext = await makeTestContext();
-    await seedUser("user-2fa-7b", "replay2@example.com", "correct-password");
+  it.effect("should reject a replayed TOTP code on a fresh challenge", () =>
+    Effect.gen(function* () {
+      yield* atTestEpoch;
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      yield* Effect.promise(() =>
+        seedUser("user-2fa-7b", "replay2@example.com", "correct-password"),
+      );
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* MultiFactor.make({
             issuer: "TestApp",
@@ -674,22 +715,23 @@ describe("MultiFactorService", () => {
           return yield* Effect.result(service.verifyTotp(challenge2.token, code));
         }),
         testContext,
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
+      ).pipe(Effect.provide(Hooks.Default));
 
-    expect(result._tag).toBe("Failure");
-    assert(Result.isFailure(result));
-    expect(result.failure._tag).toBe("MultiFactorError");
-    // Only the first challenge produced a session
-    expect(MutableHashMap.size(sessions)).toBe(1);
-  });
+      expect(result._tag).toBe("Failure");
+      assert(Result.isFailure(result));
+      expect(result.failure._tag).toBe("MultiFactorError");
+      // Only the first challenge produced a session
+      expect(MutableHashMap.size(sessions)).toBe(1);
+    }),
+  );
 
-  it("caps wrong codes per challenge, and answers a capped challenge as a wrong code", async () => {
-    const testContext = await makeTestContext();
-    await seedUser("user-2fa-cap", "cap@example.com", "correct-password");
+  it.effect("caps wrong codes per challenge, and answers a capped challenge as a wrong code", () =>
+    Effect.gen(function* () {
+      yield* atTestEpoch;
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      yield* Effect.promise(() => seedUser("user-2fa-cap", "cap@example.com", "correct-password"));
 
-    const { wrong, rightAfterCap, pendingAfterFour } = await Effect.runPromise(
-      Effect.provide(
+      const { wrong, rightAfterCap, pendingAfterFour } = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* MultiFactor.make({
             issuer: "TestApp",
@@ -711,34 +753,36 @@ describe("MultiFactorService", () => {
           return { wrong: errors, rightAfterCap: afterCap, pendingAfterFour: pendingAfter4 };
         }),
         testContext,
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
+      ).pipe(Effect.provide(Hooks.Default));
 
-    expect(pendingAfterFour).toBe(true);
-    expect(wrong.map((error) => [error._tag, error.message])).toEqual(
-      Arr.replicate(["MultiFactorError", "Invalid multi-factor code"], 5),
-    );
-    expect([rightAfterCap._tag, rightAfterCap.message]).toEqual([
-      "MultiFactorError",
-      "Invalid multi-factor code",
-    ]);
-    expect(MutableHashMap.size(pendingChallenges)).toBe(0);
-    expect(MutableHashMap.size(pendingAttempts)).toBe(0);
-    expect(MutableHashMap.size(sessions)).toBe(0);
-  });
+      expect(pendingAfterFour).toBe(true);
+      expect(wrong.map((error) => [error._tag, error.message])).toEqual(
+        Arr.replicate(["MultiFactorError", "Invalid multi-factor code"], 5),
+      );
+      expect([rightAfterCap._tag, rightAfterCap.message]).toEqual([
+        "MultiFactorError",
+        "Invalid multi-factor code",
+      ]);
+      expect(MutableHashMap.size(pendingChallenges)).toBe(0);
+      expect(MutableHashMap.size(pendingAttempts)).toBe(0);
+      expect(MutableHashMap.size(sessions)).toBe(0);
+    }),
+  );
 
-  it("compares at most maxFailedAttempts of a concurrent burst of codes", async () => {
-    const testContext = await makeTestContext();
-    await seedUser("user-2fa-burst", "burst@example.com", "correct-password");
-    // Reads that yield, as a database round trip does: every code of the
-    // burst reads the challenge before any of them is counted.
-    const slowPending: typeof PendingMultiFactorStore.Service = {
-      ...pendingMultiFactorStore,
-      get: (token) => Effect.tap(pendingMultiFactorStore.get(token), () => Effect.yieldNow),
-    };
+  it.effect("compares at most maxFailedAttempts of a concurrent burst of codes", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      yield* Effect.promise(() =>
+        seedUser("user-2fa-burst", "burst@example.com", "correct-password"),
+      );
+      // Reads that yield, as a database round trip does: every code of the
+      // burst reads the challenge before any of them is counted.
+      const slowPending: typeof PendingMultiFactorStore.Service = {
+        ...pendingMultiFactorStore,
+        get: (token) => Effect.tap(pendingMultiFactorStore.get(token), () => Effect.yieldNow),
+      };
 
-    const outcomes = await Effect.runPromise(
-      Effect.provide(
+      const outcomes = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* MultiFactor.make({
             issuer: "TestApp",
@@ -755,20 +799,22 @@ describe("MultiFactorService", () => {
           );
         }),
         testContext,
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
+      ).pipe(Effect.provide(Hooks.Default));
 
-    expect(outcomes.filter(Result.isSuccess)).toHaveLength(0);
-    expect(MutableHashMap.size(sessions)).toBe(0);
-    expect(MutableHashMap.size(pendingChallenges)).toBe(0);
-  });
+      expect(outcomes.filter(Result.isSuccess)).toHaveLength(0);
+      expect(MutableHashMap.size(sessions)).toBe(0);
+      expect(MutableHashMap.size(pendingChallenges)).toBe(0);
+    }),
+  );
 
-  it("counts TOTP and backup codes against one cap, configurable per service", async () => {
-    const testContext = await makeTestContext();
-    await seedUser("user-2fa-cap2", "cap2@example.com", "correct-password");
+  it.effect("counts TOTP and backup codes against one cap, configurable per service", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      yield* Effect.promise(() =>
+        seedUser("user-2fa-cap2", "cap2@example.com", "correct-password"),
+      );
 
-    const { underCap, capped } = await Effect.runPromise(
-      Effect.provide(
+      const { underCap, capped } = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* MultiFactor.make({
             issuer: "TestApp",
@@ -792,77 +838,85 @@ describe("MultiFactorService", () => {
           return { underCap: redeemed, capped: refused };
         }),
         testContext,
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
+      ).pipe(Effect.provide(Hooks.Default));
 
-    expect(underCap.userId).toBe("user-2fa-cap2");
-    expect([capped._tag, capped.message]).toEqual(["MultiFactorError", "Invalid backup code"]);
-    expect(MutableHashMap.size(sessions)).toBe(1);
-    // The unused backup code survives the capped challenge.
-    expect(
-      Option.getOrUndefined(MutableHashMap.get(multiFactorRecords, "user-2fa-cap2"))?.backupCodes,
-    ).toHaveLength(9);
-  });
+      expect(underCap.userId).toBe("user-2fa-cap2");
+      expect([capped._tag, capped.message]).toEqual(["MultiFactorError", "Invalid backup code"]);
+      expect(MutableHashMap.size(sessions)).toBe(1);
+      // The unused backup code survives the capped challenge.
+      expect(
+        Option.getOrUndefined(MutableHashMap.get(multiFactorRecords, "user-2fa-cap2"))?.backupCodes,
+      ).toHaveLength(9);
+    }),
+  );
 
-  it("opens the TOTP secret and redeems backup codes enrolled before a root-secret rotation", async () => {
-    const testContext = await makeTestContext();
-    await seedUser("user-2fa-rotated", "rotated@example.com", "correct-password");
-    const config = { issuer: "TestApp", skipVerificationOnEnable: true };
-    const rotated = "fedcba9876543210".repeat(4);
+  it.effect(
+    "opens the TOTP secret and redeems backup codes enrolled before a root-secret rotation",
+    () =>
+      Effect.gen(function* () {
+        yield* atTestEpoch;
+        const testContext = yield* Effect.promise(() => makeTestContext());
+        yield* Effect.promise(() =>
+          seedUser("user-2fa-rotated", "rotated@example.com", "correct-password"),
+        );
+        const config = { issuer: "TestApp", skipVerificationOnEnable: true };
+        const rotated = "fedcba9876543210".repeat(4);
 
-    await Effect.runPromise(
-      Effect.provide(
-        Effect.gen(function* () {
-          const before = yield* MultiFactor.make(config);
-          const { secret, backupCodes } = yield* before.enable(
-            "user-2fa-rotated",
-            "correct-password",
-          );
+        yield* Effect.provide(
+          Effect.gen(function* () {
+            const before = yield* MultiFactor.make(config);
+            const { secret, backupCodes } = yield* before.enable(
+              "user-2fa-rotated",
+              "correct-password",
+            );
 
-          // Without the old secret listed, nothing enrolled under it works.
-          const forgotten = yield* MultiFactor.make(config).pipe(
-            Effect.provide(RootSecret.layer(rotated)),
-          );
-          const refused = yield* Effect.result(
-            forgotten.verifyBackupCode(
-              (yield* forgotten.beginChallenge("user-2fa-rotated")).token,
+            // Without the old secret listed, nothing enrolled under it works.
+            const forgotten = yield* MultiFactor.make(config).pipe(
+              Effect.provide(RootSecret.layer(rotated)),
+            );
+            const refused = yield* Effect.result(
+              forgotten.verifyBackupCode(
+                (yield* forgotten.beginChallenge("user-2fa-rotated")).token,
+                backupCodes[0] ?? "",
+              ),
+            );
+            assert(Result.isFailure(refused));
+
+            const after = yield* MultiFactor.make(config).pipe(
+              Effect.provide(RootSecret.layer(rotated, { previous: [testRootSecret] })),
+            );
+            const redeemed = yield* after.verifyBackupCode(
+              (yield* after.beginChallenge("user-2fa-rotated")).token,
               backupCodes[0] ?? "",
-            ),
-          );
-          assert(Result.isFailure(refused));
+            );
+            expect(redeemed.userId).toBe("user-2fa-rotated");
+            const signedIn = yield* after.verifyTotp(
+              (yield* after.beginChallenge("user-2fa-rotated")).token,
+              yield* generateTotp(secret),
+            );
+            expect(signedIn.userId).toBe("user-2fa-rotated");
+          }),
+          testContext,
+        ).pipe(Effect.provide(Hooks.Default));
+      }),
+  );
 
-          const after = yield* MultiFactor.make(config).pipe(
-            Effect.provide(RootSecret.layer(rotated, { previous: [testRootSecret] })),
-          );
-          const redeemed = yield* after.verifyBackupCode(
-            (yield* after.beginChallenge("user-2fa-rotated")).token,
-            backupCodes[0] ?? "",
-          );
-          expect(redeemed.userId).toBe("user-2fa-rotated");
-          const signedIn = yield* after.verifyTotp(
-            (yield* after.beginChallenge("user-2fa-rotated")).token,
-            yield* generateTotp(secret),
-          );
-          expect(signedIn.userId).toBe("user-2fa-rotated");
-        }),
-        testContext,
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
-  });
+  it.effect("reseals a TOTP secret under the current root secret once its owner signs in", () =>
+    Effect.gen(function* () {
+      yield* atTestEpoch;
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      yield* Effect.promise(() =>
+        seedUser("user-2fa-reseal", "reseal@example.com", "correct-password"),
+      );
+      const config = { issuer: "TestApp", skipVerificationOnEnable: true };
+      const rotated = "fedcba9876543210".repeat(4);
+      // The stored secret as the sealer over `rotated` alone opens it.
+      const openUnderRotated = (value: string) =>
+        Effect.flatMap(sealerFor("totp-secret"), (sealer) =>
+          Effect.result(sealer.open(value, "user-2fa-reseal")),
+        ).pipe(Effect.provide(RootSecret.layer(rotated)));
 
-  it("reseals a TOTP secret under the current root secret once its owner signs in", async () => {
-    const testContext = await makeTestContext();
-    await seedUser("user-2fa-reseal", "reseal@example.com", "correct-password");
-    const config = { issuer: "TestApp", skipVerificationOnEnable: true };
-    const rotated = "fedcba9876543210".repeat(4);
-    // The stored secret as the sealer over `rotated` alone opens it.
-    const openUnderRotated = (value: string) =>
-      Effect.flatMap(sealerFor("totp-secret"), (sealer) =>
-        Effect.result(sealer.open(value, "user-2fa-reseal")),
-      ).pipe(Effect.provide(RootSecret.layer(rotated)));
-
-    await Effect.runPromise(
-      Effect.provide(
+      yield* Effect.provide(
         Effect.gen(function* () {
           const before = yield* MultiFactor.make(config);
           const { secret } = yield* before.enable("user-2fa-reseal", "correct-password");
@@ -889,16 +943,16 @@ describe("MultiFactorService", () => {
           expect(yield* openUnderRotated(resealed)).toEqual(Result.succeed(secret));
         }),
         testContext,
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
-  });
+      ).pipe(Effect.provide(Hooks.Default));
+    }),
+  );
 
-  it("should accept a backup code only once", async () => {
-    const testContext = await makeTestContext();
-    await seedUser("user-2fa-8", "backup@example.com", "correct-password");
+  it.effect("should accept a backup code only once", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      yield* Effect.promise(() => seedUser("user-2fa-8", "backup@example.com", "correct-password"));
 
-    await Effect.runPromise(
-      Effect.provide(
+      yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* MultiFactor.make({
             issuer: "TestApp",
@@ -930,16 +984,18 @@ describe("MultiFactorService", () => {
           ).toHaveLength(8);
         }),
         testContext,
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
-  });
+      ).pipe(Effect.provide(Hooks.Default));
+    }),
+  );
 
-  it("still redeems a backup code stored under its unpeppered digest", async () => {
-    const testContext = await makeTestContext();
-    await seedUser("user-2fa-legacy", "legacy@example.com", "correct-password");
+  it.effect("still redeems a backup code stored under its unpeppered digest", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      yield* Effect.promise(() =>
+        seedUser("user-2fa-legacy", "legacy@example.com", "correct-password"),
+      );
 
-    const redeemed = await Effect.runPromise(
-      Effect.provide(
+      const redeemed = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* MultiFactor.make({
             issuer: "TestApp",
@@ -960,69 +1016,85 @@ describe("MultiFactorService", () => {
           return yield* service.verifyBackupCode(challenge.token, code);
         }),
         testContext,
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
+      ).pipe(Effect.provide(Hooks.Default));
 
-    expect(redeemed.userId).toBe("user-2fa-legacy");
-    expect(
-      Option.getOrUndefined(MutableHashMap.get(multiFactorRecords, "user-2fa-legacy"))?.backupCodes,
-    ).toHaveLength(9);
-  });
-
-  describe("concurrent redemptions", () => {
-    it("accepts one TOTP code once across concurrent challenges", async () => {
-      const results = await race("user-2fa-race-totp", (service, { secret }) =>
-        Effect.gen(function* () {
-          const code = yield* generateTotp(secret);
-          const first = yield* service.beginChallenge("user-2fa-race-totp");
-          const second = yield* service.beginChallenge("user-2fa-race-totp");
-          return [service.verifyTotp(first.token, code), service.verifyTotp(second.token, code)];
-        }),
-      );
-      expect(results.filter(Result.isSuccess)).toHaveLength(1);
-      expect(MutableHashMap.size(sessions)).toBe(1);
-    });
-
-    it("accepts one backup code once across concurrent challenges", async () => {
-      const results = await race("user-2fa-race-backup", (service, { backupCodes }) =>
-        Effect.gen(function* () {
-          const first = yield* service.beginChallenge("user-2fa-race-backup");
-          const second = yield* service.beginChallenge("user-2fa-race-backup");
-          return [
-            service.verifyBackupCode(first.token, backupCodes[0] ?? ""),
-            service.verifyBackupCode(second.token, backupCodes[0] ?? ""),
-          ];
-        }),
-      );
-      expect(results.filter(Result.isSuccess)).toHaveLength(1);
-      expect(MutableHashMap.size(sessions)).toBe(1);
+      expect(redeemed.userId).toBe("user-2fa-legacy");
       expect(
-        Option.getOrUndefined(MutableHashMap.get(multiFactorRecords, "user-2fa-race-backup"))
+        Option.getOrUndefined(MutableHashMap.get(multiFactorRecords, "user-2fa-legacy"))
           ?.backupCodes,
       ).toHaveLength(9);
-    });
+    }),
+  );
 
-    it("creates one session from one challenge redeemed concurrently with two codes", async () => {
-      const results = await race("user-2fa-race-pending", (service, { backupCodes }) =>
-        Effect.gen(function* () {
-          const challenge = yield* service.beginChallenge("user-2fa-race-pending");
-          return [
-            service.verifyBackupCode(challenge.token, backupCodes[0] ?? ""),
-            service.verifyBackupCode(challenge.token, backupCodes[1] ?? ""),
-          ];
-        }),
-      );
-      expect(results.filter(Result.isSuccess)).toHaveLength(1);
-      expect(MutableHashMap.size(sessions)).toBe(1);
-    });
+  describe("concurrent redemptions", () => {
+    it.effect("accepts one TOTP code once across concurrent challenges", () =>
+      Effect.gen(function* () {
+        const results = yield* Effect.promise(() =>
+          race("user-2fa-race-totp", (service, { secret }) =>
+            Effect.gen(function* () {
+              const code = yield* generateTotp(secret);
+              const first = yield* service.beginChallenge("user-2fa-race-totp");
+              const second = yield* service.beginChallenge("user-2fa-race-totp");
+              return [
+                service.verifyTotp(first.token, code),
+                service.verifyTotp(second.token, code),
+              ];
+            }),
+          ),
+        );
+        expect(results.filter(Result.isSuccess)).toHaveLength(1);
+        expect(MutableHashMap.size(sessions)).toBe(1);
+      }),
+    );
+
+    it.effect("accepts one backup code once across concurrent challenges", () =>
+      Effect.gen(function* () {
+        const results = yield* Effect.promise(() =>
+          race("user-2fa-race-backup", (service, { backupCodes }) =>
+            Effect.gen(function* () {
+              const first = yield* service.beginChallenge("user-2fa-race-backup");
+              const second = yield* service.beginChallenge("user-2fa-race-backup");
+              return [
+                service.verifyBackupCode(first.token, backupCodes[0] ?? ""),
+                service.verifyBackupCode(second.token, backupCodes[0] ?? ""),
+              ];
+            }),
+          ),
+        );
+        expect(results.filter(Result.isSuccess)).toHaveLength(1);
+        expect(MutableHashMap.size(sessions)).toBe(1);
+        expect(
+          Option.getOrUndefined(MutableHashMap.get(multiFactorRecords, "user-2fa-race-backup"))
+            ?.backupCodes,
+        ).toHaveLength(9);
+      }),
+    );
+
+    it.effect("creates one session from one challenge redeemed concurrently with two codes", () =>
+      Effect.gen(function* () {
+        const results = yield* Effect.promise(() =>
+          race("user-2fa-race-pending", (service, { backupCodes }) =>
+            Effect.gen(function* () {
+              const challenge = yield* service.beginChallenge("user-2fa-race-pending");
+              return [
+                service.verifyBackupCode(challenge.token, backupCodes[0] ?? ""),
+                service.verifyBackupCode(challenge.token, backupCodes[1] ?? ""),
+              ];
+            }),
+          ),
+        );
+        expect(results.filter(Result.isSuccess)).toHaveLength(1);
+        expect(MutableHashMap.size(sessions)).toBe(1);
+      }),
+    );
   });
 
-  it("should invalidate old backup codes on regeneration", async () => {
-    const testContext = await makeTestContext();
-    await seedUser("user-2fa-9", "regen@example.com", "correct-password");
+  it.effect("should invalidate old backup codes on regeneration", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      yield* Effect.promise(() => seedUser("user-2fa-9", "regen@example.com", "correct-password"));
 
-    await Effect.runPromise(
-      Effect.provide(
+      yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* MultiFactor.make({
             issuer: "TestApp",
@@ -1053,16 +1125,18 @@ describe("MultiFactorService", () => {
           expect(newCodeResult.userId).toBe("user-2fa-9");
         }),
         testContext,
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
-  });
+      ).pipe(Effect.provide(Hooks.Default));
+    }),
+  );
 
-  it("should not begin a challenge for a user without verified multi-factor", async () => {
-    const testContext = await makeTestContext();
-    await seedUser("user-2fa-10", "nochallenge@example.com", "correct-password");
+  it.effect("should not begin a challenge for a user without verified multi-factor", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      yield* Effect.promise(() =>
+        seedUser("user-2fa-10", "nochallenge@example.com", "correct-password"),
+      );
 
-    await Effect.runPromise(
-      Effect.provide(
+      yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* MultiFactor.make({ issuer: "TestApp" });
 
@@ -1081,9 +1155,9 @@ describe("MultiFactorService", () => {
           expect(MutableHashMap.size(pendingChallenges)).toBe(0);
         }),
         testContext,
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
-  });
+      ).pipe(Effect.provide(Hooks.Default));
+    }),
+  );
 });
 
 describe("MultiFactorService with TOTP secret encryption", () => {
@@ -1097,12 +1171,15 @@ describe("MultiFactorService with TOTP secret encryption", () => {
     MutableHashMap.clear(sessions);
   });
 
-  it("should enroll and verify TOTP with { secret } encryption", async () => {
-    const testContext = await makeTestContext();
-    await seedUser("user-enc-1", "enc-totp@example.com", "correct-password");
+  it.effect("should enroll and verify TOTP with { secret } encryption", () =>
+    Effect.gen(function* () {
+      yield* atTestEpoch;
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      yield* Effect.promise(() =>
+        seedUser("user-enc-1", "enc-totp@example.com", "correct-password"),
+      );
 
-    await Effect.runPromise(
-      Effect.provide(
+      yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* MultiFactor.make({
             issuer: "TestApp",
@@ -1138,16 +1215,19 @@ describe("MultiFactorService with TOTP secret encryption", () => {
           expect(record?.secret).not.toMatch(/^[A-Z2-7]+=*$/);
         }),
         testContext,
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
-  });
+      ).pipe(Effect.provide(Hooks.Default));
+    }),
+  );
 
-  it("should enroll and verify TOTP with a custom { cipher }", async () => {
-    const testContext = await makeTestContext();
-    await seedUser("user-enc-2", "enc-cipher@example.com", "correct-password");
+  it.effect("should enroll and verify TOTP with a custom { cipher }", () =>
+    Effect.gen(function* () {
+      yield* atTestEpoch;
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      yield* Effect.promise(() =>
+        seedUser("user-enc-2", "enc-cipher@example.com", "correct-password"),
+      );
 
-    await Effect.runPromise(
-      Effect.provide(
+      yield* Effect.provide(
         Effect.gen(function* () {
           const cipher = yield* Effect.orDie(Cipher.aes256GcmCipher("custom-cipher-secret"));
           const service = yield* MultiFactor.make({
@@ -1171,40 +1251,46 @@ describe("MultiFactorService with TOTP secret encryption", () => {
           expect(record?.secret).not.toBe(enableResult.secret);
         }),
         testContext,
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
-  });
+      ).pipe(Effect.provide(Hooks.Default));
+    }),
+  );
 
-  it("should return plaintext secret and valid totpUri from enable even with encryption", async () => {
-    const testContext = await makeTestContext();
-    await seedUser("user-enc-3", "enc-uri@example.com", "correct-password");
+  it.effect(
+    "should return plaintext secret and valid totpUri from enable even with encryption",
+    () =>
+      Effect.gen(function* () {
+        const testContext = yield* Effect.promise(() => makeTestContext());
+        yield* Effect.promise(() =>
+          seedUser("user-enc-3", "enc-uri@example.com", "correct-password"),
+        );
 
-    const result = await Effect.runPromise(
-      Effect.provide(
-        Effect.gen(function* () {
-          const service = yield* MultiFactor.make({
-            issuer: "TestApp",
-            encryptSecret: { secret: Redacted.make("totp-encryption-secret-32-bytes!!") },
-          });
-          return yield* service.enable("user-enc-3", "correct-password");
-        }),
-        testContext,
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
+        const result = yield* Effect.provide(
+          Effect.gen(function* () {
+            const service = yield* MultiFactor.make({
+              issuer: "TestApp",
+              encryptSecret: { secret: Redacted.make("totp-encryption-secret-32-bytes!!") },
+            });
+            return yield* service.enable("user-enc-3", "correct-password");
+          }),
+          testContext,
+        ).pipe(Effect.provide(Hooks.Default));
 
-    // The returned secret is plaintext base32 (for QR code display)
-    expect(result.secret).toMatch(/^[A-Z2-7]+=*$/);
-    // The totpUri uses the plaintext secret
-    expect(result.totpUri).toContain(result.secret);
-    expect(result.totpUri).toContain("otpauth://totp/");
-  });
+        // The returned secret is plaintext base32 (for QR code display)
+        expect(result.secret).toMatch(/^[A-Z2-7]+=*$/);
+        // The totpUri uses the plaintext secret
+        expect(result.totpUri).toContain(result.secret);
+        expect(result.totpUri).toContain("otpauth://totp/");
+      }),
+  );
 
-  it("should accept backup code redemption when secret is encrypted", async () => {
-    const testContext = await makeTestContext();
-    await seedUser("user-enc-4", "enc-backup@example.com", "correct-password");
+  it.effect("should accept backup code redemption when secret is encrypted", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      yield* Effect.promise(() =>
+        seedUser("user-enc-4", "enc-backup@example.com", "correct-password"),
+      );
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* MultiFactor.make({
             issuer: "TestApp",
@@ -1218,12 +1304,12 @@ describe("MultiFactorService with TOTP secret encryption", () => {
           return yield* service.verifyBackupCode(challenge.token, backupCodes[0]);
         }),
         testContext,
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
+      ).pipe(Effect.provide(Hooks.Default));
 
-    expect(result.userId).toBe("user-enc-4");
-    expect(MutableHashMap.size(sessions)).toBe(1);
-  });
+      expect(result.userId).toBe("user-enc-4");
+      expect(MutableHashMap.size(sessions)).toBe(1);
+    }),
+  );
 });
 
 /** Run `program` with a fresh service over the shared stores, with `hooks`. */
@@ -1269,95 +1355,115 @@ describe("MultiFactorService enrolment and re-authentication", () => {
     MutableHashMap.clear(sessions);
   });
 
-  it("keeps only the newest pending challenge redeemable", async () => {
-    await seedUser("mfa-4", "mfa-4@example.com", "correct-password");
-    const outcomes = await run((service) =>
-      Effect.gen(function* () {
-        const { secret } = yield* enrol(service, "mfa-4");
-        const older = yield* service.beginChallenge("mfa-4");
-        const newer = yield* service.beginChallenge("mfa-4");
-        const code = yield* nextCode(secret);
-        return [
-          yield* outcome(service.verifyTotp(older.token, code)),
-          yield* outcome(service.verifyTotp(newer.token, code)),
-        ];
-      }),
-    );
-    expect(outcomes).toEqual(["MultiFactorError", "ok"]);
-  });
-
-  it("refuses confirmEnable on a verified enrolment, without reopening its time step", async () => {
-    await seedUser("mfa-5", "mfa-5@example.com", "correct-password");
-    const outcomes = await run((service) =>
-      Effect.gen(function* () {
-        const { secret } = yield* enrol(service, "mfa-5");
-        const before = Option.map(
-          MutableHashMap.get(multiFactorRecords, "mfa-5"),
-          (record) => record.lastUsedCounter,
-        );
-        const again = yield* outcome(service.confirmEnable("mfa-5", yield* generateTotp(secret)));
-        const wrong = yield* outcome(service.confirmEnable("mfa-5", "000000"));
-        const after = Option.map(
-          MutableHashMap.get(multiFactorRecords, "mfa-5"),
-          (record) => record.lastUsedCounter,
-        );
-        return { again, wrong, before, after };
-      }),
-    );
-    expect(outcomes.again).toBe("MultiFactorAlreadyEnabledError");
-    expect(outcomes.wrong).toBe("MultiFactorAlreadyEnabledError");
-    expect(outcomes.after).toEqual(outcomes.before);
-  });
-
-  it("gates every confirmEnable code on beforeAuthenticate", async () => {
-    await seedUser("mfa-6", "mfa-6@example.com", "correct-password");
-    const seen: Array<AuthenticateAttempt> = [];
-    const outcomes = await run(
-      (service) =>
-        Effect.gen(function* () {
-          const { secret } = yield* service.enable("mfa-6", "correct-password");
-          const wrong = yield* Effect.forEach(
-            Arr.makeBy(2, () => undefined),
-            () => outcome(service.confirmEnable("mfa-6", "000000")),
-            { concurrency: 1 },
-          );
-          const right = yield* outcome(service.confirmEnable("mfa-6", yield* generateTotp(secret)));
-          return { wrong, right, enabled: yield* service.isEnabled("mfa-6") };
-        }),
-      authenticateGate(seen, false),
-    );
-    expect(outcomes.wrong).toEqual(Arr.makeBy(2, () => "MultiFactorError"));
-    expect(outcomes.right).toBe("ok");
-    expect(outcomes.enabled).toBe(true);
-    // The enable's password check, then each of the three codes.
-    expect(seen.map((attempt) => attempt.method)).toEqual([
-      "email-password",
-      ...Arr.makeBy(3, () => "second-factor"),
-    ]);
-  });
-
-  it("gates every password re-authentication on beforeAuthenticate, before comparing", async () => {
-    await seedUser("mfa-7", "mfa-7@example.com", "correct-password");
-    const seen: Array<AuthenticateAttempt> = [];
-    const outcomes = await run(
-      (service) =>
-        Effect.all(
-          [
-            outcome(service.enable("mfa-7", "wrong-password")),
-            outcome(service.regenerateBackupCodes("mfa-7", "wrong-password")),
-            outcome(service.disable("mfa-7", "wrong-password")),
-          ],
-          { concurrency: 1 },
+  it.effect("keeps only the newest pending challenge redeemable", () =>
+    Effect.gen(function* () {
+      yield* Effect.promise(() => seedUser("mfa-4", "mfa-4@example.com", "correct-password"));
+      const outcomes = yield* Effect.promise(() =>
+        run((service) =>
+          Effect.gen(function* () {
+            const { secret } = yield* enrol(service, "mfa-4");
+            const older = yield* service.beginChallenge("mfa-4");
+            const newer = yield* service.beginChallenge("mfa-4");
+            const code = yield* nextCode(secret);
+            return [
+              yield* outcome(service.verifyTotp(older.token, code)),
+              yield* outcome(service.verifyTotp(newer.token, code)),
+            ];
+          }),
         ),
-      authenticateGate(seen, true),
-    );
-    expect(outcomes).toEqual(["RateLimitError", "RateLimitError", "RateLimitError"]);
-    expect(seen).toEqual(
-      Arr.makeBy(3, () => ({
-        method: "email-password",
-        identifier: { type: "user", value: "mfa-7" },
-        userId: "mfa-7",
-      })),
-    );
-  });
+      );
+      expect(outcomes).toEqual(["MultiFactorError", "ok"]);
+    }),
+  );
+
+  it.effect("refuses confirmEnable on a verified enrolment, without reopening its time step", () =>
+    Effect.gen(function* () {
+      yield* Effect.promise(() => seedUser("mfa-5", "mfa-5@example.com", "correct-password"));
+      const outcomes = yield* Effect.promise(() =>
+        run((service) =>
+          Effect.gen(function* () {
+            const { secret } = yield* enrol(service, "mfa-5");
+            const before = Option.map(
+              MutableHashMap.get(multiFactorRecords, "mfa-5"),
+              (record) => record.lastUsedCounter,
+            );
+            const again = yield* outcome(
+              service.confirmEnable("mfa-5", yield* generateTotp(secret)),
+            );
+            const wrong = yield* outcome(service.confirmEnable("mfa-5", "000000"));
+            const after = Option.map(
+              MutableHashMap.get(multiFactorRecords, "mfa-5"),
+              (record) => record.lastUsedCounter,
+            );
+            return { again, wrong, before, after };
+          }),
+        ),
+      );
+      expect(outcomes.again).toBe("MultiFactorAlreadyEnabledError");
+      expect(outcomes.wrong).toBe("MultiFactorAlreadyEnabledError");
+      expect(outcomes.after).toEqual(outcomes.before);
+    }),
+  );
+
+  it.effect("gates every confirmEnable code on beforeAuthenticate", () =>
+    Effect.gen(function* () {
+      yield* Effect.promise(() => seedUser("mfa-6", "mfa-6@example.com", "correct-password"));
+      const seen: Array<AuthenticateAttempt> = [];
+      const outcomes = yield* Effect.promise(() =>
+        run(
+          (service) =>
+            Effect.gen(function* () {
+              const { secret } = yield* service.enable("mfa-6", "correct-password");
+              const wrong = yield* Effect.forEach(
+                Arr.makeBy(2, () => undefined),
+                () => outcome(service.confirmEnable("mfa-6", "000000")),
+                { concurrency: 1 },
+              );
+              const right = yield* outcome(
+                service.confirmEnable("mfa-6", yield* generateTotp(secret)),
+              );
+              return { wrong, right, enabled: yield* service.isEnabled("mfa-6") };
+            }),
+          authenticateGate(seen, false),
+        ),
+      );
+      expect(outcomes.wrong).toEqual(Arr.makeBy(2, () => "MultiFactorError"));
+      expect(outcomes.right).toBe("ok");
+      expect(outcomes.enabled).toBe(true);
+      // The enable's password check, then each of the three codes.
+      expect(seen.map((attempt) => attempt.method)).toEqual([
+        "email-password",
+        ...Arr.makeBy(3, () => "second-factor"),
+      ]);
+    }),
+  );
+
+  it.effect("gates every password re-authentication on beforeAuthenticate, before comparing", () =>
+    Effect.gen(function* () {
+      yield* Effect.promise(() => seedUser("mfa-7", "mfa-7@example.com", "correct-password"));
+      const seen: Array<AuthenticateAttempt> = [];
+      const outcomes = yield* Effect.promise(() =>
+        run(
+          (service) =>
+            Effect.all(
+              [
+                outcome(service.enable("mfa-7", "wrong-password")),
+                outcome(service.regenerateBackupCodes("mfa-7", "wrong-password")),
+                outcome(service.disable("mfa-7", "wrong-password")),
+              ],
+              { concurrency: 1 },
+            ),
+          authenticateGate(seen, true),
+        ),
+      );
+      expect(outcomes).toEqual(["RateLimitError", "RateLimitError", "RateLimitError"]);
+      expect(seen).toEqual(
+        Arr.makeBy(3, () => ({
+          method: "email-password",
+          identifier: { type: "user", value: "mfa-7" },
+          userId: "mfa-7",
+        })),
+      );
+    }),
+  );
 });

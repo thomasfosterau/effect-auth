@@ -1,6 +1,7 @@
 import { memoryUserUpdates } from "./testing/MemoryStores.ts";
 import { sha256Hex } from "./testing/Sha256.ts";
-import { assert, describe, it, expect } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -94,7 +95,7 @@ const makeUser = (id: string): Types.User => {
 const hasher = scryptHasher({ cost: 16384 });
 const PASSWORD = "correct horse battery staple";
 const hashOf = (password: string, with_ = hasher) =>
-  Effect.runPromise(Effect.map(with_.hash(password), (result) => result.hash));
+  Effect.map(with_.hash(password), (result) => result.hash);
 
 const passwordLayer = (options: HarnessOptions): Layer.Layer<never> => {
   const hashes = options.passwordHashes;
@@ -247,162 +248,180 @@ const run = <A, E>(
     AccountManagementStore | UserServiceStore | IdentifierStore | SessionService
   >,
 ) =>
-  Effect.runPromise(
-    Effect.gen(function* () {
-      const svc = yield* AccountManagementService;
-      return yield* f(svc);
-    }).pipe(Effect.provide(h.layer)),
-  );
+  Effect.gen(function* () {
+    const svc = yield* AccountManagementService;
+    return yield* f(svc);
+  }).pipe(Effect.provide(h.layer));
 
 describe("AccountManagement — change email", () => {
-  it("swaps the email and marks it verified on confirm (happy path)", async () => {
-    const h = makeHarness();
-    const { token } = await run(h, (svc) =>
-      svc.requestEmailChange("user-1", "ALICE-NEW@example.com", signedIn("user-1")),
-    );
-    expect(h.changeEmails).toHaveLength(1);
-    expect(h.changeEmails[0]?.newEmail).toBe("alice-new@example.com");
-
-    const { user } = await run(h, (svc) => svc.confirmEmailChange(token, "user-1"));
-    expect(user.id).toBe("user-1");
-    // The old email identifier is gone; the new one belongs to the user and is verified.
-    const userEmails = Arr.fromIterable(MutableHashMap.values(h.identifiers)).filter(
-      (identifier) => identifier.userId === "user-1" && identifier.type === "email",
-    );
-    expect(userEmails).toHaveLength(1);
-    expect(userEmails[0]?.value).toBe("alice-new@example.com");
-    expect(userEmails[0]?.verified).toBe(true);
-    expect(
-      Arr.fromIterable(MutableHashMap.values(h.identifiers)).some(
-        (identifier) => identifier.value === "alice@example.com",
-      ),
-    ).toBe(false);
-    // Sessions revoked on email change (default).
-    expect(h.revoked).toContain("user-1");
-    // Old address notified.
-    expect(h.notifiedOld).toEqual([
-      { oldEmail: Option.some("alice@example.com"), newEmail: "alice-new@example.com" },
-    ]);
-  });
-
-  it("a confirmed change ends every other pending change and deletion token", async () => {
-    const h = makeHarness();
-    // An earlier holder's change to an address they control, then the owner's own.
-    const { token: earlier } = await run(h, (svc) =>
-      svc.requestEmailChange("user-1", "squatter@evil.test", signedIn("user-1")),
-    );
-    await run(h, (svc) => svc.requestAccountDeletion("user-1"));
-    const { token } = await run(h, (svc) =>
-      svc.requestEmailChange("user-1", "alice-owner@example.com", signedIn("user-1")),
-    );
-
-    await run(h, (svc) => svc.confirmEmailChange(token, "user-1"));
-
-    expect(MutableHashMap.size(h.tokens)).toBe(0);
-    const err = await run(h, (svc) => Effect.flip(svc.confirmEmailChange(earlier, "user-1")));
-    expect(err).toBeInstanceOf(AccountTokenError);
-  });
-
-  it("rejects a target email already in use, after the same token write and with nothing sent", async () => {
-    const h = makeHarness();
-    const err = await run(h, (svc) =>
-      Effect.flip(svc.requestEmailChange("user-1", "bob@example.com", signedIn("user-1"))),
-    );
-    expect(err).toBeInstanceOf(EmailInUseError);
-    expect(h.changeEmails).toHaveLength(0);
-    // The store sees the write a free address gets, so the work does not differ.
-    const written = Arr.fromIterable(MutableHashMap.values(h.tokens));
-    expect(written.map(({ userId, newEmail }) => ({ userId, newEmail }))).toEqual([
-      { userId: "user-1", newEmail: "bob@example.com" },
-    ]);
-  });
-
-  it("caps change requests per new address, taken or free alike", async () => {
-    const h = makeHarness(undefined, { recipientSendLimit: { max: 2, window: 60_000 } });
-    const request = (address: string) =>
-      run(h, (svc) =>
-        Effect.flip(svc.requestEmailChange("user-1", address, signedIn("user-1"))).pipe(
-          Effect.map((error) => error._tag),
-          Effect.orElseSucceed(() => "sent"),
-        ),
+  it.effect("swaps the email and marks it verified on confirm (happy path)", () =>
+    Effect.gen(function* () {
+      const h = makeHarness();
+      const { token } = yield* run(h, (svc) =>
+        svc.requestEmailChange("user-1", "ALICE-NEW@example.com", signedIn("user-1")),
       );
-    const free = [
-      await request("fresh@example.com"),
-      await request("FRESH@example.com"),
-      await request("fresh@example.com"),
-    ];
-    const taken = [
-      await request("bob@example.com"),
-      await request("bob@example.com"),
-      await request("bob@example.com"),
-    ];
-    expect(free).toEqual(["sent", "sent", "RateLimitError"]);
-    expect(taken).toEqual(["EmailInUseError", "EmailInUseError", "RateLimitError"]);
-    expect(h.changeEmails).toHaveLength(2);
-  });
+      expect(h.changeEmails).toHaveLength(1);
+      expect(h.changeEmails[0]?.newEmail).toBe("alice-new@example.com");
 
-  it("a failed confirmation send does not fail the request", async () => {
-    const h = makeHarness(undefined, { changeEmailSendFails: true });
-    const result = await run(h, (svc) =>
-      svc.requestEmailChange("user-1", "new@example.com", signedIn("user-1")),
-    );
-    expect(result.token).toEqual(expect.any(String));
-    expect(h.changeEmails).toHaveLength(0);
-  });
+      const { user } = yield* run(h, (svc) => svc.confirmEmailChange(token, "user-1"));
+      expect(user.id).toBe("user-1");
+      // The old email identifier is gone; the new one belongs to the user and is verified.
+      const userEmails = Arr.fromIterable(MutableHashMap.values(h.identifiers)).filter(
+        (identifier) => identifier.userId === "user-1" && identifier.type === "email",
+      );
+      expect(userEmails).toHaveLength(1);
+      expect(userEmails[0]?.value).toBe("alice-new@example.com");
+      expect(userEmails[0]?.verified).toBe(true);
+      expect(
+        Arr.fromIterable(MutableHashMap.values(h.identifiers)).some(
+          (identifier) => identifier.value === "alice@example.com",
+        ),
+      ).toBe(false);
+      // Sessions revoked on email change (default).
+      expect(h.revoked).toContain("user-1");
+      // Old address notified.
+      expect(h.notifiedOld).toEqual([
+        { oldEmail: Option.some("alice@example.com"), newEmail: "alice-new@example.com" },
+      ]);
+    }),
+  );
 
-  it("refuses a confirmation by any account but the requester's, and keeps the token", async () => {
-    const h = makeHarness();
-    const { token } = await run(h, (svc) =>
-      svc.requestEmailChange("user-1", "victim@example.com", signedIn("user-1")),
-    );
+  it.effect("a confirmed change ends every other pending change and deletion token", () =>
+    Effect.gen(function* () {
+      const h = makeHarness();
+      // An earlier holder's change to an address they control, then the owner's own.
+      const { token: earlier } = yield* run(h, (svc) =>
+        svc.requestEmailChange("user-1", "squatter@evil.test", signedIn("user-1")),
+      );
+      yield* run(h, (svc) => svc.requestAccountDeletion("user-1"));
+      const { token } = yield* run(h, (svc) =>
+        svc.requestEmailChange("user-1", "alice-owner@example.com", signedIn("user-1")),
+      );
 
-    const err = await run(h, (svc) => Effect.flip(svc.confirmEmailChange(token, "user-2")));
+      yield* run(h, (svc) => svc.confirmEmailChange(token, "user-1"));
 
-    expect(err).toBeInstanceOf(AccountTokenError);
-    expect(err.message).toBe("Invalid or expired token");
-    expect(MutableHashMap.size(h.tokens)).toBe(1);
-    expect(
-      Arr.fromIterable(MutableHashMap.values(h.identifiers)).some(
-        (identifier) => identifier.value === "victim@example.com",
-      ),
-    ).toBe(false);
-  });
+      expect(MutableHashMap.size(h.tokens)).toBe(0);
+      const err = yield* run(h, (svc) => Effect.flip(svc.confirmEmailChange(earlier, "user-1")));
+      expect(err).toBeInstanceOf(AccountTokenError);
+    }),
+  );
 
-  it("consumes the token on first confirm (single use)", async () => {
-    const h = makeHarness();
-    const { token } = await run(h, (svc) =>
-      svc.requestEmailChange("user-1", "alice2@example.com", signedIn("user-1")),
-    );
-    await run(h, (svc) => svc.confirmEmailChange(token, "user-1"));
-    const err = await run(h, (svc) => Effect.flip(svc.confirmEmailChange(token, "user-1")));
-    expect(err).toBeInstanceOf(AccountTokenError);
-  });
+  it.effect(
+    "rejects a target email already in use, after the same token write and with nothing sent",
+    () =>
+      Effect.gen(function* () {
+        const h = makeHarness();
+        const err = yield* run(h, (svc) =>
+          Effect.flip(svc.requestEmailChange("user-1", "bob@example.com", signedIn("user-1"))),
+        );
+        expect(err).toBeInstanceOf(EmailInUseError);
+        expect(h.changeEmails).toHaveLength(0);
+        // The store sees the write a free address gets, so the work does not differ.
+        const written = Arr.fromIterable(MutableHashMap.values(h.tokens));
+        expect(written.map(({ userId, newEmail }) => ({ userId, newEmail }))).toEqual([
+          { userId: "user-1", newEmail: "bob@example.com" },
+        ]);
+      }),
+  );
 
-  it("stores the token's digest, never the token", async () => {
-    const h = makeHarness();
-    const { token } = await run(h, (svc) =>
-      svc.requestEmailChange("user-1", "alice4@example.com", signedIn("user-1")),
-    );
-    expect(MutableHashMap.has(h.tokens, token)).toBe(false);
-    expect(MutableHashMap.has(h.tokens, sha256Hex(token))).toBe(true);
-  });
+  it.effect("caps change requests per new address, taken or free alike", () =>
+    Effect.gen(function* () {
+      const h = makeHarness(undefined, { recipientSendLimit: { max: 2, window: 60_000 } });
+      const request = (address: string) =>
+        run(h, (svc) =>
+          Effect.flip(svc.requestEmailChange("user-1", address, signedIn("user-1"))).pipe(
+            Effect.map((error) => error._tag),
+            Effect.orElseSucceed(() => "sent"),
+          ),
+        );
+      const free = [
+        yield* request("fresh@example.com"),
+        yield* request("FRESH@example.com"),
+        yield* request("fresh@example.com"),
+      ];
+      const taken = [
+        yield* request("bob@example.com"),
+        yield* request("bob@example.com"),
+        yield* request("bob@example.com"),
+      ];
+      expect(free).toEqual(["sent", "sent", "RateLimitError"]);
+      expect(taken).toEqual(["EmailInUseError", "EmailInUseError", "RateLimitError"]);
+      expect(h.changeEmails).toHaveLength(2);
+    }),
+  );
 
-  it("rejects an expired token", async () => {
-    const h = makeHarness();
-    const { token } = await run(h, (svc) =>
-      svc.requestEmailChange("user-1", "alice3@example.com", signedIn("user-1")),
-    );
-    // Force expiry.
-    const rec = Option.getOrUndefined(MutableHashMap.get(h.tokens, sha256Hex(token)));
-    assert(rec !== undefined, "the change-email token is stored");
+  it.effect("a failed confirmation send does not fail the request", () =>
+    Effect.gen(function* () {
+      const h = makeHarness(undefined, { changeEmailSendFails: true });
+      const result = yield* run(h, (svc) =>
+        svc.requestEmailChange("user-1", "new@example.com", signedIn("user-1")),
+      );
+      expect(result.token).toEqual(expect.any(String));
+      expect(h.changeEmails).toHaveLength(0);
+    }),
+  );
 
-    MutableHashMap.set(h.tokens, sha256Hex(token), {
-      ...rec,
-      expiresAt: DateTime.subtract(DateTime.nowUnsafe(), { milliseconds: 1 }),
-    });
-    const err = await run(h, (svc) => Effect.flip(svc.confirmEmailChange(token, "user-1")));
-    expect(err).toBeInstanceOf(AccountTokenError);
-  });
+  it.effect("refuses a confirmation by any account but the requester's, and keeps the token", () =>
+    Effect.gen(function* () {
+      const h = makeHarness();
+      const { token } = yield* run(h, (svc) =>
+        svc.requestEmailChange("user-1", "victim@example.com", signedIn("user-1")),
+      );
+
+      const err = yield* run(h, (svc) => Effect.flip(svc.confirmEmailChange(token, "user-2")));
+
+      expect(err).toBeInstanceOf(AccountTokenError);
+      expect(err.message).toBe("Invalid or expired token");
+      expect(MutableHashMap.size(h.tokens)).toBe(1);
+      expect(
+        Arr.fromIterable(MutableHashMap.values(h.identifiers)).some(
+          (identifier) => identifier.value === "victim@example.com",
+        ),
+      ).toBe(false);
+    }),
+  );
+
+  it.effect("consumes the token on first confirm (single use)", () =>
+    Effect.gen(function* () {
+      const h = makeHarness();
+      const { token } = yield* run(h, (svc) =>
+        svc.requestEmailChange("user-1", "alice2@example.com", signedIn("user-1")),
+      );
+      yield* run(h, (svc) => svc.confirmEmailChange(token, "user-1"));
+      const err = yield* run(h, (svc) => Effect.flip(svc.confirmEmailChange(token, "user-1")));
+      expect(err).toBeInstanceOf(AccountTokenError);
+    }),
+  );
+
+  it.effect("stores the token's digest, never the token", () =>
+    Effect.gen(function* () {
+      const h = makeHarness();
+      const { token } = yield* run(h, (svc) =>
+        svc.requestEmailChange("user-1", "alice4@example.com", signedIn("user-1")),
+      );
+      expect(MutableHashMap.has(h.tokens, token)).toBe(false);
+      expect(MutableHashMap.has(h.tokens, sha256Hex(token))).toBe(true);
+    }),
+  );
+
+  it.effect("rejects an expired token", () =>
+    Effect.gen(function* () {
+      const h = makeHarness();
+      const { token } = yield* run(h, (svc) =>
+        svc.requestEmailChange("user-1", "alice3@example.com", signedIn("user-1")),
+      );
+      // Force expiry.
+      const rec = Option.getOrUndefined(MutableHashMap.get(h.tokens, sha256Hex(token)));
+      assert(rec !== undefined, "the change-email token is stored");
+
+      MutableHashMap.set(h.tokens, sha256Hex(token), {
+        ...rec,
+        expiresAt: DateTime.subtract(yield* DateTime.now, { milliseconds: 1 }),
+      });
+      const err = yield* run(h, (svc) => Effect.flip(svc.confirmEmailChange(token, "user-1")));
+      expect(err).toBeInstanceOf(AccountTokenError);
+    }),
+  );
 });
 
 const nothingSent = (h: Harness) => {
@@ -414,53 +433,63 @@ const nothingSent = (h: Harness) => {
 describe("AccountManagement — change email: re-authentication", () => {
   const withPassword = async (extra: Partial<HarnessOptions> = {}) =>
     makeHarness(undefined, {
-      passwordHashes: { "user-1": await hashOf(PASSWORD) },
+      passwordHashes: { "user-1": await Effect.runPromise(hashOf(PASSWORD)) },
       ...extra,
     });
 
-  it("an account with a password must give it, even on a fresh session", async () => {
-    const h = await withPassword();
-    const err = await run(h, (svc) =>
-      Effect.flip(svc.requestEmailChange("user-1", "new@example.com", signedIn("user-1"))),
-    );
-    expect(err).toBeInstanceOf(ReauthenticationRequiredError);
-    expect(err.code).toBe("REAUTHENTICATION_REQUIRED");
-    nothingSent(h);
-  });
+  it.effect("an account with a password must give it, even on a fresh session", () =>
+    Effect.gen(function* () {
+      const h = yield* Effect.promise(() => withPassword());
+      const err = yield* run(h, (svc) =>
+        Effect.flip(svc.requestEmailChange("user-1", "new@example.com", signedIn("user-1"))),
+      );
+      expect(err).toBeInstanceOf(ReauthenticationRequiredError);
+      expect(err.code).toBe("REAUTHENTICATION_REQUIRED");
+      nothingSent(h);
+    }),
+  );
 
-  it("a wrong password is refused and sends nothing", async () => {
-    const h = await withPassword();
-    const err = await run(h, (svc) =>
-      Effect.flip(
-        svc.requestEmailChange("user-1", "new@example.com", { currentPassword: "wrong password" }),
-      ),
-    );
-    expect(err).toBeInstanceOf(InvalidCredentialsError);
-    nothingSent(h);
-  });
+  it.effect("a wrong password is refused and sends nothing", () =>
+    Effect.gen(function* () {
+      const h = yield* Effect.promise(() => withPassword());
+      const err = yield* run(h, (svc) =>
+        Effect.flip(
+          svc.requestEmailChange("user-1", "new@example.com", {
+            currentPassword: "wrong password",
+          }),
+        ),
+      );
+      expect(err).toBeInstanceOf(InvalidCredentialsError);
+      nothingSent(h);
+    }),
+  );
 
-  it("the right password starts the change, whatever the session's age", async () => {
-    const h = await withPassword();
-    await run(h, (svc) =>
-      svc.requestEmailChange("user-1", "new@example.com", {
-        currentPassword: PASSWORD,
-        session: sessionFor("user-1", 600),
-      }),
-    );
-    expect(h.changeEmails.map((sent) => sent.newEmail)).toEqual(["new@example.com"]);
-  });
+  it.effect("the right password starts the change, whatever the session's age", () =>
+    Effect.gen(function* () {
+      const h = yield* Effect.promise(() => withPassword());
+      yield* run(h, (svc) =>
+        svc.requestEmailChange("user-1", "new@example.com", {
+          currentPassword: PASSWORD,
+          session: sessionFor("user-1", 600),
+        }),
+      );
+      expect(h.changeEmails.map((sent) => sent.newEmail)).toEqual(["new@example.com"]);
+    }),
+  );
 
-  it("a password hashed by a previous hasher verifies through MultiAlgorithmVerifier", async () => {
-    const legacy = pbkdf2Hasher({ iterations: 1000 });
-    const h = makeHarness(undefined, {
-      passwordHashes: { "user-1": await hashOf(PASSWORD, legacy) },
-      legacyHashers: [legacy],
-    });
-    await run(h, (svc) =>
-      svc.requestEmailChange("user-1", "new@example.com", { currentPassword: PASSWORD }),
-    );
-    expect(h.changeEmails).toHaveLength(1);
-  });
+  it.effect("a password hashed by a previous hasher verifies through MultiAlgorithmVerifier", () =>
+    Effect.gen(function* () {
+      const legacy = pbkdf2Hasher({ iterations: 1000 });
+      const h = makeHarness(undefined, {
+        passwordHashes: { "user-1": yield* hashOf(PASSWORD, legacy) },
+        legacyHashers: [legacy],
+      });
+      yield* run(h, (svc) =>
+        svc.requestEmailChange("user-1", "new@example.com", { currentPassword: PASSWORD }),
+      );
+      expect(h.changeEmails).toHaveLength(1);
+    }),
+  );
 
   it.each([
     ["no session", {}],
@@ -477,53 +506,65 @@ describe("AccountManagement — change email: re-authentication", () => {
     ["a password, when the account has none", { currentPassword: PASSWORD }],
   ])("a passwordless account is refused with %s", async (_label, proof) => {
     const h = makeHarness();
-    const err = await run(h, (svc) =>
-      Effect.flip(svc.requestEmailChange("user-1", "new@example.com", proof)),
+    const err = await Effect.runPromise(
+      run(h, (svc) => Effect.flip(svc.requestEmailChange("user-1", "new@example.com", proof))),
     );
     expect(err).toBeInstanceOf(ReauthenticationRequiredError);
     nothingSent(h);
   });
 
-  it("a passwordless account's session counts as recent within reauthenticationMaxAge", async () => {
-    const h = makeHarness();
-    await run(h, (svc) =>
-      svc.requestEmailChange("user-1", "new@example.com", {
-        session: sessionFor("user-1", 4),
-      }),
-    );
-    expect(h.changeEmails).toHaveLength(1);
-  });
+  it.effect("a passwordless account's session counts as recent within reauthenticationMaxAge", () =>
+    Effect.gen(function* () {
+      const h = makeHarness();
+      yield* run(h, (svc) =>
+        svc.requestEmailChange("user-1", "new@example.com", {
+          session: sessionFor("user-1", 4),
+        }),
+      );
+      expect(h.changeEmails).toHaveLength(1);
+    }),
+  );
 });
 
 describe("AccountManagement — change email: the old address is told at request time", () => {
-  it("notifies the current address, naming the new one, before the confirmation is sent", async () => {
-    const h = makeHarness();
-    await run(h, (svc) => svc.requestEmailChange("user-1", "new@example.com", signedIn("user-1")));
-    expect(h.notices).toEqual([{ oldEmail: "alice@example.com", newEmail: "new@example.com" }]);
-    // Nothing is confirmed yet, so the after-change notice has not gone.
-    expect(h.notifiedOld).toEqual([]);
-  });
+  it.effect(
+    "notifies the current address, naming the new one, before the confirmation is sent",
+    () =>
+      Effect.gen(function* () {
+        const h = makeHarness();
+        yield* run(h, (svc) =>
+          svc.requestEmailChange("user-1", "new@example.com", signedIn("user-1")),
+        );
+        expect(h.notices).toEqual([{ oldEmail: "alice@example.com", newEmail: "new@example.com" }]);
+        // Nothing is confirmed yet, so the after-change notice has not gone.
+        expect(h.notifiedOld).toEqual([]);
+      }),
+  );
 
-  it("notifies the current address even when the new one is taken", async () => {
-    const h = makeHarness();
-    const err = await run(h, (svc) =>
-      Effect.flip(svc.requestEmailChange("user-1", "bob@example.com", signedIn("user-1"))),
-    );
-    expect(err).toBeInstanceOf(EmailInUseError);
-    expect(h.notices).toEqual([{ oldEmail: "alice@example.com", newEmail: "bob@example.com" }]);
-  });
+  it.effect("notifies the current address even when the new one is taken", () =>
+    Effect.gen(function* () {
+      const h = makeHarness();
+      const err = yield* run(h, (svc) =>
+        Effect.flip(svc.requestEmailChange("user-1", "bob@example.com", signedIn("user-1"))),
+      );
+      expect(err).toBeInstanceOf(EmailInUseError);
+      expect(h.notices).toEqual([{ oldEmail: "alice@example.com", newEmail: "bob@example.com" }]);
+    }),
+  );
 
-  it("a failed notice fails the request and issues no token", async () => {
-    const h = makeHarness(undefined, {
-      sendEmailChangeNotice: () => Effect.fail(new AuthError({ message: "provider down" })),
-    });
-    const err = await run(h, (svc) =>
-      Effect.flip(svc.requestEmailChange("user-1", "new@example.com", signedIn("user-1"))),
-    );
-    expect(err).toBeInstanceOf(AuthError);
-    expect(h.changeEmails).toEqual([]);
-    expect(MutableHashMap.size(h.tokens)).toBe(0);
-  });
+  it.effect("a failed notice fails the request and issues no token", () =>
+    Effect.gen(function* () {
+      const h = makeHarness(undefined, {
+        sendEmailChangeNotice: () => Effect.fail(new AuthError({ message: "provider down" })),
+      });
+      const err = yield* run(h, (svc) =>
+        Effect.flip(svc.requestEmailChange("user-1", "new@example.com", signedIn("user-1"))),
+      );
+      expect(err).toBeInstanceOf(AuthError);
+      expect(h.changeEmails).toEqual([]);
+      expect(MutableHashMap.size(h.tokens)).toBe(0);
+    }),
+  );
 });
 
 // A double submit: a second confirmation of the same token completes the
@@ -585,169 +626,191 @@ const userEmails = (h: Harness, userId: string) =>
 describe("AccountManagement — change email: failed claims keep the previous address", () => {
   const NEW_EMAIL = "alice-new@example.com";
 
-  it("a claim taken by another account mid-confirm leaves the previous address in place and verified", async () => {
-    // Another account claims the new address after the confirm-time check and
-    // before this account's replace, so the store's unique index refuses it.
-    const h = makeHarness((store, records) => ({
-      ...store,
-      replace: (from, to) =>
-        Effect.suspend(() => {
-          MutableHashMap.set(
-            records,
-            "rival",
-            makeIdentifier({
-              userId: "user-2",
-              type: "email",
-              value: NEW_EMAIL,
-              verified: true,
-              now: DateTime.nowUnsafe(),
+  it.effect(
+    "a claim taken by another account mid-confirm leaves the previous address in place and verified",
+    () =>
+      Effect.gen(function* () {
+        // Another account claims the new address after the confirm-time check and
+        // before this account's replace, so the store's unique index refuses it.
+        const h = makeHarness((store, records) => ({
+          ...store,
+          replace: (from, to) =>
+            Effect.suspend(() => {
+              MutableHashMap.set(
+                records,
+                "rival",
+                makeIdentifier({
+                  userId: "user-2",
+                  type: "email",
+                  value: NEW_EMAIL,
+                  verified: true,
+                  now: DateTime.nowUnsafe(),
+                }),
+              );
+              return store.replace(from, to);
             }),
-          );
-          return store.replace(from, to);
-        }),
-    }));
-    const { token } = await run(h, (svc) =>
-      svc.requestEmailChange("user-1", NEW_EMAIL, signedIn("user-1")),
-    );
+        }));
+        const { token } = yield* run(h, (svc) =>
+          svc.requestEmailChange("user-1", NEW_EMAIL, signedIn("user-1")),
+        );
 
-    const err = await run(h, (svc) => Effect.flip(svc.confirmEmailChange(token, "user-1")));
+        const err = yield* run(h, (svc) => Effect.flip(svc.confirmEmailChange(token, "user-1")));
 
-    expect(err).toBeInstanceOf(AccountTokenError);
-    expect(err.message).toBe("Email already in use");
-    expect(userEmails(h, "user-1")).toEqual([{ value: "alice@example.com", verified: true }]);
-    expect(
-      Arr.fromIterable(MutableHashMap.values(h.identifiers)).find((i) => i.value === NEW_EMAIL)
-        ?.userId,
-    ).toBe("user-2");
-    expect(MutableHashMap.has(h.tokens, sha256Hex(token))).toBe(true);
-    expect(h.revoked).toEqual([]);
-    expect(h.notifiedOld).toEqual([]);
-  });
+        expect(err).toBeInstanceOf(AccountTokenError);
+        expect(err.message).toBe("Email already in use");
+        expect(userEmails(h, "user-1")).toEqual([{ value: "alice@example.com", verified: true }]);
+        expect(
+          Arr.fromIterable(MutableHashMap.values(h.identifiers)).find((i) => i.value === NEW_EMAIL)
+            ?.userId,
+        ).toBe("user-2");
+        expect(MutableHashMap.has(h.tokens, sha256Hex(token))).toBe(true);
+        expect(h.revoked).toEqual([]);
+        expect(h.notifiedOld).toEqual([]);
+      }),
+  );
 
-  it("a store failure on the replace leaves the previous address in place and verified; a retry completes the change", async () => {
-    let failReplace = true;
-    const h = makeHarness((store) => ({
-      ...store,
-      replace: (from, to) => {
-        if (failReplace) {
-          failReplace = false;
-          return Effect.fail(new AuthError({ message: "store unavailable" }));
-        }
-        return store.replace(from, to);
-      },
-    }));
-    const { token } = await run(h, (svc) =>
-      svc.requestEmailChange("user-1", NEW_EMAIL, signedIn("user-1")),
-    );
+  it.effect(
+    "a store failure on the replace leaves the previous address in place and verified; a retry completes the change",
+    () =>
+      Effect.gen(function* () {
+        let failReplace = true;
+        const h = makeHarness((store) => ({
+          ...store,
+          replace: (from, to) => {
+            if (failReplace) {
+              failReplace = false;
+              return Effect.fail(new AuthError({ message: "store unavailable" }));
+            }
+            return store.replace(from, to);
+          },
+        }));
+        const { token } = yield* run(h, (svc) =>
+          svc.requestEmailChange("user-1", NEW_EMAIL, signedIn("user-1")),
+        );
 
-    const err = await run(h, (svc) => Effect.flip(svc.confirmEmailChange(token, "user-1")));
+        const err = yield* run(h, (svc) => Effect.flip(svc.confirmEmailChange(token, "user-1")));
 
-    expect(err).toBeInstanceOf(AuthError);
-    expect(userEmails(h, "user-1")).toEqual([{ value: "alice@example.com", verified: true }]);
+        expect(err).toBeInstanceOf(AuthError);
+        expect(userEmails(h, "user-1")).toEqual([{ value: "alice@example.com", verified: true }]);
 
-    // The token was not consumed, so the same confirm now succeeds.
-    const { user } = await run(h, (svc) => svc.confirmEmailChange(token, "user-1"));
-    expect(user.id).toBe("user-1");
-    expect(userEmails(h, "user-1")).toEqual([{ value: NEW_EMAIL, verified: true }]);
-    expect(h.notifiedOld).toEqual([
-      { oldEmail: Option.some("alice@example.com"), newEmail: NEW_EMAIL },
-    ]);
-  });
+        // The token was not consumed, so the same confirm now succeeds.
+        const { user } = yield* run(h, (svc) => svc.confirmEmailChange(token, "user-1"));
+        expect(user.id).toBe("user-1");
+        expect(userEmails(h, "user-1")).toEqual([{ value: NEW_EMAIL, verified: true }]);
+        expect(h.notifiedOld).toEqual([
+          { oldEmail: Option.some("alice@example.com"), newEmail: NEW_EMAIL },
+        ]);
+      }),
+  );
 
-  it("a store without transactions that fails between its claim and its release converges on retry", async () => {
-    // A claim-then-release store whose release fails: the user holds both.
-    let failRelease = true;
-    const h = makeHarness((store) => ({
-      ...store,
-      replace: (from, to) => {
-        if (failRelease) {
-          failRelease = false;
-          return store.create(to).pipe(
-            // The memory store holds every identifier type; it never refuses.
-            Effect.catchTag("IdentifierRefusedError", Effect.die),
-            Effect.andThen(Effect.fail(new AuthError({ message: "store unavailable" }))),
-          );
-        }
-        return store.replace(from, to);
-      },
-    }));
-    const { token } = await run(h, (svc) =>
-      svc.requestEmailChange("user-1", NEW_EMAIL, signedIn("user-1")),
-    );
+  it.effect(
+    "a store without transactions that fails between its claim and its release converges on retry",
+    () =>
+      Effect.gen(function* () {
+        // A claim-then-release store whose release fails: the user holds both.
+        let failRelease = true;
+        const h = makeHarness((store) => ({
+          ...store,
+          replace: (from, to) => {
+            if (failRelease) {
+              failRelease = false;
+              return store.create(to).pipe(
+                // The memory store holds every identifier type; it never refuses.
+                Effect.catchTag("IdentifierRefusedError", Effect.die),
+                Effect.andThen(Effect.fail(new AuthError({ message: "store unavailable" }))),
+              );
+            }
+            return store.replace(from, to);
+          },
+        }));
+        const { token } = yield* run(h, (svc) =>
+          svc.requestEmailChange("user-1", NEW_EMAIL, signedIn("user-1")),
+        );
 
-    const err = await run(h, (svc) => Effect.flip(svc.confirmEmailChange(token, "user-1")));
-    expect(err).toBeInstanceOf(AuthError);
-    expect(userEmails(h, "user-1")).toEqual([
-      { value: "alice@example.com", verified: true },
-      { value: NEW_EMAIL, verified: true },
-    ]);
-    expect(MutableHashMap.has(h.tokens, sha256Hex(token))).toBe(true);
+        const err = yield* run(h, (svc) => Effect.flip(svc.confirmEmailChange(token, "user-1")));
+        expect(err).toBeInstanceOf(AuthError);
+        expect(userEmails(h, "user-1")).toEqual([
+          { value: "alice@example.com", verified: true },
+          { value: NEW_EMAIL, verified: true },
+        ]);
+        expect(MutableHashMap.has(h.tokens, sha256Hex(token))).toBe(true);
 
-    // The retry sees the new address as this user's own and releases the old one.
-    await run(h, (svc) => svc.confirmEmailChange(token, "user-1"));
-    expect(userEmails(h, "user-1")).toEqual([{ value: NEW_EMAIL, verified: true }]);
-  });
+        // The retry sees the new address as this user's own and releases the old one.
+        yield* run(h, (svc) => svc.confirmEmailChange(token, "user-1"));
+        expect(userEmails(h, "user-1")).toEqual([{ value: NEW_EMAIL, verified: true }]);
+      }),
+  );
 
-  it("releases every other address the user held, and retries a failed release to completion", async () => {
-    let failRelease = true;
-    const h = makeHarness((store, records) => ({
-      ...store,
-      delete: (id) => {
-        if (
-          failRelease &&
-          Option.getOrUndefined(MutableHashMap.get(records, id))?.value === "alice@work.example.com"
-        ) {
-          failRelease = false;
-          return Effect.fail(new AuthError({ message: "store unavailable" }));
-        }
-        return store.delete(id);
-      },
-    }));
-    const second = makeIdentifier({
-      userId: "user-1",
-      type: "email",
-      value: "alice@work.example.com",
-      now: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 1000 }),
-    });
-    MutableHashMap.set(h.identifiers, second.id, second);
-    const { token } = await run(h, (svc) =>
-      svc.requestEmailChange("user-1", NEW_EMAIL, signedIn("user-1")),
-    );
+  it.effect(
+    "releases every other address the user held, and retries a failed release to completion",
+    () =>
+      Effect.gen(function* () {
+        let failRelease = true;
+        const h = makeHarness((store, records) => ({
+          ...store,
+          delete: (id) => {
+            if (
+              failRelease &&
+              Option.getOrUndefined(MutableHashMap.get(records, id))?.value ===
+                "alice@work.example.com"
+            ) {
+              failRelease = false;
+              return Effect.fail(new AuthError({ message: "store unavailable" }));
+            }
+            return store.delete(id);
+          },
+        }));
+        const second = makeIdentifier({
+          userId: "user-1",
+          type: "email",
+          value: "alice@work.example.com",
+          now: DateTime.add(yield* DateTime.now, { milliseconds: 1000 }),
+        });
+        MutableHashMap.set(h.identifiers, second.id, second);
+        const { token } = yield* run(h, (svc) =>
+          svc.requestEmailChange("user-1", NEW_EMAIL, signedIn("user-1")),
+        );
 
-    const err = await run(h, (svc) => Effect.flip(svc.confirmEmailChange(token, "user-1")));
-    expect(err).toBeInstanceOf(AuthError);
-    // The email of record was replaced; the second address is still to release.
-    expect(
-      Arr.sort(
-        userEmails(h, "user-1").map((email) => email.value),
-        Order.String,
-      ),
-    ).toEqual([NEW_EMAIL, "alice@work.example.com"]);
+        const err = yield* run(h, (svc) => Effect.flip(svc.confirmEmailChange(token, "user-1")));
+        expect(err).toBeInstanceOf(AuthError);
+        // The email of record was replaced; the second address is still to release.
+        expect(
+          Arr.sort(
+            userEmails(h, "user-1").map((email) => email.value),
+            Order.String,
+          ),
+        ).toEqual([NEW_EMAIL, "alice@work.example.com"]);
 
-    await run(h, (svc) => svc.confirmEmailChange(token, "user-1"));
-    expect(userEmails(h, "user-1")).toEqual([{ value: NEW_EMAIL, verified: true }]);
-  });
+        yield* run(h, (svc) => svc.confirmEmailChange(token, "user-1"));
+        expect(userEmails(h, "user-1")).toEqual([{ value: NEW_EMAIL, verified: true }]);
+      }),
+  );
 
-  it("an email of record released during the confirmation fails with AccountTokenError and keeps the token", async () => {
-    // The address is released between the read and the replace, and the user
-    // does not hold the new one: nothing to converge on.
-    const h = makeHarness((store) => ({
-      ...store,
-      replace: (from, to) => store.delete(from.id).pipe(Effect.andThen(store.replace(from, to))),
-    }));
-    const { token } = await run(h, (svc) =>
-      svc.requestEmailChange("user-1", NEW_EMAIL, signedIn("user-1")),
-    );
+  it.effect(
+    "an email of record released during the confirmation fails with AccountTokenError and keeps the token",
+    () =>
+      Effect.gen(function* () {
+        // The address is released between the read and the replace, and the user
+        // does not hold the new one: nothing to converge on.
+        const h = makeHarness((store) => ({
+          ...store,
+          replace: (from, to) =>
+            store.delete(from.id).pipe(Effect.andThen(store.replace(from, to))),
+        }));
+        const { token } = yield* run(h, (svc) =>
+          svc.requestEmailChange("user-1", NEW_EMAIL, signedIn("user-1")),
+        );
 
-    const err = await run(h, (svc) => Effect.flip(svc.confirmEmailChange(token, "user-1")));
+        const err = yield* run(h, (svc) => Effect.flip(svc.confirmEmailChange(token, "user-1")));
 
-    expect(err).toBeInstanceOf(AccountTokenError);
-    expect(err.message).toContain("changed during the confirmation");
-    expect(userEmails(h, "user-1")).toEqual([]);
-    expect(MutableHashMap.has(h.tokens, sha256Hex(token))).toBe(true);
-    expect(h.revoked).toEqual([]);
-    expect(h.notifiedOld).toEqual([]);
-  });
+        expect(err).toBeInstanceOf(AccountTokenError);
+        expect(err.message).toContain("changed during the confirmation");
+        expect(userEmails(h, "user-1")).toEqual([]);
+        expect(MutableHashMap.has(h.tokens, sha256Hex(token))).toBe(true);
+        expect(h.revoked).toEqual([]);
+        expect(h.notifiedOld).toEqual([]);
+      }),
+  );
 
   Arr.forEach(
     [
@@ -755,213 +818,251 @@ describe("AccountManagement — change email: failed claims keep the previous ad
       ["refuses the held value", true],
     ] as const,
     ([label, rejectTakenFirst]) => {
-      it(`a double-submitted confirmation converges to success when the store ${label}`, async () => {
-        const h = makeHarness(doubleSubmit(rejectTakenFirst));
-        const { token } = await run(h, (svc) =>
+      it.effect(
+        `a double-submitted confirmation converges to success when the store ${label}`,
+        () =>
+          Effect.gen(function* () {
+            const h = makeHarness(doubleSubmit(rejectTakenFirst));
+            const { token } = yield* run(h, (svc) =>
+              svc.requestEmailChange("user-1", NEW_EMAIL, signedIn("user-1")),
+            );
+
+            const { user } = yield* run(h, (svc) => svc.confirmEmailChange(token, "user-1"));
+
+            expect(user.id).toBe("user-1");
+            expect(userEmails(h, "user-1")).toEqual([{ value: NEW_EMAIL, verified: true }]);
+            expect(MutableHashMap.has(h.tokens, sha256Hex(token))).toBe(false);
+            expect(h.revoked).toEqual(["user-1"]);
+            expect(h.notifiedOld).toEqual([
+              { oldEmail: Option.some("alice@example.com"), newEmail: NEW_EMAIL },
+            ]);
+          }),
+      );
+
+      it.effect(
+        `a converged confirmation leaves the new address verified when the concurrent write left it unverified and the store ${label}`,
+        () =>
+          Effect.gen(function* () {
+            const h = makeHarness(doubleSubmit(rejectTakenFirst, false));
+            const { token } = yield* run(h, (svc) =>
+              svc.requestEmailChange("user-1", NEW_EMAIL, signedIn("user-1")),
+            );
+
+            yield* run(h, (svc) => svc.confirmEmailChange(token, "user-1"));
+
+            expect(userEmails(h, "user-1")).toEqual([{ value: NEW_EMAIL, verified: true }]);
+            expect(MutableHashMap.has(h.tokens, sha256Hex(token))).toBe(false);
+          }),
+      );
+    },
+  );
+
+  it.effect(
+    "a store that reports a row already holding the new address, unverified, ends with it verified",
+    () =>
+      Effect.gen(function* () {
+        // The single-table store resolves a stale `from` to the row when the row
+        // already holds `to`'s address, as the row stands: here, unverified.
+        const h = makeHarness((store) => ({
+          ...store,
+          replace: (from, to) =>
+            Effect.gen(function* () {
+              yield* store.replace(
+                from,
+                makeIdentifier({
+                  userId: to.userId,
+                  type: "email",
+                  value: to.value,
+                  now: yield* DateTime.now,
+                }),
+              );
+              return yield* store.getByValue(to.type, to.value);
+            }),
+        }));
+        const { token } = yield* run(h, (svc) =>
           svc.requestEmailChange("user-1", NEW_EMAIL, signedIn("user-1")),
         );
 
-        const { user } = await run(h, (svc) => svc.confirmEmailChange(token, "user-1"));
+        yield* run(h, (svc) => svc.confirmEmailChange(token, "user-1"));
+
+        expect(userEmails(h, "user-1")).toEqual([{ value: NEW_EMAIL, verified: true }]);
+        expect(MutableHashMap.has(h.tokens, sha256Hex(token))).toBe(false);
+      }),
+  );
+
+  it.effect(
+    "a user who already holds the new address, unverified, ends with it verified and the previous address released",
+    () =>
+      Effect.gen(function* () {
+        const h = makeHarness();
+        const { token } = yield* run(h, (svc) =>
+          svc.requestEmailChange("user-1", NEW_EMAIL, signedIn("user-1")),
+        );
+        const held = makeIdentifier({
+          userId: "user-1",
+          type: "email",
+          value: NEW_EMAIL,
+          now: DateTime.add(yield* DateTime.now, { milliseconds: 1000 }),
+        });
+        MutableHashMap.set(h.identifiers, held.id, held);
+
+        yield* run(h, (svc) => svc.confirmEmailChange(token, "user-1"));
+
+        expect(userEmails(h, "user-1")).toEqual([{ value: NEW_EMAIL, verified: true }]);
+        expect(MutableHashMap.has(h.tokens, sha256Hex(token))).toBe(false);
+      }),
+  );
+
+  it.effect(
+    "a failed verification of a converged address fails and keeps the token; a retry completes the change verified",
+    () =>
+      Effect.gen(function* () {
+        let failSetVerified = true;
+        const h = makeHarness((store) => ({
+          ...doubleSubmit(false, false)(store),
+          setVerified: (id, verifiedAt) => {
+            if (failSetVerified) {
+              failSetVerified = false;
+              return Effect.fail(new AuthError({ message: "store unavailable" }));
+            }
+            return store.setVerified(id, verifiedAt);
+          },
+        }));
+        const { token } = yield* run(h, (svc) =>
+          svc.requestEmailChange("user-1", NEW_EMAIL, signedIn("user-1")),
+        );
+
+        const err = yield* run(h, (svc) => Effect.flip(svc.confirmEmailChange(token, "user-1")));
+
+        expect(err).toBeInstanceOf(AuthError);
+        expect(MutableHashMap.has(h.tokens, sha256Hex(token))).toBe(true);
+        expect(h.revoked).toEqual([]);
+
+        yield* run(h, (svc) => svc.confirmEmailChange(token, "user-1"));
+        expect(userEmails(h, "user-1")).toEqual([{ value: NEW_EMAIL, verified: true }]);
+        expect(MutableHashMap.has(h.tokens, sha256Hex(token))).toBe(false);
+      }),
+  );
+
+  it.effect(
+    "an address deleted before its verification fails with AccountTokenError and keeps the token",
+    () =>
+      Effect.gen(function* () {
+        // A concurrent delete removes the converged identifier, so `setVerified`
+        // resolves to null.
+        const h = makeHarness((store) => ({
+          ...doubleSubmit(false, false)(store),
+          setVerified: (id, verifiedAt) =>
+            store.delete(id).pipe(Effect.andThen(store.setVerified(id, verifiedAt))),
+        }));
+        const { token } = yield* run(h, (svc) =>
+          svc.requestEmailChange("user-1", NEW_EMAIL, signedIn("user-1")),
+        );
+
+        const err = yield* run(h, (svc) => Effect.flip(svc.confirmEmailChange(token, "user-1")));
+
+        expect(err).toBeInstanceOf(AccountTokenError);
+        expect(err.message).toBe("The account's email changed during the confirmation; try again");
+        expect(MutableHashMap.has(h.tokens, sha256Hex(token))).toBe(true);
+        expect(h.revoked).toEqual([]);
+        expect(h.notifiedOld).toEqual([]);
+      }),
+  );
+
+  it.effect("a user with no email claims the new address", () =>
+    Effect.gen(function* () {
+      const h = makeHarness();
+      MutableHashMap.forEach(h.identifiers, (identifier, id) => {
+        if (identifier.userId === "user-1") MutableHashMap.remove(h.identifiers, id);
+      });
+      const { token } = yield* run(h, (svc) =>
+        svc.requestEmailChange("user-1", NEW_EMAIL, signedIn("user-1")),
+      );
+      // No current address to tell.
+      expect(h.notices).toEqual([]);
+
+      yield* run(h, (svc) => svc.confirmEmailChange(token, "user-1"));
+
+      expect(userEmails(h, "user-1")).toEqual([{ value: NEW_EMAIL, verified: true }]);
+      expect(h.notifiedOld).toEqual([{ oldEmail: Option.none(), newEmail: NEW_EMAIL }]);
+    }),
+  );
+
+  it.effect(
+    "a double-submitted confirmation by a user with no email converges to success, with the address verified",
+    () =>
+      Effect.gen(function* () {
+        const h = claimedMidConfirm("user-1");
+        const { token } = yield* run(h, (svc) =>
+          svc.requestEmailChange("user-1", NEW_EMAIL, signedIn("user-1")),
+        );
+
+        const { user } = yield* run(h, (svc) => svc.confirmEmailChange(token, "user-1"));
 
         expect(user.id).toBe("user-1");
         expect(userEmails(h, "user-1")).toEqual([{ value: NEW_EMAIL, verified: true }]);
         expect(MutableHashMap.has(h.tokens, sha256Hex(token))).toBe(false);
         expect(h.revoked).toEqual(["user-1"]);
-        expect(h.notifiedOld).toEqual([
-          { oldEmail: Option.some("alice@example.com"), newEmail: NEW_EMAIL },
-        ]);
-      });
+        expect(h.notifiedOld).toEqual([{ oldEmail: Option.none(), newEmail: NEW_EMAIL }]);
+      }),
+  );
 
-      it(`a converged confirmation leaves the new address verified when the concurrent write left it unverified and the store ${label}`, async () => {
-        const h = makeHarness(doubleSubmit(rejectTakenFirst, false));
-        const { token } = await run(h, (svc) =>
+  it.effect(
+    "a user with no email whose claim another account wins mid-confirm fails with Email already in use and keeps the token",
+    () =>
+      Effect.gen(function* () {
+        const h = claimedMidConfirm("user-2");
+        const { token } = yield* run(h, (svc) =>
           svc.requestEmailChange("user-1", NEW_EMAIL, signedIn("user-1")),
         );
 
-        await run(h, (svc) => svc.confirmEmailChange(token, "user-1"));
+        const err = yield* run(h, (svc) => Effect.flip(svc.confirmEmailChange(token, "user-1")));
 
-        expect(userEmails(h, "user-1")).toEqual([{ value: NEW_EMAIL, verified: true }]);
-        expect(MutableHashMap.has(h.tokens, sha256Hex(token))).toBe(false);
-      });
-    },
+        expect(err).toBeInstanceOf(AccountTokenError);
+        expect(err.message).toBe("Email already in use");
+        expect(userEmails(h, "user-1")).toEqual([]);
+        expect(
+          Arr.fromIterable(MutableHashMap.values(h.identifiers)).find((i) => i.value === NEW_EMAIL)
+            ?.userId,
+        ).toBe("user-2");
+        expect(MutableHashMap.has(h.tokens, sha256Hex(token))).toBe(true);
+        expect(h.revoked).toEqual([]);
+        expect(h.notifiedOld).toEqual([]);
+      }),
   );
-
-  it("a store that reports a row already holding the new address, unverified, ends with it verified", async () => {
-    // The single-table store resolves a stale `from` to the row when the row
-    // already holds `to`'s address, as the row stands: here, unverified.
-    const h = makeHarness((store) => ({
-      ...store,
-      replace: (from, to) =>
-        Effect.gen(function* () {
-          yield* store.replace(
-            from,
-            makeIdentifier({
-              userId: to.userId,
-              type: "email",
-              value: to.value,
-              now: DateTime.nowUnsafe(),
-            }),
-          );
-          return yield* store.getByValue(to.type, to.value);
-        }),
-    }));
-    const { token } = await run(h, (svc) =>
-      svc.requestEmailChange("user-1", NEW_EMAIL, signedIn("user-1")),
-    );
-
-    await run(h, (svc) => svc.confirmEmailChange(token, "user-1"));
-
-    expect(userEmails(h, "user-1")).toEqual([{ value: NEW_EMAIL, verified: true }]);
-    expect(MutableHashMap.has(h.tokens, sha256Hex(token))).toBe(false);
-  });
-
-  it("a user who already holds the new address, unverified, ends with it verified and the previous address released", async () => {
-    const h = makeHarness();
-    const { token } = await run(h, (svc) =>
-      svc.requestEmailChange("user-1", NEW_EMAIL, signedIn("user-1")),
-    );
-    const held = makeIdentifier({
-      userId: "user-1",
-      type: "email",
-      value: NEW_EMAIL,
-      now: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 1000 }),
-    });
-    MutableHashMap.set(h.identifiers, held.id, held);
-
-    await run(h, (svc) => svc.confirmEmailChange(token, "user-1"));
-
-    expect(userEmails(h, "user-1")).toEqual([{ value: NEW_EMAIL, verified: true }]);
-    expect(MutableHashMap.has(h.tokens, sha256Hex(token))).toBe(false);
-  });
-
-  it("a failed verification of a converged address fails and keeps the token; a retry completes the change verified", async () => {
-    let failSetVerified = true;
-    const h = makeHarness((store) => ({
-      ...doubleSubmit(false, false)(store),
-      setVerified: (id, verifiedAt) => {
-        if (failSetVerified) {
-          failSetVerified = false;
-          return Effect.fail(new AuthError({ message: "store unavailable" }));
-        }
-        return store.setVerified(id, verifiedAt);
-      },
-    }));
-    const { token } = await run(h, (svc) =>
-      svc.requestEmailChange("user-1", NEW_EMAIL, signedIn("user-1")),
-    );
-
-    const err = await run(h, (svc) => Effect.flip(svc.confirmEmailChange(token, "user-1")));
-
-    expect(err).toBeInstanceOf(AuthError);
-    expect(MutableHashMap.has(h.tokens, sha256Hex(token))).toBe(true);
-    expect(h.revoked).toEqual([]);
-
-    await run(h, (svc) => svc.confirmEmailChange(token, "user-1"));
-    expect(userEmails(h, "user-1")).toEqual([{ value: NEW_EMAIL, verified: true }]);
-    expect(MutableHashMap.has(h.tokens, sha256Hex(token))).toBe(false);
-  });
-
-  it("an address deleted before its verification fails with AccountTokenError and keeps the token", async () => {
-    // A concurrent delete removes the converged identifier, so `setVerified`
-    // resolves to null.
-    const h = makeHarness((store) => ({
-      ...doubleSubmit(false, false)(store),
-      setVerified: (id, verifiedAt) =>
-        store.delete(id).pipe(Effect.andThen(store.setVerified(id, verifiedAt))),
-    }));
-    const { token } = await run(h, (svc) =>
-      svc.requestEmailChange("user-1", NEW_EMAIL, signedIn("user-1")),
-    );
-
-    const err = await run(h, (svc) => Effect.flip(svc.confirmEmailChange(token, "user-1")));
-
-    expect(err).toBeInstanceOf(AccountTokenError);
-    expect(err.message).toBe("The account's email changed during the confirmation; try again");
-    expect(MutableHashMap.has(h.tokens, sha256Hex(token))).toBe(true);
-    expect(h.revoked).toEqual([]);
-    expect(h.notifiedOld).toEqual([]);
-  });
-
-  it("a user with no email claims the new address", async () => {
-    const h = makeHarness();
-    MutableHashMap.forEach(h.identifiers, (identifier, id) => {
-      if (identifier.userId === "user-1") MutableHashMap.remove(h.identifiers, id);
-    });
-    const { token } = await run(h, (svc) =>
-      svc.requestEmailChange("user-1", NEW_EMAIL, signedIn("user-1")),
-    );
-    // No current address to tell.
-    expect(h.notices).toEqual([]);
-
-    await run(h, (svc) => svc.confirmEmailChange(token, "user-1"));
-
-    expect(userEmails(h, "user-1")).toEqual([{ value: NEW_EMAIL, verified: true }]);
-    expect(h.notifiedOld).toEqual([{ oldEmail: Option.none(), newEmail: NEW_EMAIL }]);
-  });
-
-  it("a double-submitted confirmation by a user with no email converges to success, with the address verified", async () => {
-    const h = claimedMidConfirm("user-1");
-    const { token } = await run(h, (svc) =>
-      svc.requestEmailChange("user-1", NEW_EMAIL, signedIn("user-1")),
-    );
-
-    const { user } = await run(h, (svc) => svc.confirmEmailChange(token, "user-1"));
-
-    expect(user.id).toBe("user-1");
-    expect(userEmails(h, "user-1")).toEqual([{ value: NEW_EMAIL, verified: true }]);
-    expect(MutableHashMap.has(h.tokens, sha256Hex(token))).toBe(false);
-    expect(h.revoked).toEqual(["user-1"]);
-    expect(h.notifiedOld).toEqual([{ oldEmail: Option.none(), newEmail: NEW_EMAIL }]);
-  });
-
-  it("a user with no email whose claim another account wins mid-confirm fails with Email already in use and keeps the token", async () => {
-    const h = claimedMidConfirm("user-2");
-    const { token } = await run(h, (svc) =>
-      svc.requestEmailChange("user-1", NEW_EMAIL, signedIn("user-1")),
-    );
-
-    const err = await run(h, (svc) => Effect.flip(svc.confirmEmailChange(token, "user-1")));
-
-    expect(err).toBeInstanceOf(AccountTokenError);
-    expect(err.message).toBe("Email already in use");
-    expect(userEmails(h, "user-1")).toEqual([]);
-    expect(
-      Arr.fromIterable(MutableHashMap.values(h.identifiers)).find((i) => i.value === NEW_EMAIL)
-        ?.userId,
-    ).toBe("user-2");
-    expect(MutableHashMap.has(h.tokens, sha256Hex(token))).toBe(true);
-    expect(h.revoked).toEqual([]);
-    expect(h.notifiedOld).toEqual([]);
-  });
 });
 
 describe("AccountManagement — delete user", () => {
-  it("runs cleanup, revokes sessions, and deletes the user on confirm", async () => {
-    const h = makeHarness();
-    const { token } = await run(h, (svc) => svc.requestAccountDeletion("user-2"));
-    expect(h.deleteSends).toEqual([{ email: Option.some("bob@example.com"), token }]);
+  it.effect("runs cleanup, revokes sessions, and deletes the user on confirm", () =>
+    Effect.gen(function* () {
+      const h = makeHarness();
+      const { token } = yield* run(h, (svc) => svc.requestAccountDeletion("user-2"));
+      expect(h.deleteSends).toEqual([{ email: Option.some("bob@example.com"), token }]);
 
-    const { userId } = await run(h, (svc) => svc.confirmAccountDeletion(token));
-    expect(userId).toBe("user-2");
-    expect(h.beforeDeleteCalls).toEqual(["user-2"]);
-    expect(h.revoked).toContain("user-2");
-    expect(MutableHashMap.has(h.users, "user-2")).toBe(false);
-    // The user's identifiers are removed too.
-    expect(
-      Arr.fromIterable(MutableHashMap.values(h.identifiers)).some(
-        (identifier) => identifier.userId === "user-2",
-      ),
-    ).toBe(false);
-  });
+      const { userId } = yield* run(h, (svc) => svc.confirmAccountDeletion(token));
+      expect(userId).toBe("user-2");
+      expect(h.beforeDeleteCalls).toEqual(["user-2"]);
+      expect(h.revoked).toContain("user-2");
+      expect(MutableHashMap.has(h.users, "user-2")).toBe(false);
+      // The user's identifiers are removed too.
+      expect(
+        Arr.fromIterable(MutableHashMap.values(h.identifiers)).some(
+          (identifier) => identifier.userId === "user-2",
+        ),
+      ).toBe(false);
+    }),
+  );
 
-  it("rejects a change-email token at the deletion confirm endpoint (wrong purpose)", async () => {
-    const h = makeHarness();
-    const { token } = await run(h, (svc) =>
-      svc.requestEmailChange("user-1", "alice9@example.com", signedIn("user-1")),
-    );
-    const err = await run(h, (svc) => Effect.flip(svc.confirmAccountDeletion(token)));
-    expect(err).toBeInstanceOf(AccountTokenError);
-    // The user still exists.
-    expect(MutableHashMap.has(h.users, "user-1")).toBe(true);
-  });
+  it.effect("rejects a change-email token at the deletion confirm endpoint (wrong purpose)", () =>
+    Effect.gen(function* () {
+      const h = makeHarness();
+      const { token } = yield* run(h, (svc) =>
+        svc.requestEmailChange("user-1", "alice9@example.com", signedIn("user-1")),
+      );
+      const err = yield* run(h, (svc) => Effect.flip(svc.confirmAccountDeletion(token)));
+      expect(err).toBeInstanceOf(AccountTokenError);
+      // The user still exists.
+      expect(MutableHashMap.has(h.users, "user-1")).toBe(true);
+    }),
+  );
 });

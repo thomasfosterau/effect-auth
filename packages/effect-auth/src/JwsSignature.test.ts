@@ -2,7 +2,8 @@
  * The JWS helpers over `effect/jose` against Node's own signer and verifier,
  * and RFC 7515's published ES256 example.
  */
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Arr from "effect/Array";
@@ -61,16 +62,14 @@ const tamper = (token: string): string => {
 const ALGORITHMS: ReadonlyArray<Algorithm> = ["ES256", "ES384", "EdDSA", "RS256", "PS256"];
 
 describe("verifiesWithJwk", () => {
-  it("verifies RFC 7515 Appendix A.3's ES256 JWS with its published public JWK", async () => {
-    expect(
-      await Effect.runPromise(verifiesWithJwk(Rfc7515.compactJws, Rfc7515.publicJwk, "ES256")),
-    ).toBe(true);
-    expect(
-      await Effect.runPromise(
-        verifiesWithJwk(tamper(Rfc7515.compactJws), Rfc7515.publicJwk, "ES256"),
-      ),
-    ).toBe(false);
-  });
+  it.effect("verifies RFC 7515 Appendix A.3's ES256 JWS with its published public JWK", () =>
+    Effect.gen(function* () {
+      expect(yield* verifiesWithJwk(Rfc7515.compactJws, Rfc7515.publicJwk, "ES256")).toBe(true);
+      expect(yield* verifiesWithJwk(tamper(Rfc7515.compactJws), Rfc7515.publicJwk, "ES256")).toBe(
+        false,
+      );
+    }),
+  );
 
   it.each(ALGORITHMS)(
     "verifies what Node signs with %s, and refuses it tampered",
@@ -82,14 +81,14 @@ describe("verifiesWithJwk", () => {
     },
   );
 
-  it("refuses a token whose header names another algorithm than the key's", async () => {
-    const token = nodeSigned("ES256", { sub: "u-1" });
-    const [, payload, signature] = token.split(".");
-    const relabelled = `${b64(encodeJson({ alg: "RS256" }))}.${payload}.${signature}`;
-    expect(await Effect.runPromise(verifiesWithJwk(relabelled, publicJwk("ES256"), "ES256"))).toBe(
-      false,
-    );
-  });
+  it.effect("refuses a token whose header names another algorithm than the key's", () =>
+    Effect.gen(function* () {
+      const token = nodeSigned("ES256", { sub: "u-1" });
+      const [, payload, signature] = token.split(".");
+      const relabelled = `${b64(encodeJson({ alg: "RS256" }))}.${payload}.${signature}`;
+      expect(yield* verifiesWithJwk(relabelled, publicJwk("ES256"), "ES256")).toBe(false);
+    }),
+  );
 
   const signed = nodeSigned("ES256", { sub: "u-1" });
   it.each([
@@ -126,14 +125,17 @@ describe("signWithPkcs8", () => {
     },
   );
 
-  it("emits ES256 signatures in the raw JOSE r || s form, never DER", async () => {
-    const token = await Effect.runPromise(
-      signWithPkcs8(enc("{}"), Redacted.make(privatePem("ES256")), "ES256", {}).pipe(
-        PlatformCrypto.provide,
-      ),
-    );
-    expect(Buffer.from(token.split(".")[2] ?? "", "base64url")).toHaveLength(64);
-  });
+  it.effect("emits ES256 signatures in the raw JOSE r || s form, never DER", () =>
+    Effect.gen(function* () {
+      const token = yield* signWithPkcs8(
+        enc("{}"),
+        Redacted.make(privatePem("ES256")),
+        "ES256",
+        {},
+      ).pipe(PlatformCrypto.provide);
+      expect(Buffer.from(token.split(".")[2] ?? "", "base64url")).toHaveLength(64);
+    }),
+  );
 });
 
 describe("jwkSuitsAlgorithm", () => {

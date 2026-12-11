@@ -1,4 +1,5 @@
-import { assert, describe, it, expect } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -25,43 +26,49 @@ const doc1 = Entity.ref("Document", "doc-1");
 // ---------------------------------------------------------------------------
 
 describe("memoryEntityResolver", () => {
-  it("returns requested entities plus their transitive ancestors", async () => {
-    const team = Entity.ref("Team", "eng");
-    const org = Entity.ref("Org", "acme");
-    const resolver = Authorizer.memoryEntityResolver([
-      Entity.entity(alice, { parents: [team] }),
-      Entity.entity(team, { parents: [org] }),
-      Entity.entity(org),
-    ]);
-    const result = await Effect.runPromise(resolver.resolve([alice]));
-    const refs = result.map((e) => e.ref);
-    expect(refs).toContainEqual(alice);
-    expect(refs).toContainEqual(team);
-    expect(refs).toContainEqual(org);
-    expect(result).toHaveLength(3);
-  });
+  it.effect("returns requested entities plus their transitive ancestors", () =>
+    Effect.gen(function* () {
+      const team = Entity.ref("Team", "eng");
+      const org = Entity.ref("Org", "acme");
+      const resolver = Authorizer.memoryEntityResolver([
+        Entity.entity(alice, { parents: [team] }),
+        Entity.entity(team, { parents: [org] }),
+        Entity.entity(org),
+      ]);
+      const result = yield* resolver.resolve([alice]);
+      const refs = result.map((e) => e.ref);
+      expect(refs).toContainEqual(alice);
+      expect(refs).toContainEqual(team);
+      expect(refs).toContainEqual(org);
+      expect(result).toHaveLength(3);
+    }),
+  );
 
-  it("omits unknown refs", async () => {
-    const resolver = Authorizer.memoryEntityResolver([Entity.entity(alice)]);
-    const result = await Effect.runPromise(resolver.resolve([alice, bob]));
-    expect(result.map((e) => e.ref)).toEqual([alice]);
-  });
+  it.effect("omits unknown refs", () =>
+    Effect.gen(function* () {
+      const resolver = Authorizer.memoryEntityResolver([Entity.entity(alice)]);
+      const result = yield* resolver.resolve([alice, bob]);
+      expect(result.map((e) => e.ref)).toEqual([alice]);
+    }),
+  );
 
-  it("handles a cyclic parent hierarchy without hanging", async () => {
-    const a = Entity.ref("Group", "a");
-    const b = Entity.ref("Group", "b");
-    const resolver = Authorizer.memoryEntityResolver([
-      Entity.entity(a, { parents: [b] }),
-      Entity.entity(b, { parents: [a] }),
-    ]);
-    const result = await Effect.runPromise(resolver.resolve([a]));
-    expect(
-      Arr.sort(
-        result.map((e) => e.ref),
-        Order.mapInput(Order.String, (ref: Entity.EntityRef) => ref.id),
-      ),
-    ).toEqual([a, b]);
-  });
+  it.effect("handles a cyclic parent hierarchy without hanging", () =>
+    Effect.gen(function* () {
+      const a = Entity.ref("Group", "a");
+      const b = Entity.ref("Group", "b");
+      const resolver = Authorizer.memoryEntityResolver([
+        Entity.entity(a, { parents: [b] }),
+        Entity.entity(b, { parents: [a] }),
+      ]);
+      const result = yield* resolver.resolve([a]);
+      expect(
+        Arr.sort(
+          result.map((e) => e.ref),
+          Order.mapInput(Order.String, (ref: Entity.EntityRef) => ref.id),
+        ),
+      ).toEqual([a, b]);
+    }),
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -119,46 +126,52 @@ describe("Authorizer", () => {
     when: Condition.eq(Condition.attr("resource", "owner"), Condition.principal),
   });
 
-  it("authorize succeeds for an owner policy resolved through the resolver", async () => {
-    const resolver = Authorizer.memoryEntityResolver([
-      Entity.entity(doc1, { attributes: { owner: Entity.entityValue(alice) } }),
-    ]);
-    const layer = Authorizer.Authorizer.layer({ policies: [ownerPolicy] }).pipe(
-      Layer.provide(Layer.succeed(Authorizer.EntityResolver)(resolver)),
-    );
-    const program = Authorizer.Authorizer.pipe(
-      Effect.flatMap((authorizer) => authorizer.authorize({ action: readDoc, resource: doc1 })),
-      Authorizer.CurrentPrincipal.provide(alice),
-    );
-    const decision = await Effect.runPromise(Effect.provide(program, layer));
-    expect(decision.allowed).toBe(true);
-  });
+  it.effect("authorize succeeds for an owner policy resolved through the resolver", () =>
+    Effect.gen(function* () {
+      const resolver = Authorizer.memoryEntityResolver([
+        Entity.entity(doc1, { attributes: { owner: Entity.entityValue(alice) } }),
+      ]);
+      const layer = Authorizer.Authorizer.layer({ policies: [ownerPolicy] }).pipe(
+        Layer.provide(Layer.succeed(Authorizer.EntityResolver)(resolver)),
+      );
+      const program = Authorizer.Authorizer.pipe(
+        Effect.flatMap((authorizer) => authorizer.authorize({ action: readDoc, resource: doc1 })),
+        Authorizer.CurrentPrincipal.provide(alice),
+      );
+      const decision = yield* Effect.provide(program, layer);
+      expect(decision.allowed).toBe(true);
+    }),
+  );
 
-  it("authorize fails with AuthorizationDeniedError carrying the decision trace on default deny", async () => {
-    const layer = Authorizer.Authorizer.layer({ policies: [] });
-    const program = Authorizer.Authorizer.pipe(
-      Effect.flatMap((authorizer) => authorizer.authorize({ action: readDoc, resource: doc1 })),
-      Authorizer.CurrentPrincipal.provide(bob),
-    );
-    const error = await Effect.runPromise(Effect.provide(program, layer).pipe(Effect.flip));
-    expect(error._tag).toBe("AuthorizationDeniedError");
-    // `authorize` can also fail with `AuthError`; narrowing to the denial reads
-    // the decision trace off it.
-    assert.instanceOf(error, Policy.AuthorizationDeniedError);
-    const denied = error;
-    expect(denied.decision.reason).toBe("default-deny");
-    expect(denied.decision.allowed).toBe(false);
-  });
+  it.effect(
+    "authorize fails with AuthorizationDeniedError carrying the decision trace on default deny",
+    () =>
+      Effect.gen(function* () {
+        const layer = Authorizer.Authorizer.layer({ policies: [] });
+        const program = Authorizer.Authorizer.pipe(
+          Effect.flatMap((authorizer) => authorizer.authorize({ action: readDoc, resource: doc1 })),
+          Authorizer.CurrentPrincipal.provide(bob),
+        );
+        const error = yield* Effect.provide(program, layer).pipe(Effect.flip);
+        expect(error._tag).toBe("AuthorizationDeniedError");
+        // `authorize` can also fail with `AuthError`; narrowing to the denial reads
+        // the decision trace off it.
+        assert.instanceOf(error, Policy.AuthorizationDeniedError);
+        const denied = error;
+        expect(denied.decision.reason).toBe("default-deny");
+        expect(denied.decision.allowed).toBe(false);
+      }),
+  );
 
-  it("check returns booleans without failing", async () => {
-    const resolver = Authorizer.memoryEntityResolver([
-      Entity.entity(doc1, { attributes: { owner: Entity.entityValue(alice) } }),
-    ]);
-    const layer = Authorizer.Authorizer.layer({ policies: [ownerPolicy] }).pipe(
-      Layer.provide(Layer.succeed(Authorizer.EntityResolver)(resolver)),
-    );
-    const result = await Effect.runPromise(
-      Effect.provide(
+  it.effect("check returns booleans without failing", () =>
+    Effect.gen(function* () {
+      const resolver = Authorizer.memoryEntityResolver([
+        Entity.entity(doc1, { attributes: { owner: Entity.entityValue(alice) } }),
+      ]);
+      const layer = Authorizer.Authorizer.layer({ policies: [ownerPolicy] }).pipe(
+        Layer.provide(Layer.succeed(Authorizer.EntityResolver)(resolver)),
+      );
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const authorizer = yield* Authorizer.Authorizer;
           const allowed = yield* authorizer
@@ -170,47 +183,49 @@ describe("Authorizer", () => {
           return { allowed, denied };
         }),
         layer,
-      ),
-    );
-    expect(result.allowed).toBe(true);
-    expect(result.denied).toBe(false);
-  });
+      );
+      expect(result.allowed).toBe(true);
+      expect(result.denied).toBe(false);
+    }),
+  );
 
-  it("decideRequest works with an explicit request, no CurrentPrincipal needed", async () => {
-    const resolver = Authorizer.memoryEntityResolver([
-      Entity.entity(doc1, { attributes: { owner: Entity.entityValue(alice) } }),
-    ]);
-    const layer = Authorizer.Authorizer.layer({ policies: [ownerPolicy] }).pipe(
-      Layer.provide(Layer.succeed(Authorizer.EntityResolver)(resolver)),
-    );
-    const program = Authorizer.Authorizer.pipe(
-      Effect.flatMap((authorizer) =>
-        authorizer.decideRequest(
-          Policy.request({ principal: alice, action: readDoc, resource: doc1 }),
+  it.effect("decideRequest works with an explicit request, no CurrentPrincipal needed", () =>
+    Effect.gen(function* () {
+      const resolver = Authorizer.memoryEntityResolver([
+        Entity.entity(doc1, { attributes: { owner: Entity.entityValue(alice) } }),
+      ]);
+      const layer = Authorizer.Authorizer.layer({ policies: [ownerPolicy] }).pipe(
+        Layer.provide(Layer.succeed(Authorizer.EntityResolver)(resolver)),
+      );
+      const program = Authorizer.Authorizer.pipe(
+        Effect.flatMap((authorizer) =>
+          authorizer.decideRequest(
+            Policy.request({ principal: alice, action: readDoc, resource: doc1 }),
+          ),
         ),
-      ),
-    );
-    const decision = await Effect.runPromise(Effect.provide(program, layer));
-    expect(decision.allowed).toBe(true);
-    expect(decision.reason).toBe("permit");
-  });
+      );
+      const decision = yield* Effect.provide(program, layer);
+      expect(decision.allowed).toBe(true);
+      expect(decision.reason).toBe("permit");
+    }),
+  );
 
-  it("RBAC via the model + resolver: principal with Role::admin parent", async () => {
-    const model: AuthorizationModel.Model = AuthorizationModel.make({
-      entities: { User: {}, Document: {}, Role: {} },
-      actions: {
-        "doc:read": { appliesTo: { principal: ["User"], resource: ["Document"] } },
-      },
-    });
-    const adminPolicy = Policy.role("admin", { resource: Policy.isType("Document") });
-    const resolver = Authorizer.memoryEntityResolver([
-      Entity.entity(alice, { parents: [Entity.ref("Role", "admin")] }),
-    ]);
-    const layer = Authorizer.Authorizer.layer({ policies: [adminPolicy], model }).pipe(
-      Layer.provide(Layer.succeed(Authorizer.EntityResolver)(resolver)),
-    );
-    const result = await Effect.runPromise(
-      Effect.provide(
+  it.effect("RBAC via the model + resolver: principal with Role::admin parent", () =>
+    Effect.gen(function* () {
+      const model: AuthorizationModel.Model = AuthorizationModel.make({
+        entities: { User: {}, Document: {}, Role: {} },
+        actions: {
+          "doc:read": { appliesTo: { principal: ["User"], resource: ["Document"] } },
+        },
+      });
+      const adminPolicy = Policy.role("admin", { resource: Policy.isType("Document") });
+      const resolver = Authorizer.memoryEntityResolver([
+        Entity.entity(alice, { parents: [Entity.ref("Role", "admin")] }),
+      ]);
+      const layer = Authorizer.Authorizer.layer({ policies: [adminPolicy], model }).pipe(
+        Layer.provide(Layer.succeed(Authorizer.EntityResolver)(resolver)),
+      );
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const authorizer = yield* Authorizer.Authorizer;
           const allowedForAdmin = yield* authorizer
@@ -222,99 +237,112 @@ describe("Authorizer", () => {
           return { allowedForAdmin, deniedForNonAdmin };
         }),
         layer,
-      ),
-    );
-    expect(result.allowedForAdmin).toBe(true);
-    expect(result.deniedForNonAdmin).toBe(false);
-  });
+      );
+      expect(result.allowedForAdmin).toBe(true);
+      expect(result.deniedForNonAdmin).toBe(false);
+    }),
+  );
 
-  it("action groups: a member action is allowed via an in-scope group policy, without the resolver knowing about actions", async () => {
-    const model: AuthorizationModel.Model = AuthorizationModel.make({
-      entities: { User: {}, Document: {} },
-      actions: {
-        "doc:read": {
-          appliesTo: { principal: ["User"], resource: ["Document"] },
-          memberOf: ["doc:all"],
-        },
-      },
-    });
-    const groupPolicy = Policy.permit({
-      id: "group-permit",
-      action: Policy.inScope(Entity.ref("Action", "doc:all")),
-    });
-    // No resolver in context at all — model action entities are merged into every slice.
-    const layer = Authorizer.Authorizer.layer({ policies: [groupPolicy], model });
-    const program = Authorizer.Authorizer.pipe(
-      Effect.flatMap((authorizer) => authorizer.check({ action: readDoc, resource: doc1 })),
-      Authorizer.CurrentPrincipal.provide(alice),
-    );
-    const allowed = await Effect.runPromise(Effect.provide(program, layer));
-    expect(allowed).toBe(true);
-  });
+  it.effect(
+    "action groups: a member action is allowed via an in-scope group policy, without the resolver knowing about actions",
+    () =>
+      Effect.gen(function* () {
+        const model: AuthorizationModel.Model = AuthorizationModel.make({
+          entities: { User: {}, Document: {} },
+          actions: {
+            "doc:read": {
+              appliesTo: { principal: ["User"], resource: ["Document"] },
+              memberOf: ["doc:all"],
+            },
+          },
+        });
+        const groupPolicy = Policy.permit({
+          id: "group-permit",
+          action: Policy.inScope(Entity.ref("Action", "doc:all")),
+        });
+        // No resolver in context at all — model action entities are merged into every slice.
+        const layer = Authorizer.Authorizer.layer({ policies: [groupPolicy], model });
+        const program = Authorizer.Authorizer.pipe(
+          Effect.flatMap((authorizer) => authorizer.check({ action: readDoc, resource: doc1 })),
+          Authorizer.CurrentPrincipal.provide(alice),
+        );
+        const allowed = yield* Effect.provide(program, layer);
+        expect(allowed).toBe(true);
+      }),
+  );
 
-  it("CurrentPrincipal.provide supplies the principal for authorize/check", async () => {
-    const layer = Authorizer.Authorizer.layer({ policies: [Policy.permit({ id: "allow-all" })] });
-    const program = Authorizer.Authorizer.pipe(
-      Effect.flatMap((authorizer) => authorizer.check({ action: readDoc, resource: doc1 })),
-    );
-    const allowed = await Effect.runPromise(
-      Effect.provide(program.pipe(Authorizer.CurrentPrincipal.provide(alice)), layer),
-    );
-    expect(allowed).toBe(true);
-  });
-
-  it("layer construction fails with PolicyValidationError when a policy names an undeclared entity type", async () => {
-    const model: AuthorizationModel.Model = AuthorizationModel.make({
-      entities: { User: {} },
-      actions: {},
-    });
-    const badPolicy = Policy.permit({ id: "bad", principal: Policy.isType("Robot") });
-    const layer = Authorizer.Authorizer.layer({ policies: [badPolicy], model });
-    const program = Authorizer.Authorizer.pipe(
-      Effect.flatMap((authorizer) => authorizer.check({ action: readDoc, resource: doc1 })),
-      Authorizer.CurrentPrincipal.provide(alice),
-    );
-    const error = await Effect.runPromise(Effect.provide(program, layer).pipe(Effect.flip));
-    expect(error._tag).toBe("PolicyValidationError");
-    expect(error.message).toContain("Robot");
-  });
-
-  it("without an EntityResolver, pure-context policies still work and hierarchy checks see no parents", async () => {
-    const contextOnlyPermit = Policy.permit({
-      id: "mfa-permit",
-      when: Condition.eq(Condition.attr("context", "mfa"), Condition.lit(true)),
-    });
-    const layer = Authorizer.Authorizer.layer({ policies: [contextOnlyPermit] });
-    const result = await Effect.runPromise(
-      Effect.provide(
-        Effect.gen(function* () {
-          const authorizer = yield* Authorizer.Authorizer;
-          const allowed = yield* authorizer
-            .check({ action: readDoc, resource: doc1, context: { mfa: true } })
-            .pipe(Authorizer.CurrentPrincipal.provide(alice));
-          const denied = yield* authorizer
-            .check({ action: readDoc, resource: doc1, context: { mfa: false } })
-            .pipe(Authorizer.CurrentPrincipal.provide(alice));
-          return { allowed, denied };
-        }),
+  it.effect("CurrentPrincipal.provide supplies the principal for authorize/check", () =>
+    Effect.gen(function* () {
+      const layer = Authorizer.Authorizer.layer({ policies: [Policy.permit({ id: "allow-all" })] });
+      const program = Authorizer.Authorizer.pipe(
+        Effect.flatMap((authorizer) => authorizer.check({ action: readDoc, resource: doc1 })),
+      );
+      const allowed = yield* Effect.provide(
+        program.pipe(Authorizer.CurrentPrincipal.provide(alice)),
         layer,
-      ),
-    );
-    expect(result.allowed).toBe(true);
-    expect(result.denied).toBe(false);
+      );
+      expect(allowed).toBe(true);
+    }),
+  );
 
-    // Hierarchy check with no resolver: no parents are ever seen, so an
-    // `in`-scoped policy on a role never matches even reflexively for
-    // another entity.
-    const rolePolicy = Policy.role("admin");
-    const roleLayer = Authorizer.Authorizer.layer({ policies: [rolePolicy] });
-    const roleProgram = Authorizer.Authorizer.pipe(
-      Effect.flatMap((authorizer) => authorizer.check({ action: readDoc, resource: doc1 })),
-      Authorizer.CurrentPrincipal.provide(alice),
-    );
-    const roleAllowed = await Effect.runPromise(Effect.provide(roleProgram, roleLayer));
-    expect(roleAllowed).toBe(false);
-  });
+  it.effect(
+    "layer construction fails with PolicyValidationError when a policy names an undeclared entity type",
+    () =>
+      Effect.gen(function* () {
+        const model: AuthorizationModel.Model = AuthorizationModel.make({
+          entities: { User: {} },
+          actions: {},
+        });
+        const badPolicy = Policy.permit({ id: "bad", principal: Policy.isType("Robot") });
+        const layer = Authorizer.Authorizer.layer({ policies: [badPolicy], model });
+        const program = Authorizer.Authorizer.pipe(
+          Effect.flatMap((authorizer) => authorizer.check({ action: readDoc, resource: doc1 })),
+          Authorizer.CurrentPrincipal.provide(alice),
+        );
+        const error = yield* Effect.provide(program, layer).pipe(Effect.flip);
+        expect(error._tag).toBe("PolicyValidationError");
+        expect(error.message).toContain("Robot");
+      }),
+  );
+
+  it.effect(
+    "without an EntityResolver, pure-context policies still work and hierarchy checks see no parents",
+    () =>
+      Effect.gen(function* () {
+        const contextOnlyPermit = Policy.permit({
+          id: "mfa-permit",
+          when: Condition.eq(Condition.attr("context", "mfa"), Condition.lit(true)),
+        });
+        const layer = Authorizer.Authorizer.layer({ policies: [contextOnlyPermit] });
+        const result = yield* Effect.provide(
+          Effect.gen(function* () {
+            const authorizer = yield* Authorizer.Authorizer;
+            const allowed = yield* authorizer
+              .check({ action: readDoc, resource: doc1, context: { mfa: true } })
+              .pipe(Authorizer.CurrentPrincipal.provide(alice));
+            const denied = yield* authorizer
+              .check({ action: readDoc, resource: doc1, context: { mfa: false } })
+              .pipe(Authorizer.CurrentPrincipal.provide(alice));
+            return { allowed, denied };
+          }),
+          layer,
+        );
+        expect(result.allowed).toBe(true);
+        expect(result.denied).toBe(false);
+
+        // Hierarchy check with no resolver: no parents are ever seen, so an
+        // `in`-scoped policy on a role never matches even reflexively for
+        // another entity.
+        const rolePolicy = Policy.role("admin");
+        const roleLayer = Authorizer.Authorizer.layer({ policies: [rolePolicy] });
+        const roleProgram = Authorizer.Authorizer.pipe(
+          Effect.flatMap((authorizer) => authorizer.check({ action: readDoc, resource: doc1 })),
+          Authorizer.CurrentPrincipal.provide(alice),
+        );
+        const roleAllowed = yield* Effect.provide(roleProgram, roleLayer);
+        expect(roleAllowed).toBe(false);
+      }),
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -330,53 +358,71 @@ describe("Authorizer + CurrentCredential", () => {
     when: Condition.eq(Condition.attr("context", "credentialClass"), Condition.lit("interactive")),
   });
 
-  it("permits a session-derived (interactive) principal to mint a key", async () => {
-    const layer = Authorizer.Authorizer.layer({ policies: [interactiveOnly] });
-    const program = Authorizer.Authorizer.pipe(
-      Effect.flatMap((authorizer) => authorizer.check({ action: mintKey, resource: keyResource })),
-      Authorizer.CurrentPrincipal.provide(alice),
-      Authorizer.CurrentCredential.provide("interactive"),
-    );
-    expect(await Effect.runPromise(Effect.provide(program, layer))).toBe(true);
-  });
+  it.effect("permits a session-derived (interactive) principal to mint a key", () =>
+    Effect.gen(function* () {
+      const layer = Authorizer.Authorizer.layer({ policies: [interactiveOnly] });
+      const program = Authorizer.Authorizer.pipe(
+        Effect.flatMap((authorizer) =>
+          authorizer.check({ action: mintKey, resource: keyResource }),
+        ),
+        Authorizer.CurrentPrincipal.provide(alice),
+        Authorizer.CurrentCredential.provide("interactive"),
+      );
+      expect(yield* Effect.provide(program, layer)).toBe(true);
+    }),
+  );
 
-  it("denies an API-key-derived (machine) principal from minting another key", async () => {
-    const layer = Authorizer.Authorizer.layer({ policies: [interactiveOnly] });
-    const program = Authorizer.Authorizer.pipe(
-      Effect.flatMap((authorizer) => authorizer.check({ action: mintKey, resource: keyResource })),
-      Authorizer.CurrentPrincipal.provide(alice),
-      Authorizer.CurrentCredential.provide("machine"),
-    );
-    expect(await Effect.runPromise(Effect.provide(program, layer))).toBe(false);
-  });
+  it.effect("denies an API-key-derived (machine) principal from minting another key", () =>
+    Effect.gen(function* () {
+      const layer = Authorizer.Authorizer.layer({ policies: [interactiveOnly] });
+      const program = Authorizer.Authorizer.pipe(
+        Effect.flatMap((authorizer) =>
+          authorizer.check({ action: mintKey, resource: keyResource }),
+        ),
+        Authorizer.CurrentPrincipal.provide(alice),
+        Authorizer.CurrentCredential.provide("machine"),
+      );
+      expect(yield* Effect.provide(program, layer)).toBe(false);
+    }),
+  );
 
-  it("denies a request with no CurrentCredential in context at all (fail-closed default)", async () => {
-    const layer = Authorizer.Authorizer.layer({ policies: [interactiveOnly] });
-    const program = Authorizer.Authorizer.pipe(
-      Effect.flatMap((authorizer) => authorizer.check({ action: mintKey, resource: keyResource })),
-      Authorizer.CurrentPrincipal.provide(alice),
-    );
-    expect(await Effect.runPromise(Effect.provide(program, layer))).toBe(false);
-  });
+  it.effect(
+    "denies a request with no CurrentCredential in context at all (fail-closed default)",
+    () =>
+      Effect.gen(function* () {
+        const layer = Authorizer.Authorizer.layer({ policies: [interactiveOnly] });
+        const program = Authorizer.Authorizer.pipe(
+          Effect.flatMap((authorizer) =>
+            authorizer.check({ action: mintKey, resource: keyResource }),
+          ),
+          Authorizer.CurrentPrincipal.provide(alice),
+        );
+        expect(yield* Effect.provide(program, layer)).toBe(false);
+      }),
+  );
 
-  it("the ambient CurrentCredential overrides a caller-supplied context.credentialClass (not spoofable)", async () => {
-    const layer = Authorizer.Authorizer.layer({ policies: [interactiveOnly] });
-    const program = Authorizer.Authorizer.pipe(
-      Effect.flatMap((authorizer) =>
-        authorizer.check({
-          action: mintKey,
-          resource: keyResource,
-          // A machine caller cannot talk its way into "interactive" by
-          // passing it in `context` directly — `requestFrom` applies the
-          // ambient `CurrentCredential` last.
-          context: { credentialClass: "interactive" },
-        }),
-      ),
-      Authorizer.CurrentPrincipal.provide(alice),
-      Authorizer.CurrentCredential.provide("machine"),
-    );
-    expect(await Effect.runPromise(Effect.provide(program, layer))).toBe(false);
-  });
+  it.effect(
+    "the ambient CurrentCredential overrides a caller-supplied context.credentialClass (not spoofable)",
+    () =>
+      Effect.gen(function* () {
+        const layer = Authorizer.Authorizer.layer({ policies: [interactiveOnly] });
+        const program = Authorizer.Authorizer.pipe(
+          Effect.flatMap((authorizer) =>
+            authorizer.check({
+              action: mintKey,
+              resource: keyResource,
+              // A machine caller cannot talk its way into "interactive" by
+              // passing it in `context` directly — `requestFrom` applies the
+              // ambient `CurrentCredential` last.
+              context: { credentialClass: "interactive" },
+            }),
+          ),
+          Authorizer.CurrentPrincipal.provide(alice),
+          Authorizer.CurrentCredential.provide("machine"),
+        );
+        expect(yield* Effect.provide(program, layer)).toBe(false);
+      }),
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -405,47 +451,57 @@ describe("Authorizer + CurrentAuthentication", () => {
     proof: Option.Option<{ readonly ago: number; readonly methods: ReadonlyArray<string> }>,
     context?: Readonly<Record<string, Entity.AttributeValue>>,
   ) =>
-    Effect.runPromise(
-      Effect.gen(function* () {
-        const now = yield* Clock.currentTimeMillis;
-        const authorizer = yield* Authorizer.Authorizer;
-        return yield* authorizer
-          .check({ action: exportDoc, resource: doc, ...(context !== undefined && { context }) })
-          .pipe(
-            Authorizer.provideAuthentication(
-              Option.map(proof, ({ ago, methods }) => ({ at: now - ago, methods })),
-            ),
-          );
-      }).pipe(Authorizer.CurrentPrincipal.provide(alice), Effect.provide(layer)),
-    );
+    Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis;
+      const authorizer = yield* Authorizer.Authorizer;
+      return yield* authorizer
+        .check({ action: exportDoc, resource: doc, ...(context !== undefined && { context }) })
+        .pipe(
+          Authorizer.provideAuthentication(
+            Option.map(proof, ({ ago, methods }) => ({ at: now - ago, methods })),
+          ),
+        );
+    }).pipe(Authorizer.CurrentPrincipal.provide(alice), Effect.provide(layer));
 
-  it("permits a passkey proof within the window", async () => {
-    expect(await decide(Option.some({ ago: 60_000, methods: ["passkey"] }))).toBe(true);
-  });
+  it.effect("permits a passkey proof within the window", () =>
+    Effect.gen(function* () {
+      expect(yield* decide(Option.some({ ago: 60_000, methods: ["passkey"] }))).toBe(true);
+    }),
+  );
 
-  it("denies a proof by another method", async () => {
-    expect(await decide(Option.some({ ago: 60_000, methods: ["password", "totp"] }))).toBe(false);
-  });
+  it.effect("denies a proof by another method", () =>
+    Effect.gen(function* () {
+      expect(yield* decide(Option.some({ ago: 60_000, methods: ["password", "totp"] }))).toBe(
+        false,
+      );
+    }),
+  );
 
-  it("denies a passkey proof older than the window", async () => {
-    expect(await decide(Option.some({ ago: 60 * 60 * 1000, methods: ["passkey"] }))).toBe(false);
-  });
+  it.effect("denies a passkey proof older than the window", () =>
+    Effect.gen(function* () {
+      expect(yield* decide(Option.some({ ago: 60 * 60 * 1000, methods: ["passkey"] }))).toBe(false);
+    }),
+  );
 
-  it("denies when no proof is known (machine, impersonation, no session)", async () => {
-    expect(await decide(Option.none())).toBe(false);
-  });
+  it.effect("denies when no proof is known (machine, impersonation, no session)", () =>
+    Effect.gen(function* () {
+      expect(yield* decide(Option.none())).toBe(false);
+    }),
+  );
 
-  it("a call site cannot supply the proof itself", async () => {
-    const spoofed = { authenticationMethods: ["passkey"], authenticationAge: 0 };
-    expect(await decide(Option.none(), spoofed)).toBe(false);
-    expect(await decide(Option.some({ ago: 60 * 60 * 1000, methods: ["password"] }), spoofed)).toBe(
-      false,
-    );
-  });
+  it.effect("a call site cannot supply the proof itself", () =>
+    Effect.gen(function* () {
+      const spoofed = { authenticationMethods: ["passkey"], authenticationAge: 0 };
+      expect(yield* decide(Option.none(), spoofed)).toBe(false);
+      expect(
+        yield* decide(Option.some({ ago: 60 * 60 * 1000, methods: ["password"] }), spoofed),
+      ).toBe(false);
+    }),
+  );
 
-  it("puts the proof in the request context", async () => {
-    const { at, request } = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("puts the proof in the request context", () =>
+    Effect.gen(function* () {
+      const { at, request } = yield* Effect.gen(function* () {
         const provedAt = (yield* Clock.currentTimeMillis) - 1_000;
         const built = yield* Authorizer.requestForCurrent({
           action: exportDoc,
@@ -456,12 +512,12 @@ describe("Authorizer + CurrentAuthentication", () => {
           ),
         );
         return { at: provedAt, request: built };
-      }).pipe(Authorizer.CurrentPrincipal.provide(alice)),
-    );
-    expect(request.context["authenticationMethods"]).toEqual(["passkey", "totp"]);
-    expect(request.context["authenticatedAt"]).toBe(at);
-    expect(request.context["authenticationAge"]).toBeGreaterThanOrEqual(1_000);
-  });
+      }).pipe(Authorizer.CurrentPrincipal.provide(alice));
+      expect(request.context["authenticationMethods"]).toEqual(["passkey", "totp"]);
+      expect(request.context["authenticatedAt"]).toBe(at);
+      expect(request.context["authenticationAge"]).toBeGreaterThanOrEqual(1_000);
+    }),
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -500,13 +556,13 @@ describe("Authorizer + PolicyStore", () => {
     };
   };
 
-  it("stored policies and template links join every decision", async () => {
-    const { seed, layer: storeLayer } = makeStoreLayer();
-    const authorizerLayer = Authorizer.Authorizer.layer({ policies: [] }).pipe(
-      Layer.provideMerge(storeLayer),
-    );
-    const result = await Effect.runPromise(
-      Effect.provide(
+  it.effect("stored policies and template links join every decision", () =>
+    Effect.gen(function* () {
+      const { seed, layer: storeLayer } = makeStoreLayer();
+      const authorizerLayer = Authorizer.Authorizer.layer({ policies: [] }).pipe(
+        Layer.provideMerge(storeLayer),
+      );
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           yield* seed;
           const authorizer = yield* Authorizer.Authorizer;
@@ -520,19 +576,19 @@ describe("Authorizer + PolicyStore", () => {
           return { bobAllowed, aliceAllowed };
         }),
         authorizerLayer,
-      ),
-    );
-    expect(result.bobAllowed).toBe(true);
-    expect(result.aliceAllowed).toBe(false);
-  });
+      );
+      expect(result.bobAllowed).toBe(true);
+      expect(result.aliceAllowed).toBe(false);
+    }),
+  );
 
-  it("stored forbid overrides a static permit; edits apply immediately", async () => {
-    const { store, seed, layer: storeLayer } = makeStoreLayer();
-    const authorizerLayer = Authorizer.Authorizer.layer({
-      policies: [Policy.permit({ id: "allow-all" })],
-    }).pipe(Layer.provideMerge(storeLayer));
-    const result = await Effect.runPromise(
-      Effect.provide(
+  it.effect("stored forbid overrides a static permit; edits apply immediately", () =>
+    Effect.gen(function* () {
+      const { store, seed, layer: storeLayer } = makeStoreLayer();
+      const authorizerLayer = Authorizer.Authorizer.layer({
+        policies: [Policy.permit({ id: "allow-all" })],
+      }).pipe(Layer.provideMerge(storeLayer));
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           yield* seed;
           const authorizer = yield* Authorizer.Authorizer;
@@ -545,20 +601,20 @@ describe("Authorizer + PolicyStore", () => {
           return { denied, allowedAfterDelete };
         }),
         authorizerLayer,
-      ),
-    );
-    expect(result.denied).toBe(false);
-    expect(result.allowedAfterDelete).toBe(true);
-  });
+      );
+      expect(result.denied).toBe(false);
+      expect(result.allowedAfterDelete).toBe(true);
+    }),
+  );
 
-  it("useStore: false ignores the store in context", async () => {
-    const { seed, layer: storeLayer } = makeStoreLayer();
-    const authorizerLayer = Authorizer.Authorizer.layer({ policies: [], useStore: false }).pipe(
-      Layer.provideMerge(storeLayer),
-    );
-    expect(
-      await Effect.runPromise(
-        Effect.provide(
+  it.effect("useStore: false ignores the store in context", () =>
+    Effect.gen(function* () {
+      const { seed, layer: storeLayer } = makeStoreLayer();
+      const authorizerLayer = Authorizer.Authorizer.layer({ policies: [], useStore: false }).pipe(
+        Layer.provideMerge(storeLayer),
+      );
+      expect(
+        yield* Effect.provide(
           Effect.gen(function* () {
             yield* seed;
             const authorizer = yield* Authorizer.Authorizer;
@@ -568,7 +624,7 @@ describe("Authorizer + PolicyStore", () => {
           }),
           authorizerLayer,
         ),
-      ),
-    ).toBe(false);
-  });
+      ).toBe(false);
+    }),
+  );
 });

@@ -1,4 +1,5 @@
-import { assert, describe, expect, it } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -195,26 +196,26 @@ describe("ConfusablesPlugin", () => {
     expect(error.reason).toBe("mixed-script");
   });
 
-  it("refuses a confusable email-and-password sign-up before anything is written", async () => {
-    const { layer } = servicesWith(ConfusablesPlugin());
-    const outcome = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("refuses a confusable email-and-password sign-up before anything is written", () =>
+    Effect.gen(function* () {
+      const { layer } = servicesWith(ConfusablesPlugin());
+      const outcome = yield* Effect.gen(function* () {
         const service = yield* EmailPasswordService;
         const refused = yield* Effect.exit(service.signUp({ email: SPOOF, password: PASSWORD }));
         const held = yield* lookupIdentifier(yield* IdentifierStore, "email", SPOOF);
         const ok = yield* service.signUp({ email: "paypal@example.com", password: PASSWORD });
         return { refused, held, ok };
-      }).pipe(Effect.provide(layer)),
-    );
-    expect(isConfusableRefusal(outcome.refused)).toBe(true);
-    expect(Option.isNone(outcome.held)).toBe(true);
-    expect(outcome.ok.user.id).toBeTypeOf("string");
-  });
+      }).pipe(Effect.provide(layer));
+      expect(isConfusableRefusal(outcome.refused)).toBe(true);
+      expect(Option.isNone(outcome.held)).toBe(true);
+      expect(outcome.ok.user.id).toBeTypeOf("string");
+    }),
+  );
 
-  it("refuses a magic-link sign-up with a confusable address", async () => {
-    const { layer, sent } = servicesWith(ConfusablesPlugin());
-    const exit = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("refuses a magic-link sign-up with a confusable address", () =>
+    Effect.gen(function* () {
+      const { layer, sent } = servicesWith(ConfusablesPlugin());
+      const exit = yield* Effect.gen(function* () {
         const service = yield* MagicLinkService;
         yield* service.send(SPOOF);
         const link = sent.links.at(-1);
@@ -224,15 +225,15 @@ describe("ConfusablesPlugin", () => {
           true,
         );
         return verified;
-      }).pipe(Effect.provide(layer)),
-    );
-    expect(isConfusableRefusal(exit)).toBe(true);
-  });
+      }).pipe(Effect.provide(layer));
+      expect(isConfusableRefusal(exit)).toBe(true);
+    }),
+  );
 
-  it("refuses an email OTP sign-up with a confusable address", async () => {
-    const { layer, sent } = servicesWith(ConfusablesPlugin());
-    const exit = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("refuses an email OTP sign-up with a confusable address", () =>
+    Effect.gen(function* () {
+      const { layer, sent } = servicesWith(ConfusablesPlugin());
+      const exit = yield* Effect.gen(function* () {
         const service = yield* EmailOtpService;
         yield* service.send(SPOOF, "sign-in");
         const code = sent.codes.at(-1);
@@ -242,15 +243,15 @@ describe("ConfusablesPlugin", () => {
           true,
         );
         return signedIn;
-      }).pipe(Effect.provide(layer)),
-    );
-    expect(isConfusableRefusal(exit)).toBe(true);
-  });
+      }).pipe(Effect.provide(layer));
+      expect(isConfusableRefusal(exit)).toBe(true);
+    }),
+  );
 
-  it("refuses a confusable new address after telling the current one", async () => {
-    const { layer, sent } = servicesWith(ConfusablesPlugin());
-    const exit = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("refuses a confusable new address after telling the current one", () =>
+    Effect.gen(function* () {
+      const { layer, sent } = servicesWith(ConfusablesPlugin());
+      const exit = yield* Effect.gen(function* () {
         const { user } = yield* (yield* EmailPasswordService).signUp({
           email: "ada@example.com",
           password: PASSWORD,
@@ -260,17 +261,17 @@ describe("ConfusablesPlugin", () => {
             currentPassword: PASSWORD,
           }),
         );
-      }).pipe(Effect.provide(layer)),
-    );
-    expect(isConfusableRefusal(exit)).toBe(true);
-    expect(sent.notices).toEqual([normalizeEmail(SPOOF)]);
-    expect(sent.changes).toEqual([]);
-  });
+      }).pipe(Effect.provide(layer));
+      expect(isConfusableRefusal(exit)).toBe(true);
+      expect(sent.notices).toEqual([normalizeEmail(SPOOF)]);
+      expect(sent.changes).toEqual([]);
+    }),
+  );
 
-  it("guards only the configured flows", async () => {
-    const { layer, sent } = servicesWith(ConfusablesPlugin({ flows: ["email-change"] }));
-    await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("guards only the configured flows", () =>
+    Effect.gen(function* () {
+      const { layer, sent } = servicesWith(ConfusablesPlugin({ flows: ["email-change"] }));
+      yield* Effect.gen(function* () {
         const service = yield* EmailPasswordService;
         yield* service.signUp({ email: SPOOF, password: PASSWORD });
         const { user } = yield* service.signUp({ email: "ada@example.com", password: PASSWORD });
@@ -284,22 +285,22 @@ describe("ConfusablesPlugin", () => {
           ),
         );
         expect(isConfusableRefusal(refused)).toBe(true);
-      }).pipe(Effect.provide(layer)),
-    );
-    expect(sent.changes).toEqual([]);
-  });
+      }).pipe(Effect.provide(layer));
+      expect(sent.changes).toEqual([]);
+    }),
+  );
 
-  it("hands each flow the normalized address, and the user changing theirs", async () => {
-    const seen: Array<ClaimEmailArgs> = [];
-    const spy = composePlugins([
-      makePlugin({
-        beforeClaimEmail: (args: ClaimEmailArgs) =>
-          Effect.sync(() => void seen.push(args)).pipe(Effect.as(args)),
-      }),
-    ]);
-    const { layer } = servicesWith(spy);
-    const userId = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("hands each flow the normalized address, and the user changing theirs", () =>
+    Effect.gen(function* () {
+      const seen: Array<ClaimEmailArgs> = [];
+      const spy = composePlugins([
+        makePlugin({
+          beforeClaimEmail: (args: ClaimEmailArgs) =>
+            Effect.sync(() => void seen.push(args)).pipe(Effect.as(args)),
+        }),
+      ]);
+      const { layer } = servicesWith(spy);
+      const userId = yield* Effect.gen(function* () {
         const { user } = yield* (yield* EmailPasswordService).signUp({
           email: " Ada@Exämple.com ",
           password: PASSWORD,
@@ -308,11 +309,11 @@ describe("ConfusablesPlugin", () => {
           currentPassword: PASSWORD,
         });
         return user.id;
-      }).pipe(Effect.provide(layer)),
-    );
-    expect(seen).toEqual([
-      { email: "ada@xn--exmple-cua.com", flow: "sign-up" },
-      { email: "ada@example.org", flow: "email-change", userId },
-    ]);
-  });
+      }).pipe(Effect.provide(layer));
+      expect(seen).toEqual([
+        { email: "ada@xn--exmple-cua.com", flow: "sign-up" },
+        { email: "ada@example.org", flow: "email-change", userId },
+      ]);
+    }),
+  );
 });

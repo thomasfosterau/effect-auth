@@ -6,7 +6,8 @@ import * as MutableHashMap from "effect/MutableHashMap";
 import * as Option from "effect/Option";
 import * as R from "effect/Record";
 import * as Redacted from "effect/Redacted";
-import { assert, beforeAll, describe, expect, it } from "vite-plus/test";
+import { assert, beforeAll, describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as PlatformCrypto from "../PlatformCrypto.ts";
 import { enrolledGate } from "../testing/SecondFactor.ts";
 import {
@@ -117,40 +118,58 @@ const statusOf = async (attempt: Promise<unknown>) => {
 };
 
 describe("POST /sessions with a client certificate", () => {
-  it("signs the card's holder in with a session cookie", async () => {
-    const server = makeServerFixture(smartcards());
-    const client = browserBehindProxy(server, withCard());
-    const user = await signUpVerified(server, client);
-    const result = await client.signInClientCertificate();
-    expect(result.user?.id).toBe(user.id);
-    const session = await client.getSession();
-    expect(Option.map(session, (current) => current.user.id)).toStrictEqual(Option.some(user.id));
-  });
+  it.effect("signs the card's holder in with a session cookie", () =>
+    Effect.gen(function* () {
+      const server = makeServerFixture(smartcards());
+      const client = browserBehindProxy(server, withCard());
+      const user = yield* Effect.promise(() => signUpVerified(server, client));
+      const result = yield* Effect.promise(() => client.signInClientCertificate());
+      expect(result.user?.id).toBe(user.id);
+      const session = yield* Effect.promise(() => client.getSession());
+      expect(Option.map(session, (current) => current.user.id)).toStrictEqual(Option.some(user.id));
+    }),
+  );
 
-  it("answers 202 with a challenge, and no session, when a second factor is due", async () => {
-    const server = makeServerFixture({ ...smartcards(), layer: enrolledGate([]) });
-    const client = browserBehindProxy(server, withCard());
-    await signUpVerified(server, client);
-    const result = await client.signInClientCertificate();
-    expect(result.secondFactor).toBeDefined();
-    expect(Option.isNone(await client.getSession())).toBe(true);
-  });
+  it.effect("answers 202 with a challenge, and no session, when a second factor is due", () =>
+    Effect.gen(function* () {
+      const server = makeServerFixture({ ...smartcards(), layer: enrolledGate([]) });
+      const client = browserBehindProxy(server, withCard());
+      yield* Effect.promise(() => signUpVerified(server, client));
+      const result = yield* Effect.promise(() => client.signInClientCertificate());
+      expect(result.secondFactor).toBeDefined();
+      expect(Option.isNone(yield* Effect.promise(() => client.getSession()))).toBe(true);
+    }),
+  );
 
-  it("answers 401 alike for no certificate, a wrong proxy secret and an unbound card", async () => {
-    const server = makeServerFixture(smartcards());
-    expect(await statusOf(browserBehindProxy(server, {}).signInClientCertificate())).toBe(401);
-    expect(
-      await statusOf(browserBehindProxy(server, withCard("wrong")).signInClientCertificate()),
-    ).toBe(401);
-    expect(await statusOf(browserBehindProxy(server, withCard()).signInClientCertificate())).toBe(
-      401,
-    );
-  });
+  it.effect("answers 401 alike for no certificate, a wrong proxy secret and an unbound card", () =>
+    Effect.gen(function* () {
+      const server = makeServerFixture(smartcards());
+      expect(
+        yield* Effect.promise(() =>
+          statusOf(browserBehindProxy(server, {}).signInClientCertificate()),
+        ),
+      ).toBe(401);
+      expect(
+        yield* Effect.promise(() =>
+          statusOf(browserBehindProxy(server, withCard("wrong")).signInClientCertificate()),
+        ),
+      ).toBe(401);
+      expect(
+        yield* Effect.promise(() =>
+          statusOf(browserBehindProxy(server, withCard()).signInClientCertificate()),
+        ),
+      ).toBe(401);
+    }),
+  );
 
-  it("answers 404 when smartcard sign-in is not mounted", async () => {
-    const server = makeServerFixture();
-    expect(await statusOf(browserBehindProxy(server, withCard()).signInClientCertificate())).toBe(
-      404,
-    );
-  });
+  it.effect("answers 404 when smartcard sign-in is not mounted", () =>
+    Effect.gen(function* () {
+      const server = makeServerFixture();
+      expect(
+        yield* Effect.promise(() =>
+          statusOf(browserBehindProxy(server, withCard()).signInClientCertificate()),
+        ),
+      ).toBe(404);
+    }),
+  );
 });

@@ -27,7 +27,8 @@ import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
+import { afterAll, beforeAll, beforeEach, describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Auth from "@thomasfosterau/effect-auth";
 import { databaseLayer, effectDatabaseLayer, type EffectDrizzleDatabase } from "./Database.ts";
 import { layer as storesLayer } from "./Layers.ts";
@@ -111,15 +112,15 @@ describe("databaseLayer doors", () => {
     expect(P.isFunction(doorAccepts)).toBe(true);
   });
 
-  it("binds a drizzle Effect driver, with no Promise boundary", async () => {
-    /**
-     * Every query the stores issue on this handle is a drizzle `Effect`; if the
-     * seam still insisted on a `Promise`, `run` would reject the value rather
-     * than run it, and none of the assertions below would be reachable.
-     */
+  it.effect("binds a drizzle Effect driver, with no Promise boundary", () =>
+    Effect.gen(function* () {
+      /**
+       * Every query the stores issue on this handle is a drizzle `Effect`; if the
+       * seam still insisted on a `Promise`, `run` would reject the value rather
+       * than run it, and none of the assertions below would be reachable.
+       */
 
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
+      const result = yield* Effect.gen(function* () {
         const db = yield* EffectPglite.make();
 
         return yield* Effect.gen(function* () {
@@ -138,13 +139,13 @@ describe("databaseLayer doors", () => {
             PgliteClient.layer({ liveClient: primary }),
           ),
         ),
-      ),
-    );
+      );
 
-    expect(result.created.id).toBe("effect-driver");
-    expect(result.read).toEqual(Option.some(makeSession("effect-driver", "user-1")));
-    expect(Option.isNone(result.afterDelete)).toBe(true);
-  });
+      expect(result.created.id).toBe("effect-driver");
+      expect(result.read).toEqual(Option.some(makeSession("effect-driver", "user-1")));
+      expect(Option.isNone(result.afterDelete)).toBe(true);
+    }),
+  );
 });
 
 const seed = async (db: PgliteDatabase, userId: string): Promise<void> => {
@@ -183,69 +184,69 @@ describe("overlapping requests", () => {
     await Promise.all([first, second].map(truncateTables));
   });
 
-  it("resolves an Effect-supplied handle per query, so overlapping requests stay on their own connection", async () => {
-    // Three databases: one per "request", plus the default the reference falls
-    // back to. The default holds no rows at all, so a handle that leaked out of
-    // its request would read `null` and fail the assertions loudly.
-    const fallbackDb = drizzle({ client: primary });
-    const firstDb = drizzle({ client: first });
-    const secondDb = drizzle({ client: second });
-
-    const RequestDatabase: Context.Reference<PgliteDatabase> = Context.Reference<PgliteDatabase>(
-      "test/RequestDatabase",
-      {
-        defaultValue: () => fallbackDb,
-      },
-    );
-
-    // One store layer, built once, shared by both requests: the handle is not
-    // in it.
-    const stores = storesLayer(tables).pipe(Layer.provide(databaseLayer(RequestDatabase)));
-    await seed(firstDb, "first-request");
-    await seed(secondDb, "second-request");
-
-    const request = (
-      db: PgliteDatabase,
-      arrived: Latch.Latch,
-      other: Latch.Latch,
-    ): Effect.Effect<
-      ReadonlyArray<Option.Option<Auth.Types.Session>>,
-      Auth.Errors.AuthError,
-      StoreServices
-    > =>
+  it.effect(
+    "resolves an Effect-supplied handle per query, so overlapping requests stay on their own connection",
+    () =>
       Effect.gen(function* () {
-        const sessions = yield* Auth.SessionStore.SessionStore;
-        const before = yield* sessions.get("shared");
-        yield* Latch.open(arrived);
-        yield* other.await;
-        const after = yield* sessions.get("shared");
-        return [before, after];
-      }).pipe(Effect.provide(Context.make(RequestDatabase, db)));
+        // Three databases: one per "request", plus the default the reference falls
+        // back to. The default holds no rows at all, so a handle that leaked out of
+        // its request would read `null` and fail the assertions loudly.
+        const fallbackDb = drizzle({ client: primary });
+        const firstDb = drizzle({ client: first });
+        const secondDb = drizzle({ client: second });
 
-    const [firstReads, secondReads] = await Effect.runPromise(
-      Effect.gen(function* () {
-        // Each request reads, waits for the other to have read too, then reads
-        // again — so the two are provably in flight at the same time.
-        const firstHasRead = yield* Latch.make(false);
-        const secondHasRead = yield* Latch.make(false);
+        const RequestDatabase: Context.Reference<PgliteDatabase> =
+          Context.Reference<PgliteDatabase>("test/RequestDatabase", {
+            defaultValue: () => fallbackDb,
+          });
 
-        return yield* Effect.all(
-          [
-            request(firstDb, firstHasRead, secondHasRead),
-            request(secondDb, secondHasRead, firstHasRead),
-          ],
-          { concurrency: "unbounded" },
-        );
-      }).pipe(Effect.provide(stores)),
-    );
+        // One store layer, built once, shared by both requests: the handle is not
+        // in it.
+        const stores = storesLayer(tables).pipe(Layer.provide(databaseLayer(RequestDatabase)));
+        yield* Effect.promise(() => seed(firstDb, "first-request"));
+        yield* Effect.promise(() => seed(secondDb, "second-request"));
 
-    expect(firstReads.map((session) => Option.getOrUndefined(session)?.userId)).toEqual([
-      "first-request",
-      "first-request",
-    ]);
-    expect(secondReads.map((session) => Option.getOrUndefined(session)?.userId)).toEqual([
-      "second-request",
-      "second-request",
-    ]);
-  });
+        const request = (
+          db: PgliteDatabase,
+          arrived: Latch.Latch,
+          other: Latch.Latch,
+        ): Effect.Effect<
+          ReadonlyArray<Option.Option<Auth.Types.Session>>,
+          Auth.Errors.AuthError,
+          StoreServices
+        > =>
+          Effect.gen(function* () {
+            const sessions = yield* Auth.SessionStore.SessionStore;
+            const before = yield* sessions.get("shared");
+            yield* Latch.open(arrived);
+            yield* other.await;
+            const after = yield* sessions.get("shared");
+            return [before, after];
+          }).pipe(Effect.provide(Context.make(RequestDatabase, db)));
+
+        const [firstReads, secondReads] = yield* Effect.gen(function* () {
+          // Each request reads, waits for the other to have read too, then reads
+          // again — so the two are provably in flight at the same time.
+          const firstHasRead = yield* Latch.make(false);
+          const secondHasRead = yield* Latch.make(false);
+
+          return yield* Effect.all(
+            [
+              request(firstDb, firstHasRead, secondHasRead),
+              request(secondDb, secondHasRead, firstHasRead),
+            ],
+            { concurrency: "unbounded" },
+          );
+        }).pipe(Effect.provide(stores));
+
+        expect(firstReads.map((session) => Option.getOrUndefined(session)?.userId)).toEqual([
+          "first-request",
+          "first-request",
+        ]);
+        expect(secondReads.map((session) => Option.getOrUndefined(session)?.userId)).toEqual([
+          "second-request",
+          "second-request",
+        ]);
+      }),
+  );
 });

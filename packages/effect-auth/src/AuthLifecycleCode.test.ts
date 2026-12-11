@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -69,37 +70,39 @@ const isVerified = (email: string) =>
   });
 
 describe('AuthLifecycleService with verification: "code"', () => {
-  it("sends a code at sign-up, and the code proves the address and signs its holder in", async () => {
-    const { services, sent, lastCode } = codeVerification();
-    const outcome = await Effect.runPromise(
+  it.effect(
+    "sends a code at sign-up, and the code proves the address and signs its holder in",
+    () =>
       Effect.gen(function* () {
-        const signedUp = yield* signUp("ada@example.com");
-        const code = lastCode("ada@example.com") ?? "";
-        const verified = yield* verifyEmailCode({ email: "ada@example.com", code });
-        const passwords = yield* EmailPasswordStore;
-        return {
-          signedUp,
-          verified,
-          stillHasPassword: Option.isSome(yield* passwords.getPasswordHash(signedUp.user.id)),
-          isVerified: yield* isVerified("ada@example.com"),
-        };
-      }).pipe(Effect.provide(services)),
-    );
-    expect(outcome.signedUp.needsEmailVerification).toBe(true);
-    expect(outcome.signedUp.session).toBeUndefined();
-    expect(sent).toHaveLength(1);
-    expect(sent[0]?.code).toMatch(/^\d{8}$/);
-    expect(outcome.verified.user.id).toBe(outcome.signedUp.user.id);
-    expect(outcome.verified.session).toBeDefined();
-    expect(outcome.isVerified).toBe(true);
-    // The first proof clears whatever password the sign-up chose.
-    expect(outcome.stillHasPassword).toBe(false);
-  });
+        const { services, sent, lastCode } = codeVerification();
+        const outcome = yield* Effect.gen(function* () {
+          const signedUp = yield* signUp("ada@example.com");
+          const code = lastCode("ada@example.com") ?? "";
+          const verified = yield* verifyEmailCode({ email: "ada@example.com", code });
+          const passwords = yield* EmailPasswordStore;
+          return {
+            signedUp,
+            verified,
+            stillHasPassword: Option.isSome(yield* passwords.getPasswordHash(signedUp.user.id)),
+            isVerified: yield* isVerified("ada@example.com"),
+          };
+        }).pipe(Effect.provide(services));
+        expect(outcome.signedUp.needsEmailVerification).toBe(true);
+        expect(outcome.signedUp.session).toBeUndefined();
+        expect(sent).toHaveLength(1);
+        expect(sent[0]?.code).toMatch(/^\d{8}$/);
+        expect(outcome.verified.user.id).toBe(outcome.signedUp.user.id);
+        expect(outcome.verified.session).toBeDefined();
+        expect(outcome.isVerified).toBe(true);
+        // The first proof clears whatever password the sign-up chose.
+        expect(outcome.stillHasPassword).toBe(false);
+      }),
+  );
 
-  it("refuses a wrong code and a spent one alike", async () => {
-    const { services, lastCode } = codeVerification();
-    const [wrong, spent] = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("refuses a wrong code and a spent one alike", () =>
+    Effect.gen(function* () {
+      const { services, lastCode } = codeVerification();
+      const [wrong, spent] = yield* Effect.gen(function* () {
         yield* signUp("ada@example.com");
         const code = lastCode("ada@example.com") ?? "";
         const wrongCode = code === "000000" ? "111111" : "000000";
@@ -108,63 +111,67 @@ describe('AuthLifecycleService with verification: "code"', () => {
         );
         yield* verifyEmailCode({ email: "ada@example.com", code });
         return [refused, yield* Effect.flip(verifyEmailCode({ email: "ada@example.com", code }))];
-      }).pipe(Effect.provide(services)),
-    );
-    expect(wrong._tag).toBe("EmailVerificationError");
-    expect(spent._tag).toBe("EmailVerificationError");
-  });
+      }).pipe(Effect.provide(services));
+      expect(wrong._tag).toBe("EmailVerificationError");
+      expect(spent._tag).toBe("EmailVerificationError");
+    }),
+  );
 
-  it("refuses a code entered in another user's session, unspent, so its holder can still use it", async () => {
-    const { services, lastCode } = codeVerification();
-    const outcome = await Effect.runPromise(
+  it.effect(
+    "refuses a code entered in another user's session, unspent, so its holder can still use it",
+    () =>
       Effect.gen(function* () {
-        const ada = yield* signUp("ada@example.com");
-        const eve = yield* signUp("eve@example.com");
-        const code = lastCode("ada@example.com") ?? "";
-        const refused = yield* Effect.flip(
-          verifyEmailCode({ email: "ada@example.com", code, requesterId: eve.user.id }),
-        );
-        const afterRefusal = yield* isVerified("ada@example.com");
-        const verified = yield* verifyEmailCode({
-          email: "ada@example.com",
-          code,
-          requesterId: ada.user.id,
+        const { services, lastCode } = codeVerification();
+        const outcome = yield* Effect.gen(function* () {
+          const ada = yield* signUp("ada@example.com");
+          const eve = yield* signUp("eve@example.com");
+          const code = lastCode("ada@example.com") ?? "";
+          const refused = yield* Effect.flip(
+            verifyEmailCode({ email: "ada@example.com", code, requesterId: eve.user.id }),
+          );
+          const afterRefusal = yield* isVerified("ada@example.com");
+          const verified = yield* verifyEmailCode({
+            email: "ada@example.com",
+            code,
+            requesterId: ada.user.id,
+          });
+          return { refused, afterRefusal, verified, ada };
+        }).pipe(Effect.provide(services));
+        expect(outcome.refused).toMatchObject({
+          _tag: "EmailVerificationError",
+          message: "Invalid or expired verification code",
         });
-        return { refused, afterRefusal, verified, ada };
-      }).pipe(Effect.provide(services)),
-    );
-    expect(outcome.refused).toMatchObject({
-      _tag: "EmailVerificationError",
-      message: "Invalid or expired verification code",
-    });
-    expect(outcome.afterRefusal).toBe(false);
-    expect(outcome.verified.user.id).toBe(outcome.ada.user.id);
-  });
+        expect(outcome.afterRefusal).toBe(false);
+        expect(outcome.verified.user.id).toBe(outcome.ada.user.id);
+      }),
+  );
 
-  it("dies at build without EmailOtpService", async () => {
-    const exit = await Effect.runPromiseExit(
-      Effect.gen(function* () {
-        yield* AuthLifecycle.AuthLifecycleService;
-      }).pipe(
-        Effect.provide(
-          AuthLifecycle.AuthLifecycleService.layer({ verification: "code" }).pipe(
-            Layer.provideMerge(UserService.layer()),
-            Layer.provideMerge(EmailPasswordService.layer()),
-            Layer.provideMerge(SessionService.layer(Testing.defaultSessionConfig)),
-            Layer.provideMerge(
-              Layer.mergeAll(
-                Testing.memoryStores,
-                Hooks.Default,
-                PasswordHasher.layer({ iterations: 1 }),
+  it.effect("dies at build without EmailOtpService", () =>
+    Effect.gen(function* () {
+      const exit = yield* Effect.exit(
+        Effect.gen(function* () {
+          yield* AuthLifecycle.AuthLifecycleService;
+        }).pipe(
+          Effect.provide(
+            AuthLifecycle.AuthLifecycleService.layer({ verification: "code" }).pipe(
+              Layer.provideMerge(UserService.layer()),
+              Layer.provideMerge(EmailPasswordService.layer()),
+              Layer.provideMerge(SessionService.layer(Testing.defaultSessionConfig)),
+              Layer.provideMerge(
+                Layer.mergeAll(
+                  Testing.memoryStores,
+                  Hooks.Default,
+                  PasswordHasher.layer({ iterations: 1 }),
+                ),
               ),
             ),
           ),
         ),
-      ),
-    );
-    expect(Exit.isFailure(exit)).toBe(true);
-    assertDefect(exit, "AuthLifecycleConfigError");
-  });
+      );
+      expect(Exit.isFailure(exit)).toBe(true);
+      assertDefect(exit, "AuthLifecycleConfigError");
+    }),
+  );
 });
 
 const assertDefect = (exit: Exit.Exit<unknown, unknown>, tag: string) => {

@@ -16,7 +16,8 @@
  * keeps the fixtures to `node:crypto` with no certificate-authoring dependency,
  * and exercises exactly the code path a real certificate would.
  */
-import { describe, it, expect } from "vite-plus/test";
+import { describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { generateKeyPairSync } from "node:crypto";
@@ -136,7 +137,7 @@ const input = (xml: string, overrides: Partial<SamlVerifyInput> = {}): SamlVerif
   ...overrides,
 });
 
-const run = <A>(effect: Effect.Effect<A, SamlError>): Promise<A> => Effect.runPromise(effect);
+const run = <A>(effect: Effect.Effect<A, SamlError>) => effect;
 const flip = (xml: string, overrides: Partial<SamlVerifyInput> = {}): Promise<SamlError> =>
   Effect.runPromise(Effect.flip(verifier.verify(input(xml, overrides))));
 
@@ -153,176 +154,226 @@ const withEmailValues = (...values: ReadonlyArray<string>): string =>
   );
 
 describe("SamlVerifier.verify — happy path", () => {
-  it("accepts a SAMLResponse whose base64 the IdP line-wrapped", async () => {
-    const wrapped = encode(validResponse()).replace(/(.{76})/gu, "$1\r\n");
-    const assertion = await run(verifier.verify({ ...input(""), samlResponse: wrapped }));
-    expect(assertion.nameId).toBe("worker@acme.test");
-  });
+  it.effect("accepts a SAMLResponse whose base64 the IdP line-wrapped", () =>
+    Effect.gen(function* () {
+      const wrapped = encode(validResponse()).replace(/(.{76})/gu, "$1\r\n");
+      const assertion = yield* run(verifier.verify({ ...input(""), samlResponse: wrapped }));
+      expect(assertion.nameId).toBe("worker@acme.test");
+    }),
+  );
 
-  it("accepts a correctly signed assertion and returns only signed data", async () => {
-    const assertion = await run(verifier.verify(input(validResponse())));
+  it.effect("accepts a correctly signed assertion and returns only signed data", () =>
+    Effect.gen(function* () {
+      const assertion = yield* run(verifier.verify(input(validResponse())));
 
-    expect(assertion.issuer).toBe(IDP);
-    expect(assertion.nameId).toBe("worker@acme.test");
-    expect(assertion.nameIdFormat).toContain("emailAddress");
-    expect(assertion.email).toBe("worker@acme.test");
-    expect(assertion.displayName).toBe("Worker Bee");
-    expect(assertion.attributes["groups"]).toEqual(["eng", "oncall"]);
-    expect(assertion.sessionIndex).toBe("_session0001");
-    expect(assertion.inResponseTo).toBe(REQUEST_ID);
-    expect(assertion.id).toBe("_assertion0000000000000000000001");
-    expect(assertion.notOnOrAfter).toBeGreaterThan(DateTime.toEpochMillis(DateTime.nowUnsafe()));
-  });
+      expect(assertion.issuer).toBe(IDP);
+      expect(assertion.nameId).toBe("worker@acme.test");
+      expect(assertion.nameIdFormat).toContain("emailAddress");
+      expect(assertion.email).toBe("worker@acme.test");
+      expect(assertion.displayName).toBe("Worker Bee");
+      expect(assertion.attributes["groups"]).toEqual(["eng", "oncall"]);
+      expect(assertion.sessionIndex).toBe("_session0001");
+      expect(assertion.inResponseTo).toBe(REQUEST_ID);
+      expect(assertion.id).toBe("_assertion0000000000000000000001");
+      expect(assertion.notOnOrAfter).toBeGreaterThan(DateTime.toEpochMillis(yield* DateTime.now));
+    }),
+  );
 
-  it("reads an email attribute as one address, whether or not the IdP lists it twice", async () => {
-    const once = await run(verifier.verify(input(withEmailValues("ada@acme.test"))));
-    expect(once.email).toBe("ada@acme.test");
-    const twice = await run(
-      verifier.verify(input(withEmailValues("ada@acme.test", "ada@acme.test"))),
-    );
-    expect(twice.email).toBe("ada@acme.test");
-  });
+  it.effect("reads an email attribute as one address, whether or not the IdP lists it twice", () =>
+    Effect.gen(function* () {
+      const once = yield* run(verifier.verify(input(withEmailValues("ada@acme.test"))));
+      expect(once.email).toBe("ada@acme.test");
+      const twice = yield* run(
+        verifier.verify(input(withEmailValues("ada@acme.test", "ada@acme.test"))),
+      );
+      expect(twice.email).toBe("ada@acme.test");
+    }),
+  );
 
-  it("refuses an email attribute naming more than one address", async () => {
-    const err = await flip(withEmailValues("ada@acme.test", "eve@evil.test"));
-    expect(err.message).toMatch(/more than one email address/);
-  });
+  it.effect("refuses an email attribute naming more than one address", () =>
+    Effect.gen(function* () {
+      const err = yield* Effect.promise(() =>
+        flip(withEmailValues("ada@acme.test", "eve@evil.test")),
+      );
+      expect(err.message).toMatch(/more than one email address/);
+    }),
+  );
 
-  it("honours expectedInResponseTo when the caller supplies one", async () => {
-    await run(verifier.verify(input(validResponse(), { expectedInResponseTo: REQUEST_ID })));
-    const err = await flip(validResponse(), { expectedInResponseTo: "_someOtherRequest" });
-    expect(err.message).toMatch(/does not answer the expected AuthnRequest/);
-  });
+  it.effect("honours expectedInResponseTo when the caller supplies one", () =>
+    Effect.gen(function* () {
+      yield* run(verifier.verify(input(validResponse(), { expectedInResponseTo: REQUEST_ID })));
+      const err = yield* Effect.promise(() =>
+        flip(validResponse(), { expectedInResponseTo: "_someOtherRequest" }),
+      );
+      expect(err.message).toMatch(/does not answer the expected AuthnRequest/);
+    }),
+  );
 });
 
 describe("SamlVerifier.verify — signature scope", () => {
   // (a) The most basic forgery: no signature at all.
-  it("rejects an unsigned response", async () => {
-    const err = await flip(responseXml(assertionXml()));
-    expect(err).toBeInstanceOf(SamlError);
-    expect(err.message).toMatch(/signature/i);
-  });
+  it.effect("rejects an unsigned response", () =>
+    Effect.gen(function* () {
+      const err = yield* Effect.promise(() => flip(responseXml(assertionXml())));
+      expect(err).toBeInstanceOf(SamlError);
+      expect(err.message).toMatch(/signature/i);
+    }),
+  );
 
   // (b) samlify CVE-2025-47949 shape: a signed assertion the SP is meant to
   // trust, plus an unsigned one the SP is meant to read. Any response with more
   // than one assertion is invalid, so there is nothing to get confused about.
-  it("rejects a second, unsigned assertion smuggled beside a signed one", async () => {
-    const signed = sign(responseXml(assertionXml()), ASSERTION_XPATH);
-    const forged = assertionXml({
-      assertionId: "_assertion0000000000000000000002",
-      nameId: "admin@acme.test",
-    });
-    // Splice the decoy in after the signed assertion, leaving the signature and
-    // the bytes it covers untouched.
-    const smuggled = signed.replace("</samlp:Response>", `${forged}</samlp:Response>`);
+  it.effect("rejects a second, unsigned assertion smuggled beside a signed one", () =>
+    Effect.gen(function* () {
+      const signed = sign(responseXml(assertionXml()), ASSERTION_XPATH);
+      const forged = assertionXml({
+        assertionId: "_assertion0000000000000000000002",
+        nameId: "admin@acme.test",
+      });
+      // Splice the decoy in after the signed assertion, leaving the signature and
+      // the bytes it covers untouched.
+      const smuggled = signed.replace("</samlp:Response>", `${forged}</samlp:Response>`);
 
-    const err = await flip(smuggled);
-    expect(err.message).toMatch(/multiple assertions|signature/i);
-  });
+      const err = yield* Effect.promise(() => flip(smuggled));
+      expect(err.message).toMatch(/multiple assertions|signature/i);
+    }),
+  );
 
   // (c) node-saml CVE-2025-54369 shape: a valid signature over a decoy element
   // that carries the same ID as the assertion the SP would otherwise read.
   // Data must come from the verified element only.
-  it("rejects a duplicated ID pointing at a decoy element", async () => {
-    const signed = sign(responseXml(assertionXml()), ASSERTION_XPATH);
-    // Re-use the signed assertion's ID on a sibling the signature never covered.
-    const decoy = `<saml:Advice xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="_assertion0000000000000000000001"><saml:NameID>admin@acme.test</saml:NameID></saml:Advice>`;
-    const duplicated = signed.replace("</samlp:Response>", `${decoy}</samlp:Response>`);
+  it.effect("rejects a duplicated ID pointing at a decoy element", () =>
+    Effect.gen(function* () {
+      const signed = sign(responseXml(assertionXml()), ASSERTION_XPATH);
+      // Re-use the signed assertion's ID on a sibling the signature never covered.
+      const decoy = `<saml:Advice xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="_assertion0000000000000000000001"><saml:NameID>admin@acme.test</saml:NameID></saml:Advice>`;
+      const duplicated = signed.replace("</samlp:Response>", `${decoy}</samlp:Response>`);
 
-    const err = await flip(duplicated);
-    expect(err.message).toMatch(/ID cannot refer to more than one element|signature/i);
-  });
+      const err = yield* Effect.promise(() => flip(duplicated));
+      expect(err.message).toMatch(/ID cannot refer to more than one element|signature/i);
+    }),
+  );
 
   // (g) The signature verifies — against the wrong key.
-  it("rejects an assertion signed by a key this connection does not pin", async () => {
-    const err = await flip(
-      sign(responseXml(assertionXml()), ASSERTION_XPATH, {
-        privateKey: foreign.privatePem,
-      }),
-    );
-    expect(err.message).toMatch(/signature/i);
-  });
-
-  it("accepts any pinned certificate, so IdP key rotation needs no downtime", async () => {
-    const assertion = await run(
-      verifier.verify(
-        input(
-          sign(responseXml(assertionXml()), ASSERTION_XPATH, { privateKey: foreign.privatePem }),
-          {
-            idpCertificates: [trusted.publicPem, foreign.publicPem],
-          },
+  it.effect("rejects an assertion signed by a key this connection does not pin", () =>
+    Effect.gen(function* () {
+      const err = yield* Effect.promise(() =>
+        flip(
+          sign(responseXml(assertionXml()), ASSERTION_XPATH, {
+            privateKey: foreign.privatePem,
+          }),
         ),
-      ),
-    );
-    expect(assertion.nameId).toBe("worker@acme.test");
-  });
+      );
+      expect(err.message).toMatch(/signature/i);
+    }),
+  );
 
-  it("refuses to run with no pinned certificate at all", async () => {
-    const err = await flip(validResponse(), { idpCertificates: [] });
-    expect(err.message).toMatch(/nothing to verify against/);
-  });
+  it.effect("accepts any pinned certificate, so IdP key rotation needs no downtime", () =>
+    Effect.gen(function* () {
+      const assertion = yield* run(
+        verifier.verify(
+          input(
+            sign(responseXml(assertionXml()), ASSERTION_XPATH, {
+              privateKey: foreign.privatePem,
+            }),
+            {
+              idpCertificates: [trusted.publicPem, foreign.publicPem],
+            },
+          ),
+        ),
+      );
+      expect(assertion.nameId).toBe("worker@acme.test");
+    }),
+  );
+
+  it.effect("refuses to run with no pinned certificate at all", () =>
+    Effect.gen(function* () {
+      const err = yield* Effect.promise(() => flip(validResponse(), { idpCertificates: [] }));
+      expect(err.message).toMatch(/nothing to verify against/);
+    }),
+  );
 });
 
 describe("SamlVerifier.verify — addressing and validity", () => {
   // (d)
-  it("rejects an assertion audienced at a different SP", async () => {
-    const err = await flip(validResponse({ audience: "https://someone-else.test/metadata" }));
-    expect(err.message).toMatch(/audience/i);
-  });
+  it.effect("rejects an assertion audienced at a different SP", () =>
+    Effect.gen(function* () {
+      const err = yield* Effect.promise(() =>
+        flip(validResponse({ audience: "https://someone-else.test/metadata" })),
+      );
+      expect(err.message).toMatch(/audience/i);
+    }),
+  );
 
   // (f)
-  it("rejects a bearer assertion addressed to another ACS URL", async () => {
-    const err = await flip(validResponse({ recipient: "https://evil.test/acs" }));
-    expect(err.message).toMatch(/issued for/i);
-  });
+  it.effect("rejects a bearer assertion addressed to another ACS URL", () =>
+    Effect.gen(function* () {
+      const err = yield* Effect.promise(() =>
+        flip(validResponse({ recipient: "https://evil.test/acs" })),
+      );
+      expect(err.message).toMatch(/issued for/i);
+    }),
+  );
 
-  it("requires a bearer SubjectConfirmation with a Recipient and a NotOnOrAfter", async () => {
-    const withoutRecipient = sign(
-      responseXml(assertionXml().replace(` Recipient="${ACS}"`, "")),
-      ASSERTION_XPATH,
-    );
-    expect((await flip(withoutRecipient)).message).toMatch(/no Recipient/);
+  it.effect("requires a bearer SubjectConfirmation with a Recipient and a NotOnOrAfter", () =>
+    Effect.gen(function* () {
+      const withoutRecipient = sign(
+        responseXml(assertionXml().replace(` Recipient="${ACS}"`, "")),
+        ASSERTION_XPATH,
+      );
+      expect((yield* Effect.promise(() => flip(withoutRecipient))).message).toMatch(/no Recipient/);
 
-    const withoutExpiry = sign(
-      responseXml(
-        assertionXml().replace(/(<saml:SubjectConfirmationData) NotOnOrAfter="[^"]*"/u, "$1"),
-      ),
-      ASSERTION_XPATH,
-    );
-    expect((await flip(withoutExpiry)).message).toMatch(/NotOnOrAfter/);
-
-    const withoutConfirmation = sign(
-      responseXml(
-        assertionXml().replace(
-          /<saml:SubjectConfirmation [\s\S]*<\/saml:SubjectConfirmation>/u,
-          "",
+      const withoutExpiry = sign(
+        responseXml(
+          assertionXml().replace(/(<saml:SubjectConfirmationData) NotOnOrAfter="[^"]*"/u, "$1"),
         ),
-      ),
-      ASSERTION_XPATH,
-    );
-    expect((await flip(withoutConfirmation)).message).toMatch(
-      /SubjectConfirmation|subject confirmation/,
-    );
+        ASSERTION_XPATH,
+      );
+      expect((yield* Effect.promise(() => flip(withoutExpiry))).message).toMatch(/NotOnOrAfter/);
 
-    const holderOfKey = sign(
-      responseXml(assertionXml().replace(":cm:bearer", ":cm:holder-of-key")),
-      ASSERTION_XPATH,
-    );
-    expect((await flip(holderOfKey)).message).toMatch(/SubjectConfirmation|subject confirmation/);
-  });
+      const withoutConfirmation = sign(
+        responseXml(
+          assertionXml().replace(
+            /<saml:SubjectConfirmation [\s\S]*<\/saml:SubjectConfirmation>/u,
+            "",
+          ),
+        ),
+        ASSERTION_XPATH,
+      );
+      expect((yield* Effect.promise(() => flip(withoutConfirmation))).message).toMatch(
+        /SubjectConfirmation|subject confirmation/,
+      );
 
-  it("requires the Response to name its Destination", async () => {
-    const withoutDestination = sign(
-      responseXml(assertionXml()).replace(` Destination="${ACS}"`, ""),
-      ASSERTION_XPATH,
-    );
-    expect((await flip(withoutDestination)).message).toMatch(/names no Destination/);
-  });
+      const holderOfKey = sign(
+        responseXml(assertionXml().replace(":cm:bearer", ":cm:holder-of-key")),
+        ASSERTION_XPATH,
+      );
+      expect((yield* Effect.promise(() => flip(holderOfKey))).message).toMatch(
+        /SubjectConfirmation|subject confirmation/,
+      );
+    }),
+  );
 
-  it("rejects a response whose Destination is not this ACS URL", async () => {
-    const err = await flip(validResponse({ destination: "https://evil.test/acs" }));
-    expect(err.message).toMatch(/Destination/i);
-  });
+  it.effect("requires the Response to name its Destination", () =>
+    Effect.gen(function* () {
+      const withoutDestination = sign(
+        responseXml(assertionXml()).replace(` Destination="${ACS}"`, ""),
+        ASSERTION_XPATH,
+      );
+      expect((yield* Effect.promise(() => flip(withoutDestination))).message).toMatch(
+        /names no Destination/,
+      );
+    }),
+  );
+
+  it.effect("rejects a response whose Destination is not this ACS URL", () =>
+    Effect.gen(function* () {
+      const err = yield* Effect.promise(() =>
+        flip(validResponse({ destination: "https://evil.test/acs" })),
+      );
+      expect(err.message).toMatch(/Destination/i);
+    }),
+  );
 
   // node-saml 5.2 enforces the SubjectConfirmationData window itself, before
   // our check runs, and rejects with its own message. What is pinned is
@@ -330,217 +381,283 @@ describe("SamlVerifier.verify — addressing and validity", () => {
   const EXPIRED = /expired|No valid subject confirmation/i;
 
   // (e)
-  it("rejects an expired assertion", async () => {
-    const err = await flip(validResponse({ notOnOrAfter: iso(-10 * 60_000) }));
-    expect(err.message).toMatch(EXPIRED);
-  });
+  it.effect("rejects an expired assertion", () =>
+    Effect.gen(function* () {
+      const err = yield* Effect.promise(() =>
+        flip(validResponse({ notOnOrAfter: iso(-10 * 60_000) })),
+      );
+      expect(err.message).toMatch(EXPIRED);
+    }),
+  );
 
-  it("rejects an assertion that is not yet valid", async () => {
-    const err = await flip(validResponse({ notBefore: iso(10 * 60_000) }));
-    expect(err.message).toMatch(/not yet valid/i);
-  });
+  it.effect("rejects an assertion that is not yet valid", () =>
+    Effect.gen(function* () {
+      const err = yield* Effect.promise(() => flip(validResponse({ notBefore: iso(10 * 60_000) })));
+      expect(err.message).toMatch(/not yet valid/i);
+    }),
+  );
 
-  it("honours the clock-skew window at both edges", async () => {
-    // Just outside the default 3-minute window, then inside a widened one.
-    const justExpired = validResponse({ notOnOrAfter: iso(-4 * 60_000) });
-    expect((await flip(justExpired)).message).toMatch(EXPIRED);
-    const assertion = await run(verifier.verify(input(justExpired, { clockSkew: "10 minutes" })));
-    expect(assertion.nameId).toBe("worker@acme.test");
-  });
+  it.effect("honours the clock-skew window at both edges", () =>
+    Effect.gen(function* () {
+      // Just outside the default 3-minute window, then inside a widened one.
+      const justExpired = validResponse({ notOnOrAfter: iso(-4 * 60_000) });
+      expect((yield* Effect.promise(() => flip(justExpired))).message).toMatch(EXPIRED);
+      const assertion = yield* run(
+        verifier.verify(input(justExpired, { clockSkew: "10 minutes" })),
+      );
+      expect(assertion.nameId).toBe("worker@acme.test");
+    }),
+  );
 
-  it("rejects an instant with no time zone rather than reading it as local time", async () => {
-    // SAML instants are UTC `xs:dateTime`s; a zone-less one is ambiguous.
-    const zoneless = iso(5 * 60_000).replace(/Z$/, "");
-    const err = await flip(validResponse({ notOnOrAfter: zoneless }));
-    expect(err.message).toMatch(/no time zone/i);
-  });
+  it.effect("rejects an instant with no time zone rather than reading it as local time", () =>
+    Effect.gen(function* () {
+      // SAML instants are UTC `xs:dateTime`s; a zone-less one is ambiguous.
+      const zoneless = iso(5 * 60_000).replace(/Z$/, "");
+      const err = yield* Effect.promise(() => flip(validResponse({ notOnOrAfter: zoneless })));
+      expect(err.message).toMatch(/no time zone/i);
+    }),
+  );
 
-  it("rejects an instant that is not a date at all", async () => {
-    const err = await flip(validResponse({ notOnOrAfter: "not-a-dateZ" }));
-    expect(err.message).toMatch(/not a valid instant|invalid|NotOnOrAfter/i);
-  });
+  it.effect("rejects an instant that is not a date at all", () =>
+    Effect.gen(function* () {
+      const err = yield* Effect.promise(() => flip(validResponse({ notOnOrAfter: "not-a-dateZ" })));
+      expect(err.message).toMatch(/not a valid instant|invalid|NotOnOrAfter/i);
+    }),
+  );
 
-  it("rejects a foreign issuer", async () => {
-    const err = await flip(validResponse({ issuer: "https://evil.test/metadata" }));
-    expect(err.message).toMatch(/issuer/i);
-  });
+  it.effect("rejects a foreign issuer", () =>
+    Effect.gen(function* () {
+      const err = yield* Effect.promise(() =>
+        flip(validResponse({ issuer: "https://evil.test/metadata" })),
+      );
+      expect(err.message).toMatch(/issuer/i);
+    }),
+  );
 
-  it("rejects a response whose InResponseTo disagrees with the signed assertion", async () => {
-    // The Response attribute sits outside the signature, so rewriting it is
-    // free for an attacker — and must not go unnoticed.
-    const tampered = validResponse().replace(
-      `InResponseTo="${REQUEST_ID}">`,
-      `InResponseTo="_someOtherRequest">`,
-    );
-    const err = await flip(tampered);
-    expect(err.message).toMatch(/InResponseTo disagrees/);
-  });
+  it.effect("rejects a response whose InResponseTo disagrees with the signed assertion", () =>
+    Effect.gen(function* () {
+      // The Response attribute sits outside the signature, so rewriting it is
+      // free for an attacker — and must not go unnoticed.
+      const tampered = validResponse().replace(
+        `InResponseTo="${REQUEST_ID}">`,
+        `InResponseTo="_someOtherRequest">`,
+      );
+      const err = yield* Effect.promise(() => flip(tampered));
+      expect(err.message).toMatch(/InResponseTo disagrees/);
+    }),
+  );
 
-  it("takes no InResponseTo from an unsigned Response around an assertion that names none", async () => {
-    // The assertion is signed and answers no request; the attacker wraps it in
-    // a Response naming a request they minted. That attribute is outside every
-    // signature, so the assertion still reads as unsolicited.
-    const unsolicited = assertionXml().replace(` InResponseTo="${REQUEST_ID}"`, "");
-    const wrapped = sign(responseXml(unsolicited), ASSERTION_XPATH);
-    const assertion = await run(verifier.verify(input(wrapped)));
-    expect(assertion.inResponseTo).toBeUndefined();
-    const err = await flip(wrapped, { expectedInResponseTo: REQUEST_ID });
-    expect(err.message).toMatch(/does not answer the expected AuthnRequest/);
-  });
+  it.effect(
+    "takes no InResponseTo from an unsigned Response around an assertion that names none",
+    () =>
+      Effect.gen(function* () {
+        // The assertion is signed and answers no request; the attacker wraps it in
+        // a Response naming a request they minted. That attribute is outside every
+        // signature, so the assertion still reads as unsolicited.
+        const unsolicited = assertionXml().replace(` InResponseTo="${REQUEST_ID}"`, "");
+        const wrapped = sign(responseXml(unsolicited), ASSERTION_XPATH);
+        const assertion = yield* run(verifier.verify(input(wrapped)));
+        expect(assertion.inResponseTo).toBeUndefined();
+        const err = yield* Effect.promise(() =>
+          flip(wrapped, { expectedInResponseTo: REQUEST_ID }),
+        );
+        expect(err.message).toMatch(/does not answer the expected AuthnRequest/);
+      }),
+  );
 
-  it("takes InResponseTo from the Response when its signature is required", async () => {
-    const unsolicited = assertionXml().replace(` InResponseTo="${REQUEST_ID}"`, "");
-    const signedResponse = sign(
-      sign(responseXml(unsolicited), ASSERTION_XPATH),
-      "/*[local-name(.)='Response']",
-    );
-    const assertion = await run(
-      verifier.verify(input(signedResponse, { wantAuthnResponseSigned: true })),
-    );
-    expect(assertion.inResponseTo).toBe(REQUEST_ID);
-  });
+  it.effect("takes InResponseTo from the Response when its signature is required", () =>
+    Effect.gen(function* () {
+      const unsolicited = assertionXml().replace(` InResponseTo="${REQUEST_ID}"`, "");
+      const signedResponse = sign(
+        sign(responseXml(unsolicited), ASSERTION_XPATH),
+        "/*[local-name(.)='Response']",
+      );
+      const assertion = yield* run(
+        verifier.verify(input(signedResponse, { wantAuthnResponseSigned: true })),
+      );
+      expect(assertion.inResponseTo).toBe(REQUEST_ID);
+    }),
+  );
 
-  it("reads InResponseTo from the document, not node-saml's profile, so decoys count too", async () => {
-    // node-saml 5.2 reports the signed value as `profile.inResponseTo`,
-    // so the comparison must read the raw XML: here a second, unsigned
-    // attribute elsewhere in the Response.
-    const decoy = validResponse().replace(
-      "<samlp:Status>",
-      `<samlp:Extensions><x:Echo xmlns:x="urn:example:decoy" InResponseTo="_someOtherRequest"/></samlp:Extensions><samlp:Status>`,
-    );
-    const err = await flip(decoy);
-    expect(err.message).toMatch(/InResponseTo disagrees/);
-  });
+  it.effect(
+    "reads InResponseTo from the document, not node-saml's profile, so decoys count too",
+    () =>
+      Effect.gen(function* () {
+        // node-saml 5.2 reports the signed value as `profile.inResponseTo`,
+        // so the comparison must read the raw XML: here a second, unsigned
+        // attribute elsewhere in the Response.
+        const decoy = validResponse().replace(
+          "<samlp:Status>",
+          `<samlp:Extensions><x:Echo xmlns:x="urn:example:decoy" InResponseTo="_someOtherRequest"/></samlp:Extensions><samlp:Status>`,
+        );
+        const err = yield* Effect.promise(() => flip(decoy));
+        expect(err.message).toMatch(/InResponseTo disagrees/);
+      }),
+  );
 });
 
 describe("SamlVerifier.verify — algorithms and encryption", () => {
-  it("rejects SHA-1 signatures by default", async () => {
-    const err = await flip(sign(responseXml(assertionXml()), ASSERTION_XPATH, { alg: "sha1" }));
-    expect(err.message).toMatch(/weaker than the configured minimum/);
-  });
+  it.effect("rejects SHA-1 signatures by default", () =>
+    Effect.gen(function* () {
+      const err = yield* Effect.promise(() =>
+        flip(sign(responseXml(assertionXml()), ASSERTION_XPATH, { alg: "sha1" })),
+      );
+      expect(err.message).toMatch(/weaker than the configured minimum/);
+    }),
+  );
 
-  it("accepts SHA-1 only when a deployment explicitly opts in", async () => {
-    const assertion = await run(
-      verifier.verify(
-        input(sign(responseXml(assertionXml()), ASSERTION_XPATH, { alg: "sha1" }), {
-          allowedSignatureAlgorithms: ["sha1"],
-        }),
-      ),
-    );
-    expect(assertion.nameId).toBe("worker@acme.test");
-  });
+  it.effect("accepts SHA-1 only when a deployment explicitly opts in", () =>
+    Effect.gen(function* () {
+      const assertion = yield* run(
+        verifier.verify(
+          input(sign(responseXml(assertionXml()), ASSERTION_XPATH, { alg: "sha1" }), {
+            allowedSignatureAlgorithms: ["sha1"],
+          }),
+        ),
+      );
+      expect(assertion.nameId).toBe("worker@acme.test");
+    }),
+  );
 
-  it("refuses HMAC signature methods at any strength", async () => {
-    const hmac = validResponse().replace(
-      SIG_ALG.sha256,
-      "http://www.w3.org/2001/04/xmldsig-more#hmac-sha256",
-    );
-    const err = await flip(hmac);
-    expect(err.message).toMatch(/HMAC/);
-  });
+  it.effect("refuses HMAC signature methods at any strength", () =>
+    Effect.gen(function* () {
+      const hmac = validResponse().replace(
+        SIG_ALG.sha256,
+        "http://www.w3.org/2001/04/xmldsig-more#hmac-sha256",
+      );
+      const err = yield* Effect.promise(() => flip(hmac));
+      expect(err.message).toMatch(/HMAC/);
+    }),
+  );
 
-  it("rejects an unrecognised signature algorithm rather than shrugging", async () => {
-    const weird = validResponse().replace(SIG_ALG.sha256, "http://example.test/my-own-algorithm");
-    expect((await flip(weird)).message).toMatch(/Unrecognised/);
-  });
+  it.effect("rejects an unrecognised signature algorithm rather than shrugging", () =>
+    Effect.gen(function* () {
+      const weird = validResponse().replace(SIG_ALG.sha256, "http://example.test/my-own-algorithm");
+      expect((yield* Effect.promise(() => flip(weird))).message).toMatch(/Unrecognised/);
+    }),
+  );
 
-  it("rejects encrypted assertions with an actionable message", async () => {
-    const encrypted = responseXml(
-      `<saml:EncryptedAssertion xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion"><xenc:EncryptedData xmlns:xenc="http://www.w3.org/2001/04/xmlenc#"/></saml:EncryptedAssertion>`,
-    );
-    const err = await flip(encrypted);
-    expect(err.message).toMatch(/not supported/);
-    expect(err.message).toMatch(/signed, unencrypted/);
-  });
+  it.effect("rejects encrypted assertions with an actionable message", () =>
+    Effect.gen(function* () {
+      const encrypted = responseXml(
+        `<saml:EncryptedAssertion xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion"><xenc:EncryptedData xmlns:xenc="http://www.w3.org/2001/04/xmlenc#"/></saml:EncryptedAssertion>`,
+      );
+      const err = yield* Effect.promise(() => flip(encrypted));
+      expect(err.message).toMatch(/not supported/);
+      expect(err.message).toMatch(/signed, unencrypted/);
+    }),
+  );
 
-  it("rejects a SAMLResponse that is not base64", async () => {
-    const err = await Effect.runPromise(
-      Effect.flip(verifier.verify({ ...input(""), samlResponse: "not*base64!" })),
-    );
-    expect(err.message).toMatch(/not valid base64/);
-  });
+  it.effect("rejects a SAMLResponse that is not base64", () =>
+    Effect.gen(function* () {
+      const err = yield* Effect.flip(
+        verifier.verify({ ...input(""), samlResponse: "not*base64!" }),
+      );
+      expect(err.message).toMatch(/not valid base64/);
+    }),
+  );
 
-  it("refuses nested open tags before the parser spends seconds recovering from them", async () => {
-    const started = performance.now();
-    const err = await flip("<a>".repeat(16_000));
-    expect(err.message).toMatch(/not well-formed/);
-    // node-saml's parser took about 5 s on this body; the scan takes well under 1 ms.
-    expect(performance.now() - started).toBeLessThan(500);
-  });
+  it.effect("refuses nested open tags before the parser spends seconds recovering from them", () =>
+    Effect.gen(function* () {
+      const started = performance.now();
+      const err = yield* Effect.promise(() => flip("<a>".repeat(16_000)));
+      expect(err.message).toMatch(/not well-formed/);
+      // node-saml's parser took about 5 s on this body; the scan takes well under 1 ms.
+      expect(performance.now() - started).toBeLessThan(500);
+    }),
+  );
 
-  it("refuses a document type declaration, even one that defines no entity it uses", async () => {
-    const doctype = `<!DOCTYPE samlp:Response [<!ENTITY x "y">]>${validResponse()}`;
-    expect((await flip(doctype)).message).toMatch(/document type declarations/);
-  });
+  it.effect("refuses a document type declaration, even one that defines no entity it uses", () =>
+    Effect.gen(function* () {
+      const doctype = `<!DOCTYPE samlp:Response [<!ENTITY x "y">]>${validResponse()}`;
+      expect((yield* Effect.promise(() => flip(doctype))).message).toMatch(
+        /document type declarations/,
+      );
+    }),
+  );
 
-  it("rejects input that is not a SAML response at all", async () => {
-    expect((await flip("not xml at all")).message).toMatch(/did not decode to XML/);
-  });
+  it.effect("rejects input that is not a SAML response at all", () =>
+    Effect.gen(function* () {
+      expect((yield* Effect.promise(() => flip("not xml at all"))).message).toMatch(
+        /did not decode to XML/,
+      );
+    }),
+  );
 });
 
 describe("SamlVerifier.buildAuthnRequest", () => {
-  it("builds a redirect-binding URL carrying the caller's request id", async () => {
-    const request = await run(
-      verifier.buildAuthnRequest({
-        ssoUrl: SSO_URL,
-        spEntityId: SP,
-        acsUrl: ACS,
-        requestId: REQUEST_ID,
-        relayState: "relay-1",
-      }),
-    );
-
-    expect(request.requestId).toBe(REQUEST_ID);
-    const url = new URL(request.url);
-    expect(url.origin + url.pathname).toBe(SSO_URL);
-    expect(url.searchParams.get("RelayState")).toBe("relay-1");
-
-    // The SAMLRequest is DEFLATE-compressed, base64'd and URL-encoded; inflate
-    // it back to prove the id and the SP's identity survived the round trip.
-    const { inflateRawSync } = await import("node:zlib");
-    const xml = inflateRawSync(
-      Buffer.from(url.searchParams.get("SAMLRequest") ?? "", "base64"),
-    ).toString("utf8");
-    expect(xml).toContain(`ID="${REQUEST_ID}"`);
-    expect(xml).toContain(SP);
-    expect(xml).toContain(`Destination="${SSO_URL}"`);
-    expect(xml).toContain(`AssertionConsumerServiceURL="${ACS}"`);
-  });
-
-  it("sets ForceAuthn only when asked", async () => {
-    const { inflateRawSync } = await import("node:zlib");
-    const inflate = async (forceAuthn: boolean): Promise<string> => {
-      const request = await run(
+  it.effect("builds a redirect-binding URL carrying the caller's request id", () =>
+    Effect.gen(function* () {
+      const request = yield* run(
         verifier.buildAuthnRequest({
           ssoUrl: SSO_URL,
           spEntityId: SP,
           acsUrl: ACS,
           requestId: REQUEST_ID,
-          forceAuthn,
+          relayState: "relay-1",
         }),
       );
-      const raw = new URL(request.url).searchParams.get("SAMLRequest") ?? "";
-      return inflateRawSync(Buffer.from(raw, "base64")).toString("utf8");
-    };
-    expect(await inflate(true)).toContain('ForceAuthn="true"');
-    expect(await inflate(false)).not.toContain("ForceAuthn");
-  });
+
+      expect(request.requestId).toBe(REQUEST_ID);
+      const url = new URL(request.url);
+      expect(url.origin + url.pathname).toBe(SSO_URL);
+      expect(url.searchParams.get("RelayState")).toBe("relay-1");
+
+      // The SAMLRequest is DEFLATE-compressed, base64'd and URL-encoded; inflate
+      // it back to prove the id and the SP's identity survived the round trip.
+      const { inflateRawSync } = yield* Effect.promise(() => import("node:zlib"));
+      const xml = inflateRawSync(
+        Buffer.from(url.searchParams.get("SAMLRequest") ?? "", "base64"),
+      ).toString("utf8");
+      expect(xml).toContain(`ID="${REQUEST_ID}"`);
+      expect(xml).toContain(SP);
+      expect(xml).toContain(`Destination="${SSO_URL}"`);
+      expect(xml).toContain(`AssertionConsumerServiceURL="${ACS}"`);
+    }),
+  );
+
+  it.effect("sets ForceAuthn only when asked", () =>
+    Effect.gen(function* () {
+      const { inflateRawSync } = yield* Effect.promise(() => import("node:zlib"));
+      const inflate = async (forceAuthn: boolean): Promise<string> => {
+        const request = await Effect.runPromise(
+          run(
+            verifier.buildAuthnRequest({
+              ssoUrl: SSO_URL,
+              spEntityId: SP,
+              acsUrl: ACS,
+              requestId: REQUEST_ID,
+              forceAuthn,
+            }),
+          ),
+        );
+        const raw = new URL(request.url).searchParams.get("SAMLRequest") ?? "";
+        return inflateRawSync(Buffer.from(raw, "base64")).toString("utf8");
+      };
+      expect(yield* Effect.promise(() => inflate(true))).toContain('ForceAuthn="true"');
+      expect(yield* Effect.promise(() => inflate(false))).not.toContain("ForceAuthn");
+    }),
+  );
 });
 
 describe("SamlVerifier.spMetadataXml", () => {
-  it("renders an EntityDescriptor the IdP can consume", async () => {
-    const xml = await run(verifier.spMetadataXml({ spEntityId: SP, acsUrl: ACS }));
-    expect(xml).toContain("<EntityDescriptor");
-    expect(xml).toContain(`entityID="${SP}"`);
-    expect(xml).toContain(`Location="${ACS}"`);
-    expect(xml).toContain('WantAssertionsSigned="true"');
-    expect(xml).toContain("urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST");
-  });
+  it.effect("renders an EntityDescriptor the IdP can consume", () =>
+    Effect.gen(function* () {
+      const xml = yield* run(verifier.spMetadataXml({ spEntityId: SP, acsUrl: ACS }));
+      expect(xml).toContain("<EntityDescriptor");
+      expect(xml).toContain(`entityID="${SP}"`);
+      expect(xml).toContain(`Location="${ACS}"`);
+      expect(xml).toContain('WantAssertionsSigned="true"');
+      expect(xml).toContain("urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST");
+    }),
+  );
 
-  it("can advertise that assertion signatures are not required", async () => {
-    const xml = await run(
-      verifier.spMetadataXml({ spEntityId: SP, acsUrl: ACS, wantAssertionsSigned: false }),
-    );
-    expect(xml).not.toContain("WantAssertionsSigned");
-  });
+  it.effect("can advertise that assertion signatures are not required", () =>
+    Effect.gen(function* () {
+      const xml = yield* run(
+        verifier.spMetadataXml({ spEntityId: SP, acsUrl: ACS, wantAssertionsSigned: false }),
+      );
+      expect(xml).not.toContain("WantAssertionsSigned");
+    }),
+  );
 });

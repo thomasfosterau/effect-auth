@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -54,11 +55,7 @@ const run = <A, E>(
   program: Effect.Effect<A, E, Jwt.JwtService>,
   signer: Layer.Layer<Signer.Signer>,
 ) =>
-  Effect.runPromise(
-    program.pipe(
-      Effect.provide(Jwt.JwtService.layerWithSigner(config).pipe(Layer.provide(signer))),
-    ),
-  );
+  program.pipe(Effect.provide(Jwt.JwtService.layerWithSigner(config).pipe(Layer.provide(signer))));
 
 /** What `sign` and `rotateKey` fail with over a signer whose `sign` fails with `failure`. */
 const failuresOver = (failure: Signer.SignerError | Errors.AuthError) =>
@@ -82,53 +79,55 @@ const failuresOver = (failure: Signer.SignerError | Errors.AuthError) =>
   }).pipe(Effect.provideContext(testCryptoContext()), Effect.runPromise);
 
 describe("JwtService over a Signer", () => {
-  it("signs access tokens and id_tokens through the signer, which verify against the JWKS", async () => {
-    const calls: Array<string> = [];
-    const keys = await Effect.runPromise(
-      Effect.provideContext(remoteKey("ES384", "kms-1"), testCryptoContext()),
-    );
-    const signer = Layer.effect(
-      Signer.Signer,
-      Effect.orDie(Effect.provideContext(recordingSigner([keys], calls), testCryptoContext())),
-    );
-    const { idToken, jwks, claims } = await run(
+  it.effect(
+    "signs access tokens and id_tokens through the signer, which verify against the JWKS",
+    () =>
       Effect.gen(function* () {
-        const jwt = yield* Jwt.JwtService;
-        const access = yield* jwt.sign(user);
-        const signedIdToken = yield* jwt.signIdToken({
-          iss: config.issuer,
-          sub: "user-1",
-          aud: "rp",
-        });
-        return {
-          access,
-          idToken: signedIdToken,
-          jwks: yield* jwt.getJwks,
-          claims: yield* jwt.verify(access.token),
-        };
+        const calls: Array<string> = [];
+        const keys = yield* Effect.provideContext(remoteKey("ES384", "kms-1"), testCryptoContext());
+        const signer = Layer.effect(
+          Signer.Signer,
+          Effect.orDie(Effect.provideContext(recordingSigner([keys], calls), testCryptoContext())),
+        );
+        const { idToken, jwks, claims } = yield* run(
+          Effect.gen(function* () {
+            const jwt = yield* Jwt.JwtService;
+            const access = yield* jwt.sign(user);
+            const signedIdToken = yield* jwt.signIdToken({
+              iss: config.issuer,
+              sub: "user-1",
+              aud: "rp",
+            });
+            return {
+              access,
+              idToken: signedIdToken,
+              jwks: yield* jwt.getJwks,
+              claims: yield* jwt.verify(access.token),
+            };
+          }),
+          signer,
+        );
+        expect(calls).toEqual(["kms-1", "kms-1"]);
+        expect(claims["sub"]).toBe("user-1");
+        expect(jwks.keys).toEqual([
+          { ...keys.key.publicKey, kid: "kms-1", alg: "ES384", use: "sig" },
+        ]);
+        // A relying party that has only the published JWKS verifies the id_token.
+        const verified = yield* Effect.gen(function* () {
+          const keySet = yield* JoseJwks.makeLocal(jwks);
+          return yield* JoseJwt.verifyWithKeySet(Types.JsonObject, idToken.token, {
+            typ: "JWT",
+            algorithms: ["ES384"],
+            issuer: config.issuer,
+          }).pipe(Effect.provideService(JoseJwks.Jwks, keySet));
+        }).pipe(Effect.provideContext(testCryptoContext()));
+        expect(verified.protectedHeader.kid).toBe("kms-1");
       }),
-      signer,
-    );
-    expect(calls).toEqual(["kms-1", "kms-1"]);
-    expect(claims["sub"]).toBe("user-1");
-    expect(jwks.keys).toEqual([{ ...keys.key.publicKey, kid: "kms-1", alg: "ES384", use: "sig" }]);
-    // A relying party that has only the published JWKS verifies the id_token.
-    const verified = await Effect.runPromise(
-      Effect.gen(function* () {
-        const keySet = yield* JoseJwks.makeLocal(jwks);
-        return yield* JoseJwt.verifyWithKeySet(Types.JsonObject, idToken.token, {
-          typ: "JWT",
-          algorithms: ["ES384"],
-          issuer: config.issuer,
-        }).pipe(Effect.provideService(JoseJwks.Jwks, keySet));
-      }).pipe(Effect.provideContext(testCryptoContext())),
-    );
-    expect(verified.protectedHeader.kid).toBe("kms-1");
-  });
+  );
 
-  it("verifies a retired key's tokens only until they have expired", async () => {
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("verifies a retired key's tokens only until they have expired", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.gen(function* () {
         const now = yield* DateTime.now;
         const old = yield* remoteKey("ES256", "old");
         const current = yield* remoteKey("ES256", "current");
@@ -149,20 +148,26 @@ describe("JwtService over a Signer", () => {
             return Arr.map((yield* jwt.getJwks).keys, (key) => key.kid);
           });
         return { recent: yield* jwksWith(recent), stale: yield* jwksWith(stale) };
-      }).pipe(Effect.provideContext(testCryptoContext())),
-    );
-    expect(result.recent).toEqual(["current", "old"]);
-    expect(result.stale).toEqual(["current"]);
-  });
+      }).pipe(Effect.provideContext(testCryptoContext()));
+      expect(result.recent).toEqual(["current", "old"]);
+      expect(result.stale).toEqual(["current"]);
+    }),
+  );
 
-  it("reports a signer's refusal as a JwtError and its fault as an AuthError", async () => {
-    const refused = await failuresOver(new Signer.SignerError({ message: "Key disabled" }));
-    expect(refused.sign).toBeInstanceOf(Jwt.JwtError);
-    expect(refused.sign.message).toBe("Key disabled");
-    expect(refused.rotate.message).toBe("Rotate keys in the KMS");
-    const fault = await failuresOver(new Errors.AuthError({ message: "KMS unreachable" }));
-    expect(fault.sign).toBeInstanceOf(Errors.AuthError);
-  });
+  it.effect("reports a signer's refusal as a JwtError and its fault as an AuthError", () =>
+    Effect.gen(function* () {
+      const refused = yield* Effect.promise(() =>
+        failuresOver(new Signer.SignerError({ message: "Key disabled" })),
+      );
+      expect(refused.sign).toBeInstanceOf(Jwt.JwtError);
+      expect(refused.sign.message).toBe("Key disabled");
+      expect(refused.rotate.message).toBe("Rotate keys in the KMS");
+      const fault = yield* Effect.promise(() =>
+        failuresOver(new Errors.AuthError({ message: "KMS unreachable" })),
+      );
+      expect(fault.sign).toBeInstanceOf(Errors.AuthError);
+    }),
+  );
 });
 
 /** A DER INTEGER holding the unsigned big-endian `bytes`. */
@@ -211,24 +216,28 @@ describe("ecdsaDerToJose", () => {
     },
   );
 
-  it("refuses what is not one DER signature at the curve's width", async () => {
-    const r = new Uint8Array(32).fill(0x11);
-    const valid = toDer(Uint8Array.from([...r, ...r]));
-    const cases = [
-      Uint8Array.from([0x31, ...valid.subarray(1)]),
-      Uint8Array.from([...valid, 0x00]),
-      valid.subarray(0, valid.length - 1),
-      toDer(Uint8Array.from([...new Uint8Array(48).fill(0x11), ...new Uint8Array(48).fill(0x11)])),
-    ];
-    const results = await Effect.runPromise(
-      Effect.forEach(cases, (der) => Effect.result(Signer.ecdsaDerToJose(der, "ES256")), {
-        concurrency: 1,
-      }),
-    );
-    expect(results.map((result) => Result.isFailure(result))).toEqual([true, true, true, true]);
-    const refusedAlgorithm = await Effect.runPromise(
-      Effect.result(Signer.ecdsaDerToJose(valid, "EdDSA")),
-    );
-    expect(Result.isFailure(refusedAlgorithm)).toBe(true);
-  });
+  it.effect("refuses what is not one DER signature at the curve's width", () =>
+    Effect.gen(function* () {
+      const r = new Uint8Array(32).fill(0x11);
+      const valid = toDer(Uint8Array.from([...r, ...r]));
+      const cases = [
+        Uint8Array.from([0x31, ...valid.subarray(1)]),
+        Uint8Array.from([...valid, 0x00]),
+        valid.subarray(0, valid.length - 1),
+        toDer(
+          Uint8Array.from([...new Uint8Array(48).fill(0x11), ...new Uint8Array(48).fill(0x11)]),
+        ),
+      ];
+      const results = yield* Effect.forEach(
+        cases,
+        (der) => Effect.result(Signer.ecdsaDerToJose(der, "ES256")),
+        {
+          concurrency: 1,
+        },
+      );
+      expect(results.map((result) => Result.isFailure(result))).toEqual([true, true, true, true]);
+      const refusedAlgorithm = yield* Effect.result(Signer.ecdsaDerToJose(valid, "EdDSA"));
+      expect(Result.isFailure(refusedAlgorithm)).toBe(true);
+    }),
+  );
 });

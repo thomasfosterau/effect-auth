@@ -1,8 +1,9 @@
 import { memoryUserUpdates } from "./testing/MemoryStores.ts";
 import { type DeviceAuthorizationRecord, DeviceAuthorizationStore } from "./DeviceAuthorization.ts";
 import { sha256Hex } from "./testing/Sha256.ts";
-import { assert, describe, it, expect, beforeEach } from "vite-plus/test";
-import { TestClock } from "effect/testing";
+import { assert, describe, expect, beforeEach } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import * as TestClock from "effect/testing/TestClock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -281,16 +282,14 @@ const runService = <A, E>(
     E,
     UserServiceStore | AdminUserStore | SessionService | Hooks | IdentifierStore | PasswordHasher
   >,
-): Promise<A> =>
-  Effect.runPromise(
-    Effect.provide(
-      Effect.gen(function* () {
-        const service = yield* Admin.make(config);
-        return yield* program(service);
-      }),
-      testContext,
-    ).pipe(Effect.provide(Hooks.Default)),
-  );
+) =>
+  Effect.provide(
+    Effect.gen(function* () {
+      const service = yield* Admin.make(config);
+      return yield* program(service);
+    }),
+    testContext,
+  ).pipe(Effect.provide(Hooks.Default));
 
 /** A TOTP enrolment for `userId`, verified or pending. */
 const enrolment = (userId: string, verified: boolean): MultiFactorRecord => ({
@@ -310,99 +309,105 @@ describe("AdminService", () => {
     createdWith.length = 0;
   });
 
-  it("rejects non-admin actors on every method", async () => {
-    const testContext = await makeTestContext();
-    const regular = seedUser("user-1", "user@example.com");
-    seedUser("user-2", "other@example.com");
+  it.effect("rejects non-admin actors on every method", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const regular = seedUser("user-1", "user@example.com");
+      seedUser("user-2", "other@example.com");
 
-    const result = await runService(testContext, {}, (service) =>
-      Effect.gen(function* () {
-        const list = yield* Effect.result(service.listUsers(regular));
-        const setRole = yield* Effect.result(service.setRole(regular, "user-2", "admin"));
-        const ban = yield* Effect.result(service.banUser(regular, "user-2"));
-        const remove = yield* Effect.result(service.removeUser(regular, "user-2"));
-        const revoke = yield* Effect.result(service.revokeUserSessions(regular, "user-2"));
-        const impersonate = yield* Effect.result(
-          service.impersonateUser(regular, "user-2", sessionOf(regular)),
-        );
-        const createUser = yield* Effect.result(
-          service.createUser(regular, { email: "new@example.com" }),
-        );
-        const setPassword = yield* Effect.result(
-          service.setUserPassword(regular, "user-2", "newpass"),
-        );
-        const listSessions = yield* Effect.result(service.listUserSessions(regular, "user-2"));
-        return {
-          list,
-          setRole,
-          ban,
-          remove,
-          revoke,
-          impersonate,
-          createUser,
-          setPassword,
-          listSessions,
-        };
-      }),
-    );
+      const result = yield* runService(testContext, {}, (service) =>
+        Effect.gen(function* () {
+          const list = yield* Effect.result(service.listUsers(regular));
+          const setRole = yield* Effect.result(service.setRole(regular, "user-2", "admin"));
+          const ban = yield* Effect.result(service.banUser(regular, "user-2"));
+          const remove = yield* Effect.result(service.removeUser(regular, "user-2"));
+          const revoke = yield* Effect.result(service.revokeUserSessions(regular, "user-2"));
+          const impersonate = yield* Effect.result(
+            service.impersonateUser(regular, "user-2", sessionOf(regular)),
+          );
+          const createUser = yield* Effect.result(
+            service.createUser(regular, { email: "new@example.com" }),
+          );
+          const setPassword = yield* Effect.result(
+            service.setUserPassword(regular, "user-2", "newpass"),
+          );
+          const listSessions = yield* Effect.result(service.listUserSessions(regular, "user-2"));
+          return {
+            list,
+            setRole,
+            ban,
+            remove,
+            revoke,
+            impersonate,
+            createUser,
+            setPassword,
+            listSessions,
+          };
+        }),
+      );
 
-    Arr.forEach(R.values(result), (outcome) => {
-      expect(outcome._tag).toBe("Failure");
-      assert(P.isTagged(outcome, "Failure"));
-      expect(outcome.failure._tag).toBe("AdminError");
-    });
-  });
+      Arr.forEach(R.values(result), (outcome) => {
+        expect(outcome._tag).toBe("Failure");
+        assert(P.isTagged(outcome, "Failure"));
+        expect(outcome.failure._tag).toBe("AdminError");
+      });
+    }),
+  );
 
-  it("grants admin via attributes.role, adminRoles, and adminUserIds", async () => {
-    const roleAdmin = seedUser("admin-1", "admin@example.com", { role: "admin" });
-    const superuser = seedUser("super-1", "super@example.com", { role: "superuser" });
-    const byId = seedUser("root-1", "root@example.com");
+  it.effect("grants admin via attributes.role, adminRoles, and adminUserIds", () =>
+    Effect.gen(function* () {
+      const roleAdmin = seedUser("admin-1", "admin@example.com", { role: "admin" });
+      const superuser = seedUser("super-1", "super@example.com", { role: "superuser" });
+      const byId = seedUser("root-1", "root@example.com");
 
-    expect(isAdmin(roleAdmin)).toBe(true);
-    expect(isAdmin(superuser)).toBe(false);
-    expect(isAdmin(superuser, { adminRoles: ["superuser"] })).toBe(true);
-    expect(isAdmin(byId)).toBe(false);
-    expect(isAdmin(byId, { adminUserIds: ["root-1"] })).toBe(true);
+      expect(isAdmin(roleAdmin)).toBe(true);
+      expect(isAdmin(superuser)).toBe(false);
+      expect(isAdmin(superuser, { adminRoles: ["superuser"] })).toBe(true);
+      expect(isAdmin(byId)).toBe(false);
+      expect(isAdmin(byId, { adminUserIds: ["root-1"] })).toBe(true);
 
-    const testContext = await makeTestContext();
-    const listed = await runService(testContext, { adminUserIds: ["root-1"] }, (service) =>
-      service.listUsers(byId),
-    );
-    expect(listed.total).toBe(3);
-  });
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const listed = yield* runService(testContext, { adminUserIds: ["root-1"] }, (service) =>
+        service.listUsers(byId),
+      );
+      expect(listed.total).toBe(3);
+    }),
+  );
 
-  it("answers isAdmin under its own config, the rule the HTTP admin gates ask", async () => {
-    const roleAdmin = seedUser("admin-1", "admin@example.com", { role: "admin" });
-    const superuser = seedUser("super-1", "super@example.com", { role: "superuser" });
-    const byId = seedUser("root-1", "root@example.com");
+  it.effect("answers isAdmin under its own config, the rule the HTTP admin gates ask", () =>
+    Effect.gen(function* () {
+      const roleAdmin = seedUser("admin-1", "admin@example.com", { role: "admin" });
+      const superuser = seedUser("super-1", "super@example.com", { role: "superuser" });
+      const byId = seedUser("root-1", "root@example.com");
 
-    const testContext = await makeTestContext();
-    const answers = await runService(
-      testContext,
-      { adminRoles: ["superuser"], adminUserIds: ["root-1"] },
-      (service) =>
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const answers = yield* runService(
+        testContext,
+        { adminRoles: ["superuser"], adminUserIds: ["root-1"] },
+        (service) =>
+          Effect.succeed([roleAdmin, superuser, byId].map((user) => service.isAdmin(user))),
+      );
+      expect(answers).toEqual([false, true, true]);
+      const defaults = yield* runService(testContext, {}, (service) =>
         Effect.succeed([roleAdmin, superuser, byId].map((user) => service.isAdmin(user))),
-    );
-    expect(answers).toEqual([false, true, true]);
-    const defaults = await runService(testContext, {}, (service) =>
-      Effect.succeed([roleAdmin, superuser, byId].map((user) => service.isAdmin(user))),
-    );
-    expect(defaults).toEqual([true, false, false]);
-  });
+      );
+      expect(defaults).toEqual([true, false, false]);
+    }),
+  );
 
-  it("under requireSecondFactor, refuses an admin with no verified second factor", async () => {
-    const enrolled = seedUser("admin-1", "admin@example.com", { role: "admin" });
-    const pending = seedUser("admin-2", "pending@example.com", { role: "admin" });
-    const none = seedUser("admin-3", "none@example.com", { role: "admin" });
-    const regular = seedUser("user-1", "user@example.com");
-    const records = MutableHashMap.make(
-      ["admin-1", enrolment("admin-1", true)],
-      ["admin-2", enrolment("admin-2", false)],
-    );
+  it.effect("under requireSecondFactor, refuses an admin with no verified second factor", () =>
+    Effect.gen(function* () {
+      const enrolled = seedUser("admin-1", "admin@example.com", { role: "admin" });
+      const pending = seedUser("admin-2", "pending@example.com", { role: "admin" });
+      const none = seedUser("admin-3", "none@example.com", { role: "admin" });
+      const regular = seedUser("user-1", "user@example.com");
+      const records = MutableHashMap.make(
+        ["admin-1", enrolment("admin-1", true)],
+        ["admin-2", enrolment("admin-2", false)],
+      );
 
-    const testContext = await makeTestContext();
-    const outcomes = await Effect.runPromise(
-      Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const outcomes = yield* Effect.gen(function* () {
         const service = yield* Admin.make({ requireSecondFactor: true });
         return {
           admins: yield* Effect.forEach(
@@ -417,84 +422,90 @@ describe("AdminService", () => {
         Effect.provideService(MultiFactorStore, memoryMultiFactorStore(records)),
         Effect.provide(testContext),
         Effect.provide(Hooks.Default),
-      ),
-    );
+      );
 
-    const codes = outcomes.admins.map((outcome) =>
-      Result.match(outcome, {
-        onSuccess: () => "allowed",
-        onFailure: (error) =>
-          P.isTagged(error, "AdminError") ? (error.code ?? "not-admin") : error._tag,
-      }),
-    );
-    expect(codes).toStrictEqual([
-      "allowed",
-      "SECOND_FACTOR_REQUIRED",
-      "SECOND_FACTOR_REQUIRED",
-      "not-admin",
-    ]);
-    // Every method gates on it; `isAdmin` stays the role rule.
-    assert(Result.isFailure(outcomes.listed));
-    expect(outcomes.listed.failure).toMatchObject({ code: "SECOND_FACTOR_REQUIRED" });
-    expect(outcomes.isAdmin).toBe(true);
-  });
+      const codes = outcomes.admins.map((outcome) =>
+        Result.match(outcome, {
+          onSuccess: () => "allowed",
+          onFailure: (error) =>
+            P.isTagged(error, "AdminError") ? (error.code ?? "not-admin") : error._tag,
+        }),
+      );
+      expect(codes).toStrictEqual([
+        "allowed",
+        "SECOND_FACTOR_REQUIRED",
+        "SECOND_FACTOR_REQUIRED",
+        "not-admin",
+      ]);
+      // Every method gates on it; `isAdmin` stays the role rule.
+      assert(Result.isFailure(outcomes.listed));
+      expect(outcomes.listed.failure).toMatchObject({ code: "SECOND_FACTOR_REQUIRED" });
+      expect(outcomes.isAdmin).toBe(true);
+    }),
+  );
 
-  it("counts the factor hasSecondFactor reports, and dies without any way to check", async () => {
-    const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
-    const testContext = await makeTestContext();
-    const viaOverride = await runService(
-      testContext,
-      {
-        requireSecondFactor: true,
-        hasSecondFactor: (user) => Effect.succeed(user.id === "admin-1"),
-      },
-      (service) => Effect.result(service.requireAdmin(admin)),
-    );
-    expect(Result.isSuccess(viaOverride)).toBe(true);
+  it.effect("counts the factor hasSecondFactor reports, and dies without any way to check", () =>
+    Effect.gen(function* () {
+      const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const viaOverride = yield* runService(
+        testContext,
+        {
+          requireSecondFactor: true,
+          hasSecondFactor: (user) => Effect.succeed(user.id === "admin-1"),
+        },
+        (service) => Effect.result(service.requireAdmin(admin)),
+      );
+      expect(Result.isSuccess(viaOverride)).toBe(true);
 
-    const unbuildable = await Effect.runPromiseExit(
-      Effect.provide(Admin.make({ requireSecondFactor: true }), testContext).pipe(
-        Effect.provide(Hooks.Default),
-      ),
-    );
-    expect(unbuildable._tag).toBe("Failure");
-  });
+      const unbuildable = yield* Effect.exit(
+        Effect.provide(Admin.make({ requireSecondFactor: true }), testContext).pipe(
+          Effect.provide(Hooks.Default),
+        ),
+      );
+      expect(unbuildable._tag).toBe("Failure");
+    }),
+  );
 
-  it("sets a user's role via attributes.role", async () => {
-    const testContext = await makeTestContext();
-    const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
-    seedUser("user-1", "user@example.com", { theme: "dark" });
+  it.effect("sets a user's role via attributes.role", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
+      seedUser("user-1", "user@example.com", { theme: "dark" });
 
-    const updated = await runService(testContext, {}, (service) =>
-      service.setRole(admin, "user-1", "admin"),
-    );
+      const updated = yield* runService(testContext, {}, (service) =>
+        service.setRole(admin, "user-1", "admin"),
+      );
 
-    expect(updated.attributes["role"]).toBe("admin");
-    expect(updated.attributes["theme"]).toBe("dark");
-    const stored = Option.getOrUndefined(MutableHashMap.get(users, "user-1"));
-    assert(stored !== undefined, "user-1 is seeded");
-    expect(isAdmin(stored)).toBe(true);
-  });
+      expect(updated.attributes["role"]).toBe("admin");
+      expect(updated.attributes["theme"]).toBe("dark");
+      const stored = Option.getOrUndefined(MutableHashMap.get(users, "user-1"));
+      assert(stored !== undefined, "user-1 is seeded");
+      expect(isAdmin(stored)).toBe(true);
+    }),
+  );
 
-  it("refuses a role off the configured ladder, writing nothing", async () => {
-    const testContext = await makeTestContext();
-    const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
-    seedUser("user-1", "user@example.com", { role: "user" });
-    const roles = Ladder.make(["user", "moderator", "admin"]);
+  it.effect("refuses a role off the configured ladder, writing nothing", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
+      seedUser("user-1", "user@example.com", { role: "user" });
+      const roles = Ladder.make(["user", "moderator", "admin"]);
 
-    const refused = await runService(testContext, { roles }, (service) =>
-      Effect.flip(service.setRole(admin, "user-1", "superadmin")),
-    );
-    expect(refused._tag).toBe("AdminError");
-    expect(Option.getOrUndefined(MutableHashMap.get(users, "user-1"))?.attributes["role"]).toBe(
-      "user",
-    );
+      const refused = yield* runService(testContext, { roles }, (service) =>
+        Effect.flip(service.setRole(admin, "user-1", "superadmin")),
+      );
+      expect(refused._tag).toBe("AdminError");
+      expect(Option.getOrUndefined(MutableHashMap.get(users, "user-1"))?.attributes["role"]).toBe(
+        "user",
+      );
 
-    const promoted = await runService(testContext, { roles }, (service) =>
-      service.setRole(admin, "user-1", "moderator"),
-    );
-    expect(promoted.attributes["role"]).toBe("moderator");
-  });
+      const promoted = yield* runService(testContext, { roles }, (service) =>
+        service.setRole(admin, "user-1", "moderator"),
+      );
+      expect(promoted.attributes["role"]).toBe("moderator");
+    }),
+  );
 
   it("checks createUser's role whichever door it comes in by", async () => {
     const testContext = await makeTestContext();
@@ -510,120 +521,128 @@ describe("AdminService", () => {
       Promise.resolve(),
       async (previous, input) => {
         await previous;
-        const refused = await runService(testContext, { roles }, (service) =>
-          Effect.flip(service.createUser(admin, input)),
+        const refused = await Effect.runPromise(
+          runService(testContext, { roles }, (service) =>
+            Effect.flip(service.createUser(admin, input)),
+          ),
         );
         expect(refused._tag, input.email).toBe("AdminError");
       },
     );
   });
 
-  it("bans a user, revokes their sessions, and blocks re-banning edge cases", async () => {
-    const testContext = await makeTestContext();
-    const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
-    const otherAdmin = seedUser("admin-2", "admin2@example.com", { role: "admin" });
-    seedUser("user-1", "user@example.com");
+  it.effect("bans a user, revokes their sessions, and blocks re-banning edge cases", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
+      const otherAdmin = seedUser("admin-2", "admin2@example.com", { role: "admin" });
+      seedUser("user-1", "user@example.com");
 
-    const result = await runService(testContext, {}, (service) =>
-      Effect.gen(function* () {
-        const sessionManager = yield* SessionService;
-        yield* sessionManager.createSession("user-1");
-        yield* sessionManager.createSession("user-1");
-        const sessionsBefore = MutableHashMap.size(sessions);
+      const result = yield* runService(testContext, {}, (service) =>
+        Effect.gen(function* () {
+          const sessionManager = yield* SessionService;
+          yield* sessionManager.createSession("user-1");
+          yield* sessionManager.createSession("user-1");
+          const sessionsBefore = MutableHashMap.size(sessions);
 
-        const banned = yield* service.banUser(admin, "user-1", { reason: "Spamming" });
-        const sessionsAfter = MutableHashMap.size(sessions);
+          const banned = yield* service.banUser(admin, "user-1", { reason: "Spamming" });
+          const sessionsAfter = MutableHashMap.size(sessions);
 
-        const banSelf = yield* Effect.result(service.banUser(admin, "admin-1"));
-        const banAdmin = yield* Effect.result(service.banUser(admin, otherAdmin.id));
+          const banSelf = yield* Effect.result(service.banUser(admin, "admin-1"));
+          const banAdmin = yield* Effect.result(service.banUser(admin, otherAdmin.id));
 
-        return { sessionsBefore, banned, sessionsAfter, banSelf, banAdmin };
-      }),
-    );
+          return { sessionsBefore, banned, sessionsAfter, banSelf, banAdmin };
+        }),
+      );
 
-    expect(result.sessionsBefore).toBe(2);
-    expect(result.sessionsAfter).toBe(0);
-    expect(result.banned.attributes["banned"]).toBe(true);
-    expect(result.banned.attributes["banReason"]).toBe("Spamming");
-    expect(result.banned.attributes["banExpires"]).toBeUndefined();
-    expect(Effect.runSync(isBanned(result.banned))).toBe(true);
-    expect(result.banSelf._tag).toBe("Failure");
-    expect(result.banAdmin._tag).toBe("Failure");
-    const storedAdmin = Option.getOrUndefined(MutableHashMap.get(users, "admin-2"));
-    assert(storedAdmin !== undefined, "admin-2 is seeded");
-    expect(Effect.runSync(isBanned(storedAdmin))).toBe(false);
-  });
+      expect(result.sessionsBefore).toBe(2);
+      expect(result.sessionsAfter).toBe(0);
+      expect(result.banned.attributes["banned"]).toBe(true);
+      expect(result.banned.attributes["banReason"]).toBe("Spamming");
+      expect(result.banned.attributes["banExpires"]).toBeUndefined();
+      expect(yield* isBanned(result.banned)).toBe(true);
+      expect(result.banSelf._tag).toBe("Failure");
+      expect(result.banAdmin._tag).toBe("Failure");
+      const storedAdmin = Option.getOrUndefined(MutableHashMap.get(users, "admin-2"));
+      assert(storedAdmin !== undefined, "admin-2 is seeded");
+      expect(yield* isBanned(storedAdmin)).toBe(false);
+    }),
+  );
 
-  it("applies the default ban reason and defaultBanExpiresIn", async () => {
-    const testContext = await makeTestContext();
-    const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
-    seedUser("user-1", "user@example.com");
+  it.effect("applies the default ban reason and defaultBanExpiresIn", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
+      seedUser("user-1", "user@example.com");
 
-    const banned = await runService(
-      testContext,
-      { defaultBanExpiresIn: 60 * 60 * 1000 },
-      (service) => service.banUser(admin, "user-1"),
-    );
+      const banned = yield* runService(
+        testContext,
+        { defaultBanExpiresIn: 60 * 60 * 1000 },
+        (service) => service.banUser(admin, "user-1"),
+      );
 
-    expect(banned.attributes["banReason"]).toBe("No reason");
-    const banExpires = banned.attributes["banExpires"];
-    assert(P.isNumber(banExpires));
-    expect(banExpires).toBeGreaterThan(DateTime.toEpochMillis(DateTime.nowUnsafe()));
-    expect(Effect.runSync(isBanned(banned))).toBe(true);
-  });
+      expect(banned.attributes["banReason"]).toBe("No reason");
+      const banExpires = banned.attributes["banExpires"];
+      assert(P.isNumber(banExpires));
+      expect(banExpires).toBeGreaterThan(DateTime.toEpochMillis(yield* DateTime.now));
+      expect(yield* isBanned(banned)).toBe(true);
+    }),
+  );
 
-  it("reads ban expiry from the Clock, so TestClock decides when a ban lapses", async () => {
-    const user: User = {
-      id: "user-clock",
-      createdAt: DateTime.makeUnsafe(0),
-      updatedAt: DateTime.makeUnsafe(0),
-      attributes: { banned: true, banExpires: 10_000 },
-    };
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("reads ban expiry from the Clock, so TestClock decides when a ban lapses", () =>
+    Effect.gen(function* () {
+      const user: User = {
+        id: "user-clock",
+        createdAt: DateTime.makeUnsafe(0),
+        updatedAt: DateTime.makeUnsafe(0),
+        attributes: { banned: true, banExpires: 10_000 },
+      };
+      const result = yield* Effect.gen(function* () {
         yield* TestClock.setTime(9_999);
         const before = yield* isBanned(user);
         yield* TestClock.setTime(10_000);
         const at = yield* isBanned(user);
         return { before, at };
-      }).pipe(Effect.provide(TestClock.layer())),
-    );
-    expect(result).toEqual({ before: true, at: false });
-  });
+      }).pipe(Effect.provide(TestClock.layer()));
+      expect(result).toEqual({ before: true, at: false });
+    }),
+  );
 
-  it("treats an expired ban as not banned and unbans cleanly", async () => {
-    const testContext = await makeTestContext();
-    const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
-    seedUser("user-1", "user@example.com");
+  it.effect("treats an expired ban as not banned and unbans cleanly", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
+      seedUser("user-1", "user@example.com");
 
-    const result = await runService(testContext, {}, (service) =>
-      Effect.gen(function* () {
-        const expired = yield* service.banUser(admin, "user-1", { expiresIn: -1000 });
-        const bannedWhileExpired = yield* isBanned(expired);
+      const result = yield* runService(testContext, {}, (service) =>
+        Effect.gen(function* () {
+          const expired = yield* service.banUser(admin, "user-1", { expiresIn: -1000 });
+          const bannedWhileExpired = yield* isBanned(expired);
 
-        const permanent = yield* service.banUser(admin, "user-1");
-        const bannedPermanent = yield* isBanned(permanent);
+          const permanent = yield* service.banUser(admin, "user-1");
+          const bannedPermanent = yield* isBanned(permanent);
 
-        const unbanned = yield* service.unbanUser(admin, "user-1");
-        return { bannedWhileExpired, bannedPermanent, unbanned };
-      }),
-    );
+          const unbanned = yield* service.unbanUser(admin, "user-1");
+          return { bannedWhileExpired, bannedPermanent, unbanned };
+        }),
+      );
 
-    expect(result.bannedWhileExpired).toBe(false);
-    expect(result.bannedPermanent).toBe(true);
-    expect(result.unbanned.attributes["banned"]).toBe(false);
-    expect(result.unbanned.attributes["banReason"]).toBeUndefined();
-    expect(result.unbanned.attributes["banExpires"]).toBeUndefined();
-    expect(Effect.runSync(isBanned(result.unbanned))).toBe(false);
-  });
+      expect(result.bannedWhileExpired).toBe(false);
+      expect(result.bannedPermanent).toBe(true);
+      expect(result.unbanned.attributes["banned"]).toBe(false);
+      expect(result.unbanned.attributes["banReason"]).toBeUndefined();
+      expect(result.unbanned.attributes["banExpires"]).toBeUndefined();
+      expect(yield* isBanned(result.unbanned)).toBe(false);
+    }),
+  );
 
-  it("SessionService refuses a banned user's sessions with no plugin wired", async () => {
-    const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
-    seedUser("user-1", "user@example.com");
-    const testContext = await makeTestContext();
+  it.effect("SessionService refuses a banned user's sessions with no plugin wired", () =>
+    Effect.gen(function* () {
+      const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
+      seedUser("user-1", "user@example.com");
+      const testContext = yield* Effect.promise(() => makeTestContext());
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* Admin.make({});
           const sessionManager = yield* SessionService;
@@ -648,292 +667,310 @@ describe("AdminService", () => {
           return { revoked, blocked, refusedCreate, allowed, lapsed };
         }),
         testContext,
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
+      ).pipe(Effect.provide(Hooks.Default));
 
-    assert(Result.isFailure(result.revoked));
-    expect(result.revoked.failure._tag).toBe("SessionNotFoundError");
-    assert(Result.isFailure(result.blocked));
-    expect(result.blocked.failure._tag).toBe("UserBannedError");
-    expect(result.blocked.failure.message).toBe("Your account has been suspended");
-    assert(Result.isFailure(result.refusedCreate));
-    expect(result.refusedCreate.failure._tag).toBe("UserBannedError");
-    expect(result.allowed.user.id).toBe("user-1");
-    expect(result.lapsed._tag).toBe("Success");
-  });
+      assert(Result.isFailure(result.revoked));
+      expect(result.revoked.failure._tag).toBe("SessionNotFoundError");
+      assert(Result.isFailure(result.blocked));
+      expect(result.blocked.failure._tag).toBe("UserBannedError");
+      expect(result.blocked.failure.message).toBe("Your account has been suspended");
+      assert(Result.isFailure(result.refusedCreate));
+      expect(result.refusedCreate.failure._tag).toBe("UserBannedError");
+      expect(result.allowed.user.id).toBe("user-1");
+      expect(result.lapsed._tag).toBe("Success");
+    }),
+  );
 
-  it("a ban revokes the user's API keys, OIDC tokens and consents and approved device grants, and no one else's", async () => {
-    const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
-    seedUser("user-1", "user@example.com");
-    seedUser("user-2", "other@example.com");
-    const keys = MutableHashMap.empty<string, ApiKey>();
-    const tokens = MutableHashMap.empty<string, OidcToken>();
-    const consents = MutableHashMap.empty<string, OidcConsent>();
-    const apiKeyStore = memoryApiKeyStore(keys);
-    const tokenStore = memoryOidcTokenStore(tokens);
-    const consentStore = memoryOidcConsentStore(consents);
-    const grants = MutableHashMap.empty<string, DeviceAuthorizationRecord>();
-    const seedGrants = (userId: string) => {
-      MutableHashMap.set(grants, `device-${userId}`, {
-        deviceCode: `device-${userId}`,
-        userCode: `code-${userId}`,
-        clientId: "client",
-        scopes: [],
-        status: "approved",
-        userId,
-        createdAt: DateTime.makeUnsafe(0),
-        expiresAt: DateTime.makeUnsafe(4_102_444_800_000),
-        lastPolledAt: DateTime.makeUnsafe(0),
-        interval: 5,
-      });
-      MutableHashMap.set(keys, `key-${userId}`, {
-        id: `key-${userId}`,
-        start: "abcdef",
-        keyHash: `hash-${userId}`,
-        userId,
-        enabled: true,
-        metadata: {},
-        createdAt: DateTime.makeUnsafe(0),
-        updatedAt: DateTime.makeUnsafe(0),
-      });
-      MutableHashMap.set(tokens, `token-${userId}`, {
-        tokenHash: `token-${userId}`,
-        kind: "refresh",
-        clientId: "client",
-        userId,
-        scopes: ["openid"],
-        expiresAt: DateTime.makeUnsafe(4_102_444_800_000),
-        createdAt: DateTime.makeUnsafe(0),
-      });
-      Effect.runSync(
-        consentStore.upsert({
-          userId,
-          clientId: "client",
-          scopes: ["openid"],
-          createdAt: DateTime.makeUnsafe(0),
-          updatedAt: DateTime.makeUnsafe(0),
+  it.effect(
+    "a ban revokes the user's API keys, OIDC tokens and consents and approved device grants, and no one else's",
+    () =>
+      Effect.gen(function* () {
+        const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
+        seedUser("user-1", "user@example.com");
+        seedUser("user-2", "other@example.com");
+        const keys = MutableHashMap.empty<string, ApiKey>();
+        const tokens = MutableHashMap.empty<string, OidcToken>();
+        const consents = MutableHashMap.empty<string, OidcConsent>();
+        const apiKeyStore = memoryApiKeyStore(keys);
+        const tokenStore = memoryOidcTokenStore(tokens);
+        const consentStore = memoryOidcConsentStore(consents);
+        const grants = MutableHashMap.empty<string, DeviceAuthorizationRecord>();
+        const seedGrants = (userId: string) => {
+          MutableHashMap.set(grants, `device-${userId}`, {
+            deviceCode: `device-${userId}`,
+            userCode: `code-${userId}`,
+            clientId: "client",
+            scopes: [],
+            status: "approved",
+            userId,
+            createdAt: DateTime.makeUnsafe(0),
+            expiresAt: DateTime.makeUnsafe(4_102_444_800_000),
+            lastPolledAt: DateTime.makeUnsafe(0),
+            interval: 5,
+          });
+          MutableHashMap.set(keys, `key-${userId}`, {
+            id: `key-${userId}`,
+            start: "abcdef",
+            keyHash: `hash-${userId}`,
+            userId,
+            enabled: true,
+            metadata: {},
+            createdAt: DateTime.makeUnsafe(0),
+            updatedAt: DateTime.makeUnsafe(0),
+          });
+          MutableHashMap.set(tokens, `token-${userId}`, {
+            tokenHash: `token-${userId}`,
+            kind: "refresh",
+            clientId: "client",
+            userId,
+            scopes: ["openid"],
+            expiresAt: DateTime.makeUnsafe(4_102_444_800_000),
+            createdAt: DateTime.makeUnsafe(0),
+          });
+          Effect.runSync(
+            consentStore.upsert({
+              userId,
+              clientId: "client",
+              scopes: ["openid"],
+              createdAt: DateTime.makeUnsafe(0),
+              updatedAt: DateTime.makeUnsafe(0),
+            }),
+          );
+        };
+        seedGrants("user-1");
+        seedGrants("user-2");
+        const testContext = (yield* Effect.promise(() => makeTestContext())).pipe(
+          Context.add(ApiKeyStore, apiKeyStore),
+          Context.add(OidcTokenStore, tokenStore),
+          Context.add(OidcConsentStore, consentStore),
+          Context.add(DeviceAuthorizationStore, memoryDeviceAuthorizationStore(grants)),
+        );
+
+        yield* Effect.provide(
+          Effect.gen(function* () {
+            const service = yield* Admin.make({});
+            yield* service.banUser(admin, "user-1");
+          }),
+          testContext,
+        ).pipe(Effect.provide(Hooks.Default));
+
+        expect(Arr.fromIterable(MutableHashMap.keys(keys))).toEqual(["key-user-2"]);
+        expect(Arr.fromIterable(MutableHashMap.keys(tokens))).toEqual(["token-user-2"]);
+        expect(Option.isNone(yield* consentStore.get("user-1", "client"))).toBe(true);
+        expect(Option.isNone(yield* consentStore.get("user-2", "client"))).toBe(false);
+        expect(Arr.fromIterable(MutableHashMap.keys(grants))).toEqual(["device-user-2"]);
+      }),
+  );
+
+  it.effect("removes a user along with their sessions, but never the actor", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
+      seedUser("user-1", "user@example.com");
+
+      const result = yield* runService(testContext, {}, (service) =>
+        Effect.gen(function* () {
+          const sessionManager = yield* SessionService;
+          yield* sessionManager.createSession("user-1");
+
+          const removeSelf = yield* Effect.result(service.removeUser(admin, "admin-1"));
+          yield* service.removeUser(admin, "user-1");
+
+          return { removeSelf };
         }),
       );
-    };
-    seedGrants("user-1");
-    seedGrants("user-2");
-    const testContext = (await makeTestContext()).pipe(
-      Context.add(ApiKeyStore, apiKeyStore),
-      Context.add(OidcTokenStore, tokenStore),
-      Context.add(OidcConsentStore, consentStore),
-      Context.add(DeviceAuthorizationStore, memoryDeviceAuthorizationStore(grants)),
-    );
 
-    await Effect.runPromise(
-      Effect.provide(
+      expect(result.removeSelf._tag).toBe("Failure");
+      expect(MutableHashMap.has(users, "admin-1")).toBe(true);
+      expect(MutableHashMap.has(users, "user-1")).toBe(false);
+      expect(MutableHashMap.size(sessions)).toBe(0);
+    }),
+  );
+
+  it.effect("revokes a user's sessions without touching others", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
+      seedUser("user-1", "user@example.com");
+      seedUser("user-2", "user2@example.com");
+
+      yield* runService(testContext, {}, (service) =>
         Effect.gen(function* () {
-          const service = yield* Admin.make({});
-          yield* service.banUser(admin, "user-1");
+          const sessionManager = yield* SessionService;
+          yield* sessionManager.createSession("user-1");
+          yield* sessionManager.createSession("user-2");
+          yield* service.revokeUserSessions(admin, "user-1");
         }),
+      );
+
+      const remaining = Array.from(MutableHashMap.values(sessions));
+      expect(remaining).toHaveLength(1);
+      expect(remaining[0].userId).toBe("user-2");
+    }),
+  );
+
+  it.effect("creates impersonation sessions with the expected attributes", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
+      seedUser("user-1", "user@example.com");
+
+      const before = DateTime.toEpochMillis(yield* DateTime.now);
+      const { session, token } = yield* runService(
         testContext,
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
+        { impersonationSessionDuration: 15 * 60 * 1000 },
+        (service) => service.impersonateUser(admin, "user-1", sessionOf(admin)),
+      );
+      // The record carries the stored id; the token travels beside it.
+      expect(session.id).toBe(sha256Hex(token));
 
-    expect(Arr.fromIterable(MutableHashMap.keys(keys))).toEqual(["key-user-2"]);
-    expect(Arr.fromIterable(MutableHashMap.keys(tokens))).toEqual(["token-user-2"]);
-    expect(Option.isNone(Effect.runSync(consentStore.get("user-1", "client")))).toBe(true);
-    expect(Option.isNone(Effect.runSync(consentStore.get("user-2", "client")))).toBe(false);
-    expect(Arr.fromIterable(MutableHashMap.keys(grants))).toEqual(["device-user-2"]);
-  });
+      expect(session.userId).toBe("user-1");
+      expect(session.attributes["impersonatedBy"]).toBe("admin-1");
+      const impersonationExpiresAt = session.attributes["impersonationExpiresAt"];
+      assert(P.isNumber(impersonationExpiresAt));
+      expect(impersonationExpiresAt).toBeGreaterThanOrEqual(before + 15 * 60 * 1000);
+      // The session itself ends at the deadline, not at the normal lifetime.
+      expect(DateTime.toEpochMillis(session.expiresAt)).toBe(impersonationExpiresAt);
+      expect(MutableHashMap.has(sessions, session.id)).toBe(true);
 
-  it("removes a user along with their sessions, but never the actor", async () => {
-    const testContext = await makeTestContext();
-    const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
-    seedUser("user-1", "user@example.com");
+      const missingTarget = yield* runService(testContext, {}, (service) =>
+        Effect.result(service.impersonateUser(admin, "ghost", sessionOf(admin))),
+      );
+      expect(missingTarget._tag).toBe("Failure");
+      assert(Result.isFailure(missingTarget));
+      expect(missingTarget.failure._tag).toBe("UserNotFoundError");
+    }),
+  );
 
-    const result = await runService(testContext, {}, (service) =>
-      Effect.gen(function* () {
-        const sessionManager = yield* SessionService;
-        yield* sessionManager.createSession("user-1");
+  it.effect("ends an impersonation with the administrator's own session", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
+      seedUser("user-1", "user@example.com");
 
-        const removeSelf = yield* Effect.result(service.removeUser(admin, "admin-1"));
-        yield* service.removeUser(admin, "user-1");
+      const outcome = yield* runService(testContext, {}, (service) =>
+        Effect.gen(function* () {
+          const sessionService = yield* SessionService;
+          const own = yield* sessionService.createSession(admin.id);
+          const impersonation = yield* service.impersonateUser(admin, "user-1", own.session);
+          expect(impersonation.session.attributes["impersonatorSessionId"]).toBe(own.session.id);
+          const during = yield* sessionService.validateSession(impersonation.token);
+          // The admin signs out of their own session.
+          yield* sessionService.invalidateSession(own.token);
+          const after = yield* Effect.flip(sessionService.validateSession(impersonation.token));
+          return { impersonation, during, after };
+        }),
+      );
+      expect(outcome.during.session.userId).toBe("user-1");
+      expect(outcome.after._tag).toBe("SessionExpiredError");
+      expect(MutableHashMap.has(sessions, outcome.impersonation.session.id)).toBe(false);
+    }),
+  );
 
-        return { removeSelf };
-      }),
-    );
+  it.effect("ends an impersonation when the administrator is demoted", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
+      const root = seedUser("root", "root@example.com", { role: "admin" });
+      seedUser("user-1", "user@example.com");
 
-    expect(result.removeSelf._tag).toBe("Failure");
-    expect(MutableHashMap.has(users, "admin-1")).toBe(true);
-    expect(MutableHashMap.has(users, "user-1")).toBe(false);
-    expect(MutableHashMap.size(sessions)).toBe(0);
-  });
+      const after = yield* runService(testContext, {}, (service) =>
+        Effect.gen(function* () {
+          const sessionService = yield* SessionService;
+          const own = yield* sessionService.createSession(admin.id);
+          const impersonation = yield* service.impersonateUser(admin, "user-1", own.session);
+          yield* service.setRole(root, admin.id, "user");
+          return yield* Effect.flip(sessionService.validateSession(impersonation.token));
+        }),
+      );
+      expect(after._tag).toBe("SessionExpiredError");
+    }),
+  );
 
-  it("revokes a user's sessions without touching others", async () => {
-    const testContext = await makeTestContext();
-    const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
-    seedUser("user-1", "user@example.com");
-    seedUser("user-2", "user2@example.com");
+  it.effect("keeps the impersonation marks whatever setSessionAttributes is given", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
+      seedUser("user-1", "user@example.com");
 
-    await runService(testContext, {}, (service) =>
-      Effect.gen(function* () {
-        const sessionManager = yield* SessionService;
-        yield* sessionManager.createSession("user-1");
-        yield* sessionManager.createSession("user-2");
-        yield* service.revokeUserSessions(admin, "user-1");
-      }),
-    );
+      const kept = yield* runService(testContext, {}, (service) =>
+        Effect.gen(function* () {
+          const sessionService = yield* SessionService;
+          const own = yield* sessionService.createSession(admin.id);
+          const { session } = yield* service.impersonateUser(admin, "user-1", own.session);
+          return yield* sessionService.setSessionAttributes(session.id, {
+            impersonatedBy: "someone-else",
+            impersonationExpiresAt: Number.MAX_SAFE_INTEGER,
+            impersonatorSessionId: "forged",
+            theme: "dark",
+          });
+        }),
+      );
+      expect(kept.attributes["impersonatedBy"]).toBe("admin-1");
+      expect(kept.attributes["impersonationExpiresAt"]).not.toBe(Number.MAX_SAFE_INTEGER);
+      expect(kept.attributes["impersonatorSessionId"]).not.toBe("forged");
+      expect(kept.attributes["theme"]).toBe("dark");
+    }),
+  );
 
-    const remaining = Array.from(MutableHashMap.values(sessions));
-    expect(remaining).toHaveLength(1);
-    expect(remaining[0].userId).toBe("user-2");
-  });
+  it.effect("refuses to impersonate an administrator unless allowImpersonatingAdmins is set", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
+      seedUser("admin-2", "admin2@example.com", { role: "admin" });
+      seedUser("root", "root@example.com");
+      const config: AdminConfig = { adminUserIds: ["root"] };
 
-  it("creates impersonation sessions with the expected attributes", async () => {
-    const testContext = await makeTestContext();
-    const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
-    seedUser("user-1", "user@example.com");
+      const refused = yield* runService(testContext, config, (service) =>
+        Effect.all(
+          {
+            byRole: Effect.result(service.impersonateUser(admin, "admin-2", sessionOf(admin))),
+            byId: Effect.result(service.impersonateUser(admin, "root", sessionOf(admin))),
+          },
+          { concurrency: 1 },
+        ),
+      );
+      expectAdminErrors([refused.byRole, refused.byId]);
+      expect(MutableHashMap.size(sessions)).toBe(0);
 
-    const before = DateTime.toEpochMillis(DateTime.nowUnsafe());
-    const { session, token } = await runService(
-      testContext,
-      { impersonationSessionDuration: 15 * 60 * 1000 },
-      (service) => service.impersonateUser(admin, "user-1", sessionOf(admin)),
-    );
-    // The record carries the stored id; the token travels beside it.
-    expect(session.id).toBe(sha256Hex(token));
+      const allowed = yield* runService(
+        testContext,
+        { ...config, allowImpersonatingAdmins: true },
+        (service) => service.impersonateUser(admin, "admin-2", sessionOf(admin)),
+      );
+      expect(allowed.session.userId).toBe("admin-2");
+    }),
+  );
 
-    expect(session.userId).toBe("user-1");
-    expect(session.attributes["impersonatedBy"]).toBe("admin-1");
-    const impersonationExpiresAt = session.attributes["impersonationExpiresAt"];
-    assert(P.isNumber(impersonationExpiresAt));
-    expect(impersonationExpiresAt).toBeGreaterThanOrEqual(before + 15 * 60 * 1000);
-    // The session itself ends at the deadline, not at the normal lifetime.
-    expect(DateTime.toEpochMillis(session.expiresAt)).toBe(impersonationExpiresAt);
-    expect(MutableHashMap.has(sessions, session.id)).toBe(true);
+  it.effect("refuses nested impersonation and a session that is not the actor's", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
+      const other = seedUser("admin-2", "admin2@example.com", { role: "admin" });
+      seedUser("user-1", "user@example.com");
 
-    const missingTarget = await runService(testContext, {}, (service) =>
-      Effect.result(service.impersonateUser(admin, "ghost", sessionOf(admin))),
-    );
-    expect(missingTarget._tag).toBe("Failure");
-    assert(Result.isFailure(missingTarget));
-    expect(missingTarget.failure._tag).toBe("UserNotFoundError");
-  });
-
-  it("ends an impersonation with the administrator's own session", async () => {
-    const testContext = await makeTestContext();
-    const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
-    seedUser("user-1", "user@example.com");
-
-    const outcome = await runService(testContext, {}, (service) =>
-      Effect.gen(function* () {
-        const sessionService = yield* SessionService;
-        const own = yield* sessionService.createSession(admin.id);
-        const impersonation = yield* service.impersonateUser(admin, "user-1", own.session);
-        expect(impersonation.session.attributes["impersonatorSessionId"]).toBe(own.session.id);
-        const during = yield* sessionService.validateSession(impersonation.token);
-        // The admin signs out of their own session.
-        yield* sessionService.invalidateSession(own.token);
-        const after = yield* Effect.flip(sessionService.validateSession(impersonation.token));
-        return { impersonation, during, after };
-      }),
-    );
-    expect(outcome.during.session.userId).toBe("user-1");
-    expect(outcome.after._tag).toBe("SessionExpiredError");
-    expect(MutableHashMap.has(sessions, outcome.impersonation.session.id)).toBe(false);
-  });
-
-  it("ends an impersonation when the administrator is demoted", async () => {
-    const testContext = await makeTestContext();
-    const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
-    const root = seedUser("root", "root@example.com", { role: "admin" });
-    seedUser("user-1", "user@example.com");
-
-    const after = await runService(testContext, {}, (service) =>
-      Effect.gen(function* () {
-        const sessionService = yield* SessionService;
-        const own = yield* sessionService.createSession(admin.id);
-        const impersonation = yield* service.impersonateUser(admin, "user-1", own.session);
-        yield* service.setRole(root, admin.id, "user");
-        return yield* Effect.flip(sessionService.validateSession(impersonation.token));
-      }),
-    );
-    expect(after._tag).toBe("SessionExpiredError");
-  });
-
-  it("keeps the impersonation marks whatever setSessionAttributes is given", async () => {
-    const testContext = await makeTestContext();
-    const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
-    seedUser("user-1", "user@example.com");
-
-    const kept = await runService(testContext, {}, (service) =>
-      Effect.gen(function* () {
-        const sessionService = yield* SessionService;
-        const own = yield* sessionService.createSession(admin.id);
-        const { session } = yield* service.impersonateUser(admin, "user-1", own.session);
-        return yield* sessionService.setSessionAttributes(session.id, {
-          impersonatedBy: "someone-else",
-          impersonationExpiresAt: Number.MAX_SAFE_INTEGER,
-          impersonatorSessionId: "forged",
-          theme: "dark",
-        });
-      }),
-    );
-    expect(kept.attributes["impersonatedBy"]).toBe("admin-1");
-    expect(kept.attributes["impersonationExpiresAt"]).not.toBe(Number.MAX_SAFE_INTEGER);
-    expect(kept.attributes["impersonatorSessionId"]).not.toBe("forged");
-    expect(kept.attributes["theme"]).toBe("dark");
-  });
-
-  it("refuses to impersonate an administrator unless allowImpersonatingAdmins is set", async () => {
-    const testContext = await makeTestContext();
-    const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
-    seedUser("admin-2", "admin2@example.com", { role: "admin" });
-    seedUser("root", "root@example.com");
-    const config: AdminConfig = { adminUserIds: ["root"] };
-
-    const refused = await runService(testContext, config, (service) =>
-      Effect.all(
-        {
-          byRole: Effect.result(service.impersonateUser(admin, "admin-2", sessionOf(admin))),
-          byId: Effect.result(service.impersonateUser(admin, "root", sessionOf(admin))),
-        },
-        { concurrency: 1 },
-      ),
-    );
-    expectAdminErrors([refused.byRole, refused.byId]);
-    expect(MutableHashMap.size(sessions)).toBe(0);
-
-    const allowed = await runService(
-      testContext,
-      { ...config, allowImpersonatingAdmins: true },
-      (service) => service.impersonateUser(admin, "admin-2", sessionOf(admin)),
-    );
-    expect(allowed.session.userId).toBe("admin-2");
-  });
-
-  it("refuses nested impersonation and a session that is not the actor's", async () => {
-    const testContext = await makeTestContext();
-    const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
-    const other = seedUser("admin-2", "admin2@example.com", { role: "admin" });
-    seedUser("user-1", "user@example.com");
-
-    const result = await runService(testContext, { allowImpersonatingAdmins: true }, (service) =>
-      Effect.all(
-        {
-          nested: Effect.result(
-            service.impersonateUser(
-              admin,
-              "user-1",
-              sessionOf(admin, {
-                impersonatedBy: "admin-2",
-                impersonationExpiresAt: DateTime.toEpochMillis(DateTime.nowUnsafe()) + 1,
-              }),
+      const result = yield* runService(testContext, { allowImpersonatingAdmins: true }, (service) =>
+        Effect.all(
+          {
+            nested: Effect.result(
+              service.impersonateUser(
+                admin,
+                "user-1",
+                sessionOf(admin, {
+                  impersonatedBy: "admin-2",
+                  impersonationExpiresAt: DateTime.toEpochMillis(DateTime.nowUnsafe()) + 1,
+                }),
+              ),
             ),
-          ),
-          foreign: Effect.result(service.impersonateUser(admin, "user-1", sessionOf(other))),
-        },
-        { concurrency: 1 },
-      ),
-    );
-    expectAdminErrors([result.nested, result.foreign]);
-    expect(MutableHashMap.size(sessions)).toBe(0);
-  });
+            foreign: Effect.result(service.impersonateUser(admin, "user-1", sessionOf(other))),
+          },
+          { concurrency: 1 },
+        ),
+      );
+      expectAdminErrors([result.nested, result.foreign]);
+      expect(MutableHashMap.size(sessions)).toBe(0);
+    }),
+  );
 
   it("fails the layer when impersonationSessionDuration is not finite and positive", async () => {
     const testContext = await makeTestContext();
@@ -949,22 +986,22 @@ describe("AdminService", () => {
     expect(exits.map((exit) => exit._tag)).toEqual(["Failure", "Failure", "Failure", "Failure"]);
   });
 
-  it("emits hook events when an impersonation starts and stops", async () => {
-    const events: Array<{ readonly kind: string; readonly event: ImpersonationEvent }> = [];
-    const recording = makePlugin({
-      afterImpersonationStart: Hooks.tap((event: ImpersonationEvent) =>
-        Effect.sync(() => events.push({ kind: "start", event })),
-      ),
-      afterImpersonationStop: Hooks.tap((event: ImpersonationEvent) =>
-        Effect.sync(() => events.push({ kind: "stop", event })),
-      ),
-    }).pipe(Layer.provide(Hooks.Default));
-    const testContext = await makeTestContext(recording);
-    const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
-    seedUser("user-1", "user@example.com");
+  it.effect("emits hook events when an impersonation starts and stops", () =>
+    Effect.gen(function* () {
+      const events: Array<{ readonly kind: string; readonly event: ImpersonationEvent }> = [];
+      const recording = makePlugin({
+        afterImpersonationStart: Hooks.tap((event: ImpersonationEvent) =>
+          Effect.sync(() => events.push({ kind: "start", event })),
+        ),
+        afterImpersonationStop: Hooks.tap((event: ImpersonationEvent) =>
+          Effect.sync(() => events.push({ kind: "stop", event })),
+        ),
+      }).pipe(Layer.provide(Hooks.Default));
+      const testContext = yield* Effect.promise(() => makeTestContext(recording));
+      const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
+      seedUser("user-1", "user@example.com");
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* Admin.make({});
           const issued = yield* service.impersonateUser(admin, "user-1", sessionOf(admin));
@@ -978,454 +1015,493 @@ describe("AdminService", () => {
           return { issued, wrongToken, notImpersonation };
         }),
         testContext,
-      ).pipe(Effect.provide(recording)),
-    );
+      ).pipe(Effect.provide(recording));
 
-    expectAdminErrors([result.wrongToken, result.notImpersonation]);
-    const expected: ImpersonationEvent = {
-      impersonatorId: "admin-1",
-      userId: "user-1",
-      sessionId: result.issued.session.id,
-      expiresAt: result.issued.session.expiresAt,
-    };
-    expect(events).toEqual([
-      { kind: "start", event: expected },
-      { kind: "stop", event: expected },
-    ]);
-    // Stopping revoked the session.
-    expect(MutableHashMap.has(sessions, result.issued.session.id)).toBe(false);
-  });
+      expectAdminErrors([result.wrongToken, result.notImpersonation]);
+      const expected: ImpersonationEvent = {
+        impersonatorId: "admin-1",
+        userId: "user-1",
+        sessionId: result.issued.session.id,
+        expiresAt: result.issued.session.expiresAt,
+      };
+      expect(events).toEqual([
+        { kind: "start", event: expected },
+        { kind: "stop", event: expected },
+      ]);
+      // Stopping revoked the session.
+      expect(MutableHashMap.has(sessions, result.issued.session.id)).toBe(false);
+    }),
+  );
 
-  it("createUser: creates a user with role, identifiers, and hashed password", async () => {
-    const testContext = await makeTestContext();
-    const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
+  it.effect("createUser: creates a user with role, identifiers, and hashed password", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
 
-    const result = await runService(testContext, {}, (service) =>
-      Effect.gen(function* () {
-        // Minimal: email only
-        const minimal = yield* service.createUser(admin, { email: "alice@example.com" });
-
-        // Full: role, password, and an extra identifier record
-        const full = yield* service.createUser(admin, {
-          email: "bob@example.com",
-          emailVerified: true,
-          name: "Bob",
-          role: "moderator",
-          password: "s3cr3t",
-          attributes: { theme: "dark" },
-          identifiers: [{ type: "username", value: "bobthemod" }],
-        });
-
-        return { minimal, full };
-      }),
-    );
-
-    // Minimal user: the primary email identifier is claimed (unverified by default)
-    const minimalEmail = Array.from(MutableHashMap.values(identifiers)).find(
-      (id) => id.type === "email" && id.value === "alice@example.com",
-    );
-    expect(minimalEmail?.userId).toBe(result.minimal.id);
-    expect(minimalEmail?.verified).toBe(false);
-    expect(result.minimal.attributes["role"]).toBeUndefined();
-    expect(MutableHashMap.has(passwordHashes, result.minimal.id)).toBe(false);
-
-    // Full user: role merged into attributes
-    expect(result.full.name).toBe("Bob");
-    expect(result.full.attributes["role"]).toBe("moderator");
-    expect(result.full.attributes["theme"]).toBe("dark");
-
-    // Password was hashed and stored
-    expect(Option.getOrUndefined(MutableHashMap.get(passwordHashes, result.full.id))).toBe(
-      "test$s3cr3t",
-    );
-
-    // Identifier records created: the primary email plus the extra username
-    const idents = Array.from(MutableHashMap.values(identifiers)).filter(
-      (id) => id.userId === result.full.id,
-    );
-    expect(idents).toHaveLength(2);
-    const emailIdent = idents.find((id) => id.type === "email");
-    const usernameIdent = idents.find((id) => id.type === "username");
-    expect(emailIdent?.value).toBe("bob@example.com");
-    expect(emailIdent?.verified).toBe(true);
-    expect(usernameIdent?.value).toBe("bobthemod");
-    expect(usernameIdent?.verified).toBe(false);
-
-    // The store was handed each primary address to create the user with.
-    expect(createdWith).toEqual([
-      Option.some({ type: "email", value: "alice@example.com", verified: false }),
-      Option.some({
-        type: "email",
-        value: "bob@example.com",
-        verified: true,
-        verifiedAt: expect.objectContaining({ _tag: "Utc" }),
-      }),
-    ]);
-  });
-
-  it("createUser: rejects an email already claimed by another user", async () => {
-    const testContext = await makeTestContext();
-    const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
-    seedUser("user-1", "taken@example.com");
-
-    const result = await runService(testContext, {}, (service) =>
-      Effect.result(service.createUser(admin, { email: "taken@example.com" })),
-    );
-
-    expect(result._tag).toBe("Failure");
-    assert(Result.isFailure(result));
-    expect(result.failure._tag).toBe("AdminError");
-  });
-
-  it("createUser: normalises the primary email before it is created and claimed", async () => {
-    const testContext = await makeTestContext();
-    const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
-    seedUser("user-1", "taken@example.com");
-
-    const result = await runService(testContext, {}, (service) =>
-      Effect.gen(function* () {
-        const created = yield* service.createUser(admin, { email: "  Carol@Example.COM " });
-        const duplicate = yield* Effect.result(
-          service.createUser(admin, { email: "Taken@Example.com" }),
-        );
-        return { created, duplicate };
-      }),
-    );
-
-    const claimed = Array.from(MutableHashMap.values(identifiers)).find(
-      (identifier) => identifier.userId === result.created.id,
-    );
-    expect(claimed?.value).toBe("carol@example.com");
-    expect(createdWith[0]).toEqual(
-      Option.some({ type: "email", value: "carol@example.com", verified: false }),
-    );
-    // A case variant of a held address is the same address.
-    expect(result.duplicate._tag).toBe("Failure");
-    assert(Result.isFailure(result.duplicate));
-    expect(result.duplicate.failure._tag).toBe("AdminError");
-  });
-
-  it("createUser: normalises each extra identifier for its type before it is claimed", async () => {
-    const testContext = await makeTestContext();
-    const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
-    seedUser("user-1", "taken@example.com");
-
-    const result = await runService(
-      testContext,
-      { normalizePhoneNumber: (raw) => Effect.succeed(raw.replace(/[^+0-9]/g, "")) },
-      (service) =>
+      const result = yield* runService(testContext, {}, (service) =>
         Effect.gen(function* () {
-          const created = yield* service.createUser(admin, {
-            email: "dana@example.com",
-            identifiers: [
-              { type: "email", value: "  Dana.Work@Example.COM " },
-              { type: "username", value: " DanaD " },
-              { type: "phone", value: " +61 (400) 000-000 " },
-            ],
+          // Minimal: email only
+          const minimal = yield* service.createUser(admin, { email: "alice@example.com" });
+
+          // Full: role, password, and an extra identifier record
+          const full = yield* service.createUser(admin, {
+            email: "bob@example.com",
+            emailVerified: true,
+            name: "Bob",
+            role: "moderator",
+            password: "s3cr3t",
+            attributes: { theme: "dark" },
+            identifiers: [{ type: "username", value: "bobthemod" }],
           });
-          // A case variant of an address another user holds is that address.
+
+          return { minimal, full };
+        }),
+      );
+
+      // Minimal user: the primary email identifier is claimed (unverified by default)
+      const minimalEmail = Array.from(MutableHashMap.values(identifiers)).find(
+        (id) => id.type === "email" && id.value === "alice@example.com",
+      );
+      expect(minimalEmail?.userId).toBe(result.minimal.id);
+      expect(minimalEmail?.verified).toBe(false);
+      expect(result.minimal.attributes["role"]).toBeUndefined();
+      expect(MutableHashMap.has(passwordHashes, result.minimal.id)).toBe(false);
+
+      // Full user: role merged into attributes
+      expect(result.full.name).toBe("Bob");
+      expect(result.full.attributes["role"]).toBe("moderator");
+      expect(result.full.attributes["theme"]).toBe("dark");
+
+      // Password was hashed and stored
+      expect(Option.getOrUndefined(MutableHashMap.get(passwordHashes, result.full.id))).toBe(
+        "test$s3cr3t",
+      );
+
+      // Identifier records created: the primary email plus the extra username
+      const idents = Array.from(MutableHashMap.values(identifiers)).filter(
+        (id) => id.userId === result.full.id,
+      );
+      expect(idents).toHaveLength(2);
+      const emailIdent = idents.find((id) => id.type === "email");
+      const usernameIdent = idents.find((id) => id.type === "username");
+      expect(emailIdent?.value).toBe("bob@example.com");
+      expect(emailIdent?.verified).toBe(true);
+      expect(usernameIdent?.value).toBe("bobthemod");
+      expect(usernameIdent?.verified).toBe(false);
+
+      // The store was handed each primary address to create the user with.
+      expect(createdWith).toEqual([
+        Option.some({ type: "email", value: "alice@example.com", verified: false }),
+        Option.some({
+          type: "email",
+          value: "bob@example.com",
+          verified: true,
+          verifiedAt: expect.objectContaining({ _tag: "Utc" }),
+        }),
+      ]);
+    }),
+  );
+
+  it.effect("createUser: rejects an email already claimed by another user", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
+      seedUser("user-1", "taken@example.com");
+
+      const result = yield* runService(testContext, {}, (service) =>
+        Effect.result(service.createUser(admin, { email: "taken@example.com" })),
+      );
+
+      expect(result._tag).toBe("Failure");
+      assert(Result.isFailure(result));
+      expect(result.failure._tag).toBe("AdminError");
+    }),
+  );
+
+  it.effect("createUser: normalises the primary email before it is created and claimed", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
+      seedUser("user-1", "taken@example.com");
+
+      const result = yield* runService(testContext, {}, (service) =>
+        Effect.gen(function* () {
+          const created = yield* service.createUser(admin, { email: "  Carol@Example.COM " });
           const duplicate = yield* Effect.result(
-            service.createUser(admin, {
-              email: "erin@example.com",
-              identifiers: [{ type: "email", value: "Taken@Example.com" }],
-            }),
+            service.createUser(admin, { email: "Taken@Example.com" }),
           );
           return { created, duplicate };
         }),
-    );
+      );
 
-    const values = Array.from(MutableHashMap.values(identifiers))
-      .filter((identifier) => identifier.userId === result.created.id)
-      .map((identifier) => [identifier.type, identifier.value]);
-    expect(values).toEqual([
-      ["email", "dana@example.com"],
-      ["email", "dana.work@example.com"],
-      ["username", "danad"],
-      ["phone", "+61400000000"],
-    ]);
-    expect(result.duplicate._tag).toBe("Failure");
-  });
+      const claimed = Array.from(MutableHashMap.values(identifiers)).find(
+        (identifier) => identifier.userId === result.created.id,
+      );
+      expect(claimed?.value).toBe("carol@example.com");
+      expect(createdWith[0]).toEqual(
+        Option.some({ type: "email", value: "carol@example.com", verified: false }),
+      );
+      // A case variant of a held address is the same address.
+      expect(result.duplicate._tag).toBe("Failure");
+      assert(Result.isFailure(result.duplicate));
+      expect(result.duplicate.failure._tag).toBe("AdminError");
+    }),
+  );
 
-  it("createUser: a failing phone normaliser writes nothing", async () => {
-    const testContext = await makeTestContext();
-    const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
-    const usersBefore = MutableHashMap.size(users);
+  it.effect("createUser: normalises each extra identifier for its type before it is claimed", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
+      seedUser("user-1", "taken@example.com");
 
-    const result = await runService(
-      testContext,
-      { normalizePhoneNumber: () => Effect.fail(new AuthError({ message: "not E.164" })) },
-      (service) =>
-        Effect.result(
-          service.createUser(admin, {
-            email: "frank@example.com",
-            identifiers: [{ type: "phone", value: "not a number" }],
+      const result = yield* runService(
+        testContext,
+        { normalizePhoneNumber: (raw) => Effect.succeed(raw.replace(/[^+0-9]/g, "")) },
+        (service) =>
+          Effect.gen(function* () {
+            const created = yield* service.createUser(admin, {
+              email: "dana@example.com",
+              identifiers: [
+                { type: "email", value: "  Dana.Work@Example.COM " },
+                { type: "username", value: " DanaD " },
+                { type: "phone", value: " +61 (400) 000-000 " },
+              ],
+            });
+            // A case variant of an address another user holds is that address.
+            const duplicate = yield* Effect.result(
+              service.createUser(admin, {
+                email: "erin@example.com",
+                identifiers: [{ type: "email", value: "Taken@Example.com" }],
+              }),
+            );
+            return { created, duplicate };
           }),
+      );
+
+      const values = Array.from(MutableHashMap.values(identifiers))
+        .filter((identifier) => identifier.userId === result.created.id)
+        .map((identifier) => [identifier.type, identifier.value]);
+      expect(values).toEqual([
+        ["email", "dana@example.com"],
+        ["email", "dana.work@example.com"],
+        ["username", "danad"],
+        ["phone", "+61400000000"],
+      ]);
+      expect(result.duplicate._tag).toBe("Failure");
+    }),
+  );
+
+  it.effect("createUser: a failing phone normaliser writes nothing", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
+      const usersBefore = MutableHashMap.size(users);
+
+      const result = yield* runService(
+        testContext,
+        { normalizePhoneNumber: () => Effect.fail(new AuthError({ message: "not E.164" })) },
+        (service) =>
+          Effect.result(
+            service.createUser(admin, {
+              email: "frank@example.com",
+              identifiers: [{ type: "phone", value: "not a number" }],
+            }),
+          ),
+      );
+
+      expect(result._tag).toBe("Failure");
+      expect(MutableHashMap.size(users)).toBe(usersBefore);
+      expect(
+        Array.from(MutableHashMap.values(identifiers)).some(
+          (identifier) => identifier.value === "frank@example.com",
         ),
-    );
+      ).toBe(false);
+    }),
+  );
 
-    expect(result._tag).toBe("Failure");
-    expect(MutableHashMap.size(users)).toBe(usersBefore);
-    expect(
-      Array.from(MutableHashMap.values(identifiers)).some(
-        (identifier) => identifier.value === "frank@example.com",
-      ),
-    ).toBe(false);
-  });
-
-  it("createUser: refuses when the store's writer returns the existing owner, and leaves the owner untouched", async () => {
-    // A writer that finds or creates on the address: it returns the user who
-    // already holds it and reports that it inserted nothing.
-    const findOrCreateStore: typeof AdminUserStore.Service = {
-      ...adminUserStore,
-      createUser: (input) =>
-        Effect.gen(function* () {
-          const held =
-            input.identifier === undefined
-              ? Option.none()
-              : yield* identifierStore.getByValue(input.identifier.type, input.identifier.value);
-          const owner = Option.getOrUndefined(
-            Option.flatMap(held, (identifier) => MutableHashMap.get(users, identifier.userId)),
-          );
-          if (owner !== undefined) return { user: owner, created: false };
-          return yield* adminUserStore.createUser(input);
-        }),
-    };
-    const testContext = await makeTestContext(Hooks.Default, findOrCreateStore);
-    const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
-    const owner: User = {
-      id: "owner",
-      createdAt: DateTime.nowUnsafe(),
-      updatedAt: DateTime.nowUnsafe(),
-      attributes: {},
-    };
-    MutableHashMap.set(users, owner.id, owner);
-    const ownerEmail = makeIdentifier({
-      userId: owner.id,
-      type: "email",
-      value: "owner@example.com",
-      verified: false,
-      now: DateTime.nowUnsafe(),
-    });
-    MutableHashMap.set(identifiers, ownerEmail.id, ownerEmail);
-    MutableHashMap.set(passwordHashes, owner.id, "owner-hash");
-
-    const result = await runService(testContext, {}, (service) =>
-      Effect.result(
-        service.createUser(admin, {
-          email: "owner@example.com",
-          emailVerified: true,
-          password: "attacker-password",
-          identifiers: [{ type: "username", value: "attacker" }],
-        }),
-      ),
-    );
-
-    expect(result._tag).toBe("Failure");
-    assert(Result.isFailure(result));
-    expect(result.failure._tag).toBe("AdminError");
-    // No password, no extra identifier, and the owner's address is still unverified.
-    expect(Option.getOrUndefined(MutableHashMap.get(passwordHashes, owner.id))).toBe("owner-hash");
-    expect(
-      Array.from(MutableHashMap.values(identifiers)).filter((i) => i.userId === owner.id),
-    ).toEqual([ownerEmail]);
-    expect(Array.from(MutableHashMap.values(identifiers)).some((i) => i.value === "attacker")).toBe(
-      false,
-    );
-  });
-
-  it("createUser: authorization failure for non-admin", async () => {
-    const testContext = await makeTestContext();
-    const regular = seedUser("user-1", "user@example.com");
-
-    const result = await runService(testContext, {}, (service) =>
-      Effect.result(service.createUser(regular, { email: "new@example.com" })),
-    );
-
-    expect(result._tag).toBe("Failure");
-    assert(Result.isFailure(result));
-    expect(result.failure._tag).toBe("AdminError");
-  });
-
-  it("setUserPassword: admin resets a user's password without current-password check", async () => {
-    const testContext = await makeTestContext();
-    const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
-    seedUser("user-1", "user@example.com");
-
-    await runService(testContext, {}, (service) =>
-      service.setUserPassword(admin, "user-1", "newpassword"),
-    );
-
-    expect(Option.getOrUndefined(MutableHashMap.get(passwordHashes, "user-1"))).toBe(
-      "test$newpassword",
-    );
-  });
-
-  it("setUserPassword: optionally revokes all user sessions after reset", async () => {
-    const testContext = await makeTestContext();
-    const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
-    seedUser("user-1", "user@example.com");
-    seedUser("user-2", "user2@example.com");
-
-    await runService(testContext, {}, (service) =>
+  it.effect(
+    "createUser: refuses when the store's writer returns the existing owner, and leaves the owner untouched",
+    () =>
       Effect.gen(function* () {
-        const sessionManager = yield* SessionService;
-        yield* sessionManager.createSession("user-1");
-        yield* sessionManager.createSession("user-1");
-        yield* sessionManager.createSession("user-2");
-
-        // Without revoke: sessions survive
-        yield* service.setUserPassword(admin, "user-1", "pass1");
-        const afterNoRevoke = MutableHashMap.size(sessions);
-
-        // With revoke: user-1's sessions are revoked, user-2's remain
-        yield* service.setUserPassword(admin, "user-1", "pass2", { revokeOtherSessions: true });
-        return { afterNoRevoke };
-      }),
-    );
-
-    expect(MutableHashMap.size(sessions)).toBe(1);
-    const remaining = Array.from(MutableHashMap.values(sessions));
-    expect(remaining[0]?.userId).toBe("user-2");
-  });
-
-  it("setUserPassword: fails with UserNotFoundError for unknown user", async () => {
-    const testContext = await makeTestContext();
-    const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
-
-    const result = await runService(testContext, {}, (service) =>
-      Effect.result(service.setUserPassword(admin, "ghost", "pass")),
-    );
-
-    expect(result._tag).toBe("Failure");
-    assert(Result.isFailure(result));
-    expect(result.failure._tag).toBe("UserNotFoundError");
-  });
-
-  it("setUserPassword: authorization failure for non-admin", async () => {
-    const testContext = await makeTestContext();
-    const regular = seedUser("user-1", "user@example.com");
-    seedUser("user-2", "other@example.com");
-
-    const result = await runService(testContext, {}, (service) =>
-      Effect.result(service.setUserPassword(regular, "user-2", "pass")),
-    );
-
-    expect(result._tag).toBe("Failure");
-    assert(Result.isFailure(result));
-    expect(result.failure._tag).toBe("AdminError");
-  });
-
-  it("listUserSessions: returns only non-expired sessions for the target user", async () => {
-    const testContext = await makeTestContext();
-    const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
-    seedUser("user-1", "user@example.com");
-    seedUser("user-2", "user2@example.com");
-
-    const result = await runService(testContext, {}, (service) =>
-      Effect.gen(function* () {
-        const sessionManager = yield* SessionService;
-        yield* sessionManager.createSession("user-1");
-        yield* sessionManager.createSession("user-1");
-        yield* sessionManager.createSession("user-2");
-
-        // Inject an already-expired session directly into the store
-        const expiredSession = {
-          id: "expired-hash",
-          userId: "user-1",
-          expiresAt: DateTime.subtract(yield* DateTime.now, { milliseconds: 1000 }),
+        // A writer that finds or creates on the address: it returns the user who
+        // already holds it and reports that it inserted nothing.
+        const findOrCreateStore: typeof AdminUserStore.Service = {
+          ...adminUserStore,
+          createUser: (input) =>
+            Effect.gen(function* () {
+              const held =
+                input.identifier === undefined
+                  ? Option.none()
+                  : yield* identifierStore.getByValue(
+                      input.identifier.type,
+                      input.identifier.value,
+                    );
+              const owner = Option.getOrUndefined(
+                Option.flatMap(held, (identifier) => MutableHashMap.get(users, identifier.userId)),
+              );
+              if (owner !== undefined) return { user: owner, created: false };
+              return yield* adminUserStore.createUser(input);
+            }),
+        };
+        const testContext = yield* Effect.promise(() =>
+          makeTestContext(Hooks.Default, findOrCreateStore),
+        );
+        const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
+        const owner: User = {
+          id: "owner",
           createdAt: yield* DateTime.now,
-          lastActivityAt: yield* DateTime.now,
+          updatedAt: yield* DateTime.now,
           attributes: {},
         };
-        MutableHashMap.set(sessions, "expired-hash", expiredSession);
-
-        return yield* service.listUserSessions(admin, "user-1");
-      }),
-    );
-
-    // Only non-expired sessions for user-1 are returned
-    expect(result.length).toBe(2);
-    expect(result.every((s) => s.userId === "user-1")).toBe(true);
-    expect(
-      result.every(
-        (s) => DateTime.toEpochMillis(s.expiresAt) > DateTime.toEpochMillis(DateTime.nowUnsafe()),
-      ),
-    ).toBe(true);
-  });
-
-  it("listUserSessions: authorization failure for non-admin", async () => {
-    const testContext = await makeTestContext();
-    const regular = seedUser("user-1", "user@example.com");
-
-    const result = await runService(testContext, {}, (service) =>
-      Effect.result(service.listUserSessions(regular, "user-1")),
-    );
-
-    expect(result._tag).toBe("Failure");
-    assert(Result.isFailure(result));
-    expect(result.failure._tag).toBe("AdminError");
-  });
-
-  it("lists users with pagination and email search", async () => {
-    const testContext = await makeTestContext();
-    const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
-    seedUser("user-1", "alice@example.com");
-    seedUser("user-2", "bob@example.com");
-    seedUser("user-3", "carol@example.com");
-    seedUser("user-4", "dave@other.org");
-
-    const result = await runService(testContext, {}, (service) =>
-      Effect.gen(function* () {
-        const all = yield* service.listUsers(admin);
-        const page = yield* service.listUsers(admin, { limit: 2, offset: 1 });
-        const searched = yield* service.listUsers(admin, { searchEmail: "example.com" });
-        const searchedPage = yield* service.listUsers(admin, {
-          searchEmail: "example.com",
-          limit: 1,
-          offset: 3,
+        MutableHashMap.set(users, owner.id, owner);
+        const ownerEmail = makeIdentifier({
+          userId: owner.id,
+          type: "email",
+          value: "owner@example.com",
+          verified: false,
+          now: yield* DateTime.now,
         });
-        return { all, page, searched, searchedPage };
+        MutableHashMap.set(identifiers, ownerEmail.id, ownerEmail);
+        MutableHashMap.set(passwordHashes, owner.id, "owner-hash");
+
+        const result = yield* runService(testContext, {}, (service) =>
+          Effect.result(
+            service.createUser(admin, {
+              email: "owner@example.com",
+              emailVerified: true,
+              password: "attacker-password",
+              identifiers: [{ type: "username", value: "attacker" }],
+            }),
+          ),
+        );
+
+        expect(result._tag).toBe("Failure");
+        assert(Result.isFailure(result));
+        expect(result.failure._tag).toBe("AdminError");
+        // No password, no extra identifier, and the owner's address is still unverified.
+        expect(Option.getOrUndefined(MutableHashMap.get(passwordHashes, owner.id))).toBe(
+          "owner-hash",
+        );
+        expect(
+          Array.from(MutableHashMap.values(identifiers)).filter((i) => i.userId === owner.id),
+        ).toEqual([ownerEmail]);
+        expect(
+          Array.from(MutableHashMap.values(identifiers)).some((i) => i.value === "attacker"),
+        ).toBe(false);
       }),
-    );
+  );
 
-    expect(result.all.total).toBe(5);
-    expect(result.all.users).toHaveLength(5);
-    // Store sorts by email: admin, alice, bob, carol, dave
-    expect(result.page.users.map((user) => emailOf(user.id))).toEqual([
-      "alice@example.com",
-      "bob@example.com",
-    ]);
-    expect(result.page.total).toBe(5);
-    expect(result.searched.total).toBe(4);
-    expect(result.searched.users.every((user) => emailOf(user.id).endsWith("example.com"))).toBe(
-      true,
-    );
-    expect(result.searchedPage.users.map((user) => emailOf(user.id))).toEqual([
-      "carol@example.com",
-    ]);
-    expect(result.searchedPage.total).toBe(4);
-  });
+  it.effect("createUser: authorization failure for non-admin", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const regular = seedUser("user-1", "user@example.com");
 
-  it("caps a listing at maxListLimit, with or without a limit", async () => {
-    const testContext = await makeTestContext();
-    const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
-    seedUser("user-1", "alice@example.com");
-    seedUser("user-2", "bob@example.com");
+      const result = yield* runService(testContext, {}, (service) =>
+        Effect.result(service.createUser(regular, { email: "new@example.com" })),
+      );
 
-    const result = await runService(testContext, { maxListLimit: 2 }, (service) =>
-      Effect.all(
-        {
-          unlimited: service.listUsers(admin),
-          greedy: service.listUsers(admin, { limit: 1000 }),
-          small: service.listUsers(admin, { limit: 1 }),
-        },
-        { concurrency: 1 },
-      ),
-    );
+      expect(result._tag).toBe("Failure");
+      assert(Result.isFailure(result));
+      expect(result.failure._tag).toBe("AdminError");
+    }),
+  );
 
-    expect(result.unlimited.users).toHaveLength(2);
-    expect(result.unlimited.total).toBe(3);
-    expect(result.greedy.users).toHaveLength(2);
-    expect(result.small.users).toHaveLength(1);
-  });
+  it.effect("setUserPassword: admin resets a user's password without current-password check", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
+      seedUser("user-1", "user@example.com");
+
+      yield* runService(testContext, {}, (service) =>
+        service.setUserPassword(admin, "user-1", "newpassword"),
+      );
+
+      expect(Option.getOrUndefined(MutableHashMap.get(passwordHashes, "user-1"))).toBe(
+        "test$newpassword",
+      );
+    }),
+  );
+
+  it.effect("setUserPassword: optionally revokes all user sessions after reset", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
+      seedUser("user-1", "user@example.com");
+      seedUser("user-2", "user2@example.com");
+
+      yield* runService(testContext, {}, (service) =>
+        Effect.gen(function* () {
+          const sessionManager = yield* SessionService;
+          yield* sessionManager.createSession("user-1");
+          yield* sessionManager.createSession("user-1");
+          yield* sessionManager.createSession("user-2");
+
+          // Without revoke: sessions survive
+          yield* service.setUserPassword(admin, "user-1", "pass1");
+          const afterNoRevoke = MutableHashMap.size(sessions);
+
+          // With revoke: user-1's sessions are revoked, user-2's remain
+          yield* service.setUserPassword(admin, "user-1", "pass2", { revokeOtherSessions: true });
+          return { afterNoRevoke };
+        }),
+      );
+
+      expect(MutableHashMap.size(sessions)).toBe(1);
+      const remaining = Array.from(MutableHashMap.values(sessions));
+      expect(remaining[0]?.userId).toBe("user-2");
+    }),
+  );
+
+  it.effect("setUserPassword: fails with UserNotFoundError for unknown user", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
+
+      const result = yield* runService(testContext, {}, (service) =>
+        Effect.result(service.setUserPassword(admin, "ghost", "pass")),
+      );
+
+      expect(result._tag).toBe("Failure");
+      assert(Result.isFailure(result));
+      expect(result.failure._tag).toBe("UserNotFoundError");
+    }),
+  );
+
+  it.effect("setUserPassword: authorization failure for non-admin", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const regular = seedUser("user-1", "user@example.com");
+      seedUser("user-2", "other@example.com");
+
+      const result = yield* runService(testContext, {}, (service) =>
+        Effect.result(service.setUserPassword(regular, "user-2", "pass")),
+      );
+
+      expect(result._tag).toBe("Failure");
+      assert(Result.isFailure(result));
+      expect(result.failure._tag).toBe("AdminError");
+    }),
+  );
+
+  it.live("listUserSessions: returns only non-expired sessions for the target user", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
+      seedUser("user-1", "user@example.com");
+      seedUser("user-2", "user2@example.com");
+
+      const result = yield* runService(testContext, {}, (service) =>
+        Effect.gen(function* () {
+          const sessionManager = yield* SessionService;
+          yield* sessionManager.createSession("user-1");
+          yield* sessionManager.createSession("user-1");
+          yield* sessionManager.createSession("user-2");
+
+          // Inject an already-expired session directly into the store
+          const expiredSession = {
+            id: "expired-hash",
+            userId: "user-1",
+            expiresAt: DateTime.subtract(yield* DateTime.now, { milliseconds: 1000 }),
+            createdAt: yield* DateTime.now,
+            lastActivityAt: yield* DateTime.now,
+            attributes: {},
+          };
+          MutableHashMap.set(sessions, "expired-hash", expiredSession);
+
+          return yield* service.listUserSessions(admin, "user-1");
+        }),
+      );
+
+      // Only non-expired sessions for user-1 are returned
+      expect(result.length).toBe(2);
+      expect(result.every((s) => s.userId === "user-1")).toBe(true);
+      expect(
+        result.every(
+          (s) => DateTime.toEpochMillis(s.expiresAt) > DateTime.toEpochMillis(DateTime.nowUnsafe()),
+        ),
+      ).toBe(true);
+    }),
+  );
+
+  it.effect("listUserSessions: authorization failure for non-admin", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const regular = seedUser("user-1", "user@example.com");
+
+      const result = yield* runService(testContext, {}, (service) =>
+        Effect.result(service.listUserSessions(regular, "user-1")),
+      );
+
+      expect(result._tag).toBe("Failure");
+      assert(Result.isFailure(result));
+      expect(result.failure._tag).toBe("AdminError");
+    }),
+  );
+
+  it.effect("lists users with pagination and email search", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
+      seedUser("user-1", "alice@example.com");
+      seedUser("user-2", "bob@example.com");
+      seedUser("user-3", "carol@example.com");
+      seedUser("user-4", "dave@other.org");
+
+      const result = yield* runService(testContext, {}, (service) =>
+        Effect.gen(function* () {
+          const all = yield* service.listUsers(admin);
+          const page = yield* service.listUsers(admin, { limit: 2, offset: 1 });
+          const searched = yield* service.listUsers(admin, { searchEmail: "example.com" });
+          const searchedPage = yield* service.listUsers(admin, {
+            searchEmail: "example.com",
+            limit: 1,
+            offset: 3,
+          });
+          return { all, page, searched, searchedPage };
+        }),
+      );
+
+      expect(result.all.total).toBe(5);
+      expect(result.all.users).toHaveLength(5);
+      // Store sorts by email: admin, alice, bob, carol, dave
+      expect(result.page.users.map((user) => emailOf(user.id))).toEqual([
+        "alice@example.com",
+        "bob@example.com",
+      ]);
+      expect(result.page.total).toBe(5);
+      expect(result.searched.total).toBe(4);
+      expect(result.searched.users.every((user) => emailOf(user.id).endsWith("example.com"))).toBe(
+        true,
+      );
+      expect(result.searchedPage.users.map((user) => emailOf(user.id))).toEqual([
+        "carol@example.com",
+      ]);
+      expect(result.searchedPage.total).toBe(4);
+    }),
+  );
+
+  it.effect("caps a listing at maxListLimit, with or without a limit", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
+      seedUser("user-1", "alice@example.com");
+      seedUser("user-2", "bob@example.com");
+
+      const result = yield* runService(testContext, { maxListLimit: 2 }, (service) =>
+        Effect.all(
+          {
+            unlimited: service.listUsers(admin),
+            greedy: service.listUsers(admin, { limit: 1000 }),
+            small: service.listUsers(admin, { limit: 1 }),
+          },
+          { concurrency: 1 },
+        ),
+      );
+
+      expect(result.unlimited.users).toHaveLength(2);
+      expect(result.unlimited.total).toBe(3);
+      expect(result.greedy.users).toHaveLength(2);
+      expect(result.small.users).toHaveLength(1);
+    }),
+  );
 });

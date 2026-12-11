@@ -1,4 +1,5 @@
-import { assert, describe, expect, it } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Arr from "effect/Array";
@@ -193,32 +194,34 @@ const outcome = <A, E>(effect: Effect.Effect<A, E>) =>
       P.hasProperty(error, "error") && P.isString(error.error) ? error.error : "other",
   });
 
-const refusal = <A, E>(effect: Effect.Effect<A, E>) => Effect.runPromise(outcome(effect));
+const refusal = <A, E>(effect: Effect.Effect<A, E>) => outcome(effect);
 
 /** Each effect's {@link outcome}, run one after another. */
 const outcomes = <A, E>(effects: ReadonlyArray<Effect.Effect<A, E>>) =>
-  Effect.runPromise(Effect.forEach(effects, outcome, { concurrency: 1 }));
+  Effect.forEach(effects, outcome, { concurrency: 1 });
 
 describe("private_key_jwt client authentication (RFC 7523)", () => {
-  it("is advertised only when an OidcJwtReplayStore is provided", async () => {
-    const enabled = provider().getMetadata();
-    expect(enabled["token_endpoint_auth_methods_supported"]).toContain("private_key_jwt");
-    expect(enabled["revocation_endpoint_auth_methods_supported"]).toContain("private_key_jwt");
-    expect(enabled["token_endpoint_auth_signing_alg_values_supported"]).toEqual([
-      "RS256",
-      "ES256",
-      "EdDSA",
-    ]);
+  it.effect("is advertised only when an OidcJwtReplayStore is provided", () =>
+    Effect.gen(function* () {
+      const enabled = provider().getMetadata();
+      expect(enabled["token_endpoint_auth_methods_supported"]).toContain("private_key_jwt");
+      expect(enabled["revocation_endpoint_auth_methods_supported"]).toContain("private_key_jwt");
+      expect(enabled["token_endpoint_auth_signing_alg_values_supported"]).toEqual([
+        "RS256",
+        "ES256",
+        "EdDSA",
+      ]);
 
-    const disabled = provider({ assertions: false });
-    const metadata = disabled.getMetadata();
-    expect(metadata["token_endpoint_auth_methods_supported"]).not.toContain("private_key_jwt");
-    expect(metadata["token_endpoint_auth_signing_alg_values_supported"]).toBeUndefined();
-    const key = clientKey("ES256");
-    expect(await refusal(registerKeyClient(disabled, { jwks: { keys: [key.jwk] } }))).toBe(
-      "invalid_client_metadata",
-    );
-  });
+      const disabled = provider({ assertions: false });
+      const metadata = disabled.getMetadata();
+      expect(metadata["token_endpoint_auth_methods_supported"]).not.toContain("private_key_jwt");
+      expect(metadata["token_endpoint_auth_signing_alg_values_supported"]).toBeUndefined();
+      const key = clientKey("ES256");
+      expect(yield* refusal(registerKeyClient(disabled, { jwks: { keys: [key.jwk] } }))).toBe(
+        "invalid_client_metadata",
+      );
+    }),
+  );
 
   it.each(["RS256", "ES256", "EdDSA"] as const)(
     "issues tokens to a client signing its assertion with %s, and spends each assertion once",
@@ -238,186 +241,190 @@ describe("private_key_jwt client authentication (RFC 7523)", () => {
       assert(tokens.refreshToken !== undefined);
 
       // The same assertion again is a replay, whatever it is sent with.
-      expect(await refusal(exchange(service, clientId, assertionOf(assertion)))).toBe(
-        "invalid_client",
-      );
+      expect(
+        await Effect.runPromise(refusal(exchange(service, clientId, assertionOf(assertion)))),
+      ).toBe("invalid_client");
       // The refresh grant takes a fresh one, found by its `sub` alone.
       const refreshed = service.token({
         grantType: "refresh_token",
         refreshToken: tokens.refreshToken,
         ...assertionOf(signAssertion(key, claimsFor(clientId))),
       });
-      expect(await refusal(refreshed)).toBe("succeeded");
+      expect(await Effect.runPromise(refusal(refreshed))).toBe("succeeded");
     },
   );
 
-  it("refuses an assertion that fails any check", async () => {
-    const service = provider();
-    const key = clientKey("ES256");
-    const stranger = clientKey("ES256");
-    const { client } = await Effect.runPromise(
-      registerKeyClient(service, { jwks: { keys: [key.jwk] } }),
-    );
-    const id = client.clientId;
-    const now = nowSeconds();
-    const cases: ReadonlyArray<readonly [string, string]> = [
-      ["another key", signAssertion(stranger, claimsFor(id))],
-      ["an unknown kid", signAssertion(key, claimsFor(id), { alg: "ES256", kid: "k2" })],
-      ["alg none", `${segment({ alg: "none" })}.${segment(claimsFor(id))}.`],
-      ["HS256", signAssertion(key, claimsFor(id), { alg: "HS256", kid: "k1" })],
-      ["another audience", signAssertion(key, claimsFor(id, { aud: "https://other.test" }))],
-      ["another issuer", signAssertion(key, claimsFor(id, { iss: "someone-else" }))],
-      ["an expired one", signAssertion(key, claimsFor(id, { exp: now - 120 }))],
-      ["one living too long", signAssertion(key, claimsFor(id, { exp: now + 3600 }))],
-      ["one not yet valid", signAssertion(key, claimsFor(id, { nbf: now + 600 }))],
-      ["no exp", signAssertion(key, R.remove(claimsFor(id), "exp"))],
-      ["no jti", signAssertion(key, R.remove(claimsFor(id), "jti"))],
-      ["not a JWS", "not.a-jws"],
-    ];
-    const results = await outcomes(
-      cases.map(([, assertion]) => exchange(service, id, assertionOf(assertion))),
-    );
-    expect(
-      Arr.zip(
-        cases.map(([label]) => label),
-        results,
-      ),
-    ).toEqual(cases.map(([label]) => [label, "invalid_client"]));
-    // A `client_id` naming another client than the assertion's subject.
-    const other = await Effect.runPromise(
-      registerKeyClient(service, { jwks: { keys: [key.jwk] } }),
-    );
-    expect(
-      await refusal(
-        exchange(service, id, {
-          clientId: other.client.clientId,
-          ...assertionOf(signAssertion(key, claimsFor(id))),
-        }),
-      ),
-    ).toBe("invalid_client");
-  });
+  it.effect("refuses an assertion that fails any check", () =>
+    Effect.gen(function* () {
+      const service = provider();
+      const key = clientKey("ES256");
+      const stranger = clientKey("ES256");
+      const { client } = yield* registerKeyClient(service, { jwks: { keys: [key.jwk] } });
+      const id = client.clientId;
+      const now = nowSeconds();
+      const cases: ReadonlyArray<readonly [string, string]> = [
+        ["another key", signAssertion(stranger, claimsFor(id))],
+        ["an unknown kid", signAssertion(key, claimsFor(id), { alg: "ES256", kid: "k2" })],
+        ["alg none", `${segment({ alg: "none" })}.${segment(claimsFor(id))}.`],
+        ["HS256", signAssertion(key, claimsFor(id), { alg: "HS256", kid: "k1" })],
+        ["another audience", signAssertion(key, claimsFor(id, { aud: "https://other.test" }))],
+        ["another issuer", signAssertion(key, claimsFor(id, { iss: "someone-else" }))],
+        ["an expired one", signAssertion(key, claimsFor(id, { exp: now - 120 }))],
+        ["one living too long", signAssertion(key, claimsFor(id, { exp: now + 3600 }))],
+        ["one not yet valid", signAssertion(key, claimsFor(id, { nbf: now + 600 }))],
+        ["no exp", signAssertion(key, R.remove(claimsFor(id), "exp"))],
+        ["no jti", signAssertion(key, R.remove(claimsFor(id), "jti"))],
+        ["not a JWS", "not.a-jws"],
+      ];
+      const results = yield* outcomes(
+        cases.map(([, assertion]) => exchange(service, id, assertionOf(assertion))),
+      );
+      expect(
+        Arr.zip(
+          cases.map(([label]) => label),
+          results,
+        ),
+      ).toEqual(cases.map(([label]) => [label, "invalid_client"]));
+      // A `client_id` naming another client than the assertion's subject.
+      const other = yield* registerKeyClient(service, { jwks: { keys: [key.jwk] } });
+      expect(
+        yield* refusal(
+          exchange(service, id, {
+            clientId: other.client.clientId,
+            ...assertionOf(signAssertion(key, claimsFor(id))),
+          }),
+        ),
+      ).toBe("invalid_client");
+    }),
+  );
 
-  it("never lets a key-holding client in as public, nor with two methods at once", async () => {
-    const service = provider();
-    const key = clientKey("ES256");
-    const { client } = await Effect.runPromise(
-      registerKeyClient(service, { jwks: { keys: [key.jwk] } }),
-    );
-    const id = client.clientId;
-    expect(await refusal(exchange(service, id, { clientId: id }))).toBe("invalid_client");
-    expect(await refusal(exchange(service, id, { clientId: id, clientSecret: "guess" }))).toBe(
-      "invalid_client",
-    );
-    expect(
-      await refusal(
-        exchange(service, id, {
-          clientSecret: "guess",
-          ...assertionOf(signAssertion(key, claimsFor(id))),
-        }),
-      ),
-    ).toBe("invalid_request");
-    expect(
-      await refusal(
-        exchange(service, id, {
-          clientAssertionType: "urn:example:other",
-          clientAssertion: signAssertion(key, claimsFor(id)),
-        }),
-      ),
-    ).toBe("invalid_request");
-    // A secret client cannot use an assertion either.
-    const secretClient = await Effect.runPromise(
-      service.registerDynamicClient({ redirectUris: [REDIRECT_URI], scope: "openid" }),
-    );
-    const secretId = secretClient.client.clientId;
-    expect(
-      await refusal(
-        exchange(service, secretId, assertionOf(signAssertion(key, claimsFor(secretId)))),
-      ),
-    ).toBe("invalid_client");
-  });
+  it.effect("never lets a key-holding client in as public, nor with two methods at once", () =>
+    Effect.gen(function* () {
+      const service = provider();
+      const key = clientKey("ES256");
+      const { client } = yield* registerKeyClient(service, { jwks: { keys: [key.jwk] } });
+      const id = client.clientId;
+      expect(yield* refusal(exchange(service, id, { clientId: id }))).toBe("invalid_client");
+      expect(yield* refusal(exchange(service, id, { clientId: id, clientSecret: "guess" }))).toBe(
+        "invalid_client",
+      );
+      expect(
+        yield* refusal(
+          exchange(service, id, {
+            clientSecret: "guess",
+            ...assertionOf(signAssertion(key, claimsFor(id))),
+          }),
+        ),
+      ).toBe("invalid_request");
+      expect(
+        yield* refusal(
+          exchange(service, id, {
+            clientAssertionType: "urn:example:other",
+            clientAssertion: signAssertion(key, claimsFor(id)),
+          }),
+        ),
+      ).toBe("invalid_request");
+      // A secret client cannot use an assertion either.
+      const secretClient = yield* service.registerDynamicClient({
+        redirectUris: [REDIRECT_URI],
+        scope: "openid",
+      });
+      const secretId = secretClient.client.clientId;
+      expect(
+        yield* refusal(
+          exchange(service, secretId, assertionOf(signAssertion(key, claimsFor(secretId)))),
+        ),
+      ).toBe("invalid_client");
+    }),
+  );
 
-  it("refuses registration metadata that names no usable public keys", async () => {
-    const service = provider();
-    const key = clientKey("ES256");
-    const rsa = testJwsKeyPair("RS256");
-    const cases: ReadonlyArray<{ readonly jwks?: Types.JsonObject; readonly jwksUri?: string }> = [
-      {},
-      { jwks: { keys: [key.jwk] }, jwksUri: JWKS_URI },
-      { jwks: { keys: [] } },
-      { jwks: { keys: [{ ...key.jwk, d: "private" }] } },
-      { jwks: { keys: [{ kty: "oct", k: "c2VjcmV0" }] } },
-      { jwks: { keys: Array.from({ length: 11 }, () => key.jwk) } },
-      { jwks: { keys: [{ ...rsa.publicKeyJwk, alg: "PS256" }] } },
-      // Without an HttpClient there is nothing to fetch a jwks_uri with.
-      { jwksUri: JWKS_URI },
-    ];
-    expect(await outcomes(cases.map((keys) => registerKeyClient(service, keys)))).toEqual(
-      cases.map(() => "invalid_client_metadata"),
-    );
-  });
+  it.effect("refuses registration metadata that names no usable public keys", () =>
+    Effect.gen(function* () {
+      const service = provider();
+      const key = clientKey("ES256");
+      const rsa = testJwsKeyPair("RS256");
+      const cases: ReadonlyArray<{ readonly jwks?: Types.JsonObject; readonly jwksUri?: string }> =
+        [
+          {},
+          { jwks: { keys: [key.jwk] }, jwksUri: JWKS_URI },
+          { jwks: { keys: [] } },
+          { jwks: { keys: [{ ...key.jwk, d: "private" }] } },
+          { jwks: { keys: [{ kty: "oct", k: "c2VjcmV0" }] } },
+          { jwks: { keys: Array.from({ length: 11 }, () => key.jwk) } },
+          { jwks: { keys: [{ ...rsa.publicKeyJwk, alg: "PS256" }] } },
+          // Without an HttpClient there is nothing to fetch a jwks_uri with.
+          { jwksUri: JWKS_URI },
+        ];
+      expect(yield* outcomes(cases.map((keys) => registerKeyClient(service, keys)))).toEqual(
+        cases.map(() => "invalid_client_metadata"),
+      );
+    }),
+  );
 
-  it("reads a jwks_uri through the outbound client and keeps the keys it fetched", async () => {
-    const key = clientKey("EdDSA");
-    const jwks = jwksClient({ keys: [key.jwk] });
-    const service = provider({ http: jwks.layer });
-    expect(
-      await refusal(registerKeyClient(service, { jwksUri: "http://127.0.0.1/jwks.json" })),
-    ).toBe("invalid_client_metadata");
-    const { client } = await Effect.runPromise(registerKeyClient(service, { jwksUri: JWKS_URI }));
-    expect(client.jwksUri).toBe(JWKS_URI);
-    expect(jwks.fetched).toEqual([]);
+  it.live("reads a jwks_uri through the outbound client and keeps the keys it fetched", () =>
+    Effect.gen(function* () {
+      const key = clientKey("EdDSA");
+      const jwks = jwksClient({ keys: [key.jwk] });
+      const service = provider({ http: jwks.layer });
+      expect(
+        yield* refusal(registerKeyClient(service, { jwksUri: "http://127.0.0.1/jwks.json" })),
+      ).toBe("invalid_client_metadata");
+      const { client } = yield* registerKeyClient(service, { jwksUri: JWKS_URI });
+      expect(client.jwksUri).toBe(JWKS_URI);
+      expect(jwks.fetched).toEqual([]);
 
-    const twice = [1, 2].map(() =>
-      exchange(
-        service,
-        client.clientId,
-        assertionOf(signAssertion(key, claimsFor(client.clientId))),
-      ),
-    );
-    expect(await outcomes(twice)).toEqual(["succeeded", "succeeded"]);
-    expect(jwks.fetched).toEqual([JWKS_URI]);
-  });
+      const twice = [1, 2].map(() =>
+        exchange(
+          service,
+          client.clientId,
+          assertionOf(signAssertion(key, claimsFor(client.clientId))),
+        ),
+      );
+      expect(yield* outcomes(twice)).toEqual(["succeeded", "succeeded"]);
+      expect(jwks.fetched).toEqual([JWKS_URI]);
+    }),
+  );
 
-  it("revokes a token for a client authenticating with an assertion addressed to the revocation endpoint", async () => {
-    const service = provider();
-    const key = clientKey("ES256");
-    const { client } = await Effect.runPromise(
-      registerKeyClient(service, { jwks: { keys: [key.jwk] } }),
-    );
-    const id = client.clientId;
-    const tokens = await Effect.runPromise(
-      exchange(service, id, assertionOf(signAssertion(key, claimsFor(id)))),
-    );
-    await Effect.runPromise(
-      service.revoke({
-        token: tokens.accessToken,
-        ...assertionOf(signAssertion(key, claimsFor(id, { aud: `${ISSUER}/oauth2/revoke` }))),
+  it.live(
+    "revokes a token for a client authenticating with an assertion addressed to the revocation endpoint",
+    () =>
+      Effect.gen(function* () {
+        const service = provider();
+        const key = clientKey("ES256");
+        const { client } = yield* registerKeyClient(service, { jwks: { keys: [key.jwk] } });
+        const id = client.clientId;
+        const tokens = yield* exchange(service, id, assertionOf(signAssertion(key, claimsFor(id))));
+        yield* service.revoke({
+          token: tokens.accessToken,
+          ...assertionOf(signAssertion(key, claimsFor(id, { aud: `${ISSUER}/oauth2/revoke` }))),
+        });
+        expect(yield* refusal(service.userinfo(tokens.accessToken))).not.toBe("succeeded");
       }),
-    );
-    expect(await refusal(service.userinfo(tokens.accessToken))).not.toBe("succeeded");
-  });
+  );
 
-  it("authenticates a trusted client configured with jwks", async () => {
-    const key = clientKey("RS256");
-    const service = provider({
-      config: {
-        ...config,
-        trustedClients: [
-          {
-            clientId: "first-party",
-            name: "App",
-            redirectUris: [REDIRECT_URI],
-            jwks: { keys: [key.jwk] },
-          },
-        ],
-      },
-    });
-    const assertion = signAssertion(key, claimsFor("first-party", { aud: ISSUER }));
-    expect(await refusal(exchange(service, "first-party", assertionOf(assertion)))).toBe(
-      "succeeded",
-    );
-    expect(await refusal(exchange(service, "first-party", { clientId: "first-party" }))).toBe(
-      "invalid_client",
-    );
-  });
+  it.live("authenticates a trusted client configured with jwks", () =>
+    Effect.gen(function* () {
+      const key = clientKey("RS256");
+      const service = provider({
+        config: {
+          ...config,
+          trustedClients: [
+            {
+              clientId: "first-party",
+              name: "App",
+              redirectUris: [REDIRECT_URI],
+              jwks: { keys: [key.jwk] },
+            },
+          ],
+        },
+      });
+      const assertion = signAssertion(key, claimsFor("first-party", { aud: ISSUER }));
+      expect(yield* refusal(exchange(service, "first-party", assertionOf(assertion)))).toBe(
+        "succeeded",
+      );
+      expect(yield* refusal(exchange(service, "first-party", { clientId: "first-party" }))).toBe(
+        "invalid_client",
+      );
+    }),
+  );
 });

@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -68,38 +69,44 @@ const setup = (attributes: Session["attributes"] = {}) => {
 };
 
 describe("ReauthenticationService", () => {
-  it("records a correct password on the stored session and keeps its attributes", async () => {
-    const { sessions, session, attempts, reauthenticate } = setup();
-    const exit = await reauthenticate(session, PASSWORD);
-    expect(Exit.isSuccess(exit)).toBe(true);
-    const stored = Option.map(MutableHashMap.get(sessions, session.id), (s) => s.attributes);
-    expect(Option.getOrUndefined(stored)).toMatchObject({
-      keep: "me",
-      authenticationMethods: ["password"],
-      authenticatedAt: expect.any(Number),
-    });
-    expect(attempts.map((a) => a.method)).toEqual(["email-password"]);
-  });
+  it.effect("records a correct password on the stored session and keeps its attributes", () =>
+    Effect.gen(function* () {
+      const { sessions, session, attempts, reauthenticate } = setup();
+      const exit = yield* Effect.promise(() => reauthenticate(session, PASSWORD));
+      expect(Exit.isSuccess(exit)).toBe(true);
+      const stored = Option.map(MutableHashMap.get(sessions, session.id), (s) => s.attributes);
+      expect(Option.getOrUndefined(stored)).toMatchObject({
+        keep: "me",
+        authenticationMethods: ["password"],
+        authenticatedAt: expect.any(Number),
+      });
+      expect(attempts.map((a) => a.method)).toEqual(["email-password"]);
+    }),
+  );
 
-  it("counts a wrong password as a guess and changes nothing", async () => {
-    const { sessions, session, attempts, reauthenticate } = setup();
-    const exit = await reauthenticate(session, "wrong");
-    expect(tagOf(exit)).toEqual(Option.some("InvalidCredentialsError"));
-    expect(attempts).toHaveLength(1);
-    expect(
-      Option.getOrUndefined(
-        Option.map(MutableHashMap.get(sessions, session.id), (s) => s.attributes),
-      ),
-    ).toEqual({ keep: "me" });
-  });
+  it.effect("counts a wrong password as a guess and changes nothing", () =>
+    Effect.gen(function* () {
+      const { sessions, session, attempts, reauthenticate } = setup();
+      const exit = yield* Effect.promise(() => reauthenticate(session, "wrong"));
+      expect(tagOf(exit)).toEqual(Option.some("InvalidCredentialsError"));
+      expect(attempts).toHaveLength(1);
+      expect(
+        Option.getOrUndefined(
+          Option.map(MutableHashMap.get(sessions, session.id), (s) => s.attributes),
+        ),
+      ).toEqual({ keep: "me" });
+    }),
+  );
 
-  it("does not bring back a session revoked during the proof", async () => {
-    const { sessions, session, reauthenticate } = setup();
-    MutableHashMap.remove(sessions, session.id);
-    const exit = await reauthenticate(session, PASSWORD);
-    expect(tagOf(exit)).toEqual(Option.some("SessionNotFoundError"));
-    expect(MutableHashMap.has(sessions, session.id)).toBe(false);
-  });
+  it.effect("does not bring back a session revoked during the proof", () =>
+    Effect.gen(function* () {
+      const { sessions, session, reauthenticate } = setup();
+      MutableHashMap.remove(sessions, session.id);
+      const exit = yield* Effect.promise(() => reauthenticate(session, PASSWORD));
+      expect(tagOf(exit)).toEqual(Option.some("SessionNotFoundError"));
+      expect(MutableHashMap.has(sessions, session.id)).toBe(false);
+    }),
+  );
 
   it.each([
     ["an impersonation", { impersonatedBy: "admin-1" }, "ImpersonationForbiddenError"],

@@ -61,6 +61,7 @@
     "@effect/docgen": "catalog:",
     "@effect/sql-pg": "catalog:",
     "@effect/sql-pglite": "catalog:",
+    "@effect/vitest": "catalog:",
     "@electric-sql/pglite": "catalog:",
     "@types/node": "catalog:",
     "alchemy": "catalog:",

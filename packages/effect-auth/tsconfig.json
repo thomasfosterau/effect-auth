@@ -21,6 +21,7 @@
     "src/testing/TestCrypto.ts",
     "src/testing/TestDbsc.ts",
     "src/testing/TestDpop.ts",
+    "src/testing/TestEpoch.ts",
     "src/testing/WireFormat.ts",
     "src/sql/testing"
   ]

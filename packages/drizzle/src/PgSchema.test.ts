@@ -14,7 +14,8 @@ import * as Option from "effect/Option";
 import * as Arr from "effect/Array";
 import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
+import { afterAll, beforeAll, beforeEach, describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Auth from "@thomasfosterau/effect-auth";
 import { databaseLayer } from "./Database.ts";
 import { layer } from "./Layers.ts";
@@ -95,11 +96,9 @@ beforeEach(async () => {
 /** Run `build`'s program against all three stores under the custom names. */
 const runWithCustomNames = <A, E>(
   build: (db: PgliteDatabase, tables: Tables) => Effect.Effect<A, E, StoreServices>,
-): Promise<A> =>
-  Effect.runPromise(
-    build(db, customTables).pipe(
-      Effect.provide(layer(customTables).pipe(Layer.provide(databaseLayer(db)))),
-    ),
+) =>
+  build(db, customTables).pipe(
+    Effect.provide(layer(customTables).pipe(Layer.provide(databaseLayer(db)))),
   );
 
 /** `information_schema.tables` rows, read for their names. */
@@ -162,64 +161,66 @@ const seedUser = (
   );
 
 describe("Schema", () => {
-  it("drives every store from custom table names", async () => {
-    const result = await runWithCustomNames((database, tables) =>
-      Effect.gen(function* () {
-        yield* seedUser(database, tables, { id: "user-1" });
+  it.effect("drives every store from custom table names", () =>
+    Effect.gen(function* () {
+      const result = yield* runWithCustomNames((database, tables) =>
+        Effect.gen(function* () {
+          yield* seedUser(database, tables, { id: "user-1" });
 
-        const sessions = yield* Auth.SessionStore.SessionStore;
-        const users = yield* Auth.UserStore.UserStore;
-        const identifiers = yield* Auth.Identifier.IdentifierStore;
+          const sessions = yield* Auth.SessionStore.SessionStore;
+          const users = yield* Auth.UserStore.UserStore;
+          const identifiers = yield* Auth.Identifier.IdentifierStore;
 
-        yield* sessions.create(makeSession({ attributes: { via: "custom" } }));
-        yield* identifiers.create(identifier());
+          yield* sessions.create(makeSession({ attributes: { via: "custom" } }));
+          yield* identifiers.create(identifier());
 
-        const rows = yield* Effect.orDie(
-          Effect.tryPromise({
-            try: () =>
-              database.execute(
-                `SELECT table_name FROM information_schema.tables
+          const rows = yield* Effect.orDie(
+            Effect.tryPromise({
+              try: () =>
+                database.execute(
+                  `SELECT table_name FROM information_schema.tables
                  WHERE table_schema = 'public' ORDER BY table_name`,
-              ),
-            catch: (cause) => new Auth.Errors.AuthError({ message: "test setup failed", cause }),
-          }),
-        );
-        const present = (yield* Effect.orDie(
-          Schema.decodeUnknownEffect(TableNameRows)(rows.rows),
-        )).map((row) => row.table_name);
+                ),
+              catch: (cause) => new Auth.Errors.AuthError({ message: "test setup failed", cause }),
+            }),
+          );
+          const present = (yield* Effect.orDie(
+            Schema.decodeUnknownEffect(TableNameRows)(rows.rows),
+          )).map((row) => row.table_name);
 
-        return {
-          present,
-          session: yield* sessions.get("session-1"),
-          user: yield* users.get("user-1"),
-          identifier: yield* identifiers.getByValue("email", "ada@example.com"),
-        };
-      }),
-    );
+          return {
+            present,
+            session: yield* sessions.get("session-1"),
+            user: yield* users.get("user-1"),
+            identifier: yield* identifiers.getByValue("email", "ada@example.com"),
+          };
+        }),
+      );
 
-    expect(result.present).toEqual([
-      "app_account_activity",
-      "app_api_keys",
-      "app_audit_checkpoints",
-      "app_audit_records",
-      "app_device_authorizations",
-      "app_identifiers",
-      "app_organization_domains",
-      "app_organization_invitations",
-      "app_organization_members",
-      "app_organization_roles",
-      "app_organizations",
-      "app_rate_limits",
-      "app_sessions",
-      "app_team_members",
-      "app_teams",
-      "app_tokens",
-      "app_users",
-    ]);
-    expect(Option.getOrUndefined(result.session)?.attributes).toEqual({ via: "custom" });
-    expect(Option.getOrUndefined(result.user)?.id).toBe("user-1");
-    expect(Option.getOrUndefined(result.identifier)?.id).toBe("identifier-1");
-  });
+      expect(result.present).toEqual([
+        "app_account_activity",
+        "app_api_keys",
+        "app_audit_checkpoints",
+        "app_audit_records",
+        "app_device_authorizations",
+        "app_identifiers",
+        "app_organization_domains",
+        "app_organization_invitations",
+        "app_organization_members",
+        "app_organization_roles",
+        "app_organizations",
+        "app_rate_limits",
+        "app_sessions",
+        "app_team_members",
+        "app_teams",
+        "app_tokens",
+        "app_users",
+      ]);
+      expect(Option.getOrUndefined(result.session)?.attributes).toEqual({ via: "custom" });
+      expect(Option.getOrUndefined(result.user)?.id).toBe("user-1");
+      expect(Option.getOrUndefined(result.identifier)?.id).toBe("identifier-1");
+    }),
+  );
 
   it("emits DDL matching the requested table names", () => {
     const statements = migrationStatements();

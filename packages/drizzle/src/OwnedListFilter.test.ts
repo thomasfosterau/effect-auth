@@ -33,7 +33,8 @@ import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as Schema from "effect/Schema";
-import { afterAll, assert, beforeAll, describe, expect, it } from "vite-plus/test";
+import { afterAll, assert, beforeAll, describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Auth from "@thomasfosterau/effect-auth";
 import { presentKeys } from "./internal.ts";
 import { isFollowerLayer, isMemberLayer, ownedListFilter } from "./OwnedListFilter.ts";
@@ -309,23 +310,31 @@ describe("ownedListFilter agrees with canView, row for row", () => {
     });
   });
 
-  it("is not vacuous: each audience sees what it should, not nothing and not everything", async () => {
-    // Anonymous: the three published public rows.
-    expect(Arr.sort(await listFor(null), Order.String)).toEqual([
-      "alice:public:published",
-      "bob:public:published",
-      "carol:public:published",
-    ]);
-    // bob follows alice: public rows, his own six, and alice's published followers row.
-    const bob = await listFor({ id: "bob", role: "user" });
-    expect(MutableHashSet.has(bob, "alice:followers:published")).toBe(true);
-    expect(MutableHashSet.has(bob, "alice:followers:draft")).toBe(false);
-    expect(MutableHashSet.has(bob, "alice:private:published")).toBe(false);
-    expect(MutableHashSet.has(bob, "carol:followers:published")).toBe(false);
-    expect([...bob].filter((id) => id.startsWith("bob:"))).toHaveLength(6);
-    // A moderator sees the whole corpus.
-    expect(MutableHashSet.size(await listFor({ id: "mod", role: "moderator" }))).toBe(18);
-  });
+  it.effect(
+    "is not vacuous: each audience sees what it should, not nothing and not everything",
+    () =>
+      Effect.gen(function* () {
+        // Anonymous: the three published public rows.
+        expect(Arr.sort(yield* Effect.promise(() => listFor(null)), Order.String)).toEqual([
+          "alice:public:published",
+          "bob:public:published",
+          "carol:public:published",
+        ]);
+        // bob follows alice: public rows, his own six, and alice's published followers row.
+        const bob = yield* Effect.promise(() => listFor({ id: "bob", role: "user" }));
+        expect(MutableHashSet.has(bob, "alice:followers:published")).toBe(true);
+        expect(MutableHashSet.has(bob, "alice:followers:draft")).toBe(false);
+        expect(MutableHashSet.has(bob, "alice:private:published")).toBe(false);
+        expect(MutableHashSet.has(bob, "carol:followers:published")).toBe(false);
+        expect([...bob].filter((id) => id.startsWith("bob:"))).toHaveLength(6);
+        // A moderator sees the whole corpus.
+        expect(
+          MutableHashSet.size(
+            yield* Effect.promise(() => listFor({ id: "mod", role: "moderator" })),
+          ),
+        ).toBe(18);
+      }),
+  );
 });
 
 const databaseMembers = () =>
@@ -424,73 +433,91 @@ describe("ownedListFilter agrees with canView and ReadScope.compile on the group
   Arr.forEach(SEAMS, (follower) => {
     Arr.forEach(SEAMS, (member) => {
       Arr.forEach(VIEWERS, (viewer) => {
-        it(`${describeViewer(viewer)}, follower seam ${follower}, member seam ${member}`, async () => {
-          const all = await db.select().from(items);
-          const viewed = await Effect.runPromise(
-            Effect.filter(all, (row) =>
-              withSeams(
-                owned.canView({
-                  ownerId: Option.fromNullishOr(row.ownerId),
-                  visibility: decodeVisibility(row.visibility),
-                  draft: row.draft,
-                  unapproved: row.unapproved,
-                  ...(row.groupId !== null && { groupId: row.groupId }),
-                }),
-                viewer,
-                follower,
-                member,
-              ),
-            ),
-          );
-          const compiled = Arr.filter(all, compiledAdmits(viewer, follower, member));
-          const listed = await listItems(viewer, follower, member);
-          expect(listed).toEqual(ids(viewed));
-          expect(listed).toEqual(ids(compiled));
-        });
+        it.effect(
+          `${describeViewer(viewer)}, follower seam ${follower}, member seam ${member}`,
+          () =>
+            Effect.gen(function* () {
+              const all = yield* Effect.promise(() => db.select().from(items));
+              const viewed = yield* Effect.filter(all, (row) =>
+                withSeams(
+                  owned.canView({
+                    ownerId: Option.fromNullishOr(row.ownerId),
+                    visibility: decodeVisibility(row.visibility),
+                    draft: row.draft,
+                    unapproved: row.unapproved,
+                    ...(row.groupId !== null && { groupId: row.groupId }),
+                  }),
+                  viewer,
+                  follower,
+                  member,
+                ),
+              );
+              const compiled = Arr.filter(all, compiledAdmits(viewer, follower, member));
+              const listed = yield* Effect.promise(() => listItems(viewer, follower, member));
+              expect(listed).toEqual(ids(viewed));
+              expect(listed).toEqual(ids(compiled));
+            }),
+        );
       });
     });
   });
 
-  it("is not vacuous: group members see published group rows, nobody else does", async () => {
-    const bob = await listItems({ id: "bob", role: "user" }, "database", "database");
-    // alice's published club row lists for bob, a club member.
-    expect(bob).toContain("alice:group:false:false:club");
-    // Not when it is a draft, unapproved, another group's, or names no group.
-    expect(bob).not.toContain("alice:group:true:false:club");
-    expect(bob).not.toContain("alice:group:false:true:club");
-    expect(bob).not.toContain("alice:group:false:false:guild");
-    expect(bob).not.toContain("alice:group:false:false:-");
-    // An ownerless group row still lists for the group.
-    expect(bob).toContain("-:group:false:false:club");
-    // His own pending rows list for him, unapproved ones included.
-    expect(bob).toContain("bob:private:false:true:-");
-    // dave is in no group: no group row but his own.
-    const dave = await listItems({ id: "dave", role: "user" }, "database", "database");
-    expect(dave.filter((id) => id.includes(":group:"))).toEqual([]);
-    // Without the member seam the arm is gone.
-    const bobAlone = await listItems({ id: "bob", role: "user" }, "database", "absent");
-    expect(bobAlone).not.toContain("alice:group:false:false:club");
-    // Anonymous: public rows that are neither drafts nor unapproved.
-    const anonymous = await listItems(null, "database", "database");
-    expect(anonymous.length).toBeGreaterThan(0);
-    expect(
-      anonymous.every((id) => id.split(":").slice(1, 4).join(":") === "public:false:false"),
-    ).toBe(true);
-  });
+  it.effect("is not vacuous: group members see published group rows, nobody else does", () =>
+    Effect.gen(function* () {
+      const bob = yield* Effect.promise(() =>
+        listItems({ id: "bob", role: "user" }, "database", "database"),
+      );
+      // alice's published club row lists for bob, a club member.
+      expect(bob).toContain("alice:group:false:false:club");
+      // Not when it is a draft, unapproved, another group's, or names no group.
+      expect(bob).not.toContain("alice:group:true:false:club");
+      expect(bob).not.toContain("alice:group:false:true:club");
+      expect(bob).not.toContain("alice:group:false:false:guild");
+      expect(bob).not.toContain("alice:group:false:false:-");
+      // An ownerless group row still lists for the group.
+      expect(bob).toContain("-:group:false:false:club");
+      // His own pending rows list for him, unapproved ones included.
+      expect(bob).toContain("bob:private:false:true:-");
+      // dave is in no group: no group row but his own.
+      const dave = yield* Effect.promise(() =>
+        listItems({ id: "dave", role: "user" }, "database", "database"),
+      );
+      expect(dave.filter((id) => id.includes(":group:"))).toEqual([]);
+      // Without the member seam the arm is gone.
+      const bobAlone = yield* Effect.promise(() =>
+        listItems({ id: "bob", role: "user" }, "database", "absent"),
+      );
+      expect(bobAlone).not.toContain("alice:group:false:false:club");
+      // Anonymous: public rows that are neither drafts nor unapproved.
+      const anonymous = yield* Effect.promise(() => listItems(null, "database", "database"));
+      expect(anonymous.length).toBeGreaterThan(0);
+      expect(
+        anonymous.every((id) => id.split(":").slice(1, 4).join(":") === "public:false:false"),
+      ).toBe(true);
+    }),
+  );
 
-  it("without a group column, lists a group row only for its owner (narrower, never wider)", async () => {
-    const scope = await Effect.runPromise(
-      withSeams(owned.readScope, { id: "bob", role: "user" }, "database", "database"),
-    );
-    const { group: _group, ...withoutGroup } = itemColumns;
-    const rows = await db
-      .select({ id: items.id })
-      .from(items)
-      .where(ownedListFilter(withoutGroup)(scope));
-    expect(
-      rows.map((row) => row.id).filter((id) => id.includes(":group:") && !id.startsWith("bob:")),
-    ).toEqual([]);
-  });
+  it.effect(
+    "without a group column, lists a group row only for its owner (narrower, never wider)",
+    () =>
+      Effect.gen(function* () {
+        const scope = yield* withSeams(
+          owned.readScope,
+          { id: "bob", role: "user" },
+          "database",
+          "database",
+        );
+        const { group: _group, ...withoutGroup } = itemColumns;
+        const rows = yield* Effect.promise(() =>
+          db.select({ id: items.id }).from(items).where(ownedListFilter(withoutGroup)(scope)),
+        );
+        expect(
+          rows
+            .map((row) => row.id)
+            .filter((id) => id.includes(":group:") && !id.startsWith("bob:")),
+        ).toEqual([]);
+      }),
+  );
 });
 
 describe("ownedListFilter's rendered SQL", () => {

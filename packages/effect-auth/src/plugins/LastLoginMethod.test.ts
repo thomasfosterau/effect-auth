@@ -1,5 +1,6 @@
 import { sha256Hex } from "../testing/Sha256.ts";
-import { assert, describe, it, expect } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -88,10 +89,10 @@ const makeFixture = () => {
 };
 
 describe("LastLoginMethodPlugin", () => {
-  it("records the method into session.attributes on sign-up and sign-in", async () => {
-    const { layer, sessions } = makeFixture();
-    await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("records the method into session.attributes on sign-up and sign-in", () =>
+    Effect.gen(function* () {
+      const { layer, sessions } = makeFixture();
+      yield* Effect.gen(function* () {
         const service = yield* EmailPassword.make();
         const signedUp = yield* service.signUp({
           email: "alice@test.dev",
@@ -122,48 +123,48 @@ describe("LastLoginMethodPlugin", () => {
             "method"
           ],
         ).toBe("email-password");
-      }).pipe(Effect.provide(layer)),
-    );
-  });
+      }).pipe(Effect.provide(layer));
+    }),
+  );
 
-  it("does nothing when no session was issued", async () => {
-    const { sessions } = makeFixture();
-    const captured: Array<string> = [];
+  it.effect("does nothing when no session was issued", () =>
+    Effect.gen(function* () {
+      const { sessions } = makeFixture();
+      const captured: Array<string> = [];
 
-    // Drive the hook directly with a session-less result (e.g. a pending
-    // second factor): the plugin must not attempt to record anything.
-    const probe = Layer.mergeAll(
-      composePlugins([LastLoginMethod.LastLoginMethodPlugin]).pipe(
-        Layer.provide(Hooks.Default),
-        Layer.provide(
-          Layer.mock(SessionService, {
-            setSessionAttributes: (sessionId, attributes) =>
-              Effect.sync(() => {
-                captured.push(sessionId);
-                const at = DateTime.makeUnsafe(0);
-                return {
-                  id: sessionId,
-                  userId: "u1",
-                  expiresAt: at,
-                  createdAt: at,
-                  lastActivityAt: at,
-                  attributes,
-                };
-              }),
-          }),
+      // Drive the hook directly with a session-less result (e.g. a pending
+      // second factor): the plugin must not attempt to record anything.
+      const probe = Layer.mergeAll(
+        composePlugins([LastLoginMethod.LastLoginMethodPlugin]).pipe(
+          Layer.provide(Hooks.Default),
+          Layer.provide(
+            Layer.mock(SessionService, {
+              setSessionAttributes: (sessionId, attributes) =>
+                Effect.sync(() => {
+                  captured.push(sessionId);
+                  const at = DateTime.makeUnsafe(0);
+                  return {
+                    id: sessionId,
+                    userId: "u1",
+                    expiresAt: at,
+                    createdAt: at,
+                    lastActivityAt: at,
+                    attributes,
+                  };
+                }),
+            }),
+          ),
         ),
-      ),
-    );
+      );
 
-    const now = DateTime.nowUnsafe();
-    const user: Types.User = {
-      id: "u1",
-      createdAt: now,
-      updatedAt: now,
-      attributes: {},
-    };
-    await Effect.runPromise(
-      Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const user: Types.User = {
+        id: "u1",
+        createdAt: now,
+        updatedAt: now,
+        attributes: {},
+      };
+      yield* Effect.gen(function* () {
         const hooks = yield* Hooks;
         yield* hooks.afterSignIn({ user, method: "email-password" });
         yield* hooks.afterSignIn({
@@ -178,10 +179,10 @@ describe("LastLoginMethodPlugin", () => {
           },
           // No method: nothing to record.
         });
-      }).pipe(Effect.provide(probe)),
-    );
+      }).pipe(Effect.provide(probe));
 
-    expect(captured).toEqual([]);
-    expect(MutableHashMap.size(sessions)).toBe(0);
-  });
+      expect(captured).toEqual([]);
+      expect(MutableHashMap.size(sessions)).toBe(0);
+    }),
+  );
 });

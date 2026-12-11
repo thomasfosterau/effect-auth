@@ -1,4 +1,5 @@
-import { describe, it, expect } from "vite-plus/test";
+import { describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Arr from "effect/Array";
 import { SecureRandom } from "effect/crypto";
@@ -6,7 +7,7 @@ import { ARGON2ID } from "./Common.ts";
 import * as Argon2 from "./index.ts";
 import { Password } from "@thomasfosterau/effect-auth";
 
-const run = <A, E>(effect: Effect.Effect<A, E>): Promise<A> => Effect.runPromise(effect);
+const run = <A, E>(effect: Effect.Effect<A, E>) => effect;
 
 /**
  * Cheap explicit costs (256 KiB, one pass) for the tests that check behaviour
@@ -18,85 +19,107 @@ const run = <A, E>(effect: Effect.Effect<A, E>): Promise<A> => Effect.runPromise
 const cheap = { memoryCost: 256, timeCost: 1, parallelism: 1 } as const;
 
 describe("Argon2.Argon2.argon2Hasher", () => {
-  it("hashes and verifies a password (roundtrip)", async () => {
-    const hasher = Argon2.Argon2.argon2Hasher(cheap);
-    const { hash, algorithm } = await run(hasher.hash("correct horse battery staple"));
-    expect(algorithm).toBe(ARGON2ID);
-    expect(await run(hasher.verify("correct horse battery staple", hash))).toBe(true);
-  });
+  it.effect("hashes and verifies a password (roundtrip)", () =>
+    Effect.gen(function* () {
+      const hasher = Argon2.Argon2.argon2Hasher(cheap);
+      const { hash, algorithm } = yield* run(hasher.hash("correct horse battery staple"));
+      expect(algorithm).toBe(ARGON2ID);
+      expect(yield* run(hasher.verify("correct horse battery staple", hash))).toBe(true);
+    }),
+  );
 
-  it("rejects a wrong password", async () => {
-    const hasher = Argon2.Argon2.argon2Hasher(cheap);
-    const { hash } = await run(hasher.hash("the-real-password"));
-    expect(await run(hasher.verify("not-the-password", hash))).toBe(false);
-  });
+  it.effect("rejects a wrong password", () =>
+    Effect.gen(function* () {
+      const hasher = Argon2.Argon2.argon2Hasher(cheap);
+      const { hash } = yield* run(hasher.hash("the-real-password"));
+      expect(yield* run(hasher.verify("not-the-password", hash))).toBe(false);
+    }),
+  );
 
-  it("emits a standard Argon2id PHC string", async () => {
-    const { hash } = await run(Argon2.Argon2.argon2Hasher().hash("phc-shape"));
-    expect(hash).toMatch(/^\$argon2id\$v=19\$m=19456,t=2,p=1\$[^$]+\$[^$]+$/);
-  });
+  it.effect("emits a standard Argon2id PHC string", () =>
+    Effect.gen(function* () {
+      const { hash } = yield* run(Argon2.Argon2.argon2Hasher().hash("phc-shape"));
+      expect(hash).toMatch(/^\$argon2id\$v=19\$m=19456,t=2,p=1\$[^$]+\$[^$]+$/);
+    }),
+  );
 
-  it("uses a fresh salt for every hash", async () => {
-    const hasher = Argon2.Argon2.argon2Hasher(cheap);
-    const first = await run(hasher.hash("same-password"));
-    const second = await run(hasher.hash("same-password"));
-    expect(first.hash).not.toBe(second.hash);
-    expect(await run(hasher.verify("same-password", first.hash))).toBe(true);
-    expect(await run(hasher.verify("same-password", second.hash))).toBe(true);
-  });
+  it.effect("uses a fresh salt for every hash", () =>
+    Effect.gen(function* () {
+      const hasher = Argon2.Argon2.argon2Hasher(cheap);
+      const first = yield* run(hasher.hash("same-password"));
+      const second = yield* run(hasher.hash("same-password"));
+      expect(first.hash).not.toBe(second.hash);
+      expect(yield* run(hasher.verify("same-password", first.hash))).toBe(true);
+      expect(yield* run(hasher.verify("same-password", second.hash))).toBe(true);
+    }),
+  );
 
-  it("draws its salt from the configured SecureRandom", async () => {
-    const random = SecureRandom.make((size) => new Uint8Array(size).fill(7));
-    const hasher = Argon2.Argon2.argon2Hasher({ ...cheap, random });
-    const { hash } = await run(hasher.hash("same-password"));
-    expect(hash.split("$")[4]).toBe("BwcHBwcHBwcHBwcHBwcHBw");
-  });
+  it.effect("draws its salt from the configured SecureRandom", () =>
+    Effect.gen(function* () {
+      const random = SecureRandom.make((size) => new Uint8Array(size).fill(7));
+      const hasher = Argon2.Argon2.argon2Hasher({ ...cheap, random });
+      const { hash } = yield* run(hasher.hash("same-password"));
+      expect(hash.split("$")[4]).toBe("BwcHBwcHBwcHBwcHBwcHBw");
+    }),
+  );
 
-  it("honours custom cost parameters in the PHC header", async () => {
-    const { hash } = await run(
-      Argon2.Argon2.argon2Hasher({ memoryCost: 8192, timeCost: 3, parallelism: 2 }).hash("costs"),
-    );
-    expect(hash).toContain("$m=8192,t=3,p=2$");
-  });
+  it.effect("honours custom cost parameters in the PHC header", () =>
+    Effect.gen(function* () {
+      const { hash } = yield* run(
+        Argon2.Argon2.argon2Hasher({ memoryCost: 8192, timeCost: 3, parallelism: 2 }).hash("costs"),
+      );
+      expect(hash).toContain("$m=8192,t=3,p=2$");
+    }),
+  );
 
-  it("fails on an empty password", async () => {
-    const err = await run(Effect.flip(Argon2.Argon2.argon2Hasher().hash("")));
-    expect(err.message).toMatch(/non-empty/);
-  });
+  it.effect("fails on an empty password", () =>
+    Effect.gen(function* () {
+      const err = yield* run(Effect.flip(Argon2.Argon2.argon2Hasher().hash("")));
+      expect(err.message).toMatch(/non-empty/);
+    }),
+  );
 
-  it("fails on a password over the anti-DoS ceiling", async () => {
-    const err = await run(Effect.flip(Argon2.Argon2.argon2Hasher().hash("x".repeat(1025))));
-    expect(err.message).toMatch(/maximum length/);
-  });
+  it.effect("fails on a password over the anti-DoS ceiling", () =>
+    Effect.gen(function* () {
+      const err = yield* run(Effect.flip(Argon2.Argon2.argon2Hasher().hash("x".repeat(1025))));
+      expect(err.message).toMatch(/maximum length/);
+    }),
+  );
 
-  it("verifies an externally produced PHC hash (interop test vector)", async () => {
-    // Generated by @node-rs/argon2 with a fixed 16-byte salt.
-    const vector =
-      "$argon2id$v=19$m=19456,t=2,p=1$MDEyMzQ1Njc4OWFiY2RlZg$3WoR62m00Fza7vJTWPlpjUT9szDdGD07D254dNaM+38";
-    const hasher = Argon2.Argon2.argon2Hasher();
-    expect(await run(hasher.verify("interop-vector-password", vector))).toBe(true);
-    expect(await run(hasher.verify("wrong", vector))).toBe(false);
-  });
+  it.effect("verifies an externally produced PHC hash (interop test vector)", () =>
+    Effect.gen(function* () {
+      // Generated by @node-rs/argon2 with a fixed 16-byte salt.
+      const vector =
+        "$argon2id$v=19$m=19456,t=2,p=1$MDEyMzQ1Njc4OWFiY2RlZg$3WoR62m00Fza7vJTWPlpjUT9szDdGD07D254dNaM+38";
+      const hasher = Argon2.Argon2.argon2Hasher();
+      expect(yield* run(hasher.verify("interop-vector-password", vector))).toBe(true);
+      expect(yield* run(hasher.verify("wrong", vector))).toBe(false);
+    }),
+  );
 });
 
 describe("PHC parameter parsing on verify", () => {
-  it("verifies a hash created with cost parameters other than the current config", async () => {
-    // Stored under a weak/legacy configuration...
-    const legacy = Argon2.Argon2.argon2Hasher({ memoryCost: 8192, timeCost: 1, parallelism: 1 });
-    const { hash } = await run(legacy.hash("legacy-secret"));
-    expect(hash).toContain("$m=8192,t=1,p=1$");
+  it.effect("verifies a hash created with cost parameters other than the current config", () =>
+    Effect.gen(function* () {
+      // Stored under a weak/legacy configuration...
+      const legacy = Argon2.Argon2.argon2Hasher({ memoryCost: 8192, timeCost: 1, parallelism: 1 });
+      const { hash } = yield* run(legacy.hash("legacy-secret"));
+      expect(hash).toContain("$m=8192,t=1,p=1$");
 
-    // ...and verified by a hasher configured for the stronger server profile.
-    const current = Argon2.Argon2.argon2Hasher(Argon2.Common.serverProfile);
-    expect(await run(current.verify("legacy-secret", hash))).toBe(true);
-    expect(await run(current.verify("wrong", hash))).toBe(false);
-  });
+      // ...and verified by a hasher configured for the stronger server profile.
+      const current = Argon2.Argon2.argon2Hasher(Argon2.Common.serverProfile);
+      expect(yield* run(current.verify("legacy-secret", hash))).toBe(true);
+      expect(yield* run(current.verify("wrong", hash))).toBe(false);
+    }),
+  );
 
-  it("tolerates a non-canonical parameter order", async () => {
-    const { hash } = await run(Argon2.Argon2.argon2Hasher(cheap).hash("reordered"));
-    const reordered = hash.replace(/\$m=(\d+),t=(\d+),p=(\d+)\$/, "$t=$2,p=$3,m=$1$");
-    expect(await run(Argon2.Argon2.argon2Hasher().verify("reordered", reordered))).toBe(true);
-  });
+  it.effect("tolerates a non-canonical parameter order", () =>
+    Effect.gen(function* () {
+      const { hash } = yield* run(Argon2.Argon2.argon2Hasher(cheap).hash("reordered"));
+      const reordered = hash.replace(/\$m=(\d+),t=(\d+),p=(\d+)\$/, "$t=$2,p=$3,m=$1$");
+      expect(yield* run(Argon2.Argon2.argon2Hasher().verify("reordered", reordered))).toBe(true);
+    }),
+  );
 
   it("fails with a clear error on a malformed hash", async () => {
     const hasher = Argon2.Argon2.argon2Hasher();
@@ -109,15 +132,17 @@ describe("PHC parameter parsing on verify", () => {
     ];
     await Arr.reduce(cases, Promise.resolve(), async (previous, invalid) => {
       await previous;
-      const err = await run(Effect.flip(hasher.verify("whatever", invalid)));
+      const err = await Effect.runPromise(run(Effect.flip(hasher.verify("whatever", invalid))));
       expect(err.message).toMatch(/Invalid Argon2 hash/);
     });
   });
 
-  it("fails on an empty hash", async () => {
-    const err = await run(Effect.flip(Argon2.Argon2.argon2Hasher().verify("password", "")));
-    expect(err.message).toMatch(/Hash must be a non-empty string/);
-  });
+  it.effect("fails on an empty hash", () =>
+    Effect.gen(function* () {
+      const err = yield* run(Effect.flip(Argon2.Argon2.argon2Hasher().verify("password", "")));
+      expect(err.message).toMatch(/Hash must be a non-empty string/);
+    }),
+  );
 });
 
 describe("cost profiles", () => {
@@ -150,19 +175,21 @@ describe("cost profiles", () => {
 });
 
 describe("layer", () => {
-  it("provides the PasswordHasher service", async () => {
-    const result = await run(
-      Effect.provide(
-        Effect.gen(function* () {
-          const hasher = yield* Password.PasswordHasher;
-          const { hash, algorithm } = yield* hasher.hash("through-the-layer");
-          return { algorithm, verified: yield* hasher.verify("through-the-layer", hash) };
-        }),
-        Argon2.Argon2.argon2HasherLayer(cheap),
-      ),
-    );
-    expect(result).toEqual({ algorithm: ARGON2ID, verified: true });
-  });
+  it.effect("provides the PasswordHasher service", () =>
+    Effect.gen(function* () {
+      const result = yield* run(
+        Effect.provide(
+          Effect.gen(function* () {
+            const hasher = yield* Password.PasswordHasher;
+            const { hash, algorithm } = yield* hasher.hash("through-the-layer");
+            return { algorithm, verified: yield* hasher.verify("through-the-layer", hash) };
+          }),
+          Argon2.Argon2.argon2HasherLayer(cheap),
+        ),
+      );
+      expect(result).toEqual({ algorithm: ARGON2ID, verified: true });
+    }),
+  );
 
   it("refuses a concurrency bound that is not a positive integer", () => {
     expect(() => Argon2.Argon2.argon2HasherLayer({ ...cheap, concurrency: 0 })).toThrow(
@@ -193,21 +220,23 @@ const legacyPbkdf2Hash = async (password: string, iterations: number): Promise<s
 };
 
 describe("multi-algorithm migration", () => {
-  it("routes Argon2id and PBKDF2 hashes to the right hasher", async () => {
-    const argon2 = Argon2.Argon2.argon2Hasher(cheap);
-    const pbkdf2 = Password.pbkdf2Hasher();
-    const verifier = Password.multiAlgorithmVerifier([argon2, pbkdf2]);
+  it.effect("routes Argon2id and PBKDF2 hashes to the right hasher", () =>
+    Effect.gen(function* () {
+      const argon2 = Argon2.Argon2.argon2Hasher(cheap);
+      const pbkdf2 = Password.pbkdf2Hasher();
+      const verifier = Password.multiAlgorithmVerifier([argon2, pbkdf2]);
 
-    const argonHash = (await run(argon2.hash("shared-secret"))).hash;
-    // A stored PBKDF2 hash at a low iteration count: `pbkdf2Hasher` takes no
-    // cost option and hashes at 600,000 iterations, but `verify` reads the
-    // count from the hash, so this exercises the same routing cheaply.
-    const pbkdf2Hash = await legacyPbkdf2Hash("shared-secret", 1000);
+      const argonHash = (yield* run(argon2.hash("shared-secret"))).hash;
+      // A stored PBKDF2 hash at a low iteration count: `pbkdf2Hasher` takes no
+      // cost option and hashes at 600,000 iterations, but `verify` reads the
+      // count from the hash, so this exercises the same routing cheaply.
+      const pbkdf2Hash = yield* Effect.promise(() => legacyPbkdf2Hash("shared-secret", 1000));
 
-    // Each hash verifies through the combined verifier by algorithm detection.
-    expect(await run(verifier.verify("shared-secret", argonHash))).toBe(true);
-    expect(await run(verifier.verify("shared-secret", pbkdf2Hash))).toBe(true);
-    expect(await run(verifier.verify("wrong", argonHash))).toBe(false);
-    expect(await run(verifier.verify("wrong", pbkdf2Hash))).toBe(false);
-  });
+      // Each hash verifies through the combined verifier by algorithm detection.
+      expect(yield* run(verifier.verify("shared-secret", argonHash))).toBe(true);
+      expect(yield* run(verifier.verify("shared-secret", pbkdf2Hash))).toBe(true);
+      expect(yield* run(verifier.verify("wrong", argonHash))).toBe(false);
+      expect(yield* run(verifier.verify("wrong", pbkdf2Hash))).toBe(false);
+    }),
+  );
 });

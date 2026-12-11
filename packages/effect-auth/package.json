@@ -421,6 +421,7 @@
   },
   "devDependencies": {
     "@effect/sql-pglite": "catalog:",
+    "@effect/vitest": "catalog:",
     "@electric-sql/pglite": "catalog:",
     "@node-saml/node-saml": "catalog:",
     "@thomasfosterau/effect-jsonapi": "catalog:",

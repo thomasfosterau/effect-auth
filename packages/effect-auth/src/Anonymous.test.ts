@@ -1,4 +1,5 @@
-import { assert, describe, it, expect } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -101,12 +102,10 @@ const run = <A, E>(
     svc: typeof AnonymousService.Service,
   ) => Effect.Effect<A, E, AnonymousUserStore | SessionService | Hooks>,
 ) =>
-  Effect.runPromise(
-    Effect.gen(function* () {
-      const svc = yield* AnonymousService;
-      return yield* f(svc);
-    }).pipe(Effect.provide(h.layer)),
-  );
+  Effect.gen(function* () {
+    const svc = yield* AnonymousService;
+    return yield* f(svc);
+  }).pipe(Effect.provide(h.layer));
 
 const runFail = <A, E>(
   h: Harness,
@@ -114,43 +113,47 @@ const runFail = <A, E>(
     svc: typeof AnonymousService.Service,
   ) => Effect.Effect<A, E, AnonymousUserStore | SessionService | Hooks>,
 ) =>
-  Effect.runPromise(
-    Effect.gen(function* () {
-      const svc = yield* AnonymousService;
-      return yield* Effect.flip(f(svc));
-    }).pipe(Effect.provide(h.layer)),
-  );
+  Effect.gen(function* () {
+    const svc = yield* AnonymousService;
+    return yield* Effect.flip(f(svc));
+  }).pipe(Effect.provide(h.layer));
 
 describe("Anonymous", () => {
-  it("creates an anonymous user and a session on sign-in", async () => {
-    const h = makeHarness();
-    const { user, session } = await run(h, (svc) => svc.signInAnonymous());
-    expect(isAnonymousUser(user)).toBe(true);
-    expect(user.attributes["email"]).toMatch(/@anonymous\.local$/);
-    expect(session.userId).toBe(user.id);
-    expect(MutableHashMap.has(h.users, user.id)).toBe(true);
-  });
+  it.effect("creates an anonymous user and a session on sign-in", () =>
+    Effect.gen(function* () {
+      const h = makeHarness();
+      const { user, session } = yield* run(h, (svc) => svc.signInAnonymous());
+      expect(isAnonymousUser(user)).toBe(true);
+      expect(user.attributes["email"]).toMatch(/@anonymous\.local$/);
+      expect(session.userId).toBe(user.id);
+      expect(MutableHashMap.has(h.users, user.id)).toBe(true);
+    }),
+  );
 
-  it("passes session attributes through to the session manager", async () => {
-    const h = makeHarness();
-    const { user } = await run(h, (svc) => svc.signInAnonymous({ source: "guest-button" }));
-    // The created user is anonymous and persisted.
-    expect(h.created).toContain(user.id);
-  });
+  it.effect("passes session attributes through to the session manager", () =>
+    Effect.gen(function* () {
+      const h = makeHarness();
+      const { user } = yield* run(h, (svc) => svc.signInAnonymous({ source: "guest-button" }));
+      // The created user is anonymous and persisted.
+      expect(h.created).toContain(user.id);
+    }),
+  );
 
-  it("links an anonymous account: runs the callback then deletes the guest user", async () => {
-    const h = makeHarness();
-    const { user: anon } = await run(h, (svc) => svc.signInAnonymous());
-    const realUser: Types.User = {
-      id: "real-1",
-      createdAt: DateTime.nowUnsafe(),
-      updatedAt: DateTime.nowUnsafe(),
-      attributes: {},
-    };
-    await run(h, (svc) => svc.linkAccount(anon, realUser));
-    expect(h.linkCalls).toEqual([{ anon: anon.id, real: "real-1" }]);
-    expect(MutableHashMap.has(h.users, anon.id)).toBe(false);
-  });
+  it.effect("links an anonymous account: runs the callback then deletes the guest user", () =>
+    Effect.gen(function* () {
+      const h = makeHarness();
+      const { user: anon } = yield* run(h, (svc) => svc.signInAnonymous());
+      const realUser: Types.User = {
+        id: "real-1",
+        createdAt: yield* DateTime.now,
+        updatedAt: yield* DateTime.now,
+        attributes: {},
+      };
+      yield* run(h, (svc) => svc.linkAccount(anon, realUser));
+      expect(h.linkCalls).toEqual([{ anon: anon.id, real: "real-1" }]);
+      expect(MutableHashMap.has(h.users, anon.id)).toBe(false);
+    }),
+  );
 
   it("isAnonymousUser detects the convention flag", () => {
     const anon: Types.User = {
@@ -164,65 +167,71 @@ describe("Anonymous", () => {
     expect(isAnonymousUser(real)).toBe(false);
   });
 
-  it("linkAccount rejects a non-anonymous user", async () => {
-    const h = makeHarness();
-    const notAnon: Types.User = {
-      id: "real-99",
-      createdAt: DateTime.nowUnsafe(),
-      updatedAt: DateTime.nowUnsafe(),
-      attributes: {},
-    };
-    const target: Types.User = {
-      id: "real-100",
-      createdAt: DateTime.nowUnsafe(),
-      updatedAt: DateTime.nowUnsafe(),
-      attributes: {},
-    };
-    const err = await runFail(h, (svc) => svc.linkAccount(notAnon, target));
-    assert.instanceOf(err, InvalidInputError);
-    expect(err.field).toBe("anonymousUser");
-  });
+  it.effect("linkAccount rejects a non-anonymous user", () =>
+    Effect.gen(function* () {
+      const h = makeHarness();
+      const notAnon: Types.User = {
+        id: "real-99",
+        createdAt: yield* DateTime.now,
+        updatedAt: yield* DateTime.now,
+        attributes: {},
+      };
+      const target: Types.User = {
+        id: "real-100",
+        createdAt: yield* DateTime.now,
+        updatedAt: yield* DateTime.now,
+        attributes: {},
+      };
+      const err = yield* runFail(h, (svc) => svc.linkAccount(notAnon, target));
+      assert.instanceOf(err, InvalidInputError);
+      expect(err.field).toBe("anonymousUser");
+    }),
+  );
 
-  it("linkAccount rejects when anonymousUser.id === newUser.id", async () => {
-    const h = makeHarness();
-    const { user: anon } = await run(h, (svc) => svc.signInAnonymous());
-    const err = await runFail(h, (svc) => svc.linkAccount(anon, anon));
-    assert.instanceOf(err, InvalidInputError);
-    expect(err.field).toBe("newUser");
-  });
+  it.effect("linkAccount rejects when anonymousUser.id === newUser.id", () =>
+    Effect.gen(function* () {
+      const h = makeHarness();
+      const { user: anon } = yield* run(h, (svc) => svc.signInAnonymous());
+      const err = yield* runFail(h, (svc) => svc.linkAccount(anon, anon));
+      assert.instanceOf(err, InvalidInputError);
+      expect(err.field).toBe("newUser");
+    }),
+  );
 
-  it("linkAccount is idempotent: a second call is a no-op", async () => {
-    const h = makeHarness();
-    const realUser: Types.User = {
-      id: "real-2",
-      createdAt: DateTime.nowUnsafe(),
-      updatedAt: DateTime.nowUnsafe(),
-      attributes: {},
-    };
-    // Both linkAccount calls must run within the same Effect scope so they
-    // share the same service instance (and its `done` set).
-    await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("linkAccount is idempotent: a second call is a no-op", () =>
+    Effect.gen(function* () {
+      const h = makeHarness();
+      const realUser: Types.User = {
+        id: "real-2",
+        createdAt: yield* DateTime.now,
+        updatedAt: yield* DateTime.now,
+        attributes: {},
+      };
+      // Both linkAccount calls must run within the same Effect scope so they
+      // share the same service instance (and its `done` set).
+      yield* Effect.gen(function* () {
         const svc = yield* AnonymousService;
         const { user: anon } = yield* svc.signInAnonymous();
         yield* svc.linkAccount(anon, realUser);
         yield* svc.linkAccount(anon, realUser);
-      }).pipe(Effect.provide(h.layer)),
-    );
-    expect(h.linkCalls).toHaveLength(1);
-    expect(h.invalidatedUserSessions).toHaveLength(1);
-  });
+      }).pipe(Effect.provide(h.layer));
+      expect(h.linkCalls).toHaveLength(1);
+      expect(h.invalidatedUserSessions).toHaveLength(1);
+    }),
+  );
 
-  it("linkAccount invalidates the anonymous user's sessions", async () => {
-    const h = makeHarness();
-    const { user: anon } = await run(h, (svc) => svc.signInAnonymous());
-    const realUser: Types.User = {
-      id: "real-3",
-      createdAt: DateTime.nowUnsafe(),
-      updatedAt: DateTime.nowUnsafe(),
-      attributes: {},
-    };
-    await run(h, (svc) => svc.linkAccount(anon, realUser));
-    expect(h.invalidatedUserSessions).toContain(anon.id);
-  });
+  it.effect("linkAccount invalidates the anonymous user's sessions", () =>
+    Effect.gen(function* () {
+      const h = makeHarness();
+      const { user: anon } = yield* run(h, (svc) => svc.signInAnonymous());
+      const realUser: Types.User = {
+        id: "real-3",
+        createdAt: yield* DateTime.now,
+        updatedAt: yield* DateTime.now,
+        attributes: {},
+      };
+      yield* run(h, (svc) => svc.linkAccount(anon, realUser));
+      expect(h.invalidatedUserSessions).toContain(anon.id);
+    }),
+  );
 });

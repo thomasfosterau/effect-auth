@@ -1,4 +1,5 @@
-import { describe, it, expect } from "vite-plus/test";
+import { describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -125,122 +126,142 @@ const resolve = (refs: ReadonlyArray<Entity.EntityRef>) =>
   Effect.runPromise(resolver.resolve(refs));
 
 describe("organizationEntityResolver", () => {
-  it("gives a user org, role and team parents, with the ancestor closure", async () => {
-    const resolved = await resolve([OrganizationEntities.userRef("alice")]);
-    const slice = Entity.slice(resolved);
+  it.effect("gives a user org, role and team parents, with the ancestor closure", () =>
+    Effect.gen(function* () {
+      const resolved = yield* Effect.promise(() =>
+        resolve([OrganizationEntities.userRef("alice")]),
+      );
+      const slice = Entity.slice(resolved);
 
-    const alice = Entity.getEntity(slice, OrganizationEntities.userRef("alice"));
-    expect(Option.getOrUndefined(alice)?.parents).toContainEqual(
-      OrganizationEntities.organizationRef(ACME),
-    );
-    expect(Option.getOrUndefined(alice)?.parents).toContainEqual(
-      OrganizationEntities.roleRef(ACME, "admin"),
-    );
-    expect(Option.getOrUndefined(alice)?.parents).toContainEqual(
-      OrganizationEntities.roleRef(GLOBEX, "member"),
-    );
-    expect(Option.getOrUndefined(alice)?.parents).toContainEqual(
-      OrganizationEntities.teamRef("team-eng"),
-    );
-    expect(Option.getOrUndefined(alice)?.parents).toContainEqual(
-      OrganizationEntities.teamRef("team-ops"),
-    );
-
-    // Ancestors came along: both organizations and both teams are in the slice,
-    // so hierarchy checks decide from it alone.
-    expect(
-      Entity.entityIn(
-        slice,
-        OrganizationEntities.userRef("alice"),
-        OrganizationEntities.roleRef(ACME, "admin"),
-      ),
-    ).toBe(true);
-    expect(
-      Entity.entityIn(
-        slice,
-        OrganizationEntities.userRef("alice"),
-        OrganizationEntities.organizationRef(GLOBEX),
-      ),
-    ).toBe(true);
-    // Reached transitively through Team::"team-eng" → Org::"org-acme".
-    expect(
-      Entity.entityIn(
-        slice,
-        OrganizationEntities.teamRef("team-eng"),
+      const alice = Entity.getEntity(slice, OrganizationEntities.userRef("alice"));
+      expect(Option.getOrUndefined(alice)?.parents).toContainEqual(
         OrganizationEntities.organizationRef(ACME),
-      ),
-    ).toBe(true);
-    // Roles are namespaced per organization.
-    expect(
-      Entity.entityIn(
-        slice,
-        OrganizationEntities.userRef("alice"),
-        OrganizationEntities.roleRef(GLOBEX, "admin"),
-      ),
-    ).toBe(false);
-  });
+      );
+      expect(Option.getOrUndefined(alice)?.parents).toContainEqual(
+        OrganizationEntities.roleRef(ACME, "admin"),
+      );
+      expect(Option.getOrUndefined(alice)?.parents).toContainEqual(
+        OrganizationEntities.roleRef(GLOBEX, "member"),
+      );
+      expect(Option.getOrUndefined(alice)?.parents).toContainEqual(
+        OrganizationEntities.teamRef("team-eng"),
+      );
+      expect(Option.getOrUndefined(alice)?.parents).toContainEqual(
+        OrganizationEntities.teamRef("team-ops"),
+      );
 
-  it("projects nothing for a deactivated membership", async () => {
-    const resolved = await resolve([OrganizationEntities.userRef("carol")]);
-    const slice = Entity.slice(resolved);
+      // Ancestors came along: both organizations and both teams are in the slice,
+      // so hierarchy checks decide from it alone.
+      expect(
+        Entity.entityIn(
+          slice,
+          OrganizationEntities.userRef("alice"),
+          OrganizationEntities.roleRef(ACME, "admin"),
+        ),
+      ).toBe(true);
+      expect(
+        Entity.entityIn(
+          slice,
+          OrganizationEntities.userRef("alice"),
+          OrganizationEntities.organizationRef(GLOBEX),
+        ),
+      ).toBe(true);
+      // Reached transitively through Team::"team-eng" → Org::"org-acme".
+      expect(
+        Entity.entityIn(
+          slice,
+          OrganizationEntities.teamRef("team-eng"),
+          OrganizationEntities.organizationRef(ACME),
+        ),
+      ).toBe(true);
+      // Roles are namespaced per organization.
+      expect(
+        Entity.entityIn(
+          slice,
+          OrganizationEntities.userRef("alice"),
+          OrganizationEntities.roleRef(GLOBEX, "admin"),
+        ),
+      ).toBe(false);
+    }),
+  );
 
-    const carol = Entity.getEntity(slice, OrganizationEntities.userRef("carol"));
-    expect(Option.getOrUndefined(carol)?.parents).toEqual([]);
-    // Neither the parked role nor the one the row currently carries.
-    expect(
-      Entity.entityIn(
-        slice,
-        OrganizationEntities.userRef("carol"),
-        OrganizationEntities.roleRef(GLOBEX, "admin"),
-      ),
-    ).toBe(false);
-    expect(
-      Entity.entityIn(
-        slice,
-        OrganizationEntities.userRef("carol"),
-        OrganizationEntities.organizationRef(GLOBEX),
-      ),
-    ).toBe(false);
-  });
+  it.effect("projects nothing for a deactivated membership", () =>
+    Effect.gen(function* () {
+      const resolved = yield* Effect.promise(() =>
+        resolve([OrganizationEntities.userRef("carol")]),
+      );
+      const slice = Entity.slice(resolved);
 
-  it("projects teams and organizations with their attributes", async () => {
-    const resolved = await resolve([
-      OrganizationEntities.teamRef("team-eng"),
-      OrganizationEntities.organizationRef(GLOBEX),
-    ]);
-    const slice = Entity.slice(resolved);
+      const carol = Entity.getEntity(slice, OrganizationEntities.userRef("carol"));
+      expect(Option.getOrUndefined(carol)?.parents).toEqual([]);
+      // Neither the parked role nor the one the row currently carries.
+      expect(
+        Entity.entityIn(
+          slice,
+          OrganizationEntities.userRef("carol"),
+          OrganizationEntities.roleRef(GLOBEX, "admin"),
+        ),
+      ).toBe(false);
+      expect(
+        Entity.entityIn(
+          slice,
+          OrganizationEntities.userRef("carol"),
+          OrganizationEntities.organizationRef(GLOBEX),
+        ),
+      ).toBe(false);
+    }),
+  );
 
-    const team = Entity.getEntity(slice, OrganizationEntities.teamRef("team-eng"));
-    expect(Option.getOrUndefined(team)?.attributes).toEqual({
-      name: "Engineering",
-      organizationId: ACME,
-    });
-    expect(Option.getOrUndefined(team)?.parents).toEqual([
-      OrganizationEntities.organizationRef(ACME),
-    ]);
+  it.effect("projects teams and organizations with their attributes", () =>
+    Effect.gen(function* () {
+      const resolved = yield* Effect.promise(() =>
+        resolve([
+          OrganizationEntities.teamRef("team-eng"),
+          OrganizationEntities.organizationRef(GLOBEX),
+        ]),
+      );
+      const slice = Entity.slice(resolved);
 
-    const acme = Entity.getEntity(slice, OrganizationEntities.organizationRef(ACME));
-    expect(Option.getOrUndefined(acme)?.attributes).toEqual({ name: "Acme", slug: "acme" });
-    expect(Option.getOrUndefined(acme)?.parents).toEqual([]);
+      const team = Entity.getEntity(slice, OrganizationEntities.teamRef("team-eng"));
+      expect(Option.getOrUndefined(team)?.attributes).toEqual({
+        name: "Engineering",
+        organizationId: ACME,
+      });
+      expect(Option.getOrUndefined(team)?.parents).toEqual([
+        OrganizationEntities.organizationRef(ACME),
+      ]);
 
-    const globex = Entity.getEntity(slice, OrganizationEntities.organizationRef(GLOBEX));
-    expect(Option.getOrUndefined(globex)?.attributes).toEqual({ name: "Globex", slug: "globex" });
-  });
+      const acme = Entity.getEntity(slice, OrganizationEntities.organizationRef(ACME));
+      expect(Option.getOrUndefined(acme)?.attributes).toEqual({ name: "Acme", slug: "acme" });
+      expect(Option.getOrUndefined(acme)?.parents).toEqual([]);
 
-  it("omits references it does not recognize and unknown records", async () => {
-    const resolved = await resolve([
-      Entity.ref("Document", "doc-1"),
-      OrganizationEntities.roleRef(ACME, "admin"),
-      OrganizationEntities.organizationRef("no-such-org"),
-      OrganizationEntities.teamRef("no-such-team"),
-    ]);
-    expect(resolved).toEqual([]);
-  });
+      const globex = Entity.getEntity(slice, OrganizationEntities.organizationRef(GLOBEX));
+      expect(Option.getOrUndefined(globex)?.attributes).toEqual({ name: "Globex", slug: "globex" });
+    }),
+  );
 
-  it("resolves a user with no memberships to a parentless entity", async () => {
-    const resolved = await resolve([OrganizationEntities.userRef("nobody")]);
-    expect(resolved).toEqual([Entity.entity(OrganizationEntities.userRef("nobody"))]);
-  });
+  it.effect("omits references it does not recognize and unknown records", () =>
+    Effect.gen(function* () {
+      const resolved = yield* Effect.promise(() =>
+        resolve([
+          Entity.ref("Document", "doc-1"),
+          OrganizationEntities.roleRef(ACME, "admin"),
+          OrganizationEntities.organizationRef("no-such-org"),
+          OrganizationEntities.teamRef("no-such-team"),
+        ]),
+      );
+      expect(resolved).toEqual([]);
+    }),
+  );
+
+  it.effect("resolves a user with no memberships to a parentless entity", () =>
+    Effect.gen(function* () {
+      const resolved = yield* Effect.promise(() =>
+        resolve([OrganizationEntities.userRef("nobody")]),
+      );
+      expect(resolved).toEqual([Entity.entity(OrganizationEntities.userRef("nobody"))]);
+    }),
+  );
 });
 
 describe("organization entities in policies", () => {
@@ -248,76 +269,90 @@ describe("organization entities in policies", () => {
     resource: Policy.inScope(OrganizationEntities.organizationRef(ACME)),
   });
 
-  it("decides Policy.role over the resolved slice (decidePure)", async () => {
-    const resolved = await resolve([
-      OrganizationEntities.userRef("alice"),
-      OrganizationEntities.userRef("bob"),
-      OrganizationEntities.teamRef("team-eng"),
-    ]);
-    const slice = Entity.slice(resolved);
-    const action = Entity.ref("Action", "team:update");
-
-    // The Acme admin may act on a team *inside* Acme (resource in Org::acme).
-    const allowed = Policy.decidePure(
-      [orgAdminMayManage],
-      Policy.request({
-        principal: OrganizationEntities.userRef("alice"),
-        action,
-        resource: OrganizationEntities.teamRef("team-eng"),
-      }),
-      slice,
-    );
-    expect(allowed.allowed).toBe(true);
-    expect(allowed.reason).toBe("permit");
-
-    // A plain Acme member is not in Role::"org:org-acme:admin".
-    const deniedPrincipal = Policy.decidePure(
-      [orgAdminMayManage],
-      Policy.request({
-        principal: OrganizationEntities.userRef("bob"),
-        action,
-        resource: OrganizationEntities.teamRef("team-eng"),
-      }),
-      slice,
-    );
-    expect(deniedPrincipal.allowed).toBe(false);
-    expect(deniedPrincipal.reason).toBe("default-deny");
-
-    // Alice is an admin in Acme only: a Globex team is out of scope.
-    const outOfScope = Policy.decidePure(
-      [orgAdminMayManage],
-      Policy.request({
-        principal: OrganizationEntities.userRef("alice"),
-        action,
-        resource: OrganizationEntities.teamRef("team-ops"),
-      }),
-      slice,
-    );
-    expect(outOfScope.allowed).toBe(false);
-  });
-
-  it("works end to end through the Authorizer layer", async () => {
-    const resolverLayer = OrganizationEntities.layer.pipe(
-      Layer.provide(Layer.succeed(OrganizationStore)(store)),
-    );
-    const authorizerLayer = Authorizer.Authorizer.layer({
-      policies: [orgAdminMayManage],
-    }).pipe(Layer.provide(resolverLayer));
-
-    const check = (userId: string, resource: Entity.EntityRef) =>
-      Effect.runPromise(
-        Effect.gen(function* () {
-          const authorizer = yield* Authorizer.Authorizer;
-          return yield* authorizer.check({ action: "team:update", resource });
-        }).pipe(
-          Authorizer.CurrentPrincipal.provide(OrganizationEntities.userRef(userId)),
-          Effect.provide(authorizerLayer),
-        ),
+  it.effect("decides Policy.role over the resolved slice (decidePure)", () =>
+    Effect.gen(function* () {
+      const resolved = yield* Effect.promise(() =>
+        resolve([
+          OrganizationEntities.userRef("alice"),
+          OrganizationEntities.userRef("bob"),
+          OrganizationEntities.teamRef("team-eng"),
+        ]),
       );
+      const slice = Entity.slice(resolved);
+      const action = Entity.ref("Action", "team:update");
 
-    expect(await check("alice", OrganizationEntities.teamRef("team-eng"))).toBe(true);
-    expect(await check("alice", OrganizationEntities.organizationRef(ACME))).toBe(true);
-    expect(await check("bob", OrganizationEntities.teamRef("team-eng"))).toBe(false);
-    expect(await check("alice", OrganizationEntities.teamRef("team-ops"))).toBe(false);
-  });
+      // The Acme admin may act on a team *inside* Acme (resource in Org::acme).
+      const allowed = Policy.decidePure(
+        [orgAdminMayManage],
+        Policy.request({
+          principal: OrganizationEntities.userRef("alice"),
+          action,
+          resource: OrganizationEntities.teamRef("team-eng"),
+        }),
+        slice,
+      );
+      expect(allowed.allowed).toBe(true);
+      expect(allowed.reason).toBe("permit");
+
+      // A plain Acme member is not in Role::"org:org-acme:admin".
+      const deniedPrincipal = Policy.decidePure(
+        [orgAdminMayManage],
+        Policy.request({
+          principal: OrganizationEntities.userRef("bob"),
+          action,
+          resource: OrganizationEntities.teamRef("team-eng"),
+        }),
+        slice,
+      );
+      expect(deniedPrincipal.allowed).toBe(false);
+      expect(deniedPrincipal.reason).toBe("default-deny");
+
+      // Alice is an admin in Acme only: a Globex team is out of scope.
+      const outOfScope = Policy.decidePure(
+        [orgAdminMayManage],
+        Policy.request({
+          principal: OrganizationEntities.userRef("alice"),
+          action,
+          resource: OrganizationEntities.teamRef("team-ops"),
+        }),
+        slice,
+      );
+      expect(outOfScope.allowed).toBe(false);
+    }),
+  );
+
+  it.effect("works end to end through the Authorizer layer", () =>
+    Effect.gen(function* () {
+      const resolverLayer = OrganizationEntities.layer.pipe(
+        Layer.provide(Layer.succeed(OrganizationStore)(store)),
+      );
+      const authorizerLayer = Authorizer.Authorizer.layer({
+        policies: [orgAdminMayManage],
+      }).pipe(Layer.provide(resolverLayer));
+
+      const check = (userId: string, resource: Entity.EntityRef) =>
+        Effect.runPromise(
+          Effect.gen(function* () {
+            const authorizer = yield* Authorizer.Authorizer;
+            return yield* authorizer.check({ action: "team:update", resource });
+          }).pipe(
+            Authorizer.CurrentPrincipal.provide(OrganizationEntities.userRef(userId)),
+            Effect.provide(authorizerLayer),
+          ),
+        );
+
+      expect(
+        yield* Effect.promise(() => check("alice", OrganizationEntities.teamRef("team-eng"))),
+      ).toBe(true);
+      expect(
+        yield* Effect.promise(() => check("alice", OrganizationEntities.organizationRef(ACME))),
+      ).toBe(true);
+      expect(
+        yield* Effect.promise(() => check("bob", OrganizationEntities.teamRef("team-eng"))),
+      ).toBe(false);
+      expect(
+        yield* Effect.promise(() => check("alice", OrganizationEntities.teamRef("team-ops"))),
+      ).toBe(false);
+    }),
+  );
 });

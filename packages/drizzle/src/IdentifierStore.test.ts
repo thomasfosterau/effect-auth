@@ -11,7 +11,8 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { assert, afterAll, beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
+import { assert, afterAll, beforeAll, beforeEach, describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Auth from "@thomasfosterau/effect-auth";
 import * as Testing from "@thomasfosterau/effect-auth/testing";
 import { conformance } from "./testing/Conformance.ts";
@@ -67,154 +68,185 @@ const identifier = (
 });
 
 describe("IdentifierStore", () => {
-  it("creates and resolves identifiers by (type, value)", async () => {
-    const result = await runWithDatabase(() =>
+  it.effect("creates and resolves identifiers by (type, value)", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.promise(() =>
+        runWithDatabase(() =>
+          Effect.gen(function* () {
+            const store = yield* Auth.Identifier.IdentifierStore;
+            const created = yield* store.create(identifier());
+            yield* store.create(
+              identifier({
+                id: "identifier-2",
+                type: "username",
+                value: "ada",
+                createdAt: at(1000),
+              }),
+            );
+
+            return {
+              created,
+              byEmail: yield* store.getByValue("email", "ada@example.com"),
+              byUsername: yield* store.getByValue("username", "ada"),
+              // Same value, different type — the unique key is the pair.
+              crossType: yield* store.getByValue("phone", "ada@example.com"),
+              missing: yield* store.getByValue("email", "nobody@example.com"),
+            };
+          }),
+        ),
+      );
+
+      expect(result.created).toEqual(identifier());
+      expect(result.byEmail).toEqual(Option.some(identifier()));
+      expect(Option.exists(result.byEmail, (found) => "verifiedAt" in found)).toBe(false);
+      expect(Option.getOrUndefined(result.byUsername)?.id).toBe("identifier-2");
+      expect(Option.isNone(result.crossType)).toBe(true);
+      expect(Option.isNone(result.missing)).toBe(true);
+    }),
+  );
+
+  it.effect(
+    "rejects a duplicate (type, value) with AuthError, which claimIdentifier reads as taken",
+    () =>
       Effect.gen(function* () {
-        const store = yield* Auth.Identifier.IdentifierStore;
-        const created = yield* store.create(identifier());
-        yield* store.create(
-          identifier({ id: "identifier-2", type: "username", value: "ada", createdAt: at(1000) }),
-        );
+        const result = yield* Effect.promise(() =>
+          runWithDatabase(() =>
+            Effect.gen(function* () {
+              const store = yield* Auth.Identifier.IdentifierStore;
+              yield* store.create(identifier());
 
-        return {
-          created,
-          byEmail: yield* store.getByValue("email", "ada@example.com"),
-          byUsername: yield* store.getByValue("username", "ada"),
-          // Same value, different type — the unique key is the pair.
-          crossType: yield* store.getByValue("phone", "ada@example.com"),
-          missing: yield* store.getByValue("email", "nobody@example.com"),
-        };
-      }),
-    );
+              // The unique index rejects the losing INSERT; the store surfaces it as
+              // an AuthError carrying the driver error as `cause`.
+              const duplicate = yield* Effect.flip(
+                store.create(identifier({ id: "identifier-2", userId: "user-2" })),
+              );
+              // claimIdentifier re-reads the pair and reports a conflict instead.
+              const claim = yield* Effect.flip(
+                Auth.Identifier.claimIdentifier(
+                  store,
+                  identifier({ id: "identifier-3", userId: "user-2" }),
+                ),
+              );
+              // A free pair still claims cleanly after the rejection.
+              const free = yield* Auth.Identifier.claimIdentifier(
+                store,
+                identifier({ id: "identifier-4", userId: "user-2", value: "grace@example.com" }),
+              );
 
-    expect(result.created).toEqual(identifier());
-    expect(result.byEmail).toEqual(Option.some(identifier()));
-    expect(Option.exists(result.byEmail, (found) => "verifiedAt" in found)).toBe(false);
-    expect(Option.getOrUndefined(result.byUsername)?.id).toBe("identifier-2");
-    expect(Option.isNone(result.crossType)).toBe(true);
-    expect(Option.isNone(result.missing)).toBe(true);
-  });
-
-  it("rejects a duplicate (type, value) with AuthError, which claimIdentifier reads as taken", async () => {
-    const result = await runWithDatabase(() =>
-      Effect.gen(function* () {
-        const store = yield* Auth.Identifier.IdentifierStore;
-        yield* store.create(identifier());
-
-        // The unique index rejects the losing INSERT; the store surfaces it as
-        // an AuthError carrying the driver error as `cause`.
-        const duplicate = yield* Effect.flip(
-          store.create(identifier({ id: "identifier-2", userId: "user-2" })),
-        );
-        // claimIdentifier re-reads the pair and reports a conflict instead.
-        const claim = yield* Effect.flip(
-          Auth.Identifier.claimIdentifier(
-            store,
-            identifier({ id: "identifier-3", userId: "user-2" }),
+              return {
+                duplicate,
+                claim,
+                free,
+                owner: yield* store.getByValue("email", "ada@example.com"),
+              };
+            }),
           ),
         );
-        // A free pair still claims cleanly after the rejection.
-        const free = yield* Auth.Identifier.claimIdentifier(
-          store,
-          identifier({ id: "identifier-4", userId: "user-2", value: "grace@example.com" }),
-        );
 
-        return {
-          duplicate,
-          claim,
-          free,
-          owner: yield* store.getByValue("email", "ada@example.com"),
-        };
+        expect(result.duplicate._tag).toBe("AuthError");
+        expect(result.duplicate.message).toBe("drizzle identifier.create failed");
+        expect(result.duplicate.cause).toBeDefined();
+
+        expect(result.claim._tag).toBe("IdentifierTakenError");
+        assert.instanceOf(result.claim, Auth.Identifier.IdentifierTakenError);
+        expect(result.claim.identifierType).toBe("email");
+
+        expect(result.free.id).toBe("identifier-4");
+        // The loser never overwrote the original owner.
+        expect(Option.getOrUndefined(result.owner)?.userId).toBe("user-1");
       }),
-    );
+  );
 
-    expect(result.duplicate._tag).toBe("AuthError");
-    expect(result.duplicate.message).toBe("drizzle identifier.create failed");
-    expect(result.duplicate.cause).toBeDefined();
+  it.effect("lists a user's identifiers by createdAt ascending", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.promise(() =>
+        runWithDatabase(() =>
+          Effect.gen(function* () {
+            const store = yield* Auth.Identifier.IdentifierStore;
+            yield* store.create(
+              identifier({ id: "third", value: "c@example.com", createdAt: at(3000) }),
+            );
+            yield* store.create(
+              identifier({ id: "first", value: "a@example.com", createdAt: at(1000) }),
+            );
+            yield* store.create(
+              identifier({ id: "second", value: "b@example.com", createdAt: at(2000) }),
+            );
+            yield* store.create(
+              identifier({ id: "other", userId: "user-2", value: "z@example.com" }),
+            );
 
-    expect(result.claim._tag).toBe("IdentifierTakenError");
-    assert.instanceOf(result.claim, Auth.Identifier.IdentifierTakenError);
-    expect(result.claim.identifierType).toBe("email");
+            return {
+              listed: yield* store.listByUser("user-1"),
+              none: yield* store.listByUser("ghost"),
+            };
+          }),
+        ),
+      );
 
-    expect(result.free.id).toBe("identifier-4");
-    // The loser never overwrote the original owner.
-    expect(Option.getOrUndefined(result.owner)?.userId).toBe("user-1");
-  });
+      expect(result.listed.map((row) => row.id)).toEqual(["first", "second", "third"]);
+      expect(result.none).toEqual([]);
+    }),
+  );
 
-  it("lists a user's identifiers by createdAt ascending", async () => {
-    const result = await runWithDatabase(() =>
-      Effect.gen(function* () {
-        const store = yield* Auth.Identifier.IdentifierStore;
-        yield* store.create(
-          identifier({ id: "third", value: "c@example.com", createdAt: at(3000) }),
-        );
-        yield* store.create(
-          identifier({ id: "first", value: "a@example.com", createdAt: at(1000) }),
-        );
-        yield* store.create(
-          identifier({ id: "second", value: "b@example.com", createdAt: at(2000) }),
-        );
-        yield* store.create(identifier({ id: "other", userId: "user-2", value: "z@example.com" }));
+  it.effect("setVerified stamps the timestamp and returns null for an unknown id", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.promise(() =>
+        runWithDatabase(() =>
+          Effect.gen(function* () {
+            const store = yield* Auth.Identifier.IdentifierStore;
+            yield* store.create(identifier());
+            const verified = yield* store.setVerified("identifier-1", at(9000));
+            return {
+              verified,
+              reloaded: yield* store.getByValue("email", "ada@example.com"),
+              unknown: yield* store.setVerified("ghost", at(9000)),
+            };
+          }),
+        ),
+      );
 
-        return {
-          listed: yield* store.listByUser("user-1"),
-          none: yield* store.listByUser("ghost"),
-        };
-      }),
-    );
+      expect(Option.getOrUndefined(result.verified)?.verified).toBe(true);
+      expect(Option.getOrUndefined(result.verified)?.verifiedAt).toEqual(at(9000));
+      expect(Option.getOrUndefined(result.reloaded)?.verified).toBe(true);
+      expect(Option.getOrUndefined(result.reloaded)?.verifiedAt).toEqual(at(9000));
+      expect(Option.isNone(result.unknown)).toBe(true);
+    }),
+  );
 
-    expect(result.listed.map((row) => row.id)).toEqual(["first", "second", "third"]);
-    expect(result.none).toEqual([]);
-  });
+  it.effect("deletes one identifier or every identifier of a user, no-op when absent", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.promise(() =>
+        runWithDatabase(() =>
+          Effect.gen(function* () {
+            const store = yield* Auth.Identifier.IdentifierStore;
+            yield* store.create(identifier({ id: "email-1" }));
+            yield* store.create(identifier({ id: "user-name", type: "username", value: "ada" }));
+            yield* store.create(
+              identifier({ id: "kept", userId: "user-2", value: "z@example.com" }),
+            );
 
-  it("setVerified stamps the timestamp and returns null for an unknown id", async () => {
-    const result = await runWithDatabase(() =>
-      Effect.gen(function* () {
-        const store = yield* Auth.Identifier.IdentifierStore;
-        yield* store.create(identifier());
-        const verified = yield* store.setVerified("identifier-1", at(9000));
-        return {
-          verified,
-          reloaded: yield* store.getByValue("email", "ada@example.com"),
-          unknown: yield* store.setVerified("ghost", at(9000)),
-        };
-      }),
-    );
+            yield* store.delete("email-1");
+            yield* store.delete("never-existed");
+            const afterSingle = yield* store.listByUser("user-1");
 
-    expect(Option.getOrUndefined(result.verified)?.verified).toBe(true);
-    expect(Option.getOrUndefined(result.verified)?.verifiedAt).toEqual(at(9000));
-    expect(Option.getOrUndefined(result.reloaded)?.verified).toBe(true);
-    expect(Option.getOrUndefined(result.reloaded)?.verifiedAt).toEqual(at(9000));
-    expect(Option.isNone(result.unknown)).toBe(true);
-  });
+            yield* store.deleteByUser("user-1");
+            yield* store.deleteByUser("ghost");
 
-  it("deletes one identifier or every identifier of a user, no-op when absent", async () => {
-    const result = await runWithDatabase(() =>
-      Effect.gen(function* () {
-        const store = yield* Auth.Identifier.IdentifierStore;
-        yield* store.create(identifier({ id: "email-1" }));
-        yield* store.create(identifier({ id: "user-name", type: "username", value: "ada" }));
-        yield* store.create(identifier({ id: "kept", userId: "user-2", value: "z@example.com" }));
+            return {
+              afterSingle,
+              afterBulk: yield* store.listByUser("user-1"),
+              kept: yield* store.listByUser("user-2"),
+            };
+          }),
+        ),
+      );
 
-        yield* store.delete("email-1");
-        yield* store.delete("never-existed");
-        const afterSingle = yield* store.listByUser("user-1");
-
-        yield* store.deleteByUser("user-1");
-        yield* store.deleteByUser("ghost");
-
-        return {
-          afterSingle,
-          afterBulk: yield* store.listByUser("user-1"),
-          kept: yield* store.listByUser("user-2"),
-        };
-      }),
-    );
-
-    expect(result.afterSingle.map((row) => row.id)).toEqual(["user-name"]);
-    expect(result.afterBulk).toEqual([]);
-    expect(result.kept.map((row) => row.id)).toEqual(["kept"]);
-  });
+      expect(result.afterSingle.map((row) => row.id)).toEqual(["user-name"]);
+      expect(result.afterBulk).toEqual([]);
+      expect(result.kept.map((row) => row.id)).toEqual(["kept"]);
+    }),
+  );
 });
 
 // The same contract the single-table store runs: the multi-identifier

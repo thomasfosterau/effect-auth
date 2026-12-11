@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -42,34 +43,39 @@ const withServer = async (fakeOptions: Fake.FakeOptions = {}) => {
 };
 
 describe("Http.make over WorkOS", () => {
-  it("signs up, signs in, refreshes behind the cookie and signs out", async () => {
-    const { fake, responses, client } = await withServer({ accessTokenTtl: 2 });
-    await client.signUp({ email, password, name: "Ada Lovelace" });
-    const signedIn = await client.signIn({ email, password });
-    expect(signedIn.user?.email).toBe(email);
-    const session = Option.getOrUndefined(await client.getSession());
-    expect(session?.user.id).toBe(signedIn.user?.id);
+  it.effect("signs up, signs in, refreshes behind the cookie and signs out", () =>
+    Effect.gen(function* () {
+      const { fake, responses, client } = yield* Effect.promise(() =>
+        withServer({ accessTokenTtl: 2 }),
+      );
+      yield* Effect.promise(() => client.signUp({ email, password, name: "Ada Lovelace" }));
+      const signedIn = yield* Effect.promise(() => client.signIn({ email, password }));
+      expect(signedIn.user?.email).toBe(email);
+      const session = Option.getOrUndefined(yield* Effect.promise(() => client.getSession()));
+      expect(session?.user.id).toBe(signedIn.user?.id);
 
-    const refreshes = () => fake.calls.filter((c) => c.body?.grant_type === "refresh_token").length;
-    expect(refreshes()).toBe(0);
-    await new Promise((resolve) => setTimeout(resolve, 2_100));
-    const before = responses.length;
-    const refreshed = Option.getOrUndefined(await client.getSession());
-    expect(refreshed?.user.id).toBe(signedIn.user?.id);
-    expect(refreshes()).toBe(1);
-    const answer = responses[before];
-    const setCookie = answer.headers.getSetCookie().join("\n");
-    expect(setCookie).toMatch(/w1~/);
-    expect(answer.headers.get("cache-control")).toContain("no-store");
-    expect(await answer.text()).not.toMatch(/w1~/);
-    // The browser now holds the reissued cookie: no second refresh.
-    await client.getSession();
-    expect(refreshes()).toBe(1);
+      const refreshes = () =>
+        fake.calls.filter((c) => c.body?.grant_type === "refresh_token").length;
+      expect(refreshes()).toBe(0);
+      yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 2_100)));
+      const before = responses.length;
+      const refreshed = Option.getOrUndefined(yield* Effect.promise(() => client.getSession()));
+      expect(refreshed?.user.id).toBe(signedIn.user?.id);
+      expect(refreshes()).toBe(1);
+      const answer = responses[before];
+      const setCookie = answer.headers.getSetCookie().join("\n");
+      expect(setCookie).toMatch(/w1~/);
+      expect(answer.headers.get("cache-control")).toContain("no-store");
+      expect(yield* Effect.promise(() => answer.text())).not.toMatch(/w1~/);
+      // The browser now holds the reissued cookie: no second refresh.
+      yield* Effect.promise(() => client.getSession());
+      expect(refreshes()).toBe(1);
 
-    const current = refreshed?.session.id;
-    expect(fake.sessionStatus(current ?? "")).toBe("active");
-    await client.signOut();
-    expect(fake.sessionStatus(current ?? "")).toBe("inactive");
-    expect(Option.isNone(await client.getSession())).toBe(true);
-  });
+      const current = refreshed?.session.id;
+      expect(fake.sessionStatus(current ?? "")).toBe("active");
+      yield* Effect.promise(() => client.signOut());
+      expect(fake.sessionStatus(current ?? "")).toBe("inactive");
+      expect(Option.isNone(yield* Effect.promise(() => client.getSession()))).toBe(true);
+    }),
+  );
 });

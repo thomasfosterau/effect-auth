@@ -1,4 +1,5 @@
-import { describe, it, expect } from "vite-plus/test";
+import { describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Arr from "effect/Array";
 import * as Schema from "effect/Schema";
@@ -330,58 +331,66 @@ const failing = (id: string, effect: Policy.PolicyEffect) =>
   });
 
 describe("custom policies", () => {
-  it("participates in decisions and carries its requirements", async () => {
-    const evenMinute = Policy.custom({
-      id: "custom-ok",
-      predicate: (req) => Effect.succeed(req.principal.id === "alice"),
-    });
-    const decision = await Effect.runPromise(
-      Policy.decide([evenMinute], requestFor(alice, readDoc, doc1)),
-    );
-    expect(decision.allowed).toBe(true);
-    expect(decision.determining[0]?.policyId).toBe("custom-ok");
-  });
+  it.effect("participates in decisions and carries its requirements", () =>
+    Effect.gen(function* () {
+      const evenMinute = Policy.custom({
+        id: "custom-ok",
+        predicate: (req) => Effect.succeed(req.principal.id === "alice"),
+      });
+      const decision = yield* Policy.decide([evenMinute], requestFor(alice, readDoc, doc1));
+      expect(decision.allowed).toBe(true);
+      expect(decision.determining[0]?.policyId).toBe("custom-ok");
+    }),
+  );
 
-  it("a failing custom permit cannot grant; a failing custom forbid denies", async () => {
-    const denied = await Effect.runPromise(
-      Policy.decide([failing("p", "permit")], requestFor(alice, readDoc, doc1)),
-    );
-    expect(denied.allowed).toBe(false);
-    expect(denied.outcomes[0]?.result).toBe("error");
+  it.effect("a failing custom permit cannot grant; a failing custom forbid denies", () =>
+    Effect.gen(function* () {
+      const denied = yield* Policy.decide(
+        [failing("p", "permit")],
+        requestFor(alice, readDoc, doc1),
+      );
+      expect(denied.allowed).toBe(false);
+      expect(denied.outcomes[0]?.result).toBe("error");
 
-    const overridden = await Effect.runPromise(
-      Policy.decide(
+      const overridden = yield* Policy.decide(
         [Policy.permit({ id: "allow-all" }), failing("f", "forbid")],
         requestFor(alice, readDoc, doc1),
-      ),
-    );
-    expect(overridden.allowed).toBe(false);
-    expect(overridden.reason).toBe("forbid");
-  });
+      );
+      expect(overridden.allowed).toBe(false);
+      expect(overridden.reason).toBe("forbid");
+    }),
+  );
 });
 
 describe("enforce and check", () => {
-  it("enforce fails with AuthorizationDeniedError carrying the trace", async () => {
-    const forbid = Policy.forbid({ id: "deny-delete", action: Policy.eq(deleteDoc) });
-    const error = await Effect.runPromise(
-      Effect.flip(Policy.enforce([forbid], requestFor(alice, deleteDoc, doc1))),
-    );
-    expect(error._tag).toBe("AuthorizationDeniedError");
-    expect(error.decision.reason).toBe("forbid");
-    expect(error.request.principal).toEqual(alice);
-    expect(error.message).toContain('User::"alice"');
-  });
+  it.effect("enforce fails with AuthorizationDeniedError carrying the trace", () =>
+    Effect.gen(function* () {
+      const forbid = Policy.forbid({ id: "deny-delete", action: Policy.eq(deleteDoc) });
+      const error = yield* Effect.flip(
+        Policy.enforce<never, never>([forbid], requestFor(alice, deleteDoc, doc1)),
+      );
+      expect(error._tag).toBe("AuthorizationDeniedError");
+      expect(error.decision.reason).toBe("forbid");
+      expect(error.request.principal).toEqual(alice);
+      expect(error.message).toContain('User::"alice"');
+    }),
+  );
 
-  it("enforce succeeds with the decision when allowed", async () => {
-    const decision = await Effect.runPromise(
-      Policy.enforce([Policy.permit({ id: "allow-all" })], requestFor(alice, readDoc, doc1)),
-    );
-    expect(decision.allowed).toBe(true);
-  });
+  it.effect("enforce succeeds with the decision when allowed", () =>
+    Effect.gen(function* () {
+      const decision = yield* Policy.enforce<never, never>(
+        [Policy.permit({ id: "allow-all" })],
+        requestFor(alice, readDoc, doc1),
+      );
+      expect(decision.allowed).toBe(true);
+    }),
+  );
 
-  it("check returns a plain boolean", async () => {
-    expect(await Effect.runPromise(Policy.check([], requestFor(alice, readDoc, doc1)))).toBe(false);
-  });
+  it.effect("check returns a plain boolean", () =>
+    Effect.gen(function* () {
+      expect(yield* Policy.check<never, never>([], requestFor(alice, readDoc, doc1))).toBe(false);
+    }),
+  );
 });
 
 describe("constructors", () => {
@@ -416,38 +425,38 @@ describe("constructors", () => {
 });
 
 describe("declarative policies are data", () => {
-  it("roundtrips through Schema encode/decode as JSON", async () => {
-    const policy = Policy.permit({
-      id: "doc-owner-read",
-      principal: Policy.isType("User"),
-      action: Policy.eq(readDoc),
-      resource: Policy.isType("Document"),
-      when: Condition.and(
-        Condition.eq(Condition.attr("resource", "owner"), Condition.principal),
-        Condition.gte(Condition.attr("context", "assurance"), Condition.lit(2)),
-      ),
-      description: "Owners may read their documents",
-    });
+  it.effect("roundtrips through Schema encode/decode as JSON", () =>
+    Effect.gen(function* () {
+      const policy = Policy.permit({
+        id: "doc-owner-read",
+        principal: Policy.isType("User"),
+        action: Policy.eq(readDoc),
+        resource: Policy.isType("Document"),
+        when: Condition.and(
+          Condition.eq(Condition.attr("resource", "owner"), Condition.principal),
+          Condition.gte(Condition.attr("context", "assurance"), Condition.lit(2)),
+        ),
+        description: "Owners may read their documents",
+      });
 
-    const encoded = await Effect.runPromise(Schema.encodeEffect(Policy.DeclarativePolicy)(policy));
-    const Json = Schema.fromJsonString(Schema.Unknown);
-    const json = Schema.decodeSync(Json)(Schema.encodeSync(Json)(encoded));
-    const decoded = await Effect.runPromise(
-      Schema.decodeUnknownEffect(Policy.DeclarativePolicy)(json),
-    );
-    expect(decoded).toEqual(policy);
+      const encoded = yield* Schema.encodeEffect(Policy.DeclarativePolicy)(policy);
+      const Json = Schema.fromJsonString(Schema.Unknown);
+      const json = Schema.decodeSync(Json)(Schema.encodeSync(Json)(encoded));
+      const decoded = yield* Schema.decodeUnknownEffect(Policy.DeclarativePolicy)(json);
+      expect(decoded).toEqual(policy);
 
-    // The decoded document decides identically (replayability).
-    const s = Entity.slice([
-      Entity.entity(doc1, { attributes: { owner: Entity.entityValue(alice) } }),
-    ]);
-    const req = requestFor(alice, readDoc, doc1, { assurance: 2 });
-    expect(Policy.decidePure([decoded], req, s)).toEqual(Policy.decidePure([policy], req, s));
-  });
+      // The decoded document decides identically (replayability).
+      const s = Entity.slice([
+        Entity.entity(doc1, { attributes: { owner: Entity.entityValue(alice) } }),
+      ]);
+      const req = requestFor(alice, readDoc, doc1, { assurance: 2 });
+      expect(Policy.decidePure([decoded], req, s)).toEqual(Policy.decidePure([policy], req, s));
+    }),
+  );
 
-  it("rejects malformed documents", async () => {
-    const result = await Effect.runPromise(
-      Effect.result(
+  it.effect("rejects malformed documents", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.result(
         Schema.decodeUnknownEffect(Policy.DeclarativePolicy)({
           _tag: "DeclarativePolicy",
           id: "x",
@@ -456,8 +465,8 @@ describe("declarative policies are data", () => {
           action: { _tag: "any" },
           resource: { _tag: "any" },
         }),
-      ),
-    );
-    expect(result._tag).toBe("Failure");
-  });
+      );
+      expect(result._tag).toBe("Failure");
+    }),
+  );
 });

@@ -1,4 +1,5 @@
-import { describe, it, expect, vi, beforeEach, assert } from "vite-plus/test";
+import { describe, expect, vi, beforeEach, assert } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Option from "effect/Option";
@@ -30,26 +31,28 @@ const SALT = "00".repeat(16);
 const KEY = "00".repeat(32);
 
 describe("pbkdf2 defaults", () => {
-  it("pbkdf2Hasher() derives and encodes 600,000 iterations", async () => {
-    const { hash } = await Effect.runPromise(pbkdf2Hasher().hash("default-params"));
-    expect(hash).toMatch(/^pbkdf2-sha256\$600000\$[0-9a-f]{32}\$[0-9a-f]{64}$/);
-    expect(derive).toHaveBeenCalledOnce();
-    expect(counts()[0]).toEqual(Option.some(600000));
-  });
+  it.effect("pbkdf2Hasher() derives and encodes 600,000 iterations", () =>
+    Effect.gen(function* () {
+      const { hash } = yield* pbkdf2Hasher().hash("default-params");
+      expect(hash).toMatch(/^pbkdf2-sha256\$600000\$[0-9a-f]{32}\$[0-9a-f]{64}$/);
+      expect(derive).toHaveBeenCalledOnce();
+      expect(counts()[0]).toEqual(Option.some(600000));
+    }),
+  );
 
-  it("PasswordHasher.layer() uses the same default", async () => {
-    const { hash } = await Effect.runPromise(
-      Effect.provide(
+  it.effect("PasswordHasher.layer() uses the same default", () =>
+    Effect.gen(function* () {
+      const { hash } = yield* Effect.provide(
         Effect.gen(function* () {
           const hasher = yield* PasswordHasher;
           return yield* hasher.hash("default-params");
         }),
         PasswordHasher.layer(),
-      ),
-    );
-    expect(hash.startsWith("pbkdf2-sha256$600000$")).toBe(true);
-    expect(counts()[0]).toEqual(Option.some(600000));
-  });
+      );
+      expect(hash.startsWith("pbkdf2-sha256$600000$")).toBe(true);
+      expect(counts()[0]).toEqual(Option.some(600000));
+    }),
+  );
 
   it("needsRehash flags any hash below the default count", () => {
     const hasher = pbkdf2Hasher();
@@ -64,25 +67,27 @@ describe("pbkdf2 defaults", () => {
 });
 
 describe("pbkdf2 iterations option", () => {
-  it("encodes the configured count and passes it to the KDF", async () => {
-    const { hash } = await Effect.runPromise(pbkdf2Hasher({ iterations: 1000 }).hash("pw"));
-    expect(hash.startsWith("pbkdf2-sha256$1000$")).toBe(true);
-    expect(counts()[0]).toEqual(Option.some(1000));
-  });
+  it.effect("encodes the configured count and passes it to the KDF", () =>
+    Effect.gen(function* () {
+      const { hash } = yield* pbkdf2Hasher({ iterations: 1000 }).hash("pw");
+      expect(hash.startsWith("pbkdf2-sha256$1000$")).toBe(true);
+      expect(counts()[0]).toEqual(Option.some(1000));
+    }),
+  );
 
-  it("PasswordHasher.layer({ iterations }) forwards the option", async () => {
-    const { hash } = await Effect.runPromise(
-      Effect.provide(
+  it.effect("PasswordHasher.layer({ iterations }) forwards the option", () =>
+    Effect.gen(function* () {
+      const { hash } = yield* Effect.provide(
         Effect.gen(function* () {
           const hasher = yield* PasswordHasher;
           return yield* hasher.hash("pw");
         }),
         PasswordHasher.layer({ iterations: 1000 }),
-      ),
-    );
-    expect(hash.startsWith("pbkdf2-sha256$1000$")).toBe(true);
-    expect(counts()[0]).toEqual(Option.some(1000));
-  });
+      );
+      expect(hash.startsWith("pbkdf2-sha256$1000$")).toBe(true);
+      expect(counts()[0]).toEqual(Option.some(1000));
+    }),
+  );
 
   it("accepts 1 and Node's largest count, 2^31 - 1", async () => {
     await Arr.reduce([1, 2 ** 31 - 1], Promise.resolve(), async (previous, iterations) => {
@@ -102,12 +107,14 @@ describe("pbkdf2 iterations option", () => {
     expect(hasher.needsRehash?.(`pbkdf2-sha256$600000$${SALT}$${KEY}`)).toBe(false);
   });
 
-  it("verify reads the count from the stored hash, not the configured one", async () => {
-    const stored = `pbkdf2-sha256$5000$${SALT}$${KEY}`;
-    const hasher = pbkdf2Hasher({ iterations: 1000 });
-    expect(await Effect.runPromise(hasher.verify("pw", stored))).toBe(true);
-    expect(counts()[0]).toEqual(Option.some(5000));
-  });
+  it.effect("verify reads the count from the stored hash, not the configured one", () =>
+    Effect.gen(function* () {
+      const stored = `pbkdf2-sha256$5000$${SALT}$${KEY}`;
+      const hasher = pbkdf2Hasher({ iterations: 1000 });
+      expect(yield* hasher.verify("pw", stored)).toBe(true);
+      expect(counts()[0]).toEqual(Option.some(5000));
+    }),
+  );
 
   it.each([
     ["0", 0],
@@ -158,26 +165,28 @@ describe("pbkdf2 stored iteration limit", () => {
     },
   );
 
-  it("verifies a stored count at the 5,000,000 cap", async () => {
-    expect(await Effect.runPromise(pbkdf2Hasher().verify("pw", stored("5000000")))).toBe(true);
-    expect(counts()[0]).toEqual(Option.some(5000000));
-  });
+  it.effect("verifies a stored count at the 5,000,000 cap", () =>
+    Effect.gen(function* () {
+      expect(yield* pbkdf2Hasher().verify("pw", stored("5000000"))).toBe(true);
+      expect(counts()[0]).toEqual(Option.some(5000000));
+    }),
+  );
 
-  it("a configured count above the cap still verifies its own hashes", async () => {
-    // The cap follows the configured count, so the hasher's own hashes verify,
-    // as scrypt's cap follows its configured cost.
-    const hasher = pbkdf2Hasher({ iterations: 6000000 });
-    const hashed = await Effect.runPromise(hasher.hash("pw"));
-    expect(hashed.hash.startsWith("pbkdf2-sha256$6000000$")).toBe(true);
-    expect(await Effect.runPromise(hasher.verify("pw", hashed.hash))).toBe(true);
-    expect(counts()[1]).toEqual(Option.some(6000000));
-    // A hasher with the default cap still refuses that stored count.
-    const defaultCap = await Effect.runPromise(
-      Effect.result(pbkdf2Hasher().verify("pw", hashed.hash)),
-    );
-    expect(defaultCap._tag).toBe("Failure");
-    expect(derive).toHaveBeenCalledTimes(2);
-  });
+  it.effect("a configured count above the cap still verifies its own hashes", () =>
+    Effect.gen(function* () {
+      // The cap follows the configured count, so the hasher's own hashes verify,
+      // as scrypt's cap follows its configured cost.
+      const hasher = pbkdf2Hasher({ iterations: 6000000 });
+      const hashed = yield* hasher.hash("pw");
+      expect(hashed.hash.startsWith("pbkdf2-sha256$6000000$")).toBe(true);
+      expect(yield* hasher.verify("pw", hashed.hash)).toBe(true);
+      expect(counts()[1]).toEqual(Option.some(6000000));
+      // A hasher with the default cap still refuses that stored count.
+      const defaultCap = yield* Effect.result(pbkdf2Hasher().verify("pw", hashed.hash));
+      expect(defaultCap._tag).toBe("Failure");
+      expect(derive).toHaveBeenCalledTimes(2);
+    }),
+  );
 
   it.each([
     ["NaN", Number.NaN],
@@ -227,14 +236,16 @@ describe("pbkdf2 stored salt and digest lengths", () => {
     expect(pbkdf2Hasher().needsRehash?.(hash)).toBe(true);
   });
 
-  it("refuses a stored hash longer than 512 characters before parsing it", async () => {
-    const hash = `pbkdf2-sha256$1000$${SALT}$${KEY}${"0".repeat(512)}`;
-    const result = await Effect.runPromise(Effect.result(pbkdf2Hasher().verify("pw", hash)));
-    assert(Result.isFailure(result));
-    expect(result.failure._tag).toBe("HashingError");
-    expect(derive).not.toHaveBeenCalled();
-    expect(pbkdf2Hasher().needsRehash?.(hash)).toBe(true);
-  });
+  it.effect("refuses a stored hash longer than 512 characters before parsing it", () =>
+    Effect.gen(function* () {
+      const hash = `pbkdf2-sha256$1000$${SALT}$${KEY}${"0".repeat(512)}`;
+      const result = yield* Effect.result(pbkdf2Hasher().verify("pw", hash));
+      assert(Result.isFailure(result));
+      expect(result.failure._tag).toBe("HashingError");
+      expect(derive).not.toHaveBeenCalled();
+      expect(pbkdf2Hasher().needsRehash?.(hash)).toBe(true);
+    }),
+  );
 
   it.each([
     [16, 8],
@@ -245,8 +256,10 @@ describe("pbkdf2 stored salt and digest lengths", () => {
     expect(derive.mock.calls[0]?.[2].length).toBe(keyBytes);
   });
 
-  it("a substituted KDF that answers an empty key verifies nothing", async () => {
-    derive.mockImplementation(() => Effect.succeed(new Uint8Array(0)));
-    expect(await Effect.runPromise(pbkdf2Hasher().verify("pw", stored("1000")))).toBe(false);
-  });
+  it.effect("a substituted KDF that answers an empty key verifies nothing", () =>
+    Effect.gen(function* () {
+      derive.mockImplementation(() => Effect.succeed(new Uint8Array(0)));
+      expect(yield* pbkdf2Hasher().verify("pw", stored("1000"))).toBe(false);
+    }),
+  );
 });

@@ -1,4 +1,5 @@
-import { assert, describe, expect, it } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -6,7 +7,7 @@ import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { Hex } from "effect/encoding";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 import * as Auth from "@thomasfosterau/effect-auth";
 import { RevokedSessions } from "./Session.ts";
 import { verify, WorkOSEvents, type WorkOSEvent } from "./Webhook.ts";
@@ -53,14 +54,12 @@ const sign = (raw: string, t: number, key = "whsec_test") =>
   );
 
 const run = <A, E>(program: Effect.Effect<A, E, Auth.PlatformCrypto.Services | RevokedSessions>) =>
-  Effect.runPromise(
-    Effect.gen(function* () {
-      yield* TestClock.setTime(NOW);
-      return yield* program;
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(Auth.PlatformCrypto.layer, RevokedSessions.layerMemory, TestClock.layer()),
-      ),
+  Effect.gen(function* () {
+    yield* TestClock.setTime(NOW);
+    return yield* program;
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(Auth.PlatformCrypto.layer, RevokedSessions.layerMemory, TestClock.layer()),
     ),
   );
 
@@ -70,75 +69,83 @@ const reasonOf = (result: Result.Result<WorkOSEvent, { readonly _tag: string }>)
 };
 
 describe("Webhook.verify", () => {
-  it("accepts a signed event within the tolerance and types it", async () => {
-    await run(
-      Effect.gen(function* () {
-        const raw = body("user.deleted", user);
-        const event = yield* verify(raw, yield* sign(raw, NOW - 60_000), secret);
-        assert(event.known && event.event === "user.deleted");
-        expect(event.data.id).toBe("user_1");
-      }),
-    );
-  });
+  it.effect("accepts a signed event within the tolerance and types it", () =>
+    Effect.gen(function* () {
+      yield* run(
+        Effect.gen(function* () {
+          const raw = body("user.deleted", user);
+          const event = yield* verify(raw, yield* sign(raw, NOW - 60_000), secret);
+          assert(event.known && event.event === "user.deleted");
+          expect(event.data.id).toBe("user_1");
+        }),
+      );
+    }),
+  );
 
-  it("refuses a missing, malformed, stale, forged or re-serialized webhook", async () => {
-    await run(
-      Effect.gen(function* () {
-        const raw = body("user.deleted", user);
-        const check = (header: Option.Option<string>, payload = raw) =>
-          Effect.map(Effect.result(verify(payload, header, secret)), reasonOf);
-        expect(yield* check(Option.none())).toBe("missing-header");
-        expect(yield* check(Option.some("v1=abc"))).toBe("malformed-header");
-        expect(yield* check(Option.some(`t=${NOW}, v1=zz`))).toBe("malformed-header");
-        expect(yield* check(yield* sign(raw, NOW - 181_000))).toBe("stale");
-        expect(yield* check(yield* sign(raw, NOW + 181_000))).toBe("stale");
-        expect(yield* check(yield* sign(raw, NOW, "whsec_other"))).toBe("bad-signature");
-        const reformatted = raw.replaceAll(",", ", ");
-        expect(yield* check(yield* sign(raw, NOW), reformatted)).toBe("bad-signature");
-        const junk = "not json";
-        expect(yield* check(yield* sign(junk, NOW), junk)).toBe("bad-body");
-      }),
-    );
-  });
+  it.effect("refuses a missing, malformed, stale, forged or re-serialized webhook", () =>
+    Effect.gen(function* () {
+      yield* run(
+        Effect.gen(function* () {
+          const raw = body("user.deleted", user);
+          const check = (header: Option.Option<string>, payload = raw) =>
+            Effect.map(Effect.result(verify(payload, header, secret)), reasonOf);
+          expect(yield* check(Option.none())).toBe("missing-header");
+          expect(yield* check(Option.some("v1=abc"))).toBe("malformed-header");
+          expect(yield* check(Option.some(`t=${NOW}, v1=zz`))).toBe("malformed-header");
+          expect(yield* check(yield* sign(raw, NOW - 181_000))).toBe("stale");
+          expect(yield* check(yield* sign(raw, NOW + 181_000))).toBe("stale");
+          expect(yield* check(yield* sign(raw, NOW, "whsec_other"))).toBe("bad-signature");
+          const reformatted = raw.replaceAll(",", ", ");
+          expect(yield* check(yield* sign(raw, NOW), reformatted)).toBe("bad-signature");
+          const junk = "not json";
+          expect(yield* check(yield* sign(junk, NOW), junk)).toBe("bad-body");
+        }),
+      );
+    }),
+  );
 
-  it("keeps an unknown event, or one whose data does not decode, as unknown", async () => {
-    await run(
-      Effect.gen(function* () {
-        const other = body("organization.created", { id: "org_1" });
-        const event = yield* verify(other, yield* sign(other, NOW), secret);
-        expect(event.known).toBe(false);
-        const odd = body("user.deleted", { id: 1 });
-        expect((yield* verify(odd, yield* sign(odd, NOW), secret)).known).toBe(false);
-      }),
-    );
-  });
+  it.effect("keeps an unknown event, or one whose data does not decode, as unknown", () =>
+    Effect.gen(function* () {
+      yield* run(
+        Effect.gen(function* () {
+          const other = body("organization.created", { id: "org_1" });
+          const event = yield* verify(other, yield* sign(other, NOW), secret);
+          expect(event.known).toBe(false);
+          const odd = body("user.deleted", { id: 1 });
+          expect((yield* verify(odd, yield* sign(odd, NOW), secret)).known).toBe(false);
+        }),
+      );
+    }),
+  );
 });
 
 describe("WorkOSEvents", () => {
-  it("records session.revoked and runs onUserDeleted", async () => {
-    const deleted: Array<string> = [];
-    await run(
-      Effect.gen(function* () {
-        const events = yield* Effect.provide(
-          WorkOSEvents,
-          WorkOSEvents.layer({
-            onUserDeleted: (id) => Effect.sync(() => deleted.push(id)),
-          }),
-        );
-        const revoked = yield* RevokedSessions;
-        yield* Effect.forEach(
-          [body("session.revoked", session), body("user.deleted", user)],
-          (raw) =>
-            Effect.flatMap(sign(raw, NOW), (header) =>
-              Effect.flatMap(verify(raw, header, secret), events.handle),
-            ),
-          { concurrency: 1 },
-        );
-        expect(yield* revoked.isRevoked("session_1")).toBe(true);
-        expect(deleted).toEqual(["user_1"]);
-      }),
-    );
-  });
+  it.effect("records session.revoked and runs onUserDeleted", () =>
+    Effect.gen(function* () {
+      const deleted: Array<string> = [];
+      yield* run(
+        Effect.gen(function* () {
+          const events = yield* Effect.provide(
+            WorkOSEvents,
+            WorkOSEvents.layer({
+              onUserDeleted: (id) => Effect.sync(() => deleted.push(id)),
+            }),
+          );
+          const revoked = yield* RevokedSessions;
+          yield* Effect.forEach(
+            [body("session.revoked", session), body("user.deleted", user)],
+            (raw) =>
+              Effect.flatMap(sign(raw, NOW), (header) =>
+                Effect.flatMap(verify(raw, header, secret), events.handle),
+              ),
+            { concurrency: 1 },
+          );
+          expect(yield* revoked.isRevoked("session_1")).toBe(true);
+          expect(deleted).toEqual(["user_1"]);
+        }),
+      );
+    }),
+  );
 });
 
 describe("path", () => {

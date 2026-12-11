@@ -1,5 +1,6 @@
 import { memoryUserUpdates } from "./testing/MemoryStores.ts";
-import { assert, beforeEach, describe, expect, it } from "vite-plus/test";
+import { assert, beforeEach, describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -65,24 +66,24 @@ describe("UserService", () => {
     MutableHashMap.set(identifierRecords, emailIdentifier.id, emailIdentifier);
   });
 
-  it("should get user by id", async () => {
-    const result = await Effect.runPromise(
-      Effect.provide(
+  it.effect("should get user by id", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* User.make();
           return yield* service.getUser("user-1");
         }),
         makeTestContext(),
-      ),
-    );
+      );
 
-    expect(result.id).toBe("user-1");
-    expect(result.name).toBe("User One");
-  });
+      expect(result.id).toBe("user-1");
+      expect(result.name).toBe("User One");
+    }),
+  );
 
-  it("should resolve a user by normalized email identifier", async () => {
-    const result = await Effect.runPromise(
-      Effect.provide(
+  it.effect("should resolve a user by normalized email identifier", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const store = yield* IdentifierStore;
           return yield* resolveUserByIdentifier(
@@ -93,17 +94,17 @@ describe("UserService", () => {
           );
         }),
         Context.make(IdentifierStore, identifiers),
-      ),
-    );
+      );
 
-    assert(Option.isSome(result), "the identifier resolves to its user");
-    expect(Option.getOrUndefined(result)?.user.id).toBe("user-1");
-    expect(Option.getOrUndefined(result)?.identifier.value).toBe("user@example.com");
-  });
+      assert(Option.isSome(result), "the identifier resolves to its user");
+      expect(Option.getOrUndefined(result)?.user.id).toBe("user-1");
+      expect(Option.getOrUndefined(result)?.identifier.value).toBe("user@example.com");
+    }),
+  );
 
-  it("should merge attributes when updating user", async () => {
-    const result = await Effect.runPromise(
-      Effect.provide(
+  it.effect("should merge attributes when updating user", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* User.make();
           return yield* service.updateUserAttributes("user-1", {
@@ -112,17 +113,17 @@ describe("UserService", () => {
           });
         }),
         makeTestContext(),
-      ),
-    );
+      );
 
-    expect(result.attributes.theme).toBe("dark");
-    expect(result.attributes.displayName).toBe("Updated User");
-    expect(result.attributes.role).toBe("member");
-  });
+      expect(result.attributes.theme).toBe("dark");
+      expect(result.attributes.displayName).toBe("Updated User");
+      expect(result.attributes.role).toBe("member");
+    }),
+  );
 
-  it("refuses a role in a profile update — the rung is server-only by default", async () => {
-    const error = await Effect.runPromise(
-      Effect.provide(
+  it.effect("refuses a role in a profile update — the rung is server-only by default", () =>
+    Effect.gen(function* () {
+      const error = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* User.make();
           return yield* Effect.flip(
@@ -130,40 +131,38 @@ describe("UserService", () => {
           );
         }),
         makeTestContext(),
-      ),
-    );
+      );
 
-    expect(error._tag).toBe("InvalidInputError");
-    expect(error).toMatchObject({ field: "role" });
-    // Nothing was written — not even the harmless half of the update.
-    expect(Option.getOrUndefined(MutableHashMap.get(users, "user-1"))?.attributes).toEqual({
-      role: "member",
-    });
-  });
+      expect(error._tag).toBe("InvalidInputError");
+      expect(error).toMatchObject({ field: "role" });
+      // Nothing was written — not even the harmless half of the update.
+      expect(Option.getOrUndefined(MutableHashMap.get(users, "user-1"))?.attributes).toEqual({
+        role: "member",
+      });
+    }),
+  );
 
-  it("refuses every configured server-only attribute, and can be opted out of", async () => {
-    const refused = await Effect.runPromise(
-      Effect.provide(
+  it.effect("refuses every configured server-only attribute, and can be opted out of", () =>
+    Effect.gen(function* () {
+      const refused = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* User.make({ serverOnlyAttributes: ["role", "plan"] });
           return yield* Effect.flip(service.updateUserAttributes("user-1", { plan: "pro" }));
         }),
         makeTestContext(),
-      ),
-    );
-    expect(refused).toMatchObject({ _tag: "InvalidInputError", field: "plan" });
+      );
+      expect(refused).toMatchObject({ _tag: "InvalidInputError", field: "plan" });
 
-    const allowed = await Effect.runPromise(
-      Effect.provide(
+      const allowed = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* User.make({ serverOnlyAttributes: [] });
           return yield* service.updateUserAttributes("user-1", { role: "admin" });
         }),
         makeTestContext(),
-      ),
-    );
-    expect(allowed.attributes.role).toBe("admin");
-  });
+      );
+      expect(allowed.attributes.role).toBe("admin");
+    }),
+  );
 
   it.each([
     "banned",
@@ -192,9 +191,9 @@ describe("UserService", () => {
     },
   );
 
-  it("should mark the user's email identifier as verified", async () => {
-    const result = await Effect.runPromise(
-      Effect.provide(
+  it.effect("should mark the user's email identifier as verified", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const store = yield* IdentifierStore;
           const identifier = yield* store.getByValue("email", "user@example.com");
@@ -203,52 +202,52 @@ describe("UserService", () => {
           return yield* store.getByValue("email", "user@example.com");
         }),
         Context.make(IdentifierStore, identifiers),
-      ),
-    );
+      );
 
-    expect(Option.getOrUndefined(result)?.verified).toBe(true);
-    expect(Option.getOrUndefined(result)?.verifiedAt).toSatisfy(DateTime.isDateTime);
-  });
+      expect(Option.getOrUndefined(result)?.verified).toBe(true);
+      expect(Option.getOrUndefined(result)?.verifiedAt).toSatisfy(DateTime.isDateTime);
+    }),
+  );
 
-  it("deleteUser deletes the account through AccountDeletion", async () => {
-    const deleted: Array<string> = [];
-    const deletion = Context.make(AccountDeletion, {
-      deleteUser: (userId) =>
-        Effect.sync(() => {
-          deleted.push(userId);
-          MutableHashMap.remove(users, userId);
-        }),
-    });
-    const result = await Effect.runPromise(
-      Effect.provide(
+  it.effect("deleteUser deletes the account through AccountDeletion", () =>
+    Effect.gen(function* () {
+      const deleted: Array<string> = [];
+      const deletion = Context.make(AccountDeletion, {
+        deleteUser: (userId) =>
+          Effect.sync(() => {
+            deleted.push(userId);
+            MutableHashMap.remove(users, userId);
+          }),
+      });
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* User.make();
           yield* service.deleteUser("user-1");
           return yield* Effect.result(service.getUser("user-1"));
         }),
         Context.merge(makeTestContext(), deletion),
-      ),
-    );
+      );
 
-    expect(deleted).toEqual(["user-1"]);
-    assert(Result.isFailure(result));
-    expect(result.failure._tag).toBe("UserNotFoundError");
-  });
+      expect(deleted).toEqual(["user-1"]);
+      assert(Result.isFailure(result));
+      expect(result.failure._tag).toBe("UserNotFoundError");
+    }),
+  );
 
-  it("deleteUser without AccountDeletion fails and deletes nothing, not even the row", async () => {
-    const result = await Effect.runPromise(
-      Effect.provide(
+  it.effect("deleteUser without AccountDeletion fails and deletes nothing, not even the row", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* User.make();
           const failure = yield* Effect.flip(service.deleteUser("user-1"));
           return { failure, user: yield* service.getUser("user-1") };
         }),
         makeTestContext(),
-      ),
-    );
+      );
 
-    expect(result.failure._tag).toBe("AuthError");
-    expect(result.failure.message).toContain("accountDeletionLayer");
-    expect(result.user.id).toBe("user-1");
-  });
+      expect(result.failure._tag).toBe("AuthError");
+      expect(result.failure.message).toContain("accountDeletionLayer");
+      expect(result.user.id).toBe("user-1");
+    }),
+  );
 });
