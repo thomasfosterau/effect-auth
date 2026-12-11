@@ -2492,6 +2492,23 @@ describe("HTTP api-key endpoints", () => {
       expect(refused.status).toBe(400);
     });
 
+    it("refuses an expiry outside the range of a date with 400, and takes one within it", async () => {
+      const fx = makeFixture();
+      fx.seedUser("u", "u@test.com");
+      const sid = fx.makeSession("u");
+      const created = await fx.handler(apiReq("POST", "/api-keys", createKey, sid));
+      const keyId = (await jsonBody(created, Schema.Struct({ data: ApiKeyResource }))).data.id;
+      const expiring = (expiresAt: number) => ({
+        data: { type: "api-keys", id: keyId, attributes: { expiresAt } },
+      });
+
+      const refused = await fx.handler(apiReq("PATCH", `/api-keys/${keyId}`, expiring(1e16), sid));
+      expect(refused.status).toBe(400);
+      const later = DateTime.toEpochMillis(DateTime.nowUnsafe()) + 60_000;
+      const updated = await fx.handler(apiReq("PATCH", `/api-keys/${keyId}`, expiring(later), sid));
+      expect(updated.status).toBe(200);
+    });
+
     it("the list of the owner's keys is no-store", async () => {
       const fx = makeFixture();
       fx.seedUser("u", "u@test.com");

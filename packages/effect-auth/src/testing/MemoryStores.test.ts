@@ -161,7 +161,7 @@ const key = (id: string) => ({
   algorithm: "ES256" as const,
   publicKey: { kty: "EC", crv: "P-256", x: "", y: "" } as const,
   privateKey: "",
-  createdAt: 0,
+  createdAt: DateTime.makeUnsafe(0),
 });
 
 describe("memoryStores", () => {

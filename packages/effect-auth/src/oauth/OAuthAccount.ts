@@ -4,6 +4,7 @@
  * the store without an import cycle. `OAuth.ts` re-exports both.
  */
 import * as Context from "effect/Context";
+import type * as DateTime from "effect/DateTime";
 import type * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type { AuthError } from "../Errors.ts";
@@ -21,9 +22,9 @@ export interface OAuthAccount {
   readonly picture?: string;
   readonly accessToken: string;
   readonly refreshToken?: string;
-  readonly expiresAt?: number;
-  readonly createdAt: number;
-  readonly updatedAt: number;
+  readonly expiresAt?: DateTime.Utc;
+  readonly createdAt: DateTime.Utc;
+  readonly updatedAt: DateTime.Utc;
 }
 
 /**

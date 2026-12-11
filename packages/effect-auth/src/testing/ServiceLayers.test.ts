@@ -1,5 +1,6 @@
 import { sha256Hex } from "./Sha256.ts";
 import { describe, expect, it } from "vite-plus/test";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { ApiKeyService } from "../ApiKey.ts";
 import { SessionService } from "../SessionService.ts";
@@ -105,8 +106,8 @@ describe("apiKeyServiceLayer", () => {
                 userId: "user-1",
                 enabled: true,
                 metadata: {},
-                createdAt: 0,
-                updatedAt: 0,
+                createdAt: DateTime.makeUnsafe(0),
+                updatedAt: DateTime.makeUnsafe(0),
               },
             ],
           }),

@@ -807,11 +807,11 @@ const profileAccount = (
     readonly id: string;
     readonly userId: string;
     readonly provider: string;
-    readonly createdAt: number;
+    readonly createdAt: DateTime.Utc;
   },
   tokens: OAuthTokenResponse,
   userInfo: OAuthUserInfo,
-  now: number,
+  now: DateTime.Utc,
 ): OAuthAccount => ({
   id: base.id,
   userId: base.userId,
@@ -823,7 +823,7 @@ const profileAccount = (
   accessToken: tokens.access_token,
   ...(tokens.refresh_token && { refreshToken: tokens.refresh_token }),
   ...(tokens.expires_in && {
-    expiresAt: now + tokens.expires_in * 1000,
+    expiresAt: DateTime.add(now, { seconds: tokens.expires_in }),
   }),
   createdAt: base.createdAt,
   updatedAt: now,
@@ -1542,9 +1542,9 @@ export const make = (
             refreshToken: tokens.refresh_token,
           }),
           ...(tokens.expires_in && {
-            expiresAt: (yield* Clock.currentTimeMillis) + tokens.expires_in * 1000,
+            expiresAt: DateTime.add(yield* DateTime.now, { seconds: tokens.expires_in }),
           }),
-          updatedAt: yield* Clock.currentTimeMillis,
+          updatedAt: yield* DateTime.now,
         };
         yield* accountStore.update(yield* encryptAccount(updatedAccount));
 
@@ -1573,11 +1573,11 @@ export const make = (
             id: newAccountId,
             userId: linkOptions?.linkToUserId ?? "",
             provider: providerName,
-            createdAt: yield* Clock.currentTimeMillis,
+            createdAt: yield* DateTime.now,
           },
           tokens,
           userInfo,
-          yield* Clock.currentTimeMillis,
+          yield* DateTime.now,
         );
 
         yield* createAccount(yield* encryptAccount(newAccount));
@@ -1725,12 +1725,14 @@ export const make = (
               binding,
               undefined,
             );
-            const now = yield* Clock.currentTimeMillis;
+            const now = yield* DateTime.now;
 
             const tokenFields = {
               accessToken: tokens.access_token,
               ...(tokens.refresh_token && { refreshToken: tokens.refresh_token }),
-              ...(tokens.expires_in && { expiresAt: now + tokens.expires_in * 1000 }),
+              ...(tokens.expires_in && {
+                expiresAt: DateTime.add(now, { seconds: tokens.expires_in }),
+              }),
             };
 
             const existingAccount = yield* accountStore.get(stateEntry.provider, userInfo.id);
@@ -1895,11 +1897,11 @@ export const make = (
             provider: providerName,
             createdAt: Option.isSome(existingAccount)
               ? existingAccount.value.createdAt
-              : yield* Clock.currentTimeMillis,
+              : yield* DateTime.now,
           },
           tokens,
           userInfo,
-          yield* Clock.currentTimeMillis,
+          yield* DateTime.now,
         );
 
         if (Option.isSome(existingAccount)) {
@@ -2020,9 +2022,9 @@ export const make = (
               accessToken: data.access_token,
               ...(data.refresh_token && { refreshToken: data.refresh_token }),
               ...(data.expires_in && {
-                expiresAt: (yield* Clock.currentTimeMillis) + data.expires_in * 1000,
+                expiresAt: DateTime.add(yield* DateTime.now, { seconds: data.expires_in }),
               }),
-              updatedAt: yield* Clock.currentTimeMillis,
+              updatedAt: yield* DateTime.now,
             };
 
             yield* accountStore.update(yield* encryptAccount(updatedAccount));

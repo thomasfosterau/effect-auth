@@ -342,8 +342,8 @@ const seedInviteeKey = () =>
     userId: "invitee-user",
     enabled: true,
     metadata: {},
-    createdAt: 0,
-    updatedAt: 0,
+    createdAt: DateTime.makeUnsafe(0),
+    updatedAt: DateTime.makeUnsafe(0),
   });
 
 /**

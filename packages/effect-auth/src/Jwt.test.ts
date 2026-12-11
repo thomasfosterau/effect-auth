@@ -99,7 +99,7 @@ describe("JwtService", () => {
     );
 
     expect(result.signed.token.split(".")).toHaveLength(3);
-    expect(result.signed.expiresAt).toBeGreaterThan(DateTime.toEpochMillis(DateTime.nowUnsafe()));
+    expect(DateTime.isGreaterThan(result.signed.expiresAt, DateTime.nowUnsafe())).toBe(true);
     expect(result.payload["sub"]).toBe("user-1");
     expect(result.payload["iss"]).toBe("https://auth.example.com");
     expect(result.payload["aud"]).toBe("https://api.example.com");
@@ -597,7 +597,7 @@ describe("JwtService with private key encryption", () => {
     );
 
     expect(result.signed.token.split(".")).toHaveLength(3);
-    expect(result.signed.expiresAt).toBeGreaterThan(DateTime.toEpochMillis(DateTime.nowUnsafe()));
+    expect(DateTime.isGreaterThan(result.signed.expiresAt, DateTime.nowUnsafe())).toBe(true);
     expect(result.payload["sub"]).toBe("user-1");
     expect(result.payload["iss"]).toBe("https://auth.example.com");
 
@@ -711,7 +711,7 @@ describe("JwtService — stored private keys", () => {
       algorithm: "ES256",
       publicKey: decodePublicJwk(publicKeyJwk),
       privateKey: privateKeyPem,
-      createdAt: 0,
+      createdAt: DateTime.makeUnsafe(0),
     };
   };
 
@@ -805,7 +805,9 @@ describe("JwtService — rotation", () => {
         const { token: fresh } = yield* service.sign(user);
         expect(jweHeader(fresh)["kid"]).toBe(rotated.id);
         expect(rotated.id).not.toBe(oldKid);
-        expect(keyPairs.find((pair) => pair.id === oldKid)?.retiredAt).toBeTypeOf("number");
+        expect(keyPairs.find((pair) => pair.id === oldKid)?.retiredAt).toSatisfy(
+          DateTime.isDateTime,
+        );
         expect((yield* service.verify(old))["sub"]).toBe("user-1");
         expect((yield* service.getJwks).keys.map((key) => key.kid)).toEqual([oldKid, rotated.id]);
 

@@ -834,7 +834,7 @@ export const make = (
       email: string,
     ) =>
       Effect.gen(function* () {
-        const now = yield* Clock.currentTimeMillis;
+        const now = yield* DateTime.now;
         const linkProvider = stateProviderName(provider.id);
         yield* links
           .create({

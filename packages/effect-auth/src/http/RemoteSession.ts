@@ -6,6 +6,7 @@
  *
  * @module remote-session
  */
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Arr from "effect/Array";
@@ -358,14 +359,14 @@ export const fromApiKeyDocument = (
         ...(a.prefix !== undefined && { prefix: a.prefix }),
         start: a.start,
         enabled: a.enabled,
-        ...(a.expiresAt !== undefined && { expiresAt: a.expiresAt }),
-        ...(a.lastUsedAt !== undefined && { lastUsedAt: a.lastUsedAt }),
+        ...(a.expiresAt !== undefined && { expiresAt: DateTime.makeUnsafe(a.expiresAt) }),
+        ...(a.lastUsedAt !== undefined && { lastUsedAt: DateTime.makeUnsafe(a.lastUsedAt) }),
         ...(a.permissions !== undefined && { permissions: a.permissions }),
         metadata: a.metadata,
         ...(a.remaining !== undefined && { remaining: a.remaining }),
         ...(a.rateLimit !== undefined && { rateLimit: a.rateLimit }),
-        createdAt: a.createdAt,
-        updatedAt: a.updatedAt,
+        createdAt: DateTime.makeUnsafe(a.createdAt),
+        updatedAt: DateTime.makeUnsafe(a.updatedAt),
       },
       user: fromUserResource(user),
     }),

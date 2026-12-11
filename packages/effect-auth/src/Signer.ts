@@ -7,6 +7,7 @@
  *
  * @since 0.13.0
  */
+import * as DateTime from "effect/DateTime";
 import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -46,10 +47,10 @@ export interface SignerKey {
   /** The public key. */
   readonly publicKey: Jwk.PublicJwk;
   /**
-   * Unix ms time the key stopped signing. A retired key still verifies until
+   * When the key stopped signing. A retired key still verifies until
    * the last token it signed has expired; omitted means it is not retired.
    */
-  readonly retiredAt?: number;
+  readonly retiredAt?: DateTime.Utc;
 }
 
 /**

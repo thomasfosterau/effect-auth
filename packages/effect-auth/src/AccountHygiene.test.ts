@@ -273,8 +273,8 @@ describe("AccountHygieneService.sweep", () => {
           keyHash: "digest",
           enabled: true,
           metadata: {},
-          createdAt: 0,
-          updatedAt: 0,
+          createdAt: DateTime.makeUnsafe(0),
+          updatedAt: DateTime.makeUnsafe(0),
         });
         yield* TestClock.adjust(40 * DAY);
         yield* sessions.createSession(active.id, signedInWith(["password"]));

@@ -968,7 +968,7 @@ const rowToCredential = (
       publicKey: fromBase64(row.public_key),
       algorithm: row.algorithm,
       counter: row.counter,
-      createdAt: row.created_at,
+      createdAt: DateTime.makeUnsafe(row.created_at),
       ...definedKeys({
         name: row.name ?? undefined,
         transports: row.transports != null ? decodeStringList(row.transports) : undefined,
@@ -1044,7 +1044,7 @@ export const makeCredentialStore: Effect.Effect<
           yield* asVoid(
             "credential.create",
             sql`INSERT INTO auth_webauthn_credentials (id, user_id, public_key, algorithm, counter, created_at, name, transports)
-                  VALUES (${credential.id}, ${credential.userId}, ${toBase64(credential.publicKey)}, ${credential.algorithm}, ${credential.counter}, ${credential.createdAt}, ${credential.name ?? null}, ${credential.transports ? encodeStringList(credential.transports) : null})`,
+                  VALUES (${credential.id}, ${credential.userId}, ${toBase64(credential.publicKey)}, ${credential.algorithm}, ${credential.counter}, ${DateTime.toEpochMillis(credential.createdAt)}, ${credential.name ?? null}, ${credential.transports ? encodeStringList(credential.transports) : null})`,
           );
           yield* writeFlags("credential.create", credential);
           return credential;
@@ -1063,7 +1063,7 @@ export const makeCredentialStore: Effect.Effect<
           const updated = yield* allRows(
             "credential.update",
             sql<{ readonly id: string }>`UPDATE auth_webauthn_credentials
-                  SET user_id = ${credential.userId}, public_key = ${toBase64(credential.publicKey)}, algorithm = ${credential.algorithm}, counter = ${credential.counter}, created_at = ${credential.createdAt}, name = ${credential.name ?? null}, transports = ${credential.transports ? encodeStringList(credential.transports) : null}
+                  SET user_id = ${credential.userId}, public_key = ${toBase64(credential.publicKey)}, algorithm = ${credential.algorithm}, counter = ${credential.counter}, created_at = ${DateTime.toEpochMillis(credential.createdAt)}, name = ${credential.name ?? null}, transports = ${credential.transports ? encodeStringList(credential.transports) : null}
                   WHERE id = ${credential.id}
                   RETURNING id`,
           );
@@ -1277,14 +1277,14 @@ const rowToOAuthAccount = (row: OAuthAccountRow): Auth.OAuth.OAuthAccount => ({
   provider: row.provider,
   providerId: row.provider_id,
   accessToken: row.access_token,
-  createdAt: row.created_at,
-  updatedAt: row.updated_at,
+  createdAt: DateTime.makeUnsafe(row.created_at),
+  updatedAt: DateTime.makeUnsafe(row.updated_at),
   ...definedKeys({
     email: row.email ?? undefined,
     name: row.name ?? undefined,
     picture: row.picture ?? undefined,
     refreshToken: row.refresh_token ?? undefined,
-    expiresAt: row.expires_at ?? undefined,
+    expiresAt: row.expires_at == null ? undefined : DateTime.makeUnsafe(row.expires_at),
   }),
 });
 
@@ -1309,7 +1309,7 @@ export const makeOAuthAccountStore: Effect.Effect<
       asVoid(
         "oauthAccount.create",
         sql`INSERT INTO auth_oauth_accounts (id, user_id, provider, provider_id, email, name, picture, access_token, refresh_token, expires_at, created_at, updated_at)
-            VALUES (${account.id}, ${account.userId}, ${account.provider}, ${account.providerId}, ${account.email ?? null}, ${account.name ?? null}, ${account.picture ?? null}, ${account.accessToken}, ${account.refreshToken ?? null}, ${account.expiresAt ?? null}, ${account.createdAt}, ${account.updatedAt})`,
+            VALUES (${account.id}, ${account.userId}, ${account.provider}, ${account.providerId}, ${account.email ?? null}, ${account.name ?? null}, ${account.picture ?? null}, ${account.accessToken}, ${account.refreshToken ?? null}, ${account.expiresAt === undefined ? null : DateTime.toEpochMillis(account.expiresAt)}, ${DateTime.toEpochMillis(account.createdAt)}, ${DateTime.toEpochMillis(account.updatedAt)})`,
       ).pipe(Effect.as(account)),
     get: (provider, providerId) =>
       read(provider, providerId, "oauthAccount.get").pipe(
@@ -1329,8 +1329,8 @@ export const makeOAuthAccountStore: Effect.Effect<
             picture = ${account.picture ?? null},
             access_token = ${account.accessToken},
             refresh_token = ${account.refreshToken ?? null},
-            expires_at = ${account.expiresAt ?? null},
-            updated_at = ${account.updatedAt}
+            expires_at = ${account.expiresAt === undefined ? null : DateTime.toEpochMillis(account.expiresAt)},
+            updated_at = ${DateTime.toEpochMillis(account.updatedAt)}
           WHERE id = ${account.id}
           RETURNING *`,
       ).pipe(Effect.map(Option.map(rowToOAuthAccount))),
@@ -1341,7 +1341,7 @@ export const makeOAuthAccountStore: Effect.Effect<
         "oauthAccount.linkToUser",
         sql<{
           readonly id: string;
-        }>`UPDATE auth_oauth_accounts SET user_id = ${userId}, updated_at = ${account.updatedAt}
+        }>`UPDATE auth_oauth_accounts SET user_id = ${userId}, updated_at = ${DateTime.toEpochMillis(account.updatedAt)}
             WHERE provider = ${account.provider} AND provider_id = ${account.providerId}
               AND (user_id = '' OR user_id = ${userId})
             RETURNING id`,
@@ -2064,7 +2064,7 @@ const rowToMultiFactor = (
       secret: row.secret,
       backupCodes: decodeStringList(row.backup_codes),
       verified: row.verified !== 0,
-      createdAt: row.created_at,
+      createdAt: DateTime.makeUnsafe(row.created_at),
       ...definedKeys({ lastUsedCounter: row.last_used_counter ?? undefined }),
     }),
     catch: (cause) => new Auth.Errors.AuthError({ message: "multiFactor decode failed", cause }),
@@ -2090,12 +2090,12 @@ export const makeMultiFactorStore: Effect.Effect<
       asVoid(
         "multiFactor.upsert",
         sql`INSERT INTO auth_multi_factor (user_id, secret, backup_codes, verified, created_at, last_used_counter)
-              VALUES (${record.userId}, ${record.secret}, ${encodeStringList(record.backupCodes)}, ${record.verified ? 1 : 0}, ${record.createdAt}, ${record.lastUsedCounter ?? null})
+              VALUES (${record.userId}, ${record.secret}, ${encodeStringList(record.backupCodes)}, ${record.verified ? 1 : 0}, ${DateTime.toEpochMillis(record.createdAt)}, ${record.lastUsedCounter ?? null})
               ON CONFLICT(user_id) DO UPDATE SET
                 secret = ${record.secret},
                 backup_codes = ${encodeStringList(record.backupCodes)},
                 verified = ${record.verified ? 1 : 0},
-                created_at = ${record.createdAt},
+                created_at = ${DateTime.toEpochMillis(record.createdAt)},
                 last_used_counter = ${record.lastUsedCounter ?? null}`,
       ).pipe(Effect.as(record)),
     delete: (userId) =>
@@ -2558,8 +2558,8 @@ const rowToApiKey = (row: ApiKeyRow): Effect.Effect<Auth.ApiKey.ApiKey, Auth.Err
       userId: row.user_id,
       enabled: row.enabled !== 0,
       ...definedKeys({
-        expiresAt: row.expires_at ?? undefined,
-        lastUsedAt: row.last_used_at ?? undefined,
+        expiresAt: row.expires_at == null ? undefined : DateTime.makeUnsafe(row.expires_at),
+        lastUsedAt: row.last_used_at == null ? undefined : DateTime.makeUnsafe(row.last_used_at),
         permissions: row.permissions != null ? decodePermissions(row.permissions) : undefined,
       }),
       metadata: row.metadata != null ? decodeAttributesJson(row.metadata) : {},
@@ -2568,7 +2568,8 @@ const rowToApiKey = (row: ApiKeyRow): Effect.Effect<Auth.ApiKey.ApiKey, Auth.Err
         refillAmount: row.refill_amount ?? undefined,
         refillInterval: row.refill_interval ?? undefined,
         refillMax: row.refill_max ?? undefined,
-        lastRefillAt: row.last_refill_at ?? undefined,
+        lastRefillAt:
+          row.last_refill_at == null ? undefined : DateTime.makeUnsafe(row.last_refill_at),
       }),
       ...definedKeys({
         rateLimit:
@@ -2576,8 +2577,8 @@ const rowToApiKey = (row: ApiKeyRow): Effect.Effect<Auth.ApiKey.ApiKey, Auth.Err
             ? { maxRequests: row.rate_limit_max_requests, windowMs: row.rate_limit_window_ms }
             : undefined,
       }),
-      createdAt: row.created_at,
-      updatedAt: row.updated_at,
+      createdAt: DateTime.makeUnsafe(row.created_at),
+      updatedAt: DateTime.makeUnsafe(row.updated_at),
     }),
     catch: (cause) => new Auth.Errors.AuthError({ message: "api key decode failed", cause }),
   });
@@ -2598,7 +2599,7 @@ export const makeApiKeyStore: Effect.Effect<
       asVoid(
         "apiKey.create",
         sql`INSERT INTO auth_api_keys (id, name, prefix, start, key_hash, user_id, enabled, expires_at, last_used_at, permissions, metadata, remaining, refill_amount, refill_interval, refill_max, last_refill_at, rate_limit_max_requests, rate_limit_window_ms, created_at, updated_at)
-              VALUES (${apiKey.id}, ${apiKey.name ?? null}, ${apiKey.prefix ?? null}, ${apiKey.start}, ${apiKey.keyHash}, ${apiKey.userId}, ${apiKey.enabled ? 1 : 0}, ${apiKey.expiresAt ?? null}, ${apiKey.lastUsedAt ?? null}, ${apiKey.permissions ? encodePermissions(apiKey.permissions) : null}, ${encodeAttributes(apiKey.metadata)}, ${apiKey.remaining ?? null}, ${apiKey.refillAmount ?? null}, ${apiKey.refillInterval ?? null}, ${apiKey.refillMax ?? null}, ${apiKey.lastRefillAt ?? null}, ${apiKey.rateLimit?.maxRequests ?? null}, ${apiKey.rateLimit?.windowMs ?? null}, ${apiKey.createdAt}, ${apiKey.updatedAt})`,
+              VALUES (${apiKey.id}, ${apiKey.name ?? null}, ${apiKey.prefix ?? null}, ${apiKey.start}, ${apiKey.keyHash}, ${apiKey.userId}, ${apiKey.enabled ? 1 : 0}, ${apiKey.expiresAt === undefined ? null : DateTime.toEpochMillis(apiKey.expiresAt)}, ${apiKey.lastUsedAt === undefined ? null : DateTime.toEpochMillis(apiKey.lastUsedAt)}, ${apiKey.permissions ? encodePermissions(apiKey.permissions) : null}, ${encodeAttributes(apiKey.metadata)}, ${apiKey.remaining ?? null}, ${apiKey.refillAmount ?? null}, ${apiKey.refillInterval ?? null}, ${apiKey.refillMax ?? null}, ${apiKey.lastRefillAt === undefined ? null : DateTime.toEpochMillis(apiKey.lastRefillAt)}, ${apiKey.rateLimit?.maxRequests ?? null}, ${apiKey.rateLimit?.windowMs ?? null}, ${DateTime.toEpochMillis(apiKey.createdAt)}, ${DateTime.toEpochMillis(apiKey.updatedAt)})`,
       ).pipe(Effect.as(apiKey)),
     get: (id) => getById(id, "apiKey.get"),
     getByHash: (keyHash) =>
@@ -2616,18 +2617,18 @@ export const makeApiKeyStore: Effect.Effect<
               key_hash = ${apiKey.keyHash},
               user_id = ${apiKey.userId},
               enabled = ${apiKey.enabled ? 1 : 0},
-              expires_at = ${apiKey.expiresAt ?? null},
-              last_used_at = ${apiKey.lastUsedAt ?? null},
+              expires_at = ${apiKey.expiresAt === undefined ? null : DateTime.toEpochMillis(apiKey.expiresAt)},
+              last_used_at = ${apiKey.lastUsedAt === undefined ? null : DateTime.toEpochMillis(apiKey.lastUsedAt)},
               permissions = ${apiKey.permissions ? encodePermissions(apiKey.permissions) : null},
               metadata = ${encodeAttributes(apiKey.metadata)},
               remaining = ${apiKey.remaining ?? null},
               refill_amount = ${apiKey.refillAmount ?? null},
               refill_interval = ${apiKey.refillInterval ?? null},
               refill_max = ${apiKey.refillMax ?? null},
-              last_refill_at = ${apiKey.lastRefillAt ?? null},
+              last_refill_at = ${apiKey.lastRefillAt === undefined ? null : DateTime.toEpochMillis(apiKey.lastRefillAt)},
               rate_limit_max_requests = ${apiKey.rateLimit?.maxRequests ?? null},
               rate_limit_window_ms = ${apiKey.rateLimit?.windowMs ?? null},
-              updated_at = ${apiKey.updatedAt}
+              updated_at = ${DateTime.toEpochMillis(apiKey.updatedAt)}
             WHERE id = ${apiKey.id}`,
       ).pipe(Effect.as(apiKey)),
     // One `UPDATE … RETURNING`: only the usage columns move, so a
@@ -2645,14 +2646,14 @@ export const makeApiKeyStore: Effect.Effect<
         "apiKey.recordUse",
         sql<ApiKeyRow>`UPDATE auth_api_keys SET
               remaining = ${topped} - 1,
-              ${refill === undefined ? sql`` : sql`last_refill_at = ${refill.to},`}
-              last_used_at = ${use.usedAt},
-              updated_at = ${use.usedAt}
+              ${refill === undefined ? sql`` : sql`last_refill_at = ${DateTime.toEpochMillis(refill.to)},`}
+              last_used_at = ${DateTime.toEpochMillis(use.usedAt)},
+              updated_at = ${DateTime.toEpochMillis(use.usedAt)}
             WHERE id = ${id}
               AND enabled = 1
-              AND (expires_at IS NULL OR expires_at >= ${use.usedAt})
+              AND (expires_at IS NULL OR expires_at >= ${DateTime.toEpochMillis(use.usedAt)})
               AND (remaining IS NULL OR ${topped} > 0)
-              ${refill === undefined ? sql`` : sql`AND last_refill_at = ${refill.from}`}
+              ${refill === undefined ? sql`` : sql`AND last_refill_at = ${DateTime.toEpochMillis(refill.from)}`}
             RETURNING *`,
       ).pipe(Effect.flatMap(decodeRow(rowToApiKey)));
     },

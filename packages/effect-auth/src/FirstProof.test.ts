@@ -45,8 +45,8 @@ const oauthAccount = (userId: string, provider: string): OAuthAccount => ({
   provider,
   providerId: `${provider}-id-${userId}`,
   accessToken: "access",
-  createdAt: 0,
-  updatedAt: 0,
+  createdAt: DateTime.makeUnsafe(0),
+  updatedAt: DateTime.makeUnsafe(0),
 });
 
 const oidcToken = (userId: string, kind: OidcToken["kind"]): OidcToken => ({
@@ -73,7 +73,7 @@ const passkey = (userId: string, id: string): WebAuthnCredential => ({
   publicKey: new Uint8Array([1, 2, 3]),
   algorithm: -7,
   counter: 0,
-  createdAt: 0,
+  createdAt: DateTime.makeUnsafe(0),
 });
 
 const apiKey = (userId: string, id: string): ApiKey => ({
@@ -83,8 +83,8 @@ const apiKey = (userId: string, id: string): ApiKey => ({
   userId,
   enabled: true,
   metadata: {},
-  createdAt: 0,
-  updatedAt: 0,
+  createdAt: DateTime.makeUnsafe(0),
+  updatedAt: DateTime.makeUnsafe(0),
 });
 
 const enrolment = (userId: string): MultiFactorRecord => ({
@@ -92,7 +92,7 @@ const enrolment = (userId: string): MultiFactorRecord => ({
   secret: "JBSWY3DPEHPK3PXP",
   backupCodes: ["code-hash-1", "code-hash-2"],
   verified: true,
-  createdAt: 0,
+  createdAt: DateTime.makeUnsafe(0),
 });
 
 const trustedDevice = (userId: string, tokenHash: string): TrustedDeviceRecord => ({

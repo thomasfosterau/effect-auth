@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as Arr from "effect/Array";
-import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -22,7 +21,7 @@ const user: Types.User = {
 const config: Jwt.JwtConfig = { issuer: "https://auth.example.com", expiresIn: 60_000 };
 
 /** A key pair as a remote signer would hold it: the private half only inside the signer. */
-const remoteKey = (algorithm: Jwk.AsymmetricAlgorithm, id: string, retiredAt?: number) =>
+const remoteKey = (algorithm: Jwk.AsymmetricAlgorithm, id: string, retiredAt?: DateTime.Utc) =>
   Effect.gen(function* () {
     const pair = yield* Jwk.generateKeyPair({ algorithm, kid: id });
     return {
@@ -130,11 +129,17 @@ describe("JwtService over a Signer", () => {
   it("verifies a retired key's tokens only until they have expired", async () => {
     const result = await Effect.runPromise(
       Effect.gen(function* () {
-        const now = yield* Clock.currentTimeMillis;
+        const now = yield* DateTime.now;
         const old = yield* remoteKey("ES256", "old");
         const current = yield* remoteKey("ES256", "current");
-        const recent = { ...old, key: { ...old.key, retiredAt: now - 1_000 } };
-        const stale = { ...old, key: { ...old.key, retiredAt: now - 120_000 } };
+        const recent = {
+          ...old,
+          key: { ...old.key, retiredAt: DateTime.subtract(now, { milliseconds: 1_000 }) },
+        };
+        const stale = {
+          ...old,
+          key: { ...old.key, retiredAt: DateTime.subtract(now, { milliseconds: 120_000 }) },
+        };
         const jwksWith = (retired: typeof recent) =>
           Effect.gen(function* () {
             const signer = yield* Signer.fromPrivateKeys([current, retired]);

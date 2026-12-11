@@ -296,7 +296,7 @@ const enrolment = (userId: string, verified: boolean): MultiFactorRecord => ({
   secret: "JBSWY3DPEHPK3PXP",
   backupCodes: [],
   verified,
-  createdAt: 0,
+  createdAt: DateTime.makeUnsafe(0),
 });
 
 describe("AdminService", () => {
@@ -691,8 +691,8 @@ describe("AdminService", () => {
         userId,
         enabled: true,
         metadata: {},
-        createdAt: 0,
-        updatedAt: 0,
+        createdAt: DateTime.makeUnsafe(0),
+        updatedAt: DateTime.makeUnsafe(0),
       });
       MutableHashMap.set(tokens, `token-${userId}`, {
         tokenHash: `token-${userId}`,

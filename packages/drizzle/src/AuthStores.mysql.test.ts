@@ -206,8 +206,13 @@ describe("MySQL / ApiKeyStore recordUse", () => {
   it("is one guarded UPDATE that computes remaining in SQL, then a read of the row it matched", async () => {
     const proxy = recording([]);
     await recordUse(proxy, {
-      usedAt: 2000,
-      refill: { from: 0, to: 60_000, amount: 5, max: 10 },
+      usedAt: DateTime.makeUnsafe(2000),
+      refill: {
+        from: DateTime.makeUnsafe(0),
+        to: DateTime.makeUnsafe(60_000),
+        amount: 5,
+        max: 10,
+      },
     });
     expect(proxy.sent.map((statement) => statement.sql)).toEqual([
       "update `effect_auth_api_keys` set `last_used_at` = ?, `remaining` = case when `effect_auth_api_keys`.`remaining` + ? > ? then ? else `effect_auth_api_keys`.`remaining` + ? end - 1, `last_refill_at` = ?, `updated_at` = ? where ((`effect_auth_api_keys`.`id` = ?) and (`effect_auth_api_keys`.`enabled` = ?) and ((((`effect_auth_api_keys`.`expires_at` is null)) or (`effect_auth_api_keys`.`expires_at` >= ?))) and ((((`effect_auth_api_keys`.`remaining` is null)) or (case when `effect_auth_api_keys`.`remaining` + ? > ? then ? else `effect_auth_api_keys`.`remaining` + ? end > 0))) and (`effect_auth_api_keys`.`last_refill_at` = ?))",
@@ -220,7 +225,7 @@ describe("MySQL / ApiKeyStore recordUse", () => {
 
   it("is null without a read when the UPDATE matched no row", async () => {
     const proxy = recording([], 0);
-    expect(Option.isNone(await recordUse(proxy, { usedAt: 2000 }))).toBe(true);
+    expect(Option.isNone(await recordUse(proxy, { usedAt: DateTime.makeUnsafe(2000) }))).toBe(true);
     expect(proxy.sent).toHaveLength(1);
   });
 });

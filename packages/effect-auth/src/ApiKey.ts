@@ -7,8 +7,8 @@
  * @module api-key
  */
 
-import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -62,10 +62,10 @@ export interface ApiKey {
   readonly keyHash: string;
   readonly userId: string;
   readonly enabled: boolean;
-  /** Unix ms timestamp after which the key is rejected; undefined = never */
-  readonly expiresAt?: number;
-  /** Unix ms timestamp of the last successful verification */
-  readonly lastUsedAt?: number;
+  /** When the key stops being accepted; undefined = never */
+  readonly expiresAt?: DateTime.Utc;
+  /** When the key last verified */
+  readonly lastUsedAt?: DateTime.Utc;
   /** resource → allowed actions; undefined = no permission restrictions */
   readonly permissions?: Record<string, readonly string[]>;
   readonly metadata: Types.JsonObject;
@@ -82,15 +82,15 @@ export interface ApiKey {
   readonly refillInterval?: number;
   /** Maximum value `remaining` can be refilled to; defaults to initial `remaining` at creation */
   readonly refillMax?: number;
-  /** Unix ms timestamp of the last refill tick baseline */
-  readonly lastRefillAt?: number;
+  /** The last refill tick's baseline */
+  readonly lastRefillAt?: DateTime.Utc;
   /** Per-key rate limit configuration, enforced by `verifyWithRateLimit` */
   readonly rateLimit?: {
     readonly maxRequests: number;
     readonly windowMs: number;
   };
-  readonly createdAt: number;
-  readonly updatedAt: number;
+  readonly createdAt: DateTime.Utc;
+  readonly updatedAt: DateTime.Utc;
 }
 
 /**
@@ -103,13 +103,13 @@ export interface ApiKey {
  * @since 0.6.0
  */
 export interface ApiKeyUse {
-  /** Unix ms time of the use: the new `lastUsedAt` and `updatedAt` */
-  readonly usedAt: number;
+  /** When the use happened: the new `lastUsedAt` and `updatedAt` */
+  readonly usedAt: DateTime.Utc;
   readonly refill?: {
     /** The `lastRefillAt` the refill was computed from */
-    readonly from: number;
+    readonly from: DateTime.Utc;
     /** The new `lastRefillAt` */
-    readonly to: number;
+    readonly to: DateTime.Utc;
     /** Uses to add to `remaining` before the spend */
     readonly amount: number;
     /** Cap on `remaining` after the top-up; undefined = no cap */
@@ -127,9 +127,14 @@ export interface ApiKeyUse {
  */
 export const applyApiKeyUse = (key: ApiKey, use: ApiKeyUse): Option.Option<ApiKey> => {
   if (!key.enabled) return Option.none();
-  if (key.expiresAt !== undefined && use.usedAt > key.expiresAt) return Option.none();
+  if (key.expiresAt !== undefined && DateTime.isGreaterThan(use.usedAt, key.expiresAt))
+    return Option.none();
   const refill = use.refill;
-  if (refill !== undefined && key.lastRefillAt !== refill.from) return Option.none();
+  if (
+    refill !== undefined &&
+    (key.lastRefillAt === undefined || !DateTime.Equivalence(key.lastRefillAt, refill.from))
+  )
+    return Option.none();
   const topped =
     refill === undefined || key.remaining === undefined
       ? key.remaining
@@ -282,7 +287,7 @@ const refused = (error: string, reason: ApiKeyRefusal): ApiKeyVerifyResult => ({
 export interface ApiKeyUpdate {
   readonly name?: string;
   readonly enabled?: boolean;
-  readonly expiresAt?: number;
+  readonly expiresAt?: DateTime.Utc;
   readonly permissions?: Record<string, readonly string[]>;
   readonly metadata?: Types.JsonObject;
   readonly remaining?: number;
@@ -290,7 +295,7 @@ export interface ApiKeyUpdate {
   readonly refillInterval?: number;
   readonly refillMax?: number;
   /** Override the refill baseline timestamp (useful for testing and admin corrections) */
-  readonly lastRefillAt?: number;
+  readonly lastRefillAt?: DateTime.Utc;
   readonly rateLimit?: {
     readonly maxRequests: number;
     readonly windowMs: number;
@@ -457,13 +462,13 @@ interface Passed {
 const checkAt = (
   apiKey: ApiKey,
   requiredPermissions: Record<string, readonly string[]> | undefined,
-  now: number,
+  now: DateTime.Utc,
 ): ApiKeyVerifyResult | Passed => {
   if (!apiKey.enabled) {
     return refused("API key is disabled", "disabled");
   }
 
-  if (apiKey.expiresAt !== undefined && now > apiKey.expiresAt) {
+  if (apiKey.expiresAt !== undefined && DateTime.isGreaterThan(now, apiKey.expiresAt)) {
     return refused("API key has expired", "expired");
   }
 
@@ -490,15 +495,15 @@ const checkRecord = (
   requiredPermissions: Record<string, readonly string[]> | undefined,
 ): Effect.Effect<
   | { readonly refused: ApiKeyVerifyResult }
-  | (Passed & { readonly refused?: undefined; readonly now: number })
+  | (Passed & { readonly refused?: undefined; readonly now: DateTime.Utc })
 > =>
-  Effect.map(Clock.currentTimeMillis, (now) => {
+  Effect.map(DateTime.now, (now) => {
     const outcome = checkAt(apiKey, requiredPermissions, now);
     return "key" in outcome ? { ...outcome, now } : { refused: outcome };
   });
 
 /** The quota refill due on `key` by `now`, or `undefined` when none is. */
-const dueRefill = (key: ApiKey, now: number): ApiKeyUse["refill"] => {
+const dueRefill = (key: ApiKey, now: DateTime.Utc): ApiKeyUse["refill"] => {
   if (
     key.remaining === undefined ||
     key.refillAmount === undefined ||
@@ -507,11 +512,13 @@ const dueRefill = (key: ApiKey, now: number): ApiKeyUse["refill"] => {
   ) {
     return undefined;
   }
-  const dueRefills = Math.floor((now - key.lastRefillAt) / key.refillInterval);
+  const dueRefills = Math.floor(
+    (DateTime.toEpochMillis(now) - DateTime.toEpochMillis(key.lastRefillAt)) / key.refillInterval,
+  );
   if (dueRefills <= 0) return undefined;
   return {
     from: key.lastRefillAt,
-    to: key.lastRefillAt + dueRefills * key.refillInterval,
+    to: DateTime.add(key.lastRefillAt, { milliseconds: dueRefills * key.refillInterval }),
     amount: dueRefills * key.refillAmount,
     ...(key.refillMax !== undefined && { max: key.refillMax }),
   };
@@ -592,7 +599,7 @@ export const make = (
      * disabled, expired, exhausted or narrowed meanwhile is refused as such.
      */
     const spend = (
-      checked: Passed & { readonly now: number },
+      checked: Passed & { readonly now: DateTime.Utc },
       requiredPermissions: Record<string, readonly string[]> | undefined,
       attempt = 1,
     ): Effect.Effect<ApiKeyVerifyResult, Errors.AuthError> =>
@@ -670,7 +677,7 @@ export const make = (
         const secret = yield* randomToken();
         const key = `${prefix}${secret}`;
 
-        const now = yield* Clock.currentTimeMillis;
+        const now = yield* DateTime.now;
         const expiresIn = Option.orElse(
           yield* optionalOffset("ApiKeyCreateOptions.expiresIn", options?.expiresIn),
           () => defaultExpiresIn,
@@ -687,7 +694,9 @@ export const make = (
           keyHash: yield* hashKey(key),
           userId,
           enabled: true,
-          ...(Option.isSome(expiresIn) && { expiresAt: now + expiresIn.value }),
+          ...(Option.isSome(expiresIn) && {
+            expiresAt: DateTime.add(now, { milliseconds: expiresIn.value }),
+          }),
           ...(options?.permissions !== undefined && { permissions: options.permissions }),
           metadata: options?.metadata ?? {},
           ...(options?.remaining !== undefined && { remaining: options.remaining }),
@@ -796,7 +805,7 @@ export const make = (
           ...(updates.refillMax !== undefined && { refillMax: updates.refillMax }),
           ...(updates.lastRefillAt !== undefined && { lastRefillAt: updates.lastRefillAt }),
           ...(updates.rateLimit !== undefined && { rateLimit: updates.rateLimit }),
-          updatedAt: yield* Clock.currentTimeMillis,
+          updatedAt: yield* DateTime.now,
         });
       }),
 
@@ -807,13 +816,14 @@ export const make = (
       }),
 
       deleteAllExpired: Effect.fn("ApiKeyService.deleteAllExpired")(function* (userId: string) {
-        const now = yield* Clock.currentTimeMillis;
+        const now = yield* DateTime.now;
 
         const candidates = yield* store.listByUserId(userId);
 
         const expired = Arr.filter(
           candidates,
-          (apiKey) => apiKey.expiresAt !== undefined && now > apiKey.expiresAt,
+          (apiKey) =>
+            apiKey.expiresAt !== undefined && DateTime.isGreaterThan(now, apiKey.expiresAt),
         );
         yield* Effect.forEach(expired, (apiKey) => store.delete(apiKey.id), {
           concurrency: 1,

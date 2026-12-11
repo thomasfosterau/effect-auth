@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as Arr from "effect/Array";
 import * as Duration from "effect/Duration";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -51,7 +52,7 @@ interface SignerKeyPair {
   readonly privateKey: Jwk.PrivateKey;
 }
 
-const keyPair = (id: string, retiredAt?: number): Promise<SignerKeyPair> =>
+const keyPair = (id: string, retiredAt?: DateTime.Utc): Promise<SignerKeyPair> =>
   Effect.runPromise(
     Effect.gen(function* () {
       const pair = yield* Jwk.generateKeyPair({ algorithm: "ES256", kid: id });
@@ -274,7 +275,7 @@ describe("AuditLog", () => {
     const second = await keyPair("audit-2");
     const rotatedSigner = publicKeySigner([
       second,
-      { ...first, key: { ...first.key, retiredAt: 1 } },
+      { ...first, key: { ...first.key, retiredAt: DateTime.makeUnsafe(1) } },
     ]);
     await run(state, write(2), { checkpointEvery: 2 }, rotatedSigner);
     expect(Arr.map(state.checkpoints, (c) => c.keyId)).toEqual(["audit-1", "audit-2"]);

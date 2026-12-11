@@ -529,7 +529,7 @@ const storeContract = (engine: StoreEngine): void => {
           const apiKeys = yield* Auth.ApiKey.ApiKeyStore;
           const sessions = yield* Auth.SessionStore.SessionStore;
           const identifiers = yield* Auth.Identifier.IdentifierStore;
-          const now = yield* Clock.currentTimeMillis;
+          const now = yield* DateTime.now;
           yield* apiKeys.create({
             id: crypto.randomUUID(),
             start: "abc123",
@@ -988,7 +988,7 @@ const storeContract = (engine: StoreEngine): void => {
         publicKey: new Uint8Array([9, 8, 7]),
         algorithm: -7,
         counter: 0,
-        createdAt: DateTime.toEpochMillis(DateTime.nowUnsafe()),
+        createdAt: DateTime.nowUnsafe(),
         name: "MacBook",
         transports: ["internal", "hybrid"],
       };
@@ -1119,7 +1119,7 @@ const storeContract = (engine: StoreEngine): void => {
     });
 
     it("OAuthAccountStore creates, updates, links, unlinks and reports hasPassword", async () => {
-      const now = DateTime.toEpochMillis(DateTime.nowUnsafe());
+      const now = DateTime.nowUnsafe();
       const account: Auth.OAuth.OAuthAccount = {
         id: "acc-1",
         userId: "user-1",
@@ -1128,7 +1128,7 @@ const storeContract = (engine: StoreEngine): void => {
         email: "gh@example.com",
         accessToken: "token-1",
         refreshToken: "refresh-1",
-        expiresAt: now + 3_600_000,
+        expiresAt: DateTime.add(now, { milliseconds: 3_600_000 }),
         createdAt: now,
         updatedAt: now,
       };
@@ -1137,7 +1137,11 @@ const storeContract = (engine: StoreEngine): void => {
           const store = yield* Auth.OAuth.OAuthAccountStore;
           yield* store.create(account);
           const loaded = yield* store.get("github", "gh-123");
-          yield* store.update({ ...account, accessToken: "token-2", updatedAt: now + 1 });
+          yield* store.update({
+            ...account,
+            accessToken: "token-2",
+            updatedAt: DateTime.add(now, { milliseconds: 1 }),
+          });
           const updated = yield* store.get("github", "gh-123");
           yield* store.unlinkFromUser("user-1", "github");
           yield* store.create({ ...account, userId: "" });
@@ -1682,7 +1686,7 @@ const storeContract = (engine: StoreEngine): void => {
         secret: "JBSWY3DPEHPK3PXP",
         backupCodes: ["h1", "h2", "h3"],
         verified: false,
-        createdAt: DateTime.toEpochMillis(DateTime.nowUnsafe()),
+        createdAt: DateTime.nowUnsafe(),
       };
       const pending: Auth.MultiFactor.PendingMultiFactor = {
         token: "p2f-1",
@@ -2009,7 +2013,7 @@ const storeContract = (engine: StoreEngine): void => {
     });
 
     it("ApiKeyStore roundtrips full records incl. permissions/metadata/refill/rateLimit", async () => {
-      const now = DateTime.toEpochMillis(DateTime.nowUnsafe());
+      const now = DateTime.nowUnsafe();
       const apiKey: Auth.ApiKey.ApiKey = {
         id: "key-1",
         name: "CI deploy key",
@@ -2018,7 +2022,7 @@ const storeContract = (engine: StoreEngine): void => {
         keyHash: "hash-1",
         userId: "user-1",
         enabled: true,
-        expiresAt: now + 3_600_000,
+        expiresAt: DateTime.add(now, { milliseconds: 3_600_000 }),
         permissions: { posts: ["read", "write"] },
         metadata: { plan: "pro" },
         remaining: 10,
@@ -2043,8 +2047,8 @@ const storeContract = (engine: StoreEngine): void => {
             ...apiKey,
             enabled: false,
             remaining: 9,
-            lastUsedAt: now + 1000,
-            updatedAt: now + 1000,
+            lastUsedAt: DateTime.add(now, { milliseconds: 1000 }),
+            updatedAt: DateTime.add(now, { milliseconds: 1000 }),
           });
           const afterUpdate = yield* store.get("key-1");
           const byUser = yield* store.listByUserId("user-1");
@@ -2068,13 +2072,15 @@ const storeContract = (engine: StoreEngine): void => {
       expect(result.updated.enabled).toBe(false);
       expect(Option.getOrUndefined(result.afterUpdate)?.enabled).toBe(false);
       expect(Option.getOrUndefined(result.afterUpdate)?.remaining).toBe(9);
-      expect(Option.getOrUndefined(result.afterUpdate)?.lastUsedAt).toBe(now + 1000);
+      expect(Option.getOrUndefined(result.afterUpdate)?.lastUsedAt).toEqual(
+        DateTime.add(now, { milliseconds: 1000 }),
+      );
       expect(result.byUser).toHaveLength(2);
       expect(Option.isNone(result.deleted)).toBe(true);
     });
 
     it("ApiKeyStore treats minimal records (no permissions/metadata/refill/rateLimit) as absent, not null", async () => {
-      const now = DateTime.toEpochMillis(DateTime.nowUnsafe());
+      const now = DateTime.nowUnsafe();
       const minimal: Auth.ApiKey.ApiKey = {
         id: "key-min",
         start: "ghijkl",
