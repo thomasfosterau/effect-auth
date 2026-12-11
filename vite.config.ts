@@ -396,6 +396,7 @@ export default defineConfig({
         // once, synchronously, for callers with no layer of their own.
         files: [
           "packages/effect-auth/src/http/HttpServer.ts",
+          "packages/effect-auth/src/http/ServicesBuild.ts",
           "packages/effect-auth/src/PlatformCrypto.ts",
         ],
         rules: { "effect/effect-run-in-body": "off" },

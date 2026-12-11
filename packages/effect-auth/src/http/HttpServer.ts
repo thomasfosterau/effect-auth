@@ -14,7 +14,6 @@ import * as Layer from "effect/Layer";
 import * as Match from "effect/Match";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
-import * as Scheduler from "effect/Scheduler";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Arr from "effect/Array";
@@ -56,8 +55,6 @@ import {
 import * as SessionCookies from "../SessionCookies.ts";
 import {
   ClientIP,
-  DEFAULT_IPV6_RATE_LIMIT_PREFIX,
-  isIpv6RateLimitPrefix,
   rateLimitAddressKey,
   resolveClientIP,
   type TrustedProxyConfig,
@@ -71,7 +68,6 @@ import * as Csrf from "./Csrf.ts";
 import * as R from "./Resources.ts";
 import { AuthLifecycleService } from "../AuthLifecycle.ts";
 import { AuthenticationBucketStore, Hooks } from "../Hooks.ts";
-import { clientAddressKeyedPlugins } from "../HooksClientAddress.ts";
 import { SessionService } from "../SessionService.ts";
 import { SessionStore } from "../SessionStore.ts";
 import { RootSecret } from "../RootSecret.ts";
@@ -113,7 +109,6 @@ import {
   BAN_ATTRIBUTES,
   PASSWORD_COMPROMISED_ATTRIBUTE,
   onlyAttributes,
-  SIGN_UP_PROTECTED_ATTRIBUTES,
   UserService,
   withoutAttributes,
 } from "../User.ts";
@@ -179,13 +174,7 @@ import {
 import type * as Errors from "../Errors.ts";
 import { decodeMillis, lifetimeOrThrow } from "../Lifetime.ts";
 import { SessionConfigError } from "../Errors.ts";
-import {
-  ClientAddressConfigError,
-  ErrorCode,
-  RateLimiterConfigError,
-  ServicesBuildPendingError,
-  SignUpAttributesConfigError,
-} from "../Errors.ts";
+import { ClientAddressConfigError, ErrorCode, RateLimiterConfigError } from "../Errors.ts";
 import * as PlatformCrypto from "../PlatformCrypto.ts";
 import { constantTimeHashEqual, hashToken, allTokenDigests } from "../TokenHash.ts";
 import { GoogleOneTapService } from "../GoogleOneTap.ts";
@@ -201,6 +190,29 @@ import * as Types from "../Types.ts";
 import { EmailPolicy, parseEmail } from "../Normalize.ts";
 import { definedKeys } from "../DefinedKeys.ts";
 import { type ClientGeo, type ClientRequest, CurrentClientRequest } from "../ClientContext.ts";
+import {
+  NO_CLIENT_ADDRESS,
+  NO_RATE_LIMITER,
+  type HttpIPRateLimitConfig,
+  openApiTemplate,
+  endpointRateLimit,
+  ipv6PrefixLength,
+  endpointRules,
+} from "./EndpointRateLimit.ts";
+import {
+  servicesConfigError,
+  requireServicesConfig,
+  runSynchronously,
+  ipRateLimitAddressError,
+  releaseRefusedServices,
+  refuseUnservableBuild,
+  checkSignUpAttributes,
+} from "./ServicesBuild.ts";
+export {
+  type EndpointRateLimitRule,
+  type HttpIPRateLimitConfig,
+  defaultEndpointRules,
+} from "./EndpointRateLimit.ts";
 
 /**
  * The services the auth handlers require. Your `services` layer must provide
@@ -1332,16 +1344,6 @@ const applyUserCodeRateLimit = (
   });
 
 /**
- * The refusal message when a request reaches a rate-limited endpoint with no
- * client address. The limiter cannot key such a request, so it is refused
- * rather than skipped or counted under a bucket that other callers share.
- */
-const NO_CLIENT_ADDRESS = "Client address unavailable; this request cannot be rate limited";
-
-/** The refusal message when a rate-limited request finds no `RateLimiter` in scope. */
-const NO_RATE_LIMITER = "No RateLimiter in services; this request cannot be rate limited";
-
-/**
  * Refuse a request whose limit has no `RateLimiter` to run on. The
  * refusal is the same `429` as a request with no client address: the request
  * cannot be rate limited, so it is not served. The misconfiguration is logged.
@@ -1379,314 +1381,6 @@ const applyRegistrationRateLimit = (
       limit,
     );
   });
-
-/**
- * The `IPRateLimitPlugin` half of the client-address check: the `Hooks`
- * include a plugin that keys on the client address and there is no
- * `trustedProxy`.
- */
-const keyedPluginAddressError = (
-  services: Context.Context<never>,
-): Option.Option<ClientAddressConfigError> => {
-  const hooks = Context.getOption(services, Hooks);
-  const keyed = Option.isSome(hooks) ? clientAddressKeyedPlugins(hooks.value) : [];
-  if (Arr.isReadonlyArrayEmpty(keyed)) return Option.none();
-  return Option.some(
-    new ClientAddressConfigError({
-      message:
-        `${keyed.join(", ")} keys its limits on the client address, and a Web Request has none under Http.make or Http.makeAsync. ` +
-        "Set trustedProxy (for example ClientIP.cloudflare) to key the limits by the visitor's address.",
-    }),
-  );
-};
-
-/**
- * The dynamic client registration half of the client-address check: the
- * registration limit keys on the `ClientIP` this handler resolves from
- * `trustedProxy`, so registration needs the same address source.
- */
-const registrationAddressError = (
-  services: Context.Context<never>,
-): Option.Option<ClientAddressConfigError> => {
-  const oidc = Context.getOption(services, OidcProviderService);
-  if (Option.isNone(oidc) || !oidc.value.dynamicRegistration.enabled) return Option.none();
-  return Option.some(
-    new ClientAddressConfigError({
-      message:
-        "Dynamic client registration (POST /register) is rate limited per client address, and a Web Request has none under Http.make or Http.makeAsync. " +
-        "Set trustedProxy (for example ClientIP.cloudflare) to key the limit by the visitor's address.",
-    }),
-  );
-};
-
-/**
- * The limits configured with no `RateLimiter` in `services`:
- * `ipRateLimit`, dynamic client registration, or the device user-code limit
- * (whenever the device service is present, unless it opted out with
- * `allowMissingRateLimiter`).
- */
-const rateLimiterError = (
-  services: Context.Context<never>,
-  options: AuthWebHandlerOptions<unknown>,
-): Option.Option<RateLimiterConfigError> => {
-  if (Option.isSome(Context.getOption(services, RateLimiter))) return Option.none();
-  const oidc = Context.getOption(services, OidcProviderService);
-  const device = Context.getOption(services, DeviceAuthorizationService);
-  const configured = [
-    ...(options.ipRateLimit === false ? [] : ["ipRateLimit (on by default)"]),
-    ...(Option.isSome(oidc) && oidc.value.dynamicRegistration.enabled
-      ? ["the dynamic client registration limit (POST /register)"]
-      : []),
-    ...(Option.isSome(device) && device.value.allowMissingRateLimiter !== true
-      ? ["the device user-code limit (lookups and decisions)"]
-      : []),
-  ];
-  if (Arr.isReadonlyArrayEmpty(configured)) return Option.none();
-  return Option.some(
-    new RateLimiterConfigError({
-      message:
-        `${configured.join(", ")} configured with no RateLimiter in services, so the limit could not run. ` +
-        "Compose RateLimiter.layer() with its RateLimitStore into services, or remove the limit " +
-        "(ipRateLimit: false; for the device user-code limit, DeviceAuthorizationConfig.allowMissingRateLimiter: true).",
-    }),
-  );
-};
-
-/**
- * The build-time check of `make`'s `services`. Returns the error `make`
- * raises, or `None` when the services are consistent with the options:
- *
- * - The `Hooks` include a plugin that keys on the client address
- *   (`IPRateLimitPlugin`), or the OIDC provider enables dynamic client
- *   registration, and there is no `trustedProxy`. A Web `Request` has no
- *   socket address.
- * - A limit is configured with no `RateLimiter` ({@link rateLimiterError}).
- */
-const servicesConfigError = (
-  services: Context.Context<never>,
-  options: AuthWebHandlerOptions<unknown>,
-): Option.Option<ClientAddressConfigError | RateLimiterConfigError | SessionConfigError> =>
-  Option.firstSomeOf<ClientAddressConfigError | RateLimiterConfigError | SessionConfigError>([
-    options.trustedProxy === undefined ? keyedPluginAddressError(services) : Option.none(),
-    options.trustedProxy === undefined ? registrationAddressError(services) : Option.none(),
-    rateLimiterError(services, options),
-    sessionDpopError(services, options),
-    deviceBoundSessionsError(services, options),
-  ]);
-
-/**
- * `deviceBoundSessions` without what it needs in `services`: the root secret
- * its challenges and bound cookies are MACs under, a replay store to spend each
- * proof's challenge in, and the session store a binding is written to.
- */
-const deviceBoundSessionsError = (
-  services: Context.Context<never>,
-  options: AuthWebHandlerOptions<unknown>,
-): Option.Option<SessionConfigError> => {
-  if (options.deviceBoundSessions === undefined || options.deviceBoundSessions === false) {
-    return Option.none();
-  }
-  const missing = Arr.getSomes([
-    Option.isNone(Context.getOption(services, RootSecret))
-      ? Option.some("RootSecret")
-      : Option.none<string>(),
-    Option.isNone(Context.getOption(services, OidcJwtReplayStore))
-      ? Option.some("OidcJwtReplayStore")
-      : Option.none<string>(),
-    Option.isNone(Context.getOption(services, SessionStore))
-      ? Option.some("SessionStore")
-      : Option.none<string>(),
-  ]);
-  return Arr.isReadonlyArrayNonEmpty(missing)
-    ? Option.some(
-        new SessionConfigError({
-          message: `deviceBoundSessions needs ${Arr.join(missing, ", ")} in services. Compose them into services (OidcProvider.memoryOidcJwtReplayStore for a single process), or leave deviceBoundSessions off.`,
-        }),
-      )
-    : Option.none();
-};
-
-/**
- * `sessionDpop` with no `OidcJwtReplayStore` in `services`: no proof's `jti`
- * could be spent, so a replayed proof would bind or present a session.
- */
-const sessionDpopError = (
-  services: Context.Context<never>,
-  options: AuthWebHandlerOptions<unknown>,
-): Option.Option<SessionConfigError> =>
-  options.sessionDpop === undefined ||
-  options.sessionDpop === false ||
-  Option.isSome(Context.getOption(services, OidcJwtReplayStore))
-    ? Option.none()
-    : Option.some(
-        new SessionConfigError({
-          message:
-            "sessionDpop needs an OidcJwtReplayStore in services to spend each proof's jti. " +
-            "Compose one (OidcProvider.memoryOidcJwtReplayStore for a single process) into services, or leave sessionDpop off.",
-        }),
-      );
-
-/**
- * The same check as a layer, for `services` that finish building only after
- * `make` returns (asynchronous work while building). `make` cannot throw then,
- * so the handler's build fails with the error and every request rejects with
- * it. When the services build synchronously, `make` has already thrown, and
- * `makeAsync` waits for the build, so it never needs this layer.
- */
-const requireServicesConfig = (options: AuthWebHandlerOptions<unknown>) =>
-  Layer.effectDiscard(
-    Effect.gen(function* () {
-      const refused = servicesConfigError(yield* Effect.context(), options);
-      if (Option.isNone(refused)) return yield* Effect.void;
-      const error = refused.value;
-      yield* Effect.logError(error.message);
-      return yield* error;
-    }),
-  );
-
-/**
- * A dispatcher that holds its tasks, by priority as Effect's own dispatcher
- * does, until `run` runs them or `handOver` moves them to another dispatcher.
- */
-class HeldDispatcher implements Scheduler.SchedulerDispatcher {
-  // Tasks by ascending priority, first in first out within a priority.
-  private queued: Array<[priority: number, tasks: Array<() => void>]> = [];
-  private target = Option.none<Scheduler.SchedulerDispatcher>();
-
-  scheduleTask(task: () => void, priority: number): void {
-    if (Option.isSome(this.target)) return this.target.value.scheduleTask(task, priority);
-    this.enqueue(task, priority, false);
-  }
-
-  flush(): void {
-    // While held, only `run` runs the queue. A caller that flushes to finish
-    // synchronously sees no exit and takes its asynchronous path.
-    if (Option.isSome(this.target)) this.target.value.flush();
-  }
-
-  /**
-   * Run the queued tasks until `fiber` has an exit or nothing is queued. Like
-   * Effect's dispatcher, it runs what is queued as one batch, so a task
-   * scheduled while a batch runs waits for the next one. Returns whether it
-   * ran a task.
-   */
-  run(fiber: Fiber.Fiber<unknown, unknown>): boolean {
-    // `unfold` steps one batch at a time, so the batch count never grows the
-    // stack.
-    const batches = Arr.unfold(undefined, () =>
-      Option.isNone(this.target) && fiber.pollUnsafe() === undefined
-        ? Option.map(this.runBatch(fiber), (ran) => [ran, undefined] as const)
-        : Option.none(),
-    );
-    return Arr.isReadonlyArrayNonEmpty(batches);
-  }
-
-  /** Run what is queued as one batch; `None` when nothing is queued. */
-  private runBatch(fiber: Fiber.Fiber<unknown, unknown>): Option.Option<true> {
-    const batch = this.queued.flatMap(([priority, tasks]) =>
-      tasks.map((task) => [priority, task] as const),
-    );
-    if (Arr.isReadonlyArrayEmpty(batch)) return Option.none();
-    this.queued = [];
-    let next = 0;
-    // `every` stops at the first task that finds `fiber` finished; a task
-    // that throws stops the batch too, and the throw is rethrown below.
-    const outcome = Result.try(() =>
-      batch.every(([, task]) => {
-        if (fiber.pollUnsafe() !== undefined) return false;
-        next++;
-        task();
-        return true;
-      }),
-    );
-    // The batch's unrun tasks go back ahead of those scheduled since.
-    Arr.reverse(Arr.drop(batch, next)).forEach(([priority, task]) =>
-      this.enqueue(task, priority, true),
-    );
-    if (Result.isFailure(outcome)) throw outcome.failure;
-    return Option.some(true);
-  }
-
-  /** Move the queued tasks, and every task scheduled from now on, to `target`. */
-  handOver(target: Scheduler.SchedulerDispatcher): void {
-    if (Option.isSome(this.target)) return;
-    this.target = Option.some(target);
-    const queued = this.queued;
-    this.queued = [];
-    queued.forEach(([priority, tasks]) =>
-      tasks.forEach((task) => target.scheduleTask(task, priority)),
-    );
-  }
-
-  private enqueue(task: () => void, priority: number, first: boolean): void {
-    // The first bucket at or above `priority`, or the end when there is none.
-    const found = this.queued.findIndex(([bucketPriority]) => bucketPriority >= priority);
-    const index = found === -1 ? this.queued.length : found;
-    const bucket = this.queued[index];
-    if (bucket !== undefined && bucket[0] === priority) {
-      if (first) bucket[1].unshift(task);
-      else bucket[1].push(task);
-    } else {
-      this.queued.splice(index, 0, [priority, [task]]);
-    }
-  }
-}
-
-/** An effect {@link runSynchronously} runs: its fiber, and how to drive it. */
-interface SynchronousRun<A, E> {
-  readonly fiber: Fiber.Fiber<A, E>;
-  readonly run: () => boolean;
-  readonly release: () => void;
-}
-
-/**
- * Run `effect` synchronously as far as it can go, the way `Effect.runSync`
- * does, without the fibers it forks staying on a synchronous scheduler. `make` uses it to build `services` and to close them.
- *
- * Only the effect's own fiber runs synchronously: `run` runs the tasks it
- * schedules (yields, the start of a fiber it forks) until it has an exit, or
- * until it has nothing queued because it waits on asynchronous work or on
- * another fiber. Every other fiber runs on the default scheduler, so a
- * long-lived fiber a layer forks (a busy loop, a background job) cannot keep
- * `make` from returning, and does not starve the event loop as fibers forked
- * under `Effect.runSync` do (they run on microtasks).
- *
- * `run` returns whether it ran a task, so a caller driving two of these at
- * once can tell when neither makes progress. `release` hands what the effect's
- * fiber still has queued to the default scheduler, so whatever is left running
- * carries on as it would without this.
- */
-const runSynchronously = <A, E>(effect: Effect.Effect<A, E>): SynchronousRun<A, E> => {
-  const base = new Scheduler.MixedScheduler();
-  // Dispatchers made before the fiber's own is known: one is its, and the rest
-  // belong to fibers it forked while it started.
-  const held: Array<HeldDispatcher> = [];
-  let started = false;
-  const scheduler: Scheduler.Scheduler = {
-    executionMode: "async",
-    shouldYield: (fiber) => base.shouldYield(fiber),
-    makeDispatcher: () => {
-      if (started) return base.makeDispatcher();
-      const dispatcher = new HeldDispatcher();
-      held.push(dispatcher);
-      return dispatcher;
-    },
-  };
-  const fiber = Effect.runFork(effect, { scheduler });
-  // Reading it makes the fiber's dispatcher if it has none yet, so it is held.
-  const own = fiber.currentDispatcher;
-  started = true;
-  held.forEach((dispatcher) => {
-    if (dispatcher !== own) dispatcher.handOver(base.makeDispatcher());
-  });
-  return {
-    fiber,
-    run: () => own instanceof HeldDispatcher && own.run(fiber),
-    release: () => {
-      if (own instanceof HeldDispatcher) own.handOver(base.makeDispatcher());
-    },
-  };
-};
 
 // -----------------------------------------------------------------------------
 // JSON:API resource groups
@@ -6661,325 +6355,6 @@ const PlatformLayer = Layer.mergeAll(Etag.layer, Path.layer, HttpPlatform.layer)
 // ---------------------------------------------------------------------------
 
 /**
- * A single per-endpoint IP rate-limit rule.
- *
- * `path` names an endpoint by its path template, as the OpenAPI document
- * writes it (`"/sessions"`, `"/sso/saml/acs/{providerId}"`; the router's
- * `:providerId` form is accepted too), or is a `RegExp` tested against that
- * template. The rule is checked once the router has matched the request to an
- * endpoint, against the endpoint it matched, never against the raw request
- * path: the router is case-insensitive and ignores trailing and duplicate
- * slashes and percent-encoding, so `/Sessions/`, `//sessions` and
- * `/%73essions` all reach `POST /sessions` and all count under its rule.
- * Paths are relative to the mount `prefix`, as the endpoints are.
- *
- * `methods` limits the rule to specific HTTP methods (default: all methods).
- *
- * Each rule counts in one bucket per client address, whatever endpoint matched
- * it: a regex rule shares its bucket across every endpoint it matches, so a
- * caller cannot reset its count by varying the path.
- */
-export interface EndpointRateLimitRule {
-  readonly path: string | RegExp;
-  /** HTTP methods this rule applies to (uppercase). Default: all. */
-  readonly methods?: ReadonlyArray<string>;
-  readonly maxRequests: number;
-  /** The fixed window `maxRequests` counts in (a number is milliseconds). */
-  readonly window: Duration.Input;
-  /** How long a caller past the limit is refused (a number is milliseconds). */
-  readonly blockDuration?: Duration.Input;
-}
-
-/**
- * IP rate-limiting configuration for the HTTP layer.
- *
- * When `rules` is omitted, {@link defaultEndpointRules} is used — sane
- * defaults for all sensitive auth endpoints.
- */
-export interface HttpIPRateLimitConfig {
-  /**
-   * Declarative rule set. First matching rule (in order) wins.
-   * Omit to use the built-in defaults for all sensitive endpoints.
-   */
-  readonly rules?: ReadonlyArray<EndpointRateLimitRule>;
-  /**
-   * What a rate-limit store error does to the request.
-   * `"fail-closed"` (default): the request is refused with a logged `500`, so
-   * a limiter outage, or one an attacker can induce, never removes the limits.
-   * `"fail-open"`: the error is logged and the request proceeds unlimited
-   * (availability over abuse protection), as `AccountLockoutPlugin`'s option.
-   */
-  readonly onStoreError?: "fail-closed" | "fail-open";
-  /**
-   * How many leading bits of an IPv6 address make one client: every address
-   * in that prefix counts in one bucket, so a customer's /64 cannot mint a
-   * fresh budget per address. An integer from 1 to 128; `128` keys each
-   * address on its own. IPv4 addresses are keyed as they are. Default `64`.
-   * Any other value makes `make` throw `RateLimiterConfigError`.
-   */
-  readonly ipv6PrefixLength?: number;
-}
-
-const MINUTE_MS = 60 * 1000;
-const HOUR_MS = 60 * MINUTE_MS;
-
-/** A `POST` rule for `path`: `maxRequests` per `window`, then a `blockDuration` block. */
-const postRule = (
-  path: string,
-  maxRequests: number,
-  window: Duration.Input,
-  blockDuration: Duration.Input,
-): EndpointRateLimitRule => ({ path, methods: ["POST"], maxRequests, window, blockDuration });
-
-/**
- * Sane default IP rate-limit rules applied to sensitive auth endpoints: every
- * unauthenticated endpoint that sends a message, writes a row, makes an
- * outbound call or verifies a secret, and the authenticated ones that hash a
- * password or check a second factor. `Http.make` applies them unless
- * it is given `ipRateLimit: false` or rules of its own.
- *
- * | Endpoint(s)                                                    | Limit   | Window | Block  |
- * |----------------------------------------------------------------|---------|--------|--------|
- * | `POST /sessions` (every sign-in method)                        | 10 req  | 15 min | 30 min |
- * | `POST /users` (sign-up)                                        | 5 req   | 1 hr   | 24 hr  |
- * | `POST /otp-challenges` (email / SMS code, link)                | 5 req   | 10 min | 30 min |
- * | `POST /password-resets`                                        | 5 req   | 1 hr   | 2 hr   |
- * | `POST /email-verifications`                                    | 5 req   | 1 hr   | 2 hr   |
- * | `POST /password-resets/redemptions`                            | 10 req  | 15 min | 30 min |
- * | `POST /email-verifications/redemptions`                        | 10 req  | 15 min | 30 min |
- * | `POST /email-changes/redemptions`                              | 10 req  | 15 min | 30 min |
- * | `POST /account-deletions/redemptions`                          | 10 req  | 15 min | 30 min |
- * | `POST /second-factor-challenges/verifications`                 | 10 req  | 5 min  | 30 min |
- * | `PATCH /users/me/password` (change password)                   | 10 req  | 15 min | 30 min |
- * | `POST /email-changes` (re-authenticates with the password)     | 10 req  | 15 min | 30 min |
- * | `POST /reauthentications` (password or code)                   | 10 req  | 15 min | 30 min |
- * | `POST`, `PATCH`, `DELETE /multi-factor-enrollments[/current]`  | 10 req  | 15 min | 30 min |
- * | `POST /backup-code-sets` (regenerate backup codes)             | 10 req  | 15 min | 30 min |
- * | `POST /google-one-tap-nonces`                                  | 20 req  | 10 min | 30 min |
- * | `POST /device/code`                                            | 10 req  | 10 min | 30 min |
- * | `POST /device/token` (polling)                                 | 300 req | 15 min | 15 min |
- * | `POST /device-authorizations/lookups`                          | 20 req  | 10 min | 30 min |
- * | `POST /device-authorizations/decisions` (approve, deny)        | 20 req  | 10 min | 30 min |
- * | `POST /sso-authorizations` (SSO sign-in)                       | 20 req  | 10 min | 30 min |
- * | `POST /sso/callback`, `POST /sso/saml/acs/{providerId}`        | 20 req  | 10 min | 30 min |
- * | `POST /oauth2/token`                                           | 60 req  | 1 min  | 5 min  |
- * | `POST /oauth2/revoke`                                          | 60 req  | 1 min  | 5 min  |
- * | `POST /register` (dynamic client registration)                 | 10 req  | 1 hr   | 1 hr   |
- * | `GET`, `PUT`, `DELETE /register/{clientId}` (RFC 7592)         | 20 req  | 10 min | 30 min |
- * | `GET /oauth2/userinfo`                                         | 60 req  | 1 min  | 5 min  |
- * | `GET /api-keys/current` (API-key resolution)                   | 300 req | 1 min  | 5 min  |
- * | every `/scim/v2/…` route (SCIM provisioning)                   | 600 req | 1 min  | 5 min  |
- *
- * Endpoints named on one row share one bucket.
- */
-export const defaultEndpointRules: ReadonlyArray<EndpointRateLimitRule> = [
-  postRule("/sessions", 10, 15 * MINUTE_MS, 30 * MINUTE_MS),
-  postRule("/users", 5, HOUR_MS, 24 * HOUR_MS),
-  postRule("/otp-challenges", 5, 10 * MINUTE_MS, 30 * MINUTE_MS),
-  postRule("/password-resets", 5, HOUR_MS, 2 * HOUR_MS),
-  postRule("/email-verifications", 5, HOUR_MS, 2 * HOUR_MS),
-  postRule("/password-resets/redemptions", 10, 15 * MINUTE_MS, 30 * MINUTE_MS),
-  postRule("/email-verifications/redemptions", 10, 15 * MINUTE_MS, 30 * MINUTE_MS),
-  postRule("/email-changes/redemptions", 10, 15 * MINUTE_MS, 30 * MINUTE_MS),
-  postRule("/account-deletions/redemptions", 10, 15 * MINUTE_MS, 30 * MINUTE_MS),
-  postRule("/second-factor-challenges/verifications", 10, 5 * MINUTE_MS, 30 * MINUTE_MS),
-  // The authenticated endpoints that hash a password or check a second factor.
-  {
-    path: "/users/me/password",
-    methods: ["PATCH"],
-    maxRequests: 10,
-    window: 15 * MINUTE_MS,
-    blockDuration: 30 * MINUTE_MS,
-  },
-  {
-    path: /^\/multi-factor-enrollments(\/current)?$/,
-    methods: ["POST", "PATCH", "DELETE"],
-    maxRequests: 10,
-    window: 15 * MINUTE_MS,
-    blockDuration: 30 * MINUTE_MS,
-  },
-  postRule("/backup-code-sets", 10, 15 * MINUTE_MS, 30 * MINUTE_MS),
-  postRule("/email-changes", 10, 15 * MINUTE_MS, 30 * MINUTE_MS),
-  postRule("/reauthentications", 10, 15 * MINUTE_MS, 30 * MINUTE_MS),
-  // Unauthenticated endpoints that write a store row or call out.
-  postRule("/google-one-tap-nonces", 20, 10 * MINUTE_MS, 30 * MINUTE_MS),
-  postRule("/passkey-sign-ins", 20, 10 * MINUTE_MS, 30 * MINUTE_MS),
-  postRule("/device/code", 10, 10 * MINUTE_MS, 30 * MINUTE_MS),
-  // A device polls every few seconds until the user decides.
-  postRule("/device/token", 300, 15 * MINUTE_MS, 15 * MINUTE_MS),
-  postRule("/device-authorizations/lookups", 20, 10 * MINUTE_MS, 30 * MINUTE_MS),
-  postRule("/device-authorizations/decisions", 20, 10 * MINUTE_MS, 30 * MINUTE_MS),
-  postRule("/sso-authorizations", 20, 10 * MINUTE_MS, 30 * MINUTE_MS),
-  {
-    path: /^\/sso\/(callback|saml\/acs\/\{providerId\})$/,
-    methods: ["POST"],
-    maxRequests: 20,
-    window: 10 * MINUTE_MS,
-    blockDuration: 30 * MINUTE_MS,
-  },
-  postRule("/oauth2/token", 60, MINUTE_MS, 5 * MINUTE_MS),
-  // RFC 7009 revocation verifies the client's secret on each call.
-  postRule("/oauth2/revoke", 60, MINUTE_MS, 5 * MINUTE_MS),
-  // RFC 7591 dynamic client registration is open to anonymous callers.
-  postRule("/register", 10, HOUR_MS, HOUR_MS),
-  // RFC 7592 management verifies the registration access token on each call.
-  {
-    path: /^\/register\/\{clientId\}$/,
-    methods: ["GET", "PUT", "DELETE"],
-    maxRequests: 20,
-    window: 10 * MINUTE_MS,
-    blockDuration: 30 * MINUTE_MS,
-  },
-  // Verifies an access token; a relying party calls it once per sign-in.
-  {
-    path: "/oauth2/userinfo",
-    methods: ["GET"],
-    maxRequests: 60,
-    window: MINUTE_MS,
-    blockDuration: 5 * MINUTE_MS,
-  },
-  // Verifies a secret on every call; a machine caller resolves its key per
-  // request, so the window is short and generous. Like every rule it counts
-  // each request before the handler runs, refused and resolved alike, and a
-  // request it refuses never reaches the key (no use spent).
-  {
-    path: "/api-keys/current",
-    methods: ["GET"],
-    maxRequests: 300,
-    window: MINUTE_MS,
-    blockDuration: 5 * MINUTE_MS,
-  },
-  // Every SCIM route verifies the connection's token. An IdP's sync arrives
-  // in bursts from a few addresses, so the window is short and generous.
-  {
-    path: /^\/scim\/v2\//,
-    maxRequests: 600,
-    window: MINUTE_MS,
-    blockDuration: 5 * MINUTE_MS,
-  },
-];
-
-/**
- * A path template as the OpenAPI document writes it: the router's `:name`
- * parameters (with any regex constraint or `?`) become `{name}`.
- */
-const openApiTemplate = (path: string): string =>
-  path.replaceAll(/:(\w+)(?:\([^)]*\))?\??/g, "{$1}");
-
-const matchesEndpointRule = (
-  rule: EndpointRateLimitRule,
-  template: string,
-  method: string,
-): boolean => {
-  if (rule.methods !== undefined && !rule.methods.includes(method)) return false;
-  return P.isString(rule.path) ? openApiTemplate(rule.path) === template : rule.path.test(template);
-};
-
-/**
- * The rate-limit bucket a rule counts in: its path. A pattern rule keeps one
- * bucket for every endpoint it matches, so varying the path (an id in it, say)
- * never earns a caller a fresh bucket.
- */
-const ruleKey = (rule: EndpointRateLimitRule): string =>
-  P.isString(rule.path) ? openApiTemplate(rule.path) : `pattern:${rule.path.source}`;
-
-const findEndpointRule = (
-  rules: ReadonlyArray<EndpointRateLimitRule>,
-  template: string,
-  method: string,
-): Option.Option<EndpointRateLimitRule> =>
-  Arr.findFirst(rules, (rule) => matchesEndpointRule(rule, template, method));
-
-/** The 429 a request to a limited endpoint gets when no `RateLimiter` is in scope. */
-const noRateLimiterResponse = (): Effect.Effect<HttpServerResponse.HttpServerResponse> =>
-  Effect.logError(
-    "[effect-auth] ipRateLimit is configured with no RateLimiter in services; the request is refused",
-  ).pipe(Effect.as(HttpServerResponse.jsonUnsafe({ message: NO_RATE_LIMITER }, { status: 429 })));
-
-/**
- * Count one request under `rule` for the caller's address, and answer the
- * refusal, or `None` when the request may proceed. The startup check
- * refuses the limit without a `RateLimiter`, so that refusal is a backstop:
- * the limit never runs as a silent no-op. With no address there is no
- * key: the request is refused rather than skipped or counted under a
- * bucket that other callers share.
- */
-const consumeEndpointLimit = (
-  rule: EndpointRateLimitRule,
-  failOpen: boolean,
-  ipv6PrefixLength: number,
-): Effect.Effect<Option.Option<HttpServerResponse.HttpServerResponse>> =>
-  Effect.gen(function* () {
-    const limiter = yield* Effect.serviceOption(RateLimiter);
-    if (Option.isNone(limiter)) return Option.some(yield* noRateLimiterResponse());
-    const clientIp = yield* Effect.serviceOption(ClientIP);
-    const ip = Option.flatMap(clientIp, (resolved) => resolved.ip);
-    if (Option.isNone(ip)) {
-      return Option.some(
-        HttpServerResponse.jsonUnsafe({ message: NO_CLIENT_ADDRESS }, { status: 429 }),
-      );
-    }
-    const denied = yield* limiter.value
-      .consumeToken(`ip:${ruleKey(rule)}:${rateLimitAddressKey(ip.value, ipv6PrefixLength)}`, {
-        maxRequests: rule.maxRequests,
-        window: rule.window,
-        ...(rule.blockDuration !== undefined && { blockDuration: rule.blockDuration }),
-      })
-      .pipe(
-        Effect.as("allowed" as const),
-        Effect.catchTags({
-          RateLimitError: (e) => Effect.succeed(e),
-          AuthError: (e) => Effect.as(limiterStoreFault(e, failOpen), "store-fault" as const),
-        }),
-      );
-    if (denied === "allowed") return Option.none();
-    if (denied === "store-fault") {
-      return failOpen ? Option.none() : Option.some(limiterStoreFaultResponse());
-    }
-    return Option.some(tooManyRequests(denied.retryAfter));
-  });
-
-/**
- * Log a rate-limit store error: the request is refused, or under
- * `onStoreError: "fail-open"` served without its limit, never silently.
- */
-const limiterStoreFault = (error: AuthError, failOpen: boolean): Effect.Effect<void> =>
-  failOpen
-    ? Effect.logWarning(
-        "[effect-auth] rate-limit store error; serving the request unlimited (onStoreError: fail-open)",
-        error,
-      )
-    : Effect.logError("[effect-auth] rate-limit store error; the request is refused", error);
-
-/** The answer to a request whose limit could not be counted: a generic `500`. */
-const limiterStoreFaultResponse = (): HttpServerResponse.HttpServerResponse =>
-  HttpServerResponse.jsonUnsafe({ message: "Internal server error" }, { status: 500 });
-
-/**
- * The per-endpoint IP limit, as router middleware on every auth route. It runs
- * once the router has matched the request, before the endpoint decodes the
- * request or runs any auth logic, and finds its rule by the matched endpoint's
- * path template and method, so no spelling of the path escapes it.
- */
-const endpointRateLimit = (
-  rules: ReadonlyArray<EndpointRateLimitRule>,
-  failOpen: boolean,
-  ipv6PrefixLength: number,
-) =>
-  HttpRouter.middleware((effect) =>
-    Effect.gen(function* () {
-      const { route } = yield* HttpRouter.RouteContext;
-      const request = yield* HttpServerRequest.HttpServerRequest;
-      const method = route.method === "*" ? request.method.toUpperCase() : route.method;
-      const rule = findEndpointRule(rules, openApiTemplate(route.path), method);
-      const refused = Option.isNone(rule)
-        ? Option.none()
-        : yield* consumeEndpointLimit(rule.value, failOpen, ipv6PrefixLength);
-      return Option.isSome(refused) ? refused.value : yield* effect;
-    }),
-  ).layer;
-
-/**
  * The token endpoints, by path template: RFC 6749 §5.1 / §5.2 and RFC 8628
  * §3.5, and RFC 7009 revocation, whose request carries a token too.
  */
@@ -7000,17 +6375,6 @@ const tokenEndpointsNoStore = HttpRouter.middleware((effect) =>
   }),
 ).layer;
 
-/** The IPv6 prefix `ipRateLimit` groups a client by: its own, else /64. */
-const ipv6PrefixLength = (ipRateLimit?: HttpIPRateLimitConfig | false): number =>
-  (ipRateLimit === false ? undefined : ipRateLimit?.ipv6PrefixLength) ??
-  DEFAULT_IPV6_RATE_LIMIT_PREFIX;
-
-/** The rules `ipRateLimit` puts in force: none for `false`, else its own or the defaults. */
-const endpointRules = (
-  ipRateLimit?: HttpIPRateLimitConfig | false,
-): ReadonlyArray<EndpointRateLimitRule> =>
-  ipRateLimit === false ? [] : (ipRateLimit?.rules ?? defaultEndpointRules);
-
 // The class lives in Errors.ts; its TSDoc says when each check raises it.
 export { ClientAddressConfigError } from "../Errors.ts";
 
@@ -7021,29 +6385,6 @@ export { ServicesBuildPendingError } from "../Errors.ts";
 // The class lives in Errors.ts with the other startup errors; `make` throws it
 // and `makeAsync` rejects with it under `strict`.
 export { SignUpAttributesConfigError } from "../Errors.ts";
-
-/**
- * The startup check on `signUpAttributes`: a key of
- * `SIGN_UP_PROTECTED_ATTRIBUTES` there does nothing, since a sign-up never
- * stores one. Under `strict` the handler refuses to start
- * ({@link SignUpAttributesConfigError}); otherwise it logs a warning naming
- * the keys and starts.
- */
-const checkSignUpAttributes = (
-  options: AuthWebHandlerOptions<unknown>,
-): Effect.Effect<void, SignUpAttributesConfigError> => {
-  const named = Arr.filter(options.signUpAttributes ?? [], (key) =>
-    SIGN_UP_PROTECTED_ATTRIBUTES.includes(key),
-  );
-  if (Arr.isReadonlyArrayEmpty(named)) return Effect.void;
-  const message =
-    `signUpAttributes names ${named.map((key) => `"${key}"`).join(", ")}, which a sign-up never ` +
-    "stores (SIGN_UP_PROTECTED_ATTRIBUTES: the ban, SCIM and anonymous-user keys), so listing " +
-    "them does nothing. Remove them from signUpAttributes.";
-  return options.strict === true
-    ? Effect.fail(new SignUpAttributesConfigError({ message, attributes: named }))
-    : Effect.logWarning(`[effect-auth] ${message}`);
-};
 
 /**
  * How the Fetch Metadata CSRF check is applied: `"enforce"` (the default)
@@ -7477,150 +6818,6 @@ export interface AuthWebHandler {
 }
 
 /**
- * The startup check of `ipRateLimit`, which needs no build: a rate limit
- * keyed by client address needs an address source. A Web Request has no socket
- * address, so `trustedProxy` must be configured. Its IPv6 prefix length must
- * be one it can key on.
- */
-const ipRateLimitAddressError = (
-  options: AuthWebHandlerOptions<unknown>,
-): Option.Option<ClientAddressConfigError | RateLimiterConfigError> =>
-  Option.firstSomeOf<ClientAddressConfigError | RateLimiterConfigError>([
-    trustedProxyError(options),
-    ipv6PrefixError(options),
-    ruleDurationError(options),
-    options.ipRateLimit !== false && options.trustedProxy === undefined
-      ? Option.some(
-          new ClientAddressConfigError({
-            message:
-              "ipRateLimit (on by default) needs a client address, and a Web Request has none under Http.make or Http.makeAsync. " +
-              "Set trustedProxy (for example ClientIP.cloudflare) to key the limit by the visitor's address, " +
-              "or set ipRateLimit: false to serve without the limit.",
-          }),
-        )
-      : Option.none(),
-  ]);
-
-/** Whether a rule's duration is missing (when it must be set) or not finite and positive. */
-const isBadRuleDuration = (optional: boolean, input?: Duration.Input): boolean =>
-  input === undefined
-    ? !optional
-    : Option.isNone(decodeMillis(input).pipe(Option.filter((ms) => ms > 0)));
-
-/** A rule whose `window` or `blockDuration` is not a finite, positive duration. */
-const ruleDurationError = (
-  options: AuthWebHandlerOptions<unknown>,
-): Option.Option<RateLimiterConfigError> =>
-  Arr.findFirst(
-    endpointRules(options.ipRateLimit),
-    (rule) => isBadRuleDuration(false, rule.window) || isBadRuleDuration(true, rule.blockDuration),
-  ).pipe(
-    Option.map(
-      (bad) =>
-        new RateLimiterConfigError({
-          message: `ipRateLimit rule for ${String(bad.path)} needs a finite, positive window and blockDuration.`,
-        }),
-    ),
-  );
-
-/** An `ipRateLimit.ipv6PrefixLength` that is not an integer from 1 to 128. */
-const ipv6PrefixError = (
-  options: AuthWebHandlerOptions<unknown>,
-): Option.Option<RateLimiterConfigError> => {
-  const length = ipv6PrefixLength(options.ipRateLimit);
-  return isIpv6RateLimitPrefix(length)
-    ? Option.none()
-    : Option.some(
-        new RateLimiterConfigError({
-          message: `ipRateLimit.ipv6PrefixLength must be an integer from 1 to 128, got ${String(length)}.`,
-        }),
-      );
-};
-
-/**
- * A `trustedProxy` that can never resolve an address: a `hopCount` that is not
- * a non-negative integer. `resolveClientIP` answers `None` for every
- * request under it, so every limited request would be refused; the handler
- * refuses to start instead.
- */
-const trustedProxyError = (
-  options: AuthWebHandlerOptions<unknown>,
-): Option.Option<ClientAddressConfigError> => {
-  const hopCount = options.trustedProxy?.hopCount;
-  return hopCount === undefined || (Number.isSafeInteger(hopCount) && hopCount >= 0)
-    ? Option.none()
-    : Option.some(
-        new ClientAddressConfigError({
-          message:
-            `trustedProxy.hopCount must be a non-negative integer (the number of trusted proxies in front of the app), got ${String(hopCount)}. ` +
-            "With it no request resolves a client address, so every rate-limited request would be refused.",
-        }),
-      );
-};
-
-/**
- * Why a finished `services` build cannot be served, or `None` when it can:
- * a failed build gives the failure's error, or for a defect the defect itself,
- * as `Effect.runSync` throws (`Cause.squash`); a built context gives the error
- * of {@link servicesConfigError}.
- */
-const refusedBuild = (
-  built: Exit.Exit<Context.Context<AuthServices>, unknown>,
-  options: AuthWebHandlerOptions<unknown>,
-): Option.Option<{ readonly error: unknown }> => {
-  if (Exit.isFailure(built)) return Option.some({ error: Cause.squash(built.cause) });
-  return Option.map(servicesConfigError(built.value, options), (error) => ({ error }));
-};
-
-/**
- * Release the `services` that `make` or `makeAsync` refused. A finalizer that
- * fails is logged as an error rather than lost: the caller reports the reason
- * it refused the services, not the failed release.
- */
-const releaseRefusedServices = (scope: Scope.Closeable): Effect.Effect<void> =>
-  Scope.close(scope, Exit.void).pipe(
-    Effect.catchCause((cause) =>
-      Effect.logError(
-        "[effect-auth] releasing the services Http.make or Http.makeAsync refused failed; the services build was refused for another reason",
-        cause,
-      ),
-    ),
-  );
-
-/**
- * What `make` throws under `strict` when the `services` build has no exit
- * after it ran synchronously.
- */
-const pendingBuildError = (): ServicesBuildPendingError =>
-  new ServicesBuildPendingError({
-    message:
-      "strict is set, and the services build did not finish while Http.make ran it synchronously: " +
-      "it waits on asynchronous work (a database connection, Effect.promise), on a merged layer that yields, " +
-      "on a forked fiber, or, when the build fails, on a finalizer that does asynchronous work. " +
-      "Use Http.makeAsync, which waits for the build, or make the build synchronous. " +
-      "If the build fails, its failure is logged with Effect.logError when the build ends.",
-  });
-
-/**
- * Wait for the `services` build `make` refused under `strict`, and log its
- * failure unless it ended only by the interrupt `make` sent. The thrown
- * `ServicesBuildPendingError` cannot carry a failure the build ends with only
- * after `make` throws, such as a step that failed while a finalizer it runs
- * awaits.
- */
-const logPendingBuildFailure = (fiber: Fiber.Fiber<unknown, unknown>): Effect.Effect<void> =>
-  Fiber.await(fiber).pipe(
-    Effect.flatMap((exit) =>
-      Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)
-        ? Effect.logError(
-            "[effect-auth] the services build Http.make refused with ServicesBuildPendingError (strict) failed",
-            exit.cause,
-          )
-        : Effect.void,
-    ),
-  );
-
-/**
  * The handler over `services`, built once: `make` and `makeAsync` pass the
  * build they ran. `release` runs on `dispose`, after the handler's own scope
  * closes, and releases that build.
@@ -7845,80 +7042,6 @@ const readBodyWithin = (
       });
       return new Request(request, { method: request.method, body: bytes });
     }),
-  );
-};
-
-/**
- * Check the `services` build `make` runs synchronously, and throw why it is
- * refused, after releasing what it acquired. Returns when the build passed the
- * check, or is still running without `strict`.
- */
-const refuseUnservableBuild = <E>(
-  build: SynchronousRun<Context.Context<AuthServices>, E>,
-  servicesScope: Scope.Closeable,
-  options: AuthWebHandlerOptions<E>,
-): void => {
-  const servicesFiber = build.fiber;
-  let pending = false;
-  const refused = Result.getOrElse(
-    Result.try((): Option.Option<{ readonly error: unknown }> => {
-      build.run();
-      const built = servicesFiber.pollUnsafe();
-      if (built !== undefined) return refusedBuild(built, options);
-      if (options.strict !== true) return Option.none();
-      pending = true;
-      return Option.some({ error: pendingBuildError() });
-    }),
-    // A task of the build, or the check itself, threw: refuse the services
-    // all the same, and release what the build acquired.
-    (thrown) => Option.some({ error: thrown }),
-  );
-  if (Option.isNone(refused)) return;
-  // Stop the build if it is still running (a no-op once it has an exit),
-  // then release what it acquired, as far as that runs synchronously. The
-  // interrupted build unwinds on its own fiber, whose tasks (a yield while
-  // it unwinds) wait in the build's dispatcher, so run both until the
-  // close has an exit or neither has a task left. What waits on
-  // asynchronous work (an uninterruptible acquire the interrupt waits for,
-  // an asynchronous finalizer) finishes after make throws.
-  const close = runSynchronously(
-    Fiber.interrupt(servicesFiber).pipe(Effect.andThen(releaseRefusedServices(servicesScope))),
-  );
-  // One round runs the close's tasks, then the build's; `unfold` repeats it
-  // while a round ran anything, without growing the stack.
-  const round = (): boolean => {
-    const closeRan = close.run();
-    return build.run() || closeRan;
-  };
-  const drained = Result.try(() =>
-    Arr.unfold(true, (progressed) =>
-      progressed && close.fiber.pollUnsafe() === undefined
-        ? Option.some([undefined, round()] as const)
-        : Option.none(),
-    ),
-  );
-  close.release();
-  if (Result.isFailure(drained)) throw drained.failure;
-  // A build still running here may yet fail on its own account (a failed
-  // step whose finalizer is asynchronous): log that failure, which the
-  // thrown ServicesBuildPendingError cannot carry.
-  if (pending) Effect.runFork(logPendingBuildFailure(servicesFiber));
-  throw refused.value.error;
-};
-
-/**
- * The 429 the IP rate limit answers with. `Retry-After` (and the body's
- * `retryAfter`) are whole seconds, rounded up so a client that waits that
- * long is not refused again.
- */
-const tooManyRequests = (retryAfter?: Duration.Duration): HttpServerResponse.HttpServerResponse => {
-  if (retryAfter === undefined) {
-    return HttpServerResponse.jsonUnsafe({ message: "Too many requests" }, { status: 429 });
-  }
-  const seconds = Math.ceil(Duration.toSeconds(retryAfter));
-  return HttpServerResponse.jsonUnsafe(
-    { message: "Too many requests", retryAfter: seconds },
-    { status: 429, headers: { "retry-after": String(seconds) } },
   );
 };
 
@@ -8392,7 +7515,8 @@ const presentedDpopKey = (
  * that fails is logged with `Effect.logError` whenever it finishes, and `make`
  * throws the reason it refused the services.
  *
- * **Forked fibers.** `make` runs the build until it finishes, and no further. A
+ * **Forked fibers.** `make` runs the build's own queue until it is empty, so the
+ * first slice of a fiber the build forked last may run before `make` returns. A
  * fiber the build forks with `Effect.forkChild` is interrupted when the layer
  * that forks it finishes building. Under `Layer.merge` or `Layer.mergeAll` that
  * is the merged layer's own build, which can end before the whole `services`
@@ -8415,10 +7539,7 @@ export const make = <E = never>(options: AuthWebHandlerOptions<E>): AuthWebHandl
   const servicesScope = Scope.makeUnsafe();
   const build = runSynchronously(Layer.buildWithScope(options.services, servicesScope));
   const servicesFiber = build.fiber;
-  // Release the build's dispatcher however the check ends, then rethrow.
-  const checked = Result.try(() => refuseUnservableBuild(build, servicesScope, options));
-  build.release();
-  if (Result.isFailure(checked)) throw checked.failure;
+  refuseUnservableBuild(build, servicesScope, options);
   // Still building, without strict (see "When make throws" above): the same
   // check runs as a layer when the build finishes, and fails the handler's
   // build instead.
