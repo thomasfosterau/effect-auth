@@ -22,12 +22,18 @@ import { List, WireUser } from "./Schemas.ts";
 import { toUser } from "./Users.ts";
 import { toAuthError, unsupported, WorkOSClient, path, type WorkOSError } from "./WorkOS.ts";
 
-/** The WorkOS `code`s a password sign-in can stop at, which v1 does not continue. */
+/**
+ * The further steps WorkOS's authentication errors can ask for, which v1 does
+ * not continue (https://workos.com/docs/reference/authkit/authentication-errors).
+ * `sso_required` and `organization_authentication_methods_required` arrive in
+ * `error` rather than `code`.
+ */
 const UNSUPPORTED_STEPS = HashSet.make(
   "mfa_enrollment",
   "mfa_challenge",
   "mfa_verification",
   "organization_selection_required",
+  "organization_authentication_methods_required",
   "sso_required",
   "radar_email_challenge",
   "radar_sms_challenge",
@@ -49,8 +55,8 @@ export const passwordGrantError = (
     return new Auth.Errors.EmailNotVerifiedError({ message: "Email not verified", email });
   }
   if (error.code !== undefined && HashSet.has(UNSUPPORTED_STEPS, error.code)) {
-    // TODO(#900): WorkOS MFA, organization selection and Radar challenges are
-    // phase 2; until then the app keeps them off in the WorkOS dashboard.
+    // MFA, organization selection and Radar challenges are not continued yet;
+    // the app keeps them off in the WorkOS dashboard.
     return new Auth.Errors.AuthError({
       message: `WorkOS asked for a step this backend does not support (${error.code})`,
       cause: error,

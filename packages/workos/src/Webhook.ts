@@ -21,13 +21,12 @@ import { WireEvent, WireSession, WireUser } from "./Schemas.ts";
 import { RevokedSessions } from "./Session.ts";
 
 /**
- * The header WorkOS signs a webhook in.
+ * The header WorkOS signs a webhook in, `WorkOS-Signature`, as servers read it
+ * (lowercased).
  *
  * @since 0.1.0
  * @category constants
  */
-// TODO(#900): the header name is from the WorkOS docs, not the SDK's source;
-// confirm it on a delivered webhook.
 export const SIGNATURE_HEADER = "workos-signature";
 
 /**
