@@ -61,7 +61,7 @@ import {
 } from "../ClientIP.ts";
 import { RateLimiter, type RateLimitConfig } from "../RateLimit.ts";
 import { isRecipientSendCapped } from "../RecipientSendLimit.ts";
-import { mergeNoStore, noStoreWithSetCookie } from "./CacheControl.ts";
+import { noReferrer, noStore, noStoreWithSetCookie, withNoStore } from "./CacheControl.ts";
 import * as S from "./HttpApiSchema.ts";
 import * as JsonApiErrors from "./JsonApiErrors.ts";
 import * as Csrf from "./Csrf.ts";
@@ -79,7 +79,7 @@ import {
 import { IdentifierStore, lookupIdentifier, type Identifier } from "../Identifier.ts";
 import { EmailSender, SmsSender } from "../Delivery.ts";
 import { MagicLinkService } from "../MagicLink.ts";
-import { AccountManagementService, type AccountTokenError } from "../AccountManagement.ts";
+import { AccountManagementService } from "../AccountManagement.ts";
 import * as Reauthentication from "../Reauthentication.ts";
 import { type ReauthenticationProof, ReauthenticationService } from "../ReauthenticationService.ts";
 import { AnonymousService } from "../Anonymous.ts";
@@ -146,7 +146,6 @@ import {
   OidcProviderService,
   type OidcClient,
   type OidcClientMetadata,
-  type OidcProviderError,
   type OidcTokenError,
   type OidcTokenPresentation,
   type OidcRegistrationError,
@@ -162,15 +161,6 @@ import {
   type SsoProvider,
   type SsoSignInSelector,
 } from "../Sso.ts";
-import {
-  ScimService,
-  type ScimError,
-  type ScimGroupInput,
-  type ScimGroupResource,
-  type ScimListQuery,
-  type ScimUserInput,
-  type ScimUserResource,
-} from "../Scim.ts";
 import type * as Errors from "../Errors.ts";
 import { decodeMillis, lifetimeOrThrow } from "../Lifetime.ts";
 import { SessionConfigError } from "../Errors.ts";
@@ -208,6 +198,26 @@ import {
   refuseUnservableBuild,
   checkSignUpAttributes,
 } from "./ServicesBuild.ts";
+import {
+  oidcProviderFailures,
+  oidcCallerFailures,
+  forbiddenFor,
+  badRequestFor,
+  passwordPolicyFailure,
+  hookFailures,
+  invalidCode,
+  secondFactorRejected,
+  resendTooSoon,
+  accountTokenRefusals,
+  passwordGuardFailures,
+  storeFailure,
+  adminFailures,
+  internalServerError,
+} from "./Failures.ts";
+import { bearerToken } from "./Bearer.ts";
+import { scimGroupLayer } from "./ScimGroup.ts";
+export { internalServerError } from "./Failures.ts";
+
 export {
   type EndpointRateLimitRule,
   type HttpIPRateLimitConfig,
@@ -1132,14 +1142,6 @@ const tokenError = (
     : Effect.fail(new S.OAuthError({ error, ...body }));
 };
 
-/** The `Authorization: Bearer` value of a request, if any. */
-const bearerToken = (request: HttpServerRequest.HttpServerRequest): Option.Option<string> => {
-  const auth = request.headers["authorization"];
-  return auth !== undefined && auth.startsWith("Bearer ")
-    ? Option.some(auth.slice(7))
-    : Option.none();
-};
-
 /**
  * The RFC 7591 registration endpoint the provider advertises (always a string
  * in its RFC 8414 metadata), for the `registration_client_uri` it echoes.
@@ -1217,50 +1219,6 @@ const apiKeyResource = (k: ApiKey): R.ApiKey =>
     },
     relationships: { user: { data: R.User.ref(k.userId) } },
   });
-
-/**
- * Log the real error server-side and return a generic 500 body so internal
- * implementation details are never exposed to clients.
- *
- * @internal
- */
-export const internalServerError = (
-  e: Cause.YieldableError,
-): Effect.Effect<never, S.InternalServerError> =>
-  Effect.logError("[effect-auth] internal error", e).pipe(
-    Effect.flatMap(() =>
-      Effect.fail(new S.InternalServerError({ message: "Internal server error" })),
-    ),
-  );
-
-/**
- * An OIDC provider call's failures as the client sees them: a refusal is a
- * `400` carrying its message, an infrastructure failure a generic `500`.
- */
-const oidcProviderFailures = <A, R>(
-  effect: Effect.Effect<A, OidcProviderError | AuthError, R>,
-): Effect.Effect<A, S.BadRequest | S.InternalServerError, R> =>
-  effect.pipe(
-    Effect.catchTags({
-      OidcProviderError: (e) => Effect.fail(new S.BadRequest({ message: e.message })),
-      AuthError: (e) => internalServerError(e),
-    }),
-  );
-
-/**
- * {@link oidcProviderFailures} for a call made as the signed-in caller, where
- * an impersonation is refused: `403`.
- */
-const oidcCallerFailures = <A, R>(
-  effect: Effect.Effect<A, OidcProviderError | AuthError | ImpersonationForbiddenError, R>,
-): Effect.Effect<A, S.BadRequest | S.Forbidden | S.InternalServerError, R> =>
-  effect.pipe(
-    Effect.catchTags({
-      ImpersonationForbiddenError: (e) => forbiddenFor(e),
-      OidcProviderError: (e) => Effect.fail(new S.BadRequest({ message: e.message })),
-      AuthError: (e) => internalServerError(e),
-    }),
-  );
 
 /**
  * Answer a lookup of the signed-in caller's own account: a user that has gone
@@ -1385,38 +1343,6 @@ const applyRegistrationRateLimit = (
 // -----------------------------------------------------------------------------
 // JSON:API resource groups
 // -----------------------------------------------------------------------------
-
-/**
- * `response` with `no-store` merged into its `Cache-Control`: kept as
- * it is when it already has `no-store`, else with `no-store` appended.
- */
-const withNoStore = (
-  response: HttpServerResponse.HttpServerResponse,
-): HttpServerResponse.HttpServerResponse =>
-  HttpServerResponse.setHeader(
-    response,
-    "cache-control",
-    mergeNoStore(Option.fromUndefinedOr(response.headers["cache-control"])),
-  );
-
-/**
- * Mark the response a handler is about to send `no-store`, whatever it turns
- * out to be: for the bodies that hand a credential over.
- */
-const noStore: Effect.Effect<void, never, HttpServerRequest.HttpServerRequest> =
-  HttpEffect.appendPreResponseHandler((_request, response) =>
-    Effect.succeed(withNoStore(response)),
-  );
-
-/**
- * `Referrer-Policy: no-referrer` on whatever the handler answers, for the
- * endpoints that redeem a bearer token taken from an emailed link, so the
- * token never travels on in a `Referer`.
- */
-const noReferrer: Effect.Effect<void, never, HttpServerRequest.HttpServerRequest> =
-  HttpEffect.appendPreResponseHandler((_request, response) =>
-    Effect.succeed(HttpServerResponse.setHeader(response, "referrer-policy", "no-referrer")),
-  );
 
 /**
  * Set a cookie on the response a JSON:API handler is about to send, so the
@@ -2035,12 +1961,6 @@ export const usersGroupLayer = (
 // Signing in and proving an address
 // -----------------------------------------------------------------------------
 
-/** Fail with `403`, the message resolved through the message catalogue. */
-const forbiddenFor = (e: { readonly code: string; readonly message: string }) =>
-  resolveMessage(e.code, e.message).pipe(
-    Effect.flatMap((message) => Effect.fail(new S.Forbidden({ message, code: e.code }))),
-  );
-
 /**
  * `403` when `session` is an administrator's impersonation, which may not
  * change the account's credentials or identity (`Impersonation`).
@@ -2059,41 +1979,6 @@ const actingAs =
   (session: Types.Session) =>
   <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, Exclude<R, CurrentSession>> =>
     Effect.provideService(effect, CurrentSession, session);
-
-/** Fail with `400`, the message resolved through the message catalogue. */
-const badRequestFor = (e: { readonly code: string; readonly message: string }) =>
-  resolveMessage(e.code, e.message).pipe(
-    Effect.flatMap((message) => Effect.fail(new S.BadRequest({ message, code: e.code }))),
-  );
-
-/** A password the policy refuses: `400`, the message resolved with its parameters. */
-const passwordPolicyFailure = (e: {
-  readonly code: string;
-  readonly message: string;
-  readonly params?: Readonly<Record<string, string | number>>;
-}) =>
-  resolveMessage(e.code, e.message, e.params).pipe(
-    Effect.flatMap((message) => Effect.fail(new S.BadRequest({ message, code: e.code }))),
-  );
-
-/**
- * The failures every hook-guarded flow can meet, as `catchTags` cases: a rate
- * limit, a locked or banned account, the captcha, pwned-password and
- * confusables plugins' refusals, and the geo-binding plugin's (which only
- * session validation meets, answered there as `401`).
- */
-const hookFailures = {
-  RateLimitError: (e: { readonly code: string; readonly message: string }) =>
-    Effect.fail(new S.TooManyRequests({ message: e.message, code: e.code })),
-  AccountLockedError: forbiddenFor,
-  UserBannedError: forbiddenFor,
-  SessionLimitError: forbiddenFor,
-  PhishingResistantRequiredError: forbiddenFor,
-  CaptchaError: badRequestFor,
-  PwnedPasswordError: badRequestFor,
-  ConfusableEmailError: badRequestFor,
-  SessionLocationChangedError: forbiddenFor,
-};
 
 /**
  * The refusals of {@link hookFailures} other than a rate limit, all answered
@@ -2272,10 +2157,6 @@ const signInWithUsername = (
     } satisfies SignInOutcome;
   });
 
-/** A code or link that does not verify: `400`, uniformly (anti-enumeration). */
-const invalidCode = (e: { readonly message: string }) =>
-  Effect.fail(new S.BadRequest({ message: e.message }));
-
 /** The outcome of a passwordless sign-in, which never awaits a verification. */
 const passwordless =
   (method: string) =>
@@ -2439,10 +2320,6 @@ const signInWith = (
     }),
   );
 
-// A failed second factor is a failed authentication attempt: `401`.
-const secondFactorRejected = (e: { readonly message: string }) =>
-  Effect.fail(new S.Unauthorized({ message: e.message }));
-
 /** Redeem a second-factor challenge with a TOTP or backup code. */
 const verifySecondFactor = (
   token: string,
@@ -2546,9 +2423,6 @@ export const secondFactorChallengesGroupLayer = (
     ),
   );
 };
-
-const resendTooSoon = (e: { readonly code: string; readonly message: string }) =>
-  Effect.fail(new S.TooManyRequests({ message: e.message, code: e.code }));
 
 /**
  * Layer implementing the `otp-challenges` group: send a code or a magic link.
@@ -2781,15 +2655,6 @@ const clearDataCookie = (cfg: ResolvedCookieConfig) =>
 const lastOwnerConflict = (e: LastOrganizationOwnerError) =>
   Effect.fail(new S.Conflict({ message: e.message, code: e.code }));
 
-/** How a redeemed account token's refusals answer: `400`, or `500` for a fault. */
-const accountTokenRefusals = {
-  AccountTokenError: (e: AccountTokenError) =>
-    Effect.fail(new S.BadRequest({ message: e.message })),
-  UserNotFoundError: (e: UserNotFoundError) =>
-    Effect.fail(new S.BadRequest({ message: e.message })),
-  AuthError: (e: AuthError) => internalServerError(e),
-};
-
 /** Layer implementing the `email-changes` group. */
 export const emailChangesGroupLayer = (
   config?: CookieConfig,
@@ -2949,20 +2814,6 @@ export const accountDeletionsGroupLayer = (
   );
 };
 
-/**
- * A multi-factor change the caller's password guards: a wrong password is a
- * `400`, a hashing or store fault a `500`, and a refusal from the
- * `beforeAuthenticate` plugins (lockout, rate limit, captcha) answers as it
- * does at sign-in.
- */
-const passwordGuardFailures = {
-  ...hookFailures,
-  InvalidCredentialsError: (e: { readonly message: string }) =>
-    Effect.fail(new S.BadRequest({ message: e.message })),
-  HashingError: internalServerError,
-  AuthError: internalServerError,
-};
-
 /** The `multi-factor-enrollments` resource: always `current`. */
 const enrollmentResource = (verified: boolean): R.MultiFactorEnrollment =>
   R.MultiFactorEnrollment.make({ id: "current", attributes: { verified } });
@@ -3116,11 +2967,6 @@ const refusedInvitationSend = <A, R>(
       AuthError: (e) => internalServerError(e),
     }),
   );
-
-/** A store (or hook) failure, answered `500`. */
-const storeFailure = <A, E extends Cause.YieldableError, R>(
-  self: Effect.Effect<A, E, R>,
-): Effect.Effect<A, S.InternalServerError, R> => Effect.catch(self, internalServerError);
 
 /**
  * The organization service and the signed-in actor's id: `404` when
@@ -4016,16 +3862,6 @@ const asAdmin = <A, R>(
   self: Effect.Effect<A, AdminError | UserNotFoundError | AuthError, R>,
 ): Effect.Effect<A, S.Forbidden | S.BadRequest | S.InternalServerError, R> =>
   Effect.catchTags(self, adminFailures);
-
-/** The `catchTags` cases of {@link asAdmin}. */
-const adminFailures = {
-  AdminError: (e: AdminError) =>
-    Effect.fail(
-      new S.Forbidden({ message: e.message, ...(e.code !== undefined && { code: e.code }) }),
-    ),
-  UserNotFoundError: accountTokenRefusals.UserNotFoundError,
-  AuthError: accountTokenRefusals.AuthError,
-};
 
 /**
  * The signed-in actor and the admin service: `401` without a session, `404`
@@ -5495,494 +5331,6 @@ export const authGroupLayer = (
 // -----------------------------------------------------------------------------
 // SCIM 2.0 provisioning
 // -----------------------------------------------------------------------------
-
-/**
- * Build a SCIM error body (RFC 7644 §3.12). `status` is a *string* there, and
- * `scimType` is the machine-readable half an IdP branches on.
- */
-const scimBadRequest = (detail: string, scimType?: string): S.ScimBadRequest =>
-  new S.ScimBadRequest({
-    schemas: [S.SCIM_ERROR_SCHEMA],
-    status: "400",
-    ...(scimType !== undefined && { scimType }),
-    detail,
-  });
-
-const scimUnauthorized = (detail: string): S.ScimUnauthorized =>
-  new S.ScimUnauthorized({ schemas: [S.SCIM_ERROR_SCHEMA], status: "401", detail });
-
-const scimNotFound = (detail: string): S.ScimNotFound =>
-  new S.ScimNotFound({ schemas: [S.SCIM_ERROR_SCHEMA], status: "404", detail });
-
-const scimConflict = (detail: string): S.ScimConflict =>
-  new S.ScimConflict({
-    schemas: [S.SCIM_ERROR_SCHEMA],
-    status: "409",
-    scimType: "uniqueness",
-    detail,
-  });
-
-/**
- * Log the real error and answer with a generic SCIM 500, so internals never
- * reach the IdP. The SCIM mirror of {@link internalServerError}.
- */
-const scimInternalError = (
-  e: ScimError | Errors.AuthError,
-): Effect.Effect<never, S.ScimInternalError> =>
-  Effect.logError("[effect-auth] internal error", e).pipe(
-    Effect.flatMap(() =>
-      Effect.fail(
-        new S.ScimInternalError({
-          schemas: [S.SCIM_ERROR_SCHEMA],
-          status: "500",
-          detail: "Internal server error",
-        }),
-      ),
-    ),
-  );
-
-/** Translate a core {@link ScimError} into the wire body its status calls for. */
-const scimFailure = (
-  e: ScimError,
-): Effect.Effect<
-  never,
-  S.ScimBadRequest | S.ScimUnauthorized | S.ScimNotFound | S.ScimConflict | S.ScimInternalError
-> =>
-  Match.value(e.status).pipe(
-    Match.when(400, () => Effect.fail(scimBadRequest(e.message, e.scimType))),
-    Match.when(401, () => Effect.fail(scimUnauthorized(e.message))),
-    Match.when(404, () => Effect.fail(scimNotFound(e.message))),
-    Match.when(409, () => Effect.fail(scimConflict(e.message))),
-    Match.orElse(() => scimInternalError(e)),
-  );
-
-/** The catch-set every SCIM handler applies to a `ScimService` call. */
-const scimCatch = {
-  ScimError: scimFailure,
-  AuthError: (e: Errors.AuthError) => scimInternalError(e),
-} as const;
-
-/**
- * Resolve the SCIM service *and* authenticate the request's bearer token.
- *
- * Two guards in one, because they are inseparable: without the service the
- * feature is not mounted (404, in SCIM's error shape), and with it every route
- * is gated on an organization's provisioning token. A missing, malformed, or
- * unknown token gets the same 401 — the service answers uniformly so a caller
- * cannot probe which tokens exist.
- */
-const requireScim = Effect.fn("requireScim")(function* (
-  request: HttpServerRequest.HttpServerRequest,
-) {
-  const service = yield* Effect.serviceOption(ScimService);
-  if (Option.isNone(service)) {
-    return yield* scimNotFound("SCIM provisioning is not enabled");
-  }
-  yield* noStore;
-  const token = bearerToken(request);
-  if (Option.isNone(token)) {
-    return yield* scimUnauthorized("Missing SCIM provisioning token");
-  }
-  const connection = yield* service.value
-    .authenticate(token.value)
-    .pipe(Effect.catchTags(scimCatch));
-  return { service: service.value, connection };
-});
-
-/** The discovery documents are static, so resolving the service is the only gate. */
-const requireScimService = Effect.fn("requireScimService")(function* () {
-  const service = yield* Effect.serviceOption(ScimService);
-  if (Option.isNone(service)) {
-    return yield* scimNotFound("SCIM provisioning is not enabled");
-  }
-  return service.value;
-});
-
-const scimMeta = (
-  resourceType: string,
-  baseUrl: string,
-  id: string,
-  createdAt: DateTime.Utc,
-  updatedAt: DateTime.Utc,
-): S.ScimMetaView => ({
-  resourceType,
-  created: DateTime.formatIso(createdAt),
-  lastModified: DateTime.formatIso(updatedAt),
-  location: `${baseUrl}/${resourceType}s/${id}`,
-});
-
-const encodeScimUser = (resource: ScimUserResource, baseUrl: string): S.ScimUserView => ({
-  schemas: [S.SCIM_USER_SCHEMA],
-  id: resource.id,
-  ...(resource.externalId !== undefined && { externalId: resource.externalId }),
-  userName: resource.userName,
-  ...(resource.displayName !== undefined && { displayName: resource.displayName }),
-  emails: resource.emails.map((email) => ({
-    value: email.value,
-    ...(email.primary !== undefined && { primary: email.primary }),
-    ...(email.type !== undefined && { type: email.type }),
-  })),
-  active: resource.active,
-  meta: scimMeta("User", baseUrl, resource.id, resource.createdAt, resource.updatedAt),
-});
-
-const encodeScimGroup = (resource: ScimGroupResource, baseUrl: string): S.ScimGroupView => ({
-  schemas: [S.SCIM_GROUP_SCHEMA],
-  id: resource.id,
-  displayName: resource.displayName,
-  members: resource.members.map((member) => ({ value: member.value })),
-  meta: scimMeta("Group", baseUrl, resource.id, resource.createdAt, resource.updatedAt),
-});
-
-/** An optional integer query parameter: `None` when absent or blank, a `400` when not an integer. */
-const integerParameter = (
-  name: string,
-  raw?: string,
-): Effect.Effect<Option.Option<number>, S.ScimBadRequest> => {
-  if (raw === undefined || raw.trim() === "") return Effect.succeedNone;
-  const value = Number(raw);
-  return Number.isInteger(value)
-    ? Effect.succeedSome(value)
-    : Effect.fail(scimBadRequest(`${name} must be an integer`, "invalidValue"));
-};
-
-/**
- * SCIM list parameters arrive as query strings. `startIndex` and `count` must
- * be integers; anything else is a client bug worth reporting rather than
- * silently coercing to a surprising page.
- */
-const scimListQuery = (query: {
-  readonly filter?: string;
-  readonly startIndex?: string;
-  readonly count?: string;
-}): Effect.Effect<ScimListQuery, S.ScimBadRequest> =>
-  Effect.zipWith(
-    integerParameter("startIndex", query.startIndex),
-    integerParameter("count", query.count),
-    (startIndex, count) => ({
-      ...(query.filter !== undefined && query.filter !== "" && { filter: query.filter }),
-      ...(Option.isSome(startIndex) && { startIndex: startIndex.value }),
-      ...(Option.isSome(count) && { count: count.value }),
-    }),
-  );
-
-/** Fold Okta's `name` sub-attributes into a display name when it sent no `displayName`. */
-const scimDisplayName = (payload: S.ScimUserPayload): Option.Option<string> => {
-  if (payload.displayName !== undefined && payload.displayName.trim() !== "") {
-    return Option.some(payload.displayName);
-  }
-  const name = payload.name;
-  if (name === undefined) return Option.none();
-  if (name.formatted !== undefined && name.formatted.trim() !== "") {
-    return Option.some(name.formatted);
-  }
-  const parts = [name.givenName, name.familyName].filter(
-    (part): part is string => part !== undefined && part.trim() !== "",
-  );
-  return Arr.isReadonlyArrayEmpty(parts) ? Option.none() : Option.some(parts.join(" "));
-};
-
-const toScimUserInput = (payload: S.ScimUserPayload): ScimUserInput => {
-  const displayName = scimDisplayName(payload);
-  return {
-    userName: payload.userName,
-    ...(Option.isSome(displayName) && { displayName: displayName.value }),
-    ...(payload.externalId !== undefined && { externalId: payload.externalId }),
-    ...(payload.emails !== undefined && {
-      emails: payload.emails.map((email) => ({
-        value: email.value,
-        ...(email.primary !== undefined && { primary: email.primary }),
-        ...(email.type !== undefined && { type: email.type }),
-      })),
-    }),
-    ...(payload.active !== undefined && { active: payload.active }),
-  };
-};
-
-const toScimGroupInput = (payload: S.ScimGroupPayload): ScimGroupInput => ({
-  displayName: payload.displayName,
-  ...(payload.members !== undefined && {
-    members: payload.members.map((member) => ({ value: member.value })),
-  }),
-});
-
-/**
- * `GET /ServiceProviderConfig` (RFC 7643 §5) — what this server supports.
- *
- * Everything advertised here is implemented, and everything implemented is
- * advertised: `patch` yes, `filter` yes (with `maxResults`), and `bulk`,
- * `changePassword`, `sort` and `etag` all off, because pretending otherwise is
- * how provisioning silently half-works.
- */
-const scimServiceProviderConfig = (baseUrl: string, maxResults: number): S.ScimDocumentView => ({
-  schemas: [S.SCIM_SERVICE_PROVIDER_CONFIG_SCHEMA],
-  documentationUri: "https://datatracker.ietf.org/doc/html/rfc7644",
-  patch: { supported: true },
-  bulk: { supported: false, maxOperations: 0, maxPayloadSize: 0 },
-  filter: { supported: true, maxResults },
-  changePassword: { supported: false },
-  sort: { supported: false },
-  etag: { supported: false },
-  authenticationSchemes: [
-    {
-      type: "oauthbearertoken",
-      name: "OAuth Bearer Token",
-      description:
-        "Authentication with the organization's SCIM provisioning token, sent as " +
-        "`Authorization: Bearer <token>`.",
-      specUri: "https://datatracker.ietf.org/doc/html/rfc6750",
-      primary: true,
-    },
-  ],
-  meta: {
-    resourceType: "ServiceProviderConfig",
-    location: `${baseUrl}/ServiceProviderConfig`,
-  },
-});
-
-/** `GET /ResourceTypes` (RFC 7643 §6) — the two resources this server exposes. */
-const scimResourceTypes = (baseUrl: string): S.ScimDocumentView => {
-  const resource = (name: string, endpoint: string, schema: string) => ({
-    schemas: [S.SCIM_RESOURCE_TYPE_SCHEMA],
-    id: name,
-    name,
-    endpoint,
-    description: `${name} resource`,
-    schema,
-    meta: {
-      resourceType: "ResourceType",
-      location: `${baseUrl}/ResourceTypes/${name}`,
-    },
-  });
-  const resources = [
-    resource("User", "/Users", S.SCIM_USER_SCHEMA),
-    resource("Group", "/Groups", S.SCIM_GROUP_SCHEMA),
-  ];
-  return {
-    schemas: [S.SCIM_LIST_RESPONSE_SCHEMA],
-    totalResults: resources.length,
-    startIndex: 1,
-    itemsPerPage: resources.length,
-    Resources: resources,
-  };
-};
-
-const attribute = (
-  name: string,
-  type: string,
-  options: {
-    readonly multiValued?: boolean;
-    readonly required?: boolean;
-    readonly uniqueness?: string;
-    readonly mutability?: string;
-    readonly subAttributes?: ReadonlyArray<unknown>;
-  } = {},
-) => ({
-  name,
-  type,
-  multiValued: options.multiValued ?? false,
-  required: options.required ?? false,
-  caseExact: false,
-  mutability: options.mutability ?? "readWrite",
-  returned: "default",
-  uniqueness: options.uniqueness ?? "none",
-  ...(options.subAttributes !== undefined && { subAttributes: options.subAttributes }),
-});
-
-/**
- * `GET /Schemas` (RFC 7643 §7) — the attributes of the two resources, limited
- * to the ones this server actually reads and writes.
- */
-const scimSchemas = (baseUrl: string): S.ScimDocumentView => {
-  const resources = [
-    {
-      id: S.SCIM_USER_SCHEMA,
-      name: "User",
-      description: "SCIM core User",
-      attributes: [
-        attribute("userName", "string", { required: true, uniqueness: "server" }),
-        attribute("displayName", "string"),
-        attribute("externalId", "string"),
-        attribute("active", "boolean"),
-        attribute("emails", "complex", {
-          multiValued: true,
-          subAttributes: [
-            attribute("value", "string"),
-            attribute("primary", "boolean"),
-            attribute("type", "string"),
-          ],
-        }),
-      ],
-      meta: { resourceType: "Schema", location: `${baseUrl}/Schemas/${S.SCIM_USER_SCHEMA}` },
-    },
-    {
-      id: S.SCIM_GROUP_SCHEMA,
-      name: "Group",
-      description: "SCIM core Group",
-      attributes: [
-        attribute("displayName", "string", { required: true }),
-        attribute("members", "complex", {
-          multiValued: true,
-          subAttributes: [attribute("value", "string", { mutability: "immutable" })],
-        }),
-      ],
-      meta: { resourceType: "Schema", location: `${baseUrl}/Schemas/${S.SCIM_GROUP_SCHEMA}` },
-    },
-  ];
-
-  return {
-    schemas: [S.SCIM_LIST_RESPONSE_SCHEMA],
-    totalResults: resources.length,
-    startIndex: 1,
-    itemsPerPage: resources.length,
-    Resources: resources,
-  };
-};
-
-/**
- * Layer implementing the `scim` group handlers.
- *
- * Every route resolves `ScimService` optionally, so a deployment that never
- * provisions answers `404` here and pays nothing for the feature.
- */
-export const scimGroupLayer = HttpApiBuilder.group(AuthApi, "scim", (handlers) =>
-  handlers
-    .handle("scimCreateUser", ({ payload, request }) =>
-      Effect.gen(function* () {
-        const scim = yield* requireScim(request);
-        const resource = yield* scim.service
-          .createUser(scim.connection, toScimUserInput(payload))
-          .pipe(Effect.catchTags(scimCatch));
-        return encodeScimUser(resource, scim.service.baseUrl);
-      }),
-    )
-    .handle("scimListUsers", ({ query, request }) =>
-      Effect.gen(function* () {
-        const scim = yield* requireScim(request);
-        const listQuery = yield* scimListQuery(definedKeys(query));
-        const page = yield* scim.service
-          .listUsers(scim.connection, listQuery)
-          .pipe(Effect.catchTags(scimCatch));
-        return {
-          schemas: [S.SCIM_LIST_RESPONSE_SCHEMA],
-          totalResults: page.totalResults,
-          startIndex: page.startIndex,
-          itemsPerPage: page.itemsPerPage,
-          Resources: page.resources.map((resource) =>
-            encodeScimUser(resource, scim.service.baseUrl),
-          ),
-        };
-      }),
-    )
-    .handle("scimGetUser", ({ params, request }) =>
-      Effect.gen(function* () {
-        const scim = yield* requireScim(request);
-        const resource = yield* scim.service
-          .getUser(scim.connection, params.id)
-          .pipe(Effect.catchTags(scimCatch));
-        return encodeScimUser(resource, scim.service.baseUrl);
-      }),
-    )
-    .handle("scimReplaceUser", ({ params, payload, request }) =>
-      Effect.gen(function* () {
-        const scim = yield* requireScim(request);
-        const resource = yield* scim.service
-          .replaceUser(scim.connection, params.id, toScimUserInput(payload))
-          .pipe(Effect.catchTags(scimCatch));
-        return encodeScimUser(resource, scim.service.baseUrl);
-      }),
-    )
-    .handle("scimPatchUser", ({ params, payload, request }) =>
-      Effect.gen(function* () {
-        const scim = yield* requireScim(request);
-        const resource = yield* scim.service
-          .patchUser(scim.connection, params.id, Arr.map(payload.Operations, definedKeys))
-          .pipe(Effect.catchTags(scimCatch));
-        return encodeScimUser(resource, scim.service.baseUrl);
-      }),
-    )
-    .handle("scimDeleteUser", ({ params, request }) =>
-      Effect.gen(function* () {
-        const scim = yield* requireScim(request);
-        yield* scim.service
-          .deactivateUser(scim.connection, params.id)
-          .pipe(Effect.catchTags(scimCatch));
-      }),
-    )
-    .handle("scimCreateGroup", ({ payload, request }) =>
-      Effect.gen(function* () {
-        const scim = yield* requireScim(request);
-        const resource = yield* scim.service
-          .createGroup(scim.connection, toScimGroupInput(payload))
-          .pipe(Effect.catchTags(scimCatch));
-        return encodeScimGroup(resource, scim.service.baseUrl);
-      }),
-    )
-    .handle("scimListGroups", ({ query, request }) =>
-      Effect.gen(function* () {
-        const scim = yield* requireScim(request);
-        const listQuery = yield* scimListQuery(definedKeys(query));
-        const page = yield* scim.service
-          .listGroups(scim.connection, listQuery)
-          .pipe(Effect.catchTags(scimCatch));
-        return {
-          schemas: [S.SCIM_LIST_RESPONSE_SCHEMA],
-          totalResults: page.totalResults,
-          startIndex: page.startIndex,
-          itemsPerPage: page.itemsPerPage,
-          Resources: page.resources.map((resource) =>
-            encodeScimGroup(resource, scim.service.baseUrl),
-          ),
-        };
-      }),
-    )
-    .handle("scimGetGroup", ({ params, request }) =>
-      Effect.gen(function* () {
-        const scim = yield* requireScim(request);
-        const resource = yield* scim.service
-          .getGroup(scim.connection, params.id)
-          .pipe(Effect.catchTags(scimCatch));
-        return encodeScimGroup(resource, scim.service.baseUrl);
-      }),
-    )
-    .handle("scimReplaceGroup", ({ params, payload, request }) =>
-      Effect.gen(function* () {
-        const scim = yield* requireScim(request);
-        const resource = yield* scim.service
-          .replaceGroup(scim.connection, params.id, toScimGroupInput(payload))
-          .pipe(Effect.catchTags(scimCatch));
-        return encodeScimGroup(resource, scim.service.baseUrl);
-      }),
-    )
-    .handle("scimPatchGroup", ({ params, payload, request }) =>
-      Effect.gen(function* () {
-        const scim = yield* requireScim(request);
-        const resource = yield* scim.service
-          .patchGroup(scim.connection, params.id, Arr.map(payload.Operations, definedKeys))
-          .pipe(Effect.catchTags(scimCatch));
-        return encodeScimGroup(resource, scim.service.baseUrl);
-      }),
-    )
-    .handle("scimDeleteGroup", ({ params, request }) =>
-      Effect.gen(function* () {
-        const scim = yield* requireScim(request);
-        yield* scim.service
-          .deleteGroup(scim.connection, params.id)
-          .pipe(Effect.catchTags(scimCatch));
-      }),
-    )
-    .handle("scimServiceProviderConfig", () =>
-      Effect.map(requireScimService(), (service) =>
-        scimServiceProviderConfig(service.baseUrl, service.maxPageSize),
-      ),
-    )
-    .handle("scimResourceTypes", () =>
-      Effect.map(requireScimService(), (service) => scimResourceTypes(service.baseUrl)),
-    )
-    .handle("scimSchemas", () =>
-      Effect.map(requireScimService(), (service) => scimSchemas(service.baseUrl)),
-    ),
-);
 
 /**
  * Encode a user for the wire with the derived `email`/`emailVerified`
