@@ -119,8 +119,8 @@ const addEmailIdentifier = (userId: string, email: string, verified: boolean) =>
     type: "email",
     value: email,
     verified,
-    ...definedKeys({ verifiedAt: verified ? DateTime.toDateUtc(DateTime.nowUnsafe()) : undefined }),
-    now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+    ...definedKeys({ verifiedAt: verified ? DateTime.nowUnsafe() : undefined }),
+    now: DateTime.nowUnsafe(),
   });
   MutableHashMap.set(identifierRecords, identifier.id, identifier);
 };
@@ -137,8 +137,8 @@ const magicLinkUserStore = {
       const user: User = {
         id: `user-${MutableHashMap.size(users) + 1}`,
         ...(input.name !== undefined && { name: input.name }),
-        createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-        updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+        createdAt: DateTime.nowUnsafe(),
+        updatedAt: DateTime.nowUnsafe(),
         attributes: {},
       };
       addUser(user);
@@ -373,8 +373,8 @@ describe("MagicLinkService", () => {
     const testContext = await makeTestContext();
     addUser({
       id: "user-member",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     });
     addEmailIdentifier("user-member", "member@example.com", true);
@@ -406,8 +406,8 @@ describe("MagicLinkService", () => {
 
     addUser({
       id: "user-existing",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     });
     addEmailIdentifier("user-existing", "member@example.com", true);
@@ -452,7 +452,12 @@ describe("MagicLinkService", () => {
     expect(identifier?.verified).toBe(true);
     // The store was handed the address to create the user with.
     expect(createdWith).toEqual([
-      { type: "email", value: "fresh@example.com", verified: true, verifiedAt: expect.any(Date) },
+      {
+        type: "email",
+        value: "fresh@example.com",
+        verified: true,
+        verifiedAt: expect.objectContaining({ _tag: "Utc" }),
+      },
     ]);
     expect(result.session?.userId).toBe(result.user.id);
     expect(result.session?.attributes).toEqual({
@@ -469,8 +474,8 @@ describe("MagicLinkService", () => {
 
     const existing: User = {
       id: "user-known",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     };
     addUser(existing);
@@ -499,8 +504,8 @@ describe("MagicLinkService", () => {
     const testContext = await makeTestContext();
     addUser({
       id: "user-enrolled",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     });
     addEmailIdentifier("user-enrolled", "enrolled@example.com", true);
@@ -530,8 +535,8 @@ describe("MagicLinkService", () => {
     const testContext = await makeTestContext();
     addUser({
       id: "user-enrolled",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     });
     addEmailIdentifier("user-enrolled", "enrolled@example.com", true);
@@ -561,8 +566,8 @@ describe("MagicLinkService", () => {
     const testContext = await makeTestContext();
     addUser({
       id: "user-bob",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     });
     addEmailIdentifier("user-bob", "bob@example.com", true);
@@ -594,8 +599,8 @@ describe("MagicLinkService", () => {
     const testContext = await makeTestContext();
     addUser({
       id: "user-gated",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     });
     addEmailIdentifier("user-gated", "gated@example.com", true);
@@ -632,13 +637,13 @@ describe("MagicLinkService", () => {
     // holds a session; the address was never verified.
     addUser({
       id: "user-squat",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     });
     addEmailIdentifier("user-squat", "victim@example.com", false);
     MutableHashMap.set(passwordHashes, "user-squat", "squatter-hash");
-    const now = DateTime.toDateUtc(DateTime.nowUnsafe());
+    const now = DateTime.nowUnsafe();
     // The squatter added a phone number they never proved, which would let
     // them sign in by phone code; the first proof removes it.
     const squatterPhone = makeIdentifier({
@@ -651,7 +656,7 @@ describe("MagicLinkService", () => {
     MutableHashMap.set(sessions, "squatter-session", {
       id: "squatter-session",
       userId: "user-squat",
-      expiresAt: DateTime.toDateUtc(DateTime.makeUnsafe(now.getTime() + 3_600_000)),
+      expiresAt: DateTime.makeUnsafe(DateTime.toEpochMillis(now) + 3_600_000),
       createdAt: now,
       lastActivityAt: now,
       attributes: {},
@@ -701,8 +706,8 @@ describe("MagicLinkService", () => {
 
     addUser({
       id: "user-owner",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     });
     addEmailIdentifier("user-owner", "victim@example.com", true);
@@ -955,8 +960,8 @@ describe("MagicLinkService", () => {
     const testContext = await makeTestContext();
     addUser({
       id: "user-member",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     });
     addEmailIdentifier("user-member", "member@example.com", true);

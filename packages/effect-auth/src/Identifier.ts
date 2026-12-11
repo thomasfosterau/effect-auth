@@ -5,6 +5,7 @@
  * IdentifierStore}.
  */
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Order from "effect/Order";
@@ -42,8 +43,8 @@ export const Identifier = Schema.Struct({
   type: Schema.Literals(["email", "username", "phone"]),
   value: Schema.String,
   verified: Schema.Boolean,
-  verifiedAt: Schema.optional(Schema.Date),
-  createdAt: Schema.Date,
+  verifiedAt: Schema.optional(Schema.DateTimeUtc),
+  createdAt: Schema.DateTimeUtc,
 });
 export type Identifier = typeof Identifier.Type;
 
@@ -187,7 +188,7 @@ export class IdentifierStore extends Context.Service<
      */
     readonly setVerified: (
       id: string,
-      verifiedAt: Date,
+      verifiedAt: DateTime.Utc,
     ) => Effect.Effect<Option.Option<Identifier>, Errors.AuthError>;
 
     /**
@@ -253,7 +254,7 @@ export type UserWithIdentifiers = typeof UserWithIdentifiers.Type;
 
 /** Oldest identifier first. */
 const byCreatedAt: Order.Order<Identifier> = Order.mapInput(
-  Order.Date,
+  DateTime.Order,
   (identifier: Identifier) => identifier.createdAt,
 );
 
@@ -297,7 +298,7 @@ export const anyEmailValue = (identifiers: ReadonlyArray<Identifier>): Option.Op
  * Construct a new (unpersisted) identifier record with a random id.
  *
  * `now` is the record's `createdAt`. It is required so the time comes from
- * the caller's `Clock` (`yield* DateTime.nowAsDate`), which `TestClock`
+ * the caller's `Clock` (`yield* DateTime.now`), which `TestClock`
  * controls, rather than from the wall clock.
  */
 export const makeIdentifier = (input: {
@@ -305,8 +306,8 @@ export const makeIdentifier = (input: {
   readonly type: IdentifierType;
   readonly value: string;
   readonly verified?: boolean;
-  readonly verifiedAt?: Date;
-  readonly now: Date;
+  readonly verifiedAt?: DateTime.Utc;
+  readonly now: DateTime.Utc;
 }): Identifier => {
   const now = input.now;
   return {

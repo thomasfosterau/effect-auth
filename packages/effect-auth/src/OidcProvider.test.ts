@@ -180,7 +180,7 @@ const makeOidcStores = () => {
 // -----------------------------------------------------------------------------
 
 const makeUser = (id: string): Types.User => {
-  const now = DateTime.toDateUtc(DateTime.nowUnsafe());
+  const now = DateTime.nowUnsafe();
   return {
     id,
     name: "Test User",
@@ -297,7 +297,7 @@ describe("OidcProviderService", () => {
     const { layer } = setup();
     const service = await Effect.runPromise(OidcProvider.make(config).pipe(Effect.provide(layer)));
     const user = makeUser("u1");
-    const now = DateTime.toDateUtc(DateTime.nowUnsafe());
+    const now = DateTime.nowUnsafe();
     const impersonation = {
       id: "digest",
       userId: user.id,
@@ -1642,7 +1642,7 @@ const makeHttpFixture = (
 
   const seedUser = (email: string, attributes: Types.User["attributes"] = {}): string => {
     const id = `u${++userSeq}`;
-    const now = DateTime.toDateUtc(DateTime.nowUnsafe());
+    const now = DateTime.nowUnsafe();
     MutableHashMap.set(usersById, id, {
       id,
       name: `User ${id}`,
@@ -1666,11 +1666,11 @@ const makeHttpFixture = (
       "hex",
     );
     const tokenHash = sha256Hex(rawToken);
-    const now = DateTime.toDateUtc(DateTime.nowUnsafe());
+    const now = DateTime.nowUnsafe();
     MutableHashMap.set(sessions, tokenHash, {
       id: tokenHash,
       userId,
-      expiresAt: DateTime.toDateUtc(DateTime.add(DateTime.nowUnsafe(), { milliseconds: 3600_000 })),
+      expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 3600_000 }),
       createdAt: now,
       lastActivityAt: now,
       attributes,

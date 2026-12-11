@@ -1,6 +1,7 @@
 // README:begin
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import { SecureRandom } from "effect/crypto";
 import * as Auth from "@thomasfosterau/effect-auth";
 
@@ -12,7 +13,8 @@ const createUser: (typeof Auth.Email.EmailPasswordStore.Service)["createUser"] =
       return yield* new Auth.Errors.AuthError({ message: "A user needs an email address" });
     }
     const id = SecureRandom.uuidV4Unsafe();
-    const now = yield* DateTime.nowAsDate;
+    const now = yield* DateTime.now;
+    const stamp = DateTime.toDateUtc(now);
     yield* Effect.tryPromise({
       try: () =>
         db.insert(appUsers).values({
@@ -20,9 +22,11 @@ const createUser: (typeof Auth.Email.EmailPasswordStore.Service)["createUser"] =
           name: input.name ?? null,
           email: email.value,
           emailVerified: email.verified,
-          emailVerifiedAt: email.verifiedAt ?? null, // only if the table maps it
-          createdAt: now,
-          updatedAt: now,
+          emailVerifiedAt: Option.getOrNull(
+            Option.map(Option.fromUndefinedOr(email.verifiedAt), DateTime.toDateUtc),
+          ), // only if the table maps it
+          createdAt: stamp,
+          updatedAt: stamp,
         }),
       catch: (cause) => new Auth.Errors.AuthError({ message: "insert into users failed", cause }),
     });

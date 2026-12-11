@@ -140,7 +140,7 @@ export const memoryUserTable = (): MemoryUserTable => ({
 const insertUser = (
   table: MemoryUserTable,
   input: CreateUserInput | OAuthCreateUserInput,
-  now: Date,
+  now: DateTime.Utc,
 ): CreateUserResult => {
   const user: Types.User = {
     id: globalThis.crypto.randomUUID(),
@@ -223,7 +223,7 @@ export const memoryUserServiceStore = (
 export const memoryEmailPasswordStore = (
   table: MemoryUserTable = memoryUserTable(),
 ): typeof EmailPasswordStore.Service => ({
-  createUser: (input) => Effect.map(DateTime.nowAsDate, (now) => insertUser(table, input, now)),
+  createUser: (input) => Effect.map(DateTime.now, (now) => insertUser(table, input, now)),
   getPasswordHash: (userId) => Effect.sync(() => MutableHashMap.get(table.passwordHashes, userId)),
   setPasswordHash: (userId, hash) =>
     Effect.sync(() => void MutableHashMap.set(table.passwordHashes, userId, hash)),
@@ -247,9 +247,9 @@ export const memoryOAuthUserStore = (
         ? Effect.fail(new Errors.UserNotFoundError({ message: "User not found", userId }))
         : Effect.succeed(user);
     }),
-  createUser: (input) => Effect.map(DateTime.nowAsDate, (now) => insertUser(table, input, now)),
+  createUser: (input) => Effect.map(DateTime.now, (now) => insertUser(table, input, now)),
   updateUser: (userId, update) =>
-    Effect.flatMap(DateTime.nowAsDate, (now) => {
+    Effect.flatMap(DateTime.now, (now) => {
       const user = Option.getOrUndefined(MutableHashMap.get(table.users, userId));
       if (user === undefined) {
         return Effect.fail(new Errors.AuthError({ message: "User not found" }));
@@ -305,7 +305,11 @@ export const memorySessionStore = (
   touch: (sessionId, touch) =>
     Effect.sync(() =>
       MutableHashMap.get(sessions, sessionId).pipe(
-        Option.filter((session) => session.expiresAt.getTime() >= touch.lastActivityAt.getTime()),
+        Option.filter(
+          (session) =>
+            DateTime.toEpochMillis(session.expiresAt) >=
+            DateTime.toEpochMillis(touch.lastActivityAt),
+        ),
         Option.map((session) => {
           const touched = { ...session, ...touch };
           MutableHashMap.set(sessions, sessionId, touched);
@@ -380,12 +384,12 @@ const afterSequence = <A extends { readonly sequence: number }>(
  */
 export const memoryAccountActivityStore = (
   table: MemoryUserTable,
-  signIns: MutableHashMap.MutableHashMap<string, Date> = MutableHashMap.empty(),
+  signIns: MutableHashMap.MutableHashMap<string, DateTime.Utc> = MutableHashMap.empty(),
 ): typeof AccountActivityStore.Service => ({
   recordSignIn: (userId, at) =>
     Effect.sync(() => {
       const kept = MutableHashMap.get(signIns, userId);
-      if (Option.isNone(kept) || kept.value.getTime() < at.getTime()) {
+      if (Option.isNone(kept) || DateTime.isLessThan(kept.value, at)) {
         MutableHashMap.set(signIns, userId, at);
       }
     }),
@@ -396,7 +400,7 @@ export const memoryAccountActivityStore = (
         Arr.filterMap(Arr.fromIterable(MutableHashMap.values(table.users)), (user) => {
           const lastSignInAt = MutableHashMap.get(signIns, user.id);
           const used = Option.getOrElse(lastSignInAt, () => user.createdAt);
-          return (after === undefined || user.id > after) && used.getTime() < before.getTime()
+          return (after === undefined || user.id > after) && DateTime.isLessThan(used, before)
             ? Result.succeed({ userId: user.id, lastSignInAt })
             : Result.failVoid;
         }),

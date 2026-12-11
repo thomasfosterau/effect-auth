@@ -489,7 +489,7 @@ describe("Authorizer + PolicyStore", () => {
             templateId: "share-doc",
             principal: bob,
             resource: doc1,
-            now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+            now: DateTime.nowUnsafe(),
           }),
         );
         yield* store.createPolicy(

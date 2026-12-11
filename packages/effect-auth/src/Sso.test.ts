@@ -205,7 +205,7 @@ const makeStores = (
     createUser: (input: OAuthCreateUserInput) =>
       Effect.sync(() => {
         createdWith.push(input.identifier);
-        const now = DateTime.toDateUtc(DateTime.nowUnsafe());
+        const now = DateTime.nowUnsafe();
         const user: Types.User = {
           id: `u${++userSeq}`,
           ...(input.name !== undefined && { name: input.name }),
@@ -233,11 +233,9 @@ const makeStores = (
         session: {
           id: `s-${userId}`,
           userId,
-          expiresAt: DateTime.toDateUtc(
-            DateTime.add(DateTime.nowUnsafe(), { milliseconds: 3600_000 }),
-          ),
-          createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-          lastActivityAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+          expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 3600_000 }),
+          createdAt: DateTime.nowUnsafe(),
+          lastActivityAt: DateTime.nowUnsafe(),
           attributes: {},
         },
         token: `token-${userId}`,
@@ -492,7 +490,12 @@ describe("SsoService", () => {
     expect(Option.getOrUndefined(emailIdentifier)?.verified).toBe(true);
     // The store was handed the address to create the user with.
     expect(createdWith).toEqual([
-      { type: "email", value: "worker@acme.test", verified: true, verifiedAt: expect.any(Date) },
+      {
+        type: "email",
+        value: "worker@acme.test",
+        verified: true,
+        verifiedAt: expect.objectContaining({ _tag: "Utc" }),
+      },
     ]);
     expect(first.session?.userId).toBe(first.user.id);
     expect(members).toEqual([
@@ -512,7 +515,7 @@ describe("SsoService", () => {
     const fx = jitFixture();
     // A squatter signed up with the address and a password they know; it was
     // never verified.
-    const now = DateTime.toDateUtc(DateTime.nowUnsafe());
+    const now = DateTime.nowUnsafe();
     MutableHashMap.set(fx.users, "user-squat", {
       id: "user-squat",
       createdAt: now,
@@ -525,7 +528,7 @@ describe("SsoService", () => {
           userId: "user-squat",
           type: "email",
           value: "worker@acme.test",
-          now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+          now: DateTime.nowUnsafe(),
         }),
       ),
     );
@@ -1413,7 +1416,7 @@ const makeHttpFixture = (
 
   const seedUser = (email: string, attributes: Types.Attributes = {}): string => {
     const id = `u${++userSeq}`;
-    const now = DateTime.toDateUtc(DateTime.nowUnsafe());
+    const now = DateTime.nowUnsafe();
     const user: Types.User = {
       id,
       createdAt: now,
@@ -1437,11 +1440,11 @@ const makeHttpFixture = (
       "hex",
     );
     const tokenHash = sha256Hex(rawToken);
-    const now = DateTime.toDateUtc(DateTime.nowUnsafe());
+    const now = DateTime.nowUnsafe();
     MutableHashMap.set(sessions, tokenHash, {
       id: tokenHash,
       userId,
-      expiresAt: DateTime.toDateUtc(DateTime.add(DateTime.nowUnsafe(), { milliseconds: 3600_000 })),
+      expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 3600_000 }),
       createdAt: now,
       lastActivityAt: now,
       attributes: {},
@@ -1485,7 +1488,7 @@ const makeHttpFixture = (
     createUser: (input: { name?: string; image?: string }) =>
       Effect.sync(() => {
         const id = `u${++userSeq}`;
-        const now = DateTime.toDateUtc(DateTime.nowUnsafe());
+        const now = DateTime.nowUnsafe();
         const user: Types.User = {
           id,
           ...(input.name !== undefined && { name: input.name }),
@@ -2236,7 +2239,7 @@ const seedUser = async (
   email: string,
   attributes: Types.Attributes = {},
 ) => {
-  const now = DateTime.toDateUtc(DateTime.nowUnsafe());
+  const now = DateTime.nowUnsafe();
   MutableHashMap.set(stores.users, id, { id, createdAt: now, updatedAt: now, attributes });
   MutableHashMap.set(stores.passwordHashes, id, "their-hash");
   await Effect.runPromise(
@@ -2453,7 +2456,7 @@ describe("SSO signs in only managed users", () => {
           type: "email",
           value: "worker@personal.test",
           verified: true,
-          now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+          now: DateTime.nowUnsafe(),
         }),
       ),
     );
@@ -2473,7 +2476,7 @@ describe("SSO signs in only managed users", () => {
           type: "email",
           value: "worker@personal.test",
           verified: true,
-          now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+          now: DateTime.nowUnsafe(),
         }),
       ),
     );

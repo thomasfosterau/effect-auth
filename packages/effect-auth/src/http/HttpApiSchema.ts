@@ -1,3 +1,4 @@
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
@@ -1857,8 +1858,8 @@ export const encodeUser = (
     ...(Option.isSome(email) && { email: email.value.value, emailVerified: email.value.verified }),
     ...(user.name !== undefined && { name: user.name }),
     ...(user.image !== undefined && { image: user.image }),
-    createdAt: user.createdAt.getTime(),
-    updatedAt: user.updatedAt.getTime(),
+    createdAt: DateTime.toEpochMillis(user.createdAt),
+    updatedAt: DateTime.toEpochMillis(user.updatedAt),
     attributes: user.attributes,
   };
 };
@@ -1869,17 +1870,19 @@ export const encodeIdentifier = (identifier: Identifier.Identifier): IdentifierV
   type: identifier.type,
   value: identifier.value,
   verified: identifier.verified,
-  ...(identifier.verifiedAt !== undefined && { verifiedAt: identifier.verifiedAt.getTime() }),
-  createdAt: identifier.createdAt.getTime(),
+  ...(identifier.verifiedAt !== undefined && {
+    verifiedAt: DateTime.toEpochMillis(identifier.verifiedAt),
+  }),
+  createdAt: DateTime.toEpochMillis(identifier.createdAt),
 });
 
 /** Encode a session for the wire (timestamps to epoch milliseconds). */
 export const encodeSession = (session: Types.Session): SessionView => ({
   id: session.id,
   userId: session.userId,
-  expiresAt: session.expiresAt.getTime(),
-  createdAt: session.createdAt.getTime(),
-  lastActivityAt: session.lastActivityAt.getTime(),
+  expiresAt: DateTime.toEpochMillis(session.expiresAt),
+  createdAt: DateTime.toEpochMillis(session.createdAt),
+  lastActivityAt: DateTime.toEpochMillis(session.lastActivityAt),
   attributes: session.attributes,
 });
 

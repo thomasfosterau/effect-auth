@@ -135,8 +135,8 @@ const addEmailIdentifier = (userId: string, email: string, verified: boolean) =>
     type: "email",
     value: email,
     verified,
-    ...definedKeys({ verifiedAt: verified ? DateTime.toDateUtc(DateTime.nowUnsafe()) : undefined }),
-    now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+    ...definedKeys({ verifiedAt: verified ? DateTime.nowUnsafe() : undefined }),
+    now: DateTime.nowUnsafe(),
   });
   MutableHashMap.set(identifierRecords, identifier.id, identifier);
 };
@@ -153,8 +153,8 @@ const emailOtpUserStore = {
       const user: User = {
         id: `user-${MutableHashMap.size(users) + 1}`,
         ...(input.name !== undefined && { name: input.name }),
-        createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-        updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+        createdAt: DateTime.nowUnsafe(),
+        updatedAt: DateTime.nowUnsafe(),
         attributes: {},
       };
       addUser(user);
@@ -302,8 +302,8 @@ describe("EmailOtpService", () => {
     it("draws 8 base32 characters for sign-in and reset, 8 digits for verification", async () => {
       addUser({
         id: "known",
-        createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-        updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+        createdAt: DateTime.nowUnsafe(),
+        updatedAt: DateTime.nowUnsafe(),
         attributes: {},
       });
       addEmailIdentifier("known", "known@example.com", true);
@@ -370,8 +370,8 @@ describe("EmailOtpService", () => {
     it("answers an attempt id for an address with no account, as for one with", async () => {
       addUser({
         id: "known",
-        createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-        updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+        createdAt: DateTime.nowUnsafe(),
+        updatedAt: DateTime.nowUnsafe(),
         attributes: {},
       });
       addEmailIdentifier("known", "known@example.com", true);
@@ -478,7 +478,12 @@ describe("EmailOtpService", () => {
     expect(identifier?.verified).toBe(true);
     // The store was handed the address to create the user with.
     expect(createdWith).toEqual([
-      { type: "email", value: "fresh@example.com", verified: true, verifiedAt: expect.any(Date) },
+      {
+        type: "email",
+        value: "fresh@example.com",
+        verified: true,
+        verifiedAt: expect.objectContaining({ _tag: "Utc" }),
+      },
     ]);
     expect(result.session?.userId).toBe(result.user.id);
     expect(result.session?.attributes).toEqual({
@@ -495,8 +500,8 @@ describe("EmailOtpService", () => {
 
     addUser({
       id: "user-known",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     });
     addEmailIdentifier("user-known", "known@example.com", true);
@@ -521,8 +526,8 @@ describe("EmailOtpService", () => {
     const testContext = await makeTestContext();
     addUser({
       id: "user-enrolled",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     });
     addEmailIdentifier("user-enrolled", "enrolled@example.com", true);
@@ -557,8 +562,8 @@ describe("EmailOtpService", () => {
     const testContext = await makeTestContext();
     addUser({
       id: "user-gated",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     });
     addEmailIdentifier("user-gated", "gated@example.com", true);
@@ -597,8 +602,8 @@ describe("EmailOtpService", () => {
       const testContext = await makeTestContext();
       addUser({
         id: "user-checked",
-        createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-        updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+        createdAt: DateTime.nowUnsafe(),
+        updatedAt: DateTime.nowUnsafe(),
         attributes: {},
       });
       addEmailIdentifier("user-checked", "checked@example.com", true);
@@ -719,17 +724,17 @@ describe("EmailOtpService", () => {
     // holds a session; the address was never verified.
     addUser({
       id: "user-squat",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     });
     addEmailIdentifier("user-squat", "victim@example.com", false);
     MutableHashMap.set(passwordHashes, "user-squat", "squatter-hash");
-    const now = DateTime.toDateUtc(DateTime.nowUnsafe());
+    const now = DateTime.nowUnsafe();
     MutableHashMap.set(sessions, "squatter-session", {
       id: "squatter-session",
       userId: "user-squat",
-      expiresAt: DateTime.toDateUtc(DateTime.makeUnsafe(now.getTime() + 3_600_000)),
+      expiresAt: DateTime.makeUnsafe(DateTime.toEpochMillis(now) + 3_600_000),
       createdAt: now,
       lastActivityAt: now,
       attributes: {},
@@ -778,8 +783,8 @@ describe("EmailOtpService", () => {
 
     addUser({
       id: "user-owner",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     });
     addEmailIdentifier("user-owner", "victim@example.com", true);
@@ -1001,8 +1006,8 @@ describe("EmailOtpService", () => {
 
     addUser({
       id: "user-member",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     });
     addEmailIdentifier("user-member", "member@example.com", true);
@@ -1202,8 +1207,8 @@ describe("EmailOtpService", () => {
       const testContext = await makeTestContext();
       addUser({
         id: "user-member",
-        createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-        updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+        createdAt: DateTime.nowUnsafe(),
+        updatedAt: DateTime.nowUnsafe(),
         attributes: {},
       });
       addEmailIdentifier("user-member", "member@example.com", true);
@@ -1268,8 +1273,8 @@ describe("EmailOtpService", () => {
       const testContext = await makeTestContext();
       addUser({
         id: "user-member",
-        createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-        updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+        createdAt: DateTime.nowUnsafe(),
+        updatedAt: DateTime.nowUnsafe(),
         attributes: {},
       });
       addEmailIdentifier("user-member", "member@example.com", true);
@@ -1371,8 +1376,8 @@ describe("EmailOtpService verification where send hides the account", () => {
     createdWith.length = 0;
     addUser({
       id: "user-member",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     });
     addEmailIdentifier("user-member", "member@example.com", true);
@@ -1665,8 +1670,8 @@ describe("EmailOtpService wrong codes across resends", () => {
     createdWith.length = 0;
     addUser({
       id: "user-member",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     });
     addEmailIdentifier("user-member", member, true);

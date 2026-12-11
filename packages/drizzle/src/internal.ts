@@ -7,6 +7,7 @@
 
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as DateTime from "effect/DateTime";
 import * as Exit from "effect/Exit";
 import * as HashMap from "effect/HashMap";
 import * as Arr from "effect/Array";
@@ -334,3 +335,9 @@ export const affectedRows = <E>(
       ),
     ),
   );
+
+/** An instant as the `Date` a `mode: "date"` / `timestamp_ms` column takes. */
+export const toColumn: (value: DateTime.Utc) => Date = DateTime.toDateUtc;
+
+/** A column's `Date` back to an instant. */
+export const fromColumn: (date: Date) => DateTime.Utc = DateTime.fromDateUnsafe;

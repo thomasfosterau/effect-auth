@@ -116,9 +116,7 @@ const age = (server: ReturnType<typeof fixture>, seconds: number) =>
   Arr.forEach(Arr.fromIterable(server.sessions), ([id, session]) =>
     MutableHashMap.set(server.sessions, id, {
       ...session,
-      createdAt: DateTime.toDateUtc(
-        DateTime.subtract(DateTime.makeUnsafe(session.createdAt), { seconds }),
-      ),
+      createdAt: DateTime.subtract(DateTime.makeUnsafe(session.createdAt), { seconds }),
     }),
   );
 

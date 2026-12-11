@@ -311,7 +311,7 @@ describe("redeemOneTimeTokenForSession", () => {
     MutableHashMap.clear(oneTimeTokens);
     MutableHashMap.clear(users);
     MutableHashMap.clear(sessions);
-    const now = DateTime.toDateUtc(DateTime.nowUnsafe());
+    const now = DateTime.nowUnsafe();
     MutableHashMap.set(users, "u-1", { id: "u-1", createdAt: now, updatedAt: now, attributes: {} });
   });
 

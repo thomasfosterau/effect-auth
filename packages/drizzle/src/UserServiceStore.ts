@@ -20,7 +20,7 @@ import * as Auth from "@thomasfosterau/effect-auth";
 import { resolveSchema, type SchemaInput, type UserSchema, writeValues } from "./Columns.ts";
 import { DrizzleDatabase } from "./Database.ts";
 import { promotedKeys, splitAttributes } from "./EmailPasswordStore.ts";
-import { affectedRows, queryRunner, selectOne } from "./internal.ts";
+import { affectedRows, queryRunner, selectOne, toColumn } from "./internal.ts";
 import { tables as defaultTables } from "./PgSchema.ts";
 import { userFromRow, selection } from "./UserStore.ts";
 
@@ -57,7 +57,7 @@ export const make = (
                 name: user.name ?? null,
                 image: user.image ?? null,
                 attributes: bag,
-                updatedAt: user.updatedAt,
+                updatedAt: toColumn(user.updatedAt),
               }),
               ...cleared,
               ...columns,
@@ -85,7 +85,7 @@ export const make = (
               writeValues(users, {
                 ...(update.name !== undefined && { name: update.name }),
                 ...(update.image !== undefined && { image: update.image }),
-                updatedAt: update.updatedAt,
+                updatedAt: toColumn(update.updatedAt),
               }),
             )
             .where(eq(column.id, userId))
@@ -118,13 +118,11 @@ export const make = (
           ),
         );
         const touchesBag = Arr.some(named, (name) => !R.has(keys, name));
-        const updatedAt = touchesBag
-          ? DateTime.toDateUtc(
-              DateTime.makeUnsafe(
-                Math.max(update.updatedAt.getTime(), current.updatedAt.getTime() + 1),
-              ),
-            )
-          : update.updatedAt;
+        const updatedAt = toColumn(
+          touchesBag
+            ? DateTime.max(update.updatedAt, DateTime.add(current.updatedAt, { milliseconds: 1 }))
+            : update.updatedAt,
+        );
         const matched = yield* affectedRows(
           label,
           query(label, (db) =>
@@ -139,7 +137,7 @@ export const make = (
               })
               .where(
                 touchesBag
-                  ? and(eq(column.id, userId), eq(column.updatedAt, current.updatedAt))
+                  ? and(eq(column.id, userId), eq(column.updatedAt, toColumn(current.updatedAt)))
                   : eq(column.id, userId),
               )
               .execute(),

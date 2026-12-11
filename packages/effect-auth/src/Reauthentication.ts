@@ -83,13 +83,14 @@ export type Authentication = Types.SessionAuthentication;
  * ```ts
  * import assert from "node:assert/strict"
  * import { Reauthentication } from "@thomasfosterau/effect-auth"
+ * import * as DateTime from "effect/DateTime"
  *
- * const now = new Date(1_000)
+ * const now = DateTime.makeUnsafe(1_000)
  * const session = {
  *   id: "digest",
  *   userId: "u-1",
  *   expiresAt: now,
- *   createdAt: new Date(0),
+ *   createdAt: DateTime.makeUnsafe(0),
  *   lastActivityAt: now,
  *   attributes: { authenticatedAt: 500, authenticationMethods: ["password"] },
  * }
@@ -185,8 +186,9 @@ export const isRecent = (
  * import assert from "node:assert/strict"
  * import { Effect, Exit } from "effect"
  * import { Reauthentication } from "@thomasfosterau/effect-auth"
+ * import * as DateTime from "effect/DateTime"
  *
- * const old = new Date(0)
+ * const old = DateTime.makeUnsafe(0)
  * const session = {
  *   id: "digest",
  *   userId: "u-1",

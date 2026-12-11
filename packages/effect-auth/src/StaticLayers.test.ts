@@ -14,8 +14,8 @@ describe("static service layers", () => {
     const sessions = MutableHashMap.empty<string, Auth.Types.Session>();
     const user: Auth.Types.User = {
       id: "user-1",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     };
 
@@ -79,8 +79,8 @@ describe("static service layers", () => {
     // UserService.layer() requires only its store; exercise it end-to-end.
     const user: Auth.Types.User = {
       id: "user-2",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     };
     const store: typeof Auth.User.UserServiceStore.Service = {

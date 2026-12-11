@@ -158,7 +158,7 @@ const fixture = (verified: boolean) => {
     type: "email",
     value: "squatter@example.com",
     verified,
-    now: DateTime.toDateUtc(DateTime.makeUnsafe(0)),
+    now: DateTime.makeUnsafe(0),
   });
   Effect.runSync(
     Effect.gen(function* () {
@@ -170,7 +170,7 @@ const fixture = (verified: boolean) => {
             makeIdentifier({
               ...phone,
               type: "phone",
-              now: DateTime.toDateUtc(DateTime.makeUnsafe(0)),
+              now: DateTime.makeUnsafe(0),
             }),
           ),
         { concurrency: 1, discard: true },
@@ -188,7 +188,7 @@ const fixture = (verified: boolean) => {
                 userId,
                 kind: "fasc-n",
                 value: `fasc-n-${userId}`,
-                createdAt: DateTime.toDateUtc(DateTime.makeUnsafe(0)),
+                createdAt: DateTime.makeUnsafe(0),
               }),
               credentials.apiKeys.create(apiKey(userId, `key-${userId}`)),
               credentials.multiFactor.upsert(enrolment(userId)),

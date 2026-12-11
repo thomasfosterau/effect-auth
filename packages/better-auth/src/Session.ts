@@ -6,6 +6,7 @@
  * @since 0.1.0
  */
 import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -200,7 +201,7 @@ export const sessionServiceLayer: Layer.Layer<
           });
         }
         const session = toSession(found.session);
-        if (session.expiresAt.getTime() <= (yield* Clock.currentTimeMillis)) {
+        if (DateTime.isLessThanOrEqualTo(session.expiresAt, yield* DateTime.now)) {
           return yield* new Auth.Errors.SessionExpiredError({
             message: "Session expired",
             sessionId: session.id,

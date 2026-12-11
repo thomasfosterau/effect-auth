@@ -1203,7 +1203,7 @@ describe("KeyValueStores", () => {
       const outcomes = await onShared(
         Effect.gen(function* () {
           const stores = [yield* identifierStoreKV, yield* identifierStoreKV];
-          const createdAt = DateTime.toDateUtc(DateTime.nowUnsafe());
+          const createdAt = DateTime.nowUnsafe();
           return yield* Effect.forEach(
             Arr.range(1, 5),
             (i) =>

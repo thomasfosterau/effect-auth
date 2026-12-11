@@ -34,8 +34,9 @@ export { isImpersonationSession };
  * import assert from "node:assert/strict"
  * import { Effect, Exit } from "effect"
  * import { Impersonation } from "@thomasfosterau/effect-auth"
+ * import * as DateTime from "effect/DateTime"
  *
- * const now = new Date()
+ * const now = DateTime.nowUnsafe()
  * const session = {
  *   id: "digest",
  *   userId: "u-1",

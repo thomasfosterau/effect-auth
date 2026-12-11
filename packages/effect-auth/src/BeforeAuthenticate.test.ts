@@ -694,7 +694,7 @@ describe("an impersonation leaves the target's lockout standing", () => {
       Effect.gen(function* () {
         const ada = yield* signUpAda();
         yield* lockAda(3);
-        const now = yield* DateTime.nowAsDate;
+        const now = yield* DateTime.now;
         const admin: Types.User = {
           id: "admin-1",
           createdAt: now,

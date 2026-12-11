@@ -7,6 +7,7 @@
  */
 import { sha256Hex } from "../testing/Sha256.ts";
 import { assert, describe, expect, it } from "vite-plus/test";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Logger from "effect/Logger";
@@ -486,7 +487,7 @@ describe("RemoteSession's API-key path", () => {
     expect(edge.apiKey.id).toBe(bobKey.id);
     expect(edge.apiKey.name).toBe("bot");
     expect(edge.apiKey.userId).toBe(edge.user.id);
-    expect(edge.user.createdAt).toBeInstanceOf(Date);
+    expect(edge.user.createdAt).toSatisfy(DateTime.isDateTime);
     expect(edge.apiKey).not.toHaveProperty("keyHash");
     // Only the six-character `start` of the key travels, never the key.
     expect(edge.apiKey.start).toHaveLength(6);

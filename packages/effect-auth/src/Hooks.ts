@@ -10,6 +10,7 @@
  * import { Effect, Layer } from "effect"
  * import { composePlugins, Hooks } from "@thomasfosterau/effect-auth/Hooks"
  * import { AuditPlugin, NormalizeEmailPlugin } from "@thomasfosterau/effect-auth/Plugins"
+ * import * as DateTime from "effect/DateTime"
  *
  * const layer = composePlugins([
  *   NormalizeEmailPlugin, // beforeSignUp/beforeSignIn: normalises email
@@ -20,7 +21,7 @@
  *   const hooks = yield* Hooks
  *   const input = yield* hooks.beforeSignIn({ email: "  Ada@Example.com ", password: "correct horse" })
  *   assert.equal(input.email, "ada@example.com")
- *   yield* hooks.afterSignIn({ user: { id: "u-1", createdAt: new Date(), updatedAt: new Date(), attributes: {} } })
+ *   yield* hooks.afterSignIn({ user: { id: "u-1", createdAt: DateTime.nowUnsafe(), updatedAt: DateTime.nowUnsafe(), attributes: {} } })
  * }).pipe(Effect.provide(layer))
  *
  * await Effect.runPromise(program)
@@ -30,6 +31,7 @@
  */
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Match from "effect/Match";
@@ -556,7 +558,7 @@ export interface ImpersonationEvent {
   /** The impersonation session's stored id (the token's digest). */
   readonly sessionId: string;
   /** When the impersonation session expires at the latest. */
-  readonly expiresAt: Date;
+  readonly expiresAt: DateTime.Utc;
 }
 
 /**
@@ -851,6 +853,7 @@ const makeNoopHooks = (): typeof Hooks.Service => ({
  * import { Effect } from "effect"
  * import { Hooks } from "@thomasfosterau/effect-auth/Hooks"
  * import type { AuthResult } from "@thomasfosterau/effect-auth/Email"
+ * import * as DateTime from "effect/DateTime"
  *
  * // `Hooks.tap` adapts a void-returning observer into an after* tap.
  * const seen: Array<string> = []
@@ -861,7 +864,7 @@ const makeNoopHooks = (): typeof Hooks.Service => ({
  * )
  *
  * const result: AuthResult = {
- *   user: { id: "u-1", createdAt: new Date(), updatedAt: new Date(), attributes: {} },
+ *   user: { id: "u-1", createdAt: DateTime.nowUnsafe(), updatedAt: DateTime.nowUnsafe(), attributes: {} },
  * }
  * // A tap observes the value and hands it on unchanged.
  * const passedThrough = await Effect.runPromise(afterSignIn(result))

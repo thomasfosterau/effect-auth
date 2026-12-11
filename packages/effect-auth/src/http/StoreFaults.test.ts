@@ -32,12 +32,12 @@ import {
 } from "./HttpMiddleware.ts";
 
 const TOKEN = "valid-token";
-const now = DateTime.toDateUtc(DateTime.nowUnsafe());
+const now = DateTime.nowUnsafe();
 const user: Types.User = { id: "u-1", createdAt: now, updatedAt: now, attributes: {} };
 const session: Types.Session = {
   id: "stored-id",
   userId: user.id,
-  expiresAt: DateTime.toDateUtc(DateTime.makeUnsafe(now.getTime() + 3_600_000)),
+  expiresAt: DateTime.makeUnsafe(DateTime.toEpochMillis(now) + 3_600_000),
   createdAt: now,
   lastActivityAt: now,
   attributes: {},

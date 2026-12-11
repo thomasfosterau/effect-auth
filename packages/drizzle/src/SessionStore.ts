@@ -23,7 +23,14 @@ import {
   writeValues,
 } from "./Columns.ts";
 import { type AuthDatabase, type DrizzleSelected, DrizzleDatabase } from "./Database.ts";
-import { affectedRows, completeById, queryRunner, transaction } from "./internal.ts";
+import {
+  affectedRows,
+  completeById,
+  fromColumn,
+  queryRunner,
+  toColumn,
+  transaction,
+} from "./internal.ts";
 import { tables as defaultTables } from "./PgSchema.ts";
 
 // ---------------------------------------------------------------------------
@@ -39,9 +46,9 @@ type SessionRow = DrizzleSelected<SessionColumns>;
 const toSession = (row: SessionRow): Auth.Types.Session => ({
   id: row.id,
   userId: row.userId,
-  expiresAt: row.expiresAt,
-  createdAt: row.createdAt,
-  lastActivityAt: row.lastActivityAt,
+  expiresAt: fromColumn(row.expiresAt),
+  createdAt: fromColumn(row.createdAt),
+  lastActivityAt: fromColumn(row.lastActivityAt),
   attributes: row.attributes ?? {},
 });
 
@@ -72,9 +79,9 @@ export const make = (
         writeValues(sessions, {
           id: session.id,
           userId: session.userId,
-          expiresAt: session.expiresAt,
-          createdAt: session.createdAt,
-          lastActivityAt: session.lastActivityAt,
+          expiresAt: toColumn(session.expiresAt),
+          createdAt: toColumn(session.createdAt),
+          lastActivityAt: toColumn(session.lastActivityAt),
           attributes: session.attributes,
         }),
       );
@@ -132,8 +139,8 @@ export const make = (
             .update(table)
             .set(
               writeValues(sessions, {
-                expiresAt: session.expiresAt,
-                lastActivityAt: session.lastActivityAt,
+                expiresAt: toColumn(session.expiresAt),
+                lastActivityAt: toColumn(session.lastActivityAt),
                 attributes: session.attributes,
               }),
             )
@@ -150,11 +157,16 @@ export const make = (
                 .update(table)
                 .set(
                   writeValues(sessions, {
-                    expiresAt: touch.expiresAt,
-                    lastActivityAt: touch.lastActivityAt,
+                    expiresAt: toColumn(touch.expiresAt),
+                    lastActivityAt: toColumn(touch.lastActivityAt),
                   }),
                 )
-                .where(and(eq(column.id, sessionId), gte(column.expiresAt, touch.lastActivityAt)))
+                .where(
+                  and(
+                    eq(column.id, sessionId),
+                    gte(column.expiresAt, toColumn(touch.lastActivityAt)),
+                  ),
+                )
                 .execute(),
             ),
           );

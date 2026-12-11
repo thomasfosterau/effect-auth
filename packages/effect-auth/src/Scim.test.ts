@@ -122,7 +122,7 @@ const makeStores = (
     create: (input) =>
       Effect.sync(() => {
         createdWith.push(input.identifier);
-        const now = DateTime.toDateUtc(DateTime.nowUnsafe());
+        const now = DateTime.nowUnsafe();
         const user: Types.User = {
           id: `u${++userSeq}`,
           ...(input.name !== undefined && { name: input.name }),
@@ -159,13 +159,11 @@ const makeStores = (
   const sessionManager: typeof SessionService.Service = {
     createSession: (userId) =>
       Effect.sync(() => {
-        const now = DateTime.toDateUtc(DateTime.nowUnsafe());
+        const now = DateTime.nowUnsafe();
         const session: Types.Session = {
           id: `s-${userId}-${MutableHashMap.size(sessions)}`,
           userId,
-          expiresAt: DateTime.toDateUtc(
-            DateTime.add(DateTime.nowUnsafe(), { milliseconds: 3600_000 }),
-          ),
+          expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 3600_000 }),
           createdAt: now,
           lastActivityAt: now,
           attributes: {},
@@ -292,7 +290,7 @@ const makeStores = (
    * live session and an unverified email identifier, in no organization.
    */
   const seedSignUp = (email: string): string => {
-    const now = DateTime.toDateUtc(DateTime.nowUnsafe());
+    const now = DateTime.nowUnsafe();
     const user: Types.User = {
       id: `u${++userSeq}`,
       name: "Squatter",
@@ -313,7 +311,7 @@ const makeStores = (
     MutableHashMap.set(sessions, `s-${user.id}`, {
       id: `s-${user.id}`,
       userId: user.id,
-      expiresAt: DateTime.toDateUtc(DateTime.add(DateTime.nowUnsafe(), { hours: 1 })),
+      expiresAt: DateTime.add(DateTime.nowUnsafe(), { hours: 1 }),
       createdAt: now,
       lastActivityAt: now,
       attributes: {},
@@ -323,7 +321,7 @@ const makeStores = (
 
   /** Seed a user that SCIM did not create (e.g. someone who signed up directly). */
   const seedUser = (organizationId: string, email: string): string => {
-    const now = DateTime.toDateUtc(DateTime.nowUnsafe());
+    const now = DateTime.nowUnsafe();
     const user: Types.User = {
       id: `u${++userSeq}`,
       createdAt: now,
@@ -561,7 +559,12 @@ describe("ScimService — users", () => {
     // The store was handed the userName, and only it, to create the user
     // with; the extra address is claimed afterwards.
     expect(fx.createdWith).toEqual([
-      { type: "email", value: "ada@acme.test", verified: true, verifiedAt: expect.any(Date) },
+      {
+        type: "email",
+        value: "ada@acme.test",
+        verified: true,
+        verifiedAt: expect.objectContaining({ _tag: "Utc" }),
+      },
     ]);
   });
 
@@ -1922,7 +1925,7 @@ describe("ScimService — managed users", () => {
 
     // An address the user holds off the domains (proved some other way) is
     // never SCIM's to unclaim, by name or by a remove-all.
-    const now = DateTime.toDateUtc(DateTime.nowUnsafe());
+    const now = DateTime.nowUnsafe();
     await fx.run(
       fx.identifiers.create(
         makeIdentifier({

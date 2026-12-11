@@ -32,7 +32,7 @@ import { Authorizer, CurrentAuthentication, CurrentPrincipal } from "../Authoriz
 
 const RAW_TOKEN = "validrawtoken1234567890abcdef123456";
 const USER_ID = "user-42";
-const now = DateTime.toDateUtc(DateTime.nowUnsafe());
+const now = DateTime.nowUnsafe();
 
 // `email` is not a first-class `User` field (login handles are `Identifier`
 // records); it rides along in `attributes` here purely so the assertions can
@@ -47,7 +47,7 @@ const testUser: Types.User = {
 const testSession: Types.Session = {
   id: RAW_TOKEN,
   userId: USER_ID,
-  expiresAt: DateTime.toDateUtc(DateTime.makeUnsafe(now.getTime() + 60 * 60 * 1000)),
+  expiresAt: DateTime.makeUnsafe(DateTime.toEpochMillis(now) + 60 * 60 * 1000),
   createdAt: now,
   lastActivityAt: now,
   attributes: { authenticationMethods: ["passkey"] },
@@ -215,7 +215,9 @@ describe("HttpMiddleware.layer – conduit_session handler", () => {
     );
 
     expect(Exit.isSuccess(exit)).toBe(true);
-    expect(proofCell.value).toEqual(Option.some({ at: now.getTime(), methods: ["passkey"] }));
+    expect(proofCell.value).toEqual(
+      Option.some({ at: DateTime.toEpochMillis(now), methods: ["passkey"] }),
+    );
   });
 
   it("the provided principal drives an end-to-end Authorizer.check", async () => {
@@ -340,7 +342,9 @@ describe("HttpMiddleware.layer – bearer handler", () => {
     );
 
     expect(Exit.isSuccess(exit)).toBe(true);
-    expect(proofCell.value).toEqual(Option.some({ at: now.getTime(), methods: ["passkey"] }));
+    expect(proofCell.value).toEqual(
+      Option.some({ at: DateTime.toEpochMillis(now), methods: ["passkey"] }),
+    );
   });
 
   it("invalid Bearer token → Unauthorized failure", async () => {

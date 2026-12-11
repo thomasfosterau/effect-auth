@@ -39,7 +39,7 @@ const identifierFor = (value: string): Auth.UserStore.NewUserIdentifier => ({
   type: "email",
   value,
   verified: true,
-  verifiedAt: DateTime.toDateUtc(DateTime.makeUnsafe("2026-10-15T00:00:00.000Z")),
+  verifiedAt: DateTime.makeUnsafe("2026-10-15T00:00:00.000Z"),
 });
 
 describe("effect-auth/sql: createUser ignores the identifier", () => {

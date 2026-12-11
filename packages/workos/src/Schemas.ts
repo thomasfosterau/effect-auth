@@ -10,14 +10,14 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 /**
- * A WorkOS timestamp (ISO 8601, or epoch milliseconds) as a `Date`; one that
+ * A WorkOS timestamp (ISO 8601, or epoch milliseconds) as an instant; one that
  * does not parse reads as the epoch rather than failing a whole answer.
  *
  * @since 0.1.0
  * @category utils
  */
-export const instant = (value: string | number): Date =>
-  DateTime.toDateUtc(Option.getOrElse(DateTime.make(value), () => DateTime.makeUnsafe(0)));
+export const instant = (value: string | number): DateTime.Utc =>
+  Option.getOrElse(DateTime.make(value), () => DateTime.makeUnsafe(0));
 
 const Nullable = <S extends Schema.Top>(schema: S) => Schema.optional(Schema.NullOr(schema));
 

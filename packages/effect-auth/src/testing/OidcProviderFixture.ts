@@ -31,8 +31,8 @@ export const REDIRECT_URI = "https://rp.test/cb";
 export const user: Types.User = {
   id: "u1",
   name: "Ada",
-  createdAt: DateTime.toDateUtc(DateTime.makeUnsafe(0)),
-  updatedAt: DateTime.toDateUtc(DateTime.makeUnsafe(0)),
+  createdAt: DateTime.makeUnsafe(0),
+  updatedAt: DateTime.makeUnsafe(0),
   attributes: {},
 };
 

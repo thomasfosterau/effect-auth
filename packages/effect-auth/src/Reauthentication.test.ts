@@ -16,7 +16,7 @@ const decodeTagged = Schema.decodeUnknownSync(Schema.Struct({ _tag: Schema.Strin
 const tagOf = (exit: Exit.Exit<unknown, unknown>): Option.Option<string> =>
   Option.map(Exit.findErrorOption(exit), (error) => decodeTagged(error)._tag);
 
-const dateAt = (ms: number): Date => DateTime.toDateUtc(DateTime.makeUnsafe(ms));
+const dateAt = (ms: number): DateTime.Utc => DateTime.makeUnsafe(ms);
 
 const sessionAt = (createdAt: number, attributes: Session["attributes"] = {}): Session => ({
   id: "digest",

@@ -64,7 +64,7 @@ const signUpAda = (verified = true) =>
       const identifiers = yield* IdentifierStore;
       const [identifier] = yield* identifiers.listByUser(user.id);
       assert(identifier !== undefined, "sign-up claims the address");
-      yield* identifiers.setVerified(identifier.id, yield* DateTime.nowAsDate);
+      yield* identifiers.setVerified(identifier.id, yield* DateTime.now);
     }
     return user.id;
   });

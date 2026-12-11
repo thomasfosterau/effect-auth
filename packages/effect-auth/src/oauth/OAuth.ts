@@ -1635,7 +1635,7 @@ export const make = (
             type: "email",
             value: email,
             verified: emailVerified,
-            ...definedKeys({ verifiedAt: emailVerified ? yield* DateTime.nowAsDate : undefined }),
+            ...definedKeys({ verifiedAt: emailVerified ? yield* DateTime.now : undefined }),
           },
           (identifier) =>
             userStore.createUser({

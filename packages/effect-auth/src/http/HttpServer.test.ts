@@ -281,7 +281,7 @@ const makeFixture = (
     readonly image?: string;
     readonly attributes?: Types.Attributes;
   }): Types.User => {
-    const now = DateTime.toDateUtc(DateTime.nowUnsafe());
+    const now = DateTime.nowUnsafe();
     const user: Types.User = {
       id: `user-${++userSeq}`,
       ...(input.name !== undefined && { name: input.name }),
@@ -351,7 +351,7 @@ const makeFixture = (
           type: "email",
           value: email,
           verified: false,
-          now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+          now: DateTime.nowUnsafe(),
         });
         MutableHashMap.set(identifierRecords, identifier.id, identifier);
       },
@@ -651,7 +651,7 @@ const makeFixture = (
       type: "username",
       value: username,
       verified: true,
-      now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      now: DateTime.nowUnsafe(),
     });
     MutableHashMap.set(identifierRecords, identifier.id, identifier);
   };
@@ -663,7 +663,7 @@ const makeFixture = (
       type: "email",
       value: email,
       verified: false,
-      now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      now: DateTime.nowUnsafe(),
     });
     MutableHashMap.set(identifierRecords, identifier.id, identifier);
   };
@@ -682,7 +682,7 @@ const makeFixture = (
       type: "phone",
       value: phoneNumber,
       verified: true,
-      now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      now: DateTime.nowUnsafe(),
     });
     MutableHashMap.set(identifierRecords, identifier.id, identifier);
   };
@@ -1422,8 +1422,8 @@ describe("sign-up for an address held unverified over HTTP", () => {
     id: "user-holder",
     name: "Holder Name",
     image: "https://example.com/holder.png",
-    createdAt: DateTime.toDateUtc(DateTime.makeUnsafe("2020-01-01T00:00:00Z")),
-    updatedAt: DateTime.toDateUtc(DateTime.makeUnsafe("2021-01-01T00:00:00Z")),
+    createdAt: DateTime.makeUnsafe("2020-01-01T00:00:00Z"),
+    updatedAt: DateTime.makeUnsafe("2021-01-01T00:00:00Z"),
     attributes: { plan: "enterprise", secret: "holder-only" },
   };
 
@@ -1462,8 +1462,8 @@ describe("sign-up for an address held unverified over HTTP", () => {
           holder.image,
           "enterprise",
           "holder-only",
-          String(holder.createdAt.getTime()),
-          String(holder.updatedAt.getTime()),
+          String(DateTime.toEpochMillis(holder.createdAt)),
+          String(DateTime.toEpochMillis(holder.updatedAt)),
         ],
         (value) => {
           expect(text).not.toContain(value);
@@ -3103,9 +3103,7 @@ const oauthError = async (res: Response) => {
 const ageSessions = (fixture: Fixture) =>
   fixture.editSessions((session) => ({
     ...session,
-    createdAt: DateTime.toDateUtc(
-      DateTime.subtract(DateTime.fromDateUnsafe(session.createdAt), { minutes: 10 }),
-    ),
+    createdAt: DateTime.subtract(session.createdAt, { minutes: 10 }),
   }));
 const reauthenticate = (proof: Schema.Json, headers: Record<string, string>) =>
   writeRequest(
@@ -3317,9 +3315,7 @@ describe("HTTP device authorization (RFC 8628)", () => {
     // Past the default `reauthenticationMaxAge` (5 minutes).
     fixture.editSessions((session) => ({
       ...session,
-      createdAt: DateTime.toDateUtc(
-        DateTime.subtract(DateTime.fromDateUnsafe(session.createdAt), { minutes: 10 }),
-      ),
+      createdAt: DateTime.subtract(session.createdAt, { minutes: 10 }),
     }));
     const setPassword = (headers: Record<string, string>) =>
       handler(authRequest("change-password", { newPassword: "brand-new-password-1" }, headers));

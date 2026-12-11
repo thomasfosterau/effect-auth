@@ -22,6 +22,7 @@
  * import { SessionStore } from "@thomasfosterau/effect-auth/SessionStore"
  * import { UserStore } from "@thomasfosterau/effect-auth/UserStore"
  * import { type Session, type User } from "@thomasfosterau/effect-auth/Types"
+ * import * as DateTime from "effect/DateTime"
  *
  * // A route-level gate: AuthMiddleware answers "who is calling", this answers
  * // "may they do this". The name gives this guard its own type. The resource
@@ -119,7 +120,7 @@
  *
  * const signIn = (userId: string) =>
  *   Effect.gen(function* () {
- *     const now = new Date()
+ *     const now = DateTime.nowUnsafe()
  *     users.set(userId, { id: userId, name: userId, createdAt: now, updatedAt: now, attributes: {} })
  *     const sessionService = yield* SessionService
  *     return (yield* sessionService.createSession(userId)).token

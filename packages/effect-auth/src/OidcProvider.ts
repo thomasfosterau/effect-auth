@@ -1390,7 +1390,7 @@ export const make = (
           ...(scopes.includes("profile") && {
             ...(user.name !== undefined && { name: user.name }),
             ...(user.image !== undefined && { picture: user.image }),
-            updated_at: Math.floor(user.updatedAt.getTime() / 1000),
+            updated_at: Math.floor(DateTime.toEpochMillis(user.updatedAt) / 1000),
           }),
           ...(Option.isSome(email) && {
             email: email.value.value,

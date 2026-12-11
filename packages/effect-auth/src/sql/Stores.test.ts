@@ -276,7 +276,7 @@ const makeUser = (email: string) =>
         userId: user.id,
         type: "email",
         value: email,
-        now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+        now: DateTime.nowUnsafe(),
       }),
     );
     return user;
@@ -324,7 +324,7 @@ const magicLink = (token: string, email: string): Auth.MagicLink.MagicLinkToken 
   expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 300_000 }),
 });
 
-const at = (ms: number) => DateTime.toDateUtc(DateTime.makeUnsafe(ms));
+const at = (ms: number) => DateTime.makeUnsafe(ms);
 
 const lockoutOptions = (now: number) => ({ maxAttempts: 2, lockoutDurationMs: 60_000, now });
 
@@ -336,7 +336,7 @@ const userEmail = (userId: string, value: string, verified = false) =>
     type: "email",
     value,
     verified,
-    now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+    now: DateTime.nowUnsafe(),
   });
 
 /** The tag of the error `effect` fails with. */
@@ -405,15 +405,15 @@ const storeContract = (engine: StoreEngine): void => {
       expect(schemaStatements.length).toBeGreaterThan(0);
     });
 
-    it("SessionStore roundtrips sessions with Date/attribute codecs", async () => {
+    it("SessionStore roundtrips sessions with instant and attribute codecs", async () => {
       const result = await run(
         Effect.gen(function* () {
           const store = yield* Auth.SessionStore.SessionStore;
-          const now = yield* DateTime.nowAsDate;
+          const now = yield* DateTime.now;
           const session: Auth.Types.Session = {
             id: "sess-1",
             userId: "user-1",
-            expiresAt: DateTime.toDateUtc(DateTime.makeUnsafe(now.getTime() + 60_000)),
+            expiresAt: DateTime.makeUnsafe(DateTime.toEpochMillis(now) + 60_000),
             createdAt: now,
             lastActivityAt: now,
             attributes: { device: "laptop" },
@@ -426,7 +426,7 @@ const storeContract = (engine: StoreEngine): void => {
           const loaded = foundLoaded.value;
           const updated = yield* store.update({
             ...loaded,
-            lastActivityAt: DateTime.toDateUtc(DateTime.makeUnsafe(now.getTime() + 1000)),
+            lastActivityAt: DateTime.makeUnsafe(DateTime.toEpochMillis(now) + 1000),
             attributes: { device: "phone" },
           });
           const listed = yield* store.listByUserId("user-1");
@@ -438,7 +438,7 @@ const storeContract = (engine: StoreEngine): void => {
         }),
       );
       expect(result.loaded.attributes).toEqual({ device: "laptop" });
-      expect(result.loaded.expiresAt).toBeInstanceOf(Date);
+      expect(result.loaded.expiresAt).toSatisfy(DateTime.isDateTime);
       expect(result.updated.attributes).toEqual({ device: "phone" });
       expect(
         Arr.sort(
@@ -475,7 +475,7 @@ const storeContract = (engine: StoreEngine): void => {
       expect(Option.isNone(result.missingEmail)).toBe(true);
       expect(result.hash).toEqual(Option.some("hash-1"));
       expect(Option.isNone(result.cleared)).toBe(true);
-      expect(Option.getOrUndefined(result.loaded)?.createdAt).toBeInstanceOf(Date);
+      expect(Option.getOrUndefined(result.loaded)?.createdAt).toSatisfy(DateTime.isDateTime);
       expect(Option.isNone(result.missing)).toBe(true);
     });
 
@@ -488,7 +488,7 @@ const storeContract = (engine: StoreEngine): void => {
             ...created,
             name: "Renamed",
             image: "https://example.com/x.png",
-            updatedAt: yield* DateTime.nowAsDate,
+            updatedAt: yield* DateTime.now,
           });
           const loaded = yield* store.get(created.id);
           yield* store.delete(created.id);
@@ -1811,22 +1811,28 @@ const storeContract = (engine: StoreEngine): void => {
           const session: Auth.Types.Session = {
             id: "bigint-test",
             userId: "user-bigint",
-            expiresAt: DateTime.toDateUtc(DateTime.makeUnsafe(FAR_FUTURE_MS)),
-            createdAt: DateTime.toDateUtc(DateTime.makeUnsafe(FAR_FUTURE_MS - 1000)),
-            lastActivityAt: DateTime.toDateUtc(DateTime.makeUnsafe(FAR_FUTURE_MS - 500)),
+            expiresAt: DateTime.makeUnsafe(FAR_FUTURE_MS),
+            createdAt: DateTime.makeUnsafe(FAR_FUTURE_MS - 1000),
+            lastActivityAt: DateTime.makeUnsafe(FAR_FUTURE_MS - 500),
             attributes: {},
           };
           yield* sessionStore.create(session);
           return yield* sessionStore.get("bigint-test");
         }),
       );
-      expect(Option.getOrUndefined(result)?.expiresAt.getTime()).toBe(FAR_FUTURE_MS);
-      expect(Option.getOrUndefined(result)?.createdAt.getTime()).toBe(FAR_FUTURE_MS - 1000);
-      expect(Option.getOrUndefined(result)?.lastActivityAt.getTime()).toBe(FAR_FUTURE_MS - 500);
+      expect(Option.map(result, (s) => DateTime.toEpochMillis(s.expiresAt))).toEqual(
+        Option.some(FAR_FUTURE_MS),
+      );
+      expect(Option.map(result, (s) => DateTime.toEpochMillis(s.createdAt))).toEqual(
+        Option.some(FAR_FUTURE_MS - 1000),
+      );
+      expect(Option.map(result, (s) => DateTime.toEpochMillis(s.lastActivityAt))).toEqual(
+        Option.some(FAR_FUTURE_MS - 500),
+      );
     });
 
     it("IdentifierStore roundtrips create/getByValue/listByUser/setVerified/delete/deleteByUser", async () => {
-      const now = DateTime.toDateUtc(DateTime.makeUnsafe("2026-07-04T00:00:00.000Z"));
+      const now = DateTime.makeUnsafe("2026-07-04T00:00:00.000Z");
       const emailId: Auth.Identifier.Identifier = {
         id: "ident-email",
         userId: "user-ident",
@@ -1842,7 +1848,7 @@ const storeContract = (engine: StoreEngine): void => {
         value: "alice",
         verified: true,
         verifiedAt: now,
-        createdAt: DateTime.toDateUtc(DateTime.makeUnsafe(now.getTime() + 1000)),
+        createdAt: DateTime.makeUnsafe(DateTime.toEpochMillis(now) + 1000),
       };
       const result = await run(
         Effect.gen(function* () {
@@ -1853,7 +1859,7 @@ const storeContract = (engine: StoreEngine): void => {
           const missing = yield* store.getByValue("email", "nobody@example.com");
           const listed = yield* store.listByUser("user-ident");
           const emptyList = yield* store.listByUser("no-such-user");
-          const verifiedAt = DateTime.toDateUtc(DateTime.makeUnsafe("2026-07-04T12:00:00.000Z"));
+          const verifiedAt = DateTime.makeUnsafe("2026-07-04T12:00:00.000Z");
           const verified = yield* store.setVerified("ident-email", verifiedAt);
           const verifiedMissing = yield* store.setVerified("no-such-id", verifiedAt);
           const afterVerify = yield* store.getByValue("email", "alice@example.com");
@@ -1876,12 +1882,12 @@ const storeContract = (engine: StoreEngine): void => {
       );
       expect(Option.getOrUndefined(result.byEmail)?.id).toBe("ident-email");
       expect(Option.getOrUndefined(result.byEmail)?.verified).toBe(false);
-      expect(Option.getOrUndefined(result.byEmail)?.createdAt).toBeInstanceOf(Date);
+      expect(Option.getOrUndefined(result.byEmail)?.createdAt).toSatisfy(DateTime.isDateTime);
       expect(Option.isNone(result.missing)).toBe(true);
       expect(result.listed.map((i) => i.id)).toEqual(["ident-email", "ident-username"]);
       expect(result.emptyList).toEqual([]);
       expect(Option.getOrUndefined(result.verified)?.verified).toBe(true);
-      expect(Option.getOrUndefined(result.verified)?.verifiedAt).toBeInstanceOf(Date);
+      expect(Option.getOrUndefined(result.verified)?.verifiedAt).toSatisfy(DateTime.isDateTime);
       expect(Option.isNone(result.verifiedMissing)).toBe(true);
       expect(Option.getOrUndefined(result.afterVerify)?.verified).toBe(true);
       expect(Option.isNone(result.afterDelete)).toBe(true);
@@ -2357,14 +2363,14 @@ const storeContract = (engine: StoreEngine): void => {
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         yield* sql`INSERT INTO auth_users (id, name, image, password_hash, attributes, created_at, updated_at)
-          VALUES (${user.id}, ${user.name ?? null}, ${user.image ?? null}, ${null}, ${encodeAttributes(user.attributes)}, ${user.createdAt.getTime()}, ${user.updatedAt.getTime()})`;
+          VALUES (${user.id}, ${user.name ?? null}, ${user.image ?? null}, ${null}, ${encodeAttributes(user.attributes)}, ${DateTime.toEpochMillis(user.createdAt)}, ${DateTime.toEpochMillis(user.updatedAt)})`;
       });
     it("AccountActivityStore keeps the later sign-in and lists idle users by id, the never-signed-in by creation", async () => {
       const prefix = `activity-${engine.name}-`;
       const user = (suffix: string, createdAt: number): Auth.Types.User => ({
         id: `${prefix}${suffix}`,
-        createdAt: DateTime.toDateUtc(DateTime.makeUnsafe(createdAt)),
-        updatedAt: DateTime.toDateUtc(DateTime.makeUnsafe(createdAt)),
+        createdAt: DateTime.makeUnsafe(createdAt),
+        updatedAt: DateTime.makeUnsafe(createdAt),
         attributes: {},
       });
       const result = await run(
@@ -2375,33 +2381,38 @@ const storeContract = (engine: StoreEngine): void => {
             { concurrency: 1, discard: true },
           );
           const store = yield* Auth.AccountActivityStore.AccountActivityStore;
-          yield* store.recordSignIn(`${prefix}a`, DateTime.toDateUtc(DateTime.makeUnsafe(9_000)));
-          yield* store.recordSignIn(`${prefix}a`, DateTime.toDateUtc(DateTime.makeUnsafe(1_000)));
-          yield* store.recordSignIn(`${prefix}b`, DateTime.toDateUtc(DateTime.makeUnsafe(2_000)));
+          yield* store.recordSignIn(`${prefix}a`, DateTime.makeUnsafe(9_000));
+          yield* store.recordSignIn(`${prefix}a`, DateTime.makeUnsafe(1_000));
+          yield* store.recordSignIn(`${prefix}b`, DateTime.makeUnsafe(2_000));
           const last = yield* store.lastSignIn(`${prefix}a`);
           const mine = (accounts: ReadonlyArray<Auth.AccountActivityStore.IdleAccount>) =>
             accounts
               .filter((account) => account.userId.startsWith(prefix))
               .map((account) => [
                 account.userId.slice(prefix.length),
-                Option.map(account.lastSignInAt, (date) => date.getTime()),
+                Option.map(account.lastSignInAt, (date) => DateTime.toEpochMillis(date)),
               ]);
           const idle = mine(
             yield* store.listIdle({
-              before: DateTime.toDateUtc(DateTime.makeUnsafe(3_000)),
+              before: DateTime.makeUnsafe(3_000),
               limit: 1_000,
             }),
           );
           const afterB = mine(
             yield* store.listIdle({
-              before: DateTime.toDateUtc(DateTime.makeUnsafe(3_000)),
+              before: DateTime.makeUnsafe(3_000),
               after: `${prefix}b`,
               limit: 1_000,
             }),
           );
           yield* store.deleteByUserId(`${prefix}a`);
           const gone = yield* store.lastSignIn(`${prefix}a`);
-          return { last: Option.map(last, (date) => date.getTime()), idle, afterB, gone };
+          return {
+            last: Option.map(last, (date) => DateTime.toEpochMillis(date)),
+            idle,
+            afterB,
+            gone,
+          };
         }),
       );
       expect(result.last).toEqual(Option.some(9_000));
@@ -2459,7 +2470,7 @@ const email = (value: string) =>
     type: "email",
     value,
     verified: true,
-    now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+    now: DateTime.nowUnsafe(),
   });
 
 const replaceUnder = (trigger: string) =>

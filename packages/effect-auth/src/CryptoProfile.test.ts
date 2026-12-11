@@ -25,8 +25,8 @@ import * as Types from "./Types.ts";
 
 const user: Types.User = {
   id: "user-1",
-  createdAt: DateTime.toDateUtc(DateTime.makeUnsafe(0)),
-  updatedAt: DateTime.toDateUtc(DateTime.makeUnsafe(0)),
+  createdAt: DateTime.makeUnsafe(0),
+  updatedAt: DateTime.makeUnsafe(0),
   attributes: {},
 };
 

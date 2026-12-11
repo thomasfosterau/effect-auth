@@ -168,7 +168,7 @@ describe("single-table MySQL / statements", () => {
         type: "email",
         value: "ada@example.com",
         verified: true,
-        createdAt: DateTime.toDateUtc(DateTime.makeUnsafe("2026-01-01T00:00:00.000Z")),
+        createdAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
       }),
     );
   });
@@ -219,7 +219,7 @@ describe("single-table MySQL / statements", () => {
               userId: USER_ID,
               type: "phone",
               value: "+61400000000",
-              now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+              now: DateTime.nowUnsafe(),
             }),
           ),
         );
@@ -258,14 +258,14 @@ describe("single-table MySQL / replace", () => {
     type: "email",
     value: "ada@example.com",
     verified: true,
-    createdAt: DateTime.toDateUtc(DateTime.makeUnsafe("2026-01-01T00:00:00.000Z")),
+    createdAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
   };
   const to = Auth.Identifier.makeIdentifier({
     userId: USER_ID,
     type: "email",
     value: "ada-new@example.com",
     verified: true,
-    now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+    now: DateTime.nowUnsafe(),
   });
 
   it("rewrites the address with one UPDATE guarded on the old address, then reads the row", async () => {
@@ -326,7 +326,7 @@ describe("single-table MySQL / replace", () => {
 
   it("writes the replacement's verification time when the column is mapped", async () => {
     const proxy = makeProxy();
-    const verifiedAt = DateTime.toDateUtc(DateTime.makeUnsafe("2026-01-02T09:30:00.000Z"));
+    const verifiedAt = DateTime.makeUnsafe("2026-01-02T09:30:00.000Z");
 
     await runWith(
       proxy,
@@ -426,7 +426,7 @@ describe("single-table MySQL / mapped emailVerifiedAt", () => {
   it("writes the verification time to its own column on setVerified, and reads it back", async () => {
     const proxy = makeProxy();
     proxy.respondWith([wireVerifiedRow("2026-01-02 09:30:00.000")]);
-    const verifiedAt = DateTime.toDateUtc(DateTime.makeUnsafe("2026-01-02T09:30:00.000Z"));
+    const verifiedAt = DateTime.makeUnsafe("2026-01-02T09:30:00.000Z");
 
     const verified = await runWith(
       proxy,
@@ -479,10 +479,7 @@ describe("single-table MySQL / mapped emailVerifiedAt", () => {
       proxy,
       Effect.gen(function* () {
         const store = yield* Auth.Identifier.IdentifierStore;
-        return yield* store.setVerified(
-          USER_ID,
-          DateTime.toDateUtc(DateTime.makeUnsafe("2026-01-02T09:30:00.000Z")),
-        );
+        return yield* store.setVerified(USER_ID, DateTime.makeUnsafe("2026-01-02T09:30:00.000Z"));
       }),
     );
 

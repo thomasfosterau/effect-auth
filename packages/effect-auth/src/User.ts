@@ -22,7 +22,7 @@ import { PHISHING_RESISTANT_ONLY_ATTRIBUTE, ROLE_REVALIDATE_BY_ATTRIBUTE } from 
 export interface UserProfileUpdate {
   readonly name?: string;
   readonly image?: string;
-  readonly updatedAt: Date;
+  readonly updatedAt: DateTime.Utc;
 }
 
 /**
@@ -36,7 +36,7 @@ export interface UserProfileUpdate {
 export interface UserAttributesUpdate {
   readonly set?: Types.Attributes;
   readonly remove?: ReadonlyArray<string>;
-  readonly updatedAt: Date;
+  readonly updatedAt: DateTime.Utc;
 }
 
 /**
@@ -383,7 +383,7 @@ export const make = (
         return yield* userOrNotFound(userId)(
           store.updateAttributes(userId, {
             set: attributes,
-            updatedAt: yield* DateTime.nowAsDate,
+            updatedAt: yield* DateTime.now,
           }),
         );
       }),
@@ -395,7 +395,7 @@ export const make = (
         return yield* userOrNotFound(userId)(
           store.updateProfile(userId, {
             ...updates,
-            updatedAt: yield* DateTime.nowAsDate,
+            updatedAt: yield* DateTime.now,
           }),
         );
       }),

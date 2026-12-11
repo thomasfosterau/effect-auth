@@ -18,6 +18,7 @@
  * import { SessionStore } from "@thomasfosterau/effect-auth/SessionStore"
  * import { UserStore } from "@thomasfosterau/effect-auth/UserStore"
  * import { type Session, type User } from "@thomasfosterau/effect-auth/Types"
+ * import * as DateTime from "effect/DateTime"
  *
  * const ProfileSchema = Schema.Struct({ id: Schema.String })
  *
@@ -90,7 +91,7 @@
  *
  * // Sign a user in and serve the app in-process.
  * const program = Effect.gen(function* () {
- *   const now = new Date()
+ *   const now = DateTime.nowUnsafe()
  *   users.set("u-1", { id: "u-1", name: "Ada", createdAt: now, updatedAt: now, attributes: {} })
  *   const sessionService = yield* SessionService
  *   // The raw token is the session id; the store keeps only its hash.
@@ -435,6 +436,7 @@ type SchemeHandlerArgs<Scheme extends keyof AuthMiddleware["Service"]> = Paramet
  * import { SessionStore } from "@thomasfosterau/effect-auth/SessionStore"
  * import { UserStore } from "@thomasfosterau/effect-auth/UserStore"
  * import { type Session, type User } from "@thomasfosterau/effect-auth/Types"
+ * import * as DateTime from "effect/DateTime"
  *
  * // In-memory stores for the session service. A real app backs these with its database.
  * const sessions = new Map<string, Session>()
@@ -503,7 +505,7 @@ type SchemeHandlerArgs<Scheme extends keyof AuthMiddleware["Service"]> = Paramet
  * )
  *
  * const program = Effect.gen(function* () {
- *   const now = new Date()
+ *   const now = DateTime.nowUnsafe()
  *   users.set("u-1", { id: "u-1", name: "Ada", createdAt: now, updatedAt: now, attributes: {} })
  *   const sessionService = yield* SessionService
  *   return (yield* sessionService.createSession("u-1")).token
@@ -619,6 +621,7 @@ export const layer = (config?: CookieConfig): Layer.Layer<AuthMiddleware> => {
  * import { SessionStore } from "@thomasfosterau/effect-auth/SessionStore"
  * import { UserStore } from "@thomasfosterau/effect-auth/UserStore"
  * import { type Session, type User } from "@thomasfosterau/effect-auth/Types"
+ * import * as DateTime from "effect/DateTime"
  *
  * // In-memory stores for the session service. A real app backs these with its database.
  * const sessions = new Map<string, Session>()
@@ -687,7 +690,7 @@ export const layer = (config?: CookieConfig): Layer.Layer<AuthMiddleware> => {
  * )
  *
  * const program = Effect.gen(function* () {
- *   const now = new Date()
+ *   const now = DateTime.nowUnsafe()
  *   users.set("u-1", { id: "u-1", name: "Ada", createdAt: now, updatedAt: now, attributes: {} })
  *   const sessionService = yield* SessionService
  *   return (yield* sessionService.createSession("u-1")).token

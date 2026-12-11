@@ -376,7 +376,9 @@ export const getPhoneNumber = (
   Effect.map(identifierStore.listByUser(userId), (all) => {
     const phones = Arr.sort(
       all.filter((id) => id.type === "phone"),
-      Order.mapInput(Order.Number, (id: (typeof all)[number]) => id.createdAt.getTime()),
+      Order.mapInput(Order.Number, (id: (typeof all)[number]) =>
+        DateTime.toEpochMillis(id.createdAt),
+      ),
     );
     return Option.map(
       Option.orElse(
@@ -563,7 +565,7 @@ export const make = (
               type: "phone",
               value: phoneNumber,
               verified: true,
-              verifiedAt: yield* DateTime.nowAsDate,
+              verifiedAt: yield* DateTime.now,
             },
             (claimed) => userStore.createUser({ identifier: claimed }),
           ).pipe(
@@ -576,7 +578,7 @@ export const make = (
           user = owned.value.user;
           if (!owned.value.identifier.verified) {
             // The OTP proves ownership — promote the identifier to verified.
-            yield* identifiers.setVerified(owned.value.identifier.id, yield* DateTime.nowAsDate);
+            yield* identifiers.setVerified(owned.value.identifier.id, yield* DateTime.now);
           }
         }
 
@@ -611,7 +613,7 @@ export const make = (
           return yield* new PhoneOtpError({ message: "This phone number is already in use" });
         }
         if (Option.isNone(existing)) {
-          const verifiedAt = yield* DateTime.nowAsDate;
+          const verifiedAt = yield* DateTime.now;
           yield* Identifier.claimIdentifier(
             identifiers,
             Identifier.makeIdentifier({
@@ -630,7 +632,7 @@ export const make = (
             }),
           );
         } else if (!existing.value.verified) {
-          yield* identifiers.setVerified(existing.value.id, yield* DateTime.nowAsDate);
+          yield* identifiers.setVerified(existing.value.id, yield* DateTime.now);
         }
 
         const foundUser = yield* users.get(userId);

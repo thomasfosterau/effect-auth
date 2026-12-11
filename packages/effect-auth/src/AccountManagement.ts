@@ -527,7 +527,7 @@ const make = (
         // The identifier holding the confirmed address once this user has it.
         let confirmed: Identifier.Identifier;
         if (Option.isNone(clash)) {
-          const verifiedAt = yield* DateTime.nowAsDate;
+          const verifiedAt = yield* DateTime.now;
           const next = Identifier.makeIdentifier({
             userId: user.id,
             type: "email",
@@ -590,7 +590,7 @@ const make = (
         // A concurrent delete may remove the identifier first; then refuse and
         // keep the token, so the user can confirm again.
         if (!confirmed.verified) {
-          const verified = yield* identifiers.setVerified(confirmed.id, yield* DateTime.nowAsDate);
+          const verified = yield* identifiers.setVerified(confirmed.id, yield* DateTime.now);
           if (Option.isNone(verified)) {
             return yield* new AccountTokenError({
               message: "The account's email changed during the confirmation; try again",
@@ -616,7 +616,7 @@ const make = (
         // Only `updatedAt` moves: a whole-record write of the user read above
         // would undo a ban or role change that landed since.
         const updated = yield* userOrNotFound(user.id)(
-          users.updateProfile(user.id, { updatedAt: yield* DateTime.nowAsDate }),
+          users.updateProfile(user.id, { updatedAt: yield* DateTime.now }),
         );
 
         // Single-use.
@@ -724,6 +724,7 @@ const make = (
  * import { Effect, Layer, Option } from "effect"
  * import * as Auth from "@thomasfosterau/effect-auth"
  * import * as Testing from "@thomasfosterau/effect-auth/testing"
+ * import * as DateTime from "effect/DateTime"
  *
  * const ada = Testing.fixtureUser({ name: "Ada" })
  *
@@ -736,7 +737,7 @@ const make = (
  *       type: "email",
  *       value: "ada@example.com",
  *       verified: true,
- *       now: new Date(0),
+ *       now: DateTime.makeUnsafe(0),
  *     }),
  *   )
  *   const { key } = yield* (yield* Auth.ApiKey.ApiKeyService).create(ada.id)

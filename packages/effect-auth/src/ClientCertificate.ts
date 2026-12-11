@@ -341,7 +341,7 @@ export interface ClientCertificateIdentity {
   readonly uuids: ReadonlyArray<string>;
   /** The certificate's policies, dotted. */
   readonly policies: ReadonlyArray<string>;
-  readonly notAfter: Date;
+  readonly notAfter: DateTime.Utc;
 }
 
 // ---------------------------------------------------------------------------
@@ -693,7 +693,7 @@ export const make = (
             /^urn:uuid:/i.test(uri) ? Result.succeed(uri.slice(9).toLowerCase()) : Result.failVoid,
           ),
           policies: Option.getOrElse(leaf.extensions.policies, () => []),
-          notAfter: DateTime.toDateUtc(DateTime.makeUnsafe(leaf.notAfter)),
+          notAfter: DateTime.makeUnsafe(leaf.notAfter),
         } satisfies ClientCertificateIdentity;
       });
 
@@ -1022,7 +1022,7 @@ const makeSignIn = (config: ClientCertificateSignInConfig) =>
           userId,
           kind,
           value,
-          createdAt: DateTime.toDateUtc(yield* DateTime.now),
+          createdAt: yield* DateTime.now,
           ...(options?.name !== undefined && { name: options.name }),
         });
       }),

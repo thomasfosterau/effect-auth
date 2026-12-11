@@ -14,7 +14,7 @@ import {
 import { createUserWithIdentifier, type NewUserIdentifier } from "./UserStore.ts";
 import type { User } from "./Types.ts";
 
-const now = DateTime.toDateUtc(DateTime.makeUnsafe("2026-10-15T00:00:00.000Z"));
+const now = DateTime.makeUnsafe("2026-10-15T00:00:00.000Z");
 
 const makeUser = (id: string): User => ({ id, createdAt: now, updatedAt: now, attributes: {} });
 
@@ -126,7 +126,7 @@ describe("createUserWithIdentifier", () => {
 
   it("marks the held address verified when the flow asked for a verified one", async () => {
     const records = MutableHashMap.empty<string, Identifier>();
-    const verifiedAt = DateTime.toDateUtc(DateTime.makeUnsafe("2026-10-15T01:00:00.000Z"));
+    const verifiedAt = DateTime.makeUnsafe("2026-10-15T01:00:00.000Z");
     // A writer that stores the address but not its verification.
     const writer = rowWriter(records, "u-1", { verified: false });
 
@@ -151,7 +151,7 @@ describe("createUserWithIdentifier", () => {
       userId: "u-0",
       type: "email",
       value: email.value,
-      now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      now: DateTime.nowUnsafe(),
     });
     MutableHashMap.set(records, other.id, other);
     const writer = tableWriter("u-1");
@@ -170,7 +170,7 @@ describe("createUserWithIdentifier", () => {
       userId: "u-0",
       type: "email",
       value: email.value,
-      now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      now: DateTime.nowUnsafe(),
     });
     MutableHashMap.set(records, other.id, other);
     const writer = rowWriter(records, "u-1");

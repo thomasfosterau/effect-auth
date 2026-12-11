@@ -1,5 +1,6 @@
 import { sha256Hex } from "../testing/Sha256.ts";
 import { assert, describe, it, expect } from "vite-plus/test";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
@@ -111,8 +112,8 @@ describe("RemoteSession session reads", () => {
     expect(resolved.user.attributes.role).toBe("admin");
     // Epoch millis on the wire come back as real Dates, so the result drops
     // straight into SessionContext without hand-reviving anything.
-    expect(resolved.session.expiresAt).toBeInstanceOf(Date);
-    expect(resolved.session.expiresAt.getTime()).toBe(NOW + 3_600_000);
+    expect(resolved.session.expiresAt).toSatisfy(DateTime.isDateTime);
+    expect(DateTime.toEpochMillis(resolved.session.expiresAt)).toBe(NOW + 3_600_000);
 
     expect(calls).toHaveLength(1);
     const call = calls[0];

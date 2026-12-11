@@ -39,7 +39,7 @@ export interface NewUserIdentifier {
   readonly value: string;
   readonly verified: boolean;
   /** When the handle was verified; set only when {@link verified} is `true`. */
-  readonly verifiedAt?: Date;
+  readonly verifiedAt?: DateTime.Utc;
 }
 
 /**
@@ -135,7 +135,7 @@ export const createUserWithIdentifier = <E, R>(
     );
     // Only a fresh insert may treat the address it holds as its own.
     if (!created) return yield* takenError(identifier);
-    const now = yield* DateTime.nowAsDate;
+    const now = yield* DateTime.now;
     const claimed = yield* Identifier.claimIdentifier(
       store,
       Identifier.makeIdentifier({
@@ -160,7 +160,7 @@ export const createUserWithIdentifier = <E, R>(
             if (!identifier.verified || held.verified) return held;
             const verified = yield* store.setVerified(
               held.id,
-              identifier.verifiedAt ?? (yield* DateTime.nowAsDate),
+              identifier.verifiedAt ?? (yield* DateTime.now),
             );
             return Option.getOrElse(verified, () => held);
           }),

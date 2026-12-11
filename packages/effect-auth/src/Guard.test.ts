@@ -314,15 +314,15 @@ const libraryUser = (attributes: Types.User["attributes"]): Types.SessionWithUse
   session: {
     id: "s1",
     userId: "u1",
-    expiresAt: DateTime.toDateUtc(DateTime.makeUnsafe(0)),
-    createdAt: DateTime.toDateUtc(DateTime.makeUnsafe(0)),
-    lastActivityAt: DateTime.toDateUtc(DateTime.makeUnsafe(0)),
+    expiresAt: DateTime.makeUnsafe(0),
+    createdAt: DateTime.makeUnsafe(0),
+    lastActivityAt: DateTime.makeUnsafe(0),
     attributes: {},
   },
   user: {
     id: "u1",
-    createdAt: DateTime.toDateUtc(DateTime.makeUnsafe(0)),
-    updatedAt: DateTime.toDateUtc(DateTime.makeUnsafe(0)),
+    createdAt: DateTime.makeUnsafe(0),
+    updatedAt: DateTime.makeUnsafe(0),
     attributes,
   },
 });

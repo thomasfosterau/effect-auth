@@ -159,10 +159,10 @@ const promotedRejects = () =>
     identifiers: identifierSpec,
   });
 
-const at = (offsetMs: number): Date =>
-  DateTime.toDateUtc(
-    DateTime.add(DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"), { milliseconds: offsetMs }),
-  );
+const at = (offsetMs: number): DateTime.Utc =>
+  DateTime.add(DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"), { milliseconds: offsetMs });
+
+const date = (offsetMs: number): Date => DateTime.toDateUtc(at(offsetMs));
 const ids = {
   moderator: "3f1c0e8a-8b1a-4a5e-9c0e-0a1b2c3d4e5f",
   plain: "7a2d4b6c-1e3f-4058-9a7b-2c4d6e8f0a1b",
@@ -205,10 +205,10 @@ describe("promoted attributes", () => {
           name: "Mo",
           role: "moderator",
           plan: "pro",
-          createdAt: at(0),
-          updatedAt: at(0),
+          createdAt: date(0),
+          updatedAt: date(0),
         },
-        { id: ids.plain, name: "Pat", createdAt: at(0), updatedAt: at(0) },
+        { id: ids.plain, name: "Pat", createdAt: date(0), updatedAt: date(0) },
       ]);
       const stores = Layer.mergeAll(storesLayer(bagless), Requests.layer(bagless)).pipe(
         Layer.provide(databaseLayer(db)),
@@ -247,10 +247,16 @@ describe("promoted attributes", () => {
           id: ids.moderator,
           meta: { role: "admin", theme: "dark" },
           role: "moderator",
-          createdAt: at(0),
-          updatedAt: at(0),
+          createdAt: date(0),
+          updatedAt: date(0),
         },
-        { id: ids.plain, meta: { role: "admin" }, role: null, createdAt: at(0), updatedAt: at(0) },
+        {
+          id: ids.plain,
+          meta: { role: "admin" },
+          role: null,
+          createdAt: date(0),
+          updatedAt: date(0),
+        },
       ]);
       return Effect.runPromise(
         Effect.gen(function* () {

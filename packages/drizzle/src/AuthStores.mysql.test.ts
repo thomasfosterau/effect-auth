@@ -161,8 +161,8 @@ describe("MySQL / UserServiceStore", () => {
     const user: Auth.Types.User = {
       id: "user-1",
       name: "Ada",
-      createdAt: DateTime.toDateUtc(DateTime.makeUnsafe("2026-01-01T00:00:00.000Z")),
-      updatedAt: DateTime.toDateUtc(DateTime.makeUnsafe("2026-01-02T00:00:00.000Z")),
+      createdAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
+      updatedAt: DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
       attributes: { team: "core" },
     };
     const read = await Effect.runPromise(
@@ -316,7 +316,7 @@ describe("MySQL / UserServiceStore updateAttributes", () => {
         const store = yield* Auth.User.UserServiceStore;
         yield* store.updateAttributes("user-1", {
           set: { banned: true },
-          updatedAt: DateTime.toDateUtc(DateTime.makeUnsafe("2026-01-03T00:00:00.000Z")),
+          updatedAt: DateTime.makeUnsafe("2026-01-03T00:00:00.000Z"),
         });
       }).pipe(
         Effect.provide(UserServiceStore.layer(tables).pipe(Layer.provide(databaseLayer(proxy.db)))),
@@ -404,9 +404,9 @@ const inTransaction = (db: ReturnType<typeof recording>["db"]): typeof db =>
 const limitedSession = (id: string, createdAt: number): Auth.Types.Session => ({
   id,
   userId: "u-1",
-  expiresAt: DateTime.toDateUtc(DateTime.makeUnsafe(createdAt + 60_000)),
-  createdAt: DateTime.toDateUtc(DateTime.makeUnsafe(createdAt)),
-  lastActivityAt: DateTime.toDateUtc(DateTime.makeUnsafe(createdAt)),
+  expiresAt: DateTime.makeUnsafe(createdAt + 60_000),
+  createdAt: DateTime.makeUnsafe(createdAt),
+  lastActivityAt: DateTime.makeUnsafe(createdAt),
   attributes: {},
 });
 
@@ -432,7 +432,7 @@ describe("MySQL / SessionStore.createWithinLimit", () => {
           max: 1,
           policy: "evictOldest",
           counts: () => true,
-          now: DateTime.toDateUtc(DateTime.makeUnsafe(now)),
+          now: DateTime.makeUnsafe(now),
         });
       }).pipe(
         Effect.provide(
@@ -468,10 +468,7 @@ describe("MySQL / AccountActivityStore", () => {
   it("records a sign-in as one upsert that keeps the later instant", async () => {
     const proxy = recording([]);
     await withActivity(proxy.db, (store) =>
-      store.recordSignIn(
-        "u-1",
-        DateTime.toDateUtc(DateTime.makeUnsafe("2030-01-01T00:00:00.000Z")),
-      ),
+      store.recordSignIn("u-1", DateTime.makeUnsafe("2030-01-01T00:00:00.000Z")),
     );
     expect(proxy.sent.map((statement) => statement.sql)).toEqual([
       "insert into `effect_auth_account_activity` (`user_id`, `last_sign_in_at`) values (?, ?) on duplicate key update `last_sign_in_at` = case when `effect_auth_account_activity`.`last_sign_in_at` < ? then ? else `effect_auth_account_activity`.`last_sign_in_at` end",
@@ -489,7 +486,7 @@ describe("MySQL / AccountActivityStore", () => {
     const proxy = recording([["u-1", "2030-01-01 00:00:00.000"]]);
     await withActivity(proxy.db, (store) =>
       store.listIdle({
-        before: DateTime.toDateUtc(DateTime.makeUnsafe("2030-01-02T00:00:00.000Z")),
+        before: DateTime.makeUnsafe("2030-01-02T00:00:00.000Z"),
         limit: 10,
       }),
     );

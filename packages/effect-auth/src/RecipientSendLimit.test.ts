@@ -60,7 +60,7 @@ const memberEmail = "member@example.com";
 const memberPhone = "+15550000001";
 const unverifiedEmail = "unverified@example.com";
 
-const startDate = DateTime.toDateUtc(DateTime.makeUnsafe(START));
+const startDate = DateTime.makeUnsafe(START);
 
 const user = (id: string): User => ({
   id,

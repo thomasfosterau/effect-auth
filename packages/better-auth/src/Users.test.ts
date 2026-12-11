@@ -1,4 +1,5 @@
 import { assert, describe, expect, it } from "vite-plus/test";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -7,7 +8,7 @@ import * as Option from "effect/Option";
 import * as Auth from "@thomasfosterau/effect-auth";
 import * as Testing from "@thomasfosterau/effect-auth/testing";
 import { admin, phoneNumber, twoFactor } from "better-auth/plugins";
-import { at, fromNow, makeAuth, rowOf, run, runExit, signUp } from "./testing/Fixtures.ts";
+import { fromNow, makeAuth, rowOf, run, runExit, signUp } from "./testing/Fixtures.ts";
 import { BetterAuthInstance } from "./BetterAuth.ts";
 import { identifierId, rolesOf } from "./Convert.ts";
 import { userStoreLayer } from "./Users.ts";
@@ -39,8 +40,8 @@ describe("UserStore conformance", () => {
               image: user.image ?? null,
               email: `${user.id}@example.test`,
               emailVerified: false,
-              createdAt: user.createdAt,
-              updatedAt: user.updatedAt,
+              createdAt: DateTime.toDateUtc(user.createdAt),
+              updatedAt: DateTime.toDateUtc(user.updatedAt),
               ...user.attributes,
             },
           });
@@ -151,6 +152,51 @@ describe("UserService over BetterAuth", () => {
     expect(row["banExpires"]).toEqual(expires);
   });
 
+  it("writes a whole user through UserServiceStore.update: changed columns only, undeclared refused", async () => {
+    const { auth, db } = makeAuth();
+    const { user } = await signUp(auth);
+    const stores = Effect.service(Auth.User.UserServiceStore);
+    const updatedAt = DateTime.makeUnsafe("2026-12-01T00:00:00.000Z");
+    const current = await run(
+      auth,
+      Effect.flatMap(users, (s) => s.getUser(user.id)),
+    );
+    const unchanged = await run(
+      auth,
+      Effect.flatMap(stores, (s) => s.update({ ...current, updatedAt })),
+    );
+    expect(unchanged).toEqual(current);
+    const renamed = await run(
+      auth,
+      Effect.flatMap(stores, (s) =>
+        s.update({
+          ...current,
+          name: "Grace",
+          updatedAt,
+          attributes: { ...current.attributes, plan: "pro" },
+        }),
+      ),
+    );
+    expect(renamed).toMatchObject({ name: "Grace", updatedAt, attributes: { plan: "pro" } });
+    expect(rowOf(db, "user")["updatedAt"]).toEqual(DateTime.toDateUtc(updatedAt));
+    const undeclared = await runExit(
+      auth,
+      Effect.flatMap(stores, (s) =>
+        s.update({
+          ...current,
+          updatedAt,
+          attributes: { ...current.attributes, favourite: "blue" },
+        }),
+      ),
+    );
+    expect(failure(undeclared)).toBeInstanceOf(Auth.Errors.AuthError);
+    const missing = await runExit(
+      auth,
+      Effect.flatMap(stores, (s) => s.update({ ...current, id: "nobody", updatedAt })),
+    );
+    expect(failure(missing)).toBeInstanceOf(Auth.Errors.AuthError);
+  });
+
   it("deletes the user, its sessions and its accounts", async () => {
     const { auth, db } = makeAuth();
     const a = await signUp(auth);
@@ -213,7 +259,9 @@ describe("IdentifierStore over BetterAuth", () => {
     });
     const verified = await run(
       auth,
-      Effect.flatMap(identifiers, (s) => s.setVerified(identifierId(user.id, "phone"), fromNow(0))),
+      Effect.flatMap(identifiers, (s) =>
+        s.setVerified(identifierId(user.id, "phone"), DateTime.nowUnsafe()),
+      ),
     );
     expect(Option.getOrUndefined(verified)?.verified).toBe(true);
     // Without the username() plugin there is no column to look a username up by.
@@ -229,13 +277,15 @@ describe("IdentifierStore over BetterAuth", () => {
     const { user } = await signUp(auth);
     const verified = await run(
       auth,
-      Effect.flatMap(identifiers, (s) => s.setVerified(identifierId(user.id, "email"), fromNow(0))),
+      Effect.flatMap(identifiers, (s) =>
+        s.setVerified(identifierId(user.id, "email"), DateTime.nowUnsafe()),
+      ),
     );
     expect(Option.getOrUndefined(verified)?.verified).toBe(true);
     expect(db["user"]?.[0]?.["emailVerified"]).toBe(true);
     const unknown = await run(
       auth,
-      Effect.flatMap(identifiers, (s) => s.setVerified("not-derived", fromNow(0))),
+      Effect.flatMap(identifiers, (s) => s.setVerified("not-derived", DateTime.nowUnsafe())),
     );
     expect(Option.isNone(unknown)).toBe(true);
   });
@@ -273,8 +323,8 @@ describe("IdentifierStore over BetterAuth", () => {
 
 const user = (role: Auth.Types.Json): Auth.Types.User => ({
   id: "u",
-  createdAt: at(0),
-  updatedAt: at(0),
+  createdAt: DateTime.makeUnsafe(0),
+  updatedAt: DateTime.makeUnsafe(0),
   attributes: { role },
 });
 

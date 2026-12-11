@@ -156,13 +156,13 @@ class Mismatch extends Schema.TaggedError<Mismatch, { readonly brand: unique sym
 ) {}
 
 /**
- * A value with `Date`s as their instants, undefined properties dropped and
+ * A value with instants as epoch milliseconds, undefined properties dropped and
  * keys sorted, so two records compare by content alone. An `Option` reads as
  * its value, `None` as `null`, so a case states a miss as `null`.
  */
 const canonical = (value: unknown): unknown => {
   if (Option.isOption(value)) return Option.match(value, { onNone: () => null, onSome: canonical });
-  if (value instanceof Date) return { $date: value.getTime() };
+  if (DateTime.isDateTime(value)) return { $date: DateTime.toEpochMillis(value) };
   if (Array.isArray(value)) return value.map(canonical);
   if (P.isObject(value)) {
     return R.fromEntries(
@@ -220,20 +220,14 @@ const uuid = (): string => globalThis.crypto.randomUUID();
 const digest = (): string => `${uuid()}${uuid()}`.replaceAll("-", "");
 
 /** A millisecond-precision instant, `offset` ms from a fixed base. */
-const at = (offset = 0): Date =>
-  DateTime.toDateUtc(
-    DateTime.makeUnsafe(
-      DateTime.toEpochMillis(DateTime.makeUnsafe("2026-01-01T00:00:00.000Z")) + offset,
-    ),
-  );
-
-const instant = (offset = 0): DateTime.Utc => DateTime.fromDateUnsafe(at(offset));
+const instant = (offset = 0): DateTime.Utc =>
+  DateTime.add(DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"), { milliseconds: offset });
 
 const makeUser = (id: string): Types.User => ({
   id,
   name: "Conformance User",
-  createdAt: at(),
-  updatedAt: at(),
+  createdAt: instant(),
+  updatedAt: instant(),
   attributes: { conformance: true },
 });
 
@@ -282,9 +276,9 @@ const suite = <E, R, S>(
 const makeSession = (userId: string, offset = 0): Types.Session => ({
   id: digest(),
   userId,
-  expiresAt: at(offset + 24 * 60 * 60 * 1000),
-  createdAt: at(offset),
-  lastActivityAt: at(offset),
+  expiresAt: instant(offset + 24 * 60 * 60 * 1000),
+  createdAt: instant(offset),
+  lastActivityAt: instant(offset),
   attributes: { device: "laptop", nested: { trusted: true, scopes: ["a", "b"] } },
 });
 
@@ -306,7 +300,7 @@ const sessionIds = (sessions: ReadonlyArray<Types.Session>): ReadonlyArray<strin
   );
 
 /**
- * The `SessionStore` contract: sessions round-trip with their `Date`s and
+ * The `SessionStore` contract: sessions round-trip with their instants and
  * attributes, a miss is `None`, deletes of unknown ids are no-ops, and the
  * per-user operations touch that user's sessions only.
  *
@@ -345,8 +339,8 @@ export const sessionStoreConformance = <E = never, R = never>(
           yield* store.create(session);
           const changed: Types.Session = {
             ...session,
-            expiresAt: at(48 * 60 * 60 * 1000),
-            lastActivityAt: at(60 * 1000),
+            expiresAt: instant(48 * 60 * 60 * 1000),
+            lastActivityAt: instant(60 * 1000),
             attributes: { device: "phone" },
           };
           yield* expectEqual("update", yield* store.update(changed), changed);
@@ -383,7 +377,10 @@ export const sessionStoreConformance = <E = never, R = never>(
           // Another writer changes the attributes after the refresh read the session.
           const changed: Types.Session = { ...session, attributes: { organization: "acme" } };
           yield* store.update(changed);
-          const touch = { lastActivityAt: at(60 * 1000), expiresAt: at(48 * 60 * 60 * 1000) };
+          const touch = {
+            lastActivityAt: instant(60 * 1000),
+            expiresAt: instant(48 * 60 * 60 * 1000),
+          };
           const touched: Types.Session = { ...changed, ...touch };
           yield* expectEqual("touch", yield* store.touch(session.id, touch), touched);
           yield* expectEqual("get after touch", yield* store.get(session.id), touched);
@@ -397,7 +394,10 @@ export const sessionStoreConformance = <E = never, R = never>(
           const session = makeSession(yield* newUser());
           yield* store.create(session);
           yield* store.delete(session.id);
-          const touch = { lastActivityAt: at(60 * 1000), expiresAt: at(48 * 60 * 60 * 1000) };
+          const touch = {
+            lastActivityAt: instant(60 * 1000),
+            expiresAt: instant(48 * 60 * 60 * 1000),
+          };
           yield* expectEqual(
             "touch of a deleted session",
             yield* store.touch(session.id, touch),
@@ -415,8 +415,8 @@ export const sessionStoreConformance = <E = never, R = never>(
           const session = makeSession(yield* newUser());
           yield* store.create(session);
           const late = {
-            lastActivityAt: at(24 * 60 * 60 * 1000 + 1),
-            expiresAt: at(48 * 60 * 60 * 1000),
+            lastActivityAt: instant(24 * 60 * 60 * 1000 + 1),
+            expiresAt: instant(48 * 60 * 60 * 1000),
           };
           yield* expectEqual("touch", yield* store.touch(session.id, late), null);
           yield* expectEqual("get after touch", yield* store.get(session.id), session);
@@ -431,7 +431,7 @@ export const sessionStoreConformance = <E = never, R = never>(
             const oldest = makeSession(userId);
             const middle = makeSession(userId, 1);
             const exempt = { ...makeSession(userId, -1), attributes: { exempt: true } };
-            const expired = { ...makeSession(userId, -2), expiresAt: at(-1) };
+            const expired = { ...makeSession(userId, -2), expiresAt: instant(-1) };
             yield* Effect.forEach([oldest, middle, exempt, expired], store.create, {
               concurrency: 1,
               discard: true,
@@ -440,7 +440,7 @@ export const sessionStoreConformance = <E = never, R = never>(
               max: 2,
               policy: "evictOldest",
               counts: (session) => session.attributes["exempt"] !== true,
-              now: at(2),
+              now: instant(2),
             };
             const next = makeSession(userId, 2);
             const evicted = yield* createWithinLimit(next, limit);
@@ -477,7 +477,7 @@ export const sessionStoreConformance = <E = never, R = never>(
               max: 3,
               policy: "refuse",
               counts: () => true,
-              now: at(),
+              now: instant(),
             };
             const outcomes = yield* Effect.all(
               Arr.makeBy(8, (index) => createWithinLimit(makeSession(userId, index), limit)),
@@ -569,7 +569,7 @@ export interface UserStoreConformanceOptions<E = never, R = never> {
 
 /**
  * The `UserStore` contract: a seeded user reads back with its fields,
- * `Date`s and attributes, and a miss is `None`.
+ * instants and attributes, and a miss is `None`.
  *
  * @since 0.1.0
  * @category suites
@@ -587,8 +587,8 @@ export const userStoreConformance = <E = never, R = never>(
             id: uuid(),
             name: "Ada",
             image: "https://example.test/ada.png",
-            createdAt: at(),
-            updatedAt: at(1000),
+            createdAt: instant(),
+            updatedAt: instant(1000),
             attributes: { role: "admin", nested: { flags: ["a"] } },
           };
           yield* options.seedUser(user);
@@ -600,7 +600,12 @@ export const userStoreConformance = <E = never, R = never>(
       run: () =>
         Effect.gen(function* () {
           const store = yield* UserStore;
-          const user: Types.User = { id: uuid(), createdAt: at(), updatedAt: at(), attributes: {} };
+          const user: Types.User = {
+            id: uuid(),
+            createdAt: instant(),
+            updatedAt: instant(),
+            attributes: {},
+          };
           yield* options.seedUser(user);
           yield* expectEqual("get", yield* store.get(user.id), user);
         }),
@@ -638,8 +643,8 @@ export const userServiceStoreConformance = <E = never, R = never>(
         id: uuid(),
         name: "Ada",
         image: "https://example.test/ada.png",
-        createdAt: at(),
-        updatedAt: at(),
+        createdAt: instant(),
+        updatedAt: instant(),
         attributes,
       };
       yield* options.seedUser(user);
@@ -653,15 +658,18 @@ export const userServiceStoreConformance = <E = never, R = never>(
           const store = yield* UserServiceStore;
           const user = yield* seeded({ role: "member" });
           // Another writer changes the bag after this caller's read.
-          yield* store.updateAttributes(user.id, { set: { banned: true }, updatedAt: at(500) });
+          yield* store.updateAttributes(user.id, {
+            set: { banned: true },
+            updatedAt: instant(500),
+          });
           const answered = yield* store.updateProfile(user.id, {
             name: "Ada Lovelace",
-            updatedAt: at(1000),
+            updatedAt: instant(1000),
           });
           const expected: Types.User = {
             ...user,
             name: "Ada Lovelace",
-            updatedAt: at(1000),
+            updatedAt: instant(1000),
             attributes: { role: "member", banned: true },
           };
           yield* expectEqual("updateProfile", answered, Option.some(expected));
@@ -677,11 +685,11 @@ export const userServiceStoreConformance = <E = never, R = never>(
           const answered = yield* store.updateAttributes(user.id, {
             remove: ["banned", "banReason", "absent"],
             set: { banned: false, role: "admin" },
-            updatedAt: at(1000),
+            updatedAt: instant(1000),
           });
           const expected: Types.User = {
             ...user,
-            updatedAt: at(1000),
+            updatedAt: instant(1000),
             attributes: { role: "admin", banned: false, kept: 1 },
           };
           yield* expectEqual("updateAttributes", answered, Option.some(expected));
@@ -697,7 +705,8 @@ export const userServiceStoreConformance = <E = never, R = never>(
           const keys = Arr.makeBy(8, (i) => `key${i}`);
           yield* Effect.forEach(
             keys,
-            (key, i) => store.updateAttributes(user.id, { set: { [key]: i }, updatedAt: at(i) }),
+            (key, i) =>
+              store.updateAttributes(user.id, { set: { [key]: i }, updatedAt: instant(i) }),
             { concurrency: "unbounded", discard: true },
           );
           const stored = yield* store.get(user.id);
@@ -716,12 +725,12 @@ export const userServiceStoreConformance = <E = never, R = never>(
           const id = uuid();
           yield* expectEqual(
             "updateProfile",
-            yield* store.updateProfile(id, { name: "Nobody", updatedAt: at() }),
+            yield* store.updateProfile(id, { name: "Nobody", updatedAt: instant() }),
             null,
           );
           yield* expectEqual(
             "updateAttributes",
-            yield* store.updateAttributes(id, { set: { banned: true }, updatedAt: at() }),
+            yield* store.updateAttributes(id, { set: { banned: true }, updatedAt: instant() }),
             null,
           );
           yield* expectEqual("get", yield* store.get(id), null);
@@ -740,7 +749,7 @@ const email = (userId: string, verified = false): Identifier.Identifier =>
     type: "email",
     value: `${uuid()}@example.test`,
     verified,
-    now: at(),
+    now: instant(),
   });
 
 /**
@@ -886,7 +895,7 @@ export const identifierStoreConformance = <E = never, R = never>(
           const store = yield* Identifier.IdentifierStore;
           const claim = email(yield* newUser());
           const created = yield* store.create(claim);
-          const verified = yield* store.setVerified(created.id, at(1000));
+          const verified = yield* store.setVerified(created.id, instant(1000));
           yield* expectEqual(
             "setVerified",
             Option.map(verified, (i) => i.verified),
@@ -899,7 +908,7 @@ export const identifierStoreConformance = <E = never, R = never>(
           );
           yield* expectEqual(
             "setVerified of an unknown id",
-            yield* store.setVerified(uuid(), at()),
+            yield* store.setVerified(uuid(), instant()),
             null,
           );
         }),
@@ -1088,7 +1097,12 @@ export const identifierStoreConformance = <E = never, R = never>(
             "replace with another type",
             store.replace(
               from,
-              Identifier.makeIdentifier({ userId, type: "username", value: uuid(), now: at() }),
+              Identifier.makeIdentifier({
+                userId,
+                type: "username",
+                value: uuid(),
+                now: instant(),
+              }),
             ),
             "AuthError",
           );
@@ -2557,7 +2571,7 @@ const codeFields = () => ({
   expiresAt: instant(5 * 60 * 1000),
 });
 
-/** A failure budget counted at `at(offset)`. */
+/** A failure budget counted at `instant(offset)`. */
 const failuresAt = (count: number, offset: number): Types.OtpFailures => ({
   count,
   lastFailureAt: instant(offset),
@@ -3484,7 +3498,7 @@ export const clientCertificateStoreConformance = <E = never, R = never>(
       userId,
       kind: "fingerprint",
       value: digest(),
-      createdAt: at(),
+      createdAt: instant(),
     }),
     write: (store, record) => store.create(record),
     read: (store, record) => store.findByValue(record.kind, record.value),
@@ -4174,7 +4188,7 @@ const bucket: TokenBucketConfig = { capacity: 3, refillInterval: "1 minute" };
 /** Take one token from `key` at `offset` ms past the base instant, answering whether it was granted. */
 const takeAt = Effect.fn(function* (key: string, offset: number) {
   const store = yield* RateLimitStore;
-  const take = yield* store.takeToken(key, bucket, at(offset).getTime());
+  const take = yield* store.takeToken(key, bucket, DateTime.toEpochMillis(instant(offset)));
   return take.granted;
 });
 
@@ -4262,7 +4276,7 @@ const nextAuditSequence = Effect.map(
 
 const makeAuditRecord = (sequence: number, previousDigest: string): AuditRecord => ({
   sequence,
-  occurredAt: at(sequence).getTime(),
+  occurredAt: DateTime.toEpochMillis(instant(sequence)),
   event: "authn_login_success",
   level: "info",
   fields: { userId: uuid(), secondFactorPending: false },
@@ -4273,7 +4287,7 @@ const makeAuditRecord = (sequence: number, previousDigest: string): AuditRecord 
 const makeAuditCheckpoint = (sequence: number): AuditCheckpoint => ({
   sequence,
   digest: digest(),
-  signedAt: at().getTime(),
+  signedAt: DateTime.toEpochMillis(instant()),
   keyId: "conformance",
   signature: digest(),
 });
@@ -4657,7 +4671,7 @@ export interface AccountActivityStoreConformanceOptions<E = never, R = never> {
 /** Every idle account under `before`, paged `limit` at a time through `after`. */
 const allIdle = (
   store: typeof AccountActivityStore.Service,
-  before: Date,
+  before: DateTime.Utc,
   limit: number,
   after?: string,
 ): Effect.Effect<ReadonlyArray<ReadonlyArray<IdleAccount>>, Errors.AuthError> =>
@@ -4694,12 +4708,12 @@ export const accountActivityStoreConformance = <E = never, R = never>(
           const store = yield* AccountActivityStore;
           const userId = yield* newUser();
           yield* expectEqual("before any sign-in", yield* store.lastSignIn(userId), null);
-          yield* store.recordSignIn(userId, at(2000));
-          yield* expectEqual("first", yield* store.lastSignIn(userId), at(2000));
-          yield* store.recordSignIn(userId, at(1000));
-          yield* expectEqual("an earlier one", yield* store.lastSignIn(userId), at(2000));
-          yield* store.recordSignIn(userId, at(3000));
-          yield* expectEqual("a later one", yield* store.lastSignIn(userId), at(3000));
+          yield* store.recordSignIn(userId, instant(2000));
+          yield* expectEqual("first", yield* store.lastSignIn(userId), instant(2000));
+          yield* store.recordSignIn(userId, instant(1000));
+          yield* expectEqual("an earlier one", yield* store.lastSignIn(userId), instant(2000));
+          yield* store.recordSignIn(userId, instant(3000));
+          yield* expectEqual("a later one", yield* store.lastSignIn(userId), instant(3000));
         }),
     },
     {
@@ -4709,10 +4723,10 @@ export const accountActivityStoreConformance = <E = never, R = never>(
           const store = yield* AccountActivityStore;
           const userId = yield* newUser();
           yield* Effect.all(
-            Arr.makeBy(8, (index) => store.recordSignIn(userId, at(1000 * ((index * 5) % 8)))),
+            Arr.makeBy(8, (index) => store.recordSignIn(userId, instant(1000 * ((index * 5) % 8)))),
             { concurrency: "unbounded", discard: true },
           );
-          yield* expectEqual("kept", yield* store.lastSignIn(userId), at(7000));
+          yield* expectEqual("kept", yield* store.lastSignIn(userId), instant(7000));
         }),
     },
     {
@@ -4722,12 +4736,12 @@ export const accountActivityStoreConformance = <E = never, R = never>(
           const store = yield* AccountActivityStore;
           const gone = yield* newUser();
           const kept = yield* newUser();
-          yield* store.recordSignIn(gone, at(1000));
-          yield* store.recordSignIn(kept, at(1000));
+          yield* store.recordSignIn(gone, instant(1000));
+          yield* store.recordSignIn(kept, instant(1000));
           yield* store.deleteByUserId(gone);
           yield* store.deleteByUserId(uuid());
           yield* expectEqual("deleted", yield* store.lastSignIn(gone), null);
-          yield* expectEqual("kept", yield* store.lastSignIn(kept), at(1000));
+          yield* expectEqual("kept", yield* store.lastSignIn(kept), instant(1000));
         }),
     },
     {
@@ -4735,14 +4749,14 @@ export const accountActivityStoreConformance = <E = never, R = never>(
       run: (newUser) =>
         Effect.gen(function* () {
           const store = yield* AccountActivityStore;
-          // Users are created at `at()`.
+          // Users are created at `instant()`.
           const neverSignedIn = yield* newUser();
           const signedInEarly = yield* newUser();
           const signedInLate = yield* newUser();
-          yield* store.recordSignIn(signedInEarly, at(1000));
-          yield* store.recordSignIn(signedInLate, at(9000));
+          yield* store.recordSignIn(signedInEarly, instant(1000));
+          yield* store.recordSignIn(signedInLate, instant(9000));
           const mine = Arr.make(neverSignedIn, signedInEarly, signedInLate);
-          const pages = yield* allIdle(store, at(5000), 2);
+          const pages = yield* allIdle(store, instant(5000), 2);
           const listed = Arr.flatten(pages);
           const ids = listed.map((idle) => idle.userId);
           yield* expectThat(
@@ -4760,13 +4774,13 @@ export const accountActivityStoreConformance = <E = never, R = never>(
             Arr.sort(
               [
                 { userId: neverSignedIn, lastSignInAt: Option.none() },
-                { userId: signedInEarly, lastSignInAt: Option.some(at(1000)) },
+                { userId: signedInEarly, lastSignInAt: Option.some(instant(1000)) },
               ],
               Order.mapInput(Order.String, (idle: IdleAccount) => idle.userId),
             ),
           );
           const afterMine = yield* store.listIdle({
-            before: at(5000),
+            before: instant(5000),
             after: Arr.lastNonEmpty(Arr.sort(mine, Order.String)),
             limit: 10,
           });
@@ -4777,7 +4791,7 @@ export const accountActivityStoreConformance = <E = never, R = never>(
           );
           yield* expectEqual(
             "none before the users were created",
-            (yield* store.listIdle({ before: at(), limit: 1000 })).filter((idle) =>
+            (yield* store.listIdle({ before: instant(), limit: 1000 })).filter((idle) =>
               mine.includes(idle.userId),
             ),
             [],

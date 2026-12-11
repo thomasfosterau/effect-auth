@@ -969,7 +969,7 @@ export const make = (
         // The IdP attested the address as verified.
         const created = yield* createUserWithIdentifier(
           identifiers,
-          { type: "email", value: email, verified: true, verifiedAt: yield* DateTime.nowAsDate },
+          { type: "email", value: email, verified: true, verifiedAt: yield* DateTime.now },
           (claimed) =>
             userStore.createUser({
               ...(profile.name !== undefined && { name: profile.name }),

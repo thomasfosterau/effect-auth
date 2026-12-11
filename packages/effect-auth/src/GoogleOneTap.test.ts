@@ -145,7 +145,7 @@ const makeStores = () => {
     createUser: (input) =>
       Effect.sync(() => {
         createdWith.push(input.identifier);
-        const now = DateTime.toDateUtc(DateTime.nowUnsafe());
+        const now = DateTime.nowUnsafe();
         const user: Types.User = {
           id: `u${++userSeq}`,
           ...(input.name !== undefined && { name: input.name }),
@@ -168,11 +168,9 @@ const makeStores = () => {
         session: {
           id: `s-${userId}`,
           userId,
-          expiresAt: DateTime.toDateUtc(
-            DateTime.add(DateTime.nowUnsafe(), { milliseconds: 3600_000 }),
-          ),
-          createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-          lastActivityAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+          expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 3600_000 }),
+          createdAt: DateTime.nowUnsafe(),
+          lastActivityAt: DateTime.nowUnsafe(),
           attributes: {},
         },
         token: `token-${userId}`,
@@ -253,7 +251,12 @@ describe("GoogleOneTapService", () => {
     expect(Option.getOrUndefined(emailIdentifier)?.verified).toBe(true);
     // The store was handed the address to create the user with.
     expect(createdWith).toEqual([
-      { type: "email", value: "alice@gmail.test", verified: true, verifiedAt: expect.any(Date) },
+      {
+        type: "email",
+        value: "alice@gmail.test",
+        verified: true,
+        verifiedAt: expect.objectContaining({ _tag: "Utc" }),
+      },
     ]);
     expect(first.user.name).toBe("Alice");
     expect(first.session?.userId).toBe(first.user.id);
@@ -389,7 +392,7 @@ describe("GoogleOneTapService", () => {
     const { layer, users, identifiers, nonceStore, passwordHashes, sessionsCleared } = makeStores();
     // A squatter signed up with the address and a password they know; it was
     // never verified.
-    const now = DateTime.toDateUtc(DateTime.nowUnsafe());
+    const now = DateTime.nowUnsafe();
     MutableHashMap.set(users, "user-squat", {
       id: "user-squat",
       createdAt: now,
@@ -402,7 +405,7 @@ describe("GoogleOneTapService", () => {
           userId: "user-squat",
           type: "email",
           value: "alice@gmail.test",
-          now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+          now: DateTime.nowUnsafe(),
         }),
       ),
     );
@@ -582,7 +585,7 @@ const makeHttpFixture = () => {
     },
     createUser: (input) =>
       Effect.sync(() => {
-        const now = DateTime.toDateUtc(DateTime.nowUnsafe());
+        const now = DateTime.nowUnsafe();
         const user: Types.User = {
           id: `u${++userSeq}`,
           ...(input.name !== undefined && { name: input.name }),

@@ -59,7 +59,7 @@ const findIdentifier = (type: IdentifierType, value: string): Identifier | null 
 const emailPasswordStore: typeof EmailPasswordStore.Service = {
   createUser: (input) =>
     Effect.sync(() => {
-      const now = DateTime.toDateUtc(DateTime.nowUnsafe());
+      const now = DateTime.nowUnsafe();
       const user: Types.User = {
         id: `user-${++seq}`,
         ...(input.name !== undefined && { name: input.name }),
@@ -298,7 +298,7 @@ describe("UsernameService", () => {
     MutableHashMap.set(identifierRecords, emailIdentifier.id, {
       ...emailIdentifier,
       verified: true,
-      verifiedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      verifiedAt: DateTime.nowUnsafe(),
     });
     const result = await run(
       (svc) => svc.signIn({ username: "hector", password: "password-123-strong" }),
@@ -390,7 +390,7 @@ const claimEmail = (userId: string, email: string): void => {
     type: "email",
     value: email,
     verified: false,
-    now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+    now: DateTime.nowUnsafe(),
   });
   MutableHashMap.set(identifierRecords, identifier.id, identifier);
 };
@@ -466,7 +466,7 @@ const copying = (service: typeof EmailPasswordService.Service) => ({
 
 /** A user who already holds `email`, created outside any sign-up. */
 const seedOwner = (email: string): Types.User => {
-  const now = DateTime.toDateUtc(DateTime.nowUnsafe());
+  const now = DateTime.nowUnsafe();
   const owner: Types.User = {
     id: `owner-${++seq}`,
     createdAt: now,
@@ -678,7 +678,7 @@ describe("UsernameService under anti-enumeration", () => {
               type: "username",
               value: "contested",
               verified: true,
-              now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+              now: DateTime.nowUnsafe(),
             });
             MutableHashMap.set(identifierRecords, identifier.id, identifier);
           }

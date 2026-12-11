@@ -109,7 +109,7 @@ Better Auth owns your tables through an adapter and generates the schema for you
 Two invariants differ from Better Auth and matter for both wiring and data migration:
 
 - **Bearer secrets are stored hashed.** Session ids, magic-link / verification / reset / one-time tokens, API keys and OIDC codes reach a store as the unsalted SHA-256 hex digest produced by `hashToken` (`src/TokenHash.ts`). Stores index on the digest; the raw secret exists only in transit.
-- **Timestamps are epoch-millisecond `BIGINT` in `packages/effect-auth/src/sql`,** because epoch-ms overflows Postgres `int4` and MySQL signed `INT`. At the store boundary the domain records still use real `Date` objects.
+- **Timestamps are epoch-millisecond `BIGINT` in `packages/effect-auth/src/sql`,** because epoch-ms overflows Postgres `int4` and MySQL signed `INT`. At the store boundary the domain records use `DateTime.Utc` instants.
 
 ## 4. Flow-by-flow equivalents
 

@@ -51,10 +51,8 @@ const runWithDatabase = <A, E>(
     ),
   );
 
-const at = (offsetMs: number): Date =>
-  DateTime.toDateUtc(
-    DateTime.add(DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"), { milliseconds: offsetMs }),
-  );
+const at = (offsetMs: number): DateTime.Utc =>
+  DateTime.add(DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"), { milliseconds: offsetMs });
 
 const identifier = (
   overrides: Partial<Auth.Identifier.Identifier> = {},

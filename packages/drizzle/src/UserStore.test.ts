@@ -47,10 +47,10 @@ const runWithDatabase = <A, E>(
   );
 };
 
-const at = (offsetMs: number): Date =>
-  DateTime.toDateUtc(
-    DateTime.add(DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"), { milliseconds: offsetMs }),
-  );
+const at = (offsetMs: number): DateTime.Utc =>
+  DateTime.add(DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"), { milliseconds: offsetMs });
+
+const date = (offsetMs: number): Date => DateTime.toDateUtc(at(offsetMs));
 
 /** Insert a user row directly — `UserStore` is read-only by contract. */
 const seedUser = (
@@ -69,8 +69,8 @@ const seedUser = (
             image: null,
             passwordHash: null,
             attributes: {},
-            createdAt: at(0),
-            updatedAt: at(0),
+            createdAt: date(0),
+            updatedAt: date(0),
             ...row,
           })
           .execute();
@@ -89,8 +89,8 @@ describe("UserStore", () => {
           name: "Ada",
           image: "https://example.com/a.png",
           attributes: { plan: "pro", flags: { beta: true } },
-          createdAt: at(0),
-          updatedAt: at(5000),
+          createdAt: date(0),
+          updatedAt: date(5000),
         });
         yield* seedUser(db, { id: "bare" });
 
@@ -143,8 +143,8 @@ conformance(
               image: user.image ?? null,
               passwordHash: null,
               attributes: user.attributes,
-              createdAt: user.createdAt,
-              updatedAt: user.updatedAt,
+              createdAt: DateTime.toDateUtc(user.createdAt),
+              updatedAt: DateTime.toDateUtc(user.updatedAt),
             })
             .execute(),
         catch: (cause) => new Auth.Errors.AuthError({ message: "test setup failed", cause }),

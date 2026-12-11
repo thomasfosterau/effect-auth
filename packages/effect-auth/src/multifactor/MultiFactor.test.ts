@@ -102,8 +102,8 @@ const emailPasswordStore = {
       const user: User = {
         id: `user-${MutableHashMap.size(users) + 1}`,
         ...(input.name !== undefined && { name: input.name }),
-        createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-        updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+        createdAt: DateTime.nowUnsafe(),
+        updatedAt: DateTime.nowUnsafe(),
         attributes: input.attributes ?? {},
       };
       MutableHashMap.set(users, user.id, user);
@@ -220,8 +220,8 @@ const makeTestContext = async () => {
 const seedUser = async (id: string, email: string, password: string): Promise<User> => {
   const user: User = {
     id,
-    createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-    updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+    createdAt: DateTime.nowUnsafe(),
+    updatedAt: DateTime.nowUnsafe(),
     attributes: {},
   };
   MutableHashMap.set(users, id, user);
@@ -230,8 +230,8 @@ const seedUser = async (id: string, email: string, password: string): Promise<Us
     type: "email",
     value: email,
     verified: true,
-    verifiedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-    now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+    verifiedAt: DateTime.nowUnsafe(),
+    now: DateTime.nowUnsafe(),
   });
   MutableHashMap.set(identifiers, identifier.id, identifier);
 

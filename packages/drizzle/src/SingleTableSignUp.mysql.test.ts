@@ -11,6 +11,7 @@
 
 import { boolean, datetime, mysqlTable, varchar } from "drizzle-orm/mysql-core";
 import { drizzle, type MySqlRemoteDatabase } from "drizzle-orm/mysql-proxy";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as P from "effect/Predicate";
@@ -33,6 +34,8 @@ const strictMapping = defineUsers({
   columns: { id: "userId", email: "email", emailVerified: "emailVerified", createdAt: "createdAt" },
 });
 
+const CREATED_AT = DateTime.toDateUtc(DateTime.makeUnsafe("2026-10-15T00:00:00.000Z"));
+
 interface Statement {
   readonly sql: string;
   readonly params: ReadonlyArray<unknown>;
@@ -49,8 +52,9 @@ const makeProxy = () => {
   const db: MySqlRemoteDatabase = drizzle(async (sql, params, method) => {
     statements.push({ sql, params });
     if (sql.startsWith("insert")) {
-      // (`id`, `email`, `email_verified`, `created_at`), in the projection's order.
-      inserted = [params[0], params[1], params[2] ? 1 : 0, "2026-10-15 00:00:00.000"];
+      // (`id`, `email`, `email_verified`, `created_at`), in the projection's order;
+      // the proxy decodes nothing, so `created_at` is the `Date` mysql2's codecs give.
+      inserted = [params[0], params[1], params[2] ? 1 : 0, CREATED_AT];
     }
     if (method === "all") return { rows: inserted === null ? [] : [[...inserted]] };
     return { rows: [{ insertId: 0, affectedRows: 1 }] };

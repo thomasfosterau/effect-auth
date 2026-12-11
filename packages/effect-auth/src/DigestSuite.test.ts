@@ -26,8 +26,8 @@ const cnsa2 = <A, E, R>(self: Effect.Effect<A, E, R>) =>
 
 const user: Types.User = {
   id: "user-1",
-  createdAt: DateTime.toDateUtc(DateTime.makeUnsafe(0)),
-  updatedAt: DateTime.toDateUtc(DateTime.makeUnsafe(0)),
+  createdAt: DateTime.makeUnsafe(0),
+  updatedAt: DateTime.makeUnsafe(0),
   attributes: {},
 };
 

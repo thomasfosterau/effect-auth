@@ -29,9 +29,7 @@ export const fixtureUserIds = {
  * @since 0.1.0
  * @category constants
  */
-export const fixtureEpoch: Date = DateTime.toDateUtc(
-  DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
-);
+export const fixtureEpoch: DateTime.Utc = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
 
 /**
  * A fixture user's fields. Everything is optional.
@@ -48,7 +46,7 @@ export interface FixtureUserOptions {
   /** Merged under `role`. */
   readonly attributes?: Types.Attributes;
   /** `createdAt` and `updatedAt`; defaults to {@link fixtureEpoch}. */
-  readonly createdAt?: Date;
+  readonly createdAt?: DateTime.Utc;
 }
 
 /**
@@ -108,7 +106,7 @@ export interface FixtureUsersOptions {
   /** The members' role. Defaults to `"user"`. */
   readonly memberRole?: string;
   /** `createdAt` and `updatedAt`; defaults to {@link fixtureEpoch}. */
-  readonly createdAt?: Date;
+  readonly createdAt?: DateTime.Utc;
 }
 
 /**

@@ -25,12 +25,12 @@ interface Locals {
   auth?: LocalsAuth;
 }
 
-const now = DateTime.toDateUtc(DateTime.makeUnsafe("2026-10-23T00:00:00.000Z"));
+const now = DateTime.makeUnsafe("2026-10-23T00:00:00.000Z");
 const signedIn: SessionWithUser = {
   session: {
     id: "session-hash",
     userId: "u-1",
-    expiresAt: DateTime.toDateUtc(DateTime.makeUnsafe(now.getTime() + 60_000)),
+    expiresAt: DateTime.add(now, { milliseconds: 60_000 }),
     createdAt: now,
     lastActivityAt: now,
     attributes: {},

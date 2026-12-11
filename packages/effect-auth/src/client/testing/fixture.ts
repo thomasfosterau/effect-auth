@@ -203,7 +203,7 @@ export const makeServerFixture = (options: ServerFixtureOptions = {}) => {
     readonly name?: string;
     readonly attributes?: Auth.Types.User["attributes"];
   }): Auth.Types.User => {
-    const now = DateTime.toDateUtc(DateTime.nowUnsafe());
+    const now = DateTime.nowUnsafe();
     const user: Auth.Types.User = {
       id: `user-${++userSeq}`,
       ...(input.name !== undefined && { name: input.name }),
@@ -260,7 +260,10 @@ export const makeServerFixture = (options: ServerFixtureOptions = {}) => {
       Effect.sync(() => {
         let latest = Option.none<Auth.Email.EmailVerification>();
         MutableHashMap.forEach(verifications, (v) => {
-          if (v.userId === userId && !Option.exists(latest, (l) => l.createdAt >= v.createdAt)) {
+          if (
+            v.userId === userId &&
+            !Option.exists(latest, (l) => DateTime.isGreaterThanOrEqualTo(l.createdAt, v.createdAt))
+          ) {
             latest = Option.some(v);
           }
         });
@@ -707,7 +710,7 @@ export const makeServerFixture = (options: ServerFixtureOptions = {}) => {
       userId,
       type: "username",
       value: username,
-      now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      now: DateTime.nowUnsafe(),
     });
     MutableHashMap.set(identifierRecords, identifier.id, identifier);
     return identifier;

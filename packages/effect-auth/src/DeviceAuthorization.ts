@@ -318,13 +318,14 @@ const decodeDeviceGrant = Schema.decodeUnknownOption(
  * import assert from "node:assert/strict"
  * import * as Option from "effect/Option"
  * import { deviceGrantOf } from "@thomasfosterau/effect-auth/DeviceAuthorization"
+ * import * as DateTime from "effect/DateTime"
  *
  * const session = {
  *   id: "digest",
  *   userId: "u-1",
- *   expiresAt: new Date(),
- *   createdAt: new Date(),
- *   lastActivityAt: new Date(),
+ *   expiresAt: DateTime.nowUnsafe(),
+ *   createdAt: DateTime.nowUnsafe(),
+ *   lastActivityAt: DateTime.nowUnsafe(),
  *   attributes: { deviceGrant: { clientId: "cli", scopes: ["read"] } },
  * }
  * assert.deepEqual(deviceGrantOf(session), Option.some({ clientId: "cli", scopes: ["read"] }))

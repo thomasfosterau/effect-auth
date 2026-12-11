@@ -15,11 +15,11 @@ import type * as Types from "./Types.ts";
 import { InvalidInputError } from "./Errors.ts";
 
 const makeSession = (userId: string): Types.Session => {
-  const now = DateTime.toDateUtc(DateTime.nowUnsafe());
+  const now = DateTime.nowUnsafe();
   return {
     id: `sess-${userId}`,
     userId,
-    expiresAt: DateTime.toDateUtc(DateTime.makeUnsafe(now.getTime() + 60_000)),
+    expiresAt: DateTime.makeUnsafe(DateTime.toEpochMillis(now) + 60_000),
     createdAt: now,
     lastActivityAt: now,
     attributes: {},
@@ -44,7 +44,7 @@ const makeHarness = (config?: AnonymousConfig): Harness => {
   const store: typeof AnonymousUserStore.Service = {
     createAnonymousUser: Effect.sync(() => {
       const id = `anon-${++seq}`;
-      const now = DateTime.toDateUtc(DateTime.nowUnsafe());
+      const now = DateTime.nowUnsafe();
       // `email` is not a first-class `User` field — anonymous users hold no
       // identifiers at all (see `Anonymous.ts`), so this fixture's
       // placeholder address rides in `attributes`.
@@ -143,8 +143,8 @@ describe("Anonymous", () => {
     const { user: anon } = await run(h, (svc) => svc.signInAnonymous());
     const realUser: Types.User = {
       id: "real-1",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     };
     await run(h, (svc) => svc.linkAccount(anon, realUser));
@@ -155,8 +155,8 @@ describe("Anonymous", () => {
   it("isAnonymousUser detects the convention flag", () => {
     const anon: Types.User = {
       id: "a",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: { isAnonymous: true, email: "a@anonymous.local" },
     };
     const real: Types.User = { ...anon, id: "b", attributes: { email: "b@example.com" } };
@@ -168,14 +168,14 @@ describe("Anonymous", () => {
     const h = makeHarness();
     const notAnon: Types.User = {
       id: "real-99",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     };
     const target: Types.User = {
       id: "real-100",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     };
     const err = await runFail(h, (svc) => svc.linkAccount(notAnon, target));
@@ -195,8 +195,8 @@ describe("Anonymous", () => {
     const h = makeHarness();
     const realUser: Types.User = {
       id: "real-2",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     };
     // Both linkAccount calls must run within the same Effect scope so they
@@ -218,8 +218,8 @@ describe("Anonymous", () => {
     const { user: anon } = await run(h, (svc) => svc.signInAnonymous());
     const realUser: Types.User = {
       id: "real-3",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     };
     await run(h, (svc) => svc.linkAccount(anon, realUser));

@@ -20,9 +20,9 @@ const later = DateTime.add(now, { minutes: 1 });
 const sessionWith = (attributes: Types.Attributes): Types.Session => ({
   id: "digest",
   userId: user.id,
-  expiresAt: DateTime.toDateUtc(later),
-  createdAt: DateTime.toDateUtc(now),
-  lastActivityAt: DateTime.toDateUtc(now),
+  expiresAt: later,
+  createdAt: now,
+  lastActivityAt: now,
   attributes,
 });
 

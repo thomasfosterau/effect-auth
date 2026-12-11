@@ -77,11 +77,11 @@ describe("D1-backed effect-auth storage", () => {
           name: "Test User",
           attributes: { plan: "pro" },
         });
-        const now = yield* DateTime.nowAsDate;
+        const now = yield* DateTime.now;
         const session: Auth.Types.Session = {
           id: "sess-1",
           userId: user.id,
-          expiresAt: DateTime.toDateUtc(DateTime.makeUnsafe(now.getTime() + 60_000)),
+          expiresAt: DateTime.add(now, { milliseconds: 60_000 }),
           createdAt: now,
           lastActivityAt: now,
           attributes: { device: "laptop" },
@@ -96,7 +96,7 @@ describe("D1-backed effect-auth storage", () => {
     expect(result.user.attributes).toEqual({ plan: "pro" });
     expect(Option.getOrUndefined(result.loaded)?.userId).toBe(result.user.id);
     expect(Option.getOrUndefined(result.loaded)?.attributes).toEqual({ device: "laptop" });
-    expect(Option.getOrUndefined(result.loaded)?.expiresAt).toBeInstanceOf(Date);
+    expect(Option.getOrUndefined(result.loaded)?.expiresAt).toSatisfy(DateTime.isDateTime);
     expect(Option.isNone(result.deleted)).toBe(true);
   });
 
@@ -219,7 +219,7 @@ describe("D1-backed effect-auth storage", () => {
             userId: "user-1",
             type: "email",
             value: "ada@example.com",
-            now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+            now: DateTime.nowUnsafe(),
           }),
         );
         yield* identifiers.create(
@@ -227,7 +227,7 @@ describe("D1-backed effect-auth storage", () => {
             userId: "user-2",
             type: "email",
             value: "grace@example.com",
-            now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+            now: DateTime.nowUnsafe(),
           }),
         );
         const replaced = yield* Auth.Identifier.replaceIdentifier(
@@ -238,7 +238,7 @@ describe("D1-backed effect-auth storage", () => {
             type: "email",
             value: "ada-new@example.com",
             verified: true,
-            now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+            now: DateTime.nowUnsafe(),
           }),
         );
         const taken = yield* Effect.flip(
@@ -249,7 +249,7 @@ describe("D1-backed effect-auth storage", () => {
               userId: "user-1",
               type: "email",
               value: "grace@example.com",
-              now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+              now: DateTime.nowUnsafe(),
             }),
           ),
         );
@@ -262,7 +262,7 @@ describe("D1-backed effect-auth storage", () => {
               userId: "user-1",
               type: "email",
               value: "grace@example.com",
-              now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+              now: DateTime.nowUnsafe(),
             }),
           ),
         );
@@ -298,7 +298,7 @@ describe("D1-backed effect-auth storage", () => {
             userId: "user-1",
             type: "email",
             value: "ada@example.com",
-            now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+            now: DateTime.nowUnsafe(),
           }),
         );
         const outcomes = yield* Effect.forEach(
@@ -311,7 +311,7 @@ describe("D1-backed effect-auth storage", () => {
                 type: "email",
                 value,
                 verified: true,
-                now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+                now: DateTime.nowUnsafe(),
               }),
             ),
           { concurrency: "unbounded" },
@@ -336,15 +336,17 @@ describe("D1-backed effect-auth storage", () => {
         yield* sessions.create({
           id: "sess-bigint",
           userId: "user-1",
-          expiresAt: DateTime.toDateUtc(DateTime.makeUnsafe(farFuture)),
-          createdAt: DateTime.toDateUtc(DateTime.makeUnsafe(farFuture - 1000)),
-          lastActivityAt: DateTime.toDateUtc(DateTime.makeUnsafe(farFuture - 500)),
+          expiresAt: DateTime.makeUnsafe(farFuture),
+          createdAt: DateTime.makeUnsafe(farFuture - 1000),
+          lastActivityAt: DateTime.makeUnsafe(farFuture - 500),
           attributes: {},
         });
         return yield* sessions.get("sess-bigint");
       }),
     );
-    expect(Option.getOrUndefined(loaded)?.expiresAt.getTime()).toBe(farFuture);
+    expect(Option.map(loaded, (session) => DateTime.toEpochMillis(session.expiresAt))).toEqual(
+      Option.some(farFuture),
+    );
   });
 });
 
@@ -356,7 +358,7 @@ describe("D1-backed effect-auth storage: conformance", () => {
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* sql`INSERT INTO auth_users (id, name, image, password_hash, attributes, created_at, updated_at)
-        VALUES (${user.id}, ${user.name ?? null}, ${user.image ?? null}, ${null}, ${encodeAttributes(user.attributes)}, ${user.createdAt.getTime()}, ${user.updatedAt.getTime()})`;
+        VALUES (${user.id}, ${user.name ?? null}, ${user.image ?? null}, ${null}, ${encodeAttributes(user.attributes)}, ${DateTime.toEpochMillis(user.createdAt)}, ${DateTime.toEpochMillis(user.updatedAt)})`;
     });
   Arr.forEach(
     [

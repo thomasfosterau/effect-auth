@@ -124,7 +124,7 @@ const phoneOtpUserStore: typeof PhoneOtpUserStore.Service = {
   createUser: (input) =>
     Effect.sync(() => {
       createdWith.push(input.identifier);
-      const now = DateTime.toDateUtc(DateTime.nowUnsafe());
+      const now = DateTime.nowUnsafe();
       const user: Types.User = {
         id: `user-${++seq}`,
         ...(input.name !== undefined && { name: input.name }),
@@ -140,7 +140,7 @@ const phoneOtpUserStore: typeof PhoneOtpUserStore.Service = {
 // Seed an existing user with a phone identifier (the phone number lives in the
 // identifier store now, not on the user record).
 const seedPhoneUser = (phoneNumber: string, verified: boolean): Types.User => {
-  const now = DateTime.toDateUtc(DateTime.nowUnsafe());
+  const now = DateTime.nowUnsafe();
   const user: Types.User = {
     id: `user-${++seq}`,
     createdAt: now,
@@ -154,7 +154,7 @@ const seedPhoneUser = (phoneNumber: string, verified: boolean): Types.User => {
     value: phoneNumber,
     verified,
     ...definedKeys({ verifiedAt: verified ? now : undefined }),
-    now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+    now: DateTime.nowUnsafe(),
   });
   MutableHashMap.set(identifierRecords, identifier.id, identifier);
   return user;
@@ -307,7 +307,12 @@ describe("PhoneOtpService", () => {
     expect(Option.getOrUndefined(identifier)?.verified).toBe(true);
     // The store was handed the number to create the user with.
     expect(createdWith).toEqual([
-      { type: "phone", value: "+15551231111", verified: true, verifiedAt: expect.any(Date) },
+      {
+        type: "phone",
+        value: "+15551231111",
+        verified: true,
+        verifiedAt: expect.objectContaining({ _tag: "Utc" }),
+      },
     ]);
     expect(result.session?.userId).toBe(result.user.id);
   });

@@ -17,6 +17,7 @@
  *
  * @since 0.13.0
  */
+import * as DateTime from "effect/DateTime";
 import * as Arr from "effect/Array";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -215,7 +216,7 @@ export const requireBoundCookie = (
   Effect.gen(function* () {
     if (Option.isNone(boundKey(session))) {
       const window = yield* RequiredBinding;
-      const age = (yield* Clock.currentTimeMillis) - session.createdAt.getTime();
+      const age = (yield* Clock.currentTimeMillis) - DateTime.toEpochMillis(session.createdAt);
       if (Option.isNone(window) || age <= window.value) return yield* Effect.void;
       return yield* new Errors.SessionNotFoundError({
         message: "This session must be bound to a device",

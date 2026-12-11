@@ -69,17 +69,17 @@ const now = DateTime.toEpochMillis(DateTime.nowUnsafe());
 const makeSession = (overrides?: Partial<Types.Session>): Types.Session => ({
   id: SESSION_ID,
   userId: "user_1",
-  expiresAt: DateTime.toDateUtc(DateTime.makeUnsafe(now + 60 * 60 * 1000)),
-  createdAt: DateTime.toDateUtc(DateTime.makeUnsafe(now - 60 * 1000)),
-  lastActivityAt: DateTime.toDateUtc(DateTime.makeUnsafe(now - 30 * 1000)),
+  expiresAt: DateTime.makeUnsafe(now + 60 * 60 * 1000),
+  createdAt: DateTime.makeUnsafe(now - 60 * 1000),
+  lastActivityAt: DateTime.makeUnsafe(now - 30 * 1000),
   attributes: {},
   ...overrides,
 });
 
 const makeUser = (overrides?: Partial<Types.User>): Types.User => ({
   id: "user_1",
-  createdAt: DateTime.toDateUtc(DateTime.makeUnsafe(now - 7 * 24 * 60 * 60 * 1000)),
-  updatedAt: DateTime.toDateUtc(DateTime.makeUnsafe(now - 60 * 1000)),
+  createdAt: DateTime.makeUnsafe(now - 7 * 24 * 60 * 60 * 1000),
+  updatedAt: DateTime.makeUnsafe(now - 60 * 1000),
   attributes: { plan: "pro" },
   ...overrides,
 });
@@ -133,14 +133,14 @@ describe("encode/decode round-trip", () => {
     expect(result.user.attributes["plan"]).toBe("pro");
   });
 
-  it("preserves Date fields", async () => {
+  it("preserves instant fields", async () => {
     const cookie = await mustEncode(value, cache, now, SESSION_ID);
     const result = await mustDecode(cookie, cache, now, SESSION_ID);
-    expect(result.session.expiresAt).toBeInstanceOf(Date);
-    expect(result.session.createdAt).toBeInstanceOf(Date);
-    expect(result.session.lastActivityAt).toBeInstanceOf(Date);
-    expect(result.user.createdAt).toBeInstanceOf(Date);
-    expect(result.user.updatedAt).toBeInstanceOf(Date);
+    expect(result.session.expiresAt).toSatisfy(DateTime.isDateTime);
+    expect(result.session.createdAt).toSatisfy(DateTime.isDateTime);
+    expect(result.session.lastActivityAt).toSatisfy(DateTime.isDateTime);
+    expect(result.user.createdAt).toSatisfy(DateTime.isDateTime);
+    expect(result.user.updatedAt).toSatisfy(DateTime.isDateTime);
   });
 
   it("preserves optional user fields", async () => {
@@ -219,7 +219,7 @@ describe("expiry", () => {
 
   it("rejects a cache entry whose underlying session has expired", async () => {
     const expiredSession = makeSession({
-      expiresAt: DateTime.toDateUtc(DateTime.makeUnsafe(now - 1000)),
+      expiresAt: DateTime.makeUnsafe(now - 1000),
     });
     const cookie = await mustEncode(
       { session: expiredSession, user: makeUser() },

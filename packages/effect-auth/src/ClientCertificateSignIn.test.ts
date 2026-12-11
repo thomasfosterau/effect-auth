@@ -116,7 +116,7 @@ const makeWorld = (
       type: "email",
       value: "ada@example.gov",
       verified: options.email.verified,
-      now: DateTime.toDateUtc(DateTime.makeUnsafe(NOW)),
+      now: DateTime.makeUnsafe(NOW),
     });
     MutableHashMap.set(identifiers, identifier.id, identifier);
   }

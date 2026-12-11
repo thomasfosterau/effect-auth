@@ -77,8 +77,8 @@ const mockUserStore = {
       {
         id: "user1",
         name: "Test User",
-        createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-        updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+        createdAt: DateTime.nowUnsafe(),
+        updatedAt: DateTime.nowUnsafe(),
         attributes: {},
       },
     ],
@@ -87,8 +87,8 @@ const mockUserStore = {
       {
         id: "user2",
         name: "Another User",
-        createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-        updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+        createdAt: DateTime.nowUnsafe(),
+        updatedAt: DateTime.nowUnsafe(),
         attributes: {},
       },
     ],
@@ -133,7 +133,7 @@ describe("SessionService", () => {
     // 32 random bytes, base64url without padding.
     expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(session.userId).toBe("user1");
-    expect(session.expiresAt).toBeInstanceOf(Date);
+    expect(session.expiresAt).toSatisfy(DateTime.isDateTime);
     expect(session.attributes.ip).toBe("127.0.0.1");
   });
 
@@ -169,9 +169,7 @@ describe("SessionService", () => {
             });
             const session = yield* manager.createSession("user1");
             // Backdate the stored session past both periods.
-            const past = DateTime.toDateUtc(
-              DateTime.makeUnsafe(DateTime.nowUnsafe().epochMilliseconds - 10_000),
-            );
+            const past = DateTime.makeUnsafe(DateTime.nowUnsafe().epochMilliseconds - 10_000);
             MutableHashMap.set(mockSessionStore.sessions, session.session.id, {
               ...session.session,
               createdAt: past,
@@ -411,8 +409,8 @@ describe("SessionService", () => {
               sessionExpiresIn: { activePeriod: 30 * DAY, idlePeriod },
             });
             const created = yield* manager.createSession("user1");
-            const aged = DateTime.toDateUtc(
-              DateTime.makeUnsafe(created.session.lastActivityAt.getTime() - age),
+            const aged = DateTime.makeUnsafe(
+              DateTime.toEpochMillis(created.session.lastActivityAt) - age,
             );
             MutableHashMap.set(sessions, created.session.id, {
               ...created.session,
@@ -542,9 +540,7 @@ describe("SessionService", () => {
 
       MutableHashMap.set(sessions, tokenHash, {
         ...stored,
-        lastActivityAt: DateTime.toDateUtc(
-          DateTime.makeUnsafe(stored.lastActivityAt.getTime() - 200),
-        ),
+        lastActivityAt: DateTime.makeUnsafe(DateTime.toEpochMillis(stored.lastActivityAt) - 200),
       });
 
       await Effect.runPromise(
@@ -682,9 +678,7 @@ describe("SessionService", () => {
               });
               const session = yield* manager.createSession("user1");
               // Backdate the stored session so it is already expired.
-              const past = DateTime.toDateUtc(
-                DateTime.makeUnsafe(DateTime.nowUnsafe().epochMilliseconds - 10_000),
-              );
+              const past = DateTime.makeUnsafe(DateTime.nowUnsafe().epochMilliseconds - 10_000);
               MutableHashMap.set(sessions, session.session.id, {
                 ...session.session,
                 createdAt: past,
@@ -764,8 +758,8 @@ describe("SessionService", () => {
       ),
     );
 
-    expect(result.issued.session.expiresAt.getTime()).toBe(result.deadline);
-    expect(result.refreshed.session.expiresAt.getTime()).toBe(result.deadline);
+    expect(DateTime.toEpochMillis(result.issued.session.expiresAt)).toBe(result.deadline);
+    expect(DateTime.toEpochMillis(result.refreshed.session.expiresAt)).toBe(result.deadline);
     assert(Result.isFailure(result.late));
     expect(result.late.failure._tag).toBe("SessionExpiredError");
     expect(MutableHashMap.has(mockSessionStore.sessions, result.issued.session.id)).toBe(false);
@@ -1008,8 +1002,8 @@ describe("session config and best-effort writes", () => {
 
 const standing = (id: string, attributes: User["attributes"]): User => ({
   id,
-  createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-  updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+  createdAt: DateTime.nowUnsafe(),
+  updatedAt: DateTime.nowUnsafe(),
   attributes,
 });
 

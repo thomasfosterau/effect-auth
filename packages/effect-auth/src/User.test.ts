@@ -47,8 +47,8 @@ describe("UserService", () => {
     const seeded: UserRecord = {
       id: "user-1",
       name: "User One",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {
         role: "member",
       },
@@ -60,7 +60,7 @@ describe("UserService", () => {
       userId: seeded.id,
       type: "email",
       value: "user@example.com",
-      now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      now: DateTime.nowUnsafe(),
     });
     MutableHashMap.set(identifierRecords, emailIdentifier.id, emailIdentifier);
   });
@@ -199,7 +199,7 @@ describe("UserService", () => {
           const store = yield* IdentifierStore;
           const identifier = yield* store.getByValue("email", "user@example.com");
           assert(Option.isSome(identifier), "the email identifier exists");
-          yield* store.setVerified(identifier.value.id, yield* DateTime.nowAsDate);
+          yield* store.setVerified(identifier.value.id, yield* DateTime.now);
           return yield* store.getByValue("email", "user@example.com");
         }),
         Context.make(IdentifierStore, identifiers),
@@ -207,7 +207,7 @@ describe("UserService", () => {
     );
 
     expect(Option.getOrUndefined(result)?.verified).toBe(true);
-    expect(Option.getOrUndefined(result)?.verifiedAt).toBeInstanceOf(Date);
+    expect(Option.getOrUndefined(result)?.verifiedAt).toSatisfy(DateTime.isDateTime);
   });
 
   it("deleteUser deletes the account through AccountDeletion", async () => {

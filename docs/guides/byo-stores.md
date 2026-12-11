@@ -13,7 +13,7 @@ All 42 store contracts in core (§5) share the same shape, so once you've implem
 - **Deletes of an unknown id are no-ops**, not errors. `deleteByUserId`/ `deleteByEmail`-style bulk deletes succeed (silently) when there's nothing to delete.
 - **Every store that keeps rows per user can delete them all for one user**. `SessionStore`, `ApiKeyStore`, `OAuthAccountStore`, `CredentialStore` (passkeys), `TrustedDeviceStore`, `OidcTokenStore`, `OidcConsentStore`, `EmailVerificationStore`, `PasswordResetStore` and `AccountManagementStore` each have a required `deleteByUserId`; `MultiFactorStore` is keyed by user id, so its `delete(userId)` is the same thing, and `IdentifierStore` has `deleteByUser`. Delete only that user's rows, and nothing for a user with none. Deleting a user (`AdminService.removeUser`, `AccountManagementService.confirmAccountDeletion`, `AnonymousService.linkAccount`) calls each one present in its layer's context, then revokes the sessions, deletes the identifiers, and deletes the user row last, so a failure part-way leaves the user rather than rows naming a user who no longer exists. The library adds no foreign keys and relies on no cascade. Nothing wraps the calls in a transaction for you; if your stores share one, run the deleting call inside it to make it atomic. `UserServiceStore.delete` deletes the user row only.
 - **Infrastructure failures become `Errors.AuthError`, with `cause` set to the original error.** Every store method's error channel is `AuthError` (or `never` for the couple of methods that are documented as always succeeding). Wrap your driver calls with `Effect.tryPromise`/`Effect.try` and map failures through `new Errors.AuthError({ message: "...", cause })` — never let a driver exception surface as an unhandled defect, and never drop `cause` (it's what makes a production incident readable).
-- **Domain records use real `Date` objects and plain JS values at the store boundary.** `User`, `Session`, and `Identifier` are `Schema.Struct`s with `Schema.Date` fields and a `Schema.Record` `attributes` bag — your store receives and must return actual `Date`s and a plain object, not driver-specific types. Codec choice is yours: `packages/effect-auth/src/sql` stores dates as epoch-millisecond integers and `attributes` as a JSON `TEXT` column; `packages/drizzle` keeps native column types per dialect (`timestamptz`/`jsonb` on Postgres) and lets the driver round-trip them directly. Pick whatever your database does best and convert at the edges of your store implementation.
+- **Domain records use `DateTime.Utc` instants and plain JS values at the store boundary.** `User`, `Session`, `Identifier` and the other records are `Schema.Struct`s with `Schema.DateTimeUtc` fields and a `Schema.Record` `attributes` bag: your store receives and must return `DateTime.Utc` values and a plain object, not driver-specific types (convert with `DateTime.makeUnsafe` in and `DateTime.toEpochMillis` or `DateTime.toDateUtc` out). Codec choice is yours: `packages/effect-auth/src/sql` stores dates as epoch-millisecond integers and `attributes` as a JSON `TEXT` column; `packages/drizzle` keeps native column types per dialect (`timestamptz`/`jsonb` on Postgres) and lets the driver round-trip them directly. Pick whatever your database does best and convert at the edges of your store implementation.
 - **Bearer secrets are handed to you pre-hashed.** Session ids, magic-link/ verification/reset/one-time tokens, API keys, and OIDC codes/tokens are all SHA-256 hex digests (`hashToken` in `TokenHash.ts`) by the time they reach a store — the raw secret is never persisted, so your store just indexes on the digest string like any other primary key. You don't need to hash anything yourself.
 
 ## 2. Atomicity: what MUST be a single indivisible operation
@@ -49,6 +49,7 @@ The three contracts every credential-based sign-in flow touches, over an imagina
 ```ts
 import { Effect, Layer } from "effect";
 import * as Arr from "effect/Array";
+import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Auth from "@thomasfosterau/effect-auth";
 
@@ -79,9 +80,9 @@ interface SessionRow {
 const rowToSession = (row: SessionRow): Auth.Types.Session => ({
   id: row.id,
   userId: row.user_id,
-  expiresAt: new Date(row.expires_at),
-  createdAt: new Date(row.created_at),
-  lastActivityAt: new Date(row.last_activity_at),
+  expiresAt: DateTime.makeUnsafe(row.expires_at),
+  createdAt: DateTime.makeUnsafe(row.created_at),
+  lastActivityAt: DateTime.makeUnsafe(row.last_activity_at),
   attributes: JSON.parse(row.attributes),
 });
 
@@ -95,9 +96,9 @@ const sessionStore: typeof Auth.SessionStore.SessionStore.Service = {
           [
             session.id,
             session.userId,
-            session.expiresAt.getTime(),
-            session.createdAt.getTime(),
-            session.lastActivityAt.getTime(),
+            DateTime.toEpochMillis(session.expiresAt),
+            DateTime.toEpochMillis(session.createdAt),
+            DateTime.toEpochMillis(session.lastActivityAt),
             JSON.stringify(session.attributes),
           ],
         ),
@@ -116,8 +117,8 @@ const sessionStore: typeof Auth.SessionStore.SessionStore.Service = {
         db.execute(
           `UPDATE sessions SET expires_at = ?, last_activity_at = ?, attributes = ? WHERE id = ?`,
           [
-            session.expiresAt.getTime(),
-            session.lastActivityAt.getTime(),
+            DateTime.toEpochMillis(session.expiresAt),
+            DateTime.toEpochMillis(session.lastActivityAt),
             JSON.stringify(session.attributes),
             session.id,
           ],
@@ -134,10 +135,10 @@ const sessionStore: typeof Auth.SessionStore.SessionStore.Service = {
           `UPDATE sessions SET expires_at = ?, last_activity_at = ?
            WHERE id = ? AND expires_at >= ? RETURNING *`,
           [
-            touch.expiresAt.getTime(),
-            touch.lastActivityAt.getTime(),
+            DateTime.toEpochMillis(touch.expiresAt),
+            DateTime.toEpochMillis(touch.lastActivityAt),
             sessionId,
-            touch.lastActivityAt.getTime(),
+            DateTime.toEpochMillis(touch.lastActivityAt),
           ],
         ),
       catch: infra("session.touch"),
@@ -181,8 +182,8 @@ const rowToUser = (row: UserRow): Auth.Types.User => ({
   id: row.id,
   ...(row.name !== null ? { name: row.name } : {}),
   ...(row.image !== null ? { image: row.image } : {}),
-  createdAt: new Date(row.created_at),
-  updatedAt: new Date(row.updated_at),
+  createdAt: DateTime.makeUnsafe(row.created_at),
+  updatedAt: DateTime.makeUnsafe(row.updated_at),
   attributes: JSON.parse(row.attributes),
 });
 
@@ -216,8 +217,8 @@ const rowToIdentifier = (row: IdentifierRow): Auth.Identifier.Identifier => ({
   type: row.type as Auth.Identifier.IdentifierType,
   value: row.value,
   verified: row.verified !== 0,
-  ...(row.verified_at !== null ? { verifiedAt: new Date(row.verified_at) } : {}),
-  createdAt: new Date(row.created_at),
+  ...(row.verified_at !== null ? { verifiedAt: DateTime.makeUnsafe(row.verified_at) } : {}),
+  createdAt: DateTime.makeUnsafe(row.created_at),
 });
 
 const identifierStore: typeof Auth.Identifier.IdentifierStore.Service = {
@@ -256,8 +257,10 @@ const identifierStore: typeof Auth.Identifier.IdentifierStore.Service = {
             identifier.type,
             identifier.value,
             identifier.verified ? 1 : 0,
-            identifier.verifiedAt?.getTime() ?? null,
-            identifier.createdAt.getTime(),
+            identifier.verifiedAt === undefined
+              ? null
+              : DateTime.toEpochMillis(identifier.verifiedAt),
+            DateTime.toEpochMillis(identifier.createdAt),
           ],
         ),
       catch: infra("identifier.create"),
@@ -283,8 +286,8 @@ const identifierStore: typeof Auth.Identifier.IdentifierStore.Service = {
             to.type,
             to.value,
             to.verified ? 1 : 0,
-            to.verifiedAt?.getTime() ?? null,
-            to.createdAt.getTime(),
+            to.verifiedAt === undefined ? null : DateTime.toEpochMillis(to.verifiedAt),
+            DateTime.toEpochMillis(to.createdAt),
           ],
         );
         const released = await db.query<{ id: string }>(
@@ -303,7 +306,7 @@ const identifierStore: typeof Auth.Identifier.IdentifierStore.Service = {
     Effect.tryPromise({
       try: async () => {
         await db.execute("UPDATE identifiers SET verified = 1, verified_at = ? WHERE id = ?", [
-          verifiedAt.getTime(),
+          DateTime.toEpochMillis(verifiedAt),
           id,
         ]);
         return db.query<IdentifierRow>("SELECT * FROM identifiers WHERE id = ?", [id]);
@@ -442,7 +445,7 @@ Prefer one of these over writing your own when it fits your stack:
 
 ## 7. Check your store against the contract
 
-`@thomasfosterau/effect-auth/testing` publishes executable conformance suites for the per-user deletes account deletion calls: `apiKeyStoreConformance` and `sessionStoreConformance` carry a `deleteByUserId` case, and `oauthAccountStoreConformance`, `credentialStoreConformance`, `multiFactorStoreConformance`, `trustedDeviceStoreConformance`, `oidcTokenStoreConformance`, `oidcConsentStoreConformance`, `emailVerificationStoreConformance`, `passwordResetStoreConformance` and `accountManagementStoreConformance` each check that one user's records go and another user's stay. It also publishes suites for `SessionStore`, `UserStore`, `IdentifierStore` and `ApiKeyStore`: `sessionStoreConformance`, `userStoreConformance`, `identifierStoreConformance` and `apiKeyStoreConformance`, for the WebAuthn `ChallengeStore` (a challenge round-trips with its ceremony, which keeps an authentication challenge from being redeemed as a registration): `challengeStoreConformance`, for the WebAuthn `CredentialStore` (a passkey round-trips with its backup flags and AAGUID, which the service holds an assertion's backup eligibility to): `credentialStoreConformance`, and for the `OrganizationStore` records the HTTP API addresses by id (memberships through `getMember` and `getMemberById`, team memberships through `addTeamMember`, which keeps the id it is given, and `getTeamMemberById`, custom roles through `upsertOrgRole`, which keeps a definition's id across replacements, and `getOrgRoleById`, with their updates and deletes, and the rest of the contract: organizations by id and slug, membership and invitation lists, team lists within one organization, and `deleteOrganization`'s cascade): `organizationStoreConformance`, and for `OrganizationDomainStore` (a claim through an update and a release, `getVerifiedByDomain` answering only the verified claim, both lists oldest first): `organizationDomainStoreConformance`. `deviceAuthorizationStoreConformance` checks `DeviceAuthorizationStore`: of concurrent `settle`s one decision lands and is never overwritten, `touch` writes only its poll field, and of concurrent `claimApproval`s one caller receives an approved request. `emailOtpStoreConformance` and `phoneOtpStoreConformance` check the one-time code stores, the failure budget's survival across `upsert` and `delete` included; the core runs the first over `EmailOtpStoreKV`, `./sql` and D1, and the second over `Testing.memoryPhoneOtpStore`. They check the conventions in §1 (misses are `None`, deletes of unknown ids are no-ops, `Date`s and `attributes` round-trip), `IdentifierStore`'s `(type, value)` uniqueness from §2, and every rule of `replace`. `packages/effect-auth/src/sql` runs them over SQLite and PostgreSQL, and the core runs them over `IdentifierStoreKV`.
+`@thomasfosterau/effect-auth/testing` publishes executable conformance suites for the per-user deletes account deletion calls: `apiKeyStoreConformance` and `sessionStoreConformance` carry a `deleteByUserId` case, and `oauthAccountStoreConformance`, `credentialStoreConformance`, `multiFactorStoreConformance`, `trustedDeviceStoreConformance`, `oidcTokenStoreConformance`, `oidcConsentStoreConformance`, `emailVerificationStoreConformance`, `passwordResetStoreConformance` and `accountManagementStoreConformance` each check that one user's records go and another user's stay. It also publishes suites for `SessionStore`, `UserStore`, `IdentifierStore` and `ApiKeyStore`: `sessionStoreConformance`, `userStoreConformance`, `identifierStoreConformance` and `apiKeyStoreConformance`, for the WebAuthn `ChallengeStore` (a challenge round-trips with its ceremony, which keeps an authentication challenge from being redeemed as a registration): `challengeStoreConformance`, for the WebAuthn `CredentialStore` (a passkey round-trips with its backup flags and AAGUID, which the service holds an assertion's backup eligibility to): `credentialStoreConformance`, and for the `OrganizationStore` records the HTTP API addresses by id (memberships through `getMember` and `getMemberById`, team memberships through `addTeamMember`, which keeps the id it is given, and `getTeamMemberById`, custom roles through `upsertOrgRole`, which keeps a definition's id across replacements, and `getOrgRoleById`, with their updates and deletes, and the rest of the contract: organizations by id and slug, membership and invitation lists, team lists within one organization, and `deleteOrganization`'s cascade): `organizationStoreConformance`, and for `OrganizationDomainStore` (a claim through an update and a release, `getVerifiedByDomain` answering only the verified claim, both lists oldest first): `organizationDomainStoreConformance`. `deviceAuthorizationStoreConformance` checks `DeviceAuthorizationStore`: of concurrent `settle`s one decision lands and is never overwritten, `touch` writes only its poll field, and of concurrent `claimApproval`s one caller receives an approved request. `emailOtpStoreConformance` and `phoneOtpStoreConformance` check the one-time code stores, the failure budget's survival across `upsert` and `delete` included; the core runs the first over `EmailOtpStoreKV`, `./sql` and D1, and the second over `Testing.memoryPhoneOtpStore`. They check the conventions in §1 (misses are `None`, deletes of unknown ids are no-ops, instants and `attributes` round-trip), `IdentifierStore`'s `(type, value)` uniqueness from §2, and every rule of `replace`. `packages/effect-auth/src/sql` runs them over SQLite and PostgreSQL, and the core runs them over `IdentifierStoreKV`.
 
 The module imports no test runner. A suite is a contract name and a list of cases. Each case is an `Effect` that succeeds when your store behaves and fails with a `ConformanceError` naming the contract, the case and the mismatch. A store that fails unexpectedly fails the case with its own `AuthError`. Register the cases with your own runner:
 

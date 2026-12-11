@@ -15,7 +15,7 @@ import * as SessionContext from "../SessionContext.ts";
 import type * as Types from "../Types.ts";
 import * as Testing from "./index.ts";
 
-const createdAt = DateTime.toDateUtc(DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"));
+const createdAt = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
 const ada: Types.User = { id: "u-ada", createdAt, updatedAt: createdAt, attributes: {} };
 
 const whoAmI = Effect.all(
@@ -37,7 +37,9 @@ describe("runAs", () => {
     expect(seen.credential).toBe("interactive");
     expect(seen.user).toBe(ada);
     expect(seen.session.userId).toBe("u-ada");
-    expect(seen.session.expiresAt.getTime()).toBeGreaterThan(seen.session.createdAt.getTime());
+    expect(DateTime.toEpochMillis(seen.session.expiresAt)).toBeGreaterThan(
+      DateTime.toEpochMillis(seen.session.createdAt),
+    );
     expect(seen.maybe).toEqual(Option.some({ session: seen.session, user: ada }));
   });
 
@@ -88,9 +90,9 @@ describe("runAs", () => {
       }).pipe(Effect.provide(TestClock.layer())),
     );
 
-    expect(session.createdAt.getTime()).toBe(at);
-    expect(session.lastActivityAt.getTime()).toBe(at);
-    expect(session.expiresAt.getTime()).toBe(at + 24 * 60 * 60 * 1000);
+    expect(DateTime.toEpochMillis(session.createdAt)).toBe(at);
+    expect(DateTime.toEpochMillis(session.lastActivityAt)).toBe(at);
+    expect(DateTime.toEpochMillis(session.expiresAt)).toBe(at + 24 * 60 * 60 * 1000);
   });
 
   it("drives the policy kernel as the fixture principal", async () => {
