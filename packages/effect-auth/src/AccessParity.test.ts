@@ -223,7 +223,7 @@ const VISIBILITIES: ReadonlyArray<OwnedAccess.Visibility> = [
 const ownedRows: ReadonlyArray<OwnedAccess.OwnedRow> = Arr.flatMap(VISIBILITIES, (visibility) =>
   Arr.flatMap([false, true], (draft) =>
     Arr.flatMap([false, true], (unapproved) =>
-      Arr.flatMap([OWNER, undefined], (ownerId) =>
+      Arr.flatMap([Option.some(OWNER), Option.none<string>()], (ownerId) =>
         Arr.map([GROUP, undefined], (groupId) => ({
           ownerId,
           visibility,
@@ -268,14 +268,14 @@ const ownedPublic = (row: OwnedAccess.OwnedRow): boolean =>
 
 /** An owner arm that never matches a row with no owner (section 2). */
 const ownedBy = (row: OwnedAccess.OwnedRow, accountId: string): boolean =>
-  row.ownerId !== undefined && row.ownerId === accountId;
+  Option.exists(row.ownerId, (ownerId) => ownerId === accountId);
 
 /** Who else reads a published owned row, by visibility (section 3: no group reads as private). */
 const ownedAudience: Readonly<
   Record<OwnedAccess.Visibility, (row: OwnedAccess.OwnedRow, relations: Relations) => boolean>
 > = {
   public: () => true,
-  followers: (row, relations) => row.ownerId !== undefined && relations.follows(row.ownerId),
+  followers: (row, relations) => Option.exists(row.ownerId, relations.follows),
   group: (row, relations) => row.groupId !== undefined && relations.member(row.groupId),
   private: () => false,
 };
@@ -304,12 +304,15 @@ const expectedOwned = (
 
 /** The only seam questions the rules allow for an owned row. */
 const ownedAllowedQuestions = (row: OwnedAccess.OwnedRow) => ({
-  follower: isPublished(row) && row.visibility === "followers" ? row.ownerId : undefined,
+  follower:
+    isPublished(row) && row.visibility === "followers"
+      ? Option.getOrUndefined(row.ownerId)
+      : undefined,
   member: isPublished(row) && row.visibility === "group" ? row.groupId : undefined,
 });
 
 const ownedColumns = (row: OwnedAccess.OwnedRow): ReadScope.Row => ({
-  owner: row.ownerId ?? null,
+  owner: Option.getOrNull(row.ownerId),
   visibility: row.visibility,
   draft: row.draft ?? null,
   unapproved: row.unapproved ?? null,
@@ -360,7 +363,7 @@ describe("owned rows: canView matches the read rule on every cell", () => {
   it("never asks either seam about a row with no owner or no group", () => {
     const calls: Array<SeamCall> = [];
     Arr.forEach(cells, ({ row, viewer, follower, member }) => {
-      if (row.ownerId === undefined || row.groupId === undefined) {
+      if (Option.isNone(row.ownerId) || row.groupId === undefined) {
         runAs(owned.canView(row), viewer, follower, member, calls);
       }
     });
@@ -386,7 +389,7 @@ describe("owned rows: canView matches the read rule on every cell", () => {
   });
 
   it("does not turn a missing owner into an id the anonymous principal or an empty id matches", () => {
-    const noOwner = { ownerId: undefined, visibility: "private" } as const;
+    const noOwner = { ownerId: Option.none(), visibility: "private" } as const;
     expect(runAs(owned.canView(noOwner), Option.none(), "always", "always")).toBe(false);
     expect(
       runAs(owned.canView(noOwner), Option.some({ id: "", role: "user" }), "always", "always"),
@@ -696,7 +699,7 @@ describe("read scope: both readScopes for every viewer and seam presence", () =>
       ),
     );
     expect(scope).toEqual(expectedScope(viewer, false, false));
-    const shared = { ownerId: OWNER, visibility: "group", groupId: GROUP } as const;
+    const shared = { ownerId: Option.some(OWNER), visibility: "group", groupId: GROUP } as const;
     expect(
       Effect.runSync(
         owned

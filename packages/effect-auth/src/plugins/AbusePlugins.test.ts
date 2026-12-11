@@ -366,24 +366,26 @@ describe("CaptchaPlugin", () => {
   });
 
   it("sends secret and token in the POST body, not the URL query string", async () => {
-    let captured: Request | undefined;
+    let captured = Option.none<Request>();
     const client = capturingHttpClient(
       (req) => {
-        captured = req;
+        captured = Option.some(req);
       },
       () => Response.json({ success: true }),
     );
 
     await drive(CaptchaPlugin(config), client, (hooks) => hooks.beforeSignUp(signUp("pw", "tok")));
 
-    assert(captured !== undefined, "the plugin called the verifier");
-    const url = new URL(captured.url);
+    assert(Option.isSome(captured), "the plugin called the verifier");
+    const url = new URL(captured.value.url);
     expect(url.searchParams.has("secret")).toBe(false);
     expect(url.searchParams.has("response")).toBe(false);
 
-    expect(captured.headers.get("content-type")).toContain("application/x-www-form-urlencoded");
+    expect(captured.value.headers.get("content-type")).toContain(
+      "application/x-www-form-urlencoded",
+    );
 
-    const bodyText = await captured.text();
+    const bodyText = await captured.value.text();
     const params = new URLSearchParams(bodyText);
     expect(params.get("secret")).toBe("secret");
     expect(params.get("response")).toBe("tok");
@@ -476,10 +478,10 @@ describe("CaptchaPlugin", () => {
   });
 
   it("sends the client address as remoteip when the request has one", async () => {
-    let captured: Request | undefined;
+    let captured = Option.none<Request>();
     const client = capturingHttpClient(
       (req) => {
-        captured = req;
+        captured = Option.some(req);
       },
       () => Response.json({ success: true }),
     );
@@ -488,8 +490,8 @@ describe("CaptchaPlugin", () => {
         .beforeSignUp(signUp("pw", "tok"))
         .pipe(Effect.provideService(ClientIP, { ip: Option.some("203.0.113.9") })),
     );
-    assert(captured !== undefined, "the plugin called the verifier");
-    expect(new URLSearchParams(await captured.text()).get("remoteip")).toBe("203.0.113.9");
+    assert(Option.isSome(captured), "the plugin called the verifier");
+    expect(new URLSearchParams(await captured.value.text()).get("remoteip")).toBe("203.0.113.9");
   });
 
   it("guards a password-reset send through beforeSendCode", async () => {

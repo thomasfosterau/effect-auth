@@ -323,7 +323,7 @@ describe("RemoteSession client address", () => {
         ? new Response(null, { status: 401 })
         : okSession(),
     );
-    const client = RemoteSession.make({ fetcher, clientAddress: () => "203.0.113.9" });
+    const client = RemoteSession.make({ fetcher, clientAddress: () => Option.some("203.0.113.9") });
 
     await Effect.runPromise(client.read(inbound(spoofed)));
     await Effect.runPromise(client.relay(inbound(spoofed), "/sessions/current"));
@@ -346,7 +346,7 @@ describe("RemoteSession client address", () => {
     const client = RemoteSession.make({
       fetcher,
       headers: { also: ["x-forwarded-for"] },
-      clientAddress: () => undefined,
+      clientAddress: () => Option.none(),
     });
 
     await Effect.runPromise(client.read(inbound(spoofed), { clientAddress: "203.0.113.10" }));

@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
+import * as Option from "effect/Option";
+import * as Arr from "effect/Array";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -10,7 +12,7 @@ import type * as Types from "./Types.ts";
 const byKid =
   (kid: string): RemoteJwks.Pick =>
   (keys) =>
-    keys.find((key) => key["kid"] === kid);
+    Arr.findFirst(keys, (key) => key["kid"] === kid);
 
 /** A fetch that answers each call from `answers` in turn, counting calls. */
 const scriptedFetch = Effect.fn("scriptedFetch")(function* (
@@ -32,7 +34,7 @@ const scriptedFetch = Effect.fn("scriptedFetch")(function* (
 const run = <A, E>(effect: Effect.Effect<A, E>) =>
   Effect.runPromise(effect.pipe(Effect.provide(TestClock.layer())));
 
-const pickA: RemoteJwks.Pick = (keys) => keys.find((k) => k["kid"] === "a");
+const pickA: RemoteJwks.Pick = (keys) => Arr.findFirst(keys, (k) => k["kid"] === "a");
 
 describe("RemoteJwks", () => {
   it("serves cached keys until they go stale, then refetches", () =>
@@ -40,11 +42,11 @@ describe("RemoteJwks", () => {
       Effect.gen(function* () {
         const { fetch, calls } = yield* scriptedFetch([[{ kid: "a" }], [{ kid: "b" }]]);
         const set = yield* RemoteJwks.make(fetch);
-        expect(yield* set.key(byKid("a"))).toEqual({ kid: "a" });
-        expect(yield* set.key(byKid("a"))).toEqual({ kid: "a" });
+        expect(yield* set.key(byKid("a"))).toEqual(Option.some({ kid: "a" }));
+        expect(yield* set.key(byKid("a"))).toEqual(Option.some({ kid: "a" }));
         expect(yield* calls).toBe(1);
         yield* TestClock.adjust("6 minutes");
-        expect(yield* set.key(byKid("b"))).toEqual({ kid: "b" });
+        expect(yield* set.key(byKid("b"))).toEqual(Option.some({ kid: "b" }));
         expect(yield* calls).toBe(2);
       }),
     ));
@@ -60,7 +62,7 @@ describe("RemoteJwks", () => {
           (kid) => set.key(byKid(kid)),
           { concurrency: 1 },
         );
-        expect(forged).toEqual([undefined, undefined, undefined]);
+        expect(forged).toEqual([Option.none(), Option.none(), Option.none()]);
         // The first refetch is inside the interval of the initial fetch.
         expect(yield* calls).toBe(1);
         yield* TestClock.adjust("31 seconds");
@@ -77,10 +79,10 @@ describe("RemoteJwks", () => {
         const set = yield* RemoteJwks.make(fetch);
         yield* set.key(byKid("a"));
         yield* TestClock.adjust("6 minutes");
-        expect(yield* set.key(byKid("a"))).toEqual({ kid: "a" });
+        expect(yield* set.key(byKid("a"))).toEqual(Option.some({ kid: "a" }));
         expect(yield* calls).toBe(2);
         // The failed attempt starts the interval too: no fetch per request.
-        expect(yield* set.key(byKid("a"))).toEqual({ kid: "a" });
+        expect(yield* set.key(byKid("a"))).toEqual(Option.some({ kid: "a" }));
         expect(yield* calls).toBe(2);
       }),
     ));
@@ -112,7 +114,7 @@ describe("RemoteJwks", () => {
         yield* Effect.yieldNow;
         yield* Deferred.succeed(gate, undefined);
         const keys = yield* Fiber.joinAll(fibers);
-        expect(keys).toEqual(Array.from({ length: 5 }, () => ({ kid: "a" })));
+        expect(keys).toEqual(Array.from({ length: 5 }, () => Option.some({ kid: "a" })));
         expect(yield* Ref.get(calls)).toBe(1);
       }),
     ));
@@ -125,7 +127,7 @@ describe("RemoteJwks", () => {
         const first = yield* sets.forUrl("https://a.test/jwks", fetch);
         yield* first.key(pickA);
         const again = yield* sets.forUrl("https://a.test/jwks", fetch);
-        expect(yield* again.key(pickA)).toEqual({ kid: "a" });
+        expect(yield* again.key(pickA)).toEqual(Option.some({ kid: "a" }));
         expect(yield* calls).toBe(1);
         const other = yield* sets.forUrl("https://b.test/jwks", fetch);
         yield* other.key(pickA);

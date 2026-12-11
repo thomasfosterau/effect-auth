@@ -709,16 +709,17 @@ describe("PhoneOtpService", () => {
   });
 });
 
-const recordOf = (phoneNumber: string) => (): RecordState | null => {
-  const record = Option.getOrUndefined(MutableHashMap.get(records, key(phoneNumber, "sign-in")));
-  return record === undefined
-    ? null
-    : {
-        attempts: record.attempts,
-        lifetime:
-          DateTime.toEpochMillis(record.expiresAt) - DateTime.toEpochMillis(record.createdAt),
-      };
-};
+const recordStateOf = (record: {
+  readonly attempts: number;
+  readonly expiresAt: DateTime.Utc;
+  readonly createdAt: DateTime.Utc;
+}): RecordState => ({
+  attempts: record.attempts,
+  lifetime: DateTime.toEpochMillis(record.expiresAt) - DateTime.toEpochMillis(record.createdAt),
+});
+
+const recordOf = (phoneNumber: string) => (): Option.Option<RecordState> =>
+  Option.map(MutableHashMap.get(records, key(phoneNumber, "sign-in")), recordStateOf);
 
 const runPromise = <A, E>(
   program: Effect.Effect<
@@ -785,7 +786,7 @@ describe("PhoneOtpService verification where send hides the account", () => {
       return yield* runVerifySequence(sequence, {
         maxAttempts,
         expiresIn,
-        send: send ? service.send(phoneNumber, "sign-in") : undefined,
+        ...(send && { send: service.send(phoneNumber, "sign-in") }),
         verify: service.signIn(phoneNumber, wrongCode),
         record: recordOf(phoneNumber),
       });
@@ -809,13 +810,13 @@ describe("PhoneOtpService verification where send hides the account", () => {
     expect(known.map((step) => step.record)).toEqual(
       sequence === "wrong codes"
         ? [
-            { attempts: 0, lifetime },
-            { attempts: 1, lifetime },
-            { attempts: 2, lifetime },
-            null,
-            null,
+            Option.some({ attempts: 0, lifetime }),
+            Option.some({ attempts: 1, lifetime }),
+            Option.some({ attempts: 2, lifetime }),
+            Option.none(),
+            Option.none(),
           ]
-        : [{ attempts: 0, lifetime }, null, null],
+        : [Option.some({ attempts: 0, lifetime }), Option.none(), Option.none()],
     );
     // A number holding no record at all answers the same.
     expect(unrequested.map((step) => step.answer)).toEqual(known.map((step) => step.answer));
@@ -884,24 +885,14 @@ describe("PhoneOtpService verification where send hides the account", () => {
     );
 
     expect(answer).toEqual(invalid);
-    expect(record).toBeNull();
+    expect(record).toEqual(Option.none());
   });
 
   it("keeps the specific expiry and attempt-limit messages for phone-verification", async () => {
     const created = seedPhoneUser("+15559990200", false);
     const phone = "+15559990200";
-    const recordState = (): RecordState | null => {
-      const record = Option.getOrUndefined(
-        MutableHashMap.get(records, key(phone, "phone-verification")),
-      );
-      return record === undefined
-        ? null
-        : {
-            attempts: record.attempts,
-            lifetime:
-              DateTime.toEpochMillis(record.expiresAt) - DateTime.toEpochMillis(record.createdAt),
-          };
-    };
+    const recordState = (): Option.Option<RecordState> =>
+      Option.map(MutableHashMap.get(records, key(phone, "phone-verification")), recordStateOf);
 
     const runSequence = (sequence: (typeof verifySequences)[number]) =>
       Effect.gen(function* () {

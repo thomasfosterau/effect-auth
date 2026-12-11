@@ -141,10 +141,11 @@ const addEmailIdentifier = (userId: string, email: string, verified: boolean) =>
   MutableHashMap.set(identifierRecords, identifier.id, identifier);
 };
 
-const findEmailIdentifier = (email: string): Identifier | null =>
-  Array.from(MutableHashMap.values(identifierRecords)).find(
+const findEmailIdentifier = (email: string): Option.Option<Identifier> =>
+  Arr.findFirst(
+    Array.from(MutableHashMap.values(identifierRecords)),
     (identifier) => identifier.type === "email" && identifier.value === email,
-  ) ?? null;
+  );
 
 const emailOtpUserStore = {
   createUser: (input: EmailOtpCreateUserInput) =>
@@ -473,9 +474,9 @@ describe("EmailOtpService", () => {
 
     // The OTP proves email ownership, so the new user's email identifier is
     // created verified.
-    const identifier = findEmailIdentifier("fresh@example.com");
-    expect(identifier?.userId).toBe(result.user.id);
-    expect(identifier?.verified).toBe(true);
+    expect(findEmailIdentifier("fresh@example.com")).toEqual(
+      Option.some(expect.objectContaining({ userId: result.user.id, verified: true })),
+    );
     // The store was handed the address to create the user with.
     expect(createdWith).toEqual([
       {
@@ -775,7 +776,9 @@ describe("EmailOtpService", () => {
       Arr.fromIterable(MutableHashMap.values(sessions)).map((session) => session.userId),
     ).toEqual(["user-squat"]);
     expect(await Effect.runPromise(apiKeys.listByUserId("user-squat"))).toEqual([]);
-    expect(findEmailIdentifier("victim@example.com")?.verified).toBe(true);
+    expect(
+      Option.map(findEmailIdentifier("victim@example.com"), (found) => found.verified),
+    ).toEqual(Option.some(true));
   });
 
   it("keeps the password and sessions of an account whose address is already verified", async () => {
@@ -939,7 +942,9 @@ describe("EmailOtpService", () => {
       ).pipe(Effect.provide(TestHooks)),
     );
 
-    expect(findEmailIdentifier("fumble@example.com")?.userId).toBe(result.user.id);
+    expect(Option.map(findEmailIdentifier("fumble@example.com"), (found) => found.userId)).toEqual(
+      Option.some(result.user.id),
+    );
     expect(MutableHashMap.size(sessions)).toBe(1);
   });
 
@@ -1320,16 +1325,11 @@ describe("EmailOtpService", () => {
   );
 });
 
-const recordOf = (email: string, purpose: EmailOtpPurpose) => (): RecordState | null => {
-  const record = Option.getOrUndefined(MutableHashMap.get(otpRecords, recordKey(email, purpose)));
-  return record === undefined
-    ? null
-    : {
-        attempts: record.attempts,
-        lifetime:
-          DateTime.toEpochMillis(record.expiresAt) - DateTime.toEpochMillis(record.createdAt),
-      };
-};
+const recordOf = (email: string, purpose: EmailOtpPurpose) => (): Option.Option<RecordState> =>
+  Option.map(MutableHashMap.get(otpRecords, recordKey(email, purpose)), (record) => ({
+    attempts: record.attempts,
+    lifetime: DateTime.toEpochMillis(record.expiresAt) - DateTime.toEpochMillis(record.createdAt),
+  }));
 
 const runPromise = <A, E>(
   program: Effect.Effect<
@@ -1405,7 +1405,7 @@ describe("EmailOtpService verification where send hides the account", () => {
       return yield* runVerifySequence(sequence, {
         maxAttempts,
         expiresIn,
-        send: send ? service.send(email, config.purpose) : undefined,
+        ...(send && { send: service.send(email, config.purpose) }),
         verify:
           config.purpose === "sign-in"
             ? service.signIn(email, wrongCode)
@@ -1439,13 +1439,13 @@ describe("EmailOtpService verification where send hides the account", () => {
       expect(known.map((step) => step.record)).toEqual(
         sequence === "wrong codes"
           ? [
-              { attempts: 0, lifetime },
-              { attempts: 1, lifetime },
-              { attempts: 2, lifetime },
-              null,
-              null,
+              Option.some({ attempts: 0, lifetime }),
+              Option.some({ attempts: 1, lifetime }),
+              Option.some({ attempts: 2, lifetime }),
+              Option.none(),
+              Option.none(),
             ]
-          : [{ attempts: 0, lifetime }, null, null],
+          : [Option.some({ attempts: 0, lifetime }), Option.none(), Option.none()],
       );
       // An email holding no record at all answers the same.
       expect(unrequested.map((step) => step.answer)).toEqual(known.map((step) => step.answer));
@@ -1542,7 +1542,7 @@ describe("EmailOtpService verification where send hides the account", () => {
       );
 
       expect(answer).toEqual(invalid);
-      expect(record).toBeNull();
+      expect(record).toEqual(Option.none());
     },
   );
 

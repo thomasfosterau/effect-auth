@@ -324,10 +324,10 @@ const make = (
 
         // Same second-factor seam as email/password sign-in.
         const secondFactor = yield* checkSecondFactor(user, "username");
-        if (secondFactor !== undefined) {
+        if (Option.isSome(secondFactor)) {
           return yield* hooks.afterSignIn({
             user,
-            secondFactor,
+            secondFactor: secondFactor.value,
             identifier: handle,
             method: "username",
           });

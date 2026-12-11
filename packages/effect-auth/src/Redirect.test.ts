@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
+import * as Option from "effect/Option";
 import { safeRedirect } from "./Redirect.ts";
 
 describe("safeRedirect", () => {
@@ -29,7 +30,6 @@ describe("safeRedirect", () => {
   });
 
   it("falls back for a missing target", () => {
-    expect(safeRedirect(null, "/home")).toBe("/home");
-    expect(safeRedirect(undefined, "/home")).toBe("/home");
+    expect(safeRedirect(Option.none(), "/home")).toBe("/home");
   });
 });

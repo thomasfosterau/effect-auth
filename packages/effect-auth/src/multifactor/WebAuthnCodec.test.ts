@@ -373,7 +373,7 @@ describe("parseClientDataJSON", () => {
     expect(parsed.challenge).toEqual(challenge);
     expect(parsed.origin).toBe("https://example.com");
     expect(parsed.crossOrigin).toBe(false);
-    expect(parsed.tokenBinding).toBe(null);
+    expect(parsed.tokenBinding).toEqual(Option.none());
   });
 
   it("parses an authentication client data blob and its token binding", () => {
@@ -387,8 +387,10 @@ describe("parseClientDataJSON", () => {
     ).pipe(successOf);
     expect(parsed.type).toBe(ClientDataType.Get);
     expect(parsed.challenge).toEqual(new Uint8Array([1, 2, 3, 4]));
-    expect(parsed.tokenBinding?.status).toBe(1);
-    expect(parsed.tokenBinding?.id).toEqual(new Uint8Array([1, 2, 3]));
+    expect(Option.map(parsed.tokenBinding, (binding) => binding.status)).toEqual(Option.some(1));
+    expect(Option.map(parsed.tokenBinding, (binding) => binding.id)).toEqual(
+      Option.some(new Uint8Array([1, 2, 3])),
+    );
   });
 
   it("accepts padded base64url challenges", () => {
@@ -554,7 +556,7 @@ describe("parseAuthenticatorData", () => {
     expect(parsed.userPresent).toBe(true);
     expect(parsed.userVerified).toBe(true);
     expect(parsed.signatureCounter).toBe(42);
-    expect(parsed.credential).toBe(null);
+    expect(parsed.credential).toEqual(Option.none());
     expect(parsed.relyingPartyIdHash).toEqual(rpIdHash);
     expect(parsed.verifyRelyingPartyIdHash(sha256(RP_ID))).toBe(true);
     expect(parsed.verifyRelyingPartyIdHash(sha256("evil.example"))).toBe(false);
@@ -590,9 +592,11 @@ describe("parseAuthenticatorData", () => {
     const parsed = parseAuthenticatorData(authData(0x45, 0, { credentialId, cose })).pipe(
       successOf,
     );
-    expect(parsed.credential?.id).toEqual(credentialId);
-    expect(parsed.credential?.authenticatorAAGUID).toEqual(new Uint8Array(16));
-    expect(parsed.credential?.publicKey.algorithm().pipe(successOf)).toBe(coseAlgorithmES256);
+    assert(Option.isSome(parsed.credential), "the authenticator data attests a credential");
+    const credential = parsed.credential.value;
+    expect(credential.id).toEqual(credentialId);
+    expect(credential.authenticatorAAGUID).toEqual(new Uint8Array(16));
+    expect(credential.publicKey.algorithm().pipe(successOf)).toBe(coseAlgorithmES256);
   });
 
   it("parses the extension outputs the ED flag announces", async () => {
@@ -609,7 +613,9 @@ describe("parseAuthenticatorData", () => {
     const attested = parseAuthenticatorData(
       concatBytes(authData(0xc5, 0, { credentialId, cose }), extensions),
     ).pipe(successOf);
-    expect(attested.credential?.id).toEqual(credentialId);
+    expect(Option.map(attested.credential, (credential) => credential.id)).toEqual(
+      Option.some(credentialId),
+    );
     expect(Option.map(attested.extensions, (outputs) => [...outputs.keys()])).toEqual(
       Option.some(["credProtect"]),
     );
@@ -701,7 +707,9 @@ describe("parseAttestationObject", () => {
     ).pipe(successOf);
     expect(parsed.format).toBe(6); // AttestationStatementFormat.None
     expect(parsed.attestationStatement.size).toBe(0);
-    expect(parsed.authenticatorData.credential?.id).toEqual(credentialId);
+    expect(Option.map(parsed.authenticatorData.credential, (credential) => credential.id)).toEqual(
+      Option.some(credentialId),
+    );
   });
 
   it("parses a packed attestation statement, leaving it undecoded", async () => {

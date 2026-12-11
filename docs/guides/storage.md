@@ -15,7 +15,7 @@ In production, take the counter stores and `IdentifierStore` from `./sql` (or an
 A `KeyValueStore` has no get-and-delete, so by default each single-use store's `consume` reads and removes under a semaphore the store owns, and two instances sharing one backend can both spend one OAuth state or token. `KeyValueStoreTake` is the missing primitive: provide it beside the `KeyValueStore`, over the same backend, and every `consume` takes its record with one atomic `take(key)` call. Over Redis it is `GETDEL`; on Cloudflare, a Durable Object, or use D1 through `./sql`. `layerMemoryKeyValueStore` (and so `Testing.memoryStores`) provides one.
 
 ```ts
-import { Effect, Layer } from "effect";
+import { Effect, Layer, Option } from "effect";
 import * as Auth from "@thomasfosterau/effect-auth";
 
 // `redis` is your client, the same one behind the `KeyValueStore`.
@@ -24,7 +24,7 @@ declare const redis: { getDel(key: string): Promise<string | null> };
 export const RedisTake = Layer.succeed(Auth.KeyValueStores.KeyValueStoreTake, {
   take: (key) =>
     Effect.tryPromise({
-      try: async () => (await redis.getDel(key)) ?? undefined,
+      try: async () => Option.fromNullishOr(await redis.getDel(key)),
       catch: (cause) => new Auth.Errors.AuthError({ message: "GETDEL failed", cause }),
     }),
 });

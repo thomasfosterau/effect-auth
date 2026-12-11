@@ -83,20 +83,22 @@ export class AccountLockoutStore extends Context.Service<
 
 /** Apply the documented `registerAttempt` transition to an in-memory record. */
 const transition = (
-  existing: AccountLockoutRecord | null,
+  existing: Option.Option<AccountLockoutRecord>,
   options: RegisterAttemptOptions,
 ): AccountLockoutRecord => {
   if (
-    existing !== null &&
-    existing.lockedUntil !== undefined &&
-    existing.lockedUntil > options.now
+    Option.isSome(existing) &&
+    existing.value.lockedUntil !== undefined &&
+    existing.value.lockedUntil > options.now
   ) {
-    return existing;
+    return existing.value;
   }
-  const expired =
-    existing === null ||
-    (existing.lockedUntil !== undefined && existing.lockedUntil <= options.now);
-  const failures = (expired ? 0 : existing.failures) + 1;
+  // A lock that has ended starts the count again.
+  const carried = Option.match(existing, {
+    onNone: () => 0,
+    onSome: (record) => (record.lockedUntil === undefined ? record.failures : 0),
+  });
+  const failures = carried + 1;
   return failures >= options.maxAttempts
     ? { failures, lockedUntil: options.now + options.lockoutDurationMs }
     : { failures };
@@ -135,7 +137,7 @@ export const memoryAccountLockoutStore = (
           if (stale) MutableHashMap.remove(lastAttemptAt, staleKey);
           return stale;
         });
-        const next = transition(Option.getOrNull(MutableHashMap.get(records, key)), options);
+        const next = transition(MutableHashMap.get(records, key), options);
         MutableHashMap.set(records, key, next);
         MutableHashMap.set(lastAttemptAt, key, options.now);
         return next;
@@ -200,14 +202,17 @@ export const AccountLockoutPlugin = (config: AccountLockoutConfig = {}) => {
   const secondFactorKey = (subject: string) => `${keyPrefix}second-factor:${subject}`;
 
   /**
-   * The counter an attempt draws on, or `null` for one the lock does not
+   * The counter an attempt draws on, or `None` for one the lock does not
    * cover: a possession proof (a one-time code or a magic link; a
    * passkey) or an unkeyed attempt, which names no account.
    */
-  const counterFor = (attempt: Hooks.AuthenticateAttempt): Counter | null => {
-    const subject = Hooks.authenticationSubject(attempt);
-    if (subject === undefined || isLockExempt(attempt.method)) return null;
-    return attempt.method === "second-factor"
+  const counterFor = (attempt: Hooks.AuthenticateAttempt): Option.Option<Counter> =>
+    isLockExempt(attempt.method)
+      ? Option.none()
+      : Option.map(Hooks.authenticationSubject(attempt), (subject) => counterOf(attempt, subject));
+
+  const counterOf = (attempt: Hooks.AuthenticateAttempt, subject: string): Counter =>
+    attempt.method === "second-factor"
       ? {
           key: secondFactorKey(subject),
           maxAttempts: maxSecondFactorAttempts,
@@ -218,7 +223,6 @@ export const AccountLockoutPlugin = (config: AccountLockoutConfig = {}) => {
           maxAttempts,
           message: "Account temporarily locked due to too many failed sign-in attempts",
         };
-  };
 
   const guarded = <A>(
     effect: Effect.Effect<A, Errors.AuthError>,
@@ -241,8 +245,9 @@ export const AccountLockoutPlugin = (config: AccountLockoutConfig = {}) => {
       return {
         beforeAuthenticate: (attempt: Hooks.AuthenticateAttempt) =>
           Effect.gen(function* () {
-            const counter = counterFor(attempt);
-            if (counter === null) return attempt;
+            const counterOption = counterFor(attempt);
+            if (Option.isNone(counterOption)) return attempt;
+            const counter = counterOption.value;
             const now = yield* Clock.currentTimeMillis;
 
             const existing = yield* guarded(store.get(counter.key), Option.none());

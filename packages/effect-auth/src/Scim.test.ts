@@ -116,12 +116,12 @@ const makeStores = (
   let userSeq = 0;
   let teamSeq = 0;
   /** The `identifier` each `create` call was given. */
-  const createdWith: Array<NewUserIdentifier | undefined> = [];
+  const createdWith: Array<Option.Option<NewUserIdentifier>> = [];
 
   const userStore: typeof ScimUserStore.Service = {
     create: (input) =>
       Effect.sync(() => {
-        createdWith.push(input.identifier);
+        createdWith.push(Option.fromUndefinedOr(input.identifier));
         const now = DateTime.nowUnsafe();
         const user: Types.User = {
           id: `u${++userSeq}`,
@@ -559,12 +559,12 @@ describe("ScimService — users", () => {
     // The store was handed the userName, and only it, to create the user
     // with; the extra address is claimed afterwards.
     expect(fx.createdWith).toEqual([
-      {
+      Option.some({
         type: "email",
         value: "ada@acme.test",
         verified: true,
         verifiedAt: expect.objectContaining({ _tag: "Utc" }),
-      },
+      }),
     ]);
   });
 

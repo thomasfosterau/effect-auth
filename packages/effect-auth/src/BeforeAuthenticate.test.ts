@@ -201,7 +201,7 @@ describe("beforeAuthenticate on username sign-in", () => {
       // Username sign-up carries no token; only sign-in is guarded here.
       endpoints: ["signIn"],
     });
-    const run = (success: boolean, token: string | undefined) =>
+    const run = (success: boolean, token?: string) =>
       Effect.runPromise(
         Effect.gen(function* () {
           yield* signUpAda();
@@ -209,7 +209,7 @@ describe("beforeAuthenticate on username sign-in", () => {
         }).pipe(Effect.provide(services(captcha, { captcha: success }))),
       );
     expect(await run(true, "tok")).toBe("ok");
-    expect(await run(true, undefined)).toBe("CaptchaError");
+    expect(await run(true)).toBe("CaptchaError");
     expect(await run(false, "tok")).toBe("CaptchaError");
   });
 });
@@ -597,11 +597,11 @@ describe("the captcha guards the code and link sends", () => {
   ];
 
   it.each(sends)("a $method send needs a captcha token that verifies", async ({ to, send }) => {
-    const run = (success: boolean, token: string | undefined) =>
+    const run = (success: boolean, token?: string) =>
       Effect.runPromise(
         outcome(send(token)).pipe(Effect.provide(passwordless(captcha, { captcha: success }))),
       );
-    expect(await run(true, undefined)).toBe("CaptchaError");
+    expect(await run(true)).toBe("CaptchaError");
     expect(await run(false, "tok")).toBe("CaptchaError");
     // A refused send sends nothing.
     expect(outbox).toEqual([]);

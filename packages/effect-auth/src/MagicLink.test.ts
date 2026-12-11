@@ -125,10 +125,11 @@ const addEmailIdentifier = (userId: string, email: string, verified: boolean) =>
   MutableHashMap.set(identifierRecords, identifier.id, identifier);
 };
 
-const findEmailIdentifier = (email: string): Identifier | null =>
-  Array.from(MutableHashMap.values(identifierRecords)).find(
+const findEmailIdentifier = (email: string): Option.Option<Identifier> =>
+  Arr.findFirst(
+    Array.from(MutableHashMap.values(identifierRecords)),
     (identifier) => identifier.type === "email" && identifier.value === email,
-  ) ?? null;
+  );
 
 const magicLinkUserStore = {
   createUser: (input: MagicLinkCreateUserInput) =>
@@ -447,9 +448,9 @@ describe("MagicLinkService", () => {
 
     // Magic link proves email ownership, so the new user's email identifier
     // is created verified.
-    const identifier = findEmailIdentifier("fresh@example.com");
-    expect(identifier?.userId).toBe(result.user.id);
-    expect(identifier?.verified).toBe(true);
+    expect(findEmailIdentifier("fresh@example.com")).toEqual(
+      Option.some(expect.objectContaining({ userId: result.user.id, verified: true })),
+    );
     // The store was handed the address to create the user with.
     expect(createdWith).toEqual([
       {
@@ -497,7 +498,9 @@ describe("MagicLinkService", () => {
     expect(result.session?.userId).toBe("user-known");
     // The verified link proves ownership: the previously unverified email
     // identifier is promoted to verified.
-    expect(findEmailIdentifier("known@example.com")?.verified).toBe(true);
+    expect(Option.map(findEmailIdentifier("known@example.com"), (found) => found.verified)).toEqual(
+      Option.some(true),
+    );
   });
 
   it("answers a second-factor challenge, and no session, for a user the gate requires one of", async () => {
@@ -591,8 +594,12 @@ describe("MagicLinkService", () => {
     expect(sentLinks.map((sent) => sent.email)).toEqual(["böb@example.com"]);
     // The link signs in a new account for the look-alike, never Bob's.
     expect(result.user.id).not.toBe("user-bob");
-    expect(findEmailIdentifier("böb@example.com")?.userId).toBe(result.user.id);
-    expect(findEmailIdentifier("bob@example.com")?.userId).toBe("user-bob");
+    expect(Option.map(findEmailIdentifier("böb@example.com"), (found) => found.userId)).toEqual(
+      Option.some(result.user.id),
+    );
+    expect(Option.map(findEmailIdentifier("bob@example.com"), (found) => found.userId)).toEqual(
+      Option.some("user-bob"),
+    );
   });
 
   it("runs beforeAuthenticate with the resolved user before the link is spent", async () => {
@@ -698,7 +705,9 @@ describe("MagicLinkService", () => {
     ).toEqual(["user-squat"]);
     expect(await Effect.runPromise(apiKeys.listByUserId("user-squat"))).toEqual([]);
     expect(MutableHashMap.has(identifierRecords, squatterPhone.id)).toBe(false);
-    expect(findEmailIdentifier("victim@example.com")?.verified).toBe(true);
+    expect(
+      Option.map(findEmailIdentifier("victim@example.com"), (found) => found.verified),
+    ).toEqual(Option.some(true));
   });
 
   it("keeps the password and sessions of an account whose address is already verified", async () => {

@@ -99,11 +99,7 @@ type MessageParams = Types.JsonObject;
 type Resolver = (params?: MessageParams) => string;
 
 /** A printable interpolation parameter, or `fallback` when it is missing or not printable. */
-const param = (
-  params: MessageParams | undefined,
-  key: string,
-  fallback: number,
-): string | number => {
+const param = (key: string, fallback: number, params?: MessageParams): string | number => {
   const value = params?.[key];
   return P.isString(value) || P.isNumber(value) ? value : fallback;
 };
@@ -128,9 +124,9 @@ const catalog: Catalog = {
   [ErrorCode.EMAIL_VERIFICATION_ERROR]: "Email verification failed",
 
   [ErrorCode.PASSWORD_TOO_SHORT]: (p) =>
-    `Password must be at least ${param(p, "minLength", 15)} characters`,
+    `Password must be at least ${param("minLength", 15, p)} characters`,
   [ErrorCode.PASSWORD_TOO_LONG]: (p) =>
-    `Password must be at most ${param(p, "maxLength", 128)} characters`,
+    `Password must be at most ${param("maxLength", 128, p)} characters`,
   [ErrorCode.PASSWORD_SURROUNDING_WHITESPACE]: "Password must not start or end with a space",
   [ErrorCode.PASSWORD_ALREADY_SET]: "User already has a password; use changePassword instead",
   [ErrorCode.PWNED_PASSWORD]: "This password has appeared in a data breach; please choose another",

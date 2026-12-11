@@ -448,7 +448,7 @@ describe("EmailPasswordService.changePassword revokes sessions and trusted devic
 
   const credentials = { email: "ada@example.com", password: "old-password-123" };
 
-  const changeWith = async (revokeOtherSessions: boolean | undefined) => {
+  const changeWith = async (revokeOtherSessions?: boolean) => {
     const revokedDevices: string[] = [];
     const devices: typeof TrustedDeviceStore.Service = {
       upsert: (record) => Effect.succeed(record),
@@ -495,7 +495,7 @@ describe("EmailPasswordService.changePassword revokes sessions and trusted devic
   };
 
   it("by default keeps only the current session and revokes every trusted device", async () => {
-    const { userId, current, ids, revokedDevices } = await changeWith(undefined);
+    const { userId, current, ids, revokedDevices } = await changeWith();
     expect(ids).toEqual([current]);
     expect(revokedDevices).toEqual([userId]);
   });

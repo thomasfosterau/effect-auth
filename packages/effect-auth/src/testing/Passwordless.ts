@@ -8,6 +8,7 @@
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import type * as MutableHashMap from "effect/MutableHashMap";
+import type * as Option from "effect/Option";
 import * as Arr from "effect/Array";
 import * as P from "effect/Predicate";
 import { SecureRandom } from "effect/crypto";
@@ -88,12 +89,12 @@ export const runVerifySequence = <
   options: {
     readonly maxAttempts: number;
     readonly expiresIn: number;
-    /** Request a code for the address, or `undefined` to request none. */
-    readonly send: Effect.Effect<void, SendError> | undefined;
+    /** Request a code for the address; left out, no code is requested. */
+    readonly send?: Effect.Effect<void, SendError>;
     /** Try {@link wrongCode} for the address. */
     readonly verify: Effect.Effect<unknown, E>;
-    /** The address's stored record, or `null`. */
-    readonly record: () => RecordState | null;
+    /** The address's stored record, or `None`. */
+    readonly record: () => Option.Option<RecordState>;
   },
 ) =>
   Effect.gen(function* () {

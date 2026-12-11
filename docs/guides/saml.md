@@ -45,7 +45,7 @@ const ssoLayer = SsoService.layer().pipe(Layer.provide([samlSupport, FetchHttpCl
 Register a connection, then start and finish sign-ins:
 
 ```ts
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
 import { SsoService } from "@thomasfosterau/effect-auth/Sso";
 
 // Register once (admin-gated), with the IdP's signing certificate(s) pinned.
@@ -73,12 +73,13 @@ const start = (email: string) =>
 
 // Finish, at the ACS endpoint: verify the posted SAMLResponse and issue a session.
 // `browserState` is the `state` this browser kept from `start` (a cookie you
-// set), so a response only finishes in the browser that asked for it.
+// set), or `Option.none()` when it kept none, so a response only finishes in
+// the browser that asked for it.
 const finish = (
   providerId: string,
   samlResponse: string,
   relayState: string,
-  browserState: string | undefined,
+  browserState: Option.Option<string>,
 ) =>
   Effect.gen(function* () {
     const sso = yield* SsoService;

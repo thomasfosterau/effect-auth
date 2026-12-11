@@ -108,12 +108,12 @@ export interface Response {
 
 /**
  * A check a URL must pass before a request to it is sent: the reason it is
- * refused, or `undefined`.
+ * refused, or `None`.
  */
-export type UrlPolicy = (url: string) => string | undefined;
+export type UrlPolicy = (url: string) => Option.Option<string>;
 
 /** The policy that refuses nothing. */
-export const allowAnyUrl: UrlPolicy = () => undefined;
+export const allowAnyUrl: UrlPolicy = () => Option.none();
 
 /** The {@link UrlPolicy} {@link sendWith} applies; a service providing its own sets it. */
 export const OutboundUrlPolicy: Context.Reference<UrlPolicy> = Context.Reference<UrlPolicy>(
@@ -222,8 +222,8 @@ export const send = (
   urlPolicy: UrlPolicy = allowAnyUrl,
 ): Effect.Effect<Response, OutboundHttpError> => {
   const refusal = urlPolicy(request.url);
-  if (refusal !== undefined) {
-    return Effect.fail(new OutboundHttpError({ reason: "refused-url", message: refusal }));
+  if (Option.isSome(refusal)) {
+    return Effect.fail(new OutboundHttpError({ reason: "refused-url", message: refusal.value }));
   }
   return client.execute(request).pipe(
     Effect.provideService(UrlParams.CurrentRedactedNames, EVERY_QUERY_PARAMETER),

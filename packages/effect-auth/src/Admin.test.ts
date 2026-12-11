@@ -62,7 +62,7 @@ const sessions = MutableHashMap.empty<string, Session>();
 const identifiers = MutableHashMap.empty<string, Identifier>();
 const passwordHashes = MutableHashMap.empty<string, string>();
 /** The `identifier` each `createUser` call was given. */
-const createdWith: Array<NewUserIdentifier | undefined> = [];
+const createdWith: Array<Option.Option<NewUserIdentifier>> = [];
 
 const sessionStore = {
   create: (session: Session) =>
@@ -162,7 +162,7 @@ const adminUserStore = {
     readonly identifier?: NewUserIdentifier;
   }) =>
     Effect.sync(() => {
-      createdWith.push(input.identifier);
+      createdWith.push(Option.fromUndefinedOr(input.identifier));
       const id = `user-${MutableHashMap.size(users) + 1}`;
       const user: User = {
         id,
@@ -1053,13 +1053,13 @@ describe("AdminService", () => {
 
     // The store was handed each primary address to create the user with.
     expect(createdWith).toEqual([
-      { type: "email", value: "alice@example.com", verified: false },
-      {
+      Option.some({ type: "email", value: "alice@example.com", verified: false }),
+      Option.some({
         type: "email",
         value: "bob@example.com",
         verified: true,
         verifiedAt: expect.objectContaining({ _tag: "Utc" }),
-      },
+      }),
     ]);
   });
 
@@ -1096,7 +1096,9 @@ describe("AdminService", () => {
       (identifier) => identifier.userId === result.created.id,
     );
     expect(claimed?.value).toBe("carol@example.com");
-    expect(createdWith[0]).toEqual({ type: "email", value: "carol@example.com", verified: false });
+    expect(createdWith[0]).toEqual(
+      Option.some({ type: "email", value: "carol@example.com", verified: false }),
+    );
     // A case variant of a held address is the same address.
     expect(result.duplicate._tag).toBe("Failure");
     assert(Result.isFailure(result.duplicate));

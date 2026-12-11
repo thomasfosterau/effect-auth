@@ -77,10 +77,11 @@ const addEmailIdentifier = (userId: string, email: string, verified: boolean) =>
   MutableHashMap.set(identifierRecords, identifier.id, identifier);
 };
 
-const findEmailIdentifier = (email: string): Identifier | null =>
-  Array.from(MutableHashMap.values(identifierRecords)).find(
+const findEmailIdentifier = (email: string): Option.Option<Identifier> =>
+  Arr.findFirst(
+    Array.from(MutableHashMap.values(identifierRecords)),
     (identifier) => identifier.type === "email" && identifier.value === email,
-  ) ?? null;
+  );
 
 const sessionStore = {
   create: (session: Session) =>
@@ -360,9 +361,9 @@ describe("AuthLifecycleService", () => {
     expect(sentEmails.length).toBe(1);
     expect(sentEmails[0]?.email).toBe("new@example.com");
     // Sign-up claims an (unverified) email identifier for the new user.
-    const identifier = findEmailIdentifier("new@example.com");
-    expect(identifier?.userId).toBe(result.user.id);
-    expect(identifier?.verified).toBe(false);
+    expect(findEmailIdentifier("new@example.com")).toEqual(
+      Option.some(expect.objectContaining({ userId: result.user.id, verified: false })),
+    );
   });
 
   it("a sign-up for an address held unverified answers with none of the holder's data", async () => {
@@ -626,7 +627,9 @@ describe("AuthLifecycleService", () => {
     expect(result.session).toBeDefined();
     expect(result.needsEmailVerification).toBe(false);
     // The email identifier was promoted to verified.
-    expect(findEmailIdentifier("verify@example.com")?.verified).toBe(true);
+    expect(
+      Option.map(findEmailIdentifier("verify@example.com"), (found) => found.verified),
+    ).toEqual(Option.some(true));
   });
 
   it("answers the sign-in after verification with a challenge when the gate requires one", async () => {
@@ -652,7 +655,9 @@ describe("AuthLifecycleService", () => {
     expect(result.secondFactor).toEqual(testChallenge);
     expect(result.session).toBeUndefined();
     expect(challenged).toEqual([user.id]);
-    expect(findEmailIdentifier("gated@example.com")?.verified).toBe(true);
+    expect(Option.map(findEmailIdentifier("gated@example.com"), (found) => found.verified)).toEqual(
+      Option.some(true),
+    );
   });
 
   it("should sign in verified users normally", async () => {
@@ -1013,7 +1018,9 @@ describe("AuthLifecycleService.verifyEmail on an address's first proof", () => {
     expect(result.session).toBeUndefined();
     expect(MutableHashMap.has(passwordHashes, user.id)).toBe(false);
     expect(MutableHashMap.size(sessions)).toBe(0);
-    expect(findEmailIdentifier(VICTIM)?.verified).toBe(true);
+    expect(Option.map(findEmailIdentifier(VICTIM), (found) => found.verified)).toEqual(
+      Option.some(true),
+    );
   });
 
   it("the first proof also removes the squatter's API keys and multi-factor enrolment", async () => {
@@ -1065,7 +1072,9 @@ describe("AuthLifecycleService.verifyEmail on an address's first proof", () => {
     );
 
     expect(left).toEqual({ apiKeys: [], multiFactor: null });
-    expect(findEmailIdentifier(VICTIM)?.verified).toBe(true);
+    expect(Option.map(findEmailIdentifier(VICTIM), (found) => found.verified)).toEqual(
+      Option.some(true),
+    );
   });
 
   it("verifying an address already verified leaves the password and sessions alone", async () => {

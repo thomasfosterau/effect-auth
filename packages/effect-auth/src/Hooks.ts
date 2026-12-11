@@ -159,7 +159,7 @@ export type ClaimEmailFlow = "sign-up" | "email-change";
 export interface ClaimEmailArgs {
   readonly email: string;
   readonly flow: ClaimEmailFlow;
-  readonly userId?: string | undefined;
+  readonly userId?: string;
 }
 
 /** Named arguments for the `beforeVerifyEmail` hook. */
@@ -270,12 +270,13 @@ export interface AuthenticateAttempt {
  * `user:<id>` when the handle resolved to a user, so every handle of one
  * account (email, username, phone) shares one count, else `<type>:<value>`
  * for the handle itself, so a handle no account holds is counted the way a
- * known one is. `undefined` for an unkeyed attempt, which names no account:
+ * known one is. `None` for an unkeyed attempt, which names no account:
  * a per-account plugin lets it through.
  *
  * @example
  * ```ts
  * import assert from "node:assert/strict"
+ * import { Option } from "effect"
  * import { authenticationSubject } from "@thomasfosterau/effect-auth/Hooks"
  *
  * const known = authenticationSubject({
@@ -283,24 +284,27 @@ export interface AuthenticateAttempt {
  *   identifier: { type: "username", value: "ada" },
  *   userId: "u-1",
  * })
- * assert.equal(known, "user:u-1")
+ * assert.deepEqual(known, Option.some("user:u-1"))
  *
  * const unknown = authenticationSubject({
  *   method: "email-password",
  *   identifier: { type: "email", value: "nobody@example.com" },
  * })
- * assert.equal(unknown, "email:nobody@example.com")
+ * assert.deepEqual(unknown, Option.some("email:nobody@example.com"))
  *
  * // An unknown second-factor challenge names no account.
- * assert.equal(authenticationSubject({ method: "second-factor" }), undefined)
+ * assert.deepEqual(authenticationSubject({ method: "second-factor" }), Option.none())
  * ```
  */
-export const authenticationSubject = (attempt: AuthenticateAttempt): string | undefined => {
-  if (attempt.userId !== undefined) return `user:${attempt.userId}`;
-  return attempt.identifier === undefined
-    ? undefined
-    : `${attempt.identifier.type}:${attempt.identifier.value}`;
-};
+export const authenticationSubject = (attempt: AuthenticateAttempt): Option.Option<string> =>
+  attempt.userId !== undefined ? Option.some(`user:${attempt.userId}`) : handleSubject(attempt);
+
+/** The attempt's handle as a key, `<type>:<value>`. */
+const handleSubject = (attempt: AuthenticateAttempt): Option.Option<string> =>
+  Option.map(
+    Option.fromUndefinedOr(attempt.identifier),
+    (identifier) => `${identifier.type}:${identifier.value}`,
+  );
 
 /**
  * Why an authentication attempt failed, as `afterAuthenticationFailure`
@@ -694,19 +698,24 @@ export const defaultAuthenticationBucket: TokenBucketConfig = {
   refillInterval: "1 minute",
 };
 
-/** The bucket key and config `attempt` draws from, or `undefined` when it draws none. */
+interface AuthenticationBucket {
+  readonly key: string;
+  readonly bucket: TokenBucketConfig;
+}
+
+/** The bucket key and config `attempt` draws from, or `None` when it draws none. */
 const authenticationBucket = (
   attempt: AuthenticateAttempt,
   config: AuthenticationThrottleConfig,
-): { readonly key: string; readonly bucket: TokenBucketConfig } | undefined => {
+): Option.Option<AuthenticationBucket> => {
   const pick = (
     name: keyof AuthenticationThrottleConfig,
-    subject: string | undefined,
-  ): { readonly key: string; readonly bucket: TokenBucketConfig } | undefined => {
+    subject: Option.Option<string>,
+  ): Option.Option<AuthenticationBucket> => {
     const bucket = config[name] ?? defaultAuthenticationBucket;
-    return bucket === false || subject === undefined
-      ? undefined
-      : { key: `authenticate:${name}:${subject}`, bucket };
+    return bucket === false
+      ? Option.none()
+      : Option.map(subject, (key) => ({ key: `authenticate:${name}:${key}`, bucket }));
   };
   return Match.value(attempt.method).pipe(
     Match.when(Match.is("email-password", "username"), () =>
@@ -714,14 +723,11 @@ const authenticationBucket = (
     ),
     Match.when("second-factor", () => pick("secondFactor", authenticationSubject(attempt))),
     Match.when(Match.is("email-otp", "phone-otp"), () =>
-      pick(
-        "oneTimeCode",
-        attempt.identifier === undefined
-          ? undefined
-          : `${attempt.identifier.type}:${attempt.identifier.value}`,
-      ),
+      pick("oneTimeCode", handleSubject(attempt)),
     ),
-    Match.when(Match.is("magic-link", "passkey", "client-certificate"), () => undefined),
+    Match.when(Match.is("magic-link", "passkey", "client-certificate"), () =>
+      Option.none<AuthenticationBucket>(),
+    ),
     Match.exhaustive,
   );
 };
@@ -748,9 +754,11 @@ const throttled = (
     const drawn = authenticationBucket(attempt, config);
     return Effect.andThen(
       recordAttempt(attempt),
-      drawn === undefined
-        ? hooks.beforeAuthenticate(attempt)
-        : Effect.andThen(take(drawn.key, drawn.bucket), hooks.beforeAuthenticate(attempt)),
+      Option.match(drawn, {
+        onNone: () => hooks.beforeAuthenticate(attempt),
+        onSome: ({ key, bucket }) =>
+          Effect.andThen(take(key, bucket), hooks.beforeAuthenticate(attempt)),
+      }),
     );
   },
 });
@@ -1101,8 +1109,8 @@ export interface MakePluginOptions {
 const wrapHook = <V>(
   key: keyof typeof Hooks.Service,
   innerFn: Transform<V>,
-  pluginFn: Transform<V> | undefined,
   isolate: boolean,
+  pluginFn?: Transform<V>,
 ): Transform<V> => {
   if (pluginFn === undefined) {
     return innerFn;
@@ -1148,164 +1156,164 @@ const wrapHooks = (
   // The spread keeps `inner`'s symbol-keyed records (`HooksClientAddress.ts`).
   return {
     ...inner,
-    beforeSignUp: wrapHook("beforeSignUp", inner.beforeSignUp, impls.beforeSignUp, false),
-    afterSignUp: wrapHook("afterSignUp", inner.afterSignUp, impls.afterSignUp, isolateTaps),
-    beforeSignIn: wrapHook("beforeSignIn", inner.beforeSignIn, impls.beforeSignIn, false),
-    afterSignIn: wrapHook("afterSignIn", inner.afterSignIn, impls.afterSignIn, isolateTaps),
+    beforeSignUp: wrapHook("beforeSignUp", inner.beforeSignUp, false, impls.beforeSignUp),
+    afterSignUp: wrapHook("afterSignUp", inner.afterSignUp, isolateTaps, impls.afterSignUp),
+    beforeSignIn: wrapHook("beforeSignIn", inner.beforeSignIn, false, impls.beforeSignIn),
+    afterSignIn: wrapHook("afterSignIn", inner.afterSignIn, isolateTaps, impls.afterSignIn),
     beforeAuthenticate: wrapHook(
       "beforeAuthenticate",
       inner.beforeAuthenticate,
-      impls.beforeAuthenticate,
       false,
+      impls.beforeAuthenticate,
     ),
     afterAuthenticationFailure: wrapHook(
       "afterAuthenticationFailure",
       inner.afterAuthenticationFailure,
-      impls.afterAuthenticationFailure,
       isolateTaps,
+      impls.afterAuthenticationFailure,
     ),
     // A deny point like the before* transforms: never isolated.
     afterPasswordVerified: wrapHook(
       "afterPasswordVerified",
       inner.afterPasswordVerified,
-      impls.afterPasswordVerified,
       false,
+      impls.afterPasswordVerified,
     ),
-    beforeSendCode: wrapHook("beforeSendCode", inner.beforeSendCode, impls.beforeSendCode, false),
-    beforeSignOut: wrapHook("beforeSignOut", inner.beforeSignOut, impls.beforeSignOut, false),
-    afterSignOut: wrapHook("afterSignOut", inner.afterSignOut, impls.afterSignOut, isolateTaps),
+    beforeSendCode: wrapHook("beforeSendCode", inner.beforeSendCode, false, impls.beforeSendCode),
+    beforeSignOut: wrapHook("beforeSignOut", inner.beforeSignOut, false, impls.beforeSignOut),
+    afterSignOut: wrapHook("afterSignOut", inner.afterSignOut, isolateTaps, impls.afterSignOut),
     beforeCreateSession: wrapHook(
       "beforeCreateSession",
       inner.beforeCreateSession,
-      impls.beforeCreateSession,
       false,
+      impls.beforeCreateSession,
     ),
     afterCreateSession: wrapHook(
       "afterCreateSession",
       inner.afterCreateSession,
-      impls.afterCreateSession,
       isolateTaps,
+      impls.afterCreateSession,
     ),
     beforeValidateSession: wrapHook(
       "beforeValidateSession",
       inner.beforeValidateSession,
-      impls.beforeValidateSession,
       false,
+      impls.beforeValidateSession,
     ),
     afterValidateSession: wrapHook(
       "afterValidateSession",
       inner.afterValidateSession,
-      impls.afterValidateSession,
       isolateTaps,
+      impls.afterValidateSession,
     ),
     beforeRequestPasswordReset: wrapHook(
       "beforeRequestPasswordReset",
       inner.beforeRequestPasswordReset,
-      impls.beforeRequestPasswordReset,
       false,
+      impls.beforeRequestPasswordReset,
     ),
     afterRequestPasswordReset: wrapHook(
       "afterRequestPasswordReset",
       inner.afterRequestPasswordReset,
-      impls.afterRequestPasswordReset,
       isolateTaps,
+      impls.afterRequestPasswordReset,
     ),
     beforeResetPassword: wrapHook(
       "beforeResetPassword",
       inner.beforeResetPassword,
-      impls.beforeResetPassword,
       false,
+      impls.beforeResetPassword,
     ),
     afterResetPassword: wrapHook(
       "afterResetPassword",
       inner.afterResetPassword,
-      impls.afterResetPassword,
       isolateTaps,
+      impls.afterResetPassword,
     ),
     beforeChangePassword: wrapHook(
       "beforeChangePassword",
       inner.beforeChangePassword,
-      impls.beforeChangePassword,
       false,
+      impls.beforeChangePassword,
     ),
     afterChangePassword: wrapHook(
       "afterChangePassword",
       inner.afterChangePassword,
-      impls.afterChangePassword,
       isolateTaps,
+      impls.afterChangePassword,
     ),
     beforeSetPassword: wrapHook(
       "beforeSetPassword",
       inner.beforeSetPassword,
-      impls.beforeSetPassword,
       false,
+      impls.beforeSetPassword,
     ),
     beforeCreateVerification: wrapHook(
       "beforeCreateVerification",
       inner.beforeCreateVerification,
-      impls.beforeCreateVerification,
       false,
+      impls.beforeCreateVerification,
     ),
     afterCreateVerification: wrapHook(
       "afterCreateVerification",
       inner.afterCreateVerification,
-      impls.afterCreateVerification,
       isolateTaps,
+      impls.afterCreateVerification,
     ),
     beforeVerifyEmail: wrapHook(
       "beforeVerifyEmail",
       inner.beforeVerifyEmail,
-      impls.beforeVerifyEmail,
       false,
+      impls.beforeVerifyEmail,
     ),
     afterVerifyEmail: wrapHook(
       "afterVerifyEmail",
       inner.afterVerifyEmail,
-      impls.afterVerifyEmail,
       isolateTaps,
+      impls.afterVerifyEmail,
     ),
     beforeClaimEmail: wrapHook(
       "beforeClaimEmail",
       inner.beforeClaimEmail,
-      impls.beforeClaimEmail,
       false,
+      impls.beforeClaimEmail,
     ),
-    afterWrite: wrapHook("afterWrite", inner.afterWrite, impls.afterWrite, isolateTaps),
+    afterWrite: wrapHook("afterWrite", inner.afterWrite, isolateTaps, impls.afterWrite),
     afterDeliveryFailure: wrapHook(
       "afterDeliveryFailure",
       inner.afterDeliveryFailure,
-      impls.afterDeliveryFailure,
       isolateTaps,
+      impls.afterDeliveryFailure,
     ),
     afterImpersonationStart: wrapHook(
       "afterImpersonationStart",
       inner.afterImpersonationStart,
-      impls.afterImpersonationStart,
       isolateTaps,
+      impls.afterImpersonationStart,
     ),
     afterImpersonationStop: wrapHook(
       "afterImpersonationStop",
       inner.afterImpersonationStop,
-      impls.afterImpersonationStop,
       isolateTaps,
+      impls.afterImpersonationStop,
     ),
     afterSessionEvicted: wrapHook(
       "afterSessionEvicted",
       inner.afterSessionEvicted,
-      impls.afterSessionEvicted,
       isolateTaps,
+      impls.afterSessionEvicted,
     ),
     afterMultiFactorChange: wrapHook(
       "afterMultiFactorChange",
       inner.afterMultiFactorChange,
-      impls.afterMultiFactorChange,
       isolateTaps,
+      impls.afterMultiFactorChange,
     ),
     afterSecondFactorFailure: wrapHook(
       "afterSecondFactorFailure",
       inner.afterSecondFactorFailure,
-      impls.afterSecondFactorFailure,
       isolateTaps,
+      impls.afterSecondFactorFailure,
     ),
   };
 };

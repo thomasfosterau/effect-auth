@@ -1421,15 +1421,15 @@ describe("OidcProviderService dynamic client registration", () => {
 
     // The policy sees the NORMALIZED metadata and may opt the client into
     // skipping the consent screen.
-    let seen: string | undefined;
+    let seen = Option.none<string>();
     const allow = setup({
       policy: (metadata) => {
-        seen = metadata.tokenEndpointAuthMethod;
+        seen = Option.fromUndefinedOr(metadata.tokenEndpointAuthMethod);
         return Effect.succeed({ allow: true, skipConsent: true });
       },
     });
     const registered = await Effect.runPromise(allow.service.registerDynamicClient(publicMetadata));
-    expect(seen).toBe("none");
+    expect(seen).toEqual(Option.some("none"));
     expect(registered.client.skipConsent).toBe(true);
   });
 
@@ -1760,10 +1760,12 @@ const makeHttpFixture = (
   // so a registration-enabled fixture gets Cloudflare's address source and a limiter
   // unless it says otherwise. The source is Http.make's own.
   const registrationEnabled = options.dynamicRegistration !== undefined;
-  const addressSource: TrustedProxyConfig | undefined =
+  const addressSource: Option.Option<TrustedProxyConfig> =
     options.declareRegistrationAddress === false
-      ? undefined
-      : (options.trustedProxy ?? (registrationEnabled ? ClientIP.cloudflare : undefined));
+      ? Option.none()
+      : Option.orElse(Option.fromUndefinedOr(options.trustedProxy), () =>
+          registrationEnabled ? Option.some(ClientIP.cloudflare) : Option.none(),
+        );
   const oidcServiceLayer = OidcProviderService.layer({
     issuer: ISSUER,
     loginPage: "http://idp.test/login",
@@ -1844,7 +1846,7 @@ const makeHttpFixture = (
       HttpServer.make({
         services: limited ? withOidcLimiter : withOidc,
         ...WITHOUT_IP_LIMIT,
-        ...(addressSource !== undefined && { trustedProxy: addressSource }),
+        ...(Option.isSome(addressSource) && { trustedProxy: addressSource.value }),
       }).handler,
     ),
     handlerWithoutOidc: HttpServer.make({ services: withoutOidc, ...WITHOUT_IP_LIMIT }).handler,
@@ -1908,24 +1910,29 @@ const registeredClient = async (
 const apiRequest = (
   method: string,
   path: string,
-  body: Schema.Json | undefined,
+  body: Option.Option<Schema.Json>,
   sessionId?: string,
 ): Request =>
   new Request(`http://idp.test${path}`, {
     method,
     headers: {
       ...FIXTURE_CLIENT_HEADERS,
-      ...(body !== undefined && { "content-type": "application/vnd.api+json" }),
+      ...(Option.isSome(body) && { "content-type": "application/vnd.api+json" }),
       ...definedKeys({
         cookie: sessionId !== undefined ? `conduit_session=${sessionId}` : undefined,
       }),
     },
-    ...(body !== undefined && { body: encodeJson(body) }),
+    ...(Option.isSome(body) && { body: encodeJson(body.value) }),
   });
 
 /** `POST /oauth-clients` with the client's `attributes`, as `sessionId` when given. */
 const registerClientRequest = (attributes: Schema.Json, sessionId?: string): Request =>
-  apiRequest("POST", "/oauth-clients", { data: { type: "oauth-clients", attributes } }, sessionId);
+  apiRequest(
+    "POST",
+    "/oauth-clients",
+    Option.some({ data: { type: "oauth-clients", attributes } }),
+    sessionId,
+  );
 
 const RefreshTokenBody = Schema.Struct({ refresh_token: Schema.String });
 
@@ -1946,7 +1953,7 @@ const post = (path: string, body: Schema.Json, sessionId?: string): Request =>
 const jsonRequest = (
   method: string,
   path: string,
-  body: Schema.Json | undefined,
+  body: Option.Option<Schema.Json>,
   bearer?: string,
 ): Request =>
   new Request(`http://idp.test${path}`, {
@@ -1956,8 +1963,7 @@ const jsonRequest = (
       "content-type": "application/json",
       ...definedKeys({ authorization: bearer !== undefined ? `Bearer ${bearer}` : undefined }),
     },
-    // `JSON.stringify(undefined)` is `undefined`: no body at all.
-    ...(body !== undefined && { body: encodeJson(body) }),
+    ...(Option.isSome(body) && { body: encodeJson(body.value) }),
   });
 
 const get = (
@@ -3139,7 +3145,7 @@ describe("HTTP dynamic client registration (RFC 7591 / 7592)", () => {
         { sessionId: userSid },
       ),
     );
-    const token = (dpop: string | undefined) =>
+    const token = (dpop?: string) =>
       fx.handler(
         new Request("http://idp.test/oauth2/token", {
           method: "POST",
@@ -3159,7 +3165,7 @@ describe("HTTP dynamic client registration (RFC 7591 / 7592)", () => {
       );
     const tokenProof = () => dpopProof({ htm: "POST", htu: `${ISSUER}/oauth2/token` });
     // No proof, and two proofs, are refused before the code is spent.
-    const refusals = [await token(undefined), await token(`${tokenProof()}, ${tokenProof()}`)];
+    const refusals = [await token(), await token(`${tokenProof()}, ${tokenProof()}`)];
     expect(refusals.map((res) => res.status)).toEqual([400, 400]);
     const errors = await Promise.all(refusals.map((res) => jsonBody(res, OAuthErrorBody)));
     expect(errors.map((body) => body.error)).toEqual(["invalid_dpop_proof", "invalid_dpop_proof"]);
@@ -3424,10 +3430,10 @@ describe("HTTP dynamic client registration (RFC 7591 / 7592)", () => {
       "invalid_token",
     );
 
-    const wrong = await fx.handler(jsonRequest("POST", "/register", body, "nope"));
+    const wrong = await fx.handler(jsonRequest("POST", "/register", Option.some(body), "nope"));
     expect(wrong.status).toBe(401);
 
-    const ok = await fx.handler(jsonRequest("POST", "/register", body, "iat-secret"));
+    const ok = await fx.handler(jsonRequest("POST", "/register", Option.some(body), "iat-secret"));
     expect(ok.status).toBe(201);
   });
 
@@ -3491,11 +3497,11 @@ describe("HTTP dynamic client registration (RFC 7591 / 7592)", () => {
       jsonRequest(
         "PUT",
         path,
-        {
+        Option.some({
           redirect_uris: [MCP_REDIRECT, "https://rp.test/cb"],
           token_endpoint_auth_method: "none",
           client_name: "Managed v2",
-        },
+        }),
         rat,
       ),
     );
@@ -3506,7 +3512,7 @@ describe("HTTP dynamic client registration (RFC 7591 / 7592)", () => {
 
     // A rejected update keeps the RFC error shape.
     const badUpdate = await fx.handler(
-      jsonRequest("PUT", path, { redirect_uris: ["http://evil.test/cb"] }, rat),
+      jsonRequest("PUT", path, Option.some({ redirect_uris: ["http://evil.test/cb"] }), rat),
     );
     expect(badUpdate.status).toBe(400);
     expect((await jsonBody(badUpdate, Schema.Struct({ error: Schema.String }))).error).toBe(
@@ -3514,7 +3520,7 @@ describe("HTTP dynamic client registration (RFC 7591 / 7592)", () => {
     );
 
     // Delete, after which the registration is gone.
-    const deleted = await fx.handler(jsonRequest("DELETE", path, undefined, rat));
+    const deleted = await fx.handler(jsonRequest("DELETE", path, Option.none(), rat));
     expect(deleted.status).toBe(204);
     expect((await fx.handler(get(path, {}, { bearer: rat }))).status).toBe(401);
   });
@@ -3642,7 +3648,11 @@ describe("HTTP OIDC provider: the RFC tier keeps its wire format", () => {
       jsonRequest(
         "PUT",
         `/register/${client.client_id}`,
-        { client_id: client.client_id, redirect_uris: [REDIRECT], client_name: "Wire RP 2" },
+        Option.some({
+          client_id: client.client_id,
+          redirect_uris: [REDIRECT],
+          client_name: "Wire RP 2",
+        }),
         rat,
       ),
     );
@@ -3664,7 +3674,7 @@ describe("HTTP OIDC provider: the RFC tier keeps its wire format", () => {
       ),
     );
     expect(authorize.status).toBe(302);
-    expect(mediaTypeOf(authorize)).not.toBe(JSON_API_MEDIA_TYPE);
+    expect(mediaTypeOf(authorize)).not.toEqual(Option.some(JSON_API_MEDIA_TYPE));
     // Registered without skipConsent, so the consent page decides; its decision
     // answers plain JSON naming where to send the browser.
     const consentCode = searchParam(locationOf(authorize), "consent_code");
@@ -3705,7 +3715,7 @@ describe("HTTP OIDC provider: the RFC tier keeps its wire format", () => {
 
     // RFC 7592 delete answers `204` with no body at all.
     const deleted = await fx.handler(
-      jsonRequest("DELETE", `/register/${client.client_id}`, undefined, rat),
+      jsonRequest("DELETE", `/register/${client.client_id}`, Option.none(), rat),
     );
     expect(deleted.status).toBe(204);
     expect(await deleted.text()).toBe("");
@@ -3834,7 +3844,7 @@ const patch = (clientId: string, attributes: Schema.Json, sessionId?: string): R
   apiRequest(
     "PATCH",
     `/oauth-clients/${clientId}`,
-    { data: { type: "oauth-clients", id: clientId, attributes } },
+    Option.some({ data: { type: "oauth-clients", id: clientId, attributes } }),
     sessionId,
   );
 
@@ -3910,7 +3920,7 @@ describe("HTTP OIDC client administration: /oauth-clients", () => {
     const adminSid = fx.makeSession(fx.seedUser("admin@idp.test", { role: "admin" }));
     expect((await fx.handler(patch("nope", { name: "x" }, adminSid))).status).toBe(400);
     const deleted = await fx.handler(
-      apiRequest("DELETE", "/oauth-clients/nope", undefined, adminSid),
+      apiRequest("DELETE", "/oauth-clients/nope", Option.none(), adminSid),
     );
     expect(deleted.status).toBe(400);
   });
@@ -3923,7 +3933,7 @@ describe("HTTP OIDC client administration: /oauth-clients", () => {
 
     expect((await fx.handler(patch(clientId, { name: "x" }, userSid))).status).toBe(403);
     expect((await fx.handler(patch(clientId, { name: "x" }))).status).toBe(401);
-    const listed = await fx.handler(apiRequest("GET", "/oauth-clients", undefined, userSid));
+    const listed = await fx.handler(apiRequest("GET", "/oauth-clients", Option.none(), userSid));
     expect(listed.status).toBe(403);
   });
 
@@ -3949,13 +3959,13 @@ describe("HTTP OIDC client administration: /oauth-clients", () => {
     expect(created.data.attributes.clientType).toBe("native");
     expect(created.meta?.clientSecret).toBeUndefined();
 
-    const listed = await fx.handler(apiRequest("GET", "/oauth-clients", undefined, adminSid));
+    const listed = await fx.handler(apiRequest("GET", "/oauth-clients", Option.none(), adminSid));
     expect(listed.status).toBe(200);
     const list = await jsonBody(listed, Schema.Struct({ data: Schema.Array(ClientResource) }));
     expect(list.data.map((client) => client.id)).toContain(created.data.id);
 
     const deleted = await fx.handler(
-      apiRequest("DELETE", `/oauth-clients/${created.data.id}`, undefined, adminSid),
+      apiRequest("DELETE", `/oauth-clients/${created.data.id}`, Option.none(), adminSid),
     );
     expect(deleted.status).toBe(204);
   });

@@ -537,7 +537,7 @@ export interface ClientData {
   readonly challenge: Uint8Array;
   readonly origin: string;
   readonly crossOrigin: boolean;
-  readonly tokenBinding: TokenBinding | null;
+  readonly tokenBinding: Option.Option<TokenBinding>;
 }
 
 /** The failure when `clientDataJSON` is missing required members or malformed. */
@@ -645,12 +645,12 @@ const tokenBindingStatus = (
   return clientDataFailure("Missing or invalid property 'tokenBinding.status'");
 };
 
-/** The optional `tokenBinding` member, `null` when absent. */
+/** The optional `tokenBinding` member, `None` when absent. */
 const clientDataTokenBinding = (
   parsed: unknown,
-): Result.Result<TokenBinding | null, ClientDataParseError> =>
+): Result.Result<Option.Option<TokenBinding>, ClientDataParseError> =>
   Result.gen(function* () {
-    if (!P.hasProperty(parsed, "tokenBinding")) return null;
+    if (!P.hasProperty(parsed, "tokenBinding")) return Option.none();
     const raw = parsed.tokenBinding;
     // Any non-null object, arrays included.
     if (!P.isObjectOrArray(raw)) {
@@ -658,7 +658,7 @@ const clientDataTokenBinding = (
     }
     const id = yield* base64urlProperty(raw, "id", "Missing or invalid property 'tokenBinding.id'");
     const status = yield* tokenBindingStatus(raw);
-    return { id, status };
+    return Option.some({ id, status });
   });
 
 /** Parse and validate the `clientDataJSON` a client returns. */
@@ -733,7 +733,7 @@ export class AuthenticatorData {
     /** BS (bit 4): the credential is backed up right now. */
     readonly backupState: boolean,
     readonly signatureCounter: number,
-    readonly credential: AttestedCredential | null,
+    readonly credential: Option.Option<AttestedCredential>,
     /**
      * The authenticator extension outputs (ED, bit 7), keyed by extension
      * identifier, such as `credProtect`. `None` when the flag is clear.
@@ -806,8 +806,11 @@ export const parseAuthenticatorData = (
   const includesExtensionData = ((flags >> 7) & 0x01) === 1;
   return Result.gen(function* () {
     const [attested, end] = includesAttestedCredentialData
-      ? yield* attestedCredentialData(encoded)
-      : ([null, 37] as const);
+      ? yield* Result.map(
+          attestedCredentialData(encoded),
+          ([credential, after]) => [Option.some(credential), after] as const,
+        )
+      : ([Option.none<AttestedCredential>(), 37] as const);
     const extensions = includesExtensionData
       ? Option.some(yield* extensionOutputs(encoded, end))
       : Option.none<CBORMap>();

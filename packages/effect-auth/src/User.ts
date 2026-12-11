@@ -210,7 +210,7 @@ export const withoutSignUpProtectedAttributes = (
   );
 
 /**
- * The entries of `attributes` whose key `keys` names, or `undefined` when
+ * The entries of `attributes` whose key `keys` names, or `None` when
  * none is: how `POST /users` applies its `signUpAttributes` allow-list.
  *
  * @since 0.1.0
@@ -219,9 +219,9 @@ export const withoutSignUpProtectedAttributes = (
 export const onlyAttributes = (
   attributes: Types.Attributes,
   keys: ReadonlyArray<string>,
-): Types.Attributes | undefined => {
+): Option.Option<Types.Attributes> => {
   const kept = R.filter(attributes, (_, key) => keys.includes(key));
-  return R.isEmptyRecord(kept) ? undefined : kept;
+  return R.isEmptyRecord(kept) ? Option.none() : Option.some(kept);
 };
 
 /**

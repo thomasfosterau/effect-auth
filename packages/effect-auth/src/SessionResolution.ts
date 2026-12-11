@@ -13,6 +13,7 @@ import * as HashMap from "effect/HashMap";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
+import * as Str from "effect/String";
 import { identity } from "effect/Function";
 import type { CredentialClass } from "./Authorizer.ts";
 import * as Observability from "./Observability.ts";
@@ -44,8 +45,8 @@ export type { CredentialClass };
 
 /**
  * The minimum an input has to offer for the credential predicates to read it:
- * a header lookup and a cookie lookup, both case-insensitive on the header
- * side and both allowed to return nothing.
+ * a header lookup and a cookie lookup, case-insensitive on the header side,
+ * each answering `None` for a name the request does not carry.
  *
  * Build one with {@link fromHeaders}, {@link fromCookies} or
  * {@link fromRequest} rather than by hand.
@@ -54,22 +55,24 @@ export type { CredentialClass };
  * @category models
  */
 export interface CredentialSource {
-  readonly header: (name: string) => string | null | undefined;
-  readonly cookie: (name: string) => string | null | undefined;
+  readonly header: (name: string) => Option.Option<string>;
+  readonly cookie: (name: string) => Option.Option<string>;
 }
 
-/** Parse a `Cookie` header into a lookup. Returns `undefined` for absent names. */
-const parseCookieHeader = (raw: string | null | undefined): HashMap.HashMap<string, string> =>
-  raw === null || raw === undefined || raw === ""
-    ? HashMap.empty()
-    : Arr.reduce(raw.split(";"), HashMap.empty<string, string>(), (out, pair) => {
+/** Parse a `Cookie` header into a lookup. */
+const parseCookieHeader = (raw: Option.Option<string>): HashMap.HashMap<string, string> =>
+  Option.match(raw, {
+    onNone: () => HashMap.empty(),
+    onSome: (header) =>
+      Arr.reduce(header.split(";"), HashMap.empty<string, string>(), (out, pair) => {
         const eq = pair.indexOf("=");
         if (eq === -1) return out;
         const name = pair.slice(0, eq).trim();
         if (name === "") return out;
         // Only the first occurrence wins, matching how servers read cookie jars.
         return HashMap.has(out, name) ? out : HashMap.set(out, name, pair.slice(eq + 1).trim());
-      });
+      }),
+  });
 
 type HeaderRecord = Record<string, string | ReadonlyArray<string> | undefined>;
 
@@ -80,12 +83,12 @@ const isWebHeaders = (headers: Headers | HeaderRecord): headers is Headers =>
 
 const headerGetter = (
   headers: Headers | HeaderRecord,
-): ((name: string) => string | null | undefined) => {
-  if (isWebHeaders(headers)) return (name) => headers.get(name);
-  return (name) => {
-    const value = headers[name.toLowerCase()];
-    return P.isString(value) || P.isUndefined(value) ? value : value[0];
-  };
+): ((name: string) => Option.Option<string>) => {
+  if (isWebHeaders(headers)) return (name) => Option.fromNullishOr(headers.get(name));
+  return (name) =>
+    Option.flatMap(Option.fromUndefinedOr(headers[name.toLowerCase()]), (value) =>
+      P.isString(value) ? Option.some(value) : Arr.head(value),
+    );
 };
 
 /**
@@ -102,13 +105,10 @@ export const fromHeaders = (
   headers: Headers | Record<string, string | ReadonlyArray<string> | undefined>,
 ): CredentialSource => {
   const get = headerGetter(headers);
-  let cookies: HashMap.HashMap<string, string> | undefined;
+  const cookies = parseCookieHeader(get("cookie"));
   return {
     header: get,
-    cookie: (name) => {
-      cookies ??= parseCookieHeader(get("cookie"));
-      return Option.getOrUndefined(HashMap.get(cookies, name));
-    },
+    cookie: (name) => HashMap.get(cookies, name),
   };
 };
 
@@ -126,10 +126,10 @@ export const fromCookies = (
   cookies: { readonly get: (name: string) => string | null | undefined },
   headers?: Headers | Record<string, string | ReadonlyArray<string> | undefined>,
 ): CredentialSource => {
-  const fromHeadersSource = headers === undefined ? undefined : fromHeaders(headers);
+  const fromHeadersSource = Option.map(Option.fromUndefinedOr(headers), fromHeaders);
   return {
-    header: (name) => fromHeadersSource?.header(name),
-    cookie: (name) => cookies.get(name),
+    header: (name) => Option.flatMap(fromHeadersSource, (source) => source.header(name)),
+    cookie: (name) => Option.fromNullishOr(cookies.get(name)),
   };
 };
 
@@ -212,19 +212,20 @@ export interface CredentialPresence {
   readonly hasBearer: boolean;
 }
 
-const bearerToken = (source: CredentialSource): string | undefined => {
-  const auth = source.header("authorization");
-  if (auth === null || auth === undefined || auth === "") return undefined;
-  const space = auth.indexOf(" ");
-  if (space === -1) return undefined;
-  const scheme = auth.slice(0, space);
-  const value = auth.slice(space + 1).trim();
-  // Matches the middleware's own read: `Bearer`, `Token` and `DPoP` (a
-  // DPoP-bound session, RFC 9449 §7.1) all carry a session token.
-  return (scheme === "Bearer" || scheme === "Token" || scheme === "DPoP") && value !== ""
-    ? value
-    : undefined;
-};
+const nonEmpty = (value: Option.Option<string>): Option.Option<string> =>
+  Option.filter(value, Str.isNonEmpty);
+
+const bearerToken = (source: CredentialSource): Option.Option<string> =>
+  Option.flatMap(nonEmpty(source.header("authorization")), (auth) => {
+    const space = auth.indexOf(" ");
+    if (space === -1) return Option.none();
+    const scheme = auth.slice(0, space);
+    // Matches the middleware's own read: `Bearer`, `Token` and `DPoP` (a
+    // DPoP-bound session, RFC 9449 §7.1) all carry a session token.
+    return scheme === "Bearer" || scheme === "Token" || scheme === "DPoP"
+      ? nonEmpty(Option.some(auth.slice(space + 1).trim()))
+      : Option.none();
+  });
 
 /**
  * Read the API key off a request, using the same header list the gate uses.
@@ -235,14 +236,9 @@ const bearerToken = (source: CredentialSource): string | undefined => {
 export const extractApiKey = (
   source: CredentialSource,
   config?: CredentialConfig,
-): string | undefined =>
-  Option.getOrUndefined(
-    Arr.findFirst(config?.apiKeyHeaders ?? DEFAULT_API_KEY_HEADERS, (header) => {
-      const value = source.header(header);
-      return value !== null && value !== undefined && value !== ""
-        ? Option.some(value)
-        : Option.none();
-    }),
+): Option.Option<string> =>
+  Arr.findFirst(config?.apiKeyHeaders ?? DEFAULT_API_KEY_HEADERS, (header) =>
+    nonEmpty(source.header(header)),
   );
 
 /**
@@ -255,15 +251,10 @@ export const extractApiKey = (
 export const extractSessionToken = (
   source: CredentialSource,
   config?: CredentialConfig,
-): string | undefined => {
-  const bearer = bearerToken(source);
-  if (bearer !== undefined) return bearer;
-  const cookie = source.cookie(SessionCookies.cookieNames(config).session);
-  return cookie === null || cookie === "" ? undefined : (cookie ?? undefined);
-};
-
-const nonEmpty = (value: string | null | undefined): boolean =>
-  value !== null && value !== undefined && value !== "";
+): Option.Option<string> =>
+  Option.orElse(bearerToken(source), () =>
+    nonEmpty(source.cookie(SessionCookies.cookieNames(config).session)),
+  );
 
 /**
  * Classify the credentials a request carries, with no Effect runtime and no
@@ -303,10 +294,10 @@ export const detectCredential = (
 ): CredentialPresence => {
   const names = SessionCookies.cookieNames(config);
 
-  const hasCookie = nonEmpty(source.cookie(names.session));
-  const hasCacheCookie = nonEmpty(source.cookie(names.data));
-  const hasBearer = bearerToken(source) !== undefined;
-  const hasApiKey = extractApiKey(source, config) !== undefined;
+  const hasCookie = Option.isSome(nonEmpty(source.cookie(names.session)));
+  const hasCacheCookie = Option.isSome(nonEmpty(source.cookie(names.data)));
+  const hasBearer = Option.isSome(bearerToken(source));
+  const hasApiKey = Option.isSome(extractApiKey(source, config));
 
   const kinds: Array<CredentialKind> = [];
   if (hasCookie) kinds.push("session-cookie");

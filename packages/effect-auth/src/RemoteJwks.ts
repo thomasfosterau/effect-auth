@@ -29,17 +29,17 @@ interface State {
   readonly attemptedAt: number;
 }
 
-/** The key the lookup picks from a set, or `undefined`. */
-export type Pick = (keys: ReadonlyArray<Types.JsonObject>) => Types.JsonObject | undefined;
+/** The key the lookup picks from a set, or `None`. */
+export type Pick = (keys: ReadonlyArray<Types.JsonObject>) => Option.Option<Types.JsonObject>;
 
 /** A cached key set over one JWKS endpoint. */
 export interface KeySet<E> {
   /**
    * The key `pick` chooses, refetching when the keys are stale or hold no
-   * such key (within the refetch interval). `undefined` when none matches.
+   * such key (within the refetch interval). `None` when none matches.
    * Fails only when no key matches and the fetch failed.
    */
-  readonly key: (pick: Pick) => Effect.Effect<Types.JsonObject | undefined, E>;
+  readonly key: (pick: Pick) => Effect.Effect<Option.Option<Types.JsonObject>, E>;
 }
 
 const emptyState: Effect.Effect<SynchronizedRef.SynchronizedRef<State>> =
@@ -55,18 +55,18 @@ const over = <E>(
   fetch: Effect.Effect<ReadonlyArray<Types.JsonObject>, E>,
   timing: KeySetTiming,
 ): KeySet<E> => {
-  const key = (pick: Pick): Effect.Effect<Types.JsonObject | undefined, E> =>
+  const key = (pick: Pick): Effect.Effect<Option.Option<Types.JsonObject>, E> =>
     Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
       const current = yield* SynchronizedRef.get(ref);
       const cached = pick(current.keys);
-      if (cached !== undefined && now - current.fetchedAt < timing.ttlMs) return cached;
+      if (Option.isSome(cached) && now - current.fetchedAt < timing.ttlMs) return cached;
 
       return yield* SynchronizedRef.modifyEffect(ref, (state) =>
         Effect.gen(function* () {
           const known = pick(state.keys);
           // Another fiber may have refetched while this one waited.
-          if (known !== undefined && now - state.fetchedAt < timing.ttlMs) {
+          if (Option.isSome(known) && now - state.fetchedAt < timing.ttlMs) {
             return [known, state] as const;
           }
           if (now - state.attemptedAt < timing.minRefreshIntervalMs) {
@@ -77,7 +77,7 @@ const over = <E>(
             // Keep serving keys fetched before: a fetch fault must not
             // fail every token the old keys still verify.
             const next = { ...state, attemptedAt: now };
-            if (known !== undefined) return [known, next] as const;
+            if (Option.isSome(known)) return [known, next] as const;
             return yield* Effect.fail(fetched.failure);
           }
           const next = { keys: fetched.success, fetchedAt: now, attemptedAt: now };

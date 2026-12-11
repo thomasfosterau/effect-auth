@@ -491,7 +491,9 @@ export class MultiFactorService extends Context.Service<
 export const multiFactorConfig = Config.all({
   issuer: Config.String("TWO_FACTOR_ISSUER"),
   encryptSecret: optionalSecret("TWO_FACTOR_ENCRYPT_SECRET").pipe(
-    Config.map((secret) => (secret === undefined ? undefined : ({ secret } as const))),
+    Config.map((secret) =>
+      Option.getOrUndefined(Option.map(secret, (value) => ({ secret: value }) as const)),
+    ),
   ),
 });
 
@@ -803,8 +805,8 @@ export const make = (
       pendingToken: string,
       userId: string,
       invalidCode: string,
-      options: MultiFactorVerifyOptions | undefined,
       method: "totp" | "backup-code",
+      options?: MultiFactorVerifyOptions,
     ) =>
       Effect.gen(function* () {
         yield* consumePending(pendingToken, invalidCode);
@@ -1035,8 +1037,8 @@ export const make = (
               pendingToken,
               pending.userId,
               invalidTotpCode,
-              options,
               "totp",
+              options,
             );
           }).pipe(reportFailure, observeVerification("totp")),
       ),
@@ -1097,8 +1099,8 @@ export const make = (
               pendingToken,
               pending.userId,
               invalidBackupCode,
-              options,
               "backup-code",
+              options,
             );
           }).pipe(reportFailure, observeVerification("backup-code")),
       ),

@@ -82,18 +82,20 @@ const resolveSessionPeriods = (
   });
 };
 
-/** The first problem with `maxSessionsPerUser`, or `undefined` when it is sound. */
+/** The first problem with `maxSessionsPerUser`, or `None` when it is sound. */
 const sessionLimitProblem = (
   limit: Types.SessionConfig["maxSessionsPerUser"],
   store: typeof SessionStore.Service,
-): string | undefined => {
-  if (limit === undefined) return undefined;
+): Option.Option<string> => {
+  if (limit === undefined) return Option.none();
   if (!(Number.isSafeInteger(limit.max) && limit.max > 0)) {
-    return `maxSessionsPerUser.max must be a positive integer (got ${String(limit.max)})`;
+    return Option.some(
+      `maxSessionsPerUser.max must be a positive integer (got ${String(limit.max)})`,
+    );
   }
   return store.createWithinLimit === undefined
-    ? "maxSessionsPerUser needs a SessionStore that implements createWithinLimit"
-    : undefined;
+    ? Option.some("maxSessionsPerUser needs a SessionStore that implements createWithinLimit")
+    : Option.none();
 };
 
 /** The pool a session counts in under `maxSessionsPerUser`. */
@@ -115,14 +117,15 @@ const isCapped = (limit: Types.SessionLimitConfig, pool: SessionPool): boolean =
  * `attributes.impersonationExpiresAt`, which `AdminService.impersonateUser`
  * sets. The session never outlives it, whatever the session configuration.
  */
-const impersonationDeadline = (attributes: Types.Attributes): number | undefined => {
-  const deadline = attributes["impersonationExpiresAt"];
-  return P.isNumber(deadline) && Number.isFinite(deadline) ? deadline : undefined;
-};
+const impersonationDeadline = (attributes: Types.Attributes): Option.Option<number> =>
+  Option.filter(
+    R.get(attributes, "impersonationExpiresAt"),
+    (deadline): deadline is number => P.isNumber(deadline) && Number.isFinite(deadline),
+  );
 
 /** `millis`, or `deadline` when it comes first. */
-const capAt = (millis: number, deadline: number | undefined): number =>
-  deadline === undefined ? millis : Math.min(millis, deadline);
+const capAt = (millis: number, deadline: Option.Option<number>): number =>
+  Option.match(deadline, { onNone: () => millis, onSome: (at) => Math.min(millis, at) });
 
 /**
  * Run a best-effort store write whose failure must not fail the request, and
@@ -172,8 +175,8 @@ export const make = (
     const periods = resolvedPeriods.success;
     const sessionStore = yield* SessionStore;
     const limitProblem = sessionLimitProblem(config.maxSessionsPerUser, sessionStore);
-    if (limitProblem !== undefined) {
-      return yield* Effect.die(new Errors.SessionConfigError({ message: limitProblem }));
+    if (Option.isSome(limitProblem)) {
+      return yield* Effect.die(new Errors.SessionConfigError({ message: limitProblem.value }));
     }
     const hashToken = yield* tokenHasher;
     const candidateDigests = yield* tokenDigests;
@@ -347,7 +350,7 @@ export const make = (
 
           // An impersonation ends at its own deadline.
           const deadline = impersonationDeadline(session.attributes);
-          if (deadline !== undefined && nowMs > deadline) {
+          if (Option.exists(deadline, (at) => nowMs > at)) {
             yield* bestEffort(sessionStore.delete(tokenHash), "deleting an expired session");
             return yield* new Errors.SessionExpiredError({
               message: "Impersonation has expired",

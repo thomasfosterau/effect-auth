@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, assert } from "vite-plus/test";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
+import * as Option from "effect/Option";
 import * as Arr from "effect/Array";
 import * as PlatformCrypto from "../PlatformCrypto.ts";
 import { PasswordHasher, pbkdf2Hasher } from "./Password.ts";
@@ -13,9 +14,9 @@ import { PasswordHasher, pbkdf2Hasher } from "./Password.ts";
 const derive = vi.spyOn(PlatformCrypto.kdf(), "derive");
 
 /** The iteration count of every derivation the stub saw, in order. */
-const counts = (): Array<number | undefined> =>
+const counts = (): Array<Option.Option<number>> =>
   derive.mock.calls.map(([algorithm]) =>
-    "iterations" in algorithm ? algorithm.iterations : undefined,
+    "iterations" in algorithm ? Option.some(algorithm.iterations) : Option.none(),
   );
 
 beforeEach(() => {
@@ -33,7 +34,7 @@ describe("pbkdf2 defaults", () => {
     const { hash } = await Effect.runPromise(pbkdf2Hasher().hash("default-params"));
     expect(hash).toMatch(/^pbkdf2-sha256\$600000\$[0-9a-f]{32}\$[0-9a-f]{64}$/);
     expect(derive).toHaveBeenCalledOnce();
-    expect(counts()[0]).toBe(600000);
+    expect(counts()[0]).toEqual(Option.some(600000));
   });
 
   it("PasswordHasher.layer() uses the same default", async () => {
@@ -47,7 +48,7 @@ describe("pbkdf2 defaults", () => {
       ),
     );
     expect(hash.startsWith("pbkdf2-sha256$600000$")).toBe(true);
-    expect(counts()[0]).toBe(600000);
+    expect(counts()[0]).toEqual(Option.some(600000));
   });
 
   it("needsRehash flags any hash below the default count", () => {
@@ -66,7 +67,7 @@ describe("pbkdf2 iterations option", () => {
   it("encodes the configured count and passes it to the KDF", async () => {
     const { hash } = await Effect.runPromise(pbkdf2Hasher({ iterations: 1000 }).hash("pw"));
     expect(hash.startsWith("pbkdf2-sha256$1000$")).toBe(true);
-    expect(counts()[0]).toBe(1000);
+    expect(counts()[0]).toEqual(Option.some(1000));
   });
 
   it("PasswordHasher.layer({ iterations }) forwards the option", async () => {
@@ -80,7 +81,7 @@ describe("pbkdf2 iterations option", () => {
       ),
     );
     expect(hash.startsWith("pbkdf2-sha256$1000$")).toBe(true);
-    expect(counts()[0]).toBe(1000);
+    expect(counts()[0]).toEqual(Option.some(1000));
   });
 
   it("accepts 1 and Node's largest count, 2^31 - 1", async () => {
@@ -89,7 +90,7 @@ describe("pbkdf2 iterations option", () => {
       derive.mockClear();
       const { hash } = await Effect.runPromise(pbkdf2Hasher({ iterations }).hash("pw"));
       expect(hash.startsWith(`pbkdf2-sha256$${iterations}$`)).toBe(true);
-      expect(counts()[0]).toBe(iterations);
+      expect(counts()[0]).toEqual(Option.some(iterations));
     });
   });
 
@@ -105,7 +106,7 @@ describe("pbkdf2 iterations option", () => {
     const stored = `pbkdf2-sha256$5000$${SALT}$${KEY}`;
     const hasher = pbkdf2Hasher({ iterations: 1000 });
     expect(await Effect.runPromise(hasher.verify("pw", stored))).toBe(true);
-    expect(counts()[0]).toBe(5000);
+    expect(counts()[0]).toEqual(Option.some(5000));
   });
 
   it.each([
@@ -159,7 +160,7 @@ describe("pbkdf2 stored iteration limit", () => {
 
   it("verifies a stored count at the 5,000,000 cap", async () => {
     expect(await Effect.runPromise(pbkdf2Hasher().verify("pw", stored("5000000")))).toBe(true);
-    expect(counts()[0]).toBe(5000000);
+    expect(counts()[0]).toEqual(Option.some(5000000));
   });
 
   it("a configured count above the cap still verifies its own hashes", async () => {
@@ -169,7 +170,7 @@ describe("pbkdf2 stored iteration limit", () => {
     const hashed = await Effect.runPromise(hasher.hash("pw"));
     expect(hashed.hash.startsWith("pbkdf2-sha256$6000000$")).toBe(true);
     expect(await Effect.runPromise(hasher.verify("pw", hashed.hash))).toBe(true);
-    expect(counts()[1]).toBe(6000000);
+    expect(counts()[1]).toEqual(Option.some(6000000));
     // A hasher with the default cap still refuses that stored count.
     const defaultCap = await Effect.runPromise(
       Effect.result(pbkdf2Hasher().verify("pw", hashed.hash)),

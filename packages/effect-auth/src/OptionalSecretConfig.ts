@@ -92,21 +92,21 @@ const isPresentButEmpty = (name: string): Config.Config<boolean> => {
 };
 
 /**
- * `Config` for an opt-in secret: `undefined` when `name` is unset, the
+ * `Config` for an opt-in secret: `None` when `name` is unset, the
  * redacted secret when it is non-empty, and a `ConfigError` naming `name` when
  * it is present but empty.
  */
-export const optionalSecret = (name: string): Config.Config<Redacted.Redacted | undefined> =>
+export const optionalSecret = (name: string): Config.Config<Option.Option<Redacted.Redacted>> =>
   Config.option(Config.Redacted(name)).pipe(
-    Config.flatMap((value): Config.Config<Redacted.Redacted | undefined> => {
+    Config.flatMap((value): Config.Config<Option.Option<Redacted.Redacted>> => {
       if (Option.isSome(value)) {
         return Redacted.value(value.value).trim() === ""
           ? setButEmpty(name)
-          : Config.succeed(value.value);
+          : Config.succeed(value);
       }
       return isPresentButEmpty(name).pipe(
-        Config.flatMap((empty): Config.Config<Redacted.Redacted | undefined> =>
-          empty ? setButEmpty(name) : Config.succeed(undefined),
+        Config.flatMap((empty): Config.Config<Option.Option<Redacted.Redacted>> =>
+          empty ? setButEmpty(name) : Config.succeed(Option.none()),
         ),
       );
     }),

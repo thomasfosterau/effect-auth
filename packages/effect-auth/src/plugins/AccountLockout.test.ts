@@ -44,7 +44,7 @@ interface Harness {
     attempt: AuthenticateAttempt,
   ) => Promise<AuthenticateAttempt | HookError>;
   readonly sessionIssued: (userId: string, attributes?: Types.Attributes) => Promise<Types.Session>;
-  readonly failures: (key: string) => number | undefined;
+  readonly failures: (key: string) => Option.Option<number>;
 }
 
 const makeHarness = (
@@ -74,7 +74,7 @@ const makeHarness = (
       drive((hooks) => Effect.catch(hooks.beforeAuthenticate(attempt), (e) => Effect.succeed(e))),
     sessionIssued: (userId, attributes) =>
       drive((hooks) => hooks.afterCreateSession(session(userId, attributes))),
-    failures: (key) => Option.getOrUndefined(MutableHashMap.get(records, key))?.failures,
+    failures: (key) => Option.map(MutableHashMap.get(records, key), (record) => record.failures),
   };
 };
 
@@ -141,7 +141,7 @@ describe("AccountLockoutPlugin", () => {
     // Now allowed again (counter reset to a fresh streak).
     const allowed = await h.attemptResult(byEmail("user@example.com"));
     expect(allowed).not.toBeInstanceOf(AccountLockedError);
-    expect(h.failures(key)).toBe(1);
+    expect(h.failures(key)).toEqual(Option.some(1));
   });
 
   it("keys a resolved handle on the user, so every handle of one account shares one count", async () => {
@@ -157,7 +157,7 @@ describe("AccountLockoutPlugin", () => {
       identifier: { type: "username", value: "ada" },
       userId: "u1",
     });
-    expect(h.failures("lockout:user:u1")).toBe(3);
+    expect(h.failures("lockout:user:u1")).toEqual(Option.some(3));
 
     // Switching handles buys no fresh attempts.
     const blocked = await h.attemptResult({
@@ -179,7 +179,7 @@ describe("AccountLockoutPlugin", () => {
     expect(await Promise.all(attempts.map((attempt) => h.attemptResult(attempt)))).toEqual(
       attempts,
     );
-    expect(h.failures("lockout:user:u1")).toBeUndefined();
+    expect(h.failures("lockout:user:u1")).toEqual(Option.none());
 
     // Lock the account with passwords; a passkey still gets through.
     await h.attempt(byEmail("user@example.com", "u1"));
@@ -207,7 +207,7 @@ describe("AccountLockoutPlugin", () => {
     ];
     // Not counted: a run of them never locks the account.
     await Promise.all([...proofs, ...proofs].map((proof) => h.attempt(proof)));
-    expect(h.failures("lockout:user:u1")).toBeUndefined();
+    expect(h.failures("lockout:user:u1")).toEqual(Option.none());
 
     // Not refused: with the account locked by password attempts, each still passes.
     await h.attempt(byEmail("user@example.com", "u1"));
@@ -218,7 +218,7 @@ describe("AccountLockoutPlugin", () => {
     expect(await Promise.all(proofs.map((proof) => h.attemptResult(proof)))).toEqual(proofs);
     // ...and the lock on the password methods stands: two attempts, and the
     // refused third that set it (the lock is counted, not read).
-    expect(h.failures("lockout:user:u1")).toBe(3);
+    expect(h.failures("lockout:user:u1")).toEqual(Option.some(3));
   });
 
   it("lets an unkeyed attempt through without counting it", async () => {
@@ -234,11 +234,11 @@ describe("AccountLockoutPlugin", () => {
     await h.attempt(byEmail("user@example.com", "u1"));
     await h.attempt(byEmail("user@example.com", "u1"));
     await h.sessionIssued("u1", { impersonatedBy: "admin-1" });
-    expect(h.failures("lockout:user:u1")).toBe(2);
+    expect(h.failures("lockout:user:u1")).toEqual(Option.some(2));
 
     // A session the user earned clears them.
     await h.sessionIssued("u1");
-    expect(h.failures("lockout:user:u1")).toBeUndefined();
+    expect(h.failures("lockout:user:u1")).toEqual(Option.none());
   });
 
   it("resets the counts only when a session is issued for the user", async () => {
@@ -250,8 +250,8 @@ describe("AccountLockoutPlugin", () => {
       identifier: { type: "user", value: "u1" },
       userId: "u1",
     });
-    expect(h.failures("lockout:user:u1")).toBe(2);
-    expect(h.failures("lockout:second-factor:user:u1")).toBe(1);
+    expect(h.failures("lockout:user:u1")).toEqual(Option.some(2));
+    expect(h.failures("lockout:second-factor:user:u1")).toEqual(Option.some(1));
 
     await h.sessionIssued("u1");
     expect(MutableHashMap.has(h.records, "lockout:user:u1")).toBe(false);
@@ -259,7 +259,7 @@ describe("AccountLockoutPlugin", () => {
 
     // A fresh streak starts from zero, so the account is nowhere near locked.
     await h.attempt(byEmail("user@example.com", "u1"));
-    expect(h.failures("lockout:user:u1")).toBe(1);
+    expect(h.failures("lockout:user:u1")).toEqual(Option.some(1));
   });
 
   it("counts second-factor redemptions per user across challenges, apart from first-factor attempts", async () => {

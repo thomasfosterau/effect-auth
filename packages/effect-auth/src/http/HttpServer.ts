@@ -352,11 +352,13 @@ export interface ResolvedCookieConfig {
   readonly name: string;
   readonly secure: boolean;
   readonly path: string;
-  readonly cache: ResolvedSessionCache | undefined;
-  readonly multiSession: { readonly maximumSessions: number } | undefined;
-  readonly lastLoginMethod: { readonly maxAge: number } | undefined;
+  readonly cache: Option.Option<ResolvedSessionCache>;
+  /** The device session list's cap, `None` without multi-session. */
+  readonly multiSession: Option.Option<{ readonly maximumSessions: number }>;
+  /** The last-login-method hint's lifetime, `None` when the hint is off. */
+  readonly lastLoginMethod: Option.Option<{ readonly maxAge: number }>;
   readonly bearerMode: "always" | "opt-in" | false;
-  readonly apiKeyHeaders: ReadonlyArray<string> | undefined;
+  readonly apiKeyHeaders?: ReadonlyArray<string>;
 }
 
 /**
@@ -380,20 +382,20 @@ export const resolveCookieConfig = (
     cache: resolveSessionCache(config?.cache),
     multiSession:
       multiSession === undefined
-        ? undefined
-        : { maximumSessions: multiSession.maximumSessions ?? 5 },
+        ? Option.none()
+        : Option.some({ maximumSessions: multiSession.maximumSessions ?? 5 }),
     lastLoginMethod:
       config?.lastLoginMethod === undefined || config.lastLoginMethod === false
-        ? undefined
-        : {
+        ? Option.none()
+        : Option.some({
             maxAge: lifetimeOrThrow(
               "CookieConfig.lastLoginMethod.maxAge",
               "30 days",
               config.lastLoginMethod === true ? undefined : config.lastLoginMethod.maxAge,
             ),
-          },
+          }),
     bearerMode: bm === true || bm === "always" ? "always" : bm === "opt-in" ? "opt-in" : false,
-    apiKeyHeaders: config?.apiKeyHeaders,
+    ...(config?.apiKeyHeaders !== undefined && { apiKeyHeaders: config.apiKeyHeaders }),
   };
 };
 
@@ -429,12 +431,12 @@ const readDeviceSessionIds = (
   cfg: ResolvedCookieConfig,
 ): string[] => {
   const raw = request.cookies[multiCookieName(cfg)];
-  if (cfg.multiSession === undefined || raw === undefined || raw === "") return [];
+  if (Option.isNone(cfg.multiSession) || raw === undefined || raw === "") return [];
   // "." separates ids: safe inside a cookie value (session ids are hex /
   // base64url) and, unlike ",", it doesn't confuse Set-Cookie parsing.
   return Arr.takeRight(
     Arr.dedupe(raw.split(".").filter(Str.isNonEmpty)),
-    cfg.multiSession.maximumSessions,
+    cfg.multiSession.value.maximumSessions,
   );
 };
 
@@ -501,16 +503,16 @@ const ssoStateCookieOptions = (cfg: ResolvedCookieConfig, maxAge: number) =>
 const readSsoStateCookie = (
   request: HttpServerRequest.HttpServerRequest,
   cfg: ResolvedCookieConfig,
-): string | undefined => {
-  const value = request.cookies[ssoStateCookieName(cfg)];
-  return value === undefined || value === "" ? undefined : value;
-};
+): Option.Option<string> =>
+  Option.filter(Option.fromUndefinedOr(request.cookies[ssoStateCookieName(cfg)]), Str.isNonEmpty);
 
 /** Whether the pre-login cookie names exactly `state`, compared in constant time. */
-const ssoStateMatches = (cookie: string | undefined, state: string): Effect.Effect<boolean> =>
-  cookie === undefined
-    ? Effect.succeed(false)
-    : Effect.zipWith(digestToken(cookie), digestToken(state), constantTimeHashEqual);
+const ssoStateMatches = (cookie: Option.Option<string>, state: string): Effect.Effect<boolean> =>
+  Option.match(cookie, {
+    onNone: () => Effect.succeed(false),
+    onSome: (value) =>
+      Effect.zipWith(digestToken(value), digestToken(state), constantTimeHashEqual),
+  });
 
 /** `response` clearing the pre-login cookie: a finished sign-in leaves none behind. */
 const clearSsoStateCookie = (
@@ -587,13 +589,15 @@ const clearCookieOptions = (cfg: ResolvedCookieConfig) =>
 export const sessionIdFromRequest = (
   request: HttpServerRequest.HttpServerRequest,
   cfg: ResolvedCookieConfig,
-): string | undefined => {
+): Option.Option<string> => {
   const auth = request.headers["authorization"];
   if (auth) {
     const [scheme, value] = auth.split(" ");
-    if ((scheme === "Token" || scheme === "Bearer" || scheme === "DPoP") && value) return value;
+    if ((scheme === "Token" || scheme === "Bearer" || scheme === "DPoP") && value) {
+      return Option.some(value);
+    }
   }
-  return request.cookies[cfg.name];
+  return Option.fromUndefinedOr(request.cookies[cfg.name]);
 };
 
 // -----------------------------------------------------------------------------
@@ -623,11 +627,12 @@ const utf8 = new TextEncoder();
  */
 const signUpInput = (payload: S.SignUpPayload, allowed: ReadonlyArray<string>) =>
   Effect.gen(function* () {
-    const attributes =
-      payload.attributes === undefined ? undefined : onlyAttributes(payload.attributes, allowed);
+    const attributes = Option.flatMap(Option.fromUndefinedOr(payload.attributes), (given) =>
+      onlyAttributes(given, allowed),
+    );
     if (
-      attributes !== undefined &&
-      utf8.encode(encodeJsonText(attributes)).length > SIGN_UP_ATTRIBUTES_MAX_BYTES
+      Option.isSome(attributes) &&
+      utf8.encode(encodeJsonText(attributes.value)).length > SIGN_UP_ATTRIBUTES_MAX_BYTES
     ) {
       return yield* new S.BadRequest({
         message: `Sign-up attributes must be at most ${SIGN_UP_ATTRIBUTES_MAX_BYTES} bytes as JSON`,
@@ -638,7 +643,7 @@ const signUpInput = (payload: S.SignUpPayload, allowed: ReadonlyArray<string>) =
       email: payload.email,
       password: payload.password,
       ...(payload.name !== undefined && { name: payload.name }),
-      ...(attributes !== undefined && { attributes }),
+      ...(Option.isSome(attributes) && { attributes: attributes.value }),
       ...(payload.captchaToken !== undefined && { captchaToken: payload.captchaToken }),
     };
   });
@@ -731,14 +736,17 @@ const decodeUriComponent: (encoded: string) => Option.Option<string> =
  * form-encoded, and a malformed escape is a bad credential, not a server fault.
  */
 const tokenClientCredentials = (
-  authorization: string | undefined,
-  body: { readonly client_id?: string | undefined; readonly client_secret?: string | undefined },
+  body: Pick<S.OidcTokenPayload, "client_id" | "client_secret">,
+  authorization?: string,
 ): Effect.Effect<
-  { readonly clientId: string | undefined; readonly clientSecret: string | undefined },
+  { readonly clientId?: string; readonly clientSecret?: string },
   S.OAuthError | S.OAuthInvalidClient,
   HttpServerRequest.HttpServerRequest
 > => {
-  const fromBody = { clientId: body.client_id, clientSecret: body.client_secret };
+  const fromBody = {
+    ...(body.client_id !== undefined && { clientId: body.client_id }),
+    ...(body.client_secret !== undefined && { clientSecret: body.client_secret }),
+  };
   if (authorization === undefined || !authorization.startsWith("Basic ")) {
     return Effect.succeed(fromBody);
   }
@@ -758,17 +766,14 @@ const tokenClientCredentials = (
  * assertion, keyed as the OIDC service takes them.
  */
 const oidcClientAuthentication = (
-  authorization: string | undefined,
-  body: {
-    readonly client_id?: string | undefined;
-    readonly client_secret?: string | undefined;
-    readonly client_assertion_type?: string | undefined;
-    readonly client_assertion?: string | undefined;
-  },
+  body: Pick<
+    S.OidcTokenPayload,
+    "client_id" | "client_secret" | "client_assertion_type" | "client_assertion"
+  >,
+  authorization?: string,
 ) =>
-  Effect.map(tokenClientCredentials(authorization, body), ({ clientId, clientSecret }) => ({
-    ...(clientId !== undefined && { clientId }),
-    ...(clientSecret !== undefined && { clientSecret }),
+  Effect.map(tokenClientCredentials(body, authorization), (credentials) => ({
+    ...credentials,
     ...(body.client_assertion_type !== undefined && {
       clientAssertionType: body.client_assertion_type,
     }),
@@ -1099,7 +1104,7 @@ const registrationError = (
  */
 const tokenError = (
   error: string,
-  description: string | undefined,
+  description?: string,
 ): Effect.Effect<
   never,
   S.OAuthError | S.OAuthInvalidClient,
@@ -1116,9 +1121,11 @@ const tokenError = (
 };
 
 /** The `Authorization: Bearer` value of a request, if any. */
-const bearerToken = (request: HttpServerRequest.HttpServerRequest): string | undefined => {
+const bearerToken = (request: HttpServerRequest.HttpServerRequest): Option.Option<string> => {
   const auth = request.headers["authorization"];
-  return auth !== undefined && auth.startsWith("Bearer ") ? auth.slice(7) : undefined;
+  return auth !== undefined && auth.startsWith("Bearer ")
+    ? Option.some(auth.slice(7))
+    : Option.none();
 };
 
 /**
@@ -1147,13 +1154,14 @@ const requireRegistrationAccessToken = (
     }
     // The registration view is one client's, read with its own token.
     yield* noStore;
-    const token = bearerToken(request);
-    if (token === undefined) {
+    const presented = bearerToken(request);
+    if (Option.isNone(presented)) {
       return yield* new S.Unauthorized({
         message: "Missing registration access token",
         code: "invalid_token",
       });
     }
+    const token = presented.value;
     return token;
   });
 
@@ -1379,15 +1387,17 @@ const applyRegistrationRateLimit = (
  */
 const keyedPluginAddressError = (
   services: Context.Context<never>,
-): ClientAddressConfigError | undefined => {
+): Option.Option<ClientAddressConfigError> => {
   const hooks = Context.getOption(services, Hooks);
   const keyed = Option.isSome(hooks) ? clientAddressKeyedPlugins(hooks.value) : [];
-  if (Arr.isReadonlyArrayEmpty(keyed)) return undefined;
-  return new ClientAddressConfigError({
-    message:
-      `${keyed.join(", ")} keys its limits on the client address, and a Web Request has none under Http.make or Http.makeAsync. ` +
-      "Set trustedProxy (for example ClientIP.cloudflare) to key the limits by the visitor's address.",
-  });
+  if (Arr.isReadonlyArrayEmpty(keyed)) return Option.none();
+  return Option.some(
+    new ClientAddressConfigError({
+      message:
+        `${keyed.join(", ")} keys its limits on the client address, and a Web Request has none under Http.make or Http.makeAsync. ` +
+        "Set trustedProxy (for example ClientIP.cloudflare) to key the limits by the visitor's address.",
+    }),
+  );
 };
 
 /**
@@ -1397,14 +1407,16 @@ const keyedPluginAddressError = (
  */
 const registrationAddressError = (
   services: Context.Context<never>,
-): ClientAddressConfigError | undefined => {
+): Option.Option<ClientAddressConfigError> => {
   const oidc = Context.getOption(services, OidcProviderService);
-  if (Option.isNone(oidc) || !oidc.value.dynamicRegistration.enabled) return undefined;
-  return new ClientAddressConfigError({
-    message:
-      "Dynamic client registration (POST /register) is rate limited per client address, and a Web Request has none under Http.make or Http.makeAsync. " +
-      "Set trustedProxy (for example ClientIP.cloudflare) to key the limit by the visitor's address.",
-  });
+  if (Option.isNone(oidc) || !oidc.value.dynamicRegistration.enabled) return Option.none();
+  return Option.some(
+    new ClientAddressConfigError({
+      message:
+        "Dynamic client registration (POST /register) is rate limited per client address, and a Web Request has none under Http.make or Http.makeAsync. " +
+        "Set trustedProxy (for example ClientIP.cloudflare) to key the limit by the visitor's address.",
+    }),
+  );
 };
 
 /**
@@ -1416,8 +1428,8 @@ const registrationAddressError = (
 const rateLimiterError = (
   services: Context.Context<never>,
   options: AuthWebHandlerOptions<unknown>,
-): RateLimiterConfigError | undefined => {
-  if (Option.isSome(Context.getOption(services, RateLimiter))) return undefined;
+): Option.Option<RateLimiterConfigError> => {
+  if (Option.isSome(Context.getOption(services, RateLimiter))) return Option.none();
   const oidc = Context.getOption(services, OidcProviderService);
   const device = Context.getOption(services, DeviceAuthorizationService);
   const configured = [
@@ -1429,18 +1441,20 @@ const rateLimiterError = (
       ? ["the device user-code limit (lookups and decisions)"]
       : []),
   ];
-  if (Arr.isReadonlyArrayEmpty(configured)) return undefined;
-  return new RateLimiterConfigError({
-    message:
-      `${configured.join(", ")} configured with no RateLimiter in services, so the limit could not run. ` +
-      "Compose RateLimiter.layer() with its RateLimitStore into services, or remove the limit " +
-      "(ipRateLimit: false; for the device user-code limit, DeviceAuthorizationConfig.allowMissingRateLimiter: true).",
-  });
+  if (Arr.isReadonlyArrayEmpty(configured)) return Option.none();
+  return Option.some(
+    new RateLimiterConfigError({
+      message:
+        `${configured.join(", ")} configured with no RateLimiter in services, so the limit could not run. ` +
+        "Compose RateLimiter.layer() with its RateLimitStore into services, or remove the limit " +
+        "(ipRateLimit: false; for the device user-code limit, DeviceAuthorizationConfig.allowMissingRateLimiter: true).",
+    }),
+  );
 };
 
 /**
  * The build-time check of `make`'s `services`. Returns the error `make`
- * raises, or `undefined` when the services are consistent with the options:
+ * raises, or `None` when the services are consistent with the options:
  *
  * - The `Hooks` include a plugin that keys on the client address
  *   (`IPRateLimitPlugin`), or the OIDC provider enables dynamic client
@@ -1451,13 +1465,14 @@ const rateLimiterError = (
 const servicesConfigError = (
   services: Context.Context<never>,
   options: AuthWebHandlerOptions<unknown>,
-): ClientAddressConfigError | RateLimiterConfigError | SessionConfigError | undefined =>
-  (options.trustedProxy === undefined
-    ? (keyedPluginAddressError(services) ?? registrationAddressError(services))
-    : undefined) ??
-  rateLimiterError(services, options) ??
-  sessionDpopError(services, options) ??
-  deviceBoundSessionsError(services, options);
+): Option.Option<ClientAddressConfigError | RateLimiterConfigError | SessionConfigError> =>
+  Option.firstSomeOf<ClientAddressConfigError | RateLimiterConfigError | SessionConfigError>([
+    options.trustedProxy === undefined ? keyedPluginAddressError(services) : Option.none(),
+    options.trustedProxy === undefined ? registrationAddressError(services) : Option.none(),
+    rateLimiterError(services, options),
+    sessionDpopError(services, options),
+    deviceBoundSessionsError(services, options),
+  ]);
 
 /**
  * `deviceBoundSessions` without what it needs in `services`: the root secret
@@ -1467,9 +1482,9 @@ const servicesConfigError = (
 const deviceBoundSessionsError = (
   services: Context.Context<never>,
   options: AuthWebHandlerOptions<unknown>,
-): SessionConfigError | undefined => {
+): Option.Option<SessionConfigError> => {
   if (options.deviceBoundSessions === undefined || options.deviceBoundSessions === false) {
-    return undefined;
+    return Option.none();
   }
   const missing = Arr.getSomes([
     Option.isNone(Context.getOption(services, RootSecret))
@@ -1483,10 +1498,12 @@ const deviceBoundSessionsError = (
       : Option.none<string>(),
   ]);
   return Arr.isReadonlyArrayNonEmpty(missing)
-    ? new SessionConfigError({
-        message: `deviceBoundSessions needs ${Arr.join(missing, ", ")} in services. Compose them into services (OidcProvider.memoryOidcJwtReplayStore for a single process), or leave deviceBoundSessions off.`,
-      })
-    : undefined;
+    ? Option.some(
+        new SessionConfigError({
+          message: `deviceBoundSessions needs ${Arr.join(missing, ", ")} in services. Compose them into services (OidcProvider.memoryOidcJwtReplayStore for a single process), or leave deviceBoundSessions off.`,
+        }),
+      )
+    : Option.none();
 };
 
 /**
@@ -1496,16 +1513,18 @@ const deviceBoundSessionsError = (
 const sessionDpopError = (
   services: Context.Context<never>,
   options: AuthWebHandlerOptions<unknown>,
-): SessionConfigError | undefined =>
+): Option.Option<SessionConfigError> =>
   options.sessionDpop === undefined ||
   options.sessionDpop === false ||
   Option.isSome(Context.getOption(services, OidcJwtReplayStore))
-    ? undefined
-    : new SessionConfigError({
-        message:
-          "sessionDpop needs an OidcJwtReplayStore in services to spend each proof's jti. " +
-          "Compose one (OidcProvider.memoryOidcJwtReplayStore for a single process) into services, or leave sessionDpop off.",
-      });
+    ? Option.none()
+    : Option.some(
+        new SessionConfigError({
+          message:
+            "sessionDpop needs an OidcJwtReplayStore in services to spend each proof's jti. " +
+            "Compose one (OidcProvider.memoryOidcJwtReplayStore for a single process) into services, or leave sessionDpop off.",
+        }),
+      );
 
 /**
  * The same check as a layer, for `services` that finish building only after
@@ -1517,8 +1536,9 @@ const sessionDpopError = (
 const requireServicesConfig = (options: AuthWebHandlerOptions<unknown>) =>
   Layer.effectDiscard(
     Effect.gen(function* () {
-      const error = servicesConfigError(yield* Effect.context(), options);
-      if (error === undefined) return yield* Effect.void;
+      const refused = servicesConfigError(yield* Effect.context(), options);
+      if (Option.isNone(refused)) return yield* Effect.void;
+      const error = refused.value;
       yield* Effect.logError(error.message);
       return yield* error;
     }),
@@ -1531,17 +1551,17 @@ const requireServicesConfig = (options: AuthWebHandlerOptions<unknown>) =>
 class HeldDispatcher implements Scheduler.SchedulerDispatcher {
   // Tasks by ascending priority, first in first out within a priority.
   private queued: Array<[priority: number, tasks: Array<() => void>]> = [];
-  private target: Scheduler.SchedulerDispatcher | undefined;
+  private target = Option.none<Scheduler.SchedulerDispatcher>();
 
   scheduleTask(task: () => void, priority: number): void {
-    if (this.target !== undefined) return this.target.scheduleTask(task, priority);
+    if (Option.isSome(this.target)) return this.target.value.scheduleTask(task, priority);
     this.enqueue(task, priority, false);
   }
 
   flush(): void {
     // While held, only `run` runs the queue. A caller that flushes to finish
     // synchronously sees no exit and takes its asynchronous path.
-    this.target?.flush();
+    if (Option.isSome(this.target)) this.target.value.flush();
   }
 
   /**
@@ -1554,7 +1574,7 @@ class HeldDispatcher implements Scheduler.SchedulerDispatcher {
     // `unfold` steps one batch at a time, so the batch count never grows the
     // stack.
     const batches = Arr.unfold(undefined, () =>
-      this.target === undefined && fiber.pollUnsafe() === undefined
+      Option.isNone(this.target) && fiber.pollUnsafe() === undefined
         ? Option.map(this.runBatch(fiber), (ran) => [ran, undefined] as const)
         : Option.none(),
     );
@@ -1589,8 +1609,8 @@ class HeldDispatcher implements Scheduler.SchedulerDispatcher {
 
   /** Move the queued tasks, and every task scheduled from now on, to `target`. */
   handOver(target: Scheduler.SchedulerDispatcher): void {
-    if (this.target !== undefined) return;
-    this.target = target;
+    if (Option.isSome(this.target)) return;
+    this.target = Option.some(target);
     const queued = this.queued;
     this.queued = [];
     queued.forEach(([priority, tasks]) =>
@@ -1682,7 +1702,7 @@ const withNoStore = (
   HttpServerResponse.setHeader(
     response,
     "cache-control",
-    mergeNoStore(response.headers["cache-control"]),
+    mergeNoStore(Option.fromUndefinedOr(response.headers["cache-control"])),
   );
 
 /**
@@ -1830,19 +1850,20 @@ export const SignOutClearSiteData: Context.Reference<ReadonlyArray<ClearSiteData
 const signOutClearSiteDataValue = (
   directives: ReadonlyArray<ClearSiteDataDirective>,
   cfg: ResolvedCookieConfig,
-): string | undefined => {
-  const kept =
-    cfg.multiSession === undefined
-      ? directives
-      : Arr.flatMap(directives, (d): ReadonlyArray<ClearSiteDataDirective> =>
-          d === "cookies"
-            ? []
-            : d === "*"
-              ? ["cache", "storage", "executionContexts", "clientHints"]
-              : [d],
-        );
+): Option.Option<string> => {
+  const kept = Option.isNone(cfg.multiSession)
+    ? directives
+    : Arr.flatMap(directives, (d): ReadonlyArray<ClearSiteDataDirective> =>
+        d === "cookies"
+          ? []
+          : d === "*"
+            ? ["cache", "storage", "executionContexts", "clientHints"]
+            : [d],
+      );
   const unique = Arr.dedupe(kept);
-  return Arr.isReadonlyArrayNonEmpty(unique) ? unique.map((d) => `"${d}"`).join(", ") : undefined;
+  return Arr.isReadonlyArrayNonEmpty(unique)
+    ? Option.some(unique.map((d) => `"${d}"`).join(", "))
+    : Option.none();
 };
 
 /** Send the sign-out's `Clear-Site-Data`, when it names anything. */
@@ -1851,9 +1872,9 @@ const clearSiteDataOnSignOut = (
 ): Effect.Effect<void, never, HttpServerRequest.HttpServerRequest> =>
   Effect.gen(function* () {
     const value = signOutClearSiteDataValue(yield* SignOutClearSiteData, cfg);
-    if (value === undefined) return;
+    if (Option.isNone(value)) return;
     yield* HttpEffect.appendPreResponseHandler((_request, response) =>
-      Effect.succeed(HttpServerResponse.setHeader(response, "clear-site-data", value)),
+      Effect.succeed(HttpServerResponse.setHeader(response, "clear-site-data", value.value)),
     );
   });
 
@@ -2007,14 +2028,14 @@ const ME = "me";
 const clearSessionCookies = (
   request: HttpServerRequest.HttpServerRequest,
   cfg: ResolvedCookieConfig,
-  signedOut: string | undefined,
+  signedOut?: string,
 ): Effect.Effect<void, never, HttpServerRequest.HttpServerRequest> =>
   Effect.gen(function* () {
     yield* setResponseCookie(cfg.name, "", clearCookieOptions(cfg));
-    if (cfg.cache !== undefined) {
+    if (Option.isSome(cfg.cache)) {
       yield* setResponseCookie(dataCookieName(cfg), "", clearCookieOptions(cfg));
     }
-    if (cfg.multiSession !== undefined) {
+    if (Option.isSome(cfg.multiSession)) {
       const remaining = readDeviceSessionIds(request, cfg).filter((id) => id !== signedOut);
       yield* setResponseCookie(
         multiCookieName(cfg),
@@ -2077,20 +2098,21 @@ export const sessionsGroupLayer = (config?: CookieConfig, multiSession?: MultiSe
           }
           // On a store validation (cache miss) refresh the signed cache cookie
           // so subsequent reads within `maxAge` skip the store.
-          if (cfg.cache !== undefined && !cacheHit) {
+          if (Option.isSome(cfg.cache) && !cacheHit) {
+            const cache = cfg.cache.value;
             const value = yield* encodeSessionCacheCookie(
               resolved,
-              cfg.cache,
+              cache,
               yield* Clock.currentTimeMillis,
               resolved.session.id,
               yield* sessionCacheGateAttributes,
             ).pipe(PlatformCrypto.provide, Effect.orDie);
             // A user holding a server-only attribute is never snapshotted.
-            if (value !== undefined) {
+            if (Option.isSome(value)) {
               yield* setResponseCookie(
                 dataCookieName(cfg),
-                value,
-                dataCookieOptions(cfg, cfg.cache),
+                value.value,
+                dataCookieOptions(cfg, cache),
               );
             }
           }
@@ -2110,15 +2132,16 @@ export const sessionsGroupLayer = (config?: CookieConfig, multiSession?: MultiSe
           const presented = sessionIdFromRequest(request, cfg);
           const signsOut =
             params.id === CURRENT ||
-            (presented !== undefined && Arr.contains(yield* sessionIds(presented), params.id));
+            (Option.isSome(presented) &&
+              Arr.contains(yield* sessionIds(presented.value), params.id));
           if (signsOut) {
             // Signing out answers 204 whether or not the session was still
             // valid: the cookies are cleared either way.
-            if (presented !== undefined) {
-              yield* Effect.ignore(sessionManager.invalidateSession(presented));
+            if (Option.isSome(presented)) {
+              yield* Effect.ignore(sessionManager.invalidateSession(presented.value));
             }
             yield* clearSiteDataOnSignOut(cfg);
-            return yield* clearSessionCookies(request, cfg, presented);
+            return yield* clearSessionCookies(request, cfg, Option.getOrUndefined(presented));
           }
           const resolved = yield* requireSession(request, cfg);
           // Signing another session out is itself a high-privilege change:
@@ -2426,8 +2449,8 @@ type Pending = PendingDocument;
 const issueSession = (
   issued: Types.IssuedSession,
   cfg: ResolvedCookieConfig,
-  method: string | undefined,
-  rememberMe: boolean | undefined,
+  method?: string,
+  rememberMe?: boolean,
 ): Effect.Effect<void, never, HttpServerRequest.HttpServerRequest> =>
   HttpEffect.appendPreResponseHandler((request, response) =>
     decorateSessionResponse(response, issued, cfg, method, rememberMe).pipe(
@@ -2493,7 +2516,7 @@ const signInWithPassword = (
     readonly password: string;
     readonly captchaToken?: string;
   },
-  rememberMe: boolean | undefined,
+  rememberMe?: boolean,
 ) =>
   Effect.gen(function* () {
     const lifecycle = yield* AuthLifecycleService;
@@ -2525,7 +2548,7 @@ const signInWithUsername = (
     readonly password: string;
     readonly captchaToken?: string;
   },
-  rememberMe: boolean | undefined,
+  rememberMe?: boolean,
 ) =>
   Effect.gen(function* () {
     const username = yield* resolveUsername;
@@ -3056,7 +3079,7 @@ export const googleOneTapNoncesGroupLayer = HttpApiBuilder.group(
  * as it says.
  */
 const clearDataCookie = (cfg: ResolvedCookieConfig) =>
-  cfg.cache === undefined
+  Option.isNone(cfg.cache)
     ? Effect.void
     : setResponseCookie(dataCookieName(cfg), "", clearCookieOptions(cfg));
 
@@ -3497,14 +3520,14 @@ export const deviceSessionsGroupLayer = (
    */
   const deviceTokens = (request: HttpServerRequest.HttpServerRequest) =>
     Effect.gen(function* () {
-      if (cfg.multiSession === undefined) {
+      if (Option.isNone(cfg.multiSession)) {
         return yield* new S.NotFound({ message: "Multi-session is not enabled" });
       }
       // The device's own sessions, validated here rather than in `resolveSession`.
       yield* noStore;
       const active = sessionIdFromRequest(request, cfg);
       const listed = readDeviceSessionIds(request, cfg);
-      const tokens = Arr.dedupe(active === undefined ? listed : [...listed, active]);
+      const tokens = Arr.dedupe(Option.isNone(active) ? listed : [...listed, active.value]);
       return { active, tokens };
     });
 
@@ -3513,7 +3536,7 @@ export const deviceSessionsGroupLayer = (
       .handle("list", ({ request }) =>
         Effect.gen(function* () {
           const { active, tokens } = yield* deviceTokens(request);
-          const activeIds = active === undefined ? [] : yield* sessionIds(active);
+          const activeIds = Option.isNone(active) ? [] : yield* sessionIds(active.value);
           const sessionManager = yield* SessionService;
           const validated = Arr.getSomes(
             yield* Effect.forEach(
@@ -3600,7 +3623,7 @@ export const deviceSessionsGroupLayer = (
             sessionCookieOptions(cfg, active.session.expiresAt),
           );
           // The cached session data describes the previous account.
-          return yield* cfg.cache === undefined
+          return yield* Option.isNone(cfg.cache)
             ? Effect.void
             : setResponseCookie(dataCookieName(cfg), "", clearCookieOptions(cfg));
         }).pipe(JsonApiErrors.mapHttpErrors),
@@ -3614,7 +3637,7 @@ export const deviceSessionsGroupLayer = (
           }
           const sessionManager = yield* SessionService;
           yield* storeFailure(sessionManager.invalidateSession(token.value));
-          if (token.value === active) {
+          if (Option.contains(active, token.value)) {
             // Signing out the active account clears the session cookies and
             // drops it from the device list.
             return yield* clearSessionCookies(request, cfg, token.value);
@@ -4254,7 +4277,7 @@ const oauthClientUpdate = (a: S.OidcClientUpdatePayload): UpdateOidcClientInput 
 /** A SAML registration document's attributes, as the SSO service's input. */
 const samlRegistration = (
   p: S.SsoRegisterSamlAttributes,
-  organizationId: string | undefined,
+  organizationId?: string,
 ): RegisterSamlProviderInput => ({
   ...samlConnection(definedKeys(p)),
   ...(organizationId !== undefined && { organizationId }),
@@ -4263,7 +4286,7 @@ const samlRegistration = (
 /** An OIDC registration document's attributes, as the SSO service's input. */
 const oidcRegistration = (
   p: S.SsoRegisterOidcAttributes,
-  organizationId: string | undefined,
+  organizationId?: string,
 ): RegisterProviderInput => ({
   issuer: p.issuer,
   domain: p.domain,
@@ -4579,7 +4602,7 @@ const setResponseHeader = (
  * whole seconds (rounded up) when the limiter said how long.
  */
 const apiKeyRateLimited = (
-  retryAfter: Duration.Duration | undefined,
+  retryAfter?: Duration.Duration,
 ): Effect.Effect<never, S.TooManyRequests, HttpServerRequest.HttpServerRequest> =>
   Effect.gen(function* () {
     if (retryAfter !== undefined) {
@@ -4605,8 +4628,8 @@ const resolveCurrentApiKey = (
     const presented = extractApiKey(fromHeaders(request.headers), {
       ...(cfg.apiKeyHeaders !== undefined && { apiKeyHeaders: cfg.apiKeyHeaders }),
     });
-    if (presented === undefined) return yield* refuseApiKey("no API key header");
-    const result = yield* storeFailure(apiKey.service.verifyWithRateLimit(presented));
+    if (Option.isNone(presented)) return yield* refuseApiKey("no API key header");
+    const result = yield* storeFailure(apiKey.service.verifyWithRateLimit(presented.value));
     if (result.reason === "rate-limited") return yield* apiKeyRateLimited(result.retryAfter);
     if (!result.valid || result.apiKey === undefined) {
       return yield* refuseApiKey(result.error ?? "API key refused");
@@ -5311,7 +5334,7 @@ const oauthError = (error: string, description?: string): Effect.Effect<never, S
   );
 
 /** RFC 6749 §3.3's space-delimited `scope`, as a list. */
-const scopeList = (scope: string | undefined): ReadonlyArray<string> =>
+const scopeList = (scope?: string): ReadonlyArray<string> =>
   scope === undefined ? [] : Arr.filter(Str.split(scope, " "), Str.isNonEmpty);
 
 /**
@@ -5628,7 +5651,7 @@ export const authGroupLayer = (
           const oidc = yield* resolveOidcProvider;
           // RFC 6749 §5.1: a token response is `no-store`.
           yield* noStore;
-          const client = yield* oidcClientAuthentication(request.headers["authorization"], payload);
+          const client = yield* oidcClientAuthentication(payload, request.headers["authorization"]);
           const dpop = yield* dpopProofHeader(request);
           const result = yield* oidc.service
             .token({
@@ -5663,7 +5686,7 @@ export const authGroupLayer = (
         Effect.gen(function* () {
           const oidc = yield* resolveOidcProvider;
           yield* noStore;
-          const client = yield* oidcClientAuthentication(request.headers["authorization"], payload);
+          const client = yield* oidcClientAuthentication(payload, request.headers["authorization"]);
           yield* oidc.service
             .revoke({
               token: payload.token,
@@ -5708,7 +5731,9 @@ export const authGroupLayer = (
           const initialAccessToken = bearerToken(request);
           const result = yield* oidc.service
             .registerDynamicClient(registrationMetadata(payload), {
-              ...(initialAccessToken !== undefined && { initialAccessToken }),
+              ...(Option.isSome(initialAccessToken) && {
+                initialAccessToken: initialAccessToken.value,
+              }),
             })
             .pipe(asRegistration);
           const registrationEndpoint = registrationEndpointOf(oidc.service);
@@ -5861,10 +5886,12 @@ const requireScim = Effect.fn("requireScim")(function* (
   }
   yield* noStore;
   const token = bearerToken(request);
-  if (token === undefined) {
+  if (Option.isNone(token)) {
     return yield* scimUnauthorized("Missing SCIM provisioning token");
   }
-  const connection = yield* service.value.authenticate(token).pipe(Effect.catchTags(scimCatch));
+  const connection = yield* service.value
+    .authenticate(token.value)
+    .pipe(Effect.catchTags(scimCatch));
   return { service: service.value, connection };
 });
 
@@ -5913,10 +5940,16 @@ const encodeScimGroup = (resource: ScimGroupResource, baseUrl: string): S.ScimGr
   meta: scimMeta("Group", baseUrl, resource.id, resource.createdAt, resource.updatedAt),
 });
 
-const parseInteger = (raw: string | undefined): number | null | undefined => {
-  if (raw === undefined || raw.trim() === "") return undefined;
+/** An optional integer query parameter: `None` when absent or blank, a `400` when not an integer. */
+const integerParameter = (
+  name: string,
+  raw?: string,
+): Effect.Effect<Option.Option<number>, S.ScimBadRequest> => {
+  if (raw === undefined || raw.trim() === "") return Effect.succeedNone;
   const value = Number(raw);
-  return Number.isInteger(value) ? value : null;
+  return Number.isInteger(value)
+    ? Effect.succeedSome(value)
+    : Effect.fail(scimBadRequest(`${name} must be an integer`, "invalidValue"));
 };
 
 /**
@@ -5928,41 +5961,38 @@ const scimListQuery = (query: {
   readonly filter?: string;
   readonly startIndex?: string;
   readonly count?: string;
-}): Effect.Effect<ScimListQuery, S.ScimBadRequest> => {
-  const startIndex = parseInteger(query.startIndex);
-  if (startIndex === null) {
-    return Effect.fail(scimBadRequest("startIndex must be an integer", "invalidValue"));
-  }
-  const count = parseInteger(query.count);
-  if (count === null) {
-    return Effect.fail(scimBadRequest("count must be an integer", "invalidValue"));
-  }
-  return Effect.succeed({
-    ...(query.filter !== undefined && query.filter !== "" && { filter: query.filter }),
-    ...(startIndex !== undefined && { startIndex }),
-    ...(count !== undefined && { count }),
-  });
-};
+}): Effect.Effect<ScimListQuery, S.ScimBadRequest> =>
+  Effect.zipWith(
+    integerParameter("startIndex", query.startIndex),
+    integerParameter("count", query.count),
+    (startIndex, count) => ({
+      ...(query.filter !== undefined && query.filter !== "" && { filter: query.filter }),
+      ...(Option.isSome(startIndex) && { startIndex: startIndex.value }),
+      ...(Option.isSome(count) && { count: count.value }),
+    }),
+  );
 
 /** Fold Okta's `name` sub-attributes into a display name when it sent no `displayName`. */
-const scimDisplayName = (payload: S.ScimUserPayload): string | undefined => {
+const scimDisplayName = (payload: S.ScimUserPayload): Option.Option<string> => {
   if (payload.displayName !== undefined && payload.displayName.trim() !== "") {
-    return payload.displayName;
+    return Option.some(payload.displayName);
   }
   const name = payload.name;
-  if (name === undefined) return undefined;
-  if (name.formatted !== undefined && name.formatted.trim() !== "") return name.formatted;
+  if (name === undefined) return Option.none();
+  if (name.formatted !== undefined && name.formatted.trim() !== "") {
+    return Option.some(name.formatted);
+  }
   const parts = [name.givenName, name.familyName].filter(
     (part): part is string => part !== undefined && part.trim() !== "",
   );
-  return Arr.isReadonlyArrayEmpty(parts) ? undefined : parts.join(" ");
+  return Arr.isReadonlyArrayEmpty(parts) ? Option.none() : Option.some(parts.join(" "));
 };
 
 const toScimUserInput = (payload: S.ScimUserPayload): ScimUserInput => {
   const displayName = scimDisplayName(payload);
   return {
     userName: payload.userName,
-    ...(displayName !== undefined && { displayName }),
+    ...(Option.isSome(displayName) && { displayName: displayName.value }),
     ...(payload.externalId !== undefined && { externalId: payload.externalId }),
     ...(payload.emails !== undefined && {
       emails: payload.emails.map((email) => ({
@@ -6347,15 +6377,16 @@ const resolveAnySession = (
     // Whatever a handler renders after this is the caller's own (RFC 9111
     // protects only requests carrying `Authorization`, not a cookie).
     yield* noStore;
-    const token = sessionIdFromRequest(request, cfg);
-    if (token === undefined) {
+    const presented = sessionIdFromRequest(request, cfg);
+    if (Option.isNone(presented)) {
       return yield* new S.Unauthorized({ message: "Not authenticated" });
     }
-    const cached = cfg.cache === undefined ? undefined : request.cookies[dataCookieName(cfg)];
-    if (cfg.cache !== undefined && cached !== undefined) {
+    const token = presented.value;
+    const cached = request.cookies[dataCookieName(cfg)];
+    if (Option.isSome(cfg.cache) && cached !== undefined) {
       const resolved = yield* decodeSessionCacheCookie(
         cached,
-        cfg.cache,
+        cfg.cache.value,
         yield* Clock.currentTimeMillis,
         yield* sessionIds(token),
         yield* sessionCacheGateAttributes,
@@ -6489,10 +6520,10 @@ const decorateSessionResponse = (
     let response = yield* HttpServerResponse.setCookie(json, cfg.name, token, cookieOpts);
     // Multi-session: append the new session to the device's session list (the
     // primary cookie remains the active session), capped to `maximumSessions`.
-    if (cfg.multiSession !== undefined) {
+    if (Option.isSome(cfg.multiSession)) {
       const request = yield* HttpServerRequest.HttpServerRequest;
       const existing = readDeviceSessionIds(request, cfg).filter((id) => id !== token);
-      const ids = [...existing, token].slice(-cfg.multiSession.maximumSessions);
+      const ids = [...existing, token].slice(-cfg.multiSession.value.maximumSessions);
       response = yield* HttpServerResponse.setCookie(
         response,
         multiCookieName(cfg),
@@ -6502,12 +6533,12 @@ const decorateSessionResponse = (
     }
     // Last-login-method hint: a page-readable cookie login UIs use to
     // highlight the user's previous sign-in method.
-    if (cfg.lastLoginMethod !== undefined && method !== undefined) {
+    if (Option.isSome(cfg.lastLoginMethod) && method !== undefined) {
       response = yield* HttpServerResponse.setCookie(
         response,
         lastMethodCookieName(cfg),
         method,
-        lastMethodCookieOptions(cfg, cfg.lastLoginMethod.maxAge),
+        lastMethodCookieOptions(cfg, cfg.lastLoginMethod.value.maxAge),
       );
     }
     // Bearer mode: emit the raw session token in a response header so
@@ -6567,7 +6598,7 @@ const reissueSessionCredentials = (
       const listed = readDeviceSessionIds(request, cfg);
       const latest = reissues.at(-1);
       if (
-        cfg.multiSession !== undefined &&
+        Option.isSome(cfg.multiSession) &&
         latest !== undefined &&
         listed.some((id) => replaced(id) !== undefined)
       ) {
@@ -6579,8 +6610,8 @@ const reissueSessionCredentials = (
         );
       }
       const presentedToken = sessionIdFromRequest(request, cfg);
-      const primary = presentedToken === undefined ? undefined : replaced(presentedToken);
-      const bearer = primary !== undefined && presentedToken !== cookieToken;
+      const primary = Option.isNone(presentedToken) ? undefined : replaced(presentedToken.value);
+      const bearer = primary !== undefined && !Option.contains(presentedToken, cookieToken);
       if (
         primary !== undefined &&
         (cfg.bearerMode === "always" ||
@@ -6856,8 +6887,8 @@ const findEndpointRule = (
   rules: ReadonlyArray<EndpointRateLimitRule>,
   template: string,
   method: string,
-): EndpointRateLimitRule | undefined =>
-  rules.find((rule) => matchesEndpointRule(rule, template, method));
+): Option.Option<EndpointRateLimitRule> =>
+  Arr.findFirst(rules, (rule) => matchesEndpointRule(rule, template, method));
 
 /** The 429 a request to a limited endpoint gets when no `RateLimiter` is in scope. */
 const noRateLimiterResponse = (): Effect.Effect<HttpServerResponse.HttpServerResponse> =>
@@ -6867,7 +6898,7 @@ const noRateLimiterResponse = (): Effect.Effect<HttpServerResponse.HttpServerRes
 
 /**
  * Count one request under `rule` for the caller's address, and answer the
- * refusal, or `undefined` when the request may proceed. The startup check
+ * refusal, or `None` when the request may proceed. The startup check
  * refuses the limit without a `RateLimiter`, so that refusal is a backstop:
  * the limit never runs as a silent no-op. With no address there is no
  * key: the request is refused rather than skipped or counted under a
@@ -6877,14 +6908,16 @@ const consumeEndpointLimit = (
   rule: EndpointRateLimitRule,
   failOpen: boolean,
   ipv6PrefixLength: number,
-): Effect.Effect<HttpServerResponse.HttpServerResponse | undefined> =>
+): Effect.Effect<Option.Option<HttpServerResponse.HttpServerResponse>> =>
   Effect.gen(function* () {
     const limiter = yield* Effect.serviceOption(RateLimiter);
-    if (Option.isNone(limiter)) return yield* noRateLimiterResponse();
+    if (Option.isNone(limiter)) return Option.some(yield* noRateLimiterResponse());
     const clientIp = yield* Effect.serviceOption(ClientIP);
     const ip = Option.flatMap(clientIp, (resolved) => resolved.ip);
     if (Option.isNone(ip)) {
-      return HttpServerResponse.jsonUnsafe({ message: NO_CLIENT_ADDRESS }, { status: 429 });
+      return Option.some(
+        HttpServerResponse.jsonUnsafe({ message: NO_CLIENT_ADDRESS }, { status: 429 }),
+      );
     }
     const denied = yield* limiter.value
       .consumeToken(`ip:${ruleKey(rule)}:${rateLimitAddressKey(ip.value, ipv6PrefixLength)}`, {
@@ -6893,15 +6926,17 @@ const consumeEndpointLimit = (
         ...(rule.blockDuration !== undefined && { blockDuration: rule.blockDuration }),
       })
       .pipe(
-        Effect.as(null),
+        Effect.as("allowed" as const),
         Effect.catchTags({
           RateLimitError: (e) => Effect.succeed(e),
           AuthError: (e) => Effect.as(limiterStoreFault(e, failOpen), "store-fault" as const),
         }),
       );
-    if (denied === null) return undefined;
-    if (denied === "store-fault") return failOpen ? undefined : limiterStoreFaultResponse();
-    return tooManyRequests(denied.retryAfter);
+    if (denied === "allowed") return Option.none();
+    if (denied === "store-fault") {
+      return failOpen ? Option.none() : Option.some(limiterStoreFaultResponse());
+    }
+    return Option.some(tooManyRequests(denied.retryAfter));
   });
 
 /**
@@ -6937,11 +6972,10 @@ const endpointRateLimit = (
       const request = yield* HttpServerRequest.HttpServerRequest;
       const method = route.method === "*" ? request.method.toUpperCase() : route.method;
       const rule = findEndpointRule(rules, openApiTemplate(route.path), method);
-      const refused =
-        rule === undefined
-          ? undefined
-          : yield* consumeEndpointLimit(rule, failOpen, ipv6PrefixLength);
-      return refused ?? (yield* effect);
+      const refused = Option.isNone(rule)
+        ? Option.none()
+        : yield* consumeEndpointLimit(rule.value, failOpen, ipv6PrefixLength);
+      return Option.isSome(refused) ? refused.value : yield* effect;
     }),
   ).layer;
 
@@ -6967,13 +7001,13 @@ const tokenEndpointsNoStore = HttpRouter.middleware((effect) =>
 ).layer;
 
 /** The IPv6 prefix `ipRateLimit` groups a client by: its own, else /64. */
-const ipv6PrefixLength = (ipRateLimit: HttpIPRateLimitConfig | false | undefined): number =>
+const ipv6PrefixLength = (ipRateLimit?: HttpIPRateLimitConfig | false): number =>
   (ipRateLimit === false ? undefined : ipRateLimit?.ipv6PrefixLength) ??
   DEFAULT_IPV6_RATE_LIMIT_PREFIX;
 
 /** The rules `ipRateLimit` puts in force: none for `false`, else its own or the defaults. */
 const endpointRules = (
-  ipRateLimit: HttpIPRateLimitConfig | false | undefined,
+  ipRateLimit?: HttpIPRateLimitConfig | false,
 ): ReadonlyArray<EndpointRateLimitRule> =>
   ipRateLimit === false ? [] : (ipRateLimit?.rules ?? defaultEndpointRules);
 
@@ -7408,11 +7442,11 @@ interface CsrfVerdict {
 /** The CSRF gate: an exempt protocol endpoint passes, else {@link Csrf}'s checks decide. */
 const csrfVerdict = (
   request: Request,
-  inner: string | null,
+  inner: Option.Option<string>,
   context: Csrf.CsrfContext,
   mode: FetchMetadataMode,
 ): CsrfVerdict => {
-  if (inner !== null && isOriginExempt(request.method, inner)) {
+  if (Option.isSome(inner) && isOriginExempt(request.method, inner.value)) {
     return { refuse: false, report: Option.none() };
   }
   const refusal = Csrf.fetchMetadataRefusal(request, context);
@@ -7450,21 +7484,25 @@ export interface AuthWebHandler {
  */
 const ipRateLimitAddressError = (
   options: AuthWebHandlerOptions<unknown>,
-): ClientAddressConfigError | RateLimiterConfigError | undefined =>
-  trustedProxyError(options) ??
-  ipv6PrefixError(options) ??
-  ruleDurationError(options) ??
-  (options.ipRateLimit !== false && options.trustedProxy === undefined
-    ? new ClientAddressConfigError({
-        message:
-          "ipRateLimit (on by default) needs a client address, and a Web Request has none under Http.make or Http.makeAsync. " +
-          "Set trustedProxy (for example ClientIP.cloudflare) to key the limit by the visitor's address, " +
-          "or set ipRateLimit: false to serve without the limit.",
-      })
-    : undefined);
+): Option.Option<ClientAddressConfigError | RateLimiterConfigError> =>
+  Option.firstSomeOf<ClientAddressConfigError | RateLimiterConfigError>([
+    trustedProxyError(options),
+    ipv6PrefixError(options),
+    ruleDurationError(options),
+    options.ipRateLimit !== false && options.trustedProxy === undefined
+      ? Option.some(
+          new ClientAddressConfigError({
+            message:
+              "ipRateLimit (on by default) needs a client address, and a Web Request has none under Http.make or Http.makeAsync. " +
+              "Set trustedProxy (for example ClientIP.cloudflare) to key the limit by the visitor's address, " +
+              "or set ipRateLimit: false to serve without the limit.",
+          }),
+        )
+      : Option.none(),
+  ]);
 
 /** Whether a rule's duration is missing (when it must be set) or not finite and positive. */
-const isBadRuleDuration = (input: Duration.Input | undefined, optional: boolean): boolean =>
+const isBadRuleDuration = (optional: boolean, input?: Duration.Input): boolean =>
   input === undefined
     ? !optional
     : Option.isNone(decodeMillis(input).pipe(Option.filter((ms) => ms > 0)));
@@ -7472,10 +7510,10 @@ const isBadRuleDuration = (input: Duration.Input | undefined, optional: boolean)
 /** A rule whose `window` or `blockDuration` is not a finite, positive duration. */
 const ruleDurationError = (
   options: AuthWebHandlerOptions<unknown>,
-): RateLimiterConfigError | undefined =>
+): Option.Option<RateLimiterConfigError> =>
   Arr.findFirst(
     endpointRules(options.ipRateLimit),
-    (rule) => isBadRuleDuration(rule.window, false) || isBadRuleDuration(rule.blockDuration, true),
+    (rule) => isBadRuleDuration(false, rule.window) || isBadRuleDuration(true, rule.blockDuration),
   ).pipe(
     Option.map(
       (bad) =>
@@ -7483,19 +7521,20 @@ const ruleDurationError = (
           message: `ipRateLimit rule for ${String(bad.path)} needs a finite, positive window and blockDuration.`,
         }),
     ),
-    Option.getOrUndefined,
   );
 
 /** An `ipRateLimit.ipv6PrefixLength` that is not an integer from 1 to 128. */
 const ipv6PrefixError = (
   options: AuthWebHandlerOptions<unknown>,
-): RateLimiterConfigError | undefined => {
+): Option.Option<RateLimiterConfigError> => {
   const length = ipv6PrefixLength(options.ipRateLimit);
   return isIpv6RateLimitPrefix(length)
-    ? undefined
-    : new RateLimiterConfigError({
-        message: `ipRateLimit.ipv6PrefixLength must be an integer from 1 to 128, got ${String(length)}.`,
-      });
+    ? Option.none()
+    : Option.some(
+        new RateLimiterConfigError({
+          message: `ipRateLimit.ipv6PrefixLength must be an integer from 1 to 128, got ${String(length)}.`,
+        }),
+      );
 };
 
 /**
@@ -7506,31 +7545,31 @@ const ipv6PrefixError = (
  */
 const trustedProxyError = (
   options: AuthWebHandlerOptions<unknown>,
-): ClientAddressConfigError | undefined => {
+): Option.Option<ClientAddressConfigError> => {
   const hopCount = options.trustedProxy?.hopCount;
   return hopCount === undefined || (Number.isSafeInteger(hopCount) && hopCount >= 0)
-    ? undefined
-    : new ClientAddressConfigError({
-        message:
-          `trustedProxy.hopCount must be a non-negative integer (the number of trusted proxies in front of the app), got ${String(hopCount)}. ` +
-          "With it no request resolves a client address, so every rate-limited request would be refused.",
-      });
+    ? Option.none()
+    : Option.some(
+        new ClientAddressConfigError({
+          message:
+            `trustedProxy.hopCount must be a non-negative integer (the number of trusted proxies in front of the app), got ${String(hopCount)}. ` +
+            "With it no request resolves a client address, so every rate-limited request would be refused.",
+        }),
+      );
 };
 
 /**
- * Why a finished `services` build cannot be served, or `undefined` when it can:
+ * Why a finished `services` build cannot be served, or `None` when it can:
  * a failed build gives the failure's error, or for a defect the defect itself,
  * as `Effect.runSync` throws (`Cause.squash`); a built context gives the error
- * of {@link servicesConfigError}. The error sits in a record because a defect
- * may be any value, `undefined` included.
+ * of {@link servicesConfigError}.
  */
 const refusedBuild = (
   built: Exit.Exit<Context.Context<AuthServices>, unknown>,
   options: AuthWebHandlerOptions<unknown>,
-): { readonly error: unknown } | undefined => {
-  if (Exit.isFailure(built)) return { error: Cause.squash(built.cause) };
-  const error = servicesConfigError(built.value, options);
-  return error === undefined ? undefined : { error };
+): Option.Option<{ readonly error: unknown }> => {
+  if (Exit.isFailure(built)) return Option.some({ error: Cause.squash(built.cause) });
+  return Option.map(servicesConfigError(built.value, options), (error) => ({ error }));
 };
 
 /**
@@ -7705,12 +7744,12 @@ const serve = <E>(
   const docs = options.docs ?? false;
   const maxBodySize = options.maxBodySize ?? 65536; // 64 KiB default
 
-  /** Path relative to the mount `prefix`, or `null` when outside the prefix. */
-  const innerPath = (pathname: string): string | null => {
-    if (prefix === "") return pathname;
-    if (pathname === prefix) return "/";
-    if (pathname.startsWith(`${prefix}/`)) return pathname.slice(prefix.length);
-    return null;
+  /** Path relative to the mount `prefix`, or `None` when outside the prefix. */
+  const innerPath = (pathname: string): Option.Option<string> => {
+    if (prefix === "") return Option.some(pathname);
+    if (pathname === prefix) return Option.some("/");
+    if (pathname.startsWith(`${prefix}/`)) return Option.some(pathname.slice(prefix.length));
+    return Option.none();
   };
 
   const handler = (request: Request, context?: Context.Context<never>): Promise<Response> => {
@@ -7725,7 +7764,7 @@ const serve = <E>(
     // When a non-empty prefix is configured, reject requests that fall outside
     // it with 404 instead of forwarding them to the router where unprefixed
     // paths might accidentally match.
-    if (prefix !== "" && inner === null) {
+    if (prefix !== "" && Option.isNone(inner)) {
       return Promise.resolve(Response.json({ message: "Not Found" }, { status: 404 }));
     }
 
@@ -7747,9 +7786,9 @@ const serve = <E>(
       }
     }
 
-    if (docs && inner !== null && request.method === "GET") {
-      if (inner === "/openapi.json") return Promise.resolve(openApiJsonResponse());
-      if (inner === "/reference") return Promise.resolve(referenceResponse());
+    if (docs && Option.isSome(inner) && request.method === "GET") {
+      if (inner.value === "/openapi.json") return Promise.resolve(openApiJsonResponse());
+      if (inner.value === "/reference") return Promise.resolve(referenceResponse());
     }
 
     return Effect.runPromise(Effect.result(readBodyWithin(request, maxBodySize))).then((read) => {
@@ -7761,8 +7800,8 @@ const serve = <E>(
       // Whatever wrote it, a response carrying Set-Cookie leaves `no-store`;
       // the cookie writers above mark theirs, and this holds the rule
       // for the whole handler.
-      if (inner !== null && prefix !== "") {
-        url.pathname = inner || "/";
+      if (Option.isSome(inner) && prefix !== "") {
+        url.pathname = inner.value || "/";
         return web
           .handler(new Request(url, read.success), requestContext)
           .then(noStoreWithSetCookie);
@@ -7822,19 +7861,19 @@ const refuseUnservableBuild = <E>(
   const servicesFiber = build.fiber;
   let pending = false;
   const refused = Result.getOrElse(
-    Result.try((): { readonly error: unknown } | undefined => {
+    Result.try((): Option.Option<{ readonly error: unknown }> => {
       build.run();
       const built = servicesFiber.pollUnsafe();
       if (built !== undefined) return refusedBuild(built, options);
-      if (options.strict !== true) return undefined;
+      if (options.strict !== true) return Option.none();
       pending = true;
-      return { error: pendingBuildError() };
+      return Option.some({ error: pendingBuildError() });
     }),
     // A task of the build, or the check itself, threw: refuse the services
     // all the same, and release what the build acquired.
-    (thrown) => ({ error: thrown }),
+    (thrown) => Option.some({ error: thrown }),
   );
-  if (refused === undefined) return;
+  if (Option.isNone(refused)) return;
   // Stop the build if it is still running (a no-op once it has an exit),
   // then release what it acquired, as far as that runs synchronously. The
   // interrupted build unwinds on its own fiber, whose tasks (a yield while
@@ -7864,7 +7903,7 @@ const refuseUnservableBuild = <E>(
   // step whose finalizer is asynchronous): log that failure, which the
   // thrown ServicesBuildPendingError cannot carry.
   if (pending) Effect.runFork(logPendingBuildFailure(servicesFiber));
-  throw refused.error;
+  throw refused.value.error;
 };
 
 /**
@@ -7872,9 +7911,7 @@ const refuseUnservableBuild = <E>(
  * `retryAfter`) are whole seconds, rounded up so a client that waits that
  * long is not refused again.
  */
-const tooManyRequests = (
-  retryAfter: Duration.Duration | undefined,
-): HttpServerResponse.HttpServerResponse => {
+const tooManyRequests = (retryAfter?: Duration.Duration): HttpServerResponse.HttpServerResponse => {
   if (retryAfter === undefined) {
     return HttpServerResponse.jsonUnsafe({ message: "Too many requests" }, { status: 429 });
   }
@@ -8188,7 +8225,7 @@ const deviceBoundSettings = (
 const DEFAULT_REGISTRATION_WINDOW_SECONDS = 60;
 
 /** The session a request's bound cookie names, when it verifies now. */
-const presentedBoundCookie = (value: string | undefined): Effect.Effect<Option.Option<string>> =>
+const presentedBoundCookie = (value?: string): Effect.Effect<Option.Option<string>> =>
   Effect.gen(function* () {
     const rootSecret = yield* Effect.serviceOption(RootSecret);
     if (value === undefined || Option.isNone(rootSecret)) return Option.none();
@@ -8367,7 +8404,7 @@ const presentedDpopKey = (
  */
 export const make = <E = never>(options: AuthWebHandlerOptions<E>): AuthWebHandler => {
   const addressError = ipRateLimitAddressError(options);
-  if (addressError !== undefined) throw addressError;
+  if (Option.isSome(addressError)) throw addressError.value;
   const signUpCheck = Effect.runSyncExit(checkSignUpAttributes(options));
   if (Exit.isFailure(signUpCheck)) throw Cause.squash(signUpCheck.cause);
 
@@ -8445,14 +8482,16 @@ export const makeAsync = <E = never>(options: AuthWebHandlerOptions<E>): Promise
   Effect.runPromise(
     Effect.gen(function* () {
       const addressError = ipRateLimitAddressError(options);
-      if (addressError !== undefined) return yield* addressError;
+      if (Option.isSome(addressError)) return yield* addressError.value;
       yield* checkSignUpAttributes(options);
       const servicesScope = yield* Scope.make();
       const services = yield* Layer.buildWithScope(options.services, servicesScope).pipe(
-        Effect.tap((built) => {
-          const error = servicesConfigError(built, options);
-          return error === undefined ? Effect.void : Effect.fail(error);
-        }),
+        Effect.tap((built) =>
+          Option.match(servicesConfigError(built, options), {
+            onNone: () => Effect.void,
+            onSome: Effect.fail,
+          }),
+        ),
         Effect.onError(() => releaseRefusedServices(servicesScope)),
       );
       return serve(options, Layer.succeedContext(services), Scope.close(servicesScope, Exit.void));

@@ -246,7 +246,7 @@ describe("ownedListFilter agrees with canView, row for row", () => {
           const visible = await Effect.runPromise(
             withSeam(
               owned.canView({
-                ownerId: row.ownerId,
+                ownerId: Option.fromNullishOr(row.ownerId),
                 visibility: decodeVisibility(row.visibility),
                 draft: row.draft,
               }),
@@ -283,7 +283,7 @@ describe("ownedListFilter agrees with canView, row for row", () => {
           const visible = await Effect.runPromise(
             withSeam(
               owned.canView({
-                ownerId: row.ownerId,
+                ownerId: Option.fromNullishOr(row.ownerId),
                 visibility: decodeVisibility(row.visibility),
               }),
               viewer,
@@ -430,7 +430,7 @@ describe("ownedListFilter agrees with canView and ReadScope.compile on the group
             Effect.filter(all, (row) =>
               withSeams(
                 owned.canView({
-                  ownerId: row.ownerId ?? undefined,
+                  ownerId: Option.fromNullishOr(row.ownerId),
                   visibility: decodeVisibility(row.visibility),
                   draft: row.draft,
                   unapproved: row.unapproved,

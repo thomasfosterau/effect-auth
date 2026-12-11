@@ -67,7 +67,7 @@ const canView = (
 };
 
 const row = (visibility: OwnedAccess.Visibility, draft?: boolean): OwnedAccess.OwnedRow => ({
-  ownerId: member.id,
+  ownerId: Option.some(member.id),
   visibility,
   ...definedKeys({ draft }),
 });
@@ -127,7 +127,7 @@ describe("canView (the owned-material read predicate)", () => {
   });
 
   it("an owner whose id matches the anonymous sentinel is still not anonymous's row", () => {
-    const sentinel = { ownerId: "anonymous", visibility: "private" as const };
+    const sentinel = { ownerId: Option.some("anonymous"), visibility: "private" as const };
     expect(canView(sentinel, anonymous)).toBe(false);
   });
 });

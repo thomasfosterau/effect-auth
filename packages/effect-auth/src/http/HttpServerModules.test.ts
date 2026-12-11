@@ -1051,12 +1051,17 @@ describe("HTTP organization endpoints", () => {
       200,
     );
 
-    const setActive = (organizationId: string | null, sessionId: string) =>
+    const setActive = (organizationId: Option.Option<string>, sessionId: string) =>
       fx.handler(
         apiReq(
           "PATCH",
           "/organizations/active",
-          { data: organizationId === null ? null : { type: "organizations", id: organizationId } },
+          {
+            data: Option.match(organizationId, {
+              onNone: () => null,
+              onSome: (id) => ({ type: "organizations", id }),
+            }),
+          },
           sessionId,
         ),
       );
@@ -1067,18 +1072,20 @@ describe("HTTP organization endpoints", () => {
 
     // A stranger, a deactivated member and an unknown id get the same `403`,
     // and the session keeps no attribute.
-    const unknown = await statusAndBody(await setActive("no-such-organization", ownerSid));
+    const unknown = await statusAndBody(
+      await setActive(Option.some("no-such-organization"), ownerSid),
+    );
     expect(unknown.status).toBe(403);
-    expect(await statusAndBody(await setActive(org.id, strangerSid))).toEqual(unknown);
-    expect(await statusAndBody(await setActive(org.id, formerSid))).toEqual(unknown);
+    expect(await statusAndBody(await setActive(Option.some(org.id), strangerSid))).toEqual(unknown);
+    expect(await statusAndBody(await setActive(Option.some(org.id), formerSid))).toEqual(unknown);
     expect(activeOf(ownerSid)).toBeUndefined();
     expect(activeOf(strangerSid)).toBeUndefined();
     expect(activeOf(formerSid)).toBeUndefined();
 
     // An active member sets it; clearing it needs no membership.
-    expect((await setActive(org.id, ownerSid)).status).toBe(204);
+    expect((await setActive(Option.some(org.id), ownerSid)).status).toBe(204);
     expect(activeOf(ownerSid)).toBe(org.id);
-    expect((await setActive(null, strangerSid)).status).toBe(204);
+    expect((await setActive(Option.none(), strangerSid)).status).toBe(204);
     expect(activeOf(strangerSid)).toBeNull();
   });
 
@@ -1835,8 +1842,17 @@ const UserResource = Schema.Struct({
 });
 
 /** The session token a response's `Set-Cookie` carries, if any. */
-const sessionCookieOf = (response: Response): string | undefined =>
-  /conduit_session=([^;]*)/.exec(response.headers.get("set-cookie") ?? "")?.[1];
+const sessionCookieOf = (response: Response): Option.Option<string> =>
+  Option.fromNullishOr(
+    /conduit_session=([^;]*)/.exec(response.headers.get("set-cookie") ?? "")?.[1],
+  );
+
+/** The non-empty session token a response's `Set-Cookie` carries. */
+const requireSessionCookie = (response: Response, message?: string): string => {
+  const token = Option.filter(sessionCookieOf(response), (value) => value !== "");
+  assert(Option.isSome(token), message ?? "the response sets a session cookie");
+  return token.value;
+};
 
 /** A fixture with an admin and a plain user, each signed in. */
 const adminFixture = () => {
@@ -2184,8 +2200,7 @@ describe("HTTP impersonation endpoints", () => {
         adminSid,
       ),
     );
-    const token = sessionCookieOf(started);
-    assert(token !== undefined && token !== "", "the impersonation's session is the cookie");
+    const token = requireSessionCookie(started, "the impersonation's session is the cookie");
     const current = () => fx.handler(apiReq("GET", "/sessions/current", undefined, token));
     expect((await current()).status).toBe(200);
     expect(
@@ -2209,8 +2224,7 @@ describe("HTTP impersonation endpoints", () => {
 
     const started = await impersonate(adminSid);
     expect(started.status).toBe(201);
-    const token = sessionCookieOf(started);
-    assert(token !== undefined && token !== "", "the impersonation's session is the cookie");
+    const token = requireSessionCookie(started, "the impersonation's session is the cookie");
     // The token reaches the browser in the cookie only, never the body.
     expect(await started.clone().text()).not.toContain(token);
     const document = await jsonBody(
@@ -2247,7 +2261,7 @@ describe("HTTP impersonation endpoints", () => {
 
     const ended = await fx.handler(apiReq("DELETE", "/impersonations/current", undefined, token));
     expect(ended.status).toBe(204);
-    expect(sessionCookieOf(ended)).toBe("");
+    expect(sessionCookieOf(ended)).toEqual(Option.some(""));
     expect((await fx.handler(req("GET", "/sessions/current", token))).status).toBe(401);
     // The administrator's own session is untouched.
     expect((await fx.handler(req("GET", "/sessions/current", adminSid))).status).toBe(200);
@@ -2265,7 +2279,7 @@ describe("HTTP impersonation endpoints", () => {
       ),
     );
     expect(refused.status).toBe(403);
-    expect(sessionCookieOf(refused)).toBeUndefined();
+    expect(sessionCookieOf(refused)).toEqual(Option.none());
   });
 
   it("refuses credential and identity changes from the impersonation session", async () => {
@@ -2278,8 +2292,7 @@ describe("HTTP impersonation endpoints", () => {
         adminSid,
       ),
     );
-    const token = sessionCookieOf(started);
-    assert(token !== undefined && token !== "");
+    const token = requireSessionCookie(started);
 
     const changes = (sessionId: string) =>
       Promise.all(

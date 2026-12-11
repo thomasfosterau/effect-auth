@@ -264,7 +264,7 @@ describe("TrustedDevice.gate", () => {
 
       return yield* gate
         .required(testUser)
-        .pipe(Effect.provide(Context.make(TrustedDeviceCookieRef, cookieValue)));
+        .pipe(Effect.provide(Context.make(TrustedDeviceCookieRef, Option.some(cookieValue))));
     }).pipe(Effect.provide(storeCtx));
 
     const result = await Effect.runPromise(Effect.provide(program, Hooks.Default));
@@ -294,7 +294,7 @@ describe("TrustedDevice.gate", () => {
       const gate = TrustedDevice.gate(service, innerRequired);
       return yield* gate
         .required(testUser)
-        .pipe(Effect.provide(Context.make(TrustedDeviceCookieRef, cookieValue)));
+        .pipe(Effect.provide(Context.make(TrustedDeviceCookieRef, Option.some(cookieValue))));
     }).pipe(Effect.provide(storeCtx));
 
     const result = await Effect.runPromise(Effect.provide(program, Hooks.Default));
@@ -310,7 +310,7 @@ describe("TrustedDevice.gate", () => {
       const gate = TrustedDevice.gate(service, innerRequired);
       return yield* gate
         .required(testUser)
-        .pipe(Effect.provide(Context.make(TrustedDeviceCookieRef, cookieValue)));
+        .pipe(Effect.provide(Context.make(TrustedDeviceCookieRef, Option.some(cookieValue))));
     }).pipe(Effect.provide(storeCtx));
 
     const result = await Effect.runPromise(Effect.provide(program, Hooks.Default));
@@ -327,7 +327,7 @@ describe("TrustedDevice.gate", () => {
       // testUser.id !== "other-user-id"
       return yield* gate
         .required(testUser)
-        .pipe(Effect.provide(Context.make(TrustedDeviceCookieRef, cookieValue)));
+        .pipe(Effect.provide(Context.make(TrustedDeviceCookieRef, Option.some(cookieValue))));
     }).pipe(Effect.provide(storeCtx));
 
     const result = await Effect.runPromise(Effect.provide(program, Hooks.Default));

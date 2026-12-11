@@ -9,6 +9,7 @@
  * @module platform-crypto
  */
 import * as Context from "effect/Context";
+import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { Aead, Digest, Kdf, Mac, SecureRandom, Signature } from "effect/crypto";
@@ -50,15 +51,19 @@ export const layer: Layer.Layer<Services> = Layer.mergeAll(
   ),
 );
 
-let built: Context.Context<Services> | undefined;
+let built = Option.none<Context.Context<Services>>();
 
 /**
  * {@link layer}'s services, built once on first use, for code with no layer of
  * its own to resolve them in (the HTTP tier's request helpers, a hasher
  * constructed as a plain value). Its layers hold no resources.
  */
-export const context = (): Context.Context<Services> =>
-  (built ??= Effect.runSync(Effect.scoped(Layer.build(layer))));
+export const context = (): Context.Context<Services> => {
+  if (Option.isSome(built)) return built.value;
+  const services = Effect.runSync(Effect.scoped(Layer.build(layer)));
+  built = Option.some(services);
+  return services;
+};
 
 /** Provide {@link context} to `self`. */
 export const provide = <A, E, R>(

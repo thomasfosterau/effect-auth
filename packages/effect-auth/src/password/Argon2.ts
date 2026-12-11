@@ -106,18 +106,18 @@ const resolveLimits = (options?: Argon2Options): Argon2VerifyLimits => ({
   maxParallelism: options?.maxParallelism ?? argon2DefaultVerifyLimits.maxParallelism,
 });
 
-/** Why stored costs are over the ceiling, or `undefined` when they are within it. */
-const overCeiling = (costs: Argon2Profile, limits: Argon2VerifyLimits): string | undefined => {
+/** Why stored costs are over the ceiling, or `None` when they are within it. */
+const overCeiling = (costs: Argon2Profile, limits: Argon2VerifyLimits): Option.Option<string> => {
   if (costs.memoryCost > limits.maxMemoryKiB) {
-    return `m=${costs.memoryCost} is over maxMemoryKiB=${limits.maxMemoryKiB}`;
+    return Option.some(`m=${costs.memoryCost} is over maxMemoryKiB=${limits.maxMemoryKiB}`);
   }
   if (costs.timeCost > limits.maxIterations) {
-    return `t=${costs.timeCost} is over maxIterations=${limits.maxIterations}`;
+    return Option.some(`t=${costs.timeCost} is over maxIterations=${limits.maxIterations}`);
   }
   if (costs.parallelism > limits.maxParallelism) {
-    return `p=${costs.parallelism} is over maxParallelism=${limits.maxParallelism}`;
+    return Option.some(`p=${costs.parallelism} is over maxParallelism=${limits.maxParallelism}`);
   }
-  return undefined;
+  return Option.none();
 };
 
 /**
@@ -156,8 +156,8 @@ const requireUsableConfig = (costs: Argon2Profile, limits: Argon2VerifyLimits): 
     });
   }
   const over = overCeiling(costs, limits);
-  if (over !== undefined) {
-    throw new Argon2ConfigError({ message: `Argon2 ${over}: its hashes would not verify` });
+  if (Option.isSome(over)) {
+    throw new Argon2ConfigError({ message: `Argon2 ${over.value}: its hashes would not verify` });
   }
 };
 
@@ -190,7 +190,9 @@ const readStored = (
       },
       limits,
     );
-    if (over !== undefined) return yield* fail(`Argon2 hash exceeds the verify ceiling: ${over}`);
+    if (Option.isSome(over)) {
+      return yield* fail(`Argon2 hash exceeds the verify ceiling: ${over.value}`);
+    }
     if (stored.salt.length < MIN_SALT_BYTES || stored.salt.length > MAX_SALT_BYTES) {
       return yield* fail(
         `Invalid Argon2 hash: salt must be ${MIN_SALT_BYTES} to ${MAX_SALT_BYTES} bytes`,

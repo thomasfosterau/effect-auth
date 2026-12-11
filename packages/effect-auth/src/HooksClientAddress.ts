@@ -16,7 +16,7 @@ const ClientAddressKeyed: unique symbol = Symbol.for(
 );
 
 interface Recorded {
-  readonly [ClientAddressKeyed]?: ReadonlyArray<string> | undefined;
+  readonly [ClientAddressKeyed]?: ReadonlyArray<string>;
 }
 
 /**

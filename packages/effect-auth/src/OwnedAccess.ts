@@ -41,10 +41,11 @@ export type Visibility = "public" | "followers" | "group" | "private";
  */
 export interface OwnedRow {
   /**
-   * The owner's id; `undefined` when the row has no owner (see the module
-   * docs): no viewer is its owner, and no seam is asked about it.
+   * The owner's id; `None` when the row has no owner (see the module docs):
+   * no viewer is its owner, and no seam is asked about it. Read a nullable
+   * column with `Option.fromNullishOr`.
    */
-  readonly ownerId: string | undefined;
+  readonly ownerId: Option.Option<string>;
   readonly visibility: Visibility;
   /** Omitted for a leaf that has no draft axis. */
   readonly draft?: boolean;
@@ -250,14 +251,16 @@ const noRelations: RelationFacts = { follows: false, member: false };
 /** Ask one seam, if it is provided and the subject is a string; `false` otherwise. */
 const ask = <I, S>(
   key: Context.Key<I, S>,
-  subject: string | undefined,
+  subject: Option.Option<string>,
   question: (seam: S, subject: string) => Effect.Effect<boolean>,
 ): Effect.Effect<boolean> =>
-  P.isString(subject)
-    ? Effect.flatMap(Effect.serviceOption(key), (seam) =>
-        Option.isSome(seam) ? question(seam.value, subject) : Effect.succeed(false),
-      )
-    : Effect.succeed(false);
+  Option.match(Option.filter(subject, P.isString), {
+    onNone: () => Effect.succeed(false),
+    onSome: (asked) =>
+      Effect.flatMap(Effect.serviceOption(key), (seam) =>
+        Option.isSome(seam) ? question(seam.value, asked) : Effect.succeed(false),
+      ),
+  });
 
 /**
  * Ask {@link IsFollower} and {@link IsMember} about `accountId`, failing
@@ -273,10 +276,10 @@ export const relationFacts = (
 ): Effect.Effect<RelationFacts> =>
   Effect.all(
     {
-      follows: ask(IsFollower, questions.followersOf, (seam, ownerId) =>
+      follows: ask(IsFollower, Option.fromUndefinedOr(questions.followersOf), (seam, ownerId) =>
         seam.isFollower(accountId, ownerId),
       ),
-      member: ask(IsMember, questions.groupId, (seam, groupId) =>
+      member: ask(IsMember, Option.fromUndefinedOr(questions.groupId), (seam, groupId) =>
         seam.isMember(accountId, groupId),
       ),
     },
@@ -356,7 +359,9 @@ const contextHolds = (fact: string): Condition.Condition =>
 /** The seam questions an owned row can still be decided by: only published followers and group rows ask. */
 const questionsFor = (row: OwnedRow): RelationQuestions => {
   if (row.draft === true || row.unapproved === true) return {};
-  if (row.visibility === "followers") return definedKeys({ followersOf: row.ownerId });
+  if (row.visibility === "followers") {
+    return definedKeys({ followersOf: Option.getOrUndefined(row.ownerId) });
+  }
   return row.visibility === "group" ? definedKeys({ groupId: row.groupId }) : {};
 };
 
@@ -423,7 +428,7 @@ const questionsFor = (row: OwnedRow): RelationQuestions => {
  * const ada = { id: "ada", role: "user" }
  * const bea = { id: "bea", role: "user" }
  *
- * const shared = { ownerId: "ada", visibility: "group", groupId: "club" } as const
+ * const shared = { ownerId: Option.some("ada"), visibility: "group", groupId: "club" } as const
  * assert.equal(as(bea, shared), true)
  * // Pending moderation hides it from the group, not from its owner.
  * assert.equal(as(bea, { ...shared, unapproved: true }), false)
@@ -431,8 +436,8 @@ const questionsFor = (row: OwnedRow): RelationQuestions => {
  * // Its group was deleted: the row reads as private.
  * assert.equal(as(bea, { ...shared, groupId: undefined }), false)
  * // A row with no owner is nobody's, not even anonymous's.
- * assert.equal(as(null, { ownerId: undefined, visibility: "private" }), false)
- * assert.equal(as(null, { ownerId: undefined, visibility: "public" }), true)
+ * assert.equal(as(null, { ownerId: Option.none(), visibility: "private" }), false)
+ * assert.equal(as(null, { ownerId: Option.none(), visibility: "public" }), true)
  * ```
  *
  * @since 0.1.0
@@ -514,9 +519,11 @@ export const make = <Id, User extends Guard.Viewer, Rung extends string>(
         // match the anonymous sentinel. No owner is no attribute, never an
         // empty or sentinel id.
         ...definedKeys({
-          owner: P.isString(row.ownerId)
-            ? Entity.entityValue(Entity.ref(guards.principalType, row.ownerId))
-            : undefined,
+          owner: Option.getOrUndefined(
+            Option.map(row.ownerId, (ownerId) =>
+              Entity.entityValue(Entity.ref(guards.principalType, ownerId)),
+            ),
+          ),
         }),
         visibility: row.visibility,
         draft: row.draft === true,

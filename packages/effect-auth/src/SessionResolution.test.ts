@@ -168,13 +168,13 @@ describe("SessionResolution credential sources", () => {
 
   it("extractApiKey and extractSessionToken read what the gate reads", () => {
     const source = request({ authorization: "Bearer tok", "x-api-key": "k" });
-    expect(SessionResolution.extractApiKey(source)).toBe("k");
-    expect(SessionResolution.extractSessionToken(source)).toBe("tok");
+    expect(SessionResolution.extractApiKey(source)).toEqual(Option.some("k"));
+    expect(SessionResolution.extractSessionToken(source)).toEqual(Option.some("tok"));
   });
 
   it("extractSessionToken falls back to the cookie, as the middleware does", () => {
     const source = request({ cookie: "__Host-conduit_session=from-cookie" });
-    expect(SessionResolution.extractSessionToken(source)).toBe("from-cookie");
+    expect(SessionResolution.extractSessionToken(source)).toEqual(Option.some("from-cookie"));
   });
 });
 
@@ -217,7 +217,7 @@ describe("the edge predicate cannot desynchronise from the middleware", () => {
       );
       const edgeSees = SessionResolution.hasSessionCredential(request(headers), config);
 
-      expect(middlewareSees).toBe("raw-token");
+      expect(middlewareSees).toEqual(Option.some("raw-token"));
       expect(edgeSees).toBe(true);
     },
   );

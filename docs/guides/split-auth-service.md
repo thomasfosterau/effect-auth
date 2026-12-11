@@ -212,14 +212,14 @@ what the address is instead:
 const auth = Http.RemoteSession.make({
   fetcher: env.AUTH,
   // The address your runtime knows: the socket address, or a header your edge sets.
-  clientAddress: (request) => request.headers.get("cf-connecting-ip") ?? undefined,
+  clientAddress: (request) => Option.fromNullishOr(request.headers.get("cf-connecting-ip")),
 });
 // Or per call, where the address lives outside the Request (SvelteKit):
 auth.read(request, { clientAddress: event.getClientAddress() });
 ```
 
 It goes in one header, `x-forwarded-for` unless you set `clientAddressHeader`, replacing
-whatever the browser sent there, and no header is sent when it answers `undefined`. On the
+whatever the browser sent there, and no header is sent when it answers `Option.none()`. On the
 auth service, trust exactly that header, and reach it only through the app:
 
 ```ts

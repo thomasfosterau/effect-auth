@@ -357,15 +357,17 @@ const resolveSessionFromRequest = (
 > =>
   Effect.gen(function* () {
     // --- Cache path ---
-    if (cfg.cache !== undefined) {
-      const primaryId = sessionIdFromRequest(request, cfg);
-      if (primaryId !== undefined) {
+    if (Option.isSome(cfg.cache)) {
+      const cache = cfg.cache.value;
+      const primary = sessionIdFromRequest(request, cfg);
+      if (Option.isSome(primary)) {
+        const primaryId = primary.value;
         const cached = request.cookies[dataCookieName(cfg)];
         if (cached !== undefined) {
           const gate = yield* sessionCacheGateAttributes;
           const resolved = yield* decodeSessionCacheCookie(
             cached,
-            cfg.cache,
+            cache,
             yield* Clock.currentTimeMillis,
             yield* PlatformCrypto.provide(allTokenDigests(primaryId)),
             gate,
@@ -376,8 +378,9 @@ const resolveSessionFromRequest = (
     }
 
     // --- Store path ---
-    const sessionId = sessionIdFromRequest(request, cfg);
-    if (sessionId === undefined) return Option.none<Types.SessionWithUser>();
+    const presented = sessionIdFromRequest(request, cfg);
+    if (Option.isNone(presented)) return Option.none<Types.SessionWithUser>();
+    const sessionId = presented.value;
 
     const sessionService = yield* SessionService;
     const resolved = yield* sessionService

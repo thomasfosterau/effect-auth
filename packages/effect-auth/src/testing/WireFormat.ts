@@ -6,6 +6,7 @@
  * Never published (`tsconfig.json` excludes this file; the rest of `src/testing/`
  * is the public `./testing` subpath).
  */
+import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { expect } from "vite-plus/test";
@@ -19,8 +20,10 @@ const JSON_API_MEMBERS = ["data", "errors", "jsonapi"] as const;
 const JsonObject = Schema.Record(Schema.String, Schema.Json);
 
 /** A response's media type, without its parameters (`; charset=…`). */
-export const mediaTypeOf = (response: Response): string | undefined =>
-  response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
+export const mediaTypeOf = (response: Response): Option.Option<string> =>
+  Option.map(Option.fromNullishOr(response.headers.get("content-type")), (value) =>
+    (value.split(";")[0] ?? "").trim().toLowerCase(),
+  );
 
 /**
  * Assert that `response` answers `mediaType` with a JSON object that carries
@@ -32,7 +35,7 @@ export const expectSpecJson = async (
   mediaType: string,
   members: ReadonlyArray<string>,
 ): Promise<typeof JsonObject.Type> => {
-  expect(mediaTypeOf(response)).toBe(mediaType);
+  expect(mediaTypeOf(response)).toEqual(Option.some(mediaType));
   const body = Schema.decodeUnknownSync(JsonObject)(await response.json());
   expect(members.filter((member) => !P.hasProperty(body, member))).toEqual([]);
   expect(JSON_API_MEMBERS.filter((member) => P.hasProperty(body, member))).toEqual([]);

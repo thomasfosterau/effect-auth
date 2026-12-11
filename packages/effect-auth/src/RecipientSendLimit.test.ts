@@ -263,9 +263,11 @@ const sendTimes = (send: Send, recipient: string, count: number) =>
 const recipientSendKey = (purpose: string, recipient: string): string =>
   `recipient-send:${purpose}:${sha256Hex(recipient)}`;
 
-const entryCount = (world: World, purpose: string, recipient: string): number | undefined =>
-  Option.getOrUndefined(MutableHashMap.get(world.rateLimits, recipientSendKey(purpose, recipient)))
-    ?.count;
+const entryCount = (world: World, purpose: string, recipient: string): Option.Option<number> =>
+  Option.map(
+    MutableHashMap.get(world.rateLimits, recipientSendKey(purpose, recipient)),
+    (entry) => entry.count,
+  );
 
 const ok5 = ["ok", "ok", "ok", "ok", "ok"];
 const capped = "RateLimitError: Too many messages sent to this recipient; try again later";
@@ -292,7 +294,7 @@ describe.each(paths)("recipient send cap: $name", (path) => {
     expect(Duration.toMillis(retryAfter)).toBe(HOUR);
     // Five messages went to the known recipient; the refused one sent nothing.
     expect(world.sent).toEqual(Arr.makeBy(5, () => path.known));
-    expect(entryCount(world, path.purpose, path.known)).toBe(6);
+    expect(entryCount(world, path.purpose, path.known)).toEqual(Option.some(6));
   });
 
   it("caps a known and an unknown recipient alike: the same answers and the same count", async () => {
@@ -307,7 +309,7 @@ describe.each(paths)("recipient send cap: $name", (path) => {
     );
     expect(result.unknown).toEqual(result.known);
     expect(result.known).toEqual([...ok5, capped, capped]);
-    expect(entryCount(world, path.purpose, path.unknown)).toBe(
+    expect(entryCount(world, path.purpose, path.unknown)).toEqual(
       entryCount(world, path.purpose, path.known),
     );
     // Five messages to the known recipient; as many to the unknown one only
@@ -363,7 +365,7 @@ describe.each(paths)("recipient send cap: $name", (path) => {
     );
     expect(result.limited).toEqual(["ok", "ok", capped]);
     expect(result.unlimited).toEqual(Arr.makeBy(12, () => "ok"));
-    expect(entryCount(world, path.purpose, path.known)).toBeUndefined();
+    expect(entryCount(world, path.purpose, path.known)).toEqual(Option.none());
   });
 
   it("keys the count on the recipient's digest, never the raw address", async () => {
@@ -385,8 +387,8 @@ describe.each(paths)("recipient send cap: $name", (path) => {
     const raw = [path.known, path.unknown, path.known.split("@")[0] ?? path.known];
     expect(keys.some((key) => raw.some((address) => key.includes(address)))).toBe(false);
     // Another spelling of the same address counts against the same key.
-    expect(entryCount(world, path.purpose, path.known)).toBe(
-      path.knownSpelling === undefined ? 1 : 2,
+    expect(entryCount(world, path.purpose, path.known)).toEqual(
+      Option.some(path.knownSpelling === undefined ? 1 : 2),
     );
   });
 });
