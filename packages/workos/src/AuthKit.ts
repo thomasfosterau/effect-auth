@@ -311,7 +311,7 @@ export const ssoLayer: Layer.Layer<
               scopes: [],
               usePKCE: true,
               userId: "",
-              createdAt: issued.session.createdAt.getTime(),
+              createdAt: DateTime.fromDateUnsafe(issued.session.createdAt),
             },
             session: issued.session,
             token: issued.token,

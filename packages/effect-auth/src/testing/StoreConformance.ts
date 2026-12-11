@@ -1826,7 +1826,7 @@ const makeOrganization = (): Organization => {
     name: "Conformance Organization",
     slug: `conformance-${id}`,
     metadata: { conformance: true },
-    createdAt: at().getTime(),
+    createdAt: instant(),
   };
 };
 
@@ -1835,7 +1835,7 @@ const makeMember = (organizationId: string, userId: string, role = "member"): Me
   organizationId,
   userId,
   role,
-  createdAt: at().getTime(),
+  createdAt: instant(),
 });
 
 /** A fresh organization with one new user's membership in it, both written to the store. */
@@ -1853,7 +1853,7 @@ const newTeam = () =>
   Effect.gen(function* () {
     const store = yield* OrganizationStore;
     const organization = yield* store.createOrganization(makeOrganization());
-    const now = at().getTime();
+    const now = instant();
     const team: Team = {
       id: uuid(),
       organizationId: organization.id,
@@ -1869,7 +1869,7 @@ const makeTeamMember = (teamId: string, userId: string): TeamMember => ({
   id: uuid(),
   teamId,
   userId,
-  createdAt: at().getTime(),
+  createdAt: instant(),
 });
 
 /** Records in id order, so a case compares a list whose order the contract leaves open. */
@@ -1891,8 +1891,8 @@ const makeInvitation = (
   role: "member",
   status: "pending",
   inviterId,
-  expiresAt: at(7 * 24 * 60 * 60 * 1000).getTime(),
-  createdAt: at().getTime(),
+  expiresAt: instant(7 * 24 * 60 * 60 * 1000),
+  createdAt: instant(),
 });
 
 const makeOrgRole = (organizationId: string, role: string): OrgRole => ({
@@ -1900,8 +1900,8 @@ const makeOrgRole = (organizationId: string, role: string): OrgRole => ({
   organizationId,
   role,
   permissions: ["team:create", "member:update"],
-  createdAt: at().getTime(),
-  updatedAt: at().getTime(),
+  createdAt: instant(),
+  updatedAt: instant(),
 });
 
 /** An organization with one member, one invitation, one team with that member in it, and one custom role. */
@@ -1913,7 +1913,7 @@ const populatedOrganization = (userId: string) =>
     const invitation = yield* store.createInvitation(
       makeInvitation(organization.id, `${uuid()}@conformance.test`, userId),
     );
-    const now = at().getTime();
+    const now = instant();
     const team = yield* store.createTeam({
       id: uuid(),
       organizationId: organization.id,
@@ -1954,9 +1954,9 @@ export const organizationStoreConformance = <E = never, R = never>(
           const organization = yield* store.createOrganization(makeOrganization());
           const other = yield* store.createOrganization(makeOrganization());
           const members = [
-            { ...makeMember(organization.id, yield* newUser()), createdAt: at(3000).getTime() },
-            { ...makeMember(organization.id, yield* newUser()), createdAt: at(1000).getTime() },
-            { ...makeMember(organization.id, yield* newUser()), createdAt: at(2000).getTime() },
+            { ...makeMember(organization.id, yield* newUser()), createdAt: instant(3000) },
+            { ...makeMember(organization.id, yield* newUser()), createdAt: instant(1000) },
+            { ...makeMember(organization.id, yield* newUser()), createdAt: instant(2000) },
           ];
           yield* Effect.forEach(
             [...members, makeMember(other.id, yield* newUser())],
@@ -2196,7 +2196,7 @@ export const organizationStoreConformance = <E = never, R = never>(
             ...invitation,
             tokenHash: digest(),
             status: "accepted",
-            sentAt: at(60_000).getTime(),
+            sentAt: instant(60_000),
           };
           yield* expectEqual("updateInvitation", yield* store.updateInvitation(resent), resent);
           yield* expectEqual(
@@ -2226,7 +2226,7 @@ export const organizationStoreConformance = <E = never, R = never>(
       run: (newUser) =>
         Effect.gen(function* () {
           const { store, organization, team } = yield* newTeam();
-          const now = at().getTime();
+          const now = instant();
           const second: Team = {
             id: uuid(),
             organizationId: organization.id,
@@ -2239,7 +2239,7 @@ export const organizationStoreConformance = <E = never, R = never>(
           const userId = yield* newUser();
           yield* store.addTeamMember(makeTeamMember(team.id, userId));
           yield* store.addTeamMember(makeTeamMember(foreign.id, userId));
-          const renamed: Team = { ...team, name: "Renamed Team", updatedAt: at(1).getTime() };
+          const renamed: Team = { ...team, name: "Renamed Team", updatedAt: instant(1) };
           yield* expectEqual("updateTeam", yield* store.updateTeam(renamed), renamed);
           yield* expectEqual("getTeam after update", yield* store.getTeam(team.id), renamed);
           yield* expectEqual(
@@ -2404,12 +2404,12 @@ export const organizationStoreConformance = <E = never, R = never>(
             organizationId: organization.id,
             role: "auditor",
             permissions: ["team:create"],
-            createdAt: at().getTime(),
-            updatedAt: at().getTime(),
+            createdAt: instant(),
+            updatedAt: instant(),
           };
           yield* expectEqual("upsertOrgRole", yield* store.upsertOrgRole(defined), defined);
           yield* expectEqual("getOrgRoleById", yield* store.getOrgRoleById(defined.id), defined);
-          const replaced: OrgRole = { ...defined, permissions: [], updatedAt: at(1).getTime() };
+          const replaced: OrgRole = { ...defined, permissions: [], updatedAt: instant(1) };
           yield* store.upsertOrgRole(replaced);
           yield* expectEqual(
             "getOrgRoleById after a replacement",
@@ -2443,7 +2443,7 @@ export const organizationStoreConformance = <E = never, R = never>(
 const makeDomainClaim = (
   organizationId: string,
   domain: string,
-  createdAt: number,
+  createdAt: DateTime.Utc,
 ): OrganizationDomain => ({
   id: uuid(),
   organizationId,
@@ -2472,7 +2472,7 @@ export const organizationDomainStoreConformance = <E = never, R = never>(
       run: () =>
         Effect.gen(function* () {
           const store = yield* OrganizationDomainStore;
-          const claim = makeDomainClaim(uuid(), `${uuid()}.test`, at().getTime());
+          const claim = makeDomainClaim(uuid(), `${uuid()}.test`, instant());
           yield* expectEqual("create", yield* store.create(claim), claim);
           yield* expectEqual("getById", yield* store.getById(claim.id), claim);
           const { verificationToken: _token, ...rest } = claim;
@@ -2480,7 +2480,7 @@ export const organizationDomainStoreConformance = <E = never, R = never>(
             ...rest,
             verificationState: "verified",
             verificationStrategy: "manual",
-            verifiedAt: at(1).getTime(),
+            verifiedAt: instant(1),
             attestedBy: uuid(),
           };
           yield* expectEqual("update", yield* store.update(attested), attested);
@@ -2497,17 +2497,17 @@ export const organizationDomainStoreConformance = <E = never, R = never>(
           const store = yield* OrganizationDomainStore;
           const domain = `${uuid()}.test`;
           const organizationId = uuid();
-          const pending = makeDomainClaim(organizationId, domain, at(2000).getTime());
+          const pending = makeDomainClaim(organizationId, domain, instant(2000));
           const verified: OrganizationDomain = {
-            ...makeDomainClaim(uuid(), domain, at(1000).getTime()),
+            ...makeDomainClaim(uuid(), domain, instant(1000)),
             verificationState: "verified",
-            verifiedAt: at(1500).getTime(),
+            verifiedAt: instant(1500),
           };
           const failed: OrganizationDomain = {
-            ...makeDomainClaim(uuid(), domain, at(3000).getTime()),
+            ...makeDomainClaim(uuid(), domain, instant(3000)),
             verificationState: "failed",
           };
-          const otherDomain = makeDomainClaim(organizationId, `${uuid()}.test`, at(500).getTime());
+          const otherDomain = makeDomainClaim(organizationId, `${uuid()}.test`, instant(500));
           yield* Effect.forEach(
             [pending, verified, failed, otherDomain],
             (claim) => store.create(claim),

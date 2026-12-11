@@ -339,7 +339,7 @@ const makeStores = (
       name: organizationId,
       slug: organizationId,
       metadata: {},
-      createdAt: DateTime.toEpochMillis(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
       ...organizationOverrides,
     };
     MutableHashMap.set(organizations, organization.id, organization);
@@ -358,9 +358,9 @@ const makeStores = (
       domain,
       verificationState,
       verificationStrategy: "manual",
-      createdAt: DateTime.toEpochMillis(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
       ...(verificationState === "verified" && {
-        verifiedAt: DateTime.toEpochMillis(DateTime.nowUnsafe()),
+        verifiedAt: DateTime.nowUnsafe(),
       }),
     };
     MutableHashMap.set(domainRecords, record.id, record);

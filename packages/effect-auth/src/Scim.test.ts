@@ -345,13 +345,13 @@ const makeStores = (
       organizationId,
       userId: user.id,
       role: "member",
-      createdAt: DateTime.toEpochMillis(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
     });
     return user.id;
   };
 
   const seedTeam = (organizationId: string, name: string): Team => {
-    const now = DateTime.toEpochMillis(DateTime.nowUnsafe());
+    const now = DateTime.nowUnsafe();
     const team: Team = {
       id: `t${++teamSeq}`,
       organizationId,
@@ -377,7 +377,7 @@ const makeStores = (
       domain,
       verificationState,
       verificationStrategy: "manual",
-      createdAt: DateTime.toEpochMillis(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
     });
   };
   // Organization A holds acme.test, so it manages the addresses the cases use.
@@ -405,7 +405,7 @@ const makeStores = (
       slug: organizationId,
       metadata: {},
       ...(defaultRole !== undefined && { defaultRole }),
-      createdAt: DateTime.toEpochMillis(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
     };
     MutableHashMap.set(organizations, organization.id, organization);
     return organization;
@@ -470,7 +470,7 @@ describe("ScimService — connections", () => {
     expect(
       Option.getOrUndefined(MutableHashMap.get(fx.connectionRecords, fx.a.connection.id))
         ?.lastUsedAt,
-    ).toBeTypeOf("number");
+    ).toSatisfy(DateTime.isDateTime);
 
     await fx.run(fx.service.revokeConnection(fx.a.connection.id));
     const err = await fx.run(Effect.flip(fx.service.authenticate(fx.a.token)));
@@ -1874,7 +1874,7 @@ describe("ScimService — managed users", () => {
       organizationId: ORG_B,
       userId: ada.id,
       role: "member",
-      createdAt: 0,
+      createdAt: DateTime.makeUnsafe(0),
     });
 
     const err = await failure(

@@ -19,7 +19,6 @@ import {
   memoryRateLimitStore,
 } from "./testing/MemoryStores.ts";
 import { RateLimitStore } from "./RateLimit.ts";
-import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -535,7 +534,7 @@ const cases: ReadonlyArray<Case> = [
                 domain: "acme.test",
                 verificationState: "verified",
                 verificationStrategy: "manual",
-                createdAt: 0,
+                createdAt: DateTime.makeUnsafe(0),
               },
             ]),
           ),
@@ -548,7 +547,7 @@ const cases: ReadonlyArray<Case> = [
             id: "conn-1",
             organizationId: "org-1",
             tokenHash: sha256Hex("token"),
-            createdAt: yield* Clock.currentTimeMillis,
+            createdAt: yield* DateTime.now,
           };
           const error = yield* Effect.flip(scim.createUser(connection, { userName: EMAIL }));
           return error._tag;

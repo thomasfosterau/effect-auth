@@ -6,7 +6,6 @@
  *
  * @module scim
  */
-import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -137,9 +136,9 @@ export const ScimDeactivatedPlugin: Layer.Layer<Hooks.Hooks, never, Hooks.Hooks>
 export { type ScimConnection, ScimConnectionStore } from "./ScimConnectionStore.ts";
 import { type ScimConnection, ScimConnectionStore } from "./ScimConnectionStore.ts";
 
-/** Oldest first, by the epoch-millisecond `createdAt` every SCIM-listed record carries. */
-const byCreatedAt: Order.Order<{ readonly createdAt: number }> = Order.mapInput(
-  Order.Number,
+/** Oldest first, by the `createdAt` every SCIM-listed record carries. */
+const byCreatedAt: Order.Order<{ readonly createdAt: DateTime.Utc }> = Order.mapInput(
+  DateTime.Order,
   (record) => record.createdAt,
 );
 
@@ -244,10 +243,8 @@ export interface ScimUserResource {
   readonly externalId?: string;
   readonly emails: ReadonlyArray<ScimEmail>;
   readonly active: boolean;
-  /** Epoch milliseconds. */
-  readonly createdAt: number;
-  /** Epoch milliseconds. */
-  readonly updatedAt: number;
+  readonly createdAt: DateTime.Utc;
+  readonly updatedAt: DateTime.Utc;
 }
 
 /**
@@ -262,10 +259,8 @@ export interface ScimGroupResource {
   readonly id: string;
   readonly displayName: string;
   readonly members: ReadonlyArray<{ readonly value: string }>;
-  /** Epoch milliseconds. */
-  readonly createdAt: number;
-  /** Epoch milliseconds. */
-  readonly updatedAt: number;
+  readonly createdAt: DateTime.Utc;
+  readonly updatedAt: DateTime.Utc;
 }
 
 /** A page of resources, shaped for the SCIM `ListResponse` envelope. */
@@ -731,8 +726,8 @@ const toUserResource = (
         : { value: identifier.value, type: "work" },
     ),
     active,
-    createdAt: user.createdAt.getTime(),
-    updatedAt: user.updatedAt.getTime(),
+    createdAt: DateTime.fromDateUnsafe(user.createdAt),
+    updatedAt: DateTime.fromDateUnsafe(user.updatedAt),
   };
 };
 
@@ -990,7 +985,7 @@ export const make = (
               userId: user.id,
               role: yield* provisioningRole(connection.organizationId),
               status: "active",
-              createdAt: yield* Clock.currentTimeMillis,
+              createdAt: yield* DateTime.now,
             });
         return yield* readUserResource({ user, member, domains, managed: true });
       });
@@ -1170,7 +1165,7 @@ export const make = (
             id: yield* randomId(),
             teamId,
             userId,
-            createdAt: yield* Clock.currentTimeMillis,
+            createdAt: yield* DateTime.now,
           });
         }
         return yield* Effect.void;
@@ -1359,7 +1354,7 @@ export const make = (
         const foundRenamed = yield* orgs.updateTeam({
           ...team,
           name: displayName,
-          updatedAt: yield* Clock.currentTimeMillis,
+          updatedAt: yield* DateTime.now,
         });
         if (Option.isNone(foundRenamed)) return yield* notFound(`Group "${groupId}" not found`);
         const renamed = foundRenamed.value;
@@ -1463,7 +1458,7 @@ export const make = (
           id: yield* randomId(),
           organizationId,
           tokenHash: yield* hashToken(token),
-          createdAt: yield* Clock.currentTimeMillis,
+          createdAt: yield* DateTime.now,
         };
         return { connection: yield* connections.create(connection), token };
       }),
@@ -1495,7 +1490,7 @@ export const make = (
         // Best-effort activity stamp: a failed touch must not fail the request
         // the IdP actually made.
         yield* connections
-          .update({ ...connection, lastUsedAt: yield* Clock.currentTimeMillis })
+          .update({ ...connection, lastUsedAt: yield* DateTime.now })
           .pipe(Effect.ignore);
         return connection;
       }),
@@ -1767,7 +1762,7 @@ export const make = (
         if (displayName === "") {
           return yield* badRequest("displayName is required", "invalidValue");
         }
-        const now = yield* Clock.currentTimeMillis;
+        const now = yield* DateTime.now;
         const team = yield* orgs.createTeam({
           id: yield* randomId(),
           organizationId: connection.organizationId,
@@ -1821,7 +1816,7 @@ export const make = (
         const foundRenamed = yield* orgs.updateTeam({
           ...team,
           name: displayName,
-          updatedAt: yield* Clock.currentTimeMillis,
+          updatedAt: yield* DateTime.now,
         });
         if (Option.isNone(foundRenamed)) return yield* notFound(`Group "${groupId}" not found`);
         const renamed = foundRenamed.value;

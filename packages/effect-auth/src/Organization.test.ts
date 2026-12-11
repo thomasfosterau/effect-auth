@@ -1,7 +1,6 @@
 import { sha256Hex } from "./testing/Sha256.ts";
 import { assert, describe, it, expect, beforeEach } from "vite-plus/test";
 import * as Cause from "effect/Cause";
-import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -478,7 +477,7 @@ const ssoConnection = (id: string, organizationId: string): SsoProvider => ({
   acsUrl: "https://app.test/acs",
   organizationId,
   userId: "owner-1",
-  createdAt: 0,
+  createdAt: DateTime.makeUnsafe(0),
 });
 
 /** Empty every in-memory table between tests. */
@@ -863,7 +862,7 @@ describe("OrganizationService", () => {
         // An answered invitation leaves the list, and so does an expired one.
         yield* service.rejectInvitation("invitee-user", { invitationId: home.id });
         yield* Effect.sync(() =>
-          MutableHashMap.set(invitations, work.id, { ...work, expiresAt: 0 }),
+          MutableHashMap.set(invitations, work.id, { ...work, expiresAt: DateTime.makeUnsafe(0) }),
         );
         const after = yield* service.listInvitationsForUser("invitee-user");
         const stranger = yield* service.listInvitationsForUser("no-identifiers");
@@ -1306,7 +1305,9 @@ describe("OrganizationService", () => {
     expect(result.byId).toEqual(Option.some(result.added));
     expect(result.forMember.map((team) => team.id)).toEqual([result.engineering.id]);
     expect(result.renamed.name).toBe("Design Ops");
-    expect(result.renamed.updatedAt).toBeGreaterThanOrEqual(result.design.createdAt);
+    expect(DateTime.isGreaterThanOrEqualTo(result.renamed.updatedAt, result.design.createdAt)).toBe(
+      true,
+    );
   });
 
   it("permission-checks team management per role", async () => {
@@ -1569,7 +1570,9 @@ describe("OrganizationService", () => {
 
     expect(result.beforeUpsert._tag).toBe("Failure");
     expect(result.defined.permissions).toEqual(["team:create"]);
-    expect(result.defined.createdAt).toBeLessThanOrEqual(result.defined.updatedAt);
+    expect(DateTime.isLessThanOrEqualTo(result.defined.createdAt, result.defined.updatedAt)).toBe(
+      true,
+    );
     expect(result.team.name).toBe("Engineering");
     expect(result.inOtherOrg._tag).toBe("Failure");
     expect(result.canManageTeamMembers).toBe(false);
@@ -1806,7 +1809,9 @@ describe("OrganizationService", () => {
     // A redefinition keeps the definition's id and creation time.
     expect(result.second.id).toBe(result.first.id);
     expect(result.second.createdAt).toBe(result.first.createdAt);
-    expect(result.second.updatedAt).toBeGreaterThanOrEqual(result.first.updatedAt);
+    expect(DateTime.isGreaterThanOrEqualTo(result.second.updatedAt, result.first.updatedAt)).toBe(
+      true,
+    );
     expect(result.listed).toHaveLength(1);
     expect(result.listed[0].permissions).toEqual(["team:create", "team:delete"]);
   });
@@ -2465,7 +2470,7 @@ describe("OrganizationService - invitations", () => {
           // resend is for.
           MutableHashMap.set(invitations, invitation.id, {
             ...invitation,
-            expiresAt: (yield* Clock.currentTimeMillis) - 1_000,
+            expiresAt: DateTime.subtract(yield* DateTime.now, { milliseconds: 1_000 }),
           });
 
           const firstToken = tokenFor(invitation.id);
@@ -2489,7 +2494,7 @@ describe("OrganizationService - invitations", () => {
 
     expect(result.resent.id).toBe(result.invitation.id);
     expect(result.resent.status).toBe("pending");
-    expect(result.resent.expiresAt).toBeGreaterThan(DateTime.toEpochMillis(DateTime.nowUnsafe()));
+    expect(DateTime.isGreaterThan(result.resent.expiresAt, DateTime.nowUnsafe())).toBe(true);
     expect(result.listed).toHaveLength(1);
     const delivered = sentInvitations.map((sent) => sent.invitation);
     expect(delivered.map((entry) => entry.id)).toEqual([
@@ -2498,7 +2503,9 @@ describe("OrganizationService - invitations", () => {
     ]);
     // The resend re-dates from "now", which in a single tick can equal the
     // original expiry - what matters is that the aged row was pushed forward.
-    expect(delivered[1].expiresAt).toBeGreaterThanOrEqual(delivered[0].expiresAt);
+    expect(DateTime.isGreaterThanOrEqualTo(delivered[1].expiresAt, delivered[0].expiresAt)).toBe(
+      true,
+    );
     expect(tokenFor(result.invitation.id)).not.toBe(result.firstToken);
     expect(result.resent.tokenHash).not.toBe(result.invitation.tokenHash);
     expect(result.staleLink._tag).toBe("Failure");
@@ -2961,13 +2968,13 @@ describe("OrganizationService - domains", () => {
             id: "acme-scim",
             organizationId: acme.id,
             tokenHash: "a",
-            createdAt: 0,
+            createdAt: DateTime.makeUnsafe(0),
           });
           MutableHashMap.set(scimRows, "keep-scim", {
             id: "keep-scim",
             organizationId: kept.id,
             tokenHash: "k",
-            createdAt: 0,
+            createdAt: DateTime.makeUnsafe(0),
           });
 
           yield* service.deleteOrganization("owner-1", acme.id);
@@ -3060,7 +3067,7 @@ describe("OrganizationService - domains", () => {
         }),
     );
     expect(verified.first.verificationState).toBe("verified");
-    expect(verified.first.verifiedAt).toBeTypeOf("number");
+    expect(verified.first.verifiedAt).toSatisfy(DateTime.isDateTime);
     expect(verified.again.verifiedAt).toBe(verified.first.verifiedAt);
   });
 
@@ -3111,7 +3118,7 @@ describe("OrganizationService - domains", () => {
           domain: "acme.test",
           verificationState: "pending",
           verificationStrategy: "manual",
-          createdAt: 1,
+          createdAt: DateTime.makeUnsafe(1),
         };
         MutableHashMap.set(domainRecords, legacy.id, legacy);
 
@@ -3152,7 +3159,7 @@ describe("OrganizationService - domains", () => {
       createdAt: result.pending.createdAt,
     });
     expect(result.attested.verificationToken).toBeUndefined();
-    expect(result.attested.verifiedAt).toBeTypeOf("number");
+    expect(result.attested.verifiedAt).toSatisfy(DateTime.isDateTime);
     // Idempotent: a verified claim is answered unchanged.
     expect(result.again).toStrictEqual(result.attested);
     expect(result.created).toMatchObject({
@@ -3206,7 +3213,7 @@ describe("OrganizationService - domains", () => {
     // A tenant's DNS claim never names an attester.
     expect(result.pending.attestedBy).toBeUndefined();
     expect(result.attested).toMatchObject({ id: result.pending.id, attestedBy: "ops-1" });
-    expect(result.attested.verifiedAt).toBeTypeOf("number");
+    expect(result.attested.verifiedAt).toSatisfy(DateTime.isDateTime);
     expect(Option.getOrUndefined(result.stored)?.attestedBy).toBe("ops-1");
     // A claim already verified is answered unchanged: the record of who
     // attested it is not overwritten.
@@ -3478,7 +3485,7 @@ const pagedStore = (
       slice(
         Arr.sort(
           listed,
-          Order.mapInput(Order.Number, (member: Member) => member.createdAt),
+          Order.mapInput(DateTime.Order, (member: Member) => member.createdAt),
         ),
         offset,
         limit,
@@ -3611,7 +3618,7 @@ const ageSend = (invitationId: string, ms: number) =>
     Option.map(MutableHashMap.get(invitations, invitationId), (invitation) =>
       MutableHashMap.set(invitations, invitationId, {
         ...invitation,
-        sentAt: (invitation.sentAt ?? invitation.createdAt) - ms,
+        sentAt: DateTime.subtract(invitation.sentAt ?? invitation.createdAt, { milliseconds: ms }),
       }),
     ),
   );
@@ -3645,8 +3652,8 @@ describe("OrganizationService membership and invitation limits", () => {
           domain: "acme.test",
           verificationState: "verified",
           verificationStrategy: "dns",
-          createdAt: 0,
-          verifiedAt: 0,
+          createdAt: DateTime.makeUnsafe(0),
+          verifiedAt: DateTime.makeUnsafe(0),
         });
         const byDomain = yield* service.addMember("owner-1", organization.id, "domain-user");
         const stamped = yield* service.addMember("owner-1", organization.id, "managed-1");
@@ -3713,7 +3720,10 @@ describe("OrganizationService membership and invitation limits", () => {
           const third = yield* Effect.flip(invite("c@acme.test"));
 
           // An expired invitation is no longer pending, so it frees a slot...
-          MutableHashMap.set(invitations, first.id, { ...first, expiresAt: 0 });
+          MutableHashMap.set(invitations, first.id, {
+            ...first,
+            expiresAt: DateTime.makeUnsafe(0),
+          });
           yield* invite("c@acme.test");
           // ...and reviving it takes one back.
           const revived = yield* Effect.flip(service.resendInvitation("owner-1", first.id));

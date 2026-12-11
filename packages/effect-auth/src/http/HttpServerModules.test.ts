@@ -1385,7 +1385,10 @@ describe("HTTP organization endpoints", () => {
       assert(invitation !== undefined, "the invitation is stored");
       return invitation;
     };
-    MutableHashMap.set(fx.invitations, expiring, { ...stored(expiring), expiresAt: 0 });
+    MutableHashMap.set(fx.invitations, expiring, {
+      ...stored(expiring),
+      expiresAt: DateTime.makeUnsafe(0),
+    });
 
     const res = await listMine(inviteeSid);
     expect(res.status).toBe(200);
@@ -1413,8 +1416,8 @@ describe("HTTP organization endpoints", () => {
       email: "invitee@test.com",
       role: "member",
       status: "pending",
-      expiresAt: stored(mine).expiresAt,
-      createdAt: stored(mine).createdAt,
+      expiresAt: DateTime.toEpochMillis(stored(mine).expiresAt),
+      createdAt: DateTime.toEpochMillis(stored(mine).createdAt),
     });
     expect(listed.relationships.organization.data.id).toBe(org.id);
     // Neither the digest nor the emailed token reaches the wire.

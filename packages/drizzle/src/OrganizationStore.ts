@@ -110,10 +110,10 @@ const identity = <TColumns>(table: Table): TableSchema<TColumns> =>
     columns: R.map(getTableColumns(table), (_column, key) => key),
   });
 
-const instant = (millis: number): Date => DateTime.toDateUtc(DateTime.makeUnsafe(millis));
+const instant: (value: DateTime.Utc) => Date = DateTime.toDateUtc;
 
-const millis = (date: Date | null): number | undefined =>
-  date === null ? undefined : date.getTime();
+const fromColumn = (date: Date | null): DateTime.Utc | undefined =>
+  date === null ? undefined : DateTime.fromDateUnsafe(date);
 
 // ---------------------------------------------------------------------------
 // Rows
@@ -126,7 +126,7 @@ const toOrganization = (
   name: row.name,
   slug: row.slug,
   metadata: row.metadata,
-  createdAt: row.createdAt.getTime(),
+  createdAt: DateTime.fromDateUnsafe(row.createdAt),
   ...presentKeys({
     logo: row.logo,
     defaultRole: row.defaultRole,
@@ -139,7 +139,7 @@ const toMember = (row: DrizzleSelected<MemberColumns>): Auth.Organization.Member
   organizationId: row.organizationId,
   userId: row.userId,
   role: row.role,
-  createdAt: row.createdAt.getTime(),
+  createdAt: DateTime.fromDateUnsafe(row.createdAt),
   ...presentKeys({ status: row.status, previousRole: row.previousRole }),
 });
 
@@ -151,24 +151,24 @@ const toInvitation = (row: DrizzleSelected<InvitationColumns>): Auth.Organizatio
   role: row.role,
   status: row.status,
   inviterId: row.inviterId,
-  expiresAt: row.expiresAt.getTime(),
-  createdAt: row.createdAt.getTime(),
-  ...presentKeys({ sentAt: millis(row.sentAt) }),
+  expiresAt: DateTime.fromDateUnsafe(row.expiresAt),
+  createdAt: DateTime.fromDateUnsafe(row.createdAt),
+  ...presentKeys({ sentAt: fromColumn(row.sentAt) }),
 });
 
 const toTeam = (row: DrizzleSelected<TeamColumns>): Auth.Organization.Team => ({
   id: row.id,
   organizationId: row.organizationId,
   name: row.name,
-  createdAt: row.createdAt.getTime(),
-  updatedAt: row.updatedAt.getTime(),
+  createdAt: DateTime.fromDateUnsafe(row.createdAt),
+  updatedAt: DateTime.fromDateUnsafe(row.updatedAt),
 });
 
 const toTeamMember = (row: DrizzleSelected<TeamMemberColumns>): Auth.Organization.TeamMember => ({
   id: row.id,
   teamId: row.teamId,
   userId: row.userId,
-  createdAt: row.createdAt.getTime(),
+  createdAt: DateTime.fromDateUnsafe(row.createdAt),
 });
 
 const toOrgRole = (row: DrizzleSelected<OrgRoleColumns>): Auth.Organization.OrgRole => ({
@@ -176,8 +176,8 @@ const toOrgRole = (row: DrizzleSelected<OrgRoleColumns>): Auth.Organization.OrgR
   organizationId: row.organizationId,
   role: row.role,
   permissions: row.permissions,
-  createdAt: row.createdAt.getTime(),
-  updatedAt: row.updatedAt.getTime(),
+  createdAt: DateTime.fromDateUnsafe(row.createdAt),
+  updatedAt: DateTime.fromDateUnsafe(row.updatedAt),
 });
 
 const toDomain = (row: DrizzleSelected<DomainColumns>): Auth.Organization.OrganizationDomain => ({
@@ -186,10 +186,10 @@ const toDomain = (row: DrizzleSelected<DomainColumns>): Auth.Organization.Organi
   domain: row.domain,
   verificationState: row.verificationState,
   verificationStrategy: row.verificationStrategy,
-  createdAt: row.createdAt.getTime(),
+  createdAt: DateTime.fromDateUnsafe(row.createdAt),
   ...presentKeys({
     verificationToken: row.verificationToken,
-    verifiedAt: millis(row.verifiedAt),
+    verifiedAt: fromColumn(row.verifiedAt),
     attestedBy: row.attestedBy,
   }),
 });

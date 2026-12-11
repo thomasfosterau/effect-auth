@@ -850,7 +850,7 @@ const organizationResource = (o: Organization): R.Organization =>
       metadata: o.metadata,
       defaultRole: o.defaultRole ?? "member",
       jitProvisioning: o.jitProvisioning ?? false,
-      createdAt: o.createdAt,
+      createdAt: DateTime.toEpochMillis(o.createdAt),
     },
   });
 
@@ -862,7 +862,7 @@ const memberResource = (m: Member): R.OrganizationMember =>
       role: m.role,
       status: m.status ?? "active",
       ...(m.previousRole !== undefined && { previousRole: m.previousRole }),
-      createdAt: m.createdAt,
+      createdAt: DateTime.toEpochMillis(m.createdAt),
     },
     relationships: {
       organization: { data: R.Organization.ref(m.organizationId) },
@@ -876,8 +876,8 @@ const domainAttributes = (d: OrganizationDomain) => ({
   verificationState: d.verificationState,
   verificationStrategy: d.verificationStrategy,
   ...(d.verificationToken !== undefined && { verificationToken: d.verificationToken }),
-  createdAt: d.createdAt,
-  ...(d.verifiedAt !== undefined && { verifiedAt: d.verifiedAt }),
+  createdAt: DateTime.toEpochMillis(d.createdAt),
+  ...(d.verifiedAt !== undefined && { verifiedAt: DateTime.toEpochMillis(d.verifiedAt) }),
 });
 
 /** The `organization-domains` resource of a stored domain claim, as a tenant reads it. */
@@ -907,8 +907,8 @@ const invitationResource = (i: Invitation): R.Invitation =>
       email: i.email,
       role: i.role,
       status: i.status,
-      expiresAt: i.expiresAt,
-      createdAt: i.createdAt,
+      expiresAt: DateTime.toEpochMillis(i.expiresAt),
+      createdAt: DateTime.toEpochMillis(i.createdAt),
     },
     relationships: {
       organization: { data: R.Organization.ref(i.organizationId) },
@@ -920,7 +920,11 @@ const invitationResource = (i: Invitation): R.Invitation =>
 const teamResource = (t: Team): R.Team =>
   R.Team.make({
     id: t.id,
-    attributes: { name: t.name, createdAt: t.createdAt, updatedAt: t.updatedAt },
+    attributes: {
+      name: t.name,
+      createdAt: DateTime.toEpochMillis(t.createdAt),
+      updatedAt: DateTime.toEpochMillis(t.updatedAt),
+    },
     relationships: { organization: { data: R.Organization.ref(t.organizationId) } },
   });
 
@@ -928,7 +932,7 @@ const teamResource = (t: Team): R.Team =>
 const teamMemberResource = (m: TeamMember): R.TeamMember =>
   R.TeamMember.make({
     id: m.id,
-    attributes: { createdAt: m.createdAt },
+    attributes: { createdAt: DateTime.toEpochMillis(m.createdAt) },
     relationships: {
       team: { data: R.Team.ref(m.teamId) },
       user: { data: R.User.ref(m.userId) },
@@ -942,8 +946,8 @@ const orgRoleResource = (r: OrgRole): R.OrganizationRole =>
     attributes: {
       role: r.role,
       permissions: r.permissions,
-      createdAt: r.createdAt,
-      updatedAt: r.updatedAt,
+      createdAt: DateTime.toEpochMillis(r.createdAt),
+      updatedAt: DateTime.toEpochMillis(r.updatedAt),
     },
     relationships: { organization: { data: R.Organization.ref(r.organizationId) } },
   });
@@ -989,7 +993,7 @@ const ssoProviderAttributes = (p: SsoProvider, now: number): R.SsoProvider["attr
     ? {
         ...samlConnection(p),
         certificateWarnings: samlCertificateWarnings(p, now),
-        createdAt: p.createdAt,
+        createdAt: DateTime.toEpochMillis(p.createdAt),
       }
     : {
         issuer: p.issuer,
@@ -1002,7 +1006,7 @@ const ssoProviderAttributes = (p: SsoProvider, now: number): R.SsoProvider["attr
         ...(p.userInfoEndpoint !== undefined && { userInfoEndpoint: p.userInfoEndpoint }),
         ...(p.jwksEndpoint !== undefined && { jwksEndpoint: p.jwksEndpoint }),
         scopes: p.scopes,
-        createdAt: p.createdAt,
+        createdAt: DateTime.toEpochMillis(p.createdAt),
       };
 
 /** The `sso-providers` resource of a connection, its `organizationId` as a relationship. */
@@ -5877,12 +5881,12 @@ const scimMeta = (
   resourceType: string,
   baseUrl: string,
   id: string,
-  createdAt: number,
-  updatedAt: number,
+  createdAt: DateTime.Utc,
+  updatedAt: DateTime.Utc,
 ): S.ScimMetaView => ({
   resourceType,
-  created: DateTime.formatIso(DateTime.makeUnsafe(createdAt)),
-  lastModified: DateTime.formatIso(DateTime.makeUnsafe(updatedAt)),
+  created: DateTime.formatIso(createdAt),
+  lastModified: DateTime.formatIso(updatedAt),
   location: `${baseUrl}/${resourceType}s/${id}`,
 });
 

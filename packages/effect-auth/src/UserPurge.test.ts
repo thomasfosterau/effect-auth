@@ -7,7 +7,6 @@
 import { sha256Hex } from "./testing/Sha256.ts";
 import { describe, expect, it } from "vite-plus/test";
 import * as Arr from "effect/Array";
-import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -299,7 +298,7 @@ const createOrganization = (name: string) =>
       name,
       slug: id,
       metadata: {},
-      createdAt: yield* Clock.currentTimeMillis,
+      createdAt: yield* DateTime.now,
     });
     return id;
   });
@@ -317,7 +316,7 @@ const addMember = (
       userId,
       role,
       ...definedKeys({ status }),
-      createdAt: yield* Clock.currentTimeMillis,
+      createdAt: yield* DateTime.now,
     });
   });
 
@@ -455,14 +454,14 @@ const seed = (user: Types.User, email: string, outbox: Outbox) =>
       id: teamId,
       organizationId,
       name: "Team",
-      createdAt: at,
-      updatedAt: at,
+      createdAt: DateTime.makeUnsafe(at),
+      updatedAt: DateTime.makeUnsafe(at),
     });
     yield* organizations.addTeamMember({
       id: globalThis.crypto.randomUUID(),
       teamId,
       userId: user.id,
-      createdAt: at,
+      createdAt: DateTime.makeUnsafe(at),
     });
     return {
       organizationId,

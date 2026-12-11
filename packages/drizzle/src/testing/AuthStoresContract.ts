@@ -567,8 +567,8 @@ const organizationCases = (label: string, run: Run): void => {
         organizationId,
         role: "editor",
         permissions: ["post:read"],
-        createdAt: millis(0),
-        updatedAt: millis(0),
+        createdAt: utcAt(0),
+        updatedAt: utcAt(0),
       };
       const result = await run(
         Effect.gen(function* () {
@@ -578,8 +578,8 @@ const organizationCases = (label: string, run: Run): void => {
             ...first,
             id: uuid(),
             permissions: ["post:read", "post:write"],
-            createdAt: millis(5_000),
-            updatedAt: millis(5_000),
+            createdAt: utcAt(5_000),
+            updatedAt: utcAt(5_000),
           });
           return { replaced, roles: yield* store.listOrgRoles(organizationId) };
         }),
@@ -587,7 +587,7 @@ const organizationCases = (label: string, run: Run): void => {
       const expected = {
         ...first,
         permissions: ["post:read", "post:write"],
-        updatedAt: millis(5_000),
+        updatedAt: utcAt(5_000),
       };
       expect(result).toEqual({ replaced: expected, roles: [expected] });
     });
@@ -598,7 +598,7 @@ const organizationCases = (label: string, run: Run): void => {
         organizationId: uuid(),
         userId: uuid(),
         role: "member",
-        createdAt: millis(0),
+        createdAt: utcAt(0),
       };
       const exit = await run(
         Effect.gen(function* () {
@@ -620,7 +620,7 @@ const organizationCases = (label: string, run: Run): void => {
         domain,
         verificationState,
         verificationStrategy: "manual",
-        createdAt: millis(0),
+        createdAt: utcAt(0),
       });
       const result = await run(
         Effect.gen(function* () {

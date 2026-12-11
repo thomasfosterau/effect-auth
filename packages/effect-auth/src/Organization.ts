@@ -8,10 +8,10 @@
  * @module organization
  */
 
-import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
 import * as Duration from "effect/Duration";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as MutableHashMap from "effect/MutableHashMap";
@@ -91,8 +91,7 @@ export interface Organization {
    * automatically. Absent means `false`: silent domain absorption is opt-in.
    */
   readonly jitProvisioning?: boolean;
-  /** Epoch milliseconds */
-  readonly createdAt: number;
+  readonly createdAt: DateTime.Utc;
 }
 
 /**
@@ -123,8 +122,7 @@ export interface Member {
    * reactivation. Only set while `status` is `"inactive"`.
    */
   readonly previousRole?: string;
-  /** Epoch milliseconds */
-  readonly createdAt: number;
+  readonly createdAt: DateTime.Utc;
 }
 
 /**
@@ -181,16 +179,14 @@ export interface Invitation {
    * {@link role}.
    */
   readonly inviterId: string;
-  /** Epoch milliseconds */
-  readonly expiresAt: number;
-  /** Epoch milliseconds */
-  readonly createdAt: number;
+  readonly expiresAt: DateTime.Utc;
+  readonly createdAt: DateTime.Utc;
   /**
-   * When the invitation's latest email was sent, in epoch milliseconds; the
+   * When the invitation's latest email was sent; the
    * resend cooldown runs from it. Absent on rows written before it existed,
    * which read as {@link createdAt}.
    */
-  readonly sentAt?: number;
+  readonly sentAt?: DateTime.Utc;
 }
 
 /**
@@ -203,10 +199,8 @@ export interface Team {
   readonly id: string;
   readonly organizationId: string;
   readonly name: string;
-  /** Epoch milliseconds */
-  readonly createdAt: number;
-  /** Epoch milliseconds */
-  readonly updatedAt: number;
+  readonly createdAt: DateTime.Utc;
+  readonly updatedAt: DateTime.Utc;
 }
 
 /**
@@ -221,8 +215,7 @@ export interface TeamMember {
   readonly id: string;
   readonly teamId: string;
   readonly userId: string;
-  /** Epoch milliseconds */
-  readonly createdAt: number;
+  readonly createdAt: DateTime.Utc;
 }
 
 /**
@@ -248,10 +241,8 @@ export interface OrgRole {
   readonly role: string;
   /** `"resource:action"` permission strings, `"*"` wildcards allowed */
   readonly permissions: ReadonlyArray<string>;
-  /** Epoch milliseconds */
-  readonly createdAt: number;
-  /** Epoch milliseconds */
-  readonly updatedAt: number;
+  readonly createdAt: DateTime.Utc;
+  readonly updatedAt: DateTime.Utc;
 }
 
 /**
@@ -298,13 +289,12 @@ export interface OrganizationDomain {
    * an organization adds the claim. Absent for `manual` claims.
    */
   readonly verificationToken?: string;
-  /** Epoch milliseconds */
-  readonly createdAt: number;
+  readonly createdAt: DateTime.Utc;
   /**
-   * Epoch milliseconds; set when the claim reached `verified`. For a `manual`
+   * Set when the claim reached `verified`. For a `manual`
    * claim this is when the operator attested it.
    */
-  readonly verifiedAt?: number;
+  readonly verifiedAt?: DateTime.Utc;
   /**
    * Who attested a `manual` claim: the id of the platform admin whose
    * `POST /admin/organization-domains` attested it, or whatever the operator's
@@ -394,7 +384,7 @@ export const memoryOrganizationDomainStore = (
         Arr.fromIterable(MutableHashMap.values(records)).filter(
           (record) => record.organizationId === organizationId,
         ),
-        Order.mapInput(Order.Number, (record: OrganizationDomain) => record.createdAt),
+        Order.mapInput(DateTime.Order, (record: OrganizationDomain) => record.createdAt),
       ),
     ),
   listByDomain: (domain) =>
@@ -403,7 +393,7 @@ export const memoryOrganizationDomainStore = (
         Arr.fromIterable(MutableHashMap.values(records)).filter(
           (record) => record.domain === domain,
         ),
-        Order.mapInput(Order.Number, (record: OrganizationDomain) => record.createdAt),
+        Order.mapInput(DateTime.Order, (record: OrganizationDomain) => record.createdAt),
       ),
     ),
   update: (domain) => Effect.sync(() => (MutableHashMap.set(records, domain.id, domain), domain)),
@@ -1895,12 +1885,13 @@ export const make = (
       });
 
     /** Enforce the per-organization cap on pending, unexpired invitations. */
-    const ensureInvitationCapacity = (organizationId: string, now: number) =>
+    const ensureInvitationCapacity = (organizationId: string, now: DateTime.Utc) =>
       Effect.gen(function* () {
         const invitations = yield* store.listInvitationsByOrganization(organizationId);
         const pending = Arr.filter(
           invitations,
-          (invitation) => invitation.status === "pending" && invitation.expiresAt > now,
+          (invitation) =>
+            invitation.status === "pending" && DateTime.isGreaterThan(invitation.expiresAt, now),
         );
         if (pending.length >= pendingInvitationLimit) {
           return yield* new OrganizationError({
@@ -1918,14 +1909,14 @@ export const make = (
     const ensureInvitationCooldown = (
       invitations: ReadonlyArray<Invitation>,
       organizationId: string,
-      now: number,
+      now: DateTime.Utc,
     ) => {
       const lastSent = Arr.reduce(invitations, Number.NEGATIVE_INFINITY, (latest, invitation) =>
         invitation.organizationId === organizationId
-          ? Math.max(latest, invitation.sentAt ?? invitation.createdAt)
+          ? Math.max(latest, DateTime.toEpochMillis(invitation.sentAt ?? invitation.createdAt))
           : latest,
       );
-      const wait = lastSent + invitationResendCooldown - now;
+      const wait = lastSent + invitationResendCooldown - DateTime.toEpochMillis(now);
       return invitationResendCooldown > 0 && wait > 0
         ? Effect.fail(
             new Errors.ResendTooSoonError({
@@ -2018,7 +2009,7 @@ export const make = (
           userId,
           role,
           status: "active",
-          createdAt: yield* Clock.currentTimeMillis,
+          createdAt: yield* DateTime.now,
         };
         return yield* store.createMember(member);
       });
@@ -2134,9 +2125,10 @@ export const make = (
     const pendingInvitationsTo = (email: string) =>
       Effect.gen(function* () {
         const invitations = yield* invitationsTo(email);
-        const now = yield* Clock.currentTimeMillis;
+        const now = yield* DateTime.now;
         return invitations.filter(
-          (invitation) => invitation.status === "pending" && invitation.expiresAt > now,
+          (invitation) =>
+            invitation.status === "pending" && DateTime.isGreaterThan(invitation.expiresAt, now),
         );
       });
 
@@ -2201,7 +2193,7 @@ export const make = (
             message: "This invitation is addressed to a different email",
           });
         }
-        if ((yield* Clock.currentTimeMillis) > invitation.expiresAt) {
+        if (DateTime.isGreaterThan(yield* DateTime.now, invitation.expiresAt)) {
           return yield* new OrganizationError({ message: "Invitation has expired" });
         }
         return { invitation, identifier: identifier.value };
@@ -2239,7 +2231,7 @@ export const make = (
           metadata: input.metadata ?? {},
           defaultRole: "member",
           jitProvisioning: false,
-          createdAt: yield* Clock.currentTimeMillis,
+          createdAt: yield* DateTime.now,
         };
 
         const created = yield* store.createOrganization(organization);
@@ -2363,12 +2355,12 @@ export const make = (
         const email = normalizeEmail(input.email);
 
         const existingInvitations = yield* invitationsTo(email);
-        const now = yield* Clock.currentTimeMillis;
+        const now = yield* DateTime.now;
         const duplicate = existingInvitations.find(
           (invitation) =>
             invitation.organizationId === organizationId &&
             invitation.status === "pending" &&
-            invitation.expiresAt > now,
+            DateTime.isGreaterThan(invitation.expiresAt, now),
         );
         if (duplicate) {
           return yield* new OrganizationError({
@@ -2387,7 +2379,7 @@ export const make = (
           role: input.role,
           status: "pending",
           inviterId,
-          expiresAt: now + invitationExpiresIn,
+          expiresAt: DateTime.add(now, { milliseconds: invitationExpiresIn }),
           createdAt: now,
           sentAt: now,
         };
@@ -2473,8 +2465,8 @@ export const make = (
         const organization = yield* getOrganizationOrFail(invitation.organizationId);
         // The resender becomes the inviter, so they must be able to grant it.
         yield* requireGrantable(invitation.organizationId, actor, invitation.role);
-        const now = yield* Clock.currentTimeMillis;
-        if (invitation.expiresAt <= now) {
+        const now = yield* DateTime.now;
+        if (DateTime.isLessThanOrEqualTo(invitation.expiresAt, now)) {
           yield* ensureInvitationCapacity(invitation.organizationId, now);
         }
         yield* ensureInvitationCooldown(
@@ -2491,7 +2483,7 @@ export const make = (
           ...invitation,
           tokenHash,
           inviterId: actorId,
-          expiresAt: now + invitationExpiresIn,
+          expiresAt: DateTime.add(now, { milliseconds: invitationExpiresIn }),
           sentAt: now,
         });
         yield* deliver(refreshed, organization);
@@ -2735,7 +2727,7 @@ export const make = (
         yield* requireMemberPermission(actorUserId, organizationId, "team:create");
         yield* getOrganizationOrFail(organizationId);
 
-        const now = yield* Clock.currentTimeMillis;
+        const now = yield* DateTime.now;
         const team: Team = {
           id: yield* generateId(),
           organizationId,
@@ -2756,7 +2748,7 @@ export const make = (
         const foundUpdated = yield* store.updateTeam({
           ...team,
           ...(input.name !== undefined && { name: input.name }),
-          updatedAt: yield* Clock.currentTimeMillis,
+          updatedAt: yield* DateTime.now,
         });
         if (Option.isNone(foundUpdated)) {
           return yield* new OrganizationError({ message: "Team not found" });
@@ -2797,7 +2789,7 @@ export const make = (
           id: yield* generateId(),
           teamId,
           userId: memberUserId,
-          createdAt: yield* Clock.currentTimeMillis,
+          createdAt: yield* DateTime.now,
         });
       }),
 
@@ -2875,7 +2867,7 @@ export const make = (
           // The token is ours to mint: a client-chosen one would let a tenant
           // "prove" a domain with a record it had already published elsewhere.
           verificationToken: yield* generateId(),
-          createdAt: yield* Clock.currentTimeMillis,
+          createdAt: yield* DateTime.now,
         };
         return yield* domainStore.create(claim);
       }),
@@ -2921,7 +2913,7 @@ export const make = (
         return yield* domainStore.update({
           ...domain,
           verificationState: proved ? "verified" : "failed",
-          ...(proved && { verifiedAt: yield* Clock.currentTimeMillis }),
+          ...(proved && { verifiedAt: yield* DateTime.now }),
         });
       }),
 
@@ -2938,7 +2930,7 @@ export const make = (
         const existing = yield* ownClaimOn(domainStore, organizationId, domain);
         if (existing?.verificationState === "verified") return existing;
 
-        const now = yield* Clock.currentTimeMillis;
+        const now = yield* DateTime.now;
         // Built field by field, so a pending DNS claim's token does not
         // survive its attestation.
         const claim: OrganizationDomain = {
@@ -3026,7 +3018,7 @@ export const make = (
         );
         yield* requireHoldsCurrent(organizationId, actor, input.role);
 
-        const now = yield* Clock.currentTimeMillis;
+        const now = yield* DateTime.now;
         const existing = yield* customRole(organizationId, input.role);
         return yield* store.upsertOrgRole({
           id: Option.isSome(existing) ? existing.value.id : yield* generateId(),
