@@ -1,4 +1,5 @@
-import { describe, it, expect } from "vite-plus/test";
+import { describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as MutableHashMap from "effect/MutableHashMap";
@@ -91,164 +92,186 @@ const tableWriter = (id: string) => {
 const create = () => Effect.succeed({ user: makeUser("existing"), created: false });
 
 describe("createUserWithIdentifier", () => {
-  it("passes the identifier to create, and claims it in a store that keeps identifiers apart", async () => {
-    const records = MutableHashMap.empty<string, Identifier>();
-    const writer = tableWriter("u-1");
+  it.effect(
+    "passes the identifier to create, and claims it in a store that keeps identifiers apart",
+    () =>
+      Effect.gen(function* () {
+        const records = MutableHashMap.empty<string, Identifier>();
+        const writer = tableWriter("u-1");
 
-    const result = await Effect.runPromise(
-      createUserWithIdentifier(memoryIdentifierStore(records), email, writer.create),
-    );
+        const result = yield* createUserWithIdentifier(
+          memoryIdentifierStore(records),
+          email,
+          writer.create,
+        );
 
-    expect(writer.inputs).toEqual([email]);
-    expect(result.user.id).toBe("u-1");
-    expect(result.identifier).toMatchObject({
-      userId: "u-1",
-      type: "email",
-      value: "ada@example.com",
-      verified: false,
-    });
-    expect(Arr.fromIterable(MutableHashMap.values(records))).toEqual([result.identifier]);
-  });
+        expect(writer.inputs).toEqual([email]);
+        expect(result.user.id).toBe("u-1");
+        expect(result.identifier).toMatchObject({
+          userId: "u-1",
+          type: "email",
+          value: "ada@example.com",
+          verified: false,
+        });
+        expect(Arr.fromIterable(MutableHashMap.values(records))).toEqual([result.identifier]);
+      }),
+  );
 
-  it("finds the address already held when the store wrote it into the user row", async () => {
-    const records = MutableHashMap.empty<string, Identifier>();
-    const writer = rowWriter(records, "u-1");
+  it.effect("finds the address already held when the store wrote it into the user row", () =>
+    Effect.gen(function* () {
+      const records = MutableHashMap.empty<string, Identifier>();
+      const writer = rowWriter(records, "u-1");
 
-    const result = await Effect.runPromise(
-      createUserWithIdentifier(memoryIdentifierStore(records), email, writer.create),
-    );
+      const result = yield* createUserWithIdentifier(
+        memoryIdentifierStore(records),
+        email,
+        writer.create,
+      );
 
-    expect(writer.inputs).toEqual([email]);
-    // The row's record, not a second claim: one identifier, keyed by the user.
-    expect(result.identifier).toEqual(Option.getOrUndefined(MutableHashMap.get(records, "u-1")));
-    expect(MutableHashMap.size(records)).toBe(1);
-  });
+      expect(writer.inputs).toEqual([email]);
+      // The row's record, not a second claim: one identifier, keyed by the user.
+      expect(result.identifier).toEqual(Option.getOrUndefined(MutableHashMap.get(records, "u-1")));
+      expect(MutableHashMap.size(records)).toBe(1);
+    }),
+  );
 
-  it("marks the held address verified when the flow asked for a verified one", async () => {
-    const records = MutableHashMap.empty<string, Identifier>();
-    const verifiedAt = DateTime.makeUnsafe("2026-10-15T01:00:00.000Z");
-    // A writer that stores the address but not its verification.
-    const writer = rowWriter(records, "u-1", { verified: false });
+  it.effect("marks the held address verified when the flow asked for a verified one", () =>
+    Effect.gen(function* () {
+      const records = MutableHashMap.empty<string, Identifier>();
+      const verifiedAt = DateTime.makeUnsafe("2026-10-15T01:00:00.000Z");
+      // A writer that stores the address but not its verification.
+      const writer = rowWriter(records, "u-1", { verified: false });
 
-    const result = await Effect.runPromise(
-      createUserWithIdentifier(
+      const result = yield* createUserWithIdentifier(
         memoryIdentifierStore(records),
         { ...email, verified: true, verifiedAt },
         writer.create,
-      ),
-    );
+      );
 
-    expect(result.identifier).toMatchObject({ id: "u-1", verified: true, verifiedAt });
-    expect(Option.getOrUndefined(MutableHashMap.get(records, "u-1"))).toMatchObject({
-      verified: true,
-      verifiedAt,
-    });
-  });
+      expect(result.identifier).toMatchObject({ id: "u-1", verified: true, verifiedAt });
+      expect(Option.getOrUndefined(MutableHashMap.get(records, "u-1"))).toMatchObject({
+        verified: true,
+        verifiedAt,
+      });
+    }),
+  );
 
-  it("fails with IdentifierTakenError when another user holds the address before the claim", async () => {
-    const records = MutableHashMap.empty<string, Identifier>();
-    const other = makeIdentifier({
-      userId: "u-0",
-      type: "email",
-      value: email.value,
-      now: DateTime.nowUnsafe(),
-    });
-    MutableHashMap.set(records, other.id, other);
-    const writer = tableWriter("u-1");
+  it.effect(
+    "fails with IdentifierTakenError when another user holds the address before the claim",
+    () =>
+      Effect.gen(function* () {
+        const records = MutableHashMap.empty<string, Identifier>();
+        const other = makeIdentifier({
+          userId: "u-0",
+          type: "email",
+          value: email.value,
+          now: yield* DateTime.now,
+        });
+        MutableHashMap.set(records, other.id, other);
+        const writer = tableWriter("u-1");
 
-    const error = await Effect.runPromise(
-      Effect.flip(createUserWithIdentifier(memoryIdentifierStore(records), email, writer.create)),
-    );
+        const error = yield* Effect.flip(
+          createUserWithIdentifier(memoryIdentifierStore(records), email, writer.create),
+        );
 
-    expect(error).toBeInstanceOf(IdentifierTakenError);
-    expect(Arr.fromIterable(MutableHashMap.values(records))).toEqual([other]);
-  });
+        expect(error).toBeInstanceOf(IdentifierTakenError);
+        expect(Arr.fromIterable(MutableHashMap.values(records))).toEqual([other]);
+      }),
+  );
 
-  it("fails with IdentifierTakenError when the row's unique index rejects the insert", async () => {
-    const records = MutableHashMap.empty<string, Identifier>();
-    const other = makeIdentifier({
-      userId: "u-0",
-      type: "email",
-      value: email.value,
-      now: DateTime.nowUnsafe(),
-    });
-    MutableHashMap.set(records, other.id, other);
-    const writer = rowWriter(records, "u-1");
+  it.effect("fails with IdentifierTakenError when the row's unique index rejects the insert", () =>
+    Effect.gen(function* () {
+      const records = MutableHashMap.empty<string, Identifier>();
+      const other = makeIdentifier({
+        userId: "u-0",
+        type: "email",
+        value: email.value,
+        now: yield* DateTime.now,
+      });
+      MutableHashMap.set(records, other.id, other);
+      const writer = rowWriter(records, "u-1");
 
-    const error = await Effect.runPromise(
-      Effect.flip(createUserWithIdentifier(memoryIdentifierStore(records), email, writer.create)),
-    );
+      const error = yield* Effect.flip(
+        createUserWithIdentifier(memoryIdentifierStore(records), email, writer.create),
+      );
 
-    expect(error).toBeInstanceOf(IdentifierTakenError);
-    expect(writer.inputs).toEqual([email]);
-    expect(MutableHashMap.has(records, "u-1")).toBe(false);
-  });
+      expect(error).toBeInstanceOf(IdentifierTakenError);
+      expect(writer.inputs).toEqual([email]);
+      expect(MutableHashMap.has(records, "u-1")).toBe(false);
+    }),
+  );
 
-  it("fails with IdentifierTakenError when create returns the existing owner, and changes nothing", async () => {
-    const records = MutableHashMap.empty<string, Identifier>();
-    // The victim holds the address, unverified, from the insert on.
-    const victim = rowWriter(records, "victim");
-    await Effect.runPromise(
-      createUserWithIdentifier(memoryIdentifierStore(records), email, victim.create),
-    );
-    const before = structuredClone(Arr.fromIterable(MutableHashMap.values(records)));
-    const writer = findOrCreateWriter(records, "u-1");
+  it.effect(
+    "fails with IdentifierTakenError when create returns the existing owner, and changes nothing",
+    () =>
+      Effect.gen(function* () {
+        const records = MutableHashMap.empty<string, Identifier>();
+        // The victim holds the address, unverified, from the insert on.
+        const victim = rowWriter(records, "victim");
+        yield* createUserWithIdentifier(memoryIdentifierStore(records), email, victim.create);
+        const before = structuredClone(Arr.fromIterable(MutableHashMap.values(records)));
+        const writer = findOrCreateWriter(records, "u-1");
 
-    const error = await Effect.runPromise(
-      Effect.flip(
-        createUserWithIdentifier(
-          memoryIdentifierStore(records),
-          { ...email, verified: true, verifiedAt: now },
-          writer.create,
-        ),
-      ),
-    );
+        const error = yield* Effect.flip(
+          createUserWithIdentifier(
+            memoryIdentifierStore(records),
+            { ...email, verified: true, verifiedAt: now },
+            writer.create,
+          ),
+        );
 
-    expect(error).toBeInstanceOf(IdentifierTakenError);
-    // The victim's address is neither re-claimed nor marked verified.
-    expect(Arr.fromIterable(MutableHashMap.values(records))).toEqual(before);
-    expect(Option.getOrUndefined(MutableHashMap.get(records, "victim"))).toMatchObject({
-      userId: "victim",
-      verified: false,
-    });
-  });
+        expect(error).toBeInstanceOf(IdentifierTakenError);
+        // The victim's address is neither re-claimed nor marked verified.
+        expect(Arr.fromIterable(MutableHashMap.values(records))).toEqual(before);
+        expect(Option.getOrUndefined(MutableHashMap.get(records, "victim"))).toMatchObject({
+          userId: "victim",
+          verified: false,
+        });
+      }),
+  );
 
-  it("fails with IdentifierTakenError when create reports an existing user that holds no address", async () => {
-    const records = MutableHashMap.empty<string, Identifier>();
+  it.effect(
+    "fails with IdentifierTakenError when create reports an existing user that holds no address",
+    () =>
+      Effect.gen(function* () {
+        const records = MutableHashMap.empty<string, Identifier>();
 
-    const error = await Effect.runPromise(
-      Effect.flip(createUserWithIdentifier(memoryIdentifierStore(records), email, create)),
-    );
+        const error = yield* Effect.flip(
+          createUserWithIdentifier(memoryIdentifierStore(records), email, create),
+        );
 
-    expect(error).toBeInstanceOf(IdentifierTakenError);
-    expect(MutableHashMap.size(records)).toBe(0);
-  });
+        expect(error).toBeInstanceOf(IdentifierTakenError);
+        expect(MutableHashMap.size(records)).toBe(0);
+      }),
+  );
 
-  it("keeps create's failure when the lookup after it fails too", async () => {
-    const records = MutableHashMap.empty<string, Identifier>();
-    const failure = new AuthError({ message: "insert into users failed" });
-    const store = {
-      ...memoryIdentifierStore(records),
-      getByValue: () => Effect.fail(new AuthError({ message: "lookup failed" })),
-    };
+  it.effect("keeps create's failure when the lookup after it fails too", () =>
+    Effect.gen(function* () {
+      const records = MutableHashMap.empty<string, Identifier>();
+      const failure = new AuthError({ message: "insert into users failed" });
+      const store = {
+        ...memoryIdentifierStore(records),
+        getByValue: () => Effect.fail(new AuthError({ message: "lookup failed" })),
+      };
 
-    const error = await Effect.runPromise(
-      Effect.flip(createUserWithIdentifier(store, email, () => Effect.fail(failure))),
-    );
+      const error = yield* Effect.flip(
+        createUserWithIdentifier(store, email, () => Effect.fail(failure)),
+      );
 
-    expect(error).toBe(failure);
-  });
+      expect(error).toBe(failure);
+    }),
+  );
 
-  it("passes any other failure of create through", async () => {
-    const records = MutableHashMap.empty<string, Identifier>();
-    const failure = new AuthError({ message: "database unavailable" });
+  it.effect("passes any other failure of create through", () =>
+    Effect.gen(function* () {
+      const records = MutableHashMap.empty<string, Identifier>();
+      const failure = new AuthError({ message: "database unavailable" });
 
-    const error = await Effect.runPromise(
-      Effect.flip(
+      const error = yield* Effect.flip(
         createUserWithIdentifier(memoryIdentifierStore(records), email, () => Effect.fail(failure)),
-      ),
-    );
+      );
 
-    expect(error).toBe(failure);
-  });
+      expect(error).toBe(failure);
+    }),
+  );
 });

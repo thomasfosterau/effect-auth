@@ -16,7 +16,8 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Option from "effect/Option";
-import { assert, describe, expect, it } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Auth from "@thomasfosterau/effect-auth";
 import * as Testing from "@thomasfosterau/effect-auth/testing";
 import * as Postgres from "./Postgres.ts";
@@ -42,37 +43,41 @@ const url = (): Redacted.Redacted => {
 };
 
 describe.skipIf(skipWithoutServer)("effect-auth on Postgres over @effect/sql-pg", () => {
-  it("migrates by URL, then round-trips a user and a session over a Hyperdrive-shaped binding", async () => {
-    await Effect.runPromise(Postgres.migrate(url()));
-    const hyperdrive: Postgres.Hyperdrive = { connectionString: Redacted.value(url()) };
-    const result = await Effect.runPromise(
+  it.effect(
+    "migrates by URL, then round-trips a user and a session over a Hyperdrive-shaped binding",
+    () =>
       Effect.gen(function* () {
-        const users = yield* Auth.Email.EmailPasswordStore;
-        const sessions = yield* Auth.SessionStore.SessionStore;
-        const { user } = yield* users.createUser({ name: "Ada", attributes: { plan: "pro" } });
-        const now = yield* DateTime.now;
-        const id = `sess-${user.id}`;
-        yield* sessions.create({
-          id,
-          userId: user.id,
-          expiresAt: DateTime.add(now, { milliseconds: 60_000 }),
-          createdAt: now,
-          lastActivityAt: now,
-          attributes: {},
-        });
-        const loaded = yield* sessions.get(id);
-        yield* sessions.delete(id);
-        return { user, loaded };
-      }).pipe(Effect.provide(Postgres.layer(hyperdrive, { maxConnections: 1 }))),
-    );
-    expect(result.user.attributes).toEqual({ plan: "pro" });
-    expect(Option.getOrUndefined(result.loaded)?.userId).toBe(result.user.id);
-  });
+        yield* Postgres.migrate(url());
+        const hyperdrive: Postgres.Hyperdrive = { connectionString: Redacted.value(url()) };
+        const result = yield* Effect.gen(function* () {
+          const users = yield* Auth.Email.EmailPasswordStore;
+          const sessions = yield* Auth.SessionStore.SessionStore;
+          const { user } = yield* users.createUser({ name: "Ada", attributes: { plan: "pro" } });
+          const now = yield* DateTime.now;
+          const id = `sess-${user.id}`;
+          yield* sessions.create({
+            id,
+            userId: user.id,
+            expiresAt: DateTime.add(now, { milliseconds: 60_000 }),
+            createdAt: now,
+            lastActivityAt: now,
+            attributes: {},
+          });
+          const loaded = yield* sessions.get(id);
+          yield* sessions.delete(id);
+          return { user, loaded };
+        }).pipe(Effect.provide(Postgres.layer(hyperdrive, { maxConnections: 1 })));
+        expect(result.user.attributes).toEqual({ plan: "pro" });
+        expect(Option.getOrUndefined(result.loaded)?.userId).toBe(result.user.id);
+      }),
+  );
 
-  it("purges expired rows", async () => {
-    const result = await Effect.runPromise(Postgres.purgeExpired(url()));
-    expect(result).toBeDefined();
-  });
+  it.effect("purges expired rows", () =>
+    Effect.gen(function* () {
+      const result = yield* Postgres.purgeExpired(url());
+      expect(result).toBeDefined();
+    }),
+  );
 
   // The WebAuthn challenge store keeps each challenge's ceremony in a table of
   // its own; the core's suite pins it over this driver too.

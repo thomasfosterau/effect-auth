@@ -69,6 +69,7 @@
   },
   "devDependencies": {
     "@effect/docgen": "catalog:",
+    "@effect/vitest": "catalog:",
     "@thomasfosterau/effect-auth-sveltekit": "workspace:^",
     "@types/node": "catalog:",
     "better-auth": "catalog:",

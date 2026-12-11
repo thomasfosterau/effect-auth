@@ -1,5 +1,6 @@
 import { sha256Hex } from "../testing/Sha256.ts";
-import { describe, it, expect, beforeEach, assert } from "vite-plus/test";
+import { describe, expect, beforeEach, assert } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import { type RateLimitEntry, RateLimitStore } from "../RateLimit.ts";
 import { memoryDeviceAuthorizationStore, memoryRateLimitStore } from "../testing/MemoryStores.ts";
 import {
@@ -230,23 +231,21 @@ const approvedGrant = (userId: string): DeviceAuthorizationRecord => {
   };
 };
 /** Redeem `raw` with `grants` as the device-grant store. */
-const redeem = async (
+const redeem = (
   raw: string,
   grants: MutableHashMap.MutableHashMap<string, DeviceAuthorizationRecord>,
 ) =>
-  Effect.runPromise(
-    Effect.provide(
-      Effect.gen(function* () {
-        const service = yield* PasswordReset.make({ sendResetPassword: () => Effect.void });
-        return yield* Effect.result(service.resetPassword(raw, "victim-new-password"));
-      }),
-      Context.add(
-        await makeTestContext(),
-        DeviceAuthorizationStore,
-        memoryDeviceAuthorizationStore(grants),
+  Effect.flatMap(
+    Effect.promise(() => makeTestContext()),
+    (context) =>
+      Effect.provide(
+        Effect.gen(function* () {
+          const service = yield* PasswordReset.make({ sendResetPassword: () => Effect.void });
+          return yield* Effect.result(service.resetPassword(raw, "victim-new-password"));
+        }),
+        Context.add(context, DeviceAuthorizationStore, memoryDeviceAuthorizationStore(grants)),
       ),
-    ).pipe(Effect.provide(TestHooks)),
-  );
+  ).pipe(Effect.provide(TestHooks));
 
 describe("PasswordResetService", () => {
   beforeEach(() => {
@@ -258,20 +257,20 @@ describe("PasswordResetService", () => {
     sentEmails.splice(0, sentEmails.length);
   });
 
-  it("should issue a password reset token and send email for existing users", async () => {
-    const testContext = await makeTestContext();
+  it.effect("should issue a password reset token and send email for existing users", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
 
-    const user: User = {
-      id: "user-reset-1",
-      createdAt: DateTime.nowUnsafe(),
-      updatedAt: DateTime.nowUnsafe(),
-      attributes: {},
-    };
-    MutableHashMap.set(users, user.id, user);
-    seedEmailIdentifier(user.id, "reset@example.com", false);
+      const user: User = {
+        id: "user-reset-1",
+        createdAt: yield* DateTime.now,
+        updatedAt: yield* DateTime.now,
+        attributes: {},
+      };
+      MutableHashMap.set(users, user.id, user);
+      seedEmailIdentifier(user.id, "reset@example.com", false);
 
-    await Effect.runPromise(
-      Effect.provide(
+      yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* PasswordReset.make({
             sendResetPassword: (email, token) =>
@@ -283,27 +282,27 @@ describe("PasswordResetService", () => {
           yield* service.requestPasswordReset("reset@example.com");
         }),
         testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+      ).pipe(Effect.provide(TestHooks));
 
-    expect(sentEmails.length).toBe(1);
-    expect(sentEmails[0]?.email).toBe("reset@example.com");
-    expect(MutableHashMap.size(resetTokens)).toBe(1);
-  });
+      expect(sentEmails.length).toBe(1);
+      expect(sentEmails[0]?.email).toBe("reset@example.com");
+      expect(MutableHashMap.size(resetTokens)).toBe(1);
+    }),
+  );
 
-  it("sends nothing for a look-alike address a loose store matches to another account", async () => {
-    const testContext = await makeTestContext();
-    const bob: User = {
-      id: "user-bob",
-      createdAt: DateTime.nowUnsafe(),
-      updatedAt: DateTime.nowUnsafe(),
-      attributes: {},
-    };
-    MutableHashMap.set(users, bob.id, bob);
-    seedEmailIdentifier(bob.id, "bob@example.com", true);
+  it.effect("sends nothing for a look-alike address a loose store matches to another account", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const bob: User = {
+        id: "user-bob",
+        createdAt: yield* DateTime.now,
+        updatedAt: yield* DateTime.now,
+        attributes: {},
+      };
+      MutableHashMap.set(users, bob.id, bob);
+      seedEmailIdentifier(bob.id, "bob@example.com", true);
 
-    await Effect.runPromise(
-      Effect.provide(
+      yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* PasswordReset.make({
             sendResetPassword: (email, token) =>
@@ -327,22 +326,22 @@ describe("PasswordResetService", () => {
           Effect.provideService(IdentifierStore, looseCollationIdentifierStore(identifierRecords)),
         ),
         testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+      ).pipe(Effect.provide(TestHooks));
 
-    expect(sentEmails.map((sent) => sent.email)).toEqual(["bob@example.com"]);
-    const reset = Option.getOrUndefined(
-      Arr.findFirst(MutableHashMap.values(resetTokens), (r) => r.userId === bob.id),
-    );
-    expect(reset?.userId).toBe(bob.id);
-    expect(reset?.email).toBe("bob@example.com");
-  });
+      expect(sentEmails.map((sent) => sent.email)).toEqual(["bob@example.com"]);
+      const reset = Option.getOrUndefined(
+        Arr.findFirst(MutableHashMap.values(resetTokens), (r) => r.userId === bob.id),
+      );
+      expect(reset?.userId).toBe(bob.id);
+      expect(reset?.email).toBe("bob@example.com");
+    }),
+  );
 
-  it("should not reveal whether an email exists", async () => {
-    const testContext = await makeTestContext();
+  it.effect("should not reveal whether an email exists", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
 
-    await Effect.runPromise(
-      Effect.provide(
+      yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* PasswordReset.make({
             sendResetPassword: () => Effect.void,
@@ -351,63 +350,63 @@ describe("PasswordResetService", () => {
           yield* service.requestPasswordReset("missing@example.com");
         }),
         testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+      ).pipe(Effect.provide(TestHooks));
 
-    expect(sentEmails.length).toBe(0);
-    // A marker stands in for the reset row, so the store work matches a known address's.
-    expect(MutableHashMap.size(resetTokens)).toBe(1);
-  });
+      expect(sentEmails.length).toBe(0);
+      // A marker stands in for the reset row, so the store work matches a known address's.
+      expect(MutableHashMap.size(resetTokens)).toBe(1);
+    }),
+  );
 
-  it("makes the same store writes for an unknown address as for a known one", async () => {
-    const testContext = await makeTestContext();
-    const user: User = {
-      id: "user-reset-writes",
-      createdAt: DateTime.nowUnsafe(),
-      updatedAt: DateTime.nowUnsafe(),
-      attributes: {},
-    };
-    MutableHashMap.set(users, user.id, user);
-    seedEmailIdentifier(user.id, "known@example.com", false);
+  it.effect("makes the same store writes for an unknown address as for a known one", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const user: User = {
+        id: "user-reset-writes",
+        createdAt: yield* DateTime.now,
+        updatedAt: yield* DateTime.now,
+        attributes: {},
+      };
+      MutableHashMap.set(users, user.id, user);
+      seedEmailIdentifier(user.id, "known@example.com", false);
 
-    const writes: Array<string> = [];
-    const recordingStore = {
-      ...passwordResetStore,
-      create: (reset: PasswordResetToken) =>
-        Effect.sync(() => writes.push("create")).pipe(
-          Effect.andThen(passwordResetStore.create(reset)),
-        ),
-      deleteByUserId: (userId: string) =>
-        Effect.sync(() => writes.push("deleteByUserId")).pipe(
-          Effect.andThen(passwordResetStore.deleteByUserId(userId)),
-        ),
-    };
-    const request = (email: string) =>
-      Effect.runPromise(
+      const writes: Array<string> = [];
+      const recordingStore = {
+        ...passwordResetStore,
+        create: (reset: PasswordResetToken) =>
+          Effect.sync(() => writes.push("create")).pipe(
+            Effect.andThen(passwordResetStore.create(reset)),
+          ),
+        deleteByUserId: (userId: string) =>
+          Effect.sync(() => writes.push("deleteByUserId")).pipe(
+            Effect.andThen(passwordResetStore.deleteByUserId(userId)),
+          ),
+      };
+      const request = (email: string) =>
         Effect.provide(
           Effect.gen(function* () {
             const service = yield* PasswordReset.make({ sendResetPassword: () => Effect.void });
             yield* service.requestPasswordReset(email);
           }).pipe(Effect.provideService(PasswordResetStore, recordingStore)),
           testContext,
-        ).pipe(Effect.provide(TestHooks)),
-      );
+        ).pipe(Effect.provide(TestHooks));
 
-    await request("known@example.com");
-    const known = writes.splice(0);
-    await request("unknown@example.com");
-    expect(writes).toEqual(known);
-    expect(known).toEqual(["deleteByUserId", "create"]);
+      yield* request("known@example.com");
+      const known = writes.splice(0);
+      yield* request("unknown@example.com");
+      expect(writes).toEqual(known);
+      expect(known).toEqual(["deleteByUserId", "create"]);
 
-    // A repeat request for the unknown address replaces its marker.
-    await request("unknown@example.com");
-    expect(MutableHashMap.size(resetTokens)).toBe(2);
-  });
+      // A repeat request for the unknown address replaces its marker.
+      yield* request("unknown@example.com");
+      expect(MutableHashMap.size(resetTokens)).toBe(2);
+    }),
+  );
 
-  it("never resets a password through an unknown address's marker", async () => {
-    const testContext = await makeTestContext();
-    const result = await Effect.runPromise(
-      Effect.provide(
+  it.effect("never resets a password through an unknown address's marker", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* PasswordReset.make({ sendResetPassword: () => Effect.void });
           yield* service.requestPasswordReset("nobody@example.com");
@@ -418,53 +417,53 @@ describe("PasswordResetService", () => {
           return yield* Effect.flip(service.resetPassword("guessed", "new-password-123"));
         }),
         testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+      ).pipe(Effect.provide(TestHooks));
 
-    expect(result._tag).toBe("PasswordResetError");
-    expect(MutableHashMap.size(passwordHashes)).toBe(0);
-  });
+      expect(result._tag).toBe("PasswordResetError");
+      expect(MutableHashMap.size(passwordHashes)).toBe(0);
+    }),
+  );
 
-  it("should revoke sessions by default on password reset", async () => {
-    const testContext = await makeTestContext();
+  it.effect("should revoke sessions by default on password reset", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
 
-    const hasher = Password.pbkdf2Hasher({ iterations: 1000 });
-    const oldHash = await Effect.runPromise(hasher.hash("old-password-123"));
+      const hasher = Password.pbkdf2Hasher({ iterations: 1000 });
+      const oldHash = yield* hasher.hash("old-password-123");
 
-    const user: User = {
-      id: "user-reset-2",
-      createdAt: DateTime.nowUnsafe(),
-      updatedAt: DateTime.nowUnsafe(),
-      attributes: {},
-    };
+      const user: User = {
+        id: "user-reset-2",
+        createdAt: yield* DateTime.now,
+        updatedAt: yield* DateTime.now,
+        attributes: {},
+      };
 
-    MutableHashMap.set(users, user.id, user);
-    seedEmailIdentifier(user.id, "session-reset@example.com", false);
-    MutableHashMap.set(passwordHashes, user.id, oldHash.hash);
+      MutableHashMap.set(users, user.id, user);
+      seedEmailIdentifier(user.id, "session-reset@example.com", false);
+      MutableHashMap.set(passwordHashes, user.id, oldHash.hash);
 
-    // Seed with the hash as key (the service looks up by hash).
-    const resetToken: PasswordResetToken = {
-      token: sha256Hex("token-123"),
-      userId: user.id,
-      email: "session-reset@example.com",
-      createdAt: DateTime.nowUnsafe(),
-      expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 60_000 }),
-    };
+      // Seed with the hash as key (the service looks up by hash).
+      const resetToken: PasswordResetToken = {
+        token: sha256Hex("token-123"),
+        userId: user.id,
+        email: "session-reset@example.com",
+        createdAt: yield* DateTime.now,
+        expiresAt: DateTime.add(yield* DateTime.now, { milliseconds: 60_000 }),
+      };
 
-    MutableHashMap.set(resetTokens, resetToken.token, resetToken);
-    MutableHashMap.set(sessions, "session-1", {
-      id: "session-1",
-      userId: user.id,
-      createdAt: DateTime.nowUnsafe(),
-      lastActivityAt: DateTime.nowUnsafe(),
-      expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 3600_000 }),
-      attributes: {},
-    });
+      MutableHashMap.set(resetTokens, resetToken.token, resetToken);
+      MutableHashMap.set(sessions, "session-1", {
+        id: "session-1",
+        userId: user.id,
+        createdAt: yield* DateTime.now,
+        lastActivityAt: yield* DateTime.now,
+        expiresAt: DateTime.add(yield* DateTime.now, { milliseconds: 3600_000 }),
+        attributes: {},
+      });
 
-    // No revokeSessionsOnPasswordReset option — default should revoke sessions.
+      // No revokeSessionsOnPasswordReset option — default should revoke sessions.
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* PasswordReset.make({
             sendResetPassword: () => Effect.void,
@@ -473,68 +472,68 @@ describe("PasswordResetService", () => {
           return yield* service.resetPassword("token-123", "new-password-123");
         }),
         testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+      ).pipe(Effect.provide(TestHooks));
 
-    const updatedHash = Option.getOrUndefined(MutableHashMap.get(passwordHashes, user.id));
-    expect(result.userId).toBe(user.id);
-    expect(result.reset).toBe(true);
-    expect(updatedHash).toBeDefined();
-    expect(updatedHash).not.toBe(oldHash.hash);
-    expect(MutableHashMap.size(resetTokens)).toBe(0);
-    expect(MutableHashMap.size(sessions)).toBe(0);
-  });
+      const updatedHash = Option.getOrUndefined(MutableHashMap.get(passwordHashes, user.id));
+      expect(result.userId).toBe(user.id);
+      expect(result.reset).toBe(true);
+      expect(updatedHash).toBeDefined();
+      expect(updatedHash).not.toBe(oldHash.hash);
+      expect(MutableHashMap.size(resetTokens)).toBe(0);
+      expect(MutableHashMap.size(sessions)).toBe(0);
+    }),
+  );
 
-  it("refuses a new password the policy refuses, and keeps the token for a retry", async () => {
-    const testContext = await makeTestContext();
-    const user = seedUser("user-reset-policy");
-    seedEmailIdentifier(user.id, "policy-reset@example.com", true);
-    seedReset(user.id, "policy-reset@example.com", "token-policy");
+  it.effect("refuses a new password the policy refuses, and keeps the token for a retry", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const user = seedUser("user-reset-policy");
+      seedEmailIdentifier(user.id, "policy-reset@example.com", true);
+      seedReset(user.id, "policy-reset@example.com", "token-policy");
 
-    const attempt = (password: string) =>
-      Effect.runPromise(
+      const attempt = (password: string) =>
         Effect.provide(
           Effect.gen(function* () {
             const service = yield* PasswordReset.make({ sendResetPassword: () => Effect.void });
             return yield* Effect.result(service.resetPassword("token-policy", password));
           }),
           testContext,
-        ).pipe(Effect.provide(TestHooks)),
-      );
+        ).pipe(Effect.provide(TestHooks));
 
-    const short = await attempt("fourteen-chars");
-    assert(Result.isFailure(short), "a short password is refused");
-    expect(short.failure).toBeInstanceOf(Errors.PasswordResetError);
-    expect(short.failure.message).toBe("Password must be at least 15 characters");
-    const padded = await attempt(" a long enough password");
-    assert(Result.isFailure(padded), "a padded password is refused");
-    expect(padded.failure.message).toBe("Password must not start or end with a space");
-    expect(MutableHashMap.size(resetTokens)).toBe(1);
-    expect(Result.isSuccess(await attempt("a long enough password"))).toBe(true);
-  });
+      const short = yield* attempt("fourteen-chars");
+      assert(Result.isFailure(short), "a short password is refused");
+      expect(short.failure).toBeInstanceOf(Errors.PasswordResetError);
+      expect(short.failure.message).toBe("Password must be at least 15 characters");
+      const padded = yield* attempt(" a long enough password");
+      assert(Result.isFailure(padded), "a padded password is refused");
+      expect(padded.failure.message).toBe("Password must not start or end with a space");
+      expect(MutableHashMap.size(resetTokens)).toBe(1);
+      expect(Result.isSuccess(yield* attempt("a long enough password"))).toBe(true);
+    }),
+  );
 
-  it("sets one password from concurrent resets with one token", async () => {
-    const testContext = await makeTestContext();
-    const user: User = {
-      id: "user-reset-race",
-      createdAt: DateTime.nowUnsafe(),
-      updatedAt: DateTime.nowUnsafe(),
-      attributes: {},
-    };
-    MutableHashMap.set(users, user.id, user);
-    seedEmailIdentifier(user.id, "race-reset@example.com", true);
-    const resetToken: PasswordResetToken = {
-      token: sha256Hex("token-race"),
-      userId: user.id,
-      email: "race-reset@example.com",
-      createdAt: DateTime.nowUnsafe(),
-      expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 60_000 }),
-    };
-    MutableHashMap.set(resetTokens, resetToken.token, resetToken);
+  it.effect("sets one password from concurrent resets with one token", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const user: User = {
+        id: "user-reset-race",
+        createdAt: yield* DateTime.now,
+        updatedAt: yield* DateTime.now,
+        attributes: {},
+      };
+      MutableHashMap.set(users, user.id, user);
+      seedEmailIdentifier(user.id, "race-reset@example.com", true);
+      const resetToken: PasswordResetToken = {
+        token: sha256Hex("token-race"),
+        userId: user.id,
+        email: "race-reset@example.com",
+        createdAt: yield* DateTime.now,
+        expiresAt: DateTime.add(yield* DateTime.now, { milliseconds: 60_000 }),
+      };
+      MutableHashMap.set(resetTokens, resetToken.token, resetToken);
 
-    const passwords = ["first-new-password", "second-new-password"];
-    const results = await Effect.runPromise(
-      Effect.provide(
+      const passwords = ["first-new-password", "second-new-password"];
+      const results = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* PasswordReset.make({ sendResetPassword: () => Effect.void });
           return yield* Effect.forEach(
@@ -544,61 +543,61 @@ describe("PasswordResetService", () => {
           );
         }),
         testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+      ).pipe(Effect.provide(TestHooks));
 
-    expect(results.filter(Result.isSuccess)).toHaveLength(1);
-    const winner = passwords[results.findIndex(Result.isSuccess)] ?? "";
-    const stored = Option.getOrUndefined(MutableHashMap.get(passwordHashes, user.id)) ?? "";
-    const hasher = Password.pbkdf2Hasher({ iterations: 1000 });
-    expect(await Effect.runPromise(hasher.verify(winner, stored))).toBe(true);
-  });
+      expect(results.filter(Result.isSuccess)).toHaveLength(1);
+      const winner = passwords[results.findIndex(Result.isSuccess)] ?? "";
+      const stored = Option.getOrUndefined(MutableHashMap.get(passwordHashes, user.id)) ?? "";
+      const hasher = Password.pbkdf2Hasher({ iterations: 1000 });
+      expect(yield* hasher.verify(winner, stored)).toBe(true);
+    }),
+  );
 
-  it("should not revoke sessions when revokeSessionsOnPasswordReset is false", async () => {
-    const testContext = await makeTestContext();
+  it.effect("should not revoke sessions when revokeSessionsOnPasswordReset is false", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
 
-    const hasher = Password.pbkdf2Hasher({ iterations: 1000 });
-    const oldHash = await Effect.runPromise(hasher.hash("old-password-123"));
+      const hasher = Password.pbkdf2Hasher({ iterations: 1000 });
+      const oldHash = yield* hasher.hash("old-password-123");
 
-    const user: User = {
-      id: "user-reset-3",
-      createdAt: DateTime.nowUnsafe(),
-      updatedAt: DateTime.nowUnsafe(),
-      attributes: {},
-    };
+      const user: User = {
+        id: "user-reset-3",
+        createdAt: yield* DateTime.now,
+        updatedAt: yield* DateTime.now,
+        attributes: {},
+      };
 
-    MutableHashMap.set(users, user.id, user);
-    seedEmailIdentifier(user.id, "session-keep@example.com", true);
-    MutableHashMap.set(passwordHashes, user.id, oldHash.hash);
+      MutableHashMap.set(users, user.id, user);
+      seedEmailIdentifier(user.id, "session-keep@example.com", true);
+      MutableHashMap.set(passwordHashes, user.id, oldHash.hash);
 
-    const resetToken: PasswordResetToken = {
-      token: sha256Hex("token-456"),
-      userId: user.id,
-      email: "session-keep@example.com",
-      createdAt: DateTime.nowUnsafe(),
-      expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 60_000 }),
-    };
+      const resetToken: PasswordResetToken = {
+        token: sha256Hex("token-456"),
+        userId: user.id,
+        email: "session-keep@example.com",
+        createdAt: yield* DateTime.now,
+        expiresAt: DateTime.add(yield* DateTime.now, { milliseconds: 60_000 }),
+      };
 
-    MutableHashMap.set(resetTokens, resetToken.token, resetToken);
-    MutableHashMap.set(sessions, "session-2", {
-      id: "session-2",
-      userId: user.id,
-      createdAt: DateTime.nowUnsafe(),
-      lastActivityAt: DateTime.nowUnsafe(),
-      expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 3600_000 }),
-      attributes: {},
-    });
+      MutableHashMap.set(resetTokens, resetToken.token, resetToken);
+      MutableHashMap.set(sessions, "session-2", {
+        id: "session-2",
+        userId: user.id,
+        createdAt: yield* DateTime.now,
+        lastActivityAt: yield* DateTime.now,
+        expiresAt: DateTime.add(yield* DateTime.now, { milliseconds: 3600_000 }),
+        attributes: {},
+      });
 
-    const revokedDevices: string[] = [];
-    const devices: typeof TrustedDeviceStore.Service = {
-      upsert: (record) => Effect.succeed(record),
-      getByTokenHash: () => Effect.succeedNone,
-      delete: () => Effect.void,
-      deleteByUserId: (userId) => Effect.sync(() => void revokedDevices.push(userId)),
-    };
+      const revokedDevices: string[] = [];
+      const devices: typeof TrustedDeviceStore.Service = {
+        upsert: (record) => Effect.succeed(record),
+        getByTokenHash: () => Effect.succeedNone,
+        delete: () => Effect.void,
+        deleteByUserId: (userId) => Effect.sync(() => void revokedDevices.push(userId)),
+      };
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* PasswordReset.make({
             revokeSessionsOnPasswordReset: false,
@@ -608,25 +607,25 @@ describe("PasswordResetService", () => {
           return yield* service.resetPassword("token-456", "new-password-123");
         }),
         Context.add(testContext, TrustedDeviceStore, devices),
-      ).pipe(Effect.provide(TestHooks)),
-    );
-    // Trusted devices go whatever the session setting.
-    expect(revokedDevices).toEqual([user.id]);
+      ).pipe(Effect.provide(TestHooks));
+      // Trusted devices go whatever the session setting.
+      expect(revokedDevices).toEqual([user.id]);
 
-    const updatedHash = Option.getOrUndefined(MutableHashMap.get(passwordHashes, user.id));
-    expect(result.userId).toBe(user.id);
-    expect(result.reset).toBe(true);
-    expect(updatedHash).toBeDefined();
-    expect(updatedHash).not.toBe(oldHash.hash);
-    expect(MutableHashMap.size(resetTokens)).toBe(0);
-    expect(MutableHashMap.size(sessions)).toBe(1);
-  });
+      const updatedHash = Option.getOrUndefined(MutableHashMap.get(passwordHashes, user.id));
+      expect(result.userId).toBe(user.id);
+      expect(result.reset).toBe(true);
+      expect(updatedHash).toBeDefined();
+      expect(updatedHash).not.toBe(oldHash.hash);
+      expect(MutableHashMap.size(resetTokens)).toBe(0);
+      expect(MutableHashMap.size(sessions)).toBe(1);
+    }),
+  );
 
-  it("should fail for invalid reset tokens", async () => {
-    const testContext = await makeTestContext();
+  it.effect("should fail for invalid reset tokens", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* PasswordReset.make({
             sendResetPassword: () => Effect.void,
@@ -635,55 +634,65 @@ describe("PasswordResetService", () => {
           return yield* Effect.result(service.resetPassword("missing-token", "new-password-123"));
         }),
         testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+      ).pipe(Effect.provide(TestHooks));
 
-    expect(result._tag).toBe("Failure");
-    assert(Result.isFailure(result));
-    expect(result.failure._tag).toBe("PasswordResetError");
-  });
-
-  describe("the link proves the address it was sent to", () => {
-    it("is the first proof of an unverified address: the squatter's grants go and the address is verified", async () => {
-      const squat = seedUser("user-reset-squat");
-      const identifier = seedEmailIdentifier(squat.id, "squatted@example.com", false);
-      seedReset(squat.id, "squatted@example.com", "token-squat");
-      const grant = approvedGrant(squat.id);
-      const grants = MutableHashMap.make([grant.deviceCode, grant]);
-
-      const result = await redeem("token-squat", grants);
-
-      assert(Result.isSuccess(result));
-      expect(MutableHashMap.size(grants)).toBe(0);
-      const proven = Option.getOrUndefined(MutableHashMap.get(identifierRecords, identifier.id));
-      expect(proven?.verified).toBe(true);
-    });
-
-    it("ends the old holder's pending grants on a verified address too", async () => {
-      const owner = seedUser("user-reset-owner");
-      seedEmailIdentifier(owner.id, "owned@example.com", true);
-      seedReset(owner.id, "owned@example.com", "token-owned");
-      const grant = approvedGrant(owner.id);
-      const grants = MutableHashMap.make([grant.deviceCode, grant]);
-
-      const result = await redeem("token-owned", grants);
-
-      assert(Result.isSuccess(result));
-      expect(MutableHashMap.size(grants)).toBe(0);
-    });
-
-    it("refuses a link once the account no longer holds the address", async () => {
-      const moved = seedUser("user-reset-moved");
-      seedEmailIdentifier(moved.id, "new-address@example.com", true);
-      seedReset(moved.id, "old-address@example.com", "token-moved");
-      const before = Option.getOrUndefined(MutableHashMap.get(passwordHashes, moved.id));
-
-      const result = await redeem("token-moved", MutableHashMap.empty());
-
+      expect(result._tag).toBe("Failure");
       assert(Result.isFailure(result));
       expect(result.failure._tag).toBe("PasswordResetError");
-      expect(Option.getOrUndefined(MutableHashMap.get(passwordHashes, moved.id))).toBe(before);
-      expect(MutableHashMap.has(resetTokens, sha256Hex("token-moved"))).toBe(false);
-    });
+    }),
+  );
+
+  describe("the link proves the address it was sent to", () => {
+    it.effect(
+      "is the first proof of an unverified address: the squatter's grants go and the address is verified",
+      () =>
+        Effect.gen(function* () {
+          const squat = seedUser("user-reset-squat");
+          const identifier = seedEmailIdentifier(squat.id, "squatted@example.com", false);
+          seedReset(squat.id, "squatted@example.com", "token-squat");
+          const grant = approvedGrant(squat.id);
+          const grants = MutableHashMap.make([grant.deviceCode, grant]);
+
+          const result = yield* redeem("token-squat", grants);
+
+          assert(Result.isSuccess(result));
+          expect(MutableHashMap.size(grants)).toBe(0);
+          const proven = Option.getOrUndefined(
+            MutableHashMap.get(identifierRecords, identifier.id),
+          );
+          expect(proven?.verified).toBe(true);
+        }),
+    );
+
+    it.effect("ends the old holder's pending grants on a verified address too", () =>
+      Effect.gen(function* () {
+        const owner = seedUser("user-reset-owner");
+        seedEmailIdentifier(owner.id, "owned@example.com", true);
+        seedReset(owner.id, "owned@example.com", "token-owned");
+        const grant = approvedGrant(owner.id);
+        const grants = MutableHashMap.make([grant.deviceCode, grant]);
+
+        const result = yield* redeem("token-owned", grants);
+
+        assert(Result.isSuccess(result));
+        expect(MutableHashMap.size(grants)).toBe(0);
+      }),
+    );
+
+    it.effect("refuses a link once the account no longer holds the address", () =>
+      Effect.gen(function* () {
+        const moved = seedUser("user-reset-moved");
+        seedEmailIdentifier(moved.id, "new-address@example.com", true);
+        seedReset(moved.id, "old-address@example.com", "token-moved");
+        const before = Option.getOrUndefined(MutableHashMap.get(passwordHashes, moved.id));
+
+        const result = yield* redeem("token-moved", MutableHashMap.empty());
+
+        assert(Result.isFailure(result));
+        expect(result.failure._tag).toBe("PasswordResetError");
+        expect(Option.getOrUndefined(MutableHashMap.get(passwordHashes, moved.id))).toBe(before);
+        expect(MutableHashMap.has(resetTokens, sha256Hex("token-moved"))).toBe(false);
+      }),
+    );
   });
 });

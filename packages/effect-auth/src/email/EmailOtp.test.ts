@@ -1,4 +1,5 @@
-import { assert, describe, it, expect, beforeEach, afterEach, vi } from "vite-plus/test";
+import { assert, describe, expect, beforeEach, afterEach, vi } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import { type RateLimitEntry, RateLimitStore } from "../RateLimit.ts";
 import { EmailPasswordStore, exemptFromSecondFactor } from "./EmailPassword.ts";
 import { enrolledGate, testChallenge } from "../testing/SecondFactor.ts";
@@ -300,140 +301,165 @@ describe("EmailOtpService", () => {
   });
 
   describe("code shape and requester binding", () => {
-    it("draws 8 base32 characters for sign-in and reset, 8 digits for verification", async () => {
-      addUser({
-        id: "known",
-        createdAt: DateTime.nowUnsafe(),
-        updatedAt: DateTime.nowUnsafe(),
-        attributes: {},
-      });
-      addEmailIdentifier("known", "known@example.com", true);
-      await runOtp((service) =>
-        Effect.all(
-          [
-            service.send("a@example.com", "sign-in"),
-            service.send("known@example.com", "forget-password"),
-            service.send("c@example.com", "email-verification"),
-          ],
-          { concurrency: 1 },
-        ),
-      );
-      expect(sentOtps.map((sent) => sent.otp)).toEqual([
-        expect.stringMatching(/^[A-HJ-NP-Z2-9]{8}$/),
-        expect.stringMatching(/^[A-HJ-NP-Z2-9]{8}$/),
-        expect.stringMatching(/^\d{8}$/),
-      ]);
-    });
-
-    it("redeems a code typed in lower case with a hyphen", async () => {
-      const result = await runOtp((service) =>
-        Effect.gen(function* () {
-          yield* service.send("typed@example.com", "sign-in");
-          const otp = recorded(sentOtps).otp.toLowerCase();
-          return yield* service.check(
-            "typed@example.com",
-            `${otp.slice(0, 4)}-${otp.slice(4)}`,
-            "sign-in",
-          );
-        }),
-      );
-      expect(result.verified).toBe(true);
-    });
-
-    it("answers no attempt id unless binding is on", async () => {
-      const sent = await runOtp((service) => service.send("unbound@example.com", "sign-in"));
-      expect(Option.isNone(sent.attemptId)).toBe(true);
-    });
-
-    it("redeems a bound code only beside its attempt id", async () => {
-      const outcome = await runOtp(
-        (service) =>
-          Effect.gen(function* () {
-            const sent = yield* service.send("bound@example.com", "sign-in");
-            assert(Option.isSome(sent.attemptId), "a bound code answers its attempt id");
-            const otp = recorded(sentOtps).otp;
-            const bare = yield* Effect.result(service.check("bound@example.com", otp, "sign-in"));
-            const other = yield* Effect.result(
-              service.check("bound@example.com", otp, "sign-in", { attemptId: "another" }),
-            );
-            const beside = yield* service.check("bound@example.com", otp, "sign-in", {
-              attemptId: sent.attemptId.value,
-            });
-            return { bare, other, beside };
-          }),
-        { requesterBinding: true },
-      );
-      expect(Result.isFailure(outcome.bare)).toBe(true);
-      expect(Result.isFailure(outcome.other)).toBe(true);
-      expect(outcome.beside.verified).toBe(true);
-    });
-
-    it("answers an attempt id for an address with no account, as for one with", async () => {
-      addUser({
-        id: "known",
-        createdAt: DateTime.nowUnsafe(),
-        updatedAt: DateTime.nowUnsafe(),
-        attributes: {},
-      });
-      addEmailIdentifier("known", "known@example.com", true);
-      const [known, unknown] = await runOtp(
-        (service) =>
-          Effect.all(
-            [
-              service.send("known@example.com", "forget-password"),
-              service.send("nobody@example.com", "forget-password"),
-            ],
-            { concurrency: 1 },
+    it.effect("draws 8 base32 characters for sign-in and reset, 8 digits for verification", () =>
+      Effect.gen(function* () {
+        addUser({
+          id: "known",
+          createdAt: yield* DateTime.now,
+          updatedAt: yield* DateTime.now,
+          attributes: {},
+        });
+        addEmailIdentifier("known", "known@example.com", true);
+        yield* Effect.promise(() =>
+          runOtp((service) =>
+            Effect.all(
+              [
+                service.send("a@example.com", "sign-in"),
+                service.send("known@example.com", "forget-password"),
+                service.send("c@example.com", "email-verification"),
+              ],
+              { concurrency: 1 },
+            ),
           ),
-        { requesterBinding: true },
-      );
-      expect(Option.isSome(known.attemptId)).toBe(true);
-      expect(Option.isSome(unknown.attemptId)).toBe(true);
-      expect(sentOtps.map((sent) => sent.email)).toEqual(["known@example.com"]);
-    });
+        );
+        expect(sentOtps.map((sent) => sent.otp)).toEqual([
+          expect.stringMatching(/^[A-HJ-NP-Z2-9]{8}$/),
+          expect.stringMatching(/^[A-HJ-NP-Z2-9]{8}$/),
+          expect.stringMatching(/^\d{8}$/),
+        ]);
+      }),
+    );
 
-    it("does not bind an email-verification code", async () => {
-      const sent = await runOtp(
-        (service) => service.send("verify@example.com", "email-verification"),
-        {
-          requesterBinding: true,
-        },
-      );
-      expect(Option.isNone(sent.attemptId)).toBe(true);
-    });
+    it.effect("redeems a code typed in lower case with a hyphen", () =>
+      Effect.gen(function* () {
+        const result = yield* Effect.promise(() =>
+          runOtp((service) =>
+            Effect.gen(function* () {
+              yield* service.send("typed@example.com", "sign-in");
+              const otp = recorded(sentOtps).otp.toLowerCase();
+              return yield* service.check(
+                "typed@example.com",
+                `${otp.slice(0, 4)}-${otp.slice(4)}`,
+                "sign-in",
+              );
+            }),
+          ),
+        );
+        expect(result.verified).toBe(true);
+      }),
+    );
+
+    it.effect("answers no attempt id unless binding is on", () =>
+      Effect.gen(function* () {
+        const sent = yield* Effect.promise(() =>
+          runOtp((service) => service.send("unbound@example.com", "sign-in")),
+        );
+        expect(Option.isNone(sent.attemptId)).toBe(true);
+      }),
+    );
+
+    it.effect("redeems a bound code only beside its attempt id", () =>
+      Effect.gen(function* () {
+        const outcome = yield* Effect.promise(() =>
+          runOtp(
+            (service) =>
+              Effect.gen(function* () {
+                const sent = yield* service.send("bound@example.com", "sign-in");
+                assert(Option.isSome(sent.attemptId), "a bound code answers its attempt id");
+                const otp = recorded(sentOtps).otp;
+                const bare = yield* Effect.result(
+                  service.check("bound@example.com", otp, "sign-in"),
+                );
+                const other = yield* Effect.result(
+                  service.check("bound@example.com", otp, "sign-in", { attemptId: "another" }),
+                );
+                const beside = yield* service.check("bound@example.com", otp, "sign-in", {
+                  attemptId: sent.attemptId.value,
+                });
+                return { bare, other, beside };
+              }),
+            { requesterBinding: true },
+          ),
+        );
+        expect(Result.isFailure(outcome.bare)).toBe(true);
+        expect(Result.isFailure(outcome.other)).toBe(true);
+        expect(outcome.beside.verified).toBe(true);
+      }),
+    );
+
+    it.effect("answers an attempt id for an address with no account, as for one with", () =>
+      Effect.gen(function* () {
+        addUser({
+          id: "known",
+          createdAt: yield* DateTime.now,
+          updatedAt: yield* DateTime.now,
+          attributes: {},
+        });
+        addEmailIdentifier("known", "known@example.com", true);
+        const [known, unknown] = yield* Effect.promise(() =>
+          runOtp(
+            (service) =>
+              Effect.all(
+                [
+                  service.send("known@example.com", "forget-password"),
+                  service.send("nobody@example.com", "forget-password"),
+                ],
+                { concurrency: 1 },
+              ),
+            { requesterBinding: true },
+          ),
+        );
+        expect(Option.isSome(known.attemptId)).toBe(true);
+        expect(Option.isSome(unknown.attemptId)).toBe(true);
+        expect(sentOtps.map((sent) => sent.email)).toEqual(["known@example.com"]);
+      }),
+    );
+
+    it.effect("does not bind an email-verification code", () =>
+      Effect.gen(function* () {
+        const sent = yield* Effect.promise(() =>
+          runOtp((service) => service.send("verify@example.com", "email-verification"), {
+            requesterBinding: true,
+          }),
+        );
+        expect(Option.isNone(sent.attemptId)).toBe(true);
+      }),
+    );
   });
 
-  it("should send a sign-in code and store only its hash", async () => {
-    const testContext = await makeTestContext();
+  it.effect("should send a sign-in code and store only its hash", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
 
-    await Effect.runPromise(
-      Effect.provide(
+      yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* EmailOtp.make({ sendVerificationOtp: recordingSend });
           yield* service.send("new@example.com", "sign-in");
         }),
         testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+      ).pipe(Effect.provide(TestHooks));
 
-    expect(sentOtps.length).toBe(1);
-    const sent = recorded(sentOtps);
-    expect(sent.email).toBe("new@example.com");
-    expect(sent.purpose).toBe("sign-in");
-    expect(sent.otp).toMatch(/^[A-HJ-NP-Z2-9]{8}$/);
+      expect(sentOtps.length).toBe(1);
+      const sent = recorded(sentOtps);
+      expect(sent.email).toBe("new@example.com");
+      expect(sent.purpose).toBe("sign-in");
+      expect(sent.otp).toMatch(/^[A-HJ-NP-Z2-9]{8}$/);
 
-    const record = Option.getOrUndefined(MutableHashMap.get(otpRecords, "new@example.com:sign-in"));
-    expect(record).toBeDefined();
-    expect(record?.otpHash).toBe(testPepper(sent.otp));
-    expect(record?.otpHash).not.toBe(sent.otp);
-    expect(record?.attempts).toBe(0);
-  });
+      const record = Option.getOrUndefined(
+        MutableHashMap.get(otpRecords, "new@example.com:sign-in"),
+      );
+      expect(record).toBeDefined();
+      expect(record?.otpHash).toBe(testPepper(sent.otp));
+      expect(record?.otpHash).not.toBe(sent.otp);
+      expect(record?.attempts).toBe(0);
+    }),
+  );
 
-  it("should respect a custom OTP length and replace outstanding codes", async () => {
-    const testContext = await makeTestContext();
+  it.effect("should respect a custom OTP length and replace outstanding codes", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
 
-    await Effect.runPromise(
-      Effect.provide(
+      yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* EmailOtp.make({
             otpLength: 10,
@@ -444,158 +470,167 @@ describe("EmailOtpService", () => {
           yield* service.send("repeat@example.com", "sign-in");
         }),
         testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+      ).pipe(Effect.provide(TestHooks));
 
-    expect(sentOtps.length).toBe(2);
-    expect(sentOtps[0]?.otp).toMatch(/^[A-HJ-NP-Z2-9]{10}$/);
-    // One active OTP per email + purpose: only the latest hash remains.
-    expect(MutableHashMap.size(otpRecords)).toBe(1);
-    expect(
-      Option.getOrUndefined(MutableHashMap.get(otpRecords, "repeat@example.com:sign-in"))?.otpHash,
-    ).toBe(testPepper(recorded(sentOtps, 1).otp));
-  });
+      expect(sentOtps.length).toBe(2);
+      expect(sentOtps[0]?.otp).toMatch(/^[A-HJ-NP-Z2-9]{10}$/);
+      // One active OTP per email + purpose: only the latest hash remains.
+      expect(MutableHashMap.size(otpRecords)).toBe(1);
+      expect(
+        Option.getOrUndefined(MutableHashMap.get(otpRecords, "repeat@example.com:sign-in"))
+          ?.otpHash,
+      ).toBe(testPepper(recorded(sentOtps, 1).otp));
+    }),
+  );
 
-  it("should sign in a new user with a valid OTP, creating a verified email identifier and session", async () => {
-    const testContext = await makeTestContext();
+  it.effect(
+    "should sign in a new user with a valid OTP, creating a verified email identifier and session",
+    () =>
+      Effect.gen(function* () {
+        const testContext = yield* Effect.promise(() => makeTestContext());
 
-    const result = await Effect.runPromise(
-      Effect.provide(
-        Effect.gen(function* () {
-          const service = yield* EmailOtp.make({ sendVerificationOtp: recordingSend });
-          yield* service.send("  Fresh@Example.COM ", "sign-in");
-          return yield* service.signIn("fresh@example.com", recorded(sentOtps).otp, {
-            sessionAttributes: { device: "test" },
-          });
-        }),
-        testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+        const result = yield* Effect.provide(
+          Effect.gen(function* () {
+            const service = yield* EmailOtp.make({ sendVerificationOtp: recordingSend });
+            yield* service.send("  Fresh@Example.COM ", "sign-in");
+            return yield* service.signIn("fresh@example.com", recorded(sentOtps).otp, {
+              sessionAttributes: { device: "test" },
+            });
+          }),
+          testContext,
+        ).pipe(Effect.provide(TestHooks));
 
-    // The OTP proves email ownership, so the new user's email identifier is
-    // created verified.
-    expect(findEmailIdentifier("fresh@example.com")).toEqual(
-      Option.some(expect.objectContaining({ userId: result.user.id, verified: true })),
-    );
-    // The store was handed the address to create the user with.
-    expect(createdWith).toEqual([
-      {
-        type: "email",
-        value: "fresh@example.com",
-        verified: true,
-        verifiedAt: expect.objectContaining({ _tag: "Utc" }),
-      },
-    ]);
-    expect(result.session?.userId).toBe(result.user.id);
-    expect(result.session?.attributes).toEqual({
-      device: "test",
-      authenticationMethods: ["email-otp"],
-    });
-    expect(MutableHashMap.size(sessions)).toBe(1);
-    // One-time use: record consumed.
-    expect(MutableHashMap.size(otpRecords)).toBe(0);
-  });
+        // The OTP proves email ownership, so the new user's email identifier is
+        // created verified.
+        expect(findEmailIdentifier("fresh@example.com")).toEqual(
+          Option.some(expect.objectContaining({ userId: result.user.id, verified: true })),
+        );
+        // The store was handed the address to create the user with.
+        expect(createdWith).toEqual([
+          {
+            type: "email",
+            value: "fresh@example.com",
+            verified: true,
+            verifiedAt: expect.objectContaining({ _tag: "Utc" }),
+          },
+        ]);
+        expect(result.session?.userId).toBe(result.user.id);
+        expect(result.session?.attributes).toEqual({
+          device: "test",
+          authenticationMethods: ["email-otp"],
+        });
+        expect(MutableHashMap.size(sessions)).toBe(1);
+        // One-time use: record consumed.
+        expect(MutableHashMap.size(otpRecords)).toBe(0);
+      }),
+  );
 
-  it("should sign in an existing user without creating a new one", async () => {
-    const testContext = await makeTestContext();
+  it.effect("should sign in an existing user without creating a new one", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
 
-    addUser({
-      id: "user-known",
-      createdAt: DateTime.nowUnsafe(),
-      updatedAt: DateTime.nowUnsafe(),
-      attributes: {},
-    });
-    addEmailIdentifier("user-known", "known@example.com", true);
+      addUser({
+        id: "user-known",
+        createdAt: yield* DateTime.now,
+        updatedAt: yield* DateTime.now,
+        attributes: {},
+      });
+      addEmailIdentifier("user-known", "known@example.com", true);
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* EmailOtp.make({ sendVerificationOtp: recordingSend });
           yield* service.send("known@example.com", "sign-in");
           return yield* service.signIn("known@example.com", recorded(sentOtps).otp);
         }),
         testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+      ).pipe(Effect.provide(TestHooks));
 
-    expect(result.user.id).toBe("user-known");
-    expect(MutableHashMap.size(users)).toBe(1);
-    expect(result.session?.userId).toBe("user-known");
-  });
+      expect(result.user.id).toBe("user-known");
+      expect(MutableHashMap.size(users)).toBe(1);
+      expect(result.session?.userId).toBe("user-known");
+    }),
+  );
 
-  it("answers a second-factor challenge, and no session, for a user the gate requires one of", async () => {
-    const testContext = await makeTestContext();
-    addUser({
-      id: "user-enrolled",
-      createdAt: DateTime.nowUnsafe(),
-      updatedAt: DateTime.nowUnsafe(),
-      attributes: {},
-    });
-    addEmailIdentifier("user-enrolled", "enrolled@example.com", true);
-    const challenged: Array<string> = [];
-    const signIn = Effect.gen(function* () {
-      const service = yield* EmailOtp.make({ sendVerificationOtp: recordingSend });
-      yield* service.send("enrolled@example.com", "sign-in");
-      return yield* service.signIn("enrolled@example.com", recorded(sentOtps).otp);
-    }).pipe(Effect.provide(testContext));
+  it.effect(
+    "answers a second-factor challenge, and no session, for a user the gate requires one of",
+    () =>
+      Effect.gen(function* () {
+        const testContext = yield* Effect.promise(() => makeTestContext());
+        addUser({
+          id: "user-enrolled",
+          createdAt: yield* DateTime.now,
+          updatedAt: yield* DateTime.now,
+          attributes: {},
+        });
+        addEmailIdentifier("user-enrolled", "enrolled@example.com", true);
+        const challenged: Array<string> = [];
+        const signIn = Effect.gen(function* () {
+          const service = yield* EmailOtp.make({ sendVerificationOtp: recordingSend });
+          yield* service.send("enrolled@example.com", "sign-in");
+          return yield* service.signIn("enrolled@example.com", recorded(sentOtps).otp);
+        }).pipe(Effect.provide(testContext));
 
-    const gated = await Effect.runPromise(
-      signIn.pipe(Effect.provide(Layer.merge(TestHooks, enrolledGate(challenged)))),
-    );
-    expect(gated.secondFactor).toEqual(testChallenge);
-    expect(gated.session).toBeUndefined();
-    expect(challenged).toEqual(["user-enrolled"]);
+        const gated = yield* signIn.pipe(
+          Effect.provide(Layer.merge(TestHooks, enrolledGate(challenged))),
+        );
+        expect(gated.secondFactor).toEqual(testChallenge);
+        expect(gated.session).toBeUndefined();
+        expect(challenged).toEqual(["user-enrolled"]);
 
-    sentOtps.length = 0;
-    const exempt = await Effect.runPromise(
-      signIn.pipe(
-        Effect.provide(
-          Layer.mergeAll(TestHooks, enrolledGate(challenged), exemptFromSecondFactor("email-otp")),
-        ),
-      ),
-    );
-    expect(exempt.secondFactor).toBeUndefined();
-    expect(exempt.session?.userId).toBe("user-enrolled");
-    expect(challenged).toEqual(["user-enrolled"]);
-  });
+        sentOtps.length = 0;
+        const exempt = yield* signIn.pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              TestHooks,
+              enrolledGate(challenged),
+              exemptFromSecondFactor("email-otp"),
+            ),
+          ),
+        );
+        expect(exempt.secondFactor).toBeUndefined();
+        expect(exempt.session?.userId).toBe("user-enrolled");
+        expect(challenged).toEqual(["user-enrolled"]);
+      }),
+  );
 
-  it("runs beforeAuthenticate with the resolved user before the code is checked", async () => {
-    const testContext = await makeTestContext();
-    addUser({
-      id: "user-gated",
-      createdAt: DateTime.nowUnsafe(),
-      updatedAt: DateTime.nowUnsafe(),
-      attributes: {},
-    });
-    addEmailIdentifier("user-gated", "gated@example.com", true);
-    const seen: Array<AuthenticateAttempt> = [];
+  it.effect("runs beforeAuthenticate with the resolved user before the code is checked", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      addUser({
+        id: "user-gated",
+        createdAt: yield* DateTime.now,
+        updatedAt: yield* DateTime.now,
+        attributes: {},
+      });
+      addEmailIdentifier("user-gated", "gated@example.com", true);
+      const seen: Array<AuthenticateAttempt> = [];
 
-    const refused = await Effect.runPromise(
-      Effect.provide(
+      const refused = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* EmailOtp.make({ sendVerificationOtp: recordingSend });
           yield* service.send("gated@example.com", "sign-in");
           return yield* Effect.flip(service.signIn("gated@example.com", recorded(sentOtps).otp));
         }),
         testContext,
-      ).pipe(Effect.provide(authenticateGate(seen, true))),
-    );
+      ).pipe(Effect.provide(authenticateGate(seen, true)));
 
-    expect(refused).toBeInstanceOf(Errors.RateLimitError);
-    expect(seen).toEqual([
-      {
-        method: "email-otp",
-        identifier: { type: "email", value: "gated@example.com" },
-        userId: "user-gated",
-      },
-    ]);
-    // Refused before the code was checked: the code is neither spent nor counted.
-    const record = Option.getOrUndefined(
-      MutableHashMap.get(otpRecords, recordKey("gated@example.com", "sign-in")),
-    );
-    expect(record?.attempts).toBe(0);
-    expect(MutableHashMap.size(sessions)).toBe(0);
-  });
+      expect(refused).toBeInstanceOf(Errors.RateLimitError);
+      expect(seen).toEqual([
+        {
+          method: "email-otp",
+          identifier: { type: "email", value: "gated@example.com" },
+          userId: "user-gated",
+        },
+      ]);
+      // Refused before the code was checked: the code is neither spent nor counted.
+      const record = Option.getOrUndefined(
+        MutableHashMap.get(otpRecords, recordKey("gated@example.com", "sign-in")),
+      );
+      expect(record?.attempts).toBe(0);
+      expect(MutableHashMap.size(sessions)).toBe(0);
+    }),
+  );
 
   it.each(["forget-password", "email-verification"] as const)(
     "check runs beforeAuthenticate for %s before the code is checked",
@@ -639,42 +674,42 @@ describe("EmailOtpService", () => {
     },
   );
 
-  it("check keys an address with no account on the address alone", async () => {
-    const testContext = await makeTestContext();
-    const seen: Array<AuthenticateAttempt> = [];
+  it.effect("check keys an address with no account on the address alone", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const seen: Array<AuthenticateAttempt> = [];
 
-    await Effect.runPromise(
-      Effect.provide(
+      yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* EmailOtp.make({ sendVerificationOtp: recordingSend });
           yield* Effect.flip(service.check("nobody@example.com", "123456", "forget-password"));
         }),
         testContext,
-      ).pipe(Effect.provide(authenticateGate(seen, false))),
-    );
+      ).pipe(Effect.provide(authenticateGate(seen, false)));
 
-    expect(seen).toEqual([
-      {
-        method: "email-otp",
-        identifier: { type: "email", value: "nobody@example.com" },
-        userId: undefined,
-      },
-    ]);
-  });
+      expect(seen).toEqual([
+        {
+          method: "email-otp",
+          identifier: { type: "email", value: "nobody@example.com" },
+          userId: undefined,
+        },
+      ]);
+    }),
+  );
 
-  it("send runs beforeSendCode with the captcha token before anything is stored", async () => {
-    const testContext = await makeTestContext();
-    const attempts: Array<SendCodeAttempt> = [];
-    const refusing = makePlugin({
-      beforeSendCode: (attempt) =>
-        Effect.suspend(() => {
-          attempts.push(attempt);
-          return Effect.fail(new Errors.CaptchaError({ message: "no" }));
-        }),
-    }).pipe(Layer.provide(Hooks.Default), Layer.merge(inlineDeliveryScheduler));
+  it.effect("send runs beforeSendCode with the captcha token before anything is stored", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const attempts: Array<SendCodeAttempt> = [];
+      const refusing = makePlugin({
+        beforeSendCode: (attempt) =>
+          Effect.suspend(() => {
+            attempts.push(attempt);
+            return Effect.fail(new Errors.CaptchaError({ message: "no" }));
+          }),
+      }).pipe(Layer.provide(Hooks.Default), Layer.merge(inlineDeliveryScheduler));
 
-    const refused = await Effect.runPromise(
-      Effect.provide(
+      const refused = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* EmailOtp.make({ sendVerificationOtp: recordingSend });
           return yield* Effect.flip(
@@ -682,138 +717,145 @@ describe("EmailOtpService", () => {
           );
         }),
         testContext,
-      ).pipe(Effect.provide(refusing)),
-    );
+      ).pipe(Effect.provide(refusing));
 
-    expect(refused).toBeInstanceOf(Errors.CaptchaError);
-    expect(attempts).toEqual([
-      { method: "email-otp", purpose: "sign-in", address: "sent@example.com", captchaToken: "tok" },
-    ]);
-    expect(MutableHashMap.size(otpRecords)).toBe(0);
-    expect(sentOtps).toEqual([]);
-  });
+      expect(refused).toBeInstanceOf(Errors.CaptchaError);
+      expect(attempts).toEqual([
+        {
+          method: "email-otp",
+          purpose: "sign-in",
+          address: "sent@example.com",
+          captchaToken: "tok",
+        },
+      ]);
+      expect(MutableHashMap.size(otpRecords)).toBe(0);
+      expect(sentOtps).toEqual([]);
+    }),
+  );
 
-  it("counts no failure against the email when beforeAuthenticate refuses a wrong code", async () => {
-    const testContext = await makeTestContext();
-    const seen: Array<AuthenticateAttempt> = [];
+  it.effect(
+    "counts no failure against the email when beforeAuthenticate refuses a wrong code",
+    () =>
+      Effect.gen(function* () {
+        const testContext = yield* Effect.promise(() => makeTestContext());
+        const seen: Array<AuthenticateAttempt> = [];
 
-    await Effect.runPromise(
-      Effect.provide(
-        Effect.gen(function* () {
-          const service = yield* EmailOtp.make({ sendVerificationOtp: recordingSend });
-          yield* service.send("gated@example.com", "sign-in");
-          yield* Effect.flip(service.signIn("gated@example.com", wrongCode));
-        }),
-        testContext,
-      ).pipe(Effect.provide(authenticateGate(seen, true))),
-    );
+        yield* Effect.provide(
+          Effect.gen(function* () {
+            const service = yield* EmailOtp.make({ sendVerificationOtp: recordingSend });
+            yield* service.send("gated@example.com", "sign-in");
+            yield* Effect.flip(service.signIn("gated@example.com", wrongCode));
+          }),
+          testContext,
+        ).pipe(Effect.provide(authenticateGate(seen, true)));
 
-    // The hook refused before the code was checked: no attempt, no failure budget.
-    expect(seen).toHaveLength(1);
-    expect(
-      Option.getOrUndefined(
-        MutableHashMap.get(otpRecords, recordKey("gated@example.com", "sign-in")),
-      )?.attempts,
-    ).toBe(0);
-    expect(MutableHashMap.size(otpFailures)).toBe(0);
-  });
-
-  it("clears a squatter's password, sessions and credentials on the address's first proof", async () => {
-    const testContext = await makeTestContext();
-
-    // A squatter signed up with the address and a password they know, and
-    // holds a session; the address was never verified.
-    addUser({
-      id: "user-squat",
-      createdAt: DateTime.nowUnsafe(),
-      updatedAt: DateTime.nowUnsafe(),
-      attributes: {},
-    });
-    addEmailIdentifier("user-squat", "victim@example.com", false);
-    MutableHashMap.set(passwordHashes, "user-squat", "squatter-hash");
-    const now = DateTime.nowUnsafe();
-    MutableHashMap.set(sessions, "squatter-session", {
-      id: "squatter-session",
-      userId: "user-squat",
-      expiresAt: DateTime.makeUnsafe(DateTime.toEpochMillis(now) + 3_600_000),
-      createdAt: now,
-      lastActivityAt: now,
-      attributes: {},
-    });
-
-    // The squatter also minted an API key, which the first proof removes.
-    const apiKeys = memoryApiKeyStore();
-    await Effect.runPromise(
-      apiKeys.create({
-        id: "squatter-key",
-        start: "abcdef",
-        keyHash: "squatter-key-hash",
-        userId: "user-squat",
-        enabled: true,
-        metadata: {},
-        createdAt: DateTime.makeUnsafe(0),
-        updatedAt: DateTime.makeUnsafe(0),
+        // The hook refused before the code was checked: no attempt, no failure budget.
+        expect(seen).toHaveLength(1);
+        expect(
+          Option.getOrUndefined(
+            MutableHashMap.get(otpRecords, recordKey("gated@example.com", "sign-in")),
+          )?.attempts,
+        ).toBe(0);
+        expect(MutableHashMap.size(otpFailures)).toBe(0);
       }),
-    );
+  );
 
-    const result = await Effect.runPromise(
-      Effect.provide(
-        Effect.gen(function* () {
-          const service = yield* EmailOtp.make({ sendVerificationOtp: recordingSend });
-          yield* service.send("victim@example.com", "sign-in");
-          return yield* service.signIn("victim@example.com", recorded(sentOtps).otp);
-        }).pipe(Effect.provideService(ApiKeyStore, apiKeys)),
-        testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+  it.effect(
+    "clears a squatter's password, sessions and credentials on the address's first proof",
+    () =>
+      Effect.gen(function* () {
+        const testContext = yield* Effect.promise(() => makeTestContext());
 
-    // The holder of the address is signed in; the squatter's password and
-    // session are gone, so only the session just issued remains.
-    expect(result.user.id).toBe("user-squat");
-    expect(MutableHashMap.has(passwordHashes, "user-squat")).toBe(false);
-    expect(MutableHashMap.has(sessions, "squatter-session")).toBe(false);
-    expect(
-      Arr.fromIterable(MutableHashMap.values(sessions)).map((session) => session.userId),
-    ).toEqual(["user-squat"]);
-    expect(await Effect.runPromise(apiKeys.listByUserId("user-squat"))).toEqual([]);
-    expect(
-      Option.map(findEmailIdentifier("victim@example.com"), (found) => found.verified),
-    ).toEqual(Option.some(true));
-  });
+        // A squatter signed up with the address and a password they know, and
+        // holds a session; the address was never verified.
+        addUser({
+          id: "user-squat",
+          createdAt: yield* DateTime.now,
+          updatedAt: yield* DateTime.now,
+          attributes: {},
+        });
+        addEmailIdentifier("user-squat", "victim@example.com", false);
+        MutableHashMap.set(passwordHashes, "user-squat", "squatter-hash");
+        const now = yield* DateTime.now;
+        MutableHashMap.set(sessions, "squatter-session", {
+          id: "squatter-session",
+          userId: "user-squat",
+          expiresAt: DateTime.makeUnsafe(DateTime.toEpochMillis(now) + 3_600_000),
+          createdAt: now,
+          lastActivityAt: now,
+          attributes: {},
+        });
 
-  it("keeps the password and sessions of an account whose address is already verified", async () => {
-    const testContext = await makeTestContext();
+        // The squatter also minted an API key, which the first proof removes.
+        const apiKeys = memoryApiKeyStore();
+        yield* apiKeys.create({
+          id: "squatter-key",
+          start: "abcdef",
+          keyHash: "squatter-key-hash",
+          userId: "user-squat",
+          enabled: true,
+          metadata: {},
+          createdAt: DateTime.makeUnsafe(0),
+          updatedAt: DateTime.makeUnsafe(0),
+        });
 
-    addUser({
-      id: "user-owner",
-      createdAt: DateTime.nowUnsafe(),
-      updatedAt: DateTime.nowUnsafe(),
-      attributes: {},
-    });
-    addEmailIdentifier("user-owner", "victim@example.com", true);
-    MutableHashMap.set(passwordHashes, "user-owner", "owner-hash");
+        const result = yield* Effect.provide(
+          Effect.gen(function* () {
+            const service = yield* EmailOtp.make({ sendVerificationOtp: recordingSend });
+            yield* service.send("victim@example.com", "sign-in");
+            return yield* service.signIn("victim@example.com", recorded(sentOtps).otp);
+          }).pipe(Effect.provideService(ApiKeyStore, apiKeys)),
+          testContext,
+        ).pipe(Effect.provide(TestHooks));
 
-    await Effect.runPromise(
-      Effect.provide(
+        // The holder of the address is signed in; the squatter's password and
+        // session are gone, so only the session just issued remains.
+        expect(result.user.id).toBe("user-squat");
+        expect(MutableHashMap.has(passwordHashes, "user-squat")).toBe(false);
+        expect(MutableHashMap.has(sessions, "squatter-session")).toBe(false);
+        expect(
+          Arr.fromIterable(MutableHashMap.values(sessions)).map((session) => session.userId),
+        ).toEqual(["user-squat"]);
+        expect(yield* apiKeys.listByUserId("user-squat")).toEqual([]);
+        expect(
+          Option.map(findEmailIdentifier("victim@example.com"), (found) => found.verified),
+        ).toEqual(Option.some(true));
+      }),
+  );
+
+  it.effect("keeps the password and sessions of an account whose address is already verified", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+
+      addUser({
+        id: "user-owner",
+        createdAt: yield* DateTime.now,
+        updatedAt: yield* DateTime.now,
+        attributes: {},
+      });
+      addEmailIdentifier("user-owner", "victim@example.com", true);
+      MutableHashMap.set(passwordHashes, "user-owner", "owner-hash");
+
+      yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* EmailOtp.make({ sendVerificationOtp: recordingSend });
           yield* service.send("victim@example.com", "sign-in");
           return yield* service.signIn("victim@example.com", recorded(sentOtps).otp);
         }),
         testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+      ).pipe(Effect.provide(TestHooks));
 
-    expect(Option.getOrUndefined(MutableHashMap.get(passwordHashes, "user-owner"))).toBe(
-      "owner-hash",
-    );
-  });
+      expect(Option.getOrUndefined(MutableHashMap.get(passwordHashes, "user-owner"))).toBe(
+        "owner-hash",
+      );
+    }),
+  );
 
-  it("should reject a replayed OTP (one-time use)", async () => {
-    const testContext = await makeTestContext();
+  it.effect("should reject a replayed OTP (one-time use)", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* EmailOtp.make({ sendVerificationOtp: recordingSend });
           yield* service.send("once@example.com", "sign-in");
@@ -822,26 +864,27 @@ describe("EmailOtpService", () => {
           return yield* Effect.result(service.signIn("once@example.com", otp));
         }),
         testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+      ).pipe(Effect.provide(TestHooks));
 
-    expect(result._tag).toBe("Failure");
-    assert(Result.isFailure(result));
-    expect(result.failure._tag).toBe("EmailOtpError");
-    expect(MutableHashMap.size(sessions)).toBe(1);
-  });
+      expect(result._tag).toBe("Failure");
+      assert(Result.isFailure(result));
+      expect(result.failure._tag).toBe("EmailOtpError");
+      expect(MutableHashMap.size(sessions)).toBe(1);
+    }),
+  );
 
-  it("accepts one of concurrent submissions of the right code", async () => {
-    const testContext = await makeTestContext();
-    // Reads that yield, as a database round trip does: every request reads
-    // the code before any of them spends it.
-    const slowStore: typeof EmailOtpStore.Service = {
-      ...emailOtpStore,
-      get: (email, purpose) => Effect.tap(emailOtpStore.get(email, purpose), () => Effect.yieldNow),
-    };
+  it.effect("accepts one of concurrent submissions of the right code", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      // Reads that yield, as a database round trip does: every request reads
+      // the code before any of them spends it.
+      const slowStore: typeof EmailOtpStore.Service = {
+        ...emailOtpStore,
+        get: (email, purpose) =>
+          Effect.tap(emailOtpStore.get(email, purpose), () => Effect.yieldNow),
+      };
 
-    const outcomes = await Effect.runPromise(
-      Effect.provide(
+      const outcomes = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* EmailOtp.make({
             sendVerificationOtp: recordingSend,
@@ -856,82 +899,84 @@ describe("EmailOtpService", () => {
           );
         }),
         testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+      ).pipe(Effect.provide(TestHooks));
 
-    expect(outcomes.filter(Result.isSuccess)).toHaveLength(1);
-    expect(MutableHashMap.size(otpRecords)).toBe(0);
-  });
+      expect(outcomes.filter(Result.isSuccess)).toHaveLength(1);
+      expect(MutableHashMap.size(otpRecords)).toBe(0);
+    }),
+  );
 
-  it("should reject expired OTPs and delete the record", async () => {
-    const testContext = await makeTestContext();
+  it.effect("should reject expired OTPs and delete the record", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
 
-    MutableHashMap.set(otpRecords, "late@example.com:sign-in", {
-      email: "late@example.com",
-      otpHash: testPepper("123456"),
-      purpose: "sign-in",
-      attempts: 0,
-      createdAt: DateTime.subtract(DateTime.nowUnsafe(), { milliseconds: 10 * 60 * 1000 }),
-      expiresAt: DateTime.subtract(DateTime.nowUnsafe(), { milliseconds: 60 * 1000 }),
-    });
+      MutableHashMap.set(otpRecords, "late@example.com:sign-in", {
+        email: "late@example.com",
+        otpHash: testPepper("123456"),
+        purpose: "sign-in",
+        attempts: 0,
+        createdAt: DateTime.subtract(yield* DateTime.now, { milliseconds: 10 * 60 * 1000 }),
+        expiresAt: DateTime.subtract(yield* DateTime.now, { milliseconds: 60 * 1000 }),
+      });
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* EmailOtp.make({ sendVerificationOtp: recordingSend });
           return yield* Effect.result(service.signIn("late@example.com", "123456"));
         }),
         testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+      ).pipe(Effect.provide(TestHooks));
 
-    expect(result._tag).toBe("Failure");
-    assert(Result.isFailure(result));
-    expect(result.failure._tag).toBe("EmailOtpError");
-    expect(MutableHashMap.size(otpRecords)).toBe(0);
-    expect(MutableHashMap.size(sessions)).toBe(0);
-  });
+      expect(result._tag).toBe("Failure");
+      assert(Result.isFailure(result));
+      expect(result.failure._tag).toBe("EmailOtpError");
+      expect(MutableHashMap.size(otpRecords)).toBe(0);
+      expect(MutableHashMap.size(sessions)).toBe(0);
+    }),
+  );
 
-  it("should increment attempts on a wrong OTP and delete the record when the limit is hit", async () => {
-    const testContext = await makeTestContext();
+  it.effect(
+    "should increment attempts on a wrong OTP and delete the record when the limit is hit",
+    () =>
+      Effect.gen(function* () {
+        const testContext = yield* Effect.promise(() => makeTestContext());
 
-    await Effect.runPromise(
-      Effect.provide(
-        Effect.gen(function* () {
-          const service = yield* EmailOtp.make({
-            maxAttempts: 3,
-            sendVerificationOtp: recordingSend,
-          });
-          yield* service.send("guess@example.com", "sign-in");
+        yield* Effect.provide(
+          Effect.gen(function* () {
+            const service = yield* EmailOtp.make({
+              maxAttempts: 3,
+              sendVerificationOtp: recordingSend,
+            });
+            yield* service.send("guess@example.com", "sign-in");
 
-          const first = yield* Effect.result(service.signIn("guess@example.com", "000000"));
-          const second = yield* Effect.result(service.signIn("guess@example.com", "000001"));
-          const third = yield* Effect.result(service.signIn("guess@example.com", "000002"));
-          // Record has been deleted; even the real OTP no longer works.
-          const real = yield* Effect.result(
-            service.signIn("guess@example.com", recorded(sentOtps).otp),
-          );
+            const first = yield* Effect.result(service.signIn("guess@example.com", "000000"));
+            const second = yield* Effect.result(service.signIn("guess@example.com", "000001"));
+            const third = yield* Effect.result(service.signIn("guess@example.com", "000002"));
+            // Record has been deleted; even the real OTP no longer works.
+            const real = yield* Effect.result(
+              service.signIn("guess@example.com", recorded(sentOtps).otp),
+            );
 
-          expect(first._tag).toBe("Failure");
-          expect(second._tag).toBe("Failure");
-          expect(third._tag).toBe("Failure");
-          expect(real._tag).toBe("Failure");
-          assert(Result.isFailure(real));
-          expect(real.failure._tag).toBe("EmailOtpError");
-          expect(MutableHashMap.size(otpRecords)).toBe(0);
-          expect(MutableHashMap.size(sessions)).toBe(0);
-          expect(MutableHashMap.size(users)).toBe(0);
-        }),
-        testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
-  });
+            expect(first._tag).toBe("Failure");
+            expect(second._tag).toBe("Failure");
+            expect(third._tag).toBe("Failure");
+            expect(real._tag).toBe("Failure");
+            assert(Result.isFailure(real));
+            expect(real.failure._tag).toBe("EmailOtpError");
+            expect(MutableHashMap.size(otpRecords)).toBe(0);
+            expect(MutableHashMap.size(sessions)).toBe(0);
+            expect(MutableHashMap.size(users)).toBe(0);
+          }),
+          testContext,
+        ).pipe(Effect.provide(TestHooks));
+      }),
+  );
 
-  it("should allow the correct OTP after fewer than maxAttempts failures", async () => {
-    const testContext = await makeTestContext();
+  it.effect("should allow the correct OTP after fewer than maxAttempts failures", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* EmailOtp.make({ sendVerificationOtp: recordingSend });
           yield* service.send("fumble@example.com", "sign-in");
@@ -939,54 +984,56 @@ describe("EmailOtpService", () => {
           return yield* service.signIn("fumble@example.com", recorded(sentOtps).otp);
         }),
         testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+      ).pipe(Effect.provide(TestHooks));
 
-    expect(Option.map(findEmailIdentifier("fumble@example.com"), (found) => found.userId)).toEqual(
-      Option.some(result.user.id),
-    );
-    expect(MutableHashMap.size(sessions)).toBe(1);
-  });
+      expect(
+        Option.map(findEmailIdentifier("fumble@example.com"), (found) => found.userId),
+      ).toEqual(Option.some(result.user.id));
+      expect(MutableHashMap.size(sessions)).toBe(1);
+    }),
+  );
 
-  it("should not send sign-in OTPs to unknown emails when sign-up is disabled, storing a marker", async () => {
-    const testContext = await makeTestContext();
+  it.effect(
+    "should not send sign-in OTPs to unknown emails when sign-up is disabled, storing a marker",
+    () =>
+      Effect.gen(function* () {
+        const testContext = yield* Effect.promise(() => makeTestContext());
 
-    // Anti-enumeration: succeeds without sending, and stores an undelivered
-    // marker record as it would a code.
-    await Effect.runPromise(
-      Effect.provide(
-        Effect.gen(function* () {
-          const service = yield* EmailOtp.make({
-            disableSignUp: true,
-            sendVerificationOtp: recordingSend,
-          });
-          yield* service.send("stranger@example.com", "sign-in");
-        }),
-        testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+        // Anti-enumeration: succeeds without sending, and stores an undelivered
+        // marker record as it would a code.
+        yield* Effect.provide(
+          Effect.gen(function* () {
+            const service = yield* EmailOtp.make({
+              disableSignUp: true,
+              sendVerificationOtp: recordingSend,
+            });
+            yield* service.send("stranger@example.com", "sign-in");
+          }),
+          testContext,
+        ).pipe(Effect.provide(TestHooks));
 
-    expect(sentOtps.length).toBe(0);
-    expect(
-      Option.getOrUndefined(MutableHashMap.get(otpRecords, "stranger@example.com:sign-in"))
-        ?.attempts,
-    ).toBe(0);
-  });
+        expect(sentOtps.length).toBe(0);
+        expect(
+          Option.getOrUndefined(MutableHashMap.get(otpRecords, "stranger@example.com:sign-in"))
+            ?.attempts,
+        ).toBe(0);
+      }),
+  );
 
-  it("should not create users at sign-in when sign-up is disabled", async () => {
-    const testContext = await makeTestContext();
+  it.effect("should not create users at sign-in when sign-up is disabled", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
 
-    MutableHashMap.set(otpRecords, "orphan@example.com:sign-in", {
-      email: "orphan@example.com",
-      otpHash: testPepper("123456"),
-      purpose: "sign-in",
-      attempts: 0,
-      createdAt: DateTime.nowUnsafe(),
-      expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 60 * 1000 }),
-    });
+      MutableHashMap.set(otpRecords, "orphan@example.com:sign-in", {
+        email: "orphan@example.com",
+        otpHash: testPepper("123456"),
+        purpose: "sign-in",
+        attempts: 0,
+        createdAt: yield* DateTime.now,
+        expiresAt: DateTime.add(yield* DateTime.now, { milliseconds: 60 * 1000 }),
+      });
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* EmailOtp.make({
             disableSignUp: true,
@@ -995,53 +1042,53 @@ describe("EmailOtpService", () => {
           return yield* Effect.result(service.signIn("orphan@example.com", "123456"));
         }),
         testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+      ).pipe(Effect.provide(TestHooks));
 
-    expect(result._tag).toBe("Failure");
-    assert(Result.isFailure(result));
-    expect(result.failure._tag).toBe("EmailOtpError");
-    expect(MutableHashMap.size(users)).toBe(0);
-    expect(MutableHashMap.size(identifierRecords)).toBe(0);
-    expect(MutableHashMap.size(sessions)).toBe(0);
-  });
+      expect(result._tag).toBe("Failure");
+      assert(Result.isFailure(result));
+      expect(result.failure._tag).toBe("EmailOtpError");
+      expect(MutableHashMap.size(users)).toBe(0);
+      expect(MutableHashMap.size(identifierRecords)).toBe(0);
+      expect(MutableHashMap.size(sessions)).toBe(0);
+    }),
+  );
 
-  it("should only send forget-password OTPs to existing users, succeeding either way", async () => {
-    const testContext = await makeTestContext();
+  it.effect("should only send forget-password OTPs to existing users, succeeding either way", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
 
-    addUser({
-      id: "user-member",
-      createdAt: DateTime.nowUnsafe(),
-      updatedAt: DateTime.nowUnsafe(),
-      attributes: {},
-    });
-    addEmailIdentifier("user-member", "member@example.com", true);
+      addUser({
+        id: "user-member",
+        createdAt: yield* DateTime.now,
+        updatedAt: yield* DateTime.now,
+        attributes: {},
+      });
+      addEmailIdentifier("user-member", "member@example.com", true);
 
-    await Effect.runPromise(
-      Effect.provide(
+      yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* EmailOtp.make({ sendVerificationOtp: recordingSend });
           yield* service.send("missing@example.com", "forget-password");
           yield* service.send("member@example.com", "forget-password");
         }),
         testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+      ).pipe(Effect.provide(TestHooks));
 
-    // Anti-enumeration: both calls succeed, only the existing user gets a code,
-    // and the missing email holds an undelivered marker record.
-    expect(sentOtps.length).toBe(1);
-    expect(sentOtps[0]?.email).toBe("member@example.com");
-    expect(sentOtps[0]?.purpose).toBe("forget-password");
-    expect(MutableHashMap.size(otpRecords)).toBe(2);
-    expect(MutableHashMap.has(otpRecords, "missing@example.com:forget-password")).toBe(true);
-  });
+      // Anti-enumeration: both calls succeed, only the existing user gets a code,
+      // and the missing email holds an undelivered marker record.
+      expect(sentOtps.length).toBe(1);
+      expect(sentOtps[0]?.email).toBe("member@example.com");
+      expect(sentOtps[0]?.purpose).toBe("forget-password");
+      expect(MutableHashMap.size(otpRecords)).toBe(2);
+      expect(MutableHashMap.has(otpRecords, "missing@example.com:forget-password")).toBe(true);
+    }),
+  );
 
-  it("should verify email-verification OTPs via check without creating a session", async () => {
-    const testContext = await makeTestContext();
+  it.effect("should verify email-verification OTPs via check without creating a session", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* EmailOtp.make({ sendVerificationOtp: recordingSend });
           yield* service.send("verify@example.com", "email-verification");
@@ -1052,20 +1099,20 @@ describe("EmailOtpService", () => {
           );
         }),
         testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+      ).pipe(Effect.provide(TestHooks));
 
-    expect(result).toEqual({ email: "verify@example.com", verified: true });
-    expect(MutableHashMap.size(sessions)).toBe(0);
-    // One-time use: record consumed.
-    expect(MutableHashMap.size(otpRecords)).toBe(0);
-  });
+      expect(result).toEqual({ email: "verify@example.com", verified: true });
+      expect(MutableHashMap.size(sessions)).toBe(0);
+      // One-time use: record consumed.
+      expect(MutableHashMap.size(otpRecords)).toBe(0);
+    }),
+  );
 
-  it("should scope OTPs to their purpose", async () => {
-    const testContext = await makeTestContext();
+  it.effect("should scope OTPs to their purpose", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* EmailOtp.make({ sendVerificationOtp: recordingSend });
           yield* service.send("scoped@example.com", "email-verification");
@@ -1073,20 +1120,20 @@ describe("EmailOtpService", () => {
           return yield* Effect.result(service.signIn("scoped@example.com", recorded(sentOtps).otp));
         }),
         testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+      ).pipe(Effect.provide(TestHooks));
 
-    expect(result._tag).toBe("Failure");
-    assert(Result.isFailure(result));
-    expect(result.failure._tag).toBe("EmailOtpError");
-    expect(MutableHashMap.size(sessions)).toBe(0);
-  });
+      expect(result._tag).toBe("Failure");
+      assert(Result.isFailure(result));
+      expect(result.failure._tag).toBe("EmailOtpError");
+      expect(MutableHashMap.size(sessions)).toBe(0);
+    }),
+  );
 
-  it("should fail with ResendTooSoonError when a resend is within the cooldown window", async () => {
-    const testContext = await makeTestContext();
+  it.effect("should fail with ResendTooSoonError when a resend is within the cooldown window", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* EmailOtp.make({
             sendVerificationOtp: recordingSend,
@@ -1096,35 +1143,35 @@ describe("EmailOtpService", () => {
           return yield* Effect.result(service.send("user@example.com", "sign-in"));
         }),
         testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+      ).pipe(Effect.provide(TestHooks));
 
-    expect(result._tag).toBe("Failure");
-    assert(Result.isFailure(result));
-    expect(result.failure._tag).toBe("ResendTooSoonError");
-    assert(result.failure._tag === "ResendTooSoonError");
-    expect(Duration.toMillis(result.failure.retryAfter)).toBeGreaterThan(0);
-    expect(Duration.toMillis(result.failure.retryAfter)).toBeLessThanOrEqual(60_000);
-    // The original OTP is preserved — no replacement was issued.
-    expect(sentOtps.length).toBe(1);
-    expect(MutableHashMap.size(otpRecords)).toBe(1);
-  });
+      expect(result._tag).toBe("Failure");
+      assert(Result.isFailure(result));
+      expect(result.failure._tag).toBe("ResendTooSoonError");
+      assert(result.failure._tag === "ResendTooSoonError");
+      expect(Duration.toMillis(result.failure.retryAfter)).toBeGreaterThan(0);
+      expect(Duration.toMillis(result.failure.retryAfter)).toBeLessThanOrEqual(60_000);
+      // The original OTP is preserved — no replacement was issued.
+      expect(sentOtps.length).toBe(1);
+      expect(MutableHashMap.size(otpRecords)).toBe(1);
+    }),
+  );
 
-  it("should allow a resend after the cooldown window has elapsed", async () => {
-    const testContext = await makeTestContext();
+  it.effect("should allow a resend after the cooldown window has elapsed", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
 
-    // Seed an OTP record whose createdAt is older than the 60 s cooldown.
-    MutableHashMap.set(otpRecords, "user@example.com:sign-in", {
-      email: "user@example.com",
-      otpHash: testPepper("123456"),
-      purpose: "sign-in",
-      attempts: 0,
-      createdAt: DateTime.subtract(DateTime.nowUnsafe(), { milliseconds: 70_000 }),
-      expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 5 * 60 * 1000 }),
-    });
+      // Seed an OTP record whose createdAt is older than the 60 s cooldown.
+      MutableHashMap.set(otpRecords, "user@example.com:sign-in", {
+        email: "user@example.com",
+        otpHash: testPepper("123456"),
+        purpose: "sign-in",
+        attempts: 0,
+        createdAt: DateTime.subtract(yield* DateTime.now, { milliseconds: 70_000 }),
+        expiresAt: DateTime.add(yield* DateTime.now, { milliseconds: 5 * 60 * 1000 }),
+      });
 
-    await Effect.runPromise(
-      Effect.provide(
+      yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* EmailOtp.make({
             sendVerificationOtp: recordingSend,
@@ -1133,23 +1180,23 @@ describe("EmailOtpService", () => {
           yield* service.send("user@example.com", "sign-in");
         }),
         testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+      ).pipe(Effect.provide(TestHooks));
 
-    // A fresh OTP was issued after the cooldown elapsed.
-    expect(sentOtps.length).toBe(1);
-    expect(MutableHashMap.size(otpRecords)).toBe(1);
-    // The new record has a fresh hash, not the seeded one.
-    expect(
-      Option.getOrUndefined(MutableHashMap.get(otpRecords, "user@example.com:sign-in"))?.otpHash,
-    ).toBe(testPepper(recorded(sentOtps).otp));
-  });
+      // A fresh OTP was issued after the cooldown elapsed.
+      expect(sentOtps.length).toBe(1);
+      expect(MutableHashMap.size(otpRecords)).toBe(1);
+      // The new record has a fresh hash, not the seeded one.
+      expect(
+        Option.getOrUndefined(MutableHashMap.get(otpRecords, "user@example.com:sign-in"))?.otpHash,
+      ).toBe(testPepper(recorded(sentOtps).otp));
+    }),
+  );
 
-  it("should scope the cooldown to each purpose independently", async () => {
-    const testContext = await makeTestContext();
+  it.effect("should scope the cooldown to each purpose independently", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
 
-    await Effect.runPromise(
-      Effect.provide(
+      yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* EmailOtp.make({
             sendVerificationOtp: recordingSend,
@@ -1160,18 +1207,18 @@ describe("EmailOtpService", () => {
           yield* service.send("user@example.com", "email-verification");
         }),
         testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+      ).pipe(Effect.provide(TestHooks));
 
-    expect(sentOtps.length).toBe(2);
-    expect(MutableHashMap.size(otpRecords)).toBe(2);
-  });
+      expect(sentOtps.length).toBe(2);
+      expect(MutableHashMap.size(otpRecords)).toBe(2);
+    }),
+  );
 
-  it("should apply a 60 s cooldown by default, and none with resendCooldown: 0", async () => {
-    const testContext = await makeTestContext();
+  it.effect("should apply a 60 s cooldown by default, and none with resendCooldown: 0", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
 
-    const { defaulted, disabled } = await Effect.runPromise(
-      Effect.provide(
+      const { defaulted, disabled } = yield* Effect.provide(
         Effect.gen(function* () {
           const defaultService = yield* EmailOtp.make({ sendVerificationOtp: recordingSend });
           const disabledService = yield* EmailOtp.make({
@@ -1184,21 +1231,21 @@ describe("EmailOtpService", () => {
           };
         }),
         testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+      ).pipe(Effect.provide(TestHooks));
 
-    expect(Result.isSuccess(defaulted[0])).toBe(true);
-    const refused = defaulted[1];
-    assert(Result.isFailure(refused) && P.isTagged(refused.failure, "ResendTooSoonError"));
-    expect(Duration.toMillis(refused.failure.retryAfter)).toBeGreaterThan(0);
-    expect(Duration.toMillis(refused.failure.retryAfter)).toBeLessThanOrEqual(60_000);
-    expect(disabled.every(Result.isSuccess)).toBe(true);
-    expect(sentOtps.map((sent) => sent.email)).toEqual([
-      "default@example.com",
-      "repeat@example.com",
-      "repeat@example.com",
-    ]);
-  });
+      expect(Result.isSuccess(defaulted[0])).toBe(true);
+      const refused = defaulted[1];
+      assert(Result.isFailure(refused) && P.isTagged(refused.failure, "ResendTooSoonError"));
+      expect(Duration.toMillis(refused.failure.retryAfter)).toBeGreaterThan(0);
+      expect(Duration.toMillis(refused.failure.retryAfter)).toBeLessThanOrEqual(60_000);
+      expect(disabled.every(Result.isSuccess)).toBe(true);
+      expect(sentOtps.map((sent) => sent.email)).toEqual([
+        "default@example.com",
+        "repeat@example.com",
+        "repeat@example.com",
+      ]);
+    }),
+  );
 
   // Where `send` hides whether the email has an account, an unknown email
   // must hit the cooldown exactly as a known one does, or the second request's
@@ -1546,44 +1593,48 @@ describe("EmailOtpService verification where send hides the account", () => {
     },
   );
 
-  it("records the real reason on the signIn span while answering the generic message", async () => {
-    // The span keeps the reason operators need; the caller sees only the
-    // generic message. Capture the spans the service creates.
-    const spans: Tracer.NativeSpan[] = [];
-    const tracer = Tracer.make({
-      span(options) {
-        const span = new Tracer.NativeSpan(options);
-        spans.push(span);
-        return span;
-      },
-    });
+  it.effect("records the real reason on the signIn span while answering the generic message", () =>
+    Effect.gen(function* () {
+      // The span keeps the reason operators need; the caller sees only the
+      // generic message. Capture the spans the service creates.
+      const spans: Tracer.NativeSpan[] = [];
+      const tracer = Tracer.make({
+        span(options) {
+          const span = new Tracer.NativeSpan(options);
+          spans.push(span);
+          return span;
+        },
+      });
 
-    const answers = await runPromise(
-      Effect.gen(function* () {
-        const service = yield* EmailOtp.make({
-          maxAttempts,
-          expiresIn,
-          disableSignUp: true,
-          sendVerificationOtp: recordingSend,
-        });
-        yield* service.send("member@example.com", "sign-in");
-        // Wrong codes past the limit, then one more against the deleted record.
-        return yield* Effect.replicateEffect(
-          Effect.result(service.signIn("member@example.com", wrongCode)).pipe(
-            Effect.map(observable),
-          ),
-          maxAttempts + 1,
-          { concurrency: 1 },
-        );
-      }).pipe(Effect.provideService(Tracer.Tracer, tracer)),
-    );
+      const answers = yield* Effect.promise(() =>
+        runPromise(
+          Effect.gen(function* () {
+            const service = yield* EmailOtp.make({
+              maxAttempts,
+              expiresIn,
+              disableSignUp: true,
+              sendVerificationOtp: recordingSend,
+            });
+            yield* service.send("member@example.com", "sign-in");
+            // Wrong codes past the limit, then one more against the deleted record.
+            return yield* Effect.replicateEffect(
+              Effect.result(service.signIn("member@example.com", wrongCode)).pipe(
+                Effect.map(observable),
+              ),
+              maxAttempts + 1,
+              { concurrency: 1 },
+            );
+          }).pipe(Effect.provideService(Tracer.Tracer, tracer)),
+        ),
+      );
 
-    expect(answers).toEqual(Array.from({ length: maxAttempts + 1 }, () => invalid));
-    const reasons = spans
-      .filter((span) => span.name === "EmailOtpService.signIn")
-      .map((span) => span.attributes.get("auth.otp.failure"));
-    expect(reasons).toEqual(["mismatch", "mismatch", "attempts", "missing"]);
-  });
+      expect(answers).toEqual(Array.from({ length: maxAttempts + 1 }, () => invalid));
+      const reasons = spans
+        .filter((span) => span.name === "EmailOtpService.signIn")
+        .map((span) => span.attributes.get("auth.otp.failure"));
+      expect(reasons).toEqual(["mismatch", "mismatch", "attempts", "missing"]);
+    }),
+  );
 });
 
 // `maxAttempts` bounds one code, and a resend issues a new one, so the
@@ -1682,10 +1733,16 @@ describe("EmailOtpService wrong codes across resends", () => {
     vi.useRealTimers();
   });
 
-  it("never holds the owner's next code back, and draws every guess from the email's bucket", async () => {
-    expect(await runInContext(attackEmail(member))).toEqual(throttledAttack);
-    expect(sentOtps).toHaveLength(2);
-  });
+  it.effect(
+    "never holds the owner's next code back, and draws every guess from the email's bucket",
+    () =>
+      Effect.gen(function* () {
+        expect(yield* Effect.promise(() => runInContext(attackEmail(member)))).toEqual(
+          throttledAttack,
+        );
+        expect(sentOtps).toHaveLength(2);
+      }),
+  );
 
   it.each([
     { purpose: "sign-in", disableSignUp: true },
@@ -1709,21 +1766,27 @@ describe("EmailOtpService wrong codes across resends", () => {
     },
   );
 
-  it("never locks the owner out: a minute after the bucket ran dry, the right code signs in", async () => {
-    const user = await runInContext(
+  it.effect(
+    "never locks the owner out: a minute after the bucket ran dry, the right code signs in",
+    () =>
       Effect.gen(function* () {
-        yield* attackEmail(member);
-        const service = yield* EmailOtp.make({
-          sendVerificationOtp: recordingSend,
-          recipientSendLimit: false,
-        });
-        yield* advanceTime(60_000);
-        yield* service.send(member, "sign-in");
-        const signedIn = yield* service.signIn(member, recorded(sentOtps, 2).otp);
-        return signedIn.user.id;
-      }),
-    );
+        const user = yield* Effect.promise(() =>
+          runInContext(
+            Effect.gen(function* () {
+              yield* attackEmail(member);
+              const service = yield* EmailOtp.make({
+                sendVerificationOtp: recordingSend,
+                recipientSendLimit: false,
+              });
+              yield* advanceTime(60_000);
+              yield* service.send(member, "sign-in");
+              const signedIn = yield* service.signIn(member, recorded(sentOtps, 2).otp);
+              return signedIn.user.id;
+            }),
+          ),
+        );
 
-    expect(user).toBe("user-member");
-  });
+        expect(user).toBe("user-member");
+      }),
+  );
 });

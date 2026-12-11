@@ -27,7 +27,8 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+import { afterAll, beforeAll, describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Auth from "@thomasfosterau/effect-auth";
 import * as ApiKeyStore from "./ApiKeyStore.ts";
 import { defineApiKeyTable, defineRateLimitTable, defineTokenTable } from "./Columns.ts";
@@ -236,59 +237,58 @@ describe("an application's own API key and token tables", () => {
     ApiKeyStore.layer(defineApiKeyTable({ table: appApiKeys, columns: apiKeyMapping })),
     TokenStore.layer(defineTokenTable({ table: appTokens, columns: tokenMapping })),
   );
+  const run = <A, E>(
+    effect: Effect.Effect<
+      A,
+      E,
+      Auth.ApiKey.ApiKeyStore | Auth.Email.EmailVerificationStore | Auth.Password.PasswordResetStore
+    >,
+  ) => effect.pipe(Effect.provide(stores.pipe(Layer.provide(databaseLayer(drizzle({ client }))))));
 
-  it("lose a deleted user's keys and pending tokens through the foreign key's cascade", async () => {
-    const userId = globalThis.crypto.randomUUID();
-    const other = globalThis.crypto.randomUUID();
-    await client.query("INSERT INTO app_users (id) VALUES ($1), ($2)", [userId, other]);
-    const verification = token(userId);
-    const reset = token(userId);
-    const kept = key(globalThis.crypto.randomUUID(), other);
-    const run = <A, E>(
-      effect: Effect.Effect<
-        A,
-        E,
-        | Auth.ApiKey.ApiKeyStore
-        | Auth.Email.EmailVerificationStore
-        | Auth.Password.PasswordResetStore
-      >,
-    ) =>
-      Effect.runPromise(
-        effect.pipe(Effect.provide(stores.pipe(Layer.provide(databaseLayer(drizzle({ client })))))),
+  it.effect("lose a deleted user's keys and pending tokens through the foreign key's cascade", () =>
+    Effect.gen(function* () {
+      const userId = globalThis.crypto.randomUUID();
+      const other = globalThis.crypto.randomUUID();
+      yield* Effect.promise(() =>
+        client.query("INSERT INTO app_users (id) VALUES ($1), ($2)", [userId, other]),
       );
+      const verification = token(userId);
+      const reset = token(userId);
+      const kept = key(globalThis.crypto.randomUUID(), other);
 
-    await run(
-      Effect.gen(function* () {
-        const keys = yield* Auth.ApiKey.ApiKeyStore;
-        yield* keys.create(key(globalThis.crypto.randomUUID(), userId));
-        yield* keys.create(kept);
-        yield* (yield* Auth.Email.EmailVerificationStore).create(verification);
-        yield* (yield* Auth.Password.PasswordResetStore).create(reset);
-      }),
-    );
-    await client.query("DELETE FROM app_users WHERE id = $1", [userId]);
+      yield* run(
+        Effect.gen(function* () {
+          const keys = yield* Auth.ApiKey.ApiKeyStore;
+          yield* keys.create(key(globalThis.crypto.randomUUID(), userId));
+          yield* keys.create(kept);
+          yield* (yield* Auth.Email.EmailVerificationStore).create(verification);
+          yield* (yield* Auth.Password.PasswordResetStore).create(reset);
+        }),
+      );
+      yield* Effect.promise(() => client.query("DELETE FROM app_users WHERE id = $1", [userId]));
 
-    const after = await run(
-      Effect.gen(function* () {
-        const keys = yield* Auth.ApiKey.ApiKeyStore;
-        return {
-          keys: yield* keys.listByUserId(userId),
-          kept: Option.getOrNull(yield* keys.get(kept.id)),
-          verification: Option.getOrNull(
-            yield* (yield* Auth.Email.EmailVerificationStore).get(verification.token),
-          ),
-          reset: Option.getOrNull(
-            yield* (yield* Auth.Password.PasswordResetStore).get(reset.token),
-          ),
-        };
-      }),
-    );
-    expect(after).toEqual({ keys: [], kept, verification: null, reset: null });
-  });
+      const after = yield* run(
+        Effect.gen(function* () {
+          const keys = yield* Auth.ApiKey.ApiKeyStore;
+          return {
+            keys: yield* keys.listByUserId(userId),
+            kept: Option.getOrNull(yield* keys.get(kept.id)),
+            verification: Option.getOrNull(
+              yield* (yield* Auth.Email.EmailVerificationStore).get(verification.token),
+            ),
+            reset: Option.getOrNull(
+              yield* (yield* Auth.Password.PasswordResetStore).get(reset.token),
+            ),
+          };
+        }),
+      );
+      expect(after).toEqual({ keys: [], kept, verification: null, reset: null });
+    }),
+  );
 
-  it("refuses a key whose owner the users table does not hold", async () => {
-    const error = await Effect.runPromise(
-      Effect.flip(
+  it.effect("refuses a key whose owner the users table does not hold", () =>
+    Effect.gen(function* () {
+      const error = yield* Effect.flip(
         Auth.ApiKey.ApiKeyStore.use((keys) =>
           keys.create({
             id: globalThis.crypto.randomUUID(),
@@ -301,8 +301,8 @@ describe("an application's own API key and token tables", () => {
             updatedAt: DateTime.makeUnsafe(0),
           }),
         ).pipe(Effect.provide(stores.pipe(Layer.provide(databaseLayer(drizzle({ client })))))),
-      ),
-    );
-    expect(error).toBeInstanceOf(Auth.Errors.AuthError);
-  });
+      );
+      expect(error).toBeInstanceOf(Auth.Errors.AuthError);
+    }),
+  );
 });

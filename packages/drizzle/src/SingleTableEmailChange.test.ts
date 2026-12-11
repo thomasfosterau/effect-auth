@@ -25,7 +25,8 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as MutableHashMap from "effect/MutableHashMap";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
+import { afterAll, beforeAll, beforeEach, describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Auth from "@thomasfosterau/effect-auth";
 import * as Testing from "@thomasfosterau/effect-auth/testing";
 import { databaseLayer } from "./Database.ts";
@@ -269,105 +270,149 @@ describe("single-table IdentifierStore: email change", () => {
         ]);
     });
 
-    it("changes the address in place: the row holds the new address, verified, and the token is consumed", async () => {
-      const h = makeHarness(mapping, async () => {});
-      const { token } = await h.run((svc) =>
-        svc.requestEmailChange(USER.ada, NEW, signedIn(USER.ada)),
-      );
+    it.effect(
+      "changes the address in place: the row holds the new address, verified, and the token is consumed",
+      () =>
+        Effect.gen(function* () {
+          const h = makeHarness(mapping, async () => {});
+          const { token } = yield* Effect.promise(() =>
+            h.run((svc) => svc.requestEmailChange(USER.ada, NEW, signedIn(USER.ada))),
+          );
 
-      const { user } = await h.run((svc) => svc.confirmEmailChange(token, USER.ada));
+          const { user } = yield* Effect.promise(() =>
+            h.run((svc) => svc.confirmEmailChange(token, USER.ada)),
+          );
 
-      expect(user.id).toBe(USER.ada);
-      expect(await readRow(USER.ada)).toEqual({ email: NEW, emailVerified: true });
-      expect(await readRow(USER.grace)).toEqual({ email: null, emailVerified: false });
-      expect(MutableHashMap.has(h.tokens, digest(token))).toBe(false);
-    });
-
-    it("an address another user claims between the confirm-time check and the write fails with AccountTokenError; the previous address and the token stay", async () => {
-      // Grace takes the new address just before the store writes it, so only the
-      // unique index can refuse it.
-      const h = makeHarness(
-        mapping,
-        async () => {},
-        (store) => ({
-          ...store,
-          replace: (from, to) =>
-            Effect.orDie(
-              Effect.tryPromise({
-                try: () =>
-                  drizzle({ client })
-                    .update(appUsers)
-                    .set({ email: NEW, emailVerified: true })
-                    .where(eq(appUsers.userId, USER.grace)),
-                catch: (cause) =>
-                  new Auth.Errors.AuthError({ message: "test setup failed", cause }),
-              }),
-            ).pipe(Effect.andThen(store.replace(from, to))),
+          expect(user.id).toBe(USER.ada);
+          expect(yield* Effect.promise(() => readRow(USER.ada))).toEqual({
+            email: NEW,
+            emailVerified: true,
+          });
+          expect(yield* Effect.promise(() => readRow(USER.grace))).toEqual({
+            email: null,
+            emailVerified: false,
+          });
+          expect(MutableHashMap.has(h.tokens, digest(token))).toBe(false);
         }),
-      );
-      const { token } = await h.run((svc) =>
-        svc.requestEmailChange(USER.ada, NEW, signedIn(USER.ada)),
-      );
+    );
 
-      const err = await h.run((svc) => Effect.flip(svc.confirmEmailChange(token, USER.ada)));
+    it.effect(
+      "an address another user claims between the confirm-time check and the write fails with AccountTokenError; the previous address and the token stay",
+      () =>
+        Effect.gen(function* () {
+          // Grace takes the new address just before the store writes it, so only the
+          // unique index can refuse it.
+          const h = makeHarness(
+            mapping,
+            async () => {},
+            (store) => ({
+              ...store,
+              replace: (from, to) =>
+                Effect.orDie(
+                  Effect.tryPromise({
+                    try: () =>
+                      drizzle({ client })
+                        .update(appUsers)
+                        .set({ email: NEW, emailVerified: true })
+                        .where(eq(appUsers.userId, USER.grace)),
+                    catch: (cause) =>
+                      new Auth.Errors.AuthError({ message: "test setup failed", cause }),
+                  }),
+                ).pipe(Effect.andThen(store.replace(from, to))),
+            }),
+          );
+          const { token } = yield* Effect.promise(() =>
+            h.run((svc) => svc.requestEmailChange(USER.ada, NEW, signedIn(USER.ada))),
+          );
 
-      expect(err).toBeInstanceOf(Auth.AccountManagement.AccountTokenError);
-      expect(err.message).toBe("Email already in use");
-      expect(await readRow(USER.ada)).toEqual({ email: OLD, emailVerified: true });
-      expect(await readRow(USER.grace)).toEqual({ email: NEW, emailVerified: true });
-      expect(MutableHashMap.has(h.tokens, digest(token))).toBe(true);
-    });
+          const err = yield* Effect.promise(() =>
+            h.run((svc) => Effect.flip(svc.confirmEmailChange(token, USER.ada))),
+          );
 
-    it("a row a concurrent write already moved to the new address, unverified, ends verified, and the token is consumed", async () => {
-      // A concurrent writer moves Ada's row to the new address, unverified, just
-      // before the store writes: the guarded UPDATE matches nothing, and the
-      // store reports the row as it stands.
-      const h = makeHarness(
-        mapping,
-        async () => {},
-        (store) => ({
-          ...store,
-          replace: (from, to) =>
-            Effect.orDie(
-              Effect.tryPromise({
-                try: () =>
-                  drizzle({ client })
-                    .update(appUsers)
-                    .set({ email: NEW, emailVerified: false })
-                    .where(eq(appUsers.userId, USER.ada)),
-                catch: (cause) =>
-                  new Auth.Errors.AuthError({ message: "test setup failed", cause }),
-              }),
-            ).pipe(Effect.andThen(store.replace(from, to))),
+          expect(err).toBeInstanceOf(Auth.AccountManagement.AccountTokenError);
+          expect(err.message).toBe("Email already in use");
+          expect(yield* Effect.promise(() => readRow(USER.ada))).toEqual({
+            email: OLD,
+            emailVerified: true,
+          });
+          expect(yield* Effect.promise(() => readRow(USER.grace))).toEqual({
+            email: NEW,
+            emailVerified: true,
+          });
+          expect(MutableHashMap.has(h.tokens, digest(token))).toBe(true);
         }),
-      );
-      const { token } = await h.run((svc) =>
-        svc.requestEmailChange(USER.ada, NEW, signedIn(USER.ada)),
-      );
+    );
 
-      const { user } = await h.run((svc) => svc.confirmEmailChange(token, USER.ada));
+    it.effect(
+      "a row a concurrent write already moved to the new address, unverified, ends verified, and the token is consumed",
+      () =>
+        Effect.gen(function* () {
+          // A concurrent writer moves Ada's row to the new address, unverified, just
+          // before the store writes: the guarded UPDATE matches nothing, and the
+          // store reports the row as it stands.
+          const h = makeHarness(
+            mapping,
+            async () => {},
+            (store) => ({
+              ...store,
+              replace: (from, to) =>
+                Effect.orDie(
+                  Effect.tryPromise({
+                    try: () =>
+                      drizzle({ client })
+                        .update(appUsers)
+                        .set({ email: NEW, emailVerified: false })
+                        .where(eq(appUsers.userId, USER.ada)),
+                    catch: (cause) =>
+                      new Auth.Errors.AuthError({ message: "test setup failed", cause }),
+                  }),
+                ).pipe(Effect.andThen(store.replace(from, to))),
+            }),
+          );
+          const { token } = yield* Effect.promise(() =>
+            h.run((svc) => svc.requestEmailChange(USER.ada, NEW, signedIn(USER.ada))),
+          );
 
-      expect(user.id).toBe(USER.ada);
-      expect(await readRow(USER.ada)).toEqual({ email: NEW, emailVerified: true });
-      expect(MutableHashMap.has(h.tokens, digest(token))).toBe(false);
-    });
+          const { user } = yield* Effect.promise(() =>
+            h.run((svc) => svc.confirmEmailChange(token, USER.ada)),
+          );
 
-    it("an address another user claims after the change is requested fails with AccountTokenError and the previous address stays", async () => {
-      const h = makeHarness(mapping, async () => {});
-      const { token } = await h.run((svc) =>
-        svc.requestEmailChange(USER.ada, NEW, signedIn(USER.ada)),
-      );
-      await drizzle({ client })
-        .update(appUsers)
-        .set({ email: NEW, emailVerified: true })
-        .where(eq(appUsers.userId, USER.grace));
+          expect(user.id).toBe(USER.ada);
+          expect(yield* Effect.promise(() => readRow(USER.ada))).toEqual({
+            email: NEW,
+            emailVerified: true,
+          });
+          expect(MutableHashMap.has(h.tokens, digest(token))).toBe(false);
+        }),
+    );
 
-      const err = await h.run((svc) => Effect.flip(svc.confirmEmailChange(token, USER.ada)));
+    it.effect(
+      "an address another user claims after the change is requested fails with AccountTokenError and the previous address stays",
+      () =>
+        Effect.gen(function* () {
+          const h = makeHarness(mapping, async () => {});
+          const { token } = yield* Effect.promise(() =>
+            h.run((svc) => svc.requestEmailChange(USER.ada, NEW, signedIn(USER.ada))),
+          );
+          yield* Effect.promise(() =>
+            drizzle({ client })
+              .update(appUsers)
+              .set({ email: NEW, emailVerified: true })
+              .where(eq(appUsers.userId, USER.grace)),
+          );
 
-      expect(err).toBeInstanceOf(Auth.AccountManagement.AccountTokenError);
-      expect(err.message).toBe("Email already in use");
-      expect(await readRow(USER.ada)).toEqual({ email: OLD, emailVerified: true });
-    });
+          const err = yield* Effect.promise(() =>
+            h.run((svc) => Effect.flip(svc.confirmEmailChange(token, USER.ada))),
+          );
+
+          expect(err).toBeInstanceOf(Auth.AccountManagement.AccountTokenError);
+          expect(err.message).toBe("Email already in use");
+          expect(yield* Effect.promise(() => readRow(USER.ada))).toEqual({
+            email: OLD,
+            emailVerified: true,
+          });
+        }),
+    );
   });
 
   describe("NOT NULL email", () => {
@@ -380,86 +425,129 @@ describe("single-table IdentifierStore: email change", () => {
         ]);
     });
 
-    it("changes the address in place without ever writing NULL, and consumes the token", async () => {
-      const h = makeHarness(strictMapping, deleteStrictRow);
-      const { token } = await h.run((svc) =>
-        svc.requestEmailChange(USER.ada, NEW, signedIn(USER.ada)),
-      );
+    it.effect(
+      "changes the address in place without ever writing NULL, and consumes the token",
+      () =>
+        Effect.gen(function* () {
+          const h = makeHarness(strictMapping, deleteStrictRow);
+          const { token } = yield* Effect.promise(() =>
+            h.run((svc) => svc.requestEmailChange(USER.ada, NEW, signedIn(USER.ada))),
+          );
 
-      const { user } = await h.run((svc) => svc.confirmEmailChange(token, USER.ada));
+          const { user } = yield* Effect.promise(() =>
+            h.run((svc) => svc.confirmEmailChange(token, USER.ada)),
+          );
 
-      expect(user.id).toBe(USER.ada);
-      expect(await readStrictRow(USER.ada)).toEqual({ email: NEW, emailVerified: true });
-      expect(await readStrictRow(USER.grace)).toEqual({ email: GRACE, emailVerified: false });
-      expect(MutableHashMap.has(h.tokens, digest(token))).toBe(false);
-    });
+          expect(user.id).toBe(USER.ada);
+          expect(yield* Effect.promise(() => readStrictRow(USER.ada))).toEqual({
+            email: NEW,
+            emailVerified: true,
+          });
+          expect(yield* Effect.promise(() => readStrictRow(USER.grace))).toEqual({
+            email: GRACE,
+            emailVerified: false,
+          });
+          expect(MutableHashMap.has(h.tokens, digest(token))).toBe(false);
+        }),
+    );
 
-    it("an address another user claims between the confirm-time check and the write fails with AccountTokenError; the previous address and the token stay", async () => {
-      const h = makeHarness(strictMapping, deleteStrictRow, (store) => ({
-        ...store,
-        replace: (from, to) =>
-          Effect.orDie(
-            Effect.tryPromise({
-              try: () =>
-                drizzle({ client })
-                  .update(strictUsers)
-                  .set({ email: NEW })
-                  .where(eq(strictUsers.userId, USER.grace)),
-              catch: (cause) => new Auth.Errors.AuthError({ message: "test setup failed", cause }),
-            }),
-          ).pipe(Effect.andThen(store.replace(from, to))),
-      }));
-      const { token } = await h.run((svc) =>
-        svc.requestEmailChange(USER.ada, NEW, signedIn(USER.ada)),
-      );
+    it.effect(
+      "an address another user claims between the confirm-time check and the write fails with AccountTokenError; the previous address and the token stay",
+      () =>
+        Effect.gen(function* () {
+          const h = makeHarness(strictMapping, deleteStrictRow, (store) => ({
+            ...store,
+            replace: (from, to) =>
+              Effect.orDie(
+                Effect.tryPromise({
+                  try: () =>
+                    drizzle({ client })
+                      .update(strictUsers)
+                      .set({ email: NEW })
+                      .where(eq(strictUsers.userId, USER.grace)),
+                  catch: (cause) =>
+                    new Auth.Errors.AuthError({ message: "test setup failed", cause }),
+                }),
+              ).pipe(Effect.andThen(store.replace(from, to))),
+          }));
+          const { token } = yield* Effect.promise(() =>
+            h.run((svc) => svc.requestEmailChange(USER.ada, NEW, signedIn(USER.ada))),
+          );
 
-      const err = await h.run((svc) => Effect.flip(svc.confirmEmailChange(token, USER.ada)));
+          const err = yield* Effect.promise(() =>
+            h.run((svc) => Effect.flip(svc.confirmEmailChange(token, USER.ada))),
+          );
 
-      expect(err).toBeInstanceOf(Auth.AccountManagement.AccountTokenError);
-      expect(err.message).toBe("Email already in use");
-      expect(await readStrictRow(USER.ada)).toEqual({ email: OLD, emailVerified: true });
-      expect(MutableHashMap.has(h.tokens, digest(token))).toBe(true);
-    });
+          expect(err).toBeInstanceOf(Auth.AccountManagement.AccountTokenError);
+          expect(err.message).toBe("Email already in use");
+          expect(yield* Effect.promise(() => readStrictRow(USER.ada))).toEqual({
+            email: OLD,
+            emailVerified: true,
+          });
+          expect(MutableHashMap.has(h.tokens, digest(token))).toBe(true);
+        }),
+    );
 
-    it("a row a concurrent write already moved to the new address, unverified, ends verified, and the token is consumed", async () => {
-      // A concurrent writer moves Ada's row to the new address, unverified, just
-      // before the store writes: the guarded UPDATE matches nothing, and the
-      // store reports the row as it stands.
-      const h = makeHarness(strictMapping, deleteStrictRow, (store) => ({
-        ...store,
-        replace: (from, to) =>
-          Effect.orDie(
-            Effect.tryPromise({
-              try: () =>
-                drizzle({ client })
-                  .update(strictUsers)
-                  .set({ email: NEW, emailVerified: false })
-                  .where(eq(strictUsers.userId, USER.ada)),
-              catch: (cause) => new Auth.Errors.AuthError({ message: "test setup failed", cause }),
-            }),
-          ).pipe(Effect.andThen(store.replace(from, to))),
-      }));
-      const { token } = await h.run((svc) =>
-        svc.requestEmailChange(USER.ada, NEW, signedIn(USER.ada)),
-      );
+    it.effect(
+      "a row a concurrent write already moved to the new address, unverified, ends verified, and the token is consumed",
+      () =>
+        Effect.gen(function* () {
+          // A concurrent writer moves Ada's row to the new address, unverified, just
+          // before the store writes: the guarded UPDATE matches nothing, and the
+          // store reports the row as it stands.
+          const h = makeHarness(strictMapping, deleteStrictRow, (store) => ({
+            ...store,
+            replace: (from, to) =>
+              Effect.orDie(
+                Effect.tryPromise({
+                  try: () =>
+                    drizzle({ client })
+                      .update(strictUsers)
+                      .set({ email: NEW, emailVerified: false })
+                      .where(eq(strictUsers.userId, USER.ada)),
+                  catch: (cause) =>
+                    new Auth.Errors.AuthError({ message: "test setup failed", cause }),
+                }),
+              ).pipe(Effect.andThen(store.replace(from, to))),
+          }));
+          const { token } = yield* Effect.promise(() =>
+            h.run((svc) => svc.requestEmailChange(USER.ada, NEW, signedIn(USER.ada))),
+          );
 
-      const { user } = await h.run((svc) => svc.confirmEmailChange(token, USER.ada));
+          const { user } = yield* Effect.promise(() =>
+            h.run((svc) => svc.confirmEmailChange(token, USER.ada)),
+          );
 
-      expect(user.id).toBe(USER.ada);
-      expect(await readStrictRow(USER.ada)).toEqual({ email: NEW, emailVerified: true });
-      expect(MutableHashMap.has(h.tokens, digest(token))).toBe(false);
-    });
+          expect(user.id).toBe(USER.ada);
+          expect(yield* Effect.promise(() => readStrictRow(USER.ada))).toEqual({
+            email: NEW,
+            emailVerified: true,
+          });
+          expect(MutableHashMap.has(h.tokens, digest(token))).toBe(false);
+        }),
+    );
 
-    it("account deletion completes: the user row and its address go, the token is consumed, and the other user is untouched", async () => {
-      const h = makeHarness(strictMapping, deleteStrictRow);
-      const { token } = await h.run((svc) => svc.requestAccountDeletion(USER.ada));
+    it.effect(
+      "account deletion completes: the user row and its address go, the token is consumed, and the other user is untouched",
+      () =>
+        Effect.gen(function* () {
+          const h = makeHarness(strictMapping, deleteStrictRow);
+          const { token } = yield* Effect.promise(() =>
+            h.run((svc) => svc.requestAccountDeletion(USER.ada)),
+          );
 
-      const deleted = await h.run((svc) => svc.confirmAccountDeletion(token));
+          const deleted = yield* Effect.promise(() =>
+            h.run((svc) => svc.confirmAccountDeletion(token)),
+          );
 
-      expect(deleted).toEqual({ userId: USER.ada });
-      expect(await readStrictRow(USER.ada)).toBeNull();
-      expect(await readStrictRow(USER.grace)).toEqual({ email: GRACE, emailVerified: false });
-      expect(MutableHashMap.has(h.tokens, digest(token))).toBe(false);
-    });
+          expect(deleted).toEqual({ userId: USER.ada });
+          expect(yield* Effect.promise(() => readStrictRow(USER.ada))).toBeNull();
+          expect(yield* Effect.promise(() => readStrictRow(USER.grace))).toEqual({
+            email: GRACE,
+            emailVerified: false,
+          });
+          expect(MutableHashMap.has(h.tokens, digest(token))).toBe(false);
+        }),
+    );
   });
 });

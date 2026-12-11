@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -7,7 +8,7 @@ import * as MutableHashMap from "effect/MutableHashMap";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as DateTime from "effect/DateTime";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 import { Hooks, makePlugin, type SessionEvictionEvent } from "./Hooks.ts";
 import { SessionService } from "./SessionService.ts";
 import { planSessionLimit, SessionStore } from "./SessionStore.ts";
@@ -52,7 +53,7 @@ const signIn = (attributes: Types.Attributes = {}) =>
 const held = Effect.flatMap(SessionStore, (store) => store.listByUserId(ada.id));
 
 const build = (layer: Layer.Layer<SessionService>) =>
-  Effect.runPromiseExit(Effect.provide(Effect.asVoid(SessionService), layer));
+  Effect.exit(Effect.provide(Effect.asVoid(SessionService), layer));
 
 const instant = (ms: number): DateTime.Utc => DateTime.makeUnsafe(ms);
 
@@ -66,10 +67,10 @@ const plannedSession = (id: string, createdAt: number): Types.Session => ({
 });
 
 describe("maxSessionsPerUser", () => {
-  it("evicts the oldest session to make room, and reports it", async () => {
-    const evictions: Array<SessionEvictionEvent> = [];
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("evicts the oldest session to make room, and reports it", () =>
+    Effect.gen(function* () {
+      const evictions: Array<SessionEvictionEvent> = [];
+      const result = yield* Effect.gen(function* () {
         const first = yield* signIn();
         yield* TestClock.adjust(1_000);
         const second = yield* signIn();
@@ -81,78 +82,78 @@ describe("maxSessionsPerUser", () => {
           held: (yield* held).map((session) => session.id).toSorted(),
           expected: [second.session.id, third.session.id].toSorted(),
         };
-      }).pipe(Effect.provide(capped({ max: 2 }, evictions))),
-    );
-    expect(result.held).toEqual(result.expected);
-    expect(evictions).toEqual([
-      {
-        userId: ada.id,
-        sessionId: result.first,
-        replacedBy: result.third,
-        reason: "session-limit",
-      },
-    ]);
-  });
+      }).pipe(Effect.provide(capped({ max: 2 }, evictions)));
+      expect(result.held).toEqual(result.expected);
+      expect(evictions).toEqual([
+        {
+          userId: ada.id,
+          sessionId: result.first,
+          replacedBy: result.third,
+          reason: "session-limit",
+        },
+      ]);
+    }),
+  );
 
-  it("refuses a sign-in past the cap under the refuse policy, changing nothing", async () => {
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("refuses a sign-in past the cap under the refuse policy, changing nothing", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.gen(function* () {
         yield* signIn();
         yield* signIn();
         const refused = yield* Effect.flip(signIn());
         return { refused: refused._tag, held: (yield* held).length };
-      }).pipe(Effect.provide(capped({ max: 2, policy: "refuse" }))),
-    );
-    expect(result).toEqual({ refused: "SessionLimitError", held: 2 });
-  });
+      }).pipe(Effect.provide(capped({ max: 2, policy: "refuse" })));
+      expect(result).toEqual({ refused: "SessionLimitError", held: 2 });
+    }),
+  );
 
-  it("does not count a session that has expired", async () => {
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("does not count a session that has expired", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.gen(function* () {
         yield* signIn();
         yield* TestClock.adjust(
           Duration.toMillis(defaultSessionConfig.sessionExpiresIn.activePeriod) + 1,
         );
         yield* signIn();
         return (yield* held).length;
-      }).pipe(Effect.provide(capped({ max: 1, policy: "refuse" }))),
-    );
-    expect(result).toBe(2);
-  });
+      }).pipe(Effect.provide(capped({ max: 1, policy: "refuse" })));
+      expect(result).toBe(2);
+    }),
+  );
 
-  it("exempts machine and impersonation sessions by default, and caps each pool on its own when asked", async () => {
-    const machine = { credentialClass: "machine" };
-    const impersonation = { impersonatedBy: "admin-1" };
-    const exempt = await Effect.runPromise(
+  it.effect(
+    "exempts machine and impersonation sessions by default, and caps each pool on its own when asked",
+    () =>
       Effect.gen(function* () {
-        yield* signIn();
-        yield* signIn(machine);
-        yield* signIn(machine);
-        yield* signIn(impersonation);
-        return (yield* held).length;
-      }).pipe(Effect.provide(capped({ max: 1, policy: "refuse" }))),
-    );
-    expect(exempt).toBe(4);
+        const machine = { credentialClass: "machine" };
+        const impersonation = { impersonatedBy: "admin-1" };
+        const exempt = yield* Effect.gen(function* () {
+          yield* signIn();
+          yield* signIn(machine);
+          yield* signIn(machine);
+          yield* signIn(impersonation);
+          return (yield* held).length;
+        }).pipe(Effect.provide(capped({ max: 1, policy: "refuse" })));
+        expect(exempt).toBe(4);
 
-    const pooled = await Effect.runPromise(
-      Effect.gen(function* () {
-        yield* signIn();
-        yield* signIn(machine);
-        const second = yield* Effect.flip(signIn(machine));
-        yield* signIn(impersonation);
-        return { second: second._tag, held: (yield* held).length };
-      }).pipe(
-        Effect.provide(
-          capped({ max: 1, policy: "refuse", machine: "capped", impersonation: "capped" }),
-        ),
-      ),
-    );
-    expect(pooled).toEqual({ second: "SessionLimitError", held: 3 });
-  });
+        const pooled = yield* Effect.gen(function* () {
+          yield* signIn();
+          yield* signIn(machine);
+          const second = yield* Effect.flip(signIn(machine));
+          yield* signIn(impersonation);
+          return { second: second._tag, held: (yield* held).length };
+        }).pipe(
+          Effect.provide(
+            capped({ max: 1, policy: "refuse", machine: "capped", impersonation: "capped" }),
+          ),
+        );
+        expect(pooled).toEqual({ second: "SessionLimitError", held: 3 });
+      }),
+  );
 
-  it("holds concurrent sign-ins to the cap", async () => {
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("holds concurrent sign-ins to the cap", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.gen(function* () {
         const outcomes = yield* Effect.all(
           Array.from({ length: 8 }, () => Effect.result(signIn())),
           { concurrency: "unbounded" },
@@ -161,17 +162,21 @@ describe("maxSessionsPerUser", () => {
           held: (yield* held).length,
           issued: outcomes.filter(Result.isSuccess).length,
         };
-      }).pipe(Effect.provide(capped({ max: 3, policy: "refuse" }))),
-    );
-    expect(result).toEqual({ held: 3, issued: 3 });
-  });
+      }).pipe(Effect.provide(capped({ max: 3, policy: "refuse" })));
+      expect(result).toEqual({ held: 3, issued: 3 });
+    }),
+  );
 
-  it("dies at build on a cap that is not a positive integer, or a store without createWithinLimit", async () => {
-    const { createWithinLimit: _, ...plain } = memorySessionStore();
-    expect(Exit.hasDies(await build(capped({ max: 0 })))).toBe(true);
-    expect(Exit.hasDies(await build(capped({ max: 1.5 })))).toBe(true);
-    expect(Exit.hasDies(await build(capped({ max: 1 }, [], plain)))).toBe(true);
-  });
+  it.effect(
+    "dies at build on a cap that is not a positive integer, or a store without createWithinLimit",
+    () =>
+      Effect.gen(function* () {
+        const { createWithinLimit: _, ...plain } = memorySessionStore();
+        expect(Exit.hasDies(yield* build(capped({ max: 0 })))).toBe(true);
+        expect(Exit.hasDies(yield* build(capped({ max: 1.5 })))).toBe(true);
+        expect(Exit.hasDies(yield* build(capped({ max: 1 }, [], plain)))).toBe(true);
+      }),
+  );
 });
 
 describe("planSessionLimit", () => {

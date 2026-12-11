@@ -1,4 +1,5 @@
-import { describe, it, expect } from "vite-plus/test";
+import { describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -9,7 +10,7 @@ import * as Order from "effect/Order";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 import { KeyValueStore } from "effect/persistence";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
 import {
@@ -114,7 +115,7 @@ const sharedBackend = () => {
 
 /** Run over a fresh {@link sharedBackend}. */
 const onShared = <A, E>(effect: Effect.Effect<A, E, KeyValueStore.KeyValueStore>) =>
-  Effect.runPromise(effect.pipe(Effect.provide(sharedBackend().store)));
+  effect.pipe(Effect.provide(sharedBackend().store));
 
 const verification = (token: string, userId: string): EmailVerificationRecord => ({
   token,
@@ -144,17 +145,15 @@ const runPurge = <A, E>(
     | KeyValueStoreKeys
     | TestClock.TestClock
   >,
-): Promise<A> =>
-  Effect.runPromise(
-    effect.pipe(
-      Effect.provide(
-        Layer.merge(
-          Layer.provideMerge(
-            Layer.mergeAll(MagicLinkStoreKV, EmailOtpStoreKV, OAuthStateStoreKV, RateLimitStoreKV),
-            layerMemoryKeyValueStore,
-          ),
-          TestClock.layer(),
+) =>
+  effect.pipe(
+    Effect.provide(
+      Layer.merge(
+        Layer.provideMerge(
+          Layer.mergeAll(MagicLinkStoreKV, EmailOtpStoreKV, OAuthStateStoreKV, RateLimitStoreKV),
+          layerMemoryKeyValueStore,
         ),
+        TestClock.layer(),
       ),
     ),
   );
@@ -215,17 +214,25 @@ describe("KeyValueStores", () => {
       effect: Effect.Effect<A, Errors.AuthError, Layer.Success<typeof failingLayer>>,
     ) => Effect.runPromise(Effect.flip(effect).pipe(Effect.provide(failingLayer)));
 
-    it("fails a challenge read with an AuthError that keeps the cause", async () => {
-      const error = await flip(ChallengeStore.use((store) => store.get(new Uint8Array([1]))));
-      expect(error).toBeInstanceOf(Errors.AuthError);
-      expect(error.cause).toBe(backendError);
-    });
+    it.effect("fails a challenge read with an AuthError that keeps the cause", () =>
+      Effect.gen(function* () {
+        const error = yield* Effect.promise(() =>
+          flip(ChallengeStore.use((store) => store.get(new Uint8Array([1])))),
+        );
+        expect(error).toBeInstanceOf(Errors.AuthError);
+        expect(error.cause).toBe(backendError);
+      }),
+    );
 
-    it("fails a rate-limit read with an AuthError rather than a defect", async () => {
-      const error = await flip(RateLimitStore.use((store) => store.get("k")));
-      expect(error).toBeInstanceOf(Errors.AuthError);
-      expect(error.cause).toBe(backendError);
-    });
+    it.effect("fails a rate-limit read with an AuthError rather than a defect", () =>
+      Effect.gen(function* () {
+        const error = yield* Effect.promise(() =>
+          flip(RateLimitStore.use((store) => store.get("k"))),
+        );
+        expect(error).toBeInstanceOf(Errors.AuthError);
+        expect(error.cause).toBe(backendError);
+      }),
+    );
   });
 
   describe("OAuthStateStoreKV", () => {
@@ -238,40 +245,44 @@ describe("KeyValueStores", () => {
       expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 600_000 }),
     };
 
-    it("hands a state out once: consume returns it, then null", async () => {
-      const result = await run(
-        Effect.gen(function* () {
-          const store = yield* OAuthStateStore;
-          yield* store.create(state);
-          const consumed = yield* store.consume("state-1");
-          const replayed = yield* store.consume("state-1");
-          const unknown = yield* store.consume("never-issued");
-          return { consumed, replayed, unknown };
-        }),
-      );
-      expect(result.consumed).toEqual(Option.some(state));
-      expect(Option.isNone(result.replayed)).toBe(true);
-      expect(Option.isNone(result.unknown)).toBe(true);
-    });
-
-    it("gives a state to only one of two concurrent consumers", async () => {
-      // A backend whose reads suspend, so two unguarded read-then-delete
-      // consumes would both read the entry before either removed it.
-      const entries = MutableHashMap.empty<string, string>();
-      const slowKv = KeyValueStore.makeStringOnly({
-        get: (key) =>
-          Effect.andThen(
-            Effect.yieldNow,
-            Effect.sync(() => Option.getOrUndefined(MutableHashMap.get(entries, key))),
+    it.effect("hands a state out once: consume returns it, then null", () =>
+      Effect.gen(function* () {
+        const result = yield* Effect.promise(() =>
+          run(
+            Effect.gen(function* () {
+              const store = yield* OAuthStateStore;
+              yield* store.create(state);
+              const consumed = yield* store.consume("state-1");
+              const replayed = yield* store.consume("state-1");
+              const unknown = yield* store.consume("never-issued");
+              return { consumed, replayed, unknown };
+            }),
           ),
-        set: (key, value) => Effect.sync(() => void MutableHashMap.set(entries, key, value)),
-        remove: (key) => Effect.sync(() => void MutableHashMap.remove(entries, key)),
-        clear: Effect.sync(() => void MutableHashMap.clear(entries)),
-        size: Effect.sync(() => MutableHashMap.size(entries)),
-        keys: Effect.sync(() => Arr.fromIterable(MutableHashMap.keys(entries))),
-      });
-      const results = await Effect.runPromise(
-        Effect.gen(function* () {
+        );
+        expect(result.consumed).toEqual(Option.some(state));
+        expect(Option.isNone(result.replayed)).toBe(true);
+        expect(Option.isNone(result.unknown)).toBe(true);
+      }),
+    );
+
+    it.effect("gives a state to only one of two concurrent consumers", () =>
+      Effect.gen(function* () {
+        // A backend whose reads suspend, so two unguarded read-then-delete
+        // consumes would both read the entry before either removed it.
+        const entries = MutableHashMap.empty<string, string>();
+        const slowKv = KeyValueStore.makeStringOnly({
+          get: (key) =>
+            Effect.andThen(
+              Effect.yieldNow,
+              Effect.sync(() => Option.getOrUndefined(MutableHashMap.get(entries, key))),
+            ),
+          set: (key, value) => Effect.sync(() => void MutableHashMap.set(entries, key, value)),
+          remove: (key) => Effect.sync(() => void MutableHashMap.remove(entries, key)),
+          clear: Effect.sync(() => void MutableHashMap.clear(entries)),
+          size: Effect.sync(() => MutableHashMap.size(entries)),
+          keys: Effect.sync(() => Arr.fromIterable(MutableHashMap.keys(entries))),
+        });
+        const results = yield* Effect.gen(function* () {
           const store = yield* OAuthStateStore;
           yield* store.create(state);
           return yield* Effect.all(
@@ -284,10 +295,10 @@ describe("KeyValueStores", () => {
               Layer.provide(Layer.succeed(KeyValueStore.KeyValueStore)(slowKv)),
             ),
           ),
-        ),
-      );
-      expect(Arr.getSomes(results)).toEqual([state]);
-    });
+        );
+        expect(Arr.getSomes(results)).toEqual([state]);
+      }),
+    );
   });
 
   describe("KeyValueStoreTake", () => {
@@ -301,37 +312,39 @@ describe("KeyValueStores", () => {
 
     /** Consume one state from two stores built apart over one backend. */
     const raceTwoInstances = (backend: Layer.Layer<KeyValueStore.KeyValueStore>) =>
-      Effect.runPromise(
-        Effect.gen(function* () {
-          const first = yield* Layer.build(OAuthStateStoreKV.pipe(Layer.provide(backend)));
-          const second = yield* Layer.build(OAuthStateStoreKV.pipe(Layer.provide(backend)));
-          const a = Context.get(first, OAuthStateStore);
-          const b = Context.get(second, OAuthStateStore);
-          yield* a.create(state);
-          return yield* Effect.all([a.consume("state-1"), b.consume("state-1")], {
-            concurrency: "unbounded",
-          });
-        }).pipe(Effect.scoped),
-      );
+      Effect.gen(function* () {
+        const first = yield* Layer.build(OAuthStateStoreKV.pipe(Layer.provide(backend)));
+        const second = yield* Layer.build(OAuthStateStoreKV.pipe(Layer.provide(backend)));
+        const a = Context.get(first, OAuthStateStore);
+        const b = Context.get(second, OAuthStateStore);
+        yield* a.create(state);
+        return yield* Effect.all([a.consume("state-1"), b.consume("state-1")], {
+          concurrency: "unbounded",
+        });
+      }).pipe(Effect.scoped);
 
-    it("without it, two instances over one backend can both consume a state", async () => {
-      const { store } = sharedBackend();
-      const results = await raceTwoInstances(store);
-      expect(Arr.getSomes(results)).toEqual([state, state]);
-    });
+    it.effect("without it, two instances over one backend can both consume a state", () =>
+      Effect.gen(function* () {
+        const { store } = sharedBackend();
+        const results = yield* raceTwoInstances(store);
+        expect(Arr.getSomes(results)).toEqual([state, state]);
+      }),
+    );
 
-    it("with it, only one of two instances over one backend consumes a state", async () => {
-      const backend = sharedBackend();
-      const results = await raceTwoInstances(Layer.merge(backend.store, backend.take));
-      expect(Arr.getSomes(results)).toEqual([state]);
-      expect(backend.takes()).toBe(2);
-    });
+    it.effect("with it, only one of two instances over one backend consumes a state", () =>
+      Effect.gen(function* () {
+        const backend = sharedBackend();
+        const results = yield* raceTwoInstances(Layer.merge(backend.store, backend.take));
+        expect(Arr.getSomes(results)).toEqual([state]);
+        expect(backend.takes()).toBe(2);
+      }),
+    );
 
-    it("spends every single-use token through take and cleans its index", async () => {
-      const backend = sharedBackend();
-      const now = DateTime.toEpochMillis(DateTime.nowUnsafe());
-      const result = await Effect.runPromise(
-        Effect.gen(function* () {
+    it.effect("spends every single-use token through take and cleans its index", () =>
+      Effect.gen(function* () {
+        const backend = sharedBackend();
+        const now = DateTime.toEpochMillis(yield* DateTime.now);
+        const result = yield* Effect.gen(function* () {
           const links = yield* MagicLinkStore;
           const resets = yield* PasswordResetStore;
           const verifications = yield* EmailVerificationStore;
@@ -374,29 +387,31 @@ describe("KeyValueStores", () => {
           Effect.provide(
             layerKVSingleProcess.pipe(Layer.provide(Layer.merge(backend.store, backend.take))),
           ),
-        ),
-      );
-      expect(Option.getOrUndefined(result.link)?.token).toBe("ml");
-      expect(Option.getOrUndefined(result.reset)?.token).toBe("pr");
-      expect(Option.getOrUndefined(result.verification)?.token).toBe("ev");
-      expect(result.pending).toEqual(
-        Option.some({
-          token: "mf",
-          userId: "u1",
-          createdAt: DateTime.makeUnsafe(now),
-          expiresAt: DateTime.makeUnsafe(now + 60_000),
-        }),
-      );
-      expect(Option.isNone(result.again)).toBe(true);
-      expect(backend.takes()).toBe(5);
-      expect(MutableHashMap.size(backend.entries)).toBe(0);
-    });
+        );
+        expect(Option.getOrUndefined(result.link)?.token).toBe("ml");
+        expect(Option.getOrUndefined(result.reset)?.token).toBe("pr");
+        expect(Option.getOrUndefined(result.verification)?.token).toBe("ev");
+        expect(result.pending).toEqual(
+          Option.some({
+            token: "mf",
+            userId: "u1",
+            createdAt: DateTime.makeUnsafe(now),
+            expiresAt: DateTime.makeUnsafe(now + 60_000),
+          }),
+        );
+        expect(Option.isNone(result.again)).toBe(true);
+        expect(backend.takes()).toBe(5);
+        expect(MutableHashMap.size(backend.entries)).toBe(0);
+      }),
+    );
 
-    it("surfaces a failed take as its AuthError", async () => {
-      const backend = sharedBackend();
-      const failure = new Errors.AuthError({ message: "GETDEL failed" });
-      const error = await Effect.runPromise(
-        Effect.flip(OAuthStateStore.use((store) => store.consume("state-1"))).pipe(
+    it.effect("surfaces a failed take as its AuthError", () =>
+      Effect.gen(function* () {
+        const backend = sharedBackend();
+        const failure = new Errors.AuthError({ message: "GETDEL failed" });
+        const error = yield* Effect.flip(
+          OAuthStateStore.use((store) => store.consume("state-1")),
+        ).pipe(
           Effect.provide(
             OAuthStateStoreKV.pipe(
               Layer.provide(
@@ -407,62 +422,70 @@ describe("KeyValueStores", () => {
               ),
             ),
           ),
-        ),
-      );
-      expect(error).toBe(failure);
-    });
+        );
+        expect(error).toBe(failure);
+      }),
+    );
   });
 
   describe("ChallengeStoreKV", () => {
-    it("roundtrips challenge bytes", async () => {
-      const challenge: WebAuthnChallenge = {
-        challenge: new Uint8Array([1, 2, 3, 255, 0, 42]),
-        ceremony: "authentication",
-        expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 60_000 }),
-        userId: "user-1",
-      };
-      const result = await run(
-        Effect.gen(function* () {
-          const store = yield* ChallengeStore;
-          yield* store.create(challenge);
-          const loaded = yield* store.get(challenge.challenge);
-          yield* store.delete(challenge.challenge);
-          const missing = yield* store.get(challenge.challenge);
-          return { loaded, missing };
-        }),
-      );
-      expect(Array.from(Option.getOrUndefined(result.loaded)?.challenge ?? [])).toEqual([
-        1, 2, 3, 255, 0, 42,
-      ]);
-      expect(Option.getOrUndefined(result.loaded)?.userId).toBe("user-1");
-      expect(Option.getOrUndefined(result.loaded)?.expiresAt).toEqual(challenge.expiresAt);
-      expect(Option.isNone(result.missing)).toBe(true);
-    });
+    it.effect("roundtrips challenge bytes", () =>
+      Effect.gen(function* () {
+        const challenge: WebAuthnChallenge = {
+          challenge: new Uint8Array([1, 2, 3, 255, 0, 42]),
+          ceremony: "authentication",
+          expiresAt: DateTime.add(yield* DateTime.now, { milliseconds: 60_000 }),
+          userId: "user-1",
+        };
+        const result = yield* Effect.promise(() =>
+          run(
+            Effect.gen(function* () {
+              const store = yield* ChallengeStore;
+              yield* store.create(challenge);
+              const loaded = yield* store.get(challenge.challenge);
+              yield* store.delete(challenge.challenge);
+              const missing = yield* store.get(challenge.challenge);
+              return { loaded, missing };
+            }),
+          ),
+        );
+        expect(Array.from(Option.getOrUndefined(result.loaded)?.challenge ?? [])).toEqual([
+          1, 2, 3, 255, 0, 42,
+        ]);
+        expect(Option.getOrUndefined(result.loaded)?.userId).toBe("user-1");
+        expect(Option.getOrUndefined(result.loaded)?.expiresAt).toEqual(challenge.expiresAt);
+        expect(Option.isNone(result.missing)).toBe(true);
+      }),
+    );
 
-    it("stores anonymous challenges (no userId)", async () => {
-      const challenge: WebAuthnChallenge = {
-        challenge: new Uint8Array([9, 9, 9]),
-        ceremony: "authentication",
-        expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 60_000 }),
-      };
-      const loaded = await run(
-        Effect.gen(function* () {
-          const store = yield* ChallengeStore;
-          yield* store.create(challenge);
-          return yield* store.get(challenge.challenge);
-        }),
-      );
-      expect(Option.isNone(loaded)).toBe(false);
-      expect(Option.getOrUndefined(loaded)?.userId).toBeUndefined();
-      expect(Option.getOrUndefined(loaded)?.ceremony).toBe("authentication");
-    });
+    it.effect("stores anonymous challenges (no userId)", () =>
+      Effect.gen(function* () {
+        const challenge: WebAuthnChallenge = {
+          challenge: new Uint8Array([9, 9, 9]),
+          ceremony: "authentication",
+          expiresAt: DateTime.add(yield* DateTime.now, { milliseconds: 60_000 }),
+        };
+        const loaded = yield* Effect.promise(() =>
+          run(
+            Effect.gen(function* () {
+              const store = yield* ChallengeStore;
+              yield* store.create(challenge);
+              return yield* store.get(challenge.challenge);
+            }),
+          ),
+        );
+        expect(Option.isNone(loaded)).toBe(false);
+        expect(Option.getOrUndefined(loaded)?.userId).toBeUndefined();
+        expect(Option.getOrUndefined(loaded)?.ceremony).toBe("authentication");
+      }),
+    );
 
-    it("reads an entry with no known ceremony as missing", async () => {
-      // An entry written before ceremonies were recorded, and one with a
-      // ceremony the core does not know: neither ceremony may redeem them.
-      const expiresAt = DateTime.toEpochMillis(DateTime.nowUnsafe()) + 60_000;
-      const loaded = await Effect.runPromise(
-        Effect.gen(function* () {
+    it.effect("reads an entry with no known ceremony as missing", () =>
+      Effect.gen(function* () {
+        // An entry written before ceremonies were recorded, and one with a
+        // ceremony the core does not know: neither ceremony may redeem them.
+        const expiresAt = DateTime.toEpochMillis(yield* DateTime.now) + 60_000;
+        const loaded = yield* Effect.gen(function* () {
           const kv = yield* KeyValueStore.KeyValueStore;
           const store = yield* ChallengeStore;
           yield* kv.set(
@@ -479,155 +502,187 @@ describe("KeyValueStores", () => {
           ];
         }).pipe(
           Effect.provide(Layer.provideMerge(layerKVSingleProcess, KeyValueStore.layerMemory)),
-        ),
-      );
-      expect(loaded.map(Option.isNone)).toEqual([true, true]);
-    });
+        );
+        expect(loaded.map(Option.isNone)).toEqual([true, true]);
+      }),
+    );
   });
 
   describe("RateLimitStoreKV", () => {
-    it("roundtrips get/set/delete", async () => {
-      const entry: RateLimitEntry = {
-        key: "login:1.2.3.4",
-        count: 3,
-        resetAt: DateTime.toEpochMillis(DateTime.nowUnsafe()) + 60_000,
-        blockedUntil: DateTime.toEpochMillis(DateTime.nowUnsafe()) + 120_000,
-      };
-      const result = await run(
-        Effect.gen(function* () {
-          const store = yield* RateLimitStore;
-          const before = yield* store.get("login:1.2.3.4");
-          yield* store.set("login:1.2.3.4", entry, 60);
-          const after = yield* store.get("login:1.2.3.4");
-          yield* store.delete("login:1.2.3.4");
-          const deleted = yield* store.get("login:1.2.3.4");
-          return { before, after, deleted };
-        }),
-      );
-      expect(Option.isNone(result.before)).toBe(true);
-      expect(result.after).toEqual(Option.some(entry));
-      expect(Option.isNone(result.deleted)).toBe(true);
-    });
+    it.effect("roundtrips get/set/delete", () =>
+      Effect.gen(function* () {
+        const entry: RateLimitEntry = {
+          key: "login:1.2.3.4",
+          count: 3,
+          resetAt: DateTime.toEpochMillis(yield* DateTime.now) + 60_000,
+          blockedUntil: DateTime.toEpochMillis(yield* DateTime.now) + 120_000,
+        };
+        const result = yield* Effect.promise(() =>
+          run(
+            Effect.gen(function* () {
+              const store = yield* RateLimitStore;
+              const before = yield* store.get("login:1.2.3.4");
+              yield* store.set("login:1.2.3.4", entry, 60);
+              const after = yield* store.get("login:1.2.3.4");
+              yield* store.delete("login:1.2.3.4");
+              const deleted = yield* store.get("login:1.2.3.4");
+              return { before, after, deleted };
+            }),
+          ),
+        );
+        expect(Option.isNone(result.before)).toBe(true);
+        expect(result.after).toEqual(Option.some(entry));
+        expect(Option.isNone(result.deleted)).toBe(true);
+      }),
+    );
 
-    it("increments within a window and restarts an expired window", async () => {
-      const result = await run(
-        Effect.gen(function* () {
-          const store = yield* RateLimitStore;
-          const first = yield* store.increment("otp:me@example.com", 60);
-          const second = yield* store.increment("otp:me@example.com", 60);
-          const third = yield* store.increment("otp:me@example.com", 60);
-          // Force an expired window, next increment starts over at 1.
-          yield* store.set(
-            "otp:me@example.com",
-            { key: "otp:me@example.com", count: 99, resetAt: (yield* Clock.currentTimeMillis) - 1 },
-            60,
-          );
-          const restarted = yield* store.increment("otp:me@example.com", 60);
-          return { first, second, third, restarted };
-        }),
-      );
-      expect(result.first).toBe(1);
-      expect(result.second).toBe(2);
-      expect(result.third).toBe(3);
-      expect(result.restarted).toBe(1);
-    });
+    it.effect("increments within a window and restarts an expired window", () =>
+      Effect.gen(function* () {
+        const result = yield* Effect.promise(() =>
+          run(
+            Effect.gen(function* () {
+              const store = yield* RateLimitStore;
+              const first = yield* store.increment("otp:me@example.com", 60);
+              const second = yield* store.increment("otp:me@example.com", 60);
+              const third = yield* store.increment("otp:me@example.com", 60);
+              // Force an expired window, next increment starts over at 1.
+              yield* store.set(
+                "otp:me@example.com",
+                {
+                  key: "otp:me@example.com",
+                  count: 99,
+                  resetAt: (yield* Clock.currentTimeMillis) - 1,
+                },
+                60,
+              );
+              const restarted = yield* store.increment("otp:me@example.com", 60);
+              return { first, second, third, restarted };
+            }),
+          ),
+        );
+        expect(result.first).toBe(1);
+        expect(result.second).toBe(2);
+        expect(result.third).toBe(3);
+        expect(result.restarted).toBe(1);
+      }),
+    );
   });
 
   describe("EmailVerificationStoreKV", () => {
-    it("roundtrips create/get/delete", async () => {
-      const record = verification("tok-1", "user-1");
-      const result = await run(
-        Effect.gen(function* () {
-          const store = yield* EmailVerificationStore;
-          yield* store.create(record);
-          const loaded = yield* store.get("tok-1");
-          yield* store.delete("tok-1");
-          const deleted = yield* store.get("tok-1");
-          return { loaded, deleted };
-        }),
-      );
-      expect(result.loaded).toEqual(Option.some(record));
-      expect(Option.isNone(result.deleted)).toBe(true);
-    });
+    it.effect("roundtrips create/get/delete", () =>
+      Effect.gen(function* () {
+        const record = verification("tok-1", "user-1");
+        const result = yield* Effect.promise(() =>
+          run(
+            Effect.gen(function* () {
+              const store = yield* EmailVerificationStore;
+              yield* store.create(record);
+              const loaded = yield* store.get("tok-1");
+              yield* store.delete("tok-1");
+              const deleted = yield* store.get("tok-1");
+              return { loaded, deleted };
+            }),
+          ),
+        );
+        expect(result.loaded).toEqual(Option.some(record));
+        expect(Option.isNone(result.deleted)).toBe(true);
+      }),
+    );
 
-    it("deleteByUserId removes only that user's tokens", async () => {
-      const result = await run(
-        Effect.gen(function* () {
-          const store = yield* EmailVerificationStore;
-          yield* store.create(verification("tok-a", "user-1"));
-          yield* store.create(verification("tok-b", "user-1"));
-          yield* store.create(verification("tok-c", "user-2"));
-          yield* store.deleteByUserId("user-1");
-          const a = yield* store.get("tok-a");
-          const b = yield* store.get("tok-b");
-          const c = yield* store.get("tok-c");
-          return { a, b, c };
-        }),
-      );
-      expect(Option.isNone(result.a)).toBe(true);
-      expect(Option.isNone(result.b)).toBe(true);
-      expect(Option.getOrUndefined(result.c)?.userId).toBe("user-2");
-    });
+    it.effect("deleteByUserId removes only that user's tokens", () =>
+      Effect.gen(function* () {
+        const result = yield* Effect.promise(() =>
+          run(
+            Effect.gen(function* () {
+              const store = yield* EmailVerificationStore;
+              yield* store.create(verification("tok-a", "user-1"));
+              yield* store.create(verification("tok-b", "user-1"));
+              yield* store.create(verification("tok-c", "user-2"));
+              yield* store.deleteByUserId("user-1");
+              const a = yield* store.get("tok-a");
+              const b = yield* store.get("tok-b");
+              const c = yield* store.get("tok-c");
+              return { a, b, c };
+            }),
+          ),
+        );
+        expect(Option.isNone(result.a)).toBe(true);
+        expect(Option.isNone(result.b)).toBe(true);
+        expect(Option.getOrUndefined(result.c)?.userId).toBe("user-2");
+      }),
+    );
   });
 
   describe("PasswordResetStoreKV", () => {
-    it("roundtrips and deletes by user id", async () => {
-      const result = await run(
-        Effect.gen(function* () {
-          const store = yield* PasswordResetStore;
-          yield* store.create(reset("pr-1", "user-1"));
-          yield* store.create(reset("pr-2", "user-1"));
-          yield* store.create(reset("pr-3", "user-2"));
-          const loaded = yield* store.get("pr-1");
-          yield* store.delete("pr-1");
-          const afterDelete = yield* store.get("pr-1");
-          yield* store.deleteByUserId("user-1");
-          const two = yield* store.get("pr-2");
-          const three = yield* store.get("pr-3");
-          return { loaded, afterDelete, two, three };
-        }),
-      );
-      expect(Option.getOrUndefined(result.loaded)?.token).toBe("pr-1");
-      expect(Option.isNone(result.afterDelete)).toBe(true);
-      expect(Option.isNone(result.two)).toBe(true);
-      expect(Option.getOrUndefined(result.three)?.userId).toBe("user-2");
-    });
+    it.effect("roundtrips and deletes by user id", () =>
+      Effect.gen(function* () {
+        const result = yield* Effect.promise(() =>
+          run(
+            Effect.gen(function* () {
+              const store = yield* PasswordResetStore;
+              yield* store.create(reset("pr-1", "user-1"));
+              yield* store.create(reset("pr-2", "user-1"));
+              yield* store.create(reset("pr-3", "user-2"));
+              const loaded = yield* store.get("pr-1");
+              yield* store.delete("pr-1");
+              const afterDelete = yield* store.get("pr-1");
+              yield* store.deleteByUserId("user-1");
+              const two = yield* store.get("pr-2");
+              const three = yield* store.get("pr-3");
+              return { loaded, afterDelete, two, three };
+            }),
+          ),
+        );
+        expect(Option.getOrUndefined(result.loaded)?.token).toBe("pr-1");
+        expect(Option.isNone(result.afterDelete)).toBe(true);
+        expect(Option.isNone(result.two)).toBe(true);
+        expect(Option.getOrUndefined(result.three)?.userId).toBe("user-2");
+      }),
+    );
   });
 
   describe("MagicLinkStoreKV", () => {
-    it("roundtrips and deletes by email", async () => {
-      const result = await run(
-        Effect.gen(function* () {
-          const store = yield* MagicLinkStore;
-          yield* store.create(link("ml-1", "a@example.com"));
-          yield* store.create(link("ml-2", "a@example.com"));
-          yield* store.create(link("ml-3", "b@example.com"));
-          const loaded = yield* store.get("ml-1");
-          yield* store.delete("ml-1");
-          const afterDelete = yield* store.get("ml-1");
-          yield* store.deleteByEmail("a@example.com");
-          const two = yield* store.get("ml-2");
-          const three = yield* store.get("ml-3");
-          return { loaded, afterDelete, two, three };
-        }),
-      );
-      expect(Option.getOrUndefined(result.loaded)?.email).toBe("a@example.com");
-      expect(Option.isNone(result.afterDelete)).toBe(true);
-      expect(Option.isNone(result.two)).toBe(true);
-      expect(Option.getOrUndefined(result.three)?.email).toBe("b@example.com");
-    });
+    it.effect("roundtrips and deletes by email", () =>
+      Effect.gen(function* () {
+        const result = yield* Effect.promise(() =>
+          run(
+            Effect.gen(function* () {
+              const store = yield* MagicLinkStore;
+              yield* store.create(link("ml-1", "a@example.com"));
+              yield* store.create(link("ml-2", "a@example.com"));
+              yield* store.create(link("ml-3", "b@example.com"));
+              const loaded = yield* store.get("ml-1");
+              yield* store.delete("ml-1");
+              const afterDelete = yield* store.get("ml-1");
+              yield* store.deleteByEmail("a@example.com");
+              const two = yield* store.get("ml-2");
+              const three = yield* store.get("ml-3");
+              return { loaded, afterDelete, two, three };
+            }),
+          ),
+        );
+        expect(Option.getOrUndefined(result.loaded)?.email).toBe("a@example.com");
+        expect(Option.isNone(result.afterDelete)).toBe(true);
+        expect(Option.isNone(result.two)).toBe(true);
+        expect(Option.getOrUndefined(result.three)?.email).toBe("b@example.com");
+      }),
+    );
 
-    it("getByEmail returns the newest token for the address", async () => {
-      const latest = await run(
-        Effect.gen(function* () {
-          const store = yield* MagicLinkStore;
-          yield* store.create(link("ml-old", "a@example.com"));
-          yield* store.create(link("ml-new", "a@example.com"));
-          return yield* store.getByEmail("a@example.com");
-        }),
-      );
-      expect(Option.getOrUndefined(latest)?.token).toBe("ml-new");
-    });
+    it.effect("getByEmail returns the newest token for the address", () =>
+      Effect.gen(function* () {
+        const latest = yield* Effect.promise(() =>
+          run(
+            Effect.gen(function* () {
+              const store = yield* MagicLinkStore;
+              yield* store.create(link("ml-old", "a@example.com"));
+              yield* store.create(link("ml-new", "a@example.com"));
+              return yield* store.getByEmail("a@example.com");
+            }),
+          ),
+        );
+        expect(Option.getOrUndefined(latest)?.token).toBe("ml-new");
+      }),
+    );
   });
 
   describe("EmailOtpStoreKV", () => {
@@ -640,75 +695,83 @@ describe("KeyValueStores", () => {
       expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 300_000 }),
     };
 
-    it("upserts per email+purpose and increments attempts", async () => {
-      const result = await run(
-        Effect.gen(function* () {
-          const store = yield* EmailOtpStore;
-          yield* store.upsert(record);
-          // Same email, different purpose is a separate record.
-          yield* store.upsert({ ...record, purpose: "forget-password", otpHash: "other" });
-          const loaded = yield* store.get("otp@example.com", "sign-in");
-          const attempts1 = yield* store.incrementAttempts("otp@example.com", "sign-in");
-          const attempts2 = yield* store.incrementAttempts("otp@example.com", "sign-in");
-          // Replaced by upsert (attempts reset).
-          yield* store.upsert({ ...record, otpHash: "new-hash" });
-          const replaced = yield* store.get("otp@example.com", "sign-in");
-          const other = yield* store.get("otp@example.com", "forget-password");
-          yield* store.delete("otp@example.com", "sign-in");
-          const deleted = yield* store.get("otp@example.com", "sign-in");
-          const missingIncrement = yield* store.incrementAttempts("otp@example.com", "sign-in");
-          return { loaded, attempts1, attempts2, replaced, other, deleted, missingIncrement };
-        }),
-      );
-      expect(Option.getOrUndefined(result.loaded)?.otpHash).toBe("hash");
-      expect(result.attempts1).toEqual(Option.some(1));
-      expect(result.attempts2).toEqual(Option.some(2));
-      expect(Option.getOrUndefined(result.replaced)?.otpHash).toBe("new-hash");
-      expect(Option.getOrUndefined(result.replaced)?.attempts).toBe(0);
-      expect(Option.getOrUndefined(result.other)?.otpHash).toBe("other");
-      expect(Option.isNone(result.deleted)).toBe(true);
-      // A pair with no code counts nothing.
-      expect(Option.isNone(result.missingIncrement)).toBe(true);
-    });
+    it.effect("upserts per email+purpose and increments attempts", () =>
+      Effect.gen(function* () {
+        const result = yield* Effect.promise(() =>
+          run(
+            Effect.gen(function* () {
+              const store = yield* EmailOtpStore;
+              yield* store.upsert(record);
+              // Same email, different purpose is a separate record.
+              yield* store.upsert({ ...record, purpose: "forget-password", otpHash: "other" });
+              const loaded = yield* store.get("otp@example.com", "sign-in");
+              const attempts1 = yield* store.incrementAttempts("otp@example.com", "sign-in");
+              const attempts2 = yield* store.incrementAttempts("otp@example.com", "sign-in");
+              // Replaced by upsert (attempts reset).
+              yield* store.upsert({ ...record, otpHash: "new-hash" });
+              const replaced = yield* store.get("otp@example.com", "sign-in");
+              const other = yield* store.get("otp@example.com", "forget-password");
+              yield* store.delete("otp@example.com", "sign-in");
+              const deleted = yield* store.get("otp@example.com", "sign-in");
+              const missingIncrement = yield* store.incrementAttempts("otp@example.com", "sign-in");
+              return { loaded, attempts1, attempts2, replaced, other, deleted, missingIncrement };
+            }),
+          ),
+        );
+        expect(Option.getOrUndefined(result.loaded)?.otpHash).toBe("hash");
+        expect(result.attempts1).toEqual(Option.some(1));
+        expect(result.attempts2).toEqual(Option.some(2));
+        expect(Option.getOrUndefined(result.replaced)?.otpHash).toBe("new-hash");
+        expect(Option.getOrUndefined(result.replaced)?.attempts).toBe(0);
+        expect(Option.getOrUndefined(result.other)?.otpHash).toBe("other");
+        expect(Option.isNone(result.deleted)).toBe(true);
+        // A pair with no code counts nothing.
+        expect(Option.isNone(result.missingIncrement)).toBe(true);
+      }),
+    );
   });
 
   describe("PendingMultiFactorStoreKV", () => {
-    it("roundtrips create/get/delete", async () => {
-      const pending: PendingMultiFactor = {
-        token: "2fa-1",
-        userId: "user-1",
-        createdAt: DateTime.nowUnsafe(),
-        expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 300_000 }),
-      };
-      const result = await run(
-        Effect.gen(function* () {
-          const store = yield* PendingMultiFactorStore;
-          yield* store.create(pending);
-          const loaded = yield* store.get("2fa-1");
-          yield* store.delete("2fa-1");
-          const deleted = yield* store.get("2fa-1");
-          return { loaded, deleted };
-        }),
-      );
-      expect(result.loaded).toEqual(Option.some(pending));
-      expect(Option.isNone(result.deleted)).toBe(true);
-    });
+    it.effect("roundtrips create/get/delete", () =>
+      Effect.gen(function* () {
+        const pending: PendingMultiFactor = {
+          token: "2fa-1",
+          userId: "user-1",
+          createdAt: yield* DateTime.now,
+          expiresAt: DateTime.add(yield* DateTime.now, { milliseconds: 300_000 }),
+        };
+        const result = yield* Effect.promise(() =>
+          run(
+            Effect.gen(function* () {
+              const store = yield* PendingMultiFactorStore;
+              yield* store.create(pending);
+              const loaded = yield* store.get("2fa-1");
+              yield* store.delete("2fa-1");
+              const deleted = yield* store.get("2fa-1");
+              return { loaded, deleted };
+            }),
+          ),
+        );
+        expect(result.loaded).toEqual(Option.some(pending));
+        expect(Option.isNone(result.deleted)).toBe(true);
+      }),
+    );
   });
 
   describe("integration: EmailVerificationService over EmailVerificationStoreKV", () => {
-    it("creates, resends and verifies tokens end-to-end", async () => {
-      const sent: Array<{ to: string; token: string }> = [];
+    it.effect("creates, resends and verifies tokens end-to-end", () =>
+      Effect.gen(function* () {
+        const sent: Array<{ to: string; token: string }> = [];
 
-      const layer = Layer.mergeAll(
-        EmailVerificationStoreKV.pipe(Layer.provide(KeyValueStore.layerMemory)),
-        RateLimitStoreKV.pipe(Layer.provide(KeyValueStore.layerMemory)),
-        Hooks.Default,
-        PlatformCrypto.layer,
-      );
-      // The flipped verifications leave failure types in the error channel;
-      // any unexpected failure should crash the test, so treat them as defects.
-      const outcome = await Effect.runPromise(
-        Effect.gen(function* () {
+        const layer = Layer.mergeAll(
+          EmailVerificationStoreKV.pipe(Layer.provide(KeyValueStore.layerMemory)),
+          RateLimitStoreKV.pipe(Layer.provide(KeyValueStore.layerMemory)),
+          Hooks.Default,
+          PlatformCrypto.layer,
+        );
+        // The flipped verifications leave failure types in the error channel;
+        // any unexpected failure should crash the test, so treat them as defects.
+        const outcome = yield* Effect.gen(function* () {
           const service = yield* EmailVerification.make({
             sendEmail: (to, token) => Effect.sync(() => void sent.push({ to, token })),
             resendCooldown: 0,
@@ -721,30 +784,30 @@ describe("KeyValueStores", () => {
           // One-time use: verifying again fails.
           const reused = yield* Effect.flip(service.verifyToken(second.token));
           return { staleResult, result, reused };
-        }).pipe(Effect.provide(layer), Effect.orDie),
-      );
+        }).pipe(Effect.provide(layer), Effect.orDie);
 
-      expect(sent).toHaveLength(2);
-      expect(outcome.staleResult._tag).toBe("EmailVerificationError");
-      expect(outcome.result).toEqual({
-        userId: "user-1",
-        email: "user-1@example.com",
-        verified: true,
-      });
-      expect(outcome.reused._tag).toBe("EmailVerificationError");
-    });
+        expect(sent).toHaveLength(2);
+        expect(outcome.staleResult._tag).toBe("EmailVerificationError");
+        expect(outcome.result).toEqual({
+          userId: "user-1",
+          email: "user-1@example.com",
+          verified: true,
+        });
+        expect(outcome.reused._tag).toBe("EmailVerificationError");
+      }),
+    );
 
-    it("holds a resend back for the default 60 s from the newest token, then sends", async () => {
-      const sent: Array<string> = [];
-      const layer = Layer.mergeAll(
-        EmailVerificationStoreKV.pipe(Layer.provide(KeyValueStore.layerMemory)),
-        RateLimitStoreKV.pipe(Layer.provide(KeyValueStore.layerMemory)),
-        Hooks.Default,
-        PlatformCrypto.layer,
-        TestClock.layer(),
-      );
-      const outcome = await Effect.runPromise(
-        Effect.gen(function* () {
+    it.effect("holds a resend back for the default 60 s from the newest token, then sends", () =>
+      Effect.gen(function* () {
+        const sent: Array<string> = [];
+        const layer = Layer.mergeAll(
+          EmailVerificationStoreKV.pipe(Layer.provide(KeyValueStore.layerMemory)),
+          RateLimitStoreKV.pipe(Layer.provide(KeyValueStore.layerMemory)),
+          Hooks.Default,
+          PlatformCrypto.layer,
+          TestClock.layer(),
+        );
+        const outcome = yield* Effect.gen(function* () {
           const store = yield* EmailVerification.EmailVerificationStore;
           const service = yield* EmailVerification.make({
             sendEmail: (_to, token) => Effect.sync(() => void sent.push(token)),
@@ -768,17 +831,17 @@ describe("KeyValueStores", () => {
           yield* TestClock.adjust("1 second");
           const later = yield* service.resendVerification("user-1", "user-1@example.com");
           return { latest, early, stillValid, later, none: yield* store.getLatestByUserId("x") };
-        }).pipe(Effect.provide(layer), Effect.orDie),
-      );
+        }).pipe(Effect.provide(layer), Effect.orDie);
 
-      expect(Option.getOrUndefined(outcome.latest)?.createdAt).toEqual(
-        DateTime.makeUnsafe(1_000_000),
-      );
-      expect(outcome.early._tag).toBe("ResendTooSoonError");
-      expect(outcome.stillValid.userId).toBe("user-1");
-      expect(sent).toEqual([expect.any(String), outcome.later.token]);
-      expect(Option.isNone(outcome.none)).toBe(true);
-    });
+        expect(Option.getOrUndefined(outcome.latest)?.createdAt).toEqual(
+          DateTime.makeUnsafe(1_000_000),
+        );
+        expect(outcome.early._tag).toBe("ResendTooSoonError");
+        expect(outcome.stillValid.userId).toBe("user-1");
+        expect(sent).toEqual([expect.any(String), outcome.later.token]);
+        expect(Option.isNone(outcome.none)).toBe(true);
+      }),
+    );
   });
 
   describe("purgeExpiredKV", () => {
@@ -797,265 +860,281 @@ describe("KeyValueStores", () => {
       googleOneTapNonces: 0,
     };
 
-    it("deletes expired magic links and OTPs and keeps live ones", async () => {
-      const result = await runPurge(
-        Effect.gen(function* () {
-          yield* TestClock.setTime(now);
-          const links = yield* MagicLinkStore;
-          const otps = yield* EmailOtpStore;
-          yield* links.create(magicLink("old", "a@example.com", now - 1));
-          yield* links.create(magicLink("new", "a@example.com", now + 60_000));
-          yield* links.create(magicLink("gone", "b@example.com", now - 60_000));
-          yield* otps.upsert(otp("a@example.com", "sign-in", now - 1));
-          yield* otps.upsert(otp("a@example.com", "forget-password", now + 60_000));
-          yield* otps.upsert(otp("c@example.com", "email-verification", now - 60_000));
-          const purged = yield* purgeExpiredKV;
-          return {
-            purged,
-            old: yield* links.get("old"),
-            fresh: yield* links.get("new"),
-            gone: yield* links.get("gone"),
-            byEmailA: yield* links.getByEmail("a@example.com"),
-            byEmailB: yield* links.getByEmail("b@example.com"),
-            signIn: yield* otps.get("a@example.com", "sign-in"),
-            reset: yield* otps.get("a@example.com", "forget-password"),
-            verify: yield* otps.get("c@example.com", "email-verification"),
-            remaining: yield* (yield* KeyValueStoreKeys).list(""),
-          };
-        }),
-      );
-      expect(result.purged).toEqual({ ...nothingPurged, magicLinks: 2, emailOtps: 2 });
-      expect(Option.isNone(result.old)).toBe(true);
-      expect(Option.isNone(result.gone)).toBe(true);
-      expect(Option.getOrUndefined(result.fresh)?.token).toBe("new");
-      // The purged token left its address's index; the empty index went.
-      expect(Option.getOrUndefined(result.byEmailA)?.token).toBe("new");
-      expect(Option.isNone(result.byEmailB)).toBe(true);
-      expect(Option.isNone(result.signIn)).toBe(true);
-      expect(Option.isNone(result.verify)).toBe(true);
-      expect(Option.getOrUndefined(result.reset)?.expiresAt).toEqual(
-        DateTime.makeUnsafe(now + 60_000),
-      );
-      expect(Arr.sort(result.remaining, Order.String)).toEqual([
-        "email-otp:forget-password:a@example.com",
-        "magic-link:email:a@example.com",
-        "magic-link:token:new",
-      ]);
-    });
+    it.effect("deletes expired magic links and OTPs and keeps live ones", () =>
+      Effect.gen(function* () {
+        const result = yield* runPurge(
+          Effect.gen(function* () {
+            yield* TestClock.setTime(now);
+            const links = yield* MagicLinkStore;
+            const otps = yield* EmailOtpStore;
+            yield* links.create(magicLink("old", "a@example.com", now - 1));
+            yield* links.create(magicLink("new", "a@example.com", now + 60_000));
+            yield* links.create(magicLink("gone", "b@example.com", now - 60_000));
+            yield* otps.upsert(otp("a@example.com", "sign-in", now - 1));
+            yield* otps.upsert(otp("a@example.com", "forget-password", now + 60_000));
+            yield* otps.upsert(otp("c@example.com", "email-verification", now - 60_000));
+            const purged = yield* purgeExpiredKV;
+            return {
+              purged,
+              old: yield* links.get("old"),
+              fresh: yield* links.get("new"),
+              gone: yield* links.get("gone"),
+              byEmailA: yield* links.getByEmail("a@example.com"),
+              byEmailB: yield* links.getByEmail("b@example.com"),
+              signIn: yield* otps.get("a@example.com", "sign-in"),
+              reset: yield* otps.get("a@example.com", "forget-password"),
+              verify: yield* otps.get("c@example.com", "email-verification"),
+              remaining: yield* (yield* KeyValueStoreKeys).list(""),
+            };
+          }),
+        );
+        expect(result.purged).toEqual({ ...nothingPurged, magicLinks: 2, emailOtps: 2 });
+        expect(Option.isNone(result.old)).toBe(true);
+        expect(Option.isNone(result.gone)).toBe(true);
+        expect(Option.getOrUndefined(result.fresh)?.token).toBe("new");
+        // The purged token left its address's index; the empty index went.
+        expect(Option.getOrUndefined(result.byEmailA)?.token).toBe("new");
+        expect(Option.isNone(result.byEmailB)).toBe(true);
+        expect(Option.isNone(result.signIn)).toBe(true);
+        expect(Option.isNone(result.verify)).toBe(true);
+        expect(Option.getOrUndefined(result.reset)?.expiresAt).toEqual(
+          DateTime.makeUnsafe(now + 60_000),
+        );
+        expect(Arr.sort(result.remaining, Order.String)).toEqual([
+          "email-otp:forget-password:a@example.com",
+          "magic-link:email:a@example.com",
+          "magic-link:token:new",
+        ]);
+      }),
+    );
 
-    it("deletes rate-limit entries whose window and block have both passed", async () => {
-      const result = await runPurge(
-        Effect.gen(function* () {
-          yield* TestClock.setTime(now);
-          const limits = yield* RateLimitStore;
-          yield* limits.set("window-over", limit("window-over", now - 1), 0);
-          // `RateLimiter` opens a fresh window once `now >= resetAt` and lifts a
-          // block once `now >= blockedUntil`, so both edges are spent at `now`.
-          yield* limits.set("edges-now", limit("edges-now", now, now), 0);
-          yield* limits.set("block-over", limit("block-over", now - 60_000, now - 1), 0);
-          yield* limits.set("in-window", limit("in-window", now + 1), 0);
-          yield* limits.set("still-blocked", limit("still-blocked", now - 60_000, now + 1), 0);
-          const purged = yield* purgeExpiredKV;
-          const again = yield* purgeExpiredKV;
-          return {
-            purged,
-            again,
-            inWindow: yield* limits.get("in-window"),
-            stillBlocked: yield* limits.get("still-blocked"),
-            remaining: yield* (yield* KeyValueStoreKeys).list(""),
-            // A purged key counts as one never seen: the next hit opens a window.
-            restarted: yield* limits.increment("window-over", 60),
-          };
-        }),
-      );
-      expect(result.purged).toEqual({ ...nothingPurged, rateLimits: 3 });
-      expect(result.again).toEqual({ ...nothingPurged });
-      expect(result.inWindow).toEqual(Option.some(limit("in-window", now + 1)));
-      expect(result.stillBlocked).toEqual(
-        Option.some(limit("still-blocked", now - 60_000, now + 1)),
-      );
-      expect(Arr.sort(result.remaining, Order.String)).toEqual([
-        "rate-limit:in-window",
-        "rate-limit:still-blocked",
-      ]);
-      expect(result.restarted).toBe(1);
-    });
+    it.effect("deletes rate-limit entries whose window and block have both passed", () =>
+      Effect.gen(function* () {
+        const result = yield* runPurge(
+          Effect.gen(function* () {
+            yield* TestClock.setTime(now);
+            const limits = yield* RateLimitStore;
+            yield* limits.set("window-over", limit("window-over", now - 1), 0);
+            // `RateLimiter` opens a fresh window once `now >= resetAt` and lifts a
+            // block once `now >= blockedUntil`, so both edges are spent at `now`.
+            yield* limits.set("edges-now", limit("edges-now", now, now), 0);
+            yield* limits.set("block-over", limit("block-over", now - 60_000, now - 1), 0);
+            yield* limits.set("in-window", limit("in-window", now + 1), 0);
+            yield* limits.set("still-blocked", limit("still-blocked", now - 60_000, now + 1), 0);
+            const purged = yield* purgeExpiredKV;
+            const again = yield* purgeExpiredKV;
+            return {
+              purged,
+              again,
+              inWindow: yield* limits.get("in-window"),
+              stillBlocked: yield* limits.get("still-blocked"),
+              remaining: yield* (yield* KeyValueStoreKeys).list(""),
+              // A purged key counts as one never seen: the next hit opens a window.
+              restarted: yield* limits.increment("window-over", 60),
+            };
+          }),
+        );
+        expect(result.purged).toEqual({ ...nothingPurged, rateLimits: 3 });
+        expect(result.again).toEqual({ ...nothingPurged });
+        expect(result.inWindow).toEqual(Option.some(limit("in-window", now + 1)));
+        expect(result.stillBlocked).toEqual(
+          Option.some(limit("still-blocked", now - 60_000, now + 1)),
+        );
+        expect(Arr.sort(result.remaining, Order.String)).toEqual([
+          "rate-limit:in-window",
+          "rate-limit:still-blocked",
+        ]);
+        expect(result.restarted).toBe(1);
+      }),
+    );
 
-    it("keeps a record that expires exactly now, which the services still accept", async () => {
-      const result = await runPurge(
-        Effect.gen(function* () {
-          yield* TestClock.setTime(now);
-          yield* (yield* MagicLinkStore).create(magicLink("edge", "a@example.com", now));
-          yield* (yield* EmailOtpStore).upsert(otp("a@example.com", "sign-in", now));
-          return yield* purgeExpiredKV;
-        }),
-      );
-      expect(result).toEqual({ ...nothingPurged });
-    });
+    it.effect("keeps a record that expires exactly now, which the services still accept", () =>
+      Effect.gen(function* () {
+        const result = yield* runPurge(
+          Effect.gen(function* () {
+            yield* TestClock.setTime(now);
+            yield* (yield* MagicLinkStore).create(magicLink("edge", "a@example.com", now));
+            yield* (yield* EmailOtpStore).upsert(otp("a@example.com", "sign-in", now));
+            return yield* purgeExpiredKV;
+          }),
+        );
+        expect(result).toEqual({ ...nothingPurged });
+      }),
+    );
 
-    it("leaves keys outside the stores' prefixes alone", async () => {
-      const result = await runPurge(
-        Effect.gen(function* () {
-          yield* TestClock.setTime(now);
-          const kv = yield* KeyValueStore.KeyValueStore;
-          yield* kv.set("app:session", '{"expiresAt":0}');
-          const purged = yield* purgeExpiredKV;
-          return { purged, kept: yield* kv.get("app:session") };
-        }),
-      );
-      expect(result.purged).toEqual(nothingPurged);
-      expect(result.kept).toBeDefined();
-    });
+    it.effect("leaves keys outside the stores' prefixes alone", () =>
+      Effect.gen(function* () {
+        const result = yield* runPurge(
+          Effect.gen(function* () {
+            yield* TestClock.setTime(now);
+            const kv = yield* KeyValueStore.KeyValueStore;
+            yield* kv.set("app:session", '{"expiresAt":0}');
+            const purged = yield* purgeExpiredKV;
+            return { purged, kept: yield* kv.get("app:session") };
+          }),
+        );
+        expect(result.purged).toEqual(nothingPurged);
+        expect(result.kept).toBeDefined();
+      }),
+    );
 
-    it("deletes every store's expired records, their indexes with them, and keeps live ones", async () => {
-      const result = await Effect.runPromise(
+    it.effect(
+      "deletes every store's expired records, their indexes with them, and keeps live ones",
+      () =>
         Effect.gen(function* () {
-          yield* TestClock.setTime(now);
-          const states = yield* OAuthStateStore;
-          const challenges = yield* ChallengeStore;
-          const pending = yield* PendingMultiFactorStore;
-          const verifications = yield* EmailVerificationStore;
-          const resets = yield* PasswordResetStore;
-          const nonces = yield* GoogleOneTapNonceStore;
-          yield* Effect.forEach(
-            [
-              ["stale", now - 1],
-              ["live", now + 60_000],
-            ] as const,
-            ([id, expiresAt]) =>
-              Effect.gen(function* () {
-                yield* states.create({
-                  state: `state-${id}`,
-                  provider: "p",
-                  createdAt: DateTime.makeUnsafe(0),
-                  expiresAt: DateTime.makeUnsafe(expiresAt),
-                });
-                yield* challenges.create({
-                  challenge: new TextEncoder().encode(`challenge-${id}`),
-                  ceremony: "registration",
-                  userId: "u",
-                  expiresAt: DateTime.makeUnsafe(expiresAt),
-                });
-                yield* pending.create({
-                  token: `pending-${id}`,
-                  userId: "u",
-                  createdAt: DateTime.makeUnsafe(0),
-                  expiresAt: DateTime.makeUnsafe(expiresAt),
-                });
-                yield* pending.recordFailedAttempt(`pending-${id}`);
-                yield* verifications.create({
-                  token: `verify-${id}`,
-                  userId: "u",
-                  email: "a@example.com",
-                  createdAt: DateTime.makeUnsafe(0),
-                  expiresAt: DateTime.makeUnsafe(expiresAt),
-                });
-                yield* resets.create({
-                  token: `reset-${id}`,
-                  userId: "u",
-                  email: "a@example.com",
-                  createdAt: DateTime.makeUnsafe(0),
-                  expiresAt: DateTime.makeUnsafe(expiresAt),
-                });
-                yield* nonces.create(`nonce-${id}`, DateTime.makeUnsafe(expiresAt));
-              }),
-            { concurrency: 1, discard: true },
-          );
-          const purged = yield* purgeExpiredKV;
-          const again = yield* purgeExpiredKV;
-          const kv = yield* KeyValueStore.KeyValueStore;
-          return {
-            purged,
-            again,
-            remaining: Arr.sort(yield* (yield* KeyValueStoreKeys).list(""), Order.String),
-            verificationIndex: yield* kv.get("email-verification:user:u"),
-            resetIndex: yield* kv.get("password-reset:user:u"),
-            pendingIndex: yield* kv.get("pending-multi-factor-user:u"),
-          };
-        }).pipe(
-          Effect.provide(
-            Layer.merge(
-              Layer.provideMerge(
-                Layer.merge(layerKVSingleProcess, GoogleOneTapNonceStoreKV),
-                layerMemoryKeyValueStore,
+          const result = yield* Effect.gen(function* () {
+            yield* TestClock.setTime(now);
+            const states = yield* OAuthStateStore;
+            const challenges = yield* ChallengeStore;
+            const pending = yield* PendingMultiFactorStore;
+            const verifications = yield* EmailVerificationStore;
+            const resets = yield* PasswordResetStore;
+            const nonces = yield* GoogleOneTapNonceStore;
+            yield* Effect.forEach(
+              [
+                ["stale", now - 1],
+                ["live", now + 60_000],
+              ] as const,
+              ([id, expiresAt]) =>
+                Effect.gen(function* () {
+                  yield* states.create({
+                    state: `state-${id}`,
+                    provider: "p",
+                    createdAt: DateTime.makeUnsafe(0),
+                    expiresAt: DateTime.makeUnsafe(expiresAt),
+                  });
+                  yield* challenges.create({
+                    challenge: new TextEncoder().encode(`challenge-${id}`),
+                    ceremony: "registration",
+                    userId: "u",
+                    expiresAt: DateTime.makeUnsafe(expiresAt),
+                  });
+                  yield* pending.create({
+                    token: `pending-${id}`,
+                    userId: "u",
+                    createdAt: DateTime.makeUnsafe(0),
+                    expiresAt: DateTime.makeUnsafe(expiresAt),
+                  });
+                  yield* pending.recordFailedAttempt(`pending-${id}`);
+                  yield* verifications.create({
+                    token: `verify-${id}`,
+                    userId: "u",
+                    email: "a@example.com",
+                    createdAt: DateTime.makeUnsafe(0),
+                    expiresAt: DateTime.makeUnsafe(expiresAt),
+                  });
+                  yield* resets.create({
+                    token: `reset-${id}`,
+                    userId: "u",
+                    email: "a@example.com",
+                    createdAt: DateTime.makeUnsafe(0),
+                    expiresAt: DateTime.makeUnsafe(expiresAt),
+                  });
+                  yield* nonces.create(`nonce-${id}`, DateTime.makeUnsafe(expiresAt));
+                }),
+              { concurrency: 1, discard: true },
+            );
+            const purged = yield* purgeExpiredKV;
+            const again = yield* purgeExpiredKV;
+            const kv = yield* KeyValueStore.KeyValueStore;
+            return {
+              purged,
+              again,
+              remaining: Arr.sort(yield* (yield* KeyValueStoreKeys).list(""), Order.String),
+              verificationIndex: yield* kv.get("email-verification:user:u"),
+              resetIndex: yield* kv.get("password-reset:user:u"),
+              pendingIndex: yield* kv.get("pending-multi-factor-user:u"),
+            };
+          }).pipe(
+            Effect.provide(
+              Layer.merge(
+                Layer.provideMerge(
+                  Layer.merge(layerKVSingleProcess, GoogleOneTapNonceStoreKV),
+                  layerMemoryKeyValueStore,
+                ),
+                TestClock.layer(),
               ),
-              TestClock.layer(),
             ),
-          ),
-        ),
-      );
-      expect(result.purged).toEqual({
-        ...nothingPurged,
-        oauthStates: 1,
-        webauthnChallenges: 1,
-        pendingMultiFactor: 1,
-        emailVerifications: 1,
-        passwordResets: 1,
-        googleOneTapNonces: 1,
-      });
-      expect(result.again).toEqual(nothingPurged);
-      // The live record of each of the six stores (a challenge's key is its
-      // bytes in base64), and the three user indexes.
-      expect(result.remaining.length).toBe(9);
-      expect(result.remaining.every((key) => !key.includes("stale"))).toBe(true);
-      expect(result.verificationIndex).toBe('["verify-live"]');
-      expect(result.resetIndex).toBe('["reset-live"]');
-      expect(result.pendingIndex).toBe('["pending-live"]');
-    });
-
-    it("keeps a rate-limit entry until the TTL it was set with has passed", async () => {
-      const result = await runPurge(
-        Effect.gen(function* () {
-          yield* TestClock.setTime(now);
-          const limits = yield* RateLimitStore;
-          yield* limits.set("ttl", limit("ttl", now - 1), 60);
-          const within = yield* purgeExpiredKV;
-          yield* TestClock.setTime(now + 60_000);
-          const after = yield* purgeExpiredKV;
-          return { within, after };
-        }),
-      );
-      expect(result.within).toEqual(nothingPurged);
-      expect(result.after).toEqual({ ...nothingPurged, rateLimits: 1 });
-    });
-
-    it("drops an OTP failure budget once its latest wrong code is older than the retention", async () => {
-      const hour = 60 * 60 * 1000;
-      const start = 100 * hour;
-      const result = await runPurge(
-        Effect.gen(function* () {
-          yield* TestClock.setTime(start);
-          const otps = yield* EmailOtpStore;
-          yield* otps.recordFailure(
-            "old@example.com",
-            "sign-in",
-            DateTime.makeUnsafe(start - 26 * hour),
           );
-          yield* otps.recordFailure(
-            "recent@example.com",
-            "sign-in",
-            DateTime.makeUnsafe(start - 2 * hour),
-          );
-          const byDefault = yield* purgeExpiredKV;
-          const shorter = yield* purgeExpiredKVWith({ otpFailureRetention: "1 hour" });
-          const refused = yield* Effect.flip(purgeExpiredKVWith({ otpFailureRetention: -1 }));
-          return {
-            byDefault,
-            shorter,
-            refused: refused._tag,
-            recent: yield* otps.getFailures("recent@example.com", "sign-in"),
-          };
+          expect(result.purged).toEqual({
+            ...nothingPurged,
+            oauthStates: 1,
+            webauthnChallenges: 1,
+            pendingMultiFactor: 1,
+            emailVerifications: 1,
+            passwordResets: 1,
+            googleOneTapNonces: 1,
+          });
+          expect(result.again).toEqual(nothingPurged);
+          // The live record of each of the six stores (a challenge's key is its
+          // bytes in base64), and the three user indexes.
+          expect(result.remaining.length).toBe(9);
+          expect(result.remaining.every((key) => !key.includes("stale"))).toBe(true);
+          expect(result.verificationIndex).toBe('["verify-live"]');
+          expect(result.resetIndex).toBe('["reset-live"]');
+          expect(result.pendingIndex).toBe('["pending-live"]');
         }),
-      );
-      expect(result.byDefault).toEqual({ ...nothingPurged, emailOtpFailures: 1 });
-      expect(result.shorter).toEqual({ ...nothingPurged, emailOtpFailures: 1 });
-      expect(result.refused).toBe("AuthError");
-      expect(Option.isNone(result.recent)).toBe(true);
-    });
+    );
 
-    it("skips a listed key that is gone by the time it is read", async () => {
-      const purged = await Effect.runPromise(
-        purgeExpiredKV.pipe(
+    it.effect("keeps a rate-limit entry until the TTL it was set with has passed", () =>
+      Effect.gen(function* () {
+        const result = yield* runPurge(
+          Effect.gen(function* () {
+            yield* TestClock.setTime(now);
+            const limits = yield* RateLimitStore;
+            yield* limits.set("ttl", limit("ttl", now - 1), 60);
+            const within = yield* purgeExpiredKV;
+            yield* TestClock.setTime(now + 60_000);
+            const after = yield* purgeExpiredKV;
+            return { within, after };
+          }),
+        );
+        expect(result.within).toEqual(nothingPurged);
+        expect(result.after).toEqual({ ...nothingPurged, rateLimits: 1 });
+      }),
+    );
+
+    it.effect(
+      "drops an OTP failure budget once its latest wrong code is older than the retention",
+      () =>
+        Effect.gen(function* () {
+          const hour = 60 * 60 * 1000;
+          const start = 100 * hour;
+          const result = yield* runPurge(
+            Effect.gen(function* () {
+              yield* TestClock.setTime(start);
+              const otps = yield* EmailOtpStore;
+              yield* otps.recordFailure(
+                "old@example.com",
+                "sign-in",
+                DateTime.makeUnsafe(start - 26 * hour),
+              );
+              yield* otps.recordFailure(
+                "recent@example.com",
+                "sign-in",
+                DateTime.makeUnsafe(start - 2 * hour),
+              );
+              const byDefault = yield* purgeExpiredKV;
+              const shorter = yield* purgeExpiredKVWith({ otpFailureRetention: "1 hour" });
+              const refused = yield* Effect.flip(purgeExpiredKVWith({ otpFailureRetention: -1 }));
+              return {
+                byDefault,
+                shorter,
+                refused: refused._tag,
+                recent: yield* otps.getFailures("recent@example.com", "sign-in"),
+              };
+            }),
+          );
+          expect(result.byDefault).toEqual({ ...nothingPurged, emailOtpFailures: 1 });
+          expect(result.shorter).toEqual({ ...nothingPurged, emailOtpFailures: 1 });
+          expect(result.refused).toBe("AuthError");
+          expect(Option.isNone(result.recent)).toBe(true);
+        }),
+    );
+
+    it.effect("skips a listed key that is gone by the time it is read", () =>
+      Effect.gen(function* () {
+        const purged = yield* purgeExpiredKV.pipe(
           Effect.provide(
             Layer.merge(
               KeyValueStore.layerMemory,
@@ -1064,14 +1143,14 @@ describe("KeyValueStores", () => {
               }),
             ),
           ),
-        ),
-      );
-      expect(purged).toEqual({ ...nothingPurged });
-    });
+        );
+        expect(purged).toEqual({ ...nothingPurged });
+      }),
+    );
 
-    it("surfaces a listing failure as the AuthError it is", async () => {
-      const failure = await Effect.runPromise(
-        Effect.flip(purgeExpiredKV).pipe(
+    it.effect("surfaces a listing failure as the AuthError it is", () =>
+      Effect.gen(function* () {
+        const failure = yield* Effect.flip(purgeExpiredKV).pipe(
           Effect.provide(
             Layer.merge(
               KeyValueStore.layerMemory,
@@ -1080,14 +1159,14 @@ describe("KeyValueStores", () => {
               }),
             ),
           ),
-        ),
-      );
-      expect(failure.message).toBe("list failed");
-    });
+        );
+        expect(failure.message).toBe("list failed");
+      }),
+    );
 
-    it("reads the store's own keys when no KeyValueStoreKeys is provided", async () => {
-      const result = await Effect.runPromise(
-        Effect.gen(function* () {
+    it.effect("reads the store's own keys when no KeyValueStoreKeys is provided", () =>
+      Effect.gen(function* () {
+        const result = yield* Effect.gen(function* () {
           yield* TestClock.setTime(now);
           const links = yield* MagicLinkStore;
           const otps = yield* EmailOtpStore;
@@ -1112,117 +1191,126 @@ describe("KeyValueStores", () => {
               TestClock.layer(),
             ),
           ),
-        ),
-      );
-      expect(result.purged).toEqual({ ...nothingPurged, magicLinks: 1, emailOtps: 1 });
-      expect(Option.isNone(result.old)).toBe(true);
-      expect(Option.getOrUndefined(result.fresh)?.token).toBe("new");
-      expect(Arr.sort(result.remaining, Order.String)).toEqual([
-        "magic-link:email:a@example.com",
-        "magic-link:token:new",
-      ]);
-    });
+        );
+        expect(result.purged).toEqual({ ...nothingPurged, magicLinks: 1, emailOtps: 1 });
+        expect(Option.isNone(result.old)).toBe(true);
+        expect(Option.getOrUndefined(result.fresh)?.token).toBe("new");
+        expect(Arr.sort(result.remaining, Order.String)).toEqual([
+          "magic-link:email:a@example.com",
+          "magic-link:token:new",
+        ]);
+      }),
+    );
 
-    it("surfaces a failing store keys read as an AuthError", async () => {
-      const failing = KeyValueStore.makeStringOnly({
-        get: () => Effect.undefined,
-        set: () => Effect.void,
-        remove: () => Effect.void,
-        clear: Effect.void,
-        size: Effect.succeed(0),
-        keys: Effect.fail(
-          new KeyValueStore.KeyValueStoreError({ message: "keys failed", method: "keys" }),
-        ),
-      });
-      const failure = await Effect.runPromise(
-        Effect.flip(purgeExpiredKV).pipe(
+    it.effect("surfaces a failing store keys read as an AuthError", () =>
+      Effect.gen(function* () {
+        const failing = KeyValueStore.makeStringOnly({
+          get: () => Effect.undefined,
+          set: () => Effect.void,
+          remove: () => Effect.void,
+          clear: Effect.void,
+          size: Effect.succeed(0),
+          keys: Effect.fail(
+            new KeyValueStore.KeyValueStoreError({ message: "keys failed", method: "keys" }),
+          ),
+        });
+        const failure = yield* Effect.flip(purgeExpiredKV).pipe(
           Effect.provideService(KeyValueStore.KeyValueStore, failing),
-        ),
-      );
-      expect(failure).toBeInstanceOf(Errors.AuthError);
-      expect(failure.message).toBe("KeyValueStore keys failed");
-    });
+        );
+        expect(failure).toBeInstanceOf(Errors.AuthError);
+        expect(failure.message).toBe("KeyValueStore keys failed");
+      }),
+    );
   });
 
   // Two stores built over one yielding backend, as two layers of one process
   // would be: every read suspends, so an unserialized read-modify-write loses
   // writes.
   describe("read-modify-write on one backend", () => {
-    it("counts every concurrent rate-limit increment", async () => {
-      const count = await onShared(
-        Effect.gen(function* () {
-          const stores = [yield* rateLimitStoreKV, yield* rateLimitStoreKV];
-          yield* Effect.forEach(
-            Arr.range(1, 50),
-            (i) => stores[i % 2].increment("login:1.2.3.4", 60),
-            { concurrency: "unbounded", discard: true },
-          );
-          return yield* stores[0].get("login:1.2.3.4");
-        }),
-      );
-      expect(Option.getOrUndefined(count)?.count).toBe(50);
-    });
+    it.effect("counts every concurrent rate-limit increment", () =>
+      Effect.gen(function* () {
+        const count = yield* onShared(
+          Effect.gen(function* () {
+            const stores = [yield* rateLimitStoreKV, yield* rateLimitStoreKV];
+            yield* Effect.forEach(
+              Arr.range(1, 50),
+              (i) => stores[i % 2].increment("login:1.2.3.4", 60),
+              { concurrency: "unbounded", discard: true },
+            );
+            return yield* stores[0].get("login:1.2.3.4");
+          }),
+        );
+        expect(Option.getOrUndefined(count)?.count).toBe(50);
+      }),
+    );
 
-    it("counts every concurrent wrong email code", async () => {
-      const failures = await onShared(
-        Effect.gen(function* () {
-          const stores = [yield* emailOtpStoreKV, yield* emailOtpStoreKV];
-          yield* Effect.forEach(
-            Arr.range(1, 20),
-            (i) => stores[i % 2].recordFailure("a@example.com", "sign-in", DateTime.makeUnsafe(i)),
-            { concurrency: "unbounded", discard: true },
-          );
-          return yield* stores[0].getFailures("a@example.com", "sign-in");
-        }),
-      );
-      expect(Option.getOrUndefined(failures)?.count).toBe(20);
-    });
+    it.effect("counts every concurrent wrong email code", () =>
+      Effect.gen(function* () {
+        const failures = yield* onShared(
+          Effect.gen(function* () {
+            const stores = [yield* emailOtpStoreKV, yield* emailOtpStoreKV];
+            yield* Effect.forEach(
+              Arr.range(1, 20),
+              (i) =>
+                stores[i % 2].recordFailure("a@example.com", "sign-in", DateTime.makeUnsafe(i)),
+              { concurrency: "unbounded", discard: true },
+            );
+            return yield* stores[0].getFailures("a@example.com", "sign-in");
+          }),
+        );
+        expect(Option.getOrUndefined(failures)?.count).toBe(20);
+      }),
+    );
 
-    it("indexes every concurrent reset token, so deleteByUserId removes them all", async () => {
-      const left = await onShared(
-        Effect.gen(function* () {
-          const stores = [yield* passwordResetStoreKV, yield* passwordResetStoreKV];
-          const tokens = Arr.map(Arr.range(1, 5), (i) => `pr-${i}`);
-          yield* Effect.forEach(
-            tokens,
-            (token, i) => stores[i % 2].create(reset(token, "user-1")),
-            { concurrency: "unbounded", discard: true },
-          );
-          yield* stores[1].deleteByUserId("user-1");
-          return Arr.getSomes(
-            yield* Effect.forEach(tokens, (token) => stores[0].get(token), {
-              concurrency: "unbounded",
-            }),
-          );
-        }),
-      );
-      expect(left).toEqual([]);
-    });
+    it.effect("indexes every concurrent reset token, so deleteByUserId removes them all", () =>
+      Effect.gen(function* () {
+        const left = yield* onShared(
+          Effect.gen(function* () {
+            const stores = [yield* passwordResetStoreKV, yield* passwordResetStoreKV];
+            const tokens = Arr.map(Arr.range(1, 5), (i) => `pr-${i}`);
+            yield* Effect.forEach(
+              tokens,
+              (token, i) => stores[i % 2].create(reset(token, "user-1")),
+              { concurrency: "unbounded", discard: true },
+            );
+            yield* stores[1].deleteByUserId("user-1");
+            return Arr.getSomes(
+              yield* Effect.forEach(tokens, (token) => stores[0].get(token), {
+                concurrency: "unbounded",
+              }),
+            );
+          }),
+        );
+        expect(left).toEqual([]);
+      }),
+    );
 
-    it("lets one of several concurrent claims of an identifier win", async () => {
-      const outcomes = await onShared(
-        Effect.gen(function* () {
-          const stores = [yield* identifierStoreKV, yield* identifierStoreKV];
-          const createdAt = DateTime.nowUnsafe();
-          return yield* Effect.forEach(
-            Arr.range(1, 5),
-            (i) =>
-              Effect.result(
-                stores[i % 2].create({
-                  id: `id-${i}`,
-                  userId: `user-${i}`,
-                  type: "email",
-                  value: "alice@example.com",
-                  verified: false,
-                  createdAt,
-                }),
-              ),
-            { concurrency: "unbounded" },
-          );
-        }),
-      );
-      expect(Arr.filter(outcomes, Result.isSuccess)).toHaveLength(1);
-    });
+    it.effect("lets one of several concurrent claims of an identifier win", () =>
+      Effect.gen(function* () {
+        const outcomes = yield* onShared(
+          Effect.gen(function* () {
+            const stores = [yield* identifierStoreKV, yield* identifierStoreKV];
+            const createdAt = yield* DateTime.now;
+            return yield* Effect.forEach(
+              Arr.range(1, 5),
+              (i) =>
+                Effect.result(
+                  stores[i % 2].create({
+                    id: `id-${i}`,
+                    userId: `user-${i}`,
+                    type: "email",
+                    value: "alice@example.com",
+                    verified: false,
+                    createdAt,
+                  }),
+                ),
+              { concurrency: "unbounded" },
+            );
+          }),
+        );
+        expect(Arr.filter(outcomes, Result.isSuccess)).toHaveLength(1);
+      }),
+    );
   });
 });
 

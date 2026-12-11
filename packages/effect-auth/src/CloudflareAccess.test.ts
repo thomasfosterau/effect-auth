@@ -7,8 +7,9 @@ import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as Schema from "effect/Schema";
-import { TestClock } from "effect/testing";
-import { afterEach, assert, beforeEach, describe, expect, it } from "vite-plus/test";
+import * as TestClock from "effect/testing/TestClock";
+import { afterEach, assert, beforeEach, describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import { CurrentCredential, CurrentPrincipal } from "./Authorizer.ts";
 import * as CloudflareAccess from "./CloudflareAccess.ts";
 import {
@@ -127,43 +128,55 @@ const refusal = (token: string, overrides: Partial<CloudflareAccess.CloudflareAc
   run(Effect.flip(verify(token)).pipe(Effect.map((error) => error.reason)), overrides);
 
 describe("CloudflareAccessVerifier.verify", () => {
-  it("accepts a user token and returns its identity", async () => {
-    const identity = await run(verify(sign(userClaims())));
-    expect(identity.kind).toBe("user");
-    expect(identity.email).toBe("Ada@Example.com");
-    expect(identity.subject).toBe("7335d417-61da-459d-899c-0a01c76a2f94");
-    expect(identity.country).toBe("AU");
-    expect(identity.identityNonce).toBe("nonce-1");
-    expect(DateTime.toEpochMillis(identity.expiresAt)).toBeGreaterThan(nowMs());
-    expect(fetches).toEqual([CERTS_URL]);
-  });
+  it.effect("accepts a user token and returns its identity", () =>
+    Effect.gen(function* () {
+      const identity = yield* Effect.promise(() => run(verify(sign(userClaims()))));
+      expect(identity.kind).toBe("user");
+      expect(identity.email).toBe("Ada@Example.com");
+      expect(identity.subject).toBe("7335d417-61da-459d-899c-0a01c76a2f94");
+      expect(identity.country).toBe("AU");
+      expect(identity.identityNonce).toBe("nonce-1");
+      expect(DateTime.toEpochMillis(identity.expiresAt)).toBeGreaterThan(nowMs());
+      expect(fetches).toEqual([CERTS_URL]);
+    }),
+  );
 
-  it("accepts a service token as a service-token identity", async () => {
-    const identity = await run(verify(sign(serviceTokenClaims())));
-    expect(identity.kind).toBe("service-token");
-    expect(identity.subject).toBe("client-id.access");
-    expect(identity.commonName).toBe("client-id.access");
-    expect(identity.email).toBeUndefined();
-  });
+  it.effect("accepts a service token as a service-token identity", () =>
+    Effect.gen(function* () {
+      const identity = yield* Effect.promise(() => run(verify(sign(serviceTokenClaims()))));
+      expect(identity.kind).toBe("service-token");
+      expect(identity.subject).toBe("client-id.access");
+      expect(identity.commonName).toBe("client-id.access");
+      expect(identity.email).toBeUndefined();
+    }),
+  );
 
-  it("accepts the team domain with a scheme and trailing slash, and several audiences", async () => {
-    const identity = await run(verify(sign(userClaims({ aud: AUD }))), {
-      teamDomain: `https://${TEAM}/`,
-      audience: ["another-app", AUD],
-    });
-    expect(identity.kind).toBe("user");
-  });
+  it.effect("accepts the team domain with a scheme and trailing slash, and several audiences", () =>
+    Effect.gen(function* () {
+      const identity = yield* Effect.promise(() =>
+        run(verify(sign(userClaims({ aud: AUD }))), {
+          teamDomain: `https://${TEAM}/`,
+          audience: ["another-app", AUD],
+        }),
+      );
+      expect(identity.kind).toBe("user");
+    }),
+  );
 
-  it("refuses a token signed by a key the team did not publish", async () => {
-    const forged = sign(userClaims(), { key: { ...KEY_B, kid: KEY_A.kid } });
-    expect(await refusal(forged)).toBe("signature");
-  });
+  it.effect("refuses a token signed by a key the team did not publish", () =>
+    Effect.gen(function* () {
+      const forged = sign(userClaims(), { key: { ...KEY_B, kid: KEY_A.kid } });
+      expect(yield* Effect.promise(() => refusal(forged))).toBe("signature");
+    }),
+  );
 
-  it("refuses a payload changed after signing", async () => {
-    const [header, , signature] = sign(userClaims()).split(".");
-    const tampered = `${header}.${b64(userClaims({ email: "eve@example.com" }))}.${signature}`;
-    expect(await refusal(tampered)).toBe("signature");
-  });
+  it.effect("refuses a payload changed after signing", () =>
+    Effect.gen(function* () {
+      const [header, , signature] = sign(userClaims()).split(".");
+      const tampered = `${header}.${b64(userClaims({ email: "eve@example.com" }))}.${signature}`;
+      expect(yield* Effect.promise(() => refusal(tampered))).toBe("signature");
+    }),
+  );
 
   it.each([
     ["none", { alg: "none", kid: KEY_A.kid }],
@@ -174,41 +187,69 @@ describe("CloudflareAccessVerifier.verify", () => {
     expect(fetches).toEqual([]);
   });
 
-  it("refuses a token with no kid", async () => {
-    expect(await refusal(sign(userClaims(), { header: { alg: "RS256" } }))).toBe("key");
-  });
+  it.effect("refuses a token with no kid", () =>
+    Effect.gen(function* () {
+      expect(
+        yield* Effect.promise(() => refusal(sign(userClaims(), { header: { alg: "RS256" } }))),
+      ).toBe("key");
+    }),
+  );
 
-  it("refuses another team's issuer", async () => {
-    expect(await refusal(sign(userClaims({ iss: "https://evil.cloudflareaccess.com" })))).toBe(
-      "issuer",
-    );
-  });
+  it.effect("refuses another team's issuer", () =>
+    Effect.gen(function* () {
+      expect(
+        yield* Effect.promise(() =>
+          refusal(sign(userClaims({ iss: "https://evil.cloudflareaccess.com" }))),
+        ),
+      ).toBe("issuer");
+    }),
+  );
 
-  it("refuses another application's audience", async () => {
-    expect(await refusal(sign(userClaims({ aud: ["other-app"] })))).toBe("audience");
-  });
+  it.effect("refuses another application's audience", () =>
+    Effect.gen(function* () {
+      expect(yield* Effect.promise(() => refusal(sign(userClaims({ aud: ["other-app"] }))))).toBe(
+        "audience",
+      );
+    }),
+  );
 
-  it("refuses an expired token, past the clock tolerance", async () => {
-    expect(await refusal(sign(userClaims({ exp: nowSec() - 120 })))).toBe("expired");
-  });
+  it.effect("refuses an expired token, past the clock tolerance", () =>
+    Effect.gen(function* () {
+      expect(yield* Effect.promise(() => refusal(sign(userClaims({ exp: nowSec() - 120 }))))).toBe(
+        "expired",
+      );
+    }),
+  );
 
-  it("accepts a token expired within the clock tolerance", async () => {
-    const identity = await run(verify(sign(userClaims({ exp: nowSec() - 10 }))));
-    expect(identity.kind).toBe("user");
-  });
+  it.effect("accepts a token expired within the clock tolerance", () =>
+    Effect.gen(function* () {
+      const identity = yield* Effect.promise(() =>
+        run(verify(sign(userClaims({ exp: nowSec() - 10 })))),
+      );
+      expect(identity.kind).toBe("user");
+    }),
+  );
 
-  it("refuses a token without exp", async () => {
-    const { exp: _exp, ...claims } = userClaims();
-    expect(await refusal(sign(claims))).toBe("claims");
-  });
+  it.effect("refuses a token without exp", () =>
+    Effect.gen(function* () {
+      const { exp: _exp, ...claims } = userClaims();
+      expect(yield* Effect.promise(() => refusal(sign(claims)))).toBe("claims");
+    }),
+  );
 
-  it("refuses a token that is not valid yet", async () => {
-    expect(await refusal(sign(userClaims({ nbf: nowSec() + 600 })))).toBe("not-yet-valid");
-  });
+  it.effect("refuses a token that is not valid yet", () =>
+    Effect.gen(function* () {
+      expect(yield* Effect.promise(() => refusal(sign(userClaims({ nbf: nowSec() + 600 }))))).toBe(
+        "not-yet-valid",
+      );
+    }),
+  );
 
-  it("refuses a token that names neither a user nor a service token", async () => {
-    expect(await refusal(sign(userClaims({ email: "" })))).toBe("claims");
-  });
+  it.effect("refuses a token that names neither a user nor a service token", () =>
+    Effect.gen(function* () {
+      expect(yield* Effect.promise(() => refusal(sign(userClaims({ email: "" }))))).toBe("claims");
+    }),
+  );
 
   it.each(["", "abc", "a.b", "a.b.c.d", "!!!.###.$$$"])(
     "refuses the malformed token %j",
@@ -219,100 +260,130 @@ describe("CloudflareAccessVerifier.verify", () => {
 });
 
 describe("CloudflareAccessVerifier key cache", () => {
-  it("fetches the key set once for many tokens", async () => {
-    await run(
-      Effect.forEach(Arr.range(1, 5), () => verify(sign(userClaims())), {
-        concurrency: 1,
-        discard: true,
-      }),
-    );
-    expect(fetches).toHaveLength(1);
-  });
+  it.effect("fetches the key set once for many tokens", () =>
+    Effect.gen(function* () {
+      yield* Effect.promise(() =>
+        run(
+          Effect.forEach(Arr.range(1, 5), () => verify(sign(userClaims())), {
+            concurrency: 1,
+            discard: true,
+          }),
+        ),
+      );
+      expect(fetches).toHaveLength(1);
+    }),
+  );
 
-  it("shares one fetch between concurrent first requests", async () => {
-    await run(
-      Effect.all(
-        Array.from({ length: 10 }, () => verify(sign(userClaims()))),
-        { concurrency: "unbounded" },
-      ),
-    );
-    expect(fetches).toHaveLength(1);
-  });
+  it.effect("shares one fetch between concurrent first requests", () =>
+    Effect.gen(function* () {
+      yield* Effect.promise(() =>
+        run(
+          Effect.all(
+            Array.from({ length: 10 }, () => verify(sign(userClaims()))),
+            { concurrency: "unbounded" },
+          ),
+        ),
+      );
+      expect(fetches).toHaveLength(1);
+    }),
+  );
 
-  it("refetches when a token names a rotated-in key", async () => {
-    await run(
-      Effect.gen(function* () {
-        yield* TestClock.setTime(nowMs());
-        yield* verify(sign(userClaims()));
-        publishedKeys = [KEY_A.jwk, KEY_B.jwk];
-        yield* TestClock.adjust("31 seconds");
-        const identity = yield* verify(sign(userClaims(), { key: KEY_B }));
-        expect(identity.kind).toBe("user");
-      }).pipe(Effect.provide(TestClock.layer())),
-    );
-    expect(fetches).toHaveLength(2);
-  });
+  it.effect("refetches when a token names a rotated-in key", () =>
+    Effect.gen(function* () {
+      yield* Effect.promise(() =>
+        run(
+          Effect.gen(function* () {
+            yield* TestClock.setTime(nowMs());
+            yield* verify(sign(userClaims()));
+            publishedKeys = [KEY_A.jwk, KEY_B.jwk];
+            yield* TestClock.adjust("31 seconds");
+            const identity = yield* verify(sign(userClaims(), { key: KEY_B }));
+            expect(identity.kind).toBe("user");
+          }).pipe(Effect.provide(TestClock.layer())),
+        ),
+      );
+      expect(fetches).toHaveLength(2);
+    }),
+  );
 
-  it("does not refetch for unknown kids more than once per interval", async () => {
-    const reasons = await run(
-      Effect.gen(function* () {
-        yield* TestClock.setTime(nowMs());
-        yield* verify(sign(userClaims()));
-        const forged = Array.from({ length: 20 }, (_, i) =>
-          sign(userClaims(), { header: { alg: "RS256", kid: `forged-${i}` } }),
-        );
-        return yield* Effect.forEach(
-          forged,
-          (token) => Effect.flip(verify(token)).pipe(Effect.map((e) => e.reason)),
-          { concurrency: 1 },
-        );
-      }).pipe(Effect.provide(TestClock.layer())),
-    );
-    expect(reasons).toEqual(Arr.replicate("key", 20));
-    // The first token's fetch; the forged kids arrive inside the interval.
-    expect(fetches).toHaveLength(1);
-  });
+  it.effect("does not refetch for unknown kids more than once per interval", () =>
+    Effect.gen(function* () {
+      const reasons = yield* Effect.promise(() =>
+        run(
+          Effect.gen(function* () {
+            yield* TestClock.setTime(nowMs());
+            yield* verify(sign(userClaims()));
+            const forged = Array.from({ length: 20 }, (_, i) =>
+              sign(userClaims(), { header: { alg: "RS256", kid: `forged-${i}` } }),
+            );
+            return yield* Effect.forEach(
+              forged,
+              (token) => Effect.flip(verify(token)).pipe(Effect.map((e) => e.reason)),
+              { concurrency: 1 },
+            );
+          }).pipe(Effect.provide(TestClock.layer())),
+        ),
+      );
+      expect(reasons).toEqual(Arr.replicate("key", 20));
+      // The first token's fetch; the forged kids arrive inside the interval.
+      expect(fetches).toHaveLength(1);
+    }),
+  );
 
-  it("refetches once the key set's TTL has passed", async () => {
-    await run(
-      Effect.gen(function* () {
-        yield* TestClock.setTime(nowMs());
-        yield* verify(sign(userClaims({ exp: nowSec() + 7200 })));
-        yield* TestClock.adjust("61 minutes");
-        yield* verify(sign(userClaims({ exp: nowSec() + 7200 })));
-      }).pipe(Effect.provide(TestClock.layer())),
-    );
-    expect(fetches).toHaveLength(2);
-  });
+  it.effect("refetches once the key set's TTL has passed", () =>
+    Effect.gen(function* () {
+      yield* Effect.promise(() =>
+        run(
+          Effect.gen(function* () {
+            yield* TestClock.setTime(nowMs());
+            yield* verify(sign(userClaims({ exp: nowSec() + 7200 })));
+            yield* TestClock.adjust("61 minutes");
+            yield* verify(sign(userClaims({ exp: nowSec() + 7200 })));
+          }).pipe(Effect.provide(TestClock.layer())),
+        ),
+      );
+      expect(fetches).toHaveLength(2);
+    }),
+  );
 
-  it("keeps serving a cached key when a refresh fails", async () => {
-    await run(
-      Effect.gen(function* () {
-        yield* TestClock.setTime(nowMs());
-        yield* verify(sign(userClaims({ exp: nowSec() + 7200 })));
-        yield* TestClock.adjust("61 minutes");
-        fetchFails = true;
-        const identity = yield* verify(sign(userClaims({ exp: nowSec() + 7200 })));
-        expect(identity.kind).toBe("user");
-      }).pipe(Effect.provide(TestClock.layer())),
-    );
-    expect(fetches).toHaveLength(2);
-  });
+  it.effect("keeps serving a cached key when a refresh fails", () =>
+    Effect.gen(function* () {
+      yield* Effect.promise(() =>
+        run(
+          Effect.gen(function* () {
+            yield* TestClock.setTime(nowMs());
+            yield* verify(sign(userClaims({ exp: nowSec() + 7200 })));
+            yield* TestClock.adjust("61 minutes");
+            fetchFails = true;
+            const identity = yield* verify(sign(userClaims({ exp: nowSec() + 7200 })));
+            expect(identity.kind).toBe("user");
+          }).pipe(Effect.provide(TestClock.layer())),
+        ),
+      );
+      expect(fetches).toHaveLength(2);
+    }),
+  );
 
-  it("fails with jwks when the first fetch fails", async () => {
-    fetchFails = true;
-    expect(await refusal(sign(userClaims()))).toBe("jwks");
-  });
+  it.effect("fails with jwks when the first fetch fails", () =>
+    Effect.gen(function* () {
+      fetchFails = true;
+      expect(yield* Effect.promise(() => refusal(sign(userClaims())))).toBe("jwks");
+    }),
+  );
 
-  it("fails with jwks on a key set that is not a JWKS", async () => {
-    globalThis.fetch = () => Promise.resolve(Response.json({ keys: "nope" }));
-    expect(await refusal(sign(userClaims()))).toBe("jwks");
-  });
+  it.effect("fails with jwks on a key set that is not a JWKS", () =>
+    Effect.gen(function* () {
+      globalThis.fetch = () => Promise.resolve(Response.json({ keys: "nope" }));
+      expect(yield* Effect.promise(() => refusal(sign(userClaims())))).toBe("jwks");
+    }),
+  );
 
-  it("fails with jwks on a non-2xx key set response", async () => {
-    globalThis.fetch = () => Promise.resolve(new Response("down", { status: 503 }));
-    expect(await refusal(sign(userClaims()))).toBe("jwks");
-  });
+  it.effect("fails with jwks on a non-2xx key set response", () =>
+    Effect.gen(function* () {
+      globalThis.fetch = () => Promise.resolve(new Response("down", { status: 503 }));
+      expect(yield* Effect.promise(() => refusal(sign(userClaims())))).toBe("jwks");
+    }),
+  );
 });
 
 const verifyRequest = (headers: Record<string, string>) =>
@@ -322,37 +393,51 @@ const verifyRequest = (headers: Record<string, string>) =>
   });
 
 describe("CloudflareAccessVerifier.verifyRequest", () => {
-  it("is none, without a fetch, when the request carries no token", async () => {
-    const identity = await run(verifyRequest({}));
-    expect(Option.isNone(identity)).toBe(true);
-    expect(fetches).toEqual([]);
-  });
+  it.effect("is none, without a fetch, when the request carries no token", () =>
+    Effect.gen(function* () {
+      const identity = yield* Effect.promise(() => run(verifyRequest({})));
+      expect(Option.isNone(identity)).toBe(true);
+      expect(fetches).toEqual([]);
+    }),
+  );
 
-  it("reads the Cf-Access-Jwt-Assertion header", async () => {
-    const identity = await run(verifyRequest({ "Cf-Access-Jwt-Assertion": sign(userClaims()) }));
-    assert(Option.isSome(identity));
-    expect(identity.value.email).toBe("Ada@Example.com");
-  });
+  it.effect("reads the Cf-Access-Jwt-Assertion header", () =>
+    Effect.gen(function* () {
+      const identity = yield* Effect.promise(() =>
+        run(verifyRequest({ "Cf-Access-Jwt-Assertion": sign(userClaims()) })),
+      );
+      assert(Option.isSome(identity));
+      expect(identity.value.email).toBe("Ada@Example.com");
+    }),
+  );
 
-  it("ignores the cookie unless the cookie source is enabled", async () => {
-    const cookie = `CF_Authorization=${sign(userClaims())}`;
-    expect(Option.isNone(await run(verifyRequest({ cookie })))).toBe(true);
-    const identity = await run(verifyRequest({ cookie }), { sources: ["header", "cookie"] });
-    expect(Option.isSome(identity)).toBe(true);
-  });
+  it.effect("ignores the cookie unless the cookie source is enabled", () =>
+    Effect.gen(function* () {
+      const cookie = `CF_Authorization=${sign(userClaims())}`;
+      expect(Option.isNone(yield* Effect.promise(() => run(verifyRequest({ cookie }))))).toBe(true);
+      const identity = yield* Effect.promise(() =>
+        run(verifyRequest({ cookie }), { sources: ["header", "cookie"] }),
+      );
+      expect(Option.isSome(identity)).toBe(true);
+    }),
+  );
 
-  it("prefers the header and refuses an invalid one rather than fall back", async () => {
-    const reason = await run(
-      Effect.flip(
-        verifyRequest({
-          "Cf-Access-Jwt-Assertion": "garbage",
-          cookie: `CF_Authorization=${sign(userClaims())}`,
-        }),
-      ).pipe(Effect.map((e) => e.reason)),
-      { sources: ["header", "cookie"] },
-    );
-    expect(reason).toBe("malformed");
-  });
+  it.effect("prefers the header and refuses an invalid one rather than fall back", () =>
+    Effect.gen(function* () {
+      const reason = yield* Effect.promise(() =>
+        run(
+          Effect.flip(
+            verifyRequest({
+              "Cf-Access-Jwt-Assertion": "garbage",
+              cookie: `CF_Authorization=${sign(userClaims())}`,
+            }),
+          ).pipe(Effect.map((e) => e.reason)),
+          { sources: ["header", "cookie"] },
+        ),
+      );
+      expect(reason).toBe("malformed");
+    }),
+  );
 });
 
 describe("CloudflareAccessVerifier.layer config", () => {
@@ -396,61 +481,69 @@ const setup = (identifier: { readonly verified: boolean }, attributes: Types.Jso
 const identityFor = (claims: Types.JsonObject) => run(verify(sign(claims)));
 
 describe("findUser and userContextLayer", () => {
-  it("finds the owner of a verified email, case-insensitively", async () => {
-    const identity = await identityFor(userClaims());
-    const user = await Effect.runPromise(
-      CloudflareAccess.findUser(identity).pipe(Effect.provide(setup({ verified: true }))),
-    );
-    assert(Option.isSome(user));
-    expect(user.value.id).toBe("u-1");
-  });
+  it.effect("finds the owner of a verified email, case-insensitively", () =>
+    Effect.gen(function* () {
+      const identity = yield* Effect.promise(() => identityFor(userClaims()));
+      const user = yield* CloudflareAccess.findUser(identity).pipe(
+        Effect.provide(setup({ verified: true })),
+      );
+      assert(Option.isSome(user));
+      expect(user.value.id).toBe("u-1");
+    }),
+  );
 
-  it("finds nobody for an address held unverified", async () => {
-    const identity = await identityFor(userClaims());
-    const user = await Effect.runPromise(
-      CloudflareAccess.findUser(identity).pipe(Effect.provide(setup({ verified: false }))),
-    );
-    expect(Option.isNone(user)).toBe(true);
-  });
+  it.effect("finds nobody for an address held unverified", () =>
+    Effect.gen(function* () {
+      const identity = yield* Effect.promise(() => identityFor(userClaims()));
+      const user = yield* CloudflareAccess.findUser(identity).pipe(
+        Effect.provide(setup({ verified: false })),
+      );
+      expect(Option.isNone(user)).toBe(true);
+    }),
+  );
 
-  it("finds nobody for a banned user", async () => {
-    const identity = await identityFor(userClaims());
-    const user = await Effect.runPromise(
-      CloudflareAccess.findUser(identity).pipe(
+  it.effect("finds nobody for a banned user", () =>
+    Effect.gen(function* () {
+      const identity = yield* Effect.promise(() => identityFor(userClaims()));
+      const user = yield* CloudflareAccess.findUser(identity).pipe(
         Effect.provide(setup({ verified: true }, { banned: true })),
-      ),
-    );
-    expect(Option.isNone(user)).toBe(true);
-  });
+      );
+      expect(Option.isNone(user)).toBe(true);
+    }),
+  );
 
-  it("finds nobody for a service token", async () => {
-    const identity = await identityFor(serviceTokenClaims());
-    const user = await Effect.runPromise(
-      CloudflareAccess.findUser(identity).pipe(Effect.provide(setup({ verified: true }))),
-    );
-    expect(Option.isNone(user)).toBe(true);
-  });
+  it.effect("finds nobody for a service token", () =>
+    Effect.gen(function* () {
+      const identity = yield* Effect.promise(() => identityFor(serviceTokenClaims()));
+      const user = yield* CloudflareAccess.findUser(identity).pipe(
+        Effect.provide(setup({ verified: true })),
+      );
+      expect(Option.isNone(user)).toBe(true);
+    }),
+  );
 
-  it("provides the user as an interactive principal", async () => {
-    const identity = await identityFor(userClaims());
-    const now = nowDate();
-    const user: Types.User = { id: "u-1", createdAt: now, updatedAt: now, attributes: {} };
-    const context = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("provides the user as an interactive principal", () =>
+    Effect.gen(function* () {
+      const identity = yield* Effect.promise(() => identityFor(userClaims()));
+      const now = nowDate();
+      const user: Types.User = { id: "u-1", createdAt: now, updatedAt: now, attributes: {} };
+      const context = yield* Effect.gen(function* () {
         return {
           user: yield* CurrentUser,
           principal: yield* CurrentPrincipal,
           credential: yield* CurrentCredential,
         };
-      }).pipe(Effect.provide(CloudflareAccess.userContextLayer(identity, user))),
-    );
-    expect(context.user.id).toBe("u-1");
-    expect(context.principal).toEqual({ type: "User", id: "u-1" });
-    expect(context.credential).toBe("interactive");
-  });
+      }).pipe(Effect.provide(CloudflareAccess.userContextLayer(identity, user)));
+      expect(context.user.id).toBe("u-1");
+      expect(context.principal).toEqual({ type: "User", id: "u-1" });
+      expect(context.credential).toBe("interactive");
+    }),
+  );
 
-  it("classes a service token as a machine credential", async () => {
-    const identity = await identityFor(serviceTokenClaims());
-    expect(CloudflareAccess.credentialClassOf(identity)).toBe("machine");
-  });
+  it.effect("classes a service token as a machine credential", () =>
+    Effect.gen(function* () {
+      const identity = yield* Effect.promise(() => identityFor(serviceTokenClaims()));
+      expect(CloudflareAccess.credentialClassOf(identity)).toBe("machine");
+    }),
+  );
 });

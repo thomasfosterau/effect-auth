@@ -1,5 +1,6 @@
 import { sha256Hex } from "./Sha256.ts";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { ApiKeyService } from "../ApiKey.ts";
@@ -11,89 +12,89 @@ const ada = Testing.fixtureUser({ name: "Ada" });
 const keyOwner = { ...Testing.fixtureUser({ name: "Key owner" }), id: "user-1" };
 
 describe("sessionServiceLayer", () => {
-  it("round-trips create, validate and revoke", async () => {
-    const program = Effect.fn("sessionRoundTrip")(function* () {
-      const sessions = yield* SessionService;
-      const created = yield* sessions.createSession(ada.id);
-      expect((yield* sessions.validateSession(created.token)).user.id).toBe(ada.id);
-      yield* sessions.invalidateSession(created.token);
-      const failure = yield* Effect.flip(sessions.validateSession(created.token));
-      expect(failure._tag).toBe("SessionNotFoundError");
-    });
-    await Effect.runPromise(
-      program().pipe(Effect.provide(Testing.sessionServiceLayer({ users: [ada] }))),
-    );
-  });
+  it.effect("round-trips create, validate and revoke", () =>
+    Effect.gen(function* () {
+      const program = Effect.fn("sessionRoundTrip")(function* () {
+        const sessions = yield* SessionService;
+        const created = yield* sessions.createSession(ada.id);
+        expect((yield* sessions.validateSession(created.token)).user.id).toBe(ada.id);
+        yield* sessions.invalidateSession(created.token);
+        const failure = yield* Effect.flip(sessions.validateSession(created.token));
+        expect(failure._tag).toBe("SessionNotFoundError");
+      });
+      yield* program().pipe(Effect.provide(Testing.sessionServiceLayer({ users: [ada] })));
+    }),
+  );
 
-  it("rejects a user that was not seeded and accepts a custom config", async () => {
-    const program = Effect.fn("unseededUser")(function* () {
-      const sessions = yield* SessionService;
-      const created = yield* sessions.createSession("stranger");
-      const failure = yield* Effect.flip(sessions.validateSession(created.token));
-      expect(failure._tag).toBe("UserNotFoundError");
-    });
-    await Effect.runPromise(
-      program().pipe(
+  it.effect("rejects a user that was not seeded and accepts a custom config", () =>
+    Effect.gen(function* () {
+      const program = Effect.fn("unseededUser")(function* () {
+        const sessions = yield* SessionService;
+        const created = yield* sessions.createSession("stranger");
+        const failure = yield* Effect.flip(sessions.validateSession(created.token));
+        expect(failure._tag).toBe("UserNotFoundError");
+      });
+      yield* program().pipe(
         Effect.provide(
           Testing.sessionServiceLayer({
             users: [ada],
             config: { sessionExpiresIn: { activePeriod: 1000, idlePeriod: 500 } },
           }),
         ),
-      ),
-    );
-  });
+      );
+    }),
+  );
 
-  it("starts each build empty", async () => {
-    const layer = Testing.sessionServiceLayer({ users: [ada] });
-    const create = Effect.flatMap(SessionService, (s) => s.createSession(ada.id));
-    const list = Effect.flatMap(SessionService, (s) => s.listSessions(ada.id));
-    const afterCreate = await Effect.runPromise(
-      create.pipe(Effect.andThen(list), Effect.provide(layer)),
-    );
-    expect(afterCreate).toHaveLength(1);
-    expect(await Effect.runPromise(list.pipe(Effect.provide(layer)))).toHaveLength(0);
-  });
+  it.effect("starts each build empty", () =>
+    Effect.gen(function* () {
+      const layer = Testing.sessionServiceLayer({ users: [ada] });
+      const create = Effect.flatMap(SessionService, (s) => s.createSession(ada.id));
+      const list = Effect.flatMap(SessionService, (s) => s.listSessions(ada.id));
+      const afterCreate = yield* create.pipe(Effect.andThen(list), Effect.provide(layer));
+      expect(afterCreate).toHaveLength(1);
+      expect(yield* list.pipe(Effect.provide(layer))).toHaveLength(0);
+    }),
+  );
 });
 
 describe("apiKeyServiceLayer", () => {
-  it("round-trips create, verify and revoke", async () => {
-    const program = Effect.fn("apiKeyRoundTrip")(function* () {
-      const apiKeys = yield* ApiKeyService;
-      const created = yield* apiKeys.create("user-1", { name: "CI" });
-      const ok = yield* apiKeys.verify(created.key);
-      expect(ok.valid).toBe(true);
-      expect(ok.apiKey?.userId).toBe("user-1");
-      yield* apiKeys.delete("user-1", created.apiKey.id);
-      expect((yield* apiKeys.verify(created.key)).valid).toBe(false);
-    });
-    await Effect.runPromise(
-      program().pipe(Effect.provide(Testing.apiKeyServiceLayer({ users: [keyOwner] }))),
-    );
-  });
+  it.effect("round-trips create, verify and revoke", () =>
+    Effect.gen(function* () {
+      const program = Effect.fn("apiKeyRoundTrip")(function* () {
+        const apiKeys = yield* ApiKeyService;
+        const created = yield* apiKeys.create("user-1", { name: "CI" });
+        const ok = yield* apiKeys.verify(created.key);
+        expect(ok.valid).toBe(true);
+        expect(ok.apiKey?.userId).toBe("user-1");
+        yield* apiKeys.delete("user-1", created.apiKey.id);
+        expect((yield* apiKeys.verify(created.key)).valid).toBe(false);
+      });
+      yield* program().pipe(Effect.provide(Testing.apiKeyServiceLayer({ users: [keyOwner] })));
+    }),
+  );
 
-  it("a disabled key fails verify", async () => {
-    const program = Effect.fn("disabledKey")(function* () {
-      const apiKeys = yield* ApiKeyService;
-      const created = yield* apiKeys.create("user-1");
-      yield* apiKeys.update("user-1", created.apiKey.id, { enabled: false });
-      expect((yield* apiKeys.verify(created.key)).valid).toBe(false);
-    });
-    await Effect.runPromise(
-      program().pipe(Effect.provide(Testing.apiKeyServiceLayer({ users: [keyOwner] }))),
-    );
-  });
+  it.effect("a disabled key fails verify", () =>
+    Effect.gen(function* () {
+      const program = Effect.fn("disabledKey")(function* () {
+        const apiKeys = yield* ApiKeyService;
+        const created = yield* apiKeys.create("user-1");
+        yield* apiKeys.update("user-1", created.apiKey.id, { enabled: false });
+        expect((yield* apiKeys.verify(created.key)).valid).toBe(false);
+      });
+      yield* program().pipe(Effect.provide(Testing.apiKeyServiceLayer({ users: [keyOwner] })));
+    }),
+  );
 
-  it("seeds keys and applies config", async () => {
-    const plaintext = "seeded_secret";
-    const program = Effect.fn("seededKeys")(function* () {
-      const apiKeys = yield* ApiKeyService;
-      expect((yield* apiKeys.verify(plaintext)).valid).toBe(true);
-      const created = yield* apiKeys.create("user-1");
-      expect(created.key.startsWith("test_")).toBe(true);
-    });
-    await Effect.runPromise(
-      program().pipe(
+  it.effect("seeds keys and applies config", () =>
+    Effect.gen(function* () {
+      const plaintext = "seeded_secret";
+      const program = Effect.fn("seededKeys")(function* () {
+        const apiKeys = yield* ApiKeyService;
+        expect((yield* apiKeys.verify(plaintext)).valid).toBe(true);
+        const created = yield* apiKeys.create("user-1");
+        expect(created.key.startsWith("test_")).toBe(true);
+      });
+      yield* program().pipe(
         Effect.provide(
           Testing.apiKeyServiceLayer({
             users: [keyOwner],
@@ -112,34 +113,34 @@ describe("apiKeyServiceLayer", () => {
             ],
           }),
         ),
-      ),
-    );
-  });
+      );
+    }),
+  );
 
-  it("a key whose owner the UserStore does not find fails verify", async () => {
-    const program = Effect.fn("orphanedKey")(function* () {
-      const apiKeys = yield* ApiKeyService;
-      const created = yield* apiKeys.create("no-such-user");
-      expect(yield* apiKeys.verify(created.key)).toEqual({
-        valid: false,
-        error: "Invalid API key",
-        reason: "invalid",
+  it.effect("a key whose owner the UserStore does not find fails verify", () =>
+    Effect.gen(function* () {
+      const program = Effect.fn("orphanedKey")(function* () {
+        const apiKeys = yield* ApiKeyService;
+        const created = yield* apiKeys.create("no-such-user");
+        expect(yield* apiKeys.verify(created.key)).toEqual({
+          valid: false,
+          error: "Invalid API key",
+          reason: "invalid",
+        });
+        expect((yield* apiKeys.verifyWithRateLimit(created.key)).valid).toBe(false);
       });
-      expect((yield* apiKeys.verifyWithRateLimit(created.key)).valid).toBe(false);
-    });
-    await Effect.runPromise(
-      program().pipe(Effect.provide(Testing.apiKeyServiceLayer({ users: [keyOwner] }))),
-    );
-  });
+      yield* program().pipe(Effect.provide(Testing.apiKeyServiceLayer({ users: [keyOwner] })));
+    }),
+  );
 
-  it("provides a RateLimitStore for verifyWithRateLimit", async () => {
-    const program = Effect.fn("rateLimited")(function* () {
-      const apiKeys = yield* ApiKeyService;
-      const created = yield* apiKeys.create("user-1", {});
-      expect((yield* apiKeys.verifyWithRateLimit(created.key)).valid).toBe(true);
-    });
-    await Effect.runPromise(
-      program().pipe(Effect.provide(Testing.apiKeyServiceLayer({ users: [keyOwner] }))),
-    );
-  });
+  it.effect("provides a RateLimitStore for verifyWithRateLimit", () =>
+    Effect.gen(function* () {
+      const program = Effect.fn("rateLimited")(function* () {
+        const apiKeys = yield* ApiKeyService;
+        const created = yield* apiKeys.create("user-1", {});
+        expect((yield* apiKeys.verifyWithRateLimit(created.key)).valid).toBe(true);
+      });
+      yield* program().pipe(Effect.provide(Testing.apiKeyServiceLayer({ users: [keyOwner] })));
+    }),
+  );
 });

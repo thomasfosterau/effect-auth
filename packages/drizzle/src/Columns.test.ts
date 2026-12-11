@@ -25,7 +25,8 @@ import * as Arr from "effect/Array";
 import * as P from "effect/Predicate";
 import * as R from "effect/Record";
 import * as Result from "effect/Result";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
+import { afterAll, beforeAll, beforeEach, describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Auth from "@thomasfosterau/effect-auth";
 import { type AuthSchema, defineSchema, SchemaMappingError } from "./Columns.ts";
 import { databaseLayer } from "./Database.ts";
@@ -265,123 +266,145 @@ describe("stores over an application's own schema", () => {
     expect(P.isFunction(mappingRejects)).toBe(true);
   });
 
-  it("reads a user out of uuid-keyed columns under the application's names", async () => {
-    const user = await runWithDatabase(() =>
-      Effect.flatMap(Auth.UserStore.UserStore, (store) => store.get(userId)),
-    );
+  it.effect("reads a user out of uuid-keyed columns under the application's names", () =>
+    Effect.gen(function* () {
+      const user = yield* Effect.promise(() =>
+        runWithDatabase(() =>
+          Effect.flatMap(Auth.UserStore.UserStore, (store) => store.get(userId)),
+        ),
+      );
 
-    expect(user).toEqual(
-      Option.some({
-        id: userId,
-        name: "Ada",
-        image: "https://example.com/ada.png",
-        attributes: { plan: "pro" },
-        createdAt: at(0),
-        updatedAt: at(5_000),
-      }),
-    );
-  });
-
-  it("round-trips a session, leaving the application's own columns to their defaults", async () => {
-    const session: Auth.Types.Session = {
-      id: "digest-1",
-      userId,
-      expiresAt: at(60_000),
-      createdAt: at(0),
-      lastActivityAt: at(0),
-      attributes: { device: "laptop" },
-    };
-
-    const result = await runWithDatabase((db) =>
-      Effect.gen(function* () {
-        const store = yield* Auth.SessionStore.SessionStore;
-        yield* store.create(session);
-        const read = yield* store.get("digest-1");
-        yield* store.update({ ...session, lastActivityAt: at(30_000) });
-        const listed = yield* store.listByUserId(userId);
-
-        // The columns the stores know nothing about kept their defaults, which
-        // is what makes an insert of "only the mapped columns" safe.
-        const rows = yield* Effect.orDie(
-          Effect.tryPromise({
-            try: () =>
-              db.select().from(appSessions).where(eq(appSessions.digest, "digest-1")).execute(),
-            catch: (cause) => new Auth.Errors.AuthError({ message: "test setup failed", cause }),
-          }),
-        );
-
-        yield* store.delete("digest-1");
-        return { read, listed, origin: rows[0]?.origin, afterDelete: yield* store.get("digest-1") };
-      }),
-    );
-
-    expect(result.read).toEqual(Option.some(session));
-    expect(result.listed).toEqual([{ ...session, lastActivityAt: at(30_000) }]);
-    expect(result.origin).toBe("web");
-    expect(Option.isNone(result.afterDelete)).toBe(true);
-  });
-
-  it("claims and verifies an identifier through the application's columns", async () => {
-    const identifier: Auth.Identifier.Identifier = {
-      id: identifierId,
-      userId,
-      type: "email",
-      value: "ada@example.com",
-      verified: false,
-      createdAt: at(0),
-    };
-
-    const result = await runWithDatabase(() =>
-      Effect.gen(function* () {
-        const store = yield* Auth.Identifier.IdentifierStore;
-        yield* store.create(identifier);
-        const byValue = yield* store.getByValue("email", "ada@example.com");
-        const verified = yield* store.setVerified(identifierId, at(10_000));
-        const listed = yield* store.listByUser(userId);
-        const missing = yield* store.getByValue("username", "ada");
-        return { byValue, verified, listed, missing };
-      }),
-    );
-
-    expect(result.byValue).toEqual(Option.some(identifier));
-    expect(result.verified).toEqual(
-      Option.some({
-        ...identifier,
-        verified: true,
-        verifiedAt: at(10_000),
-      }),
-    );
-    expect(result.listed).toHaveLength(1);
-    expect(Option.isNone(result.missing)).toBe(true);
-  });
-
-  it("surfaces the application's own unique index as the claim mechanism", async () => {
-    const exit = await runWithDatabase(() =>
-      Effect.gen(function* () {
-        const store = yield* Auth.Identifier.IdentifierStore;
-        yield* store.create({
-          id: identifierId,
-          userId,
-          type: "email",
-          value: "ada@example.com",
-          verified: false,
+      expect(user).toEqual(
+        Option.some({
+          id: userId,
+          name: "Ada",
+          image: "https://example.com/ada.png",
+          attributes: { plan: "pro" },
           createdAt: at(0),
-        });
-        return yield* Effect.exit(
-          store.create({
-            id: "2b3c4d5e-6f70-4812-9354-6a7b8c9d0e1f",
-            userId,
-            type: "email",
-            value: "ada@example.com",
-            verified: false,
-            createdAt: at(1_000),
-          }),
-        );
-      }),
-    );
+          updatedAt: at(5_000),
+        }),
+      );
+    }),
+  );
 
-    expect(exit._tag).toBe("Failure");
-  });
+  it.effect("round-trips a session, leaving the application's own columns to their defaults", () =>
+    Effect.gen(function* () {
+      const session: Auth.Types.Session = {
+        id: "digest-1",
+        userId,
+        expiresAt: at(60_000),
+        createdAt: at(0),
+        lastActivityAt: at(0),
+        attributes: { device: "laptop" },
+      };
+
+      const result = yield* Effect.promise(() =>
+        runWithDatabase((db) =>
+          Effect.gen(function* () {
+            const store = yield* Auth.SessionStore.SessionStore;
+            yield* store.create(session);
+            const read = yield* store.get("digest-1");
+            yield* store.update({ ...session, lastActivityAt: at(30_000) });
+            const listed = yield* store.listByUserId(userId);
+
+            // The columns the stores know nothing about kept their defaults, which
+            // is what makes an insert of "only the mapped columns" safe.
+            const rows = yield* Effect.orDie(
+              Effect.tryPromise({
+                try: () =>
+                  db.select().from(appSessions).where(eq(appSessions.digest, "digest-1")).execute(),
+                catch: (cause) =>
+                  new Auth.Errors.AuthError({ message: "test setup failed", cause }),
+              }),
+            );
+
+            yield* store.delete("digest-1");
+            return {
+              read,
+              listed,
+              origin: rows[0]?.origin,
+              afterDelete: yield* store.get("digest-1"),
+            };
+          }),
+        ),
+      );
+
+      expect(result.read).toEqual(Option.some(session));
+      expect(result.listed).toEqual([{ ...session, lastActivityAt: at(30_000) }]);
+      expect(result.origin).toBe("web");
+      expect(Option.isNone(result.afterDelete)).toBe(true);
+    }),
+  );
+
+  it.effect("claims and verifies an identifier through the application's columns", () =>
+    Effect.gen(function* () {
+      const identifier: Auth.Identifier.Identifier = {
+        id: identifierId,
+        userId,
+        type: "email",
+        value: "ada@example.com",
+        verified: false,
+        createdAt: at(0),
+      };
+
+      const result = yield* Effect.promise(() =>
+        runWithDatabase(() =>
+          Effect.gen(function* () {
+            const store = yield* Auth.Identifier.IdentifierStore;
+            yield* store.create(identifier);
+            const byValue = yield* store.getByValue("email", "ada@example.com");
+            const verified = yield* store.setVerified(identifierId, at(10_000));
+            const listed = yield* store.listByUser(userId);
+            const missing = yield* store.getByValue("username", "ada");
+            return { byValue, verified, listed, missing };
+          }),
+        ),
+      );
+
+      expect(result.byValue).toEqual(Option.some(identifier));
+      expect(result.verified).toEqual(
+        Option.some({
+          ...identifier,
+          verified: true,
+          verifiedAt: at(10_000),
+        }),
+      );
+      expect(result.listed).toHaveLength(1);
+      expect(Option.isNone(result.missing)).toBe(true);
+    }),
+  );
+
+  it.effect("surfaces the application's own unique index as the claim mechanism", () =>
+    Effect.gen(function* () {
+      const exit = yield* Effect.promise(() =>
+        runWithDatabase(() =>
+          Effect.gen(function* () {
+            const store = yield* Auth.Identifier.IdentifierStore;
+            yield* store.create({
+              id: identifierId,
+              userId,
+              type: "email",
+              value: "ada@example.com",
+              verified: false,
+              createdAt: at(0),
+            });
+            return yield* Effect.exit(
+              store.create({
+                id: "2b3c4d5e-6f70-4812-9354-6a7b8c9d0e1f",
+                userId,
+                type: "email",
+                value: "ada@example.com",
+                verified: false,
+                createdAt: at(1_000),
+              }),
+            );
+          }),
+        ),
+      );
+
+      expect(exit._tag).toBe("Failure");
+    }),
+  );
 });
 
 /** The application's schema with `users.promoted` set to `promoted`. */
@@ -469,25 +492,27 @@ describe("a mapping with no identifiers table", () => {
     },
   });
 
-  it("still serves the user store", async () => {
-    const db = drizzle({ client });
-    const user = await Effect.runPromise(
-      Effect.flatMap(Auth.UserStore.UserStore, (store) => store.get(userId)).pipe(
-        Effect.provide(UserStore.layer(singleTable).pipe(Layer.provide(databaseLayer(db)))),
-      ),
-    );
-    expect(Option.map(user, ({ name }) => name)).toEqual(Option.some("Ada"));
-  });
+  it.effect("still serves the user store", () =>
+    Effect.gen(function* () {
+      const db = drizzle({ client });
+      const user = yield* Effect.flatMap(Auth.UserStore.UserStore, (store) =>
+        store.get(userId),
+      ).pipe(Effect.provide(UserStore.layer(singleTable).pipe(Layer.provide(databaseLayer(db)))));
+      expect(Option.map(user, ({ name }) => name)).toEqual(Option.some("Ada"));
+    }),
+  );
 
-  it("refuses to build an IdentifierStore, naming the missing mapping", async () => {
-    const db = drizzle({ client });
-    const exit = await Effect.runPromiseExit(
-      Effect.flatMap(Auth.Identifier.IdentifierStore, () => Effect.void).pipe(
-        Effect.provide(IdentifierStore.layer(singleTable).pipe(Layer.provide(databaseLayer(db)))),
-      ),
-    );
-    const defect = Result.getOrUndefined(Exit.findDefect(exit));
-    expect(defect).toBeInstanceOf(SchemaMappingError);
-    expect(String(defect)).toContain("names no identifiers table");
-  });
+  it.effect("refuses to build an IdentifierStore, naming the missing mapping", () =>
+    Effect.gen(function* () {
+      const db = drizzle({ client });
+      const exit = yield* Effect.exit(
+        Effect.flatMap(Auth.Identifier.IdentifierStore, () => Effect.void).pipe(
+          Effect.provide(IdentifierStore.layer(singleTable).pipe(Layer.provide(databaseLayer(db)))),
+        ),
+      );
+      const defect = Result.getOrUndefined(Exit.findDefect(exit));
+      expect(defect).toBeInstanceOf(SchemaMappingError);
+      expect(String(defect)).toContain("names no identifiers table");
+    }),
+  );
 });

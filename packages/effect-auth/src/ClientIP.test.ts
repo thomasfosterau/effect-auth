@@ -1,4 +1,5 @@
-import { describe, it, expect } from "vite-plus/test";
+import { describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
@@ -333,23 +334,23 @@ describe("resolveClientIP — hopCount without a socket address", () => {
     );
   });
 
-  it("resolves the same way through clientIPLayer over a real Web Request", async () => {
-    const request = HttpServerRequest.fromWeb(
-      new Request("http://localhost/", {
-        headers: { "x-forwarded-for": "10.9.9.1, 203.0.113.9" },
-      }),
-    );
-    const resolved = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("resolves the same way through clientIPLayer over a real Web Request", () =>
+    Effect.gen(function* () {
+      const request = HttpServerRequest.fromWeb(
+        new Request("http://localhost/", {
+          headers: { "x-forwarded-for": "10.9.9.1, 203.0.113.9" },
+        }),
+      );
+      const resolved = yield* Effect.gen(function* () {
         const { ip } = yield* ClientIP;
         return ip;
       }).pipe(
         Effect.provide(clientIPLayer(oneHop)),
         Effect.provideService(HttpServerRequest.HttpServerRequest, request),
-      ),
-    );
-    expect(resolved).toEqual(Option.some("203.0.113.9"));
-  });
+      );
+      expect(resolved).toEqual(Option.some("203.0.113.9"));
+    }),
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -684,22 +685,22 @@ describe("ClientIP.trustedHeader", () => {
 });
 
 describe("clientIPLayer with a trusted header", () => {
-  it("provides the resolved address from the ambient request", async () => {
-    const request = HttpServerRequest.fromWeb(
-      new Request("http://localhost/", {
-        headers: { "cf-connecting-ip": "203.0.113.7", "x-forwarded-for": "6.6.6.6" },
-      }),
-    );
-    await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("provides the resolved address from the ambient request", () =>
+    Effect.gen(function* () {
+      const request = HttpServerRequest.fromWeb(
+        new Request("http://localhost/", {
+          headers: { "cf-connecting-ip": "203.0.113.7", "x-forwarded-for": "6.6.6.6" },
+        }),
+      );
+      yield* Effect.gen(function* () {
         const { ip } = yield* ClientIP;
         expect(ip).toEqual(Option.some("203.0.113.7"));
       }).pipe(
         Effect.provide(clientIPLayer(ClientIP.cloudflare)),
         Effect.provideService(HttpServerRequest.HttpServerRequest, request),
-      ),
-    );
-  });
+      );
+    }),
+  );
 });
 
 describe("rateLimitAddressKey", () => {

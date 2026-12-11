@@ -56,6 +56,7 @@
   },
   "devDependencies": {
     "@effect/docgen": "catalog:",
+    "@effect/vitest": "catalog:",
     "@thomasfosterau/argon2": "catalog:",
     "@types/node": "catalog:",
     "effect": "catalog:",

@@ -30,7 +30,8 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
+import { afterAll, beforeAll, beforeEach, describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Auth from "@thomasfosterau/effect-auth";
 import * as ApiKeyStore from "./ApiKeyStore.ts";
 import { effectDatabaseLayer, type EffectDrizzleDatabase } from "./Database.ts";
@@ -60,15 +61,6 @@ const inTransaction: Effect.Effect<boolean> = Effect.map(Effect.context(), (cont
   [...context.mapUnsafe.keys()].some((key) => key.startsWith(TRANSACTION_CONNECTION)),
 );
 
-interface Observed {
-  readonly direct: string | null;
-  readonly batched: ReadonlyArray<string | null>;
-  readonly afterRollback: string | null;
-  readonly committed: string | null;
-  /** One entry per store query: did its fiber carry the transaction? */
-  readonly fibers: ReadonlyArray<{ readonly phase: string; readonly inTransaction: boolean }>;
-}
-
 /**
  * The file's one in-memory Postgres, opened from the run's migrated template
  * and emptied before each test. The stores run on it through
@@ -89,177 +81,181 @@ beforeEach(async () => {
   await truncateTables(client);
 });
 
-const run = (): Promise<Observed> => {
-  return Effect.runPromise(
-    Effect.gen(function* () {
-      const db = yield* EffectPglite.make();
+const run = () => {
+  return Effect.gen(function* () {
+    const db = yield* EffectPglite.make();
 
-      let phase = "outside";
-      const fibers: Array<{ readonly phase: string; readonly inTransaction: boolean }> = [];
-      // Resolved per query, in the fiber that runs it.
-      const observedHandle = Effect.map(inTransaction, (transaction): EffectDrizzleDatabase => {
-        fibers.push({ phase, inTransaction: transaction });
-        return db;
-      });
+    let phase = "outside";
+    const fibers: Array<{ readonly phase: string; readonly inTransaction: boolean }> = [];
+    // Resolved per query, in the fiber that runs it.
+    const observedHandle = Effect.map(inTransaction, (transaction): EffectDrizzleDatabase => {
+      fibers.push({ phase, inTransaction: transaction });
+      return db;
+    });
 
-      const stores = Layer.mergeAll(storesLayer(tables), Requests.layer(tables)).pipe(
-        Layer.provide(effectDatabaseLayer(observedHandle)),
+    const stores = Layer.mergeAll(storesLayer(tables), Requests.layer(tables)).pipe(
+      Layer.provide(effectDatabaseLayer(observedHandle)),
+    );
+
+    return yield* Effect.gen(function* () {
+      const sessions = yield* Auth.SessionStore.SessionStore;
+
+      // 1. A transaction that commits, with a direct read and a batch of
+      //    concurrent reads issued inside it.
+      const inside = yield* db.transaction(() =>
+        Effect.gen(function* () {
+          phase = "inside";
+          yield* sessions.create(makeSession("committed"));
+          const direct = yield* sessions.get("committed");
+          const batched = yield* Effect.all(
+            [Requests.getSession("committed"), Requests.getSession("committed")],
+            { concurrency: "unbounded" },
+          );
+          return {
+            direct: Option.getOrUndefined(direct)?.id ?? null,
+            batched: batched.map((s) => Option.getOrUndefined(s)?.id ?? null),
+          };
+        }),
       );
 
-      return yield* Effect.gen(function* () {
-        const sessions = yield* Auth.SessionStore.SessionStore;
-
-        // 1. A transaction that commits, with a direct read and a batch of
-        //    concurrent reads issued inside it.
-        const inside = yield* db.transaction(() =>
+      // 2. A transaction that fails after a store write: the write rolls back.
+      yield* db
+        .transaction(() =>
           Effect.gen(function* () {
             phase = "inside";
-            yield* sessions.create(makeSession("committed"));
-            const direct = yield* sessions.get("committed");
-            const batched = yield* Effect.all(
-              [Requests.getSession("committed"), Requests.getSession("committed")],
-              { concurrency: "unbounded" },
-            );
-            return {
-              direct: Option.getOrUndefined(direct)?.id ?? null,
-              batched: batched.map((s) => Option.getOrUndefined(s)?.id ?? null),
-            };
+            yield* sessions.create(makeSession("rolled-back"));
+            return yield* Effect.fail("boom" as const);
           }),
-        );
+        )
+        .pipe(Effect.ignore);
 
-        // 2. A transaction that fails after a store write: the write rolls back.
-        yield* db
-          .transaction(() =>
-            Effect.gen(function* () {
-              phase = "inside";
-              yield* sessions.create(makeSession("rolled-back"));
-              return yield* Effect.fail("boom" as const);
-            }),
-          )
-          .pipe(Effect.ignore);
-
-        phase = "outside";
-        const afterRollback = yield* sessions.get("rolled-back");
-        const committed = yield* sessions.get("committed");
-        return {
-          ...inside,
-          afterRollback: Option.getOrUndefined(afterRollback)?.id ?? null,
-          committed: Option.getOrUndefined(committed)?.id ?? null,
-          fibers,
-        };
-      }).pipe(Effect.provide(stores), Effect.timeout("10 seconds"));
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(EffectPglite.DefaultServices, PgliteClient.layer({ liveClient: client })),
-      ),
+      phase = "outside";
+      const afterRollback = yield* sessions.get("rolled-back");
+      const committed = yield* sessions.get("committed");
+      return {
+        ...inside,
+        afterRollback: Option.getOrUndefined(afterRollback)?.id ?? null,
+        committed: Option.getOrUndefined(committed)?.id ?? null,
+        fibers,
+      };
+    }).pipe(Effect.provide(stores), Effect.timeout("10 seconds"));
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(EffectPglite.DefaultServices, PgliteClient.layer({ liveClient: client })),
     ),
   );
 };
 
 describe("the stores inside a drizzle Effect transaction", () => {
-  it("run every query — direct and batched — on the transaction's own fiber", async () => {
-    const observed = await run();
-    const inside = observed.fibers.filter((fiber) => fiber.phase === "inside");
-    const outside = observed.fibers.filter((fiber) => fiber.phase === "outside");
-    // create + get + one batch in the committed transaction, create in the failed one.
-    expect(inside.length).toBeGreaterThanOrEqual(4);
-    expect(inside.every((fiber) => fiber.inTransaction)).toBe(true);
-    // …and the probe is not vacuous: queries outside a transaction see none.
-    expect(outside.length).toBeGreaterThanOrEqual(2);
-    expect(outside.every((fiber) => !fiber.inTransaction)).toBe(true);
-  });
+  it.effect("run every query — direct and batched — on the transaction's own fiber", () =>
+    Effect.gen(function* () {
+      const observed = yield* run();
+      const inside = observed.fibers.filter((fiber) => fiber.phase === "inside");
+      const outside = observed.fibers.filter((fiber) => fiber.phase === "outside");
+      // create + get + one batch in the committed transaction, create in the failed one.
+      expect(inside.length).toBeGreaterThanOrEqual(4);
+      expect(inside.every((fiber) => fiber.inTransaction)).toBe(true);
+      // …and the probe is not vacuous: queries outside a transaction see none.
+      expect(outside.length).toBeGreaterThanOrEqual(2);
+      expect(outside.every((fiber) => !fiber.inTransaction)).toBe(true);
+    }),
+  );
 
-  it("see their own uncommitted writes, commit with the transaction, and roll back with it", async () => {
-    const observed = await run();
-    expect(observed.direct).toBe("committed");
-    expect(observed.batched).toEqual(["committed", "committed"]);
-    expect(observed.committed).toBe("committed");
-    expect(observed.afterRollback).toBeNull();
-  });
+  it.effect(
+    "see their own uncommitted writes, commit with the transaction, and roll back with it",
+    () =>
+      Effect.gen(function* () {
+        const observed = yield* run();
+        expect(observed.direct).toBe("committed");
+        expect(observed.batched).toEqual(["committed", "committed"]);
+        expect(observed.committed).toBe("committed");
+        expect(observed.afterRollback).toBeNull();
+      }),
+  );
 });
 
-interface Held {
-  readonly user: boolean;
-  readonly identifiers: number;
-  readonly apiKeys: number;
-  readonly sessions: number;
-}
-
 /** Deletes a user inside `db.transaction`, then fails or commits, and reports what is left. */
-const purge = (outcome: "fail" | "commit"): Promise<Held> =>
-  Effect.runPromise(
-    Effect.gen(function* () {
-      const db = yield* EffectPglite.make();
-      const stores = Layer.mergeAll(
-        storesLayer(tables),
-        UserServiceStore.layer(tables),
-        ApiKeyStore.layer(tables),
-        EmailPasswordStore.layer(tables),
-      ).pipe(Layer.provide(effectDatabaseLayer(db)));
-      const deletion = Auth.AccountManagement.accountDeletionLayer.pipe(
-        Layer.provideMerge(
-          Auth.SessionService.SessionService.layer({
-            sessionExpiresIn: { activePeriod: 86_400_000, idlePeriod: 3_600_000 },
-          }),
-        ),
-        Layer.provideMerge(Layer.mergeAll(stores, Auth.Hooks.Hooks.Default)),
-      );
-
-      return yield* Effect.gen(function* () {
-        const { user } = yield* (yield* Auth.Email.EmailPasswordStore).createUser({});
-        const identifiers = yield* Auth.Identifier.IdentifierStore;
-        const apiKeys = yield* Auth.ApiKey.ApiKeyStore;
-        const sessions = yield* Auth.SessionService.SessionService;
-        const now = at(0);
-        yield* identifiers.create(
-          Auth.Identifier.makeIdentifier({
-            userId: user.id,
-            type: "email",
-            value: "purge-tx@example.com",
-            now,
-          }),
-        );
-        yield* apiKeys.create({
-          id: "key-1",
-          start: "abc123",
-          keyHash: "key-hash-1",
-          userId: user.id,
-          enabled: true,
-          metadata: {},
-          createdAt: now,
-          updatedAt: now,
-        });
-        yield* sessions.createSession(user.id);
-
-        const deleteUser = (yield* Auth.AccountDeletion.AccountDeletion).deleteUser(user.id);
-        yield* db
-          .transaction(() =>
-            outcome === "fail"
-              ? deleteUser.pipe(Effect.andThen(Effect.fail("boom" as const)))
-              : deleteUser,
-          )
-          .pipe(Effect.ignore);
-
-        return {
-          user: Option.isSome(yield* (yield* Auth.UserStore.UserStore).get(user.id)),
-          identifiers: (yield* identifiers.listByUser(user.id)).length,
-          apiKeys: (yield* apiKeys.listByUserId(user.id)).length,
-          sessions: (yield* sessions.listSessions(user.id)).length,
-        };
-      }).pipe(Effect.provide(deletion), Effect.timeout("10 seconds"));
-    }).pipe(
-      Effect.provide(
-        Layer.mergeAll(EffectPglite.DefaultServices, PgliteClient.layer({ liveClient: client })),
+const purge = (outcome: "fail" | "commit") =>
+  Effect.gen(function* () {
+    const db = yield* EffectPglite.make();
+    const stores = Layer.mergeAll(
+      storesLayer(tables),
+      UserServiceStore.layer(tables),
+      ApiKeyStore.layer(tables),
+      EmailPasswordStore.layer(tables),
+    ).pipe(Layer.provide(effectDatabaseLayer(db)));
+    const deletion = Auth.AccountManagement.accountDeletionLayer.pipe(
+      Layer.provideMerge(
+        Auth.SessionService.SessionService.layer({
+          sessionExpiresIn: { activePeriod: 86_400_000, idlePeriod: 3_600_000 },
+        }),
       ),
+      Layer.provideMerge(Layer.mergeAll(stores, Auth.Hooks.Hooks.Default)),
+    );
+
+    return yield* Effect.gen(function* () {
+      const { user } = yield* (yield* Auth.Email.EmailPasswordStore).createUser({});
+      const identifiers = yield* Auth.Identifier.IdentifierStore;
+      const apiKeys = yield* Auth.ApiKey.ApiKeyStore;
+      const sessions = yield* Auth.SessionService.SessionService;
+      const now = at(0);
+      yield* identifiers.create(
+        Auth.Identifier.makeIdentifier({
+          userId: user.id,
+          type: "email",
+          value: "purge-tx@example.com",
+          now,
+        }),
+      );
+      yield* apiKeys.create({
+        id: "key-1",
+        start: "abc123",
+        keyHash: "key-hash-1",
+        userId: user.id,
+        enabled: true,
+        metadata: {},
+        createdAt: now,
+        updatedAt: now,
+      });
+      yield* sessions.createSession(user.id);
+
+      const deleteUser = (yield* Auth.AccountDeletion.AccountDeletion).deleteUser(user.id);
+      yield* db
+        .transaction(() =>
+          outcome === "fail"
+            ? deleteUser.pipe(Effect.andThen(Effect.fail("boom" as const)))
+            : deleteUser,
+        )
+        .pipe(Effect.ignore);
+
+      return {
+        user: Option.isSome(yield* (yield* Auth.UserStore.UserStore).get(user.id)),
+        identifiers: (yield* identifiers.listByUser(user.id)).length,
+        apiKeys: (yield* apiKeys.listByUserId(user.id)).length,
+        sessions: (yield* sessions.listSessions(user.id)).length,
+      };
+    }).pipe(Effect.provide(deletion), Effect.timeout("10 seconds"));
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(EffectPglite.DefaultServices, PgliteClient.layer({ liveClient: client })),
     ),
   );
 
 describe("the user purge inside a drizzle Effect transaction", () => {
-  it("rolls the whole purge back when the transaction fails after it", async () => {
-    expect(await purge("fail")).toEqual({ user: true, identifiers: 1, apiKeys: 1, sessions: 1 });
-  });
+  it.effect("rolls the whole purge back when the transaction fails after it", () =>
+    Effect.gen(function* () {
+      expect(yield* purge("fail")).toEqual({ user: true, identifiers: 1, apiKeys: 1, sessions: 1 });
+    }),
+  );
 
-  it("commits it when the transaction succeeds", async () => {
-    expect(await purge("commit")).toEqual({ user: false, identifiers: 0, apiKeys: 0, sessions: 0 });
-  });
+  it.effect("commits it when the transaction succeeds", () =>
+    Effect.gen(function* () {
+      expect(yield* purge("commit")).toEqual({
+        user: false,
+        identifiers: 0,
+        apiKeys: 0,
+        sessions: 0,
+      });
+    }),
+  );
 });

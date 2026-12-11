@@ -1,4 +1,5 @@
-import { assert, describe, it, expect } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -160,128 +161,142 @@ describe("HttpMiddleware.layer – conduit_session handler", () => {
       return yield* applied.pipe(provideRouterServices(request));
     }).pipe(Effect.provide(Layer.mergeAll(authLayer, baseLayer)));
 
-  it("valid session cookie → CurrentSession and CurrentUser are provided", async () => {
-    const sessionCell = cell<Types.Session>();
-    const userCell = cell<Types.User>();
+  it.effect("valid session cookie → CurrentSession and CurrentUser are provided", () =>
+    Effect.gen(function* () {
+      const sessionCell = cell<Types.Session>();
+      const userCell = cell<Types.User>();
 
-    const exit = await Effect.runPromiseExit(
-      runCookiePath(
-        makeWebRequest({ cookie: RAW_TOKEN }),
-        Effect.gen(function* () {
-          sessionCell.value = yield* CurrentSession;
-          userCell.value = yield* CurrentUser;
-          return ok;
-        }),
-      ),
-    );
+      const exit = yield* Effect.exit(
+        runCookiePath(
+          makeWebRequest({ cookie: RAW_TOKEN }),
+          Effect.gen(function* () {
+            sessionCell.value = yield* CurrentSession;
+            userCell.value = yield* CurrentUser;
+            return ok;
+          }),
+        ),
+      );
 
-    expect(Exit.isSuccess(exit)).toBe(true);
-    expect(sessionCell.value.id).toBe(RAW_TOKEN);
-    expect(sessionCell.value.userId).toBe(USER_ID);
-    expect(userCell.value.id).toBe(USER_ID);
-    expect(userCell.value.attributes.email).toBe("user@example.com");
-  });
+      expect(Exit.isSuccess(exit)).toBe(true);
+      expect(sessionCell.value.id).toBe(RAW_TOKEN);
+      expect(sessionCell.value.userId).toBe(USER_ID);
+      expect(userCell.value.id).toBe(USER_ID);
+      expect(userCell.value.attributes.email).toBe("user@example.com");
+    }),
+  );
 
-  it("no session cookie → Unauthorized failure", async () => {
-    const exit = await Effect.runPromiseExit(runCookiePath(makeWebRequest(), Effect.succeed(ok)));
-    expect(Exit.isFailure(exit)).toBe(true);
-  });
+  it.effect("no session cookie → Unauthorized failure", () =>
+    Effect.gen(function* () {
+      const exit = yield* Effect.exit(runCookiePath(makeWebRequest(), Effect.succeed(ok)));
+      expect(Exit.isFailure(exit)).toBe(true);
+    }),
+  );
 
-  it("invalid session cookie → Unauthorized failure", async () => {
-    const exit = await Effect.runPromiseExit(
-      runCookiePath(makeWebRequest({ cookie: "bad-token-xyz" }), Effect.succeed(ok)),
-    );
-    expect(Exit.isFailure(exit)).toBe(true);
-  });
+  it.effect("invalid session cookie → Unauthorized failure", () =>
+    Effect.gen(function* () {
+      const exit = yield* Effect.exit(
+        runCookiePath(makeWebRequest({ cookie: "bad-token-xyz" }), Effect.succeed(ok)),
+      );
+      expect(Exit.isFailure(exit)).toBe(true);
+    }),
+  );
 
-  it('valid session cookie → CurrentPrincipal is provided as User::"<id>"', async () => {
-    const principalCell = cell<Entity.EntityRef>();
+  it.effect('valid session cookie → CurrentPrincipal is provided as User::"<id>"', () =>
+    Effect.gen(function* () {
+      const principalCell = cell<Entity.EntityRef>();
 
-    const exit = await Effect.runPromiseExit(
-      runCookiePath(
-        makeWebRequest({ cookie: RAW_TOKEN }),
-        Effect.gen(function* () {
-          principalCell.value = yield* CurrentPrincipal;
-          return ok;
-        }),
-      ),
-    );
+      const exit = yield* Effect.exit(
+        runCookiePath(
+          makeWebRequest({ cookie: RAW_TOKEN }),
+          Effect.gen(function* () {
+            principalCell.value = yield* CurrentPrincipal;
+            return ok;
+          }),
+        ),
+      );
 
-    expect(Exit.isSuccess(exit)).toBe(true);
-    expect(principalCell.value).toEqual(Entity.ref("User", USER_ID));
-  });
+      expect(Exit.isSuccess(exit)).toBe(true);
+      expect(principalCell.value).toEqual(Entity.ref("User", USER_ID));
+    }),
+  );
 
-  it("valid session cookie → CurrentAuthentication carries the session's last proof", async () => {
-    const proofCell = cell<Option.Option<Types.SessionAuthentication>>();
+  it.effect("valid session cookie → CurrentAuthentication carries the session's last proof", () =>
+    Effect.gen(function* () {
+      const proofCell = cell<Option.Option<Types.SessionAuthentication>>();
 
-    const exit = await Effect.runPromiseExit(
-      runCookiePath(
-        makeWebRequest({ cookie: RAW_TOKEN }),
-        Effect.gen(function* () {
-          proofCell.value = yield* CurrentAuthentication;
-          return ok;
-        }),
-      ),
-    );
+      const exit = yield* Effect.exit(
+        runCookiePath(
+          makeWebRequest({ cookie: RAW_TOKEN }),
+          Effect.gen(function* () {
+            proofCell.value = yield* CurrentAuthentication;
+            return ok;
+          }),
+        ),
+      );
 
-    expect(Exit.isSuccess(exit)).toBe(true);
-    expect(proofCell.value).toEqual(
-      Option.some({ at: DateTime.toEpochMillis(now), methods: ["passkey"] }),
-    );
-  });
+      expect(Exit.isSuccess(exit)).toBe(true);
+      expect(proofCell.value).toEqual(
+        Option.some({ at: DateTime.toEpochMillis(now), methods: ["passkey"] }),
+      );
+    }),
+  );
 
-  it("the provided principal drives an end-to-end Authorizer.check", async () => {
-    const allowedCell = cell<boolean>();
-    const deniedCell = cell<boolean>();
-    const authorizerLayer = Authorizer.layer({
-      policies: [
-        Policy.permit({
-          id: "self-read",
-          action: Policy.eq(Entity.ref("Action", "profile:read")),
-          resource: Policy.eq(Entity.ref("User", USER_ID)),
-        }),
-      ],
-    });
-
-    const handler = Effect.gen(function* () {
-      const authorizer = yield* Authorizer;
-      allowedCell.value = yield* authorizer.check({
-        action: "profile:read",
-        resource: Entity.ref("User", USER_ID),
+  it.effect("the provided principal drives an end-to-end Authorizer.check", () =>
+    Effect.gen(function* () {
+      const allowedCell = cell<boolean>();
+      const deniedCell = cell<boolean>();
+      const authorizerLayer = Authorizer.layer({
+        policies: [
+          Policy.permit({
+            id: "self-read",
+            action: Policy.eq(Entity.ref("Action", "profile:read")),
+            resource: Policy.eq(Entity.ref("User", USER_ID)),
+          }),
+        ],
       });
-      deniedCell.value = yield* authorizer.check({
-        action: "profile:read",
-        resource: Entity.ref("User", "someone-else"),
-      });
-      return ok;
-      // The policy layer cannot fail to build here; were it to, the test fails all the same.
-    }).pipe(Effect.provide(authorizerLayer), Effect.orDie);
 
-    const exit = await Effect.runPromiseExit(
-      runCookiePath(makeWebRequest({ cookie: RAW_TOKEN }), handler),
-    );
+      const handler = Effect.gen(function* () {
+        const authorizer = yield* Authorizer;
+        allowedCell.value = yield* authorizer.check({
+          action: "profile:read",
+          resource: Entity.ref("User", USER_ID),
+        });
+        deniedCell.value = yield* authorizer.check({
+          action: "profile:read",
+          resource: Entity.ref("User", "someone-else"),
+        });
+        return ok;
+        // The policy layer cannot fail to build here; were it to, the test fails all the same.
+      }).pipe(Effect.provide(authorizerLayer), Effect.orDie);
 
-    expect(Exit.isSuccess(exit)).toBe(true);
-    expect(allowedCell.value).toBe(true);
-    expect(deniedCell.value).toBe(false);
-  });
+      const exit = yield* Effect.exit(
+        runCookiePath(makeWebRequest({ cookie: RAW_TOKEN }), handler),
+      );
 
-  it("Bearer Authorization header is also checked in conduit_session path", async () => {
-    const userCell = cell<Types.User>();
+      expect(Exit.isSuccess(exit)).toBe(true);
+      expect(allowedCell.value).toBe(true);
+      expect(deniedCell.value).toBe(false);
+    }),
+  );
 
-    const exit = await Effect.runPromiseExit(
-      runCookiePath(
-        makeWebRequest({ authorization: `Bearer ${RAW_TOKEN}` }),
-        Effect.gen(function* () {
-          userCell.value = yield* CurrentUser;
-          return ok;
-        }),
-      ),
-    );
+  it.effect("Bearer Authorization header is also checked in conduit_session path", () =>
+    Effect.gen(function* () {
+      const userCell = cell<Types.User>();
 
-    expect(Exit.isSuccess(exit)).toBe(true);
-    expect(userCell.value.id).toBe(USER_ID);
-  });
+      const exit = yield* Effect.exit(
+        runCookiePath(
+          makeWebRequest({ authorization: `Bearer ${RAW_TOKEN}` }),
+          Effect.gen(function* () {
+            userCell.value = yield* CurrentUser;
+            return ok;
+          }),
+        ),
+      );
+
+      expect(Exit.isSuccess(exit)).toBe(true);
+      expect(userCell.value.id).toBe(USER_ID);
+    }),
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -301,71 +316,81 @@ describe("HttpMiddleware.layer – bearer handler", () => {
       return yield* applied.pipe(provideRouterServices(makeWebRequest()));
     }).pipe(Effect.provide(Layer.mergeAll(authLayer, baseLayer)));
 
-  it("valid Bearer token → CurrentSession and CurrentUser are provided", async () => {
-    const sessionCell = cell<Types.Session>();
-    const userCell = cell<Types.User>();
+  it.effect("valid Bearer token → CurrentSession and CurrentUser are provided", () =>
+    Effect.gen(function* () {
+      const sessionCell = cell<Types.Session>();
+      const userCell = cell<Types.User>();
 
-    const exit = await Effect.runPromiseExit(
-      runBearerPath(
-        RAW_TOKEN,
-        Effect.gen(function* () {
-          sessionCell.value = yield* CurrentSession;
-          userCell.value = yield* CurrentUser;
-          return ok;
-        }),
-      ),
-    );
+      const exit = yield* Effect.exit(
+        runBearerPath(
+          RAW_TOKEN,
+          Effect.gen(function* () {
+            sessionCell.value = yield* CurrentSession;
+            userCell.value = yield* CurrentUser;
+            return ok;
+          }),
+        ),
+      );
 
-    expect(Exit.isSuccess(exit)).toBe(true);
-    expect(sessionCell.value.userId).toBe(USER_ID);
-    expect(userCell.value.id).toBe(USER_ID);
-  });
+      expect(Exit.isSuccess(exit)).toBe(true);
+      expect(sessionCell.value.userId).toBe(USER_ID);
+      expect(userCell.value.id).toBe(USER_ID);
+    }),
+  );
 
-  it("valid Bearer token → CurrentPrincipal is provided", async () => {
-    const principalCell = cell<Entity.EntityRef>();
+  it.effect("valid Bearer token → CurrentPrincipal is provided", () =>
+    Effect.gen(function* () {
+      const principalCell = cell<Entity.EntityRef>();
 
-    const exit = await Effect.runPromiseExit(
-      runBearerPath(
-        RAW_TOKEN,
-        Effect.gen(function* () {
-          principalCell.value = yield* CurrentPrincipal;
-          return ok;
-        }),
-      ),
-    );
+      const exit = yield* Effect.exit(
+        runBearerPath(
+          RAW_TOKEN,
+          Effect.gen(function* () {
+            principalCell.value = yield* CurrentPrincipal;
+            return ok;
+          }),
+        ),
+      );
 
-    expect(Exit.isSuccess(exit)).toBe(true);
-    expect(principalCell.value).toEqual(Entity.ref("User", USER_ID));
-  });
+      expect(Exit.isSuccess(exit)).toBe(true);
+      expect(principalCell.value).toEqual(Entity.ref("User", USER_ID));
+    }),
+  );
 
-  it("valid Bearer token → CurrentAuthentication is provided", async () => {
-    const proofCell = cell<Option.Option<Types.SessionAuthentication>>();
+  it.effect("valid Bearer token → CurrentAuthentication is provided", () =>
+    Effect.gen(function* () {
+      const proofCell = cell<Option.Option<Types.SessionAuthentication>>();
 
-    const exit = await Effect.runPromiseExit(
-      runBearerPath(
-        RAW_TOKEN,
-        Effect.gen(function* () {
-          proofCell.value = yield* CurrentAuthentication;
-          return ok;
-        }),
-      ),
-    );
+      const exit = yield* Effect.exit(
+        runBearerPath(
+          RAW_TOKEN,
+          Effect.gen(function* () {
+            proofCell.value = yield* CurrentAuthentication;
+            return ok;
+          }),
+        ),
+      );
 
-    expect(Exit.isSuccess(exit)).toBe(true);
-    expect(proofCell.value).toEqual(
-      Option.some({ at: DateTime.toEpochMillis(now), methods: ["passkey"] }),
-    );
-  });
+      expect(Exit.isSuccess(exit)).toBe(true);
+      expect(proofCell.value).toEqual(
+        Option.some({ at: DateTime.toEpochMillis(now), methods: ["passkey"] }),
+      );
+    }),
+  );
 
-  it("invalid Bearer token → Unauthorized failure", async () => {
-    const exit = await Effect.runPromiseExit(runBearerPath("bad-token-xyz", Effect.succeed(ok)));
-    expect(Exit.isFailure(exit)).toBe(true);
-  });
+  it.effect("invalid Bearer token → Unauthorized failure", () =>
+    Effect.gen(function* () {
+      const exit = yield* Effect.exit(runBearerPath("bad-token-xyz", Effect.succeed(ok)));
+      expect(Exit.isFailure(exit)).toBe(true);
+    }),
+  );
 
-  it("empty Bearer token → Unauthorized failure", async () => {
-    const exit = await Effect.runPromiseExit(runBearerPath("", Effect.succeed(ok)));
-    expect(Exit.isFailure(exit)).toBe(true);
-  });
+  it.effect("empty Bearer token → Unauthorized failure", () =>
+    Effect.gen(function* () {
+      const exit = yield* Effect.exit(runBearerPath("", Effect.succeed(ok)));
+      expect(Exit.isFailure(exit)).toBe(true);
+    }),
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -391,39 +416,47 @@ describe("HttpMiddleware.optionalLayer", () => {
     return { maybeCell, effect };
   };
 
-  it("valid session cookie → Option.some with session and user", async () => {
-    const { maybeCell, effect } = runOptional(makeWebRequest({ cookie: RAW_TOKEN }));
-    await Effect.runPromise(effect);
-    const maybe = maybeCell.value;
-    assert(Option.isSome(maybe), "the session resolved");
-    const resolved = maybe.value;
-    expect(resolved.session.id).toBe(RAW_TOKEN);
-    expect(resolved.user.id).toBe(USER_ID);
-  });
+  it.effect("valid session cookie → Option.some with session and user", () =>
+    Effect.gen(function* () {
+      const { maybeCell, effect } = runOptional(makeWebRequest({ cookie: RAW_TOKEN }));
+      yield* effect;
+      const maybe = maybeCell.value;
+      assert(Option.isSome(maybe), "the session resolved");
+      const resolved = maybe.value;
+      expect(resolved.session.id).toBe(RAW_TOKEN);
+      expect(resolved.user.id).toBe(USER_ID);
+    }),
+  );
 
-  it("valid Authorization Bearer header → Option.some", async () => {
-    const { maybeCell, effect } = runOptional(
-      makeWebRequest({ authorization: `Bearer ${RAW_TOKEN}` }),
-    );
-    await Effect.runPromise(effect);
-    const maybe = maybeCell.value;
-    assert(Option.isSome(maybe), "the session resolved");
-    const resolved = maybe.value;
-    expect(resolved.user.id).toBe(USER_ID);
-  });
+  it.effect("valid Authorization Bearer header → Option.some", () =>
+    Effect.gen(function* () {
+      const { maybeCell, effect } = runOptional(
+        makeWebRequest({ authorization: `Bearer ${RAW_TOKEN}` }),
+      );
+      yield* effect;
+      const maybe = maybeCell.value;
+      assert(Option.isSome(maybe), "the session resolved");
+      const resolved = maybe.value;
+      expect(resolved.user.id).toBe(USER_ID);
+    }),
+  );
 
-  it("no session token → Option.none (unauthenticated, no failure)", async () => {
-    const { maybeCell, effect } = runOptional(makeWebRequest());
-    await Effect.runPromise(effect);
-    expect(Option.isNone(maybeCell.value)).toBe(true);
-  });
+  it.effect("no session token → Option.none (unauthenticated, no failure)", () =>
+    Effect.gen(function* () {
+      const { maybeCell, effect } = runOptional(makeWebRequest());
+      yield* effect;
+      expect(Option.isNone(maybeCell.value)).toBe(true);
+    }),
+  );
 
-  it("invalid session token → Option.none (not a failure)", async () => {
-    const { maybeCell, effect } = runOptional(makeWebRequest({ cookie: "bad-token-xyz" }));
-    const exit = await Effect.runPromiseExit(effect);
-    expect(Exit.isSuccess(exit)).toBe(true);
-    expect(Option.isNone(maybeCell.value)).toBe(true);
-  });
+  it.effect("invalid session token → Option.none (not a failure)", () =>
+    Effect.gen(function* () {
+      const { maybeCell, effect } = runOptional(makeWebRequest({ cookie: "bad-token-xyz" }));
+      const exit = yield* Effect.exit(effect);
+      expect(Exit.isSuccess(exit)).toBe(true);
+      expect(Option.isNone(maybeCell.value)).toBe(true);
+    }),
+  );
 
   // `CurrentPrincipal` is conditional here — present only when a session
   // resolved — so handlers read it with `Effect.serviceOption`.
@@ -443,20 +476,24 @@ describe("HttpMiddleware.optionalLayer", () => {
     return { principalCell, effect };
   };
 
-  it("valid session → CurrentPrincipal is in context", async () => {
-    const { principalCell, effect } = runOptionalPrincipal(makeWebRequest({ cookie: RAW_TOKEN }));
-    await Effect.runPromise(effect);
-    const principal = principalCell.value;
-    assert(Option.isSome(principal), "a principal is in context");
-    expect(principal.value).toEqual(Entity.ref("User", USER_ID));
-  });
+  it.effect("valid session → CurrentPrincipal is in context", () =>
+    Effect.gen(function* () {
+      const { principalCell, effect } = runOptionalPrincipal(makeWebRequest({ cookie: RAW_TOKEN }));
+      yield* effect;
+      const principal = principalCell.value;
+      assert(Option.isSome(principal), "a principal is in context");
+      expect(principal.value).toEqual(Entity.ref("User", USER_ID));
+    }),
+  );
 
-  it("no session → CurrentPrincipal is absent (anonymous, not a failure)", async () => {
-    const { principalCell, effect } = runOptionalPrincipal(makeWebRequest());
-    const exit = await Effect.runPromiseExit(effect);
-    expect(Exit.isSuccess(exit)).toBe(true);
-    expect(Option.isNone(principalCell.value)).toBe(true);
-  });
+  it.effect("no session → CurrentPrincipal is absent (anonymous, not a failure)", () =>
+    Effect.gen(function* () {
+      const { principalCell, effect } = runOptionalPrincipal(makeWebRequest());
+      const exit = yield* Effect.exit(effect);
+      expect(Exit.isSuccess(exit)).toBe(true);
+      expect(Option.isNone(principalCell.value)).toBe(true);
+    }),
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -481,53 +518,59 @@ describe("MaybeCurrentSession is provided by both middlewares", () => {
   const authLayer = HttpMiddleware.layer({ secure: false });
   const optionalLayer = HttpMiddleware.optionalLayer({ secure: false });
 
-  it("AuthMiddleware provides it as Option.some, so read-path code runs under required auth", async () => {
-    const roleCell = cell<string>();
+  it.effect(
+    "AuthMiddleware provides it as Option.some, so read-path code runs under required auth",
+    () =>
+      Effect.gen(function* () {
+        const roleCell = cell<string>();
 
-    const effect = Effect.gen(function* () {
-      const svc = yield* AuthMiddleware;
-      const applied = svc.conduit_session(
-        Effect.gen(function* () {
-          roleCell.value = yield* viewerRole;
-          return ok;
-        }),
-        {
-          ...standIn,
-          credential: Redacted.make(""),
-        },
-      );
-      yield* applied.pipe(provideRouterServices(makeWebRequest({ cookie: RAW_TOKEN })));
-    }).pipe(Effect.provide(Layer.mergeAll(authLayer, baseLayer)));
+        const effect = Effect.gen(function* () {
+          const svc = yield* AuthMiddleware;
+          const applied = svc.conduit_session(
+            Effect.gen(function* () {
+              roleCell.value = yield* viewerRole;
+              return ok;
+            }),
+            {
+              ...standIn,
+              credential: Redacted.make(""),
+            },
+          );
+          yield* applied.pipe(provideRouterServices(makeWebRequest({ cookie: RAW_TOKEN })));
+        }).pipe(Effect.provide(Layer.mergeAll(authLayer, baseLayer)));
 
-    await Effect.runPromise(effect);
-    expect(roleCell.value).toBe("user@example.com");
-  });
+        yield* effect;
+        expect(roleCell.value).toBe("user@example.com");
+      }),
+  );
 
-  it("OptionalAuthMiddleware runs the same effect and answers anonymous", async () => {
-    const roleCell = cell<string>();
+  it.effect("OptionalAuthMiddleware runs the same effect and answers anonymous", () =>
+    Effect.gen(function* () {
+      const roleCell = cell<string>();
 
-    const effect = Effect.gen(function* () {
-      const svc = yield* OptionalAuthMiddleware;
-      const applied = svc(
-        Effect.gen(function* () {
-          roleCell.value = yield* viewerRole;
-          return ok;
-        }),
-        standIn,
-      );
-      yield* applied.pipe(provideRouterServices(makeWebRequest()));
-    }).pipe(Effect.provide(Layer.mergeAll(optionalLayer, baseLayer)));
+      const effect = Effect.gen(function* () {
+        const svc = yield* OptionalAuthMiddleware;
+        const applied = svc(
+          Effect.gen(function* () {
+            roleCell.value = yield* viewerRole;
+            return ok;
+          }),
+          standIn,
+        );
+        yield* applied.pipe(provideRouterServices(makeWebRequest()));
+      }).pipe(Effect.provide(Layer.mergeAll(optionalLayer, baseLayer)));
 
-    await Effect.runPromise(effect);
-    expect(roleCell.value).toBe("anonymous");
-  });
+      yield* effect;
+      expect(roleCell.value).toBe("anonymous");
+    }),
+  );
 
-  it("SessionContext.authenticatedLayer runs the same effect with no request at all", async () => {
-    const role = await Effect.runPromise(
-      viewerRole.pipe(
+  it.effect("SessionContext.authenticatedLayer runs the same effect with no request at all", () =>
+    Effect.gen(function* () {
+      const role = yield* viewerRole.pipe(
         Effect.provide(SessionContext.authenticatedLayer({ session: testSession, user: testUser })),
-      ),
-    );
-    expect(role).toBe("user@example.com");
-  });
+      );
+      expect(role).toBe("user@example.com");
+    }),
+  );
 });

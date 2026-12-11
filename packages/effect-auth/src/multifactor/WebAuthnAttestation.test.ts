@@ -12,7 +12,8 @@ import * as P from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { Digest, KeyFormat, Signature } from "effect/crypto";
-import { assert, describe, expect, it } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Errors from "../Errors.ts";
 import { Hooks } from "../Hooks.ts";
 import * as PlatformCrypto from "../PlatformCrypto.ts";
@@ -50,7 +51,7 @@ const platformDigest = Effect.runSync(
 const crypto = Context.merge(PlatformCrypto.context(), Context.make(Digest.Digest, platformDigest));
 
 const run = <A, E>(effect: Effect.Effect<A, E, Signature.Signature | Digest.Digest>) =>
-  Effect.runPromise(Effect.provide(effect, crypto));
+  Effect.provide(effect, crypto);
 
 const concat = der.concat;
 
@@ -370,283 +371,315 @@ const nonceExtension = (nonce: Uint8Array): Extension => ({
 });
 
 describe("WebAuthn attestation statements", () => {
-  it("verifies a packed statement with a certificate chain", async () => {
-    const result = await run(
-      Effect.gen(function* () {
-        const authority = yield* makePki();
-        const fixture = yield* credentialFixture();
-        return yield* verify(
-          yield* inputFor(fixture, "packed", yield* packedStatement(authority, fixture)),
-        );
-      }),
-    );
-    assert.ok("success" in result);
-    expect(result.success.kind).toBe("certified");
-  });
-
-  it("refuses a packed statement signed by another key, or with a subject that is not an attestation subject", async () => {
-    const reasons = await run(
-      Effect.gen(function* () {
-        const authority = yield* makePki();
-        const fixture = yield* credentialFixture();
-        const stranger = yield* makeSigner("stranger");
-        const cases = [
-          yield* packedStatement(authority, fixture, { signWith: stranger }),
-          yield* packedStatement(authority, fixture, {
-            subjectName: distinguishedName([["2.5.4.3", "No OU"]]),
-          }),
-          yield* packedStatement(authority, fixture, {
-            extensions: [basicConstraints(false), aaguidExtension(new Uint8Array(16))],
-          }),
-          yield* packedStatement(authority, fixture, {
-            extensions: [basicConstraints(true), aaguidExtension(AAGUID)],
-          }),
-        ];
-        return yield* Effect.forEach(
-          cases,
-          (statement) =>
-            Effect.flatMap(inputFor(fixture, "packed", statement), (input) =>
-              Effect.map(verify(input), reasonOf),
-            ),
-          { concurrency: 1 },
-        );
-      }),
-    );
-    expect(reasons).toEqual([
-      "'packed' statement: the attestation signature does not verify",
-      "'packed' statement: the attestation certificate's subject is not an attestation subject",
-      "'packed' statement: the attestation certificate names another AAGUID",
-      "'packed' statement: the attestation certificate is a CA",
-    ]);
-  });
-
-  it("verifies a self-signed packed statement only under the credential's own algorithm", async () => {
-    const [self, mismatched] = await run(
-      Effect.gen(function* () {
-        const fixture = yield* credentialFixture();
-        const sig = yield* signDer(
-          fixture.signer,
-          concat(fixture.authenticatorData, fixture.clientDataHash),
-        );
-        const ok = yield* verify(
-          yield* inputFor(
-            fixture,
-            "packed",
-            statementOf([
-              ["alg", -7],
-              ["sig", sig],
-            ]),
-          ),
-        );
-        const other = yield* verify(
-          yield* inputFor(
-            fixture,
-            "packed",
-            statementOf([
-              ["alg", -257],
-              ["sig", sig],
-            ]),
-          ),
-        );
-        return [ok, other] as const;
-      }),
-    );
-    assert.ok("success" in self);
-    expect(self.success.kind).toBe("self");
-    expect(reasonOf(mismatched)).toBe(
-      "'packed' statement: a self attestation names another algorithm than the credential",
-    );
-  });
-
-  it("reads none only when its statement is empty, and refuses a format it does not verify", async () => {
-    const [empty, filled, safetyNet] = await run(
-      Effect.gen(function* () {
-        const fixture = yield* credentialFixture();
-        return [
-          yield* verify(yield* inputFor(fixture, "none", statementOf([]))),
-          yield* verify(
-            yield* inputFor(fixture, "none", statementOf([["sig", new Uint8Array(1)]])),
-          ),
-          yield* verify(yield* inputFor(fixture, "android-safetynet", statementOf([]))),
-        ] as const;
-      }),
-    );
-    assert.ok("success" in empty);
-    expect(empty.success.kind).toBe("none");
-    expect(reasonOf(filled)).toBe("'none' statement: a 'none' statement is not empty");
-    expect(reasonOf(safetyNet)).toBe("attestation format 'android-safetynet' is not supported");
-  });
-
-  it("verifies a fido-u2f statement over the U2F registration data, from one certificate", async () => {
-    const [single, chained] = await run(
-      Effect.gen(function* () {
-        const authority = yield* makePki();
-        const fixture = yield* credentialFixture(new Uint8Array(16));
-        const attester = yield* makeSigner("u2f");
-        const leaf = yield* attestationCertificate(authority, attester);
-        const sig = yield* signDer(
-          attester,
-          concat(
-            Uint8Array.of(0),
-            RP_ID_HASH,
-            fixture.clientDataHash,
-            fixture.credentialId,
-            Uint8Array.of(4),
-            fixture.key.x,
-            fixture.key.y,
-          ),
-        );
-        return [
-          yield* verify(
-            yield* inputFor(
-              fixture,
-              "fido-u2f",
-              statementOf([
-                ["sig", sig],
-                ["x5c", [leaf]],
-              ]),
-            ),
-          ),
-          yield* verify(
-            yield* inputFor(
-              fixture,
-              "fido-u2f",
-              statementOf([
-                ["sig", sig],
-                ["x5c", [leaf, authority.intermediateDer]],
-              ]),
-            ),
-          ),
-        ] as const;
-      }),
-    );
-    assert.ok("success" in single);
-    expect(single.success.kind).toBe("certified");
-    expect(reasonOf(chained)).toBe(
-      "'fido-u2f' statement: a 'fido-u2f' statement holds more than one certificate",
-    );
-  });
-
-  describe("tpm", () => {
-    it("verifies a TPM certification of the credential's key over this registration", async () => {
-      const result = await run(
+  it.effect("verifies a packed statement with a certificate chain", () =>
+    Effect.gen(function* () {
+      const result = yield* run(
         Effect.gen(function* () {
           const authority = yield* makePki();
           const fixture = yield* credentialFixture();
           return yield* verify(
-            yield* inputFor(fixture, "tpm", yield* tpmStatement(authority, fixture)),
+            yield* inputFor(fixture, "packed", yield* packedStatement(authority, fixture)),
           );
         }),
       );
       assert.ok("success" in result);
       expect(result.success.kind).toBe("certified");
-    });
+    }),
+  );
 
-    it("refuses a certification of another key or of another registration", async () => {
-      const reasons = await run(
-        Effect.gen(function* () {
-          const authority = yield* makePki();
-          const fixture = yield* credentialFixture();
-          const other = yield* coseKeyOf(yield* makeSigner("other"));
-          const cases = [
-            yield* tpmStatement(authority, fixture, { pubArea: pubAreaOf(other.x, other.y) }),
-            yield* tpmStatement(authority, fixture, { extraData: new Uint8Array(32) }),
-          ];
-          return yield* Effect.forEach(
-            cases,
-            (statement) =>
-              Effect.flatMap(inputFor(fixture, "tpm", statement), (input) =>
-                Effect.map(verify(input), reasonOf),
+  it.effect(
+    "refuses a packed statement signed by another key, or with a subject that is not an attestation subject",
+    () =>
+      Effect.gen(function* () {
+        const reasons = yield* run(
+          Effect.gen(function* () {
+            const authority = yield* makePki();
+            const fixture = yield* credentialFixture();
+            const stranger = yield* makeSigner("stranger");
+            const cases = [
+              yield* packedStatement(authority, fixture, { signWith: stranger }),
+              yield* packedStatement(authority, fixture, {
+                subjectName: distinguishedName([["2.5.4.3", "No OU"]]),
+              }),
+              yield* packedStatement(authority, fixture, {
+                extensions: [basicConstraints(false), aaguidExtension(new Uint8Array(16))],
+              }),
+              yield* packedStatement(authority, fixture, {
+                extensions: [basicConstraints(true), aaguidExtension(AAGUID)],
+              }),
+            ];
+            return yield* Effect.forEach(
+              cases,
+              (statement) =>
+                Effect.flatMap(inputFor(fixture, "packed", statement), (input) =>
+                  Effect.map(verify(input), reasonOf),
+                ),
+              { concurrency: 1 },
+            );
+          }),
+        );
+        expect(reasons).toEqual([
+          "'packed' statement: the attestation signature does not verify",
+          "'packed' statement: the attestation certificate's subject is not an attestation subject",
+          "'packed' statement: the attestation certificate names another AAGUID",
+          "'packed' statement: the attestation certificate is a CA",
+        ]);
+      }),
+  );
+
+  it.effect(
+    "verifies a self-signed packed statement only under the credential's own algorithm",
+    () =>
+      Effect.gen(function* () {
+        const [self, mismatched] = yield* run(
+          Effect.gen(function* () {
+            const fixture = yield* credentialFixture();
+            const sig = yield* signDer(
+              fixture.signer,
+              concat(fixture.authenticatorData, fixture.clientDataHash),
+            );
+            const ok = yield* verify(
+              yield* inputFor(
+                fixture,
+                "packed",
+                statementOf([
+                  ["alg", -7],
+                  ["sig", sig],
+                ]),
               ),
-            { concurrency: 1 },
-          );
-        }),
-      );
-      expect(reasons).toEqual([
-        "'tpm' statement: pubArea holds another key than the credential",
-        "'tpm' statement: certInfo was not made for this registration",
-      ]);
-    });
+            );
+            const other = yield* verify(
+              yield* inputFor(
+                fixture,
+                "packed",
+                statementOf([
+                  ["alg", -257],
+                  ["sig", sig],
+                ]),
+              ),
+            );
+            return [ok, other] as const;
+          }),
+        );
+        assert.ok("success" in self);
+        expect(self.success.kind).toBe("self");
+        expect(reasonOf(mismatched)).toBe(
+          "'packed' statement: a self attestation names another algorithm than the credential",
+        );
+      }),
+  );
+
+  it.effect(
+    "reads none only when its statement is empty, and refuses a format it does not verify",
+    () =>
+      Effect.gen(function* () {
+        const [empty, filled, safetyNet] = yield* run(
+          Effect.gen(function* () {
+            const fixture = yield* credentialFixture();
+            return [
+              yield* verify(yield* inputFor(fixture, "none", statementOf([]))),
+              yield* verify(
+                yield* inputFor(fixture, "none", statementOf([["sig", new Uint8Array(1)]])),
+              ),
+              yield* verify(yield* inputFor(fixture, "android-safetynet", statementOf([]))),
+            ] as const;
+          }),
+        );
+        assert.ok("success" in empty);
+        expect(empty.success.kind).toBe("none");
+        expect(reasonOf(filled)).toBe("'none' statement: a 'none' statement is not empty");
+        expect(reasonOf(safetyNet)).toBe("attestation format 'android-safetynet' is not supported");
+      }),
+  );
+
+  it.effect(
+    "verifies a fido-u2f statement over the U2F registration data, from one certificate",
+    () =>
+      Effect.gen(function* () {
+        const [single, chained] = yield* run(
+          Effect.gen(function* () {
+            const authority = yield* makePki();
+            const fixture = yield* credentialFixture(new Uint8Array(16));
+            const attester = yield* makeSigner("u2f");
+            const leaf = yield* attestationCertificate(authority, attester);
+            const sig = yield* signDer(
+              attester,
+              concat(
+                Uint8Array.of(0),
+                RP_ID_HASH,
+                fixture.clientDataHash,
+                fixture.credentialId,
+                Uint8Array.of(4),
+                fixture.key.x,
+                fixture.key.y,
+              ),
+            );
+            return [
+              yield* verify(
+                yield* inputFor(
+                  fixture,
+                  "fido-u2f",
+                  statementOf([
+                    ["sig", sig],
+                    ["x5c", [leaf]],
+                  ]),
+                ),
+              ),
+              yield* verify(
+                yield* inputFor(
+                  fixture,
+                  "fido-u2f",
+                  statementOf([
+                    ["sig", sig],
+                    ["x5c", [leaf, authority.intermediateDer]],
+                  ]),
+                ),
+              ),
+            ] as const;
+          }),
+        );
+        assert.ok("success" in single);
+        expect(single.success.kind).toBe("certified");
+        expect(reasonOf(chained)).toBe(
+          "'fido-u2f' statement: a 'fido-u2f' statement holds more than one certificate",
+        );
+      }),
+  );
+
+  describe("tpm", () => {
+    it.effect("verifies a TPM certification of the credential's key over this registration", () =>
+      Effect.gen(function* () {
+        const result = yield* run(
+          Effect.gen(function* () {
+            const authority = yield* makePki();
+            const fixture = yield* credentialFixture();
+            return yield* verify(
+              yield* inputFor(fixture, "tpm", yield* tpmStatement(authority, fixture)),
+            );
+          }),
+        );
+        assert.ok("success" in result);
+        expect(result.success.kind).toBe("certified");
+      }),
+    );
+
+    it.effect("refuses a certification of another key or of another registration", () =>
+      Effect.gen(function* () {
+        const reasons = yield* run(
+          Effect.gen(function* () {
+            const authority = yield* makePki();
+            const fixture = yield* credentialFixture();
+            const other = yield* coseKeyOf(yield* makeSigner("other"));
+            const cases = [
+              yield* tpmStatement(authority, fixture, { pubArea: pubAreaOf(other.x, other.y) }),
+              yield* tpmStatement(authority, fixture, { extraData: new Uint8Array(32) }),
+            ];
+            return yield* Effect.forEach(
+              cases,
+              (statement) =>
+                Effect.flatMap(inputFor(fixture, "tpm", statement), (input) =>
+                  Effect.map(verify(input), reasonOf),
+                ),
+              { concurrency: 1 },
+            );
+          }),
+        );
+        expect(reasons).toEqual([
+          "'tpm' statement: pubArea holds another key than the credential",
+          "'tpm' statement: certInfo was not made for this registration",
+        ]);
+      }),
+    );
   });
 
   describe("android-key", () => {
-    it("verifies a key the trusted environment generated for signing for this challenge", async () => {
-      const result = await run(
+    it.effect(
+      "verifies a key the trusted environment generated for signing for this challenge",
+      () =>
         Effect.gen(function* () {
-          const authority = yield* makePki();
-          const fixture = yield* credentialFixture();
-          const statement = yield* androidStatement(
-            authority,
-            fixture,
-            description(fixture.clientDataHash, { hardware: [signPurpose, generated] }),
-          );
-          return yield* verify(yield* inputFor(fixture, "android-key", statement));
-        }),
-      );
-      assert.ok("success" in result);
-      expect(result.success.kind).toBe("certified");
-    });
-
-    it("refuses a software key, another challenge and a key for all applications", async () => {
-      const reasons = await run(
-        Effect.gen(function* () {
-          const authority = yield* makePki();
-          const fixture = yield* credentialFixture();
-          const descriptions = [
-            description(fixture.clientDataHash, { software: [signPurpose, generated] }),
-            description(fixture.clientDataHash, { hardware: [signPurpose, generated] }, 0),
-            description(new Uint8Array(32), { hardware: [signPurpose, generated] }),
-            description(fixture.clientDataHash, {
-              software: [explicit(600, der.tlv(0x05, new Uint8Array(0)))],
-              hardware: [signPurpose, generated],
+          const result = yield* run(
+            Effect.gen(function* () {
+              const authority = yield* makePki();
+              const fixture = yield* credentialFixture();
+              const statement = yield* androidStatement(
+                authority,
+                fixture,
+                description(fixture.clientDataHash, { hardware: [signPurpose, generated] }),
+              );
+              return yield* verify(yield* inputFor(fixture, "android-key", statement));
             }),
-          ];
-          return yield* Effect.forEach(
-            descriptions,
-            (keyDescription) =>
-              Effect.gen(function* () {
-                const statement = yield* androidStatement(authority, fixture, keyDescription);
-                return reasonOf(yield* verify(yield* inputFor(fixture, "android-key", statement)));
-              }),
-            { concurrency: 1 },
           );
+          assert.ok("success" in result);
+          expect(result.success.kind).toBe("certified");
         }),
-      );
-      expect(reasons).toEqual(
-        Arr.replicate(
-          "'android-key' statement: the key description does not describe a hardware key for this challenge",
-          4,
-        ),
-      );
-    });
-  });
+    );
 
-  it("verifies an apple statement whose nonce covers this registration", async () => {
-    const [good, bad] = await run(
+    it.effect("refuses a software key, another challenge and a key for all applications", () =>
       Effect.gen(function* () {
-        const authority = yield* makePki();
-        const fixture = yield* credentialFixture();
-        const statementWith = (nonce: Uint8Array) =>
-          Effect.map(
-            attestationCertificate(authority, fixture.signer, {
-              subjectName: distinguishedName([["2.5.4.3", "Apple credential"]]),
-              extensions: [nonceExtension(nonce)],
-            }),
-            (leaf) => statementOf([["x5c", [leaf, authority.intermediateDer]]]),
-          );
-        const nonce = yield* sha256(concat(fixture.authenticatorData, fixture.clientDataHash));
-        return [
-          yield* verify(yield* inputFor(fixture, "apple", yield* statementWith(nonce))),
-          yield* verify(
-            yield* inputFor(fixture, "apple", yield* statementWith(new Uint8Array(32))),
+        const reasons = yield* run(
+          Effect.gen(function* () {
+            const authority = yield* makePki();
+            const fixture = yield* credentialFixture();
+            const descriptions = [
+              description(fixture.clientDataHash, { software: [signPurpose, generated] }),
+              description(fixture.clientDataHash, { hardware: [signPurpose, generated] }, 0),
+              description(new Uint8Array(32), { hardware: [signPurpose, generated] }),
+              description(fixture.clientDataHash, {
+                software: [explicit(600, der.tlv(0x05, new Uint8Array(0)))],
+                hardware: [signPurpose, generated],
+              }),
+            ];
+            return yield* Effect.forEach(
+              descriptions,
+              (keyDescription) =>
+                Effect.gen(function* () {
+                  const statement = yield* androidStatement(authority, fixture, keyDescription);
+                  return reasonOf(
+                    yield* verify(yield* inputFor(fixture, "android-key", statement)),
+                  );
+                }),
+              { concurrency: 1 },
+            );
+          }),
+        );
+        expect(reasons).toEqual(
+          Arr.replicate(
+            "'android-key' statement: the key description does not describe a hardware key for this challenge",
+            4,
           ),
-        ] as const;
+        );
       }),
     );
-    assert.ok("success" in good);
-    expect(good.success.kind).toBe("certified");
-    expect(reasonOf(bad)).toBe("'apple' statement: the attestation nonce does not match");
   });
+
+  it.effect("verifies an apple statement whose nonce covers this registration", () =>
+    Effect.gen(function* () {
+      const [good, bad] = yield* run(
+        Effect.gen(function* () {
+          const authority = yield* makePki();
+          const fixture = yield* credentialFixture();
+          const statementWith = (nonce: Uint8Array) =>
+            Effect.map(
+              attestationCertificate(authority, fixture.signer, {
+                subjectName: distinguishedName([["2.5.4.3", "Apple credential"]]),
+                extensions: [nonceExtension(nonce)],
+              }),
+              (leaf) => statementOf([["x5c", [leaf, authority.intermediateDer]]]),
+            );
+          const nonce = yield* sha256(concat(fixture.authenticatorData, fixture.clientDataHash));
+          return [
+            yield* verify(yield* inputFor(fixture, "apple", yield* statementWith(nonce))),
+            yield* verify(
+              yield* inputFor(fixture, "apple", yield* statementWith(new Uint8Array(32))),
+            ),
+          ] as const;
+        }),
+      );
+      assert.ok("success" in good);
+      expect(good.success.kind).toBe("certified");
+      expect(reasonOf(bad)).toBe("'apple' statement: the attestation nonce does not match");
+    }),
+  );
 });
 
 /** Certificates read for a test, which built them to parse. */
@@ -673,29 +706,35 @@ const chainCheck = (anchors: ReadonlyArray<Uint8Array>) => ({
 });
 
 describe("WebAuthn attestation chains", () => {
-  it("anchors a chain only at a configured root, with every certificate valid", async () => {
-    const outcomes = await run(
-      Effect.gen(function* () {
-        const authority = yield* makePki();
-        const other = yield* makePki();
-        const leafDer = yield* attestationCertificate(authority, yield* makeSigner("attester"));
-        const shortLived = yield* attestationCertificate(authority, yield* makeSigner("attester"), {
-          notAfter: NOW - 2 * 60_000,
-        });
-        const chain = chainOf([leafDer, authority.intermediateDer]);
-        return [
-          yield* anchoredChain(chain, chainCheck([authority.rootDer])),
-          yield* anchoredChain(chain, chainCheck([other.rootDer])),
-          yield* anchoredChain(
-            chainOf([shortLived, authority.intermediateDer]),
-            chainCheck([authority.rootDer]),
-          ),
-          yield* anchoredChain(chain, chainCheck([leafDer])),
-        ];
-      }),
-    );
-    expect(outcomes).toEqual([true, false, false, true]);
-  });
+  it.effect("anchors a chain only at a configured root, with every certificate valid", () =>
+    Effect.gen(function* () {
+      const outcomes = yield* run(
+        Effect.gen(function* () {
+          const authority = yield* makePki();
+          const other = yield* makePki();
+          const leafDer = yield* attestationCertificate(authority, yield* makeSigner("attester"));
+          const shortLived = yield* attestationCertificate(
+            authority,
+            yield* makeSigner("attester"),
+            {
+              notAfter: NOW - 2 * 60_000,
+            },
+          );
+          const chain = chainOf([leafDer, authority.intermediateDer]);
+          return [
+            yield* anchoredChain(chain, chainCheck([authority.rootDer])),
+            yield* anchoredChain(chain, chainCheck([other.rootDer])),
+            yield* anchoredChain(
+              chainOf([shortLived, authority.intermediateDer]),
+              chainCheck([authority.rootDer]),
+            ),
+            yield* anchoredChain(chain, chainCheck([leafDer])),
+          ];
+        }),
+      );
+      expect(outcomes).toEqual([true, false, false, true]);
+    }),
+  );
 });
 
 // --- The service -------------------------------------------------------------
@@ -803,166 +842,184 @@ const messageOf = (exit: Exit.Exit<unknown, unknown>) =>
   });
 
 describe("WebAuthnService attestation", () => {
-  it("asks for the configured conveyance and records an anchored attestation", async () => {
-    const { conveyance, stored } = await run(
-      Effect.gen(function* () {
-        const authority = yield* makePki();
-        const { service, credentials } = yield* serviceWith({
-          attestation: "direct",
-          attestationTrust: { roots: [pem(authority.rootDer)] },
-        });
-        const { outcome, registration } = yield* registerWith(service, (fixture) =>
-          Effect.map(
-            packedStatement(authority, fixture),
-            (statement) => ["packed", statement] as const,
-          ),
-        );
-        assert.ok(Exit.isSuccess(outcome));
-        return {
-          conveyance: registration.attestation,
-          stored: yield* credentials.get(outcome.value.credential.id),
-        };
-      }),
-    );
-    expect(conveyance).toBe("direct");
-    expect(Option.map(stored, (credential) => credential.attestation)).toEqual(
-      Option.some({ format: "packed", trust: "anchored" }),
-    );
-  });
-
-  it("records an unanchored or self attestation, and refuses both under requireAttestation", async () => {
-    const outcomes = await run(
-      Effect.gen(function* () {
-        const authority = yield* makePki();
-        const stranger = yield* makePki();
-        const trust = { roots: [stranger.rootDer] };
-        const lenient = yield* serviceWith({ attestation: "direct", attestationTrust: trust });
-        const strict = yield* serviceWith({
-          attestation: "direct",
-          attestationTrust: trust,
-          authenticatorPolicy: { requireAttestation: true },
-        });
-        const packed = (fixture: Fixture) =>
-          Effect.map(
-            packedStatement(authority, fixture),
-            (statement) => ["packed", statement] as const,
+  it.live("asks for the configured conveyance and records an anchored attestation", () =>
+    Effect.gen(function* () {
+      const { conveyance, stored } = yield* run(
+        Effect.gen(function* () {
+          const authority = yield* makePki();
+          const { service, credentials } = yield* serviceWith({
+            attestation: "direct",
+            attestationTrust: { roots: [pem(authority.rootDer)] },
+          });
+          const { outcome, registration } = yield* registerWith(service, (fixture) =>
+            Effect.map(
+              packedStatement(authority, fixture),
+              (statement) => ["packed", statement] as const,
+            ),
           );
-        const recorded = (exit: Exit.Exit<WebAuthn.RegistrationResult, unknown>) =>
-          Exit.isSuccess(exit) ? exit.value.credential.attestation : messageOf(exit);
-        return [
-          recorded((yield* registerWith(lenient.service, packed)).outcome),
-          recorded((yield* registerWith(lenient.service, selfStatement)).outcome),
-          messageOf((yield* registerWith(strict.service, packed)).outcome),
-          messageOf((yield* registerWith(strict.service, selfStatement)).outcome),
-        ];
-      }),
-    );
-    expect(outcomes).toEqual([
-      { format: "packed", trust: "unanchored" },
-      { format: "packed", trust: "self" },
-      "This passkey's attestation is not trusted",
-      "This passkey's attestation is not trusted",
-    ]);
-  });
+          assert.ok(Exit.isSuccess(outcome));
+          return {
+            conveyance: registration.attestation,
+            stored: yield* credentials.get(outcome.value.credential.id),
+          };
+        }),
+      );
+      expect(conveyance).toBe("direct");
+      expect(Option.map(stored, (credential) => credential.attestation)).toEqual(
+        Option.some({ format: "packed", trust: "anchored" }),
+      );
+    }),
+  );
 
-  it("refuses a statement that does not verify, and leaves it unverified under none", async () => {
-    const outcomes = await run(
+  it.effect(
+    "records an unanchored or self attestation, and refuses both under requireAttestation",
+    () =>
       Effect.gen(function* () {
-        const authority = yield* makePki();
-        const broken = (fixture: Fixture) =>
-          Effect.map(
-            packedStatement(authority, fixture, { signWith: fixture.signer }),
-            (statement) => ["packed", statement] as const,
-          );
-        const direct = yield* serviceWith({
-          attestation: "direct",
-          attestationTrust: { roots: [authority.rootDer] },
-        });
-        const none = yield* serviceWith({});
-        const noneOutcome = (yield* registerWith(none.service, broken)).outcome;
-        return [
-          messageOf((yield* registerWith(direct.service, broken)).outcome),
-          Exit.isSuccess(noneOutcome)
-            ? noneOutcome.value.credential.attestation
-            : messageOf(noneOutcome),
-        ];
-      }),
-    );
-    expect(outcomes).toEqual([
-      "Invalid attestation statement: 'packed' statement: the attestation signature does not verify",
-      { format: "packed", trust: "none" },
-    ]);
-  });
-
-  it("refuses at sign-in a passkey not recorded as anchored once requireAttestation is set", async () => {
-    const message = await run(
-      Effect.gen(function* () {
-        const authority = yield* makePki();
-        const credentials = memoryCredentialStore();
-        const build = (config: Partial<WebAuthn.WebAuthnConfig>) =>
-          WebAuthn.make({ ...baseConfig, ...config }).pipe(
-            Effect.provideService(WebAuthn.ChallengeStore, memoryChallengeStore()),
-            Effect.provideService(WebAuthn.CredentialStore, credentials),
-            Effect.provideService(Hooks, hooks),
-            Effect.provide(crypto),
-          );
-        const trust = { roots: [authority.rootDer] };
-        const before = yield* build({});
-        const { fixture } = yield* registerWith(before, selfStatement);
-        const after = yield* build({
-          attestation: "direct",
-          attestationTrust: trust,
-          authenticatorPolicy: { requireAttestation: true },
-        });
-        const challenge = yield* after.generateAuthenticationChallenge(user.id);
-        const authenticatorData = concat(
-          yield* sha256(new TextEncoder().encode(RP_ID)),
-          Uint8Array.of(0x05),
-          Uint8Array.of(0, 0, 0, 1),
-        );
-        const clientDataJSON = clientDataFor("webauthn.get", challenge.challenge);
-        const signature = yield* signDer(
-          fixture.signer,
-          concat(authenticatorData, yield* sha256(clientDataJSON)),
-        );
-        return messageOf(
-          yield* Effect.exit(
-            after.verifyAuthentication(challenge.challenge, {
-              credentialId: fixture.credentialId,
-              authenticatorData,
-              clientDataJSON,
-              signature,
-            }),
-          ),
-        );
-      }),
-    );
-    expect(message).toBe("This passkey's attestation is not trusted");
-  });
-
-  it("dies at build without attestationTrust, or with requireAttestation under none", async () => {
-    const exits = await run(
-      Effect.all(
-        [
-          Effect.exit(serviceWith({ attestation: "direct" })),
-          Effect.exit(serviceWith({ authenticatorPolicy: { requireAttestation: true } })),
-          Effect.exit(
-            serviceWith({
+        const outcomes = yield* run(
+          Effect.gen(function* () {
+            const authority = yield* makePki();
+            const stranger = yield* makePki();
+            const trust = { roots: [stranger.rootDer] };
+            const lenient = yield* serviceWith({
               attestation: "direct",
-              attestationTrust: { roots: ["not a certificate"] },
-            }),
-          ),
-        ],
-        { concurrency: 1 },
-      ),
-    );
-    expect(
-      exits.map(
-        (exit) =>
-          Exit.isFailure(exit) && Cause.squash(exit.cause) instanceof WebAuthn.WebAuthnConfigError,
-      ),
-    ).toEqual([true, true, true]);
-  });
+              attestationTrust: trust,
+            });
+            const strict = yield* serviceWith({
+              attestation: "direct",
+              attestationTrust: trust,
+              authenticatorPolicy: { requireAttestation: true },
+            });
+            const packed = (fixture: Fixture) =>
+              Effect.map(
+                packedStatement(authority, fixture),
+                (statement) => ["packed", statement] as const,
+              );
+            const recorded = (exit: Exit.Exit<WebAuthn.RegistrationResult, unknown>) =>
+              Exit.isSuccess(exit) ? exit.value.credential.attestation : messageOf(exit);
+            return [
+              recorded((yield* registerWith(lenient.service, packed)).outcome),
+              recorded((yield* registerWith(lenient.service, selfStatement)).outcome),
+              messageOf((yield* registerWith(strict.service, packed)).outcome),
+              messageOf((yield* registerWith(strict.service, selfStatement)).outcome),
+            ];
+          }),
+        );
+        expect(outcomes).toEqual([
+          { format: "packed", trust: "unanchored" },
+          { format: "packed", trust: "self" },
+          "This passkey's attestation is not trusted",
+          "This passkey's attestation is not trusted",
+        ]);
+      }),
+  );
+
+  it.effect("refuses a statement that does not verify, and leaves it unverified under none", () =>
+    Effect.gen(function* () {
+      const outcomes = yield* run(
+        Effect.gen(function* () {
+          const authority = yield* makePki();
+          const broken = (fixture: Fixture) =>
+            Effect.map(
+              packedStatement(authority, fixture, { signWith: fixture.signer }),
+              (statement) => ["packed", statement] as const,
+            );
+          const direct = yield* serviceWith({
+            attestation: "direct",
+            attestationTrust: { roots: [authority.rootDer] },
+          });
+          const none = yield* serviceWith({});
+          const noneOutcome = (yield* registerWith(none.service, broken)).outcome;
+          return [
+            messageOf((yield* registerWith(direct.service, broken)).outcome),
+            Exit.isSuccess(noneOutcome)
+              ? noneOutcome.value.credential.attestation
+              : messageOf(noneOutcome),
+          ];
+        }),
+      );
+      expect(outcomes).toEqual([
+        "Invalid attestation statement: 'packed' statement: the attestation signature does not verify",
+        { format: "packed", trust: "none" },
+      ]);
+    }),
+  );
+
+  it.effect(
+    "refuses at sign-in a passkey not recorded as anchored once requireAttestation is set",
+    () =>
+      Effect.gen(function* () {
+        const message = yield* run(
+          Effect.gen(function* () {
+            const authority = yield* makePki();
+            const credentials = memoryCredentialStore();
+            const build = (config: Partial<WebAuthn.WebAuthnConfig>) =>
+              WebAuthn.make({ ...baseConfig, ...config }).pipe(
+                Effect.provideService(WebAuthn.ChallengeStore, memoryChallengeStore()),
+                Effect.provideService(WebAuthn.CredentialStore, credentials),
+                Effect.provideService(Hooks, hooks),
+                Effect.provide(crypto),
+              );
+            const trust = { roots: [authority.rootDer] };
+            const before = yield* build({});
+            const { fixture } = yield* registerWith(before, selfStatement);
+            const after = yield* build({
+              attestation: "direct",
+              attestationTrust: trust,
+              authenticatorPolicy: { requireAttestation: true },
+            });
+            const challenge = yield* after.generateAuthenticationChallenge(user.id);
+            const authenticatorData = concat(
+              yield* sha256(new TextEncoder().encode(RP_ID)),
+              Uint8Array.of(0x05),
+              Uint8Array.of(0, 0, 0, 1),
+            );
+            const clientDataJSON = clientDataFor("webauthn.get", challenge.challenge);
+            const signature = yield* signDer(
+              fixture.signer,
+              concat(authenticatorData, yield* sha256(clientDataJSON)),
+            );
+            return messageOf(
+              yield* Effect.exit(
+                after.verifyAuthentication(challenge.challenge, {
+                  credentialId: fixture.credentialId,
+                  authenticatorData,
+                  clientDataJSON,
+                  signature,
+                }),
+              ),
+            );
+          }),
+        );
+        expect(message).toBe("This passkey's attestation is not trusted");
+      }),
+  );
+
+  it.effect("dies at build without attestationTrust, or with requireAttestation under none", () =>
+    Effect.gen(function* () {
+      const exits = yield* run(
+        Effect.all(
+          [
+            Effect.exit(serviceWith({ attestation: "direct" })),
+            Effect.exit(serviceWith({ authenticatorPolicy: { requireAttestation: true } })),
+            Effect.exit(
+              serviceWith({
+                attestation: "direct",
+                attestationTrust: { roots: ["not a certificate"] },
+              }),
+            ),
+          ],
+          { concurrency: 1 },
+        ),
+      );
+      expect(
+        exits.map(
+          (exit) =>
+            Exit.isFailure(exit) &&
+            Cause.squash(exit.cause) instanceof WebAuthn.WebAuthnConfigError,
+        ),
+      ).toEqual([true, true, true]);
+    }),
+  );
 });
 
 // --- FIDO metadata -------------------------------------------------------------
@@ -1009,96 +1066,102 @@ const readMetadata = (blob: string, root: Uint8Array) =>
   Effect.result(AuthenticatorMetadata.read(blob, { root: pem(root) }));
 
 describe("AuthenticatorMetadata", () => {
-  it("reads a BLOB signed under the root, and refuses another root or a changed payload", async () => {
-    const [read, foreign, tampered] = await run(
-      Effect.gen(function* () {
-        const fido = yield* makePki();
-        const other = yield* makePki();
-        const blob = yield* metadataBlob(
-          fido,
-          payloadWith([
-            {
-              aaguid: AAGUID_TEXT.toUpperCase(),
-              metadataStatement: {
-                description: "Example Key",
-                attestationRootCertificates: [base64(fido.rootDer)],
+  it.live("reads a BLOB signed under the root, and refuses another root or a changed payload", () =>
+    Effect.gen(function* () {
+      const [read, foreign, tampered] = yield* run(
+        Effect.gen(function* () {
+          const fido = yield* makePki();
+          const other = yield* makePki();
+          const blob = yield* metadataBlob(
+            fido,
+            payloadWith([
+              {
+                aaguid: AAGUID_TEXT.toUpperCase(),
+                metadataStatement: {
+                  description: "Example Key",
+                  attestationRootCertificates: [base64(fido.rootDer)],
+                },
+                statusReports: [
+                  { status: "FIDO_CERTIFIED", effectiveDate: "2024-01-01" },
+                  { status: "REVOKED", effectiveDate: "2025-01-01" },
+                ],
               },
-              statusReports: [
-                { status: "FIDO_CERTIFIED", effectiveDate: "2024-01-01" },
-                { status: "REVOKED", effectiveDate: "2025-01-01" },
-              ],
-            },
-          ]),
-        );
-        const [header, , signature] = blob.split(".");
-        const forged = `${header}.${base64url(encodeJson(payloadWith([])))}.${signature}`;
-        return [
-          yield* readMetadata(blob, fido.rootDer),
-          yield* readMetadata(blob, other.rootDer),
-          yield* readMetadata(forged, fido.rootDer),
-        ] as const;
-      }),
-    );
-    assert.ok(Result.isSuccess(read));
-    expect(read.success.serial).toBe(7);
-    expect(read.success.entries).toEqual([
-      {
-        aaguid: Option.some(AAGUID_TEXT),
-        attestationCertificateKeyIdentifiers: [],
-        description: Option.some("Example Key"),
-        attestationRootCertificates: [expect.any(Uint8Array)],
-        status: Option.some("REVOKED"),
-      },
-    ]);
-    expect(Result.isFailure(foreign) && foreign.failure.message).toBe(
-      "FIDO metadata signing certificate does not chain to the root",
-    );
-    expect(Result.isFailure(tampered) && tampered.failure.message).toBe(
-      "FIDO metadata signature does not verify",
-    );
-  });
+            ]),
+          );
+          const [header, , signature] = blob.split(".");
+          const forged = `${header}.${base64url(encodeJson(payloadWith([])))}.${signature}`;
+          return [
+            yield* readMetadata(blob, fido.rootDer),
+            yield* readMetadata(blob, other.rootDer),
+            yield* readMetadata(forged, fido.rootDer),
+          ] as const;
+        }),
+      );
+      assert.ok(Result.isSuccess(read));
+      expect(read.success.serial).toBe(7);
+      expect(read.success.entries).toEqual([
+        {
+          aaguid: Option.some(AAGUID_TEXT),
+          attestationCertificateKeyIdentifiers: [],
+          description: Option.some("Example Key"),
+          attestationRootCertificates: [expect.any(Uint8Array)],
+          status: Option.some("REVOKED"),
+        },
+      ]);
+      expect(Result.isFailure(foreign) && foreign.failure.message).toBe(
+        "FIDO metadata signing certificate does not chain to the root",
+      );
+      expect(Result.isFailure(tampered) && tampered.failure.message).toBe(
+        "FIDO metadata signature does not verify",
+      );
+    }),
+  );
 
-  it("anchors a model at its metadata roots while the BLOB is usable, and refuses a compromised model", async () => {
-    const outcomes = await run(
+  it.live(
+    "anchors a model at its metadata roots while the BLOB is usable, and refuses a compromised model",
+    () =>
       Effect.gen(function* () {
-        const vendor = yield* makePki();
-        const fido = yield* makePki();
-        const entry = (status: string) => ({
-          aaguid: AAGUID_TEXT,
-          metadataStatement: { attestationRootCertificates: [base64(vendor.rootDer)] },
-          statusReports: [{ status }],
-        });
-        const metadataFor = (status: string, nextUpdate?: string) =>
-          Effect.flatMap(metadataBlob(fido, payloadWith([entry(status)], nextUpdate)), (blob) =>
-            Effect.orDie(AuthenticatorMetadata.read(blob, { root: fido.rootDer })),
-          );
-        const packed = (fixture: Fixture) =>
-          Effect.map(
-            packedStatement(vendor, fixture),
-            (statement) => ["packed", statement] as const,
-          );
-        const outcomeWith = (metadata: AuthenticatorMetadata.AuthenticatorMetadata) =>
+        const outcomes = yield* run(
           Effect.gen(function* () {
-            const { service } = yield* serviceWith({
-              attestation: "direct",
-              attestationTrust: { metadata },
+            const vendor = yield* makePki();
+            const fido = yield* makePki();
+            const entry = (status: string) => ({
+              aaguid: AAGUID_TEXT,
+              metadataStatement: { attestationRootCertificates: [base64(vendor.rootDer)] },
+              statusReports: [{ status }],
             });
-            const { outcome } = yield* registerWith(service, packed);
-            return Exit.isSuccess(outcome)
-              ? outcome.value.credential.attestation
-              : messageOf(outcome);
-          });
-        return [
-          yield* outcomeWith(yield* metadataFor("FIDO_CERTIFIED_L1")),
-          yield* outcomeWith(yield* metadataFor("FIDO_CERTIFIED_L1", "2000-01-01")),
-          yield* outcomeWith(yield* metadataFor("ATTESTATION_KEY_COMPROMISE")),
-        ];
+            const metadataFor = (status: string, nextUpdate?: string) =>
+              Effect.flatMap(metadataBlob(fido, payloadWith([entry(status)], nextUpdate)), (blob) =>
+                Effect.orDie(AuthenticatorMetadata.read(blob, { root: fido.rootDer })),
+              );
+            const packed = (fixture: Fixture) =>
+              Effect.map(
+                packedStatement(vendor, fixture),
+                (statement) => ["packed", statement] as const,
+              );
+            const outcomeWith = (metadata: AuthenticatorMetadata.AuthenticatorMetadata) =>
+              Effect.gen(function* () {
+                const { service } = yield* serviceWith({
+                  attestation: "direct",
+                  attestationTrust: { metadata },
+                });
+                const { outcome } = yield* registerWith(service, packed);
+                return Exit.isSuccess(outcome)
+                  ? outcome.value.credential.attestation
+                  : messageOf(outcome);
+              });
+            return [
+              yield* outcomeWith(yield* metadataFor("FIDO_CERTIFIED_L1")),
+              yield* outcomeWith(yield* metadataFor("FIDO_CERTIFIED_L1", "2000-01-01")),
+              yield* outcomeWith(yield* metadataFor("ATTESTATION_KEY_COMPROMISE")),
+            ];
+          }),
+        );
+        expect(outcomes).toEqual([
+          { format: "packed", trust: "anchored" },
+          { format: "packed", trust: "unanchored" },
+          "This authenticator is not accepted",
+        ]);
       }),
-    );
-    expect(outcomes).toEqual([
-      { format: "packed", trust: "anchored" },
-      { format: "packed", trust: "unanchored" },
-      "This authenticator is not accepted",
-    ]);
-  });
+  );
 });

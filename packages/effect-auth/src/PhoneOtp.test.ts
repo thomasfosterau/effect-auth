@@ -1,4 +1,5 @@
-import { assert, describe, it, expect, beforeEach, afterEach, vi } from "vite-plus/test";
+import { assert, describe, expect, beforeEach, afterEach, vi } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import { type RateLimitEntry, RateLimitStore } from "./RateLimit.ts";
 import { memoryRateLimitStore } from "./testing/MemoryStores.ts";
 import * as Context from "effect/Context";
@@ -232,7 +233,7 @@ const makeTestContext = async (
 const recordingSend = (phoneNumber: string, otp: string, purpose: PhoneOtpPurpose) =>
   Effect.sync(() => void sentOtps.push({ phoneNumber, otp, purpose }));
 
-const phoneNumberOf = (userId: string) => Effect.runPromise(getPhoneNumber(identifiers, userId));
+const phoneNumberOf = (userId: string) => getPhoneNumber(identifiers, userId);
 
 describe("PhoneOtpService", () => {
   beforeEach(() => {
@@ -247,210 +248,220 @@ describe("PhoneOtpService", () => {
     createdWith.length = 0;
   });
 
-  it("sends a numeric OTP and stores only its hash", async () => {
-    const testContext = await makeTestContext();
-    await Effect.runPromise(
-      Effect.provide(
+  it.effect("sends a numeric OTP and stores only its hash", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* PhoneOtp.make({ sendOtp: recordingSend });
           yield* service.send("+15551230000", "sign-in");
         }),
         testContext,
-      ).pipe(Effect.provide(TestHooks)),
-    );
+      ).pipe(Effect.provide(TestHooks));
 
-    expect(sentOtps).toHaveLength(1);
-    const otp = recorded(sentOtps).otp;
-    expect(otp).toMatch(/^\d{8}$/);
-    const record = Option.getOrUndefined(MutableHashMap.get(records, "+15551230000:sign-in"));
-    expect(record?.otpHash).toBe(testPepper(otp));
-    expect(record?.attempts).toBe(0);
-  });
+      expect(sentOtps).toHaveLength(1);
+      const otp = recorded(sentOtps).otp;
+      expect(otp).toMatch(/^\d{8}$/);
+      const record = Option.getOrUndefined(MutableHashMap.get(records, "+15551230000:sign-in"));
+      expect(record?.otpHash).toBe(testPepper(otp));
+      expect(record?.attempts).toBe(0);
+    }),
+  );
 
-  it("refuses a number not in E.164 form by default, before anything is stored or sent", async () => {
-    const testContext = await makeTestContext();
-    const errors = await Effect.runPromise(
+  it.effect(
+    "refuses a number not in E.164 form by default, before anything is stored or sent",
+    () =>
       Effect.gen(function* () {
-        const service = yield* PhoneOtp.make({ sendOtp: recordingSend });
-        return yield* Effect.forEach(
-          ["+1 555 123 0000", "15551230000", "+0555123"],
-          (spelling) => Effect.flip(service.send(spelling, "sign-in")),
-          { concurrency: 1 },
-        );
-      }).pipe(Effect.provide(testContext), Effect.provide(TestHooks)),
-    );
+        const testContext = yield* Effect.promise(() => makeTestContext());
+        const errors = yield* Effect.gen(function* () {
+          const service = yield* PhoneOtp.make({ sendOtp: recordingSend });
+          return yield* Effect.forEach(
+            ["+1 555 123 0000", "15551230000", "+0555123"],
+            (spelling) => Effect.flip(service.send(spelling, "sign-in")),
+            { concurrency: 1 },
+          );
+        }).pipe(Effect.provide(testContext), Effect.provide(TestHooks));
 
-    expect(errors.map((error) => error._tag)).toEqual([
-      "InvalidInputError",
-      "InvalidInputError",
-      "InvalidInputError",
-    ]);
-    expect(sentOtps).toHaveLength(0);
-    expect(MutableHashMap.size(records)).toBe(0);
-  });
+        expect(errors.map((error) => error._tag)).toEqual([
+          "InvalidInputError",
+          "InvalidInputError",
+          "InvalidInputError",
+        ]);
+        expect(sentOtps).toHaveLength(0);
+        expect(MutableHashMap.size(records)).toBe(0);
+      }),
+  );
 
-  it("signs in a new user, creating a verified phone identifier + session", async () => {
-    const testContext = await makeTestContext();
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("signs in a new user, creating a verified phone identifier + session", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const result = yield* Effect.gen(function* () {
         const service = yield* PhoneOtp.make({ sendOtp: recordingSend });
         yield* service.send("+15551231111", "sign-in");
         return yield* service.signIn("+15551231111", recorded(sentOtps).otp, {
           sessionAttributes: { device: "cli" },
         });
-      }).pipe(Effect.provide(testContext), Effect.provide(TestHooks)),
-    );
+      }).pipe(Effect.provide(testContext), Effect.provide(TestHooks));
 
-    expect(await phoneNumberOf(result.user.id)).toEqual(Option.some("+15551231111"));
-    const identifier = await Effect.runPromise(identifiers.getByValue("phone", "+15551231111"));
-    expect(Option.getOrUndefined(identifier)?.userId).toBe(result.user.id);
-    expect(Option.getOrUndefined(identifier)?.verified).toBe(true);
-    // The store was handed the number to create the user with.
-    expect(createdWith).toEqual([
-      {
-        type: "phone",
-        value: "+15551231111",
-        verified: true,
-        verifiedAt: expect.objectContaining({ _tag: "Utc" }),
-      },
-    ]);
-    expect(result.session?.userId).toBe(result.user.id);
-  });
+      expect(yield* phoneNumberOf(result.user.id)).toEqual(Option.some("+15551231111"));
+      const identifier = yield* identifiers.getByValue("phone", "+15551231111");
+      expect(Option.getOrUndefined(identifier)?.userId).toBe(result.user.id);
+      expect(Option.getOrUndefined(identifier)?.verified).toBe(true);
+      // The store was handed the number to create the user with.
+      expect(createdWith).toEqual([
+        {
+          type: "phone",
+          value: "+15551231111",
+          verified: true,
+          verifiedAt: expect.objectContaining({ _tag: "Utc" }),
+        },
+      ]);
+      expect(result.session?.userId).toBe(result.user.id);
+    }),
+  );
 
-  it("answers a second-factor challenge, and no session, for a user the gate requires one of", async () => {
-    const testContext = await makeTestContext();
-    const user = seedPhoneUser("+15551235555", true);
-    const challenged: Array<string> = [];
-    const signIn = Effect.gen(function* () {
-      const service = yield* PhoneOtp.make({ sendOtp: recordingSend });
-      yield* service.send("+15551235555", "sign-in");
-      return yield* service.signIn("+15551235555", recorded(sentOtps).otp);
-    }).pipe(Effect.provide(testContext));
-
-    const gated = await Effect.runPromise(
-      signIn.pipe(Effect.provide(Layer.merge(TestHooks, enrolledGate(challenged)))),
-    );
-    expect(gated.secondFactor).toEqual(testChallenge);
-    expect(gated.session).toBeUndefined();
-    expect(challenged).toEqual([user.id]);
-    expect(MutableHashMap.size(sessions)).toBe(0);
-
-    sentOtps.length = 0;
-    const exempt = await Effect.runPromise(
-      signIn.pipe(
-        Effect.provide(
-          Layer.mergeAll(TestHooks, enrolledGate(challenged), exemptFromSecondFactor("phone-otp")),
-        ),
-      ),
-    );
-    expect(exempt.secondFactor).toBeUndefined();
-    expect(exempt.session?.userId).toBe(user.id);
-  });
-
-  it("runs beforeAuthenticate with the resolved user before the code is checked", async () => {
-    const testContext = await makeTestContext();
-    const user = seedPhoneUser("+15551234444", true);
-    const seen: Array<AuthenticateAttempt> = [];
-
-    const refused = await Effect.runPromise(
+  it.effect(
+    "answers a second-factor challenge, and no session, for a user the gate requires one of",
+    () =>
       Effect.gen(function* () {
+        const testContext = yield* Effect.promise(() => makeTestContext());
+        const user = seedPhoneUser("+15551235555", true);
+        const challenged: Array<string> = [];
+        const signIn = Effect.gen(function* () {
+          const service = yield* PhoneOtp.make({ sendOtp: recordingSend });
+          yield* service.send("+15551235555", "sign-in");
+          return yield* service.signIn("+15551235555", recorded(sentOtps).otp);
+        }).pipe(Effect.provide(testContext));
+
+        const gated = yield* signIn.pipe(
+          Effect.provide(Layer.merge(TestHooks, enrolledGate(challenged))),
+        );
+        expect(gated.secondFactor).toEqual(testChallenge);
+        expect(gated.session).toBeUndefined();
+        expect(challenged).toEqual([user.id]);
+        expect(MutableHashMap.size(sessions)).toBe(0);
+
+        sentOtps.length = 0;
+        const exempt = yield* signIn.pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              TestHooks,
+              enrolledGate(challenged),
+              exemptFromSecondFactor("phone-otp"),
+            ),
+          ),
+        );
+        expect(exempt.secondFactor).toBeUndefined();
+        expect(exempt.session?.userId).toBe(user.id);
+      }),
+  );
+
+  it.effect("runs beforeAuthenticate with the resolved user before the code is checked", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const user = seedPhoneUser("+15551234444", true);
+      const seen: Array<AuthenticateAttempt> = [];
+
+      const refused = yield* Effect.gen(function* () {
         const service = yield* PhoneOtp.make({ sendOtp: recordingSend });
         yield* service.send("+15551234444", "sign-in");
         return yield* Effect.flip(service.signIn("+15551234444", recorded(sentOtps).otp));
-      }).pipe(Effect.provide(testContext), Effect.provide(authenticateGate(seen, true))),
-    );
+      }).pipe(Effect.provide(testContext), Effect.provide(authenticateGate(seen, true)));
 
-    expect(refused).toBeInstanceOf(RateLimitError);
-    expect(seen).toEqual([
-      {
-        method: "phone-otp",
-        identifier: { type: "phone", value: "+15551234444" },
-        userId: user.id,
-      },
-    ]);
-    // Refused before the code was checked: the code is neither spent nor counted.
-    expect(
-      Option.getOrUndefined(MutableHashMap.get(records, "+15551234444:sign-in"))?.attempts,
-    ).toBe(0);
-    expect(MutableHashMap.size(sessions)).toBe(0);
-  });
+      expect(refused).toBeInstanceOf(RateLimitError);
+      expect(seen).toEqual([
+        {
+          method: "phone-otp",
+          identifier: { type: "phone", value: "+15551234444" },
+          userId: user.id,
+        },
+      ]);
+      // Refused before the code was checked: the code is neither spent nor counted.
+      expect(
+        Option.getOrUndefined(MutableHashMap.get(records, "+15551234444:sign-in"))?.attempts,
+      ).toBe(0);
+      expect(MutableHashMap.size(sessions)).toBe(0);
+    }),
+  );
 
-  it("counts no failure against the number when beforeAuthenticate refuses a wrong code", async () => {
-    const testContext = await makeTestContext();
-    const seen: Array<AuthenticateAttempt> = [];
-
-    await Effect.runPromise(
+  it.effect(
+    "counts no failure against the number when beforeAuthenticate refuses a wrong code",
+    () =>
       Effect.gen(function* () {
-        const service = yield* PhoneOtp.make({ sendOtp: recordingSend });
-        yield* service.send("+15551234445", "sign-in");
-        yield* Effect.flip(service.signIn("+15551234445", wrongCode));
-      }).pipe(Effect.provide(testContext), Effect.provide(authenticateGate(seen, true))),
-    );
+        const testContext = yield* Effect.promise(() => makeTestContext());
+        const seen: Array<AuthenticateAttempt> = [];
 
-    // The hook refused before the code was checked: no attempt, no failure budget.
-    expect(seen).toHaveLength(1);
-    expect(
-      Option.getOrUndefined(MutableHashMap.get(records, "+15551234445:sign-in"))?.attempts,
-    ).toBe(0);
-    expect(MutableHashMap.size(otpFailures)).toBe(0);
-  });
+        yield* Effect.gen(function* () {
+          const service = yield* PhoneOtp.make({ sendOtp: recordingSend });
+          yield* service.send("+15551234445", "sign-in");
+          yield* Effect.flip(service.signIn("+15551234445", wrongCode));
+        }).pipe(Effect.provide(testContext), Effect.provide(authenticateGate(seen, true)));
 
-  it("signs in an existing user without creating a new one", async () => {
-    const testContext = await makeTestContext();
-    // Seed an existing phone user.
-    seedPhoneUser("+15551232222", true);
-    const before = MutableHashMap.size(users);
+        // The hook refused before the code was checked: no attempt, no failure budget.
+        expect(seen).toHaveLength(1);
+        expect(
+          Option.getOrUndefined(MutableHashMap.get(records, "+15551234445:sign-in"))?.attempts,
+        ).toBe(0);
+        expect(MutableHashMap.size(otpFailures)).toBe(0);
+      }),
+  );
 
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("signs in an existing user without creating a new one", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      // Seed an existing phone user.
+      seedPhoneUser("+15551232222", true);
+      const before = MutableHashMap.size(users);
+
+      const result = yield* Effect.gen(function* () {
         const service = yield* PhoneOtp.make({ sendOtp: recordingSend });
         yield* service.send("+15551232222", "sign-in");
         return yield* service.signIn("+15551232222", recorded(sentOtps).otp);
-      }).pipe(Effect.provide(testContext), Effect.provide(TestHooks)),
-    );
+      }).pipe(Effect.provide(testContext), Effect.provide(TestHooks));
 
-    expect(MutableHashMap.size(users)).toBe(before);
-    expect(await phoneNumberOf(result.user.id)).toEqual(Option.some("+15551232222"));
-  });
+      expect(MutableHashMap.size(users)).toBe(before);
+      expect(yield* phoneNumberOf(result.user.id)).toEqual(Option.some("+15551232222"));
+    }),
+  );
 
-  it("rejects a replayed OTP (one-time use)", async () => {
-    const testContext = await makeTestContext();
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("rejects a replayed OTP (one-time use)", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const result = yield* Effect.gen(function* () {
         const service = yield* PhoneOtp.make({ sendOtp: recordingSend });
         yield* service.send("+15551233333", "sign-in");
         const otp = recorded(sentOtps).otp;
         yield* service.signIn("+15551233333", otp);
         return yield* Effect.result(service.signIn("+15551233333", otp));
-      }).pipe(Effect.provide(testContext), Effect.provide(TestHooks)),
-    );
-    expect(result._tag).toBe("Failure");
-  });
+      }).pipe(Effect.provide(testContext), Effect.provide(TestHooks));
+      expect(result._tag).toBe("Failure");
+    }),
+  );
 
-  it("rejects expired OTPs and deletes the record", async () => {
-    const testContext = await makeTestContext();
-    MutableHashMap.set(records, "+15551234444:sign-in", {
-      phoneNumber: "+15551234444",
-      otpHash: testPepper("123456"),
-      purpose: "sign-in",
-      attempts: 0,
-      createdAt: DateTime.subtract(DateTime.nowUnsafe(), { milliseconds: 10_000 }),
-      expiresAt: DateTime.subtract(DateTime.nowUnsafe(), { milliseconds: 1 }),
-    });
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("rejects expired OTPs and deletes the record", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      MutableHashMap.set(records, "+15551234444:sign-in", {
+        phoneNumber: "+15551234444",
+        otpHash: testPepper("123456"),
+        purpose: "sign-in",
+        attempts: 0,
+        createdAt: DateTime.subtract(yield* DateTime.now, { milliseconds: 10_000 }),
+        expiresAt: DateTime.subtract(yield* DateTime.now, { milliseconds: 1 }),
+      });
+      const result = yield* Effect.gen(function* () {
         const service = yield* PhoneOtp.make({ sendOtp: recordingSend });
         return yield* Effect.result(service.signIn("+15551234444", "123456"));
-      }).pipe(Effect.provide(testContext), Effect.provide(TestHooks)),
-    );
-    expect(result._tag).toBe("Failure");
-    expect(MutableHashMap.has(records, "+15551234444:sign-in")).toBe(false);
-  });
+      }).pipe(Effect.provide(testContext), Effect.provide(TestHooks));
+      expect(result._tag).toBe("Failure");
+      expect(MutableHashMap.has(records, "+15551234444:sign-in")).toBe(false);
+    }),
+  );
 
-  it("enforces the attempt limit then invalidates the code", async () => {
-    const testContext = await makeTestContext();
-    const outcome = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("enforces the attempt limit then invalidates the code", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const outcome = yield* Effect.gen(function* () {
         const service = yield* PhoneOtp.make({ sendOtp: recordingSend, maxAttempts: 3 });
         yield* service.send("+15551235555", "sign-in");
         const a = yield* Effect.result(service.signIn("+15551235555", "000000"));
@@ -458,232 +469,238 @@ describe("PhoneOtpService", () => {
         const c = yield* Effect.result(service.signIn("+15551235555", "000002"));
         const real = yield* Effect.result(service.signIn("+15551235555", recorded(sentOtps).otp));
         return [a._tag, b._tag, c._tag, real._tag];
-      }).pipe(Effect.provide(testContext), Effect.provide(TestHooks)),
-    );
-    expect(outcome).toEqual(["Failure", "Failure", "Failure", "Failure"]);
-  });
+      }).pipe(Effect.provide(testContext), Effect.provide(TestHooks));
+      expect(outcome).toEqual(["Failure", "Failure", "Failure", "Failure"]);
+    }),
+  );
 
-  it("does not create a user or send when sign-up is disabled and no user exists, storing a marker", async () => {
-    const testContext = await makeTestContext();
-    await Effect.runPromise(
+  it.effect(
+    "does not create a user or send when sign-up is disabled and no user exists, storing a marker",
+    () =>
       Effect.gen(function* () {
-        const service = yield* PhoneOtp.make({
-          sendOtp: recordingSend,
-          disableSignUp: true,
-        });
-        yield* service.send("+15551236666", "sign-in");
-      }).pipe(Effect.provide(testContext), Effect.provide(TestHooks)),
-    );
-    expect(sentOtps).toHaveLength(0);
-    // An undelivered marker record stands in for the code.
-    expect(
-      Option.getOrUndefined(MutableHashMap.get(records, "+15551236666:sign-in"))?.attempts,
-    ).toBe(0);
-    expect(MutableHashMap.size(users)).toBe(0);
-  });
+        const testContext = yield* Effect.promise(() => makeTestContext());
+        yield* Effect.gen(function* () {
+          const service = yield* PhoneOtp.make({
+            sendOtp: recordingSend,
+            disableSignUp: true,
+          });
+          yield* service.send("+15551236666", "sign-in");
+        }).pipe(Effect.provide(testContext), Effect.provide(TestHooks));
+        expect(sentOtps).toHaveLength(0);
+        // An undelivered marker record stands in for the code.
+        expect(
+          Option.getOrUndefined(MutableHashMap.get(records, "+15551236666:sign-in"))?.attempts,
+        ).toBe(0);
+        expect(MutableHashMap.size(users)).toBe(0);
+      }),
+  );
 
-  it("runs beforeAuthenticate keyed on the signed-in user before checking a verification code", async () => {
-    const testContext = await makeTestContext();
-    const created = seedPhoneUser("+15551237778", false);
-    const seen: Array<AuthenticateAttempt> = [];
-
-    const refused = await Effect.runPromise(
+  it.effect(
+    "runs beforeAuthenticate keyed on the signed-in user before checking a verification code",
+    () =>
       Effect.gen(function* () {
-        const service = yield* PhoneOtp.make({ sendOtp: recordingSend });
-        yield* service.send("+15551237778", "phone-verification");
-        return yield* Effect.flip(
-          service.verifyPhoneNumber(created.id, "+15551237778", recorded(sentOtps).otp),
-        );
-      }).pipe(Effect.provide(testContext), Effect.provide(authenticateGate(seen, true))),
-    );
+        const testContext = yield* Effect.promise(() => makeTestContext());
+        const created = seedPhoneUser("+15551237778", false);
+        const seen: Array<AuthenticateAttempt> = [];
 
-    expect(refused).toBeInstanceOf(RateLimitError);
-    expect(seen).toEqual([
-      {
-        method: "phone-otp",
-        identifier: { type: "phone", value: "+15551237778" },
-        userId: created.id,
-      },
-    ]);
-    // Refused before the code was checked: not spent, not counted.
-    expect(
-      Option.getOrUndefined(MutableHashMap.get(records, "+15551237778:phone-verification"))
-        ?.attempts,
-    ).toBe(0);
-  });
+        const refused = yield* Effect.gen(function* () {
+          const service = yield* PhoneOtp.make({ sendOtp: recordingSend });
+          yield* service.send("+15551237778", "phone-verification");
+          return yield* Effect.flip(
+            service.verifyPhoneNumber(created.id, "+15551237778", recorded(sentOtps).otp),
+          );
+        }).pipe(Effect.provide(testContext), Effect.provide(authenticateGate(seen, true)));
 
-  it("verifies an existing user's phone number", async () => {
-    const testContext = await makeTestContext();
-    const created = seedPhoneUser("+15551237777", false);
+        expect(refused).toBeInstanceOf(RateLimitError);
+        expect(seen).toEqual([
+          {
+            method: "phone-otp",
+            identifier: { type: "phone", value: "+15551237778" },
+            userId: created.id,
+          },
+        ]);
+        // Refused before the code was checked: not spent, not counted.
+        expect(
+          Option.getOrUndefined(MutableHashMap.get(records, "+15551237778:phone-verification"))
+            ?.attempts,
+        ).toBe(0);
+      }),
+  );
 
-    const updated = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("verifies an existing user's phone number", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const created = seedPhoneUser("+15551237777", false);
+
+      const updated = yield* Effect.gen(function* () {
         const service = yield* PhoneOtp.make({ sendOtp: recordingSend });
         yield* service.send("+15551237777", "phone-verification");
         return yield* service.verifyPhoneNumber(created.id, "+15551237777", recorded(sentOtps).otp);
-      }).pipe(Effect.provide(testContext), Effect.provide(TestHooks)),
-    );
-    expect(updated.id).toBe(created.id);
-    const identifier = await Effect.runPromise(identifiers.getByValue("phone", "+15551237777"));
-    expect(Option.getOrUndefined(identifier)?.userId).toBe(created.id);
-    expect(Option.getOrUndefined(identifier)?.verified).toBe(true);
-  });
+      }).pipe(Effect.provide(testContext), Effect.provide(TestHooks));
+      expect(updated.id).toBe(created.id);
+      const identifier = yield* identifiers.getByValue("phone", "+15551237777");
+      expect(Option.getOrUndefined(identifier)?.userId).toBe(created.id);
+      expect(Option.getOrUndefined(identifier)?.verified).toBe(true);
+    }),
+  );
 
-  it("applies the normalizePhoneNumber hook for storage and lookup", async () => {
-    const testContext = await makeTestContext();
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("applies the normalizePhoneNumber hook for storage and lookup", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const result = yield* Effect.gen(function* () {
         const service = yield* PhoneOtp.make({
           sendOtp: recordingSend,
           normalizePhoneNumber: (raw) => Effect.succeed(raw.replace(/[^\d+]/g, "")),
         });
         yield* service.send("+1 (555) 123-8888", "sign-in");
         return yield* service.signIn("+15551238888", recorded(sentOtps).otp);
-      }).pipe(Effect.provide(testContext), Effect.provide(TestHooks)),
-    );
-    expect(await phoneNumberOf(result.user.id)).toEqual(Option.some("+15551238888"));
-  });
+      }).pipe(Effect.provide(testContext), Effect.provide(TestHooks));
+      expect(yield* phoneNumberOf(result.user.id)).toEqual(Option.some("+15551238888"));
+    }),
+  );
 
-  it("fails with ResendTooSoonError when a resend is within the cooldown window", async () => {
-    const testContext = await makeTestContext();
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("fails with ResendTooSoonError when a resend is within the cooldown window", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const result = yield* Effect.gen(function* () {
         const service = yield* PhoneOtp.make({
           sendOtp: recordingSend,
           resendCooldown: 60_000,
         });
         yield* service.send("+15559990001", "sign-in");
         return yield* Effect.result(service.send("+15559990001", "sign-in"));
-      }).pipe(Effect.provide(testContext), Effect.provide(TestHooks)),
-    );
+      }).pipe(Effect.provide(testContext), Effect.provide(TestHooks));
 
-    expect(result._tag).toBe("Failure");
-    assert(Result.isFailure(result));
-    expect(result.failure._tag).toBe("ResendTooSoonError");
-    assert(result.failure._tag === "ResendTooSoonError");
-    expect(Duration.toMillis(result.failure.retryAfter)).toBeGreaterThan(0);
-    expect(Duration.toMillis(result.failure.retryAfter)).toBeLessThanOrEqual(60_000);
-    // The original OTP is preserved — no replacement was issued.
-    expect(sentOtps).toHaveLength(1);
-    expect(MutableHashMap.has(records, "+15559990001:sign-in")).toBe(true);
-  });
+      expect(result._tag).toBe("Failure");
+      assert(Result.isFailure(result));
+      expect(result.failure._tag).toBe("ResendTooSoonError");
+      assert(result.failure._tag === "ResendTooSoonError");
+      expect(Duration.toMillis(result.failure.retryAfter)).toBeGreaterThan(0);
+      expect(Duration.toMillis(result.failure.retryAfter)).toBeLessThanOrEqual(60_000);
+      // The original OTP is preserved — no replacement was issued.
+      expect(sentOtps).toHaveLength(1);
+      expect(MutableHashMap.has(records, "+15559990001:sign-in")).toBe(true);
+    }),
+  );
 
-  it("allows a resend after the cooldown window has elapsed", async () => {
-    const testContext = await makeTestContext();
+  it.effect("allows a resend after the cooldown window has elapsed", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
 
-    // Seed a record whose createdAt is older than the 60 s cooldown.
-    MutableHashMap.set(records, "+15559990002:sign-in", {
-      phoneNumber: "+15559990002",
-      otpHash: testPepper("000000"),
-      purpose: "sign-in",
-      attempts: 0,
-      createdAt: DateTime.subtract(DateTime.nowUnsafe(), { milliseconds: 70_000 }),
-      expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 5 * 60 * 1000 }),
-    });
+      // Seed a record whose createdAt is older than the 60 s cooldown.
+      MutableHashMap.set(records, "+15559990002:sign-in", {
+        phoneNumber: "+15559990002",
+        otpHash: testPepper("000000"),
+        purpose: "sign-in",
+        attempts: 0,
+        createdAt: DateTime.subtract(yield* DateTime.now, { milliseconds: 70_000 }),
+        expiresAt: DateTime.add(yield* DateTime.now, { milliseconds: 5 * 60 * 1000 }),
+      });
 
-    await Effect.runPromise(
-      Effect.gen(function* () {
+      yield* Effect.gen(function* () {
         const service = yield* PhoneOtp.make({
           sendOtp: recordingSend,
           resendCooldown: 60_000,
         });
         yield* service.send("+15559990002", "sign-in");
-      }).pipe(Effect.provide(testContext), Effect.provide(TestHooks)),
-    );
+      }).pipe(Effect.provide(testContext), Effect.provide(TestHooks));
 
-    // A fresh OTP was issued after the cooldown elapsed.
-    expect(sentOtps).toHaveLength(1);
-    expect(MutableHashMap.has(records, "+15559990002:sign-in")).toBe(true);
-    // The new record has a fresh hash, not the seeded one.
-    expect(
-      Option.getOrUndefined(MutableHashMap.get(records, "+15559990002:sign-in"))?.otpHash,
-    ).toBe(testPepper(recorded(sentOtps).otp));
-  });
+      // A fresh OTP was issued after the cooldown elapsed.
+      expect(sentOtps).toHaveLength(1);
+      expect(MutableHashMap.has(records, "+15559990002:sign-in")).toBe(true);
+      // The new record has a fresh hash, not the seeded one.
+      expect(
+        Option.getOrUndefined(MutableHashMap.get(records, "+15559990002:sign-in"))?.otpHash,
+      ).toBe(testPepper(recorded(sentOtps).otp));
+    }),
+  );
 
-  it("applies a 60 s cooldown by default, and none with resendCooldown: 0", async () => {
-    const testContext = await makeTestContext();
-    const { defaulted, disabled } = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("applies a 60 s cooldown by default, and none with resendCooldown: 0", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const { defaulted, disabled } = yield* Effect.gen(function* () {
         const defaultService = yield* PhoneOtp.make({ sendOtp: recordingSend });
         const disabledService = yield* PhoneOtp.make({ sendOtp: recordingSend, resendCooldown: 0 });
         return {
           defaulted: yield* sendTwice(defaultService.send("+15559990003", "sign-in")),
           disabled: yield* sendTwice(disabledService.send("+15559990004", "sign-in")),
         };
-      }).pipe(Effect.provide(testContext), Effect.provide(TestHooks)),
-    );
-    expect(Result.isSuccess(defaulted[0])).toBe(true);
-    const refused = defaulted[1];
-    assert(Result.isFailure(refused) && P.isTagged(refused.failure, "ResendTooSoonError"));
-    expect(Duration.toMillis(refused.failure.retryAfter)).toBeGreaterThan(0);
-    expect(Duration.toMillis(refused.failure.retryAfter)).toBeLessThanOrEqual(60_000);
-    expect(disabled.every(Result.isSuccess)).toBe(true);
-    expect(sentOtps.map((sent) => sent.phoneNumber)).toEqual([
-      "+15559990003",
-      "+15559990004",
-      "+15559990004",
-    ]);
-  });
+      }).pipe(Effect.provide(testContext), Effect.provide(TestHooks));
+      expect(Result.isSuccess(defaulted[0])).toBe(true);
+      const refused = defaulted[1];
+      assert(Result.isFailure(refused) && P.isTagged(refused.failure, "ResendTooSoonError"));
+      expect(Duration.toMillis(refused.failure.retryAfter)).toBeGreaterThan(0);
+      expect(Duration.toMillis(refused.failure.retryAfter)).toBeLessThanOrEqual(60_000);
+      expect(disabled.every(Result.isSuccess)).toBe(true);
+      expect(sentOtps.map((sent) => sent.phoneNumber)).toEqual([
+        "+15559990003",
+        "+15559990004",
+        "+15559990004",
+      ]);
+    }),
+  );
 
   // With sign-up disabled, an unknown number must hit the cooldown exactly
   // as a known one does, or the second request's answer reveals the account.
-  it("answers a known and an unknown number alike within the cooldown when sign-up is disabled", async () => {
-    const testContext = await makeTestContext();
-    seedPhoneUser("+15559990010", true);
-
-    const { known, unknown } = await Effect.runPromise(
+  it.effect(
+    "answers a known and an unknown number alike within the cooldown when sign-up is disabled",
+    () =>
       Effect.gen(function* () {
-        const service = yield* PhoneOtp.make({
-          disableSignUp: true,
-          resendCooldown: 60_000,
-          sendOtp: recordingSend,
-        });
-        const twice = (phoneNumber: string) =>
-          Effect.all(
-            [
-              Effect.result(service.send(phoneNumber, "sign-in")),
-              Effect.result(service.send(phoneNumber, "sign-in")),
-            ],
-            { concurrency: 1 },
-          );
-        return { known: yield* twice("+15559990010"), unknown: yield* twice("+15559990011") };
-      }).pipe(Effect.provide(testContext), Effect.provide(TestHooks)),
-    );
+        const testContext = yield* Effect.promise(() => makeTestContext());
+        seedPhoneUser("+15559990010", true);
 
-    expect(unknown.map(observable)).toEqual(known.map(observable));
-    expect(known.map(observable)).toEqual([
-      { _tag: "Success" },
-      {
-        _tag: "Failure",
-        error: "ResendTooSoonError",
-        message: "Please wait before requesting another OTP",
-      },
-    ]);
-    Arr.forEach([known[1], unknown[1]], (result) => {
-      expect(result._tag).toBe("Failure");
-      assert(Result.isFailure(result));
-      assert(P.isTagged(result.failure, "ResendTooSoonError"));
-      expect(Duration.toMillis(result.failure.retryAfter)).toBeGreaterThan(0);
-      expect(Duration.toMillis(result.failure.retryAfter)).toBeLessThanOrEqual(60_000);
-    });
-    // Only the account holder is sent a code; the unknown number holds an
-    // undelivered record as its cooldown marker.
-    expect(sentOtps.map((sent) => sent.phoneNumber)).toEqual(["+15559990010"]);
-    expect(MutableHashMap.has(records, "+15559990011:sign-in")).toBe(true);
-    expect(MutableHashMap.size(users)).toBe(1);
-  });
+        const { known, unknown } = yield* Effect.gen(function* () {
+          const service = yield* PhoneOtp.make({
+            disableSignUp: true,
+            resendCooldown: 60_000,
+            sendOtp: recordingSend,
+          });
+          const twice = (phoneNumber: string) =>
+            Effect.all(
+              [
+                Effect.result(service.send(phoneNumber, "sign-in")),
+                Effect.result(service.send(phoneNumber, "sign-in")),
+              ],
+              { concurrency: 1 },
+            );
+          return { known: yield* twice("+15559990010"), unknown: yield* twice("+15559990011") };
+        }).pipe(Effect.provide(testContext), Effect.provide(TestHooks));
+
+        expect(unknown.map(observable)).toEqual(known.map(observable));
+        expect(known.map(observable)).toEqual([
+          { _tag: "Success" },
+          {
+            _tag: "Failure",
+            error: "ResendTooSoonError",
+            message: "Please wait before requesting another OTP",
+          },
+        ]);
+        Arr.forEach([known[1], unknown[1]], (result) => {
+          expect(result._tag).toBe("Failure");
+          assert(Result.isFailure(result));
+          assert(P.isTagged(result.failure, "ResendTooSoonError"));
+          expect(Duration.toMillis(result.failure.retryAfter)).toBeGreaterThan(0);
+          expect(Duration.toMillis(result.failure.retryAfter)).toBeLessThanOrEqual(60_000);
+        });
+        // Only the account holder is sent a code; the unknown number holds an
+        // undelivered record as its cooldown marker.
+        expect(sentOtps.map((sent) => sent.phoneNumber)).toEqual(["+15559990010"]);
+        expect(MutableHashMap.has(records, "+15559990011:sign-in")).toBe(true);
+        expect(MutableHashMap.size(users)).toBe(1);
+      }),
+  );
 
   // An unknown number's cooldown marker must never be redeemable. With
   // `zeroCrypto` the only code `send` can draw is all zeros, so a marker that
   // held an `otpLength`-digit code would match that guess.
-  it("stores a cooldown marker for an unknown number that no code redeems", async () => {
-    const testContext = await makeTestContext();
-    seedPhoneUser("+15559990020", true);
-    const otpLength = 6;
-    const guess = "0".repeat(otpLength);
+  it.effect("stores a cooldown marker for an unknown number that no code redeems", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      seedPhoneUser("+15559990020", true);
+      const otpLength = 6;
+      const guess = "0".repeat(otpLength);
 
-    await Effect.runPromise(
-      Effect.gen(function* () {
+      yield* Effect.gen(function* () {
         const service = yield* PhoneOtp.make({
           otpLength,
           disableSignUp: true,
@@ -704,9 +721,9 @@ describe("PhoneOtpService", () => {
         expect(error).toMatchObject({ _tag: "PhoneOtpError", message: "Invalid or expired OTP" });
         expect(MutableHashMap.size(users)).toBe(1);
         expect(createdWith).toEqual([]);
-      }).pipe(Effect.provide(testContext), Effect.provide(TestHooks)),
-    );
-  });
+      }).pipe(Effect.provide(testContext), Effect.provide(TestHooks));
+    }),
+  );
 });
 
 const recordStateOf = (record: {
@@ -824,112 +841,135 @@ describe("PhoneOtpService verification where send hides the account", () => {
     expect(sentOtps.map((sent) => sent.phoneNumber)).toEqual([member]);
   });
 
-  it("keeps the expiry and attempt-limit answers where sign-up is enabled", async () => {
-    const { wrong, expired } = await runPromise(
-      Effect.gen(function* () {
-        return {
-          wrong: yield* run(false, "wrong codes", member, true),
-          expired: yield* run(false, "expired code", member, true),
-        };
-      }),
-    );
-    expect(wrong.slice(1).map((step) => step.answer)).toEqual([
-      invalid,
-      invalid,
-      failureAnswer("Too many attempts"),
-      invalid,
-    ]);
-    expect(expired.slice(1).map((step) => step.answer)).toEqual([
-      failureAnswer("OTP has expired"),
-      invalid,
-    ]);
-  });
+  it.effect("keeps the expiry and attempt-limit answers where sign-up is enabled", () =>
+    Effect.gen(function* () {
+      const { wrong, expired } = yield* Effect.promise(() =>
+        runPromise(
+          Effect.gen(function* () {
+            return {
+              wrong: yield* run(false, "wrong codes", member, true),
+              expired: yield* run(false, "expired code", member, true),
+            };
+          }),
+        ),
+      );
+      expect(wrong.slice(1).map((step) => step.answer)).toEqual([
+        invalid,
+        invalid,
+        failureAnswer("Too many attempts"),
+        invalid,
+      ]);
+      expect(expired.slice(1).map((step) => step.answer)).toEqual([
+        failureAnswer("OTP has expired"),
+        invalid,
+      ]);
+    }),
+  );
 
-  it("does the same store work to send to a known and an unknown number", async () => {
-    const { knownOps, unknownOps } = await runPromise(
-      Effect.gen(function* () {
-        const service = yield* PhoneOtp.make({ disableSignUp: true, sendOtp: recordingSend });
-        yield* service.send(member, "sign-in");
-        const knownAddressOps = storeOps.splice(0);
-        yield* service.send("+15559990101", "sign-in");
-        return { knownOps: knownAddressOps, unknownOps: storeOps.splice(0) };
-      }),
-    );
+  it.effect("does the same store work to send to a known and an unknown number", () =>
+    Effect.gen(function* () {
+      const { knownOps, unknownOps } = yield* Effect.promise(() =>
+        runPromise(
+          Effect.gen(function* () {
+            const service = yield* PhoneOtp.make({ disableSignUp: true, sendOtp: recordingSend });
+            yield* service.send(member, "sign-in");
+            const knownAddressOps = storeOps.splice(0);
+            yield* service.send("+15559990101", "sign-in");
+            return { knownOps: knownAddressOps, unknownOps: storeOps.splice(0) };
+          }),
+        ),
+      );
 
-    expect(unknownOps).toEqual(knownOps);
-    expect(knownOps).toEqual(["get", "upsert"]);
-    expect(recordOf("+15559990101")()).toEqual(recordOf(member)());
-  });
+      expect(unknownOps).toEqual(knownOps);
+      expect(knownOps).toEqual(["get", "upsert"]);
+      expect(recordOf("+15559990101")()).toEqual(recordOf(member)());
+    }),
+  );
 
-  it("answers a known number whose record has used every attempt generically", async () => {
-    // The defensive branch: a record that reached `maxAttempts` without being
-    // deleted. The correct code must answer the generic message as well.
-    const { answer, record } = await runPromise(
-      Effect.gen(function* () {
-        const service = yield* PhoneOtp.make({
-          maxAttempts,
-          expiresIn,
-          disableSignUp: true,
-          sendOtp: recordingSend,
+  it.effect("answers a known number whose record has used every attempt generically", () =>
+    Effect.gen(function* () {
+      // The defensive branch: a record that reached `maxAttempts` without being
+      // deleted. The correct code must answer the generic message as well.
+      const { answer, record } = yield* Effect.promise(() =>
+        runPromise(
+          Effect.gen(function* () {
+            const service = yield* PhoneOtp.make({
+              maxAttempts,
+              expiresIn,
+              disableSignUp: true,
+              sendOtp: recordingSend,
+            });
+            yield* service.send(member, "sign-in");
+            const stored = Option.getOrUndefined(
+              MutableHashMap.get(records, key(member, "sign-in")),
+            );
+            assert(stored !== undefined, "send stored the OTP record");
+
+            MutableHashMap.set(records, key(member, "sign-in"), {
+              ...stored,
+              attempts: maxAttempts,
+            });
+            return {
+              answer: observable(
+                yield* Effect.result(service.signIn(member, recorded(sentOtps).otp)),
+              ),
+              record: recordOf(member)(),
+            };
+          }),
+        ),
+      );
+
+      expect(answer).toEqual(invalid);
+      expect(record).toEqual(Option.none());
+    }),
+  );
+
+  it.effect("keeps the specific expiry and attempt-limit messages for phone-verification", () =>
+    Effect.gen(function* () {
+      const created = seedPhoneUser("+15559990200", false);
+      const phone = "+15559990200";
+      const recordState = (): Option.Option<RecordState> =>
+        Option.map(MutableHashMap.get(records, key(phone, "phone-verification")), recordStateOf);
+
+      const runSequence = (sequence: (typeof verifySequences)[number]) =>
+        Effect.gen(function* () {
+          const service = yield* PhoneOtp.make({
+            maxAttempts,
+            expiresIn,
+            disableSignUp: true,
+            sendOtp: recordingSend,
+          });
+          return yield* runVerifySequence(sequence, {
+            maxAttempts,
+            expiresIn,
+            send: service.send(phone, "phone-verification"),
+            verify: service.verifyPhoneNumber(created.id, phone, wrongCode),
+            record: recordState,
+          });
         });
-        yield* service.send(member, "sign-in");
-        const stored = Option.getOrUndefined(MutableHashMap.get(records, key(member, "sign-in")));
-        assert(stored !== undefined, "send stored the OTP record");
 
-        MutableHashMap.set(records, key(member, "sign-in"), { ...stored, attempts: maxAttempts });
-        return {
-          answer: observable(yield* Effect.result(service.signIn(member, recorded(sentOtps).otp))),
-          record: recordOf(member)(),
-        };
-      }),
-    );
-
-    expect(answer).toEqual(invalid);
-    expect(record).toEqual(Option.none());
-  });
-
-  it("keeps the specific expiry and attempt-limit messages for phone-verification", async () => {
-    const created = seedPhoneUser("+15559990200", false);
-    const phone = "+15559990200";
-    const recordState = (): Option.Option<RecordState> =>
-      Option.map(MutableHashMap.get(records, key(phone, "phone-verification")), recordStateOf);
-
-    const runSequence = (sequence: (typeof verifySequences)[number]) =>
-      Effect.gen(function* () {
-        const service = yield* PhoneOtp.make({
-          maxAttempts,
-          expiresIn,
-          disableSignUp: true,
-          sendOtp: recordingSend,
-        });
-        return yield* runVerifySequence(sequence, {
-          maxAttempts,
-          expiresIn,
-          send: service.send(phone, "phone-verification"),
-          verify: service.verifyPhoneNumber(created.id, phone, wrongCode),
-          record: recordState,
-        });
-      });
-
-    const { wrong, expired } = await runPromise(
-      Effect.gen(function* () {
-        return {
-          wrong: yield* runSequence("wrong codes"),
-          expired: yield* runSequence("expired code"),
-        };
-      }),
-    );
-    expect(wrong.slice(1).map((step) => step.answer)).toEqual([
-      failureAnswer("Invalid or expired OTP"),
-      failureAnswer("Invalid or expired OTP"),
-      failureAnswer("Too many attempts"),
-      failureAnswer("Invalid or expired OTP"),
-    ]);
-    expect(expired.slice(1).map((step) => step.answer)).toEqual([
-      failureAnswer("OTP has expired"),
-      failureAnswer("Invalid or expired OTP"),
-    ]);
-  });
+      const { wrong, expired } = yield* Effect.promise(() =>
+        runPromise(
+          Effect.gen(function* () {
+            return {
+              wrong: yield* runSequence("wrong codes"),
+              expired: yield* runSequence("expired code"),
+            };
+          }),
+        ),
+      );
+      expect(wrong.slice(1).map((step) => step.answer)).toEqual([
+        failureAnswer("Invalid or expired OTP"),
+        failureAnswer("Invalid or expired OTP"),
+        failureAnswer("Too many attempts"),
+        failureAnswer("Invalid or expired OTP"),
+      ]);
+      expect(expired.slice(1).map((step) => step.answer)).toEqual([
+        failureAnswer("OTP has expired"),
+        failureAnswer("Invalid or expired OTP"),
+      ]);
+    }),
+  );
 });
 
 // As for email OTPs, the wrong codes a number accepts are bounded across
@@ -1015,39 +1055,58 @@ describe("PhoneOtpService wrong codes across resends", () => {
     vi.useRealTimers();
   });
 
-  it("never holds the owner's next code back, and draws every guess from the number's bucket", async () => {
-    expect(await runInContext(attackNumber(member))).toEqual(throttledAttack);
-    expect(sentOtps).toHaveLength(2);
-  });
-
-  it("answers a known and an unknown number alike when sign-up is disabled", async () => {
-    const { known, unknown } = await runInContext(
+  it.effect(
+    "never holds the owner's next code back, and draws every guess from the number's bucket",
+    () =>
       Effect.gen(function* () {
-        // Each number has its own bucket, so the second run starts afresh.
-        return {
-          known: yield* attackNumber(member, true),
-          unknown: yield* attackNumber("+15559990201", true),
-        };
+        expect(yield* Effect.promise(() => runInContext(attackNumber(member)))).toEqual(
+          throttledAttack,
+        );
+        expect(sentOtps).toHaveLength(2);
       }),
-    );
+  );
 
-    expect(unknown).toEqual(known);
-    expect(known).toEqual(throttledAttack);
-    expect(sentOtps.every((sent) => sent.phoneNumber === member)).toBe(true);
-  });
+  it.effect("answers a known and an unknown number alike when sign-up is disabled", () =>
+    Effect.gen(function* () {
+      const { known, unknown } = yield* Effect.promise(() =>
+        runInContext(
+          Effect.gen(function* () {
+            // Each number has its own bucket, so the second run starts afresh.
+            return {
+              known: yield* attackNumber(member, true),
+              unknown: yield* attackNumber("+15559990201", true),
+            };
+          }),
+        ),
+      );
 
-  it("never locks the owner out: a minute after the bucket ran dry, the right code signs in", async () => {
-    const user = await runInContext(
+      expect(unknown).toEqual(known);
+      expect(known).toEqual(throttledAttack);
+      expect(sentOtps.every((sent) => sent.phoneNumber === member)).toBe(true);
+    }),
+  );
+
+  it.effect(
+    "never locks the owner out: a minute after the bucket ran dry, the right code signs in",
+    () =>
       Effect.gen(function* () {
-        yield* attackNumber(member);
-        const service = yield* PhoneOtp.make({ sendOtp: recordingSend, recipientSendLimit: false });
-        yield* advanceTime(60_000);
-        yield* service.send(member, "sign-in");
-        const signedIn = yield* service.signIn(member, recorded(sentOtps, 2).otp);
-        return signedIn.user.id;
-      }),
-    );
+        const user = yield* Effect.promise(() =>
+          runInContext(
+            Effect.gen(function* () {
+              yield* attackNumber(member);
+              const service = yield* PhoneOtp.make({
+                sendOtp: recordingSend,
+                recipientSendLimit: false,
+              });
+              yield* advanceTime(60_000);
+              yield* service.send(member, "sign-in");
+              const signedIn = yield* service.signIn(member, recorded(sentOtps, 2).otp);
+              return signedIn.user.id;
+            }),
+          ),
+        );
 
-    expect(user).toBe("user-1");
-  });
+        expect(user).toBe("user-1");
+      }),
+  );
 });

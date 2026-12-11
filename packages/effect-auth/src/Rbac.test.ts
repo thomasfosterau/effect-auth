@@ -1,4 +1,5 @@
-import { assert, describe, it, expect } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Order from "effect/Order";
 import * as Arr from "effect/Array";
@@ -195,118 +196,134 @@ describe("RBAC as policy-kernel sugar", () => {
   });
 
   describe("decisions", () => {
-    it("grants a directly granted permission", async () => {
-      const decision = await Effect.runPromise(decide(config, "viewer-user", "posts", "read"));
+    it.effect("grants a directly granted permission", () =>
+      Effect.gen(function* () {
+        const decision = yield* decide(config, "viewer-user", "posts", "read");
 
-      expect(decision.allowed).toBe(true);
-      expect(decision.reason).toBe("permit");
-      expect(decision.determining.map((outcome) => outcome.policyId)).toEqual([
-        "rbac:viewer:posts:read",
-      ]);
-    });
+        expect(decision.allowed).toBe(true);
+        expect(decision.reason).toBe("permit");
+        expect(decision.determining.map((outcome) => outcome.policyId)).toEqual([
+          "rbac:viewer:posts:read",
+        ]);
+      }),
+    );
 
-    it("grants an inherited permission through the role hierarchy", async () => {
-      const decision = await Effect.runPromise(decide(config, "editor-user", "posts", "read"));
+    it.effect("grants an inherited permission through the role hierarchy", () =>
+      Effect.gen(function* () {
+        const decision = yield* decide(config, "editor-user", "posts", "read");
 
-      expect(decision.allowed).toBe(true);
-      expect(decision.determining.map((outcome) => outcome.policyId)).toEqual([
-        "rbac:viewer:posts:read",
-      ]);
-    });
+        expect(decision.allowed).toBe(true);
+        expect(decision.determining.map((outcome) => outcome.policyId)).toEqual([
+          "rbac:viewer:posts:read",
+        ]);
+      }),
+    );
 
-    it("denies a permission no role grants", async () => {
-      const decision = await Effect.runPromise(decide(config, "editor-user", "posts", "delete"));
+    it.effect("denies a permission no role grants", () =>
+      Effect.gen(function* () {
+        const decision = yield* decide(config, "editor-user", "posts", "delete");
 
-      expect(decision.allowed).toBe(false);
-      expect(decision.reason).toBe("default-deny");
-    });
+        expect(decision.allowed).toBe(false);
+        expect(decision.reason).toBe("default-deny");
+      }),
+    );
 
-    it("does not grant a parent role its child's permissions", async () => {
-      const decision = await Effect.runPromise(decide(config, "viewer-user", "posts", "update"));
+    it.effect("does not grant a parent role its child's permissions", () =>
+      Effect.gen(function* () {
+        const decision = yield* decide(config, "viewer-user", "posts", "update");
 
-      expect(decision.allowed).toBe(false);
-    });
+        expect(decision.allowed).toBe(false);
+      }),
+    );
 
-    it('honours the "*:*" superadmin wildcard', async () => {
-      const decision = await Effect.runPromise(decide(config, "admin-user", "anything", "destroy"));
+    it.effect('honours the "*:*" superadmin wildcard', () =>
+      Effect.gen(function* () {
+        const decision = yield* decide(config, "admin-user", "anything", "destroy");
 
-      expect(decision.allowed).toBe(true);
-      expect(decision.determining.map((outcome) => outcome.policyId)).toEqual(["rbac:admin:*:*"]);
-    });
+        expect(decision.allowed).toBe(true);
+        expect(decision.determining.map((outcome) => outcome.policyId)).toEqual(["rbac:admin:*:*"]);
+      }),
+    );
 
-    it('honours a resource-scoped "*" action wildcard', async () => {
-      const scoped: Rbac.RbacConfig = {
-        userRoles: { "user-1": ["postmaster"] },
-        rolePermissions: { postmaster: [{ resource: "posts", action: "*" }] },
-      };
+    it.effect('honours a resource-scoped "*" action wildcard', () =>
+      Effect.gen(function* () {
+        const scoped: Rbac.RbacConfig = {
+          userRoles: { "user-1": ["postmaster"] },
+          rolePermissions: { postmaster: [{ resource: "posts", action: "*" }] },
+        };
 
-      expect((await Effect.runPromise(decide(scoped, "user-1", "posts", "delete"))).allowed).toBe(
-        true,
-      );
-      expect((await Effect.runPromise(decide(scoped, "user-1", "users", "delete"))).allowed).toBe(
-        false,
-      );
-    });
+        expect((yield* decide(scoped, "user-1", "posts", "delete")).allowed).toBe(true);
+        expect((yield* decide(scoped, "user-1", "users", "delete")).allowed).toBe(false);
+      }),
+    );
 
-    it("denies an unknown user", async () => {
-      const decision = await Effect.runPromise(decide(config, "nobody", "posts", "read"));
+    it.effect("denies an unknown user", () =>
+      Effect.gen(function* () {
+        const decision = yield* decide(config, "nobody", "posts", "read");
 
-      expect(decision.allowed).toBe(false);
-      expect(decision.reason).toBe("default-deny");
-    });
+        expect(decision.allowed).toBe(false);
+        expect(decision.reason).toBe("default-deny");
+      }),
+    );
 
-    it("carries the full trace, not just a boolean", async () => {
-      const decision = await Effect.runPromise(decide(config, "viewer-user", "posts", "read"));
+    it.effect("carries the full trace, not just a boolean", () =>
+      Effect.gen(function* () {
+        const decision = yield* decide(config, "viewer-user", "posts", "read");
 
-      expect(decision.outcomes).toHaveLength(3);
-      expect(
-        Arr.sort(
-          decision.outcomes.map((outcome) => outcome.result),
-          Order.String,
-        ),
-      ).toEqual(["matched", "not-matched", "not-matched"]);
-    });
+        expect(decision.outcomes).toHaveLength(3);
+        expect(
+          Arr.sort(
+            decision.outcomes.map((outcome) => outcome.result),
+            Order.String,
+          ),
+        ).toEqual(["matched", "not-matched", "not-matched"]);
+      }),
+    );
   });
 
   describe("layer", () => {
-    it("wires an Authorizer that decides for the CurrentPrincipal", async () => {
-      const program = Effect.gen(function* () {
-        const authorizer = yield* Authorizer.Authorizer;
-        return {
-          editorCanRead: yield* authorizer.check({
-            action: "read",
-            resource: Entity.ref("posts", "post-1"),
-          }),
-          editorCanUpdate: yield* authorizer.check({
-            action: "update",
-            resource: Entity.ref("posts", "post-1"),
-          }),
-          editorCanDelete: yield* authorizer.check({
+    it.effect("wires an Authorizer that decides for the CurrentPrincipal", () =>
+      Effect.gen(function* () {
+        const program = Effect.gen(function* () {
+          const authorizer = yield* Authorizer.Authorizer;
+          return {
+            editorCanRead: yield* authorizer.check({
+              action: "read",
+              resource: Entity.ref("posts", "post-1"),
+            }),
+            editorCanUpdate: yield* authorizer.check({
+              action: "update",
+              resource: Entity.ref("posts", "post-1"),
+            }),
+            editorCanDelete: yield* authorizer.check({
+              action: "delete",
+              resource: Entity.ref("posts", "post-1"),
+            }),
+          };
+        }).pipe(Authorizer.CurrentPrincipal.provide(Entity.ref("User", "editor-user")));
+
+        const result = yield* Effect.provide(program, Rbac.layer(config));
+
+        expect(result.editorCanRead).toBe(true); // inherited from viewer
+        expect(result.editorCanUpdate).toBe(true);
+        expect(result.editorCanDelete).toBe(false);
+      }),
+    );
+
+    it.effect("fails the enforced form with the decision trace attached", () =>
+      Effect.gen(function* () {
+        const program = Effect.gen(function* () {
+          const authorizer = yield* Authorizer.Authorizer;
+          return yield* authorizer.authorize({
             action: "delete",
             resource: Entity.ref("posts", "post-1"),
-          }),
-        };
-      }).pipe(Authorizer.CurrentPrincipal.provide(Entity.ref("User", "editor-user")));
+          });
+        }).pipe(Authorizer.CurrentPrincipal.provide(Entity.ref("User", "viewer-user")));
 
-      const result = await Effect.runPromise(Effect.provide(program, Rbac.layer(config)));
+        const exit = yield* Effect.exit(Effect.provide(program, Rbac.layer(config)));
 
-      expect(result.editorCanRead).toBe(true); // inherited from viewer
-      expect(result.editorCanUpdate).toBe(true);
-      expect(result.editorCanDelete).toBe(false);
-    });
-
-    it("fails the enforced form with the decision trace attached", async () => {
-      const program = Effect.gen(function* () {
-        const authorizer = yield* Authorizer.Authorizer;
-        return yield* authorizer.authorize({
-          action: "delete",
-          resource: Entity.ref("posts", "post-1"),
-        });
-      }).pipe(Authorizer.CurrentPrincipal.provide(Entity.ref("User", "viewer-user")));
-
-      const exit = await Effect.runPromiseExit(Effect.provide(program, Rbac.layer(config)));
-
-      expect(exit._tag).toBe("Failure");
-    });
+        expect(exit._tag).toBe("Failure");
+      }),
+    );
   });
 });

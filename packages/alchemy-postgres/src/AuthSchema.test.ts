@@ -1,4 +1,5 @@
-import { assert, describe, it, expect, onTestFinished } from "vite-plus/test";
+import { assert, describe, expect, onTestFinished } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -192,17 +193,15 @@ const makeEngine = (
  * The lifecycle against a PGlite database, held open across every operation
  * so a later deploy sees what an earlier one created.
  */
-const tablesInPostgres = (database: PostgresDatabase): Promise<readonly string[]> =>
-  Effect.runPromise(
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      const rows = yield* sql<{ readonly name: string }>`
+const tablesInPostgres = (database: PostgresDatabase) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{ readonly name: string }>`
         SELECT table_name AS name FROM information_schema.tables
         WHERE table_schema = current_schema() AND table_name LIKE 'auth\\_%' ESCAPE '\\'
         ORDER BY table_name`;
-      return rows.map((row) => row.name);
-    }).pipe(Effect.provide(database.client)),
-  );
+    return rows.map((row) => row.name);
+  }).pipe(Effect.provide(database.client));
 
 /** The real Postgres server CI's alchemy job runs, if this environment names one. */
 const databaseUrl = Option.getOrUndefined(
@@ -236,31 +235,38 @@ const pglite = async (): Promise<{
 const PGLITE_TIMEOUT = 60_000;
 
 describe("AuthSchema resource on Postgres", () => {
-  it("is a real Alchemy resource whose provider mounts on Alchemy's own tag", async () => {
-    // Building the provider connects to nothing: the layer is built per operation.
-    const database = Postgres.database(Redacted.make("postgres://unused@localhost/unused"));
-    const provider = await Effect.runPromise(
-      AuthSchema.Provider.pipe(Effect.provide(AuthSchemaProvider({ database }))),
-    );
-    expect(provider).toHaveProperty("reconcile", expect.any(Function));
-    expect(provider).toHaveProperty("delete", expect.any(Function));
-    expect(await Effect.runPromise(provider.list())).toEqual([]);
-  });
+  it.effect("is a real Alchemy resource whose provider mounts on Alchemy's own tag", () =>
+    Effect.gen(function* () {
+      // Building the provider connects to nothing: the layer is built per operation.
+      const database = Postgres.database(Redacted.make("postgres://unused@localhost/unused"));
+      const provider = yield* AuthSchema.Provider.pipe(
+        Effect.provide(AuthSchemaProvider({ database })),
+      );
+      expect(provider).toHaveProperty("reconcile", expect.any(Function));
+      expect(provider).toHaveProperty("delete", expect.any(Function));
+      expect(yield* provider.list()).toEqual([]);
+    }),
+  );
 
-  it(
+  it.effect(
     "deploys the schema into Postgres, converges, and drops it only when asked",
-    async () => {
-      const { database, close } = await pglite();
-      onTestFinished(close);
-      const engine = makeEngine({ database });
-      const created = await engine.deploy(AuthSchema("auth-schema", { dropOnDelete: true }));
-      assert(created !== undefined);
-      expect(created.tables).toEqual(sortedTableNames);
-      await engine.deploy(AuthSchema("auth-schema", { dropOnDelete: true }));
-      expect(await tablesInPostgres(database)).toEqual(sortedTableNames);
-      await engine.destroy();
-      expect(await tablesInPostgres(database)).toEqual([]);
-    },
+    () =>
+      Effect.gen(function* () {
+        const { database, close } = yield* Effect.promise(() => pglite());
+        onTestFinished(close);
+        const engine = makeEngine({ database });
+        const created = yield* Effect.promise(() =>
+          engine.deploy(AuthSchema("auth-schema", { dropOnDelete: true })),
+        );
+        assert(created !== undefined);
+        expect(created.tables).toEqual(sortedTableNames);
+        yield* Effect.promise(() =>
+          engine.deploy(AuthSchema("auth-schema", { dropOnDelete: true })),
+        );
+        expect(yield* tablesInPostgres(database)).toEqual(sortedTableNames);
+        yield* Effect.promise(() => engine.destroy());
+        expect(yield* tablesInPostgres(database)).toEqual([]);
+      }),
     PGLITE_TIMEOUT,
   );
 
@@ -274,9 +280,9 @@ describe("AuthSchema resource on Postgres", () => {
       const database = Postgres.database(databaseUrl);
       const engine = makeEngine({ database });
       await engine.deploy(AuthSchema("auth-schema", { dropOnDelete: true }));
-      expect(await tablesInPostgres(database)).toEqual(sortedTableNames);
+      expect(await Effect.runPromise(tablesInPostgres(database))).toEqual(sortedTableNames);
       await engine.destroy();
-      expect(await tablesInPostgres(database)).toEqual([]);
+      expect(await Effect.runPromise(tablesInPostgres(database))).toEqual([]);
     },
   );
 });

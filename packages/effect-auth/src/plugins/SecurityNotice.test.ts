@@ -2,7 +2,8 @@
  * Integration: the security notices `SecurityNoticePlugin` sends from the
  * real password and multi-factor services over the in-memory stores.
  */
-import { assert, describe, expect, it } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -21,6 +22,7 @@ import { SessionService } from "../SessionService.ts";
 import { inlineDeliveryScheduler } from "../testing/Delivery.ts";
 import * as Testing from "../testing/MemoryStores.ts";
 import { type SecurityNoticeConfig, SecurityNoticePlugin } from "./SecurityNotice.ts";
+import { atTestEpoch } from "../testing/TestEpoch.ts";
 
 const email = "ada@example.com";
 const password = "correct horse battery staple";
@@ -81,32 +83,34 @@ const enrol = (userId: string) =>
 const purposes = (sent: ReadonlyArray<EmailMessage>) => sent.map((message) => message.purpose);
 
 describe("SecurityNoticePlugin", () => {
-  it("tells the verified address about a password change, with no token in the message", async () => {
-    const sent: Array<EmailMessage> = [];
-    await Effect.runPromise(
+  it.effect(
+    "tells the verified address about a password change, with no token in the message",
+    () =>
       Effect.gen(function* () {
-        const userId = yield* signUpAda();
-        const emailPassword = yield* EmailPasswordService;
-        yield* emailPassword.changePassword({
-          userId,
-          currentPassword: password,
-          newPassword: "another horse battery staple",
-        });
-      }).pipe(Effect.provide(services(sent, { reviewUrl: "https://example.com/security" }))),
-    );
-    expect(sent).toEqual([
-      {
-        to: email,
-        purpose: "security-notice:password-changed",
-        params: { firstPassword: "false", url: "https://example.com/security" },
-      },
-    ]);
-  });
+        const sent: Array<EmailMessage> = [];
+        yield* Effect.gen(function* () {
+          const userId = yield* signUpAda();
+          const emailPassword = yield* EmailPasswordService;
+          yield* emailPassword.changePassword({
+            userId,
+            currentPassword: password,
+            newPassword: "another horse battery staple",
+          });
+        }).pipe(Effect.provide(services(sent, { reviewUrl: "https://example.com/security" })));
+        expect(sent).toEqual([
+          {
+            to: email,
+            purpose: "security-notice:password-changed",
+            params: { firstPassword: "false", url: "https://example.com/security" },
+          },
+        ]);
+      }),
+  );
 
-  it("sends nothing to an unverified address", async () => {
-    const sent: Array<EmailMessage> = [];
-    await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("sends nothing to an unverified address", () =>
+    Effect.gen(function* () {
+      const sent: Array<EmailMessage> = [];
+      yield* Effect.gen(function* () {
         const userId = yield* signUpAda(false);
         const emailPassword = yield* EmailPasswordService;
         yield* emailPassword.changePassword({
@@ -114,34 +118,36 @@ describe("SecurityNoticePlugin", () => {
           currentPassword: password,
           newPassword: "another horse battery staple",
         });
-      }).pipe(Effect.provide(services(sent))),
-    );
-    expect(sent).toEqual([]);
-  });
+      }).pipe(Effect.provide(services(sent)));
+      expect(sent).toEqual([]);
+    }),
+  );
 
-  it("tells the user about each second-factor change", async () => {
-    const sent: Array<EmailMessage> = [];
-    await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("tells the user about each second-factor change", () =>
+    Effect.gen(function* () {
+      yield* atTestEpoch;
+      const sent: Array<EmailMessage> = [];
+      yield* Effect.gen(function* () {
         const userId = yield* signUpAda();
         yield* enrol(userId);
         const multiFactor = yield* MultiFactorService;
         yield* multiFactor.regenerateBackupCodes(userId, password);
         yield* multiFactor.disable(userId, password);
-      }).pipe(Effect.provide(services(sent))),
-    );
-    expect(sent.map((message) => message.params)).toEqual([
-      { kind: "totp", change: "added" },
-      { kind: "backup-codes", change: "regenerated" },
-      { kind: "totp", change: "removed" },
-    ]);
-    expect(Arr.dedupe(purposes(sent))).toEqual(["security-notice:multi-factor-changed"]);
-  });
+      }).pipe(Effect.provide(services(sent)));
+      expect(sent.map((message) => message.params)).toEqual([
+        { kind: "totp", change: "added" },
+        { kind: "backup-codes", change: "regenerated" },
+        { kind: "totp", change: "removed" },
+      ]);
+      expect(Arr.dedupe(purposes(sent))).toEqual(["security-notice:multi-factor-changed"]);
+    }),
+  );
 
-  it("tells the user once per cooldown that a correct password met a wrong code", async () => {
-    const sent: Array<EmailMessage> = [];
-    await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("tells the user once per cooldown that a correct password met a wrong code", () =>
+    Effect.gen(function* () {
+      yield* atTestEpoch;
+      const sent: Array<EmailMessage> = [];
+      yield* Effect.gen(function* () {
         const userId = yield* signUpAda();
         yield* enrol(userId);
         sent.length = 0;
@@ -153,31 +159,32 @@ describe("SecurityNoticePlugin", () => {
         yield* Effect.flip(multiFactor.verifyBackupCode(secondFactor.token, "nope-nope"));
         // An unknown challenge names no account: nobody to tell.
         yield* Effect.flip(multiFactor.verifyTotp("no-such-challenge", "123456"));
-      }).pipe(Effect.provide(services(sent))),
-    );
-    expect(sent).toEqual([
-      { to: email, purpose: "security-notice:second-factor-failed", params: { method: "totp" } },
-    ]);
-  });
+      }).pipe(Effect.provide(services(sent)));
+      expect(sent).toEqual([
+        { to: email, purpose: "security-notice:second-factor-failed", params: { method: "totp" } },
+      ]);
+    }),
+  );
 
-  it("leaves out a notice that is turned off", async () => {
-    const sent: Array<EmailMessage> = [];
-    await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("leaves out a notice that is turned off", () =>
+    Effect.gen(function* () {
+      yield* atTestEpoch;
+      const sent: Array<EmailMessage> = [];
+      yield* Effect.gen(function* () {
         const userId = yield* signUpAda();
         yield* enrol(userId);
-      }).pipe(Effect.provide(services(sent, { notices: { "multi-factor-changed": false } }))),
-    );
-    expect(sent).toEqual([]);
-  });
+      }).pipe(Effect.provide(services(sent, { notices: { "multi-factor-changed": false } })));
+      expect(sent).toEqual([]);
+    }),
+  );
 
-  it("never fails the change when a hook does", async () => {
-    const sent: Array<EmailMessage> = [];
-    const failing = makePlugin({
-      afterChangePassword: () => Effect.fail(new AuthError({ message: "the hook is down" })),
-    });
-    const outcome = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("never fails the change when a hook does", () =>
+    Effect.gen(function* () {
+      const sent: Array<EmailMessage> = [];
+      const failing = makePlugin({
+        afterChangePassword: () => Effect.fail(new AuthError({ message: "the hook is down" })),
+      });
+      const outcome = yield* Effect.gen(function* () {
         const userId = yield* signUpAda();
         const emailPassword = yield* EmailPasswordService;
         yield* emailPassword.changePassword({
@@ -186,9 +193,9 @@ describe("SecurityNoticePlugin", () => {
           newPassword: "another horse battery staple",
         });
         return Option.some("changed");
-      }).pipe(Effect.provide(services(sent, {}, [failing]))),
-    );
-    expect(outcome).toEqual(Option.some("changed"));
-    expect(purposes(sent)).toEqual(["security-notice:password-changed"]);
-  });
+      }).pipe(Effect.provide(services(sent, {}, [failing])));
+      expect(outcome).toEqual(Option.some("changed"));
+      expect(purposes(sent)).toEqual(["security-notice:password-changed"]);
+    }),
+  );
 });

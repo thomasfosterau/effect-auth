@@ -9,7 +9,8 @@
  * guards the sends, unknown challenges and tokens still reach the per-IP
  * limit, and an impersonation never clears a lockout.
  */
-import { assert, beforeEach, describe, expect, it } from "vite-plus/test";
+import { assert, beforeEach, describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
@@ -51,6 +52,7 @@ import { SessionService } from "./SessionService.ts";
 import * as Testing from "./testing/MemoryStores.ts";
 import { UsernameService } from "./Username.ts";
 import { definedKeys } from "./DefinedKeys.ts";
+import { atTestEpoch } from "./testing/TestEpoch.ts";
 
 const password = "correct horse battery staple";
 const email = "ada@example.com";
@@ -131,57 +133,57 @@ const lockout = (config: AccountLockoutConfig) =>
   AccountLockoutPlugin({ lockoutDuration: "1 minute", ...config });
 
 describe("beforeAuthenticate on username sign-in", () => {
-  it("locks the account after maxAttempts wrong username passwords", async () => {
-    const outcomes = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("locks the account after maxAttempts wrong username passwords", () =>
+    Effect.gen(function* () {
+      const outcomes = yield* Effect.gen(function* () {
         yield* signUpAda();
         const wrong = yield* Effect.forEach([1, 2, 3], () => signInByUsername("wrong password"), {
           concurrency: 1,
         });
         // Locked: even the right password is refused now.
         return [...wrong, yield* signInByUsername(password)];
-      }).pipe(Effect.provide(services(lockout({ maxAttempts: 3 })))),
-    );
-    expect(outcomes).toEqual([
-      "InvalidCredentialsError",
-      "InvalidCredentialsError",
-      "InvalidCredentialsError",
-      "AccountLockedError",
-    ]);
-  });
+      }).pipe(Effect.provide(services(lockout({ maxAttempts: 3 }))));
+      expect(outcomes).toEqual([
+        "InvalidCredentialsError",
+        "InvalidCredentialsError",
+        "InvalidCredentialsError",
+        "AccountLockedError",
+      ]);
+    }),
+  );
 
-  it("shares one count between the account's email and its username", async () => {
-    const outcome = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("shares one count between the account's email and its username", () =>
+    Effect.gen(function* () {
+      const outcome = yield* Effect.gen(function* () {
         yield* signUpAda();
         const emailPassword = yield* EmailPasswordService;
         yield* Effect.flip(emailPassword.signIn({ email, password: "wrong password" }));
         yield* Effect.flip(emailPassword.signIn({ email, password: "wrong password" }));
         yield* signInByUsername("wrong password");
         return yield* Effect.flip(emailPassword.signIn({ email, password }));
-      }).pipe(Effect.provide(services(lockout({ maxAttempts: 3 })))),
-    );
-    expect(outcome).toBeInstanceOf(Errors.AccountLockedError);
-  });
+      }).pipe(Effect.provide(services(lockout({ maxAttempts: 3 }))));
+      expect(outcome).toBeInstanceOf(Errors.AccountLockedError);
+    }),
+  );
 
-  it("consumes the per-account rate limit", async () => {
-    const outcomes = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("consumes the per-account rate limit", () =>
+    Effect.gen(function* () {
+      const outcomes = yield* Effect.gen(function* () {
         yield* signUpAda();
         return yield* Effect.forEach(
           Array.from({ length: RateLimitPresets.login.maxRequests + 1 }),
           () => signInByUsername("wrong password"),
           { concurrency: 1 },
         );
-      }).pipe(Effect.provide(services(RateLimitPlugin))),
-    );
-    expect(outcomes.at(-1)).toBe("RateLimitError");
-    expect(outcomes.slice(0, -1).every((tag) => tag === "InvalidCredentialsError")).toBe(true);
-  });
+      }).pipe(Effect.provide(services(RateLimitPlugin)));
+      expect(outcomes.at(-1)).toBe("RateLimitError");
+      expect(outcomes.slice(0, -1).every((tag) => tag === "InvalidCredentialsError")).toBe(true);
+    }),
+  );
 
-  it("consumes the per-address rate limit", async () => {
-    const outcomes = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("consumes the per-address rate limit", () =>
+    Effect.gen(function* () {
+      const outcomes = yield* Effect.gen(function* () {
         yield* signUpAda();
         return yield* Effect.forEach([1, 2, 3], () => signInByUsername(password), {
           concurrency: 1,
@@ -189,29 +191,29 @@ describe("beforeAuthenticate on username sign-in", () => {
       }).pipe(
         Effect.provide(services(IPRateLimitPlugin({ signIn: { maxRequests: 2, window: 60_000 } }))),
         Effect.provideService(ClientIP, { ip: Option.some("203.0.113.9") }),
-      ),
-    );
-    expect(outcomes).toEqual(["ok", "ok", "RateLimitError"]);
-  });
+      );
+      expect(outcomes).toEqual(["ok", "ok", "RateLimitError"]);
+    }),
+  );
 
-  it("requires a captcha token that verifies", async () => {
-    const captcha = CaptchaPlugin({
-      provider: "cloudflare-turnstile",
-      secretKey: Redacted.make("secret"),
-      // Username sign-up carries no token; only sign-in is guarded here.
-      endpoints: ["signIn"],
-    });
-    const run = (success: boolean, token?: string) =>
-      Effect.runPromise(
+  it.effect("requires a captcha token that verifies", () =>
+    Effect.gen(function* () {
+      const captcha = CaptchaPlugin({
+        provider: "cloudflare-turnstile",
+        secretKey: Redacted.make("secret"),
+        // Username sign-up carries no token; only sign-in is guarded here.
+        endpoints: ["signIn"],
+      });
+      const run = (success: boolean, token?: string) =>
         Effect.gen(function* () {
           yield* signUpAda();
           return yield* signInByUsername(password, token);
-        }).pipe(Effect.provide(services(captcha, { captcha: success }))),
-      );
-    expect(await run(true, "tok")).toBe("ok");
-    expect(await run(true)).toBe("CaptchaError");
-    expect(await run(false, "tok")).toBe("CaptchaError");
-  });
+        }).pipe(Effect.provide(services(captcha, { captcha: success })));
+      expect(yield* run(true, "tok")).toBe("ok");
+      expect(yield* run(true)).toBe("CaptchaError");
+      expect(yield* run(false, "tok")).toBe("CaptchaError");
+    }),
+  );
 });
 
 describe("lockout clears only when a session is issued", () => {
@@ -232,55 +234,59 @@ describe("lockout clears only when a session is issued", () => {
     return result.secondFactor.token;
   });
 
-  it("keeps counting across correct passwords that only earn a challenge", async () => {
-    // Four attempts allowed: the enrolment's password check counts too.
-    const outcome = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("keeps counting across correct passwords that only earn a challenge", () =>
+    Effect.gen(function* () {
+      // Four attempts allowed: the enrolment's password check counts too.
+      const outcome = yield* Effect.gen(function* () {
         yield* enrolAda();
         yield* challenge();
         yield* challenge();
         yield* challenge();
         const emailPassword = yield* EmailPasswordService;
         return yield* Effect.flip(emailPassword.signIn({ email, password }));
-      }).pipe(Effect.provide(services(lockout({ maxAttempts: 4 })))),
-    );
-    expect(outcome).toBeInstanceOf(Errors.AccountLockedError);
-  });
+      }).pipe(Effect.provide(services(lockout({ maxAttempts: 4 }))));
+      expect(outcome).toBeInstanceOf(Errors.AccountLockedError);
+    }),
+  );
 
-  it("counts second-factor redemptions per user across challenges, and a session clears both counts", async () => {
-    const outcomes = await Effect.runPromise(
+  it.effect(
+    "counts second-factor redemptions per user across challenges, and a session clears both counts",
+    () =>
       Effect.gen(function* () {
-        const secret = yield* enrolAda();
-        const multiFactor = yield* MultiFactorService;
-        const wrong = (token: string) =>
-          multiFactor
-            .verifyTotp(token, "not-a-code")
+        yield* atTestEpoch;
+        const outcomes = yield* Effect.gen(function* () {
+          const secret = yield* enrolAda();
+          const multiFactor = yield* MultiFactorService;
+          const wrong = (token: string) =>
+            multiFactor
+              .verifyTotp(token, "not-a-code")
+              .pipe(Effect.match({ onSuccess: () => "ok", onFailure: (error) => error._tag }));
+
+          // Each challenge would allow five wrong codes; the user's own count
+          // runs across challenges and stops the third.
+          const first = yield* challenge();
+          const a = yield* wrong(first);
+          const b = yield* wrong(first);
+          const second = yield* challenge();
+          const c = yield* wrong(second);
+          const locked = yield* multiFactor
+            .verifyTotp(second, yield* generateTotp(secret))
             .pipe(Effect.match({ onSuccess: () => "ok", onFailure: (error) => error._tag }));
+          return [a, b, c, locked];
+        }).pipe(Effect.provide(services(lockout({ maxAttempts: 10, maxSecondFactorAttempts: 3 }))));
+        expect(outcomes).toEqual([
+          "MultiFactorError",
+          "MultiFactorError",
+          "MultiFactorError",
+          "AccountLockedError",
+        ]);
+      }),
+  );
 
-        // Each challenge would allow five wrong codes; the user's own count
-        // runs across challenges and stops the third.
-        const first = yield* challenge();
-        const a = yield* wrong(first);
-        const b = yield* wrong(first);
-        const second = yield* challenge();
-        const c = yield* wrong(second);
-        const locked = yield* multiFactor
-          .verifyTotp(second, yield* generateTotp(secret))
-          .pipe(Effect.match({ onSuccess: () => "ok", onFailure: (error) => error._tag }));
-        return [a, b, c, locked];
-      }).pipe(Effect.provide(services(lockout({ maxAttempts: 10, maxSecondFactorAttempts: 3 })))),
-    );
-    expect(outcomes).toEqual([
-      "MultiFactorError",
-      "MultiFactorError",
-      "MultiFactorError",
-      "AccountLockedError",
-    ]);
-  });
-
-  it("draws second-factor codes from the user's bucket across challenges by default", async () => {
-    const outcomes = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("draws second-factor codes from the user's bucket across challenges by default", () =>
+    Effect.gen(function* () {
+      yield* atTestEpoch;
+      const outcomes = yield* Effect.gen(function* () {
         const secret = yield* enrolAda();
         const multiFactor = yield* MultiFactorService;
         const attempt = (token: string, code: string) =>
@@ -303,14 +309,15 @@ describe("lockout clears only when a session is issued", () => {
             base: Hooks.Default,
           }),
         ),
-      ),
-    );
-    expect(outcomes).toEqual([...Arr.makeBy(5, () => "MultiFactorError"), "RateLimitError"]);
-  });
+      );
+      expect(outcomes).toEqual([...Arr.makeBy(5, () => "MultiFactorError"), "RateLimitError"]);
+    }),
+  );
 
-  it("a completed second factor issues a session and clears the counts", async () => {
-    const outcome = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("a completed second factor issues a session and clears the counts", () =>
+    Effect.gen(function* () {
+      yield* atTestEpoch;
+      const outcome = yield* Effect.gen(function* () {
         const secret = yield* enrolAda();
         const multiFactor = yield* MultiFactorService;
         yield* challenge();
@@ -322,10 +329,10 @@ describe("lockout clears only when a session is issued", () => {
         yield* challenge();
         yield* challenge();
         return session.userId;
-      }).pipe(Effect.provide(services(lockout({ maxAttempts: 4 })))),
-    );
-    expect(outcome).not.toBe("");
-  });
+      }).pipe(Effect.provide(services(lockout({ maxAttempts: 4 }))));
+      expect(outcome).not.toBe("");
+    }),
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -458,9 +465,9 @@ describe("magic link and one-time codes under an account lock", () => {
     expect(Option.isNone(result.lock)).toBe(true);
   });
 
-  it("lets the owner recover with a phone OTP while the account is locked", async () => {
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("lets the owner recover with a phone OTP while the account is locked", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.gen(function* () {
         const ada = yield* signUpAda();
         const phoneOtp = yield* PhoneOtpService;
         yield* phoneOtp.send(phoneNumber, "phone-verification");
@@ -469,48 +476,50 @@ describe("magic link and one-time codes under an account lock", () => {
         yield* phoneOtp.send(phoneNumber, "sign-in");
         const { session } = yield* phoneOtp.signIn(phoneNumber, latest(phoneNumber));
         return { ada, session };
-      }).pipe(Effect.provide(passwordless(lockout({ maxAttempts: 3 })))),
-    );
-    expect(result.session?.userId).toBe(result.ada.id);
-  });
+      }).pipe(Effect.provide(passwordless(lockout({ maxAttempts: 3 }))));
+      expect(result.session?.userId).toBe(result.ada.id);
+    }),
+  );
 
-  it("gives an attacker who knows the handle no guesses past the code limit and the address's bucket", async () => {
-    const result = await Effect.runPromise(
+  it.effect(
+    "gives an attacker who knows the handle no guesses past the code limit and the address's bucket",
+    () =>
       Effect.gen(function* () {
-        yield* signUpAda();
-        yield* lockAda(3);
-        const emailOtp = yield* EmailOtpService;
-        // Each round: request a code (it goes to Ada's inbox), then guess.
-        const round = Effect.fn("round")(function* () {
-          const sent = yield* outcome(emailOtp.send(email, "sign-in"));
-          const guesses = yield* Effect.forEach(
-            ["000000", "111111", "222222"],
-            (guess) => outcome(emailOtp.signIn(email, guess)),
-            { concurrency: 1 },
-          );
-          return { sent, guesses };
-        });
-        const rounds = yield* Effect.forEach([1, 2, 3], () => round(), { concurrency: 1 });
-        return { rounds, password: yield* signInByUsername(password) };
-      }).pipe(Effect.provide(passwordless(lockout({ maxAttempts: 3 }), { base: Hooks.Default }))),
-    );
-    const refused = "EmailOtpError";
-    const throttled = "RateLimitError";
-    expect(result.rounds).toEqual([
-      // Three wrong codes spend the code (the per-code limit) ...
-      { sent: "ok", guesses: [refused, refused, refused] },
-      // ... and wrong codes never hold Ada's next code back, but the
-      // address's bucket (five, then one a minute) is empty after two more.
-      { sent: "ok", guesses: [refused, refused, throttled] },
-      { sent: "ok", guesses: [throttled, throttled, throttled] },
-    ]);
-    // The exemption lifted nothing: the password methods stay locked.
-    expect(result.password).toBe("AccountLockedError");
-  });
+        const result = yield* Effect.gen(function* () {
+          yield* signUpAda();
+          yield* lockAda(3);
+          const emailOtp = yield* EmailOtpService;
+          // Each round: request a code (it goes to Ada's inbox), then guess.
+          const round = Effect.fn("round")(function* () {
+            const sent = yield* outcome(emailOtp.send(email, "sign-in"));
+            const guesses = yield* Effect.forEach(
+              ["000000", "111111", "222222"],
+              (guess) => outcome(emailOtp.signIn(email, guess)),
+              { concurrency: 1 },
+            );
+            return { sent, guesses };
+          });
+          const rounds = yield* Effect.forEach([1, 2, 3], () => round(), { concurrency: 1 });
+          return { rounds, password: yield* signInByUsername(password) };
+        }).pipe(Effect.provide(passwordless(lockout({ maxAttempts: 3 }), { base: Hooks.Default })));
+        const refused = "EmailOtpError";
+        const throttled = "RateLimitError";
+        expect(result.rounds).toEqual([
+          // Three wrong codes spend the code (the per-code limit) ...
+          { sent: "ok", guesses: [refused, refused, refused] },
+          // ... and wrong codes never hold Ada's next code back, but the
+          // address's bucket (five, then one a minute) is empty after two more.
+          { sent: "ok", guesses: [refused, refused, throttled] },
+          { sent: "ok", guesses: [throttled, throttled, throttled] },
+        ]);
+        // The exemption lifted nothing: the password methods stay locked.
+        expect(result.password).toBe("AccountLockedError");
+      }),
+  );
 
-  it("the per-IP limit bounds code guesses and guessed magic-link tokens", async () => {
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("the per-IP limit bounds code guesses and guessed magic-link tokens", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.gen(function* () {
         yield* signUpAda();
         // Three wrong passwords lock the account and spend three of the five
         // (the refused fourth stops at the lock, before the per-IP plugin).
@@ -540,15 +549,15 @@ describe("magic link and one-time codes under an account lock", () => {
           ),
         ),
         Effect.provideService(ClientIP, { ip: Option.some("203.0.113.9") }),
-      ),
-    );
-    // The two code guesses spend the rest of the address's budget; the
-    // guessed tokens find it spent.
-    expect(result).toEqual({
-      guesses: ["EmailOtpError", "EmailOtpError"],
-      tokens: ["RateLimitError", "RateLimitError"],
-    });
-  });
+      );
+      // The two code guesses spend the rest of the address's budget; the
+      // guessed tokens find it spent.
+      expect(result).toEqual({
+        guesses: ["EmailOtpError", "EmailOtpError"],
+        tokens: ["RateLimitError", "RateLimitError"],
+      });
+    }),
+  );
 });
 
 describe("the captcha guards the code and link sends", () => {
@@ -598,36 +607,34 @@ describe("the captcha guards the code and link sends", () => {
 
   it.each(sends)("a $method send needs a captcha token that verifies", async ({ to, send }) => {
     const run = (success: boolean, token?: string) =>
-      Effect.runPromise(
-        outcome(send(token)).pipe(Effect.provide(passwordless(captcha, { captcha: success }))),
-      );
-    expect(await run(true)).toBe("CaptchaError");
-    expect(await run(false, "tok")).toBe("CaptchaError");
+      outcome(send(token)).pipe(Effect.provide(passwordless(captcha, { captcha: success })));
+    expect(await Effect.runPromise(run(true))).toBe("CaptchaError");
+    expect(await Effect.runPromise(run(false, "tok"))).toBe("CaptchaError");
     // A refused send sends nothing.
     expect(outbox).toEqual([]);
-    expect(await run(true, "tok")).toBe("ok");
+    expect(await Effect.runPromise(run(true, "tok"))).toBe("ok");
     expect(outbox.map((message) => message.to)).toEqual([to]);
   });
 
-  it("leaves the sends alone when only sign-up and sign-in are guarded", async () => {
-    const signInOnly = CaptchaPlugin({
-      provider: "cloudflare-turnstile",
-      secretKey: Redacted.make("secret"),
-      endpoints: ["signUp", "signIn"],
-    });
-    const answers = await Effect.runPromise(
-      Effect.forEach(sends, ({ send }) => outcome(send()), { concurrency: 1 }).pipe(
-        Effect.provide(passwordless(signInOnly, { captcha: false })),
-      ),
-    );
-    expect(answers).toEqual(["ok", "ok", "ok"]);
-  });
+  it.effect("leaves the sends alone when only sign-up and sign-in are guarded", () =>
+    Effect.gen(function* () {
+      const signInOnly = CaptchaPlugin({
+        provider: "cloudflare-turnstile",
+        secretKey: Redacted.make("secret"),
+        endpoints: ["signUp", "signIn"],
+      });
+      const answers = yield* Effect.forEach(sends, ({ send }) => outcome(send()), {
+        concurrency: 1,
+      }).pipe(Effect.provide(passwordless(signInOnly, { captcha: false })));
+      expect(answers).toEqual(["ok", "ok", "ok"]);
+    }),
+  );
 });
 
 describe("unknown challenges and tokens reach the per-IP limit", () => {
-  it("counts an unknown second-factor challenge", async () => {
-    const answers = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("counts an unknown second-factor challenge", () =>
+    Effect.gen(function* () {
+      const answers = yield* Effect.gen(function* () {
         const multiFactor = yield* MultiFactorService;
         return yield* Effect.forEach(
           ["no-such-challenge-1", "no-such-challenge-2", "no-such-challenge-3"],
@@ -639,14 +646,14 @@ describe("unknown challenges and tokens reach the per-IP limit", () => {
           services(IPRateLimitPlugin({ secondFactor: { maxRequests: 2, window: 60_000 } })),
         ),
         Effect.provideService(ClientIP, { ip: Option.some("203.0.113.9") }),
-      ),
-    );
-    expect(answers).toEqual(["MultiFactorError", "MultiFactorError", "RateLimitError"]);
-  });
+      );
+      expect(answers).toEqual(["MultiFactorError", "MultiFactorError", "RateLimitError"]);
+    }),
+  );
 
-  it("counts an unknown magic-link token", async () => {
-    const answers = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("counts an unknown magic-link token", () =>
+    Effect.gen(function* () {
+      const answers = yield* Effect.gen(function* () {
         const magicLink = yield* MagicLinkService;
         return yield* Effect.forEach(
           ["guess-1", "guess-2", "guess-3"],
@@ -658,14 +665,14 @@ describe("unknown challenges and tokens reach the per-IP limit", () => {
           passwordless(IPRateLimitPlugin({ signIn: { maxRequests: 2, window: 60_000 } })),
         ),
         Effect.provideService(ClientIP, { ip: Option.some("203.0.113.9") }),
-      ),
-    );
-    expect(answers).toEqual(["MagicLinkError", "MagicLinkError", "RateLimitError"]);
-  });
+      );
+      expect(answers).toEqual(["MagicLinkError", "MagicLinkError", "RateLimitError"]);
+    }),
+  );
 
-  it("lets an unknown token through the per-account plugins", async () => {
-    const answers = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("lets an unknown token through the per-account plugins", () =>
+    Effect.gen(function* () {
+      const answers = yield* Effect.gen(function* () {
         const magicLink = yield* MagicLinkService;
         return yield* Effect.forEach(
           Array.from({ length: RateLimitPresets.login.maxRequests + 1 }),
@@ -681,17 +688,17 @@ describe("unknown challenges and tokens reach the per-IP limit", () => {
             ]),
           ),
         ),
-      ),
-    );
-    // No account to count against: neither a lock nor an account bucket.
-    expect(answers.every((tag) => tag === "MagicLinkError")).toBe(true);
-  });
+      );
+      // No account to count against: neither a lock nor an account bucket.
+      expect(answers.every((tag) => tag === "MagicLinkError")).toBe(true);
+    }),
+  );
 });
 
 describe("an impersonation leaves the target's lockout standing", () => {
-  it("keeps the account locked after an admin impersonates it", async () => {
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("keeps the account locked after an admin impersonates it", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.gen(function* () {
         const ada = yield* signUpAda();
         yield* lockAda(3);
         const now = yield* DateTime.now;
@@ -715,12 +722,12 @@ describe("an impersonation leaves the target's lockout standing", () => {
           lock: yield* lockoutRecord(ada.id),
           password: yield* signInByUsername(password),
         };
-      }).pipe(Effect.provide(passwordless(lockout({ maxAttempts: 3 })))),
-    );
-    expect(result.impersonatedBy).toBe("admin-1");
-    expect(Option.getOrUndefined(result.lock)?.lockedUntil).toBeDefined();
-    expect(result.password).toBe("AccountLockedError");
-  });
+      }).pipe(Effect.provide(passwordless(lockout({ maxAttempts: 3 }))));
+      expect(result.impersonatedBy).toBe("admin-1");
+      expect(Option.getOrUndefined(result.lock)?.lockedUntil).toBeDefined();
+      expect(result.password).toBe("AccountLockedError");
+    }),
+  );
 });
 
 /** A plugin recording every reported failure into `seen`. */
@@ -743,66 +750,68 @@ const withSpy = (seen: Array<AuthenticationFailure>, first?: PluginLayer) =>
       ]);
 
 describe("afterAuthenticationFailure reports every failed attempt", () => {
-  it("reports a wrong password with the attempt's handle and user, never the captcha token", async () => {
-    const seen: Array<AuthenticationFailure> = [];
-    const userId = await Effect.runPromise(
+  it.effect(
+    "reports a wrong password with the attempt's handle and user, never the captcha token",
+    () =>
       Effect.gen(function* () {
-        const user = yield* signUpAda();
-        const emailPassword = yield* EmailPasswordService;
-        yield* Effect.flip(
-          emailPassword.signIn({ email, password: "wrong password", captchaToken: "token" }),
-        );
-        yield* emailPassword.signIn({ email, password });
-        return user.id;
-      }).pipe(Effect.provide(services(withSpy(seen)))),
-    );
-    // The successful sign-in reports nothing.
-    expect(seen).toEqual([
-      {
-        method: "email-password",
-        identifier: { type: "email", value: email },
-        userId,
-        reason: "invalid-credentials",
-      },
-    ]);
-  });
+        const seen: Array<AuthenticationFailure> = [];
+        const userId = yield* Effect.gen(function* () {
+          const user = yield* signUpAda();
+          const emailPassword = yield* EmailPasswordService;
+          yield* Effect.flip(
+            emailPassword.signIn({ email, password: "wrong password", captchaToken: "token" }),
+          );
+          yield* emailPassword.signIn({ email, password });
+          return user.id;
+        }).pipe(Effect.provide(services(withSpy(seen))));
+        // The successful sign-in reports nothing.
+        expect(seen).toEqual([
+          {
+            method: "email-password",
+            identifier: { type: "email", value: email },
+            userId,
+            reason: "invalid-credentials",
+          },
+        ]);
+      }),
+  );
 
-  it("reports an unknown address without a user", async () => {
-    const seen: Array<AuthenticationFailure> = [];
-    await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("reports an unknown address without a user", () =>
+    Effect.gen(function* () {
+      const seen: Array<AuthenticationFailure> = [];
+      yield* Effect.gen(function* () {
         const emailPassword = yield* EmailPasswordService;
         yield* Effect.flip(emailPassword.signIn({ email: "nobody@example.com", password }));
-      }).pipe(Effect.provide(services(withSpy(seen)))),
-    );
-    expect(seen).toEqual([
-      {
-        method: "email-password",
-        identifier: { type: "email", value: "nobody@example.com" },
-        reason: "invalid-credentials",
-      },
-    ]);
-  });
+      }).pipe(Effect.provide(services(withSpy(seen))));
+      expect(seen).toEqual([
+        {
+          method: "email-password",
+          identifier: { type: "email", value: "nobody@example.com" },
+          reason: "invalid-credentials",
+        },
+      ]);
+    }),
+  );
 
-  it("reports a refusal by a plugin with its reason", async () => {
-    const seen: Array<AuthenticationFailure> = [];
-    await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("reports a refusal by a plugin with its reason", () =>
+    Effect.gen(function* () {
+      const seen: Array<AuthenticationFailure> = [];
+      yield* Effect.gen(function* () {
         yield* signUpAda();
         yield* signInByUsername("wrong password");
         yield* signInByUsername("wrong password");
-      }).pipe(Effect.provide(services(withSpy(seen, lockout({ maxAttempts: 1 }))))),
-    );
-    expect(seen.map((failure) => [failure.method, failure.reason])).toEqual([
-      ["username", "invalid-credentials"],
-      ["username", "locked"],
-    ]);
-  });
+      }).pipe(Effect.provide(services(withSpy(seen, lockout({ maxAttempts: 1 })))));
+      expect(seen.map((failure) => [failure.method, failure.reason])).toEqual([
+        ["username", "invalid-credentials"],
+        ["username", "locked"],
+      ]);
+    }),
+  );
 
-  it("reports a throttled attempt, which the base refuses before any plugin", async () => {
-    const seen: Array<AuthenticationFailure> = [];
-    await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("reports a throttled attempt, which the base refuses before any plugin", () =>
+    Effect.gen(function* () {
+      const seen: Array<AuthenticationFailure> = [];
+      yield* Effect.gen(function* () {
         yield* signUpAda();
         yield* Effect.forEach([1, 2], () => signInByUsername("wrong password"), {
           concurrency: 1,
@@ -813,15 +822,18 @@ describe("afterAuthenticationFailure reports every failed attempt", () => {
             base: Hooks.layer({ password: { capacity: 1, refillInterval: 60_000 } }),
           }),
         ),
-      ),
-    );
-    expect(seen.map((failure) => failure.reason)).toEqual(["invalid-credentials", "rate-limited"]);
-  });
+      );
+      expect(seen.map((failure) => failure.reason)).toEqual([
+        "invalid-credentials",
+        "rate-limited",
+      ]);
+    }),
+  );
 
-  it("reports second-factor failures, unkeyed for an unknown challenge", async () => {
-    const seen: Array<AuthenticationFailure> = [];
-    const userId = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("reports second-factor failures, unkeyed for an unknown challenge", () =>
+    Effect.gen(function* () {
+      const seen: Array<AuthenticationFailure> = [];
+      const userId = yield* Effect.gen(function* () {
         const user = yield* signUpAda();
         const multiFactor = yield* MultiFactorService;
         yield* multiFactor.enable(user.id, password);
@@ -831,43 +843,43 @@ describe("afterAuthenticationFailure reports every failed attempt", () => {
         yield* Effect.flip(multiFactor.verifyTotp(secondFactor.token, "000000x"));
         yield* Effect.flip(multiFactor.verifyTotp("no-such-challenge", "123456"));
         return user.id;
-      }).pipe(Effect.provide(services(withSpy(seen)))),
-    );
-    expect(seen).toEqual([
-      {
-        method: "second-factor",
-        identifier: { type: "user", value: userId },
-        userId,
-        reason: "second-factor-failed",
-      },
-      { method: "second-factor", reason: "second-factor-failed" },
-    ]);
-  });
+      }).pipe(Effect.provide(services(withSpy(seen))));
+      expect(seen).toEqual([
+        {
+          method: "second-factor",
+          identifier: { type: "user", value: userId },
+          userId,
+          reason: "second-factor-failed",
+        },
+        { method: "second-factor", reason: "second-factor-failed" },
+      ]);
+    }),
+  );
 
-  it("reports an unknown magic-link token unkeyed", async () => {
-    const seen: Array<AuthenticationFailure> = [];
-    await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("reports an unknown magic-link token unkeyed", () =>
+    Effect.gen(function* () {
+      const seen: Array<AuthenticationFailure> = [];
+      yield* Effect.gen(function* () {
         const magicLink = yield* MagicLinkService;
         yield* Effect.flip(magicLink.verify("guess"));
-      }).pipe(Effect.provide(passwordless(withSpy(seen)))),
-    );
-    expect(seen).toEqual([{ method: "magic-link", reason: "invalid-credentials" }]);
-  });
+      }).pipe(Effect.provide(passwordless(withSpy(seen))));
+      expect(seen).toEqual([{ method: "magic-link", reason: "invalid-credentials" }]);
+    }),
+  );
 
-  it("keeps the flow's own error when the hook fails", async () => {
-    const failingHook = makePlugin({
-      afterAuthenticationFailure: Hooks.tap(() =>
-        Effect.fail(new Errors.AuthError({ message: "the audit sink is down" })),
-      ),
-    });
-    const error = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("keeps the flow's own error when the hook fails", () =>
+    Effect.gen(function* () {
+      const failingHook = makePlugin({
+        afterAuthenticationFailure: Hooks.tap(() =>
+          Effect.fail(new Errors.AuthError({ message: "the audit sink is down" })),
+        ),
+      });
+      const error = yield* Effect.gen(function* () {
         yield* signUpAda();
         const emailPassword = yield* EmailPasswordService;
         return yield* Effect.flip(emailPassword.signIn({ email, password: "wrong password" }));
-      }).pipe(Effect.provide(services(failingHook))),
-    );
-    expect(error).toBeInstanceOf(Errors.InvalidCredentialsError);
-  });
+      }).pipe(Effect.provide(services(failingHook)));
+      expect(error).toBeInstanceOf(Errors.InvalidCredentialsError);
+    }),
+  );
 });

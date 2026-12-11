@@ -1,5 +1,6 @@
 import { sha256Hex } from "./testing/Sha256.ts";
-import { assert, describe, it, expect, beforeEach } from "vite-plus/test";
+import { assert, describe, expect, beforeEach } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -138,60 +139,68 @@ describe("ApiKeyService", () => {
     MutableHashMap.clear(rateLimitEntries);
   });
 
-  it("should create and verify an API key (happy path)", async () => {
-    const result = await runService((service) =>
-      Effect.gen(function* () {
-        const created = yield* service.create("user-1", {
-          name: "CI key",
-          metadata: { env: "test" },
-        });
-        const verified = yield* service.verify(created.key);
-        return { created, verified };
-      }),
-    );
+  it.effect("should create and verify an API key (happy path)", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.promise(() =>
+        runService((service) =>
+          Effect.gen(function* () {
+            const created = yield* service.create("user-1", {
+              name: "CI key",
+              metadata: { env: "test" },
+            });
+            const verified = yield* service.verify(created.key);
+            return { created, verified };
+          }),
+        ),
+      );
 
-    expect(result.created.key.startsWith("ak_")).toBe(true);
-    expect(result.created.apiKey.name).toBe("CI key");
-    expect(result.created.apiKey.prefix).toBe("ak_");
-    expect(result.created.apiKey.start).toHaveLength(6);
-    expect(result.created.key).toContain(result.created.apiKey.start);
-    expect(result.created.apiKey.metadata).toEqual({ env: "test" });
+      expect(result.created.key.startsWith("ak_")).toBe(true);
+      expect(result.created.apiKey.name).toBe("CI key");
+      expect(result.created.apiKey.prefix).toBe("ak_");
+      expect(result.created.apiKey.start).toHaveLength(6);
+      expect(result.created.key).toContain(result.created.apiKey.start);
+      expect(result.created.apiKey.metadata).toEqual({ env: "test" });
 
-    // Only the sha256 digest is stored, never the plaintext
-    expect(result.created.apiKey.keyHash).toBe(sha256Hex(result.created.key));
-    expect(result.created.apiKey.keyHash).not.toContain(result.created.key);
+      // Only the sha256 digest is stored, never the plaintext
+      expect(result.created.apiKey.keyHash).toBe(sha256Hex(result.created.key));
+      expect(result.created.apiKey.keyHash).not.toContain(result.created.key);
 
-    expect(result.verified.valid).toBe(true);
-    expect(result.verified.apiKey?.id).toBe(result.created.apiKey.id);
-    expect(result.verified.apiKey?.lastUsedAt).toBeDefined();
-  });
+      expect(result.verified.valid).toBe(true);
+      expect(result.verified.apiKey?.id).toBe(result.created.apiKey.id);
+      expect(result.verified.apiKey?.lastUsedAt).toBeDefined();
+    }),
+  );
 
-  it("rejects a key whose owner no longer exists, on both verify paths", async () => {
-    const result = await runService((service) =>
-      Effect.gen(function* () {
-        MutableHashMap.set(users.users, "user-gone", { ...fixtureUser(), id: "user-gone" });
-        const created = yield* service.create("user-gone");
-        const before = yield* service.verify(created.key);
-        // The user row goes without the purge (a raw `UserServiceStore.delete`).
-        MutableHashMap.remove(users.users, "user-gone");
-        return {
-          before,
-          verify: yield* service.verify(created.key),
-          verifyWithRateLimit: yield* service.verifyWithRateLimit(created.key),
-          stored: yield* service.get(created.apiKey.id),
-        };
-      }),
-    );
-    expect(result.before.valid).toBe(true);
-    expect(result.verify).toEqual({ valid: false, error: "Invalid API key", reason: "invalid" });
-    expect(result.verifyWithRateLimit).toEqual({
-      valid: false,
-      error: "Invalid API key",
-      reason: "invalid",
-    });
-    // Read-only: the key row is left as it was, unused.
-    expect(result.stored.lastUsedAt).toBe(result.before.apiKey?.lastUsedAt);
-  });
+  it.effect("rejects a key whose owner no longer exists, on both verify paths", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.promise(() =>
+        runService((service) =>
+          Effect.gen(function* () {
+            MutableHashMap.set(users.users, "user-gone", { ...fixtureUser(), id: "user-gone" });
+            const created = yield* service.create("user-gone");
+            const before = yield* service.verify(created.key);
+            // The user row goes without the purge (a raw `UserServiceStore.delete`).
+            MutableHashMap.remove(users.users, "user-gone");
+            return {
+              before,
+              verify: yield* service.verify(created.key),
+              verifyWithRateLimit: yield* service.verifyWithRateLimit(created.key),
+              stored: yield* service.get(created.apiKey.id),
+            };
+          }),
+        ),
+      );
+      expect(result.before.valid).toBe(true);
+      expect(result.verify).toEqual({ valid: false, error: "Invalid API key", reason: "invalid" });
+      expect(result.verifyWithRateLimit).toEqual({
+        valid: false,
+        error: "Invalid API key",
+        reason: "invalid",
+      });
+      // Read-only: the key row is left as it was, unused.
+      expect(result.stored.lastUsedAt).toBe(result.before.apiKey?.lastUsedAt);
+    }),
+  );
 
   describe("an owner out of good standing", () => {
     const refused = { valid: false, error: "Invalid API key", reason: "invalid" };
@@ -232,202 +241,250 @@ describe("ApiKeyService", () => {
       },
     );
 
-    it("verifies a key whose owner's ban has lapsed", async () => {
-      const result = await runService((service) =>
-        Effect.gen(function* () {
-          yield* setOwner({ banned: true, banExpires: 0 });
-          const created = yield* service.create("user-standing");
-          return {
-            verify: yield* service.verify(created.key),
-            verifyWithRateLimit: yield* service.verifyWithRateLimit(created.key),
-          };
-        }),
-      );
-      expect(result.verify.valid).toBe(true);
-      expect(result.verifyWithRateLimit.valid).toBe(true);
-    });
-  });
-
-  it("should reject unknown keys", async () => {
-    const result = await runService((service) => service.verify("ak_does-not-exist"));
-    expect(result.valid).toBe(false);
-    expect(result.error).toBe("Invalid API key");
-  });
-
-  it("should honor a custom prefix", async () => {
-    const result = await runService((service) => service.create("user-1", { prefix: "myapp_" }));
-    expect(result.key.startsWith("myapp_")).toBe(true);
-    expect(result.apiKey.prefix).toBe("myapp_");
-  });
-
-  it("should check permission subsets", async () => {
-    const result = await runService((service) =>
+    it.effect("verifies a key whose owner's ban has lapsed", () =>
       Effect.gen(function* () {
-        const { key } = yield* service.create("user-1", {
-          permissions: { posts: ["read", "write"] },
-        });
-
-        const subset = yield* service.verify(key, { posts: ["read"] });
-        const missingAction = yield* service.verify(key, { posts: ["delete"] });
-        const missingResource = yield* service.verify(key, { users: ["read"] });
-        const superset = yield* service.verify(key, { posts: ["read", "write", "delete"] });
-
-        return { subset, missingAction, missingResource, superset };
-      }),
-    );
-
-    expect(result.subset.valid).toBe(true);
-    expect(result.missingAction.valid).toBe(false);
-    expect(result.missingAction.error).toBe("API key is missing required permissions");
-    expect(result.missingResource.valid).toBe(false);
-    expect(result.superset.valid).toBe(false);
-  });
-
-  it("should reject required permissions when the key has none", async () => {
-    const result = await runService((service) =>
-      Effect.gen(function* () {
-        const { key } = yield* service.create("user-1");
-        return yield* service.verify(key, { posts: ["read"] });
-      }),
-    );
-    expect(result.valid).toBe(false);
-  });
-
-  it("should reject expired keys", async () => {
-    const result = await runService((service) =>
-      Effect.gen(function* () {
-        const { key } = yield* service.create("user-1", { expiresIn: -1000 });
-        return yield* service.verify(key);
-      }),
-    );
-    expect(result.valid).toBe(false);
-    expect(result.error).toBe("API key has expired");
-  });
-
-  it("should decrement remaining uses to exhaustion", async () => {
-    const result = await runService((service) =>
-      Effect.gen(function* () {
-        const { key } = yield* service.create("user-1", { remaining: 2 });
-        const first = yield* service.verify(key);
-        const second = yield* service.verify(key);
-        const third = yield* service.verify(key);
-        return { first, second, third };
-      }),
-    );
-
-    expect(result.first.valid).toBe(true);
-    expect(result.first.apiKey?.remaining).toBe(1);
-    expect(result.second.valid).toBe(true);
-    expect(result.second.apiKey?.remaining).toBe(0);
-    expect(result.third.valid).toBe(false);
-    expect(result.third.error).toBe("API key has no remaining uses");
-  });
-
-  it("should enforce maxKeysPerUser", async () => {
-    const result = await runService(
-      (service) =>
-        Effect.gen(function* () {
-          yield* service.create("user-1");
-          yield* service.create("user-1");
-          const third = yield* Effect.result(service.create("user-1"));
-          // Other users are unaffected
-          const otherUser = yield* Effect.result(service.create("user-2"));
-          return { third, otherUser };
-        }),
-      { maxKeysPerUser: 2 },
-    );
-
-    expect(result.third._tag).toBe("Failure");
-    assert(Result.isFailure(result.third));
-    expect(result.third.failure._tag).toBe("ApiKeyError");
-    expect(result.otherUser._tag).toBe("Success");
-  });
-
-  it("should reject disabled keys", async () => {
-    const result = await runService((service) =>
-      Effect.gen(function* () {
-        const { key, apiKey } = yield* service.create("user-1");
-        yield* service.update("user-1", apiKey.id, { enabled: false });
-        const disabled = yield* service.verify(key);
-        yield* service.update("user-1", apiKey.id, { enabled: true });
-        const reEnabled = yield* service.verify(key);
-        return { disabled, reEnabled };
-      }),
-    );
-
-    expect(result.disabled.valid).toBe(false);
-    expect(result.disabled.error).toBe("API key is disabled");
-    expect(result.reEnabled.valid).toBe(true);
-  });
-
-  it("should scope update and delete to the owning user", async () => {
-    const result = await runService((service) =>
-      Effect.gen(function* () {
-        const { apiKey } = yield* service.create("user-1");
-
-        const foreignUpdate = yield* Effect.result(
-          service.update("user-2", apiKey.id, { name: "stolen" }),
+        const result = yield* Effect.promise(() =>
+          runService((service) =>
+            Effect.gen(function* () {
+              yield* setOwner({ banned: true, banExpires: 0 });
+              const created = yield* service.create("user-standing");
+              return {
+                verify: yield* service.verify(created.key),
+                verifyWithRateLimit: yield* service.verifyWithRateLimit(created.key),
+              };
+            }),
+          ),
         );
-        const foreignDelete = yield* Effect.result(service.delete("user-2", apiKey.id));
-        const ownedUpdate = yield* service.update("user-1", apiKey.id, { name: "renamed" });
-        yield* service.delete("user-1", apiKey.id);
-        const afterDelete = yield* service.list("user-1");
-
-        return { foreignUpdate, foreignDelete, ownedUpdate, afterDelete };
+        expect(result.verify.valid).toBe(true);
+        expect(result.verifyWithRateLimit.valid).toBe(true);
       }),
     );
-
-    expect(result.foreignUpdate._tag).toBe("Failure");
-    assert(Result.isFailure(result.foreignUpdate));
-    expect(result.foreignUpdate.failure._tag).toBe("ApiKeyError");
-    expect(result.foreignDelete._tag).toBe("Failure");
-    expect(result.ownedUpdate.name).toBe("renamed");
-    expect(result.afterDelete).toHaveLength(0);
   });
 
-  it("should get and list keys", async () => {
-    const result = await runService((service) =>
-      Effect.gen(function* () {
-        const { apiKey } = yield* service.create("user-1", { name: "a" });
-        yield* service.create("user-1", { name: "b" });
-        yield* service.create("user-2", { name: "c" });
+  it.effect("should reject unknown keys", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.promise(() =>
+        runService((service) => service.verify("ak_does-not-exist")),
+      );
+      expect(result.valid).toBe(false);
+      expect(result.error).toBe("Invalid API key");
+    }),
+  );
 
-        const fetched = yield* service.get(apiKey.id);
-        const listed = yield* service.list("user-1");
-        const missing = yield* Effect.result(service.get("nope"));
+  it.effect("should honor a custom prefix", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.promise(() =>
+        runService((service) => service.create("user-1", { prefix: "myapp_" })),
+      );
+      expect(result.key.startsWith("myapp_")).toBe(true);
+      expect(result.apiKey.prefix).toBe("myapp_");
+    }),
+  );
 
-        return { fetched, listed, missing };
-      }),
-    );
+  it.effect("should check permission subsets", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.promise(() =>
+        runService((service) =>
+          Effect.gen(function* () {
+            const { key } = yield* service.create("user-1", {
+              permissions: { posts: ["read", "write"] },
+            });
 
-    expect(result.fetched.name).toBe("a");
-    expect(result.listed).toHaveLength(2);
-    expect(result.missing._tag).toBe("Failure");
-  });
+            const subset = yield* service.verify(key, { posts: ["read"] });
+            const missingAction = yield* service.verify(key, { posts: ["delete"] });
+            const missingResource = yield* service.verify(key, { users: ["read"] });
+            const superset = yield* service.verify(key, { posts: ["read", "write", "delete"] });
 
-  it("should delete all expired keys for a user", async () => {
-    const result = await runService((service) =>
-      Effect.gen(function* () {
-        yield* service.create("user-1", { expiresIn: -1000 });
-        yield* service.create("user-1", { expiresIn: -5000 });
-        yield* service.create("user-1", { expiresIn: 60_000 });
-        yield* service.create("user-1"); // never expires
+            return { subset, missingAction, missingResource, superset };
+          }),
+        ),
+      );
 
-        const deleted = yield* service.deleteAllExpired("user-1");
-        const remaining = yield* service.list("user-1");
-        return { deleted, remaining };
-      }),
-    );
+      expect(result.subset.valid).toBe(true);
+      expect(result.missingAction.valid).toBe(false);
+      expect(result.missingAction.error).toBe("API key is missing required permissions");
+      expect(result.missingResource.valid).toBe(false);
+      expect(result.superset.valid).toBe(false);
+    }),
+  );
 
-    expect(result.deleted).toBe(2);
-    expect(result.remaining).toHaveLength(2);
-  });
+  it.effect("should reject required permissions when the key has none", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.promise(() =>
+        runService((service) =>
+          Effect.gen(function* () {
+            const { key } = yield* service.create("user-1");
+            return yield* service.verify(key, { posts: ["read"] });
+          }),
+        ),
+      );
+      expect(result.valid).toBe(false);
+    }),
+  );
 
-  it("should enforce per-key rate limits in verifyWithRateLimit", async () => {
-    const testContext = await makeRateLimitContext();
+  it.effect("should reject expired keys", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.promise(() =>
+        runService((service) =>
+          Effect.gen(function* () {
+            const { key } = yield* service.create("user-1", { expiresIn: -1000 });
+            return yield* service.verify(key);
+          }),
+        ),
+      );
+      expect(result.valid).toBe(false);
+      expect(result.error).toBe("API key has expired");
+    }),
+  );
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+  it.effect("should decrement remaining uses to exhaustion", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.promise(() =>
+        runService((service) =>
+          Effect.gen(function* () {
+            const { key } = yield* service.create("user-1", { remaining: 2 });
+            const first = yield* service.verify(key);
+            const second = yield* service.verify(key);
+            const third = yield* service.verify(key);
+            return { first, second, third };
+          }),
+        ),
+      );
+
+      expect(result.first.valid).toBe(true);
+      expect(result.first.apiKey?.remaining).toBe(1);
+      expect(result.second.valid).toBe(true);
+      expect(result.second.apiKey?.remaining).toBe(0);
+      expect(result.third.valid).toBe(false);
+      expect(result.third.error).toBe("API key has no remaining uses");
+    }),
+  );
+
+  it.effect("should enforce maxKeysPerUser", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.promise(() =>
+        runService(
+          (service) =>
+            Effect.gen(function* () {
+              yield* service.create("user-1");
+              yield* service.create("user-1");
+              const third = yield* Effect.result(service.create("user-1"));
+              // Other users are unaffected
+              const otherUser = yield* Effect.result(service.create("user-2"));
+              return { third, otherUser };
+            }),
+          { maxKeysPerUser: 2 },
+        ),
+      );
+
+      expect(result.third._tag).toBe("Failure");
+      assert(Result.isFailure(result.third));
+      expect(result.third.failure._tag).toBe("ApiKeyError");
+      expect(result.otherUser._tag).toBe("Success");
+    }),
+  );
+
+  it.effect("should reject disabled keys", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.promise(() =>
+        runService((service) =>
+          Effect.gen(function* () {
+            const { key, apiKey } = yield* service.create("user-1");
+            yield* service.update("user-1", apiKey.id, { enabled: false });
+            const disabled = yield* service.verify(key);
+            yield* service.update("user-1", apiKey.id, { enabled: true });
+            const reEnabled = yield* service.verify(key);
+            return { disabled, reEnabled };
+          }),
+        ),
+      );
+
+      expect(result.disabled.valid).toBe(false);
+      expect(result.disabled.error).toBe("API key is disabled");
+      expect(result.reEnabled.valid).toBe(true);
+    }),
+  );
+
+  it.effect("should scope update and delete to the owning user", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.promise(() =>
+        runService((service) =>
+          Effect.gen(function* () {
+            const { apiKey } = yield* service.create("user-1");
+
+            const foreignUpdate = yield* Effect.result(
+              service.update("user-2", apiKey.id, { name: "stolen" }),
+            );
+            const foreignDelete = yield* Effect.result(service.delete("user-2", apiKey.id));
+            const ownedUpdate = yield* service.update("user-1", apiKey.id, { name: "renamed" });
+            yield* service.delete("user-1", apiKey.id);
+            const afterDelete = yield* service.list("user-1");
+
+            return { foreignUpdate, foreignDelete, ownedUpdate, afterDelete };
+          }),
+        ),
+      );
+
+      expect(result.foreignUpdate._tag).toBe("Failure");
+      assert(Result.isFailure(result.foreignUpdate));
+      expect(result.foreignUpdate.failure._tag).toBe("ApiKeyError");
+      expect(result.foreignDelete._tag).toBe("Failure");
+      expect(result.ownedUpdate.name).toBe("renamed");
+      expect(result.afterDelete).toHaveLength(0);
+    }),
+  );
+
+  it.effect("should get and list keys", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.promise(() =>
+        runService((service) =>
+          Effect.gen(function* () {
+            const { apiKey } = yield* service.create("user-1", { name: "a" });
+            yield* service.create("user-1", { name: "b" });
+            yield* service.create("user-2", { name: "c" });
+
+            const fetched = yield* service.get(apiKey.id);
+            const listed = yield* service.list("user-1");
+            const missing = yield* Effect.result(service.get("nope"));
+
+            return { fetched, listed, missing };
+          }),
+        ),
+      );
+
+      expect(result.fetched.name).toBe("a");
+      expect(result.listed).toHaveLength(2);
+      expect(result.missing._tag).toBe("Failure");
+    }),
+  );
+
+  it.effect("should delete all expired keys for a user", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.promise(() =>
+        runService((service) =>
+          Effect.gen(function* () {
+            yield* service.create("user-1", { expiresIn: -1000 });
+            yield* service.create("user-1", { expiresIn: -5000 });
+            yield* service.create("user-1", { expiresIn: 60_000 });
+            yield* service.create("user-1"); // never expires
+
+            const deleted = yield* service.deleteAllExpired("user-1");
+            const remaining = yield* service.list("user-1");
+            return { deleted, remaining };
+          }),
+        ),
+      );
+
+      expect(result.deleted).toBe(2);
+      expect(result.remaining).toHaveLength(2);
+    }),
+  );
+
+  it.effect("should enforce per-key rate limits in verifyWithRateLimit", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeRateLimitContext());
+
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* ApiKey.make();
           const { key } = yield* service.create("user-1", {
@@ -440,186 +497,211 @@ describe("ApiKeyService", () => {
           return { first, second, third };
         }),
         testContext,
-      ),
-    );
+      );
 
-    expect(result.first.valid).toBe(true);
-    expect(result.second.valid).toBe(true);
-    expect(result.third.valid).toBe(false);
-    expect(result.third.error).toBe("Rate limit exceeded");
-    expect(result.third.reason).toBe("rate-limited");
-  });
+      expect(result.first.valid).toBe(true);
+      expect(result.second.valid).toBe(true);
+      expect(result.third.valid).toBe(false);
+      expect(result.third.error).toBe("Rate limit exceeded");
+      expect(result.third.reason).toBe("rate-limited");
+    }),
+  );
 
-  it("refuses a disabled or exhausted key over its limit for what it is, not as rate-limited", async () => {
-    const testContext = await makeRateLimitContext();
-
-    const result = await Effect.runPromise(
-      Effect.provide(
-        Effect.gen(function* () {
-          const service = yield* ApiKey.make();
-          const rateLimit = { maxRequests: 1, windowMs: 60_000 };
-          const disabled = yield* service.create("user-1", { rateLimit });
-          const exhausted = yield* service.create("user-1", { rateLimit, remaining: 1 });
-          // Each key spends its one request in the window.
-          const firstDisabled = yield* service.verifyWithRateLimit(disabled.key);
-          const firstExhausted = yield* service.verifyWithRateLimit(exhausted.key);
-          yield* service.update("user-1", disabled.apiKey.id, { enabled: false });
-          return {
-            firstDisabled,
-            firstExhausted,
-            disabled: yield* service.verifyWithRateLimit(disabled.key),
-            exhausted: yield* service.verifyWithRateLimit(exhausted.key),
-          };
-        }),
-        testContext,
-      ),
-    );
-
-    expect(result.firstDisabled.valid).toBe(true);
-    expect(result.firstExhausted.valid).toBe(true);
-    expect(result.disabled).toMatchObject({ valid: false, reason: "disabled" });
-    expect(result.exhausted).toMatchObject({ valid: false, reason: "exhausted" });
-    expect(result.disabled.retryAfter).toBeUndefined();
-  });
-
-  it("should refill remaining uses after one interval elapses", async () => {
-    const result = await runService((service) =>
+  it.effect(
+    "refuses a disabled or exhausted key over its limit for what it is, not as rate-limited",
+    () =>
       Effect.gen(function* () {
-        const { key, apiKey } = yield* service.create("user-1", {
-          remaining: 3,
-          refillAmount: 2,
-          refillInterval: 60_000,
-        });
+        const testContext = yield* Effect.promise(() => makeRateLimitContext());
 
-        // Exhaust the key
-        yield* service.verify(key);
-        yield* service.verify(key);
-        yield* service.verify(key);
-        const exhausted = yield* service.verify(key);
-
-        // Simulate 1 interval having elapsed
-        yield* service.update("user-1", apiKey.id, {
-          lastRefillAt: DateTime.subtract(yield* DateTime.now, { milliseconds: 60_001 }),
-        });
-
-        const afterRefill = yield* service.verify(key);
-        return { exhausted, afterRefill };
-      }),
-    );
-
-    expect(result.exhausted.valid).toBe(false);
-    expect(result.exhausted.error).toBe("API key has no remaining uses");
-    expect(result.afterRefill.valid).toBe(true);
-    // 0 remaining + 2 refilled - 1 consumed = 1
-    expect(result.afterRefill.apiKey?.remaining).toBe(1);
-  });
-
-  it("should accumulate refills across multiple elapsed intervals", async () => {
-    const result = await runService((service) =>
-      Effect.gen(function* () {
-        const { key, apiKey } = yield* service.create("user-1", {
-          remaining: 10,
-          refillAmount: 3,
-          refillInterval: 60_000,
-        });
-
-        // Exhaust all uses
-        yield* Effect.replicateEffect(service.verify(key), 10, { concurrency: 1, discard: true });
-        const exhausted = yield* service.verify(key);
-
-        // Simulate 4 intervals elapsed (4 * 3 = 12, capped at refillMax 10)
-        yield* service.update("user-1", apiKey.id, {
-          lastRefillAt: DateTime.subtract(yield* DateTime.now, { milliseconds: 4 * 60_001 }),
-        });
-
-        const afterRefill = yield* service.verify(key);
-        return { exhausted, afterRefill };
-      }),
-    );
-
-    expect(result.exhausted.valid).toBe(false);
-    expect(result.afterRefill.valid).toBe(true);
-    // 0 + 4*3 = 12, capped at refillMax 10, then -1 consumed = 9
-    expect(result.afterRefill.apiKey?.remaining).toBe(9);
-  });
-
-  it("should cap refills at refillMax", async () => {
-    const result = await runService((service) =>
-      Effect.gen(function* () {
-        const { key, apiKey } = yield* service.create("user-1", {
-          remaining: 5,
-          refillAmount: 10, // each tick would add more than max
-          refillInterval: 60_000,
-        });
-
-        // Use 1 use
-        yield* service.verify(key);
-
-        // Simulate 1 interval elapsed: 4 + 10 = 14, capped at refillMax 5
-        yield* service.update("user-1", apiKey.id, {
-          lastRefillAt: DateTime.subtract(yield* DateTime.now, { milliseconds: 60_001 }),
-        });
-
-        const afterRefill = yield* service.verify(key);
-        return { afterRefill };
-      }),
-    );
-
-    expect(result.afterRefill.valid).toBe(true);
-    // 4 + 10 = 14, capped at refillMax 5, then -1 consumed = 4
-    expect(result.afterRefill.apiKey?.remaining).toBe(4);
-  });
-
-  it("should advance lastRefillAt by whole intervals, not to now", async () => {
-    const result = await runService((service) =>
-      Effect.gen(function* () {
-        const { key, apiKey } = yield* service.create("user-1", {
-          remaining: 5,
-          refillAmount: 1,
-          refillInterval: 60_000,
-        });
-
-        // Simulate 2.7 intervals elapsed — only 2 full ticks should apply
-        yield* service.update("user-1", apiKey.id, {
-          lastRefillAt: DateTime.subtract(yield* DateTime.now, {
-            milliseconds: Math.floor(2.7 * 60_000),
+        const result = yield* Effect.provide(
+          Effect.gen(function* () {
+            const service = yield* ApiKey.make();
+            const rateLimit = { maxRequests: 1, windowMs: 60_000 };
+            const disabled = yield* service.create("user-1", { rateLimit });
+            const exhausted = yield* service.create("user-1", { rateLimit, remaining: 1 });
+            // Each key spends its one request in the window.
+            const firstDisabled = yield* service.verifyWithRateLimit(disabled.key);
+            const firstExhausted = yield* service.verifyWithRateLimit(exhausted.key);
+            yield* service.update("user-1", disabled.apiKey.id, { enabled: false });
+            return {
+              firstDisabled,
+              firstExhausted,
+              disabled: yield* service.verifyWithRateLimit(disabled.key),
+              exhausted: yield* service.verifyWithRateLimit(exhausted.key),
+            };
           }),
-        });
+          testContext,
+        );
 
-        const afterRefill = yield* service.verify(key);
-        // Key is already at max (5), no uses consumed yet before update
-        // After 2 ticks: 5 + 2 = 7 but capped at 5; then -1 = 4
-        return { afterRefill };
+        expect(result.firstDisabled.valid).toBe(true);
+        expect(result.firstExhausted.valid).toBe(true);
+        expect(result.disabled).toMatchObject({ valid: false, reason: "disabled" });
+        expect(result.exhausted).toMatchObject({ valid: false, reason: "exhausted" });
+        expect(result.disabled.retryAfter).toBeUndefined();
       }),
-    );
+  );
 
-    expect(result.afterRefill.valid).toBe(true);
-    expect(result.afterRefill.apiKey?.remaining).toBe(4);
-    // lastRefillAt advanced by 2*60_000, NOT set to now, preserving leftover ~42s
-    // (we can't assert exact lastRefillAt value but partial intervals aren't lost)
-  });
+  it.effect("should refill remaining uses after one interval elapses", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.promise(() =>
+        runService((service) =>
+          Effect.gen(function* () {
+            const { key, apiKey } = yield* service.create("user-1", {
+              remaining: 3,
+              refillAmount: 2,
+              refillInterval: 60_000,
+            });
 
-  it("should not affect unlimited keys (remaining: undefined)", async () => {
-    const result = await runService((service) =>
-      Effect.gen(function* () {
-        const { key } = yield* service.create("user-1", {
-          refillAmount: 10,
-          refillInterval: 60_000,
-          // no remaining → unlimited
-        });
-        return yield* Effect.replicateEffect(service.verify(key), 5, { concurrency: 1 });
-      }),
-    );
+            // Exhaust the key
+            yield* service.verify(key);
+            yield* service.verify(key);
+            yield* service.verify(key);
+            const exhausted = yield* service.verify(key);
 
-    expect(result.every((r) => r.valid)).toBe(true);
-    expect(result.every((r) => r.apiKey?.remaining === undefined)).toBe(true);
-  });
+            // Simulate 1 interval having elapsed
+            yield* service.update("user-1", apiKey.id, {
+              lastRefillAt: DateTime.subtract(yield* DateTime.now, { milliseconds: 60_001 }),
+            });
 
-  it("should not rate limit keys without a rateLimit config", async () => {
-    const testContext = await makeRateLimitContext();
+            const afterRefill = yield* service.verify(key);
+            return { exhausted, afterRefill };
+          }),
+        ),
+      );
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+      expect(result.exhausted.valid).toBe(false);
+      expect(result.exhausted.error).toBe("API key has no remaining uses");
+      expect(result.afterRefill.valid).toBe(true);
+      // 0 remaining + 2 refilled - 1 consumed = 1
+      expect(result.afterRefill.apiKey?.remaining).toBe(1);
+    }),
+  );
+
+  it.effect("should accumulate refills across multiple elapsed intervals", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.promise(() =>
+        runService((service) =>
+          Effect.gen(function* () {
+            const { key, apiKey } = yield* service.create("user-1", {
+              remaining: 10,
+              refillAmount: 3,
+              refillInterval: 60_000,
+            });
+
+            // Exhaust all uses
+            yield* Effect.replicateEffect(service.verify(key), 10, {
+              concurrency: 1,
+              discard: true,
+            });
+            const exhausted = yield* service.verify(key);
+
+            // Simulate 4 intervals elapsed (4 * 3 = 12, capped at refillMax 10)
+            yield* service.update("user-1", apiKey.id, {
+              lastRefillAt: DateTime.subtract(yield* DateTime.now, { milliseconds: 4 * 60_001 }),
+            });
+
+            const afterRefill = yield* service.verify(key);
+            return { exhausted, afterRefill };
+          }),
+        ),
+      );
+
+      expect(result.exhausted.valid).toBe(false);
+      expect(result.afterRefill.valid).toBe(true);
+      // 0 + 4*3 = 12, capped at refillMax 10, then -1 consumed = 9
+      expect(result.afterRefill.apiKey?.remaining).toBe(9);
+    }),
+  );
+
+  it.effect("should cap refills at refillMax", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.promise(() =>
+        runService((service) =>
+          Effect.gen(function* () {
+            const { key, apiKey } = yield* service.create("user-1", {
+              remaining: 5,
+              refillAmount: 10, // each tick would add more than max
+              refillInterval: 60_000,
+            });
+
+            // Use 1 use
+            yield* service.verify(key);
+
+            // Simulate 1 interval elapsed: 4 + 10 = 14, capped at refillMax 5
+            yield* service.update("user-1", apiKey.id, {
+              lastRefillAt: DateTime.subtract(yield* DateTime.now, { milliseconds: 60_001 }),
+            });
+
+            const afterRefill = yield* service.verify(key);
+            return { afterRefill };
+          }),
+        ),
+      );
+
+      expect(result.afterRefill.valid).toBe(true);
+      // 4 + 10 = 14, capped at refillMax 5, then -1 consumed = 4
+      expect(result.afterRefill.apiKey?.remaining).toBe(4);
+    }),
+  );
+
+  it.effect("should advance lastRefillAt by whole intervals, not to now", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.promise(() =>
+        runService((service) =>
+          Effect.gen(function* () {
+            const { key, apiKey } = yield* service.create("user-1", {
+              remaining: 5,
+              refillAmount: 1,
+              refillInterval: 60_000,
+            });
+
+            // Simulate 2.7 intervals elapsed — only 2 full ticks should apply
+            yield* service.update("user-1", apiKey.id, {
+              lastRefillAt: DateTime.subtract(yield* DateTime.now, {
+                milliseconds: Math.floor(2.7 * 60_000),
+              }),
+            });
+
+            const afterRefill = yield* service.verify(key);
+            // Key is already at max (5), no uses consumed yet before update
+            // After 2 ticks: 5 + 2 = 7 but capped at 5; then -1 = 4
+            return { afterRefill };
+          }),
+        ),
+      );
+
+      expect(result.afterRefill.valid).toBe(true);
+      expect(result.afterRefill.apiKey?.remaining).toBe(4);
+      // lastRefillAt advanced by 2*60_000, NOT set to now, preserving leftover ~42s
+      // (we can't assert exact lastRefillAt value but partial intervals aren't lost)
+    }),
+  );
+
+  it.effect("should not affect unlimited keys (remaining: undefined)", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.promise(() =>
+        runService((service) =>
+          Effect.gen(function* () {
+            const { key } = yield* service.create("user-1", {
+              refillAmount: 10,
+              refillInterval: 60_000,
+              // no remaining → unlimited
+            });
+            return yield* Effect.replicateEffect(service.verify(key), 5, { concurrency: 1 });
+          }),
+        ),
+      );
+
+      expect(result.every((r) => r.valid)).toBe(true);
+      expect(result.every((r) => r.apiKey?.remaining === undefined)).toBe(true);
+    }),
+  );
+
+  it.effect("should not rate limit keys without a rateLimit config", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeRateLimitContext());
+
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* ApiKey.make();
           const { key } = yield* service.create("user-1");
@@ -628,122 +710,148 @@ describe("ApiKeyService", () => {
           });
         }),
         testContext,
-      ),
-    );
+      );
 
-    expect(result.every((outcome) => outcome.valid)).toBe(true);
-    expect(MutableHashMap.size(rateLimitEntries)).toBe(0);
-  });
+      expect(result.every((outcome) => outcome.valid)).toBe(true);
+      expect(MutableHashMap.size(rateLimitEntries)).toBe(0);
+    }),
+  );
 
   describe("check", () => {
-    it("answers as verify does without spending a use or moving lastUsedAt", async () => {
-      const result = await runService((service) =>
-        Effect.gen(function* () {
-          const { key, apiKey } = yield* service.create("user-1", {
-            remaining: 1,
-            permissions: { posts: ["read"] },
-          });
-          const checks = yield* Effect.replicateEffect(service.check(key, { posts: ["read"] }), 3);
-          const stored = yield* service.get(apiKey.id);
-          const verified = yield* service.verify(key);
-          const afterSpent = yield* service.check(key);
-          return { apiKey, checks, stored, verified, afterSpent };
-        }),
-      );
-      expect(
-        result.checks.map((checked) => [
-          checked.valid,
-          checked.apiKey?.id,
-          checked.apiKey?.remaining,
-        ]),
-      ).toEqual(Arr.replicate([true, result.apiKey.id, 1], 3));
-      expect(result.stored.remaining).toBe(1);
-      expect(result.stored.lastUsedAt).toBeUndefined();
-      expect(result.stored.updatedAt).toBe(result.apiKey.updatedAt);
-      // The one use is still there for verify to spend.
-      expect(result.verified.valid).toBe(true);
-      expect(result.verified.apiKey?.remaining).toBe(0);
-      expect(result.afterSpent).toEqual({
-        valid: false,
-        error: "API key has no remaining uses",
-        reason: "exhausted",
-      });
-    });
+    it.effect("answers as verify does without spending a use or moving lastUsedAt", () =>
+      Effect.gen(function* () {
+        const result = yield* Effect.promise(() =>
+          runService((service) =>
+            Effect.gen(function* () {
+              const { key, apiKey } = yield* service.create("user-1", {
+                remaining: 1,
+                permissions: { posts: ["read"] },
+              });
+              const checks = yield* Effect.replicateEffect(
+                service.check(key, { posts: ["read"] }),
+                3,
+              );
+              const stored = yield* service.get(apiKey.id);
+              const verified = yield* service.verify(key);
+              const afterSpent = yield* service.check(key);
+              return { apiKey, checks, stored, verified, afterSpent };
+            }),
+          ),
+        );
+        expect(
+          result.checks.map((checked) => [
+            checked.valid,
+            checked.apiKey?.id,
+            checked.apiKey?.remaining,
+          ]),
+        ).toEqual(Arr.replicate([true, result.apiKey.id, 1], 3));
+        expect(result.stored.remaining).toBe(1);
+        expect(result.stored.lastUsedAt).toBeUndefined();
+        expect(result.stored.updatedAt).toBe(result.apiKey.updatedAt);
+        // The one use is still there for verify to spend.
+        expect(result.verified.valid).toBe(true);
+        expect(result.verified.apiKey?.remaining).toBe(0);
+        expect(result.afterSpent).toEqual({
+          valid: false,
+          error: "API key has no remaining uses",
+          reason: "exhausted",
+        });
+      }),
+    );
 
-    it("takes no rate-limit token", async () => {
-      const result = await runService((service) =>
-        Effect.gen(function* () {
-          const { key } = yield* service.create("user-1", {
-            rateLimit: { maxRequests: 1, windowMs: 60_000 },
-          });
-          yield* Effect.replicateEffect(service.check(key), 3);
-          return yield* service.verifyWithRateLimit(key);
-        }),
-      );
-      expect(result.valid).toBe(true);
-    });
+    it.effect("takes no rate-limit token", () =>
+      Effect.gen(function* () {
+        const result = yield* Effect.promise(() =>
+          runService((service) =>
+            Effect.gen(function* () {
+              const { key } = yield* service.create("user-1", {
+                rateLimit: { maxRequests: 1, windowMs: 60_000 },
+              });
+              yield* Effect.replicateEffect(service.check(key), 3);
+              return yield* service.verifyWithRateLimit(key);
+            }),
+          ),
+        );
+        expect(result.valid).toBe(true);
+      }),
+    );
 
-    it("refuses an unknown, disabled, expired, deleted or under-permitted key", async () => {
-      const result = await runService((service) =>
-        Effect.gen(function* () {
-          const disabled = yield* service.create("user-1");
-          yield* service.update("user-1", disabled.apiKey.id, { enabled: false });
-          const expired = yield* service.create("user-1", { expiresIn: -1000 });
-          const deleted = yield* service.create("user-1");
-          const accepted = yield* service.check(deleted.key);
-          yield* service.delete("user-1", deleted.apiKey.id);
-          const narrow = yield* service.create("user-1", { permissions: { posts: ["read"] } });
-          return {
-            unknown: yield* service.check("ak_does-not-exist"),
-            disabled: yield* service.check(disabled.key),
-            expired: yield* service.check(expired.key),
-            accepted,
-            deleted: yield* service.check(deleted.key),
-            narrow: yield* service.check(narrow.key, { posts: ["write"] }),
-          };
-        }),
-      );
-      expect(result.unknown.reason).toBe("invalid");
-      expect(result.disabled.reason).toBe("disabled");
-      expect(result.expired.reason).toBe("expired");
-      expect(result.accepted.valid).toBe(true);
-      expect(result.deleted).toEqual({ valid: false, error: "Invalid API key", reason: "invalid" });
-      expect(result.narrow.reason).toBe("missing-permissions");
-    });
+    it.effect("refuses an unknown, disabled, expired, deleted or under-permitted key", () =>
+      Effect.gen(function* () {
+        const result = yield* Effect.promise(() =>
+          runService((service) =>
+            Effect.gen(function* () {
+              const disabled = yield* service.create("user-1");
+              yield* service.update("user-1", disabled.apiKey.id, { enabled: false });
+              const expired = yield* service.create("user-1", { expiresIn: -1000 });
+              const deleted = yield* service.create("user-1");
+              const accepted = yield* service.check(deleted.key);
+              yield* service.delete("user-1", deleted.apiKey.id);
+              const narrow = yield* service.create("user-1", { permissions: { posts: ["read"] } });
+              return {
+                unknown: yield* service.check("ak_does-not-exist"),
+                disabled: yield* service.check(disabled.key),
+                expired: yield* service.check(expired.key),
+                accepted,
+                deleted: yield* service.check(deleted.key),
+                narrow: yield* service.check(narrow.key, { posts: ["write"] }),
+              };
+            }),
+          ),
+        );
+        expect(result.unknown.reason).toBe("invalid");
+        expect(result.disabled.reason).toBe("disabled");
+        expect(result.expired.reason).toBe("expired");
+        expect(result.accepted.valid).toBe(true);
+        expect(result.deleted).toEqual({
+          valid: false,
+          error: "Invalid API key",
+          reason: "invalid",
+        });
+        expect(result.narrow.reason).toBe("missing-permissions");
+      }),
+    );
 
-    it("refuses a key whose owner is banned or SCIM-deactivated", async () => {
-      const result = await runService((service) =>
-        Effect.gen(function* () {
-          MutableHashMap.set(users.users, "user-banned", { ...fixtureUser(), id: "user-banned" });
-          MutableHashMap.set(users.users, "user-scim", { ...fixtureUser(), id: "user-scim" });
-          const banned = yield* service.create("user-banned");
-          const scim = yield* service.create("user-scim");
-          const before = {
-            banned: yield* service.check(banned.key),
-            scim: yield* service.check(scim.key),
-          };
-          MutableHashMap.set(users.users, "user-banned", {
-            ...fixtureUser(),
-            id: "user-banned",
-            attributes: { banned: true },
-          });
-          MutableHashMap.set(users.users, "user-scim", {
-            ...fixtureUser(),
-            id: "user-scim",
-            attributes: { [SCIM_DEACTIVATED_ATTRIBUTE]: true },
-          });
-          return {
-            before,
-            banned: yield* service.check(banned.key),
-            scim: yield* service.check(scim.key),
-          };
-        }),
-      );
-      expect(result.before.banned.valid).toBe(true);
-      expect(result.before.scim.valid).toBe(true);
-      expect(result.banned.reason).toBe("invalid");
-      expect(result.scim.reason).toBe("invalid");
-    });
+    it.effect("refuses a key whose owner is banned or SCIM-deactivated", () =>
+      Effect.gen(function* () {
+        const result = yield* Effect.promise(() =>
+          runService((service) =>
+            Effect.gen(function* () {
+              MutableHashMap.set(users.users, "user-banned", {
+                ...fixtureUser(),
+                id: "user-banned",
+              });
+              MutableHashMap.set(users.users, "user-scim", { ...fixtureUser(), id: "user-scim" });
+              const banned = yield* service.create("user-banned");
+              const scim = yield* service.create("user-scim");
+              const before = {
+                banned: yield* service.check(banned.key),
+                scim: yield* service.check(scim.key),
+              };
+              MutableHashMap.set(users.users, "user-banned", {
+                ...fixtureUser(),
+                id: "user-banned",
+                attributes: { banned: true },
+              });
+              MutableHashMap.set(users.users, "user-scim", {
+                ...fixtureUser(),
+                id: "user-scim",
+                attributes: { [SCIM_DEACTIVATED_ATTRIBUTE]: true },
+              });
+              return {
+                before,
+                banned: yield* service.check(banned.key),
+                scim: yield* service.check(scim.key),
+              };
+            }),
+          ),
+        );
+        expect(result.before.banned.valid).toBe(true);
+        expect(result.before.scim.valid).toBe(true);
+        expect(result.banned.reason).toBe("invalid");
+        expect(result.scim.reason).toBe("invalid");
+      }),
+    );
   });
 
   describe("concurrent verifies", () => {
@@ -756,27 +864,31 @@ describe("ApiKeyService", () => {
     };
     const withSlowReads = () => serviceOver(slowReads);
 
-    it("spends a key with one use left for exactly one of concurrent verifies", async () => {
-      const result = await runService((service) =>
-        Effect.gen(function* () {
-          const { key, apiKey } = yield* service.create("user-1", { remaining: 1 });
-          const slow = yield* withSlowReads();
-          const verdicts = yield* Effect.all(
-            Arr.makeBy(4, () => slow.verify(key)),
-            {
-              concurrency: "unbounded",
-            },
-          );
-          return { verdicts, stored: yield* service.get(apiKey.id) };
-        }),
-      );
+    it.effect("spends a key with one use left for exactly one of concurrent verifies", () =>
+      Effect.gen(function* () {
+        const result = yield* Effect.promise(() =>
+          runService((service) =>
+            Effect.gen(function* () {
+              const { key, apiKey } = yield* service.create("user-1", { remaining: 1 });
+              const slow = yield* withSlowReads();
+              const verdicts = yield* Effect.all(
+                Arr.makeBy(4, () => slow.verify(key)),
+                {
+                  concurrency: "unbounded",
+                },
+              );
+              return { verdicts, stored: yield* service.get(apiKey.id) };
+            }),
+          ),
+        );
 
-      expect(result.verdicts.filter((verdict) => verdict.valid)).toHaveLength(1);
-      expect(
-        result.verdicts.filter((verdict) => !verdict.valid).map((verdict) => verdict.reason),
-      ).toEqual(["exhausted", "exhausted", "exhausted"]);
-      expect(result.stored.remaining).toBe(0);
-    });
+        expect(result.verdicts.filter((verdict) => verdict.valid)).toHaveLength(1);
+        expect(
+          result.verdicts.filter((verdict) => !verdict.valid).map((verdict) => verdict.reason),
+        ).toEqual(["exhausted", "exhausted", "exhausted"]);
+        expect(result.stored.remaining).toBe(0);
+      }),
+    );
 
     it("keeps an owner's disable that lands while a verify is in flight", async () => {
       const result = await runService((service) =>
@@ -806,33 +918,37 @@ describe("ApiKeyService", () => {
       expect(result.stored.enabled).toBe(false);
     });
 
-    it("applies a due refill once across concurrent verifies", async () => {
-      const result = await runService((service) =>
-        Effect.gen(function* () {
-          const { key, apiKey } = yield* service.create("user-1", {
-            remaining: 0,
-            refillAmount: 5,
-            refillInterval: 60_000,
-            refillMax: 5,
-          });
-          yield* service.update("user-1", apiKey.id, {
-            lastRefillAt: DateTime.subtract(yield* DateTime.now, { milliseconds: 60_001 }),
-          });
-          const slow = yield* withSlowReads();
-          const verdicts = yield* Effect.all(
-            Arr.makeBy(3, () => slow.verify(key)),
-            {
-              concurrency: "unbounded",
-            },
-          );
-          return { verdicts, stored: yield* service.get(apiKey.id) };
-        }),
-      );
+    it.effect("applies a due refill once across concurrent verifies", () =>
+      Effect.gen(function* () {
+        const result = yield* Effect.promise(() =>
+          runService((service) =>
+            Effect.gen(function* () {
+              const { key, apiKey } = yield* service.create("user-1", {
+                remaining: 0,
+                refillAmount: 5,
+                refillInterval: 60_000,
+                refillMax: 5,
+              });
+              yield* service.update("user-1", apiKey.id, {
+                lastRefillAt: DateTime.subtract(yield* DateTime.now, { milliseconds: 60_001 }),
+              });
+              const slow = yield* withSlowReads();
+              const verdicts = yield* Effect.all(
+                Arr.makeBy(3, () => slow.verify(key)),
+                {
+                  concurrency: "unbounded",
+                },
+              );
+              return { verdicts, stored: yield* service.get(apiKey.id) };
+            }),
+          ),
+        );
 
-      expect(result.verdicts.every((verdict) => verdict.valid)).toBe(true);
-      // 0 + one refill of 5, less three uses.
-      expect(result.stored.remaining).toBe(2);
-    });
+        expect(result.verdicts.every((verdict) => verdict.valid)).toBe(true);
+        // 0 + one refill of 5, less three uses.
+        expect(result.stored.remaining).toBe(2);
+      }),
+    );
   });
 });
 
@@ -866,26 +982,34 @@ describe("ApiKeyService + Authorizer: credential class", () => {
       Authorizer.Authorizer.layer({ policies: [interactiveOnly] }),
     );
 
-  it("a real, verified API key authenticates as its owner but cannot mint another key", async () => {
-    const { key, apiKey } = await runService((service) => service.create("user-1", { name: "CI" }));
+  it.effect("a real, verified API key authenticates as its owner but cannot mint another key", () =>
+    Effect.gen(function* () {
+      const { key, apiKey } = yield* Effect.promise(() =>
+        runService((service) => service.create("user-1", { name: "CI" })),
+      );
 
-    // The key is genuine — it authenticates as `user-1`.
-    const verified = await runService((service) => service.verify(key));
-    expect(verified.valid).toBe(true);
-    expect(verified.apiKey?.userId).toBe(apiKey.userId);
+      // The key is genuine — it authenticates as `user-1`.
+      const verified = yield* Effect.promise(() => runService((service) => service.verify(key)));
+      expect(verified.valid).toBe(true);
+      expect(verified.apiKey?.userId).toBe(apiKey.userId);
 
-    // An app's own API-key middleware would provide `CurrentPrincipal` from
-    // exactly this `userId` and classify the credential as "machine" — the
-    // same taxonomy `HttpMiddleware`'s bearer/cookie paths use.
-    const principal = Entity.ref("User", apiKey.userId);
-    const deniedForKey = await Effect.runPromise(checkMint(principal, "machine"));
-    expect(deniedForKey).toBe(false);
-  });
+      // An app's own API-key middleware would provide `CurrentPrincipal` from
+      // exactly this `userId` and classify the credential as "machine" — the
+      // same taxonomy `HttpMiddleware`'s bearer/cookie paths use.
+      const principal = Entity.ref("User", apiKey.userId);
+      const deniedForKey = yield* checkMint(principal, "machine");
+      expect(deniedForKey).toBe(false);
+    }),
+  );
 
-  it("the same user, authenticated interactively (a session), may mint a key", async () => {
-    const { apiKey } = await runService((service) => service.create("user-1", { name: "CI" }));
-    const principal = Entity.ref("User", apiKey.userId);
-    const allowedForSession = await Effect.runPromise(checkMint(principal, "interactive"));
-    expect(allowedForSession).toBe(true);
-  });
+  it.effect("the same user, authenticated interactively (a session), may mint a key", () =>
+    Effect.gen(function* () {
+      const { apiKey } = yield* Effect.promise(() =>
+        runService((service) => service.create("user-1", { name: "CI" })),
+      );
+      const principal = Entity.ref("User", apiKey.userId);
+      const allowedForSession = yield* checkMint(principal, "interactive");
+      expect(allowedForSession).toBe(true);
+    }),
+  );
 });

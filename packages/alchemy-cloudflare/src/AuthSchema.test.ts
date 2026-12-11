@@ -1,4 +1,5 @@
-import { assert, describe, it, expect } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -285,47 +286,59 @@ describe("AuthSchema action", () => {
     expect(authTableNames.every((name) => name.startsWith("auth_"))).toBe(true);
   });
 
-  it("applies the schema to a database created in the same deploy, and keeps data", async () => {
-    const cloudflare = makeCloudflare();
-    const engine = makeEngine(cloudflare);
-    const program = Effect.fn("program")(function* () {
-      const database = yield* Database("auth-db");
-      return yield* AuthSchema("auth-schema", database);
-    });
+  it.effect("applies the schema to a database created in the same deploy, and keeps data", () =>
+    Effect.gen(function* () {
+      const cloudflare = makeCloudflare();
+      const engine = makeEngine(cloudflare);
+      const program = Effect.fn("program")(function* () {
+        const database = yield* Database("auth-db");
+        return yield* AuthSchema("auth-schema", database);
+      });
 
-    const created = await engine.deploy(program());
-    assert(created !== undefined);
-    expect(created.tables).toEqual(sortedTableNames);
-    expect(created.statements).toBeGreaterThan(0);
-    expect(created.appliedAt).toBeGreaterThan(0);
+      const created = yield* Effect.promise(() => engine.deploy(program()));
+      assert(created !== undefined);
+      expect(created.tables).toEqual(sortedTableNames);
+      expect(created.statements).toBeGreaterThan(0);
+      expect(created.appliedAt).toBeGreaterThan(0);
 
-    // Data written between deploys survives the next one; the unchanged
-    // input leaves the action's last run standing.
-    await insertUser(cloudflare, "auth-db");
-    const redeployed = await engine.deploy(program());
-    expect(redeployed).toEqual(created);
-    expect(await countUsers(cloudflare, "auth-db")).toBe(1);
+      // Data written between deploys survives the next one; the unchanged
+      // input leaves the action's last run standing.
+      yield* Effect.promise(() => insertUser(cloudflare, "auth-db"));
+      const redeployed = yield* Effect.promise(() => engine.deploy(program()));
+      expect(redeployed).toEqual(created);
+      expect(yield* Effect.promise(() => countUsers(cloudflare, "auth-db"))).toBe(1);
 
-    // An action has no delete: a teardown leaves the tables alone.
-    await engine.destroy();
-    expect(await tablesIn(cloudflare, "auth-db")).toEqual(sortedTableNames);
-    expect(await countUsers(cloudflare, "auth-db")).toBe(1);
-  });
+      // An action has no delete: a teardown leaves the tables alone.
+      yield* Effect.promise(() => engine.destroy());
+      expect(yield* Effect.promise(() => tablesIn(cloudflare, "auth-db"))).toEqual(
+        sortedTableNames,
+      );
+      expect(yield* Effect.promise(() => countUsers(cloudflare, "auth-db"))).toBe(1);
+    }),
+  );
 
-  it("applies the schema to the database each action names", async () => {
-    const cloudflare = makeCloudflare();
-    const engine = makeEngine(cloudflare);
+  it.effect("applies the schema to the database each action names", () =>
+    Effect.gen(function* () {
+      const cloudflare = makeCloudflare();
+      const engine = makeEngine(cloudflare);
 
-    await engine.deploy(
-      Effect.gen(function* () {
-        const primary = yield* Database("primary");
-        const tenants = yield* Database("tenants");
-        yield* AuthSchema("primary-auth", primary);
-        yield* AuthSchema("tenant-auth", tenants);
-        return undefined;
-      }),
-    );
-    expect(await tablesIn(cloudflare, "primary")).toEqual(sortedTableNames);
-    expect(await tablesIn(cloudflare, "tenants")).toEqual(sortedTableNames);
-  });
+      yield* Effect.promise(() =>
+        engine.deploy(
+          Effect.gen(function* () {
+            const primary = yield* Database("primary");
+            const tenants = yield* Database("tenants");
+            yield* AuthSchema("primary-auth", primary);
+            yield* AuthSchema("tenant-auth", tenants);
+            return undefined;
+          }),
+        ),
+      );
+      expect(yield* Effect.promise(() => tablesIn(cloudflare, "primary"))).toEqual(
+        sortedTableNames,
+      );
+      expect(yield* Effect.promise(() => tablesIn(cloudflare, "tenants"))).toEqual(
+        sortedTableNames,
+      );
+    }),
+  );
 });

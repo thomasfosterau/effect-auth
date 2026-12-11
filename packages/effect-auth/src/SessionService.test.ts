@@ -1,5 +1,6 @@
 import { sha256Hex } from "./testing/Sha256.ts";
-import { assert, describe, it, expect, beforeEach } from "vite-plus/test";
+import { assert, describe, expect, beforeEach } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -14,7 +15,7 @@ import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 import { AuthError, SessionConfigError } from "./Errors.ts";
 import { composePlugins, Hooks, makePlugin, type PluginImpls, type SessionRef } from "./Hooks.ts";
 import { AuditPlugin } from "./plugins/Audit.ts";
@@ -117,51 +118,51 @@ const writeEveryCall: SessionConfig = {
 };
 
 describe("SessionService", () => {
-  it("should create a new session", async () => {
-    const { session, token } = await Effect.runPromise(
-      Effect.provide(
+  it.effect("should create a new session", () =>
+    Effect.gen(function* () {
+      const { session, token } = yield* Effect.provide(
         Effect.gen(function* () {
           const manager = yield* make(sessionConfig);
           return yield* manager.createSession("user1", { ip: "127.0.0.1" });
         }),
         Context.merge(SessionStoreTest, UserStoreTest),
-      ).pipe(Effect.provide(Layer.merge(Hooks.Default, PlatformCrypto.layer))),
-    );
+      ).pipe(Effect.provide(Layer.merge(Hooks.Default, PlatformCrypto.layer)));
 
-    // The record carries the stored id; the token travels beside it.
-    expect(session.id).toBe(sha256Hex(token));
-    // 32 random bytes, base64url without padding.
-    expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
-    expect(session.userId).toBe("user1");
-    expect(session.expiresAt).toSatisfy(DateTime.isDateTime);
-    expect(session.attributes.ip).toBe("127.0.0.1");
-  });
+      // The record carries the stored id; the token travels beside it.
+      expect(session.id).toBe(sha256Hex(token));
+      // 32 random bytes, base64url without padding.
+      expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+      expect(session.userId).toBe("user1");
+      expect(session.expiresAt).toSatisfy(DateTime.isDateTime);
+      expect(session.attributes.ip).toBe("127.0.0.1");
+    }),
+  );
 
-  it("should validate a valid session", async () => {
-    // Clear mock store
-    MutableHashMap.clear(mockSessionStore.sessions);
+  it.effect("should validate a valid session", () =>
+    Effect.gen(function* () {
+      // Clear mock store
+      MutableHashMap.clear(mockSessionStore.sessions);
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const manager = yield* make(sessionConfig);
           const session = yield* manager.createSession("user1");
           return yield* manager.validateSession(session.token);
         }),
         Context.merge(SessionStoreTest, UserStoreTest),
-      ).pipe(Effect.provide(Layer.merge(Hooks.Default, PlatformCrypto.layer))),
-    );
+      ).pipe(Effect.provide(Layer.merge(Hooks.Default, PlatformCrypto.layer)));
 
-    expect(result.session.userId).toBe("user1");
-    expect(result.user.id).toBe("user1");
-    expect(result.user.name).toBe("Test User");
-  });
+      expect(result.session.userId).toBe("user1");
+      expect(result.user.id).toBe("user1");
+      expect(result.user.name).toBe("Test User");
+    }),
+  );
 
-  it("should fail to validate expired session", async () => {
-    MutableHashMap.clear(mockSessionStore.sessions);
+  it.effect("should fail to validate expired session", () =>
+    Effect.gen(function* () {
+      MutableHashMap.clear(mockSessionStore.sessions);
 
-    const result = await Effect.runPromise(
-      Effect.result(
+      const result = yield* Effect.result(
         Effect.provide(
           Effect.gen(function* () {
             const manager = yield* make({
@@ -169,7 +170,7 @@ describe("SessionService", () => {
             });
             const session = yield* manager.createSession("user1");
             // Backdate the stored session past both periods.
-            const past = DateTime.makeUnsafe(DateTime.nowUnsafe().epochMilliseconds - 10_000);
+            const past = DateTime.makeUnsafe((yield* DateTime.now).epochMilliseconds - 10_000);
             MutableHashMap.set(mockSessionStore.sessions, session.session.id, {
               ...session.session,
               createdAt: past,
@@ -180,21 +181,21 @@ describe("SessionService", () => {
           }),
           Context.merge(SessionStoreTest, UserStoreTest),
         ).pipe(Effect.provide(Layer.merge(Hooks.Default, PlatformCrypto.layer))),
-      ),
-    );
+      );
 
-    expect(result._tag).toBe("Failure");
+      expect(result._tag).toBe("Failure");
 
-    assert(Result.isFailure(result));
+      assert(Result.isFailure(result));
 
-    expect(result.failure._tag).toBe("SessionExpiredError");
-  });
+      expect(result.failure._tag).toBe("SessionExpiredError");
+    }),
+  );
 
-  it("should invalidate a session", async () => {
-    MutableHashMap.clear(mockSessionStore.sessions);
+  it.effect("should invalidate a session", () =>
+    Effect.gen(function* () {
+      MutableHashMap.clear(mockSessionStore.sessions);
 
-    const result = await Effect.runPromise(
-      Effect.result(
+      const result = yield* Effect.result(
         Effect.provide(
           Effect.gen(function* () {
             const manager = yield* make(sessionConfig);
@@ -204,49 +205,51 @@ describe("SessionService", () => {
           }),
           Context.merge(SessionStoreTest, UserStoreTest),
         ).pipe(Effect.provide(Layer.merge(Hooks.Default, PlatformCrypto.layer))),
-      ),
-    );
+      );
 
-    expect(result._tag).toBe("Failure");
+      expect(result._tag).toBe("Failure");
 
-    assert(Result.isFailure(result));
+      assert(Result.isFailure(result));
 
-    expect(result.failure._tag).toBe("SessionNotFoundError");
-  });
+      expect(result.failure._tag).toBe("SessionNotFoundError");
+    }),
+  );
 
-  it("create→validate round-trip: store keyed by hash, only the token is the credential", async () => {
-    MutableHashMap.clear(mockSessionStore.sessions);
+  it.effect(
+    "create→validate round-trip: store keyed by hash, only the token is the credential",
+    () =>
+      Effect.gen(function* () {
+        MutableHashMap.clear(mockSessionStore.sessions);
 
-    const result = await Effect.runPromise(
-      Effect.provide(
-        Effect.gen(function* () {
-          const manager = yield* make(sessionConfig);
-          const { session, token } = yield* manager.createSession("user1");
-          const storedKeys = Array.from(MutableHashMap.keys(mockSessionStore.sessions));
-          const validated = yield* manager.validateSession(token);
-          // The stored id is not a credential: presenting it finds nothing.
-          const byStoredId = yield* Effect.result(manager.validateSession(session.id));
-          return { token, session, storedKeys, validated, byStoredId };
-        }),
-        Context.merge(SessionStoreTest, UserStoreTest),
-      ).pipe(Effect.provide(Layer.merge(Hooks.Default, PlatformCrypto.layer))),
-    );
+        const result = yield* Effect.provide(
+          Effect.gen(function* () {
+            const manager = yield* make(sessionConfig);
+            const { session, token } = yield* manager.createSession("user1");
+            const storedKeys = Array.from(MutableHashMap.keys(mockSessionStore.sessions));
+            const validated = yield* manager.validateSession(token);
+            // The stored id is not a credential: presenting it finds nothing.
+            const byStoredId = yield* Effect.result(manager.validateSession(session.id));
+            return { token, session, storedKeys, validated, byStoredId };
+          }),
+          Context.merge(SessionStoreTest, UserStoreTest),
+        ).pipe(Effect.provide(Layer.merge(Hooks.Default, PlatformCrypto.layer)));
 
-    // The raw token is not a key in the store, only its hash is.
-    expect(result.storedKeys).not.toContain(result.token);
-    expect(result.storedKeys).toEqual([sha256Hex(result.token)]);
-    // Validation answers the session under its stored id, never the token.
-    expect(result.validated.session.id).toBe(sha256Hex(result.token));
-    expect(result.validated.session.id).toBe(result.session.id);
-    expect(result.validated.user.id).toBe("user1");
-    expect(Result.isFailure(result.byStoredId)).toBe(true);
-  });
+        // The raw token is not a key in the store, only its hash is.
+        expect(result.storedKeys).not.toContain(result.token);
+        expect(result.storedKeys).toEqual([sha256Hex(result.token)]);
+        // Validation answers the session under its stored id, never the token.
+        expect(result.validated.session.id).toBe(sha256Hex(result.token));
+        expect(result.validated.session.id).toBe(result.session.id);
+        expect(result.validated.user.id).toBe("user1");
+        expect(Result.isFailure(result.byStoredId)).toBe(true);
+      }),
+  );
 
-  it("revokeOtherSessions keeps the session with the given stored id", async () => {
-    MutableHashMap.clear(mockSessionStore.sessions);
+  it.effect("revokeOtherSessions keeps the session with the given stored id", () =>
+    Effect.gen(function* () {
+      MutableHashMap.clear(mockSessionStore.sessions);
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const manager = yield* make(sessionConfig);
           const kept = yield* manager.createSession("user1");
@@ -258,18 +261,18 @@ describe("SessionService", () => {
           };
         }),
         Context.merge(SessionStoreTest, UserStoreTest),
-      ).pipe(Effect.provide(Layer.merge(Hooks.Default, PlatformCrypto.layer))),
-    );
+      ).pipe(Effect.provide(Layer.merge(Hooks.Default, PlatformCrypto.layer)));
 
-    expect(Result.isSuccess(result.kept)).toBe(true);
-    expect(Result.isFailure(result.other)).toBe(true);
-  });
+      expect(Result.isSuccess(result.kept)).toBe(true);
+      expect(Result.isFailure(result.other)).toBe(true);
+    }),
+  );
 
-  it("setSessionAttributes addresses the session by its stored id", async () => {
-    MutableHashMap.clear(mockSessionStore.sessions);
+  it.effect("setSessionAttributes addresses the session by its stored id", () =>
+    Effect.gen(function* () {
+      MutableHashMap.clear(mockSessionStore.sessions);
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const manager = yield* make(sessionConfig);
           const { session, token } = yield* manager.createSession("user1");
@@ -280,21 +283,21 @@ describe("SessionService", () => {
           return { session, updated, byToken };
         }),
         Context.merge(SessionStoreTest, UserStoreTest),
-      ).pipe(Effect.provide(Layer.merge(Hooks.Default, PlatformCrypto.layer))),
-    );
+      ).pipe(Effect.provide(Layer.merge(Hooks.Default, PlatformCrypto.layer)));
 
-    expect(result.updated.id).toBe(result.session.id);
-    expect(result.updated.attributes["theme"]).toBe("dark");
-    // The raw token names no stored session.
-    assert(Result.isFailure(result.byToken));
-    expect(result.byToken.failure._tag).toBe("SessionNotFoundError");
-  });
+      expect(result.updated.id).toBe(result.session.id);
+      expect(result.updated.attributes["theme"]).toBe("dark");
+      // The raw token names no stored session.
+      assert(Result.isFailure(result.byToken));
+      expect(result.byToken.failure._tag).toBe("SessionNotFoundError");
+    }),
+  );
 
-  it("setSessionAttributes never changes how the session was issued", async () => {
-    MutableHashMap.clear(mockSessionStore.sessions);
+  it.effect("setSessionAttributes never changes how the session was issued", () =>
+    Effect.gen(function* () {
+      MutableHashMap.clear(mockSessionStore.sessions);
 
-    const updated = await Effect.runPromise(
-      Effect.provide(
+      const updated = yield* Effect.provide(
         Effect.gen(function* () {
           const manager = yield* make(sessionConfig);
           const machine = yield* manager.createSession("user1", {
@@ -314,29 +317,29 @@ describe("SessionService", () => {
           };
         }),
         Context.merge(SessionStoreTest, UserStoreTest),
-      ).pipe(Effect.provide(Layer.merge(Hooks.Default, PlatformCrypto.layer))),
-    );
+      ).pipe(Effect.provide(Layer.merge(Hooks.Default, PlatformCrypto.layer)));
 
-    expect(updated.machine.attributes).toEqual({
-      credentialClass: "machine",
-      deviceGrant: { clientId: "cli", scopes: ["read"] },
-      theme: "dark",
-    });
-    expect(sessionCredentialClass(updated.machine)).toBe("machine");
-    expect(updated.interactive.attributes).toEqual({});
-  });
+      expect(updated.machine.attributes).toEqual({
+        credentialClass: "machine",
+        deviceGrant: { clientId: "cli", scopes: ["read"] },
+        theme: "dark",
+      });
+      expect(sessionCredentialClass(updated.machine)).toBe("machine");
+      expect(updated.interactive.attributes).toEqual({});
+    }),
+  );
 
-  it("afterSignOut observes the stored id, never the token", async () => {
-    MutableHashMap.clear(mockSessionStore.sessions);
-    const seen: Array<string> = [];
-    const hooks = makePlugin({
-      afterSignOut: Hooks.tap((ref: SessionRef) =>
-        Effect.sync(() => void seen.push(ref.sessionId)),
-      ),
-    }).pipe(Layer.provide(Hooks.Default));
+  it.effect("afterSignOut observes the stored id, never the token", () =>
+    Effect.gen(function* () {
+      MutableHashMap.clear(mockSessionStore.sessions);
+      const seen: Array<string> = [];
+      const hooks = makePlugin({
+        afterSignOut: Hooks.tap((ref: SessionRef) =>
+          Effect.sync(() => void seen.push(ref.sessionId)),
+        ),
+      }).pipe(Layer.provide(Hooks.Default));
 
-    const { session, token } = await Effect.runPromise(
-      Effect.provide(
+      const { session, token } = yield* Effect.provide(
         Effect.gen(function* () {
           const manager = yield* make(sessionConfig);
           const issued = yield* manager.createSession("user1");
@@ -344,30 +347,30 @@ describe("SessionService", () => {
           return issued;
         }),
         Context.merge(SessionStoreTest, UserStoreTest),
-      ).pipe(Effect.provide(Layer.merge(hooks, PlatformCrypto.layer))),
-    );
+      ).pipe(Effect.provide(Layer.merge(hooks, PlatformCrypto.layer)));
 
-    expect(seen).toEqual([session.id]);
-    expect(seen).not.toContain(token);
-  });
+      expect(seen).toEqual([session.id]);
+      expect(seen).not.toContain(token);
+    }),
+  );
 
   describe("updateAge write-throttle", () => {
     beforeEach(() => {
       MutableHashMap.clear(mockSessionStore.sessions);
     });
 
-    it("writes on every call with updateAge 0", async () => {
-      let updateCallCount = 0;
-      const trackingStore = {
-        ...mockSessionStore,
-        touch: (sessionId: string, touch: SessionTouch) => {
-          updateCallCount++;
-          return mockSessionStore.touch(sessionId, touch);
-        },
-      };
+    it.effect("writes on every call with updateAge 0", () =>
+      Effect.gen(function* () {
+        let updateCallCount = 0;
+        const trackingStore = {
+          ...mockSessionStore,
+          touch: (sessionId: string, touch: SessionTouch) => {
+            updateCallCount++;
+            return mockSessionStore.touch(sessionId, touch);
+          },
+        };
 
-      await Effect.runPromise(
-        Effect.provide(
+        yield* Effect.provide(
           Effect.gen(function* () {
             const manager = yield* make(writeEveryCall);
             const session = yield* manager.createSession("user1");
@@ -378,11 +381,11 @@ describe("SessionService", () => {
             Context.make(SessionStore, trackingStore),
             Context.make(UserStore, mockUserStore),
           ),
-        ).pipe(Effect.provide(Layer.merge(Hooks.Default, PlatformCrypto.layer))),
-      );
+        ).pipe(Effect.provide(Layer.merge(Hooks.Default, PlatformCrypto.layer)));
 
-      expect(updateCallCount).toBe(2);
-    });
+        expect(updateCallCount).toBe(2);
+      }),
+    );
 
     it.each([
       ["14 days, so a day", 14 * DAY, 23 * HOUR, 0],
@@ -433,26 +436,26 @@ describe("SessionService", () => {
       },
     );
 
-    it("skips the store write when the session was refreshed within updateAge", async () => {
-      let updateCallCount = 0;
-      const trackingStore = {
-        ...mockSessionStore,
-        touch: (sessionId: string, touch: SessionTouch) => {
-          updateCallCount++;
-          return mockSessionStore.touch(sessionId, touch);
-        },
-      };
+    it.effect("skips the store write when the session was refreshed within updateAge", () =>
+      Effect.gen(function* () {
+        let updateCallCount = 0;
+        const trackingStore = {
+          ...mockSessionStore,
+          touch: (sessionId: string, touch: SessionTouch) => {
+            updateCallCount++;
+            return mockSessionStore.touch(sessionId, touch);
+          },
+        };
 
-      const configWithUpdateAge: SessionConfig = {
-        sessionExpiresIn: {
-          activePeriod: 1000 * 60 * 60 * 24 * 30,
-          idlePeriod: 1000 * 60 * 60 * 24 * 14,
-          updateAge: 1000 * 60 * 60 * 24, // 1 day threshold
-        },
-      };
+        const configWithUpdateAge: SessionConfig = {
+          sessionExpiresIn: {
+            activePeriod: 1000 * 60 * 60 * 24 * 30,
+            idlePeriod: 1000 * 60 * 60 * 24 * 14,
+            updateAge: 1000 * 60 * 60 * 24, // 1 day threshold
+          },
+        };
 
-      await Effect.runPromise(
-        Effect.provide(
+        yield* Effect.provide(
           Effect.gen(function* () {
             const manager = yield* make(configWithUpdateAge);
             const session = yield* manager.createSession("user1");
@@ -466,57 +469,57 @@ describe("SessionService", () => {
             Context.make(SessionStore, trackingStore),
             Context.make(UserStore, mockUserStore),
           ),
-        ).pipe(Effect.provide(Layer.merge(Hooks.Default, PlatformCrypto.layer))),
-      );
+        ).pipe(Effect.provide(Layer.merge(Hooks.Default, PlatformCrypto.layer)));
 
-      expect(updateCallCount).toBe(0);
-    });
+        expect(updateCallCount).toBe(0);
+      }),
+    );
 
-    it("writes to the store once the updateAge window has elapsed", async () => {
-      let updateCallCount = 0;
-      const sessions = MutableHashMap.empty<string, Session>();
-      const timedStore = {
-        create: (session: Session) =>
-          Effect.sync(() => {
-            MutableHashMap.set(sessions, session.id, session);
-            return session;
-          }),
-        get: (sessionId: string) => Effect.sync(() => MutableHashMap.get(sessions, sessionId)),
-        update: (session: Session) =>
-          Effect.sync(() => {
-            MutableHashMap.set(sessions, session.id, session);
-            return session;
-          }),
-        touch: (sessionId: string, touch: SessionTouch) => {
-          updateCallCount++;
-          return memorySessionStore(sessions).touch(sessionId, touch);
-        },
-        delete: (sessionId: string) =>
-          Effect.sync(() => {
-            MutableHashMap.remove(sessions, sessionId);
-          }),
-        deleteByUserId: (userId: string) =>
-          Effect.sync(() => {
-            MutableHashMap.forEach(sessions, (session, id) => {
-              if (session.userId === userId) MutableHashMap.remove(sessions, id);
-            });
-          }),
-        listByUserId: (userId: string) =>
-          Effect.sync(() =>
-            Array.from(MutableHashMap.values(sessions)).filter((s) => s.userId === userId),
-          ),
-      };
+    it.effect("writes to the store once the updateAge window has elapsed", () =>
+      Effect.gen(function* () {
+        let updateCallCount = 0;
+        const sessions = MutableHashMap.empty<string, Session>();
+        const timedStore = {
+          create: (session: Session) =>
+            Effect.sync(() => {
+              MutableHashMap.set(sessions, session.id, session);
+              return session;
+            }),
+          get: (sessionId: string) => Effect.sync(() => MutableHashMap.get(sessions, sessionId)),
+          update: (session: Session) =>
+            Effect.sync(() => {
+              MutableHashMap.set(sessions, session.id, session);
+              return session;
+            }),
+          touch: (sessionId: string, touch: SessionTouch) => {
+            updateCallCount++;
+            return memorySessionStore(sessions).touch(sessionId, touch);
+          },
+          delete: (sessionId: string) =>
+            Effect.sync(() => {
+              MutableHashMap.remove(sessions, sessionId);
+            }),
+          deleteByUserId: (userId: string) =>
+            Effect.sync(() => {
+              MutableHashMap.forEach(sessions, (session, id) => {
+                if (session.userId === userId) MutableHashMap.remove(sessions, id);
+              });
+            }),
+          listByUserId: (userId: string) =>
+            Effect.sync(() =>
+              Array.from(MutableHashMap.values(sessions)).filter((s) => s.userId === userId),
+            ),
+        };
 
-      const configWithShortUpdateAge: SessionConfig = {
-        sessionExpiresIn: {
-          activePeriod: 1000 * 60 * 60 * 24 * 30,
-          idlePeriod: 1000 * 60 * 60 * 24 * 14,
-          updateAge: 100, // 100ms threshold — easy to exceed in a test
-        },
-      };
+        const configWithShortUpdateAge: SessionConfig = {
+          sessionExpiresIn: {
+            activePeriod: 1000 * 60 * 60 * 24 * 30,
+            idlePeriod: 1000 * 60 * 60 * 24 * 14,
+            updateAge: 100, // 100ms threshold — easy to exceed in a test
+          },
+        };
 
-      const rawToken = await Effect.runPromise(
-        Effect.provide(
+        const rawToken = yield* Effect.provide(
           Effect.gen(function* () {
             const manager = yield* make(configWithShortUpdateAge);
             const session = yield* manager.createSession("user1");
@@ -528,23 +531,21 @@ describe("SessionService", () => {
             Context.make(SessionStore, timedStore),
             Context.make(UserStore, mockUserStore),
           ),
-        ).pipe(Effect.provide(Layer.merge(Hooks.Default, PlatformCrypto.layer))),
-      );
+        ).pipe(Effect.provide(Layer.merge(Hooks.Default, PlatformCrypto.layer)));
 
-      expect(updateCallCount).toBe(0);
+        expect(updateCallCount).toBe(0);
 
-      // Manually age the session's lastActivityAt beyond the updateAge threshold.
-      const tokenHash = sha256Hex(rawToken);
-      const stored = Option.getOrUndefined(MutableHashMap.get(sessions, tokenHash));
-      assert(stored !== undefined, "the session is stored");
+        // Manually age the session's lastActivityAt beyond the updateAge threshold.
+        const tokenHash = sha256Hex(rawToken);
+        const stored = Option.getOrUndefined(MutableHashMap.get(sessions, tokenHash));
+        assert(stored !== undefined, "the session is stored");
 
-      MutableHashMap.set(sessions, tokenHash, {
-        ...stored,
-        lastActivityAt: DateTime.makeUnsafe(DateTime.toEpochMillis(stored.lastActivityAt) - 200),
-      });
+        MutableHashMap.set(sessions, tokenHash, {
+          ...stored,
+          lastActivityAt: DateTime.makeUnsafe(DateTime.toEpochMillis(stored.lastActivityAt) - 200),
+        });
 
-      await Effect.runPromise(
-        Effect.provide(
+        yield* Effect.provide(
           Effect.gen(function* () {
             const manager = yield* make(configWithShortUpdateAge);
             yield* manager.validateSession(rawToken);
@@ -553,33 +554,33 @@ describe("SessionService", () => {
             Context.make(SessionStore, timedStore),
             Context.make(UserStore, mockUserStore),
           ),
-        ).pipe(Effect.provide(Layer.merge(Hooks.Default, PlatformCrypto.layer))),
-      );
+        ).pipe(Effect.provide(Layer.merge(Hooks.Default, PlatformCrypto.layer)));
 
-      expect(updateCallCount).toBe(1);
-    });
+        expect(updateCallCount).toBe(1);
+      }),
+    );
 
-    it("keeps an attribute write that lands between the refresh's read and its write", async () => {
-      const sessions = MutableHashMap.empty<string, Session>();
-      const store = memorySessionStore(sessions);
-      // Another request changes the session's attributes right after the read.
-      const racingStore: typeof SessionStore.Service = {
-        ...store,
-        get: (sessionId) =>
-          store.get(sessionId).pipe(
-            Effect.tap((session) =>
-              Option.isNone(session)
-                ? Effect.void
-                : store.update({
-                    ...session.value,
-                    attributes: { activeOrganizationId: "org-1" },
-                  }),
+    it.effect("keeps an attribute write that lands between the refresh's read and its write", () =>
+      Effect.gen(function* () {
+        const sessions = MutableHashMap.empty<string, Session>();
+        const store = memorySessionStore(sessions);
+        // Another request changes the session's attributes right after the read.
+        const racingStore: typeof SessionStore.Service = {
+          ...store,
+          get: (sessionId) =>
+            store.get(sessionId).pipe(
+              Effect.tap((session) =>
+                Option.isNone(session)
+                  ? Effect.void
+                  : store.update({
+                      ...session.value,
+                      attributes: { activeOrganizationId: "org-1" },
+                    }),
+              ),
             ),
-          ),
-      };
+        };
 
-      const { validated, stored } = await Effect.runPromise(
-        Effect.provide(
+        const { validated, stored } = yield* Effect.provide(
           Effect.gen(function* () {
             const manager = yield* make(writeEveryCall);
             const issued = yield* manager.createSession("user1", { a: 1 });
@@ -592,81 +593,86 @@ describe("SessionService", () => {
             Context.make(SessionStore, racingStore),
             Context.make(UserStore, mockUserStore),
           ),
-        ).pipe(Effect.provide(Layer.merge(Hooks.Default, PlatformCrypto.layer))),
-      );
+        ).pipe(Effect.provide(Layer.merge(Hooks.Default, PlatformCrypto.layer)));
 
-      expect(Option.getOrUndefined(stored)?.attributes).toEqual({ activeOrganizationId: "org-1" });
-      expect(validated.session.attributes).toEqual({ activeOrganizationId: "org-1" });
-    });
+        expect(Option.getOrUndefined(stored)?.attributes).toEqual({
+          activeOrganizationId: "org-1",
+        });
+        expect(validated.session.attributes).toEqual({ activeOrganizationId: "org-1" });
+      }),
+    );
 
-    it("refuses, and does not recreate, a session revoked between the read and the refresh", async () => {
-      const sessions = MutableHashMap.empty<string, Session>();
-      const store = memorySessionStore(sessions);
-      // A sign-out elsewhere deletes the session right after the read.
-      const racingStore: typeof SessionStore.Service = {
-        ...store,
-        get: (sessionId) => store.get(sessionId).pipe(Effect.tap(() => store.delete(sessionId))),
-      };
+    it.effect(
+      "refuses, and does not recreate, a session revoked between the read and the refresh",
+      () =>
+        Effect.gen(function* () {
+          const sessions = MutableHashMap.empty<string, Session>();
+          const store = memorySessionStore(sessions);
+          // A sign-out elsewhere deletes the session right after the read.
+          const racingStore: typeof SessionStore.Service = {
+            ...store,
+            get: (sessionId) =>
+              store.get(sessionId).pipe(Effect.tap(() => store.delete(sessionId))),
+          };
 
-      const { result, stored } = await Effect.runPromise(
-        Effect.provide(
-          Effect.gen(function* () {
-            const manager = yield* make(writeEveryCall);
-            const issued = yield* manager.createSession("user1");
-            return {
-              result: yield* Effect.result(manager.validateSession(issued.token)),
-              stored: yield* store.get(issued.session.id),
-            };
-          }),
-          Context.merge(
-            Context.make(SessionStore, racingStore),
-            Context.make(UserStore, mockUserStore),
-          ),
-        ).pipe(Effect.provide(Layer.merge(Hooks.Default, PlatformCrypto.layer))),
-      );
+          const { result, stored } = yield* Effect.provide(
+            Effect.gen(function* () {
+              const manager = yield* make(writeEveryCall);
+              const issued = yield* manager.createSession("user1");
+              return {
+                result: yield* Effect.result(manager.validateSession(issued.token)),
+                stored: yield* store.get(issued.session.id),
+              };
+            }),
+            Context.merge(
+              Context.make(SessionStore, racingStore),
+              Context.make(UserStore, mockUserStore),
+            ),
+          ).pipe(Effect.provide(Layer.merge(Hooks.Default, PlatformCrypto.layer)));
 
-      assert(Result.isFailure(result));
-      expect(result.failure._tag).toBe("SessionNotFoundError");
-      expect(Option.isNone(stored)).toBe(true);
-    });
+          assert(Result.isFailure(result));
+          expect(result.failure._tag).toBe("SessionNotFoundError");
+          expect(Option.isNone(stored)).toBe(true);
+        }),
+    );
 
-    it("still enforces expiry even when write is throttled", async () => {
-      const sessions = MutableHashMap.empty<string, Session>();
-      const timedStore = {
-        create: (session: Session) =>
-          Effect.sync(() => {
-            MutableHashMap.set(sessions, session.id, session);
-            return session;
-          }),
-        get: (sessionId: string) => Effect.sync(() => MutableHashMap.get(sessions, sessionId)),
-        update: (session: Session) =>
-          Effect.sync(() => {
-            MutableHashMap.set(sessions, session.id, session);
-            return session;
-          }),
-        touch: (sessionId: string, touch: SessionTouch) =>
-          memorySessionStore(sessions).touch(sessionId, touch),
-        delete: (sessionId: string) =>
-          Effect.sync(() => {
-            MutableHashMap.remove(sessions, sessionId);
-          }),
-        deleteByUserId: (userId: string) =>
-          Effect.sync(() => {
-            MutableHashMap.forEach(sessions, (session, id) => {
-              if (session.userId === userId) MutableHashMap.remove(sessions, id);
-            });
-          }),
-        listByUserId: (userId: string) =>
-          Effect.sync(() =>
-            Array.from(MutableHashMap.values(sessions)).filter((s) => s.userId === userId),
-          ),
-      };
+    it.effect("still enforces expiry even when write is throttled", () =>
+      Effect.gen(function* () {
+        const sessions = MutableHashMap.empty<string, Session>();
+        const timedStore = {
+          create: (session: Session) =>
+            Effect.sync(() => {
+              MutableHashMap.set(sessions, session.id, session);
+              return session;
+            }),
+          get: (sessionId: string) => Effect.sync(() => MutableHashMap.get(sessions, sessionId)),
+          update: (session: Session) =>
+            Effect.sync(() => {
+              MutableHashMap.set(sessions, session.id, session);
+              return session;
+            }),
+          touch: (sessionId: string, touch: SessionTouch) =>
+            memorySessionStore(sessions).touch(sessionId, touch),
+          delete: (sessionId: string) =>
+            Effect.sync(() => {
+              MutableHashMap.remove(sessions, sessionId);
+            }),
+          deleteByUserId: (userId: string) =>
+            Effect.sync(() => {
+              MutableHashMap.forEach(sessions, (session, id) => {
+                if (session.userId === userId) MutableHashMap.remove(sessions, id);
+              });
+            }),
+          listByUserId: (userId: string) =>
+            Effect.sync(() =>
+              Array.from(MutableHashMap.values(sessions)).filter((s) => s.userId === userId),
+            ),
+        };
 
-      // updateAge is very long (1 year), so writes are always throttled.
-      // But the stored session is backdated, so it has already expired.
+        // updateAge is very long (1 year), so writes are always throttled.
+        // But the stored session is backdated, so it has already expired.
 
-      const result = await Effect.runPromise(
-        Effect.result(
+        const result = yield* Effect.result(
           Effect.provide(
             Effect.gen(function* () {
               const manager = yield* make({
@@ -678,7 +684,7 @@ describe("SessionService", () => {
               });
               const session = yield* manager.createSession("user1");
               // Backdate the stored session so it is already expired.
-              const past = DateTime.makeUnsafe(DateTime.nowUnsafe().epochMilliseconds - 10_000);
+              const past = DateTime.makeUnsafe((yield* DateTime.now).epochMilliseconds - 10_000);
               MutableHashMap.set(sessions, session.session.id, {
                 ...session.session,
                 createdAt: past,
@@ -692,22 +698,22 @@ describe("SessionService", () => {
               Context.make(UserStore, mockUserStore),
             ),
           ).pipe(Effect.provide(Layer.merge(Hooks.Default, PlatformCrypto.layer))),
-        ),
-      );
+        );
 
-      expect(result._tag).toBe("Failure");
+        expect(result._tag).toBe("Failure");
 
-      assert(Result.isFailure(result));
+        assert(Result.isFailure(result));
 
-      expect(result.failure._tag).toBe("SessionExpiredError");
-    });
+        expect(result.failure._tag).toBe("SessionExpiredError");
+      }),
+    );
   });
 
-  it("should invalidate all user sessions", async () => {
-    MutableHashMap.clear(mockSessionStore.sessions);
+  it.effect("should invalidate all user sessions", () =>
+    Effect.gen(function* () {
+      MutableHashMap.clear(mockSessionStore.sessions);
 
-    const results = await Effect.runPromise(
-      Effect.provide(
+      const results = yield* Effect.provide(
         Effect.gen(function* () {
           const manager = yield* make(sessionConfig);
           const session1 = yield* manager.createSession("user1");
@@ -723,21 +729,21 @@ describe("SessionService", () => {
           return { result1, result2, result3 };
         }),
         Context.merge(SessionStoreTest, UserStoreTest),
-      ).pipe(Effect.provide(Layer.merge(Hooks.Default, PlatformCrypto.layer))),
-    );
+      ).pipe(Effect.provide(Layer.merge(Hooks.Default, PlatformCrypto.layer)));
 
-    // User1 sessions should be invalidated
-    expect(results.result1._tag).toBe("Failure");
-    expect(results.result2._tag).toBe("Failure");
-    // User2 session should still be valid
-    expect(results.result3.user.id).toBe("user2");
-  });
+      // User1 sessions should be invalidated
+      expect(results.result1._tag).toBe("Failure");
+      expect(results.result2._tag).toBe("Failure");
+      // User2 session should still be valid
+      expect(results.result3.user.id).toBe("user2");
+    }),
+  );
 
-  it("never lets an impersonation session outlive its impersonationExpiresAt", async () => {
-    MutableHashMap.clear(mockSessionStore.sessions);
+  it.effect("never lets an impersonation session outlive its impersonationExpiresAt", () =>
+    Effect.gen(function* () {
+      MutableHashMap.clear(mockSessionStore.sessions);
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const manager = yield* make(sessionConfig);
           const deadline = (yield* Clock.currentTimeMillis) + 60_000;
@@ -755,24 +761,22 @@ describe("SessionService", () => {
         Context.merge(SessionStoreTest, UserStoreTest),
       ).pipe(
         Effect.provide(Layer.mergeAll(Hooks.Default, PlatformCrypto.layer, TestClock.layer())),
-      ),
-    );
+      );
 
-    expect(DateTime.toEpochMillis(result.issued.session.expiresAt)).toBe(result.deadline);
-    expect(DateTime.toEpochMillis(result.refreshed.session.expiresAt)).toBe(result.deadline);
-    assert(Result.isFailure(result.late));
-    expect(result.late.failure._tag).toBe("SessionExpiredError");
-    expect(MutableHashMap.has(mockSessionStore.sessions, result.issued.session.id)).toBe(false);
-  });
+      expect(DateTime.toEpochMillis(result.issued.session.expiresAt)).toBe(result.deadline);
+      expect(DateTime.toEpochMillis(result.refreshed.session.expiresAt)).toBe(result.deadline);
+      assert(Result.isFailure(result.late));
+      expect(result.late.failure._tag).toBe("SessionExpiredError");
+      expect(MutableHashMap.has(mockSessionStore.sessions, result.issued.session.id)).toBe(false);
+    }),
+  );
 });
 const runWithHooks = <A, E>(
   program: Effect.Effect<A, E, SessionStore | UserStore | Hooks | PlatformCrypto.Services>,
   hooks: Layer.Layer<Hooks>,
 ) =>
-  Effect.runPromise(
-    Effect.provide(program, Context.merge(SessionStoreTest, UserStoreTest)).pipe(
-      Effect.provide(Layer.merge(hooks, PlatformCrypto.layer)),
-    ),
+  Effect.provide(program, Context.merge(SessionStoreTest, UserStoreTest)).pipe(
+    Effect.provide(Layer.merge(hooks, PlatformCrypto.layer)),
   );
 
 const denyHook = () => Effect.fail(new AuthError({ message: "denied by plugin" }));
@@ -786,150 +790,162 @@ describe("session input hooks", () => {
     MutableHashMap.clear(mockSessionStore.sessions);
   });
 
-  it("beforeValidateSession sees hashToken(token), never the token", async () => {
-    const seen: Array<string> = [];
-    const hooks = makePlugin({
-      beforeValidateSession: (ref: SessionRef) =>
-        Effect.sync(() => (seen.push(ref.sessionId), ref)),
-    }).pipe(Layer.provide(Hooks.Default));
+  it.effect("beforeValidateSession sees hashToken(token), never the token", () =>
+    Effect.gen(function* () {
+      const seen: Array<string> = [];
+      const hooks = makePlugin({
+        beforeValidateSession: (ref: SessionRef) =>
+          Effect.sync(() => (seen.push(ref.sessionId), ref)),
+      }).pipe(Layer.provide(Hooks.Default));
 
-    const { token, validated } = await runWithHooks(
-      Effect.gen(function* () {
-        const manager = yield* make(sessionConfig);
-        const issued = yield* manager.createSession("user1");
-        const answered = yield* manager.validateSession(issued.token);
-        return { token: issued.token, validated: answered };
-      }),
-      hooks,
-    );
+      const { token, validated } = yield* runWithHooks(
+        Effect.gen(function* () {
+          const manager = yield* make(sessionConfig);
+          const issued = yield* manager.createSession("user1");
+          const answered = yield* manager.validateSession(issued.token);
+          return { token: issued.token, validated: answered };
+        }),
+        hooks,
+      );
 
-    expect(seen).toEqual([sha256Hex(token)]);
-    expect(seen).not.toContain(token);
-    expect(validated.session.id).toBe(sha256Hex(token));
-  });
+      expect(seen).toEqual([sha256Hex(token)]);
+      expect(seen).not.toContain(token);
+      expect(validated.session.id).toBe(sha256Hex(token));
+    }),
+  );
 
-  it("beforeSignOut sees hashToken(token), never the token", async () => {
-    const seen: Array<string> = [];
-    const hooks = makePlugin({
-      beforeSignOut: (ref: SessionRef) => Effect.sync(() => (seen.push(ref.sessionId), ref)),
-    }).pipe(Layer.provide(Hooks.Default));
+  it.effect("beforeSignOut sees hashToken(token), never the token", () =>
+    Effect.gen(function* () {
+      const seen: Array<string> = [];
+      const hooks = makePlugin({
+        beforeSignOut: (ref: SessionRef) => Effect.sync(() => (seen.push(ref.sessionId), ref)),
+      }).pipe(Layer.provide(Hooks.Default));
 
-    const token = await runWithHooks(
-      Effect.gen(function* () {
-        const manager = yield* make(sessionConfig);
-        const issued = yield* manager.createSession("user1");
-        yield* manager.invalidateSession(issued.token);
-        return issued.token;
-      }),
-      hooks,
-    );
+      const token = yield* runWithHooks(
+        Effect.gen(function* () {
+          const manager = yield* make(sessionConfig);
+          const issued = yield* manager.createSession("user1");
+          yield* manager.invalidateSession(issued.token);
+          return issued.token;
+        }),
+        hooks,
+      );
 
-    expect(seen).toEqual([sha256Hex(token)]);
-    expect(seen).not.toContain(token);
-    expect(MutableHashMap.has(mockSessionStore.sessions, sha256Hex(token))).toBe(false);
-  });
+      expect(seen).toEqual([sha256Hex(token)]);
+      expect(seen).not.toContain(token);
+      expect(MutableHashMap.has(mockSessionStore.sessions, sha256Hex(token))).toBe(false);
+    }),
+  );
 
-  it("a denying beforeValidateSession refuses validation", async () => {
-    const hooks = makePlugin({ beforeValidateSession: denyHook }).pipe(
-      Layer.provide(Hooks.Default),
-    );
+  it.effect("a denying beforeValidateSession refuses validation", () =>
+    Effect.gen(function* () {
+      const hooks = makePlugin({ beforeValidateSession: denyHook }).pipe(
+        Layer.provide(Hooks.Default),
+      );
 
-    const result = await runWithHooks(
-      Effect.gen(function* () {
-        const manager = yield* make(sessionConfig);
-        const issued = yield* manager.createSession("user1");
-        return yield* Effect.result(manager.validateSession(issued.token));
-      }),
-      hooks,
-    );
+      const result = yield* runWithHooks(
+        Effect.gen(function* () {
+          const manager = yield* make(sessionConfig);
+          const issued = yield* manager.createSession("user1");
+          return yield* Effect.result(manager.validateSession(issued.token));
+        }),
+        hooks,
+      );
 
-    assert(Result.isFailure(result));
-    expect(result.failure._tag).toBe("AuthError");
-    expect(result.failure.message).toBe("denied by plugin");
-  });
+      assert(Result.isFailure(result));
+      expect(result.failure._tag).toBe("AuthError");
+      expect(result.failure.message).toBe("denied by plugin");
+    }),
+  );
 
-  it("a denying beforeSignOut refuses sign-out and keeps the session", async () => {
-    const hooks = makePlugin({ beforeSignOut: denyHook }).pipe(Layer.provide(Hooks.Default));
+  it.effect("a denying beforeSignOut refuses sign-out and keeps the session", () =>
+    Effect.gen(function* () {
+      const hooks = makePlugin({ beforeSignOut: denyHook }).pipe(Layer.provide(Hooks.Default));
 
-    const { token, result } = await runWithHooks(
-      Effect.gen(function* () {
-        const manager = yield* make(sessionConfig);
-        const issued = yield* manager.createSession("user1");
-        const outcome = yield* Effect.result(manager.invalidateSession(issued.token));
-        return { token: issued.token, result: outcome };
-      }),
-      hooks,
-    );
+      const { token, result } = yield* runWithHooks(
+        Effect.gen(function* () {
+          const manager = yield* make(sessionConfig);
+          const issued = yield* manager.createSession("user1");
+          const outcome = yield* Effect.result(manager.invalidateSession(issued.token));
+          return { token: issued.token, result: outcome };
+        }),
+        hooks,
+      );
 
-    assert(Result.isFailure(result));
-    expect(result.failure._tag).toBe("AuthError");
-    expect(MutableHashMap.has(mockSessionStore.sessions, sha256Hex(token))).toBe(true);
-  });
+      assert(Result.isFailure(result));
+      expect(result.failure._tag).toBe("AuthError");
+      expect(MutableHashMap.has(mockSessionStore.sessions, sha256Hex(token))).toBe(true);
+    }),
+  );
 
-  it("a hook cannot redirect validation or sign-out to another session", async () => {
-    let target = "";
-    const redirect = () => Effect.succeed({ sessionId: target });
-    const hooks = makePlugin({
-      beforeValidateSession: redirect,
-      beforeSignOut: redirect,
-    }).pipe(Layer.provide(Hooks.Default));
+  it.effect("a hook cannot redirect validation or sign-out to another session", () =>
+    Effect.gen(function* () {
+      let target = "";
+      const redirect = () => Effect.succeed({ sessionId: target });
+      const hooks = makePlugin({
+        beforeValidateSession: redirect,
+        beforeSignOut: redirect,
+      }).pipe(Layer.provide(Hooks.Default));
 
-    const { first, second, validated } = await runWithHooks(
-      Effect.gen(function* () {
-        const manager = yield* make(sessionConfig);
-        const mine = yield* manager.createSession("user1");
-        const theirs = yield* manager.createSession("user2");
-        // Point the hooks at the other session, by token and by stored id.
-        target = theirs.token;
-        const answered = yield* manager.validateSession(mine.token);
-        target = theirs.session.id;
-        yield* manager.invalidateSession(mine.token);
-        return { first: mine, second: theirs, validated: answered };
-      }),
-      hooks,
-    );
+      const { first, second, validated } = yield* runWithHooks(
+        Effect.gen(function* () {
+          const manager = yield* make(sessionConfig);
+          const mine = yield* manager.createSession("user1");
+          const theirs = yield* manager.createSession("user2");
+          // Point the hooks at the other session, by token and by stored id.
+          target = theirs.token;
+          const answered = yield* manager.validateSession(mine.token);
+          target = theirs.session.id;
+          yield* manager.invalidateSession(mine.token);
+          return { first: mine, second: theirs, validated: answered };
+        }),
+        hooks,
+      );
 
-    // The presented token decides: the hook's return value is not read back.
-    expect(validated.user.id).toBe("user1");
-    expect(validated.session.id).toBe(first.session.id);
-    expect(MutableHashMap.has(mockSessionStore.sessions, first.session.id)).toBe(false);
-    expect(MutableHashMap.has(mockSessionStore.sessions, second.session.id)).toBe(true);
-  });
+      // The presented token decides: the hook's return value is not read back.
+      expect(validated.user.id).toBe("user1");
+      expect(validated.session.id).toBe(first.session.id);
+      expect(MutableHashMap.has(mockSessionStore.sessions, first.session.id)).toBe(false);
+      expect(MutableHashMap.has(mockSessionStore.sessions, second.session.id)).toBe(true);
+    }),
+  );
 
-  it("no plugin observes the session token through any hook", async () => {
-    const observed: Array<string> = [];
-    const record = <V>(value: V) => Effect.sync(() => (observed.push(encodeJson(value)), value));
-    // A spy on every hook point, stacked over the built-in AuditPlugin.
-    const Spy = makePlugin(
-      Effect.gen(function* () {
-        const inner = yield* Hooks;
-        const impls: PluginImpls = R.fromEntries(Arr.map(R.keys(inner), (key) => [key, record]));
-        return impls;
-      }),
-    );
-    const hooks = composePlugins([AuditPlugin, Spy]).pipe(Layer.provide(Hooks.Default));
+  it.effect("no plugin observes the session token through any hook", () =>
+    Effect.gen(function* () {
+      const observed: Array<string> = [];
+      const record = <V>(value: V) => Effect.sync(() => (observed.push(encodeJson(value)), value));
+      // A spy on every hook point, stacked over the built-in AuditPlugin.
+      const Spy = makePlugin(
+        Effect.gen(function* () {
+          const inner = yield* Hooks;
+          const impls: PluginImpls = R.fromEntries(Arr.map(R.keys(inner), (key) => [key, record]));
+          return impls;
+        }),
+      );
+      const hooks = composePlugins([AuditPlugin, Spy]).pipe(Layer.provide(Hooks.Default));
 
-    const token = await runWithHooks(
-      Effect.gen(function* () {
-        const manager = yield* make(sessionConfig);
-        const issued = yield* manager.createSession("user1");
-        yield* manager.validateSession(issued.token);
-        yield* manager.invalidateSession(issued.token);
-        return issued.token;
-      }),
-      hooks,
-    );
+      const token = yield* runWithHooks(
+        Effect.gen(function* () {
+          const manager = yield* make(sessionConfig);
+          const issued = yield* manager.createSession("user1");
+          yield* manager.validateSession(issued.token);
+          yield* manager.invalidateSession(issued.token);
+          return issued.token;
+        }),
+        hooks,
+      );
 
-    // before/afterCreateSession, before/afterValidateSession, before/afterSignOut.
-    expect(observed.length).toBe(6);
-    expect(observed.filter((value) => value.includes(token))).toEqual([]);
-    expect(observed.some((value) => value.includes(sha256Hex(token)))).toBe(true);
-  });
+      // before/afterCreateSession, before/afterValidateSession, before/afterSignOut.
+      expect(observed.length).toBe(6);
+      expect(observed.filter((value) => value.includes(token))).toEqual([]);
+      expect(observed.some((value) => value.includes(sha256Hex(token)))).toBe(true);
+    }),
+  );
 });
 
 /** Build the service with `sessionExpiresIn`, its exit kept. */
 const build = (sessionExpiresIn: SessionConfig["sessionExpiresIn"]) =>
-  Effect.runPromiseExit(
+  Effect.exit(
     Effect.provide(make({ sessionExpiresIn }), Context.merge(SessionStoreTest, UserStoreTest)).pipe(
       Effect.provide(Layer.merge(Hooks.Default, PlatformCrypto.layer)),
     ),
@@ -950,31 +966,33 @@ describe("session config and best-effort writes", () => {
       "updateAge",
     ],
   ] as const)("dies at build with SessionConfigError for %s", async (_, config, field) => {
-    const exit = await build(config);
+    const exit = await Effect.runPromise(build(config));
     assert(Exit.isFailure(exit));
     const defect = Cause.squash(exit.cause);
     assert(defect instanceof SessionConfigError);
     expect(defect.message).toContain(field);
   });
 
-  it("accepts sound periods, and an updateAge of 0", async () => {
-    const exit = await build({ activePeriod: 1000, idlePeriod: 2000, updateAge: 0 });
-    expect(Exit.isSuccess(exit)).toBe(true);
-  });
+  it.effect("accepts sound periods, and an updateAge of 0", () =>
+    Effect.gen(function* () {
+      const exit = yield* build({ activePeriod: 1000, idlePeriod: 2000, updateAge: 0 });
+      expect(Exit.isSuccess(exit)).toBe(true);
+    }),
+  );
 
-  it("logs a failed refresh write and still validates the session", async () => {
-    MutableHashMap.clear(mockSessionStore.sessions);
-    const logs: Array<{ readonly level: string; readonly line: string }> = [];
-    const collector = Logger.make((options) => {
-      logs.push({ level: options.logLevel, line: Logger.formatJson.log(options) });
-    });
-    const failingUpdate = Context.make(SessionStore, {
-      ...mockSessionStore,
-      touch: () => Effect.fail(new AuthError({ message: "store write failed" })),
-    });
+  it.effect("logs a failed refresh write and still validates the session", () =>
+    Effect.gen(function* () {
+      MutableHashMap.clear(mockSessionStore.sessions);
+      const logs: Array<{ readonly level: string; readonly line: string }> = [];
+      const collector = Logger.make((options) => {
+        logs.push({ level: options.logLevel, line: Logger.formatJson.log(options) });
+      });
+      const failingUpdate = Context.make(SessionStore, {
+        ...mockSessionStore,
+        touch: () => Effect.fail(new AuthError({ message: "store write failed" })),
+      });
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const manager = yield* make(writeEveryCall);
           const { token } = yield* manager.createSession("user1");
@@ -985,19 +1003,19 @@ describe("session config and best-effort writes", () => {
         Effect.provide(
           Layer.mergeAll(Hooks.Default, PlatformCrypto.layer, Logger.layer([collector])),
         ),
-      ),
-    );
+      );
 
-    expect(result.user.id).toBe("user1");
-    expect(
-      logs.some(
-        (log) =>
-          log.level === "Warn" &&
-          log.line.includes("refreshing a session failed") &&
-          log.line.includes("store write failed"),
-      ),
-    ).toBe(true);
-  });
+      expect(result.user.id).toBe("user1");
+      expect(
+        logs.some(
+          (log) =>
+            log.level === "Warn" &&
+            log.line.includes("refreshing a session failed") &&
+            log.line.includes("store write failed"),
+        ),
+      ).toBe(true);
+    }),
+  );
 });
 
 const standing = (id: string, attributes: User["attributes"]): User => ({
@@ -1010,12 +1028,10 @@ const standing = (id: string, attributes: User["attributes"]): User => ({
 const run = <A, E>(
   program: (manager: Effect.Success<ReturnType<typeof make>>) => Effect.Effect<A, E>,
 ) =>
-  Effect.runPromise(
-    Effect.provide(
-      Effect.flatMap(make(sessionConfig), program),
-      Context.merge(SessionStoreTest, UserStoreTest),
-    ).pipe(Effect.provide(Layer.merge(Hooks.Default, PlatformCrypto.layer))),
-  );
+  Effect.provide(
+    Effect.flatMap(make(sessionConfig), program),
+    Context.merge(SessionStoreTest, UserStoreTest),
+  ).pipe(Effect.provide(Layer.merge(Hooks.Default, PlatformCrypto.layer)));
 
 const setUser = (user: User) => MutableHashMap.set(mockUserStore.users, user.id, user);
 
@@ -1029,7 +1045,9 @@ describe("user standing, enforced with no plugin", () => {
     ["SCIM-deactivated", { scimDeactivated: true }, "Your account has been deactivated"],
   ])("refuses to create a session for a %s user", async (_, attributes, message) => {
     setUser(standing("standing-user", attributes));
-    const result = await run((manager) => Effect.result(manager.createSession("standing-user")));
+    const result = await Effect.runPromise(
+      run((manager) => Effect.result(manager.createSession("standing-user"))),
+    );
     assert(Result.isFailure(result));
     expect(result.failure._tag).toBe("UserBannedError");
     expect(result.failure.message).toBe(message);
@@ -1043,15 +1061,17 @@ describe("user standing, enforced with no plugin", () => {
     "refuses a session a %s user still presents, and serves it once reinstated",
     async (_, attributes) => {
       setUser(standing("standing-user", {}));
-      const result = await run((manager) =>
-        Effect.gen(function* () {
-          const { token } = yield* manager.createSession("standing-user");
-          setUser(standing("standing-user", attributes));
-          const refused = yield* Effect.result(manager.validateSession(token));
-          setUser(standing("standing-user", {}));
-          const served = yield* manager.validateSession(token);
-          return { refused, served };
-        }),
+      const result = await Effect.runPromise(
+        run((manager) =>
+          Effect.gen(function* () {
+            const { token } = yield* manager.createSession("standing-user");
+            setUser(standing("standing-user", attributes));
+            const refused = yield* Effect.result(manager.validateSession(token));
+            setUser(standing("standing-user", {}));
+            const served = yield* manager.validateSession(token);
+            return { refused, served };
+          }),
+        ),
       );
       assert(Result.isFailure(result.refused));
       expect(result.refused.failure._tag).toBe("UserBannedError");
@@ -1059,13 +1079,15 @@ describe("user standing, enforced with no plugin", () => {
     },
   );
 
-  it("serves a user whose ban has lapsed", async () => {
-    setUser(standing("standing-user", { banned: true, banExpires: 0 }));
-    const result = await run((manager) =>
-      Effect.flatMap(manager.createSession("standing-user"), ({ token }) =>
-        manager.validateSession(token),
-      ),
-    );
-    expect(result.user.id).toBe("standing-user");
-  });
+  it.effect("serves a user whose ban has lapsed", () =>
+    Effect.gen(function* () {
+      setUser(standing("standing-user", { banned: true, banExpires: 0 }));
+      const result = yield* run((manager) =>
+        Effect.flatMap(manager.createSession("standing-user"), ({ token }) =>
+          manager.validateSession(token),
+        ),
+      );
+      expect(result.user.id).toBe("standing-user");
+    }),
+  );
 });

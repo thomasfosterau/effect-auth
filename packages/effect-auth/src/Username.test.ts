@@ -1,4 +1,5 @@
-import { assert, describe, it, expect, beforeEach } from "vite-plus/test";
+import { assert, describe, expect, beforeEach } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -174,216 +175,284 @@ describe("UsernameService", () => {
     seq = 0;
   });
 
-  it("signs up, normalizing and reserving the username", async () => {
-    const result = await run((svc) =>
-      svc.signUp({
-        username: "Alice_01",
-        email: "alice@example.com",
-        password: "password-123-strong",
-      }),
-    );
-    // Usernames carry no external proof-of-ownership: created verified.
-    expect(findIdentifier("username", "alice_01")).toEqual(
-      Option.some(expect.objectContaining({ userId: result.user.id, verified: true })),
-    );
-    expect(result.session).toBeDefined();
-  });
+  it.effect("signs up, normalizing and reserving the username", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.promise(() =>
+        run((svc) =>
+          svc.signUp({
+            username: "Alice_01",
+            email: "alice@example.com",
+            password: "password-123-strong",
+          }),
+        ),
+      );
+      // Usernames carry no external proof-of-ownership: created verified.
+      expect(findIdentifier("username", "alice_01")).toEqual(
+        Option.some(expect.objectContaining({ userId: result.user.id, verified: true })),
+      );
+      expect(result.session).toBeDefined();
+    }),
+  );
 
-  it("never stores a role, a ban or a SCIM key from the sign-up's attributes", async () => {
-    const result = await run((svc) =>
-      svc.signUp({
-        username: "mallory",
-        email: "mallory@example.com",
-        password: "password-123-strong",
-        attributes: { role: "admin", banned: false, scimExternalId: "idp-1", plan: "pro" },
-      }),
-    );
-    expect(result.user.attributes).toEqual({ plan: "pro" });
-    expect(
-      Option.getOrUndefined(MutableHashMap.get(usersById, result.user.id))?.attributes,
-    ).toEqual({ plan: "pro" });
-  });
+  it.effect("never stores a role, a ban or a SCIM key from the sign-up's attributes", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.promise(() =>
+        run((svc) =>
+          svc.signUp({
+            username: "mallory",
+            email: "mallory@example.com",
+            password: "password-123-strong",
+            attributes: { role: "admin", banned: false, scimExternalId: "idp-1", plan: "pro" },
+          }),
+        ),
+      );
+      expect(result.user.attributes).toEqual({ plan: "pro" });
+      expect(
+        Option.getOrUndefined(MutableHashMap.get(usersById, result.user.id))?.attributes,
+      ).toEqual({ plan: "pro" });
+    }),
+  );
 
-  it("rejects a duplicate username (case-insensitive)", async () => {
-    await run((svc) =>
-      svc.signUp({ username: "bob", email: "bob@example.com", password: "password-123-strong" }),
-    );
-    const err = await run((svc) =>
-      Effect.flip(
-        svc.signUp({ username: "BOB", email: "bob2@example.com", password: "password-123-strong" }),
-      ),
-    );
-    expect(err).toBeInstanceOf(UsernameError);
-  });
+  it.effect("rejects a duplicate username (case-insensitive)", () =>
+    Effect.gen(function* () {
+      yield* Effect.promise(() =>
+        run((svc) =>
+          svc.signUp({
+            username: "bob",
+            email: "bob@example.com",
+            password: "password-123-strong",
+          }),
+        ),
+      );
+      const err = yield* Effect.promise(() =>
+        run((svc) =>
+          Effect.flip(
+            svc.signUp({
+              username: "BOB",
+              email: "bob2@example.com",
+              password: "password-123-strong",
+            }),
+          ),
+        ),
+      );
+      expect(err).toBeInstanceOf(UsernameError);
+    }),
+  );
 
-  it("rejects an invalid username (charset / length)", async () => {
-    const bad = await run((svc) =>
-      Effect.flip(
-        svc.signUp({ username: "a b!", email: "x@example.com", password: "password-123-strong" }),
-      ),
-    );
-    expect(bad).toBeInstanceOf(UsernameError);
-    const short = await run((svc) =>
-      Effect.flip(
-        svc.signUp({ username: "ab", email: "y@example.com", password: "password-123-strong" }),
-      ),
-    );
-    expect(short).toBeInstanceOf(UsernameError);
-  });
+  it.effect("rejects an invalid username (charset / length)", () =>
+    Effect.gen(function* () {
+      const bad = yield* Effect.promise(() =>
+        run((svc) =>
+          Effect.flip(
+            svc.signUp({
+              username: "a b!",
+              email: "x@example.com",
+              password: "password-123-strong",
+            }),
+          ),
+        ),
+      );
+      expect(bad).toBeInstanceOf(UsernameError);
+      const short = yield* Effect.promise(() =>
+        run((svc) =>
+          Effect.flip(
+            svc.signUp({ username: "ab", email: "y@example.com", password: "password-123-strong" }),
+          ),
+        ),
+      );
+      expect(short).toBeInstanceOf(UsernameError);
+    }),
+  );
 
-  it("signs in with the correct password", async () => {
-    await run((svc) =>
-      svc.signUp({
-        username: "carol",
-        email: "carol@example.com",
-        password: "password-123-strong",
-      }),
-    );
-    const result = await run((svc) =>
-      svc.signIn({ username: "Carol", password: "password-123-strong" }),
-    );
-    expect(result.session).toBeDefined();
-    expect(result.identifier).toEqual({ type: "username", value: "carol" });
-    expect(Option.map(findIdentifier("username", "carol"), (found) => found.userId)).toEqual(
-      Option.some(result.user.id),
-    );
-  });
+  it.effect("signs in with the correct password", () =>
+    Effect.gen(function* () {
+      yield* Effect.promise(() =>
+        run((svc) =>
+          svc.signUp({
+            username: "carol",
+            email: "carol@example.com",
+            password: "password-123-strong",
+          }),
+        ),
+      );
+      const result = yield* Effect.promise(() =>
+        run((svc) => svc.signIn({ username: "Carol", password: "password-123-strong" })),
+      );
+      expect(result.session).toBeDefined();
+      expect(result.identifier).toEqual({ type: "username", value: "carol" });
+      expect(Option.map(findIdentifier("username", "carol"), (found) => found.userId)).toEqual(
+        Option.some(result.user.id),
+      );
+    }),
+  );
 
-  it("returns a uniform error for a wrong password or unknown username", async () => {
-    await run((svc) =>
-      svc.signUp({ username: "dave", email: "dave@example.com", password: "password-123-strong" }),
-    );
-    const wrong = await run((svc) =>
-      Effect.flip(svc.signIn({ username: "dave", password: "nope" })),
-    );
-    const unknown = await run((svc) =>
-      Effect.flip(svc.signIn({ username: "ghost", password: "password-123-strong" })),
-    );
-    expect(wrong._tag).toBe("InvalidCredentialsError");
-    expect(unknown._tag).toBe("InvalidCredentialsError");
-  });
+  it.effect("returns a uniform error for a wrong password or unknown username", () =>
+    Effect.gen(function* () {
+      yield* Effect.promise(() =>
+        run((svc) =>
+          svc.signUp({
+            username: "dave",
+            email: "dave@example.com",
+            password: "password-123-strong",
+          }),
+        ),
+      );
+      const wrong = yield* Effect.promise(() =>
+        run((svc) => Effect.flip(svc.signIn({ username: "dave", password: "nope" }))),
+      );
+      const unknown = yield* Effect.promise(() =>
+        run((svc) =>
+          Effect.flip(svc.signIn({ username: "ghost", password: "password-123-strong" })),
+        ),
+      );
+      expect(wrong._tag).toBe("InvalidCredentialsError");
+      expect(unknown._tag).toBe("InvalidCredentialsError");
+    }),
+  );
 
-  it("honours the second-factor gate", async () => {
-    await run((svc) =>
-      svc.signUp({ username: "erin", email: "erin@example.com", password: "password-123-strong" }),
-    );
-    const result = await run(
-      (svc) => svc.signIn({ username: "erin", password: "password-123-strong" }),
-      {
-        gate: gate(true),
-      },
-    );
-    expect(result.secondFactor).toBeDefined();
-    expect(result.session).toBeUndefined();
-  });
+  it.effect("honours the second-factor gate", () =>
+    Effect.gen(function* () {
+      yield* Effect.promise(() =>
+        run((svc) =>
+          svc.signUp({
+            username: "erin",
+            email: "erin@example.com",
+            password: "password-123-strong",
+          }),
+        ),
+      );
+      const result = yield* Effect.promise(() =>
+        run((svc) => svc.signIn({ username: "erin", password: "password-123-strong" }), {
+          gate: gate(true),
+        }),
+      );
+      expect(result.secondFactor).toBeDefined();
+      expect(result.session).toBeUndefined();
+    }),
+  );
 
-  it("blocks sign-in when email is unverified and requireEmailVerification is enabled", async () => {
-    await run((svc) =>
-      svc.signUp({
-        username: "hector",
-        email: "hector@example.com",
-        password: "password-123-strong",
-      }),
-    );
-    const err = await run(
-      (svc) => Effect.flip(svc.signIn({ username: "hector", password: "password-123-strong" })),
-      { config: { requireEmailVerification: true } },
-    );
-    expect(err._tag).toBe("EmailNotVerifiedError");
+  it.effect("blocks sign-in when email is unverified and requireEmailVerification is enabled", () =>
+    Effect.gen(function* () {
+      yield* Effect.promise(() =>
+        run((svc) =>
+          svc.signUp({
+            username: "hector",
+            email: "hector@example.com",
+            password: "password-123-strong",
+          }),
+        ),
+      );
+      const err = yield* Effect.promise(() =>
+        run(
+          (svc) => Effect.flip(svc.signIn({ username: "hector", password: "password-123-strong" })),
+          { config: { requireEmailVerification: true } },
+        ),
+      );
+      expect(err._tag).toBe("EmailNotVerifiedError");
 
-    // Once the email identifier is marked verified the same credentials succeed.
-    const stored = findIdentifier("email", "hector@example.com");
-    assert(Option.isSome(stored), "sign-up stored the email identifier");
-    const emailIdentifier = stored.value;
-    MutableHashMap.set(identifierRecords, emailIdentifier.id, {
-      ...emailIdentifier,
-      verified: true,
-      verifiedAt: DateTime.nowUnsafe(),
-    });
-    const result = await run(
-      (svc) => svc.signIn({ username: "hector", password: "password-123-strong" }),
-      { config: { requireEmailVerification: true } },
-    );
-    expect(result.session).toBeDefined();
-  });
+      // Once the email identifier is marked verified the same credentials succeed.
+      const stored = findIdentifier("email", "hector@example.com");
+      assert(Option.isSome(stored), "sign-up stored the email identifier");
+      const emailIdentifier = stored.value;
+      MutableHashMap.set(identifierRecords, emailIdentifier.id, {
+        ...emailIdentifier,
+        verified: true,
+        verifiedAt: yield* DateTime.now,
+      });
+      const result = yield* Effect.promise(() =>
+        run((svc) => svc.signIn({ username: "hector", password: "password-123-strong" }), {
+          config: { requireEmailVerification: true },
+        }),
+      );
+      expect(result.session).toBeDefined();
+    }),
+  );
 
-  it("calls passwordHasher.verify even for an unknown username (constant-work)", async () => {
-    let verifyCalls = 0;
-    const realHasher = Password.pbkdf2Hasher({ iterations: 1000 });
-    const spyHasher: typeof PasswordHasher.Service = {
-      algorithm: realHasher.algorithm,
-      hash: (password) => realHasher.hash(password),
-      verify: (password, hash) => {
-        verifyCalls++;
-        return realHasher.verify(password, hash);
-      },
-    };
+  it.effect("calls passwordHasher.verify even for an unknown username (constant-work)", () =>
+    Effect.gen(function* () {
+      let verifyCalls = 0;
+      const realHasher = Password.pbkdf2Hasher({ iterations: 1000 });
+      const spyHasher: typeof PasswordHasher.Service = {
+        algorithm: realHasher.algorithm,
+        hash: (password) => realHasher.hash(password),
+        verify: (password, hash) => {
+          verifyCalls++;
+          return realHasher.verify(password, hash);
+        },
+      };
 
-    const spyHasherLayer = Layer.succeed(PasswordHasher)(spyHasher);
+      const spyHasherLayer = Layer.succeed(PasswordHasher)(spyHasher);
 
-    const spyStoresLayer = Layer.mergeAll(
-      Layer.succeed(IdentifierStore)(identifierStore),
-      Layer.succeed(EmailPasswordStore)(emailPasswordStore),
-      Layer.succeed(SessionStore)(sessionStore),
-      Layer.succeed(UserStore)(userStore),
-      spyHasherLayer,
-      Hooks.Default,
-    );
+      const spyStoresLayer = Layer.mergeAll(
+        Layer.succeed(IdentifierStore)(identifierStore),
+        Layer.succeed(EmailPasswordStore)(emailPasswordStore),
+        Layer.succeed(SessionStore)(sessionStore),
+        Layer.succeed(UserStore)(userStore),
+        spyHasherLayer,
+        Hooks.Default,
+      );
 
-    const spySessionServiceLayer = SessionService.layer(sessionConfig).pipe(
-      Layer.provide(spyStoresLayer),
-    );
+      const spySessionServiceLayer = SessionService.layer(sessionConfig).pipe(
+        Layer.provide(spyStoresLayer),
+      );
 
-    const spyStage1 = Layer.mergeAll(spyStoresLayer, spySessionServiceLayer);
+      const spyStage1 = Layer.mergeAll(spyStoresLayer, spySessionServiceLayer);
 
-    const spyEmailPasswordServiceLayer = EmailPasswordService.layer({}).pipe(
-      Layer.provide(spyStage1),
-    );
+      const spyEmailPasswordServiceLayer = EmailPasswordService.layer({}).pipe(
+        Layer.provide(spyStage1),
+      );
 
-    const spyDeps = Layer.mergeAll(spyStage1, spyEmailPasswordServiceLayer);
+      const spyDeps = Layer.mergeAll(spyStage1, spyEmailPasswordServiceLayer);
 
-    const err = await Effect.runPromise(
-      Effect.gen(function* () {
+      const err = yield* Effect.gen(function* () {
         const svc = yield* UsernameService;
         return yield* Effect.flip(svc.signIn({ username: "ghost", password: "any-password" }));
       }).pipe(
         Effect.provide(
           Layer.mergeAll(UsernameService.layer().pipe(Layer.provide(spyDeps)), spyDeps),
         ),
-      ),
-    );
+      );
 
-    expect(err._tag).toBe("InvalidCredentialsError");
-    expect(verifyCalls).toBeGreaterThanOrEqual(1);
-  });
+      expect(err._tag).toBe("InvalidCredentialsError");
+      expect(verifyCalls).toBeGreaterThanOrEqual(1);
+    }),
+  );
 
-  it("updates a username with uniqueness enforced", async () => {
-    const a = await run((svc) =>
-      svc.signUp({
-        username: "frank",
-        email: "frank@example.com",
-        password: "password-123-strong",
-      }),
-    );
-    await run((svc) =>
-      svc.signUp({
-        username: "grace",
-        email: "grace@example.com",
-        password: "password-123-strong",
-      }),
-    );
+  it.effect("updates a username with uniqueness enforced", () =>
+    Effect.gen(function* () {
+      const a = yield* Effect.promise(() =>
+        run((svc) =>
+          svc.signUp({
+            username: "frank",
+            email: "frank@example.com",
+            password: "password-123-strong",
+          }),
+        ),
+      );
+      yield* Effect.promise(() =>
+        run((svc) =>
+          svc.signUp({
+            username: "grace",
+            email: "grace@example.com",
+            password: "password-123-strong",
+          }),
+        ),
+      );
 
-    // Taking another user's username fails.
-    const clash = await run((svc) => Effect.flip(svc.updateUsername(a.user.id, "grace")));
-    expect(clash).toBeInstanceOf(UsernameError);
+      // Taking another user's username fails.
+      const clash = yield* Effect.promise(() =>
+        run((svc) => Effect.flip(svc.updateUsername(a.user.id, "grace"))),
+      );
+      expect(clash).toBeInstanceOf(UsernameError);
 
-    // Changing to a free username succeeds and drops the old identifier.
-    await run((svc) => svc.updateUsername(a.user.id, "franklin"));
-    expect(Option.map(findIdentifier("username", "franklin"), (found) => found.userId)).toEqual(
-      Option.some(a.user.id),
-    );
-    expect(findIdentifier("username", "frank")).toEqual(Option.none());
-  });
+      // Changing to a free username succeeds and drops the old identifier.
+      yield* Effect.promise(() => run((svc) => svc.updateUsername(a.user.id, "franklin")));
+      expect(Option.map(findIdentifier("username", "franklin"), (found) => found.userId)).toEqual(
+        Option.some(a.user.id),
+      );
+      expect(findIdentifier("username", "frank")).toEqual(Option.none());
+    }),
+  );
 });
 
 const claimEmail = (userId: string, email: string): void => {
@@ -591,133 +660,173 @@ describe("UsernameService under anti-enumeration", () => {
     },
   );
 
-  it("a decorated EmailPasswordService that copies the result still claims no username for the stand-in", async () => {
-    const owner = seedOwner(VICTIM);
-    const fresh = await runAntiEnumeration(
-      (svc) =>
-        svc.signUp({ username: "fresh_one", email: "fresh@example.com", password: PASSWORD }),
-      { decorate: copying },
-    );
-    const taken = await runAntiEnumeration(
-      (svc) => svc.signUp({ username: "squat_me", email: VICTIM, password: PASSWORD }),
-      { decorate: copying },
-    );
-
-    expect(taken.user.id).not.toBe(owner.id);
-    expect(Option.map(findIdentifier("username", "fresh_one"), (found) => found.userId)).toEqual(
-      Option.some(fresh.user.id),
-    );
-    expect(findIdentifier("username", "squat_me")).toEqual(Option.none());
-  });
-
-  it("a stand-in whose address has no holder by the check claims no username", async () => {
-    // The owner's address is released between the stand-in answer and the
-    // username claim, so the store reports no holder: the stand-in's id is
-    // never stored, so the user store does not know it either.
-    const owner = seedOwner(VICTIM);
-    const releasing = (service: typeof EmailPasswordService.Service) => ({
-      ...service,
-      signUp: (input: Parameters<typeof service.signUp>[0]) =>
-        service.signUp(input).pipe(
-          Effect.tap(() =>
-            Effect.sync(() => {
-              const held = findIdentifier("email", VICTIM);
-              if (Option.isSome(held)) MutableHashMap.remove(identifierRecords, held.value.id);
-            }),
+  it.effect(
+    "a decorated EmailPasswordService that copies the result still claims no username for the stand-in",
+    () =>
+      Effect.gen(function* () {
+        const owner = seedOwner(VICTIM);
+        const fresh = yield* Effect.promise(() =>
+          runAntiEnumeration(
+            (svc) =>
+              svc.signUp({ username: "fresh_one", email: "fresh@example.com", password: PASSWORD }),
+            { decorate: copying },
           ),
+        );
+        const taken = yield* Effect.promise(() =>
+          runAntiEnumeration(
+            (svc) => svc.signUp({ username: "squat_me", email: VICTIM, password: PASSWORD }),
+            { decorate: copying },
+          ),
+        );
+
+        expect(taken.user.id).not.toBe(owner.id);
+        expect(
+          Option.map(findIdentifier("username", "fresh_one"), (found) => found.userId),
+        ).toEqual(Option.some(fresh.user.id));
+        expect(findIdentifier("username", "squat_me")).toEqual(Option.none());
+      }),
+  );
+
+  it.effect("a stand-in whose address has no holder by the check claims no username", () =>
+    Effect.gen(function* () {
+      // The owner's address is released between the stand-in answer and the
+      // username claim, so the store reports no holder: the stand-in's id is
+      // never stored, so the user store does not know it either.
+      const owner = seedOwner(VICTIM);
+      const releasing = (service: typeof EmailPasswordService.Service) => ({
+        ...service,
+        signUp: (input: Parameters<typeof service.signUp>[0]) =>
+          service.signUp(input).pipe(
+            Effect.tap(() =>
+              Effect.sync(() => {
+                const held = findIdentifier("email", VICTIM);
+                if (Option.isSome(held)) MutableHashMap.remove(identifierRecords, held.value.id);
+              }),
+            ),
+          ),
+      });
+      const taken = yield* Effect.promise(() =>
+        runAntiEnumeration(
+          (svc) => svc.signUp({ username: "squat_me", email: VICTIM, password: PASSWORD }),
+          { decorate: releasing },
         ),
-    });
-    const taken = await runAntiEnumeration(
-      (svc) => svc.signUp({ username: "squat_me", email: VICTIM, password: PASSWORD }),
-      { decorate: releasing },
-    );
+      );
 
-    expect(taken.user.id).not.toBe(owner.id);
-    expect(findIdentifier("email", VICTIM)).toEqual(Option.none());
-    expect(findIdentifier("username", "squat_me")).toEqual(Option.none());
-  });
+      expect(taken.user.id).not.toBe(owner.id);
+      expect(findIdentifier("email", VICTIM)).toEqual(Option.none());
+      expect(findIdentifier("username", "squat_me")).toEqual(Option.none());
+    }),
+  );
 
-  it("a fresh sign-up whose identifier store has not caught up still claims its username", async () => {
-    // A store whose email reads lag its writes (a cache of negative lookups)
-    // reports no holder for the address the sign-up has just claimed; the
-    // user store, which does know the new user, settles it.
-    const lagging: typeof IdentifierStore.Service = {
-      ...identifierStore,
-      getByValue: (type, value) =>
-        type === "email" ? Effect.succeedNone : identifierStore.getByValue(type, value),
-    };
-    const fresh = await runAntiEnumeration(
-      (svc) =>
-        svc.signUp({ username: "fresh_one", email: "fresh@example.com", password: PASSWORD }),
-      { identifiers: lagging },
-    );
+  it.effect(
+    "a fresh sign-up whose identifier store has not caught up still claims its username",
+    () =>
+      Effect.gen(function* () {
+        // A store whose email reads lag its writes (a cache of negative lookups)
+        // reports no holder for the address the sign-up has just claimed; the
+        // user store, which does know the new user, settles it.
+        const lagging: typeof IdentifierStore.Service = {
+          ...identifierStore,
+          getByValue: (type, value) =>
+            type === "email" ? Effect.succeedNone : identifierStore.getByValue(type, value),
+        };
+        const fresh = yield* Effect.promise(() =>
+          runAntiEnumeration(
+            (svc) =>
+              svc.signUp({ username: "fresh_one", email: "fresh@example.com", password: PASSWORD }),
+            { identifiers: lagging },
+          ),
+        );
 
-    expect(
-      Option.map(findIdentifier("email", "fresh@example.com"), (found) => found.userId),
-    ).toEqual(Option.some(fresh.user.id));
-    expect(Option.map(findIdentifier("username", "fresh_one"), (found) => found.userId)).toEqual(
-      Option.some(fresh.user.id),
-    );
-  });
+        expect(
+          Option.map(findIdentifier("email", "fresh@example.com"), (found) => found.userId),
+        ).toEqual(Option.some(fresh.user.id));
+        expect(
+          Option.map(findIdentifier("username", "fresh_one"), (found) => found.userId),
+        ).toEqual(Option.some(fresh.user.id));
+      }),
+  );
 
-  it("a username taken before sign-up fails the same way for a fresh or a taken address", async () => {
-    await runAntiEnumeration((svc) =>
-      svc.signUp({ username: "taken", email: "first@example.com", password: PASSWORD }),
-    );
-    seedOwner(VICTIM);
-    const fresh = await runAntiEnumeration((svc) =>
-      Effect.flip(
-        svc.signUp({ username: "Taken", email: "fresh@example.com", password: PASSWORD }),
-      ),
-    );
-    const taken = await runAntiEnumeration((svc) =>
-      Effect.flip(svc.signUp({ username: "Taken", email: VICTIM, password: PASSWORD })),
-    );
-    expect(fresh).toEqual(new UsernameError({ message: "Username is already taken" }));
-    expect(taken).toEqual(fresh);
-  });
+  it.effect(
+    "a username taken before sign-up fails the same way for a fresh or a taken address",
+    () =>
+      Effect.gen(function* () {
+        yield* Effect.promise(() =>
+          runAntiEnumeration((svc) =>
+            svc.signUp({ username: "taken", email: "first@example.com", password: PASSWORD }),
+          ),
+        );
+        seedOwner(VICTIM);
+        const fresh = yield* Effect.promise(() =>
+          runAntiEnumeration((svc) =>
+            Effect.flip(
+              svc.signUp({ username: "Taken", email: "fresh@example.com", password: PASSWORD }),
+            ),
+          ),
+        );
+        const taken = yield* Effect.promise(() =>
+          runAntiEnumeration((svc) =>
+            Effect.flip(svc.signUp({ username: "Taken", email: VICTIM, password: PASSWORD })),
+          ),
+        );
+        expect(fresh).toEqual(new UsernameError({ message: "Username is already taken" }));
+        expect(taken).toEqual(fresh);
+      }),
+  );
 
-  it("a username taken during sign-up fails the same way for a fresh or a taken address", async () => {
-    // The hasher stands in for a concurrent sign-up: hashing runs after the
-    // username check on both paths, and it hands the username to someone else.
-    const rival = seedOwner("rival@example.com");
-    const racingHasher: typeof PasswordHasher.Service = {
-      ...hasher,
-      hash: (password) =>
-        Effect.sync(() => {
-          if (Option.isNone(findIdentifier("username", "contested"))) {
-            const identifier = makeIdentifier({
-              userId: rival.id,
-              type: "username",
-              value: "contested",
-              verified: true,
-              now: DateTime.nowUnsafe(),
-            });
-            MutableHashMap.set(identifierRecords, identifier.id, identifier);
-          }
-        }).pipe(Effect.andThen(hasher.hash(password))),
-    };
-    seedOwner(VICTIM);
-    const fresh = await runAntiEnumeration(
-      (svc) =>
-        Effect.flip(
-          svc.signUp({ username: "contested", email: "fresh@example.com", password: PASSWORD }),
-        ),
-      { hasher: racingHasher },
-    );
-    const contested = findIdentifier("username", "contested");
-    assert(Option.isSome(contested), "the racing sign-up claimed the username");
-    MutableHashMap.remove(identifierRecords, contested.value.id);
+  it.effect(
+    "a username taken during sign-up fails the same way for a fresh or a taken address",
+    () =>
+      Effect.gen(function* () {
+        // The hasher stands in for a concurrent sign-up: hashing runs after the
+        // username check on both paths, and it hands the username to someone else.
+        const rival = seedOwner("rival@example.com");
+        const racingHasher: typeof PasswordHasher.Service = {
+          ...hasher,
+          hash: (password) =>
+            Effect.sync(() => {
+              if (Option.isNone(findIdentifier("username", "contested"))) {
+                const identifier = makeIdentifier({
+                  userId: rival.id,
+                  type: "username",
+                  value: "contested",
+                  verified: true,
+                  now: DateTime.nowUnsafe(),
+                });
+                MutableHashMap.set(identifierRecords, identifier.id, identifier);
+              }
+            }).pipe(Effect.andThen(hasher.hash(password))),
+        };
+        seedOwner(VICTIM);
+        const fresh = yield* Effect.promise(() =>
+          runAntiEnumeration(
+            (svc) =>
+              Effect.flip(
+                svc.signUp({
+                  username: "contested",
+                  email: "fresh@example.com",
+                  password: PASSWORD,
+                }),
+              ),
+            { hasher: racingHasher },
+          ),
+        );
+        const contested = findIdentifier("username", "contested");
+        assert(Option.isSome(contested), "the racing sign-up claimed the username");
+        MutableHashMap.remove(identifierRecords, contested.value.id);
 
-    const taken = await runAntiEnumeration(
-      (svc) =>
-        Effect.flip(svc.signUp({ username: "contested", email: VICTIM, password: PASSWORD })),
-      { hasher: racingHasher },
-    );
-    expect(fresh).toEqual(new UsernameError({ message: "Username is already taken" }));
-    expect(taken).toEqual(fresh);
-    expect(Option.map(findIdentifier("username", "contested"), (found) => found.userId)).toEqual(
-      Option.some(rival.id),
-    );
-  });
+        const taken = yield* Effect.promise(() =>
+          runAntiEnumeration(
+            (svc) =>
+              Effect.flip(svc.signUp({ username: "contested", email: VICTIM, password: PASSWORD })),
+            { hasher: racingHasher },
+          ),
+        );
+        expect(fresh).toEqual(new UsernameError({ message: "Username is already taken" }));
+        expect(taken).toEqual(fresh);
+        expect(
+          Option.map(findIdentifier("username", "contested"), (found) => found.userId),
+        ).toEqual(Option.some(rival.id));
+      }),
+  );
 });

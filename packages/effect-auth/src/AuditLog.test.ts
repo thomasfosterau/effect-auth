@@ -1,14 +1,15 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Duration from "effect/Duration";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as TestClock from "effect/testing/TestClock";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { Digest } from "effect/crypto";
 import { Jwk } from "effect/jose";
-import { TestClock } from "effect/testing";
 import {
   AuditCheckpointSigner,
   type AuditCheckpoint,
@@ -23,6 +24,7 @@ import * as PlatformCrypto from "./PlatformCrypto.ts";
 import { RootSecret, type RootSecretError } from "./RootSecret.ts";
 import * as Signer from "./Signer.ts";
 import { memoryAuditStore } from "./testing/MemoryStores.ts";
+import { atTestEpoch } from "./testing/TestEpoch.ts";
 
 const secret = "an audit test root secret, 32 bytes or more";
 const rotated = "the rotated audit test root secret, also long";
@@ -52,21 +54,19 @@ interface SignerKeyPair {
   readonly privateKey: Jwk.PrivateKey;
 }
 
-const keyPair = (id: string, retiredAt?: DateTime.Utc): Promise<SignerKeyPair> =>
-  Effect.runPromise(
-    Effect.gen(function* () {
-      const pair = yield* Jwk.generateKeyPair({ algorithm: "ES256", kid: id });
-      return {
-        key: {
-          id,
-          algorithm: "ES256" as const,
-          publicKey: pair.publicKey,
-          ...(retiredAt !== undefined && { retiredAt }),
-        },
-        privateKey: yield* Jwk.importPrivate(pair.privateKey, "ES256"),
-      };
-    }).pipe(Effect.provide(PlatformCrypto.layer)),
-  );
+const keyPair = (id: string, retiredAt?: DateTime.Utc) =>
+  Effect.gen(function* () {
+    const pair = yield* Jwk.generateKeyPair({ algorithm: "ES256", kid: id });
+    return {
+      key: {
+        id,
+        algorithm: "ES256" as const,
+        publicKey: pair.publicKey,
+        ...(retiredAt !== undefined && { retiredAt }),
+      },
+      privateKey: yield* Jwk.importPrivate(pair.privateKey, "ES256"),
+    };
+  }).pipe(Effect.provide(PlatformCrypto.layer));
 
 const logLayer = (
   state: Tables,
@@ -85,7 +85,7 @@ const run = <A, E>(
   effect: Effect.Effect<A, E, AuditLog>,
   options?: AuditLogOptions,
   signer?: SignerLayer,
-) => Effect.runPromise(effect.pipe(Effect.provide(logLayer(state, options, signer))));
+) => effect.pipe(Effect.provide(logLayer(state, options, signer)));
 
 const write = (count: number) =>
   AuditLog.use((log) =>
@@ -106,7 +106,7 @@ const nth = (records: ReadonlyArray<AuditRecord>, sequence: number): AuditRecord
   Arr.getUnsafe(records, sequence - 1);
 
 const digestOf = (record: Omit<AuditRecord, "digest">) =>
-  Effect.runPromise(recordDigest(record).pipe(Effect.provide(Digest.layerWebCrypto)));
+  recordDigest(record).pipe(Effect.provide(Digest.layerWebCrypto));
 
 const verified = AuditLog.use((log) => log.verify());
 
@@ -120,40 +120,44 @@ const rewrite = (records: Array<AuditRecord>, from: number) =>
       fields: sequence === from ? { ...record.fields, userId: "mallory" } : record.fields,
       previousDigest: sequence === 1 ? record.previousDigest : nth(records, sequence - 1).digest,
     };
-    records[sequence - 1] = { ...changed, digest: await digestOf(changed) };
+    records[sequence - 1] = { ...changed, digest: await Effect.runPromise(digestOf(changed)) };
   });
 
 describe("AuditLog", () => {
-  it("chains each record to the one before and verifies intact", async () => {
-    const state = tables();
-    const result = await run(state, Effect.andThen(write(5), verified), { checkpointEvery: 2 });
+  it.effect("chains each record to the one before and verifies intact", () =>
+    Effect.gen(function* () {
+      const state = tables();
+      const result = yield* run(state, Effect.andThen(write(5), verified), { checkpointEvery: 2 });
 
-    expect(result).toEqual({ _tag: "Intact", records: 5, lastSequence: 5, anchoredThrough: 4 });
-    expect(state.records.map((r) => r.sequence)).toEqual([1, 2, 3, 4, 5]);
-    expect(nth(state.records, 1).previousDigest).toBe("0".repeat(64));
-    expect(nth(state.records, 4).previousDigest).toBe(nth(state.records, 3).digest);
-    expect(state.checkpoints.map((c) => c.sequence)).toEqual([2, 4]);
-  });
+      expect(result).toEqual({ _tag: "Intact", records: 5, lastSequence: 5, anchoredThrough: 4 });
+      expect(state.records.map((r) => r.sequence)).toEqual([1, 2, 3, 4, 5]);
+      expect(nth(state.records, 1).previousDigest).toBe("0".repeat(64));
+      expect(nth(state.records, 4).previousDigest).toBe(nth(state.records, 3).digest);
+      expect(state.checkpoints.map((c) => c.sequence)).toEqual([2, 4]);
+    }),
+  );
 
-  it("anchors the head on demand, once", async () => {
-    const state = tables();
-    const [first, second] = await run(
-      state,
-      Effect.gen(function* () {
-        yield* write(3);
-        const log = yield* AuditLog;
-        return [yield* log.checkpoint, yield* log.checkpoint] as const;
-      }),
-      { checkpointEvery: 0 },
-    );
-    expect(Option.map(first, (c) => c.sequence)).toEqual(Option.some(3));
-    expect(second).toEqual(Option.none());
-  });
+  it.effect("anchors the head on demand, once", () =>
+    Effect.gen(function* () {
+      const state = tables();
+      const [first, second] = yield* run(
+        state,
+        Effect.gen(function* () {
+          yield* write(3);
+          const log = yield* AuditLog;
+          return [yield* log.checkpoint, yield* log.checkpoint] as const;
+        }),
+        { checkpointEvery: 0 },
+      );
+      expect(Option.map(first, (c) => c.sequence)).toEqual(Option.some(3));
+      expect(second).toEqual(Option.none());
+    }),
+  );
 
-  it("anchors new records on the interval, and only new ones", async () => {
-    const state = tables();
-    await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("anchors new records on the interval, and only new ones", () =>
+    Effect.gen(function* () {
+      const state = tables();
+      yield* Effect.gen(function* () {
         // The checkpoint signs through Web Crypto, whose promises the test clock does not drive.
         const tick = Effect.andThen(
           TestClock.adjust(Duration.minutes(1)),
@@ -173,176 +177,220 @@ describe("AuditLog", () => {
           ),
         ),
         Effect.scoped,
-      ),
-    );
-    expect(state.checkpoints.map((c) => c.sequence)).toEqual([2, 3]);
-  });
+      );
+      expect(state.checkpoints.map((c) => c.sequence)).toEqual([2, 3]);
+    }),
+  );
 
-  it("reports an edited record", async () => {
-    const state = tables();
-    await run(state, write(4));
-    state.records[1] = { ...nth(state.records, 2), fields: { userId: "mallory" } };
+  it.effect("reports an edited record", () =>
+    Effect.gen(function* () {
+      const state = tables();
+      yield* run(state, write(4));
+      state.records[1] = { ...nth(state.records, 2), fields: { userId: "mallory" } };
 
-    expect(await run(state, verified)).toEqual({ _tag: "Broken", sequence: 2, reason: "digest" });
-  });
+      expect(yield* run(state, verified)).toEqual({
+        _tag: "Broken",
+        sequence: 2,
+        reason: "digest",
+      });
+    }),
+  );
 
-  it("reports a deleted record", async () => {
-    const state = tables();
-    await run(state, write(4));
-    state.records.splice(2, 1);
+  it.effect("reports a deleted record", () =>
+    Effect.gen(function* () {
+      const state = tables();
+      yield* run(state, write(4));
+      state.records.splice(2, 1);
 
-    expect(await run(state, verified)).toEqual({ _tag: "Broken", sequence: 3, reason: "gap" });
-  });
+      expect(yield* run(state, verified)).toEqual({
+        _tag: "Broken",
+        sequence: 3,
+        reason: "gap",
+      });
+    }),
+  );
 
-  it("reports a record whose link was rewritten", async () => {
-    const state = tables();
-    await run(state, write(3));
-    const record = { ...nth(state.records, 3), previousDigest: "f".repeat(64) };
-    state.records[2] = {
-      ...record,
-      digest: await digestOf(record),
-    };
+  it.effect("reports a record whose link was rewritten", () =>
+    Effect.gen(function* () {
+      const state = tables();
+      yield* run(state, write(3));
+      const record = { ...nth(state.records, 3), previousDigest: "f".repeat(64) };
+      state.records[2] = {
+        ...record,
+        digest: yield* digestOf(record),
+      };
 
-    expect(await run(state, verified)).toEqual({ _tag: "Broken", sequence: 3, reason: "link" });
-  });
+      expect(yield* run(state, verified)).toEqual({
+        _tag: "Broken",
+        sequence: 3,
+        reason: "link",
+      });
+    }),
+  );
 
-  it("detects a chain rewritten behind a checkpoint, which hashes alone cannot", async () => {
-    const state = tables();
-    await run(state, write(6), { checkpointEvery: 3 });
-    await rewrite(state.records, 2);
+  it.effect("detects a chain rewritten behind a checkpoint, which hashes alone cannot", () =>
+    Effect.gen(function* () {
+      const state = tables();
+      yield* run(state, write(6), { checkpointEvery: 3 });
+      yield* Effect.promise(() => rewrite(state.records, 2));
 
-    expect(await run(state, verified)).toEqual({
-      _tag: "Broken",
-      sequence: 3,
-      reason: "checkpoint-mismatch",
-    });
-  });
+      expect(yield* run(state, verified)).toEqual({
+        _tag: "Broken",
+        sequence: 3,
+        reason: "checkpoint-mismatch",
+      });
+    }),
+  );
 
-  it("detects a tail deleted past a checkpoint", async () => {
-    const state = tables();
-    await run(state, write(6), { checkpointEvery: 3 });
-    state.records.splice(4);
+  it.effect("detects a tail deleted past a checkpoint", () =>
+    Effect.gen(function* () {
+      const state = tables();
+      yield* run(state, write(6), { checkpointEvery: 3 });
+      state.records.splice(4);
 
-    expect(await run(state, verified)).toEqual({
-      _tag: "Broken",
-      sequence: 6,
-      reason: "truncated",
-    });
-  });
+      expect(yield* run(state, verified)).toEqual({
+        _tag: "Broken",
+        sequence: 6,
+        reason: "truncated",
+      });
+    }),
+  );
 
-  it("refuses a checkpoint that does not verify, or one under an unknown key", async () => {
-    const forged = tables();
-    await run(forged, write(2), { checkpointEvery: 2 });
-    forged.checkpoints[0] = { ...Arr.getUnsafe(forged.checkpoints, 0), signedAt: 0 };
-    expect(await run(forged, verified)).toEqual({
-      _tag: "Broken",
-      sequence: 2,
-      reason: "checkpoint-signature",
-    });
+  it.effect("refuses a checkpoint that does not verify, or one under an unknown key", () =>
+    Effect.gen(function* () {
+      yield* atTestEpoch;
+      const forged = tables();
+      yield* run(forged, write(2), { checkpointEvery: 2 });
+      forged.checkpoints[0] = { ...Arr.getUnsafe(forged.checkpoints, 0), signedAt: 0 };
+      expect(yield* run(forged, verified)).toEqual({
+        _tag: "Broken",
+        sequence: 2,
+        reason: "checkpoint-signature",
+      });
 
-    const foreign = tables();
-    await run(
-      foreign,
-      write(2),
-      { checkpointEvery: 2 },
-      rootSecretSigner(RootSecret.layer(rotated)),
-    );
-    expect(await run(foreign, verified)).toEqual({
-      _tag: "Broken",
-      sequence: 2,
-      reason: "checkpoint-signature",
-    });
-  });
+      const foreign = tables();
+      yield* run(
+        foreign,
+        write(2),
+        { checkpointEvery: 2 },
+        rootSecretSigner(RootSecret.layer(rotated)),
+      );
+      expect(yield* run(foreign, verified)).toEqual({
+        _tag: "Broken",
+        sequence: 2,
+        reason: "checkpoint-signature",
+      });
+    }),
+  );
 
-  it("still verifies checkpoints signed under a previous root secret", async () => {
-    const state = tables();
-    await run(state, write(2), { checkpointEvery: 2 });
-    const result = await run(
-      state,
-      verified,
-      {},
-      rootSecretSigner(RootSecret.layer(rotated, { previous: [secret] })),
-    );
-    expect(result).toEqual({ _tag: "Intact", records: 2, lastSequence: 2, anchoredThrough: 2 });
-  });
+  it.effect("still verifies checkpoints signed under a previous root secret", () =>
+    Effect.gen(function* () {
+      const state = tables();
+      yield* run(state, write(2), { checkpointEvery: 2 });
+      const result = yield* run(
+        state,
+        verified,
+        {},
+        rootSecretSigner(RootSecret.layer(rotated, { previous: [secret] })),
+      );
+      expect(result).toEqual({ _tag: "Intact", records: 2, lastSequence: 2, anchoredThrough: 2 });
+    }),
+  );
 
-  it("anchors with a public key, verifiable after rotation while the key is listed", async () => {
-    const state = tables();
-    const first = await keyPair("audit-1");
-    await run(state, write(2), { checkpointEvery: 2 }, publicKeySigner([first]));
-    expect(Arr.getUnsafe(state.checkpoints, 0).keyId).toBe("audit-1");
+  it.effect("anchors with a public key, verifiable after rotation while the key is listed", () =>
+    Effect.gen(function* () {
+      const state = tables();
+      const first = yield* keyPair("audit-1");
+      yield* run(state, write(2), { checkpointEvery: 2 }, publicKeySigner([first]));
+      expect(Arr.getUnsafe(state.checkpoints, 0).keyId).toBe("audit-1");
 
-    const second = await keyPair("audit-2");
-    const rotatedSigner = publicKeySigner([
-      second,
-      { ...first, key: { ...first.key, retiredAt: DateTime.makeUnsafe(1) } },
-    ]);
-    await run(state, write(2), { checkpointEvery: 2 }, rotatedSigner);
-    expect(Arr.map(state.checkpoints, (c) => c.keyId)).toEqual(["audit-1", "audit-2"]);
-    expect(await run(state, verified, {}, rotatedSigner)).toMatchObject({
-      _tag: "Intact",
-      records: 4,
-    });
+      const second = yield* keyPair("audit-2");
+      const rotatedSigner = publicKeySigner([
+        second,
+        { ...first, key: { ...first.key, retiredAt: DateTime.makeUnsafe(1) } },
+      ]);
+      yield* run(state, write(2), { checkpointEvery: 2 }, rotatedSigner);
+      expect(Arr.map(state.checkpoints, (c) => c.keyId)).toEqual(["audit-1", "audit-2"]);
+      expect(yield* run(state, verified, {}, rotatedSigner)).toMatchObject({
+        _tag: "Intact",
+        records: 4,
+      });
 
-    // The first key dropped: its checkpoint no longer verifies.
-    expect(await run(state, verified, {}, publicKeySigner([second]))).toEqual({
-      _tag: "Broken",
-      sequence: 2,
-      reason: "checkpoint-signature",
-    });
-  });
+      // The first key dropped: its checkpoint no longer verifies.
+      expect(yield* run(state, verified, {}, publicKeySigner([second]))).toEqual({
+        _tag: "Broken",
+        sequence: 2,
+        reason: "checkpoint-signature",
+      });
+    }),
+  );
 
-  it("refuses a public-key checkpoint whose contents were changed", async () => {
-    const state = tables();
-    const signer = publicKeySigner([await keyPair("audit-1")]);
-    await run(state, write(2), { checkpointEvery: 2 }, signer);
-    state.checkpoints[0] = { ...Arr.getUnsafe(state.checkpoints, 0), signedAt: 0 };
-    expect(await run(state, verified, {}, signer)).toEqual({
-      _tag: "Broken",
-      sequence: 2,
-      reason: "checkpoint-signature",
-    });
-  });
+  it.effect("refuses a public-key checkpoint whose contents were changed", () =>
+    Effect.gen(function* () {
+      yield* atTestEpoch;
+      const state = tables();
+      const signer = publicKeySigner([yield* keyPair("audit-1")]);
+      yield* run(state, write(2), { checkpointEvery: 2 }, signer);
+      state.checkpoints[0] = { ...Arr.getUnsafe(state.checkpoints, 0), signedAt: 0 };
+      expect(yield* run(state, verified, {}, signer)).toEqual({
+        _tag: "Broken",
+        sequence: 2,
+        reason: "checkpoint-signature",
+      });
+    }),
+  );
 
-  it("verifies a range, linking its first record to the one before", async () => {
-    const state = tables();
-    await run(state, write(5));
-    const log = AuditLog.use((l) => l.verify({ from: 3, to: 4, pageSize: 1 }));
-    expect(await run(state, log)).toEqual({
-      _tag: "Intact",
-      records: 2,
-      lastSequence: 4,
-      anchoredThrough: 0,
-    });
-    state.records[1] = { ...nth(state.records, 2), digest: "0".repeat(64) };
-    expect(await run(state, log)).toEqual({ _tag: "Broken", sequence: 3, reason: "link" });
-  });
+  it.effect("verifies a range, linking its first record to the one before", () =>
+    Effect.gen(function* () {
+      const state = tables();
+      yield* run(state, write(5));
+      const log = AuditLog.use((l) => l.verify({ from: 3, to: 4, pageSize: 1 }));
+      expect(yield* run(state, log)).toEqual({
+        _tag: "Intact",
+        records: 2,
+        lastSequence: 4,
+        anchoredThrough: 0,
+      });
+      state.records[1] = { ...nth(state.records, 2), digest: "0".repeat(64) };
+      expect(yield* run(state, log)).toEqual({
+        _tag: "Broken",
+        sequence: 3,
+        reason: "link",
+      });
+    }),
+  );
 
-  it("keeps one linear chain when two processes append to one store", async () => {
-    const state = tables();
-    const store = memoryAuditStore(state.records, state.checkpoints);
-    const process = () => logLayer(state, {}, undefined, store);
-    await Effect.runPromise(
-      Effect.all(
+  // Live: contending appends retry on a real backoff.
+  it.live("keeps one linear chain when two processes append to one store", () =>
+    Effect.gen(function* () {
+      const state = tables();
+      const store = memoryAuditStore(state.records, state.checkpoints);
+      const process = () => logLayer(state, {}, undefined, store);
+      yield* Effect.all(
         [write(20).pipe(Effect.provide(process())), write(20).pipe(Effect.provide(process()))],
         { concurrency: 2 },
-      ),
-    );
-    expect(state.records.map((r) => r.sequence)).toEqual(
-      Array.from({ length: 40 }, (_, i) => i + 1),
-    );
-    expect(await run(state, verified)).toMatchObject({ _tag: "Intact", records: 40 });
-  });
+      );
+      expect(state.records.map((r) => r.sequence)).toEqual(
+        Array.from({ length: 40 }, (_, i) => i + 1),
+      );
+      expect(yield* run(state, verified)).toMatchObject({
+        _tag: "Intact",
+        records: 40,
+      });
+    }),
+  );
 
-  it("fails an append when the store fails", async () => {
-    const state = tables();
-    const failing: typeof AuditStore.Service = {
-      ...memoryAuditStore(state.records, state.checkpoints),
-      append: () => Effect.fail(new Errors.AuthError({ message: "read-only replica" })),
-    };
-    const exit = await Effect.runPromiseExit(
-      write(1).pipe(Effect.provide(logLayer(state, {}, undefined, failing))),
-    );
-    expect(Exit.isFailure(exit)).toBe(true);
-  });
+  it.effect("fails an append when the store fails", () =>
+    Effect.gen(function* () {
+      const state = tables();
+      const failing: typeof AuditStore.Service = {
+        ...memoryAuditStore(state.records, state.checkpoints),
+        append: () => Effect.fail(new Errors.AuthError({ message: "read-only replica" })),
+      };
+      const exit = yield* Effect.exit(
+        write(1).pipe(Effect.provide(logLayer(state, {}, undefined, failing))),
+      );
+      expect(Exit.isFailure(exit)).toBe(true);
+    }),
+  );
 });

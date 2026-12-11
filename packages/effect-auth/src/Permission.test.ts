@@ -1,9 +1,27 @@
-import { describe, it, expect } from "vite-plus/test";
+import { describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import * as Option from "effect/Option";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import { failureOf, successOf } from "./testing/ResultAssertions.ts";
 import { parsePermission, formatPermission, permissionMatches } from "./Permission.ts";
 import * as Permission from "./Permission.ts";
 
+// A resource or action as written: no colon and no surrounding whitespace.
+const Segment = Schema.String.check(Schema.isPattern(/^[\w*.-]+$/));
+
 describe("Permission", () => {
+  it.prop("parses what it formats", { resource: Segment, action: Segment }, (permission) => {
+    expect(parsePermission(formatPermission(permission)).pipe(successOf)).toEqual(permission);
+  });
+
+  it.prop("never throws, whatever the input", [Schema.String], ([input]) => {
+    const parsed = Result.getSuccess(parsePermission(input));
+    expect(Option.exists(parsed, ({ resource, action }) => resource === "" || action === "")).toBe(
+      false,
+    );
+  });
+
   describe("parsePermission / formatPermission", () => {
     it("parses resource:action", () => {
       expect(parsePermission("posts:read").pipe(successOf)).toEqual({

@@ -1,5 +1,6 @@
 import { memoryUserUpdates } from "./testing/MemoryStores.ts";
-import { assert, describe, it, expect } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -452,205 +453,254 @@ const makeFixture = async (
 const ADA = { userName: "ada@acme.test", displayName: "Ada Lovelace", externalId: "okta-1" };
 
 describe("ScimService — connections", () => {
-  it("mints a token once, resolves it, and stops resolving it after a revoke", async () => {
-    const fx = await makeFixture();
+  it.effect("mints a token once, resolves it, and stops resolving it after a revoke", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() => makeFixture());
 
-    // The raw token is never persisted — only its digest.
-    const stored = Arr.fromIterable(MutableHashMap.values(fx.connectionRecords));
-    expect(stored.some((c) => c.tokenHash === fx.a.token)).toBe(false);
-    expect(fx.a.token.length).toBeGreaterThan(20);
+      // The raw token is never persisted — only its digest.
+      const stored = Arr.fromIterable(MutableHashMap.values(fx.connectionRecords));
+      expect(stored.some((c) => c.tokenHash === fx.a.token)).toBe(false);
+      expect(fx.a.token.length).toBeGreaterThan(20);
 
-    const resolved = await fx.run(fx.service.authenticate(fx.a.token));
-    expect(resolved.id).toBe(fx.a.connection.id);
-    expect(resolved.organizationId).toBe(ORG_A);
+      const resolved = yield* Effect.promise(() => fx.run(fx.service.authenticate(fx.a.token)));
+      expect(resolved.id).toBe(fx.a.connection.id);
+      expect(resolved.organizationId).toBe(ORG_A);
 
-    // Using a connection stamps it, so an operator can spot a dead integration.
-    expect(
-      Option.getOrUndefined(MutableHashMap.get(fx.connectionRecords, fx.a.connection.id))
-        ?.lastUsedAt,
-    ).toSatisfy(DateTime.isDateTime);
+      // Using a connection stamps it, so an operator can spot a dead integration.
+      expect(
+        Option.getOrUndefined(MutableHashMap.get(fx.connectionRecords, fx.a.connection.id))
+          ?.lastUsedAt,
+      ).toSatisfy(DateTime.isDateTime);
 
-    await fx.run(fx.service.revokeConnection(fx.a.connection.id));
-    const err = await fx.run(Effect.flip(fx.service.authenticate(fx.a.token)));
-    assert.instanceOf(err, ScimError);
-    expect(err.status).toBe(401);
-  });
+      yield* Effect.promise(() => fx.run(fx.service.revokeConnection(fx.a.connection.id)));
+      const err = yield* Effect.promise(() =>
+        fx.run(Effect.flip(fx.service.authenticate(fx.a.token))),
+      );
+      assert.instanceOf(err, ScimError);
+      expect(err.status).toBe(401);
+    }),
+  );
 
-  it("stops resolving a connection whose organization was deleted", async () => {
-    const fx = await makeFixture();
-    MutableHashMap.remove(fx.organizations, ORG_A);
-    const err = await fx.run(Effect.flip(fx.service.authenticate(fx.a.token)));
-    assert.instanceOf(err, ScimError);
-    expect(err.status).toBe(401);
-  });
+  it.effect("stops resolving a connection whose organization was deleted", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() => makeFixture());
+      MutableHashMap.remove(fx.organizations, ORG_A);
+      const err = yield* Effect.promise(() =>
+        fx.run(Effect.flip(fx.service.authenticate(fx.a.token))),
+      );
+      assert.instanceOf(err, ScimError);
+      expect(err.status).toBe(401);
+    }),
+  );
 
-  it("answers 401 the same way for an empty and an unknown token", async () => {
-    const fx = await makeFixture();
-    const empty = await fx.run(Effect.flip(fx.service.authenticate("")));
-    const unknown = await fx.run(Effect.flip(fx.service.authenticate("not-a-token")));
-    assert.instanceOf(empty, ScimError);
-    expect(empty.status).toBe(401);
-    assert.instanceOf(unknown, ScimError);
-    expect(unknown.status).toBe(401);
-    expect(empty.message).toBe(unknown.message);
-  });
+  it.effect("answers 401 the same way for an empty and an unknown token", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() => makeFixture());
+      const empty = yield* Effect.promise(() => fx.run(Effect.flip(fx.service.authenticate(""))));
+      const unknown = yield* Effect.promise(() =>
+        fx.run(Effect.flip(fx.service.authenticate("not-a-token"))),
+      );
+      assert.instanceOf(empty, ScimError);
+      expect(empty.status).toBe(401);
+      assert.instanceOf(unknown, ScimError);
+      expect(unknown.status).toBe(401);
+      expect(empty.message).toBe(unknown.message);
+    }),
+  );
 
-  it("lists an organization's connections without leaking other tenants'", async () => {
-    const fx = await makeFixture();
-    const listed = await fx.run(fx.service.listConnections(ORG_A));
-    expect(listed.map((c) => c.id)).toEqual([fx.a.connection.id]);
-  });
+  it.effect("lists an organization's connections without leaking other tenants'", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() => makeFixture());
+      const listed = yield* Effect.promise(() => fx.run(fx.service.listConnections(ORG_A)));
+      expect(listed.map((c) => c.id)).toEqual([fx.a.connection.id]);
+    }),
+  );
 });
 
 describe("ScimService — users", () => {
-  it("provisions a user with a verified email and an org membership", async () => {
-    const fx = await makeFixture();
-    const resource = await fx.run(fx.service.createUser(fx.a.connection, ADA));
+  it.effect("provisions a user with a verified email and an org membership", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() => makeFixture());
+      const resource = yield* Effect.promise(() =>
+        fx.run(fx.service.createUser(fx.a.connection, ADA)),
+      );
 
-    expect(resource.userName).toBe("ada@acme.test");
-    expect(resource.displayName).toBe("Ada Lovelace");
-    expect(resource.externalId).toBe("okta-1");
-    expect(resource.active).toBe(true);
-    expect(resource.emails).toEqual([{ value: "ada@acme.test", primary: true, type: "work" }]);
+      expect(resource.userName).toBe("ada@acme.test");
+      expect(resource.displayName).toBe("Ada Lovelace");
+      expect(resource.externalId).toBe("okta-1");
+      expect(resource.active).toBe(true);
+      expect(resource.emails).toEqual([{ value: "ada@acme.test", primary: true, type: "work" }]);
 
-    // The IdP is the system of record for the address, so it lands verified.
-    const identifier = await fx.run(fx.identifiers.getByValue("email", "ada@acme.test"));
-    expect(Option.getOrUndefined(identifier)?.userId).toBe(resource.id);
-    expect(Option.getOrUndefined(identifier)?.verified).toBe(true);
+      // The IdP is the system of record for the address, so it lands verified.
+      const identifier = yield* Effect.promise(() =>
+        fx.run(fx.identifiers.getByValue("email", "ada@acme.test")),
+      );
+      expect(Option.getOrUndefined(identifier)?.userId).toBe(resource.id);
+      expect(Option.getOrUndefined(identifier)?.verified).toBe(true);
 
-    // ...and the user is a member of the connection's organization, no other.
-    expect(fx.members.map((m) => ({ organizationId: m.organizationId, role: m.role }))).toEqual([
-      { organizationId: ORG_A, role: "member" },
-    ]);
-  });
+      // ...and the user is a member of the connection's organization, no other.
+      expect(fx.members.map((m) => ({ organizationId: m.organizationId, role: m.role }))).toEqual([
+        { organizationId: ORG_A, role: "member" },
+      ]);
+    }),
+  );
 
-  it("honours a configured default role", async () => {
-    const fx = await makeFixture({ defaultRole: "guest" });
-    fx.seedOrganization(ORG_A, "contributor");
-    await fx.run(fx.service.createUser(fx.a.connection, ADA));
-    // The SCIM config pins the role for every connection, so the
-    // organization's own default does not get a say.
-    expect(fx.members[0]?.role).toBe("guest");
-  });
+  it.effect("honours a configured default role", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() => makeFixture({ defaultRole: "guest" }));
+      fx.seedOrganization(ORG_A, "contributor");
+      yield* Effect.promise(() => fx.run(fx.service.createUser(fx.a.connection, ADA)));
+      // The SCIM config pins the role for every connection, so the
+      // organization's own default does not get a say.
+      expect(fx.members[0]?.role).toBe("guest");
+    }),
+  );
 
-  it("falls back to the organization's own default role", async () => {
-    const fx = await makeFixture();
-    fx.seedOrganization(ORG_A, "contributor");
-    await fx.run(fx.service.createUser(fx.a.connection, ADA));
-    expect(fx.members[0]?.role).toBe("contributor");
-  });
+  it.effect("falls back to the organization's own default role", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() => makeFixture());
+      fx.seedOrganization(ORG_A, "contributor");
+      yield* Effect.promise(() => fx.run(fx.service.createUser(fx.a.connection, ADA)));
+      expect(fx.members[0]?.role).toBe("contributor");
+    }),
+  );
 
-  it("normalizes userName and claims the extra emails alongside it", async () => {
-    const fx = await makeFixture();
-    const resource = await fx.run(
-      fx.service.createUser(fx.a.connection, {
-        userName: "  Ada@ACME.test ",
-        emails: [{ value: "ada@acme.test", primary: true }, { value: "Ada.L@acme.test" }],
-      }),
-    );
-    expect(resource.userName).toBe("ada@acme.test");
-    expect(
-      Arr.sort(
-        resource.emails.map((e) => e.value),
-        Order.String,
-      ),
-    ).toEqual(["ada.l@acme.test", "ada@acme.test"]);
-    expect(resource.emails.filter((e) => e.primary === true)).toHaveLength(1);
-    // The store was handed the userName, and only it, to create the user
-    // with; the extra address is claimed afterwards.
-    expect(fx.createdWith).toEqual([
-      Option.some({
-        type: "email",
-        value: "ada@acme.test",
-        verified: true,
-        verifiedAt: expect.objectContaining({ _tag: "Utc" }),
-      }),
-    ]);
-  });
+  it.effect("normalizes userName and claims the extra emails alongside it", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() => makeFixture());
+      const resource = yield* Effect.promise(() =>
+        fx.run(
+          fx.service.createUser(fx.a.connection, {
+            userName: "  Ada@ACME.test ",
+            emails: [{ value: "ada@acme.test", primary: true }, { value: "Ada.L@acme.test" }],
+          }),
+        ),
+      );
+      expect(resource.userName).toBe("ada@acme.test");
+      expect(
+        Arr.sort(
+          resource.emails.map((e) => e.value),
+          Order.String,
+        ),
+      ).toEqual(["ada.l@acme.test", "ada@acme.test"]);
+      expect(resource.emails.filter((e) => e.primary === true)).toHaveLength(1);
+      // The store was handed the userName, and only it, to create the user
+      // with; the extra address is claimed afterwards.
+      expect(fx.createdWith).toEqual([
+        Option.some({
+          type: "email",
+          value: "ada@acme.test",
+          verified: true,
+          verifiedAt: expect.objectContaining({ _tag: "Utc" }),
+        }),
+      ]);
+    }),
+  );
 
-  it("reports a taken address as a 409 uniqueness conflict, creating nothing", async () => {
-    const fx = await makeFixture();
-    await fx.run(fx.service.createUser(fx.a.connection, ADA));
+  it.effect("reports a taken address as a 409 uniqueness conflict, creating nothing", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() => makeFixture());
+      yield* Effect.promise(() => fx.run(fx.service.createUser(fx.a.connection, ADA)));
 
-    const err = await fx.run(Effect.flip(fx.service.createUser(fx.a.connection, ADA)));
-    assert.instanceOf(err, ScimError);
-    expect(err.status).toBe(409);
-    expect(err.scimType).toBe("uniqueness");
-    // The pre-flight check runs before the user row, so no orphan is left.
-    expect(MutableHashMap.size(fx.usersById)).toBe(1);
-  });
+      const err = yield* Effect.promise(() =>
+        fx.run(Effect.flip(fx.service.createUser(fx.a.connection, ADA))),
+      );
+      assert.instanceOf(err, ScimError);
+      expect(err.status).toBe(409);
+      expect(err.scimType).toBe("uniqueness");
+      // The pre-flight check runs before the user row, so no orphan is left.
+      expect(MutableHashMap.size(fx.usersById)).toBe(1);
+    }),
+  );
 
-  it("rejects an empty userName", async () => {
-    const fx = await makeFixture();
-    const err = await fx.run(
-      Effect.flip(fx.service.createUser(fx.a.connection, { userName: " " })),
-    );
-    assert.instanceOf(err, ScimError);
-    expect(err.status).toBe(400);
-    expect(err.scimType).toBe("invalidValue");
-  });
+  it.effect("rejects an empty userName", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() => makeFixture());
+      const err = yield* Effect.promise(() =>
+        fx.run(Effect.flip(fx.service.createUser(fx.a.connection, { userName: " " }))),
+      );
+      assert.instanceOf(err, ScimError);
+      expect(err.status).toBe(400);
+      expect(err.scimType).toBe("invalidValue");
+    }),
+  );
 
-  it("keeps organizations apart: a connection cannot read another org's user", async () => {
-    const fx = await makeFixture();
-    const ada = await fx.run(fx.service.createUser(fx.a.connection, ADA));
+  it.effect("keeps organizations apart: a connection cannot read another org's user", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() => makeFixture());
+      const ada = yield* Effect.promise(() => fx.run(fx.service.createUser(fx.a.connection, ADA)));
 
-    // Org B's connection sees the id as absent — not forbidden, absent — so it
-    // cannot use the status code to enumerate the rest of the directory.
-    const err = await fx.run(Effect.flip(fx.service.getUser(fx.b.connection, ada.id)));
-    assert.instanceOf(err, ScimError);
-    expect(err.status).toBe(404);
+      // Org B's connection sees the id as absent — not forbidden, absent — so it
+      // cannot use the status code to enumerate the rest of the directory.
+      const err = yield* Effect.promise(() =>
+        fx.run(Effect.flip(fx.service.getUser(fx.b.connection, ada.id))),
+      );
+      assert.instanceOf(err, ScimError);
+      expect(err.status).toBe(404);
 
-    const listed = await fx.run(fx.service.listUsers(fx.b.connection));
-    expect(listed.totalResults).toBe(0);
+      const listed = yield* Effect.promise(() => fx.run(fx.service.listUsers(fx.b.connection)));
+      expect(listed.totalResults).toBe(0);
 
-    // Nor can it patch or deactivate across the boundary.
-    const patchErr = await fx.run(
-      Effect.flip(
-        fx.service.patchUser(fx.b.connection, ada.id, [
-          { op: "replace", path: "active", value: false },
-        ]),
-      ),
-    );
-    assert.instanceOf(patchErr, ScimError);
-    expect(patchErr.status).toBe(404);
-    const deleteErr = await fx.run(Effect.flip(fx.service.deactivateUser(fx.b.connection, ada.id)));
-    assert.instanceOf(deleteErr, ScimError);
-    expect(deleteErr.status).toBe(404);
-    const stored = Option.getOrUndefined(MutableHashMap.get(fx.usersById, ada.id));
-    assert(stored !== undefined, "ada is still stored");
-    expect(Scim.isScimDeactivated(stored)).toBe(false);
-  });
+      // Nor can it patch or deactivate across the boundary.
+      const patchErr = yield* Effect.promise(() =>
+        fx.run(
+          Effect.flip(
+            fx.service.patchUser(fx.b.connection, ada.id, [
+              { op: "replace", path: "active", value: false },
+            ]),
+          ),
+        ),
+      );
+      assert.instanceOf(patchErr, ScimError);
+      expect(patchErr.status).toBe(404);
+      const deleteErr = yield* Effect.promise(() =>
+        fx.run(Effect.flip(fx.service.deactivateUser(fx.b.connection, ada.id))),
+      );
+      assert.instanceOf(deleteErr, ScimError);
+      expect(deleteErr.status).toBe(404);
+      const stored = Option.getOrUndefined(MutableHashMap.get(fx.usersById, ada.id));
+      assert(stored !== undefined, "ada is still stored");
+      expect(Scim.isScimDeactivated(stored)).toBe(false);
+    }),
+  );
 
-  it("finds a user by the one filter Okta and Entra actually send", async () => {
-    const fx = await makeFixture();
-    await fx.run(fx.service.createUser(fx.a.connection, ADA));
-    await fx.run(
-      fx.service.createUser(fx.a.connection, { userName: "grace@acme.test", externalId: "okta-2" }),
-    );
+  it.effect("finds a user by the one filter Okta and Entra actually send", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() => makeFixture());
+      yield* Effect.promise(() => fx.run(fx.service.createUser(fx.a.connection, ADA)));
+      yield* Effect.promise(() =>
+        fx.run(
+          fx.service.createUser(fx.a.connection, {
+            userName: "grace@acme.test",
+            externalId: "okta-2",
+          }),
+        ),
+      );
 
-    const byUserName = await fx.run(
-      fx.service.listUsers(fx.a.connection, { filter: 'userName eq "ada@acme.test"' }),
-    );
-    expect(byUserName.totalResults).toBe(1);
-    expect(byUserName.resources[0]?.userName).toBe("ada@acme.test");
+      const byUserName = yield* Effect.promise(() =>
+        fx.run(fx.service.listUsers(fx.a.connection, { filter: 'userName eq "ada@acme.test"' })),
+      );
+      expect(byUserName.totalResults).toBe(1);
+      expect(byUserName.resources[0]?.userName).toBe("ada@acme.test");
 
-    // IdPs are inconsistent about case in the address they filter on.
-    const caseInsensitive = await fx.run(
-      fx.service.listUsers(fx.a.connection, { filter: 'userName eq "Ada@Acme.test"' }),
-    );
-    expect(caseInsensitive.totalResults).toBe(1);
+      // IdPs are inconsistent about case in the address they filter on.
+      const caseInsensitive = yield* Effect.promise(() =>
+        fx.run(fx.service.listUsers(fx.a.connection, { filter: 'userName eq "Ada@Acme.test"' })),
+      );
+      expect(caseInsensitive.totalResults).toBe(1);
 
-    const byExternalId = await fx.run(
-      fx.service.listUsers(fx.a.connection, { filter: 'externalId eq "okta-2"' }),
-    );
-    expect(byExternalId.resources[0]?.userName).toBe("grace@acme.test");
+      const byExternalId = yield* Effect.promise(() =>
+        fx.run(fx.service.listUsers(fx.a.connection, { filter: 'externalId eq "okta-2"' })),
+      );
+      expect(byExternalId.resources[0]?.userName).toBe("grace@acme.test");
 
-    const miss = await fx.run(
-      fx.service.listUsers(fx.a.connection, { filter: 'userName eq "nobody@acme.test"' }),
-    );
-    expect(miss.totalResults).toBe(0);
-    expect(miss.resources).toEqual([]);
-  });
+      const miss = yield* Effect.promise(() =>
+        fx.run(fx.service.listUsers(fx.a.connection, { filter: 'userName eq "nobody@acme.test"' })),
+      );
+      expect(miss.totalResults).toBe(0);
+      expect(miss.resources).toEqual([]);
+    }),
+  );
 
   it("resolves userName eq through the identifier and the membership, reading one user", async () => {
     const fx = await makeFixture();
@@ -679,20 +729,24 @@ describe("ScimService — users", () => {
     expect(outsider.userName).toBe("eve@other.test");
   });
 
-  it("does not match userName eq on a user's other address", async () => {
-    const fx = await makeFixture();
-    fx.seedDomain(ORG_A, "home.test");
-    await fx.run(
-      fx.service.createUser(fx.a.connection, {
-        userName: "ada@acme.test",
-        emails: [{ value: "ada@home.test" }],
-      }),
-    );
-    const byOther = await fx.run(
-      fx.service.listUsers(fx.a.connection, { filter: 'userName eq "ada@home.test"' }),
-    );
-    expect(byOther.totalResults).toBe(0);
-  });
+  it.effect("does not match userName eq on a user's other address", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() => makeFixture());
+      fx.seedDomain(ORG_A, "home.test");
+      yield* Effect.promise(() =>
+        fx.run(
+          fx.service.createUser(fx.a.connection, {
+            userName: "ada@acme.test",
+            emails: [{ value: "ada@home.test" }],
+          }),
+        ),
+      );
+      const byOther = yield* Effect.promise(() =>
+        fx.run(fx.service.listUsers(fx.a.connection, { filter: 'userName eq "ada@home.test"' })),
+      );
+      expect(byOther.totalResults).toBe(0);
+    }),
+  );
 
   it("pages an unfiltered list at the store, reading only the page's users", async () => {
     const fx = await makeFixture({ maxPageSize: 2 }, { pagedMembers: true });
@@ -750,440 +804,554 @@ describe("ScimService — users", () => {
     expect(greedy.totalResults).toBe(3);
   });
 
-  it("deactivates on PATCH active:false, revoking every live session", async () => {
-    const fx = await makeFixture();
-    const ada = await fx.run(fx.service.createUser(fx.a.connection, ADA));
-    await fx.run(fx.sessionManager.createSession(ada.id));
-    await fx.run(fx.sessionManager.createSession(ada.id));
-    expect(MutableHashMap.size(fx.sessions)).toBe(2);
+  it.effect("deactivates on PATCH active:false, revoking every live session", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() => makeFixture());
+      const ada = yield* Effect.promise(() => fx.run(fx.service.createUser(fx.a.connection, ADA)));
+      yield* Effect.promise(() => fx.run(fx.sessionManager.createSession(ada.id)));
+      yield* Effect.promise(() => fx.run(fx.sessionManager.createSession(ada.id)));
+      expect(MutableHashMap.size(fx.sessions)).toBe(2);
 
-    const patched = await fx.run(
-      fx.service.patchUser(fx.a.connection, ada.id, [
-        { op: "replace", path: "active", value: false },
-      ]),
-    );
-    expect(patched.active).toBe(false);
-    expect(
-      Option.getOrUndefined(MutableHashMap.get(fx.usersById, ada.id))?.attributes[
-        SCIM_DEACTIVATED_ATTRIBUTE
-      ],
-    ).toBe(true);
-    expect(MutableHashMap.size(fx.sessions)).toBe(0);
+      const patched = yield* Effect.promise(() =>
+        fx.run(
+          fx.service.patchUser(fx.a.connection, ada.id, [
+            { op: "replace", path: "active", value: false },
+          ]),
+        ),
+      );
+      expect(patched.active).toBe(false);
+      expect(
+        Option.getOrUndefined(MutableHashMap.get(fx.usersById, ada.id))?.attributes[
+          SCIM_DEACTIVATED_ATTRIBUTE
+        ],
+      ).toBe(true);
+      expect(MutableHashMap.size(fx.sessions)).toBe(0);
 
-    // The account survives: reactivation is one write, not a re-provision.
-    const reactivated = await fx.run(
-      fx.service.patchUser(fx.a.connection, ada.id, [
-        { op: "replace", path: "active", value: true },
-      ]),
-    );
-    expect(reactivated.active).toBe(true);
-    expect(
-      Option.getOrUndefined(MutableHashMap.get(fx.usersById, ada.id))?.attributes[
-        SCIM_DEACTIVATED_ATTRIBUTE
-      ],
-    ).toBeUndefined();
-  });
+      // The account survives: reactivation is one write, not a re-provision.
+      const reactivated = yield* Effect.promise(() =>
+        fx.run(
+          fx.service.patchUser(fx.a.connection, ada.id, [
+            { op: "replace", path: "active", value: true },
+          ]),
+        ),
+      );
+      expect(reactivated.active).toBe(true);
+      expect(
+        Option.getOrUndefined(MutableHashMap.get(fx.usersById, ada.id))?.attributes[
+          SCIM_DEACTIVATED_ATTRIBUTE
+        ],
+      ).toBeUndefined();
+    }),
+  );
 
-  it("accepts Entra ID's path-less patch and its stringly-typed booleans", async () => {
-    const fx = await makeFixture();
-    const ada = await fx.run(fx.service.createUser(fx.a.connection, ADA));
+  it.effect("accepts Entra ID's path-less patch and its stringly-typed booleans", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() => makeFixture());
+      const ada = yield* Effect.promise(() => fx.run(fx.service.createUser(fx.a.connection, ADA)));
 
-    const patched = await fx.run(
-      fx.service.patchUser(fx.a.connection, ada.id, [
-        { op: "Replace", value: { active: "False" } },
-      ]),
-    );
-    expect(patched.active).toBe(false);
-  });
+      const patched = yield* Effect.promise(() =>
+        fx.run(
+          fx.service.patchUser(fx.a.connection, ada.id, [
+            { op: "Replace", value: { active: "False" } },
+          ]),
+        ),
+      );
+      expect(patched.active).toBe(false);
+    }),
+  );
 
-  it("replaces displayName, userName and externalId through PATCH", async () => {
-    const fx = await makeFixture();
-    const ada = await fx.run(fx.service.createUser(fx.a.connection, ADA));
+  it.effect("replaces displayName, userName and externalId through PATCH", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() => makeFixture());
+      const ada = yield* Effect.promise(() => fx.run(fx.service.createUser(fx.a.connection, ADA)));
 
-    const patched = await fx.run(
-      fx.service.patchUser(fx.a.connection, ada.id, [
-        { op: "replace", path: "displayName", value: "Ada B. Lovelace" },
-        { op: "replace", path: "userName", value: "ada.lovelace@acme.test" },
-        { op: "replace", path: "externalId", value: "okta-99" },
-      ]),
-    );
+      const patched = yield* Effect.promise(() =>
+        fx.run(
+          fx.service.patchUser(fx.a.connection, ada.id, [
+            { op: "replace", path: "displayName", value: "Ada B. Lovelace" },
+            { op: "replace", path: "userName", value: "ada.lovelace@acme.test" },
+            { op: "replace", path: "externalId", value: "okta-99" },
+          ]),
+        ),
+      );
 
-    expect(patched.displayName).toBe("Ada B. Lovelace");
-    expect(patched.externalId).toBe("okta-99");
-    // A rename repoints userName and unclaims the address it left behind, so
-    // the old handle is free and the new one is the primary.
-    expect(patched.userName).toBe("ada.lovelace@acme.test");
-    expect(patched.emails.map((e) => e.value)).toEqual(["ada.lovelace@acme.test"]);
-    expect(Option.isNone(await fx.run(fx.identifiers.getByValue("email", "ada@acme.test")))).toBe(
-      true,
-    );
-  });
+      expect(patched.displayName).toBe("Ada B. Lovelace");
+      expect(patched.externalId).toBe("okta-99");
+      // A rename repoints userName and unclaims the address it left behind, so
+      // the old handle is free and the new one is the primary.
+      expect(patched.userName).toBe("ada.lovelace@acme.test");
+      expect(patched.emails.map((e) => e.value)).toEqual(["ada.lovelace@acme.test"]);
+      expect(
+        Option.isNone(
+          yield* Effect.promise(() => fx.run(fx.identifiers.getByValue("email", "ada@acme.test"))),
+        ),
+      ).toBe(true);
+    }),
+  );
 
-  it("answers a userName change a one-email store refuses with 409 uniqueness, keeping the old name", async () => {
-    const fx = await makeFixture({}, { oneEmailPerUser: true });
-    const ada = await fx.run(fx.service.createUser(fx.a.connection, ADA));
+  it.effect(
+    "answers a userName change a one-email store refuses with 409 uniqueness, keeping the old name",
+    () =>
+      Effect.gen(function* () {
+        const fx = yield* Effect.promise(() => makeFixture({}, { oneEmailPerUser: true }));
+        const ada = yield* Effect.promise(() =>
+          fx.run(fx.service.createUser(fx.a.connection, ADA)),
+        );
 
-    const error = await fx.run(
-      Effect.flip(
-        fx.service.patchUser(fx.a.connection, ada.id, [
-          { op: "replace", path: "userName", value: "ada.lovelace@acme.test" },
-        ]),
-      ),
-    );
+        const error = yield* Effect.promise(() =>
+          fx.run(
+            Effect.flip(
+              fx.service.patchUser(fx.a.connection, ada.id, [
+                { op: "replace", path: "userName", value: "ada.lovelace@acme.test" },
+              ]),
+            ),
+          ),
+        );
 
-    expect(error).toBeInstanceOf(ScimError);
-    expect(error).toMatchObject({ status: 409, scimType: "uniqueness" });
-    const after = await fx.run(fx.service.getUser(fx.a.connection, ada.id));
-    expect(after.userName).toBe("ada@acme.test");
-    expect(after.emails.map((e) => e.value)).toEqual(["ada@acme.test"]);
-  });
-
-  it("keeps userName pinned when an older secondary email exists", async () => {
-    const fx = await makeFixture();
-    const ada = await fx.run(
-      fx.service.createUser(fx.a.connection, {
-        userName: "ada@acme.test",
-        emails: [{ value: "ada.old@acme.test" }],
+        expect(error).toBeInstanceOf(ScimError);
+        expect(error).toMatchObject({ status: 409, scimType: "uniqueness" });
+        const after = yield* Effect.promise(() =>
+          fx.run(fx.service.getUser(fx.a.connection, ada.id)),
+        );
+        expect(after.userName).toBe("ada@acme.test");
+        expect(after.emails.map((e) => e.value)).toEqual(["ada@acme.test"]);
       }),
-    );
+  );
 
-    const patched = await fx.run(
-      fx.service.patchUser(fx.a.connection, ada.id, [
-        { op: "replace", path: "userName", value: "ada.new@acme.test" },
-      ]),
-    );
-    // Without the pin, the older `ada.old@` identifier would take over as the
-    // "primary" (earliest verified) email and userName would silently regress.
-    expect(patched.userName).toBe("ada.new@acme.test");
-    expect(
-      Arr.sort(
-        patched.emails.map((e) => e.value),
-        Order.String,
-      ),
-    ).toEqual(["ada.new@acme.test", "ada.old@acme.test"]);
-  });
+  it.effect("keeps userName pinned when an older secondary email exists", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() => makeFixture());
+      const ada = yield* Effect.promise(() =>
+        fx.run(
+          fx.service.createUser(fx.a.connection, {
+            userName: "ada@acme.test",
+            emails: [{ value: "ada.old@acme.test" }],
+          }),
+        ),
+      );
 
-  it("adds and removes emails, but never the one userName resolves to", async () => {
-    const fx = await makeFixture();
-    const ada = await fx.run(fx.service.createUser(fx.a.connection, ADA));
+      const patched = yield* Effect.promise(() =>
+        fx.run(
+          fx.service.patchUser(fx.a.connection, ada.id, [
+            { op: "replace", path: "userName", value: "ada.new@acme.test" },
+          ]),
+        ),
+      );
+      // Without the pin, the older `ada.old@` identifier would take over as the
+      // "primary" (earliest verified) email and userName would silently regress.
+      expect(patched.userName).toBe("ada.new@acme.test");
+      expect(
+        Arr.sort(
+          patched.emails.map((e) => e.value),
+          Order.String,
+        ),
+      ).toEqual(["ada.new@acme.test", "ada.old@acme.test"]);
+    }),
+  );
 
-    const added = await fx.run(
-      fx.service.patchUser(fx.a.connection, ada.id, [
-        { op: "add", path: "emails", value: [{ value: "ada.work@acme.test" }] },
-      ]),
-    );
-    expect(
-      Arr.sort(
-        added.emails.map((e) => e.value),
-        Order.String,
-      ),
-    ).toEqual(["ada.work@acme.test", "ada@acme.test"]);
+  it.effect("adds and removes emails, but never the one userName resolves to", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() => makeFixture());
+      const ada = yield* Effect.promise(() => fx.run(fx.service.createUser(fx.a.connection, ADA)));
 
-    const removed = await fx.run(
-      fx.service.patchUser(fx.a.connection, ada.id, [
-        { op: "remove", path: "emails", value: [{ value: "ada.work@acme.test" }] },
-      ]),
-    );
-    expect(removed.emails.map((e) => e.value)).toEqual(["ada@acme.test"]);
+      const added = yield* Effect.promise(() =>
+        fx.run(
+          fx.service.patchUser(fx.a.connection, ada.id, [
+            { op: "add", path: "emails", value: [{ value: "ada.work@acme.test" }] },
+          ]),
+        ),
+      );
+      expect(
+        Arr.sort(
+          added.emails.map((e) => e.value),
+          Order.String,
+        ),
+      ).toEqual(["ada.work@acme.test", "ada@acme.test"]);
 
-    // A blanket remove still cannot strip the handle the resource is keyed by.
-    const blanket = await fx.run(
-      fx.service.patchUser(fx.a.connection, ada.id, [{ op: "remove", path: "emails" }]),
-    );
-    expect(blanket.emails.map((e) => e.value)).toEqual(["ada@acme.test"]);
-  });
+      const removed = yield* Effect.promise(() =>
+        fx.run(
+          fx.service.patchUser(fx.a.connection, ada.id, [
+            { op: "remove", path: "emails", value: [{ value: "ada.work@acme.test" }] },
+          ]),
+        ),
+      );
+      expect(removed.emails.map((e) => e.value)).toEqual(["ada@acme.test"]);
 
-  it("refuses an email already claimed by someone else", async () => {
-    const fx = await makeFixture();
-    const ada = await fx.run(fx.service.createUser(fx.a.connection, ADA));
-    await fx.run(fx.service.createUser(fx.a.connection, { userName: "grace@acme.test" }));
+      // A blanket remove still cannot strip the handle the resource is keyed by.
+      const blanket = yield* Effect.promise(() =>
+        fx.run(fx.service.patchUser(fx.a.connection, ada.id, [{ op: "remove", path: "emails" }])),
+      );
+      expect(blanket.emails.map((e) => e.value)).toEqual(["ada@acme.test"]);
+    }),
+  );
 
-    const err = await fx.run(
-      Effect.flip(
-        fx.service.patchUser(fx.a.connection, ada.id, [
-          { op: "add", path: "emails", value: [{ value: "grace@acme.test" }] },
-        ]),
-      ),
-    );
-    assert.instanceOf(err, ScimError);
-    expect(err.status).toBe(409);
-  });
+  it.effect("refuses an email already claimed by someone else", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() => makeFixture());
+      const ada = yield* Effect.promise(() => fx.run(fx.service.createUser(fx.a.connection, ADA)));
+      yield* Effect.promise(() =>
+        fx.run(fx.service.createUser(fx.a.connection, { userName: "grace@acme.test" })),
+      );
 
-  it("rejects an unsupported patch path with 400 invalidPath", async () => {
-    const fx = await makeFixture();
-    const ada = await fx.run(fx.service.createUser(fx.a.connection, ADA));
+      const err = yield* Effect.promise(() =>
+        fx.run(
+          Effect.flip(
+            fx.service.patchUser(fx.a.connection, ada.id, [
+              { op: "add", path: "emails", value: [{ value: "grace@acme.test" }] },
+            ]),
+          ),
+        ),
+      );
+      assert.instanceOf(err, ScimError);
+      expect(err.status).toBe(409);
+    }),
+  );
 
-    const err = await fx.run(
-      Effect.flip(
-        fx.service.patchUser(fx.a.connection, ada.id, [
-          { op: "replace", path: "name.givenName", value: "Ada" },
-        ]),
-      ),
-    );
-    assert.instanceOf(err, ScimError);
-    expect(err.status).toBe(400);
-    expect(err.scimType).toBe("invalidPath");
-  });
+  it.effect("rejects an unsupported patch path with 400 invalidPath", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() => makeFixture());
+      const ada = yield* Effect.promise(() => fx.run(fx.service.createUser(fx.a.connection, ADA)));
 
-  it("replaces a user with PUT, treating emails as authoritative only when sent", async () => {
-    const fx = await makeFixture();
-    const ada = await fx.run(
-      fx.service.createUser(fx.a.connection, {
-        ...ADA,
-        emails: [{ value: "ada.alt@acme.test" }],
-      }),
-    );
+      const err = yield* Effect.promise(() =>
+        fx.run(
+          Effect.flip(
+            fx.service.patchUser(fx.a.connection, ada.id, [
+              { op: "replace", path: "name.givenName", value: "Ada" },
+            ]),
+          ),
+        ),
+      );
+      assert.instanceOf(err, ScimError);
+      expect(err.status).toBe(400);
+      expect(err.scimType).toBe("invalidPath");
+    }),
+  );
 
-    // No `emails`: the profile is reconciled, the address book is left alone.
-    const profileOnly = await fx.run(
-      fx.service.replaceUser(fx.a.connection, ada.id, {
-        userName: "ada@acme.test",
-        displayName: "Ada L.",
-      }),
-    );
-    expect(profileOnly.displayName).toBe("Ada L.");
-    expect(
-      Arr.sort(
-        profileOnly.emails.map((e) => e.value),
-        Order.String,
-      ),
-    ).toEqual(["ada.alt@acme.test", "ada@acme.test"]);
-    // externalId is absent from the PUT body, so it is cleared.
-    expect(profileOnly.externalId).toBeUndefined();
+  it.effect("replaces a user with PUT, treating emails as authoritative only when sent", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() => makeFixture());
+      const ada = yield* Effect.promise(() =>
+        fx.run(
+          fx.service.createUser(fx.a.connection, {
+            ...ADA,
+            emails: [{ value: "ada.alt@acme.test" }],
+          }),
+        ),
+      );
 
-    // With `emails`, anything missing from the list is unclaimed.
-    const authoritative = await fx.run(
-      fx.service.replaceUser(fx.a.connection, ada.id, {
-        userName: "ada@acme.test",
-        emails: [{ value: "ada@acme.test", primary: true }],
-        active: false,
-      }),
-    );
-    expect(authoritative.emails.map((e) => e.value)).toEqual(["ada@acme.test"]);
-    expect(authoritative.active).toBe(false);
-    expect(
-      Option.isNone(await fx.run(fx.identifiers.getByValue("email", "ada.alt@acme.test"))),
-    ).toBe(true);
-  });
+      // No `emails`: the profile is reconciled, the address book is left alone.
+      const profileOnly = yield* Effect.promise(() =>
+        fx.run(
+          fx.service.replaceUser(fx.a.connection, ada.id, {
+            userName: "ada@acme.test",
+            displayName: "Ada L.",
+          }),
+        ),
+      );
+      expect(profileOnly.displayName).toBe("Ada L.");
+      expect(
+        Arr.sort(
+          profileOnly.emails.map((e) => e.value),
+          Order.String,
+        ),
+      ).toEqual(["ada.alt@acme.test", "ada@acme.test"]);
+      // externalId is absent from the PUT body, so it is cleared.
+      expect(profileOnly.externalId).toBeUndefined();
 
-  it("treats DELETE as a soft disable, not a delete", async () => {
-    const fx = await makeFixture();
-    const ada = await fx.run(fx.service.createUser(fx.a.connection, ADA));
-    await fx.run(fx.sessionManager.createSession(ada.id));
+      // With `emails`, anything missing from the list is unclaimed.
+      const authoritative = yield* Effect.promise(() =>
+        fx.run(
+          fx.service.replaceUser(fx.a.connection, ada.id, {
+            userName: "ada@acme.test",
+            emails: [{ value: "ada@acme.test", primary: true }],
+            active: false,
+          }),
+        ),
+      );
+      expect(authoritative.emails.map((e) => e.value)).toEqual(["ada@acme.test"]);
+      expect(authoritative.active).toBe(false);
+      expect(
+        Option.isNone(
+          yield* Effect.promise(() =>
+            fx.run(fx.identifiers.getByValue("email", "ada.alt@acme.test")),
+          ),
+        ),
+      ).toBe(true);
+    }),
+  );
 
-    await fx.run(fx.service.deactivateUser(fx.a.connection, ada.id));
+  it.effect("treats DELETE as a soft disable, not a delete", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() => makeFixture());
+      const ada = yield* Effect.promise(() => fx.run(fx.service.createUser(fx.a.connection, ADA)));
+      yield* Effect.promise(() => fx.run(fx.sessionManager.createSession(ada.id)));
 
-    // The user, its identifiers and its membership all survive.
-    expect(MutableHashMap.has(fx.usersById, ada.id)).toBe(true);
-    expect(Option.isNone(await fx.run(fx.identifiers.getByValue("email", "ada@acme.test")))).toBe(
-      false,
-    );
-    expect(fx.members).toHaveLength(1);
-    expect(MutableHashMap.size(fx.sessions)).toBe(0);
+      yield* Effect.promise(() => fx.run(fx.service.deactivateUser(fx.a.connection, ada.id)));
 
-    const resource = await fx.run(fx.service.getUser(fx.a.connection, ada.id));
-    expect(resource.active).toBe(false);
-  });
+      // The user, its identifiers and its membership all survive.
+      expect(MutableHashMap.has(fx.usersById, ada.id)).toBe(true);
+      expect(
+        Option.isNone(
+          yield* Effect.promise(() => fx.run(fx.identifiers.getByValue("email", "ada@acme.test"))),
+        ),
+      ).toBe(false);
+      expect(fx.members).toHaveLength(1);
+      expect(MutableHashMap.size(fx.sessions)).toBe(0);
 
-  it("projects a user it did not create, falling back to the primary email", async () => {
-    const fx = await makeFixture();
-    const userId = fx.seedUser(ORG_A, "signed-up@acme.test");
+      const resource = yield* Effect.promise(() =>
+        fx.run(fx.service.getUser(fx.a.connection, ada.id)),
+      );
+      expect(resource.active).toBe(false);
+    }),
+  );
 
-    const resource = await fx.run(fx.service.getUser(fx.a.connection, userId));
-    expect(resource.userName).toBe("signed-up@acme.test");
-    expect(resource.active).toBe(true);
-    expect(resource.externalId).toBeUndefined();
+  it.effect("projects a user it did not create, falling back to the primary email", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() => makeFixture());
+      const userId = fx.seedUser(ORG_A, "signed-up@acme.test");
 
-    // And SCIM can then adopt it — e.g. stamp the IdP's own id on it.
-    const patched = await fx.run(
-      fx.service.patchUser(fx.a.connection, userId, [
-        { op: "replace", path: "externalId", value: "okta-7" },
-      ]),
-    );
-    expect(patched.externalId).toBe("okta-7");
-    expect(
-      Option.getOrUndefined(MutableHashMap.get(fx.usersById, userId))?.attributes[
-        SCIM_EXTERNAL_ID_ATTRIBUTE
-      ],
-    ).toBe("okta-7");
-  });
+      const resource = yield* Effect.promise(() =>
+        fx.run(fx.service.getUser(fx.a.connection, userId)),
+      );
+      expect(resource.userName).toBe("signed-up@acme.test");
+      expect(resource.active).toBe(true);
+      expect(resource.externalId).toBeUndefined();
+
+      // And SCIM can then adopt it — e.g. stamp the IdP's own id on it.
+      const patched = yield* Effect.promise(() =>
+        fx.run(
+          fx.service.patchUser(fx.a.connection, userId, [
+            { op: "replace", path: "externalId", value: "okta-7" },
+          ]),
+        ),
+      );
+      expect(patched.externalId).toBe("okta-7");
+      expect(
+        Option.getOrUndefined(MutableHashMap.get(fx.usersById, userId))?.attributes[
+          SCIM_EXTERNAL_ID_ATTRIBUTE
+        ],
+      ).toBe("okta-7");
+    }),
+  );
 });
 
 describe("ScimService — groups", () => {
-  it("maps a group onto a team and its members onto team members", async () => {
-    const fx = await makeFixture();
-    const ada = await fx.run(fx.service.createUser(fx.a.connection, ADA));
-    const grace = await fx.run(
-      fx.service.createUser(fx.a.connection, { userName: "grace@acme.test" }),
-    );
+  it.effect("maps a group onto a team and its members onto team members", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() => makeFixture());
+      const ada = yield* Effect.promise(() => fx.run(fx.service.createUser(fx.a.connection, ADA)));
+      const grace = yield* Effect.promise(() =>
+        fx.run(fx.service.createUser(fx.a.connection, { userName: "grace@acme.test" })),
+      );
 
-    const group = await fx.run(
-      fx.service.createGroup(fx.a.connection, {
-        displayName: "Engineering",
-        members: [{ value: ada.id }, { value: grace.id }],
-      }),
-    );
+      const group = yield* Effect.promise(() =>
+        fx.run(
+          fx.service.createGroup(fx.a.connection, {
+            displayName: "Engineering",
+            members: [{ value: ada.id }, { value: grace.id }],
+          }),
+        ),
+      );
 
-    expect(group.displayName).toBe("Engineering");
-    expect(
-      Arr.sort(
-        group.members.map((m) => m.value),
-        Order.String,
-      ),
-    ).toEqual(Arr.sort([ada.id, grace.id], Order.String));
-    expect(Option.getOrUndefined(MutableHashMap.get(fx.teams, group.id))?.organizationId).toBe(
-      ORG_A,
-    );
-    expect(fx.teamMembers).toHaveLength(2);
-  });
+      expect(group.displayName).toBe("Engineering");
+      expect(
+        Arr.sort(
+          group.members.map((m) => m.value),
+          Order.String,
+        ),
+      ).toEqual(Arr.sort([ada.id, grace.id], Order.String));
+      expect(Option.getOrUndefined(MutableHashMap.get(fx.teams, group.id))?.organizationId).toBe(
+        ORG_A,
+      );
+      expect(fx.teamMembers).toHaveLength(2);
+    }),
+  );
 
-  it("refuses to add a member from outside the connection's organization", async () => {
-    const fx = await makeFixture();
-    const outsider = fx.seedUser(ORG_B, "outsider@other.test");
+  it.effect("refuses to add a member from outside the connection's organization", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() => makeFixture());
+      const outsider = fx.seedUser(ORG_B, "outsider@other.test");
 
-    const err = await fx.run(
-      Effect.flip(
-        fx.service.createGroup(fx.a.connection, {
-          displayName: "Engineering",
-          members: [{ value: outsider }],
-        }),
-      ),
-    );
-    assert.instanceOf(err, ScimError);
-    expect(err.status).toBe(400);
-    expect(err.scimType).toBe("invalidValue");
-  });
+      const err = yield* Effect.promise(() =>
+        fx.run(
+          Effect.flip(
+            fx.service.createGroup(fx.a.connection, {
+              displayName: "Engineering",
+              members: [{ value: outsider }],
+            }),
+          ),
+        ),
+      );
+      assert.instanceOf(err, ScimError);
+      expect(err.status).toBe(400);
+      expect(err.scimType).toBe("invalidValue");
+    }),
+  );
 
-  it("cannot see or delete another organization's group", async () => {
-    const fx = await makeFixture();
-    const group = await fx.run(
-      fx.service.createGroup(fx.a.connection, { displayName: "Engineering" }),
-    );
+  it.effect("cannot see or delete another organization's group", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() => makeFixture());
+      const group = yield* Effect.promise(() =>
+        fx.run(fx.service.createGroup(fx.a.connection, { displayName: "Engineering" })),
+      );
 
-    const err = await fx.run(Effect.flip(fx.service.getGroup(fx.b.connection, group.id)));
-    assert.instanceOf(err, ScimError);
-    expect(err.status).toBe(404);
-    const deleteErr = await fx.run(Effect.flip(fx.service.deleteGroup(fx.b.connection, group.id)));
-    assert.instanceOf(deleteErr, ScimError);
-    expect(deleteErr.status).toBe(404);
-    expect(MutableHashMap.has(fx.teams, group.id)).toBe(true);
+      const err = yield* Effect.promise(() =>
+        fx.run(Effect.flip(fx.service.getGroup(fx.b.connection, group.id))),
+      );
+      assert.instanceOf(err, ScimError);
+      expect(err.status).toBe(404);
+      const deleteErr = yield* Effect.promise(() =>
+        fx.run(Effect.flip(fx.service.deleteGroup(fx.b.connection, group.id))),
+      );
+      assert.instanceOf(deleteErr, ScimError);
+      expect(deleteErr.status).toBe(404);
+      expect(MutableHashMap.has(fx.teams, group.id)).toBe(true);
 
-    expect((await fx.run(fx.service.listGroups(fx.b.connection))).totalResults).toBe(0);
-  });
+      expect(
+        (yield* Effect.promise(() => fx.run(fx.service.listGroups(fx.b.connection)))).totalResults,
+      ).toBe(0);
+    }),
+  );
 
-  it("adds and removes members through PATCH, in both dialects", async () => {
-    const fx = await makeFixture();
-    const ada = await fx.run(fx.service.createUser(fx.a.connection, ADA));
-    const grace = await fx.run(
-      fx.service.createUser(fx.a.connection, { userName: "grace@acme.test" }),
-    );
-    const group = await fx.run(
-      fx.service.createGroup(fx.a.connection, { displayName: "Engineering" }),
-    );
+  it.effect("adds and removes members through PATCH, in both dialects", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() => makeFixture());
+      const ada = yield* Effect.promise(() => fx.run(fx.service.createUser(fx.a.connection, ADA)));
+      const grace = yield* Effect.promise(() =>
+        fx.run(fx.service.createUser(fx.a.connection, { userName: "grace@acme.test" })),
+      );
+      const group = yield* Effect.promise(() =>
+        fx.run(fx.service.createGroup(fx.a.connection, { displayName: "Engineering" })),
+      );
 
-    const added = await fx.run(
-      fx.service.patchGroup(fx.a.connection, group.id, [
-        { op: "add", path: "members", value: [{ value: ada.id }, { value: grace.id }] },
-      ]),
-    );
-    expect(added.members).toHaveLength(2);
+      const added = yield* Effect.promise(() =>
+        fx.run(
+          fx.service.patchGroup(fx.a.connection, group.id, [
+            { op: "add", path: "members", value: [{ value: ada.id }, { value: grace.id }] },
+          ]),
+        ),
+      );
+      expect(added.members).toHaveLength(2);
 
-    // Adding a member twice is idempotent, not a duplicate row.
-    const again = await fx.run(
-      fx.service.patchGroup(fx.a.connection, group.id, [
-        { op: "add", path: "members", value: [{ value: ada.id }] },
-      ]),
-    );
-    expect(again.members).toHaveLength(2);
+      // Adding a member twice is idempotent, not a duplicate row.
+      const again = yield* Effect.promise(() =>
+        fx.run(
+          fx.service.patchGroup(fx.a.connection, group.id, [
+            { op: "add", path: "members", value: [{ value: ada.id }] },
+          ]),
+        ),
+      );
+      expect(again.members).toHaveLength(2);
 
-    // The `members[value eq "..."]` path filter both major IdPs use to remove.
-    const removed = await fx.run(
-      fx.service.patchGroup(fx.a.connection, group.id, [
-        { op: "remove", path: `members[value eq "${ada.id}"]` },
-      ]),
-    );
-    expect(removed.members.map((m) => m.value)).toEqual([grace.id]);
-  });
+      // The `members[value eq "..."]` path filter both major IdPs use to remove.
+      const removed = yield* Effect.promise(() =>
+        fx.run(
+          fx.service.patchGroup(fx.a.connection, group.id, [
+            { op: "remove", path: `members[value eq "${ada.id}"]` },
+          ]),
+        ),
+      );
+      expect(removed.members.map((m) => m.value)).toEqual([grace.id]);
+    }),
+  );
 
-  it("renames a group through PATCH and through PUT", async () => {
-    const fx = await makeFixture();
-    const ada = await fx.run(fx.service.createUser(fx.a.connection, ADA));
-    const group = await fx.run(
-      fx.service.createGroup(fx.a.connection, {
-        displayName: "Engineering",
-        members: [{ value: ada.id }],
-      }),
-    );
+  it.effect("renames a group through PATCH and through PUT", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() => makeFixture());
+      const ada = yield* Effect.promise(() => fx.run(fx.service.createUser(fx.a.connection, ADA)));
+      const group = yield* Effect.promise(() =>
+        fx.run(
+          fx.service.createGroup(fx.a.connection, {
+            displayName: "Engineering",
+            members: [{ value: ada.id }],
+          }),
+        ),
+      );
 
-    const patched = await fx.run(
-      fx.service.patchGroup(fx.a.connection, group.id, [
-        { op: "replace", path: "displayName", value: "Platform" },
-      ]),
-    );
-    expect(patched.displayName).toBe("Platform");
-    expect(patched.members.map((m) => m.value)).toEqual([ada.id]);
+      const patched = yield* Effect.promise(() =>
+        fx.run(
+          fx.service.patchGroup(fx.a.connection, group.id, [
+            { op: "replace", path: "displayName", value: "Platform" },
+          ]),
+        ),
+      );
+      expect(patched.displayName).toBe("Platform");
+      expect(patched.members.map((m) => m.value)).toEqual([ada.id]);
 
-    // PUT is authoritative about membership too.
-    const replaced = await fx.run(
-      fx.service.replaceGroup(fx.a.connection, group.id, {
-        displayName: "Platform Engineering",
-        members: [],
-      }),
-    );
-    expect(replaced.displayName).toBe("Platform Engineering");
-    expect(replaced.members).toEqual([]);
-  });
+      // PUT is authoritative about membership too.
+      const replaced = yield* Effect.promise(() =>
+        fx.run(
+          fx.service.replaceGroup(fx.a.connection, group.id, {
+            displayName: "Platform Engineering",
+            members: [],
+          }),
+        ),
+      );
+      expect(replaced.displayName).toBe("Platform Engineering");
+      expect(replaced.members).toEqual([]);
+    }),
+  );
 
-  it("lists and filters groups, and deletes one without touching its members", async () => {
-    const fx = await makeFixture();
-    const ada = await fx.run(fx.service.createUser(fx.a.connection, ADA));
-    const engineering = await fx.run(
-      fx.service.createGroup(fx.a.connection, {
-        displayName: "Engineering",
-        members: [{ value: ada.id }],
-      }),
-    );
-    await fx.run(fx.service.createGroup(fx.a.connection, { displayName: "Design" }));
+  it.effect("lists and filters groups, and deletes one without touching its members", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() => makeFixture());
+      const ada = yield* Effect.promise(() => fx.run(fx.service.createUser(fx.a.connection, ADA)));
+      const engineering = yield* Effect.promise(() =>
+        fx.run(
+          fx.service.createGroup(fx.a.connection, {
+            displayName: "Engineering",
+            members: [{ value: ada.id }],
+          }),
+        ),
+      );
+      yield* Effect.promise(() =>
+        fx.run(fx.service.createGroup(fx.a.connection, { displayName: "Design" })),
+      );
 
-    const all = await fx.run(fx.service.listGroups(fx.a.connection));
-    expect(all.totalResults).toBe(2);
+      const all = yield* Effect.promise(() => fx.run(fx.service.listGroups(fx.a.connection)));
+      expect(all.totalResults).toBe(2);
 
-    const filtered = await fx.run(
-      fx.service.listGroups(fx.a.connection, { filter: 'displayName eq "Design"' }),
-    );
-    expect(filtered.totalResults).toBe(1);
-    expect(filtered.resources[0]?.displayName).toBe("Design");
+      const filtered = yield* Effect.promise(() =>
+        fx.run(fx.service.listGroups(fx.a.connection, { filter: 'displayName eq "Design"' })),
+      );
+      expect(filtered.totalResults).toBe(1);
+      expect(filtered.resources[0]?.displayName).toBe("Design");
 
-    const badFilter = await fx.run(
-      Effect.flip(fx.service.listGroups(fx.a.connection, { filter: 'members eq "x"' })),
-    );
-    assert.instanceOf(badFilter, ScimError);
-    expect(badFilter.scimType).toBe("invalidFilter");
+      const badFilter = yield* Effect.promise(() =>
+        fx.run(Effect.flip(fx.service.listGroups(fx.a.connection, { filter: 'members eq "x"' }))),
+      );
+      assert.instanceOf(badFilter, ScimError);
+      expect(badFilter.scimType).toBe("invalidFilter");
 
-    await fx.run(fx.service.deleteGroup(fx.a.connection, engineering.id));
-    expect(MutableHashMap.has(fx.teams, engineering.id)).toBe(false);
-    // Deleting a team is not deprovisioning: the user keeps their membership.
-    expect(fx.members.some((m) => m.userId === ada.id)).toBe(true);
-    expect(MutableHashMap.has(fx.usersById, ada.id)).toBe(true);
-  });
+      yield* Effect.promise(() => fx.run(fx.service.deleteGroup(fx.a.connection, engineering.id)));
+      expect(MutableHashMap.has(fx.teams, engineering.id)).toBe(false);
+      // Deleting a team is not deprovisioning: the user keeps their membership.
+      expect(fx.members.some((m) => m.userId === ada.id)).toBe(true);
+      expect(MutableHashMap.has(fx.usersById, ada.id)).toBe(true);
+    }),
+  );
 
-  it("adopts a team created outside SCIM", async () => {
-    const fx = await makeFixture();
-    const team = fx.seedTeam(ORG_A, "Founders");
-    const group = await fx.run(fx.service.getGroup(fx.a.connection, team.id));
-    expect(group.displayName).toBe("Founders");
-    expect(group.members).toEqual([]);
-  });
+  it.effect("adopts a team created outside SCIM", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() => makeFixture());
+      const team = fx.seedTeam(ORG_A, "Founders");
+      const group = yield* Effect.promise(() =>
+        fx.run(fx.service.getGroup(fx.a.connection, team.id)),
+      );
+      expect(group.displayName).toBe("Founders");
+      expect(group.members).toEqual([]);
+    }),
+  );
 });
 
 describe("ScimService — deactivation revokes access", () => {
-  it("revokes the user's API keys and OIDC tokens and consents, and no one else's", async () => {
-    const stores = makeStores();
-    const keys = MutableHashMap.empty<string, ApiKey>();
-    const tokens = MutableHashMap.empty<string, OidcToken>();
-    const consentStore = memoryOidcConsentStore();
-    const service = await Effect.runPromise(
-      Scim.make({}).pipe(
+  it.effect("revokes the user's API keys and OIDC tokens and consents, and no one else's", () =>
+    Effect.gen(function* () {
+      const stores = makeStores();
+      const keys = MutableHashMap.empty<string, ApiKey>();
+      const tokens = MutableHashMap.empty<string, OidcToken>();
+      const consentStore = memoryOidcConsentStore();
+      const service = yield* Scim.make({}).pipe(
         Effect.provide(
           Layer.mergeAll(
             stores.layer,
@@ -1192,53 +1360,54 @@ describe("ScimService — deactivation revokes access", () => {
             Layer.succeed(OidcConsentStore)(consentStore),
           ),
         ),
-      ),
-    );
-    const connection = (await Effect.runPromise(service.createConnection(ORG_A))).connection;
-    const ada = await Effect.runPromise(service.createUser(connection, ADA));
-    const grace = await Effect.runPromise(
-      service.createUser(connection, { userName: "grace@acme.test", externalId: "okta-2" }),
-    );
-    const seedGrants = (userId: string) => {
-      MutableHashMap.set(keys, `key-${userId}`, {
-        id: `key-${userId}`,
-        start: "abcdef",
-        keyHash: `hash-${userId}`,
-        userId,
-        enabled: true,
-        metadata: {},
-        createdAt: DateTime.makeUnsafe(0),
-        updatedAt: DateTime.makeUnsafe(0),
+      );
+      const connection = (yield* service.createConnection(ORG_A)).connection;
+      const ada = yield* service.createUser(connection, ADA);
+      const grace = yield* service.createUser(connection, {
+        userName: "grace@acme.test",
+        externalId: "okta-2",
       });
-      MutableHashMap.set(tokens, `token-${userId}`, {
-        tokenHash: `token-${userId}`,
-        kind: "access",
-        clientId: "client",
-        userId,
-        scopes: ["openid"],
-        expiresAt: DateTime.makeUnsafe(4_102_444_800_000),
-        createdAt: DateTime.makeUnsafe(0),
-      });
-      Effect.runSync(
-        consentStore.upsert({
+      const seedGrants = (userId: string) => {
+        MutableHashMap.set(keys, `key-${userId}`, {
+          id: `key-${userId}`,
+          start: "abcdef",
+          keyHash: `hash-${userId}`,
           userId,
-          clientId: "client",
-          scopes: ["openid"],
+          enabled: true,
+          metadata: {},
           createdAt: DateTime.makeUnsafe(0),
           updatedAt: DateTime.makeUnsafe(0),
-        }),
-      );
-    };
-    seedGrants(ada.id);
-    seedGrants(grace.id);
+        });
+        MutableHashMap.set(tokens, `token-${userId}`, {
+          tokenHash: `token-${userId}`,
+          kind: "access",
+          clientId: "client",
+          userId,
+          scopes: ["openid"],
+          expiresAt: DateTime.makeUnsafe(4_102_444_800_000),
+          createdAt: DateTime.makeUnsafe(0),
+        });
+        Effect.runSync(
+          consentStore.upsert({
+            userId,
+            clientId: "client",
+            scopes: ["openid"],
+            createdAt: DateTime.makeUnsafe(0),
+            updatedAt: DateTime.makeUnsafe(0),
+          }),
+        );
+      };
+      seedGrants(ada.id);
+      seedGrants(grace.id);
 
-    await Effect.runPromise(service.deactivateUser(connection, ada.id));
+      yield* service.deactivateUser(connection, ada.id);
 
-    expect(Arr.fromIterable(MutableHashMap.keys(keys))).toEqual([`key-${grace.id}`]);
-    expect(Arr.fromIterable(MutableHashMap.keys(tokens))).toEqual([`token-${grace.id}`]);
-    expect(Option.isNone(Effect.runSync(consentStore.get(ada.id, "client")))).toBe(true);
-    expect(Option.isNone(Effect.runSync(consentStore.get(grace.id, "client")))).toBe(false);
-  });
+      expect(Arr.fromIterable(MutableHashMap.keys(keys))).toEqual([`key-${grace.id}`]);
+      expect(Arr.fromIterable(MutableHashMap.keys(tokens))).toEqual([`token-${grace.id}`]);
+      expect(Option.isNone(yield* consentStore.get(ada.id, "client"))).toBe(true);
+      expect(Option.isNone(yield* consentStore.get(grace.id, "client"))).toBe(false);
+    }),
+  );
 });
 
 // --- HTTP layer --------------------------------------------------------------
@@ -1352,22 +1521,28 @@ const scimJson = (response: Response, members: ReadonlyArray<string> = []) =>
   expectSpecJson(response, "application/scim+json", ["schemas", ...members]);
 
 describe("HTTP SCIM endpoints", () => {
-  it("gates every route on the provisioning token", async () => {
-    const fx = await makeHttpFixture();
+  it.effect("gates every route on the provisioning token", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() => makeHttpFixture());
 
-    const anonymous = await fx.handler(scimReq("GET", "/Users"));
-    expect(anonymous.status).toBe(401);
-    const body = await jsonBody(anonymous, ScimErrorBody);
-    expect(body.schemas).toEqual(["urn:ietf:params:scim:api:messages:2.0:Error"]);
-    expect(body.status).toBe("401");
-    expect(anonymous.headers.get("content-type")).toContain("application/scim+json");
+      const anonymous = yield* Effect.promise(() => fx.handler(scimReq("GET", "/Users")));
+      expect(anonymous.status).toBe(401);
+      const body = yield* Effect.promise(() => jsonBody(anonymous, ScimErrorBody));
+      expect(body.schemas).toEqual(["urn:ietf:params:scim:api:messages:2.0:Error"]);
+      expect(body.status).toBe("401");
+      expect(anonymous.headers.get("content-type")).toContain("application/scim+json");
 
-    const wrongToken = await fx.handler(scimReq("GET", "/Users", { token: "nope" }));
-    expect(wrongToken.status).toBe(401);
+      const wrongToken = yield* Effect.promise(() =>
+        fx.handler(scimReq("GET", "/Users", { token: "nope" })),
+      );
+      expect(wrongToken.status).toBe(401);
 
-    const authorized = await fx.handler(scimReq("GET", "/Users", { token: fx.token }));
-    expect(authorized.status).toBe(200);
-  });
+      const authorized = yield* Effect.promise(() =>
+        fx.handler(scimReq("GET", "/Users", { token: fx.token })),
+      );
+      expect(authorized.status).toBe(200);
+    }),
+  );
 
   it("speaks application/scim+json on every route, never a JSON:API document", async () => {
     const fx = await makeHttpFixture();
@@ -1419,184 +1594,246 @@ describe("HTTP SCIM endpoints", () => {
     expect(deleted.map((response) => response.status)).toEqual([204, 204]);
   });
 
-  it("returns 404 in SCIM's error shape when provisioning is not configured", async () => {
-    const fx = await makeHttpFixture();
-    const res = await fx.handlerWithoutScim(scimReq("GET", "/Users", { token: fx.token }));
-    expect(res.status).toBe(404);
-    const body = await jsonBody(res, ScimErrorBody);
-    expect(body.status).toBe("404");
-    expect(body.detail).toMatch(/not enabled/);
-  });
+  it.effect("returns 404 in SCIM's error shape when provisioning is not configured", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() => makeHttpFixture());
+      const res = yield* Effect.promise(() =>
+        fx.handlerWithoutScim(scimReq("GET", "/Users", { token: fx.token })),
+      );
+      expect(res.status).toBe(404);
+      const body = yield* Effect.promise(() => jsonBody(res, ScimErrorBody));
+      expect(body.status).toBe("404");
+      expect(body.detail).toMatch(/not enabled/);
+    }),
+  );
 
-  it("runs an Okta-style provisioning lifecycle end to end", async () => {
-    const fx = await makeHttpFixture({ baseUrl: "https://app.test/api/auth/scim/v2" });
+  it.effect("runs an Okta-style provisioning lifecycle end to end", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() =>
+        makeHttpFixture({ baseUrl: "https://app.test/api/auth/scim/v2" }),
+      );
 
-    // 1. Okta looks the user up before deciding to create them.
-    const probe = await fx.handler(
-      scimReq("GET", `/Users?filter=${encodeURIComponent('userName eq "ada@acme.test"')}`, {
-        token: fx.token,
-      }),
-    );
-    expect(probe.status).toBe(200);
-    expect((await jsonBody(probe, ScimListBody(ScimUserBody))).totalResults).toBe(0);
+      // 1. Okta looks the user up before deciding to create them.
+      const probe = yield* Effect.promise(() =>
+        fx.handler(
+          scimReq("GET", `/Users?filter=${encodeURIComponent('userName eq "ada@acme.test"')}`, {
+            token: fx.token,
+          }),
+        ),
+      );
+      expect(probe.status).toBe(200);
+      expect(
+        (yield* Effect.promise(() => jsonBody(probe, ScimListBody(ScimUserBody)))).totalResults,
+      ).toBe(0);
 
-    // 2. Not found, so it creates them — with `name` but no `displayName`.
-    const created = await fx.handler(
-      scimReq("POST", "/Users", {
-        token: fx.token,
-        body: {
-          schemas: ["urn:ietf:params:scim:schemas:core:2.0:User"],
-          userName: "ada@acme.test",
-          externalId: "00u1",
-          name: { givenName: "Ada", familyName: "Lovelace" },
-          emails: [{ value: "ada@acme.test", primary: true, type: "work" }],
-          active: true,
-        },
-      }),
-    );
-    expect(created.status).toBe(201);
-    expect(created.headers.get("content-type")).toContain("application/scim+json");
-    const user = await jsonBody(created, ScimUserBody);
-    expect(user.schemas).toEqual(["urn:ietf:params:scim:schemas:core:2.0:User"]);
-    expect(user.userName).toBe("ada@acme.test");
-    // `name` was folded into a display name.
-    expect(user.displayName).toBe("Ada Lovelace");
-    expect(user.active).toBe(true);
-    expect(user.meta.resourceType).toBe("User");
-    expect(user.meta.location).toBe(`https://app.test/api/auth/scim/v2/Users/${user.id}`);
+      // 2. Not found, so it creates them — with `name` but no `displayName`.
+      const created = yield* Effect.promise(() =>
+        fx.handler(
+          scimReq("POST", "/Users", {
+            token: fx.token,
+            body: {
+              schemas: ["urn:ietf:params:scim:schemas:core:2.0:User"],
+              userName: "ada@acme.test",
+              externalId: "00u1",
+              name: { givenName: "Ada", familyName: "Lovelace" },
+              emails: [{ value: "ada@acme.test", primary: true, type: "work" }],
+              active: true,
+            },
+          }),
+        ),
+      );
+      expect(created.status).toBe(201);
+      expect(created.headers.get("content-type")).toContain("application/scim+json");
+      const user = yield* Effect.promise(() => jsonBody(created, ScimUserBody));
+      expect(user.schemas).toEqual(["urn:ietf:params:scim:schemas:core:2.0:User"]);
+      expect(user.userName).toBe("ada@acme.test");
+      // `name` was folded into a display name.
+      expect(user.displayName).toBe("Ada Lovelace");
+      expect(user.active).toBe(true);
+      expect(user.meta.resourceType).toBe("User");
+      expect(user.meta.location).toBe(`https://app.test/api/auth/scim/v2/Users/${user.id}`);
 
-    // 3. Creating the same userName again is a uniqueness conflict.
-    const duplicate = await fx.handler(
-      scimReq("POST", "/Users", { token: fx.token, body: { userName: "ada@acme.test" } }),
-    );
-    expect(duplicate.status).toBe(409);
-    const conflictJson: unknown = await duplicate.json();
-    const conflict = Schema.decodeUnknownSync(ScimErrorBody)(conflictJson);
-    expect(conflict.status).toBe("409");
-    expect(conflict.scimType).toBe("uniqueness");
-    // The body is RFC 7644 §3.12 verbatim — no repo-specific members.
-    expect(
-      Arr.sort(Struct.keys(Schema.decodeUnknownSync(JsonFields)(conflictJson)), Order.String),
-    ).toEqual(["detail", "schemas", "scimType", "status"]);
+      // 3. Creating the same userName again is a uniqueness conflict.
+      const duplicate = yield* Effect.promise(() =>
+        fx.handler(
+          scimReq("POST", "/Users", { token: fx.token, body: { userName: "ada@acme.test" } }),
+        ),
+      );
+      expect(duplicate.status).toBe(409);
+      const conflictJson: unknown = yield* Effect.promise(() => duplicate.json());
+      const conflict = Schema.decodeUnknownSync(ScimErrorBody)(conflictJson);
+      expect(conflict.status).toBe("409");
+      expect(conflict.scimType).toBe("uniqueness");
+      // The body is RFC 7644 §3.12 verbatim — no repo-specific members.
+      expect(
+        Arr.sort(Struct.keys(Schema.decodeUnknownSync(JsonFields)(conflictJson)), Order.String),
+      ).toEqual(["detail", "schemas", "scimType", "status"]);
 
-    // 4. The filter now finds them.
-    const found = await fx.handler(
-      scimReq("GET", `/Users?filter=${encodeURIComponent('userName eq "ada@acme.test"')}`, {
-        token: fx.token,
-      }),
-    );
-    const list = await jsonBody(found, ScimListBody(ScimUserBody));
-    expect(list.schemas).toEqual(["urn:ietf:params:scim:api:messages:2.0:ListResponse"]);
-    expect(list.totalResults).toBe(1);
-    expect(list.startIndex).toBe(1);
-    expect(list.itemsPerPage).toBe(1);
-    expect(list.Resources[0]?.id).toBe(user.id);
+      // 4. The filter now finds them.
+      const found = yield* Effect.promise(() =>
+        fx.handler(
+          scimReq("GET", `/Users?filter=${encodeURIComponent('userName eq "ada@acme.test"')}`, {
+            token: fx.token,
+          }),
+        ),
+      );
+      const list = yield* Effect.promise(() => jsonBody(found, ScimListBody(ScimUserBody)));
+      expect(list.schemas).toEqual(["urn:ietf:params:scim:api:messages:2.0:ListResponse"]);
+      expect(list.totalResults).toBe(1);
+      expect(list.startIndex).toBe(1);
+      expect(list.itemsPerPage).toBe(1);
+      expect(list.Resources[0]?.id).toBe(user.id);
 
-    // 5. A single read by id.
-    const read = await fx.handler(scimReq("GET", `/Users/${user.id}`, { token: fx.token }));
-    expect(read.status).toBe(200);
-    expect((await jsonBody(read, ScimUserBody)).userName).toBe("ada@acme.test");
+      // 5. A single read by id.
+      const read = yield* Effect.promise(() =>
+        fx.handler(scimReq("GET", `/Users/${user.id}`, { token: fx.token })),
+      );
+      expect(read.status).toBe(200);
+      expect((yield* Effect.promise(() => jsonBody(read, ScimUserBody))).userName).toBe(
+        "ada@acme.test",
+      );
 
-    // 6. Ada leaves: Okta deactivates rather than deletes.
-    const deactivated = await fx.handler(
-      scimReq("PATCH", `/Users/${user.id}`, {
-        token: fx.token,
-        body: {
-          schemas: ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
-          Operations: [{ op: "replace", path: "active", value: false }],
-        },
-      }),
-    );
-    expect(deactivated.status).toBe(200);
-    expect((await jsonBody(deactivated, ScimUserBody)).active).toBe(false);
+      // 6. Ada leaves: Okta deactivates rather than deletes.
+      const deactivated = yield* Effect.promise(() =>
+        fx.handler(
+          scimReq("PATCH", `/Users/${user.id}`, {
+            token: fx.token,
+            body: {
+              schemas: ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+              Operations: [{ op: "replace", path: "active", value: false }],
+            },
+          }),
+        ),
+      );
+      expect(deactivated.status).toBe(200);
+      expect((yield* Effect.promise(() => jsonBody(deactivated, ScimUserBody))).active).toBe(false);
 
-    // 7. Groups: create one, then push a member into it.
-    const group = await fx.handler(
-      scimReq("POST", "/Groups", {
-        token: fx.token,
-        body: {
-          schemas: ["urn:ietf:params:scim:schemas:core:2.0:Group"],
-          displayName: "Engineering",
-        },
-      }),
-    );
-    expect(group.status).toBe(201);
-    const groupBody = await jsonBody(
-      group,
-      Schema.Struct({ id: Schema.String, displayName: Schema.String, members: Schema.Tuple([]) }),
-    );
-    expect(groupBody.displayName).toBe("Engineering");
-    expect(groupBody.members).toEqual([]);
+      // 7. Groups: create one, then push a member into it.
+      const group = yield* Effect.promise(() =>
+        fx.handler(
+          scimReq("POST", "/Groups", {
+            token: fx.token,
+            body: {
+              schemas: ["urn:ietf:params:scim:schemas:core:2.0:Group"],
+              displayName: "Engineering",
+            },
+          }),
+        ),
+      );
+      expect(group.status).toBe(201);
+      const groupBody = yield* Effect.promise(() =>
+        jsonBody(
+          group,
+          Schema.Struct({
+            id: Schema.String,
+            displayName: Schema.String,
+            members: Schema.Tuple([]),
+          }),
+        ),
+      );
+      expect(groupBody.displayName).toBe("Engineering");
+      expect(groupBody.members).toEqual([]);
 
-    const withMember = await fx.handler(
-      scimReq("PATCH", `/Groups/${groupBody.id}`, {
-        token: fx.token,
-        body: {
-          schemas: ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
-          Operations: [{ op: "add", path: "members", value: [{ value: user.id }] }],
-        },
-      }),
-    );
-    expect(withMember.status).toBe(200);
-    const patchedGroup = await jsonBody(
-      withMember,
-      Schema.Struct({
-        members: Schema.Array(Schema.Struct({ value: Schema.String })),
-        meta: Schema.Struct({ resourceType: Schema.String }),
-      }),
-    );
-    expect(patchedGroup.members.map((m) => m.value)).toEqual([user.id]);
-    expect(patchedGroup.meta.resourceType).toBe("Group");
+      const withMember = yield* Effect.promise(() =>
+        fx.handler(
+          scimReq("PATCH", `/Groups/${groupBody.id}`, {
+            token: fx.token,
+            body: {
+              schemas: ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+              Operations: [{ op: "add", path: "members", value: [{ value: user.id }] }],
+            },
+          }),
+        ),
+      );
+      expect(withMember.status).toBe(200);
+      const patchedGroup = yield* Effect.promise(() =>
+        jsonBody(
+          withMember,
+          Schema.Struct({
+            members: Schema.Array(Schema.Struct({ value: Schema.String })),
+            meta: Schema.Struct({ resourceType: Schema.String }),
+          }),
+        ),
+      );
+      expect(patchedGroup.members.map((m) => m.value)).toEqual([user.id]);
+      expect(patchedGroup.meta.resourceType).toBe("Group");
 
-    // 8. DELETE is a soft disable; the account is still readable.
-    const removed = await fx.handler(scimReq("DELETE", `/Users/${user.id}`, { token: fx.token }));
-    expect(removed.status).toBe(204);
-    const after = await fx.handler(scimReq("GET", `/Users/${user.id}`, { token: fx.token }));
-    expect(after.status).toBe(200);
-    expect((await jsonBody(after, ScimUserBody)).active).toBe(false);
+      // 8. DELETE is a soft disable; the account is still readable.
+      const removed = yield* Effect.promise(() =>
+        fx.handler(scimReq("DELETE", `/Users/${user.id}`, { token: fx.token })),
+      );
+      expect(removed.status).toBe(204);
+      const after = yield* Effect.promise(() =>
+        fx.handler(scimReq("GET", `/Users/${user.id}`, { token: fx.token })),
+      );
+      expect(after.status).toBe(200);
+      expect((yield* Effect.promise(() => jsonBody(after, ScimUserBody))).active).toBe(false);
 
-    // 9. Deleting the group leaves the user in place.
-    const groupGone = await fx.handler(
-      scimReq("DELETE", `/Groups/${groupBody.id}`, { token: fx.token }),
-    );
-    expect(groupGone.status).toBe(204);
-    expect(
-      (await fx.handler(scimReq("GET", `/Groups/${groupBody.id}`, { token: fx.token }))).status,
-    ).toBe(404);
-  });
+      // 9. Deleting the group leaves the user in place.
+      const groupGone = yield* Effect.promise(() =>
+        fx.handler(scimReq("DELETE", `/Groups/${groupBody.id}`, { token: fx.token })),
+      );
+      expect(groupGone.status).toBe(204);
+      expect(
+        (yield* Effect.promise(() =>
+          fx.handler(scimReq("GET", `/Groups/${groupBody.id}`, { token: fx.token })),
+        )).status,
+      ).toBe(404);
+    }),
+  );
 
-  it("scopes every route to the token's organization", async () => {
-    const fx = await makeHttpFixture();
-    const created = await fx.handler(
-      scimReq("POST", "/Users", { token: fx.token, body: { userName: "ada@acme.test" } }),
-    );
-    const user = Schema.decodeUnknownSync(Schema.Struct({ id: Schema.String }))(
-      await created.json(),
-    );
+  it.effect("scopes every route to the token's organization", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() => makeHttpFixture());
+      const created = yield* Effect.promise(() =>
+        fx.handler(
+          scimReq("POST", "/Users", { token: fx.token, body: { userName: "ada@acme.test" } }),
+        ),
+      );
+      const user = Schema.decodeUnknownSync(Schema.Struct({ id: Schema.String }))(
+        yield* Effect.promise(() => created.json()),
+      );
 
-    // Org B's token is valid, but the resource is not its to see.
-    const foreign = await fx.handler(scimReq("GET", `/Users/${user.id}`, { token: fx.otherToken }));
-    expect(foreign.status).toBe(404);
+      // Org B's token is valid, but the resource is not its to see.
+      const foreign = yield* Effect.promise(() =>
+        fx.handler(scimReq("GET", `/Users/${user.id}`, { token: fx.otherToken })),
+      );
+      expect(foreign.status).toBe(404);
 
-    const list = await fx.handler(scimReq("GET", "/Users", { token: fx.otherToken }));
-    expect((await jsonBody(list, ScimListBody(ScimUserBody))).totalResults).toBe(0);
-  });
+      const list = yield* Effect.promise(() =>
+        fx.handler(scimReq("GET", "/Users", { token: fx.otherToken })),
+      );
+      expect(
+        (yield* Effect.promise(() => jsonBody(list, ScimListBody(ScimUserBody)))).totalResults,
+      ).toBe(0);
+    }),
+  );
 
-  it("rejects an unusable filter and unusable pagination with 400", async () => {
-    const fx = await makeHttpFixture();
+  it.effect("rejects an unusable filter and unusable pagination with 400", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() => makeHttpFixture());
 
-    const badFilter = await fx.handler(
-      scimReq("GET", `/Users?filter=${encodeURIComponent('displayName co "a"')}`, {
-        token: fx.token,
-      }),
-    );
-    expect(badFilter.status).toBe(400);
-    expect((await jsonBody(badFilter, ScimErrorBody)).scimType).toBe("invalidFilter");
+      const badFilter = yield* Effect.promise(() =>
+        fx.handler(
+          scimReq("GET", `/Users?filter=${encodeURIComponent('displayName co "a"')}`, {
+            token: fx.token,
+          }),
+        ),
+      );
+      expect(badFilter.status).toBe(400);
+      expect((yield* Effect.promise(() => jsonBody(badFilter, ScimErrorBody))).scimType).toBe(
+        "invalidFilter",
+      );
 
-    const badCount = await fx.handler(scimReq("GET", "/Users?count=lots", { token: fx.token }));
-    expect(badCount.status).toBe(400);
-    expect((await jsonBody(badCount, ScimErrorBody)).scimType).toBe("invalidValue");
-  });
+      const badCount = yield* Effect.promise(() =>
+        fx.handler(scimReq("GET", "/Users?count=lots", { token: fx.token })),
+      );
+      expect(badCount.status).toBe(400);
+      expect((yield* Effect.promise(() => jsonBody(badCount, ScimErrorBody))).scimType).toBe(
+        "invalidValue",
+      );
+    }),
+  );
 
   it("paginates over the wire", async () => {
     const fx = await makeHttpFixture();
@@ -1617,106 +1854,137 @@ describe("HTTP SCIM endpoints", () => {
     expect(body.Resources.map((r) => r.userName)).toEqual(["b@acme.test", "c@acme.test"]);
   });
 
-  it("replaces a user with PUT", async () => {
-    const fx = await makeHttpFixture();
-    const created = await fx.handler(
-      scimReq("POST", "/Users", {
-        token: fx.token,
-        body: { userName: "ada@acme.test", displayName: "Ada" },
+  it.effect("replaces a user with PUT", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() => makeHttpFixture());
+      const created = yield* Effect.promise(() =>
+        fx.handler(
+          scimReq("POST", "/Users", {
+            token: fx.token,
+            body: { userName: "ada@acme.test", displayName: "Ada" },
+          }),
+        ),
+      );
+      const user = yield* Effect.promise(() => jsonBody(created, ScimUserBody));
+
+      const replaced = yield* Effect.promise(() =>
+        fx.handler(
+          scimReq("PUT", `/Users/${user.id}`, {
+            token: fx.token,
+            body: {
+              schemas: ["urn:ietf:params:scim:schemas:core:2.0:User"],
+              userName: "ada@acme.test",
+              displayName: "Ada Lovelace",
+              emails: [{ value: "ada@acme.test", primary: true }],
+              active: true,
+            },
+          }),
+        ),
+      );
+      expect(replaced.status).toBe(200);
+      expect((yield* Effect.promise(() => jsonBody(replaced, ScimUserBody))).displayName).toBe(
+        "Ada Lovelace",
+      );
+    }),
+  );
+
+  it.effect(
+    "answers a userName change a one-email store refuses with 409 uniqueness, not 500",
+    () =>
+      Effect.gen(function* () {
+        const fx = yield* Effect.promise(() => makeHttpFixture({}, { oneEmailPerUser: true }));
+        const created = yield* Effect.promise(() =>
+          fx.handler(
+            scimReq("POST", "/Users", { token: fx.token, body: { userName: "ada@acme.test" } }),
+          ),
+        );
+        const user = Schema.decodeUnknownSync(Schema.Struct({ id: Schema.String }))(
+          yield* Effect.promise(() => created.json()),
+        );
+
+        const renamed = yield* Effect.promise(() =>
+          fx.handler(
+            scimReq("PATCH", `/Users/${user.id}`, {
+              token: fx.token,
+              body: {
+                schemas: ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+                Operations: [{ op: "replace", path: "userName", value: "ada.lovelace@acme.test" }],
+              },
+            }),
+          ),
+        );
+        expect(renamed.status).toBe(409);
+        expect(yield* Effect.promise(() => renamed.json())).toMatchObject({
+          status: "409",
+          scimType: "uniqueness",
+        });
       }),
-    );
-    const user = await jsonBody(created, ScimUserBody);
+  );
 
-    const replaced = await fx.handler(
-      scimReq("PUT", `/Users/${user.id}`, {
-        token: fx.token,
-        body: {
-          schemas: ["urn:ietf:params:scim:schemas:core:2.0:User"],
-          userName: "ada@acme.test",
-          displayName: "Ada Lovelace",
-          emails: [{ value: "ada@acme.test", primary: true }],
-          active: true,
-        },
-      }),
-    );
-    expect(replaced.status).toBe(200);
-    expect((await jsonBody(replaced, ScimUserBody)).displayName).toBe("Ada Lovelace");
-  });
+  it.effect("serves the three discovery documents without a token", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() =>
+        makeHttpFixture({ baseUrl: "https://app.test/api/auth/scim/v2" }),
+      );
 
-  it("answers a userName change a one-email store refuses with 409 uniqueness, not 500", async () => {
-    const fx = await makeHttpFixture({}, { oneEmailPerUser: true });
-    const created = await fx.handler(
-      scimReq("POST", "/Users", { token: fx.token, body: { userName: "ada@acme.test" } }),
-    );
-    const user = Schema.decodeUnknownSync(Schema.Struct({ id: Schema.String }))(
-      await created.json(),
-    );
+      const config = yield* Effect.promise(() =>
+        fx.handler(scimReq("GET", "/ServiceProviderConfig")),
+      );
+      expect(config.status).toBe(200);
+      expect(config.headers.get("content-type")).toContain("application/scim+json");
+      const configBody = yield* Effect.promise(() =>
+        jsonBody(
+          config,
+          Schema.Struct({
+            schemas: Schema.Array(Schema.String),
+            patch: Schema.Struct({ supported: Schema.Boolean }),
+            bulk: Schema.Struct({ supported: Schema.Boolean }),
+            filter: JsonFields,
+            authenticationSchemes: Schema.Array(Schema.Struct({ type: Schema.String })),
+          }),
+        ),
+      );
+      expect(configBody.schemas).toEqual([
+        "urn:ietf:params:scim:schemas:core:2.0:ServiceProviderConfig",
+      ]);
+      // What is advertised is what is implemented — no aspirational features.
+      expect(configBody.patch.supported).toBe(true);
+      expect(configBody.bulk.supported).toBe(false);
+      expect(configBody.filter).toEqual({ supported: true, maxResults: 100 });
+      expect(configBody.authenticationSchemes[0]?.type).toBe("oauthbearertoken");
 
-    const renamed = await fx.handler(
-      scimReq("PATCH", `/Users/${user.id}`, {
-        token: fx.token,
-        body: {
-          schemas: ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
-          Operations: [{ op: "replace", path: "userName", value: "ada.lovelace@acme.test" }],
-        },
-      }),
-    );
-    expect(renamed.status).toBe(409);
-    expect(await renamed.json()).toMatchObject({ status: "409", scimType: "uniqueness" });
-  });
+      const types = yield* Effect.promise(() => fx.handler(scimReq("GET", "/ResourceTypes")));
+      expect(types.status).toBe(200);
+      const typesBody = yield* Effect.promise(() =>
+        jsonBody(
+          types,
+          ScimListBody(Schema.Struct({ id: Schema.String, endpoint: Schema.String })),
+        ),
+      );
+      expect(typesBody.schemas).toEqual(["urn:ietf:params:scim:api:messages:2.0:ListResponse"]);
+      expect(typesBody.Resources.map((r) => r.id)).toEqual(["User", "Group"]);
+      expect(typesBody.Resources.map((r) => r.endpoint)).toEqual(["/Users", "/Groups"]);
 
-  it("serves the three discovery documents without a token", async () => {
-    const fx = await makeHttpFixture({ baseUrl: "https://app.test/api/auth/scim/v2" });
-
-    const config = await fx.handler(scimReq("GET", "/ServiceProviderConfig"));
-    expect(config.status).toBe(200);
-    expect(config.headers.get("content-type")).toContain("application/scim+json");
-    const configBody = await jsonBody(
-      config,
-      Schema.Struct({
-        schemas: Schema.Array(Schema.String),
-        patch: Schema.Struct({ supported: Schema.Boolean }),
-        bulk: Schema.Struct({ supported: Schema.Boolean }),
-        filter: JsonFields,
-        authenticationSchemes: Schema.Array(Schema.Struct({ type: Schema.String })),
-      }),
-    );
-    expect(configBody.schemas).toEqual([
-      "urn:ietf:params:scim:schemas:core:2.0:ServiceProviderConfig",
-    ]);
-    // What is advertised is what is implemented — no aspirational features.
-    expect(configBody.patch.supported).toBe(true);
-    expect(configBody.bulk.supported).toBe(false);
-    expect(configBody.filter).toEqual({ supported: true, maxResults: 100 });
-    expect(configBody.authenticationSchemes[0]?.type).toBe("oauthbearertoken");
-
-    const types = await fx.handler(scimReq("GET", "/ResourceTypes"));
-    expect(types.status).toBe(200);
-    const typesBody = await jsonBody(
-      types,
-      ScimListBody(Schema.Struct({ id: Schema.String, endpoint: Schema.String })),
-    );
-    expect(typesBody.schemas).toEqual(["urn:ietf:params:scim:api:messages:2.0:ListResponse"]);
-    expect(typesBody.Resources.map((r) => r.id)).toEqual(["User", "Group"]);
-    expect(typesBody.Resources.map((r) => r.endpoint)).toEqual(["/Users", "/Groups"]);
-
-    const schemas = await fx.handler(scimReq("GET", "/Schemas"));
-    expect(schemas.status).toBe(200);
-    const schemasBody = await jsonBody(
-      schemas,
-      ScimListBody(
-        Schema.Struct({
-          id: Schema.String,
-          attributes: Schema.Array(Schema.Struct({ name: Schema.String })),
-        }),
-      ),
-    );
-    expect(schemasBody.Resources.map((r) => r.id)).toEqual([
-      "urn:ietf:params:scim:schemas:core:2.0:User",
-      "urn:ietf:params:scim:schemas:core:2.0:Group",
-    ]);
-    expect(schemasBody.Resources[0]?.attributes.map((a) => a.name)).toContain("userName");
-  });
+      const schemas = yield* Effect.promise(() => fx.handler(scimReq("GET", "/Schemas")));
+      expect(schemas.status).toBe(200);
+      const schemasBody = yield* Effect.promise(() =>
+        jsonBody(
+          schemas,
+          ScimListBody(
+            Schema.Struct({
+              id: Schema.String,
+              attributes: Schema.Array(Schema.Struct({ name: Schema.String })),
+            }),
+          ),
+        ),
+      );
+      expect(schemasBody.Resources.map((r) => r.id)).toEqual([
+        "urn:ietf:params:scim:schemas:core:2.0:User",
+        "urn:ietf:params:scim:schemas:core:2.0:Group",
+      ]);
+      expect(schemasBody.Resources[0]?.attributes.map((a) => a.name)).toContain("userName");
+    }),
+  );
 });
 
 const userOf = (fx: Awaited<ReturnType<typeof makeFixture>>, id: string) =>
@@ -1736,298 +2004,369 @@ const failure = async <A, E>(
 };
 
 describe("ScimService — managed users", () => {
-  it("answers an off-domain address alike whether or not another tenant holds it", async () => {
-    const fx = await makeFixture();
-    const ada = await fx.run(fx.service.createUser(fx.a.connection, ADA));
-    fx.seedUser(ORG_B, "held@b.test");
-    const addEmail = (value: string) =>
-      failure(
-        fx,
-        fx.service.patchUser(fx.a.connection, ada.id, [{ op: "add", path: "emails", value }]),
-      );
+  it.effect("answers an off-domain address alike whether or not another tenant holds it", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() => makeFixture());
+      const ada = yield* Effect.promise(() => fx.run(fx.service.createUser(fx.a.connection, ADA)));
+      fx.seedUser(ORG_B, "held@b.test");
+      const addEmail = (value: string) =>
+        failure(
+          fx,
+          fx.service.patchUser(fx.a.connection, ada.id, [{ op: "add", path: "emails", value }]),
+        );
 
-    const held = await addEmail("held@b.test");
-    const free = await addEmail("free@b.test");
-    expect(held).toMatchObject({ status: 400, scimType: "invalidValue" });
-    expect(free).toMatchObject({ status: 400, scimType: "invalidValue" });
-    expect(held.message.replace("held", "free")).toBe(free.message);
-  });
+      const held = yield* Effect.promise(() => addEmail("held@b.test"));
+      const free = yield* Effect.promise(() => addEmail("free@b.test"));
+      expect(held).toMatchObject({ status: 400, scimType: "invalidValue" });
+      expect(free).toMatchObject({ status: 400, scimType: "invalidValue" });
+      expect(held.message.replace("held", "free")).toBe(free.message);
+    }),
+  );
 
-  it("stamps the users it creates with the connection and its organization", async () => {
-    const fx = await makeFixture();
-    const ada = await fx.run(fx.service.createUser(fx.a.connection, ADA));
-    const user = userOf(fx, ada.id);
-    assert(user !== undefined);
-    expect(ManagedUser.provisionedBy(user)).toEqual(
-      Option.some({
-        kind: "scim",
-        connectionId: fx.a.connection.id,
-        organizationId: ORG_A,
-      }),
-    );
-  });
-
-  it("creates no user with an address off the organization's verified domains", async () => {
-    const fx = await makeFixture();
-    const offDomain = await failure(
-      fx,
-      fx.service.createUser(fx.a.connection, { userName: "ada@evil.test" }),
-    );
-    expect(offDomain.status).toBe(400);
-    expect(offDomain.scimType).toBe("invalidValue");
-
-    const extra = await failure(
-      fx,
-      fx.service.createUser(fx.a.connection, {
-        userName: "ada@acme.test",
-        emails: [{ value: "x@b.test" }],
-      }),
-    );
-    expect(extra.scimType).toBe("invalidValue");
-
-    // An address with a second @ reads as no address at all.
-    const doubled = await failure(
-      fx,
-      fx.service.createUser(fx.a.connection, { userName: "ada@evil.test@acme.test" }),
-    );
-    expect(doubled.scimType).toBe("invalidValue");
-    expect(doubled.message).toMatch(/not a valid email address/);
-    expect(MutableHashMap.size(fx.usersById)).toBe(0);
-
-    // A pending claim is no claim.
-    const pending = await makeFixture({}, { claimAcme: false });
-    pending.seedDomain(ORG_A, "acme.test", "pending");
-    const refused = await failure(pending, pending.service.createUser(pending.a.connection, ADA));
-    expect(refused.scimType).toBe("invalidValue");
-  });
-
-  it("refuses to rename, re-address or edit a member it does not manage", async () => {
-    const fx = await makeFixture();
-    // Eve signed up on another domain and joined A, which does not manage her.
-    const eve = fx.seedUser(ORG_A, "eve@other.test");
-    const before = userOf(fx, eve);
-
-    const operations: ReadonlyArray<Scim.ScimPatchOperation> = [
-      { op: "replace", path: "userName", value: "attacker@acme.test" },
-      { op: "add", path: "emails", value: [{ value: "x@acme.test" }] },
-      { op: "remove", path: "emails" },
-      { op: "replace", path: "displayName", value: "Mallory" },
-      { op: "replace", path: "externalId", value: "okta-9" },
-    ];
-    const refusals = await fx.run(
-      Effect.forEach(
-        operations,
-        (operation) => Effect.flip(fx.service.patchUser(fx.a.connection, eve, [operation])),
-        { concurrency: 1 },
-      ),
-    );
-    expect(
-      refusals.map((err) => (err instanceof ScimError ? [err.status, err.scimType] : err)),
-    ).toEqual(Arr.replicate([400, "mutability"], 5));
-    const changed = await failure(
-      fx,
-      fx.service.replaceUser(fx.a.connection, eve, { userName: "attacker@acme.test" }),
-    );
-    expect(changed.scimType).toBe("mutability");
-
-    expect(userOf(fx, eve)).toEqual(before);
-    const held = await fx.run(fx.identifiers.listByUser(eve));
-    expect(held.map((identifier) => identifier.value)).toEqual(["eve@other.test"]);
-  });
-
-  it("deactivates only the membership of a member it does not manage", async () => {
-    const fx = await makeFixture();
-    // Eve signed up on another domain and joined A, which does not manage her.
-    const eve = fx.seedUser(ORG_A, "eve@other.test");
-    fx.seedOrganization(ORG_A, "viewer");
-    await fx.run(fx.sessionManager.createSession(eve));
-    const membership = () => fx.members.find((m) => m.organizationId === ORG_A && m.userId === eve);
-
-    const patched = await fx.run(
-      fx.service.patchUser(fx.a.connection, eve, [{ op: "replace", path: "active", value: false }]),
-    );
-    expect(patched.active).toBe(false);
-    expect(membership()).toMatchObject({
-      status: "inactive",
-      role: "viewer",
-      previousRole: "member",
-    });
-    // The account and its sessions elsewhere are not this tenant's to touch.
-    expect(userOf(fx, eve)?.attributes[SCIM_DEACTIVATED_ATTRIBUTE]).toBeUndefined();
-    expect(MutableHashMap.size(fx.sessions)).toBe(1);
-
-    // A PUT that restates the profile may flip `active` back.
-    const restored = await fx.run(
-      fx.service.replaceUser(fx.a.connection, eve, { userName: "eve@other.test", active: true }),
-    );
-    expect(restored.active).toBe(true);
-    expect(membership()).toMatchObject({ status: "active", role: "member" });
-    expect(membership()?.previousRole).toBeUndefined();
-
-    await fx.run(fx.service.deactivateUser(fx.a.connection, eve));
-    expect(membership()?.status).toBe("inactive");
-    expect(userOf(fx, eve)?.attributes[SCIM_DEACTIVATED_ATTRIBUTE]).toBeUndefined();
-  });
-
-  it("refuses another organization's provisioned user even when they are a member", async () => {
-    const fx = await makeFixture();
-    const ada = await fx.run(fx.service.createUser(fx.a.connection, ADA));
-    fx.members.push({
-      id: "m-b",
-      organizationId: ORG_B,
-      userId: ada.id,
-      role: "member",
-      createdAt: DateTime.makeUnsafe(0),
-    });
-
-    const err = await failure(
-      fx,
-      fx.service.patchUser(fx.b.connection, ada.id, [
-        { op: "replace", path: "userName", value: "attacker@evil.test" },
-      ]),
-    );
-    expect(err.scimType).toBe("mutability");
-
-    await fx.run(fx.service.deactivateUser(fx.b.connection, ada.id));
-    expect(userOf(fx, ada.id)?.attributes[SCIM_DEACTIVATED_ATTRIBUTE]).toBeUndefined();
-    expect(fx.members.find((m) => m.id === "m-b")?.status).toBe("inactive");
-  });
-
-  it("claims and unclaims only addresses on the verified domains for a managed user", async () => {
-    const fx = await makeFixture();
-    const ada = await fx.run(fx.service.createUser(fx.a.connection, ADA));
-
-    const add = await failure(
-      fx,
-      fx.service.patchUser(fx.a.connection, ada.id, [
-        { op: "add", path: "emails", value: [{ value: "ada@evil.test" }] },
-      ]),
-    );
-    expect(add.scimType).toBe("invalidValue");
-    const rename = await failure(
-      fx,
-      fx.service.patchUser(fx.a.connection, ada.id, [
-        { op: "replace", path: "userName", value: "ada@evil.test" },
-      ]),
-    );
-    expect(rename.scimType).toBe("invalidValue");
-    const put = await failure(
-      fx,
-      fx.service.replaceUser(fx.a.connection, ada.id, {
-        userName: "ada@acme.test",
-        emails: [{ value: "ada@evil.test" }],
-      }),
-    );
-    expect(put.scimType).toBe("invalidValue");
-    expect(Option.isNone(await fx.run(fx.identifiers.getByValue("email", "ada@evil.test")))).toBe(
-      true,
-    );
-
-    // An address the user holds off the domains (proved some other way) is
-    // never SCIM's to unclaim, by name or by a remove-all.
-    const now = DateTime.nowUnsafe();
-    await fx.run(
-      fx.identifiers.create(
-        makeIdentifier({
-          userId: ada.id,
-          type: "email",
-          value: "ada@home.test",
-          verified: true,
-          verifiedAt: now,
-          now,
+  it.effect("stamps the users it creates with the connection and its organization", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() => makeFixture());
+      const ada = yield* Effect.promise(() => fx.run(fx.service.createUser(fx.a.connection, ADA)));
+      const user = userOf(fx, ada.id);
+      assert(user !== undefined);
+      expect(ManagedUser.provisionedBy(user)).toEqual(
+        Option.some({
+          kind: "scim",
+          connectionId: fx.a.connection.id,
+          organizationId: ORG_A,
         }),
-      ),
-    );
-    const named = await failure(
-      fx,
-      fx.service.patchUser(fx.a.connection, ada.id, [
-        { op: "remove", path: "emails", value: [{ value: "ada@home.test" }] },
-      ]),
-    );
-    expect(named.scimType).toBe("invalidValue");
-    await fx.run(fx.service.patchUser(fx.a.connection, ada.id, [{ op: "remove", path: "emails" }]));
-    await fx.run(
-      fx.service.replaceUser(fx.a.connection, ada.id, { userName: "ada@acme.test", emails: [] }),
-    );
-    expect(
-      Option.getOrUndefined(await fx.run(fx.identifiers.getByValue("email", "ada@home.test")))
-        ?.userId,
-    ).toBe(ada.id);
-  });
+      );
+    }),
+  );
+
+  it.effect("creates no user with an address off the organization's verified domains", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() => makeFixture());
+      const offDomain = yield* Effect.promise(() =>
+        failure(fx, fx.service.createUser(fx.a.connection, { userName: "ada@evil.test" })),
+      );
+      expect(offDomain.status).toBe(400);
+      expect(offDomain.scimType).toBe("invalidValue");
+
+      const extra = yield* Effect.promise(() =>
+        failure(
+          fx,
+          fx.service.createUser(fx.a.connection, {
+            userName: "ada@acme.test",
+            emails: [{ value: "x@b.test" }],
+          }),
+        ),
+      );
+      expect(extra.scimType).toBe("invalidValue");
+
+      // An address with a second @ reads as no address at all.
+      const doubled = yield* Effect.promise(() =>
+        failure(
+          fx,
+          fx.service.createUser(fx.a.connection, { userName: "ada@evil.test@acme.test" }),
+        ),
+      );
+      expect(doubled.scimType).toBe("invalidValue");
+      expect(doubled.message).toMatch(/not a valid email address/);
+      expect(MutableHashMap.size(fx.usersById)).toBe(0);
+
+      // A pending claim is no claim.
+      const pending = yield* Effect.promise(() => makeFixture({}, { claimAcme: false }));
+      pending.seedDomain(ORG_A, "acme.test", "pending");
+      const refused = yield* Effect.promise(() =>
+        failure(pending, pending.service.createUser(pending.a.connection, ADA)),
+      );
+      expect(refused.scimType).toBe("invalidValue");
+    }),
+  );
+
+  it.effect("refuses to rename, re-address or edit a member it does not manage", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() => makeFixture());
+      // Eve signed up on another domain and joined A, which does not manage her.
+      const eve = fx.seedUser(ORG_A, "eve@other.test");
+      const before = userOf(fx, eve);
+
+      const operations: ReadonlyArray<Scim.ScimPatchOperation> = [
+        { op: "replace", path: "userName", value: "attacker@acme.test" },
+        { op: "add", path: "emails", value: [{ value: "x@acme.test" }] },
+        { op: "remove", path: "emails" },
+        { op: "replace", path: "displayName", value: "Mallory" },
+        { op: "replace", path: "externalId", value: "okta-9" },
+      ];
+      const refusals = yield* Effect.promise(() =>
+        fx.run(
+          Effect.forEach(
+            operations,
+            (operation) => Effect.flip(fx.service.patchUser(fx.a.connection, eve, [operation])),
+            { concurrency: 1 },
+          ),
+        ),
+      );
+      expect(
+        refusals.map((err) => (err instanceof ScimError ? [err.status, err.scimType] : err)),
+      ).toEqual(Arr.replicate([400, "mutability"], 5));
+      const changed = yield* Effect.promise(() =>
+        failure(
+          fx,
+          fx.service.replaceUser(fx.a.connection, eve, { userName: "attacker@acme.test" }),
+        ),
+      );
+      expect(changed.scimType).toBe("mutability");
+
+      expect(userOf(fx, eve)).toEqual(before);
+      const held = yield* Effect.promise(() => fx.run(fx.identifiers.listByUser(eve)));
+      expect(held.map((identifier) => identifier.value)).toEqual(["eve@other.test"]);
+    }),
+  );
+
+  it.effect("deactivates only the membership of a member it does not manage", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() => makeFixture());
+      // Eve signed up on another domain and joined A, which does not manage her.
+      const eve = fx.seedUser(ORG_A, "eve@other.test");
+      fx.seedOrganization(ORG_A, "viewer");
+      yield* Effect.promise(() => fx.run(fx.sessionManager.createSession(eve)));
+      const membership = () =>
+        fx.members.find((m) => m.organizationId === ORG_A && m.userId === eve);
+
+      const patched = yield* Effect.promise(() =>
+        fx.run(
+          fx.service.patchUser(fx.a.connection, eve, [
+            { op: "replace", path: "active", value: false },
+          ]),
+        ),
+      );
+      expect(patched.active).toBe(false);
+      expect(membership()).toMatchObject({
+        status: "inactive",
+        role: "viewer",
+        previousRole: "member",
+      });
+      // The account and its sessions elsewhere are not this tenant's to touch.
+      expect(userOf(fx, eve)?.attributes[SCIM_DEACTIVATED_ATTRIBUTE]).toBeUndefined();
+      expect(MutableHashMap.size(fx.sessions)).toBe(1);
+
+      // A PUT that restates the profile may flip `active` back.
+      const restored = yield* Effect.promise(() =>
+        fx.run(
+          fx.service.replaceUser(fx.a.connection, eve, {
+            userName: "eve@other.test",
+            active: true,
+          }),
+        ),
+      );
+      expect(restored.active).toBe(true);
+      expect(membership()).toMatchObject({ status: "active", role: "member" });
+      expect(membership()?.previousRole).toBeUndefined();
+
+      yield* Effect.promise(() => fx.run(fx.service.deactivateUser(fx.a.connection, eve)));
+      expect(membership()?.status).toBe("inactive");
+      expect(userOf(fx, eve)?.attributes[SCIM_DEACTIVATED_ATTRIBUTE]).toBeUndefined();
+    }),
+  );
+
+  it.effect("refuses another organization's provisioned user even when they are a member", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() => makeFixture());
+      const ada = yield* Effect.promise(() => fx.run(fx.service.createUser(fx.a.connection, ADA)));
+      fx.members.push({
+        id: "m-b",
+        organizationId: ORG_B,
+        userId: ada.id,
+        role: "member",
+        createdAt: DateTime.makeUnsafe(0),
+      });
+
+      const err = yield* Effect.promise(() =>
+        failure(
+          fx,
+          fx.service.patchUser(fx.b.connection, ada.id, [
+            { op: "replace", path: "userName", value: "attacker@evil.test" },
+          ]),
+        ),
+      );
+      expect(err.scimType).toBe("mutability");
+
+      yield* Effect.promise(() => fx.run(fx.service.deactivateUser(fx.b.connection, ada.id)));
+      expect(userOf(fx, ada.id)?.attributes[SCIM_DEACTIVATED_ATTRIBUTE]).toBeUndefined();
+      expect(fx.members.find((m) => m.id === "m-b")?.status).toBe("inactive");
+    }),
+  );
+
+  it.effect("claims and unclaims only addresses on the verified domains for a managed user", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() => makeFixture());
+      const ada = yield* Effect.promise(() => fx.run(fx.service.createUser(fx.a.connection, ADA)));
+
+      const add = yield* Effect.promise(() =>
+        failure(
+          fx,
+          fx.service.patchUser(fx.a.connection, ada.id, [
+            { op: "add", path: "emails", value: [{ value: "ada@evil.test" }] },
+          ]),
+        ),
+      );
+      expect(add.scimType).toBe("invalidValue");
+      const rename = yield* Effect.promise(() =>
+        failure(
+          fx,
+          fx.service.patchUser(fx.a.connection, ada.id, [
+            { op: "replace", path: "userName", value: "ada@evil.test" },
+          ]),
+        ),
+      );
+      expect(rename.scimType).toBe("invalidValue");
+      const put = yield* Effect.promise(() =>
+        failure(
+          fx,
+          fx.service.replaceUser(fx.a.connection, ada.id, {
+            userName: "ada@acme.test",
+            emails: [{ value: "ada@evil.test" }],
+          }),
+        ),
+      );
+      expect(put.scimType).toBe("invalidValue");
+      expect(
+        Option.isNone(
+          yield* Effect.promise(() => fx.run(fx.identifiers.getByValue("email", "ada@evil.test"))),
+        ),
+      ).toBe(true);
+
+      // An address the user holds off the domains (proved some other way) is
+      // never SCIM's to unclaim, by name or by a remove-all.
+      const now = yield* DateTime.now;
+      yield* Effect.promise(() =>
+        fx.run(
+          fx.identifiers.create(
+            makeIdentifier({
+              userId: ada.id,
+              type: "email",
+              value: "ada@home.test",
+              verified: true,
+              verifiedAt: now,
+              now,
+            }),
+          ),
+        ),
+      );
+      const named = yield* Effect.promise(() =>
+        failure(
+          fx,
+          fx.service.patchUser(fx.a.connection, ada.id, [
+            { op: "remove", path: "emails", value: [{ value: "ada@home.test" }] },
+          ]),
+        ),
+      );
+      expect(named.scimType).toBe("invalidValue");
+      yield* Effect.promise(() =>
+        fx.run(fx.service.patchUser(fx.a.connection, ada.id, [{ op: "remove", path: "emails" }])),
+      );
+      yield* Effect.promise(() =>
+        fx.run(
+          fx.service.replaceUser(fx.a.connection, ada.id, {
+            userName: "ada@acme.test",
+            emails: [],
+          }),
+        ),
+      );
+      expect(
+        Option.getOrUndefined(
+          yield* Effect.promise(() => fx.run(fx.identifiers.getByValue("email", "ada@home.test"))),
+        )?.userId,
+      ).toBe(ada.id);
+    }),
+  );
 
   describe("adopting an unverified sign-up on a verified domain", () => {
-    it("proves the address, clears the account and provisions it in place", async () => {
-      const fx = await makeFixture({}, { passwords: true });
-      const squatter = fx.seedSignUp("ada@acme.test");
+    it.effect("proves the address, clears the account and provisions it in place", () =>
+      Effect.gen(function* () {
+        const fx = yield* Effect.promise(() => makeFixture({}, { passwords: true }));
+        const squatter = fx.seedSignUp("ada@acme.test");
 
-      const ada = await fx.run(
-        fx.service.createUser(fx.a.connection, {
-          ...ADA,
-          emails: [{ value: "ada@acme.test", primary: true }, { value: "ada.l@acme.test" }],
-        }),
-      );
+        const ada = yield* Effect.promise(() =>
+          fx.run(
+            fx.service.createUser(fx.a.connection, {
+              ...ADA,
+              emails: [{ value: "ada@acme.test", primary: true }, { value: "ada.l@acme.test" }],
+            }),
+          ),
+        );
 
-      // The account is adopted, not duplicated.
-      expect(ada.id).toBe(squatter);
-      expect(MutableHashMap.size(fx.usersById)).toBe(1);
-      expect(ada.active).toBe(true);
-      expect(ada.externalId).toBe("okta-1");
-      // Whoever signed up keeps no way in: no password, no session.
-      expect(MutableHashMap.has(fx.passwordHashes, squatter)).toBe(false);
-      expect(sessionsOf(fx, squatter)).toEqual([]);
-      const held = await fx.run(fx.identifiers.listByUser(squatter));
-      expect(
-        Arr.sort(
-          held.map(({ value, verified }) => `${value}:${verified}`),
-          Order.String,
-        ),
-      ).toEqual(["ada.l@acme.test:true", "ada@acme.test:true"]);
-      const user = userOf(fx, squatter);
-      assert(user !== undefined);
-      expect(user.name).toBe("Ada Lovelace");
-      expect(ManagedUser.provisionedBy(user)).toEqual(
-        Option.some({ kind: "scim", connectionId: fx.a.connection.id, organizationId: ORG_A }),
-      );
-      expect(fx.members.filter((m) => m.userId === squatter)).toMatchObject([
-        { organizationId: ORG_A, status: "active" },
-      ]);
-    });
+        // The account is adopted, not duplicated.
+        expect(ada.id).toBe(squatter);
+        expect(MutableHashMap.size(fx.usersById)).toBe(1);
+        expect(ada.active).toBe(true);
+        expect(ada.externalId).toBe("okta-1");
+        // Whoever signed up keeps no way in: no password, no session.
+        expect(MutableHashMap.has(fx.passwordHashes, squatter)).toBe(false);
+        expect(sessionsOf(fx, squatter)).toEqual([]);
+        const held = yield* Effect.promise(() => fx.run(fx.identifiers.listByUser(squatter)));
+        expect(
+          Arr.sort(
+            held.map(({ value, verified }) => `${value}:${verified}`),
+            Order.String,
+          ),
+        ).toEqual(["ada.l@acme.test:true", "ada@acme.test:true"]);
+        const user = userOf(fx, squatter);
+        assert(user !== undefined);
+        expect(user.name).toBe("Ada Lovelace");
+        expect(ManagedUser.provisionedBy(user)).toEqual(
+          Option.some({ kind: "scim", connectionId: fx.a.connection.id, organizationId: ORG_A }),
+        );
+        expect(fx.members.filter((m) => m.userId === squatter)).toMatchObject([
+          { organizationId: ORG_A, status: "active" },
+        ]);
+      }),
+    );
 
-    it("still answers 409 for an address its holder verified", async () => {
-      const fx = await makeFixture({}, { passwords: true });
-      const owner = fx.seedUser(ORG_B, "ada@acme.test");
-      const err = await failure(fx, fx.service.createUser(fx.a.connection, ADA));
-      expect(err).toMatchObject({ status: 409, scimType: "uniqueness" });
-      expect(fx.members.filter((m) => m.userId === owner)).toHaveLength(1);
-    });
+    it.effect("still answers 409 for an address its holder verified", () =>
+      Effect.gen(function* () {
+        const fx = yield* Effect.promise(() => makeFixture({}, { passwords: true }));
+        const owner = fx.seedUser(ORG_B, "ada@acme.test");
+        const err = yield* Effect.promise(() =>
+          failure(fx, fx.service.createUser(fx.a.connection, ADA)),
+        );
+        expect(err).toMatchObject({ status: 409, scimType: "uniqueness" });
+        expect(fx.members.filter((m) => m.userId === owner)).toHaveLength(1);
+      }),
+    );
 
-    it("answers 409 and changes nothing without a password store to clear the account", async () => {
-      const fx = await makeFixture();
-      const squatter = fx.seedSignUp("ada@acme.test");
-      const err = await failure(fx, fx.service.createUser(fx.a.connection, ADA));
-      expect(err).toMatchObject({ status: 409, scimType: "uniqueness" });
-      expect(MutableHashMap.has(fx.passwordHashes, squatter)).toBe(true);
-      expect(sessionsOf(fx, squatter)).toHaveLength(1);
-      expect(fx.members.filter((m) => m.userId === squatter)).toEqual([]);
-    });
+    it.effect("answers 409 and changes nothing without a password store to clear the account", () =>
+      Effect.gen(function* () {
+        const fx = yield* Effect.promise(() => makeFixture());
+        const squatter = fx.seedSignUp("ada@acme.test");
+        const err = yield* Effect.promise(() =>
+          failure(fx, fx.service.createUser(fx.a.connection, ADA)),
+        );
+        expect(err).toMatchObject({ status: 409, scimType: "uniqueness" });
+        expect(MutableHashMap.has(fx.passwordHashes, squatter)).toBe(true);
+        expect(sessionsOf(fx, squatter)).toHaveLength(1);
+        expect(fx.members.filter((m) => m.userId === squatter)).toEqual([]);
+      }),
+    );
 
-    it("answers 409 and changes nothing when another account holds an extra address", async () => {
-      const fx = await makeFixture({}, { passwords: true });
-      const squatter = fx.seedSignUp("ada@acme.test");
-      fx.seedSignUp("other@acme.test");
-      const err = await failure(
-        fx,
-        fx.service.createUser(fx.a.connection, {
-          userName: "ada@acme.test",
-          emails: [{ value: "other@acme.test" }],
-        }),
-      );
-      expect(err).toMatchObject({ status: 409, scimType: "uniqueness" });
-      expect(err.message).toMatch(/other@acme\.test/);
-      expect(MutableHashMap.has(fx.passwordHashes, squatter)).toBe(true);
-      expect(sessionsOf(fx, squatter)).toHaveLength(1);
-      const held = await fx.run(fx.identifiers.listByUser(squatter));
-      expect(held.map((identifier) => identifier.verified)).toEqual([false]);
-    });
+    it.effect("answers 409 and changes nothing when another account holds an extra address", () =>
+      Effect.gen(function* () {
+        const fx = yield* Effect.promise(() => makeFixture({}, { passwords: true }));
+        const squatter = fx.seedSignUp("ada@acme.test");
+        fx.seedSignUp("other@acme.test");
+        const err = yield* Effect.promise(() =>
+          failure(
+            fx,
+            fx.service.createUser(fx.a.connection, {
+              userName: "ada@acme.test",
+              emails: [{ value: "other@acme.test" }],
+            }),
+          ),
+        );
+        expect(err).toMatchObject({ status: 409, scimType: "uniqueness" });
+        expect(err.message).toMatch(/other@acme\.test/);
+        expect(MutableHashMap.has(fx.passwordHashes, squatter)).toBe(true);
+        expect(sessionsOf(fx, squatter)).toHaveLength(1);
+        const held = yield* Effect.promise(() => fx.run(fx.identifiers.listByUser(squatter)));
+        expect(held.map((identifier) => identifier.verified)).toEqual([false]);
+      }),
+    );
   });
 });

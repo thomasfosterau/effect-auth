@@ -1,4 +1,5 @@
-import { assert, describe, it, expect } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import { createHash } from "node:crypto";
 import { testCryptoLayer, type TestCryptoServices } from "../testing/TestCrypto.ts";
 import * as Cause from "effect/Cause";
@@ -91,6 +92,7 @@ import * as OAuth from "./OAuth.ts";
 import type { HttpClient } from "effect/http";
 import { runPromiseExitHttp, runPromiseHttp } from "../testing/HttpClient.ts";
 import * as RemoteJwks from "../RemoteJwks.ts";
+import { atTestEpoch } from "../testing/TestEpoch.ts";
 
 /** The key the service stores a state under: its SHA-256 digest. */
 const stateKey = (state: string): string => createHash("sha256").update(state).digest("hex");
@@ -113,10 +115,8 @@ const StateStoreLive = () => {
   });
 };
 
-const runWithState = <A, E>(
-  eff: Effect.Effect<A, E, OAuthStateStore | TestCryptoServices>,
-): Promise<A> =>
-  Effect.runPromise(eff.pipe(Effect.provide(Layer.mergeAll(StateStoreLive(), testCryptoLayer))));
+const runWithState = <A, E>(eff: Effect.Effect<A, E, OAuthStateStore | TestCryptoServices>) =>
+  eff.pipe(Effect.provide(Layer.mergeAll(StateStoreLive(), testCryptoLayer)));
 
 /** A single captured fetch call. */
 /** A request body as `fetch` received it, as text (empty without one). */
@@ -293,35 +293,43 @@ const CATALOGUE: ReadonlyArray<{
 
 describe("OAuth provider catalogue", () => {
   Arr.forEach(CATALOGUE, (entry) => {
-    it(`${entry.name}: builds an authorization URL with state and client id`, async () => {
-      const result = await runWithState(entry.provider.generateAuthorizationUrl());
+    it.effect(`${entry.name}: builds an authorization URL with state and client id`, () =>
+      Effect.gen(function* () {
+        const result = yield* runWithState(entry.provider.generateAuthorizationUrl());
+        const url = new URL(result.url);
+        expect(url.host).toContain(entry.authorizationHost);
+        expect(url.searchParams.get(entry.clientParam)).toBe(CLIENT.clientId);
+        expect(url.searchParams.get("redirect_uri")).toBe(CLIENT.redirectUri);
+        expect(url.searchParams.get("state")).toBe(result.state);
+        expect(url.searchParams.get("response_type")).toBe("code");
+      }),
+    );
+  });
+
+  it.effect("apple: requests form_post response mode and carries an OIDC nonce", () =>
+    Effect.gen(function* () {
+      const result = yield* runWithState(AppleProvider(CLIENT).generateAuthorizationUrl());
       const url = new URL(result.url);
-      expect(url.host).toContain(entry.authorizationHost);
-      expect(url.searchParams.get(entry.clientParam)).toBe(CLIENT.clientId);
-      expect(url.searchParams.get("redirect_uri")).toBe(CLIENT.redirectUri);
-      expect(url.searchParams.get("state")).toBe(result.state);
-      expect(url.searchParams.get("response_type")).toBe("code");
-    });
-  });
+      expect(url.searchParams.get("response_mode")).toBe("form_post");
+      expect(url.searchParams.get("nonce")).toBeTruthy();
+    }),
+  );
 
-  it("apple: requests form_post response mode and carries an OIDC nonce", async () => {
-    const result = await runWithState(AppleProvider(CLIENT).generateAuthorizationUrl());
-    const url = new URL(result.url);
-    expect(url.searchParams.get("response_mode")).toBe("form_post");
-    expect(url.searchParams.get("nonce")).toBeTruthy();
-  });
+  it.effect("reddit: appends duration=permanent", () =>
+    Effect.gen(function* () {
+      const result = yield* runWithState(RedditProvider(CLIENT).generateAuthorizationUrl());
+      expect(new URL(result.url).searchParams.get("duration")).toBe("permanent");
+    }),
+  );
 
-  it("reddit: appends duration=permanent", async () => {
-    const result = await runWithState(RedditProvider(CLIENT).generateAuthorizationUrl());
-    expect(new URL(result.url).searchParams.get("duration")).toBe("permanent");
-  });
-
-  it("twitter: emits a PKCE challenge", async () => {
-    const result = await runWithState(TwitterProvider(CLIENT).generateAuthorizationUrl());
-    expect(new URL(result.url).searchParams.get("code_challenge")).toBeTruthy();
-    // The verifier is derived again at the callback; it never leaves the server.
-    expect(result).not.toHaveProperty("codeVerifier");
-  });
+  it.effect("twitter: emits a PKCE challenge", () =>
+    Effect.gen(function* () {
+      const result = yield* runWithState(TwitterProvider(CLIENT).generateAuthorizationUrl());
+      expect(new URL(result.url).searchParams.get("code_challenge")).toBeTruthy();
+      // The verifier is derived again at the callback; it never leaves the server.
+      expect(result).not.toHaveProperty("codeVerifier");
+    }),
+  );
 });
 
 // --- Token exchange auth methods --------------------------------------------
@@ -390,43 +398,55 @@ describe("OAuth provider bodies", () => {
   it("a 2xx user info body that is not JSON is an OAuthProviderError", () =>
     withFetch(html, () => expectProviderError(GitLabProvider(CLIENT).getUserInfo("at"))));
 
-  it("a 2xx JWKS body that is not JSON is an OAuthProviderError", async () => {
-    const key = await makeSigningKey("ES256");
-    const token = await signIdToken("ES256", key.privateKey, baseClaims(1_700_000_000_000));
-    const error = await withFetch(html, () =>
-      runPromiseHttp(
-        Effect.flip(
-          verifyIdToken(token, {
-            provider: "gitlab",
-            jwksEndpoint: JWKS_URL,
-            issuer: "https://idp",
-            audience: "client-123",
-            now: 1_700_000_000_000,
-          }),
-        ),
-      ),
-    );
-    expect(error).toMatchObject({ _tag: "OAuthProviderError", provider: "gitlab" });
-  });
-
-  it("logs an upstream error body and keeps it out of the error", async () => {
-    const lines: Array<string> = [];
-    const collector = Logger.make((options) => void lines.push(Logger.formatJson.log(options)));
-    const error = await withFetch(
-      () =>
-        new Response('{"error":"invalid_grant","internal":"db-7 stack trace"}', { status: 400 }),
-      () =>
-        runPromiseHttp(
-          Effect.flip(GitLabProvider(CLIENT).exchangeCode("the-code")).pipe(
-            Effect.provide(Logger.layer([collector])),
+  it.effect("a 2xx JWKS body that is not JSON is an OAuthProviderError", () =>
+    Effect.gen(function* () {
+      const key = yield* Effect.promise(() => makeSigningKey("ES256"));
+      const token = yield* Effect.promise(() =>
+        signIdToken("ES256", key.privateKey, baseClaims(1_700_000_000_000)),
+      );
+      const error = yield* Effect.promise(() =>
+        withFetch(html, () =>
+          runPromiseHttp(
+            Effect.flip(
+              verifyIdToken(token, {
+                provider: "gitlab",
+                jwksEndpoint: JWKS_URL,
+                issuer: "https://idp",
+                audience: "client-123",
+                now: 1_700_000_000_000,
+              }),
+            ),
           ),
         ),
-    );
-    expect(error).toMatchObject({ _tag: "OAuthProviderError", provider: "gitlab" });
-    expect(error.message).toContain("400");
-    expect(error.message).not.toContain("db-7");
-    expect(lines.some((line) => line.includes("db-7"))).toBe(true);
-  });
+      );
+      expect(error).toMatchObject({ _tag: "OAuthProviderError", provider: "gitlab" });
+    }),
+  );
+
+  it.effect("logs an upstream error body and keeps it out of the error", () =>
+    Effect.gen(function* () {
+      const lines: Array<string> = [];
+      const collector = Logger.make((options) => void lines.push(Logger.formatJson.log(options)));
+      const error = yield* Effect.promise(() =>
+        withFetch(
+          () =>
+            new Response('{"error":"invalid_grant","internal":"db-7 stack trace"}', {
+              status: 400,
+            }),
+          () =>
+            runPromiseHttp(
+              Effect.flip(GitLabProvider(CLIENT).exchangeCode("the-code")).pipe(
+                Effect.provide(Logger.layer([collector])),
+              ),
+            ),
+        ),
+      );
+      expect(error).toMatchObject({ _tag: "OAuthProviderError", provider: "gitlab" });
+      expect(error.message).toContain("400");
+      expect(error.message).not.toContain("db-7");
+      expect(lines.some((line) => line.includes("db-7"))).toBe(true);
+    }),
+  );
 
   it("reads a token response as providers send it", () =>
     withFetch(
@@ -464,120 +484,162 @@ const getProfile = (provider: OAuthProvider, body: Schema.Json, method = "GET") 
 // --- Provider-specific profile mapping --------------------------------------
 
 describe("OAuth profile mapping", () => {
-  it("facebook: flattens picture.data.url", async () => {
-    const info = await getProfile(FacebookProvider(CLIENT), {
-      id: "fb-1",
-      name: "Zed",
-      email: "z@e.com",
-      picture: { data: { url: "https://img/z.jpg" } },
-    });
-    expect(info).toMatchObject({
-      id: "fb-1",
-      name: "Zed",
-      email: "z@e.com",
-      picture: "https://img/z.jpg",
-    });
-  });
+  it.effect("facebook: flattens picture.data.url", () =>
+    Effect.gen(function* () {
+      const info = yield* Effect.promise(() =>
+        getProfile(FacebookProvider(CLIENT), {
+          id: "fb-1",
+          name: "Zed",
+          email: "z@e.com",
+          picture: { data: { url: "https://img/z.jpg" } },
+        }),
+      );
+      expect(info).toMatchObject({
+        id: "fb-1",
+        name: "Zed",
+        email: "z@e.com",
+        picture: "https://img/z.jpg",
+      });
+    }),
+  );
 
-  it("twitter: unwraps the data envelope and has no email", async () => {
-    const info = await getProfile(TwitterProvider(CLIENT), {
-      data: { id: "tw-1", name: "Bird", profile_image_url: "https://img/b.jpg" },
-    });
-    expect(info).toMatchObject({ id: "tw-1", name: "Bird", picture: "https://img/b.jpg" });
-    expect(info.email).toBeUndefined();
-  });
+  it.effect("twitter: unwraps the data envelope and has no email", () =>
+    Effect.gen(function* () {
+      const info = yield* Effect.promise(() =>
+        getProfile(TwitterProvider(CLIENT), {
+          data: { id: "tw-1", name: "Bird", profile_image_url: "https://img/b.jpg" },
+        }),
+      );
+      expect(info).toMatchObject({ id: "tw-1", name: "Bird", picture: "https://img/b.jpg" });
+      expect(info.email).toBeUndefined();
+    }),
+  );
 
-  it("spotify: maps display_name and images[0].url", async () => {
-    const info = await getProfile(SpotifyProvider(CLIENT), {
-      id: "sp-1",
-      display_name: "DJ",
-      email: "dj@e.com",
-      images: [{ url: "https://img/dj.jpg" }],
-    });
-    expect(info).toMatchObject({
-      id: "sp-1",
-      name: "DJ",
-      email: "dj@e.com",
-      picture: "https://img/dj.jpg",
-    });
-  });
+  it.effect("spotify: maps display_name and images[0].url", () =>
+    Effect.gen(function* () {
+      const info = yield* Effect.promise(() =>
+        getProfile(SpotifyProvider(CLIENT), {
+          id: "sp-1",
+          display_name: "DJ",
+          email: "dj@e.com",
+          images: [{ url: "https://img/dj.jpg" }],
+        }),
+      );
+      expect(info).toMatchObject({
+        id: "sp-1",
+        name: "DJ",
+        email: "dj@e.com",
+        picture: "https://img/dj.jpg",
+      });
+    }),
+  );
 
-  it("dropbox: uses a POST userinfo request and account_id", async () => {
-    const info = await getProfile(
-      DropboxProvider(CLIENT),
-      { account_id: "db-1", email: "d@e.com", name: { display_name: "Drop" } },
-      "POST",
-    );
-    expect(info).toMatchObject({ id: "db-1", email: "d@e.com", name: "Drop" });
-    expect(info.email_verified).toBe(false);
-  });
+  it.effect("dropbox: uses a POST userinfo request and account_id", () =>
+    Effect.gen(function* () {
+      const info = yield* Effect.promise(() =>
+        getProfile(
+          DropboxProvider(CLIENT),
+          { account_id: "db-1", email: "d@e.com", name: { display_name: "Drop" } },
+          "POST",
+        ),
+      );
+      expect(info).toMatchObject({ id: "db-1", email: "d@e.com", name: "Drop" });
+      expect(info.email_verified).toBe(false);
+    }),
+  );
 
-  it("dropbox: reads its own email_verified", async () => {
-    const info = await getProfile(
-      DropboxProvider(CLIENT),
-      { account_id: "db-1", email: "d@e.com", email_verified: true },
-      "POST",
-    );
-    expect(info.email_verified).toBe(true);
-  });
+  it.effect("dropbox: reads its own email_verified", () =>
+    Effect.gen(function* () {
+      const info = yield* Effect.promise(() =>
+        getProfile(
+          DropboxProvider(CLIENT),
+          { account_id: "db-1", email: "d@e.com", email_verified: true },
+          "POST",
+        ),
+      );
+      expect(info.email_verified).toBe(true);
+    }),
+  );
 
-  it("slack: keys the account on the workspace and the user", async () => {
-    const info = await getProfile(SlackProvider(CLIENT), {
-      sub: "U1",
-      "https://slack.com/team_id": "T1",
-      email: "s@e.com",
-      email_verified: true,
-      name: "Sam",
-    });
-    expect(info).toMatchObject({ id: "T1:U1", email: "s@e.com", email_verified: true });
-  });
+  it.effect("slack: keys the account on the workspace and the user", () =>
+    Effect.gen(function* () {
+      const info = yield* Effect.promise(() =>
+        getProfile(SlackProvider(CLIENT), {
+          sub: "U1",
+          "https://slack.com/team_id": "T1",
+          email: "s@e.com",
+          email_verified: true,
+          name: "Sam",
+        }),
+      );
+      expect(info).toMatchObject({ id: "T1:U1", email: "s@e.com", email_verified: true });
+    }),
+  );
 
-  it("slack: refuses a profile without its workspace", async () => {
-    const error = await withFetch(
-      (url) =>
-        url.includes("/token")
-          ? json({ access_token: "at", token_type: "bearer" })
-          : json({ sub: "U1", email: "s@e.com" }),
-      () => runPromiseHttp(Effect.flip(SlackProvider(CLIENT).getUserInfo("at"))),
-    );
-    expect(error._tag).toBe("OAuthProviderError");
-  });
+  it.effect("slack: refuses a profile without its workspace", () =>
+    Effect.gen(function* () {
+      const error = yield* Effect.promise(() =>
+        withFetch(
+          (url) =>
+            url.includes("/token")
+              ? json({ access_token: "at", token_type: "bearer" })
+              : json({ sub: "U1", email: "s@e.com" }),
+          () => runPromiseHttp(Effect.flip(SlackProvider(CLIENT).getUserInfo("at"))),
+        ),
+      );
+      expect(error._tag).toBe("OAuthProviderError");
+    }),
+  );
 
-  it("kick: pulls the first element of data[]", async () => {
-    const info = await getProfile(KickProvider(CLIENT), {
-      data: [
-        {
-          user_id: "k-1",
-          name: "Streamer",
-          email: "k@e.com",
-          profile_picture: "https://img/k.jpg",
-        },
-      ],
-    });
-    expect(info).toMatchObject({
-      id: "k-1",
-      name: "Streamer",
-      email: "k@e.com",
-      picture: "https://img/k.jpg",
-    });
-  });
+  it.effect("kick: pulls the first element of data[]", () =>
+    Effect.gen(function* () {
+      const info = yield* Effect.promise(() =>
+        getProfile(KickProvider(CLIENT), {
+          data: [
+            {
+              user_id: "k-1",
+              name: "Streamer",
+              email: "k@e.com",
+              profile_picture: "https://img/k.jpg",
+            },
+          ],
+        }),
+      );
+      expect(info).toMatchObject({
+        id: "k-1",
+        name: "Streamer",
+        email: "k@e.com",
+        picture: "https://img/k.jpg",
+      });
+    }),
+  );
 
-  it("tiktok: reads data.user and open_id", async () => {
-    const info = await getProfile(TikTokProvider(CLIENT), {
-      data: { user: { open_id: "tt-1", display_name: "Toker", avatar_url: "https://img/t.jpg" } },
-    });
-    expect(info).toMatchObject({ id: "tt-1", name: "Toker", picture: "https://img/t.jpg" });
-  });
+  it.effect("tiktok: reads data.user and open_id", () =>
+    Effect.gen(function* () {
+      const info = yield* Effect.promise(() =>
+        getProfile(TikTokProvider(CLIENT), {
+          data: {
+            user: { open_id: "tt-1", display_name: "Toker", avatar_url: "https://img/t.jpg" },
+          },
+        }),
+      );
+      expect(info).toMatchObject({ id: "tt-1", name: "Toker", picture: "https://img/t.jpg" });
+    }),
+  );
 
-  it("zoom: joins first_name and last_name", async () => {
-    const info = await getProfile(ZoomProvider(CLIENT), {
-      id: "z-1",
-      first_name: "Ada",
-      last_name: "Lovelace",
-      email: "a@e.com",
-    });
-    expect(info).toMatchObject({ id: "z-1", name: "Ada Lovelace", email: "a@e.com" });
-  });
+  it.effect("zoom: joins first_name and last_name", () =>
+    Effect.gen(function* () {
+      const info = yield* Effect.promise(() =>
+        getProfile(ZoomProvider(CLIENT), {
+          id: "z-1",
+          first_name: "Ada",
+          last_name: "Lovelace",
+          email: "a@e.com",
+        }),
+      );
+      expect(info).toMatchObject({ id: "z-1", name: "Ada Lovelace", email: "a@e.com" });
+    }),
+  );
 });
 
 // --- Profile-mapping helpers -------------------------------------------------
@@ -782,25 +844,31 @@ describe("verifyIdToken", () => {
   const now = 1_700_000_000_000;
 
   Arr.forEach(["RS256", "PS256", "ES256", "ES384", "EdDSA"] as const, (alg) => {
-    it(`verifies a valid ${alg} id_token`, async () => {
-      const key = await makeSigningKey(alg);
-      const token = await signIdToken(alg, key.privateKey, baseClaims(now));
-      const claims = await withFetch(
-        () => json(key.jwks),
-        () =>
-          runPromiseHttp(
-            verifyIdToken(token, {
-              provider: "idp",
-              jwksEndpoint: JWKS_URL,
-              issuer: "https://idp",
-              audience: "client-123",
-              now,
-            }),
+    it.effect(`verifies a valid ${alg} id_token`, () =>
+      Effect.gen(function* () {
+        const key = yield* Effect.promise(() => makeSigningKey(alg));
+        const token = yield* Effect.promise(() =>
+          signIdToken(alg, key.privateKey, baseClaims(now)),
+        );
+        const claims = yield* Effect.promise(() =>
+          withFetch(
+            () => json(key.jwks),
+            () =>
+              runPromiseHttp(
+                verifyIdToken(token, {
+                  provider: "idp",
+                  jwksEndpoint: JWKS_URL,
+                  issuer: "https://idp",
+                  audience: "client-123",
+                  now,
+                }),
+              ),
           ),
-      );
-      expect(claims["sub"]).toBe("user-1");
-      expect(claims["email"]).toBe("u@idp.com");
-    });
+        );
+        expect(claims["sub"]).toBe("user-1");
+        expect(claims["email"]).toBe("u@idp.com");
+      }),
+    );
   });
 
   it("fetches the JWKS once per endpoint where a service caches key sets", async () => {
@@ -828,75 +896,105 @@ describe("verifyIdToken", () => {
     expect(calls).toBe(1);
   });
 
-  it("rejects a tampered signature", async () => {
-    const key = await makeSigningKey("ES256");
-    const token = await signIdToken("ES256", key.privateKey, baseClaims(now));
-    const tampered = `${token.slice(0, -4)}AAAA`;
-    const err = await expectFailure(tampered, key.jwks, {
-      provider: "idp",
-      jwksEndpoint: JWKS_URL,
-      issuer: "https://idp",
-      audience: "client-123",
-      now,
-    });
-    expect(err.message).toMatch(/signature/i);
-  });
+  it.effect("rejects a tampered signature", () =>
+    Effect.gen(function* () {
+      const key = yield* Effect.promise(() => makeSigningKey("ES256"));
+      const token = yield* Effect.promise(() =>
+        signIdToken("ES256", key.privateKey, baseClaims(now)),
+      );
+      const tampered = `${token.slice(0, -4)}AAAA`;
+      const err = yield* Effect.promise(() =>
+        expectFailure(tampered, key.jwks, {
+          provider: "idp",
+          jwksEndpoint: JWKS_URL,
+          issuer: "https://idp",
+          audience: "client-123",
+          now,
+        }),
+      );
+      expect(err.message).toMatch(/signature/i);
+    }),
+  );
 
-  it("rejects an issuer mismatch", async () => {
-    const key = await makeSigningKey("ES256");
-    const token = await signIdToken("ES256", key.privateKey, baseClaims(now));
-    const err = await expectFailure(token, key.jwks, {
-      provider: "idp",
-      jwksEndpoint: JWKS_URL,
-      issuer: "https://evil",
-      audience: "client-123",
-      now,
-    });
-    expect(err.message).toMatch(/issuer/i);
-  });
+  it.effect("rejects an issuer mismatch", () =>
+    Effect.gen(function* () {
+      const key = yield* Effect.promise(() => makeSigningKey("ES256"));
+      const token = yield* Effect.promise(() =>
+        signIdToken("ES256", key.privateKey, baseClaims(now)),
+      );
+      const err = yield* Effect.promise(() =>
+        expectFailure(token, key.jwks, {
+          provider: "idp",
+          jwksEndpoint: JWKS_URL,
+          issuer: "https://evil",
+          audience: "client-123",
+          now,
+        }),
+      );
+      expect(err.message).toMatch(/issuer/i);
+    }),
+  );
 
-  it("rejects an audience mismatch", async () => {
-    const key = await makeSigningKey("ES256");
-    const token = await signIdToken("ES256", key.privateKey, baseClaims(now));
-    const err = await expectFailure(token, key.jwks, {
-      provider: "idp",
-      jwksEndpoint: JWKS_URL,
-      issuer: "https://idp",
-      audience: "other-client",
-      now,
-    });
-    expect(err.message).toMatch(/audience/i);
-  });
+  it.effect("rejects an audience mismatch", () =>
+    Effect.gen(function* () {
+      const key = yield* Effect.promise(() => makeSigningKey("ES256"));
+      const token = yield* Effect.promise(() =>
+        signIdToken("ES256", key.privateKey, baseClaims(now)),
+      );
+      const err = yield* Effect.promise(() =>
+        expectFailure(token, key.jwks, {
+          provider: "idp",
+          jwksEndpoint: JWKS_URL,
+          issuer: "https://idp",
+          audience: "other-client",
+          now,
+        }),
+      );
+      expect(err.message).toMatch(/audience/i);
+    }),
+  );
 
-  it("rejects an expired token", async () => {
-    const key = await makeSigningKey("ES256");
-    const token = await signIdToken("ES256", key.privateKey, {
-      ...baseClaims(now),
-      exp: Math.floor(now / 1000) - 10,
-    });
-    const err = await expectFailure(token, key.jwks, {
-      provider: "idp",
-      jwksEndpoint: JWKS_URL,
-      issuer: "https://idp",
-      audience: "client-123",
-      now,
-    });
-    expect(err.message).toMatch(/expired/i);
-  });
+  it.effect("rejects an expired token", () =>
+    Effect.gen(function* () {
+      const key = yield* Effect.promise(() => makeSigningKey("ES256"));
+      const token = yield* Effect.promise(() =>
+        signIdToken("ES256", key.privateKey, {
+          ...baseClaims(now),
+          exp: Math.floor(now / 1000) - 10,
+        }),
+      );
+      const err = yield* Effect.promise(() =>
+        expectFailure(token, key.jwks, {
+          provider: "idp",
+          jwksEndpoint: JWKS_URL,
+          issuer: "https://idp",
+          audience: "client-123",
+          now,
+        }),
+      );
+      expect(err.message).toMatch(/expired/i);
+    }),
+  );
 
-  it("rejects a nonce mismatch", async () => {
-    const key = await makeSigningKey("ES256");
-    const token = await signIdToken("ES256", key.privateKey, { ...baseClaims(now), nonce: "real" });
-    const err = await expectFailure(token, key.jwks, {
-      provider: "idp",
-      jwksEndpoint: JWKS_URL,
-      issuer: "https://idp",
-      audience: "client-123",
-      nonce: "expected",
-      now,
-    });
-    expect(err.message).toMatch(/nonce/i);
-  });
+  it.effect("rejects a nonce mismatch", () =>
+    Effect.gen(function* () {
+      const key = yield* Effect.promise(() => makeSigningKey("ES256"));
+      const token = yield* Effect.promise(() =>
+        signIdToken("ES256", key.privateKey, { ...baseClaims(now), nonce: "real" }),
+      );
+      const err = yield* Effect.promise(() =>
+        expectFailure(token, key.jwks, {
+          provider: "idp",
+          jwksEndpoint: JWKS_URL,
+          issuer: "https://idp",
+          audience: "client-123",
+          nonce: "expected",
+          now,
+        }),
+      );
+      expect(err.message).toMatch(/nonce/i);
+    }),
+  );
 
   const expectClaimFailure = async (
     claims: Types.JsonObject,
@@ -913,80 +1011,102 @@ describe("verifyIdToken", () => {
     });
   };
 
-  it("rejects a token not yet valid (nbf in the future)", async () => {
-    const err = await expectClaimFailure({ nbf: Math.floor(now / 1000) + 60 }, "https://idp");
-    expect(err.message).toBe("id_token not yet valid");
-  });
+  it.effect("rejects a token not yet valid (nbf in the future)", () =>
+    Effect.gen(function* () {
+      const err = yield* Effect.promise(() =>
+        expectClaimFailure({ nbf: Math.floor(now / 1000) + 60 }, "https://idp"),
+      );
+      expect(err.message).toBe("id_token not yet valid");
+    }),
+  );
 
-  it("rejects a token for several audiences that does not name this client as azp", async () => {
-    const err = await expectClaimFailure({ aud: ["client-123", "other"] }, "https://idp");
-    expect(err.message).toBe("id_token authorized party mismatch");
-  });
+  it.effect("rejects a token for several audiences that does not name this client as azp", () =>
+    Effect.gen(function* () {
+      const err = yield* Effect.promise(() =>
+        expectClaimFailure({ aud: ["client-123", "other"] }, "https://idp"),
+      );
+      expect(err.message).toBe("id_token authorized party mismatch");
+    }),
+  );
 
-  it("rejects an azp naming another client", async () => {
-    const err = await expectClaimFailure({ azp: "other" }, "https://idp");
-    expect(err.message).toBe("id_token authorized party mismatch");
-  });
+  it.effect("rejects an azp naming another client", () =>
+    Effect.gen(function* () {
+      const err = yield* Effect.promise(() => expectClaimFailure({ azp: "other" }, "https://idp"));
+      expect(err.message).toBe("id_token authorized party mismatch");
+    }),
+  );
 
-  it("accepts several audiences with this client as azp, and an issuer from a list", async () => {
-    const key = await makeSigningKey("ES256");
-    const token = await signIdToken("ES256", key.privateKey, {
-      ...baseClaims(now),
-      aud: ["client-123", "other"],
-      azp: "client-123",
-      nbf: Math.floor(now / 1000),
-    });
-    const claims = await withFetch(
-      () => json(key.jwks),
-      () =>
-        runPromiseHttp(
-          verifyIdToken(token, {
-            provider: "idp",
-            jwksEndpoint: JWKS_URL,
-            issuer: ["https://other", "https://idp"],
-            audience: "client-123",
-            now,
-          }),
+  it.effect("accepts several audiences with this client as azp, and an issuer from a list", () =>
+    Effect.gen(function* () {
+      const key = yield* Effect.promise(() => makeSigningKey("ES256"));
+      const token = yield* Effect.promise(() =>
+        signIdToken("ES256", key.privateKey, {
+          ...baseClaims(now),
+          aud: ["client-123", "other"],
+          azp: "client-123",
+          nbf: Math.floor(now / 1000),
+        }),
+      );
+      const claims = yield* Effect.promise(() =>
+        withFetch(
+          () => json(key.jwks),
+          () =>
+            runPromiseHttp(
+              verifyIdToken(token, {
+                provider: "idp",
+                jwksEndpoint: JWKS_URL,
+                issuer: ["https://other", "https://idp"],
+                audience: "client-123",
+                now,
+              }),
+            ),
         ),
-    );
-    expect(claims["sub"]).toBe("user-1");
-  });
+      );
+      expect(claims["sub"]).toBe("user-1");
+    }),
+  );
 });
 
 describe("getProfile via id_token", () => {
-  it("resolves the profile from a verified id_token instead of userinfo", async () => {
-    const now = 1_700_000_000_000;
-    const key = await makeSigningKey("ES256");
-    // getProfile validates against the real clock, so use a far-future exp.
-    const token = await signIdToken("ES256", key.privateKey, {
-      ...baseClaims(now),
-      exp: 4_102_444_800,
-    });
-    const provider = OAuth.provider("idp", {
-      clientId: "client-123",
-      clientSecret: Redacted.make("s"),
-      redirectUri: "https://app/cb",
-      authorizationEndpoint: "https://idp/authorize",
-      tokenEndpoint: "https://idp/token",
-      jwksEndpoint: JWKS_URL,
-      issuer: "https://idp",
-      getUserInfoFromIdToken: true,
-      scopes: ["openid", "email"],
-    });
-
-    const info = await withFetch(
-      () => json(key.jwks),
-      (calls) =>
-        runPromiseHttp(
-          provider.getProfile({ access_token: "at", token_type: "bearer", id_token: token }),
-        ).then((result) => {
-          // Only the JWKS was fetched — no userinfo call.
-          expect(calls.every((c) => c.url === JWKS_URL)).toBe(true);
-          return result;
+  it.effect("resolves the profile from a verified id_token instead of userinfo", () =>
+    Effect.gen(function* () {
+      const now = 1_700_000_000_000;
+      const key = yield* Effect.promise(() => makeSigningKey("ES256"));
+      // getProfile validates against the real clock, so use a far-future exp.
+      const token = yield* Effect.promise(() =>
+        signIdToken("ES256", key.privateKey, {
+          ...baseClaims(now),
+          exp: 4_102_444_800,
         }),
-    );
-    expect(info).toMatchObject({ id: "user-1", email: "u@idp.com", name: "Ida" });
-  });
+      );
+      const provider = OAuth.provider("idp", {
+        clientId: "client-123",
+        clientSecret: Redacted.make("s"),
+        redirectUri: "https://app/cb",
+        authorizationEndpoint: "https://idp/authorize",
+        tokenEndpoint: "https://idp/token",
+        jwksEndpoint: JWKS_URL,
+        issuer: "https://idp",
+        getUserInfoFromIdToken: true,
+        scopes: ["openid", "email"],
+      });
+
+      const info = yield* Effect.promise(() =>
+        withFetch(
+          () => json(key.jwks),
+          (calls) =>
+            runPromiseHttp(
+              provider.getProfile({ access_token: "at", token_type: "bearer", id_token: token }),
+            ).then((result) => {
+              // Only the JWKS was fetched — no userinfo call.
+              expect(calls.every((c) => c.url === JWKS_URL)).toBe(true);
+              return result;
+            }),
+        ),
+      );
+      expect(info).toMatchObject({ id: "user-1", email: "u@idp.com", name: "Ida" });
+    }),
+  );
 });
 
 // --- Generic OIDC discovery --------------------------------------------------
@@ -1002,112 +1122,129 @@ const discoveryEndpoints = {
 };
 
 describe("discoverOAuthEndpoints", () => {
-  it("populates endpoints from an openid-configuration document", async () => {
-    const doc = {
-      issuer: "https://idp",
-      authorization_endpoint: "https://idp/authorize",
-      token_endpoint: "https://idp/token",
-      userinfo_endpoint: "https://idp/userinfo",
-      jwks_uri: "https://idp/jwks",
-    };
-    const endpoints = await withFetch(
-      (url) => {
-        expect(url).toBe("https://idp/.well-known/openid-configuration");
-        return json(doc);
-      },
-      () => runPromiseHttp(discoverOAuthEndpoints("https://idp/")),
-    );
-    expect(endpoints).toEqual({
-      issuer: "https://idp",
-      authorizationEndpoint: "https://idp/authorize",
-      tokenEndpoint: "https://idp/token",
-      userInfoEndpoint: "https://idp/userinfo",
-      jwksEndpoint: "https://idp/jwks",
-    });
+  it.effect("populates endpoints from an openid-configuration document", () =>
+    Effect.gen(function* () {
+      const doc = {
+        issuer: "https://idp",
+        authorization_endpoint: "https://idp/authorize",
+        token_endpoint: "https://idp/token",
+        userinfo_endpoint: "https://idp/userinfo",
+        jwks_uri: "https://idp/jwks",
+      };
+      const endpoints = yield* Effect.promise(() =>
+        withFetch(
+          (url) => {
+            expect(url).toBe("https://idp/.well-known/openid-configuration");
+            return json(doc);
+          },
+          () => runPromiseHttp(discoverOAuthEndpoints("https://idp/")),
+        ),
+      );
+      expect(endpoints).toEqual({
+        issuer: "https://idp",
+        authorizationEndpoint: "https://idp/authorize",
+        tokenEndpoint: "https://idp/token",
+        userInfoEndpoint: "https://idp/userinfo",
+        jwksEndpoint: "https://idp/jwks",
+      });
 
-    // The discovered endpoints slot straight into a generic provider.
-    const provider = OAuth.provider("generic", {
-      ...endpoints,
-      clientId: "c",
-      clientSecret: Redacted.make("s"),
-      redirectUri: "https://app/cb",
-      scopes: ["openid"],
-    });
-    expect(provider.config.authorizationEndpoint).toBe("https://idp/authorize");
-  });
+      // The discovered endpoints slot straight into a generic provider.
+      const provider = OAuth.provider("generic", {
+        ...endpoints,
+        clientId: "c",
+        clientSecret: Redacted.make("s"),
+        redirectUri: "https://app/cb",
+        scopes: ["openid"],
+      });
+      expect(provider.config.authorizationEndpoint).toBe("https://idp/authorize");
+    }),
+  );
 
-  it("refuses a document that names another issuer, or none", async () => {
-    expect((await discover({ ...discoveryEndpoints, issuer: "https://evil" })).message).toMatch(
-      /another issuer/,
-    );
-    expect((await discover(discoveryEndpoints)).message).toMatch(/another issuer/);
-  });
+  it.effect("refuses a document that names another issuer, or none", () =>
+    Effect.gen(function* () {
+      expect(
+        (yield* Effect.promise(() => discover({ ...discoveryEndpoints, issuer: "https://evil" })))
+          .message,
+      ).toMatch(/another issuer/);
+      expect((yield* Effect.promise(() => discover(discoveryEndpoints))).message).toMatch(
+        /another issuer/,
+      );
+    }),
+  );
 
-  it("refuses an endpoint that is not https", async () => {
-    const err = await discover({
-      ...discoveryEndpoints,
-      issuer: "https://idp",
-      jwks_uri: "http://idp/jwks",
-    });
-    expect(err.message).toMatch(/not https/);
-  });
+  it.effect("refuses an endpoint that is not https", () =>
+    Effect.gen(function* () {
+      const err = yield* Effect.promise(() =>
+        discover({
+          ...discoveryEndpoints,
+          issuer: "https://idp",
+          jwks_uri: "http://idp/jwks",
+        }),
+      );
+      expect(err.message).toMatch(/not https/);
+    }),
+  );
 
-  it("fails when the document lacks required endpoints", async () => {
-    const err = await withFetch(
-      () => json({ issuer: "https://idp" }),
-      () => runPromiseHttp(Effect.flip(discoverOAuthEndpoints("https://idp"))),
-    );
-    expect(err.message).toMatch(/missing/i);
-  });
+  it.effect("fails when the document lacks required endpoints", () =>
+    Effect.gen(function* () {
+      const err = yield* Effect.promise(() =>
+        withFetch(
+          () => json({ issuer: "https://idp" }),
+          () => runPromiseHttp(Effect.flip(discoverOAuthEndpoints("https://idp"))),
+        ),
+      );
+      expect(err.message).toMatch(/missing/i);
+    }),
+  );
 });
 
 // --- Apple client secret -----------------------------------------------------
 
 describe("OAuth.appleClientSecret", () => {
-  it("produces a verifiable ES256 JWT with Apple's claims", async () => {
-    const { publicKeyJwk, privateKeyPem } = testJwsKeyPair("ES256");
-    const now = 1_700_000_000_000;
-    const secret = await Effect.runPromise(
-      OAuth.appleClientSecret({
+  it.effect("produces a verifiable ES256 JWT with Apple's claims", () =>
+    Effect.gen(function* () {
+      const { publicKeyJwk, privateKeyPem } = testJwsKeyPair("ES256");
+      const now = 1_700_000_000_000;
+      const secret = yield* OAuth.appleClientSecret({
         teamId: "TEAM123",
         clientId: "com.example.app",
         keyId: "KEY123",
         privateKey: Redacted.make(privateKeyPem),
         now,
-      }),
-    );
+      });
 
-    const [headerSeg, payloadSeg, signatureSeg] = Schema.decodeUnknownSync(
-      Schema.Tuple([Schema.String, Schema.String, Schema.String]),
-    )(secret.split("."));
-    const header = decodeJson(Buffer.from(headerSeg, "base64url").toString("utf8"));
-    const payload = Schema.decodeSync(
-      Schema.fromJsonString(
-        Schema.Struct({
-          iss: Schema.String,
-          sub: Schema.String,
-          aud: Schema.String,
-          iat: Schema.Finite,
-          exp: Schema.Finite,
-        }),
-      ),
-    )(Buffer.from(payloadSeg, "base64url").toString("utf8"));
-    expect(header).toMatchObject({ alg: "ES256", kid: "KEY123" });
-    expect(payload).toMatchObject({
-      iss: "TEAM123",
-      sub: "com.example.app",
-      aud: "https://appleid.apple.com",
-    });
-    expect(payload.exp).toBeGreaterThan(payload.iat);
+      const [headerSeg, payloadSeg, signatureSeg] = Schema.decodeUnknownSync(
+        Schema.Tuple([Schema.String, Schema.String, Schema.String]),
+      )(secret.split("."));
+      const header = decodeJson(Buffer.from(headerSeg, "base64url").toString("utf8"));
+      const payload = Schema.decodeSync(
+        Schema.fromJsonString(
+          Schema.Struct({
+            iss: Schema.String,
+            sub: Schema.String,
+            aud: Schema.String,
+            iat: Schema.Finite,
+            exp: Schema.Finite,
+          }),
+        ),
+      )(Buffer.from(payloadSeg, "base64url").toString("utf8"));
+      expect(header).toMatchObject({ alg: "ES256", kid: "KEY123" });
+      expect(payload).toMatchObject({
+        iss: "TEAM123",
+        sub: "com.example.app",
+        aud: "https://appleid.apple.com",
+      });
+      expect(payload.exp).toBeGreaterThan(payload.iat);
 
-    const valid = testVerifyJws(
-      "ES256",
-      Buffer.from(`${headerSeg}.${payloadSeg}`),
-      Buffer.from(signatureSeg, "base64url"),
-      publicKeyJwk,
-    );
-    expect(valid).toBe(true);
-  });
+      const valid = testVerifyJws(
+        "ES256",
+        Buffer.from(`${headerSeg}.${payloadSeg}`),
+        Buffer.from(signatureSeg, "base64url"),
+        publicKeyJwk,
+      );
+      expect(valid).toBe(true);
+    }),
+  );
 });
 
 // --- Token encryption --------------------------------------------------------
@@ -1115,40 +1252,47 @@ describe("OAuth.appleClientSecret", () => {
 const TEST_SECRET = "test-secret-for-aes-256-gcm-cipher";
 
 /** The default cipher over `secret`, its methods bound to the platform's WebCrypto. */
-const makeCipher = (secret: string) =>
-  Effect.runPromise(PlatformCrypto.provide(Cipher.aes256GcmCipher(secret)));
+const makeCipher = (secret: string) => PlatformCrypto.provide(Cipher.aes256GcmCipher(secret));
 
 describe("Cipher.aes256GcmCipher", () => {
-  it("encrypts and decrypts round-trip", async () => {
-    const cipher = await makeCipher(TEST_SECRET);
-    const token = "ghp_aBcDeFgHiJkLmNoPqRsTuVwXyZ012345";
-    const encrypted = await Effect.runPromise(cipher.encrypt(token));
-    expect(encrypted).not.toBe(token);
-    expect(await Effect.runPromise(cipher.decrypt(encrypted))).toBe(token);
-  });
+  it.effect("encrypts and decrypts round-trip", () =>
+    Effect.gen(function* () {
+      const cipher = yield* makeCipher(TEST_SECRET);
+      const token = "ghp_aBcDeFgHiJkLmNoPqRsTuVwXyZ012345";
+      const encrypted = yield* cipher.encrypt(token);
+      expect(encrypted).not.toBe(token);
+      expect(yield* cipher.decrypt(encrypted)).toBe(token);
+    }),
+  );
 
-  it("produces a different ciphertext on each call (random IV)", async () => {
-    const cipher = await makeCipher(TEST_SECRET);
-    const e1 = await Effect.runPromise(cipher.encrypt("same-plaintext"));
-    const e2 = await Effect.runPromise(cipher.encrypt("same-plaintext"));
-    expect(e1).not.toBe(e2);
-  });
+  it.effect("produces a different ciphertext on each call (random IV)", () =>
+    Effect.gen(function* () {
+      const cipher = yield* makeCipher(TEST_SECRET);
+      const e1 = yield* cipher.encrypt("same-plaintext");
+      const e2 = yield* cipher.encrypt("same-plaintext");
+      expect(e1).not.toBe(e2);
+    }),
+  );
 
-  it("fails loudly on tampered ciphertext (GCM auth-tag)", async () => {
-    const cipher = await makeCipher(TEST_SECRET);
-    const encrypted = await Effect.runPromise(cipher.encrypt("hello"));
-    const buf = Buffer.from(encrypted, "base64url");
-    buf[buf.length - 1] ^= 0xff;
-    const err = await Effect.runPromise(Effect.flip(cipher.decrypt(buf.toString("base64url"))));
-    expect(err._tag).toBe("AuthError");
-    expect(err.message).toMatch(/decrypt/i);
-  });
+  it.effect("fails loudly on tampered ciphertext (GCM auth-tag)", () =>
+    Effect.gen(function* () {
+      const cipher = yield* makeCipher(TEST_SECRET);
+      const encrypted = yield* cipher.encrypt("hello");
+      const buf = Buffer.from(encrypted, "base64url");
+      buf[buf.length - 1] ^= 0xff;
+      const err = yield* Effect.flip(cipher.decrypt(buf.toString("base64url")));
+      expect(err._tag).toBe("AuthError");
+      expect(err.message).toMatch(/decrypt/i);
+    }),
+  );
 
-  it("fails on ciphertext that is too short", async () => {
-    const cipher = await makeCipher(TEST_SECRET);
-    const err = await Effect.runPromise(Effect.flip(cipher.decrypt("dG9vc2hvcnQ")));
-    expect(err._tag).toBe("AuthError");
-  });
+  it.effect("fails on ciphertext that is too short", () =>
+    Effect.gen(function* () {
+      const cipher = yield* makeCipher(TEST_SECRET);
+      const err = yield* Effect.flip(cipher.decrypt("dG9vc2hvcnQ"));
+      expect(err._tag).toBe("AuthError");
+    }),
+  );
 });
 
 const makeAccountStore = () => {
@@ -1233,7 +1377,7 @@ describe("OAuthService encryptTokens", () => {
 
   it("reads tokens the override secret's legacy cipher wrote, and rewrites them sealed to their row", async () => {
     const { stored, layer: accountStoreLive } = makeAccountStore();
-    const cipher = await makeCipher(TEST_SECRET);
+    const cipher = await Effect.runPromise(makeCipher(TEST_SECRET));
 
     const PLAIN_ACCESS = "plain-access-token";
     const PLAIN_REFRESH = "plain-refresh-token";
@@ -1341,7 +1485,7 @@ describe("OAuthService encryptTokens", () => {
 
   it("accepts a custom TokenCipher via { cipher }", async () => {
     const { stored, layer: accountStoreLive } = makeAccountStore();
-    const customCipher = await makeCipher(TEST_SECRET);
+    const customCipher = await Effect.runPromise(makeCipher(TEST_SECRET));
 
     const PLAIN_REFRESH = "custom-cipher-refresh-token";
     const NEW_ACCESS = "new-access-from-custom-cipher";
@@ -1471,13 +1615,19 @@ describe("OAuthService unlinkAccount guard", () => {
       ),
     );
 
-  it("fails with OAuthLastCredentialError when the account is the only credential (no password)", async () => {
-    const service = await buildService(makeLinkedAccountLayer([baseAccount()], false));
+  it.effect(
+    "fails with OAuthLastCredentialError when the account is the only credential (no password)",
+    () =>
+      Effect.gen(function* () {
+        const service = yield* Effect.promise(() =>
+          buildService(makeLinkedAccountLayer([baseAccount()], false)),
+        );
 
-    const err = await Effect.runPromise(Effect.flip(service.unlinkAccount("user-1", "github")));
+        const err = yield* Effect.flip(service.unlinkAccount("user-1", "github"));
 
-    expect(err).toBeInstanceOf(OAuthLastCredentialError);
-  });
+        expect(err).toBeInstanceOf(OAuthLastCredentialError);
+      }),
+  );
 
   it("succeeds when the user has another linked OAuth account", async () => {
     const service = await buildService(
@@ -1516,13 +1666,15 @@ describe("OAuthService unlinkAccount guard", () => {
     ).resolves.toBeUndefined();
   });
 
-  it("fails with OAuthAccountNotFoundError when the provider is not linked", async () => {
-    const service = await buildService(makeLinkedAccountLayer([]));
+  it.effect("fails with OAuthAccountNotFoundError when the provider is not linked", () =>
+    Effect.gen(function* () {
+      const service = yield* Effect.promise(() => buildService(makeLinkedAccountLayer([])));
 
-    const err = await Effect.runPromise(Effect.flip(service.unlinkAccount("user-1", "github")));
+      const err = yield* Effect.flip(service.unlinkAccount("user-1", "github"));
 
-    expect(err._tag).toBe("OAuthAccountNotFoundError");
-  });
+      expect(err._tag).toBe("OAuthAccountNotFoundError");
+    }),
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -1950,124 +2102,178 @@ describe("OAuthService linking controls", () => {
     address: { userId: "user-existing", verified: true },
   };
 
-  it("auto-links a provider-verified email to a verified local address by default, keeping its password and sessions", async () => {
-    const outcome = await signInOverClaimedEmail(
-      {},
-      { localVerified: true, providerVerified: true },
-    );
+  it.effect(
+    "auto-links a provider-verified email to a verified local address by default, keeping its password and sessions",
+    () =>
+      Effect.gen(function* () {
+        const outcome = yield* Effect.promise(() =>
+          signInOverClaimedEmail({}, { localVerified: true, providerVerified: true }),
+        );
 
-    assert(Result.isSuccess(outcome.result));
-    expect(outcome.result.success.isNewUser).toBe(false);
-    expect(outcome.result.success.user.id).toBe(outcome.existingUser.id);
-    expect(outcome.result.success.token).toBe("token-test");
-    expect(aftermath(outcome)).toEqual({
-      ...provenClaim,
-      journal: ["mint:user-existing"],
-      password: "squatter-hash",
-    });
-  });
+        assert(Result.isSuccess(outcome.result));
+        expect(outcome.result.success.isNewUser).toBe(false);
+        expect(outcome.result.success.user.id).toBe(outcome.existingUser.id);
+        expect(outcome.result.success.token).toBe("token-test");
+        expect(aftermath(outcome)).toEqual({
+          ...provenClaim,
+          journal: ["mint:user-existing"],
+          password: "squatter-hash",
+        });
+      }),
+  );
 
-  it("a provider-verified email proves an unverified local address: the squatter's password and sessions are cleared before the link", async () => {
-    // The squatter signed up with the victim's address and a password; the
-    // victim's provider verified it. That is the address's first proof: the
-    // victim lands in the account, and the squatter keeps nothing.
-    const outcome = await signInOverClaimedEmail(
-      {},
-      { localVerified: false, providerVerified: true },
-    );
+  it.effect(
+    "a provider-verified email proves an unverified local address: the squatter's password and sessions are cleared before the link",
+    () =>
+      Effect.gen(function* () {
+        // The squatter signed up with the victim's address and a password; the
+        // victim's provider verified it. That is the address's first proof: the
+        // victim lands in the account, and the squatter keeps nothing.
+        const outcome = yield* Effect.promise(() =>
+          signInOverClaimedEmail({}, { localVerified: false, providerVerified: true }),
+        );
 
-    assert(Result.isSuccess(outcome.result));
-    expect(outcome.result.success.isNewUser).toBe(false);
-    expect(outcome.result.success.user.id).toBe(outcome.existingUser.id);
-    expect(aftermath(outcome)).toEqual(provenClaim);
-  });
+        assert(Result.isSuccess(outcome.result));
+        expect(outcome.result.success.isNewUser).toBe(false);
+        expect(outcome.result.success.user.id).toBe(outcome.existingUser.id);
+        expect(aftermath(outcome)).toEqual(provenClaim);
+      }),
+  );
 
-  it("trustedProviders: refuses to link an unverified provider email to a verified local address", async () => {
-    expect(
-      aftermath(
-        await signInOverClaimedEmail(
-          { trustedProviders: ["github"] },
-          { localVerified: true, providerVerified: false },
-        ),
-      ),
-    ).toEqual(refusedClaim(true));
-  });
+  it.effect(
+    "trustedProviders: refuses to link an unverified provider email to a verified local address",
+    () =>
+      Effect.gen(function* () {
+        expect(
+          aftermath(
+            yield* Effect.promise(() =>
+              signInOverClaimedEmail(
+                { trustedProviders: ["github"] },
+                { localVerified: true, providerVerified: false },
+              ),
+            ),
+          ),
+        ).toEqual(refusedClaim(true));
+      }),
+  );
 
-  it("trustedProviders: an unverified provider email never takes over an unverified local address", async () => {
-    expect(
-      aftermath(
-        await signInOverClaimedEmail(
-          { trustedProviders: ["github"] },
-          { localVerified: false, providerVerified: false },
-        ),
-      ),
-    ).toEqual(refusedClaim(false));
-  });
+  it.effect(
+    "trustedProviders: an unverified provider email never takes over an unverified local address",
+    () =>
+      Effect.gen(function* () {
+        expect(
+          aftermath(
+            yield* Effect.promise(() =>
+              signInOverClaimedEmail(
+                { trustedProviders: ["github"] },
+                { localVerified: false, providerVerified: false },
+              ),
+            ),
+          ),
+        ).toEqual(refusedClaim(false));
+      }),
+  );
 
-  it("an unverified provider email never takes over an unverified local address by default", async () => {
-    expect(
-      aftermath(
-        await signInOverClaimedEmail({}, { localVerified: false, providerVerified: false }),
-      ),
-    ).toEqual(refusedClaim(false));
-  });
+  it.effect(
+    "an unverified provider email never takes over an unverified local address by default",
+    () =>
+      Effect.gen(function* () {
+        expect(
+          aftermath(
+            yield* Effect.promise(() =>
+              signInOverClaimedEmail({}, { localVerified: false, providerVerified: false }),
+            ),
+          ),
+        ).toEqual(refusedClaim(false));
+      }),
+  );
 
-  it("trustedProviders: a trusted provider proves an unverified local address with auto-link off", async () => {
-    expect(
-      aftermath(
-        await signInOverClaimedEmail(
-          { autoLinkByVerifiedEmail: false, trustedProviders: ["github"] },
-          { localVerified: false, providerVerified: true },
-        ),
-      ),
-    ).toEqual(provenClaim);
-  });
+  it.effect(
+    "trustedProviders: a trusted provider proves an unverified local address with auto-link off",
+    () =>
+      Effect.gen(function* () {
+        expect(
+          aftermath(
+            yield* Effect.promise(() =>
+              signInOverClaimedEmail(
+                { autoLinkByVerifiedEmail: false, trustedProviders: ["github"] },
+                { localVerified: false, providerVerified: true },
+              ),
+            ),
+          ),
+        ).toEqual(provenClaim);
+      }),
+  );
 
-  it("trustedProviders: a trusted provider auto-links a verified match with auto-link off", async () => {
-    const outcome = await signInOverClaimedEmail(
-      { autoLinkByVerifiedEmail: false, trustedProviders: ["github"] },
-      { localVerified: true, providerVerified: true },
-    );
+  it.effect(
+    "trustedProviders: a trusted provider auto-links a verified match with auto-link off",
+    () =>
+      Effect.gen(function* () {
+        const outcome = yield* Effect.promise(() =>
+          signInOverClaimedEmail(
+            { autoLinkByVerifiedEmail: false, trustedProviders: ["github"] },
+            { localVerified: true, providerVerified: true },
+          ),
+        );
 
-    assert(Result.isSuccess(outcome.result));
-    expect(outcome.result.success.user.id).toBe(outcome.existingUser.id);
-    expect(outcome.accounts).toBe(1);
-  });
+        assert(Result.isSuccess(outcome.result));
+        expect(outcome.result.success.user.id).toBe(outcome.existingUser.id);
+        expect(outcome.accounts).toBe(1);
+      }),
+  );
 
-  it("autoLinkByVerifiedEmail: false refuses a verified match from an untrusted provider with a conflict", async () => {
-    expect(
-      aftermath(
-        await signInOverClaimedEmail(
-          { autoLinkByVerifiedEmail: false },
-          { localVerified: true, providerVerified: true },
-        ),
-      ),
-    ).toEqual(refusedClaim(true));
-  });
+  it.effect(
+    "autoLinkByVerifiedEmail: false refuses a verified match from an untrusted provider with a conflict",
+    () =>
+      Effect.gen(function* () {
+        expect(
+          aftermath(
+            yield* Effect.promise(() =>
+              signInOverClaimedEmail(
+                { autoLinkByVerifiedEmail: false },
+                { localVerified: true, providerVerified: true },
+              ),
+            ),
+          ),
+        ).toEqual(refusedClaim(true));
+      }),
+  );
 
-  it("autoLinkByVerifiedEmail: false never takes over an unverified local address for an untrusted provider", async () => {
-    expect(
-      aftermath(
-        await signInOverClaimedEmail(
-          { autoLinkByVerifiedEmail: false },
-          { localVerified: false, providerVerified: true },
-        ),
-      ),
-    ).toEqual(refusedClaim(false));
-  });
+  it.effect(
+    "autoLinkByVerifiedEmail: false never takes over an unverified local address for an untrusted provider",
+    () =>
+      Effect.gen(function* () {
+        expect(
+          aftermath(
+            yield* Effect.promise(() =>
+              signInOverClaimedEmail(
+                { autoLinkByVerifiedEmail: false },
+                { localVerified: false, providerVerified: true },
+              ),
+            ),
+          ),
+        ).toEqual(refusedClaim(false));
+      }),
+  );
 
-  it("trustedProviders: untrusted provider refuses a claimed email without email_verified", async () => {
-    // Without email_verified the flow must not auto-link, and it must not
-    // double-claim the email either.
-    expect(
-      aftermath(
-        await signInOverClaimedEmail(
-          { trustedProviders: [] },
-          { localVerified: true, providerVerified: false },
-        ),
-      ),
-    ).toEqual(refusedClaim(true));
-  });
+  it.effect(
+    "trustedProviders: untrusted provider refuses a claimed email without email_verified",
+    () =>
+      Effect.gen(function* () {
+        // Without email_verified the flow must not auto-link, and it must not
+        // double-claim the email either.
+        expect(
+          aftermath(
+            yield* Effect.promise(() =>
+              signInOverClaimedEmail(
+                { trustedProviders: [] },
+                { localVerified: true, providerVerified: false },
+              ),
+            ),
+          ),
+        ).toEqual(refusedClaim(true));
+      }),
+  );
   it("trustedProviders: unclaimed unverified email creates a new user with an unverified identifier", async () => {
     const newUser = makeUser({ id: "new-user-id" });
     const identifiers = makeIdentifiers();
@@ -2113,61 +2319,67 @@ describe("OAuthService linking controls", () => {
     expect(createdWith).toEqual([{ type: "email", value: "user@example.com", verified: false }]);
   });
 
-  it("answers a second-factor challenge, and no session, for a linked user the gate requires one of", async () => {
-    const user = makeUser({ id: "enrolled-user" });
-    const now = DateTime.nowUnsafe();
-    const minted: Array<string> = [];
-    const challenged: Array<string> = [];
-    const signIn = (gate: Layer.Layer<SecondFactorGate>) =>
+  it.effect(
+    "answers a second-factor challenge, and no session, for a linked user the gate requires one of",
+    () =>
       Effect.gen(function* () {
-        const service = yield* OAuth.make({ github: makeTestProvider("github") });
-        return yield* service.signInWithCallback("linked-state", "code-linked");
-      }).pipe(
-        Effect.provide(
-          Layer.mergeAll(
-            makeStateLayer(makeState("github", "linked-state")),
-            makeAccountLayer({
-              id: "acc-enrolled",
-              userId: user.id,
-              provider: "github",
-              providerId: "gh-enrolled",
-              accessToken: "at-old",
-              createdAt: now,
-              updatedAt: now,
-            }),
-            Layer.succeed(OAuthUserStore, {
-              getUser: () => Effect.succeed(user),
-              createUser: () => Effect.die("no user is created"),
-            }),
-            makeIdentifiers({ userId: user.id, email: "enrolled@example.com", verified: true })
-              .layer,
-            makeCoreUserLayer(user),
-            makeSessionLayer(user.id, minted),
-            noPasswordsLayer,
-            testCryptoLayer,
-            gate,
+        const user = makeUser({ id: "enrolled-user" });
+        const now = yield* DateTime.now;
+        const minted: Array<string> = [];
+        const challenged: Array<string> = [];
+        const signIn = (gate: Layer.Layer<SecondFactorGate>) =>
+          Effect.gen(function* () {
+            const service = yield* OAuth.make({ github: makeTestProvider("github") });
+            return yield* service.signInWithCallback("linked-state", "code-linked");
+          }).pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                makeStateLayer(makeState("github", "linked-state")),
+                makeAccountLayer({
+                  id: "acc-enrolled",
+                  userId: user.id,
+                  provider: "github",
+                  providerId: "gh-enrolled",
+                  accessToken: "at-old",
+                  createdAt: now,
+                  updatedAt: now,
+                }),
+                Layer.succeed(OAuthUserStore, {
+                  getUser: () => Effect.succeed(user),
+                  createUser: () => Effect.die("no user is created"),
+                }),
+                makeIdentifiers({ userId: user.id, email: "enrolled@example.com", verified: true })
+                  .layer,
+                makeCoreUserLayer(user),
+                makeSessionLayer(user.id, minted),
+                noPasswordsLayer,
+                testCryptoLayer,
+                gate,
+              ),
+            ),
+          );
+        const userInfo = mockUserInfo({ email: "enrolled@example.com", id: "gh-enrolled" });
+
+        const gated = yield* Effect.promise(() =>
+          withProviderFetch(userInfo, () => runPromiseHttp(signIn(enrolledGate(challenged)))),
+        );
+        expect(gated.secondFactor).toEqual(testChallenge);
+        expect(gated.session).toBeUndefined();
+        expect(challenged).toEqual([user.id]);
+        expect(minted).toEqual([]);
+
+        const exempt = yield* Effect.promise(() =>
+          withProviderFetch(userInfo, () =>
+            runPromiseHttp(
+              signIn(Layer.merge(enrolledGate(challenged), exemptFromSecondFactor("oauth"))),
+            ),
           ),
-        ),
-      );
-    const userInfo = mockUserInfo({ email: "enrolled@example.com", id: "gh-enrolled" });
-
-    const gated = await withProviderFetch(userInfo, () =>
-      runPromiseHttp(signIn(enrolledGate(challenged))),
-    );
-    expect(gated.secondFactor).toEqual(testChallenge);
-    expect(gated.session).toBeUndefined();
-    expect(challenged).toEqual([user.id]);
-    expect(minted).toEqual([]);
-
-    const exempt = await withProviderFetch(userInfo, () =>
-      runPromiseHttp(
-        signIn(Layer.merge(enrolledGate(challenged), exemptFromSecondFactor("oauth"))),
-      ),
-    );
-    expect(exempt.secondFactor).toBeUndefined();
-    expect(exempt.token).toBe("token-test");
-    expect(minted).toEqual([user.id]);
-  });
+        );
+        expect(exempt.secondFactor).toBeUndefined();
+        expect(exempt.token).toBe("token-test");
+        expect(minted).toEqual([user.id]);
+      }),
+  );
 
   it("an unclaimed email the provider verified creates a new user with a verified identifier", async () => {
     const newUser = makeUser({ id: "new-user-id" });
@@ -2482,26 +2694,33 @@ describe("OAuthService handleCallback and generateAuthorizationUrl", () => {
     );
 
   describe("handleCallback", () => {
-    it("fails with OAuthStateNotFoundError for an unknown state", async () => {
-      const service = await makeService(makeStateStore().store);
-      const err = await Effect.runPromise(Effect.flip(service.handleCallback("nope", "code")));
-      expect(err._tag).toBe("OAuthStateNotFoundError");
-    });
+    it.effect("fails with OAuthStateNotFoundError for an unknown state", () =>
+      Effect.gen(function* () {
+        const service = yield* Effect.promise(() => makeService(makeStateStore().store));
+        const err = yield* Effect.flip(service.handleCallback("nope", "code"));
+        expect(err._tag).toBe("OAuthStateNotFoundError");
+      }),
+    );
 
-    it("fails with OAuthStateExpiredError and drops an expired state", async () => {
-      const { states, store } = makeStateStore(liveState({ expiresAt: DateTime.makeUnsafe(1) }));
-      const service = await makeService(store);
-      const err = await Effect.runPromise(Effect.flip(service.handleCallback("st-1", "code")));
-      expect(err._tag).toBe("OAuthStateExpiredError");
-      expect(MutableHashMap.has(states, stateKey("st-1"))).toBe(false);
-    });
+    it.effect("fails with OAuthStateExpiredError and drops an expired state", () =>
+      Effect.gen(function* () {
+        yield* atTestEpoch;
+        const { states, store } = makeStateStore(liveState({ expiresAt: DateTime.makeUnsafe(1) }));
+        const service = yield* Effect.promise(() => makeService(store));
+        const err = yield* Effect.flip(service.handleCallback("st-1", "code"));
+        expect(err._tag).toBe("OAuthStateExpiredError");
+        expect(MutableHashMap.has(states, stateKey("st-1"))).toBe(false);
+      }),
+    );
 
-    it("fails with OAuthProviderError when the state names an unregistered provider", async () => {
-      const { store } = makeStateStore(liveState({ provider: "gitlab" }));
-      const service = await makeService(store);
-      const err = await Effect.runPromise(Effect.flip(service.handleCallback("st-1", "code")));
-      expect(err._tag).toBe("OAuthProviderError");
-    });
+    it.effect("fails with OAuthProviderError when the state names an unregistered provider", () =>
+      Effect.gen(function* () {
+        const { store } = makeStateStore(liveState({ provider: "gitlab" }));
+        const service = yield* Effect.promise(() => makeService(store));
+        const err = yield* Effect.flip(service.handleCallback("st-1", "code"));
+        expect(err._tag).toBe("OAuthProviderError");
+      }),
+    );
 
     it("creates an unlinked account for a new provider identity", async () => {
       const { states, store } = makeStateStore(liveState());
@@ -2677,15 +2896,15 @@ describe("OAuthService handleCallback and generateAuthorizationUrl", () => {
       expect(result.account.providerId).toBe("gh-9");
     });
 
-    it("records the link intent on the state", async () => {
-      const { states, store } = makeStateStore();
-      const service = await makeService(store);
-      const { state } = await Effect.runPromise(
-        service.generateAuthorizationUrl("github", { linkUserId: "u-1" }),
-      );
-      const stored = Option.getOrUndefined(MutableHashMap.get(states, stateKey(state)));
-      expect(stored?.linkUserId).toBe("u-1");
-    });
+    it.effect("records the link intent on the state", () =>
+      Effect.gen(function* () {
+        const { states, store } = makeStateStore();
+        const service = yield* Effect.promise(() => makeService(store));
+        const { state } = yield* service.generateAuthorizationUrl("github", { linkUserId: "u-1" });
+        const stored = Option.getOrUndefined(MutableHashMap.get(states, stateKey(state)));
+        expect(stored?.linkUserId).toBe("u-1");
+      }),
+    );
 
     it("refuses to link with a sign-in state, before the exchange", async () => {
       const service = await makeService(makeStateStore(liveState()).store);
@@ -2785,45 +3004,49 @@ describe("OAuthService handleCallback and generateAuthorizationUrl", () => {
   });
 
   describe("generateAuthorizationUrl", () => {
-    it("fails with OAuthProviderError for an unregistered provider", async () => {
-      const service = await makeService(makeStateStore().store);
-      const err = await Effect.runPromise(Effect.flip(service.generateAuthorizationUrl("gitlab")));
-      expect(err._tag).toBe("OAuthProviderError");
-    });
+    it.effect("fails with OAuthProviderError for an unregistered provider", () =>
+      Effect.gen(function* () {
+        const service = yield* Effect.promise(() => makeService(makeStateStore().store));
+        const err = yield* Effect.flip(service.generateAuthorizationUrl("gitlab"));
+        expect(err._tag).toBe("OAuthProviderError");
+      }),
+    );
 
-    it("reads an inherited property name as an unregistered provider, not a defect", async () => {
-      const service = await makeService(makeStateStore().store);
-      const err = await Effect.runPromise(
-        Effect.flip(service.generateAuthorizationUrl("constructor")),
-      );
-      expect(err._tag).toBe("OAuthProviderError");
-    });
+    it.effect("reads an inherited property name as an unregistered provider, not a defect", () =>
+      Effect.gen(function* () {
+        const service = yield* Effect.promise(() => makeService(makeStateStore().store));
+        const err = yield* Effect.flip(service.generateAuthorizationUrl("constructor"));
+        expect(err._tag).toBe("OAuthProviderError");
+      }),
+    );
 
-    it("stores a state without returnTo by default, honouring custom scopes", async () => {
-      const { states, store } = makeStateStore();
-      const service = await makeService(store);
-      const result = await Effect.runPromise(
-        service.generateAuthorizationUrl("github", { scopes: ["read", "write"] }),
-      );
-      expect(new URL(result.url).searchParams.get("scope")).toBe("read write");
-      expect(
-        Option.getOrUndefined(MutableHashMap.get(states, stateKey(result.state)))?.returnTo,
-      ).toBeUndefined();
-    });
+    it.effect("stores a state without returnTo by default, honouring custom scopes", () =>
+      Effect.gen(function* () {
+        const { states, store } = makeStateStore();
+        const service = yield* Effect.promise(() => makeService(store));
+        const result = yield* service.generateAuthorizationUrl("github", {
+          scopes: ["read", "write"],
+        });
+        expect(new URL(result.url).searchParams.get("scope")).toBe("read write");
+        expect(
+          Option.getOrUndefined(MutableHashMap.get(states, stateKey(result.state)))?.returnTo,
+        ).toBeUndefined();
+      }),
+    );
 
-    it("records returnTo on the stored state", async () => {
-      const { states, store } = makeStateStore();
-      const service = await makeService(store);
-      const result = await Effect.runPromise(
-        service.generateAuthorizationUrl("github", { returnTo: "/after" }),
-      );
-      expect(
-        Option.getOrUndefined(MutableHashMap.get(states, stateKey(result.state))),
-      ).toMatchObject({
-        provider: "github",
-        returnTo: "/after",
-      });
-    });
+    it.effect("records returnTo on the stored state", () =>
+      Effect.gen(function* () {
+        const { states, store } = makeStateStore();
+        const service = yield* Effect.promise(() => makeService(store));
+        const result = yield* service.generateAuthorizationUrl("github", { returnTo: "/after" });
+        expect(
+          Option.getOrUndefined(MutableHashMap.get(states, stateKey(result.state))),
+        ).toMatchObject({
+          provider: "github",
+          returnTo: "/after",
+        });
+      }),
+    );
 
     it("derives the PKCE verifier from the state rather than storing it, and sends it on the callback", async () => {
       const { states, store } = makeStateStore();
@@ -2862,14 +3085,18 @@ describe("OAuthService handleCallback and generateAuthorizationUrl", () => {
       expect(createHash("sha256").update(sentVerifier).digest("base64url")).toBe(challenge);
     });
 
-    it("fails with AuthError when the state vanishes before returnTo is recorded", async () => {
-      const { store } = makeStateStore();
-      const service = await makeService({ ...store, consume: () => Effect.succeedNone });
-      const err = await Effect.runPromise(
-        Effect.flip(service.generateAuthorizationUrl("github", { returnTo: "/after" })),
-      );
-      expect(err).toBeInstanceOf(AuthError);
-    });
+    it.effect("fails with AuthError when the state vanishes before returnTo is recorded", () =>
+      Effect.gen(function* () {
+        const { store } = makeStateStore();
+        const service = yield* Effect.promise(() =>
+          makeService({ ...store, consume: () => Effect.succeedNone }),
+        );
+        const err = yield* Effect.flip(
+          service.generateAuthorizationUrl("github", { returnTo: "/after" }),
+        );
+        expect(err).toBeInstanceOf(AuthError);
+      }),
+    );
   });
 });
 
@@ -2901,142 +3128,158 @@ describe("OAuthService first proof over the real services", () => {
     Layer.provideMerge(testCryptoLayer),
   );
 
-  it("a squatter's password sign-up is taken over by the address's holder signing in with a provider that verified it", async () => {
-    const outcome = await withFetch(
-      (url) =>
-        url.includes("/token")
-          ? json({ access_token: "at", token_type: "bearer" })
-          : json({ id: "gh-victim", email: "victim@example.com", email_verified: true }),
-      () =>
-        runPromiseHttp(
-          Effect.gen(function* () {
-            const emailPassword = yield* EmailPasswordService;
-            const sessions = yield* SessionService;
-            const oauth = yield* OAuth.OAuthService;
-            const identifiers = yield* IdentifierStore;
+  it.effect(
+    "a squatter's password sign-up is taken over by the address's holder signing in with a provider that verified it",
+    () =>
+      Effect.gen(function* () {
+        const outcome = yield* Effect.promise(() =>
+          withFetch(
+            (url) =>
+              url.includes("/token")
+                ? json({ access_token: "at", token_type: "bearer" })
+                : json({ id: "gh-victim", email: "victim@example.com", email_verified: true }),
+            () =>
+              runPromiseHttp(
+                Effect.gen(function* () {
+                  const emailPassword = yield* EmailPasswordService;
+                  const sessions = yield* SessionService;
+                  const oauth = yield* OAuth.OAuthService;
+                  const identifiers = yield* IdentifierStore;
 
-            // The squatter signs up with the victim's address and a password.
-            const squatter = yield* emailPassword.signUp({
-              email: "victim@example.com",
-              password: "squatter password 123",
-            });
-            assert(squatter.token !== undefined, "the squatter's sign-up issued a session");
+                  // The squatter signs up with the victim's address and a password.
+                  const squatter = yield* emailPassword.signUp({
+                    email: "victim@example.com",
+                    password: "squatter password 123",
+                  });
+                  assert(squatter.token !== undefined, "the squatter's sign-up issued a session");
 
-            // The victim signs in with a provider that verified the address.
-            const { state } = yield* oauth.generateAuthorizationUrl("github");
-            const victim = yield* oauth.signInWithCallback(state, "code");
+                  // The victim signs in with a provider that verified the address.
+                  const { state } = yield* oauth.generateAuthorizationUrl("github");
+                  const victim = yield* oauth.signInWithCallback(state, "code");
 
-            return {
-              squatter,
-              victim,
-              squatterSession: yield* Effect.result(sessions.validateSession(squatter.token)),
-              squatterPassword: yield* Effect.result(
-                emailPassword.signIn({
-                  email: "victim@example.com",
-                  password: "squatter password 123",
-                }),
+                  return {
+                    squatter,
+                    victim,
+                    squatterSession: yield* Effect.result(sessions.validateSession(squatter.token)),
+                    squatterPassword: yield* Effect.result(
+                      emailPassword.signIn({
+                        email: "victim@example.com",
+                        password: "squatter password 123",
+                      }),
+                    ),
+                    victimSession: yield* Effect.result(
+                      sessions.validateSession(victim.token ?? ""),
+                    ),
+                    address: yield* lookupIdentifier(identifiers, "email", "victim@example.com"),
+                  };
+                }).pipe(Effect.provide(services)),
               ),
-              victimSession: yield* Effect.result(sessions.validateSession(victim.token ?? "")),
-              address: yield* lookupIdentifier(identifiers, "email", "victim@example.com"),
-            };
-          }).pipe(Effect.provide(services)),
-        ),
-    );
+          ),
+        );
 
-    // The victim lands in the account the address names, now verified.
-    expect(outcome.victim.isNewUser).toBe(false);
-    expect(outcome.victim.user.id).toBe(outcome.squatter.user.id);
-    expect(Option.getOrUndefined(outcome.address)).toMatchObject({
-      userId: outcome.squatter.user.id,
-      verified: true,
-    });
-    assert(Result.isSuccess(outcome.victimSession));
-    expect(outcome.victimSession.success.user.id).toBe(outcome.squatter.user.id);
-    // The squatter's session and password are gone.
-    assert(Result.isFailure(outcome.squatterSession));
-    assert(Result.isFailure(outcome.squatterPassword));
-    expect(outcome.squatterPassword.failure).toMatchObject({ _tag: "InvalidCredentialsError" });
-  });
+        // The victim lands in the account the address names, now verified.
+        expect(outcome.victim.isNewUser).toBe(false);
+        expect(outcome.victim.user.id).toBe(outcome.squatter.user.id);
+        expect(Option.getOrUndefined(outcome.address)).toMatchObject({
+          userId: outcome.squatter.user.id,
+          verified: true,
+        });
+        assert(Result.isSuccess(outcome.victimSession));
+        expect(outcome.victimSession.success.user.id).toBe(outcome.squatter.user.id);
+        // The squatter's session and password are gone.
+        assert(Result.isFailure(outcome.squatterSession));
+        assert(Result.isFailure(outcome.squatterPassword));
+        expect(outcome.squatterPassword.failure).toMatchObject({ _tag: "InvalidCredentialsError" });
+      }),
+  );
 
-  it("the address's holder signing in with a provider also removes the squatter's other links, API keys, multi-factor enrolment and trusted devices, and keeps the link made now", async () => {
-    const outcome = await withFetch(
-      (url) =>
-        url.includes("/token")
-          ? json({ access_token: "at", token_type: "bearer" })
-          : json({ id: "gh-victim", email: "victim@example.com", email_verified: true }),
-      () =>
-        runPromiseHttp(
-          Effect.gen(function* () {
-            const emailPassword = yield* EmailPasswordService;
-            const oauth = yield* OAuth.OAuthService;
-            const accounts = yield* OAuthAccountStore;
-            const apiKeys = yield* ApiKeyStore;
-            const multiFactor = yield* MultiFactorStore;
-            const trustedDevices = yield* TrustedDeviceStore;
+  it.effect(
+    "the address's holder signing in with a provider also removes the squatter's other links, API keys, multi-factor enrolment and trusted devices, and keeps the link made now",
+    () =>
+      Effect.gen(function* () {
+        const outcome = yield* Effect.promise(() =>
+          withFetch(
+            (url) =>
+              url.includes("/token")
+                ? json({ access_token: "at", token_type: "bearer" })
+                : json({ id: "gh-victim", email: "victim@example.com", email_verified: true }),
+            () =>
+              runPromiseHttp(
+                Effect.gen(function* () {
+                  const emailPassword = yield* EmailPasswordService;
+                  const oauth = yield* OAuth.OAuthService;
+                  const accounts = yield* OAuthAccountStore;
+                  const apiKeys = yield* ApiKeyStore;
+                  const multiFactor = yield* MultiFactorStore;
+                  const trustedDevices = yield* TrustedDeviceStore;
 
-            // The squatter signs up with the victim's address, links a
-            // provider that reports the email unverified, mints an API key,
-            // enrols a second factor and trusts a device.
-            const { user } = yield* emailPassword.signUp({
-              email: "victim@example.com",
-              password: "squatter password 123",
-            });
-            yield* accounts.create({
-              id: "squatter-link",
-              userId: user.id,
-              provider: "gitlab",
-              providerId: "gl-squatter",
-              accessToken: "squatter-access",
-              createdAt: DateTime.makeUnsafe(0),
-              updatedAt: DateTime.makeUnsafe(0),
-            });
-            yield* apiKeys.create({
-              id: "squatter-key",
-              start: "abcdef",
-              keyHash: "squatter-key-hash",
-              userId: user.id,
-              enabled: true,
-              metadata: {},
-              createdAt: DateTime.makeUnsafe(0),
-              updatedAt: DateTime.makeUnsafe(0),
-            });
-            yield* multiFactor.upsert({
-              userId: user.id,
-              secret: "JBSWY3DPEHPK3PXP",
-              backupCodes: ["backup-code-hash"],
-              verified: true,
-              createdAt: DateTime.makeUnsafe(0),
-            });
-            yield* trustedDevices.upsert({
-              tokenHash: "squatter-device",
-              userId: user.id,
-              createdAt: DateTime.makeUnsafe(0),
-              expiresAt: DateTime.makeUnsafe(4_102_444_800_000),
-            });
+                  // The squatter signs up with the victim's address, links a
+                  // provider that reports the email unverified, mints an API key,
+                  // enrols a second factor and trusts a device.
+                  const { user } = yield* emailPassword.signUp({
+                    email: "victim@example.com",
+                    password: "squatter password 123",
+                  });
+                  yield* accounts.create({
+                    id: "squatter-link",
+                    userId: user.id,
+                    provider: "gitlab",
+                    providerId: "gl-squatter",
+                    accessToken: "squatter-access",
+                    createdAt: DateTime.makeUnsafe(0),
+                    updatedAt: DateTime.makeUnsafe(0),
+                  });
+                  yield* apiKeys.create({
+                    id: "squatter-key",
+                    start: "abcdef",
+                    keyHash: "squatter-key-hash",
+                    userId: user.id,
+                    enabled: true,
+                    metadata: {},
+                    createdAt: DateTime.makeUnsafe(0),
+                    updatedAt: DateTime.makeUnsafe(0),
+                  });
+                  yield* multiFactor.upsert({
+                    userId: user.id,
+                    secret: "JBSWY3DPEHPK3PXP",
+                    backupCodes: ["backup-code-hash"],
+                    verified: true,
+                    createdAt: DateTime.makeUnsafe(0),
+                  });
+                  yield* trustedDevices.upsert({
+                    tokenHash: "squatter-device",
+                    userId: user.id,
+                    createdAt: DateTime.makeUnsafe(0),
+                    expiresAt: DateTime.makeUnsafe(4_102_444_800_000),
+                  });
 
-            // The victim signs in with a provider that verified the address.
-            const { state } = yield* oauth.generateAuthorizationUrl("github");
-            const victim = yield* oauth.signInWithCallback(state, "code");
+                  // The victim signs in with a provider that verified the address.
+                  const { state } = yield* oauth.generateAuthorizationUrl("github");
+                  const victim = yield* oauth.signInWithCallback(state, "code");
 
-            return {
-              squatterId: user.id,
-              victim,
-              links: (yield* accounts.getByUserId(user.id)).map((account) => account.providerId),
-              apiKeys: yield* apiKeys.listByUserId(user.id),
-              multiFactor: yield* multiFactor.get(user.id),
-              trustedDevice: yield* trustedDevices.getByTokenHash("squatter-device"),
-            };
-          }).pipe(Effect.provide(services)),
-        ),
-    );
+                  return {
+                    squatterId: user.id,
+                    victim,
+                    links: (yield* accounts.getByUserId(user.id)).map(
+                      (account) => account.providerId,
+                    ),
+                    apiKeys: yield* apiKeys.listByUserId(user.id),
+                    multiFactor: yield* multiFactor.get(user.id),
+                    trustedDevice: yield* trustedDevices.getByTokenHash("squatter-device"),
+                  };
+                }).pipe(Effect.provide(services)),
+              ),
+          ),
+        );
 
-    expect(outcome.victim.user.id).toBe(outcome.squatterId);
-    // Only the link the victim made now is left.
-    expect(outcome.links).toEqual(["gh-victim"]);
-    expect(outcome.apiKeys).toEqual([]);
-    expect(Option.isNone(outcome.multiFactor)).toBe(true);
-    expect(Option.isNone(outcome.trustedDevice)).toBe(true);
-  });
+        expect(outcome.victim.user.id).toBe(outcome.squatterId);
+        // Only the link the victim made now is left.
+        expect(outcome.links).toEqual(["gh-victim"]);
+        expect(outcome.apiKeys).toEqual([]);
+        expect(Option.isNone(outcome.multiFactor)).toBe(true);
+        expect(Option.isNone(outcome.trustedDevice)).toBe(true);
+      }),
+  );
 });
 
 const profileFrom = (
@@ -3048,184 +3291,240 @@ const profileFrom = (
   );
 
 describe("OAuth presets that read the address", () => {
-  it("google: reads verified_email as email_verified", async () => {
-    const info = await profileFrom(OAuth.GoogleProvider(CLIENT), () =>
-      json({ id: "g-1", email: "g@gmail.com", verified_email: true, name: "G" }),
-    );
-    expect(info).toMatchObject({ id: "g-1", email: "g@gmail.com", email_verified: true });
-  });
+  it.effect("google: reads verified_email as email_verified", () =>
+    Effect.gen(function* () {
+      const info = yield* Effect.promise(() =>
+        profileFrom(OAuth.GoogleProvider(CLIENT), () =>
+          json({ id: "g-1", email: "g@gmail.com", verified_email: true, name: "G" }),
+        ),
+      );
+      expect(info).toMatchObject({ id: "g-1", email: "g@gmail.com", email_verified: true });
+    }),
+  );
 
-  it("microsoft: takes mail, else an address-shaped userPrincipalName, never verified", async () => {
-    const withMail = await profileFrom(OAuth.MicrosoftProvider(CLIENT), () =>
-      json({ id: "m-1", mail: "m@contoso.com", userPrincipalName: "m@contoso.onmicrosoft.com" }),
-    );
-    expect(withMail).toMatchObject({ id: "m-1", email: "m@contoso.com" });
-    expect(withMail.email_verified).toBeUndefined();
-
-    const upnOnly = await profileFrom(OAuth.MicrosoftProvider(CLIENT), () =>
-      json({ id: "m-2", mail: null, userPrincipalName: "n@contoso.com", displayName: "N" }),
-    );
-    expect(upnOnly).toMatchObject({ id: "m-2", email: "n@contoso.com", name: "N" });
-
-    const guest = await profileFrom(OAuth.MicrosoftProvider(CLIENT), () =>
-      json({ id: "m-3", userPrincipalName: "g_example.com#EXT#@contoso.onmicrosoft.com" }),
-    );
-    expect(guest.email).toBeUndefined();
-
-    // A raw `email_verified` never reaches the profile, so it never auto-links.
-    const claimed = await profileFrom(OAuth.MicrosoftProvider(CLIENT), () =>
-      json({ id: "m-4", mail: "m@contoso.com", email_verified: true }),
-    );
-    expect(claimed.email_verified).toBeUndefined();
-  });
-
-  it("github: takes the primary address from /user/emails with its verification", async () => {
-    const info = await profileFrom(OAuth.GitHubProvider(CLIENT), (url) =>
-      url.endsWith("/user/emails")
-        ? new Response(
-            encodeJson([
-              { email: "old@e.com", primary: false, verified: true },
-              { email: "private@users.noreply.github.com", primary: true, verified: true },
-            ]),
-            { headers: { "content-type": "application/json" } },
-          )
-        : json({ id: 42, login: "octo", email: null }),
-    );
-    expect(info).toMatchObject({
-      id: "42",
-      name: "octo",
-      email: "private@users.noreply.github.com",
-      email_verified: true,
-    });
-  });
-
-  it("github: keeps the public address, unverified, when the lookup fails", async () => {
-    const info = await profileFrom(OAuth.GitHubProvider(CLIENT), (url) =>
-      url.endsWith("/user/emails")
-        ? new Response("forbidden", { status: 403 })
-        : json({ id: 42, login: "octo", email: "public@e.com" }),
-    );
-    expect(info).toMatchObject({ id: "42", email: "public@e.com" });
-    expect(info.email_verified).toBeUndefined();
-  });
-
-  it("reads a string email_verified (Apple's) as a boolean", async () => {
-    const now = DateTime.toEpochMillis(DateTime.nowUnsafe());
-    const key = await makeSigningKey("ES256");
-    const idToken = await signIdToken("ES256", key.privateKey, {
-      ...baseClaims(now),
-      email_verified: "true",
-    });
-    const idTokenProvider = OAuth.provider("apple-like", {
-      ...CLIENT,
-      authorizationEndpoint: "https://idp/authorize",
-      tokenEndpoint: "https://idp/token",
-      jwksEndpoint: JWKS_URL,
-      issuer: "https://idp",
-      getUserInfoFromIdToken: true,
-      scopes: [],
-    });
-    const info = await withFetch(
-      () => json(key.jwks),
-      () =>
-        runPromiseHttp(
-          idTokenProvider.getProfile({
-            access_token: "at",
-            token_type: "bearer",
-            id_token: idToken,
+  it.effect("microsoft: takes mail, else an address-shaped userPrincipalName, never verified", () =>
+    Effect.gen(function* () {
+      const withMail = yield* Effect.promise(() =>
+        profileFrom(OAuth.MicrosoftProvider(CLIENT), () =>
+          json({
+            id: "m-1",
+            mail: "m@contoso.com",
+            userPrincipalName: "m@contoso.onmicrosoft.com",
           }),
         ),
-    );
-    expect(info.email_verified).toBe(true);
-  });
+      );
+      expect(withMail).toMatchObject({ id: "m-1", email: "m@contoso.com" });
+      expect(withMail.email_verified).toBeUndefined();
+
+      const upnOnly = yield* Effect.promise(() =>
+        profileFrom(OAuth.MicrosoftProvider(CLIENT), () =>
+          json({ id: "m-2", mail: null, userPrincipalName: "n@contoso.com", displayName: "N" }),
+        ),
+      );
+      expect(upnOnly).toMatchObject({ id: "m-2", email: "n@contoso.com", name: "N" });
+
+      const guest = yield* Effect.promise(() =>
+        profileFrom(OAuth.MicrosoftProvider(CLIENT), () =>
+          json({ id: "m-3", userPrincipalName: "g_example.com#EXT#@contoso.onmicrosoft.com" }),
+        ),
+      );
+      expect(guest.email).toBeUndefined();
+
+      // A raw `email_verified` never reaches the profile, so it never auto-links.
+      const claimed = yield* Effect.promise(() =>
+        profileFrom(OAuth.MicrosoftProvider(CLIENT), () =>
+          json({ id: "m-4", mail: "m@contoso.com", email_verified: true }),
+        ),
+      );
+      expect(claimed.email_verified).toBeUndefined();
+    }),
+  );
+
+  it.effect("github: takes the primary address from /user/emails with its verification", () =>
+    Effect.gen(function* () {
+      const info = yield* Effect.promise(() =>
+        profileFrom(OAuth.GitHubProvider(CLIENT), (url) =>
+          url.endsWith("/user/emails")
+            ? new Response(
+                encodeJson([
+                  { email: "old@e.com", primary: false, verified: true },
+                  { email: "private@users.noreply.github.com", primary: true, verified: true },
+                ]),
+                { headers: { "content-type": "application/json" } },
+              )
+            : json({ id: 42, login: "octo", email: null }),
+        ),
+      );
+      expect(info).toMatchObject({
+        id: "42",
+        name: "octo",
+        email: "private@users.noreply.github.com",
+        email_verified: true,
+      });
+    }),
+  );
+
+  it.effect("github: keeps the public address, unverified, when the lookup fails", () =>
+    Effect.gen(function* () {
+      const info = yield* Effect.promise(() =>
+        profileFrom(OAuth.GitHubProvider(CLIENT), (url) =>
+          url.endsWith("/user/emails")
+            ? new Response("forbidden", { status: 403 })
+            : json({ id: 42, login: "octo", email: "public@e.com" }),
+        ),
+      );
+      expect(info).toMatchObject({ id: "42", email: "public@e.com" });
+      expect(info.email_verified).toBeUndefined();
+    }),
+  );
+
+  it.live("reads a string email_verified (Apple's) as a boolean", () =>
+    Effect.gen(function* () {
+      const now = DateTime.toEpochMillis(yield* DateTime.now);
+      const key = yield* Effect.promise(() => makeSigningKey("ES256"));
+      const idToken = yield* Effect.promise(() =>
+        signIdToken("ES256", key.privateKey, {
+          ...baseClaims(now),
+          email_verified: "true",
+        }),
+      );
+      const idTokenProvider = OAuth.provider("apple-like", {
+        ...CLIENT,
+        authorizationEndpoint: "https://idp/authorize",
+        tokenEndpoint: "https://idp/token",
+        jwksEndpoint: JWKS_URL,
+        issuer: "https://idp",
+        getUserInfoFromIdToken: true,
+        scopes: [],
+      });
+      const info = yield* Effect.promise(() =>
+        withFetch(
+          () => json(key.jwks),
+          () =>
+            runPromiseHttp(
+              idTokenProvider.getProfile({
+                access_token: "at",
+                token_type: "bearer",
+                id_token: idToken,
+              }),
+            ),
+        ),
+      );
+      expect(info.email_verified).toBe(true);
+    }),
+  );
 });
 
 describe("OAuth profile and id_token refusals", () => {
   const now = 1_700_000_000_000;
 
-  it("refuses a profile without an account id", async () => {
-    const error = await withFetch(
-      () => json({ error: "invalid_token" }),
-      () =>
-        runPromiseHttp(
-          Effect.flip(
-            FacebookProvider(CLIENT).getProfile({ access_token: "at", token_type: "bearer" }),
-          ),
+  it.effect("refuses a profile without an account id", () =>
+    Effect.gen(function* () {
+      const error = yield* Effect.promise(() =>
+        withFetch(
+          () => json({ error: "invalid_token" }),
+          () =>
+            runPromiseHttp(
+              Effect.flip(
+                FacebookProvider(CLIENT).getProfile({ access_token: "at", token_type: "bearer" }),
+              ),
+            ),
         ),
-    );
-    expect(error).toMatchObject({ _tag: "OAuthProviderError", provider: "facebook" });
-    expect(error.message).toContain("account id");
-  });
+      );
+      expect(error).toMatchObject({ _tag: "OAuthProviderError", provider: "facebook" });
+      expect(error.message).toContain("account id");
+    }),
+  );
 
-  it("refuses an id_token without exp", async () => {
-    const key = await makeSigningKey("ES256");
-    const { exp: _exp, ...claims } = baseClaims(now);
-    const token = await signIdToken("ES256", key.privateKey, claims);
-    const error = await withFetch(
-      () => json(key.jwks),
-      () =>
-        runPromiseHttp(
-          Effect.flip(
-            verifyIdToken(token, {
-              provider: "idp",
-              jwksEndpoint: JWKS_URL,
-              issuer: "https://idp",
-              audience: "client-123",
-              now,
-            }),
-          ),
+  it.effect("refuses an id_token without exp", () =>
+    Effect.gen(function* () {
+      const key = yield* Effect.promise(() => makeSigningKey("ES256"));
+      const { exp: _exp, ...claims } = baseClaims(now);
+      const token = yield* Effect.promise(() => signIdToken("ES256", key.privateKey, claims));
+      const error = yield* Effect.promise(() =>
+        withFetch(
+          () => json(key.jwks),
+          () =>
+            runPromiseHttp(
+              Effect.flip(
+                verifyIdToken(token, {
+                  provider: "idp",
+                  jwksEndpoint: JWKS_URL,
+                  issuer: "https://idp",
+                  audience: "client-123",
+                  now,
+                }),
+              ),
+            ),
         ),
-    );
-    expect(error.message).toBe("id_token has no exp");
-  });
+      );
+      expect(error.message).toBe("id_token has no exp");
+    }),
+  );
 
-  it("refuses an id_token whose key is not of the header's algorithm", async () => {
-    const rsa = await makeSigningKey("RS256");
-    const ec = await makeSigningKey("ES256");
-    const token = await signIdToken("ES256", ec.privateKey, baseClaims(now));
-    // The set holds only an RSA key under the token's kid.
-    const error = await withFetch(
-      () => json(rsa.jwks),
-      () =>
-        runPromiseHttp(
-          Effect.flip(
-            verifyIdToken(token, {
-              provider: "idp",
-              jwksEndpoint: JWKS_URL,
-              issuer: "https://idp",
-              audience: "client-123",
-              now,
-            }),
-          ),
+  it.effect("refuses an id_token whose key is not of the header's algorithm", () =>
+    Effect.gen(function* () {
+      const rsa = yield* Effect.promise(() => makeSigningKey("RS256"));
+      const ec = yield* Effect.promise(() => makeSigningKey("ES256"));
+      const token = yield* Effect.promise(() =>
+        signIdToken("ES256", ec.privateKey, baseClaims(now)),
+      );
+      // The set holds only an RSA key under the token's kid.
+      const error = yield* Effect.promise(() =>
+        withFetch(
+          () => json(rsa.jwks),
+          () =>
+            runPromiseHttp(
+              Effect.flip(
+                verifyIdToken(token, {
+                  provider: "idp",
+                  jwksEndpoint: JWKS_URL,
+                  issuer: "https://idp",
+                  audience: "client-123",
+                  now,
+                }),
+              ),
+            ),
         ),
-    );
-    expect(error.message).toBe("id_token key is not a ES256 key");
-  });
+      );
+      expect(error.message).toBe("id_token key is not a ES256 key");
+    }),
+  );
 
-  it("refuses to read an id_token profile without an issuer to check", async () => {
-    const key = await makeSigningKey("ES256");
-    const idToken = await signIdToken(
-      "ES256",
-      key.privateKey,
-      baseClaims(DateTime.toEpochMillis(DateTime.nowUnsafe())),
-    );
-    const noIssuer = OAuth.provider("no-issuer", {
-      ...CLIENT,
-      authorizationEndpoint: "https://idp/authorize",
-      tokenEndpoint: "https://idp/token",
-      jwksEndpoint: JWKS_URL,
-      getUserInfoFromIdToken: true,
-      scopes: [],
-    });
-    const error = await withFetch(
-      () => json(key.jwks),
-      () =>
-        runPromiseHttp(
-          Effect.flip(
-            noIssuer.getProfile({ access_token: "at", token_type: "bearer", id_token: idToken }),
-          ),
+  it.effect("refuses to read an id_token profile without an issuer to check", () =>
+    Effect.gen(function* () {
+      const key = yield* Effect.promise(() => makeSigningKey("ES256"));
+      const idToken = yield* Effect.promise(() =>
+        signIdToken(
+          "ES256",
+          key.privateKey,
+          baseClaims(DateTime.toEpochMillis(DateTime.nowUnsafe())),
         ),
-    );
-    expect(error.message).toContain("issuer");
-  });
+      );
+      const noIssuer = OAuth.provider("no-issuer", {
+        ...CLIENT,
+        authorizationEndpoint: "https://idp/authorize",
+        tokenEndpoint: "https://idp/token",
+        jwksEndpoint: JWKS_URL,
+        getUserInfoFromIdToken: true,
+        scopes: [],
+      });
+      const error = yield* Effect.promise(() =>
+        withFetch(
+          () => json(key.jwks),
+          () =>
+            runPromiseHttp(
+              Effect.flip(
+                noIssuer.getProfile({
+                  access_token: "at",
+                  token_type: "bearer",
+                  id_token: idToken,
+                }),
+              ),
+            ),
+        ),
+      );
+      expect(error.message).toContain("issuer");
+    }),
+  );
 });

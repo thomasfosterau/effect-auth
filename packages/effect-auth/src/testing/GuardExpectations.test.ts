@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
@@ -137,21 +138,25 @@ describe("expectGuarded", () => {
 });
 
 describe("the single-case helpers", () => {
-  it("expectRefusesAnonymous passes a gate and fails without one", async () => {
-    await Effect.runPromise(Testing.expectRefusesAnonymous(deletePost, CurrentViewer));
-    await Effect.runPromise(
-      Testing.expectRefusesAnonymous(readPost, CurrentViewer, { access: "read" }),
-    );
-    expect(mismatchesOf(Testing.expectRefusesAnonymous(unguarded, CurrentViewer))).toHaveLength(1);
-  });
+  it.effect("expectRefusesAnonymous passes a gate and fails without one", () =>
+    Effect.gen(function* () {
+      yield* Testing.expectRefusesAnonymous(deletePost, CurrentViewer);
+      yield* Testing.expectRefusesAnonymous(readPost, CurrentViewer, { access: "read" });
+      expect(mismatchesOf(Testing.expectRefusesAnonymous(unguarded, CurrentViewer))).toHaveLength(
+        1,
+      );
+    }),
+  );
 
-  it("expectRefusesBelow passes a rung gate and fails without one", async () => {
-    const options = { ladder: Roles, min: Axes.moderate, viewerAt };
-    await Effect.runPromise(Testing.expectRefusesBelow(deletePost, CurrentViewer, options));
-    expect(mismatchesOf(Testing.expectRefusesBelow(unguarded, CurrentViewer, options))).toEqual([
-      { case: "below contributor", expected: "Forbidden", actual: "allowed" },
-    ]);
-  });
+  it.effect("expectRefusesBelow passes a rung gate and fails without one", () =>
+    Effect.gen(function* () {
+      const options = { ladder: Roles, min: Axes.moderate, viewerAt };
+      yield* Testing.expectRefusesBelow(deletePost, CurrentViewer, options);
+      expect(mismatchesOf(Testing.expectRefusesBelow(unguarded, CurrentViewer, options))).toEqual([
+        { case: "below contributor", expected: "Forbidden", actual: "allowed" },
+      ]);
+    }),
+  );
 
   it("expectRefusesBelow checks only admission at the lowest rung", () => {
     expect(
@@ -165,12 +170,14 @@ describe("the single-case helpers", () => {
     ).toEqual([]);
   });
 
-  it("expectAllowsOwner passes an owner gate and fails a rung-only one", async () => {
-    await Effect.runPromise(Testing.expectAllowsOwner(editPost, CurrentViewer, author));
-    expect(mismatchesOf(Testing.expectAllowsOwner(deletePost, CurrentViewer, author))).toEqual([
-      { case: "owner", expected: "allowed", actual: "Forbidden" },
-    ]);
-  });
+  it.effect("expectAllowsOwner passes an owner gate and fails a rung-only one", () =>
+    Effect.gen(function* () {
+      yield* Testing.expectAllowsOwner(editPost, CurrentViewer, author);
+      expect(mismatchesOf(Testing.expectAllowsOwner(deletePost, CurrentViewer, author))).toEqual([
+        { case: "owner", expected: "allowed", actual: "Forbidden" },
+      ]);
+    }),
+  );
 
   it("the error message names every mismatch", () => {
     const result = Effect.runSync(

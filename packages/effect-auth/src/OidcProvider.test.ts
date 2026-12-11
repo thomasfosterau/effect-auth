@@ -1,6 +1,7 @@
 import { memoryUserUpdates } from "./testing/MemoryStores.ts";
 import { sha256Hex } from "./testing/Sha256.ts";
-import { assert, describe, it, expect } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -82,6 +83,7 @@ import { testJwsKeyPair, testSignJws } from "./testing/TestJws.ts";
 import { Base64Url } from "effect/encoding";
 import { Digest } from "effect/crypto";
 import { asSameOriginBrowser } from "./testing/SameOriginBrowser.ts";
+import { atTestEpoch } from "./testing/TestEpoch.ts";
 
 const ISSUER = "http://idp.test/api/auth";
 
@@ -223,12 +225,12 @@ describe("OidcProviderService", () => {
     return { stores, layer };
   };
 
-  it("registers web clients with a secret and native clients without", async () => {
-    const { layer } = setup();
-    const service = await Effect.runPromise(OidcProvider.make(config).pipe(Effect.provide(layer)));
+  it.effect("registers web clients with a secret and native clients without", () =>
+    Effect.gen(function* () {
+      const { layer } = setup();
+      const service = yield* OidcProvider.make(config).pipe(Effect.provide(layer));
 
-    await Effect.runPromise(
-      Effect.gen(function* () {
+      yield* Effect.gen(function* () {
         const web = yield* service.registerClient({
           name: "Web App",
           redirectUris: ["https://rp.test/callback"],
@@ -244,28 +246,28 @@ describe("OidcProviderService", () => {
         expect(web.client.clientSecretHash).toBe(sha256Hex(web.clientSecret));
         expect(native.clientSecret).toBeUndefined();
         expect(native.client.type).toBe("native");
-      }).pipe(Effect.provide(layer)),
-    );
-  });
+      }).pipe(Effect.provide(layer));
+    }),
+  );
 
-  it("rejects registration without redirect URIs", async () => {
-    const { layer } = setup();
-    const service = await Effect.runPromise(OidcProvider.make(config).pipe(Effect.provide(layer)));
-    const err = await Effect.runPromise(
-      Effect.flip(service.registerClient({ name: "x", redirectUris: [] })).pipe(
+  it.effect("rejects registration without redirect URIs", () =>
+    Effect.gen(function* () {
+      const { layer } = setup();
+      const service = yield* OidcProvider.make(config).pipe(Effect.provide(layer));
+      const err = yield* Effect.flip(service.registerClient({ name: "x", redirectUris: [] })).pipe(
         Effect.provide(layer),
-      ),
-    );
-    expect(err).toBeInstanceOf(OidcProviderError);
-  });
+      );
+      expect(err).toBeInstanceOf(OidcProviderError);
+    }),
+  );
 
-  it("refuses to redirect for unknown clients or unregistered redirect URIs", async () => {
-    const { layer } = setup();
-    const service = await Effect.runPromise(OidcProvider.make(config).pipe(Effect.provide(layer)));
-    const user = makeUser("u1");
+  it.effect("refuses to redirect for unknown clients or unregistered redirect URIs", () =>
+    Effect.gen(function* () {
+      const { layer } = setup();
+      const service = yield* OidcProvider.make(config).pipe(Effect.provide(layer));
+      const user = makeUser("u1");
 
-    await Effect.runPromise(
-      Effect.gen(function* () {
+      yield* Effect.gen(function* () {
         const { client } = yield* service.registerClient({
           name: "App",
           redirectUris: ["https://rp.test/callback"],
@@ -289,26 +291,26 @@ describe("OidcProviderService", () => {
 
         expect(unknownClient).toBeInstanceOf(OidcProviderError);
         expect(badRedirect).toBeInstanceOf(OidcProviderError);
-      }).pipe(Effect.provide(layer)),
-    );
-  });
+      }).pipe(Effect.provide(layer));
+    }),
+  );
 
-  it("refuses to authorize or answer consent for an impersonation session in context", async () => {
-    const { layer } = setup();
-    const service = await Effect.runPromise(OidcProvider.make(config).pipe(Effect.provide(layer)));
-    const user = makeUser("u1");
-    const now = DateTime.nowUnsafe();
-    const impersonation = {
-      id: "digest",
-      userId: user.id,
-      expiresAt: now,
-      createdAt: now,
-      lastActivityAt: now,
-      attributes: { impersonatedBy: "admin-1" },
-    };
+  it.effect("refuses to authorize or answer consent for an impersonation session in context", () =>
+    Effect.gen(function* () {
+      const { layer } = setup();
+      const service = yield* OidcProvider.make(config).pipe(Effect.provide(layer));
+      const user = makeUser("u1");
+      const now = yield* DateTime.now;
+      const impersonation = {
+        id: "digest",
+        userId: user.id,
+        expiresAt: now,
+        createdAt: now,
+        lastActivityAt: now,
+        attributes: { impersonatedBy: "admin-1" },
+      };
 
-    const refused = await Effect.runPromise(
-      Effect.gen(function* () {
+      const refused = yield* Effect.gen(function* () {
         const { client } = yield* service.registerClient({
           name: "App",
           redirectUris: ["https://rp.test/callback"],
@@ -324,18 +326,18 @@ describe("OidcProviderService", () => {
         );
         const consent = yield* Effect.flip(service.consent(user.id, "any-code", true));
         return [authorize._tag, consent._tag];
-      }).pipe(Effect.provideService(CurrentSession, impersonation), Effect.provide(layer)),
-    );
-    expect(refused).toEqual(["ImpersonationForbiddenError", "ImpersonationForbiddenError"]);
-  });
+      }).pipe(Effect.provideService(CurrentSession, impersonation), Effect.provide(layer));
+      expect(refused).toEqual(["ImpersonationForbiddenError", "ImpersonationForbiddenError"]);
+    }),
+  );
 
-  it("redirects spec-level errors back to the client", async () => {
-    const { layer } = setup();
-    const service = await Effect.runPromise(OidcProvider.make(config).pipe(Effect.provide(layer)));
-    const user = makeUser("u1");
+  it.effect("redirects spec-level errors back to the client", () =>
+    Effect.gen(function* () {
+      const { layer } = setup();
+      const service = yield* OidcProvider.make(config).pipe(Effect.provide(layer));
+      const user = makeUser("u1");
 
-    const results = await Effect.runPromise(
-      Effect.gen(function* () {
+      const results = yield* Effect.gen(function* () {
         const { client } = yield* service.registerClient({
           name: "App",
           redirectUris: ["https://rp.test/callback"],
@@ -369,33 +371,33 @@ describe("OidcProviderService", () => {
           codeChallengeMethod: "plain",
         });
         return { badResponseType, badScope, missingOpenid, plainPkce };
-      }).pipe(Effect.provide(layer)),
-    );
+      }).pipe(Effect.provide(layer));
 
-    Arr.forEach(
-      [
-        [results.badResponseType, "unsupported_response_type"],
-        [results.badScope, "invalid_scope"],
-        [results.missingOpenid, "invalid_scope"],
-        [results.plainPkce, "invalid_request"],
-      ] as const,
-      ([result, error]) => {
-        expect(result.type).toBe("error");
-        const url = new URL(result.redirectTo);
-        expect(url.origin + url.pathname).toBe("https://rp.test/callback");
-        expect(url.searchParams.get("error")).toBe(error);
-        expect(url.searchParams.get("state")).toBe("s1");
-      },
-    );
-  });
+      Arr.forEach(
+        [
+          [results.badResponseType, "unsupported_response_type"],
+          [results.badScope, "invalid_scope"],
+          [results.missingOpenid, "invalid_scope"],
+          [results.plainPkce, "invalid_request"],
+        ] as const,
+        ([result, error]) => {
+          expect(result.type).toBe("error");
+          const url = new URL(result.redirectTo);
+          expect(url.origin + url.pathname).toBe("https://rp.test/callback");
+          expect(url.searchParams.get("error")).toBe(error);
+          expect(url.searchParams.get("state")).toBe("s1");
+        },
+      );
+    }),
+  );
 
-  it("requires PKCE from native (public) clients", async () => {
-    const { layer } = setup();
-    const service = await Effect.runPromise(OidcProvider.make(config).pipe(Effect.provide(layer)));
-    const user = makeUser("u1");
+  it.effect("requires PKCE from native (public) clients", () =>
+    Effect.gen(function* () {
+      const { layer } = setup();
+      const service = yield* OidcProvider.make(config).pipe(Effect.provide(layer));
+      const user = makeUser("u1");
 
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
+      const result = yield* Effect.gen(function* () {
         const { client } = yield* service.registerClient({
           name: "CLI",
           redirectUris: ["http://127.0.0.1:8123/callback"],
@@ -408,12 +410,12 @@ describe("OidcProviderService", () => {
           redirectUri: "http://127.0.0.1:8123/callback",
           scope: "openid",
         });
-      }).pipe(Effect.provide(layer)),
-    );
+      }).pipe(Effect.provide(layer));
 
-    expect(result.type).toBe("error");
-    expect(new URL(result.redirectTo).searchParams.get("error")).toBe("invalid_request");
-  });
+      expect(result.type).toBe("error");
+      expect(new URL(result.redirectTo).searchParams.get("error")).toBe("invalid_request");
+    }),
+  );
 
   it("rejects redirect URIs that are not https or loopback http", async () => {
     const { layer } = setup();
@@ -452,13 +454,13 @@ describe("OidcProviderService", () => {
     });
   });
 
-  it("returns interaction_required for prompt=none when consent is needed", async () => {
-    const { layer } = setup();
-    const service = await Effect.runPromise(OidcProvider.make(config).pipe(Effect.provide(layer)));
-    const user = makeUser("u1");
+  it.effect("returns interaction_required for prompt=none when consent is needed", () =>
+    Effect.gen(function* () {
+      const { layer } = setup();
+      const service = yield* OidcProvider.make(config).pipe(Effect.provide(layer));
+      const user = makeUser("u1");
 
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
+      const result = yield* Effect.gen(function* () {
         const { client } = yield* service.registerClient({
           name: "App",
           redirectUris: ["https://rp.test/callback"],
@@ -472,22 +474,22 @@ describe("OidcProviderService", () => {
           prompt: "none",
           state: "s1",
         });
-      }).pipe(Effect.provide(layer)),
-    );
+      }).pipe(Effect.provide(layer));
 
-    expect(result.type).toBe("error");
-    const url = new URL(result.redirectTo);
-    expect(url.searchParams.get("error")).toBe("interaction_required");
-    expect(url.searchParams.get("state")).toBe("s1");
-  });
+      expect(result.type).toBe("error");
+      const url = new URL(result.redirectTo);
+      expect(url.searchParams.get("error")).toBe("interaction_required");
+      expect(url.searchParams.get("state")).toBe("s1");
+    }),
+  );
 
-  it("prompt=none succeeds when consent has already been granted", async () => {
-    const { layer } = setup();
-    const service = await Effect.runPromise(OidcProvider.make(config).pipe(Effect.provide(layer)));
-    const user = makeUser("u1");
+  it.effect("prompt=none succeeds when consent has already been granted", () =>
+    Effect.gen(function* () {
+      const { layer } = setup();
+      const service = yield* OidcProvider.make(config).pipe(Effect.provide(layer));
+      const user = makeUser("u1");
 
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
+      const result = yield* Effect.gen(function* () {
         const { client } = yield* service.registerClient({
           name: "App",
           redirectUris: ["https://rp.test/callback"],
@@ -509,16 +511,16 @@ describe("OidcProviderService", () => {
           scope: "openid",
           prompt: "none",
         });
-      }).pipe(Effect.provide(layer)),
-    );
+      }).pipe(Effect.provide(layer));
 
-    expect(result.type).toBe("code");
-  });
+      expect(result.type).toBe("code");
+    }),
+  );
 
-  it("resolves trusted config clients without touching the store", async () => {
-    const { layer } = setup();
-    const service = await Effect.runPromise(
-      OidcProvider.make({
+  it.effect("resolves trusted config clients without touching the store", () =>
+    Effect.gen(function* () {
+      const { layer } = setup();
+      const service = yield* OidcProvider.make({
         ...config,
         trustedClients: [
           {
@@ -528,99 +530,97 @@ describe("OidcProviderService", () => {
             redirectUris: ["https://fp.test/cb"],
           },
         ],
-      }).pipe(Effect.provide(layer)),
-    );
-    const user = makeUser("u1");
+      }).pipe(Effect.provide(layer));
+      const user = makeUser("u1");
 
-    const result = await Effect.runPromise(
-      service
+      const result = yield* service
         .authorize(user, {
           responseType: "code",
           clientId: "first-party",
           redirectUri: "https://fp.test/cb",
           scope: "openid",
         })
-        .pipe(Effect.provide(layer)),
-    );
+        .pipe(Effect.provide(layer));
 
-    // Trusted clients skip consent by default.
-    expect(result.type).toBe("code");
-    expect(new URL(result.redirectTo).searchParams.get("code")).toBeTruthy();
-  });
+      // Trusted clients skip consent by default.
+      expect(result.type).toBe("code");
+      expect(new URL(result.redirectTo).searchParams.get("code")).toBeTruthy();
+    }),
+  );
 
-  it("signs id_tokens that JwtService.verify refuses and that carry no definePayload claims", async () => {
-    const stores = makeOidcStores();
-    const user = makeUser("u1");
-    const layer = Layer.mergeAll(
-      Layer.succeed(OidcClientStore)(stores.clientStore),
-      Layer.succeed(OidcCodeStore)(stores.codeStore),
-      Layer.succeed(OidcTokenStore)(stores.tokenStore),
-      Layer.succeed(OidcConsentStore)(stores.consentStore),
-      Layer.succeed(UserStore)({ get: () => Effect.succeed(Option.fromNullishOr(user)) }),
-      Layer.succeed(IdentifierStore)(memoryIdentifierStore()),
-      JwtService.layer({ issuer: ISSUER, definePayload: () => ({ roles: ["admin"] }) }).pipe(
-        Layer.provide(Layer.merge(Layer.succeed(JwtKeyStore)(stores.jwtKeyStore), testCryptoLayer)),
-      ),
-      testCryptoLayer,
-    );
-    const service = await Effect.runPromise(
-      OidcProvider.make({
-        ...config,
-        trustedClients: [
-          {
-            clientId: "first-party",
-            clientSecret: Redacted.make("shh"),
-            name: "First Party",
-            redirectUris: ["https://fp.test/cb"],
-          },
-        ],
-      }).pipe(Effect.provide(layer)),
-    );
-
-    const { claims, verified } = await Effect.runPromise(
+  it.effect(
+    "signs id_tokens that JwtService.verify refuses and that carry no definePayload claims",
+    () =>
       Effect.gen(function* () {
-        const authorized = yield* service.authorize(user, {
-          responseType: "code",
-          clientId: "first-party",
-          redirectUri: "https://fp.test/cb",
-          scope: "openid",
-        });
-        const code = new URL(authorized.redirectTo).searchParams.get("code") ?? "";
-        const tokens = yield* service.token({
-          grantType: "authorization_code",
-          code,
-          redirectUri: "https://fp.test/cb",
-          clientId: "first-party",
-          clientSecret: "shh",
-        });
-        const idToken = tokens.idToken ?? "";
-        const jwt = yield* JwtService;
-        return {
-          claims: yield* Effect.orDie(
-            Schema.decodeEffect(
-              Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
-            )(Buffer.from(idToken.split(".")[1] ?? "", "base64url").toString("utf8")),
+        const stores = makeOidcStores();
+        const user = makeUser("u1");
+        const layer = Layer.mergeAll(
+          Layer.succeed(OidcClientStore)(stores.clientStore),
+          Layer.succeed(OidcCodeStore)(stores.codeStore),
+          Layer.succeed(OidcTokenStore)(stores.tokenStore),
+          Layer.succeed(OidcConsentStore)(stores.consentStore),
+          Layer.succeed(UserStore)({ get: () => Effect.succeed(Option.fromNullishOr(user)) }),
+          Layer.succeed(IdentifierStore)(memoryIdentifierStore()),
+          JwtService.layer({ issuer: ISSUER, definePayload: () => ({ roles: ["admin"] }) }).pipe(
+            Layer.provide(
+              Layer.merge(Layer.succeed(JwtKeyStore)(stores.jwtKeyStore), testCryptoLayer),
+            ),
           ),
-          verified: yield* Effect.result(jwt.verify(idToken)),
-        };
-      }).pipe(Effect.provide(layer)),
-    );
+          testCryptoLayer,
+        );
+        const service = yield* OidcProvider.make({
+          ...config,
+          trustedClients: [
+            {
+              clientId: "first-party",
+              clientSecret: Redacted.make("shh"),
+              name: "First Party",
+              redirectUris: ["https://fp.test/cb"],
+            },
+          ],
+        }).pipe(Effect.provide(layer));
 
-    expect(claims["sub"]).toBe("u1");
-    expect(claims["aud"]).toBe("first-party");
-    expect(claims["roles"]).toBeUndefined();
-    expect(Result.isFailure(verified)).toBe(true);
-  });
+        const { claims, verified } = yield* Effect.gen(function* () {
+          const authorized = yield* service.authorize(user, {
+            responseType: "code",
+            clientId: "first-party",
+            redirectUri: "https://fp.test/cb",
+            scope: "openid",
+          });
+          const code = new URL(authorized.redirectTo).searchParams.get("code") ?? "";
+          const tokens = yield* service.token({
+            grantType: "authorization_code",
+            code,
+            redirectUri: "https://fp.test/cb",
+            clientId: "first-party",
+            clientSecret: "shh",
+          });
+          const idToken = tokens.idToken ?? "";
+          const jwt = yield* JwtService;
+          return {
+            claims: yield* Effect.orDie(
+              Schema.decodeEffect(
+                Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
+              )(Buffer.from(idToken.split(".")[1] ?? "", "base64url").toString("utf8")),
+            ),
+            verified: yield* Effect.result(jwt.verify(idToken)),
+          };
+        }).pipe(Effect.provide(layer));
+
+        expect(claims["sub"]).toBe("u1");
+        expect(claims["aud"]).toBe("first-party");
+        expect(claims["roles"]).toBeUndefined();
+        expect(Result.isFailure(verified)).toBe(true);
+      }),
+  );
 
   describe("updateClient", () => {
-    it("applies every supplied field and keeps the rest", async () => {
-      const { layer, stores } = setup();
-      const service = await Effect.runPromise(
-        OidcProvider.make(config).pipe(Effect.provide(layer)),
-      );
+    it.effect("applies every supplied field and keeps the rest", () =>
+      Effect.gen(function* () {
+        const { layer, stores } = setup();
+        const service = yield* OidcProvider.make(config).pipe(Effect.provide(layer));
 
-      const { before, updated } = await Effect.runPromise(
-        Effect.gen(function* () {
+        const { before, updated } = yield* Effect.gen(function* () {
           const { client } = yield* service.registerClient({
             name: "App",
             redirectUris: ["https://rp.test/callback"],
@@ -633,59 +633,57 @@ describe("OidcProviderService", () => {
             metadata: { team: "core" },
           });
           return { before: client, updated: updatedClient };
-        }).pipe(Effect.provide(layer)),
-      );
+        }).pipe(Effect.provide(layer));
 
-      expect(updated.clientId).toBe(before.clientId);
-      expect(updated.name).toBe("Renamed");
-      expect(updated.redirectUris).toEqual(["https://rp.test/other"]);
-      expect(updated.skipConsent).toBe(true);
-      expect(updated.disabled).toBe(true);
-      expect(updated.metadata).toEqual({ team: "core" });
-      expect(updated.clientSecretHash).toBe(before.clientSecretHash);
-      expect(Option.getOrUndefined(MutableHashMap.get(stores.clients, before.clientId))).toEqual(
-        updated,
-      );
-    });
+        expect(updated.clientId).toBe(before.clientId);
+        expect(updated.name).toBe("Renamed");
+        expect(updated.redirectUris).toEqual(["https://rp.test/other"]);
+        expect(updated.skipConsent).toBe(true);
+        expect(updated.disabled).toBe(true);
+        expect(updated.metadata).toEqual({ team: "core" });
+        expect(updated.clientSecretHash).toBe(before.clientSecretHash);
+        expect(Option.getOrUndefined(MutableHashMap.get(stores.clients, before.clientId))).toEqual(
+          updated,
+        );
+      }),
+    );
 
-    it("leaves the client unchanged, bar updatedAt, when no field is supplied", async () => {
-      const { layer } = setup();
-      const service = await Effect.runPromise(
-        OidcProvider.make(config).pipe(Effect.provide(layer)),
-      );
+    it.effect("leaves the client unchanged, bar updatedAt, when no field is supplied", () =>
+      Effect.gen(function* () {
+        const { layer } = setup();
+        const service = yield* OidcProvider.make(config).pipe(Effect.provide(layer));
 
-      const { before, updated } = await Effect.runPromise(
-        Effect.gen(function* () {
+        const { before, updated } = yield* Effect.gen(function* () {
           const { client } = yield* service.registerClient({
             name: "App",
             redirectUris: ["https://rp.test/callback"],
           });
           const updatedClient = yield* service.updateClient(client.clientId, {});
           return { before: client, updated: updatedClient };
-        }).pipe(Effect.provide(layer)),
-      );
+        }).pipe(Effect.provide(layer));
 
-      const { updatedAt: _beforeAt, ...beforeRest } = before;
-      const { updatedAt: _updatedAt, ...updatedRest } = updated;
-      expect(updatedRest).toEqual(beforeRest);
-    });
+        const { updatedAt: _beforeAt, ...beforeRest } = before;
+        const { updatedAt: _updatedAt, ...updatedRest } = updated;
+        expect(updatedRest).toEqual(beforeRest);
+      }),
+    );
 
-    it("fails for an unknown client", async () => {
-      const { layer } = setup();
-      const service = await Effect.runPromise(
-        OidcProvider.make(config).pipe(Effect.provide(layer)),
-      );
-      const err = await Effect.runPromise(
-        Effect.flip(service.updateClient("nope", { name: "x" })).pipe(Effect.provide(layer)),
-      );
-      expect(err).toBeInstanceOf(OidcProviderError);
-      expect(err.message).toBe("Client not found");
-    });
+    it.effect("fails for an unknown client", () =>
+      Effect.gen(function* () {
+        const { layer } = setup();
+        const service = yield* OidcProvider.make(config).pipe(Effect.provide(layer));
+        const err = yield* Effect.flip(service.updateClient("nope", { name: "x" })).pipe(
+          Effect.provide(layer),
+        );
+        expect(err).toBeInstanceOf(OidcProviderError);
+        expect(err.message).toBe("Client not found");
+      }),
+    );
 
-    it("refuses to update a trusted config client", async () => {
-      const { layer } = setup();
-      const service = await Effect.runPromise(
-        OidcProvider.make({
+    it.effect("refuses to update a trusted config client", () =>
+      Effect.gen(function* () {
+        const { layer } = setup();
+        const service = yield* OidcProvider.make({
           ...config,
           trustedClients: [
             {
@@ -695,14 +693,14 @@ describe("OidcProviderService", () => {
               redirectUris: ["https://fp.test/cb"],
             },
           ],
-        }).pipe(Effect.provide(layer)),
-      );
-      const err = await Effect.runPromise(
-        Effect.flip(service.updateClient("first-party", { name: "x" })).pipe(Effect.provide(layer)),
-      );
-      expect(err).toBeInstanceOf(OidcProviderError);
-      expect(err.message).toBe("Trusted clients are configured statically and cannot be updated");
-    });
+        }).pipe(Effect.provide(layer));
+        const err = yield* Effect.flip(service.updateClient("first-party", { name: "x" })).pipe(
+          Effect.provide(layer),
+        );
+        expect(err).toBeInstanceOf(OidcProviderError);
+        expect(err.message).toBe("Trusted clients are configured statically and cannot be updated");
+      }),
+    );
   });
 });
 
@@ -754,14 +752,12 @@ const stillValid = (
   credentials: { readonly clientId: string; readonly clientSecret: string },
   tokens: { readonly accessToken: string; readonly refreshToken?: string },
 ) =>
-  Effect.runPromise(
-    Effect.all(
-      [
-        Effect.map(service.userinfo(tokens.accessToken).pipe(Effect.result), Result.isSuccess),
-        Effect.map(refresh(service, credentials, tokens.refreshToken ?? ""), Result.isSuccess),
-      ],
-      { concurrency: 1 },
-    ),
+  Effect.all(
+    [
+      Effect.map(service.userinfo(tokens.accessToken).pipe(Effect.result), Result.isSuccess),
+      Effect.map(refresh(service, credentials, tokens.refreshToken ?? ""), Result.isSuccess),
+    ],
+    { concurrency: 1 },
   );
 
 // -----------------------------------------------------------------------------
@@ -818,41 +814,46 @@ describe("OidcProviderService token state", () => {
       const token = kind === "refresh" ? (issued.refreshToken ?? "") : issued.accessToken;
 
       await Effect.runPromise(service.revoke({ token, ...credentials }));
-      expect(await stillValid(service, credentials, issued)).toEqual([false, false]);
+      expect(await Effect.runPromise(stillValid(service, credentials, issued))).toEqual([
+        false,
+        false,
+      ]);
       // Revoking it again is still a success.
       await Effect.runPromise(service.revoke({ token, tokenTypeHint: kind, ...credentials }));
     },
   );
 
-  it("answers a revocation of another client's or an unknown token as done, and revokes nothing", async () => {
-    const { provider } = setup();
-    const service = provider();
-    const owner = await Effect.runPromise(grant(service, "openid offline_access"));
-    const other = await Effect.runPromise(grant(service, "openid offline_access"));
-    assert(Result.isSuccess(owner.tokens));
-    const issued = owner.tokens.success;
+  it.effect(
+    "answers a revocation of another client's or an unknown token as done, and revokes nothing",
+    () =>
+      Effect.gen(function* () {
+        yield* atTestEpoch;
+        const { provider } = setup();
+        const service = provider();
+        const owner = yield* grant(service, "openid offline_access");
+        const other = yield* grant(service, "openid offline_access");
+        assert(Result.isSuccess(owner.tokens));
+        const issued = owner.tokens.success;
 
-    await Effect.runPromise(
-      Effect.forEach(
-        [issued.refreshToken ?? "", issued.accessToken, "not-a-token"],
-        (token) => service.revoke({ token, ...other.credentials }),
-        { concurrency: 1, discard: true },
-      ),
-    );
-    expect(await stillValid(service, owner.credentials, issued)).toEqual([true, true]);
-  });
+        yield* Effect.forEach(
+          [issued.refreshToken ?? "", issued.accessToken, "not-a-token"],
+          (token) => service.revoke({ token, ...other.credentials }),
+          { concurrency: 1, discard: true },
+        );
+        expect(yield* stillValid(service, owner.credentials, issued)).toEqual([true, true]);
+      }),
+  );
 
-  it("refuses a revocation without valid client credentials, and keeps the token", async () => {
-    const { provider } = setup();
-    const service = provider();
-    const { credentials, tokens } = await Effect.runPromise(
-      grant(service, "openid offline_access"),
-    );
-    assert(Result.isSuccess(tokens));
-    const issued = tokens.success;
+  it.effect("refuses a revocation without valid client credentials, and keeps the token", () =>
+    Effect.gen(function* () {
+      yield* atTestEpoch;
+      const { provider } = setup();
+      const service = provider();
+      const { credentials, tokens } = yield* grant(service, "openid offline_access");
+      assert(Result.isSuccess(tokens));
+      const issued = tokens.success;
 
-    const refusals = await Effect.runPromise(
-      Effect.forEach(
+      const refusals = yield* Effect.forEach(
         [
           { token: issued.accessToken },
           { token: issued.accessToken, clientId: "unknown-client", clientSecret: "x" },
@@ -861,114 +862,108 @@ describe("OidcProviderService token state", () => {
         ],
         (request) => Effect.flip(service.revoke(request)),
         { concurrency: 1 },
-      ),
-    );
-    expect(
-      refusals.map((refusal) =>
-        P.isTagged(refusal, "OidcTokenError") ? refusal.error : refusal._tag,
-      ),
-    ).toEqual(Arr.replicate("invalid_client", 4));
-    expect(await stillValid(service, credentials, issued)).toEqual([true, true]);
-  });
-
-  it("detects a replayed refresh token on another instance and revokes the family's access tokens", async () => {
-    const { provider } = setup();
-    const first = provider();
-    const { credentials, tokens } = await Effect.runPromise(grant(first, "openid offline_access"));
-    assert(Result.isSuccess(tokens));
-    const original = tokens.success;
-
-    const rotated = await Effect.runPromise(
-      refresh(first, credentials, original.refreshToken ?? ""),
-    );
-    assert(Result.isSuccess(rotated));
-
-    // A second instance knows nothing in memory of the rotation.
-    const second = provider();
-    const replay = await Effect.runPromise(
-      refresh(second, credentials, original.refreshToken ?? ""),
-    );
-    assert(Result.isFailure(replay));
-    expect(replay.failure).toMatchObject({ error: "invalid_grant" });
-
-    // The whole family is gone: the rotated refresh token and every access token.
-    const afterReplay = await Effect.runPromise(
-      refresh(second, credentials, rotated.success.refreshToken ?? ""),
-    );
-    assert(Result.isFailure(afterReplay));
-    const infos = await Effect.runPromise(
-      Effect.forEach(
-        [original.accessToken, rotated.success.accessToken],
-        (accessToken) => Effect.result(second.userinfo(accessToken)),
-        { concurrency: 1 },
-      ),
-    );
-    expect(infos.map(Result.isFailure)).toEqual([true, true]);
-  });
-
-  it("revokes the family when two refreshes race with one token", async () => {
-    // Once armed, a read that finds a refresh token waits until two have, so
-    // both requests hold the record before either spends it, however the
-    // scheduler orders them.
-    let armed = false;
-    let arrived = 0;
-    const bothRead = Deferred.makeUnsafe<void>();
-    const { provider } = setup((store) => ({
-      ...store,
-      get: (hash) =>
-        Effect.tap(store.get(hash), (record) =>
-          armed && Option.getOrUndefined(record)?.kind === "refresh"
-            ? Effect.suspend(() => {
-                arrived += 1;
-                return arrived >= 2
-                  ? Deferred.succeed(bothRead, undefined)
-                  : Deferred.await(bothRead);
-              })
-            : Effect.void,
+      );
+      expect(
+        refusals.map((refusal) =>
+          P.isTagged(refusal, "OidcTokenError") ? refusal.error : refusal._tag,
         ),
-    }));
-    const service = provider();
-    const { credentials, tokens } = await Effect.runPromise(
-      grant(service, "openid offline_access"),
-    );
-    assert(Result.isSuccess(tokens));
-    const original = tokens.success;
+      ).toEqual(Arr.replicate("invalid_client", 4));
+      expect(yield* stillValid(service, credentials, issued)).toEqual([true, true]);
+    }),
+  );
 
-    armed = true;
-    const raced = await Effect.runPromise(
-      Effect.all(
+  it.effect(
+    "detects a replayed refresh token on another instance and revokes the family's access tokens",
+    () =>
+      Effect.gen(function* () {
+        const { provider } = setup();
+        const first = provider();
+        const { credentials, tokens } = yield* grant(first, "openid offline_access");
+        assert(Result.isSuccess(tokens));
+        const original = tokens.success;
+
+        const rotated = yield* refresh(first, credentials, original.refreshToken ?? "");
+        assert(Result.isSuccess(rotated));
+
+        // A second instance knows nothing in memory of the rotation.
+        const second = provider();
+        const replay = yield* refresh(second, credentials, original.refreshToken ?? "");
+        assert(Result.isFailure(replay));
+        expect(replay.failure).toMatchObject({ error: "invalid_grant" });
+
+        // The whole family is gone: the rotated refresh token and every access token.
+        const afterReplay = yield* refresh(second, credentials, rotated.success.refreshToken ?? "");
+        assert(Result.isFailure(afterReplay));
+        const infos = yield* Effect.forEach(
+          [original.accessToken, rotated.success.accessToken],
+          (accessToken) => Effect.result(second.userinfo(accessToken)),
+          { concurrency: 1 },
+        );
+        expect(infos.map(Result.isFailure)).toEqual([true, true]);
+      }),
+  );
+
+  it.effect("revokes the family when two refreshes race with one token", () =>
+    Effect.gen(function* () {
+      // Once armed, a read that finds a refresh token waits until two have, so
+      // both requests hold the record before either spends it, however the
+      // scheduler orders them.
+      let armed = false;
+      let arrived = 0;
+      const bothRead = Deferred.makeUnsafe<void>();
+      const { provider } = setup((store) => ({
+        ...store,
+        get: (hash) =>
+          Effect.tap(store.get(hash), (record) =>
+            armed && Option.getOrUndefined(record)?.kind === "refresh"
+              ? Effect.suspend(() => {
+                  arrived += 1;
+                  return arrived >= 2
+                    ? Deferred.succeed(bothRead, undefined)
+                    : Deferred.await(bothRead);
+                })
+              : Effect.void,
+          ),
+      }));
+      const service = provider();
+      const { credentials, tokens } = yield* grant(service, "openid offline_access");
+      assert(Result.isSuccess(tokens));
+      const original = tokens.success;
+
+      armed = true;
+      const raced = yield* Effect.all(
         [
           refresh(service, credentials, original.refreshToken ?? ""),
           refresh(service, credentials, original.refreshToken ?? ""),
         ],
         { concurrency: "unbounded" },
-      ),
-    );
-    armed = false;
+      );
+      armed = false;
 
-    // The loser is refused. The winner either finds the family revoked and is
-    // refused too, or answered first; either way none of its tokens survive.
-    const failures = raced.filter(Result.isFailure);
-    expect(failures.length).toBeGreaterThanOrEqual(1);
-    expect(failures.map((result) => result.failure)).toEqual(
-      failures.map(() => expect.objectContaining({ error: "invalid_grant" })),
-    );
-    const issued = raced.filter(Result.isSuccess).map((result) => result.success);
-    const refreshes = await Effect.runPromise(
-      Effect.forEach(issued, (winner) => refresh(service, credentials, winner.refreshToken ?? ""), {
-        concurrency: 1,
-      }),
-    );
-    expect(refreshes.map(Result.isFailure)).toEqual(issued.map(() => true));
-    const infos = await Effect.runPromise(
-      Effect.forEach(
+      // The loser is refused. The winner either finds the family revoked and is
+      // refused too, or answered first; either way none of its tokens survive.
+      const failures = raced.filter(Result.isFailure);
+      expect(failures.length).toBeGreaterThanOrEqual(1);
+      expect(failures.map((result) => result.failure)).toEqual(
+        failures.map(() => expect.objectContaining({ error: "invalid_grant" })),
+      );
+      const issued = raced.filter(Result.isSuccess).map((result) => result.success);
+      const refreshes = yield* Effect.forEach(
+        issued,
+        (winner) => refresh(service, credentials, winner.refreshToken ?? ""),
+        {
+          concurrency: 1,
+        },
+      );
+      expect(refreshes.map(Result.isFailure)).toEqual(issued.map(() => true));
+      const infos = yield* Effect.forEach(
         [original.accessToken, ...issued.map((winner) => winner.accessToken)],
         (accessToken) => Effect.result(service.userinfo(accessToken)),
         { concurrency: 1 },
-      ),
-    );
-    expect(infos.map(Result.isFailure)).toEqual(infos.map(() => true));
-  });
+      );
+      expect(infos.map(Result.isFailure)).toEqual(infos.map(() => true));
+    }),
+  );
 
   // A refresh down-scoped to drop openid signs no id_token, and is refused all the same.
   it.each([
@@ -1001,98 +996,104 @@ describe("OidcProviderService token state", () => {
     },
   );
 
-  it("issues nothing for a user deleted after the code or refresh token was issued, with or without openid", async () => {
-    // The code grant: the user is gone by the time the code is redeemed.
-    {
-      const { provider, users } = setup();
-      const service = provider();
-      const result = await Effect.runPromise(
-        Effect.gen(function* () {
-          const { client, clientSecret } = yield* service.registerClient({
-            name: "RP",
-            redirectUris: ["https://rp.test/cb"],
-            skipConsent: true,
-          });
-          const authorized = yield* service.authorize(makeUser("u1"), {
-            responseType: "code",
-            clientId: client.clientId,
-            redirectUri: "https://rp.test/cb",
-            scope: "openid",
-          });
-          const code = new URL(authorized.redirectTo).searchParams.get("code");
-          assert(code !== null);
-          MutableHashMap.remove(users, "u1");
-          return yield* Effect.result(
-            service.token({
-              grantType: "authorization_code",
-              code,
-              redirectUri: "https://rp.test/cb",
-              clientId: client.clientId,
-              clientSecret: clientSecret ?? "",
-            }),
-          );
-        }),
-      );
-      assert(Result.isFailure(result));
-      expect(result.failure).toMatchObject({ error: "invalid_grant", description: "Unknown user" });
-    }
-    // The refresh grant, down-scoped to drop openid, so no id_token is signed.
-    {
-      const { provider, users } = setup();
-      const service = provider();
-      const { credentials, tokens } = await Effect.runPromise(
-        grant(service, "openid offline_access"),
-      );
-      assert(Result.isSuccess(tokens));
-      MutableHashMap.remove(users, "u1");
-      const refreshed = await Effect.runPromise(
-        refresh(service, credentials, tokens.success.refreshToken ?? "", "offline_access"),
-      );
-      assert(Result.isFailure(refreshed));
-      expect(refreshed.failure).toMatchObject({ error: "invalid_grant" });
-    }
-  });
-
-  it("refuses a disabled client's access tokens and deletes a deleted client's", async () => {
-    const { provider, stores } = setup();
-    const service = provider();
-    const { credentials, tokens } = await Effect.runPromise(
-      grant(service, "openid offline_access"),
-    );
-    assert(Result.isSuccess(tokens));
-
-    await Effect.runPromise(service.updateClient(credentials.clientId, { disabled: true }));
-    const disabled = await Effect.runPromise(
-      Effect.result(service.userinfo(tokens.success.accessToken)),
-    );
-    expect(Result.isFailure(disabled)).toBe(true);
-
-    await Effect.runPromise(service.updateClient(credentials.clientId, { disabled: false }));
-    await Effect.runPromise(service.userinfo(tokens.success.accessToken));
-
-    await Effect.runPromise(service.deleteClient(credentials.clientId));
-    expect(MutableHashMap.size(stores.tokens)).toBe(0);
-  });
-
-  it("puts the family id on access tokens and advertises no logout endpoint", async () => {
-    const { provider, stores } = setup();
-    const service = provider();
-    const { tokens } = await Effect.runPromise(grant(service, "openid offline_access"));
-    assert(Result.isSuccess(tokens));
-    const records = Arr.fromIterable(MutableHashMap.values(stores.tokens));
-    const access = records.find((t) => t.kind === "access");
-    const refreshRecord = records.find((t) => t.kind === "refresh");
-    expect(access?.familyId).toBeDefined();
-    expect(access?.familyId).toBe(refreshRecord?.familyId);
-    expect(service.getMetadata()["end_session_endpoint"]).toBeUndefined();
-  });
-
-  it("requires PKCE from every client by default", async () => {
-    const { provider } = setup();
-    const { requirePKCE: _, ...defaults } = config;
-    const service = provider(defaults);
-    const result = await Effect.runPromise(
+  it.effect(
+    "issues nothing for a user deleted after the code or refresh token was issued, with or without openid",
+    () =>
       Effect.gen(function* () {
+        // The code grant: the user is gone by the time the code is redeemed.
+        {
+          const { provider, users } = setup();
+          const service = provider();
+          const result = yield* Effect.gen(function* () {
+            const { client, clientSecret } = yield* service.registerClient({
+              name: "RP",
+              redirectUris: ["https://rp.test/cb"],
+              skipConsent: true,
+            });
+            const authorized = yield* service.authorize(makeUser("u1"), {
+              responseType: "code",
+              clientId: client.clientId,
+              redirectUri: "https://rp.test/cb",
+              scope: "openid",
+            });
+            const code = new URL(authorized.redirectTo).searchParams.get("code");
+            assert(code !== null);
+            MutableHashMap.remove(users, "u1");
+            return yield* Effect.result(
+              service.token({
+                grantType: "authorization_code",
+                code,
+                redirectUri: "https://rp.test/cb",
+                clientId: client.clientId,
+                clientSecret: clientSecret ?? "",
+              }),
+            );
+          });
+          assert(Result.isFailure(result));
+          expect(result.failure).toMatchObject({
+            error: "invalid_grant",
+            description: "Unknown user",
+          });
+        }
+        // The refresh grant, down-scoped to drop openid, so no id_token is signed.
+        {
+          const { provider, users } = setup();
+          const service = provider();
+          const { credentials, tokens } = yield* grant(service, "openid offline_access");
+          assert(Result.isSuccess(tokens));
+          MutableHashMap.remove(users, "u1");
+          const refreshed = yield* refresh(
+            service,
+            credentials,
+            tokens.success.refreshToken ?? "",
+            "offline_access",
+          );
+          assert(Result.isFailure(refreshed));
+          expect(refreshed.failure).toMatchObject({ error: "invalid_grant" });
+        }
+      }),
+  );
+
+  it.effect("refuses a disabled client's access tokens and deletes a deleted client's", () =>
+    Effect.gen(function* () {
+      const { provider, stores } = setup();
+      const service = provider();
+      const { credentials, tokens } = yield* grant(service, "openid offline_access");
+      assert(Result.isSuccess(tokens));
+
+      yield* service.updateClient(credentials.clientId, { disabled: true });
+      const disabled = yield* Effect.result(service.userinfo(tokens.success.accessToken));
+      expect(Result.isFailure(disabled)).toBe(true);
+
+      yield* service.updateClient(credentials.clientId, { disabled: false });
+      yield* service.userinfo(tokens.success.accessToken);
+
+      yield* service.deleteClient(credentials.clientId);
+      expect(MutableHashMap.size(stores.tokens)).toBe(0);
+    }),
+  );
+
+  it.effect("puts the family id on access tokens and advertises no logout endpoint", () =>
+    Effect.gen(function* () {
+      const { provider, stores } = setup();
+      const service = provider();
+      const { tokens } = yield* grant(service, "openid offline_access");
+      assert(Result.isSuccess(tokens));
+      const records = Arr.fromIterable(MutableHashMap.values(stores.tokens));
+      const access = records.find((t) => t.kind === "access");
+      const refreshRecord = records.find((t) => t.kind === "refresh");
+      expect(access?.familyId).toBeDefined();
+      expect(access?.familyId).toBe(refreshRecord?.familyId);
+      expect(service.getMetadata()["end_session_endpoint"]).toBeUndefined();
+    }),
+  );
+
+  it.effect("requires PKCE from every client by default", () =>
+    Effect.gen(function* () {
+      const { provider } = setup();
+      const { requirePKCE: _, ...defaults } = config;
+      const service = provider(defaults);
+      const result = yield* Effect.gen(function* () {
         const { client } = yield* service.registerClient({
           name: "RP",
           redirectUris: ["https://rp.test/cb"],
@@ -1104,17 +1105,17 @@ describe("OidcProviderService token state", () => {
           redirectUri: "https://rp.test/cb",
           scope: "openid",
         });
-      }),
-    );
-    expect(result.type).toBe("error");
-    expect(new URL(result.redirectTo).searchParams.get("error")).toBe("invalid_request");
-  });
+      });
+      expect(result.type).toBe("error");
+      expect(new URL(result.redirectTo).searchParams.get("error")).toBe("invalid_request");
+    }),
+  );
 
-  it("refuses a code_verifier for a code issued without a challenge", async () => {
-    const { provider } = setup();
-    const service = provider();
-    const refused = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("refuses a code_verifier for a code issued without a challenge", () =>
+    Effect.gen(function* () {
+      const { provider } = setup();
+      const service = provider();
+      const refused = yield* Effect.gen(function* () {
         const { client, clientSecret } = yield* service.registerClient({
           name: "RP",
           redirectUris: ["https://rp.test/cb"],
@@ -1136,16 +1137,16 @@ describe("OidcProviderService token state", () => {
             clientSecret: clientSecret ?? "",
           }),
         );
-      }),
-    );
-    expect(refused).toMatchObject({ error: "invalid_grant" });
-  });
+      });
+      expect(refused).toMatchObject({ error: "invalid_grant" });
+    }),
+  );
 
-  it("revokes the tokens a code issued when the code is replayed", async () => {
-    const { provider } = setup();
-    const service = provider();
-    const outcome = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("revokes the tokens a code issued when the code is replayed", () =>
+    Effect.gen(function* () {
+      const { provider } = setup();
+      const service = provider();
+      const outcome = yield* Effect.gen(function* () {
         const { client, clientSecret } = yield* service.registerClient({
           name: "RP",
           redirectUris: ["https://rp.test/cb"],
@@ -1173,18 +1174,18 @@ describe("OidcProviderService token state", () => {
           issued.refreshToken ?? "",
         );
         return { replay, info, refreshed };
-      }),
-    );
-    expect(outcome.replay).toMatchObject({ error: "invalid_grant" });
-    expect(Result.isFailure(outcome.info)).toBe(true);
-    expect(Result.isFailure(outcome.refreshed)).toBe(true);
-  });
+      });
+      expect(outcome.replay).toMatchObject({ error: "invalid_grant" });
+      expect(Result.isFailure(outcome.info)).toBe(true);
+      expect(Result.isFailure(outcome.refreshed)).toBe(true);
+    }),
+  );
 
-  it("refuses redirect URIs with a fragment, and an empty list on update", async () => {
-    const { provider } = setup();
-    const service = provider();
-    const errors = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("refuses redirect URIs with a fragment, and an empty list on update", () =>
+    Effect.gen(function* () {
+      const { provider } = setup();
+      const service = provider();
+      const errors = yield* Effect.gen(function* () {
         const registered = yield* Effect.flip(
           service.registerClient({ name: "RP", redirectUris: ["https://rp.test/cb#x"] }),
         );
@@ -1198,12 +1199,12 @@ describe("OidcProviderService token state", () => {
           { concurrency: 1 },
         );
         return [registered, ...updates];
-      }),
-    );
-    expect(errors.map((error) => error instanceof OidcProviderError)).toEqual(
-      Arr.replicate(true, 5),
-    );
-  });
+      });
+      expect(errors.map((error) => error instanceof OidcProviderError)).toEqual(
+        Arr.replicate(true, 5),
+      );
+    }),
+  );
 });
 
 // Caller overrides win, and merge into (rather than replace) the defaults.
@@ -1255,70 +1256,74 @@ describe("OidcProviderService dynamic client registration", () => {
     scope: "openid profile email",
   };
 
-  it("sends the consent page the redirect URI, and flags a dynamically registered client", async () => {
-    const { service } = setup({});
-    const consentParams = (clientId: string, redirectUri: string) =>
-      Effect.map(
-        service.authorize(makeUser("u1"), {
-          responseType: "code",
-          clientId,
-          redirectUri,
-          scope: "openid",
-        }),
-        (result) => {
-          expect(result.type).toBe("consent");
-          return new URL(result.redirectTo).searchParams;
-        },
-      );
-    const { dynamic, registered } = await Effect.runPromise(
+  it.effect(
+    "sends the consent page the redirect URI, and flags a dynamically registered client",
+    () =>
       Effect.gen(function* () {
-        const dynamicClient = yield* service.registerDynamicClient({
-          redirectUris: ["https://rp.test/cb"],
+        const { service } = setup({});
+        const consentParams = (clientId: string, redirectUri: string) =>
+          Effect.map(
+            service.authorize(makeUser("u1"), {
+              responseType: "code",
+              clientId,
+              redirectUri,
+              scope: "openid",
+            }),
+            (result) => {
+              expect(result.type).toBe("consent");
+              return new URL(result.redirectTo).searchParams;
+            },
+          );
+        const { dynamic, registered } = yield* Effect.gen(function* () {
+          const dynamicClient = yield* service.registerDynamicClient({
+            redirectUris: ["https://rp.test/cb"],
+          });
+          const { client } = yield* service.registerClient({
+            name: "RP",
+            redirectUris: ["https://rp.test/other"],
+          });
+          return {
+            dynamic: yield* consentParams(dynamicClient.client.clientId, "https://rp.test/cb"),
+            registered: yield* consentParams(client.clientId, "https://rp.test/other"),
+          };
         });
-        const { client } = yield* service.registerClient({
-          name: "RP",
-          redirectUris: ["https://rp.test/other"],
-        });
-        return {
-          dynamic: yield* consentParams(dynamicClient.client.clientId, "https://rp.test/cb"),
-          registered: yield* consentParams(client.clientId, "https://rp.test/other"),
-        };
+        expect(dynamic.get("redirect_uri")).toBe("https://rp.test/cb");
+        expect(dynamic.get("dynamic_client")).toBe("true");
+        expect(registered.get("redirect_uri")).toBe("https://rp.test/other");
+        expect(registered.get("dynamic_client")).toBeNull();
       }),
-    );
-    expect(dynamic.get("redirect_uri")).toBe("https://rp.test/cb");
-    expect(dynamic.get("dynamic_client")).toBe("true");
-    expect(registered.get("redirect_uri")).toBe("https://rp.test/other");
-    expect(registered.get("dynamic_client")).toBeNull();
-  });
+  );
 
-  it("issues a public client without a secret and a confidential one with a secret", async () => {
-    const { service } = setup({});
+  it.effect("issues a public client without a secret and a confidential one with a secret", () =>
+    Effect.gen(function* () {
+      const { service } = setup({});
 
-    const publicClient = await Effect.runPromise(service.registerDynamicClient(publicMetadata));
-    expect(publicClient.clientSecret).toBeUndefined();
-    expect(publicClient.client.type).toBe("native");
-    expect(publicClient.client.tokenEndpointAuthMethod).toBe("none");
-    expect(publicClient.client.dynamicallyRegistered).toBe(true);
-    expect(publicClient.client.grantTypes).toEqual(["authorization_code"]);
-    expect(publicClient.client.responseTypes).toEqual(["code"]);
-    expect(publicClient.registrationAccessToken).toBeTruthy();
-    // Both one-time secrets are stored only as digests.
-    expect(publicClient.client.registrationAccessTokenHash).toBe(
-      sha256Hex(publicClient.registrationAccessToken),
-    );
+      const publicClient = yield* service.registerDynamicClient(publicMetadata);
+      expect(publicClient.clientSecret).toBeUndefined();
+      expect(publicClient.client.type).toBe("native");
+      expect(publicClient.client.tokenEndpointAuthMethod).toBe("none");
+      expect(publicClient.client.dynamicallyRegistered).toBe(true);
+      expect(publicClient.client.grantTypes).toEqual(["authorization_code"]);
+      expect(publicClient.client.responseTypes).toEqual(["code"]);
+      expect(publicClient.registrationAccessToken).toBeTruthy();
+      // Both one-time secrets are stored only as digests.
+      expect(publicClient.client.registrationAccessTokenHash).toBe(
+        sha256Hex(publicClient.registrationAccessToken),
+      );
 
-    // RFC 7591 §2: an omitted token_endpoint_auth_method means client_secret_basic.
-    const confidential = await Effect.runPromise(
-      service.registerDynamicClient({ redirectUris: ["https://rp.test/cb"] }),
-    );
-    expect(confidential.clientSecret).toBeTruthy();
-    assert(confidential.clientSecret !== undefined);
-    expect(confidential.client.type).toBe("web");
-    expect(confidential.client.tokenEndpointAuthMethod).toBe("client_secret_basic");
-    expect(confidential.client.clientSecretHash).toBe(sha256Hex(confidential.clientSecret));
-    // The default scope is the provider's full allowed set.
-    expect(confidential.client.scope).toBe("openid profile email offline_access");
-  });
+      // RFC 7591 §2: an omitted token_endpoint_auth_method means client_secret_basic.
+      const confidential = yield* service.registerDynamicClient({
+        redirectUris: ["https://rp.test/cb"],
+      });
+      expect(confidential.clientSecret).toBeTruthy();
+      assert(confidential.clientSecret !== undefined);
+      expect(confidential.client.type).toBe("web");
+      expect(confidential.client.tokenEndpointAuthMethod).toBe("client_secret_basic");
+      expect(confidential.client.clientSecretHash).toBe(sha256Hex(confidential.clientSecret));
+      // The default scope is the provider's full allowed set.
+      expect(confidential.client.scope).toBe("openid profile email offline_access");
+    }),
+  );
 
   // The OIDC layer built over the same stores, as an app builds it.
   const buildProvider = (dynamicRegistration?: OidcDynamicRegistrationConfig) => {
@@ -1340,13 +1345,15 @@ describe("OidcProviderService dynamic client registration", () => {
     await expect(Effect.runPromise(buildProvider())).resolves.toBeDefined();
   });
 
-  it("fails with access_denied when dynamic registration is not configured", async () => {
-    const { service } = setup();
-    expect(service.dynamicRegistration.enabled).toBe(false);
-    const err = await Effect.runPromise(Effect.flip(service.registerDynamicClient(publicMetadata)));
-    assert.instanceOf(err, OidcRegistrationError);
-    expect(err.error).toBe("access_denied");
-  });
+  it.effect("fails with access_denied when dynamic registration is not configured", () =>
+    Effect.gen(function* () {
+      const { service } = setup();
+      expect(service.dynamicRegistration.enabled).toBe(false);
+      const err = yield* Effect.flip(service.registerDynamicClient(publicMetadata));
+      assert.instanceOf(err, OidcRegistrationError);
+      expect(err.error).toBe("access_denied");
+    }),
+  );
 
   it("rejects redirect URIs that are not https, loopback, or a registered scheme", async () => {
     const { service } = setup({});
@@ -1400,84 +1407,76 @@ describe("OidcProviderService dynamic client registration", () => {
     });
   });
 
-  it("honours the registration policy for denial, error code, and consent", async () => {
-    const denyAll = setup({ policy: () => Effect.succeed(false) });
-    const denied = await Effect.runPromise(
-      Effect.flip(denyAll.service.registerDynamicClient(publicMetadata)),
-    );
-    assert.instanceOf(denied, OidcRegistrationError);
-    expect(denied.error).toBe("invalid_client_metadata");
+  it.effect("honours the registration policy for denial, error code, and consent", () =>
+    Effect.gen(function* () {
+      const denyAll = setup({ policy: () => Effect.succeed(false) });
+      const denied = yield* Effect.flip(denyAll.service.registerDynamicClient(publicMetadata));
+      assert.instanceOf(denied, OidcRegistrationError);
+      expect(denied.error).toBe("invalid_client_metadata");
 
-    const forbid = setup({
-      policy: () =>
-        Effect.succeed({ allow: false, error: "access_denied", errorDescription: "Closed" }),
-    });
-    const forbidden = await Effect.runPromise(
-      Effect.flip(forbid.service.registerDynamicClient(publicMetadata)),
-    );
-    assert.instanceOf(forbidden, OidcRegistrationError);
-    expect(forbidden.error).toBe("access_denied");
-    expect(forbidden.description).toBe("Closed");
+      const forbid = setup({
+        policy: () =>
+          Effect.succeed({ allow: false, error: "access_denied", errorDescription: "Closed" }),
+      });
+      const forbidden = yield* Effect.flip(forbid.service.registerDynamicClient(publicMetadata));
+      assert.instanceOf(forbidden, OidcRegistrationError);
+      expect(forbidden.error).toBe("access_denied");
+      expect(forbidden.description).toBe("Closed");
 
-    // The policy sees the NORMALIZED metadata and may opt the client into
-    // skipping the consent screen.
-    let seen = Option.none<string>();
-    const allow = setup({
-      policy: (metadata) => {
-        seen = Option.fromUndefinedOr(metadata.tokenEndpointAuthMethod);
-        return Effect.succeed({ allow: true, skipConsent: true });
-      },
-    });
-    const registered = await Effect.runPromise(allow.service.registerDynamicClient(publicMetadata));
-    expect(seen).toEqual(Option.some("none"));
-    expect(registered.client.skipConsent).toBe(true);
-  });
+      // The policy sees the NORMALIZED metadata and may opt the client into
+      // skipping the consent screen.
+      let seen = Option.none<string>();
+      const allow = setup({
+        policy: (metadata) => {
+          seen = Option.fromUndefinedOr(metadata.tokenEndpointAuthMethod);
+          return Effect.succeed({ allow: true, skipConsent: true });
+        },
+      });
+      const registered = yield* allow.service.registerDynamicClient(publicMetadata);
+      expect(seen).toEqual(Option.some("none"));
+      expect(registered.client.skipConsent).toBe(true);
+    }),
+  );
 
-  it("requires the initial access token when one is configured", async () => {
-    const secret = setup({ initialAccessToken: Redacted.make("s3cret-iat") });
+  it.effect("requires the initial access token when one is configured", () =>
+    Effect.gen(function* () {
+      const secret = setup({ initialAccessToken: Redacted.make("s3cret-iat") });
 
-    const missing = await Effect.runPromise(
-      Effect.flip(secret.service.registerDynamicClient(publicMetadata)),
-    );
-    assert.instanceOf(missing, OidcRegistrationError);
-    expect(missing.error).toBe("invalid_token");
+      const missing = yield* Effect.flip(secret.service.registerDynamicClient(publicMetadata));
+      assert.instanceOf(missing, OidcRegistrationError);
+      expect(missing.error).toBe("invalid_token");
 
-    const wrong = await Effect.runPromise(
-      Effect.flip(
+      const wrong = yield* Effect.flip(
         secret.service.registerDynamicClient(publicMetadata, { initialAccessToken: "nope" }),
-      ),
-    );
-    assert.instanceOf(wrong, OidcRegistrationError);
-    expect(wrong.error).toBe("invalid_token");
+      );
+      assert.instanceOf(wrong, OidcRegistrationError);
+      expect(wrong.error).toBe("invalid_token");
 
-    const ok = await Effect.runPromise(
-      secret.service.registerDynamicClient(publicMetadata, {
+      const ok = yield* secret.service.registerDynamicClient(publicMetadata, {
         initialAccessToken: "s3cret-iat",
-      }),
-    );
-    expect(ok.client.clientId).toBeTruthy();
+      });
+      expect(ok.client.clientId).toBeTruthy();
 
-    // The verifier-hook form receives the presented token.
-    const seen: string[] = [];
-    const hook = setup({
-      initialAccessToken: (token) => {
-        seen.push(token);
-        return Effect.succeed(token.startsWith("tenant-"));
-      },
-    });
-    const viaHook = await Effect.runPromise(
-      hook.service.registerDynamicClient(publicMetadata, { initialAccessToken: "tenant-42" }),
-    );
-    expect(viaHook.client.clientId).toBeTruthy();
-    expect(seen).toEqual(["tenant-42"]);
-    const rejected = await Effect.runPromise(
-      Effect.flip(
+      // The verifier-hook form receives the presented token.
+      const seen: string[] = [];
+      const hook = setup({
+        initialAccessToken: (token) => {
+          seen.push(token);
+          return Effect.succeed(token.startsWith("tenant-"));
+        },
+      });
+      const viaHook = yield* hook.service.registerDynamicClient(publicMetadata, {
+        initialAccessToken: "tenant-42",
+      });
+      expect(viaHook.client.clientId).toBeTruthy();
+      expect(seen).toEqual(["tenant-42"]);
+      const rejected = yield* Effect.flip(
         hook.service.registerDynamicClient(publicMetadata, { initialAccessToken: "other" }),
-      ),
-    );
-    assert.instanceOf(rejected, OidcRegistrationError);
-    expect(rejected.error).toBe("invalid_token");
-  });
+      );
+      assert.instanceOf(rejected, OidcRegistrationError);
+      expect(rejected.error).toBe("invalid_token");
+    }),
+  );
 
   it("gates RFC 7592 management on the registration access token", async () => {
     const { service, stores } = setup({});
@@ -1530,41 +1529,37 @@ describe("OidcProviderService dynamic client registration", () => {
     expect(MutableHashMap.has(stores.clients, clientId)).toBe(false);
   });
 
-  it("holds a dynamic client to the scopes and grants it registered for", async () => {
-    const { service } = setup({ skipConsent: true });
-    const registered = await Effect.runPromise(
-      service.registerDynamicClient({
+  it.effect("holds a dynamic client to the scopes and grants it registered for", () =>
+    Effect.gen(function* () {
+      const { service } = setup({ skipConsent: true });
+      const registered = yield* service.registerDynamicClient({
         redirectUris: ["https://rp.test/cb"],
         tokenEndpointAuthMethod: "none",
         scope: "openid profile",
-      }),
-    );
-    const user = makeUser("u1");
+      });
+      const user = makeUser("u1");
 
-    const tooWide = await Effect.runPromise(
-      service.authorize(user, {
+      const tooWide = yield* service.authorize(user, {
         responseType: "code",
         clientId: registered.client.clientId,
         redirectUri: "https://rp.test/cb",
         scope: "openid profile email",
         codeChallenge: "challenge",
-      }),
-    );
-    expect(tooWide.type).toBe("error");
-    expect(new URL(tooWide.redirectTo).searchParams.get("error")).toBe("invalid_scope");
+      });
+      expect(tooWide.type).toBe("error");
+      expect(new URL(tooWide.redirectTo).searchParams.get("error")).toBe("invalid_scope");
 
-    // The refresh_token grant was never registered for.
-    const err = await Effect.runPromise(
-      Effect.flip(
+      // The refresh_token grant was never registered for.
+      const err = yield* Effect.flip(
         service.token({
           grantType: "refresh_token",
           clientId: registered.client.clientId,
           refreshToken: "whatever",
         }),
-      ),
-    );
-    expect(err).toMatchObject({ error: "unauthorized_client" });
-  });
+      );
+      expect(err).toMatchObject({ error: "unauthorized_client" });
+    }),
+  );
 
   it("mcpProviderPreset turns on PKCE and dynamic registration", () => {
     const { requirePKCE: _, ...withoutPkce } = baseConfig;
@@ -2015,338 +2010,406 @@ const withJwksFetch = async <A>(jwks: Schema.Json, thunk: () => Promise<A>): Pro
 };
 
 describe("HTTP OIDC provider endpoints", () => {
-  it("runs the full flow: register -> authorize -> token (PKCE) -> id_token/JWKS -> userinfo -> refresh", async () => {
-    const fx = makeHttpFixture();
-    const adminSid = fx.makeSession(fx.seedUser("admin@idp.test", { role: "admin" }));
-    const userId = fx.seedUser("alice@idp.test");
-    const userSid = fx.makeSession(userId);
+  it.effect(
+    "runs the full flow: register -> authorize -> token (PKCE) -> id_token/JWKS -> userinfo -> refresh",
+    () =>
+      Effect.gen(function* () {
+        const fx = makeHttpFixture();
+        const adminSid = fx.makeSession(fx.seedUser("admin@idp.test", { role: "admin" }));
+        const userId = fx.seedUser("alice@idp.test");
+        const userSid = fx.makeSession(userId);
 
-    // 1. Register a client (admin-gated; non-admins are rejected).
-    const denied = await fx.handler(
-      registerClientRequest(
-        { name: "RP", redirectUris: ["https://rp.test/cb"] },
-        fx.makeSession(fx.seedUser("pleb@idp.test")),
-      ),
-    );
-    expect(denied.status).toBe(403);
+        // 1. Register a client (admin-gated; non-admins are rejected).
+        const denied = yield* Effect.promise(() =>
+          fx.handler(
+            registerClientRequest(
+              { name: "RP", redirectUris: ["https://rp.test/cb"] },
+              fx.makeSession(fx.seedUser("pleb@idp.test")),
+            ),
+          ),
+        );
+        expect(denied.status).toBe(403);
 
-    const registered = await fx.handler(
-      registerClientRequest(
-        { name: "RP", redirectUris: ["https://rp.test/cb"], skipConsent: true },
-        adminSid,
-      ),
-    );
-    expect(registered.status).toBe(201);
-    // The answer carries the client secret.
-    expect(registered.headers.get("cache-control")).toBe("no-store");
-    const { client, clientSecret } = await registeredClient(registered);
-    expect(clientSecret).toBeTruthy();
+        const registered = yield* Effect.promise(() =>
+          fx.handler(
+            registerClientRequest(
+              { name: "RP", redirectUris: ["https://rp.test/cb"], skipConsent: true },
+              adminSid,
+            ),
+          ),
+        );
+        expect(registered.status).toBe(201);
+        // The answer carries the client secret.
+        expect(registered.headers.get("cache-control")).toBe("no-store");
+        const { client, clientSecret } = yield* Effect.promise(() => registeredClient(registered));
+        expect(clientSecret).toBeTruthy();
 
-    // 2. Authorize with the user's session cookie (+ PKCE + nonce).
-    const pkce = await Effect.runPromise(generatePKCE.pipe(Effect.provide(testCryptoLayer)));
-    const authorize = await fx.handler(
-      get(
-        "/oauth2/authorize",
-        {
+        // 2. Authorize with the user's session cookie (+ PKCE + nonce).
+        const pkce = yield* generatePKCE.pipe(Effect.provide(testCryptoLayer));
+        const authorize = yield* Effect.promise(() =>
+          fx.handler(
+            get(
+              "/oauth2/authorize",
+              {
+                response_type: "code",
+                client_id: client.clientId,
+                redirect_uri: "https://rp.test/cb",
+                scope: "openid profile email offline_access",
+                state: "st-1",
+                code_challenge: pkce.codeChallenge,
+                code_challenge_method: "S256",
+                nonce: "n-1",
+              },
+              { sessionId: userSid },
+            ),
+          ),
+        );
+        expect(authorize.status).toBe(302);
+        const location = locationOf(authorize);
+        expect(location.origin + location.pathname).toBe("https://rp.test/cb");
+        expect(location.searchParams.get("state")).toBe("st-1");
+        const code = searchParam(location, "code");
+        expect(code).toBeTruthy();
+
+        // 3. Exchange the code (PKCE verifier + client secret).
+        const tokenRes = yield* Effect.promise(() =>
+          fx.handler(
+            post("/oauth2/token", {
+              grant_type: "authorization_code",
+              code,
+              redirect_uri: "https://rp.test/cb",
+              code_verifier: pkce.codeVerifier,
+              client_id: client.clientId,
+              client_secret: clientSecret,
+            }),
+          ),
+        );
+        expect(tokenRes.status).toBe(200);
+        // RFC 6749 §5.1: a token response is never stored by a cache.
+        expect(tokenRes.headers.get("cache-control")).toBe("no-store");
+        const tokens = yield* Effect.promise(() =>
+          jsonBody(
+            tokenRes,
+            Schema.Struct({
+              access_token: Schema.String,
+              token_type: Schema.String,
+              expires_in: Schema.Finite,
+              refresh_token: Schema.String,
+              id_token: Schema.String,
+              scope: Schema.String,
+            }),
+          ),
+        );
+        expect(tokens.token_type).toBe("Bearer");
+        expect(tokens.refresh_token).toBeTruthy();
+        expect(tokens.scope).toBe("openid profile email offline_access");
+
+        const wrongClient = yield* Effect.promise(() =>
+          fx.handler(
+            post("/oauth2/token", {
+              grant_type: "authorization_code",
+              code,
+              redirect_uri: "https://rp.test/cb",
+              client_id: client.clientId,
+              client_secret: "not-the-secret",
+            }),
+          ),
+        );
+        expect(wrongClient.status).toBe(401);
+        expect(wrongClient.headers.get("cache-control")).toBe("no-store");
+        const malformed = yield* Effect.promise(() => fx.handler(post("/oauth2/token", { code })));
+        expect(malformed.status).toBe(400);
+        expect((yield* Effect.promise(() => jsonBody(malformed, OAuthErrorBody))).error).toBe(
+          "invalid_request",
+        );
+        const wrongType = yield* Effect.promise(() =>
+          fx.handler(post("/oauth2/token", { grant_type: 42 })),
+        );
+        expect(wrongType.status).toBe(400);
+        expect((yield* Effect.promise(() => jsonBody(wrongType, OAuthErrorBody))).error).toBe(
+          "invalid_request",
+        );
+        expect(malformed.headers.get("cache-control")).toBe("no-store");
+
+        // 4. Verify the id_token against the published JWKS.
+        const jwksRes = yield* Effect.promise(() => fx.handler(get("/.well-known/jwks.json")));
+        expect(jwksRes.status).toBe(200);
+        // The public key set stays cacheable.
+        expect(jwksRes.headers.get("cache-control")).toBeNull();
+        const jwks = yield* Effect.promise(() =>
+          jsonBody(jwksRes, Schema.Struct({ keys: Schema.Array(Schema.Json) })),
+        );
+        expect(jwks.keys.length).toBeGreaterThan(0);
+
+        const claims = yield* Effect.promise(() =>
+          withJwksFetch(jwks, () =>
+            runPromiseHttp(
+              verifyIdToken(tokens.id_token, {
+                provider: "test",
+                jwksEndpoint: "http://idp.test/api/auth/.well-known/jwks.json",
+                issuer: ISSUER,
+                audience: client.clientId,
+                nonce: "n-1",
+              }),
+            ),
+          ),
+        );
+        expect(claims["sub"]).toBe(userId);
+        expect(claims["email"]).toBe("alice@idp.test");
+        expect(claims["email_verified"]).toBe(true);
+
+        // 5. UserInfo with the bearer access token.
+        const userinfo = yield* Effect.promise(() =>
+          fx.handler(get("/oauth2/userinfo", {}, { bearer: tokens.access_token })),
+        );
+        expect(userinfo.status).toBe(200);
+        expect(userinfo.headers.get("cache-control")).toBe("no-store");
+        const info = yield* Effect.promise(() => jsonBody(userinfo, JsonFields));
+        expect(info["sub"]).toBe(userId);
+        expect(info["email"]).toBe("alice@idp.test");
+        expect(info["name"]).toBe(`User ${userId}`);
+
+        const noToken = yield* Effect.promise(() => fx.handler(get("/oauth2/userinfo")));
+        expect(noToken.status).toBe(401);
+
+        // 6. Refresh grant rotates tokens (client auth via Basic header).
+        const basic = Buffer.from(`${client.clientId}:${clientSecret}`).toString("base64");
+        const refreshRes = yield* Effect.promise(() =>
+          fx.handler(
+            new Request("http://idp.test/oauth2/token", {
+              method: "POST",
+              headers: { "content-type": "application/json", authorization: `Basic ${basic}` },
+              body: encodeJson({
+                grant_type: "refresh_token",
+                refresh_token: tokens.refresh_token,
+              }),
+            }),
+          ),
+        );
+        expect(refreshRes.status).toBe(200);
+        const rotated = yield* Effect.promise(() =>
+          jsonBody(
+            refreshRes,
+            Schema.Struct({
+              access_token: Schema.String,
+              refresh_token: Schema.String,
+              id_token: Schema.String,
+            }),
+          ),
+        );
+        expect(rotated.access_token).not.toBe(tokens.access_token);
+        expect(rotated.refresh_token).not.toBe(tokens.refresh_token);
+        expect(rotated.id_token).toBeTruthy();
+
+        // The old refresh token is burned; the rotated one still works.
+        const reuse = yield* Effect.promise(() =>
+          fx.handler(
+            post("/oauth2/token", {
+              grant_type: "refresh_token",
+              refresh_token: tokens.refresh_token,
+              client_id: client.clientId,
+              client_secret: clientSecret,
+            }),
+          ),
+        );
+        expect(reuse.status).toBe(400);
+        expect((yield* Effect.promise(() => jsonBody(reuse, OAuthErrorBody))).error).toBe(
+          "invalid_grant",
+        );
+
+        // Replaying it revoked the family, the rotated access token with it.
+        const userinfo2 = yield* Effect.promise(() =>
+          fx.handler(get("/oauth2/userinfo", {}, { bearer: rotated.access_token })),
+        );
+        expect(userinfo2.status).toBe(401);
+
+        // A code is single use. (Its replay would revoke the family it was
+        // exchanged for, so it comes after the steps that use the tokens.)
+        const replay = yield* Effect.promise(() =>
+          fx.handler(
+            post("/oauth2/token", {
+              grant_type: "authorization_code",
+              code,
+              redirect_uri: "https://rp.test/cb",
+              code_verifier: pkce.codeVerifier,
+              client_id: client.clientId,
+              client_secret: clientSecret,
+            }),
+          ),
+        );
+        expect(replay.status).toBe(400);
+        // RFC 6749 §5.2: an error response is no-store too, not only a 200.
+        expect(replay.headers.get("cache-control")).toBe("no-store");
+
+        // Basic credentials with a malformed percent-escape are a bad client, not a 500.
+        const malformedBasic = yield* Effect.promise(() =>
+          fx.handler(
+            new Request("http://idp.test/oauth2/token", {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                authorization: `Basic ${Buffer.from(`${client.clientId}:%E0%A4%A`).toString("base64")}`,
+              },
+              body: encodeJson({
+                grant_type: "refresh_token",
+                refresh_token: rotated.refresh_token,
+              }),
+            }),
+          ),
+        );
+        expect(malformedBasic.status).toBe(401);
+        expect((yield* Effect.promise(() => jsonBody(malformedBasic, OAuthErrorBody))).error).toBe(
+          "invalid_client",
+        );
+        expect(malformedBasic.headers.get("www-authenticate")).toBe('Basic realm="oauth"');
+      }),
+  );
+
+  it.effect("refuses an impersonation session at authorize and consent", () =>
+    Effect.gen(function* () {
+      const fx = makeHttpFixture();
+      const adminSid = fx.makeSession(fx.seedUser("admin@idp.test", { role: "admin" }));
+      const userId = fx.seedUser("bob@idp.test");
+      const userSid = fx.makeSession(userId);
+      const impersonationSid = fx.makeSession(userId, { impersonatedBy: "admin" });
+      const registered = yield* Effect.promise(() =>
+        fx.handler(
+          registerClientRequest({ name: "RP", redirectUris: ["https://rp.test/cb"] }, adminSid),
+        ),
+      );
+      const { client } = yield* Effect.promise(() => registeredClient(registered));
+      const authorizeQuery = {
+        response_type: "code",
+        client_id: client.clientId,
+        redirect_uri: "https://rp.test/cb",
+        scope: "openid email",
+        state: "st-i",
+      };
+
+      const authorize = yield* Effect.promise(() =>
+        fx.handler(get("/oauth2/authorize", authorizeQuery, { sessionId: impersonationSid })),
+      );
+      expect(authorize.status).toBe(403);
+      // The user's own session gets the consent page; the impersonation cannot answer it.
+      const consentUrl = locationOf(
+        yield* Effect.promise(() =>
+          fx.handler(get("/oauth2/authorize", authorizeQuery, { sessionId: userSid })),
+        ),
+      );
+      const consentCode = searchParam(consentUrl, "consent_code");
+      const consent = yield* Effect.promise(() =>
+        fx.handler(post("/oauth2/consent", { consentCode, accept: true }, impersonationSid)),
+      );
+      expect(consent.status).toBe(403);
+    }),
+  );
+
+  it.effect(
+    "walks unauthenticated users through the login page and consent through the consent page",
+    () =>
+      Effect.gen(function* () {
+        const fx = makeHttpFixture();
+        const adminSid = fx.makeSession(fx.seedUser("admin@idp.test", { role: "admin" }));
+        const userSid = fx.makeSession(fx.seedUser("bob@idp.test"));
+
+        const registered = yield* Effect.promise(() =>
+          fx.handler(
+            registerClientRequest({ name: "RP", redirectUris: ["https://rp.test/cb"] }, adminSid),
+          ),
+        );
+        const { client, clientSecret } = yield* Effect.promise(() => registeredClient(registered));
+
+        const authorizeQuery = {
           response_type: "code",
           client_id: client.clientId,
           redirect_uri: "https://rp.test/cb",
-          scope: "openid profile email offline_access",
-          state: "st-1",
-          code_challenge: pkce.codeChallenge,
-          code_challenge_method: "S256",
-          nonce: "n-1",
-        },
-        { sessionId: userSid },
-      ),
-    );
-    expect(authorize.status).toBe(302);
-    const location = locationOf(authorize);
-    expect(location.origin + location.pathname).toBe("https://rp.test/cb");
-    expect(location.searchParams.get("state")).toBe("st-1");
-    const code = searchParam(location, "code");
-    expect(code).toBeTruthy();
+          scope: "openid email",
+          state: "st-2",
+        };
 
-    // 3. Exchange the code (PKCE verifier + client secret).
-    const tokenRes = await fx.handler(
-      post("/oauth2/token", {
-        grant_type: "authorization_code",
-        code,
-        redirect_uri: "https://rp.test/cb",
-        code_verifier: pkce.codeVerifier,
-        client_id: client.clientId,
-        client_secret: clientSecret,
+        // No session: 302 to the login page with the original URL attached.
+        const anonymous = yield* Effect.promise(() =>
+          fx.handler(get("/oauth2/authorize", authorizeQuery)),
+        );
+        expect(anonymous.status).toBe(302);
+        const loginUrl = locationOf(anonymous);
+        expect(loginUrl.origin + loginUrl.pathname).toBe("http://idp.test/login");
+        expect(loginUrl.searchParams.get("redirect_to")).toContain("/oauth2/authorize");
+
+        // Signed in, consent not yet granted: 302 to the consent page.
+        const needsConsent = yield* Effect.promise(() =>
+          fx.handler(get("/oauth2/authorize", authorizeQuery, { sessionId: userSid })),
+        );
+        expect(needsConsent.status).toBe(302);
+        const consentUrl = locationOf(needsConsent);
+        expect(consentUrl.origin + consentUrl.pathname).toBe("http://idp.test/consent");
+        expect(consentUrl.searchParams.get("client_id")).toBe(client.clientId);
+        expect(consentUrl.searchParams.get("scope")).toBe("openid email");
+        const consentCode = searchParam(consentUrl, "consent_code");
+
+        // Denying redirects back with access_denied.
+        const deniedConsent = yield* Effect.promise(() =>
+          fx.handler(post("/oauth2/consent", { consentCode, accept: false }, userSid)),
+        );
+        expect(deniedConsent.status).toBe(200);
+        expect(deniedConsent.headers.get("cache-control")).toBe("no-store");
+        const deniedRedirect = new URL(
+          (yield* Effect.promise(() =>
+            jsonBody(deniedConsent, Schema.Struct({ redirectTo: Schema.String })),
+          )).redirectTo,
+        );
+        expect(deniedRedirect.searchParams.get("error")).toBe("access_denied");
+        expect(deniedRedirect.searchParams.get("state")).toBe("st-2");
+
+        // A consent code is single use.
+        const reused = yield* Effect.promise(() =>
+          fx.handler(post("/oauth2/consent", { consentCode, accept: true }, userSid)),
+        );
+        expect(reused.status).toBe(400);
+
+        // Run authorize again and accept this time.
+        const again = yield* Effect.promise(() =>
+          fx.handler(get("/oauth2/authorize", authorizeQuery, { sessionId: userSid })),
+        );
+        const consentCode2 = searchParam(locationOf(again), "consent_code");
+        const accepted = yield* Effect.promise(() =>
+          fx.handler(post("/oauth2/consent", { consentCode: consentCode2, accept: true }, userSid)),
+        );
+        expect(accepted.status).toBe(200);
+        // The redirect carries the authorization code.
+        expect(accepted.headers.get("cache-control")).toBe("no-store");
+        const acceptedRedirect = new URL(
+          (yield* Effect.promise(() =>
+            jsonBody(accepted, Schema.Struct({ redirectTo: Schema.String })),
+          )).redirectTo,
+        );
+        const code = searchParam(acceptedRedirect, "code");
+        expect(code).toBeTruthy();
+        expect(acceptedRedirect.searchParams.get("state")).toBe("st-2");
+
+        // The consent-issued code exchanges normally.
+        const tokenRes = yield* Effect.promise(() =>
+          fx.handler(
+            post("/oauth2/token", {
+              grant_type: "authorization_code",
+              code,
+              redirect_uri: "https://rp.test/cb",
+              client_id: client.clientId,
+              client_secret: clientSecret,
+            }),
+          ),
+        );
+        expect(tokenRes.status).toBe(200);
+
+        // Consent is remembered: the next authorize goes straight to the client.
+        const remembered = yield* Effect.promise(() =>
+          fx.handler(get("/oauth2/authorize", authorizeQuery, { sessionId: userSid })),
+        );
+        const rememberedUrl = locationOf(remembered);
+        expect(rememberedUrl.origin + rememberedUrl.pathname).toBe("https://rp.test/cb");
+        expect(rememberedUrl.searchParams.get("code")).toBeTruthy();
       }),
-    );
-    expect(tokenRes.status).toBe(200);
-    // RFC 6749 §5.1: a token response is never stored by a cache.
-    expect(tokenRes.headers.get("cache-control")).toBe("no-store");
-    const tokens = await jsonBody(
-      tokenRes,
-      Schema.Struct({
-        access_token: Schema.String,
-        token_type: Schema.String,
-        expires_in: Schema.Finite,
-        refresh_token: Schema.String,
-        id_token: Schema.String,
-        scope: Schema.String,
-      }),
-    );
-    expect(tokens.token_type).toBe("Bearer");
-    expect(tokens.refresh_token).toBeTruthy();
-    expect(tokens.scope).toBe("openid profile email offline_access");
-
-    const wrongClient = await fx.handler(
-      post("/oauth2/token", {
-        grant_type: "authorization_code",
-        code,
-        redirect_uri: "https://rp.test/cb",
-        client_id: client.clientId,
-        client_secret: "not-the-secret",
-      }),
-    );
-    expect(wrongClient.status).toBe(401);
-    expect(wrongClient.headers.get("cache-control")).toBe("no-store");
-    const malformed = await fx.handler(post("/oauth2/token", { code }));
-    expect(malformed.status).toBe(400);
-    expect((await jsonBody(malformed, OAuthErrorBody)).error).toBe("invalid_request");
-    const wrongType = await fx.handler(post("/oauth2/token", { grant_type: 42 }));
-    expect(wrongType.status).toBe(400);
-    expect((await jsonBody(wrongType, OAuthErrorBody)).error).toBe("invalid_request");
-    expect(malformed.headers.get("cache-control")).toBe("no-store");
-
-    // 4. Verify the id_token against the published JWKS.
-    const jwksRes = await fx.handler(get("/.well-known/jwks.json"));
-    expect(jwksRes.status).toBe(200);
-    // The public key set stays cacheable.
-    expect(jwksRes.headers.get("cache-control")).toBeNull();
-    const jwks = await jsonBody(jwksRes, Schema.Struct({ keys: Schema.Array(Schema.Json) }));
-    expect(jwks.keys.length).toBeGreaterThan(0);
-
-    const claims = await withJwksFetch(jwks, () =>
-      runPromiseHttp(
-        verifyIdToken(tokens.id_token, {
-          provider: "test",
-          jwksEndpoint: "http://idp.test/api/auth/.well-known/jwks.json",
-          issuer: ISSUER,
-          audience: client.clientId,
-          nonce: "n-1",
-        }),
-      ),
-    );
-    expect(claims["sub"]).toBe(userId);
-    expect(claims["email"]).toBe("alice@idp.test");
-    expect(claims["email_verified"]).toBe(true);
-
-    // 5. UserInfo with the bearer access token.
-    const userinfo = await fx.handler(get("/oauth2/userinfo", {}, { bearer: tokens.access_token }));
-    expect(userinfo.status).toBe(200);
-    expect(userinfo.headers.get("cache-control")).toBe("no-store");
-    const info = await jsonBody(userinfo, JsonFields);
-    expect(info["sub"]).toBe(userId);
-    expect(info["email"]).toBe("alice@idp.test");
-    expect(info["name"]).toBe(`User ${userId}`);
-
-    const noToken = await fx.handler(get("/oauth2/userinfo"));
-    expect(noToken.status).toBe(401);
-
-    // 6. Refresh grant rotates tokens (client auth via Basic header).
-    const basic = Buffer.from(`${client.clientId}:${clientSecret}`).toString("base64");
-    const refreshRes = await fx.handler(
-      new Request("http://idp.test/oauth2/token", {
-        method: "POST",
-        headers: { "content-type": "application/json", authorization: `Basic ${basic}` },
-        body: encodeJson({ grant_type: "refresh_token", refresh_token: tokens.refresh_token }),
-      }),
-    );
-    expect(refreshRes.status).toBe(200);
-    const rotated = await jsonBody(
-      refreshRes,
-      Schema.Struct({
-        access_token: Schema.String,
-        refresh_token: Schema.String,
-        id_token: Schema.String,
-      }),
-    );
-    expect(rotated.access_token).not.toBe(tokens.access_token);
-    expect(rotated.refresh_token).not.toBe(tokens.refresh_token);
-    expect(rotated.id_token).toBeTruthy();
-
-    // The old refresh token is burned; the rotated one still works.
-    const reuse = await fx.handler(
-      post("/oauth2/token", {
-        grant_type: "refresh_token",
-        refresh_token: tokens.refresh_token,
-        client_id: client.clientId,
-        client_secret: clientSecret,
-      }),
-    );
-    expect(reuse.status).toBe(400);
-    expect((await jsonBody(reuse, OAuthErrorBody)).error).toBe("invalid_grant");
-
-    // Replaying it revoked the family, the rotated access token with it.
-    const userinfo2 = await fx.handler(
-      get("/oauth2/userinfo", {}, { bearer: rotated.access_token }),
-    );
-    expect(userinfo2.status).toBe(401);
-
-    // A code is single use. (Its replay would revoke the family it was
-    // exchanged for, so it comes after the steps that use the tokens.)
-    const replay = await fx.handler(
-      post("/oauth2/token", {
-        grant_type: "authorization_code",
-        code,
-        redirect_uri: "https://rp.test/cb",
-        code_verifier: pkce.codeVerifier,
-        client_id: client.clientId,
-        client_secret: clientSecret,
-      }),
-    );
-    expect(replay.status).toBe(400);
-    // RFC 6749 §5.2: an error response is no-store too, not only a 200.
-    expect(replay.headers.get("cache-control")).toBe("no-store");
-
-    // Basic credentials with a malformed percent-escape are a bad client, not a 500.
-    const malformedBasic = await fx.handler(
-      new Request("http://idp.test/oauth2/token", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          authorization: `Basic ${Buffer.from(`${client.clientId}:%E0%A4%A`).toString("base64")}`,
-        },
-        body: encodeJson({ grant_type: "refresh_token", refresh_token: rotated.refresh_token }),
-      }),
-    );
-    expect(malformedBasic.status).toBe(401);
-    expect((await jsonBody(malformedBasic, OAuthErrorBody)).error).toBe("invalid_client");
-    expect(malformedBasic.headers.get("www-authenticate")).toBe('Basic realm="oauth"');
-  });
-
-  it("refuses an impersonation session at authorize and consent", async () => {
-    const fx = makeHttpFixture();
-    const adminSid = fx.makeSession(fx.seedUser("admin@idp.test", { role: "admin" }));
-    const userId = fx.seedUser("bob@idp.test");
-    const userSid = fx.makeSession(userId);
-    const impersonationSid = fx.makeSession(userId, { impersonatedBy: "admin" });
-    const registered = await fx.handler(
-      registerClientRequest({ name: "RP", redirectUris: ["https://rp.test/cb"] }, adminSid),
-    );
-    const { client } = await registeredClient(registered);
-    const authorizeQuery = {
-      response_type: "code",
-      client_id: client.clientId,
-      redirect_uri: "https://rp.test/cb",
-      scope: "openid email",
-      state: "st-i",
-    };
-
-    const authorize = await fx.handler(
-      get("/oauth2/authorize", authorizeQuery, { sessionId: impersonationSid }),
-    );
-    expect(authorize.status).toBe(403);
-    // The user's own session gets the consent page; the impersonation cannot answer it.
-    const consentUrl = locationOf(
-      await fx.handler(get("/oauth2/authorize", authorizeQuery, { sessionId: userSid })),
-    );
-    const consentCode = searchParam(consentUrl, "consent_code");
-    const consent = await fx.handler(
-      post("/oauth2/consent", { consentCode, accept: true }, impersonationSid),
-    );
-    expect(consent.status).toBe(403);
-  });
-
-  it("walks unauthenticated users through the login page and consent through the consent page", async () => {
-    const fx = makeHttpFixture();
-    const adminSid = fx.makeSession(fx.seedUser("admin@idp.test", { role: "admin" }));
-    const userSid = fx.makeSession(fx.seedUser("bob@idp.test"));
-
-    const registered = await fx.handler(
-      registerClientRequest({ name: "RP", redirectUris: ["https://rp.test/cb"] }, adminSid),
-    );
-    const { client, clientSecret } = await registeredClient(registered);
-
-    const authorizeQuery = {
-      response_type: "code",
-      client_id: client.clientId,
-      redirect_uri: "https://rp.test/cb",
-      scope: "openid email",
-      state: "st-2",
-    };
-
-    // No session: 302 to the login page with the original URL attached.
-    const anonymous = await fx.handler(get("/oauth2/authorize", authorizeQuery));
-    expect(anonymous.status).toBe(302);
-    const loginUrl = locationOf(anonymous);
-    expect(loginUrl.origin + loginUrl.pathname).toBe("http://idp.test/login");
-    expect(loginUrl.searchParams.get("redirect_to")).toContain("/oauth2/authorize");
-
-    // Signed in, consent not yet granted: 302 to the consent page.
-    const needsConsent = await fx.handler(
-      get("/oauth2/authorize", authorizeQuery, { sessionId: userSid }),
-    );
-    expect(needsConsent.status).toBe(302);
-    const consentUrl = locationOf(needsConsent);
-    expect(consentUrl.origin + consentUrl.pathname).toBe("http://idp.test/consent");
-    expect(consentUrl.searchParams.get("client_id")).toBe(client.clientId);
-    expect(consentUrl.searchParams.get("scope")).toBe("openid email");
-    const consentCode = searchParam(consentUrl, "consent_code");
-
-    // Denying redirects back with access_denied.
-    const deniedConsent = await fx.handler(
-      post("/oauth2/consent", { consentCode, accept: false }, userSid),
-    );
-    expect(deniedConsent.status).toBe(200);
-    expect(deniedConsent.headers.get("cache-control")).toBe("no-store");
-    const deniedRedirect = new URL(
-      (await jsonBody(deniedConsent, Schema.Struct({ redirectTo: Schema.String }))).redirectTo,
-    );
-    expect(deniedRedirect.searchParams.get("error")).toBe("access_denied");
-    expect(deniedRedirect.searchParams.get("state")).toBe("st-2");
-
-    // A consent code is single use.
-    const reused = await fx.handler(
-      post("/oauth2/consent", { consentCode, accept: true }, userSid),
-    );
-    expect(reused.status).toBe(400);
-
-    // Run authorize again and accept this time.
-    const again = await fx.handler(
-      get("/oauth2/authorize", authorizeQuery, { sessionId: userSid }),
-    );
-    const consentCode2 = searchParam(locationOf(again), "consent_code");
-    const accepted = await fx.handler(
-      post("/oauth2/consent", { consentCode: consentCode2, accept: true }, userSid),
-    );
-    expect(accepted.status).toBe(200);
-    // The redirect carries the authorization code.
-    expect(accepted.headers.get("cache-control")).toBe("no-store");
-    const acceptedRedirect = new URL(
-      (await jsonBody(accepted, Schema.Struct({ redirectTo: Schema.String }))).redirectTo,
-    );
-    const code = searchParam(acceptedRedirect, "code");
-    expect(code).toBeTruthy();
-    expect(acceptedRedirect.searchParams.get("state")).toBe("st-2");
-
-    // The consent-issued code exchanges normally.
-    const tokenRes = await fx.handler(
-      post("/oauth2/token", {
-        grant_type: "authorization_code",
-        code,
-        redirect_uri: "https://rp.test/cb",
-        client_id: client.clientId,
-        client_secret: clientSecret,
-      }),
-    );
-    expect(tokenRes.status).toBe(200);
-
-    // Consent is remembered: the next authorize goes straight to the client.
-    const remembered = await fx.handler(
-      get("/oauth2/authorize", authorizeQuery, { sessionId: userSid }),
-    );
-    const rememberedUrl = locationOf(remembered);
-    expect(rememberedUrl.origin + rememberedUrl.pathname).toBe("https://rp.test/cb");
-    expect(rememberedUrl.searchParams.get("code")).toBeTruthy();
-  });
+  );
 
   it("rejects a token exchange with a wrong PKCE verifier or wrong secret", async () => {
     const fx = makeHttpFixture();
@@ -2427,67 +2490,79 @@ describe("HTTP OIDC provider endpoints", () => {
     expect((await jsonBody(badGrant, OAuthErrorBody)).error).toBe("unsupported_grant_type");
   });
 
-  it("accepts a form-urlencoded token request", async () => {
-    const fx = makeHttpFixture();
-    const adminSid = fx.makeSession(fx.seedUser("admin@idp.test", { role: "admin" }));
-    const userSid = fx.makeSession(fx.seedUser("dave@idp.test"));
+  it.effect("accepts a form-urlencoded token request", () =>
+    Effect.gen(function* () {
+      const fx = makeHttpFixture();
+      const adminSid = fx.makeSession(fx.seedUser("admin@idp.test", { role: "admin" }));
+      const userSid = fx.makeSession(fx.seedUser("dave@idp.test"));
 
-    const registered = await fx.handler(
-      registerClientRequest(
-        { name: "RP", redirectUris: ["https://rp.test/cb"], skipConsent: true },
-        adminSid,
-      ),
-    );
-    const { client, clientSecret } = await registeredClient(registered);
+      const registered = yield* Effect.promise(() =>
+        fx.handler(
+          registerClientRequest(
+            { name: "RP", redirectUris: ["https://rp.test/cb"], skipConsent: true },
+            adminSid,
+          ),
+        ),
+      );
+      const { client, clientSecret } = yield* Effect.promise(() => registeredClient(registered));
 
-    const authorize = await fx.handler(
-      get(
-        "/oauth2/authorize",
-        {
-          response_type: "code",
-          client_id: client.clientId,
-          redirect_uri: "https://rp.test/cb",
-          scope: "openid",
-        },
-        { sessionId: userSid },
-      ),
-    );
-    const code = searchParam(locationOf(authorize), "code");
+      const authorize = yield* Effect.promise(() =>
+        fx.handler(
+          get(
+            "/oauth2/authorize",
+            {
+              response_type: "code",
+              client_id: client.clientId,
+              redirect_uri: "https://rp.test/cb",
+              scope: "openid",
+            },
+            { sessionId: userSid },
+          ),
+        ),
+      );
+      const code = searchParam(locationOf(authorize), "code");
 
-    const tokenRes = await fx.handler(
-      new Request("http://idp.test/oauth2/token", {
-        method: "POST",
-        headers: { "content-type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({
-          grant_type: "authorization_code",
-          code,
-          redirect_uri: "https://rp.test/cb",
-          client_id: client.clientId,
-          client_secret: clientSecret,
-        }).toString(),
-      }),
-    );
-    expect(tokenRes.status).toBe(200);
-    expect(
-      (await jsonBody(tokenRes, Schema.Struct({ access_token: Schema.String }))).access_token,
-    ).toBeTruthy();
-  });
+      const tokenRes = yield* Effect.promise(() =>
+        fx.handler(
+          new Request("http://idp.test/oauth2/token", {
+            method: "POST",
+            headers: { "content-type": "application/x-www-form-urlencoded" },
+            body: new URLSearchParams({
+              grant_type: "authorization_code",
+              code,
+              redirect_uri: "https://rp.test/cb",
+              client_id: client.clientId,
+              client_secret: clientSecret,
+            }).toString(),
+          }),
+        ),
+      );
+      expect(tokenRes.status).toBe(200);
+      expect(
+        (yield* Effect.promise(() =>
+          jsonBody(tokenRes, Schema.Struct({ access_token: Schema.String })),
+        )).access_token,
+      ).toBeTruthy();
+    }),
+  );
 
-  it("serves the discovery document", async () => {
-    const fx = makeHttpFixture();
-    const res = await fx.handler(get("/.well-known/openid-configuration"));
-    expect(res.status).toBe(200);
-    const doc = await jsonBody(res, JsonFields);
-    expect(doc["issuer"]).toBe(ISSUER);
-    expect(doc["authorization_endpoint"]).toBe(`${ISSUER}/oauth2/authorize`);
-    expect(doc["token_endpoint"]).toBe(`${ISSUER}/oauth2/token`);
-    expect(doc["userinfo_endpoint"]).toBe(`${ISSUER}/oauth2/userinfo`);
-    expect(doc["jwks_uri"]).toBe(`${ISSUER}/.well-known/jwks.json`);
-    expect(doc["registration_endpoint"]).toBeUndefined();
-    // No RP-initiated logout endpoint is served, so none is advertised.
-    expect(doc["end_session_endpoint"]).toBeUndefined();
-    expect(doc["code_challenge_methods_supported"]).toEqual(["S256"]);
-  });
+  it.effect("serves the discovery document", () =>
+    Effect.gen(function* () {
+      const fx = makeHttpFixture();
+      const res = yield* Effect.promise(() => fx.handler(get("/.well-known/openid-configuration")));
+      expect(res.status).toBe(200);
+      const doc = yield* Effect.promise(() => jsonBody(res, JsonFields));
+      expect(doc["issuer"]).toBe(ISSUER);
+      expect(doc["authorization_endpoint"]).toBe(`${ISSUER}/oauth2/authorize`);
+      expect(doc["token_endpoint"]).toBe(`${ISSUER}/oauth2/token`);
+      expect(doc["userinfo_endpoint"]).toBe(`${ISSUER}/oauth2/userinfo`);
+      expect(doc["jwks_uri"]).toBe(`${ISSUER}/.well-known/jwks.json`);
+      expect(doc["registration_endpoint"]).toBeUndefined();
+      // No RP-initiated logout endpoint is served, so none is advertised.
+      expect(doc["end_session_endpoint"]).toBeUndefined();
+      expect(doc["code_challenge_methods_supported"]).toEqual(["S256"]);
+    }),
+  );
 
   it("revokes a token at /oauth2/revoke, form-encoded with Basic credentials (RFC 7009)", async () => {
     const fx = makeHttpFixture();
@@ -2579,106 +2654,130 @@ describe("HTTP OIDC provider endpoints", () => {
     ]);
   });
 
-  it("returns 404 when the OIDC provider is not configured", async () => {
-    const fx = makeHttpFixture();
-    const discovery = await fx.handlerWithoutOidc(get("/.well-known/openid-configuration"));
-    expect(discovery.status).toBe(404);
-    const token = await fx.handlerWithoutOidc(
-      post("/oauth2/token", { grant_type: "authorization_code" }),
-    );
-    expect(token.status).toBe(404);
-    const revoke = await fx.handlerWithoutOidc(post("/oauth2/revoke", { token: "t" }));
-    expect(revoke.status).toBe(404);
-  });
+  it.effect("returns 404 when the OIDC provider is not configured", () =>
+    Effect.gen(function* () {
+      const fx = makeHttpFixture();
+      const discovery = yield* Effect.promise(() =>
+        fx.handlerWithoutOidc(get("/.well-known/openid-configuration")),
+      );
+      expect(discovery.status).toBe(404);
+      const token = yield* Effect.promise(() =>
+        fx.handlerWithoutOidc(post("/oauth2/token", { grant_type: "authorization_code" })),
+      );
+      expect(token.status).toBe(404);
+      const revoke = yield* Effect.promise(() =>
+        fx.handlerWithoutOidc(post("/oauth2/revoke", { token: "t" })),
+      );
+      expect(revoke.status).toBe(404);
+    }),
+  );
 
-  it("detects refresh-token reuse and rejects the replayed token", async () => {
-    const fx = makeHttpFixture();
-    const adminSid = fx.makeSession(fx.seedUser("admin@idp.test", { role: "admin" }));
-    const userSid = fx.makeSession(fx.seedUser("reuse@idp.test"));
+  it.effect("detects refresh-token reuse and rejects the replayed token", () =>
+    Effect.gen(function* () {
+      const fx = makeHttpFixture();
+      const adminSid = fx.makeSession(fx.seedUser("admin@idp.test", { role: "admin" }));
+      const userSid = fx.makeSession(fx.seedUser("reuse@idp.test"));
 
-    const registered = await fx.handler(
-      registerClientRequest(
-        { name: "RP", redirectUris: ["https://rp.test/cb"], skipConsent: true },
-        adminSid,
-      ),
-    );
-    const { client, clientSecret } = await registeredClient(registered);
+      const registered = yield* Effect.promise(() =>
+        fx.handler(
+          registerClientRequest(
+            { name: "RP", redirectUris: ["https://rp.test/cb"], skipConsent: true },
+            adminSid,
+          ),
+        ),
+      );
+      const { client, clientSecret } = yield* Effect.promise(() => registeredClient(registered));
 
-    const pkce = await Effect.runPromise(generatePKCE.pipe(Effect.provide(testCryptoLayer)));
-    const authorize = await fx.handler(
-      get(
-        "/oauth2/authorize",
-        {
-          response_type: "code",
-          client_id: client.clientId,
-          redirect_uri: "https://rp.test/cb",
-          scope: "openid offline_access",
-          code_challenge: pkce.codeChallenge,
-          code_challenge_method: "S256",
-        },
-        { sessionId: userSid },
-      ),
-    );
-    const code = searchParam(locationOf(authorize), "code");
+      const pkce = yield* generatePKCE.pipe(Effect.provide(testCryptoLayer));
+      const authorize = yield* Effect.promise(() =>
+        fx.handler(
+          get(
+            "/oauth2/authorize",
+            {
+              response_type: "code",
+              client_id: client.clientId,
+              redirect_uri: "https://rp.test/cb",
+              scope: "openid offline_access",
+              code_challenge: pkce.codeChallenge,
+              code_challenge_method: "S256",
+            },
+            { sessionId: userSid },
+          ),
+        ),
+      );
+      const code = searchParam(locationOf(authorize), "code");
 
-    const tokenRes = await fx.handler(
-      post("/oauth2/token", {
-        grant_type: "authorization_code",
-        code,
-        redirect_uri: "https://rp.test/cb",
-        code_verifier: pkce.codeVerifier,
-        client_id: client.clientId,
-        client_secret: clientSecret,
-      }),
-    );
-    const { refresh_token: rt1 } = await jsonBody(tokenRes, RefreshTokenBody);
+      const tokenRes = yield* Effect.promise(() =>
+        fx.handler(
+          post("/oauth2/token", {
+            grant_type: "authorization_code",
+            code,
+            redirect_uri: "https://rp.test/cb",
+            code_verifier: pkce.codeVerifier,
+            client_id: client.clientId,
+            client_secret: clientSecret,
+          }),
+        ),
+      );
+      const { refresh_token: rt1 } = yield* Effect.promise(() =>
+        jsonBody(tokenRes, RefreshTokenBody),
+      );
 
-    // First rotation — consumes rt1, issues rt2.
-    const rot1 = await fx.handler(
-      post("/oauth2/token", {
-        grant_type: "refresh_token",
-        refresh_token: rt1,
-        client_id: client.clientId,
-        client_secret: clientSecret,
-      }),
-    );
-    expect(rot1.status).toBe(200);
-    const { refresh_token: rt2 } = await jsonBody(rot1, RefreshTokenBody);
+      // First rotation — consumes rt1, issues rt2.
+      const rot1 = yield* Effect.promise(() =>
+        fx.handler(
+          post("/oauth2/token", {
+            grant_type: "refresh_token",
+            refresh_token: rt1,
+            client_id: client.clientId,
+            client_secret: clientSecret,
+          }),
+        ),
+      );
+      expect(rot1.status).toBe(200);
+      const { refresh_token: rt2 } = yield* Effect.promise(() => jsonBody(rot1, RefreshTokenBody));
 
-    // Second rotation — consumes rt2, issues rt3.
-    const rot2 = await fx.handler(
-      post("/oauth2/token", {
-        grant_type: "refresh_token",
-        refresh_token: rt2,
-        client_id: client.clientId,
-        client_secret: clientSecret,
-      }),
-    );
-    expect(rot2.status).toBe(200);
-    const { refresh_token: rt3 } = await jsonBody(rot2, RefreshTokenBody);
+      // Second rotation — consumes rt2, issues rt3.
+      const rot2 = yield* Effect.promise(() =>
+        fx.handler(
+          post("/oauth2/token", {
+            grant_type: "refresh_token",
+            refresh_token: rt2,
+            client_id: client.clientId,
+            client_secret: clientSecret,
+          }),
+        ),
+      );
+      expect(rot2.status).toBe(200);
+      const { refresh_token: rt3 } = yield* Effect.promise(() => jsonBody(rot2, RefreshTokenBody));
 
-    // Replay rt1 — already consumed → reuse detection fires, revokes family (rt3 should be gone).
-    const replay = await fx.handler(
-      post("/oauth2/token", {
-        grant_type: "refresh_token",
-        refresh_token: rt1,
-        client_id: client.clientId,
-        client_secret: clientSecret,
-      }),
-    );
-    expect(replay.status).toBe(400);
+      // Replay rt1 — already consumed → reuse detection fires, revokes family (rt3 should be gone).
+      const replay = yield* Effect.promise(() =>
+        fx.handler(
+          post("/oauth2/token", {
+            grant_type: "refresh_token",
+            refresh_token: rt1,
+            client_id: client.clientId,
+            client_secret: clientSecret,
+          }),
+        ),
+      );
+      expect(replay.status).toBe(400);
 
-    // rt3 must now be revoked too.
-    const afterRevoke = await fx.handler(
-      post("/oauth2/token", {
-        grant_type: "refresh_token",
-        refresh_token: rt3,
-        client_id: client.clientId,
-        client_secret: clientSecret,
-      }),
-    );
-    expect(afterRevoke.status).toBe(400);
-  });
+      // rt3 must now be revoked too.
+      const afterRevoke = yield* Effect.promise(() =>
+        fx.handler(
+          post("/oauth2/token", {
+            grant_type: "refresh_token",
+            refresh_token: rt3,
+            client_id: client.clientId,
+            client_secret: clientSecret,
+          }),
+        ),
+      );
+      expect(afterRevoke.status).toBe(400);
+    }),
+  );
 
   it("redeems an authorization code once and revokes the family on concurrent refreshes", async () => {
     const fx = makeHttpFixture();
@@ -2768,203 +2867,244 @@ describe("HTTP OIDC provider endpoints", () => {
     expect(after).toEqual(winners.map(() => 400));
   });
 
-  it("enforces absolute (non-sliding) refresh token lifetime", async () => {
-    const fx = makeHttpFixture();
-    const adminSid = fx.makeSession(fx.seedUser("admin@idp.test", { role: "admin" }));
-    const userSid = fx.makeSession(fx.seedUser("expire@idp.test"));
+  it.effect("enforces absolute (non-sliding) refresh token lifetime", () =>
+    Effect.gen(function* () {
+      const fx = makeHttpFixture();
+      const adminSid = fx.makeSession(fx.seedUser("admin@idp.test", { role: "admin" }));
+      const userSid = fx.makeSession(fx.seedUser("expire@idp.test"));
 
-    const registered = await fx.handler(
-      registerClientRequest(
-        { name: "RP", redirectUris: ["https://rp.test/cb"], skipConsent: true },
-        adminSid,
-      ),
-    );
-    const { client, clientSecret } = await registeredClient(registered);
+      const registered = yield* Effect.promise(() =>
+        fx.handler(
+          registerClientRequest(
+            { name: "RP", redirectUris: ["https://rp.test/cb"], skipConsent: true },
+            adminSid,
+          ),
+        ),
+      );
+      const { client, clientSecret } = yield* Effect.promise(() => registeredClient(registered));
 
-    const pkce = await Effect.runPromise(generatePKCE.pipe(Effect.provide(testCryptoLayer)));
-    const authorize = await fx.handler(
-      get(
-        "/oauth2/authorize",
-        {
-          response_type: "code",
-          client_id: client.clientId,
-          redirect_uri: "https://rp.test/cb",
-          scope: "openid offline_access",
-          code_challenge: pkce.codeChallenge,
-          code_challenge_method: "S256",
-        },
-        { sessionId: userSid },
-      ),
-    );
-    const code = searchParam(locationOf(authorize), "code");
+      const pkce = yield* generatePKCE.pipe(Effect.provide(testCryptoLayer));
+      const authorize = yield* Effect.promise(() =>
+        fx.handler(
+          get(
+            "/oauth2/authorize",
+            {
+              response_type: "code",
+              client_id: client.clientId,
+              redirect_uri: "https://rp.test/cb",
+              scope: "openid offline_access",
+              code_challenge: pkce.codeChallenge,
+              code_challenge_method: "S256",
+            },
+            { sessionId: userSid },
+          ),
+        ),
+      );
+      const code = searchParam(locationOf(authorize), "code");
 
-    const tokenRes = await fx.handler(
-      post("/oauth2/token", {
-        grant_type: "authorization_code",
-        code,
-        redirect_uri: "https://rp.test/cb",
-        code_verifier: pkce.codeVerifier,
-        client_id: client.clientId,
-        client_secret: clientSecret,
-      }),
-    );
-    const { refresh_token: rt } = await jsonBody(tokenRes, RefreshTokenBody);
+      const tokenRes = yield* Effect.promise(() =>
+        fx.handler(
+          post("/oauth2/token", {
+            grant_type: "authorization_code",
+            code,
+            redirect_uri: "https://rp.test/cb",
+            code_verifier: pkce.codeVerifier,
+            client_id: client.clientId,
+            client_secret: clientSecret,
+          }),
+        ),
+      );
+      const { refresh_token: rt } = yield* Effect.promise(() =>
+        jsonBody(tokenRes, RefreshTokenBody),
+      );
 
-    // Expire the token by mutating absoluteExpiresAt to the past.
-    const hash = sha256Hex(rt);
-    const stored = Option.getOrUndefined(MutableHashMap.get(fx.oidcTokenStore, hash));
-    assert(stored !== undefined, "the refresh token is stored");
-    MutableHashMap.set(fx.oidcTokenStore, hash, {
-      ...stored,
-      absoluteExpiresAt: DateTime.subtract(DateTime.nowUnsafe(), { milliseconds: 1000 }),
-      expiresAt: DateTime.subtract(DateTime.nowUnsafe(), { milliseconds: 1000 }),
-    });
+      // Expire the token by mutating absoluteExpiresAt to the past.
+      const hash = sha256Hex(rt);
+      const stored = Option.getOrUndefined(MutableHashMap.get(fx.oidcTokenStore, hash));
+      assert(stored !== undefined, "the refresh token is stored");
+      MutableHashMap.set(fx.oidcTokenStore, hash, {
+        ...stored,
+        absoluteExpiresAt: DateTime.subtract(yield* DateTime.now, { milliseconds: 1000 }),
+        expiresAt: DateTime.subtract(yield* DateTime.now, { milliseconds: 1000 }),
+      });
 
-    const expired = await fx.handler(
-      post("/oauth2/token", {
-        grant_type: "refresh_token",
-        refresh_token: rt,
-        client_id: client.clientId,
-        client_secret: clientSecret,
-      }),
-    );
-    expect(expired.status).toBe(400);
-    expect((await jsonBody(expired, OAuthErrorBody)).error).toBe("invalid_grant");
-  });
+      const expired = yield* Effect.promise(() =>
+        fx.handler(
+          post("/oauth2/token", {
+            grant_type: "refresh_token",
+            refresh_token: rt,
+            client_id: client.clientId,
+            client_secret: clientSecret,
+          }),
+        ),
+      );
+      expect(expired.status).toBe(400);
+      expect((yield* Effect.promise(() => jsonBody(expired, OAuthErrorBody))).error).toBe(
+        "invalid_grant",
+      );
+    }),
+  );
 
-  it("allows scope down-scoping on refresh token grant", async () => {
-    const fx = makeHttpFixture();
-    const adminSid = fx.makeSession(fx.seedUser("admin@idp.test", { role: "admin" }));
-    const userSid = fx.makeSession(fx.seedUser("scope@idp.test"));
+  it.effect("allows scope down-scoping on refresh token grant", () =>
+    Effect.gen(function* () {
+      const fx = makeHttpFixture();
+      const adminSid = fx.makeSession(fx.seedUser("admin@idp.test", { role: "admin" }));
+      const userSid = fx.makeSession(fx.seedUser("scope@idp.test"));
 
-    const registered = await fx.handler(
-      registerClientRequest(
-        { name: "RP", redirectUris: ["https://rp.test/cb"], skipConsent: true },
-        adminSid,
-      ),
-    );
-    const { client, clientSecret } = await registeredClient(registered);
+      const registered = yield* Effect.promise(() =>
+        fx.handler(
+          registerClientRequest(
+            { name: "RP", redirectUris: ["https://rp.test/cb"], skipConsent: true },
+            adminSid,
+          ),
+        ),
+      );
+      const { client, clientSecret } = yield* Effect.promise(() => registeredClient(registered));
 
-    const pkce = await Effect.runPromise(generatePKCE.pipe(Effect.provide(testCryptoLayer)));
-    const authorize = await fx.handler(
-      get(
-        "/oauth2/authorize",
-        {
-          response_type: "code",
-          client_id: client.clientId,
-          redirect_uri: "https://rp.test/cb",
-          scope: "openid profile email offline_access",
-          code_challenge: pkce.codeChallenge,
-          code_challenge_method: "S256",
-        },
-        { sessionId: userSid },
-      ),
-    );
-    const code = searchParam(locationOf(authorize), "code");
+      const pkce = yield* generatePKCE.pipe(Effect.provide(testCryptoLayer));
+      const authorize = yield* Effect.promise(() =>
+        fx.handler(
+          get(
+            "/oauth2/authorize",
+            {
+              response_type: "code",
+              client_id: client.clientId,
+              redirect_uri: "https://rp.test/cb",
+              scope: "openid profile email offline_access",
+              code_challenge: pkce.codeChallenge,
+              code_challenge_method: "S256",
+            },
+            { sessionId: userSid },
+          ),
+        ),
+      );
+      const code = searchParam(locationOf(authorize), "code");
 
-    const tokenRes = await fx.handler(
-      post("/oauth2/token", {
-        grant_type: "authorization_code",
-        code,
-        redirect_uri: "https://rp.test/cb",
-        code_verifier: pkce.codeVerifier,
-        client_id: client.clientId,
-        client_secret: clientSecret,
-      }),
-    );
-    const { refresh_token: rt } = await jsonBody(tokenRes, RefreshTokenBody);
+      const tokenRes = yield* Effect.promise(() =>
+        fx.handler(
+          post("/oauth2/token", {
+            grant_type: "authorization_code",
+            code,
+            redirect_uri: "https://rp.test/cb",
+            code_verifier: pkce.codeVerifier,
+            client_id: client.clientId,
+            client_secret: clientSecret,
+          }),
+        ),
+      );
+      const { refresh_token: rt } = yield* Effect.promise(() =>
+        jsonBody(tokenRes, RefreshTokenBody),
+      );
 
-    // Down-scope to a subset (keep offline_access for rotation) — should succeed.
-    const downScoped = await fx.handler(
-      post("/oauth2/token", {
-        grant_type: "refresh_token",
-        refresh_token: rt,
-        client_id: client.clientId,
-        client_secret: clientSecret,
-        scope: "openid email offline_access",
-      }),
-    );
-    expect(downScoped.status).toBe(200);
-    const downScopedBody = await jsonBody(
-      downScoped,
-      Schema.Struct({ scope: Schema.String, refresh_token: Schema.String }),
-    );
-    expect(downScopedBody.scope).toBe("openid email offline_access");
+      // Down-scope to a subset (keep offline_access for rotation) — should succeed.
+      const downScoped = yield* Effect.promise(() =>
+        fx.handler(
+          post("/oauth2/token", {
+            grant_type: "refresh_token",
+            refresh_token: rt,
+            client_id: client.clientId,
+            client_secret: clientSecret,
+            scope: "openid email offline_access",
+          }),
+        ),
+      );
+      expect(downScoped.status).toBe(200);
+      const downScopedBody = yield* Effect.promise(() =>
+        jsonBody(downScoped, Schema.Struct({ scope: Schema.String, refresh_token: Schema.String })),
+      );
+      expect(downScopedBody.scope).toBe("openid email offline_access");
 
-    // Up-scope is forbidden: original grant had "profile"; re-requesting it via the narrower token fails.
-    const rt2 = downScopedBody.refresh_token;
-    const upScoped = await fx.handler(
-      post("/oauth2/token", {
-        grant_type: "refresh_token",
-        refresh_token: rt2,
-        client_id: client.clientId,
-        client_secret: clientSecret,
-        scope: "openid email profile offline_access",
-      }),
-    );
-    expect(upScoped.status).toBe(400);
-    expect((await jsonBody(upScoped, OAuthErrorBody)).error).toBe("invalid_scope");
-  });
+      // Up-scope is forbidden: original grant had "profile"; re-requesting it via the narrower token fails.
+      const rt2 = downScopedBody.refresh_token;
+      const upScoped = yield* Effect.promise(() =>
+        fx.handler(
+          post("/oauth2/token", {
+            grant_type: "refresh_token",
+            refresh_token: rt2,
+            client_id: client.clientId,
+            client_secret: clientSecret,
+            scope: "openid email profile offline_access",
+          }),
+        ),
+      );
+      expect(upScoped.status).toBe(400);
+      expect((yield* Effect.promise(() => jsonBody(upScoped, OAuthErrorBody))).error).toBe(
+        "invalid_scope",
+      );
+    }),
+  );
 
-  it("prompt=none on authorize returns login_required for unauthenticated users", async () => {
-    const fx = makeHttpFixture();
-    const adminSid = fx.makeSession(fx.seedUser("admin@idp.test", { role: "admin" }));
+  it.effect("prompt=none on authorize returns login_required for unauthenticated users", () =>
+    Effect.gen(function* () {
+      const fx = makeHttpFixture();
+      const adminSid = fx.makeSession(fx.seedUser("admin@idp.test", { role: "admin" }));
 
-    const registered = await fx.handler(
-      registerClientRequest(
-        { name: "RP", redirectUris: ["https://rp.test/cb"], skipConsent: true },
-        adminSid,
-      ),
-    );
-    const { client } = await registeredClient(registered);
+      const registered = yield* Effect.promise(() =>
+        fx.handler(
+          registerClientRequest(
+            { name: "RP", redirectUris: ["https://rp.test/cb"], skipConsent: true },
+            adminSid,
+          ),
+        ),
+      );
+      const { client } = yield* Effect.promise(() => registeredClient(registered));
 
-    const res = await fx.handler(
-      get("/oauth2/authorize", {
-        response_type: "code",
-        client_id: client.clientId,
-        redirect_uri: "https://rp.test/cb",
-        scope: "openid",
-        prompt: "none",
-        state: "s1",
-      }),
-    );
-    expect(res.status).toBe(302);
-    const loc = locationOf(res);
-    expect(loc.origin + loc.pathname).toBe("https://rp.test/cb");
-    expect(loc.searchParams.get("error")).toBe("login_required");
-    expect(loc.searchParams.get("state")).toBe("s1");
-  });
+      const res = yield* Effect.promise(() =>
+        fx.handler(
+          get("/oauth2/authorize", {
+            response_type: "code",
+            client_id: client.clientId,
+            redirect_uri: "https://rp.test/cb",
+            scope: "openid",
+            prompt: "none",
+            state: "s1",
+          }),
+        ),
+      );
+      expect(res.status).toBe(302);
+      const loc = locationOf(res);
+      expect(loc.origin + loc.pathname).toBe("https://rp.test/cb");
+      expect(loc.searchParams.get("error")).toBe("login_required");
+      expect(loc.searchParams.get("state")).toBe("s1");
+    }),
+  );
 
-  it("prompt=login forces re-authentication even when a session exists", async () => {
-    const fx = makeHttpFixture();
-    const adminSid = fx.makeSession(fx.seedUser("admin@idp.test", { role: "admin" }));
-    const userSid = fx.makeSession(fx.seedUser("login@idp.test"));
+  it.effect("prompt=login forces re-authentication even when a session exists", () =>
+    Effect.gen(function* () {
+      const fx = makeHttpFixture();
+      const adminSid = fx.makeSession(fx.seedUser("admin@idp.test", { role: "admin" }));
+      const userSid = fx.makeSession(fx.seedUser("login@idp.test"));
 
-    const registered = await fx.handler(
-      registerClientRequest(
-        { name: "RP", redirectUris: ["https://rp.test/cb"], skipConsent: true },
-        adminSid,
-      ),
-    );
-    const { client } = await registeredClient(registered);
+      const registered = yield* Effect.promise(() =>
+        fx.handler(
+          registerClientRequest(
+            { name: "RP", redirectUris: ["https://rp.test/cb"], skipConsent: true },
+            adminSid,
+          ),
+        ),
+      );
+      const { client } = yield* Effect.promise(() => registeredClient(registered));
 
-    const res = await fx.handler(
-      get(
-        "/oauth2/authorize",
-        {
-          response_type: "code",
-          client_id: client.clientId,
-          redirect_uri: "https://rp.test/cb",
-          scope: "openid",
-          prompt: "login",
-        },
-        { sessionId: userSid },
-      ),
-    );
-    expect(res.status).toBe(302);
-    const loc = locationOf(res);
-    expect(loc.origin + loc.pathname).toBe("http://idp.test/login");
-  });
+      const res = yield* Effect.promise(() =>
+        fx.handler(
+          get(
+            "/oauth2/authorize",
+            {
+              response_type: "code",
+              client_id: client.clientId,
+              redirect_uri: "https://rp.test/cb",
+              scope: "openid",
+              prompt: "login",
+            },
+            { sessionId: userSid },
+          ),
+        ),
+      );
+      expect(res.status).toBe(302);
+      const loc = locationOf(res);
+      expect(loc.origin + loc.pathname).toBe("http://idp.test/login");
+    }),
+  );
 });
 
 // -----------------------------------------------------------------------------
@@ -3266,284 +3406,351 @@ describe("HTTP dynamic client registration (RFC 7591 / 7592)", () => {
     ).toBe(401);
   });
 
-  it("registers an MCP client and runs authorization_code + PKCE S256 to a token", async () => {
-    const fx = makeHttpFixture({ dynamicRegistration: { skipConsent: true } });
-    const userId = fx.seedUser("mcp-user@idp.test");
-    const userSid = fx.makeSession(userId);
+  it.effect("registers an MCP client and runs authorization_code + PKCE S256 to a token", () =>
+    Effect.gen(function* () {
+      const fx = makeHttpFixture({ dynamicRegistration: { skipConsent: true } });
+      const userId = fx.seedUser("mcp-user@idp.test");
+      const userSid = fx.makeSession(userId);
 
-    // 1. Dynamic registration: a public client, no credentials of any kind.
-    //    Unknown members (client_uri, logo_uri, ...) are ignored, not rejected.
-    const registered = await fx.handler(
-      post("/register", {
-        redirect_uris: [MCP_REDIRECT],
-        token_endpoint_auth_method: "none",
-        grant_types: ["authorization_code", "refresh_token"],
-        response_types: ["code"],
-        client_name: "Example MCP Client",
-        scope: "openid profile email offline_access",
-        client_uri: "https://mcp.example.com",
-        logo_uri: "https://mcp.example.com/logo.png",
-      }),
-    );
-    expect(registered.status).toBe(201);
-    expect(registered.headers.get("cache-control")).toBe("no-store");
-    const client = await jsonBody(registered, RegistrationResponse);
-    expect(client.client_id).toBeTruthy();
-    expect(client.client_secret).toBeUndefined();
-    expect(client.token_endpoint_auth_method).toBe("none");
-    expect(client.client_name).toBe("Example MCP Client");
-    expect(client.redirect_uris).toEqual([MCP_REDIRECT]);
-    expect(client.grant_types).toEqual(["authorization_code", "refresh_token"]);
-    expect(client.registration_access_token).toBeTruthy();
-    expect(client.registration_client_uri).toBe(`${ISSUER}/register/${client.client_id}`);
-    expect(client.client_id_issued_at).toBeGreaterThan(0);
+      // 1. Dynamic registration: a public client, no credentials of any kind.
+      //    Unknown members (client_uri, logo_uri, ...) are ignored, not rejected.
+      const registered = yield* Effect.promise(() =>
+        fx.handler(
+          post("/register", {
+            redirect_uris: [MCP_REDIRECT],
+            token_endpoint_auth_method: "none",
+            grant_types: ["authorization_code", "refresh_token"],
+            response_types: ["code"],
+            client_name: "Example MCP Client",
+            scope: "openid profile email offline_access",
+            client_uri: "https://mcp.example.com",
+            logo_uri: "https://mcp.example.com/logo.png",
+          }),
+        ),
+      );
+      expect(registered.status).toBe(201);
+      expect(registered.headers.get("cache-control")).toBe("no-store");
+      const client = yield* Effect.promise(() => jsonBody(registered, RegistrationResponse));
+      expect(client.client_id).toBeTruthy();
+      expect(client.client_secret).toBeUndefined();
+      expect(client.token_endpoint_auth_method).toBe("none");
+      expect(client.client_name).toBe("Example MCP Client");
+      expect(client.redirect_uris).toEqual([MCP_REDIRECT]);
+      expect(client.grant_types).toEqual(["authorization_code", "refresh_token"]);
+      expect(client.registration_access_token).toBeTruthy();
+      expect(client.registration_client_uri).toBe(`${ISSUER}/register/${client.client_id}`);
+      expect(client.client_id_issued_at).toBeGreaterThan(0);
 
-    // 2. Authorization code with PKCE S256 — no client secret anywhere.
-    const pkce = await Effect.runPromise(generatePKCE.pipe(Effect.provide(testCryptoLayer)));
-    const authorize = await fx.handler(
-      get(
-        "/oauth2/authorize",
-        {
-          response_type: "code",
-          client_id: client.client_id,
-          redirect_uri: MCP_REDIRECT,
-          scope: "openid profile email offline_access",
-          state: "mcp-state",
-          code_challenge: pkce.codeChallenge,
-          code_challenge_method: "S256",
-        },
-        { sessionId: userSid },
-      ),
-    );
-    expect(authorize.status).toBe(302);
-    const location = locationOf(authorize);
-    expect(location.origin + location.pathname).toBe(MCP_REDIRECT);
-    expect(location.searchParams.get("state")).toBe("mcp-state");
-    const code = searchParam(location, "code");
-
-    // 3. Token exchange: public client authenticates with the PKCE verifier.
-    const tokenRes = await fx.handler(
-      post("/oauth2/token", {
-        grant_type: "authorization_code",
-        code,
-        redirect_uri: MCP_REDIRECT,
-        code_verifier: pkce.codeVerifier,
-        client_id: client.client_id,
-      }),
-    );
-    expect(tokenRes.status).toBe(200);
-    // RFC 6749 §5.1: a token response is never stored by a cache.
-    expect(tokenRes.headers.get("cache-control")).toBe("no-store");
-    const tokens = await jsonBody(
-      tokenRes,
-      Schema.Struct({
-        access_token: Schema.String,
-        token_type: Schema.String,
-        refresh_token: Schema.String,
-        id_token: Schema.String,
-        scope: Schema.String,
-      }),
-    );
-    expect(tokens.token_type).toBe("Bearer");
-    expect(tokens.id_token).toBeTruthy();
-    expect(tokens.scope).toBe("openid profile email offline_access");
-
-    // The access token resolves the user's claims.
-    const userinfo = await fx.handler(get("/oauth2/userinfo", {}, { bearer: tokens.access_token }));
-    expect(userinfo.status).toBe(200);
-    expect((await jsonBody(userinfo, JsonFields))["sub"]).toBe(userId);
-
-    // 4. The registered refresh_token grant works too.
-    const refreshed = await fx.handler(
-      post("/oauth2/token", {
-        grant_type: "refresh_token",
-        refresh_token: tokens.refresh_token,
-        client_id: client.client_id,
-      }),
-    );
-    expect(refreshed.status).toBe(200);
-  });
-
-  it("refuses a public client that omits PKCE", async () => {
-    const fx = makeHttpFixture({ dynamicRegistration: { skipConsent: true } });
-    const userSid = fx.makeSession(fx.seedUser("nopkce@idp.test"));
-
-    const registered = await fx.handler(
-      post("/register", {
-        redirect_uris: [MCP_REDIRECT],
-        token_endpoint_auth_method: "none",
-      }),
-    );
-    const client = await jsonBody(registered, RegistrationResponse);
-
-    const authorize = await fx.handler(
-      get(
-        "/oauth2/authorize",
-        {
-          response_type: "code",
-          client_id: client.client_id,
-          redirect_uri: MCP_REDIRECT,
-          scope: "openid",
-        },
-        { sessionId: userSid },
-      ),
-    );
-    expect(authorize.status).toBe(302);
-    expect(locationOf(authorize).searchParams.get("error")).toBe("invalid_request");
-  });
-
-  it("answers metadata failures with an RFC 7591 error body", async () => {
-    const fx = makeHttpFixture({ dynamicRegistration: {} });
-
-    const badRedirect = await fx.handler(
-      post("/register", { redirect_uris: ["http://evil.test/cb"] }),
-    );
-    expect(badRedirect.status).toBe(400);
-    const body = await jsonBody(
-      badRedirect,
-      Schema.Struct({ error: Schema.String, error_description: Schema.String }),
-    );
-    expect(body.error).toBe("invalid_redirect_uri");
-    expect(body.error_description).toContain("http://evil.test/cb");
-
-    const badGrant = await fx.handler(
-      post("/register", {
-        redirect_uris: ["https://rp.test/cb"],
-        grant_types: ["client_credentials"],
-      }),
-    );
-    expect(badGrant.status).toBe(400);
-    expect((await jsonBody(badGrant, Schema.Struct({ error: Schema.String }))).error).toBe(
-      "invalid_client_metadata",
-    );
-  });
-
-  it("requires the initial access token as a bearer credential when configured", async () => {
-    const fx = makeHttpFixture({
-      dynamicRegistration: { initialAccessToken: Redacted.make("iat-secret") },
-    });
-    const body = { redirect_uris: ["https://rp.test/cb"], token_endpoint_auth_method: "none" };
-
-    const anonymous = await fx.handler(post("/register", body));
-    expect(anonymous.status).toBe(401);
-    expect((await jsonBody(anonymous, Schema.Struct({ code: Schema.String }))).code).toBe(
-      "invalid_token",
-    );
-
-    const wrong = await fx.handler(jsonRequest("POST", "/register", Option.some(body), "nope"));
-    expect(wrong.status).toBe(401);
-
-    const ok = await fx.handler(jsonRequest("POST", "/register", Option.some(body), "iat-secret"));
-    expect(ok.status).toBe(201);
-  });
-
-  it("answers 403 when the registration policy refuses the caller", async () => {
-    const fx = makeHttpFixture({
-      dynamicRegistration: {
-        policy: (metadata) =>
-          Effect.succeed(
-            metadata.clientName === "Allowed"
-              ? true
-              : { allow: false, error: "access_denied", errorDescription: "Not on the allowlist" },
+      // 2. Authorization code with PKCE S256 — no client secret anywhere.
+      const pkce = yield* generatePKCE.pipe(Effect.provide(testCryptoLayer));
+      const authorize = yield* Effect.promise(() =>
+        fx.handler(
+          get(
+            "/oauth2/authorize",
+            {
+              response_type: "code",
+              client_id: client.client_id,
+              redirect_uri: MCP_REDIRECT,
+              scope: "openid profile email offline_access",
+              state: "mcp-state",
+              code_challenge: pkce.codeChallenge,
+              code_challenge_method: "S256",
+            },
+            { sessionId: userSid },
           ),
-      },
-    });
+        ),
+      );
+      expect(authorize.status).toBe(302);
+      const location = locationOf(authorize);
+      expect(location.origin + location.pathname).toBe(MCP_REDIRECT);
+      expect(location.searchParams.get("state")).toBe("mcp-state");
+      const code = searchParam(location, "code");
 
-    const denied = await fx.handler(
-      post("/register", { redirect_uris: ["https://rp.test/cb"], client_name: "Other" }),
-    );
-    expect(denied.status).toBe(403);
-    expect((await jsonBody(denied, Schema.Struct({ code: Schema.String }))).code).toBe(
-      "access_denied",
-    );
+      // 3. Token exchange: public client authenticates with the PKCE verifier.
+      const tokenRes = yield* Effect.promise(() =>
+        fx.handler(
+          post("/oauth2/token", {
+            grant_type: "authorization_code",
+            code,
+            redirect_uri: MCP_REDIRECT,
+            code_verifier: pkce.codeVerifier,
+            client_id: client.client_id,
+          }),
+        ),
+      );
+      expect(tokenRes.status).toBe(200);
+      // RFC 6749 §5.1: a token response is never stored by a cache.
+      expect(tokenRes.headers.get("cache-control")).toBe("no-store");
+      const tokens = yield* Effect.promise(() =>
+        jsonBody(
+          tokenRes,
+          Schema.Struct({
+            access_token: Schema.String,
+            token_type: Schema.String,
+            refresh_token: Schema.String,
+            id_token: Schema.String,
+            scope: Schema.String,
+          }),
+        ),
+      );
+      expect(tokens.token_type).toBe("Bearer");
+      expect(tokens.id_token).toBeTruthy();
+      expect(tokens.scope).toBe("openid profile email offline_access");
 
-    const allowed = await fx.handler(
-      post("/register", { redirect_uris: ["https://rp.test/cb"], client_name: "Allowed" }),
-    );
-    expect(allowed.status).toBe(201);
-  });
+      // The access token resolves the user's claims.
+      const userinfo = yield* Effect.promise(() =>
+        fx.handler(get("/oauth2/userinfo", {}, { bearer: tokens.access_token })),
+      );
+      expect(userinfo.status).toBe(200);
+      expect((yield* Effect.promise(() => jsonBody(userinfo, JsonFields)))["sub"]).toBe(userId);
 
-  it("serves the RFC 7592 management endpoints behind the registration access token", async () => {
-    const fx = makeHttpFixture({ dynamicRegistration: {} });
-    const registered = await fx.handler(
-      post("/register", {
-        redirect_uris: [MCP_REDIRECT],
-        token_endpoint_auth_method: "none",
-        client_name: "Managed",
-      }),
-    );
-    const client = await jsonBody(registered, RegistrationResponse);
-    const rat = client.registration_access_token;
-    assert(rat !== undefined, "registration returns an access token");
-    const path = `/register/${client.client_id}`;
+      // 4. The registered refresh_token grant works too.
+      const refreshed = yield* Effect.promise(() =>
+        fx.handler(
+          post("/oauth2/token", {
+            grant_type: "refresh_token",
+            refresh_token: tokens.refresh_token,
+            client_id: client.client_id,
+          }),
+        ),
+      );
+      expect(refreshed.status).toBe(200);
+    }),
+  );
 
-    // Read.
-    const read = await fx.handler(get(path, {}, { bearer: rat }));
-    expect(read.status).toBe(200);
-    const readBody = await jsonBody(read, RegistrationResponse);
-    expect(readBody.client_name).toBe("Managed");
-    // Neither one-time credential is recoverable after registration.
-    expect(readBody.client_secret).toBeUndefined();
-    expect(readBody.registration_access_token).toBeUndefined();
+  it.effect("refuses a public client that omits PKCE", () =>
+    Effect.gen(function* () {
+      const fx = makeHttpFixture({ dynamicRegistration: { skipConsent: true } });
+      const userSid = fx.makeSession(fx.seedUser("nopkce@idp.test"));
 
-    // No token at all, and a wrong token.
-    expect((await fx.handler(get(path))).status).toBe(401);
-    expect((await fx.handler(get(path, {}, { bearer: "wrong" }))).status).toBe(401);
-    // An unknown client is indistinguishable from a bad token.
-    expect((await fx.handler(get("/register/nope", {}, { bearer: rat }))).status).toBe(401);
+      const registered = yield* Effect.promise(() =>
+        fx.handler(
+          post("/register", {
+            redirect_uris: [MCP_REDIRECT],
+            token_endpoint_auth_method: "none",
+          }),
+        ),
+      );
+      const client = yield* Effect.promise(() => jsonBody(registered, RegistrationResponse));
 
-    // Update.
-    const updated = await fx.handler(
-      jsonRequest(
-        "PUT",
-        path,
-        Option.some({
-          redirect_uris: [MCP_REDIRECT, "https://rp.test/cb"],
-          token_endpoint_auth_method: "none",
-          client_name: "Managed v2",
-        }),
-        rat,
-      ),
-    );
-    expect(updated.status).toBe(200);
-    const updatedBody = await jsonBody(updated, RegistrationResponse);
-    expect(updatedBody.client_name).toBe("Managed v2");
-    expect(updatedBody.redirect_uris).toEqual([MCP_REDIRECT, "https://rp.test/cb"]);
+      const authorize = yield* Effect.promise(() =>
+        fx.handler(
+          get(
+            "/oauth2/authorize",
+            {
+              response_type: "code",
+              client_id: client.client_id,
+              redirect_uri: MCP_REDIRECT,
+              scope: "openid",
+            },
+            { sessionId: userSid },
+          ),
+        ),
+      );
+      expect(authorize.status).toBe(302);
+      expect(locationOf(authorize).searchParams.get("error")).toBe("invalid_request");
+    }),
+  );
 
-    // A rejected update keeps the RFC error shape.
-    const badUpdate = await fx.handler(
-      jsonRequest("PUT", path, Option.some({ redirect_uris: ["http://evil.test/cb"] }), rat),
-    );
-    expect(badUpdate.status).toBe(400);
-    expect((await jsonBody(badUpdate, Schema.Struct({ error: Schema.String }))).error).toBe(
-      "invalid_redirect_uri",
-    );
+  it.effect("answers metadata failures with an RFC 7591 error body", () =>
+    Effect.gen(function* () {
+      const fx = makeHttpFixture({ dynamicRegistration: {} });
 
-    // Delete, after which the registration is gone.
-    const deleted = await fx.handler(jsonRequest("DELETE", path, Option.none(), rat));
-    expect(deleted.status).toBe(204);
-    expect((await fx.handler(get(path, {}, { bearer: rat }))).status).toBe(401);
-  });
+      const badRedirect = yield* Effect.promise(() =>
+        fx.handler(post("/register", { redirect_uris: ["http://evil.test/cb"] })),
+      );
+      expect(badRedirect.status).toBe(400);
+      const body = yield* Effect.promise(() =>
+        jsonBody(
+          badRedirect,
+          Schema.Struct({ error: Schema.String, error_description: Schema.String }),
+        ),
+      );
+      expect(body.error).toBe("invalid_redirect_uri");
+      expect(body.error_description).toContain("http://evil.test/cb");
 
-  it("404s the registration endpoints until dynamic registration is configured", async () => {
-    const fx = makeHttpFixture();
-    const register = await fx.handler(post("/register", { redirect_uris: ["https://rp.test/cb"] }));
-    expect(register.status).toBe(404);
+      const badGrant = yield* Effect.promise(() =>
+        fx.handler(
+          post("/register", {
+            redirect_uris: ["https://rp.test/cb"],
+            grant_types: ["client_credentials"],
+          }),
+        ),
+      );
+      expect(badGrant.status).toBe(400);
+      expect(
+        (yield* Effect.promise(() => jsonBody(badGrant, Schema.Struct({ error: Schema.String }))))
+          .error,
+      ).toBe("invalid_client_metadata");
+    }),
+  );
 
-    // Management can be switched off on its own.
-    const noManagement = makeHttpFixture({ dynamicRegistration: { management: false } });
-    const registered = await noManagement.handler(
-      post("/register", { redirect_uris: ["https://rp.test/cb"] }),
-    );
-    expect(registered.status).toBe(201);
-    const client = await jsonBody(registered, RegistrationResponse);
-    const rat = client.registration_access_token;
-    assert(rat !== undefined, "registration returns an access token");
-    const read = await noManagement.handler(
-      get(`/register/${client.client_id}`, {}, { bearer: rat }),
-    );
-    expect(read.status).toBe(404);
-  });
+  it.effect("requires the initial access token as a bearer credential when configured", () =>
+    Effect.gen(function* () {
+      const fx = makeHttpFixture({
+        dynamicRegistration: { initialAccessToken: Redacted.make("iat-secret") },
+      });
+      const body = { redirect_uris: ["https://rp.test/cb"], token_endpoint_auth_method: "none" };
+
+      const anonymous = yield* Effect.promise(() => fx.handler(post("/register", body)));
+      expect(anonymous.status).toBe(401);
+      expect(
+        (yield* Effect.promise(() => jsonBody(anonymous, Schema.Struct({ code: Schema.String }))))
+          .code,
+      ).toBe("invalid_token");
+
+      const wrong = yield* Effect.promise(() =>
+        fx.handler(jsonRequest("POST", "/register", Option.some(body), "nope")),
+      );
+      expect(wrong.status).toBe(401);
+
+      const ok = yield* Effect.promise(() =>
+        fx.handler(jsonRequest("POST", "/register", Option.some(body), "iat-secret")),
+      );
+      expect(ok.status).toBe(201);
+    }),
+  );
+
+  it.effect("answers 403 when the registration policy refuses the caller", () =>
+    Effect.gen(function* () {
+      const fx = makeHttpFixture({
+        dynamicRegistration: {
+          policy: (metadata) =>
+            Effect.succeed(
+              metadata.clientName === "Allowed"
+                ? true
+                : {
+                    allow: false,
+                    error: "access_denied",
+                    errorDescription: "Not on the allowlist",
+                  },
+            ),
+        },
+      });
+
+      const denied = yield* Effect.promise(() =>
+        fx.handler(
+          post("/register", { redirect_uris: ["https://rp.test/cb"], client_name: "Other" }),
+        ),
+      );
+      expect(denied.status).toBe(403);
+      expect(
+        (yield* Effect.promise(() => jsonBody(denied, Schema.Struct({ code: Schema.String }))))
+          .code,
+      ).toBe("access_denied");
+
+      const allowed = yield* Effect.promise(() =>
+        fx.handler(
+          post("/register", { redirect_uris: ["https://rp.test/cb"], client_name: "Allowed" }),
+        ),
+      );
+      expect(allowed.status).toBe(201);
+    }),
+  );
+
+  it.effect("serves the RFC 7592 management endpoints behind the registration access token", () =>
+    Effect.gen(function* () {
+      const fx = makeHttpFixture({ dynamicRegistration: {} });
+      const registered = yield* Effect.promise(() =>
+        fx.handler(
+          post("/register", {
+            redirect_uris: [MCP_REDIRECT],
+            token_endpoint_auth_method: "none",
+            client_name: "Managed",
+          }),
+        ),
+      );
+      const client = yield* Effect.promise(() => jsonBody(registered, RegistrationResponse));
+      const rat = client.registration_access_token;
+      assert(rat !== undefined, "registration returns an access token");
+      const path = `/register/${client.client_id}`;
+
+      // Read.
+      const read = yield* Effect.promise(() => fx.handler(get(path, {}, { bearer: rat })));
+      expect(read.status).toBe(200);
+      const readBody = yield* Effect.promise(() => jsonBody(read, RegistrationResponse));
+      expect(readBody.client_name).toBe("Managed");
+      // Neither one-time credential is recoverable after registration.
+      expect(readBody.client_secret).toBeUndefined();
+      expect(readBody.registration_access_token).toBeUndefined();
+
+      // No token at all, and a wrong token.
+      expect((yield* Effect.promise(() => fx.handler(get(path)))).status).toBe(401);
+      expect(
+        (yield* Effect.promise(() => fx.handler(get(path, {}, { bearer: "wrong" })))).status,
+      ).toBe(401);
+      // An unknown client is indistinguishable from a bad token.
+      expect(
+        (yield* Effect.promise(() => fx.handler(get("/register/nope", {}, { bearer: rat }))))
+          .status,
+      ).toBe(401);
+
+      // Update.
+      const updated = yield* Effect.promise(() =>
+        fx.handler(
+          jsonRequest(
+            "PUT",
+            path,
+            Option.some({
+              redirect_uris: [MCP_REDIRECT, "https://rp.test/cb"],
+              token_endpoint_auth_method: "none",
+              client_name: "Managed v2",
+            }),
+            rat,
+          ),
+        ),
+      );
+      expect(updated.status).toBe(200);
+      const updatedBody = yield* Effect.promise(() => jsonBody(updated, RegistrationResponse));
+      expect(updatedBody.client_name).toBe("Managed v2");
+      expect(updatedBody.redirect_uris).toEqual([MCP_REDIRECT, "https://rp.test/cb"]);
+
+      // A rejected update keeps the RFC error shape.
+      const badUpdate = yield* Effect.promise(() =>
+        fx.handler(
+          jsonRequest("PUT", path, Option.some({ redirect_uris: ["http://evil.test/cb"] }), rat),
+        ),
+      );
+      expect(badUpdate.status).toBe(400);
+      expect(
+        (yield* Effect.promise(() => jsonBody(badUpdate, Schema.Struct({ error: Schema.String }))))
+          .error,
+      ).toBe("invalid_redirect_uri");
+
+      // Delete, after which the registration is gone.
+      const deleted = yield* Effect.promise(() =>
+        fx.handler(jsonRequest("DELETE", path, Option.none(), rat)),
+      );
+      expect(deleted.status).toBe(204);
+      expect((yield* Effect.promise(() => fx.handler(get(path, {}, { bearer: rat })))).status).toBe(
+        401,
+      );
+    }),
+  );
+
+  it.effect("404s the registration endpoints until dynamic registration is configured", () =>
+    Effect.gen(function* () {
+      const fx = makeHttpFixture();
+      const register = yield* Effect.promise(() =>
+        fx.handler(post("/register", { redirect_uris: ["https://rp.test/cb"] })),
+      );
+      expect(register.status).toBe(404);
+
+      // Management can be switched off on its own.
+      const noManagement = makeHttpFixture({ dynamicRegistration: { management: false } });
+      const registered = yield* Effect.promise(() =>
+        noManagement.handler(post("/register", { redirect_uris: ["https://rp.test/cb"] })),
+      );
+      expect(registered.status).toBe(201);
+      const client = yield* Effect.promise(() => jsonBody(registered, RegistrationResponse));
+      const rat = client.registration_access_token;
+      assert(rat !== undefined, "registration returns an access token");
+      const read = yield* Effect.promise(() =>
+        noManagement.handler(get(`/register/${client.client_id}`, {}, { bearer: rat })),
+      );
+      expect(read.status).toBe(404);
+    }),
+  );
 
   it("serves RFC 8414 authorization server metadata pointing at the registration endpoint", async () => {
     const withoutDCR = makeHttpFixture();
@@ -3756,87 +3963,119 @@ describe("HTTP dynamic registration and the per-IP limit", () => {
     expect(make).toThrow(REGISTRATION_ADDRESS_ERROR);
   });
 
-  it("rejects Http.makeAsync with ClientAddressConfigError when registration has no address source and services build asynchronously", async () => {
-    // With an asynchronous build step, the check runs only after Http.make
-    // returns, so make cannot throw it: every request rejects with it.
-    const fx = makeHttpFixture({
-      dynamicRegistration: {},
-      declareRegistrationAddress: false,
-      connectAsynchronously: true,
-    });
-    await expect(fx.handler(new Request("http://localhost/session"))).rejects.toThrow(
-      ClientAddressConfigError,
-    );
-    // makeAsync waits for the build, so the app fails to start instead.
-    const constructed = HttpServer.makeAsync({
-      services: fx.servicesWithRateLimiter,
-      cookie: { secure: false },
-      ipRateLimit: false,
-    });
-    await expect(constructed).rejects.toThrow(ClientAddressConfigError);
-    await expect(constructed).rejects.toThrow(REGISTRATION_ADDRESS_ERROR);
-  });
+  it.effect(
+    "rejects Http.makeAsync with ClientAddressConfigError when registration has no address source and services build asynchronously",
+    () =>
+      Effect.gen(function* () {
+        // With an asynchronous build step, the check runs only after Http.make
+        // returns, so make cannot throw it: every request rejects with it.
+        const fx = makeHttpFixture({
+          dynamicRegistration: {},
+          declareRegistrationAddress: false,
+          connectAsynchronously: true,
+        });
+        yield* Effect.promise(() =>
+          expect(fx.handler(new Request("http://localhost/session"))).rejects.toThrow(
+            ClientAddressConfigError,
+          ),
+        );
+        // makeAsync waits for the build, so the app fails to start instead.
+        const constructed = HttpServer.makeAsync({
+          services: fx.servicesWithRateLimiter,
+          cookie: { secure: false },
+          ipRateLimit: false,
+        });
+        yield* Effect.promise(() => expect(constructed).rejects.toThrow(ClientAddressConfigError));
+        yield* Effect.promise(() =>
+          expect(constructed).rejects.toThrow(REGISTRATION_ADDRESS_ERROR),
+        );
+      }),
+  );
 
-  it("refuses registrations with 429 outside Http.make when no RateLimiter is in scope", async () => {
-    const fx = makeHttpFixture({ dynamicRegistration: {}, rateLimit: true });
-    const handler = handBuiltHandler(fx.servicesWithoutRateLimiter);
+  it.effect(
+    "refuses registrations with 429 outside Http.make when no RateLimiter is in scope",
+    () =>
+      Effect.gen(function* () {
+        const fx = makeHttpFixture({ dynamicRegistration: {}, rateLimit: true });
+        const handler = handBuiltHandler(fx.servicesWithoutRateLimiter);
 
-    const res = await handler(register({ "cf-connecting-ip": "203.0.113.9" }));
+        const res = yield* Effect.promise(() =>
+          handler(register({ "cf-connecting-ip": "203.0.113.9" })),
+        );
 
-    expect(res.status).toBe(429);
-    expect(await res.json()).toMatchObject({
-      message: "No RateLimiter in services; this request cannot be rate limited",
-    });
-  });
+        expect(res.status).toBe(429);
+        expect(yield* Effect.promise(() => res.json())).toMatchObject({
+          message: "No RateLimiter in services; this request cannot be rate limited",
+        });
+      }),
+  );
 
-  it("refuses registrations with 429 outside Http.make when no ClientIP is in scope", async () => {
-    const fx = makeHttpFixture({ dynamicRegistration: {}, rateLimit: true });
-    const handler = handBuiltHandler(fx.servicesWithRateLimiter);
+  it.effect("refuses registrations with 429 outside Http.make when no ClientIP is in scope", () =>
+    Effect.gen(function* () {
+      const fx = makeHttpFixture({ dynamicRegistration: {}, rateLimit: true });
+      const handler = handBuiltHandler(fx.servicesWithRateLimiter);
 
-    const res = await handler(register({ "cf-connecting-ip": "203.0.113.9" }));
+      const res = yield* Effect.promise(() =>
+        handler(register({ "cf-connecting-ip": "203.0.113.9" })),
+      );
 
-    expect(res.status).toBe(429);
-    expect(await res.json()).toMatchObject({
-      message: "Client address unavailable; this request cannot be rate limited",
-    });
-    expect([...fx.rateLimitKeys]).toEqual([]);
-  });
+      expect(res.status).toBe(429);
+      expect(yield* Effect.promise(() => res.json())).toMatchObject({
+        message: "Client address unavailable; this request cannot be rate limited",
+      });
+      expect([...fx.rateLimitKeys]).toEqual([]);
+    }),
+  );
 
-  it("refuses a registration with no client address and never keys it under a shared bucket", async () => {
-    const fx = makeHttpFixture({ dynamicRegistration: {}, rateLimit: true });
+  it.effect(
+    "refuses a registration with no client address and never keys it under a shared bucket",
+    () =>
+      Effect.gen(function* () {
+        const fx = makeHttpFixture({ dynamicRegistration: {}, rateLimit: true });
 
-    const res = await fx.handler(register());
+        const res = yield* Effect.promise(() => fx.handler(register()));
 
-    expect(res.status).toBe(429);
-    expect([...fx.rateLimitKeys]).toEqual([]);
-  });
+        expect(res.status).toBe(429);
+        expect([...fx.rateLimitKeys]).toEqual([]);
+      }),
+  );
 
-  it("keys the registration limit by the resolved client address", async () => {
-    const fx = makeHttpFixture({
-      dynamicRegistration: {},
-      rateLimit: true,
-      trustedProxy: ClientIP.cloudflare,
-    });
+  it.effect("keys the registration limit by the resolved client address", () =>
+    Effect.gen(function* () {
+      const fx = makeHttpFixture({
+        dynamicRegistration: {},
+        rateLimit: true,
+        trustedProxy: ClientIP.cloudflare,
+      });
 
-    const res = await fx.handler(register({ "cf-connecting-ip": "203.0.113.9" }));
+      const res = yield* Effect.promise(() =>
+        fx.handler(register({ "cf-connecting-ip": "203.0.113.9" })),
+      );
 
-    expect(res.status).toBe(201);
-    expect(MutableHashSet.has(fx.rateLimitKeys, "oidc-register:203.0.113.9")).toBe(true);
-    expect([...fx.rateLimitKeys].some((key) => key.includes("unknown"))).toBe(false);
-  });
+      expect(res.status).toBe(201);
+      expect(MutableHashSet.has(fx.rateLimitKeys, "oidc-register:203.0.113.9")).toBe(true);
+      expect([...fx.rateLimitKeys].some((key) => key.includes("unknown"))).toBe(false);
+    }),
+  );
 
-  it("refuses a registration whose forwarded address is unusable, without a shared bucket", async () => {
-    const fx = makeHttpFixture({
-      dynamicRegistration: {},
-      rateLimit: true,
-      trustedProxy: ClientIP.cloudflare,
-    });
+  it.effect(
+    "refuses a registration whose forwarded address is unusable, without a shared bucket",
+    () =>
+      Effect.gen(function* () {
+        const fx = makeHttpFixture({
+          dynamicRegistration: {},
+          rateLimit: true,
+          trustedProxy: ClientIP.cloudflare,
+        });
 
-    const res = await fx.handler(register({ "cf-connecting-ip": "203.0.113.9, 198.51.100.1" }));
+        const res = yield* Effect.promise(() =>
+          fx.handler(register({ "cf-connecting-ip": "203.0.113.9, 198.51.100.1" })),
+        );
 
-    expect(res.status).toBe(429);
-    expect([...fx.rateLimitKeys]).toEqual([]);
-  });
+        expect(res.status).toBe(429);
+        expect([...fx.rateLimitKeys]).toEqual([]);
+      }),
+  );
 });
 
 /** `PATCH /oauth-clients/:id` with `attributes`. */
@@ -3872,101 +4111,131 @@ describe("HTTP OIDC client administration: /oauth-clients", () => {
 
   const ClientDocument = Schema.Struct({ data: ClientResource });
 
-  it("lets an admin update every field of a registered client", async () => {
-    const fx = makeHttpFixture();
-    const adminSid = fx.makeSession(fx.seedUser("admin@idp.test", { role: "admin" }));
-    const clientId = await registerClient(fx, adminSid);
+  it.effect("lets an admin update every field of a registered client", () =>
+    Effect.gen(function* () {
+      const fx = makeHttpFixture();
+      const adminSid = fx.makeSession(fx.seedUser("admin@idp.test", { role: "admin" }));
+      const clientId = yield* Effect.promise(() => registerClient(fx, adminSid));
 
-    const res = await fx.handler(
-      patch(
-        clientId,
-        {
+      const res = yield* Effect.promise(() =>
+        fx.handler(
+          patch(
+            clientId,
+            {
+              name: "Renamed RP",
+              redirectUris: ["https://rp.test/other"],
+              skipConsent: true,
+              disabled: true,
+              metadata: { team: "core" },
+            },
+            adminSid,
+          ),
+        ),
+      );
+      expect(res.status).toBe(200);
+      const { data } = yield* Effect.promise(() => jsonBody(res, ClientDocument));
+      expect(data).toMatchObject({
+        id: clientId,
+        attributes: {
           name: "Renamed RP",
           redirectUris: ["https://rp.test/other"],
+          clientType: "web",
           skipConsent: true,
           disabled: true,
-          metadata: { team: "core" },
         },
-        adminSid,
-      ),
-    );
-    expect(res.status).toBe(200);
-    const { data } = await jsonBody(res, ClientDocument);
-    expect(data).toMatchObject({
-      id: clientId,
-      attributes: {
-        name: "Renamed RP",
-        redirectUris: ["https://rp.test/other"],
-        clientType: "web",
-        skipConsent: true,
-        disabled: true,
-      },
-    });
-  });
+      });
+    }),
+  );
 
-  it("keeps the client's fields when the update names none", async () => {
-    const fx = makeHttpFixture();
-    const adminSid = fx.makeSession(fx.seedUser("admin@idp.test", { role: "admin" }));
-    const clientId = await registerClient(fx, adminSid);
+  it.effect("keeps the client's fields when the update names none", () =>
+    Effect.gen(function* () {
+      const fx = makeHttpFixture();
+      const adminSid = fx.makeSession(fx.seedUser("admin@idp.test", { role: "admin" }));
+      const clientId = yield* Effect.promise(() => registerClient(fx, adminSid));
 
-    const res = await fx.handler(patch(clientId, {}, adminSid));
-    expect(res.status).toBe(200);
-    const { data } = await jsonBody(res, ClientDocument);
-    expect(data.attributes).toMatchObject({ name: "RP", redirectUris: ["https://rp.test/cb"] });
-  });
+      const res = yield* Effect.promise(() => fx.handler(patch(clientId, {}, adminSid)));
+      expect(res.status).toBe(200);
+      const { data } = yield* Effect.promise(() => jsonBody(res, ClientDocument));
+      expect(data.attributes).toMatchObject({ name: "RP", redirectUris: ["https://rp.test/cb"] });
+    }),
+  );
 
-  it("answers 400 for an unknown client", async () => {
-    const fx = makeHttpFixture();
-    const adminSid = fx.makeSession(fx.seedUser("admin@idp.test", { role: "admin" }));
-    expect((await fx.handler(patch("nope", { name: "x" }, adminSid))).status).toBe(400);
-    const deleted = await fx.handler(
-      apiRequest("DELETE", "/oauth-clients/nope", Option.none(), adminSid),
-    );
-    expect(deleted.status).toBe(400);
-  });
+  it.effect("answers 400 for an unknown client", () =>
+    Effect.gen(function* () {
+      const fx = makeHttpFixture();
+      const adminSid = fx.makeSession(fx.seedUser("admin@idp.test", { role: "admin" }));
+      expect(
+        (yield* Effect.promise(() => fx.handler(patch("nope", { name: "x" }, adminSid)))).status,
+      ).toBe(400);
+      const deleted = yield* Effect.promise(() =>
+        fx.handler(apiRequest("DELETE", "/oauth-clients/nope", Option.none(), adminSid)),
+      );
+      expect(deleted.status).toBe(400);
+    }),
+  );
 
-  it("refuses a non-admin with 403 and an anonymous caller with 401", async () => {
-    const fx = makeHttpFixture();
-    const adminSid = fx.makeSession(fx.seedUser("admin@idp.test", { role: "admin" }));
-    const clientId = await registerClient(fx, adminSid);
-    const userSid = fx.makeSession(fx.seedUser("pleb@idp.test"));
+  it.effect("refuses a non-admin with 403 and an anonymous caller with 401", () =>
+    Effect.gen(function* () {
+      const fx = makeHttpFixture();
+      const adminSid = fx.makeSession(fx.seedUser("admin@idp.test", { role: "admin" }));
+      const clientId = yield* Effect.promise(() => registerClient(fx, adminSid));
+      const userSid = fx.makeSession(fx.seedUser("pleb@idp.test"));
 
-    expect((await fx.handler(patch(clientId, { name: "x" }, userSid))).status).toBe(403);
-    expect((await fx.handler(patch(clientId, { name: "x" }))).status).toBe(401);
-    const listed = await fx.handler(apiRequest("GET", "/oauth-clients", Option.none(), userSid));
-    expect(listed.status).toBe(403);
-  });
+      expect(
+        (yield* Effect.promise(() => fx.handler(patch(clientId, { name: "x" }, userSid)))).status,
+      ).toBe(403);
+      expect((yield* Effect.promise(() => fx.handler(patch(clientId, { name: "x" })))).status).toBe(
+        401,
+      );
+      const listed = yield* Effect.promise(() =>
+        fx.handler(apiRequest("GET", "/oauth-clients", Option.none(), userSid)),
+      );
+      expect(listed.status).toBe(403);
+    }),
+  );
 
-  it("lists and deletes clients, a public client registering without a secret", async () => {
-    const fx = makeHttpFixture();
-    const adminSid = fx.makeSession(fx.seedUser("admin@idp.test", { role: "admin" }));
-    const native = await fx.handler(
-      registerClientRequest(
-        { name: "CLI", redirectUris: ["http://127.0.0.1/cb"], clientType: "native" },
-        adminSid,
-      ),
-    );
-    expect(native.status).toBe(201);
-    const created = await jsonBody(
-      native,
-      Schema.Struct({
-        data: ClientResource,
-        meta: Schema.optionalKey(
-          Schema.Struct({ clientSecret: Schema.optionalKey(Schema.String) }),
+  it.effect("lists and deletes clients, a public client registering without a secret", () =>
+    Effect.gen(function* () {
+      const fx = makeHttpFixture();
+      const adminSid = fx.makeSession(fx.seedUser("admin@idp.test", { role: "admin" }));
+      const native = yield* Effect.promise(() =>
+        fx.handler(
+          registerClientRequest(
+            { name: "CLI", redirectUris: ["http://127.0.0.1/cb"], clientType: "native" },
+            adminSid,
+          ),
         ),
-      }),
-    );
-    expect(created.data.attributes.clientType).toBe("native");
-    expect(created.meta?.clientSecret).toBeUndefined();
+      );
+      expect(native.status).toBe(201);
+      const created = yield* Effect.promise(() =>
+        jsonBody(
+          native,
+          Schema.Struct({
+            data: ClientResource,
+            meta: Schema.optionalKey(
+              Schema.Struct({ clientSecret: Schema.optionalKey(Schema.String) }),
+            ),
+          }),
+        ),
+      );
+      expect(created.data.attributes.clientType).toBe("native");
+      expect(created.meta?.clientSecret).toBeUndefined();
 
-    const listed = await fx.handler(apiRequest("GET", "/oauth-clients", Option.none(), adminSid));
-    expect(listed.status).toBe(200);
-    const list = await jsonBody(listed, Schema.Struct({ data: Schema.Array(ClientResource) }));
-    expect(list.data.map((client) => client.id)).toContain(created.data.id);
+      const listed = yield* Effect.promise(() =>
+        fx.handler(apiRequest("GET", "/oauth-clients", Option.none(), adminSid)),
+      );
+      expect(listed.status).toBe(200);
+      const list = yield* Effect.promise(() =>
+        jsonBody(listed, Schema.Struct({ data: Schema.Array(ClientResource) })),
+      );
+      expect(list.data.map((client) => client.id)).toContain(created.data.id);
 
-    const deleted = await fx.handler(
-      apiRequest("DELETE", `/oauth-clients/${created.data.id}`, Option.none(), adminSid),
-    );
-    expect(deleted.status).toBe(204);
-  });
+      const deleted = yield* Effect.promise(() =>
+        fx.handler(
+          apiRequest("DELETE", `/oauth-clients/${created.data.id}`, Option.none(), adminSid),
+        ),
+      );
+      expect(deleted.status).toBe(204);
+    }),
+  );
 });

@@ -1,4 +1,5 @@
-import { assert, describe, expect, it } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -8,7 +9,7 @@ import * as Redacted from "effect/Redacted";
 import * as Option from "effect/Option";
 import * as Arr from "effect/Array";
 import * as R from "effect/Record";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 import { AccountActivityStore } from "../AccountActivityStore.ts";
 import { ApiKeyStore } from "../ApiKey.ts";
 import { ClientCertificateStore } from "../ClientCertificateStore.ts";
@@ -165,60 +166,66 @@ const key = (id: string) => ({
 });
 
 describe("memoryStores", () => {
-  it("builds the service graphs the docs examples need, and they run", async () => {
-    const result = await runPromiseHttp(
-      Effect.gen(function* () {
-        const emailPassword = yield* EmailPasswordService;
-        const signedUp = yield* emailPassword.signUp({
-          email: "ada@example.com",
-          password: "correct horse battery staple",
-        });
-        const signedIn = yield* emailPassword.signIn({
-          email: "ada@example.com",
-          password: "correct horse battery staple",
-        });
-        const jwt = yield* JwtService;
-        const { token } = yield* jwt.sign(signedIn.user);
-        const claims = yield* jwt.verify(token);
-        const users = yield* UserStore;
-        return { signedUp, signedIn, claims, stored: yield* users.get(signedUp.user.id) };
-      }).pipe(Effect.provide(services)),
-    );
-
-    expect(result.signedIn.user.id).toBe(result.signedUp.user.id);
-    expect(result.signedIn.session?.userId).toBe(result.signedUp.user.id);
-    expect(result.claims["sub"]).toBe(result.signedUp.user.id);
-    expect(Option.getOrUndefined(result.stored)?.id).toBe(result.signedUp.user.id);
-  });
-
-  it("starts empty on every build", async () => {
-    const count = SessionStore.use((store) =>
-      DateTime.now.pipe(
-        Effect.flatMap((now) =>
-          store.create({
-            id: "s",
-            userId: "u",
-            createdAt: now,
-            lastActivityAt: now,
-            expiresAt: now,
-            attributes: {},
-          }),
+  it.effect("builds the service graphs the docs examples need, and they run", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.promise(() =>
+        runPromiseHttp(
+          Effect.gen(function* () {
+            const emailPassword = yield* EmailPasswordService;
+            const signedUp = yield* emailPassword.signUp({
+              email: "ada@example.com",
+              password: "correct horse battery staple",
+            });
+            const signedIn = yield* emailPassword.signIn({
+              email: "ada@example.com",
+              password: "correct horse battery staple",
+            });
+            const jwt = yield* JwtService;
+            const { token } = yield* jwt.sign(signedIn.user);
+            const claims = yield* jwt.verify(token);
+            const users = yield* UserStore;
+            return { signedUp, signedIn, claims, stored: yield* users.get(signedUp.user.id) };
+          }).pipe(Effect.provide(services)),
         ),
-        Effect.flatMap(() => store.listByUserId("u")),
-        Effect.map((sessions) => sessions.length),
-      ),
-    );
-    expect(await Effect.runPromise(count.pipe(Effect.provide(Testing.memoryStores)))).toBe(1);
-    expect(await Effect.runPromise(count.pipe(Effect.provide(Testing.memoryStores)))).toBe(1);
-  });
+      );
 
-  it("shares one user table across the user-writing stores", async () => {
-    const shared = Testing.memoryUserTable();
-    const emailPassword = Testing.memoryEmailPasswordStore(shared);
-    const oauthUsers = Testing.memoryOAuthUserStore(shared);
-    const accounts = Testing.memoryOAuthAccountStore(shared);
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
+      expect(result.signedIn.user.id).toBe(result.signedUp.user.id);
+      expect(result.signedIn.session?.userId).toBe(result.signedUp.user.id);
+      expect(result.claims["sub"]).toBe(result.signedUp.user.id);
+      expect(Option.getOrUndefined(result.stored)?.id).toBe(result.signedUp.user.id);
+    }),
+  );
+
+  it.effect("starts empty on every build", () =>
+    Effect.gen(function* () {
+      const count = SessionStore.use((store) =>
+        DateTime.now.pipe(
+          Effect.flatMap((now) =>
+            store.create({
+              id: "s",
+              userId: "u",
+              createdAt: now,
+              lastActivityAt: now,
+              expiresAt: now,
+              attributes: {},
+            }),
+          ),
+          Effect.flatMap(() => store.listByUserId("u")),
+          Effect.map((sessions) => sessions.length),
+        ),
+      );
+      expect(yield* count.pipe(Effect.provide(Testing.memoryStores))).toBe(1);
+      expect(yield* count.pipe(Effect.provide(Testing.memoryStores))).toBe(1);
+    }),
+  );
+
+  it.effect("shares one user table across the user-writing stores", () =>
+    Effect.gen(function* () {
+      const shared = Testing.memoryUserTable();
+      const emailPassword = Testing.memoryEmailPasswordStore(shared);
+      const oauthUsers = Testing.memoryOAuthUserStore(shared);
+      const accounts = Testing.memoryOAuthAccountStore(shared);
+      const result = yield* Effect.gen(function* () {
         const { user } = yield* emailPassword.createUser({ name: "Ada" });
         assert(accounts.hasPassword !== undefined, "the memory store implements hasPassword");
         assert(oauthUsers.updateUser !== undefined, "the memory store implements updateUser");
@@ -236,34 +243,34 @@ describe("memoryStores", () => {
             .clearPasswordHash(user.id)
             .pipe(Effect.andThen(emailPassword.getPasswordHash(user.id))),
         };
-      }),
-    );
-    expect(result.before).toBe(false);
-    expect(result.after).toBe(true);
-    expect(result.viaOAuth).toEqual(result.user);
-    expect(result.viaUserStore).toEqual(Option.some(result.user));
-    expect(result.renamed.name).toBe("Ada L.");
-    expect(Option.isNone(result.cleared)).toBe(true);
-  });
+      });
+      expect(result.before).toBe(false);
+      expect(result.after).toBe(true);
+      expect(result.viaOAuth).toEqual(result.user);
+      expect(result.viaUserStore).toEqual(Option.some(result.user));
+      expect(result.renamed.name).toBe("Ada L.");
+      expect(Option.isNone(result.cleared)).toBe(true);
+    }),
+  );
 
-  it("the JWT key store makes the newest key active and lists them all", async () => {
-    const store = Testing.memoryJwtKeyStore();
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("the JWT key store makes the newest key active and lists them all", () =>
+    Effect.gen(function* () {
+      const store = Testing.memoryJwtKeyStore();
+      const result = yield* Effect.gen(function* () {
         const empty = yield* store.getActive;
         yield* store.create(key("old"));
         yield* store.create(key("new"));
         return { empty, active: yield* store.getActive, listed: yield* store.list };
-      }),
-    );
-    expect(Option.isNone(result.empty)).toBe(true);
-    expect(Option.getOrUndefined(result.active)?.id).toBe("new");
-    expect(result.listed.map((pair) => pair.id)).toEqual(["old", "new"]);
-  });
+      });
+      expect(Option.isNone(result.empty)).toBe(true);
+      expect(Option.getOrUndefined(result.active)?.id).toBe("new");
+      expect(result.listed.map((pair) => pair.id)).toEqual(["old", "new"]);
+    }),
+  );
 
-  it("purgeExpiredKV runs against its token stores", async () => {
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("purgeExpiredKV runs against its token stores", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.gen(function* () {
         yield* TestClock.setTime(10_000);
         const links = yield* MagicLinkStore;
         const otps = yield* EmailOtpStore;
@@ -287,11 +294,11 @@ describe("memoryStores", () => {
           link: yield* links.get("old"),
           otp: yield* otps.get("a@example.com", "sign-in"),
         };
-      }).pipe(Effect.provide(Layer.merge(Testing.memoryStores, TestClock.layer()))),
-    );
-    expect(result.purged.magicLinks).toBe(1);
-    expect(Arr.reduce(R.values(result.purged), 0, (sum, n) => sum + n)).toBe(1);
-    expect(Option.isNone(result.link)).toBe(true);
-    expect(Option.getOrUndefined(result.otp)?.expiresAt).toEqual(DateTime.makeUnsafe(20_000));
-  });
+      }).pipe(Effect.provide(Layer.merge(Testing.memoryStores, TestClock.layer())));
+      expect(result.purged.magicLinks).toBe(1);
+      expect(Arr.reduce(R.values(result.purged), 0, (sum, n) => sum + n)).toBe(1);
+      expect(Option.isNone(result.link)).toBe(true);
+      expect(Option.getOrUndefined(result.otp)?.expiresAt).toEqual(DateTime.makeUnsafe(20_000));
+    }),
+  );
 });

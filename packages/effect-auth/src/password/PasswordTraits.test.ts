@@ -1,4 +1,5 @@
-import { describe, it, expect, assert } from "vite-plus/test";
+import { describe, expect, assert } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
@@ -27,169 +28,157 @@ describe("Multi-Algorithm Password Hashing", () => {
       expect(hasher.algorithm).toBe("pbkdf2-sha256");
     });
 
-    it("should hash password with algorithm in PHC format", async () => {
-      const hasher = Password.pbkdf2Hasher({ iterations: 1000 });
-      const result = await Effect.runPromise(
-        Effect.provide(
+    it.effect("should hash password with algorithm in PHC format", () =>
+      Effect.gen(function* () {
+        const hasher = Password.pbkdf2Hasher({ iterations: 1000 });
+        const result = yield* Effect.provide(
           hasher.hash("test123"),
           Context.make(PasswordHasher, Password.pbkdf2Hasher({ iterations: 1000 })),
-        ),
-      );
+        );
 
-      expect(result.hash).toMatch(/^pbkdf2-sha256\$/);
-      expect(result.algorithm).toBe("pbkdf2-sha256");
-    });
+        expect(result.hash).toMatch(/^pbkdf2-sha256\$/);
+        expect(result.algorithm).toBe("pbkdf2-sha256");
+      }),
+    );
   });
 
   describe("Password.multiAlgorithmVerifier", () => {
-    it("should verify password with correct algorithm", async () => {
-      const pbkdf2Hasher = Password.pbkdf2Hasher({ iterations: 1000 });
-      const bcryptHasher = makeMockBcryptHasher();
-      const verifier = Password.multiAlgorithmVerifier([pbkdf2Hasher, bcryptHasher]);
+    it.effect("should verify password with correct algorithm", () =>
+      Effect.gen(function* () {
+        const pbkdf2Hasher = Password.pbkdf2Hasher({ iterations: 1000 });
+        const bcryptHasher = makeMockBcryptHasher();
+        const verifier = Password.multiAlgorithmVerifier([pbkdf2Hasher, bcryptHasher]);
 
-      // Hash with PBKDF2
-      const pbkdf2Hash = await Effect.runPromise(
-        Effect.provide(
+        // Hash with PBKDF2
+        const pbkdf2Hash = yield* Effect.provide(
           pbkdf2Hasher.hash("password123"),
           Context.make(PasswordHasher, Password.pbkdf2Hasher({ iterations: 1000 })),
-        ),
-      );
+        );
 
-      // Verify with multi-algorithm verifier
-      const isValid = await Effect.runPromise(
-        Effect.provide(
+        // Verify with multi-algorithm verifier
+        const isValid = yield* Effect.provide(
           verifier.verify("password123", pbkdf2Hash.hash),
           Context.make(PasswordHasher, Password.pbkdf2Hasher({ iterations: 1000 })),
-        ),
-      );
+        );
 
-      expect(isValid).toBe(true);
-    });
+        expect(isValid).toBe(true);
+      }),
+    );
 
-    it("should verify password with different algorithm", async () => {
-      const pbkdf2Hasher = Password.pbkdf2Hasher({ iterations: 1000 });
-      const bcryptHasher = makeMockBcryptHasher();
-      const verifier = Password.multiAlgorithmVerifier([pbkdf2Hasher, bcryptHasher]);
+    it.effect("should verify password with different algorithm", () =>
+      Effect.gen(function* () {
+        const pbkdf2Hasher = Password.pbkdf2Hasher({ iterations: 1000 });
+        const bcryptHasher = makeMockBcryptHasher();
+        const verifier = Password.multiAlgorithmVerifier([pbkdf2Hasher, bcryptHasher]);
 
-      // Hash with mock bcrypt
-      const bcryptHash = await Effect.runPromise(
-        Effect.provide(
+        // Hash with mock bcrypt
+        const bcryptHash = yield* Effect.provide(
           bcryptHasher.hash("password123"),
           Context.make(PasswordHasher, Password.pbkdf2Hasher({ iterations: 1000 })),
-        ),
-      );
+        );
 
-      // Verify with multi-algorithm verifier
-      const isValid = await Effect.runPromise(
-        Effect.provide(
+        // Verify with multi-algorithm verifier
+        const isValid = yield* Effect.provide(
           verifier.verify("password123", bcryptHash.hash),
           Context.make(PasswordHasher, Password.pbkdf2Hasher({ iterations: 1000 })),
-        ),
-      );
+        );
 
-      expect(isValid).toBe(true);
-    });
+        expect(isValid).toBe(true);
+      }),
+    );
 
-    it("should reject wrong password regardless of algorithm", async () => {
-      const pbkdf2Hasher = Password.pbkdf2Hasher({ iterations: 1000 });
-      const bcryptHasher = makeMockBcryptHasher();
-      const verifier = Password.multiAlgorithmVerifier([pbkdf2Hasher, bcryptHasher]);
+    it.effect("should reject wrong password regardless of algorithm", () =>
+      Effect.gen(function* () {
+        const pbkdf2Hasher = Password.pbkdf2Hasher({ iterations: 1000 });
+        const bcryptHasher = makeMockBcryptHasher();
+        const verifier = Password.multiAlgorithmVerifier([pbkdf2Hasher, bcryptHasher]);
 
-      // Hash with PBKDF2
-      const hash = await Effect.runPromise(
-        Effect.provide(
+        // Hash with PBKDF2
+        const hash = yield* Effect.provide(
           pbkdf2Hasher.hash("correctPassword"),
           Context.make(PasswordHasher, Password.pbkdf2Hasher({ iterations: 1000 })),
-        ),
-      );
+        );
 
-      // Try to verify with wrong password
-      const isValid = await Effect.runPromise(
-        Effect.provide(
+        // Try to verify with wrong password
+        const isValid = yield* Effect.provide(
           verifier.verify("wrongPassword", hash.hash),
           Context.make(PasswordHasher, Password.pbkdf2Hasher({ iterations: 1000 })),
-        ),
-      );
+        );
 
-      expect(isValid).toBe(false);
-    });
+        expect(isValid).toBe(false);
+      }),
+    );
 
-    it("should fail with unsupported algorithm", async () => {
-      const pbkdf2Hasher = Password.pbkdf2Hasher({ iterations: 1000 });
-      const verifier = Password.multiAlgorithmVerifier([pbkdf2Hasher]);
+    it.effect("should fail with unsupported algorithm", () =>
+      Effect.gen(function* () {
+        const pbkdf2Hasher = Password.pbkdf2Hasher({ iterations: 1000 });
+        const verifier = Password.multiAlgorithmVerifier([pbkdf2Hasher]);
 
-      // Try to verify a hash from an unsupported algorithm
-      const result = await Effect.runPromise(
-        Effect.result(
+        // Try to verify a hash from an unsupported algorithm
+        const result = yield* Effect.result(
           Effect.provide(
             verifier.verify("password", "argon2$someParams$hash"),
             Context.make(PasswordHasher, Password.pbkdf2Hasher({ iterations: 1000 })),
           ),
-        ),
-      );
+        );
 
-      expect(result._tag).toBe("Failure");
-      assert(Result.isFailure(result));
-      expect(result.failure._tag).toBe("HashingError");
-      expect(result.failure.message).toContain("Unsupported algorithm");
-      expect(result.failure.message).toContain("argon2");
-    });
+        expect(result._tag).toBe("Failure");
+        assert(Result.isFailure(result));
+        expect(result.failure._tag).toBe("HashingError");
+        expect(result.failure.message).toContain("Unsupported algorithm");
+        expect(result.failure.message).toContain("argon2");
+      }),
+    );
 
-    it("should support migration between algorithms", async () => {
-      const pbkdf2Hasher = Password.pbkdf2Hasher({ iterations: 1000 });
-      const bcryptHasher = makeMockBcryptHasher();
-      const verifier = Password.multiAlgorithmVerifier([pbkdf2Hasher, bcryptHasher]);
+    it.effect("should support migration between algorithms", () =>
+      Effect.gen(function* () {
+        const pbkdf2Hasher = Password.pbkdf2Hasher({ iterations: 1000 });
+        const bcryptHasher = makeMockBcryptHasher();
+        const verifier = Password.multiAlgorithmVerifier([pbkdf2Hasher, bcryptHasher]);
 
-      // Simulate old user with bcrypt hash
-      const oldHash = await Effect.runPromise(
-        Effect.provide(
+        // Simulate old user with bcrypt hash
+        const oldHash = yield* Effect.provide(
           bcryptHasher.hash("oldPassword"),
           Context.make(PasswordHasher, Password.pbkdf2Hasher({ iterations: 1000 })),
-        ),
-      );
+        );
 
-      // New user with PBKDF2 hash
-      const newHash = await Effect.runPromise(
-        Effect.provide(
+        // New user with PBKDF2 hash
+        const newHash = yield* Effect.provide(
           pbkdf2Hasher.hash("newPassword"),
           Context.make(PasswordHasher, Password.pbkdf2Hasher({ iterations: 1000 })),
-        ),
-      );
+        );
 
-      // Both should verify correctly
-      const oldValid = await Effect.runPromise(
-        Effect.provide(
+        // Both should verify correctly
+        const oldValid = yield* Effect.provide(
           verifier.verify("oldPassword", oldHash.hash),
           Context.make(PasswordHasher, Password.pbkdf2Hasher({ iterations: 1000 })),
-        ),
-      );
-      const newValid = await Effect.runPromise(
-        Effect.provide(
+        );
+        const newValid = yield* Effect.provide(
           verifier.verify("newPassword", newHash.hash),
           Context.make(PasswordHasher, Password.pbkdf2Hasher({ iterations: 1000 })),
-        ),
-      );
+        );
 
-      expect(oldValid).toBe(true);
-      expect(newValid).toBe(true);
-    });
+        expect(oldValid).toBe(true);
+        expect(newValid).toBe(true);
+      }),
+    );
 
-    it("should handle invalid hash format", async () => {
-      const pbkdf2Hasher = Password.pbkdf2Hasher({ iterations: 1000 });
-      const verifier = Password.multiAlgorithmVerifier([pbkdf2Hasher]);
+    it.effect("should handle invalid hash format", () =>
+      Effect.gen(function* () {
+        const pbkdf2Hasher = Password.pbkdf2Hasher({ iterations: 1000 });
+        const verifier = Password.multiAlgorithmVerifier([pbkdf2Hasher]);
 
-      const result = await Effect.runPromise(
-        Effect.result(
+        const result = yield* Effect.result(
           Effect.provide(
             verifier.verify("password", "invalidhash"),
             Context.make(PasswordHasher, Password.pbkdf2Hasher({ iterations: 1000 })),
           ),
-        ),
-      );
+        );
 
-      expect(result._tag).toBe("Failure");
-      assert(Result.isFailure(result));
-      expect(result.failure._tag).toBe("HashingError");
-    });
+        expect(result._tag).toBe("Failure");
+        assert(Result.isFailure(result));
+        expect(result.failure._tag).toBe("HashingError");
+      }),
+    );
   });
 });

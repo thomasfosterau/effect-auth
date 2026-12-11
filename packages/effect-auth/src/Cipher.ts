@@ -82,7 +82,7 @@ const openWith =
       const decoded = Result.getSuccess(Base64Url.decode(sealed));
       if (Option.isNone(decoded)) return Option.none();
       const bytes = decoded.value;
-      if (bytes.length < NONCE_LENGTH + TAG_LENGTH + 1) return Option.none();
+      if (bytes.length < NONCE_LENGTH + TAG_LENGTH) return Option.none();
       const nonce = bytes.subarray(0, NONCE_LENGTH);
       const tag = bytes.subarray(NONCE_LENGTH, NONCE_LENGTH + TAG_LENGTH);
       const body = bytes.subarray(NONCE_LENGTH + TAG_LENGTH);

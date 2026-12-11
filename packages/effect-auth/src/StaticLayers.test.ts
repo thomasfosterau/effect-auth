@@ -1,4 +1,5 @@
-import { describe, it, expect } from "vite-plus/test";
+import { describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -10,99 +11,102 @@ import { memorySessionStore } from "./testing/MemoryStores.ts";
 import type { SessionTouch } from "./SessionStore.ts";
 
 describe("static service layers", () => {
-  it("SessionService.layer builds a working session manager", async () => {
-    const sessions = MutableHashMap.empty<string, Auth.Types.Session>();
-    const user: Auth.Types.User = {
-      id: "user-1",
-      createdAt: DateTime.nowUnsafe(),
-      updatedAt: DateTime.nowUnsafe(),
-      attributes: {},
-    };
+  it.effect("SessionService.layer builds a working session manager", () =>
+    Effect.gen(function* () {
+      const sessions = MutableHashMap.empty<string, Auth.Types.Session>();
+      const user: Auth.Types.User = {
+        id: "user-1",
+        createdAt: yield* DateTime.now,
+        updatedAt: yield* DateTime.now,
+        attributes: {},
+      };
 
-    const sessionStore: typeof Auth.SessionStore.SessionStore.Service = {
-      create: (session) =>
-        Effect.sync(() => {
-          MutableHashMap.set(sessions, session.id, session);
-          return session;
-        }),
-      get: (sessionId) => Effect.sync(() => MutableHashMap.get(sessions, sessionId)),
-      update: (session) =>
-        Effect.sync(() => {
-          MutableHashMap.set(sessions, session.id, session);
-          return session;
-        }),
-      touch: (sessionId: string, touch: SessionTouch) =>
-        memorySessionStore(sessions).touch(sessionId, touch),
-      delete: (sessionId) => Effect.sync(() => void MutableHashMap.remove(sessions, sessionId)),
-      deleteByUserId: () => Effect.void,
-      listByUserId: (userId) =>
-        Effect.sync(() =>
-          Arr.fromIterable(MutableHashMap.values(sessions)).filter((s) => s.userId === userId),
+      const sessionStore: typeof Auth.SessionStore.SessionStore.Service = {
+        create: (session) =>
+          Effect.sync(() => {
+            MutableHashMap.set(sessions, session.id, session);
+            return session;
+          }),
+        get: (sessionId) => Effect.sync(() => MutableHashMap.get(sessions, sessionId)),
+        update: (session) =>
+          Effect.sync(() => {
+            MutableHashMap.set(sessions, session.id, session);
+            return session;
+          }),
+        touch: (sessionId: string, touch: SessionTouch) =>
+          memorySessionStore(sessions).touch(sessionId, touch),
+        delete: (sessionId) => Effect.sync(() => void MutableHashMap.remove(sessions, sessionId)),
+        deleteByUserId: () => Effect.void,
+        listByUserId: (userId) =>
+          Effect.sync(() =>
+            Arr.fromIterable(MutableHashMap.values(sessions)).filter((s) => s.userId === userId),
+          ),
+      };
+
+      const userStore: typeof Auth.UserStore.UserStore.Service = {
+        get: (userId) => Effect.succeed(Option.fromNullishOr(userId === user.id ? user : null)),
+      };
+
+      const config: Auth.Types.SessionConfig = {
+        sessionExpiresIn: {
+          activePeriod: 30 * 24 * 60 * 60 * 1000,
+          idlePeriod: 14 * 24 * 60 * 60 * 1000,
+        },
+      };
+
+      const layer = Auth.SessionService.SessionService.layer(config).pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            Layer.succeed(Auth.SessionStore.SessionStore)(sessionStore),
+            Layer.succeed(Auth.UserStore.UserStore)(userStore),
+            Auth.Hooks.Hooks.Default,
+          ),
         ),
-    };
+      );
 
-    const userStore: typeof Auth.UserStore.UserStore.Service = {
-      get: (userId) => Effect.succeed(Option.fromNullishOr(userId === user.id ? user : null)),
-    };
-
-    const config: Auth.Types.SessionConfig = {
-      sessionExpiresIn: {
-        activePeriod: 30 * 24 * 60 * 60 * 1000,
-        idlePeriod: 14 * 24 * 60 * 60 * 1000,
-      },
-    };
-
-    const layer = Auth.SessionService.SessionService.layer(config).pipe(
-      Layer.provideMerge(
-        Layer.mergeAll(
-          Layer.succeed(Auth.SessionStore.SessionStore)(sessionStore),
-          Layer.succeed(Auth.UserStore.UserStore)(userStore),
-          Auth.Hooks.Hooks.Default,
-        ),
-      ),
-    );
-
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
+      const result = yield* Effect.gen(function* () {
         const manager = yield* Auth.SessionService.SessionService;
         const session = yield* manager.createSession(user.id);
         const validated = yield* manager.validateSession(session.token);
         return validated;
-      }).pipe(Effect.provide(layer)),
-    );
+      }).pipe(Effect.provide(layer));
 
-    expect(result.user.id).toBe(user.id);
-    expect(result.session.userId).toBe(user.id);
-  });
+      expect(result.user.id).toBe(user.id);
+      expect(result.session.userId).toBe(user.id);
+    }),
+  );
 
-  it("static layers build the same layer as the standalone constructors", async () => {
-    // UserService.layer() requires only its store; exercise it end-to-end.
-    const user: Auth.Types.User = {
-      id: "user-2",
-      createdAt: DateTime.nowUnsafe(),
-      updatedAt: DateTime.nowUnsafe(),
-      attributes: {},
-    };
-    const store: typeof Auth.User.UserServiceStore.Service = {
-      get: (userId) => Effect.succeed(Option.fromNullishOr(userId === user.id ? user : null)),
-      update: (u) => Effect.succeed(u),
-      updateProfile: () => Effect.succeedNone,
-      updateAttributes: () => Effect.succeedNone,
-      delete: () => Effect.void,
-    };
+  it.effect("static layers build the same layer as the standalone constructors", () =>
+    Effect.gen(function* () {
+      // UserService.layer() requires only its store; exercise it end-to-end.
+      const user: Auth.Types.User = {
+        id: "user-2",
+        createdAt: yield* DateTime.now,
+        updatedAt: yield* DateTime.now,
+        attributes: {},
+      };
+      const store: typeof Auth.User.UserServiceStore.Service = {
+        get: (userId) => Effect.succeed(Option.fromNullishOr(userId === user.id ? user : null)),
+        update: (u) => Effect.succeed(u),
+        updateProfile: () => Effect.succeedNone,
+        updateAttributes: () => Effect.succeedNone,
+        delete: () => Effect.void,
+      };
 
-    const layer = Auth.User.UserService.layer().pipe(
-      Layer.provideMerge(
-        Layer.mergeAll(Layer.succeed(Auth.User.UserServiceStore)(store), Auth.Hooks.Hooks.Default),
-      ),
-    );
+      const layer = Auth.User.UserService.layer().pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            Layer.succeed(Auth.User.UserServiceStore)(store),
+            Auth.Hooks.Hooks.Default,
+          ),
+        ),
+      );
 
-    const viaStatic = await Effect.runPromise(
-      Effect.gen(function* () {
+      const viaStatic = yield* Effect.gen(function* () {
         const users = yield* Auth.User.UserService;
         return yield* users.getUser(user.id);
-      }).pipe(Effect.provide(layer)),
-    );
-    expect(viaStatic.id).toBe(user.id);
-  });
+      }).pipe(Effect.provide(layer));
+      expect(viaStatic.id).toBe(user.id);
+    }),
+  );
 });

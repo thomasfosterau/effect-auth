@@ -1,4 +1,5 @@
-import { assert, describe, expect, it } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -60,265 +61,353 @@ describe("UserStore conformance", () => {
 describe("UserService over BetterAuth", () => {
   const users = Effect.service(Auth.User.UserService);
 
-  it("reads a user with BetterAuth's columns as attributes, email kept off it", async () => {
-    const { auth } = makeAuth();
-    const { user } = await signUp(auth);
-    const read = await run(
-      auth,
-      Effect.flatMap(users, (s) => s.getUser(user.id)),
-    );
-    expect(read).toMatchObject({ id: user.id, name: "Ada" });
-    expect(read.attributes["role"]).toBe("user");
-    expect(read.attributes).not.toHaveProperty("email");
-    const missing = await runExit(
-      auth,
-      Effect.flatMap(users, (s) => s.getUser("nobody")),
-    );
-    expect(failure(missing)).toBeInstanceOf(Auth.Errors.UserNotFoundError);
-  });
-
-  it("updates the name and image, and declared columns only", async () => {
-    const { auth, db } = makeAuth();
-    const { user } = await signUp(auth);
-    const renamed = await run(
-      auth,
-      Effect.flatMap(users, (s) =>
-        s.updateUser(user.id, { name: "Grace", image: "https://x.test/g.png" }),
-      ),
-    );
-    expect(renamed).toMatchObject({ name: "Grace", image: "https://x.test/g.png" });
-    const planned = await run(
-      auth,
-      Effect.flatMap(users, (s) => s.updateUserAttributes(user.id, { plan: "pro" })),
-    );
-    expect(planned.attributes["plan"]).toBe("pro");
-    expect(db["user"]?.[0]?.["plan"]).toBe("pro");
-
-    const undeclared = await runExit(
-      auth,
-      Effect.flatMap(users, (s) => s.updateUserAttributes(user.id, { favourite: "blue" })),
-    );
-    expect(failure(undeclared)).toBeInstanceOf(Auth.Errors.AuthError);
-  });
-
-  it("refuses server-only and standing attributes, as the core does", async () => {
-    const { auth } = makeAuth();
-    const { user } = await signUp(auth);
-    const refused = await Promise.all(
-      Arr.map(["role", "banned", "banExpires"], (key) =>
+  it.effect("reads a user with BetterAuth's columns as attributes, email kept off it", () =>
+    Effect.gen(function* () {
+      const { auth } = makeAuth();
+      const { user } = yield* Effect.promise(() => signUp(auth));
+      const read = yield* Effect.promise(() =>
+        run(
+          auth,
+          Effect.flatMap(users, (s) => s.getUser(user.id)),
+        ),
+      );
+      expect(read).toMatchObject({ id: user.id, name: "Ada" });
+      expect(read.attributes["role"]).toBe("user");
+      expect(read.attributes).not.toHaveProperty("email");
+      const missing = yield* Effect.promise(() =>
         runExit(
           auth,
-          Effect.flatMap(users, (s) => s.updateUserAttributes(user.id, { [key]: "admin" })),
+          Effect.flatMap(users, (s) => s.getUser("nobody")),
         ),
-      ),
-    );
-    Arr.forEach(refused, (exit) =>
-      expect(failure(exit)).toBeInstanceOf(Auth.Errors.InvalidInputError),
-    );
-  });
+      );
+      expect(failure(missing)).toBeInstanceOf(Auth.Errors.UserNotFoundError);
+    }),
+  );
 
-  it("refuses the columns BetterAuth's routes refuse a client: input: false and plugin authority", async () => {
-    const { auth, db } = makeAuth({
-      plugins: [admin(), twoFactor()],
-      user: { additionalFields: { credits: { type: "number", required: false, input: false } } },
-    });
-    db["twoFactor"] = [];
-    const { user } = await signUp(auth);
-    const refused = await Promise.all(
-      Arr.map(
-        [{ twoFactorEnabled: false }, { credits: 1_000_000 }, { banReason: "x" }],
-        (attributes) =>
+  it.effect("updates the name and image, and declared columns only", () =>
+    Effect.gen(function* () {
+      const { auth, db } = makeAuth();
+      const { user } = yield* Effect.promise(() => signUp(auth));
+      const renamed = yield* Effect.promise(() =>
+        run(
+          auth,
+          Effect.flatMap(users, (s) =>
+            s.updateUser(user.id, { name: "Grace", image: "https://x.test/g.png" }),
+          ),
+        ),
+      );
+      expect(renamed).toMatchObject({ name: "Grace", image: "https://x.test/g.png" });
+      const planned = yield* Effect.promise(() =>
+        run(
+          auth,
+          Effect.flatMap(users, (s) => s.updateUserAttributes(user.id, { plan: "pro" })),
+        ),
+      );
+      expect(planned.attributes["plan"]).toBe("pro");
+      expect(db["user"]?.[0]?.["plan"]).toBe("pro");
+
+      const undeclared = yield* Effect.promise(() =>
+        runExit(
+          auth,
+          Effect.flatMap(users, (s) => s.updateUserAttributes(user.id, { favourite: "blue" })),
+        ),
+      );
+      expect(failure(undeclared)).toBeInstanceOf(Auth.Errors.AuthError);
+    }),
+  );
+
+  it.effect("refuses server-only and standing attributes, as the core does", () =>
+    Effect.gen(function* () {
+      const { auth } = makeAuth();
+      const { user } = yield* Effect.promise(() => signUp(auth));
+      const refused = yield* Effect.promise(() =>
+        Promise.all(
+          Arr.map(["role", "banned", "banExpires"], (key) =>
+            runExit(
+              auth,
+              Effect.flatMap(users, (s) => s.updateUserAttributes(user.id, { [key]: "admin" })),
+            ),
+          ),
+        ),
+      );
+      Arr.forEach(refused, (exit) =>
+        expect(failure(exit)).toBeInstanceOf(Auth.Errors.InvalidInputError),
+      );
+    }),
+  );
+
+  it.effect(
+    "refuses the columns BetterAuth's routes refuse a client: input: false and plugin authority",
+    () =>
+      Effect.gen(function* () {
+        const { auth, db } = makeAuth({
+          plugins: [admin(), twoFactor()],
+          user: {
+            additionalFields: { credits: { type: "number", required: false, input: false } },
+          },
+        });
+        db["twoFactor"] = [];
+        const { user } = yield* Effect.promise(() => signUp(auth));
+        const refused = yield* Effect.promise(() =>
+          Promise.all(
+            Arr.map(
+              [{ twoFactorEnabled: false }, { credits: 1_000_000 }, { banReason: "x" }],
+              (attributes) =>
+                runExit(
+                  auth,
+                  Effect.flatMap(users, (s) => s.updateUserAttributes(user.id, attributes)),
+                ),
+            ),
+          ),
+        );
+        Arr.forEach(refused, (exit) =>
+          expect(failure(exit)).toBeInstanceOf(Auth.Errors.InvalidInputError),
+        );
+      }),
+  );
+
+  it.effect("keeps a Date column unwritten when an unrelated attribute changes", () =>
+    Effect.gen(function* () {
+      const { auth, db } = makeAuth();
+      const { user } = yield* Effect.promise(() => signUp(auth));
+      const row = rowOf(db, "user");
+      const expires = fromNow(60_000);
+      row["banExpires"] = expires;
+      yield* Effect.promise(() =>
+        run(
+          auth,
+          Effect.flatMap(users, (s) => s.updateUserAttributes(user.id, { plan: "pro" })),
+        ),
+      );
+      expect(row["banExpires"]).toEqual(expires);
+    }),
+  );
+
+  it.effect(
+    "writes a whole user through UserServiceStore.update: changed columns only, undeclared refused",
+    () =>
+      Effect.gen(function* () {
+        const { auth, db } = makeAuth();
+        const { user } = yield* Effect.promise(() => signUp(auth));
+        const stores = Effect.service(Auth.User.UserServiceStore);
+        const updatedAt = DateTime.makeUnsafe("2026-12-01T00:00:00.000Z");
+        const current = yield* Effect.promise(() =>
+          run(
+            auth,
+            Effect.flatMap(users, (s) => s.getUser(user.id)),
+          ),
+        );
+        const unchanged = yield* Effect.promise(() =>
+          run(
+            auth,
+            Effect.flatMap(stores, (s) => s.update({ ...current, updatedAt })),
+          ),
+        );
+        expect(unchanged).toEqual(current);
+        const renamed = yield* Effect.promise(() =>
+          run(
+            auth,
+            Effect.flatMap(stores, (s) =>
+              s.update({
+                ...current,
+                name: "Grace",
+                updatedAt,
+                attributes: { ...current.attributes, plan: "pro" },
+              }),
+            ),
+          ),
+        );
+        expect(renamed).toMatchObject({ name: "Grace", updatedAt, attributes: { plan: "pro" } });
+        expect(rowOf(db, "user")["updatedAt"]).toEqual(DateTime.toDateUtc(updatedAt));
+        const undeclared = yield* Effect.promise(() =>
           runExit(
             auth,
-            Effect.flatMap(users, (s) => s.updateUserAttributes(user.id, attributes)),
+            Effect.flatMap(stores, (s) =>
+              s.update({
+                ...current,
+                updatedAt,
+                attributes: { ...current.attributes, favourite: "blue" },
+              }),
+            ),
           ),
-      ),
-    );
-    Arr.forEach(refused, (exit) =>
-      expect(failure(exit)).toBeInstanceOf(Auth.Errors.InvalidInputError),
-    );
-  });
+        );
+        expect(failure(undeclared)).toBeInstanceOf(Auth.Errors.AuthError);
+        const missing = yield* Effect.promise(() =>
+          runExit(
+            auth,
+            Effect.flatMap(stores, (s) => s.update({ ...current, id: "nobody", updatedAt })),
+          ),
+        );
+        expect(failure(missing)).toBeInstanceOf(Auth.Errors.AuthError);
+      }),
+  );
 
-  it("keeps a Date column unwritten when an unrelated attribute changes", async () => {
-    const { auth, db } = makeAuth();
-    const { user } = await signUp(auth);
-    const row = rowOf(db, "user");
-    const expires = fromNow(60_000);
-    row["banExpires"] = expires;
-    await run(
-      auth,
-      Effect.flatMap(users, (s) => s.updateUserAttributes(user.id, { plan: "pro" })),
-    );
-    expect(row["banExpires"]).toEqual(expires);
-  });
-
-  it("writes a whole user through UserServiceStore.update: changed columns only, undeclared refused", async () => {
-    const { auth, db } = makeAuth();
-    const { user } = await signUp(auth);
-    const stores = Effect.service(Auth.User.UserServiceStore);
-    const updatedAt = DateTime.makeUnsafe("2026-12-01T00:00:00.000Z");
-    const current = await run(
-      auth,
-      Effect.flatMap(users, (s) => s.getUser(user.id)),
-    );
-    const unchanged = await run(
-      auth,
-      Effect.flatMap(stores, (s) => s.update({ ...current, updatedAt })),
-    );
-    expect(unchanged).toEqual(current);
-    const renamed = await run(
-      auth,
-      Effect.flatMap(stores, (s) =>
-        s.update({
-          ...current,
-          name: "Grace",
-          updatedAt,
-          attributes: { ...current.attributes, plan: "pro" },
-        }),
-      ),
-    );
-    expect(renamed).toMatchObject({ name: "Grace", updatedAt, attributes: { plan: "pro" } });
-    expect(rowOf(db, "user")["updatedAt"]).toEqual(DateTime.toDateUtc(updatedAt));
-    const undeclared = await runExit(
-      auth,
-      Effect.flatMap(stores, (s) =>
-        s.update({
-          ...current,
-          updatedAt,
-          attributes: { ...current.attributes, favourite: "blue" },
-        }),
-      ),
-    );
-    expect(failure(undeclared)).toBeInstanceOf(Auth.Errors.AuthError);
-    const missing = await runExit(
-      auth,
-      Effect.flatMap(stores, (s) => s.update({ ...current, id: "nobody", updatedAt })),
-    );
-    expect(failure(missing)).toBeInstanceOf(Auth.Errors.AuthError);
-  });
-
-  it("deletes the user, its sessions and its accounts", async () => {
-    const { auth, db } = makeAuth();
-    const a = await signUp(auth);
-    const b = await signUp(auth);
-    await run(
-      auth,
-      Effect.flatMap(users, (s) => s.deleteUser(a.user.id)),
-    );
-    expect(db["user"]?.map((u) => u["id"])).toEqual([b.user.id]);
-    expect(db["session"]?.map((s) => s["userId"])).toEqual([b.user.id]);
-    expect(db["account"]?.map((s) => s["userId"])).toEqual([b.user.id]);
-  });
+  it.effect("deletes the user, its sessions and its accounts", () =>
+    Effect.gen(function* () {
+      const { auth, db } = makeAuth();
+      const a = yield* Effect.promise(() => signUp(auth));
+      const b = yield* Effect.promise(() => signUp(auth));
+      yield* Effect.promise(() =>
+        run(
+          auth,
+          Effect.flatMap(users, (s) => s.deleteUser(a.user.id)),
+        ),
+      );
+      expect(db["user"]?.map((u) => u["id"])).toEqual([b.user.id]);
+      expect(db["session"]?.map((s) => s["userId"])).toEqual([b.user.id]);
+      expect(db["account"]?.map((s) => s["userId"])).toEqual([b.user.id]);
+    }),
+  );
 });
 
 describe("IdentifierStore over BetterAuth", () => {
   const identifiers = Effect.service(Auth.Identifier.IdentifierStore);
 
-  it("derives the email and username identifiers with deterministic ids", async () => {
-    const { auth } = makeAuth();
-    const { user, email } = await signUp(auth);
-    const context = await auth.$context;
-    await context.internalAdapter.updateUser(user.id, { username: "ada" });
-    const listed = await run(
-      auth,
-      Effect.flatMap(identifiers, (s) => s.listByUser(user.id)),
-    );
-    expect(listed.map((i) => [i.id, i.type, i.value, i.verified])).toEqual([
-      [identifierId(user.id, "email"), "email", email, false],
-      [identifierId(user.id, "username"), "username", "ada", true],
-    ]);
-    const byEmail = await run(
-      auth,
-      Effect.flatMap(identifiers, (s) => Auth.Identifier.lookupIdentifier(s, "email", email)),
-    );
-    expect(Option.getOrUndefined(byEmail)?.userId).toBe(user.id);
-    const byUsername = await run(
-      auth,
-      Effect.flatMap(identifiers, (s) => Auth.Identifier.lookupIdentifier(s, "username", "ada")),
-    );
-    expect(Option.getOrUndefined(byUsername)?.userId).toBe(user.id);
-    const none = await run(
-      auth,
-      Effect.flatMap(identifiers, (s) => Auth.Identifier.lookupIdentifier(s, "phone", "+15550100")),
-    );
-    expect(Option.isNone(none)).toBe(true);
-  });
+  it.effect("derives the email and username identifiers with deterministic ids", () =>
+    Effect.gen(function* () {
+      const { auth } = makeAuth();
+      const { user, email } = yield* Effect.promise(() => signUp(auth));
+      const context = yield* Effect.promise(() => auth.$context);
+      yield* Effect.promise(() => context.internalAdapter.updateUser(user.id, { username: "ada" }));
+      const listed = yield* Effect.promise(() =>
+        run(
+          auth,
+          Effect.flatMap(identifiers, (s) => s.listByUser(user.id)),
+        ),
+      );
+      expect(listed.map((i) => [i.id, i.type, i.value, i.verified])).toEqual([
+        [identifierId(user.id, "email"), "email", email, false],
+        [identifierId(user.id, "username"), "username", "ada", true],
+      ]);
+      const byEmail = yield* Effect.promise(() =>
+        run(
+          auth,
+          Effect.flatMap(identifiers, (s) => Auth.Identifier.lookupIdentifier(s, "email", email)),
+        ),
+      );
+      expect(Option.getOrUndefined(byEmail)?.userId).toBe(user.id);
+      const byUsername = yield* Effect.promise(() =>
+        run(
+          auth,
+          Effect.flatMap(identifiers, (s) =>
+            Auth.Identifier.lookupIdentifier(s, "username", "ada"),
+          ),
+        ),
+      );
+      expect(Option.getOrUndefined(byUsername)?.userId).toBe(user.id);
+      const none = yield* Effect.promise(() =>
+        run(
+          auth,
+          Effect.flatMap(identifiers, (s) =>
+            Auth.Identifier.lookupIdentifier(s, "phone", "+15550100"),
+          ),
+        ),
+      );
+      expect(Option.isNone(none)).toBe(true);
+    }),
+  );
 
-  it("derives and finds the phoneNumber() plugin's number, and verifies it", async () => {
-    const { auth } = makeAuth({ plugins: [phoneNumber()] });
-    const { user } = await signUp(auth);
-    const context = await auth.$context;
-    await context.internalAdapter.updateUser(user.id, { phoneNumber: "+15550100" });
-    const found = await run(
-      auth,
-      Effect.flatMap(identifiers, (s) => Auth.Identifier.lookupIdentifier(s, "phone", "+15550100")),
-    );
-    expect(Option.getOrUndefined(found)).toMatchObject({
-      id: identifierId(user.id, "phone"),
-      verified: false,
-    });
-    const verified = await run(
-      auth,
-      Effect.flatMap(identifiers, (s) =>
-        s.setVerified(identifierId(user.id, "phone"), DateTime.nowUnsafe()),
-      ),
-    );
-    expect(Option.getOrUndefined(verified)?.verified).toBe(true);
-    // Without the username() plugin there is no column to look a username up by.
-    const none = await run(
-      auth,
-      Effect.flatMap(identifiers, (s) => Auth.Identifier.lookupIdentifier(s, "username", "ada")),
-    );
-    expect(Option.isNone(none)).toBe(true);
-  });
+  it.effect("derives and finds the phoneNumber() plugin's number, and verifies it", () =>
+    Effect.gen(function* () {
+      const { auth } = makeAuth({ plugins: [phoneNumber()] });
+      const { user } = yield* Effect.promise(() => signUp(auth));
+      const context = yield* Effect.promise(() => auth.$context);
+      yield* Effect.promise(() =>
+        context.internalAdapter.updateUser(user.id, { phoneNumber: "+15550100" }),
+      );
+      const found = yield* Effect.promise(() =>
+        run(
+          auth,
+          Effect.flatMap(identifiers, (s) =>
+            Auth.Identifier.lookupIdentifier(s, "phone", "+15550100"),
+          ),
+        ),
+      );
+      expect(Option.getOrUndefined(found)).toMatchObject({
+        id: identifierId(user.id, "phone"),
+        verified: false,
+      });
+      const verified = yield* Effect.promise(() =>
+        run(
+          auth,
+          Effect.flatMap(identifiers, (s) =>
+            s.setVerified(identifierId(user.id, "phone"), DateTime.nowUnsafe()),
+          ),
+        ),
+      );
+      expect(Option.getOrUndefined(verified)?.verified).toBe(true);
+      // Without the username() plugin there is no column to look a username up by.
+      const none = yield* Effect.promise(() =>
+        run(
+          auth,
+          Effect.flatMap(identifiers, (s) =>
+            Auth.Identifier.lookupIdentifier(s, "username", "ada"),
+          ),
+        ),
+      );
+      expect(Option.isNone(none)).toBe(true);
+    }),
+  );
 
-  it("marks the email verified", async () => {
-    const { auth, db } = makeAuth();
-    const { user } = await signUp(auth);
-    const verified = await run(
-      auth,
-      Effect.flatMap(identifiers, (s) =>
-        s.setVerified(identifierId(user.id, "email"), DateTime.nowUnsafe()),
-      ),
-    );
-    expect(Option.getOrUndefined(verified)?.verified).toBe(true);
-    expect(db["user"]?.[0]?.["emailVerified"]).toBe(true);
-    const unknown = await run(
-      auth,
-      Effect.flatMap(identifiers, (s) => s.setVerified("not-derived", DateTime.nowUnsafe())),
-    );
-    expect(Option.isNone(unknown)).toBe(true);
-  });
+  it.effect("marks the email verified", () =>
+    Effect.gen(function* () {
+      const { auth, db } = makeAuth();
+      const { user } = yield* Effect.promise(() => signUp(auth));
+      const verified = yield* Effect.promise(() =>
+        run(
+          auth,
+          Effect.flatMap(identifiers, (s) =>
+            s.setVerified(identifierId(user.id, "email"), DateTime.nowUnsafe()),
+          ),
+        ),
+      );
+      expect(Option.getOrUndefined(verified)?.verified).toBe(true);
+      expect(db["user"]?.[0]?.["emailVerified"]).toBe(true);
+      const unknown = yield* Effect.promise(() =>
+        run(
+          auth,
+          Effect.flatMap(identifiers, (s) => s.setVerified("not-derived", DateTime.nowUnsafe())),
+        ),
+      );
+      expect(Option.isNone(unknown)).toBe(true);
+    }),
+  );
 
-  it("refuses every write that would skip BetterAuth's verification", async () => {
-    const { auth, db } = makeAuth();
-    const { user, email } = await signUp(auth);
-    const [current] = await run(
-      auth,
-      Effect.flatMap(identifiers, (s) => s.listByUser(user.id)),
-    );
-    assert(current !== undefined, "the email identifier is derived");
-    const next = { ...current, id: "other", value: "attacker@example.test" };
-    const create = await runExit(
-      auth,
-      Effect.flatMap(identifiers, (s) => s.create(next)),
-    );
-    expect(failure(create)).toBeInstanceOf(Auth.Identifier.IdentifierRefusedError);
-    const writes: ReadonlyArray<
-      (
-        s: typeof Auth.Identifier.IdentifierStore.Service,
-      ) => Effect.Effect<unknown, Auth.Errors.AuthError>
-    > = [
-      (s) => s.replace(current, next),
-      (s) => s.delete(current.id),
-      (s) => s.deleteByUser(user.id),
-    ];
-    const refused = await Promise.all(
-      Arr.map(writes, (write) => runExit(auth, Effect.flatMap(identifiers, write))),
-    );
-    Arr.forEach(refused, (exit) => expect(failure(exit)).toBeInstanceOf(Auth.Errors.AuthError));
-    expect(db["user"]?.[0]?.["email"]).toBe(email);
-  });
+  it.effect("refuses every write that would skip BetterAuth's verification", () =>
+    Effect.gen(function* () {
+      const { auth, db } = makeAuth();
+      const { user, email } = yield* Effect.promise(() => signUp(auth));
+      const [current] = yield* Effect.promise(() =>
+        run(
+          auth,
+          Effect.flatMap(identifiers, (s) => s.listByUser(user.id)),
+        ),
+      );
+      assert(current !== undefined, "the email identifier is derived");
+      const next = { ...current, id: "other", value: "attacker@example.test" };
+      const create = yield* Effect.promise(() =>
+        runExit(
+          auth,
+          Effect.flatMap(identifiers, (s) => s.create(next)),
+        ),
+      );
+      expect(failure(create)).toBeInstanceOf(Auth.Identifier.IdentifierRefusedError);
+      const writes: ReadonlyArray<
+        (
+          s: typeof Auth.Identifier.IdentifierStore.Service,
+        ) => Effect.Effect<unknown, Auth.Errors.AuthError>
+      > = [
+        (s) => s.replace(current, next),
+        (s) => s.delete(current.id),
+        (s) => s.deleteByUser(user.id),
+      ];
+      const refused = yield* Effect.promise(() =>
+        Promise.all(Arr.map(writes, (write) => runExit(auth, Effect.flatMap(identifiers, write)))),
+      );
+      Arr.forEach(refused, (exit) => expect(failure(exit)).toBeInstanceOf(Auth.Errors.AuthError));
+      expect(db["user"]?.[0]?.["email"]).toBe(email);
+    }),
+  );
 });
 
 const user = (role: Auth.Types.Json): Auth.Types.User => ({

@@ -15,7 +15,8 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as P from "effect/Predicate";
-import { assert, describe, expect, it } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import { databaseLayer } from "./Database.ts";
 import { binaryVarchar } from "./MySqlSchema.ts";
 import { defineUsers, layer } from "./SingleTableIdentifierStore.ts";
@@ -63,42 +64,44 @@ const makeProxy = () => {
 };
 
 describe("single-table MySQL / core sign-up on a NOT NULL email", () => {
-  it("inserts the row with the address, then reads it back on users.email and writes nothing more", async () => {
-    const proxy = makeProxy();
-    const writer = makeAppWriter(async (row: UserRowInsert) => {
-      const { email } = row;
-      assert(P.isString(email), "sign-up hands the writer the address");
-      await proxy.db.insert(strictUsers).values({ ...row, userId: row.id, email });
-    }, "writes");
+  it.effect(
+    "inserts the row with the address, then reads it back on users.email and writes nothing more",
+    () =>
+      Effect.gen(function* () {
+        const proxy = makeProxy();
+        const writer = makeAppWriter(async (row: UserRowInsert) => {
+          const { email } = row;
+          assert(P.isString(email), "sign-up hands the writer the address");
+          await proxy.db.insert(strictUsers).values({ ...row, userId: row.id, email });
+        }, "writes");
 
-    const result = await Effect.runPromise(
-      writer
-        .withService((service) =>
-          service.signUp({ email: "ada@example.com", password: "correct horse battery staple" }),
-        )
-        .pipe(Effect.provide(layer(strictMapping).pipe(Layer.provide(databaseLayer(proxy.db))))),
-    );
+        const result = yield* writer
+          .withService((service) =>
+            service.signUp({ email: "ada@example.com", password: "correct horse battery staple" }),
+          )
+          .pipe(Effect.provide(layer(strictMapping).pipe(Layer.provide(databaseLayer(proxy.db)))));
 
-    const select =
-      "select `id`, `email`, `email_verified`, `created_at` from `app_users_strict` where `app_users_strict`.`email` = ? limit ?";
-    expect(proxy.statements.map((statement) => statement.sql)).toEqual([
-      // Core's check that the address is free.
-      select,
-      // The application's writer, with the address core passed it.
-      "insert into `app_users_strict` (`id`, `email`, `email_verified`, `created_at`) values (?, ?, ?, ?)",
-      // The claim finds the address on the row, and the re-read confirms it is
-      // this user's: no UPDATE follows.
-      select,
-      select,
-    ]);
-    expect(proxy.statements[1]?.params.slice(0, 3)).toEqual([
-      result.user.id,
-      "ada@example.com",
-      false,
-    ]);
-    expect(writer.createdWith).toEqual([
-      { type: "email", value: "ada@example.com", verified: false },
-    ]);
-    expect(result.identifier).toEqual({ type: "email", value: "ada@example.com" });
-  });
+        const select =
+          "select `id`, `email`, `email_verified`, `created_at` from `app_users_strict` where `app_users_strict`.`email` = ? limit ?";
+        expect(proxy.statements.map((statement) => statement.sql)).toEqual([
+          // Core's check that the address is free.
+          select,
+          // The application's writer, with the address core passed it.
+          "insert into `app_users_strict` (`id`, `email`, `email_verified`, `created_at`) values (?, ?, ?, ?)",
+          // The claim finds the address on the row, and the re-read confirms it is
+          // this user's: no UPDATE follows.
+          select,
+          select,
+        ]);
+        expect(proxy.statements[1]?.params.slice(0, 3)).toEqual([
+          result.user.id,
+          "ada@example.com",
+          false,
+        ]);
+        expect(writer.createdWith).toEqual([
+          { type: "email", value: "ada@example.com", verified: false },
+        ]);
+        expect(result.identifier).toEqual({ type: "email", value: "ada@example.com" });
+      }),
+  );
 });

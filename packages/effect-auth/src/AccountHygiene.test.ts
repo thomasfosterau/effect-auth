@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -6,7 +7,7 @@ import * as Layer from "effect/Layer";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 import { AccountActivityStore } from "./AccountActivityStore.ts";
 import { AccountHygieneService, IDLE_BAN_REASON } from "./AccountHygiene.ts";
 import { AdminService, AdminUserStore } from "./Admin.ts";
@@ -81,7 +82,7 @@ const run = <A, E>(
     E,
     SessionService | SessionStore | AccountActivityStore | UserServiceStore | ApiKeyStore
   >,
-) => Effect.runPromise(program.pipe(Effect.provide(stack(users))));
+) => program.pipe(Effect.provide(stack(users)));
 
 const signedInWith = (methods: ReadonlyArray<"password" | "passkey" | "totp">) =>
   stampAuthentication({}, methods);
@@ -89,72 +90,80 @@ const signedInWith = (methods: ReadonlyArray<"password" | "passkey" | "totp">) =
 describe("phishing-resistant-only accounts", () => {
   const strict = fixtureUser({ attributes: { [PHISHING_RESISTANT_ONLY_ATTRIBUTE]: true } });
 
-  it("get a session only from a passkey", async () => {
-    const outcome = await run(
-      [strict],
-      Effect.gen(function* () {
-        const sessions = yield* SessionService;
-        const password = yield* Effect.flip(
-          sessions.createSession(strict.id, signedInWith(["password"])),
-        );
-        const totp = yield* Effect.flip(sessions.createSession(strict.id, signedInWith(["totp"])));
-        const unstamped = yield* Effect.flip(sessions.createSession(strict.id));
-        const passkey = yield* sessions.createSession(strict.id, signedInWith(["passkey"]));
-        return { password, totp, unstamped, passkey };
-      }),
-    );
-    expect(outcome.password._tag).toBe("PhishingResistantRequiredError");
-    expect(outcome.totp._tag).toBe("PhishingResistantRequiredError");
-    expect(outcome.unstamped._tag).toBe("PhishingResistantRequiredError");
-    expect(outcome.passkey.session.userId).toBe(strict.id);
-  });
+  it.effect("get a session only from a passkey", () =>
+    Effect.gen(function* () {
+      const outcome = yield* run(
+        [strict],
+        Effect.gen(function* () {
+          const sessions = yield* SessionService;
+          const password = yield* Effect.flip(
+            sessions.createSession(strict.id, signedInWith(["password"])),
+          );
+          const totp = yield* Effect.flip(
+            sessions.createSession(strict.id, signedInWith(["totp"])),
+          );
+          const unstamped = yield* Effect.flip(sessions.createSession(strict.id));
+          const passkey = yield* sessions.createSession(strict.id, signedInWith(["passkey"]));
+          return { password, totp, unstamped, passkey };
+        }),
+      );
+      expect(outcome.password._tag).toBe("PhishingResistantRequiredError");
+      expect(outcome.totp._tag).toBe("PhishingResistantRequiredError");
+      expect(outcome.unstamped._tag).toBe("PhishingResistantRequiredError");
+      expect(outcome.passkey.session.userId).toBe(strict.id);
+    }),
+  );
 
-  it("leave machine and impersonation sessions to their own checks", async () => {
-    await run(
-      [strict],
-      Effect.gen(function* () {
-        const sessions = yield* SessionService;
-        yield* sessions.createSession(strict.id, { credentialClass: "machine" });
-        yield* sessions.createSession(strict.id, { impersonatedBy: "admin-1" });
-        expect(yield* sessions.listSessions(strict.id)).toHaveLength(2);
-      }),
-    );
-  });
+  it.effect("leave machine and impersonation sessions to their own checks", () =>
+    Effect.gen(function* () {
+      yield* run(
+        [strict],
+        Effect.gen(function* () {
+          const sessions = yield* SessionService;
+          yield* sessions.createSession(strict.id, { credentialClass: "machine" });
+          yield* sessions.createSession(strict.id, { impersonatedBy: "admin-1" });
+          expect(yield* sessions.listSessions(strict.id)).toHaveLength(2);
+        }),
+      );
+    }),
+  );
 
-  it("does nothing to an account without the mark", async () => {
-    const plain = fixtureUser();
-    await run(
-      [plain],
-      Effect.gen(function* () {
-        const issued = yield* (yield* SessionService).createSession(
-          plain.id,
-          signedInWith(["password"]),
-        );
-        expect(issued.session.userId).toBe(plain.id);
-      }),
-    );
-  });
+  it.effect("does nothing to an account without the mark", () =>
+    Effect.gen(function* () {
+      const plain = fixtureUser();
+      yield* run(
+        [plain],
+        Effect.gen(function* () {
+          const issued = yield* (yield* SessionService).createSession(
+            plain.id,
+            signedInWith(["password"]),
+          );
+          expect(issued.session.userId).toBe(plain.id);
+        }),
+      );
+    }),
+  );
 
-  it("refuses a password step-up before the password is checked", async () => {
-    const reauth = ReauthenticationService.layer;
-    const failure = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("refuses a password step-up before the password is checked", () =>
+    Effect.gen(function* () {
+      const reauth = ReauthenticationService.layer;
+      const failure = yield* Effect.gen(function* () {
         const sessions = yield* SessionService;
         const { session } = yield* sessions.createSession(strict.id, signedInWith(["passkey"]));
         const service = yield* ReauthenticationService;
         return yield* Effect.flip(
           service.reauthenticate(session, { method: "password", password: "anything" }),
         );
-      }).pipe(Effect.provide(reauth.pipe(Layer.provideMerge(stack([strict]))))),
-    );
-    expect(failure._tag).toBe("PhishingResistantRequiredError");
-  });
+      }).pipe(Effect.provide(reauth.pipe(Layer.provideMerge(stack([strict])))));
+      expect(failure._tag).toBe("PhishingResistantRequiredError");
+    }),
+  );
 
-  it("is set by an administrator, which revokes the user's sessions", async () => {
-    const admin = fixtureUser({ role: "admin" });
-    const user = fixtureUser();
-    await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("is set by an administrator, which revokes the user's sessions", () =>
+    Effect.gen(function* () {
+      const admin = fixtureUser({ role: "admin" });
+      const user = fixtureUser();
+      yield* Effect.gen(function* () {
         const sessions = yield* SessionService;
         yield* sessions.createSession(user.id, signedInWith(["password"]));
         const service = yield* AdminService;
@@ -163,19 +172,19 @@ describe("phishing-resistant-only accounts", () => {
         expect(yield* sessions.listSessions(user.id)).toEqual([]);
         const cleared = yield* service.setPhishingResistantOnly(admin, user.id, false);
         expect(cleared.attributes[PHISHING_RESISTANT_ONLY_ATTRIBUTE]).toBeUndefined();
-      }).pipe(Effect.provide(stack([admin, user]).pipe(withAdmin({})))),
-    );
-  });
+      }).pipe(Effect.provide(stack([admin, user]).pipe(withAdmin({}))));
+    }),
+  );
 });
 
 describe("administrator revalidation", () => {
   const config = { privilegedRevalidationPeriod: 365 * DAY };
 
-  it("stamps a new administrator and refuses them once the date passes", async () => {
-    const root = fixtureUser({ role: "admin" });
-    const user = fixtureUser();
-    await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("stamps a new administrator and refuses them once the date passes", () =>
+    Effect.gen(function* () {
+      const root = fixtureUser({ role: "admin" });
+      const user = fixtureUser();
+      yield* Effect.gen(function* () {
         const service = yield* AdminService;
         const promoted = yield* service.setRole(root, user.id, "admin");
         const deadline = promoted.attributes[ROLE_REVALIDATE_BY_ATTRIBUTE];
@@ -195,39 +204,39 @@ describe("administrator revalidation", () => {
 
         const demoted = yield* service.setRole(root, user.id, "user");
         expect(demoted.attributes[ROLE_REVALIDATE_BY_ATTRIBUTE]).toBeUndefined();
-      }).pipe(Effect.provide(stack([root, user]).pipe(withAdmin(config)))),
-    );
-  });
+      }).pipe(Effect.provide(stack([root, user]).pipe(withAdmin(config))));
+    }),
+  );
 
-  it("refuses to revalidate a non-administrator or without a period", async () => {
-    const root = fixtureUser({ role: "admin" });
-    const other = fixtureUser({ role: "admin" });
-    const user = fixtureUser();
-    await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("refuses to revalidate a non-administrator or without a period", () =>
+    Effect.gen(function* () {
+      const root = fixtureUser({ role: "admin" });
+      const other = fixtureUser({ role: "admin" });
+      const user = fixtureUser();
+      yield* Effect.gen(function* () {
         const service = yield* AdminService;
         expect((yield* Effect.flip(service.revalidateRole(root, user.id)))._tag).toBe("AdminError");
-      }).pipe(Effect.provide(stack([root, user]).pipe(withAdmin(config)))),
-    );
-    await Effect.runPromise(
-      Effect.gen(function* () {
+      }).pipe(Effect.provide(stack([root, user]).pipe(withAdmin(config))));
+      yield* Effect.gen(function* () {
         const service = yield* AdminService;
         expect((yield* Effect.flip(service.revalidateRole(root, other.id)))._tag).toBe(
           "AdminError",
         );
-      }).pipe(Effect.provide(stack([root, other]).pipe(withAdmin({})))),
-    );
-  });
+      }).pipe(Effect.provide(stack([root, other]).pipe(withAdmin({}))));
+    }),
+  );
 
-  it("fails the layer on a period that is not finite and positive", async () => {
-    const exit = await Effect.runPromiseExit(
-      Effect.provide(
-        Effect.asVoid(AdminService),
-        stack([]).pipe(withAdmin({ privilegedRevalidationPeriod: Number.NaN })),
-      ),
-    );
-    expect(Exit.hasDies(exit)).toBe(true);
-  });
+  it.effect("fails the layer on a period that is not finite and positive", () =>
+    Effect.gen(function* () {
+      const exit = yield* Effect.exit(
+        Effect.provide(
+          Effect.asVoid(AdminService),
+          stack([]).pipe(withAdmin({ privilegedRevalidationPeriod: Number.NaN })),
+        ),
+      );
+      expect(Exit.hasDies(exit)).toBe(true);
+    }),
+  );
 });
 
 describe("AccountHygieneService.sweep", () => {
@@ -247,125 +256,135 @@ describe("AccountHygieneService.sweep", () => {
       | ApiKeyStore
     >,
   ) =>
-    Effect.runPromise(
-      program.pipe(
-        Effect.provide(
-          AccountHygieneService.layer({ idlePeriod, ...config }).pipe(
-            Layer.provideMerge(stack(users)),
-          ),
+    program.pipe(
+      Effect.provide(
+        AccountHygieneService.layer({ idlePeriod, ...config }).pipe(
+          Layer.provideMerge(stack(users)),
         ),
       ),
     );
 
-  it("disables an account idle past the period and revokes what it holds", async () => {
-    const idle = fixtureUser();
-    const active = fixtureUser();
-    await sweeping(
-      [idle, active],
-      {},
-      Effect.gen(function* () {
-        const sessions = yield* SessionService;
-        yield* sessions.createSession(idle.id, signedInWith(["password"]));
-        yield* (yield* ApiKeyStore).create({
-          id: "key-1",
-          start: "abcdef",
-          userId: idle.id,
-          keyHash: "digest",
-          enabled: true,
-          metadata: {},
-          createdAt: DateTime.makeUnsafe(0),
-          updatedAt: DateTime.makeUnsafe(0),
-        });
-        yield* TestClock.adjust(40 * DAY);
-        yield* sessions.createSession(active.id, signedInWith(["password"]));
-        yield* TestClock.adjust(10 * DAY);
+  it.effect("disables an account idle past the period and revokes what it holds", () =>
+    Effect.gen(function* () {
+      const idle = fixtureUser();
+      const active = fixtureUser();
+      yield* sweeping(
+        [idle, active],
+        {},
+        Effect.gen(function* () {
+          const sessions = yield* SessionService;
+          yield* sessions.createSession(idle.id, signedInWith(["password"]));
+          yield* (yield* ApiKeyStore).create({
+            id: "key-1",
+            start: "abcdef",
+            userId: idle.id,
+            keyHash: "digest",
+            enabled: true,
+            metadata: {},
+            createdAt: DateTime.makeUnsafe(0),
+            updatedAt: DateTime.makeUnsafe(0),
+          });
+          yield* TestClock.adjust(40 * DAY);
+          yield* sessions.createSession(active.id, signedInWith(["password"]));
+          yield* TestClock.adjust(10 * DAY);
 
-        const result = yield* (yield* AccountHygieneService).sweep;
-        expect(result).toEqual({ idle: [idle.id], disabled: true });
+          const result = yield* (yield* AccountHygieneService).sweep;
+          expect(result).toEqual({ idle: [idle.id], disabled: true });
 
-        const users = yield* UserServiceStore;
-        const banned = yield* users.get(idle.id);
-        expect(attributeOf(banned, "banned")).toEqual(Option.some(true));
-        expect(attributeOf(banned, "banReason")).toEqual(Option.some(IDLE_BAN_REASON));
-        expect(attributeOf(yield* users.get(active.id), "banned")).toEqual(Option.some(undefined));
-        expect(yield* (yield* SessionStore).listByUserId(idle.id)).toEqual([]);
-        expect(yield* (yield* ApiKeyStore).listByUserId(idle.id)).toEqual([]);
+          const users = yield* UserServiceStore;
+          const banned = yield* users.get(idle.id);
+          expect(attributeOf(banned, "banned")).toEqual(Option.some(true));
+          expect(attributeOf(banned, "banReason")).toEqual(Option.some(IDLE_BAN_REASON));
+          expect(attributeOf(yield* users.get(active.id), "banned")).toEqual(
+            Option.some(undefined),
+          );
+          expect(yield* (yield* SessionStore).listByUserId(idle.id)).toEqual([]);
+          expect(yield* (yield* ApiKeyStore).listByUserId(idle.id)).toEqual([]);
 
-        // A banned account is not counted again.
-        expect((yield* (yield* AccountHygieneService).sweep).idle).toEqual([]);
-      }),
-    );
-  });
+          // A banned account is not counted again.
+          expect((yield* (yield* AccountHygieneService).sweep).idle).toEqual([]);
+        }),
+      );
+    }),
+  );
 
-  it("reads an account that never signed in by its creation", async () => {
-    const fresh = fixtureUser();
-    await sweeping(
-      [fresh],
-      {},
-      Effect.gen(function* () {
-        const hygiene = yield* AccountHygieneService;
-        yield* TestClock.adjust(DateTime.toEpochMillis(fixtureEpoch) + 44 * DAY);
-        expect((yield* hygiene.sweep).idle).toEqual([]);
-        yield* TestClock.adjust(2 * DAY);
-        expect((yield* hygiene.sweep).idle).toEqual([fresh.id]);
-      }),
-    );
-  });
+  it.effect("reads an account that never signed in by its creation", () =>
+    Effect.gen(function* () {
+      const fresh = fixtureUser();
+      yield* sweeping(
+        [fresh],
+        {},
+        Effect.gen(function* () {
+          const hygiene = yield* AccountHygieneService;
+          yield* TestClock.adjust(DateTime.toEpochMillis(fixtureEpoch) + 44 * DAY);
+          expect((yield* hygiene.sweep).idle).toEqual([]);
+          yield* TestClock.adjust(2 * DAY);
+          expect((yield* hygiene.sweep).idle).toEqual([fresh.id]);
+        }),
+      );
+    }),
+  );
 
-  it("pages through every account and skips the exempt", async () => {
-    const users = ["a", "b", "c", "d", "e"].map((id) => fixtureUser({ id }));
-    await sweeping(
-      users,
-      { batchSize: 2, action: "report", exempt: (user) => user.id === "c" },
-      Effect.gen(function* () {
-        yield* TestClock.adjust(DateTime.toEpochMillis(fixtureEpoch) + 46 * DAY);
-        const result = yield* (yield* AccountHygieneService).sweep;
-        expect(result).toEqual({ idle: ["a", "b", "d", "e"], disabled: false });
-        // `report` changes nothing.
-        const store = yield* UserServiceStore;
-        expect(attributeOf(yield* store.get("a"), "banned")).toEqual(Option.some(undefined));
-      }),
-    );
-  });
+  it.effect("pages through every account and skips the exempt", () =>
+    Effect.gen(function* () {
+      const users = ["a", "b", "c", "d", "e"].map((id) => fixtureUser({ id }));
+      yield* sweeping(
+        users,
+        { batchSize: 2, action: "report", exempt: (user) => user.id === "c" },
+        Effect.gen(function* () {
+          yield* TestClock.adjust(DateTime.toEpochMillis(fixtureEpoch) + 46 * DAY);
+          const result = yield* (yield* AccountHygieneService).sweep;
+          expect(result).toEqual({ idle: ["a", "b", "d", "e"], disabled: false });
+          // `report` changes nothing.
+          const store = yield* UserServiceStore;
+          expect(attributeOf(yield* store.get("a"), "banned")).toEqual(Option.some(undefined));
+        }),
+      );
+    }),
+  );
 
-  it("keeps the later sign-in when an earlier one is recorded late", async () => {
-    const user = fixtureUser();
-    await run(
-      [user],
-      Effect.gen(function* () {
-        const activity = yield* AccountActivityStore;
-        yield* activity.recordSignIn(user.id, at(2_000));
-        yield* activity.recordSignIn(user.id, at(1_000));
-        expect(
-          Option.map(yield* activity.lastSignIn(user.id), (date) => DateTime.toEpochMillis(date)),
-        ).toEqual(Option.some(2_000));
-      }),
-    );
-  });
+  it.effect("keeps the later sign-in when an earlier one is recorded late", () =>
+    Effect.gen(function* () {
+      const user = fixtureUser();
+      yield* run(
+        [user],
+        Effect.gen(function* () {
+          const activity = yield* AccountActivityStore;
+          yield* activity.recordSignIn(user.id, at(2_000));
+          yield* activity.recordSignIn(user.id, at(1_000));
+          expect(
+            Option.map(yield* activity.lastSignIn(user.id), (date) => DateTime.toEpochMillis(date)),
+          ).toEqual(Option.some(2_000));
+        }),
+      );
+    }),
+  );
 
-  it("records interactive sign-ins only", async () => {
-    const user = fixtureUser();
-    await run(
-      [user],
-      Effect.gen(function* () {
-        const sessions = yield* SessionService;
-        const activity = yield* AccountActivityStore;
-        yield* sessions.createSession(user.id, { credentialClass: "machine" });
-        yield* sessions.createSession(user.id, { impersonatedBy: "admin-1" });
-        expect(Option.isNone(yield* activity.lastSignIn(user.id))).toBe(true);
-        yield* TestClock.adjust(5_000);
-        yield* sessions.createSession(user.id, signedInWith(["password"]));
-        expect(
-          Option.map(yield* activity.lastSignIn(user.id), (date) => DateTime.toEpochMillis(date)),
-        ).toEqual(Option.some(5_000));
-      }),
-    );
-  });
+  it.effect("records interactive sign-ins only", () =>
+    Effect.gen(function* () {
+      const user = fixtureUser();
+      yield* run(
+        [user],
+        Effect.gen(function* () {
+          const sessions = yield* SessionService;
+          const activity = yield* AccountActivityStore;
+          yield* sessions.createSession(user.id, { credentialClass: "machine" });
+          yield* sessions.createSession(user.id, { impersonatedBy: "admin-1" });
+          expect(Option.isNone(yield* activity.lastSignIn(user.id))).toBe(true);
+          yield* TestClock.adjust(5_000);
+          yield* sessions.createSession(user.id, signedInWith(["password"]));
+          expect(
+            Option.map(yield* activity.lastSignIn(user.id), (date) => DateTime.toEpochMillis(date)),
+          ).toEqual(Option.some(5_000));
+        }),
+      );
+    }),
+  );
 
-  it("sweeps on its schedule while the scheduled layer lives", async () => {
-    const idle = fixtureUser();
-    const banned = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("sweeps on its schedule while the scheduled layer lives", () =>
+    Effect.gen(function* () {
+      const idle = fixtureUser();
+      const banned = yield* Effect.gen(function* () {
         yield* TestClock.adjust(DateTime.toEpochMillis(fixtureEpoch) + 46 * DAY);
         return yield* Effect.scoped(
           Effect.gen(function* () {
@@ -376,18 +395,20 @@ describe("AccountHygieneService.sweep", () => {
             return attributeOf(yield* (yield* UserServiceStore).get(idle.id), "banned");
           }),
         );
-      }).pipe(Effect.provide(stack([idle]))),
-    );
-    expect(banned).toEqual(Option.some(true));
-  });
+      }).pipe(Effect.provide(stack([idle])));
+      expect(banned).toEqual(Option.some(true));
+    }),
+  );
 
-  it("fails the layer on a period that is not finite and positive", async () => {
-    const exit = await Effect.runPromiseExit(
-      Effect.provide(
-        Effect.asVoid(AccountHygieneService),
-        AccountHygieneService.layer({ idlePeriod: 0 }).pipe(Layer.provide(stack([]))),
-      ),
-    );
-    expect(Exit.hasDies(exit)).toBe(true);
-  });
+  it.effect("fails the layer on a period that is not finite and positive", () =>
+    Effect.gen(function* () {
+      const exit = yield* Effect.exit(
+        Effect.provide(
+          Effect.asVoid(AccountHygieneService),
+          AccountHygieneService.layer({ idlePeriod: 0 }).pipe(Layer.provide(stack([]))),
+        ),
+      );
+      expect(Exit.hasDies(exit)).toBe(true);
+    }),
+  );
 });

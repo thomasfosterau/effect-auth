@@ -11,8 +11,9 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as Ref from "effect/Ref";
-import { TestClock } from "effect/testing";
-import { describe, expect, it } from "vite-plus/test";
+import * as TestClock from "effect/testing/TestClock";
+import { describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Authorizer from "./Authorizer.ts";
 import * as Condition from "./Condition.ts";
 import {
@@ -92,7 +93,7 @@ const as =
 
 const run = <A, E>(
   effect: Effect.Effect<A, E, DualAuthorizationService | DualAuthorizationStore>,
-): Promise<A> => Effect.runPromise(Effect.provide(effect, services()));
+) => Effect.provide(effect, services());
 
 const failure = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.flip(effect).pipe(
@@ -124,68 +125,75 @@ const buildWith = (config: Parameters<typeof DualAuthorizationService.layer>[0])
 const transfer = { action: "transfer", resource: vault.ref, context: { amount: 100 } } as const;
 
 describe("DualAuthorizationService", () => {
-  it("runs the action once two cleared principals other than the requester approve", async () => {
-    const ran = await run(
-      Effect.gen(function* () {
-        const service = yield* DualAuthorizationService;
-        const counter = yield* Ref.make(0);
-        const held = yield* service.request(transfer).pipe(as(alice));
-        expect(held.status).toBe("pending");
-        expect(held.action).toEqual(Entity.ref("Action", "transfer"));
+  it.effect("runs the action once two cleared principals other than the requester approve", () =>
+    Effect.gen(function* () {
+      const ran = yield* run(
+        Effect.gen(function* () {
+          const service = yield* DualAuthorizationService;
+          const counter = yield* Ref.make(0);
+          const held = yield* service.request(transfer).pipe(as(alice));
+          expect(held.status).toBe("pending");
+          expect(held.action).toEqual(Entity.ref("Action", "transfer"));
 
-        yield* service.approve(held.id).pipe(as(bob));
-        // One approval: the policy's quorum refuses, and nothing runs.
-        expect(
-          yield* failure(
-            service.execute(held.id, () => Ref.update(counter, (n) => n + 1)).pipe(as(alice)),
-          ),
-        ).toBe("AuthorizationDeniedError");
-        const approved = yield* service.approve(held.id).pipe(as(dave));
-        expect(approved.approvals.map((approval) => approval.approver.id)).toEqual(["bob", "dave"]);
+          yield* service.approve(held.id).pipe(as(bob));
+          // One approval: the policy's quorum refuses, and nothing runs.
+          expect(
+            yield* failure(
+              service.execute(held.id, () => Ref.update(counter, (n) => n + 1)).pipe(as(alice)),
+            ),
+          ).toBe("AuthorizationDeniedError");
+          const approved = yield* service.approve(held.id).pipe(as(dave));
+          expect(approved.approvals.map((approval) => approval.approver.id)).toEqual([
+            "bob",
+            "dave",
+          ]);
 
-        const result = yield* service
-          .execute(held.id, (request) =>
-            Ref.updateAndGet(counter, (n) => n + 1).pipe(Effect.as(request.status)),
-          )
-          .pipe(as(alice));
-        expect(result).toBe("executed");
-        // A second execution is refused, so the action ran once.
-        expect(
-          yield* failure(
-            service.execute(held.id, () => Ref.update(counter, (n) => n + 1)).pipe(as(alice)),
-          ),
-        ).toBe("NOT_PENDING");
-        return yield* Ref.get(counter);
-      }),
-    );
-    expect(ran).toBe(1);
-  });
+          const result = yield* service
+            .execute(held.id, (request) =>
+              Ref.updateAndGet(counter, (n) => n + 1).pipe(Effect.as(request.status)),
+            )
+            .pipe(as(alice));
+          expect(result).toBe("executed");
+          // A second execution is refused, so the action ran once.
+          expect(
+            yield* failure(
+              service.execute(held.id, () => Ref.update(counter, (n) => n + 1)).pipe(as(alice)),
+            ),
+          ).toBe("NOT_PENDING");
+          return yield* Ref.get(counter);
+        }),
+      );
+      expect(ran).toBe(1);
+    }),
+  );
 
-  it("refuses the requester's own approval, a repeat and an uncleared approver", async () => {
-    const codes = await run(
-      Effect.gen(function* () {
-        const service = yield* DualAuthorizationService;
-        const held = yield* service.request(transfer).pipe(as(alice));
-        const self = yield* failure(service.approve(held.id).pipe(as(alice)));
-        yield* service.approve(held.id).pipe(as(bob));
-        const repeat = yield* failure(service.approve(held.id).pipe(as(bob)));
-        const uncleared = yield* failure(service.approve(held.id).pipe(as(carol)));
-        const stored = yield* service.get(held.id);
-        return { self, repeat, uncleared, approvals: stored.approvals.length };
-      }),
-    );
-    expect(codes).toEqual({
-      self: "SELF_APPROVAL",
-      repeat: "ALREADY_APPROVED",
-      uncleared: "AuthorizationDeniedError",
-      approvals: 1,
-    });
-  });
+  it.effect("refuses the requester's own approval, a repeat and an uncleared approver", () =>
+    Effect.gen(function* () {
+      const codes = yield* run(
+        Effect.gen(function* () {
+          const service = yield* DualAuthorizationService;
+          const held = yield* service.request(transfer).pipe(as(alice));
+          const self = yield* failure(service.approve(held.id).pipe(as(alice)));
+          yield* service.approve(held.id).pipe(as(bob));
+          const repeat = yield* failure(service.approve(held.id).pipe(as(bob)));
+          const uncleared = yield* failure(service.approve(held.id).pipe(as(carol)));
+          const stored = yield* service.get(held.id);
+          return { self, repeat, uncleared, approvals: stored.approvals.length };
+        }),
+      );
+      expect(codes).toEqual({
+        self: "SELF_APPROVAL",
+        repeat: "ALREADY_APPROVED",
+        uncleared: "AuthorizationDeniedError",
+        approvals: 1,
+      });
+    }),
+  );
 
-  it("holds even an approval-free policy to minimumApprovals", async () => {
-    const open = Policy.permit({ id: "open", resource: Policy.isType("Account") });
-    const code = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("holds even an approval-free policy to minimumApprovals", () =>
+    Effect.gen(function* () {
+      const open = Policy.permit({ id: "open", resource: Policy.isType("Account") });
+      const code = yield* Effect.gen(function* () {
         const service = yield* DualAuthorizationService;
         const held = yield* service.request(transfer).pipe(as(alice));
         return yield* failure(service.execute(held.id, () => Effect.void).pipe(as(alice)));
@@ -199,51 +207,53 @@ describe("DualAuthorizationService", () => {
             Layer.provideMerge(PlatformCrypto.layer),
           ),
         ),
-      ),
-    );
-    expect(code).toBe("INSUFFICIENT_APPROVALS");
-  });
+      );
+      expect(code).toBe("INSUFFICIENT_APPROVALS");
+    }),
+  );
 
-  it("ends a request on a rejection or the requester's cancellation", async () => {
-    const outcome = await run(
-      Effect.gen(function* () {
-        const service = yield* DualAuthorizationService;
-        const rejected = yield* service.request(transfer).pipe(as(alice));
-        const settled = yield* service.reject(rejected.id, "not today").pipe(as(bob));
-        const afterReject = yield* failure(service.approve(rejected.id).pipe(as(dave)));
+  it.effect("ends a request on a rejection or the requester's cancellation", () =>
+    Effect.gen(function* () {
+      const outcome = yield* run(
+        Effect.gen(function* () {
+          const service = yield* DualAuthorizationService;
+          const rejected = yield* service.request(transfer).pipe(as(alice));
+          const settled = yield* service.reject(rejected.id, "not today").pipe(as(bob));
+          const afterReject = yield* failure(service.approve(rejected.id).pipe(as(dave)));
 
-        const cancelled = yield* service.request(transfer).pipe(as(alice));
-        const byOther = yield* failure(service.cancel(cancelled.id).pipe(as(bob)));
-        const selfReject = yield* failure(service.reject(cancelled.id).pipe(as(alice)));
-        const done = yield* service.cancel(cancelled.id).pipe(as(alice));
-        const pending = yield* service.listPending;
-        return {
-          status: settled.status,
-          reason: settled.reason,
-          decidedBy: settled.decidedBy?.id,
-          afterReject,
-          byOther,
-          selfReject,
-          cancelled: done.status,
-          pending: pending.length,
-        };
-      }),
-    );
-    expect(outcome).toEqual({
-      status: "rejected",
-      reason: "not today",
-      decidedBy: "bob",
-      afterReject: "NOT_PENDING",
-      byOther: "NOT_REQUESTER",
-      selfReject: "SELF_APPROVAL",
-      cancelled: "cancelled",
-      pending: 0,
-    });
-  });
+          const cancelled = yield* service.request(transfer).pipe(as(alice));
+          const byOther = yield* failure(service.cancel(cancelled.id).pipe(as(bob)));
+          const selfReject = yield* failure(service.reject(cancelled.id).pipe(as(alice)));
+          const done = yield* service.cancel(cancelled.id).pipe(as(alice));
+          const pending = yield* service.listPending;
+          return {
+            status: settled.status,
+            reason: settled.reason,
+            decidedBy: settled.decidedBy?.id,
+            afterReject,
+            byOther,
+            selfReject,
+            cancelled: done.status,
+            pending: pending.length,
+          };
+        }),
+      );
+      expect(outcome).toEqual({
+        status: "rejected",
+        reason: "not today",
+        decidedBy: "bob",
+        afterReject: "NOT_PENDING",
+        byOther: "NOT_REQUESTER",
+        selfReject: "SELF_APPROVAL",
+        cancelled: "cancelled",
+        pending: 0,
+      });
+    }),
+  );
 
-  it("refuses every step on an expired request", async () => {
-    const codes = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("refuses every step on an expired request", () =>
+    Effect.gen(function* () {
+      const codes = yield* Effect.gen(function* () {
         const service = yield* DualAuthorizationService;
         const held = yield* service.request(transfer).pipe(as(alice));
         yield* service.approve(held.id).pipe(as(bob));
@@ -254,75 +264,81 @@ describe("DualAuthorizationService", () => {
           yield* failure(service.reject(held.id).pipe(as(bob))),
           yield* failure(service.get("missing")),
         ];
-      }).pipe(Effect.provide(Layer.merge(services(), TestClock.layer()))),
-    );
-    expect(codes).toEqual(["EXPIRED", "EXPIRED", "NOT_FOUND"]);
-  });
+      }).pipe(Effect.provide(Layer.merge(services(), TestClock.layer())));
+      expect(codes).toEqual(["EXPIRED", "EXPIRED", "NOT_FOUND"]);
+    }),
+  );
 
-  it("ignores approvals a call site claims in its own context", async () => {
-    const allowed = await run(
-      Effect.gen(function* () {
-        const authorizer = yield* Authorizer.Authorizer;
-        return yield* authorizer
-          .check({
-            action: "transfer",
-            resource: vault.ref,
-            context: { approvalCount: 5, requester: Entity.entityValue(alice.ref) },
-          })
-          .pipe(as(alice));
-      }).pipe(Effect.provide(Authorizer.Authorizer.layer({ policies }))),
-    );
-    expect(allowed).toBe(false);
-  });
+  it.effect("ignores approvals a call site claims in its own context", () =>
+    Effect.gen(function* () {
+      const allowed = yield* run(
+        Effect.gen(function* () {
+          const authorizer = yield* Authorizer.Authorizer;
+          return yield* authorizer
+            .check({
+              action: "transfer",
+              resource: vault.ref,
+              context: { approvalCount: 5, requester: Entity.entityValue(alice.ref) },
+            })
+            .pipe(as(alice));
+        }).pipe(Effect.provide(Authorizer.Authorizer.layer({ policies }))),
+      );
+      expect(allowed).toBe(false);
+    }),
+  );
 
-  it("drops reserved keys from a request's stored context", async () => {
-    const context = await run(
-      Effect.gen(function* () {
-        const service = yield* DualAuthorizationService;
-        const held = yield* service
-          .request({ ...transfer, context: { amount: 100, approvalCount: 9 } })
-          .pipe(as(alice));
-        return held.context;
-      }),
-    );
-    expect(context).toEqual({ amount: 100 });
-  });
+  it.effect("drops reserved keys from a request's stored context", () =>
+    Effect.gen(function* () {
+      const context = yield* run(
+        Effect.gen(function* () {
+          const service = yield* DualAuthorizationService;
+          const held = yield* service
+            .request({ ...transfer, context: { amount: 100, approvalCount: 9 } })
+            .pipe(as(alice));
+          return held.context;
+        }),
+      );
+      expect(context).toEqual({ amount: 100 });
+    }),
+  );
 
-  it("records how each approver last proved who they are", async () => {
-    const session: Types.Session = {
-      id: "s-bob",
-      userId: "bob",
-      expiresAt: instant(10_000_000),
-      createdAt: instant(0),
-      lastActivityAt: instant(0),
-      attributes: { authenticationMethods: ["passkey"], authenticatedAt: 42 },
-    };
-    const approval = await run(
-      Effect.gen(function* () {
-        const service = yield* DualAuthorizationService;
-        const held = yield* service.request(transfer).pipe(as(alice));
-        const approved = yield* service
-          .approve(held.id)
-          .pipe(as(bob), Effect.provideService(CurrentSession, session));
-        return approved.approvals[0];
-      }),
-    );
-    expect(approval?.authenticationMethods).toEqual(["passkey"]);
-    expect(approval?.authenticatedAt).toEqual(DateTime.makeUnsafe(42));
-  });
+  it.effect("records how each approver last proved who they are", () =>
+    Effect.gen(function* () {
+      const session: Types.Session = {
+        id: "s-bob",
+        userId: "bob",
+        expiresAt: instant(10_000_000),
+        createdAt: instant(0),
+        lastActivityAt: instant(0),
+        attributes: { authenticationMethods: ["passkey"], authenticatedAt: 42 },
+      };
+      const approval = yield* run(
+        Effect.gen(function* () {
+          const service = yield* DualAuthorizationService;
+          const held = yield* service.request(transfer).pipe(as(alice));
+          const approved = yield* service
+            .approve(held.id)
+            .pipe(as(bob), Effect.provideService(CurrentSession, session));
+          return approved.approvals[0];
+        }),
+      );
+      expect(approval?.authenticationMethods).toEqual(["passkey"]);
+      expect(approval?.authenticatedAt).toEqual(DateTime.makeUnsafe(42));
+    }),
+  );
 
-  it("lets an approval policy require the approver's own recent passkey", async () => {
-    const passkeyOnly = Policy.permit({
-      id: "approve-with-passkey",
-      action: Policy.eq(Entity.ref("Action", "approve")),
-      resource: Policy.isType("Account"),
-      when: Condition.contains(
-        Condition.attr("context", "authenticationMethods"),
-        Condition.lit("passkey"),
-      ),
-    });
-    const outcome = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("lets an approval policy require the approver's own recent passkey", () =>
+    Effect.gen(function* () {
+      const passkeyOnly = Policy.permit({
+        id: "approve-with-passkey",
+        action: Policy.eq(Entity.ref("Action", "approve")),
+        resource: Policy.isType("Account"),
+        when: Condition.contains(
+          Condition.attr("context", "authenticationMethods"),
+          Condition.lit("passkey"),
+        ),
+      });
+      const outcome = yield* Effect.gen(function* () {
         const service = yield* DualAuthorizationService;
         const held = yield* service.request(transfer).pipe(as(alice));
         const withPassword = yield* failure(
@@ -350,53 +366,55 @@ describe("DualAuthorizationService", () => {
             Layer.provideMerge(PlatformCrypto.layer),
           ),
         ),
-      ),
-    );
-    expect(outcome).toEqual({ withPassword: "AuthorizationDeniedError", methods: ["passkey"] });
-  });
+      );
+      expect(outcome).toEqual({ withPassword: "AuthorizationDeniedError", methods: ["passkey"] });
+    }),
+  );
 
-  it("refuses an impersonation and a machine credential at every step", async () => {
-    const impersonation: Types.Session = {
-      id: "s-imp",
-      userId: "bob",
-      expiresAt: instant(10_000_000),
-      createdAt: instant(0),
-      lastActivityAt: instant(0),
-      attributes: { impersonatedBy: "admin-1" },
-    };
-    const codes = await run(
-      Effect.gen(function* () {
-        const service = yield* DualAuthorizationService;
-        const held = yield* service.request(transfer).pipe(as(alice));
-        return [
-          yield* failure(
-            service
-              .approve(held.id)
-              .pipe(as(bob), Effect.provideService(CurrentSession, impersonation)),
-          ),
-          yield* failure(
-            service
-              .approve(held.id)
-              .pipe(as(bob), Effect.provideService(Authorizer.CurrentCredential, "machine")),
-          ),
-          yield* failure(
-            service
-              .request(transfer)
-              .pipe(as(bob), Effect.provideService(Authorizer.CurrentCredential, "machine")),
-          ),
-        ];
-      }),
-    );
-    expect(codes).toEqual([
-      "IMPERSONATION_FORBIDDEN",
-      "INTERACTIVE_SESSION_REQUIRED",
-      "INTERACTIVE_SESSION_REQUIRED",
-    ]);
-  });
+  it.effect("refuses an impersonation and a machine credential at every step", () =>
+    Effect.gen(function* () {
+      const impersonation: Types.Session = {
+        id: "s-imp",
+        userId: "bob",
+        expiresAt: instant(10_000_000),
+        createdAt: instant(0),
+        lastActivityAt: instant(0),
+        attributes: { impersonatedBy: "admin-1" },
+      };
+      const codes = yield* run(
+        Effect.gen(function* () {
+          const service = yield* DualAuthorizationService;
+          const held = yield* service.request(transfer).pipe(as(alice));
+          return [
+            yield* failure(
+              service
+                .approve(held.id)
+                .pipe(as(bob), Effect.provideService(CurrentSession, impersonation)),
+            ),
+            yield* failure(
+              service
+                .approve(held.id)
+                .pipe(as(bob), Effect.provideService(Authorizer.CurrentCredential, "machine")),
+            ),
+            yield* failure(
+              service
+                .request(transfer)
+                .pipe(as(bob), Effect.provideService(Authorizer.CurrentCredential, "machine")),
+            ),
+          ];
+        }),
+      );
+      expect(codes).toEqual([
+        "IMPERSONATION_FORBIDDEN",
+        "INTERACTIVE_SESSION_REQUIRED",
+        "INTERACTIVE_SESSION_REQUIRED",
+      ]);
+    }),
+  );
 
-  it("reports every step, refusals included", async () => {
-    const steps = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("reports every step, refusals included", () =>
+    Effect.gen(function* () {
+      const steps = yield* Effect.gen(function* () {
         const events = yield* Ref.make<ReadonlyArray<DualAuthorizationEvent>>([]);
         yield* Effect.gen(function* () {
           const service = yield* DualAuthorizationService;
@@ -409,16 +427,16 @@ describe("DualAuthorizationService", () => {
         return (yield* Ref.get(events)).map((event) =>
           [event.step, event.principal.id, event.reason ?? ""].join(":"),
         );
-      }),
-    );
-    expect(steps).toEqual([
-      "requested:alice:",
-      "refused:alice:SELF_APPROVAL",
-      "approved:bob:",
-      "approved:dave:",
-      "executed:alice:",
-    ]);
-  });
+      });
+      expect(steps).toEqual([
+        "requested:alice:",
+        "refused:alice:SELF_APPROVAL",
+        "approved:bob:",
+        "approved:dave:",
+        "executed:alice:",
+      ]);
+    }),
+  );
 
   it("refuses a configuration it cannot honour", () => {
     expect(Exit.isFailure(buildWith({ minimumApprovals: 0 }))).toBe(true);

@@ -16,7 +16,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Arr from "effect/Array";
 import { readFile } from "node:fs/promises";
-import { afterAll, assert, beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
+import { afterAll, assert, beforeAll, beforeEach, describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Auth from "@thomasfosterau/effect-auth";
 import { databaseLayer } from "./Database.ts";
 import { defineUsers, layer } from "./SingleTableIdentifierStore.ts";
@@ -85,78 +86,94 @@ describe("README: sign-up writer examples", () => {
     );
   });
 
-  it("NOT NULL: inserts the row with the address and its verification, and reports created", async () => {
-    const result = await Effect.runPromise(notNullWriter({ name: "Ada", identifier: ada }));
-
-    expect(result.created).toBe(true);
-    expect(result.user.name).toBe("Ada");
-    const rows = await drizzle({ client })
-      .select()
-      .from(notNullUsers)
-      .where(eq(notNullUsers.userId, result.user.id));
-    expect(rows).toMatchObject([
-      {
-        name: "Ada",
-        email: ada.value,
-        emailVerified: true,
-        emailVerifiedAt: DateTime.toDateUtc(verifiedAt),
-      },
-    ]);
-  });
-
-  it("NOT NULL: fails with AuthError when there is no email address, and inserts nothing", async () => {
-    const error = await Effect.runPromise(Effect.flip(notNullWriter({ name: "Nobody" })));
-
-    expect(error).toBeInstanceOf(Auth.Errors.AuthError);
-    const [row] = await drizzle({ client }).select({ n: count() }).from(notNullUsers);
-    expect(row?.n).toBe(0);
-  });
-
-  it("nullable: inserts NULL when there is no address, and the address when there is one", async () => {
-    const without = await Effect.runPromise(nullableWriter({}));
-    const withAddress = await Effect.runPromise(nullableWriter({ name: "Ada", identifier: ada }));
-
-    expect([without.created, withAddress.created]).toEqual([true, true]);
-    expect([without.user.name, withAddress.user.name]).toEqual([undefined, "Ada"]);
-    expect(await read(without.user.id)).toEqual({
-      email: null,
-      emailVerified: false,
-      emailVerifiedAt: null,
-    });
-    expect(await read(withAddress.user.id)).toEqual({
-      email: ada.value,
-      emailVerified: true,
-      emailVerifiedAt: DateTime.toDateUtc(verifiedAt),
-    });
-  });
-
-  it("NOT NULL: core's claim finds the address the writer put on the row", async () => {
-    const users = defineUsers({
-      table: notNullUsers,
-      columns: {
-        id: "userId",
-        email: "email",
-        emailVerified: "emailVerified",
-        emailVerifiedAt: "emailVerifiedAt",
-        createdAt: "createdAt",
-      },
-    });
-
-    const created = await Effect.runPromise(
+  it.effect(
+    "NOT NULL: inserts the row with the address and its verification, and reports created",
+    () =>
       Effect.gen(function* () {
+        const result = yield* notNullWriter({ name: "Ada", identifier: ada });
+
+        expect(result.created).toBe(true);
+        expect(result.user.name).toBe("Ada");
+        const rows = yield* Effect.promise(() =>
+          drizzle({ client })
+            .select()
+            .from(notNullUsers)
+            .where(eq(notNullUsers.userId, result.user.id)),
+        );
+        expect(rows).toMatchObject([
+          {
+            name: "Ada",
+            email: ada.value,
+            emailVerified: true,
+            emailVerifiedAt: DateTime.toDateUtc(verifiedAt),
+          },
+        ]);
+      }),
+  );
+
+  it.effect(
+    "NOT NULL: fails with AuthError when there is no email address, and inserts nothing",
+    () =>
+      Effect.gen(function* () {
+        const error = yield* Effect.flip(notNullWriter({ name: "Nobody" }));
+
+        expect(error).toBeInstanceOf(Auth.Errors.AuthError);
+        const [row] = yield* Effect.promise(() =>
+          drizzle({ client }).select({ n: count() }).from(notNullUsers),
+        );
+        expect(row?.n).toBe(0);
+      }),
+  );
+
+  it.effect(
+    "nullable: inserts NULL when there is no address, and the address when there is one",
+    () =>
+      Effect.gen(function* () {
+        const without = yield* nullableWriter({});
+        const withAddress = yield* nullableWriter({ name: "Ada", identifier: ada });
+
+        expect([without.created, withAddress.created]).toEqual([true, true]);
+        expect([without.user.name, withAddress.user.name]).toEqual([undefined, "Ada"]);
+        expect(yield* Effect.promise(() => read(without.user.id))).toEqual({
+          email: null,
+          emailVerified: false,
+          emailVerifiedAt: null,
+        });
+        expect(yield* Effect.promise(() => read(withAddress.user.id))).toEqual({
+          email: ada.value,
+          emailVerified: true,
+          emailVerifiedAt: DateTime.toDateUtc(verifiedAt),
+        });
+      }),
+  );
+
+  it.effect("NOT NULL: core's claim finds the address the writer put on the row", () =>
+    Effect.gen(function* () {
+      const users = defineUsers({
+        table: notNullUsers,
+        columns: {
+          id: "userId",
+          email: "email",
+          emailVerified: "emailVerified",
+          emailVerifiedAt: "emailVerifiedAt",
+          createdAt: "createdAt",
+        },
+      });
+
+      const created = yield* Effect.gen(function* () {
         const identifiers = yield* Auth.Identifier.IdentifierStore;
         return yield* Auth.UserStore.createUserWithIdentifier(identifiers, ada, (identifier) =>
           notNullWriter({ identifier }),
         );
-      }).pipe(Effect.provide(layer(users).pipe(Layer.provide(databaseLayer(drizzle({ client })))))),
-    );
+      }).pipe(Effect.provide(layer(users).pipe(Layer.provide(databaseLayer(drizzle({ client }))))));
 
-    expect(created.identifier).toMatchObject({
-      id: created.user.id,
-      userId: created.user.id,
-      value: ada.value,
-      verified: true,
-      verifiedAt,
-    });
-  });
+      expect(created.identifier).toMatchObject({
+        id: created.user.id,
+        userId: created.user.id,
+        value: ada.value,
+        verified: true,
+        verifiedAt,
+      });
+    }),
+  );
 });

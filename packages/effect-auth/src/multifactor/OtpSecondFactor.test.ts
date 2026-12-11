@@ -1,8 +1,10 @@
 import { sha256Hex } from "../testing/Sha256.ts";
-import { assert, describe, it, expect, beforeEach } from "vite-plus/test";
+import { assert, describe, expect, beforeEach } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as TestClock from "effect/testing/TestClock";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Result from "effect/Result";
 import * as Option from "effect/Option";
@@ -152,12 +154,12 @@ beforeEach(() => {
 // ---------------------------------------------------------------------------
 
 describe("OtpSecondFactorService", () => {
-  it("begin sends the OTP and returns a pending challenge", async () => {
-    const sentOtps: Array<{ user: User; otp: string }> = [];
-    const testContext = await makeTestContext();
+  it.effect("begin sends the OTP and returns a pending challenge", () =>
+    Effect.gen(function* () {
+      const sentOtps: Array<{ user: User; otp: string }> = [];
+      const testContext = yield* Effect.promise(() => makeTestContext());
 
-    const challenge = await Effect.runPromise(
-      Effect.provide(
+      const challenge = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* OtpSecondFactor.make({
             sendOtp: (user, otp) =>
@@ -168,31 +170,31 @@ describe("OtpSecondFactorService", () => {
           return yield* service.begin(testUser);
         }),
         testContext,
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
+      ).pipe(Effect.provide(Hooks.Default));
 
-    expect(challenge.token).toBeDefined();
-    expect(DateTime.toEpochMillis(challenge.expiresAt)).toBeGreaterThan(
-      DateTime.toEpochMillis(DateTime.nowUnsafe()),
-    );
-    expect(sentOtps).toHaveLength(1);
-    expect(recorded(sentOtps).user.id).toBe(testUser.id);
-    expect(recorded(sentOtps).otp).toMatch(/^\d{6}$/);
-    // Only the hash is stored
-    const stored = Option.getOrUndefined(
-      MutableHashMap.get(otpRecords, sha256Hex(challenge.token)),
-    );
-    assert(stored !== undefined, "the challenge stored an OTP record");
-    expect(stored.otpHash).not.toBe(recorded(sentOtps).otp);
-    expect(stored.attempts).toBe(0);
-  });
+      expect(challenge.token).toBeDefined();
+      expect(DateTime.toEpochMillis(challenge.expiresAt)).toBeGreaterThan(
+        DateTime.toEpochMillis(yield* DateTime.now),
+      );
+      expect(sentOtps).toHaveLength(1);
+      expect(recorded(sentOtps).user.id).toBe(testUser.id);
+      expect(recorded(sentOtps).otp).toMatch(/^\d{6}$/);
+      // Only the hash is stored
+      const stored = Option.getOrUndefined(
+        MutableHashMap.get(otpRecords, sha256Hex(challenge.token)),
+      );
+      assert(stored !== undefined, "the challenge stored an OTP record");
+      expect(stored.otpHash).not.toBe(recorded(sentOtps).otp);
+      expect(stored.attempts).toBe(0);
+    }),
+  );
 
-  it("verify with the correct OTP creates a session", async () => {
-    const sentOtps: Array<{ user: User; otp: string }> = [];
-    const testContext = await makeTestContext();
+  it.effect("verify with the correct OTP creates a session", () =>
+    Effect.gen(function* () {
+      const sentOtps: Array<{ user: User; otp: string }> = [];
+      const testContext = yield* Effect.promise(() => makeTestContext());
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* OtpSecondFactor.make({
             sendOtp: (user, otp) =>
@@ -204,21 +206,21 @@ describe("OtpSecondFactorService", () => {
           return yield* service.verify(challenge.token, recorded(sentOtps).otp);
         }),
         testContext,
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
+      ).pipe(Effect.provide(Hooks.Default));
 
-    expect(result.userId).toBe(testUser.id);
-    expect(result.session.userId).toBe(testUser.id);
-    // Pending record consumed
-    expect(MutableHashMap.size(otpRecords)).toBe(0);
-  });
+      expect(result.userId).toBe(testUser.id);
+      expect(result.session.userId).toBe(testUser.id);
+      // Pending record consumed
+      expect(MutableHashMap.size(otpRecords)).toBe(0);
+    }),
+  );
 
-  it("challenge is single-use: second verify after success fails", async () => {
-    const sentOtps: Array<{ user: User; otp: string }> = [];
-    const testContext = await makeTestContext();
+  it.effect("challenge is single-use: second verify after success fails", () =>
+    Effect.gen(function* () {
+      const sentOtps: Array<{ user: User; otp: string }> = [];
+      const testContext = yield* Effect.promise(() => makeTestContext());
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* OtpSecondFactor.make({
             sendOtp: (user, otp) =>
@@ -231,20 +233,20 @@ describe("OtpSecondFactorService", () => {
           return yield* Effect.result(service.verify(challenge.token, recorded(sentOtps).otp));
         }),
         testContext,
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
+      ).pipe(Effect.provide(Hooks.Default));
 
-    expect(result._tag).toBe("Failure");
-    assert(Result.isFailure(result));
-    expect(result.failure._tag).toBe("OtpSecondFactorError");
-  });
+      expect(result._tag).toBe("Failure");
+      assert(Result.isFailure(result));
+      expect(result.failure._tag).toBe("OtpSecondFactorError");
+    }),
+  );
 
-  it("verify with a wrong OTP fails and increments attempts", async () => {
-    const sentOtps: Array<{ user: User; otp: string }> = [];
-    const testContext = await makeTestContext();
+  it.effect("verify with a wrong OTP fails and increments attempts", () =>
+    Effect.gen(function* () {
+      const sentOtps: Array<{ user: User; otp: string }> = [];
+      const testContext = yield* Effect.promise(() => makeTestContext());
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* OtpSecondFactor.make({
             sendOtp: (user, otp) =>
@@ -256,23 +258,23 @@ describe("OtpSecondFactorService", () => {
           return yield* Effect.result(service.verify(challenge.token, "000000"));
         }),
         testContext,
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
+      ).pipe(Effect.provide(Hooks.Default));
 
-    expect(result._tag).toBe("Failure");
-    assert(Result.isFailure(result));
-    expect(result.failure._tag).toBe("OtpSecondFactorError");
-    // Attempt counter incremented, record still present
-    const stored = Array.from(MutableHashMap.values(otpRecords))[0];
-    expect(stored?.attempts).toBe(1);
-  });
+      expect(result._tag).toBe("Failure");
+      assert(Result.isFailure(result));
+      expect(result.failure._tag).toBe("OtpSecondFactorError");
+      // Attempt counter incremented, record still present
+      const stored = Array.from(MutableHashMap.values(otpRecords))[0];
+      expect(stored?.attempts).toBe(1);
+    }),
+  );
 
-  it("locks out after maxAttempts wrong guesses", async () => {
-    const sentOtps: Array<{ user: User; otp: string }> = [];
-    const testContext = await makeTestContext();
+  it.effect("locks out after maxAttempts wrong guesses", () =>
+    Effect.gen(function* () {
+      const sentOtps: Array<{ user: User; otp: string }> = [];
+      const testContext = yield* Effect.promise(() => makeTestContext());
 
-    await Effect.runPromise(
-      Effect.provide(
+      yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* OtpSecondFactor.make({
             maxAttempts: 3,
@@ -297,22 +299,22 @@ describe("OtpSecondFactorService", () => {
           expect(MutableHashMap.size(otpRecords)).toBe(0);
         }),
         testContext,
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
-  });
+      ).pipe(Effect.provide(Hooks.Default));
+    }),
+  );
 
-  it("compares at most maxAttempts of a concurrent burst of guesses", async () => {
-    const sentOtps: Array<{ user: User; otp: string }> = [];
-    const testContext = await makeTestContext();
-    // Reads that yield, as a database round trip does: every guess reads the
-    // challenge before any of them is counted.
-    const slowStore: typeof OtpSecondFactorStore.Service = {
-      ...otpStore,
-      get: (token) => Effect.tap(otpStore.get(token), () => Effect.yieldNow),
-    };
+  it.effect("compares at most maxAttempts of a concurrent burst of guesses", () =>
+    Effect.gen(function* () {
+      const sentOtps: Array<{ user: User; otp: string }> = [];
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      // Reads that yield, as a database round trip does: every guess reads the
+      // challenge before any of them is counted.
+      const slowStore: typeof OtpSecondFactorStore.Service = {
+        ...otpStore,
+        get: (token) => Effect.tap(otpStore.get(token), () => Effect.yieldNow),
+      };
 
-    const outcomes = await Effect.runPromise(
-      Effect.provide(
+      const outcomes = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* OtpSecondFactor.make({
             maxAttempts: 3,
@@ -330,24 +332,24 @@ describe("OtpSecondFactorService", () => {
           );
         }),
         testContext,
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
+      ).pipe(Effect.provide(Hooks.Default));
 
-    // The right guess came after the cap, so it was refused uncompared.
-    expect(outcomes.filter(Result.isSuccess)).toHaveLength(0);
-    expect(MutableHashMap.size(otpRecords)).toBe(0);
-  });
+      // The right guess came after the cap, so it was refused uncompared.
+      expect(outcomes.filter(Result.isSuccess)).toHaveLength(0);
+      expect(MutableHashMap.size(otpRecords)).toBe(0);
+    }),
+  );
 
-  it("issues one session for concurrent submissions of the right code", async () => {
-    const sentOtps: Array<{ user: User; otp: string }> = [];
-    const testContext = await makeTestContext();
-    const slowStore: typeof OtpSecondFactorStore.Service = {
-      ...otpStore,
-      get: (token) => Effect.tap(otpStore.get(token), () => Effect.yieldNow),
-    };
+  it.effect("issues one session for concurrent submissions of the right code", () =>
+    Effect.gen(function* () {
+      const sentOtps: Array<{ user: User; otp: string }> = [];
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const slowStore: typeof OtpSecondFactorStore.Service = {
+        ...otpStore,
+        get: (token) => Effect.tap(otpStore.get(token), () => Effect.yieldNow),
+      };
 
-    const outcomes = await Effect.runPromise(
-      Effect.provide(
+      const outcomes = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* OtpSecondFactor.make({
             maxAttempts: 3,
@@ -362,20 +364,20 @@ describe("OtpSecondFactorService", () => {
           );
         }),
         testContext,
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
+      ).pipe(Effect.provide(Hooks.Default));
 
-    expect(outcomes.filter(Result.isSuccess)).toHaveLength(1);
-    expect(MutableHashMap.size(otpRecords)).toBe(0);
-  });
+      expect(outcomes.filter(Result.isSuccess)).toHaveLength(1);
+      expect(MutableHashMap.size(otpRecords)).toBe(0);
+    }),
+  );
 
-  it("runs beforeAuthenticate unkeyed for an unknown or expired challenge", async () => {
-    const sentOtps: Array<{ user: User; otp: string }> = [];
-    const testContext = await makeTestContext();
-    const seen: Array<AuthenticateAttempt> = [];
+  it.effect("runs beforeAuthenticate unkeyed for an unknown or expired challenge", () =>
+    Effect.gen(function* () {
+      const sentOtps: Array<{ user: User; otp: string }> = [];
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const seen: Array<AuthenticateAttempt> = [];
 
-    const outcomes = await Effect.runPromise(
-      Effect.provide(
+      const outcomes = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* OtpSecondFactor.make({
             expiresIn: 1,
@@ -383,26 +385,26 @@ describe("OtpSecondFactorService", () => {
           });
           const unknown = yield* Effect.flip(service.verify("no-such-challenge", "123456"));
           const challenge = yield* service.begin(testUser);
-          yield* Effect.sleep("5 millis");
+          yield* TestClock.adjust("5 millis");
           const expired = yield* Effect.flip(
             service.verify(challenge.token, recorded(sentOtps).otp),
           );
           return [unknown._tag, expired._tag];
         }),
         testContext,
-      ).pipe(Effect.provide(authenticateGate(seen, false))),
-    );
+      ).pipe(Effect.provide(authenticateGate(seen, false)));
 
-    expect(outcomes).toEqual(["OtpSecondFactorError", "OtpSecondFactorError"]);
-    expect(seen).toEqual([{ method: "second-factor" }, { method: "second-factor" }]);
-  });
+      expect(outcomes).toEqual(["OtpSecondFactorError", "OtpSecondFactorError"]);
+      expect(seen).toEqual([{ method: "second-factor" }, { method: "second-factor" }]);
+    }),
+  );
 
-  it("verify fails when the challenge has expired", async () => {
-    const sentOtps: Array<{ user: User; otp: string }> = [];
-    const testContext = await makeTestContext();
+  it.effect("verify fails when the challenge has expired", () =>
+    Effect.gen(function* () {
+      const sentOtps: Array<{ user: User; otp: string }> = [];
+      const testContext = yield* Effect.promise(() => makeTestContext());
 
-    const result = await Effect.runPromise(
-      Effect.provide(
+      const result = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* OtpSecondFactor.make({
             expiresIn: 1, // 1 ms → immediately expired
@@ -412,27 +414,27 @@ describe("OtpSecondFactorService", () => {
               }),
           });
           const challenge = yield* service.begin(testUser);
-          yield* Effect.sleep("5 millis");
+          yield* TestClock.adjust("5 millis");
           return yield* Effect.result(service.verify(challenge.token, recorded(sentOtps).otp));
         }),
         testContext,
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
+      ).pipe(Effect.provide(Hooks.Default));
 
-    expect(result._tag).toBe("Failure");
-    assert(Result.isFailure(result));
-    expect(result.failure._tag).toBe("OtpSecondFactorError");
-    expect(result.failure.message).toContain("expired");
-    // Expired pending record must be eagerly deleted
-    expect(MutableHashMap.size(otpRecords)).toBe(0);
-  });
+      expect(result._tag).toBe("Failure");
+      assert(Result.isFailure(result));
+      expect(result.failure._tag).toBe("OtpSecondFactorError");
+      expect(result.failure.message).toContain("expired");
+      // Expired pending record must be eagerly deleted
+      expect(MutableHashMap.size(otpRecords)).toBe(0);
+    }),
+  );
 
-  it("respects a custom OTP length", async () => {
-    const sentOtps: Array<{ user: User; otp: string }> = [];
-    const testContext = await makeTestContext();
+  it.effect("respects a custom OTP length", () =>
+    Effect.gen(function* () {
+      const sentOtps: Array<{ user: User; otp: string }> = [];
+      const testContext = yield* Effect.promise(() => makeTestContext());
 
-    await Effect.runPromise(
-      Effect.provide(
+      yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* OtpSecondFactor.make({
             otpLength: 8,
@@ -444,18 +446,18 @@ describe("OtpSecondFactorService", () => {
           return yield* service.begin(testUser);
         }),
         testContext,
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
+      ).pipe(Effect.provide(Hooks.Default));
 
-    expect(recorded(sentOtps).otp).toMatch(/^\d{8}$/);
-  });
+      expect(recorded(sentOtps).otp).toMatch(/^\d{8}$/);
+    }),
+  );
 
-  it("OTP-second-factor full sign-in round-trip", async () => {
-    const sentOtps: Array<{ user: User; otp: string }> = [];
-    const testContext = await makeTestContext();
+  it.effect("OTP-second-factor full sign-in round-trip", () =>
+    Effect.gen(function* () {
+      const sentOtps: Array<{ user: User; otp: string }> = [];
+      const testContext = yield* Effect.promise(() => makeTestContext());
 
-    await Effect.runPromise(
-      Effect.provide(
+      yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* OtpSecondFactor.make({
             sendOtp: (user, otp) =>
@@ -480,7 +482,7 @@ describe("OtpSecondFactorService", () => {
           expect(MutableHashMap.size(otpRecords)).toBe(0);
         }),
         testContext,
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
-  });
+      ).pipe(Effect.provide(Hooks.Default));
+    }),
+  );
 });

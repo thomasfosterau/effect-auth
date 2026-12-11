@@ -14,7 +14,8 @@ import * as Order from "effect/Order";
 import * as Arr from "effect/Array";
 import * as P from "effect/Predicate";
 import { SqlClient } from "effect/sql";
-import { afterAll, assert, beforeAll, describe, expect, it } from "vite-plus/test";
+import { afterAll, assert, beforeAll, describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import { Condition, Entity, Policy, ReadScope } from "../index.ts";
 import { readScopeWhere } from "./ReadScope.ts";
 import { migratedPglite } from "./testing/PgliteTemplate.ts";
@@ -240,15 +241,15 @@ describe("readScopeWhere over PostgreSQL (PGlite)", () => {
     expect(Arr.difference(narrowed, full)).toEqual([]);
   });
 
-  it("renders a column the binding lacks as deny-all", async () => {
-    const scope = compiled("u-member");
-    const rows = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("renders a column the binding lacks as deny-all", () =>
+    Effect.gen(function* () {
+      const scope = compiled("u-member");
+      const rows = yield* Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
         const where = yield* readScopeWhere(scope, { columns: { owner: sql("owner_id") } });
         return yield* sql`SELECT id FROM owned WHERE ${where}`;
-      }).pipe(Effect.provide(PgliteClient.layer({ liveClient: database }))),
-    );
-    expect(rows).toEqual([]);
-  });
+      }).pipe(Effect.provide(PgliteClient.layer({ liveClient: database })));
+      expect(rows).toEqual([]);
+    }),
+  );
 });

@@ -1,4 +1,5 @@
-import { assert, describe, it, expect } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import { failureOf, successOf } from "../testing/ResultAssertions.ts";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
@@ -6,68 +7,83 @@ import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as Otp from "./Otp.ts";
 import * as PlatformCrypto from "../PlatformCrypto.ts";
+import { atTestEpoch } from "../testing/TestEpoch.ts";
 
 describe("OTP Secret Generation", () => {
-  it("should generate random bytes", async () => {
-    const secret = await Effect.runPromise(Otp.generateSecret(PlatformCrypto.instance, 20));
+  it.effect("should generate random bytes", () =>
+    Effect.gen(function* () {
+      const secret = yield* Otp.generateSecret(PlatformCrypto.instance, 20);
 
-    expect(secret).toBeInstanceOf(Uint8Array);
-    expect(secret.length).toBe(20);
-  });
+      expect(secret).toBeInstanceOf(Uint8Array);
+      expect(secret.length).toBe(20);
+    }),
+  );
 
-  it("should generate different secrets each time", async () => {
-    const secret1 = await Effect.runPromise(Otp.generateSecret(PlatformCrypto.instance, 20));
-    const secret2 = await Effect.runPromise(Otp.generateSecret(PlatformCrypto.instance, 20));
+  it.effect("should generate different secrets each time", () =>
+    Effect.gen(function* () {
+      const secret1 = yield* Otp.generateSecret(PlatformCrypto.instance, 20);
+      const secret2 = yield* Otp.generateSecret(PlatformCrypto.instance, 20);
 
-    expect(secret1).not.toEqual(secret2);
-  });
+      expect(secret1).not.toEqual(secret2);
+    }),
+  );
 
-  it("should generate base32-encoded secret", async () => {
-    const secret = await Effect.runPromise(Otp.generateBase32Secret(PlatformCrypto.instance, 20));
+  it.effect("should generate base32-encoded secret", () =>
+    Effect.gen(function* () {
+      const secret = yield* Otp.generateBase32Secret(PlatformCrypto.instance, 20);
 
-    expect(P.isString(secret)).toBe(true);
-    expect(secret.length).toBeGreaterThan(0);
-    // Base32 should only contain A-Z and 2-7
-    expect(/^[A-Z2-7]+$/.test(secret)).toBe(true);
-  });
+      expect(P.isString(secret)).toBe(true);
+      expect(secret.length).toBeGreaterThan(0);
+      // Base32 should only contain A-Z and 2-7
+      expect(/^[A-Z2-7]+$/.test(secret)).toBe(true);
+    }),
+  );
 });
 
 describe("Base32 Encoding/Decoding", () => {
-  it("should encode and decode correctly", async () => {
-    const original = Buffer.from("Hello, World!");
-    const encoded = Otp.encodeBase32(original);
-    const decoded = await Effect.runPromise(Otp.decodeBase32(encoded));
+  it.effect("should encode and decode correctly", () =>
+    Effect.gen(function* () {
+      const original = Buffer.from("Hello, World!");
+      const encoded = Otp.encodeBase32(original);
+      const decoded = yield* Otp.decodeBase32(encoded);
 
-    expect(new TextDecoder().decode(decoded)).toBe(original.toString());
-  });
+      expect(new TextDecoder().decode(decoded)).toBe(original.toString());
+    }),
+  );
 
-  it("should handle empty buffer", async () => {
-    const original = Buffer.from("");
-    const encoded = Otp.encodeBase32(original);
-    const decoded = await Effect.runPromise(Otp.decodeBase32(encoded));
+  it.effect("should handle empty buffer", () =>
+    Effect.gen(function* () {
+      const original = Buffer.from("");
+      const encoded = Otp.encodeBase32(original);
+      const decoded = yield* Otp.decodeBase32(encoded);
 
-    expect(new TextDecoder().decode(decoded)).toBe("");
-  });
+      expect(new TextDecoder().decode(decoded)).toBe("");
+    }),
+  );
 
-  it("should decode lowercase base32", async () => {
-    const uppercase = "JBSWY3DPEBLW64TMMQ======";
-    const lowercase = uppercase.toLowerCase();
+  it.effect("should decode lowercase base32", () =>
+    Effect.gen(function* () {
+      const uppercase = "JBSWY3DPEBLW64TMMQ======";
+      const lowercase = uppercase.toLowerCase();
 
-    const decodedUpper = await Effect.runPromise(Otp.decodeBase32(uppercase));
-    const decodedLower = await Effect.runPromise(Otp.decodeBase32(lowercase));
+      const decodedUpper = yield* Otp.decodeBase32(uppercase);
+      const decodedLower = yield* Otp.decodeBase32(lowercase);
 
-    expect(decodedUpper).toEqual(decodedLower);
-  });
+      expect(decodedUpper).toEqual(decodedLower);
+    }),
+  );
 
-  it("should handle padding characters", async () => {
-    const withPadding = "JBSWY3DPEBLW64TMMQ======";
-    const withoutPadding = "JBSWY3DPEBLW64TMMQ";
+  it.effect("should handle padding characters", () =>
+    Effect.gen(function* () {
+      const withPadding = "JBSWY3DPEBLW64TMMQ======";
+      const withoutPadding = "JBSWY3DPEBLW64TMMQ";
 
-    const decoded1 = await Effect.runPromise(Otp.decodeBase32(withPadding));
-    const decoded2 = await Effect.runPromise(Otp.decodeBase32(withoutPadding));
+      const decoded1 = yield* Otp.decodeBase32(withPadding);
+      const decoded2 = yield* Otp.decodeBase32(withoutPadding);
 
-    expect(decoded1).toEqual(decoded2);
-  });
+      expect(decoded1).toEqual(decoded2);
+    }),
+  );
 
   it.each([
     ["", ""],
@@ -83,17 +99,21 @@ describe("Base32 Encoding/Decoding", () => {
     expect(await Effect.runPromise(Otp.decodeBase32(encoded))).toEqual(bytes);
   });
 
-  it("round-trips a large buffer", async () => {
-    const original = Uint8Array.from({ length: 100_000 }, (_, i) => (i * 131) & 0xff);
-    const decoded = await Effect.runPromise(Otp.decodeBase32(Otp.encodeBase32(original)));
-    expect(decoded).toEqual(original);
-  });
+  it.effect("round-trips a large buffer", () =>
+    Effect.gen(function* () {
+      const original = Uint8Array.from({ length: 100_000 }, (_, i) => (i * 131) & 0xff);
+      const decoded = yield* Otp.decodeBase32(Otp.encodeBase32(original));
+      expect(decoded).toEqual(original);
+    }),
+  );
 
-  it("should fail on invalid base32 characters", async () => {
-    const result = await Effect.runPromise(Effect.result(Otp.decodeBase32("INVALID@CHARS")));
+  it.effect("should fail on invalid base32 characters", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.result(Otp.decodeBase32("INVALID@CHARS"));
 
-    expect(result._tag).toBe("Failure");
-  });
+      expect(result._tag).toBe("Failure");
+    }),
+  );
 });
 
 describe("HOTP (RFC 4226)", () => {
@@ -116,58 +136,61 @@ describe("HOTP (RFC 4226)", () => {
   ];
 
   rfcTestVectors.forEach(({ counter, otp }) => {
-    it(`should generate correct HOTP for counter ${counter}`, async () => {
-      const result = await Effect.runPromise(
-        Otp.generateHotp(rfcSecret, counter, { digits: 6, algorithm: "sha1" }),
-      );
+    it.effect(`should generate correct HOTP for counter ${counter}`, () =>
+      Effect.gen(function* () {
+        const result = yield* Otp.generateHotp(rfcSecret, counter, {
+          digits: 6,
+          algorithm: "sha1",
+        });
 
-      expect(result).toBe(otp);
-    });
-  });
-
-  it("should verify correct HOTP token", async () => {
-    const token = "755224";
-    const isValid = await Effect.runPromise(
-      Otp.verifyHotp(token, rfcSecret, 0, { digits: 6, algorithm: "sha1" }),
+        expect(result).toBe(otp);
+      }),
     );
-
-    expect(isValid).toBe(true);
   });
 
-  it("should reject incorrect HOTP token", async () => {
-    const token = "123456";
-    const isValid = await Effect.runPromise(
-      Otp.verifyHotp(token, rfcSecret, 0, { digits: 6, algorithm: "sha1" }),
-    );
+  it.effect("should verify correct HOTP token", () =>
+    Effect.gen(function* () {
+      const token = "755224";
+      const isValid = yield* Otp.verifyHotp(token, rfcSecret, 0, { digits: 6, algorithm: "sha1" });
 
-    expect(isValid).toBe(false);
-  });
+      expect(isValid).toBe(true);
+    }),
+  );
 
-  it("should reject HOTP with wrong counter", async () => {
-    const token = "755224"; // Valid for counter 0
-    const isValid = await Effect.runPromise(
-      Otp.verifyHotp(token, rfcSecret, 1, { digits: 6, algorithm: "sha1" }),
-    );
+  it.effect("should reject incorrect HOTP token", () =>
+    Effect.gen(function* () {
+      const token = "123456";
+      const isValid = yield* Otp.verifyHotp(token, rfcSecret, 0, { digits: 6, algorithm: "sha1" });
 
-    expect(isValid).toBe(false);
-  });
+      expect(isValid).toBe(false);
+    }),
+  );
 
-  it("should support different digit lengths", async () => {
-    const result = await Effect.runPromise(
-      Otp.generateHotp(rfcSecret, 0, { digits: 8, algorithm: "sha1" }),
-    );
+  it.effect("should reject HOTP with wrong counter", () =>
+    Effect.gen(function* () {
+      const token = "755224"; // Valid for counter 0
+      const isValid = yield* Otp.verifyHotp(token, rfcSecret, 1, { digits: 6, algorithm: "sha1" });
 
-    expect(result.length).toBe(8);
-  });
+      expect(isValid).toBe(false);
+    }),
+  );
 
-  it("should work with base32-encoded secret", async () => {
-    const base32Secret = Otp.encodeBase32(rfcSecret);
-    const result = await Effect.runPromise(
-      Otp.generateHotp(base32Secret, 0, { digits: 6, algorithm: "sha1" }),
-    );
+  it.effect("should support different digit lengths", () =>
+    Effect.gen(function* () {
+      const result = yield* Otp.generateHotp(rfcSecret, 0, { digits: 8, algorithm: "sha1" });
 
-    expect(result).toBe("755224");
-  });
+      expect(result.length).toBe(8);
+    }),
+  );
+
+  it.effect("should work with base32-encoded secret", () =>
+    Effect.gen(function* () {
+      const base32Secret = Otp.encodeBase32(rfcSecret);
+      const result = yield* Otp.generateHotp(base32Secret, 0, { digits: 6, algorithm: "sha1" });
+
+      expect(result).toBe("755224");
+    }),
+  );
 });
 
 describe("TOTP (RFC 6238)", () => {
@@ -179,87 +202,117 @@ describe("TOTP (RFC 6238)", () => {
   // Note: We can't test exact time-based values without mocking Date.now()
   // But we can test the TOTP generation and verification logic
 
-  it("should generate TOTP token", async () => {
-    const base32Secret = Otp.encodeBase32(rfcSecret);
-    const result = await Effect.runPromise(
-      Otp.generateTotp(base32Secret, { digits: 6, period: 30, algorithm: "sha1" }),
-    );
+  it.effect("should generate TOTP token", () =>
+    Effect.gen(function* () {
+      const base32Secret = Otp.encodeBase32(rfcSecret);
+      const result = yield* Otp.generateTotp(base32Secret, {
+        digits: 6,
+        period: 30,
+        algorithm: "sha1",
+      });
 
-    expect(result).toBeDefined();
-    expect(result.length).toBe(6);
-    expect(/^\d+$/.test(result)).toBe(true);
-  });
+      expect(result).toBeDefined();
+      expect(result.length).toBe(6);
+      expect(/^\d+$/.test(result)).toBe(true);
+    }),
+  );
 
-  it("should verify correct TOTP token", async () => {
-    const base32Secret = Otp.encodeBase32(rfcSecret);
+  it.effect("should verify correct TOTP token", () =>
+    Effect.gen(function* () {
+      yield* atTestEpoch;
+      const base32Secret = Otp.encodeBase32(rfcSecret);
 
-    // Generate and immediately verify
-    const token = await Effect.runPromise(
-      Otp.generateTotp(base32Secret, { digits: 6, period: 30, algorithm: "sha1" }),
-    );
+      // Generate and immediately verify
+      const token = yield* Otp.generateTotp(base32Secret, {
+        digits: 6,
+        period: 30,
+        algorithm: "sha1",
+      });
 
-    const counter = await Effect.runPromise(
-      Otp.verifyTotp(token, base32Secret, { digits: 6, period: 30, algorithm: "sha1" }),
-    );
+      const counter = yield* Otp.verifyTotp(token, base32Secret, {
+        digits: 6,
+        period: 30,
+        algorithm: "sha1",
+      });
 
-    expect(Option.isNone(counter)).toBe(false);
-  });
+      expect(Option.isNone(counter)).toBe(false);
+    }),
+  );
 
-  it("should reject incorrect TOTP token", async () => {
-    const base32Secret = Otp.encodeBase32(rfcSecret);
-    const counter = await Effect.runPromise(
-      Otp.verifyTotp("000000", base32Secret, { digits: 6, period: 30, algorithm: "sha1" }),
-    );
+  it.effect("should reject incorrect TOTP token", () =>
+    Effect.gen(function* () {
+      yield* atTestEpoch;
+      const base32Secret = Otp.encodeBase32(rfcSecret);
+      const counter = yield* Otp.verifyTotp("000000", base32Secret, {
+        digits: 6,
+        period: 30,
+        algorithm: "sha1",
+      });
 
-    expect(Option.isNone(counter)).toBe(true);
-  });
+      expect(Option.isNone(counter)).toBe(true);
+    }),
+  );
 
-  it("should work with default config", async () => {
-    const base32Secret = Otp.encodeBase32(rfcSecret);
-    const token = await Effect.runPromise(Otp.generateTotp(base32Secret));
+  it.effect("should work with default config", () =>
+    Effect.gen(function* () {
+      yield* atTestEpoch;
+      const base32Secret = Otp.encodeBase32(rfcSecret);
+      const token = yield* Otp.generateTotp(base32Secret);
 
-    expect(token.length).toBe(6);
+      expect(token.length).toBe(6);
 
-    const counter = await Effect.runPromise(Otp.verifyTotp(token, base32Secret));
+      const counter = yield* Otp.verifyTotp(token, base32Secret);
 
-    expect(Option.isNone(counter)).toBe(false);
-  });
+      expect(Option.isNone(counter)).toBe(false);
+    }),
+  );
 
-  it("should support different algorithms", async () => {
-    const base32Secret = Otp.encodeBase32(rfcSecret32);
+  it.effect("should support different algorithms", () =>
+    Effect.gen(function* () {
+      const base32Secret = Otp.encodeBase32(rfcSecret32);
 
-    const sha256Token = await Effect.runPromise(
-      Otp.generateTotp(base32Secret, { algorithm: "sha256" }),
-    );
+      const sha256Token = yield* Otp.generateTotp(base32Secret, { algorithm: "sha256" });
 
-    expect(sha256Token.length).toBe(6);
-  });
+      expect(sha256Token.length).toBe(6);
+    }),
+  );
 
-  it("should support custom period", async () => {
-    const base32Secret = Otp.encodeBase32(rfcSecret);
+  it.effect("should support custom period", () =>
+    Effect.gen(function* () {
+      yield* atTestEpoch;
+      const base32Secret = Otp.encodeBase32(rfcSecret);
 
-    const token = await Effect.runPromise(Otp.generateTotp(base32Secret, { period: 60 }));
+      const token = yield* Otp.generateTotp(base32Secret, { period: 60 });
 
-    const counter = await Effect.runPromise(Otp.verifyTotp(token, base32Secret, { period: 60 }));
+      const counter = yield* Otp.verifyTotp(token, base32Secret, { period: 60 });
 
-    expect(Option.isNone(counter)).toBe(false);
-  });
+      expect(Option.isNone(counter)).toBe(false);
+    }),
+  );
 
-  it("should verify tokens within window", async () => {
-    const base32Secret = Otp.encodeBase32(rfcSecret);
+  it.effect("should verify tokens within window", () =>
+    Effect.gen(function* () {
+      yield* atTestEpoch;
+      const base32Secret = Otp.encodeBase32(rfcSecret);
 
-    // Generate token with current time
-    const token = await Effect.runPromise(
-      Otp.generateTotp(base32Secret, { digits: 6, period: 30, algorithm: "sha1" }),
-    );
+      // Generate token with current time
+      const token = yield* Otp.generateTotp(base32Secret, {
+        digits: 6,
+        period: 30,
+        algorithm: "sha1",
+      });
 
-    // Verify with a window of 1 (should accept previous and next time steps)
-    const counter = await Effect.runPromise(
-      Otp.verifyTotp(token, base32Secret, { digits: 6, period: 30, algorithm: "sha1", window: 1 }),
-    );
+      // Verify with a window of 1 (should accept previous and next time steps)
+      const counter = yield* Otp.verifyTotp(token, base32Secret, {
+        digits: 6,
+        period: 30,
+        algorithm: "sha1",
+        window: 1,
+      });
 
-    expect(Option.isNone(counter)).toBe(false);
-  });
+      expect(Option.isNone(counter)).toBe(false);
+    }),
+  );
 });
 
 describe("OTP URI Generation", () => {
@@ -336,206 +389,237 @@ describe("OTP URI Generation", () => {
 });
 
 describe("Integration Tests", () => {
-  it("should work end-to-end for TOTP enrollment", async () => {
-    // Step 1: Generate a secret
-    const secret = await Effect.runPromise(Otp.generateBase32Secret(PlatformCrypto.instance, 20));
+  it.effect("should work end-to-end for TOTP enrollment", () =>
+    Effect.gen(function* () {
+      yield* atTestEpoch;
+      // Step 1: Generate a secret
+      const secret = yield* Otp.generateBase32Secret(PlatformCrypto.instance, 20);
 
-    // Step 2: Generate URI for QR code
-    const uri = Otp.generateOtpUri({
-      type: "totp",
-      label: "test@example.com",
-      issuer: "TestApp",
-      secret,
-    }).pipe(successOf);
+      // Step 2: Generate URI for QR code
+      const uri = Otp.generateOtpUri({
+        type: "totp",
+        label: "test@example.com",
+        issuer: "TestApp",
+        secret,
+      }).pipe(successOf);
 
-    expect(uri).toContain("otpauth://totp/");
+      expect(uri).toContain("otpauth://totp/");
 
-    // Step 3: Generate TOTP
-    const token = await Effect.runPromise(Otp.generateTotp(secret));
+      // Step 3: Generate TOTP
+      const token = yield* Otp.generateTotp(secret);
 
-    // Step 4: Verify TOTP
-    const counter = await Effect.runPromise(Otp.verifyTotp(token, secret));
+      // Step 4: Verify TOTP
+      const counter = yield* Otp.verifyTotp(token, secret);
 
-    expect(Option.isNone(counter)).toBe(false);
-  });
+      expect(Option.isNone(counter)).toBe(false);
+    }),
+  );
 
-  it("should work end-to-end for HOTP enrollment", async () => {
-    // Step 1: Generate a secret
-    const secret = await Effect.runPromise(Otp.generateBase32Secret(PlatformCrypto.instance, 20));
+  it.effect("should work end-to-end for HOTP enrollment", () =>
+    Effect.gen(function* () {
+      // Step 1: Generate a secret
+      const secret = yield* Otp.generateBase32Secret(PlatformCrypto.instance, 20);
 
-    // Step 2: Generate URI for QR code with initial counter
-    const uri = Otp.generateOtpUri({
-      type: "hotp",
-      label: "test@example.com",
-      issuer: "TestApp",
-      secret,
-      counter: 0,
-    }).pipe(successOf);
+      // Step 2: Generate URI for QR code with initial counter
+      const uri = Otp.generateOtpUri({
+        type: "hotp",
+        label: "test@example.com",
+        issuer: "TestApp",
+        secret,
+        counter: 0,
+      }).pipe(successOf);
 
-    expect(uri).toContain("otpauth://hotp/");
-    expect(uri).toContain("counter=0");
+      expect(uri).toContain("otpauth://hotp/");
+      expect(uri).toContain("counter=0");
 
-    // Step 3: Generate HOTP for counter 0
-    const token = await Effect.runPromise(Otp.generateHotp(secret, 0));
+      // Step 3: Generate HOTP for counter 0
+      const token = yield* Otp.generateHotp(secret, 0);
 
-    // Step 4: Verify HOTP
-    const isValid = await Effect.runPromise(Otp.verifyHotp(token, secret, 0));
+      // Step 4: Verify HOTP
+      const isValid = yield* Otp.verifyHotp(token, secret, 0);
 
-    expect(isValid).toBe(true);
-  });
+      expect(isValid).toBe(true);
+    }),
+  );
 });
 
 describe("Input Validation and Edge Cases", () => {
   const validSecret = Otp.encodeBase32(Buffer.from("12345678901234567890", "ascii"));
 
   describe("generateSecret validation", () => {
-    it("should reject length less than 16 bytes", async () => {
-      const result = await Effect.runPromise(
-        Effect.result(Otp.generateSecret(PlatformCrypto.instance, 15)),
-      );
+    it.effect("should reject length less than 16 bytes", () =>
+      Effect.gen(function* () {
+        const result = yield* Effect.result(Otp.generateSecret(PlatformCrypto.instance, 15));
 
-      expect(result._tag).toBe("Failure");
-      assert(Result.isFailure(result));
-      expect(result.failure._tag).toBe("HashingError");
-      expect(result.failure.message).toContain("at least 16 bytes");
-    });
+        expect(result._tag).toBe("Failure");
+        assert(Result.isFailure(result));
+        expect(result.failure._tag).toBe("HashingError");
+        expect(result.failure.message).toContain("at least 16 bytes");
+      }),
+    );
 
-    it("should reject negative length", async () => {
-      const result = await Effect.runPromise(
-        Effect.result(Otp.generateSecret(PlatformCrypto.instance, -1)),
-      );
+    it.effect("should reject negative length", () =>
+      Effect.gen(function* () {
+        const result = yield* Effect.result(Otp.generateSecret(PlatformCrypto.instance, -1));
 
-      expect(result._tag).toBe("Failure");
-      assert(Result.isFailure(result));
-      expect(result.failure._tag).toBe("HashingError");
-    });
+        expect(result._tag).toBe("Failure");
+        assert(Result.isFailure(result));
+        expect(result.failure._tag).toBe("HashingError");
+      }),
+    );
 
-    it("should reject non-integer length", async () => {
-      const result = await Effect.runPromise(
-        Effect.result(Otp.generateSecret(PlatformCrypto.instance, 20.5)),
-      );
+    it.effect("should reject non-integer length", () =>
+      Effect.gen(function* () {
+        const result = yield* Effect.result(Otp.generateSecret(PlatformCrypto.instance, 20.5));
 
-      expect(result._tag).toBe("Failure");
-      assert(Result.isFailure(result));
-      expect(result.failure._tag).toBe("HashingError");
-    });
+        expect(result._tag).toBe("Failure");
+        assert(Result.isFailure(result));
+        expect(result.failure._tag).toBe("HashingError");
+      }),
+    );
   });
 
   describe("generateHotp validation", () => {
-    it("should reject negative counter", async () => {
-      const result = await Effect.runPromise(Effect.result(Otp.generateHotp(validSecret, -1)));
+    it.effect("should reject negative counter", () =>
+      Effect.gen(function* () {
+        const result = yield* Effect.result(Otp.generateHotp(validSecret, -1));
 
-      expect(result._tag).toBe("Failure");
-      assert(Result.isFailure(result));
-      expect(result.failure._tag).toBe("HashingError");
-      expect(result.failure.message).toContain("non-negative");
-    });
+        expect(result._tag).toBe("Failure");
+        assert(Result.isFailure(result));
+        expect(result.failure._tag).toBe("HashingError");
+        expect(result.failure.message).toContain("non-negative");
+      }),
+    );
 
-    it("should reject non-integer counter", async () => {
-      const result = await Effect.runPromise(Effect.result(Otp.generateHotp(validSecret, 1.5)));
+    it.effect("should reject non-integer counter", () =>
+      Effect.gen(function* () {
+        const result = yield* Effect.result(Otp.generateHotp(validSecret, 1.5));
 
-      expect(result._tag).toBe("Failure");
-      assert(Result.isFailure(result));
-      expect(result.failure._tag).toBe("HashingError");
-    });
+        expect(result._tag).toBe("Failure");
+        assert(Result.isFailure(result));
+        expect(result.failure._tag).toBe("HashingError");
+      }),
+    );
 
-    it("should reject digits less than 6", async () => {
-      const result = await Effect.runPromise(
-        Effect.result(Otp.generateHotp(validSecret, 0, { digits: 5 })),
-      );
+    it.effect("should reject digits less than 6", () =>
+      Effect.gen(function* () {
+        const result = yield* Effect.result(Otp.generateHotp(validSecret, 0, { digits: 5 }));
 
-      expect(result._tag).toBe("Failure");
-      assert(Result.isFailure(result));
-      expect(result.failure._tag).toBe("HashingError");
-      expect(result.failure.message).toContain("between 6 and 8");
-    });
+        expect(result._tag).toBe("Failure");
+        assert(Result.isFailure(result));
+        expect(result.failure._tag).toBe("HashingError");
+        expect(result.failure.message).toContain("between 6 and 8");
+      }),
+    );
 
-    it("should reject digits greater than 8", async () => {
-      const result = await Effect.runPromise(
-        Effect.result(Otp.generateHotp(validSecret, 0, { digits: 9 })),
-      );
+    it.effect("should reject digits greater than 8", () =>
+      Effect.gen(function* () {
+        const result = yield* Effect.result(Otp.generateHotp(validSecret, 0, { digits: 9 }));
 
-      expect(result._tag).toBe("Failure");
-      assert(Result.isFailure(result));
-      expect(result.failure._tag).toBe("HashingError");
-      expect(result.failure.message).toContain("between 6 and 8");
-    });
+        expect(result._tag).toBe("Failure");
+        assert(Result.isFailure(result));
+        expect(result.failure._tag).toBe("HashingError");
+        expect(result.failure.message).toContain("between 6 and 8");
+      }),
+    );
 
-    it("should reject empty string secret", async () => {
-      const result = await Effect.runPromise(Effect.result(Otp.generateHotp("", 0)));
+    it.effect("should reject empty string secret", () =>
+      Effect.gen(function* () {
+        const result = yield* Effect.result(Otp.generateHotp("", 0));
 
-      expect(result._tag).toBe("Failure");
-      assert(Result.isFailure(result));
-      expect(result.failure._tag).toBe("HashingError");
-      expect(result.failure.message).toContain("non-empty");
-    });
+        expect(result._tag).toBe("Failure");
+        assert(Result.isFailure(result));
+        expect(result.failure._tag).toBe("HashingError");
+        expect(result.failure.message).toContain("non-empty");
+      }),
+    );
 
-    it("should reject empty buffer secret", async () => {
-      const result = await Effect.runPromise(Effect.result(Otp.generateHotp(Buffer.from([]), 0)));
+    it.effect("should reject empty buffer secret", () =>
+      Effect.gen(function* () {
+        const result = yield* Effect.result(Otp.generateHotp(Buffer.from([]), 0));
 
-      expect(result._tag).toBe("Failure");
-      assert(Result.isFailure(result));
-      expect(result.failure._tag).toBe("HashingError");
-      expect(result.failure.message).toContain("cannot be empty");
-    });
+        expect(result._tag).toBe("Failure");
+        assert(Result.isFailure(result));
+        expect(result.failure._tag).toBe("HashingError");
+        expect(result.failure.message).toContain("cannot be empty");
+      }),
+    );
   });
 
   describe("verifyHotp validation", () => {
-    it("should reject empty token", async () => {
-      const result = await Effect.runPromise(Otp.verifyHotp("", validSecret, 0));
+    it.effect("should reject empty token", () =>
+      Effect.gen(function* () {
+        const result = yield* Otp.verifyHotp("", validSecret, 0);
 
-      expect(result).toBe(false);
-    });
+        expect(result).toBe(false);
+      }),
+    );
 
-    it("should reject non-numeric token", async () => {
-      const result = await Effect.runPromise(Otp.verifyHotp("12a456", validSecret, 0));
+    it.effect("should reject non-numeric token", () =>
+      Effect.gen(function* () {
+        const result = yield* Otp.verifyHotp("12a456", validSecret, 0);
 
-      expect(result).toBe(false);
-    });
+        expect(result).toBe(false);
+      }),
+    );
 
-    it("should reject token with special characters", async () => {
-      const result = await Effect.runPromise(Otp.verifyHotp("123-456", validSecret, 0));
+    it.effect("should reject token with special characters", () =>
+      Effect.gen(function* () {
+        const result = yield* Otp.verifyHotp("123-456", validSecret, 0);
 
-      expect(result).toBe(false);
-    });
+        expect(result).toBe(false);
+      }),
+    );
   });
 
   describe("verifyTotp validation", () => {
-    it("should handle zero period by using default", async () => {
-      const token = await Effect.runPromise(Otp.generateTotp(validSecret));
+    it.effect("should handle zero period by using default", () =>
+      Effect.gen(function* () {
+        yield* atTestEpoch;
+        const token = yield* Otp.generateTotp(validSecret);
 
-      // Verify with zero period should fall back to default (30)
-      const result = await Effect.runPromise(Otp.verifyTotp(token, validSecret, { period: 0 }));
+        // Verify with zero period should fall back to default (30)
+        const result = yield* Otp.verifyTotp(token, validSecret, { period: 0 });
 
-      expect(Option.isNone(result)).toBe(false);
-    });
+        expect(Option.isNone(result)).toBe(false);
+      }),
+    );
 
-    it("should handle negative period by using default", async () => {
-      const token = await Effect.runPromise(Otp.generateTotp(validSecret));
+    it.effect("should handle negative period by using default", () =>
+      Effect.gen(function* () {
+        yield* atTestEpoch;
+        const token = yield* Otp.generateTotp(validSecret);
 
-      // Verify with negative period should fall back to default (30)
-      const result = await Effect.runPromise(Otp.verifyTotp(token, validSecret, { period: -10 }));
+        // Verify with negative period should fall back to default (30)
+        const result = yield* Otp.verifyTotp(token, validSecret, { period: -10 });
 
-      expect(Option.isNone(result)).toBe(false);
-    });
+        expect(Option.isNone(result)).toBe(false);
+      }),
+    );
 
-    it("should handle negative window by using default", async () => {
-      const token = await Effect.runPromise(Otp.generateTotp(validSecret));
+    it.effect("should handle negative window by using default", () =>
+      Effect.gen(function* () {
+        yield* atTestEpoch;
+        const token = yield* Otp.generateTotp(validSecret);
 
-      // Verify with negative window should fall back to default (1)
-      const result = await Effect.runPromise(Otp.verifyTotp(token, validSecret, { window: -5 }));
+        // Verify with negative window should fall back to default (1)
+        const result = yield* Otp.verifyTotp(token, validSecret, { window: -5 });
 
-      expect(Option.isNone(result)).toBe(false);
-    });
+        expect(Option.isNone(result)).toBe(false);
+      }),
+    );
 
-    it("should floor non-integer period", async () => {
-      const token = await Effect.runPromise(Otp.generateTotp(validSecret, { period: 30 }));
+    it.effect("should floor non-integer period", () =>
+      Effect.gen(function* () {
+        yield* atTestEpoch;
+        const token = yield* Otp.generateTotp(validSecret, { period: 30 });
 
-      // Should floor 30.9 to 30 and work correctly
-      const result = await Effect.runPromise(Otp.verifyTotp(token, validSecret, { period: 30.9 }));
+        // Should floor 30.9 to 30 and work correctly
+        const result = yield* Otp.verifyTotp(token, validSecret, { period: 30.9 });
 
-      expect(Option.isNone(result)).toBe(false);
-    });
+        expect(Option.isNone(result)).toBe(false);
+      }),
+    );
   });
 
   describe("generateOtpUri validation", () => {

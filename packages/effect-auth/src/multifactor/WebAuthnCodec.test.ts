@@ -1,4 +1,5 @@
-import { assert, describe, it, expect } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import { failureOf, successOf } from "../testing/ResultAssertions.ts";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
@@ -25,6 +26,9 @@ import { createHash } from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as Cipher from "../Cipher.ts";
 import * as PlatformCrypto from "../PlatformCrypto.ts";
+
+const decodeWhole = (encoded: number[]) =>
+  decodeCBORNoLeftoverBytes(new Uint8Array(encoded)).pipe(successOf);
 
 // --- Minimal deterministic CBOR encoder, for building fixtures --------------
 
@@ -100,6 +104,32 @@ describe("CBOR decoding", () => {
     );
     expect(huge).toBe(18446744073709551615n);
   });
+
+  it.prop(
+    "answers any byte string with a value or a CBORParseError, never a throw",
+    [Schema.Uint8Array],
+    ([data]) => {
+      const failure = Result.getFailure(decodeCBOR(data));
+      expect(Option.exists(failure, (error) => !(error instanceof CBORParseError))).toBe(false);
+    },
+  );
+
+  it.prop(
+    "decodes what the fixture encoder writes",
+    {
+      uint: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0xffffffff })),
+      negative: Schema.Int.check(Schema.isBetween({ minimum: -0x100000000, maximum: -1 })),
+      text: Schema.String,
+      bytes: Schema.Uint8Array,
+    },
+    ({ uint, negative, text, bytes: raw }) => {
+      expect(decodeWhole(cborUint(uint))).toBe(uint);
+      expect(decodeWhole(cborNegInt(negative))).toBe(negative);
+      // UTF-8 carries no lone surrogate: the encoder writes U+FFFD for one.
+      expect(decodeWhole(cborText(text))).toBe(Buffer.from(text, "utf8").toString("utf8"));
+      expect(decodeWhole(cborBytes(raw))).toEqual(raw);
+    },
+  );
 
   it("reports how many bytes an item consumed and tolerates trailing bytes", () => {
     const encoded = concatBytes(new Uint8Array(cborUint(1)), bytes(0xaa, 0xbb));
@@ -267,50 +297,62 @@ const buildKey = async (
 };
 
 describe("COSE public keys", () => {
-  it("decodes an ES256 key and exposes its parameters", async () => {
-    const { cose } = await buildKey(-7);
-    const [key, size] = decodeCOSEPublicKey(new Uint8Array(cose)).pipe(successOf);
-    expect(size).toBe(cose.length);
-    expect(key.algorithm().pipe(successOf)).toBe(coseAlgorithmES256);
-    expect(key.isAlgorithmDefined().pipe(successOf)).toBe(true);
-    const ec2 = key.ec2().pipe(successOf);
-    expect(ec2.curve).toBe(1);
-    expect(ec2.x).toBeTypeOf("bigint");
-    expect(ec2.y).toBeTypeOf("bigint");
-    expect(failureOf(key.rsa()).message).toContain("Expected an RSA public key");
-    expect(failureOf(key.okp()).message).toContain("Expected an octet key pair public key");
-  });
+  it.effect("decodes an ES256 key and exposes its parameters", () =>
+    Effect.gen(function* () {
+      const { cose } = yield* Effect.promise(() => buildKey(-7));
+      const [key, size] = decodeCOSEPublicKey(new Uint8Array(cose)).pipe(successOf);
+      expect(size).toBe(cose.length);
+      expect(key.algorithm().pipe(successOf)).toBe(coseAlgorithmES256);
+      expect(key.isAlgorithmDefined().pipe(successOf)).toBe(true);
+      const ec2 = key.ec2().pipe(successOf);
+      expect(ec2.curve).toBe(1);
+      expect(ec2.x).toBeTypeOf("bigint");
+      expect(ec2.y).toBeTypeOf("bigint");
+      expect(failureOf(key.rsa()).message).toContain("Expected an RSA public key");
+      expect(failureOf(key.okp()).message).toContain("Expected an octet key pair public key");
+    }),
+  );
 
-  it("decodes RS256 and EdDSA keys", async () => {
-    const rsa = decodeCOSEPublicKey(new Uint8Array((await buildKey(-257)).cose))
-      .pipe(successOf)[0]
-      .rsa()
-      .pipe(successOf);
-    expect(rsa.e).toBe(65537n);
-    expect(rsa.n).toBeTypeOf("bigint");
+  it.effect("decodes RS256 and EdDSA keys", () =>
+    Effect.gen(function* () {
+      const rsa = decodeCOSEPublicKey(
+        new Uint8Array((yield* Effect.promise(() => buildKey(-257))).cose),
+      )
+        .pipe(successOf)[0]
+        .rsa()
+        .pipe(successOf);
+      expect(rsa.e).toBe(65537n);
+      expect(rsa.n).toBeTypeOf("bigint");
 
-    const okp = decodeCOSEPublicKey(new Uint8Array((await buildKey(-8)).cose))
-      .pipe(successOf)[0]
-      .okp()
-      .pipe(successOf);
-    expect(okp.curve).toBe(6);
-    expect(okp.x.byteLength).toBe(32);
-  });
+      const okp = decodeCOSEPublicKey(
+        new Uint8Array((yield* Effect.promise(() => buildKey(-8))).cose),
+      )
+        .pipe(successOf)[0]
+        .okp()
+        .pipe(successOf);
+      expect(okp.curve).toBe(6);
+      expect(okp.x.byteLength).toBe(32);
+    }),
+  );
 
-  it("stops at the end of the key, ignoring trailing extension bytes", async () => {
-    const { cose } = await buildKey(-7);
-    const withTrailer = concatBytes(new Uint8Array(cose), bytes(0xaa, 0xbb, 0xcc));
-    const [key, size] = decodeCOSEPublicKey(withTrailer).pipe(successOf);
-    expect(size).toBe(cose.length);
-    expect(key.algorithm().pipe(successOf)).toBe(coseAlgorithmES256);
-  });
+  it.effect("stops at the end of the key, ignoring trailing extension bytes", () =>
+    Effect.gen(function* () {
+      const { cose } = yield* Effect.promise(() => buildKey(-7));
+      const withTrailer = concatBytes(new Uint8Array(cose), bytes(0xaa, 0xbb, 0xcc));
+      const [key, size] = decodeCOSEPublicKey(withTrailer).pipe(successOf);
+      expect(size).toBe(cose.length);
+      expect(key.algorithm().pipe(successOf)).toBe(coseAlgorithmES256);
+    }),
+  );
 
-  it("surfaces an unsupported algorithm label rather than guessing", async () => {
-    // -35 is ES384, which effect-auth does not support.
-    const { cose } = await buildKey(-7, -35);
-    const [key] = decodeCOSEPublicKey(new Uint8Array(cose)).pipe(successOf);
-    expect(key.algorithm().pipe(successOf)).toBe(-35);
-  });
+  it.effect("surfaces an unsupported algorithm label rather than guessing", () =>
+    Effect.gen(function* () {
+      // -35 is ES384, which effect-auth does not support.
+      const { cose } = yield* Effect.promise(() => buildKey(-7, -35));
+      const [key] = decodeCOSEPublicKey(new Uint8Array(cose)).pipe(successOf);
+      expect(key.algorithm().pipe(successOf)).toBe(-35);
+    }),
+  );
 
   it("rejects malformed CBOR and non-map keys", () => {
     expect(failureOf(decodeCOSEPublicKey(bytes(0x5f))).message).toContain("Failed to decode CBOR");
@@ -586,43 +628,47 @@ describe("parseAuthenticatorData", () => {
     ).toBe(4294967295);
   });
 
-  it("parses attested credential data", async () => {
-    const { cose } = await buildKey(-7);
-    const credentialId = new Uint8Array([9, 8, 7, 6, 5]);
-    const parsed = parseAuthenticatorData(authData(0x45, 0, { credentialId, cose })).pipe(
-      successOf,
-    );
-    assert(Option.isSome(parsed.credential), "the authenticator data attests a credential");
-    const credential = parsed.credential.value;
-    expect(credential.id).toEqual(credentialId);
-    expect(credential.authenticatorAAGUID).toEqual(new Uint8Array(16));
-    expect(credential.publicKey.algorithm().pipe(successOf)).toBe(coseAlgorithmES256);
-  });
+  it.effect("parses attested credential data", () =>
+    Effect.gen(function* () {
+      const { cose } = yield* Effect.promise(() => buildKey(-7));
+      const credentialId = new Uint8Array([9, 8, 7, 6, 5]);
+      const parsed = parseAuthenticatorData(authData(0x45, 0, { credentialId, cose })).pipe(
+        successOf,
+      );
+      assert(Option.isSome(parsed.credential), "the authenticator data attests a credential");
+      const credential = parsed.credential.value;
+      expect(credential.id).toEqual(credentialId);
+      expect(credential.authenticatorAAGUID).toEqual(new Uint8Array(16));
+      expect(credential.publicKey.algorithm().pipe(successOf)).toBe(coseAlgorithmES256);
+    }),
+  );
 
-  it("parses the extension outputs the ED flag announces", async () => {
-    const extensions = new Uint8Array(cborMap([[cborText("credProtect"), cborUint(2)]]));
-    const plain = parseAuthenticatorData(concatBytes(authData(0x81, 1), extensions)).pipe(
-      successOf,
-    );
-    expect(Option.map(plain.extensions, (outputs) => outputs.get("credProtect"))).toEqual(
-      Option.some(2),
-    );
+  it.effect("parses the extension outputs the ED flag announces", () =>
+    Effect.gen(function* () {
+      const extensions = new Uint8Array(cborMap([[cborText("credProtect"), cborUint(2)]]));
+      const plain = parseAuthenticatorData(concatBytes(authData(0x81, 1), extensions)).pipe(
+        successOf,
+      );
+      expect(Option.map(plain.extensions, (outputs) => outputs.get("credProtect"))).toEqual(
+        Option.some(2),
+      );
 
-    const { cose } = await buildKey(-7);
-    const credentialId = new Uint8Array([1, 2, 3]);
-    const attested = parseAuthenticatorData(
-      concatBytes(authData(0xc5, 0, { credentialId, cose }), extensions),
-    ).pipe(successOf);
-    expect(Option.map(attested.credential, (credential) => credential.id)).toEqual(
-      Option.some(credentialId),
-    );
-    expect(Option.map(attested.extensions, (outputs) => [...outputs.keys()])).toEqual(
-      Option.some(["credProtect"]),
-    );
-    expect(parseAuthenticatorData(authData(0x01, 1)).pipe(successOf).extensions).toEqual(
-      Option.none(),
-    );
-  });
+      const { cose } = yield* Effect.promise(() => buildKey(-7));
+      const credentialId = new Uint8Array([1, 2, 3]);
+      const attested = parseAuthenticatorData(
+        concatBytes(authData(0xc5, 0, { credentialId, cose }), extensions),
+      ).pipe(successOf);
+      expect(Option.map(attested.credential, (credential) => credential.id)).toEqual(
+        Option.some(credentialId),
+      );
+      expect(Option.map(attested.extensions, (outputs) => [...outputs.keys()])).toEqual(
+        Option.some(["credProtect"]),
+      );
+      expect(parseAuthenticatorData(authData(0x01, 1)).pipe(successOf).extensions).toEqual(
+        Option.none(),
+      );
+    }),
+  );
 
   it.for([
     ["bytes the flags do not announce", concatBytes(authData(0x01, 1), new Uint8Array([0xa0]))],
@@ -651,16 +697,18 @@ describe("parseAuthenticatorData", () => {
     );
   });
 
-  it("rejects a credential ID longer than the remaining bytes", async () => {
-    const { cose } = await buildKey(-7);
-    const full = authData(0x45, 0, { credentialId: new Uint8Array([1, 2, 3]), cose });
-    // Overstate the credential ID length (bytes 53–54).
-    full[53] = 0xff;
-    full[54] = 0xff;
-    expect(failureOf(parseAuthenticatorData(full)).message).toContain(
-      "Failed to parse authenticator data: Insufficient bytes",
-    );
-  });
+  it.effect("rejects a credential ID longer than the remaining bytes", () =>
+    Effect.gen(function* () {
+      const { cose } = yield* Effect.promise(() => buildKey(-7));
+      const full = authData(0x45, 0, { credentialId: new Uint8Array([1, 2, 3]), cose });
+      // Overstate the credential ID length (bytes 53–54).
+      full[53] = 0xff;
+      full[54] = 0xff;
+      expect(failureOf(parseAuthenticatorData(full)).message).toContain(
+        "Failed to parse authenticator data: Insufficient bytes",
+      );
+    }),
+  );
 
   it("rejects attested credential data whose public key is not valid CBOR", () => {
     const broken = authData(0x45, 0, {
@@ -686,57 +734,65 @@ const attestationObject = (fmt: string, data: Uint8Array): Uint8Array =>
   );
 
 describe("parseAttestationObject", () => {
-  it("answers every truncation of a valid object with a failure, never a throw", async () => {
-    const { cose } = await buildKey(-7);
-    const encoded = attestationObject(
-      "none",
-      authData(0x45, 0, { credentialId: new Uint8Array([4, 3, 2, 1]), cose }),
-    );
-    const failures = Arr.filter(
-      Arr.makeBy(encoded.byteLength, (length) => parseAttestationObject(encoded.slice(0, length))),
-      Result.isFailure,
-    );
-    expect(failures).toHaveLength(encoded.byteLength);
-  });
+  it.effect("answers every truncation of a valid object with a failure, never a throw", () =>
+    Effect.gen(function* () {
+      const { cose } = yield* Effect.promise(() => buildKey(-7));
+      const encoded = attestationObject(
+        "none",
+        authData(0x45, 0, { credentialId: new Uint8Array([4, 3, 2, 1]), cose }),
+      );
+      const failures = Arr.filter(
+        Arr.makeBy(encoded.byteLength, (length) =>
+          parseAttestationObject(encoded.slice(0, length)),
+        ),
+        Result.isFailure,
+      );
+      expect(failures).toHaveLength(encoded.byteLength);
+    }),
+  );
 
-  it("parses a none-format attestation object", async () => {
-    const { cose } = await buildKey(-7);
-    const credentialId = new Uint8Array([4, 3, 2, 1]);
-    const parsed = parseAttestationObject(
-      attestationObject("none", authData(0x45, 0, { credentialId, cose })),
-    ).pipe(successOf);
-    expect(parsed.format).toBe(6); // AttestationStatementFormat.None
-    expect(parsed.attestationStatement.size).toBe(0);
-    expect(Option.map(parsed.authenticatorData.credential, (credential) => credential.id)).toEqual(
-      Option.some(credentialId),
-    );
-  });
+  it.effect("parses a none-format attestation object", () =>
+    Effect.gen(function* () {
+      const { cose } = yield* Effect.promise(() => buildKey(-7));
+      const credentialId = new Uint8Array([4, 3, 2, 1]);
+      const parsed = parseAttestationObject(
+        attestationObject("none", authData(0x45, 0, { credentialId, cose })),
+      ).pipe(successOf);
+      expect(parsed.format).toBe(6); // AttestationStatementFormat.None
+      expect(parsed.attestationStatement.size).toBe(0);
+      expect(
+        Option.map(parsed.authenticatorData.credential, (credential) => credential.id),
+      ).toEqual(Option.some(credentialId));
+    }),
+  );
 
-  it("parses a packed attestation statement, leaving it undecoded", async () => {
-    const { cose } = await buildKey(-7);
-    const encoded = new Uint8Array(
-      cborMap([
-        [cborText("fmt"), cborText("packed")],
-        [
-          cborText("attStmt"),
-          cborMap([
-            [cborText("alg"), cborNegInt(-7)],
-            [cborText("sig"), cborBytes(bytes(1, 2, 3))],
-            [cborText("x5c"), cborArray([cborBytes(bytes(4, 5, 6))])],
-          ]),
-        ],
-        [
-          cborText("authData"),
-          cborBytes(authData(0x45, 0, { credentialId: new Uint8Array([1]), cose })),
-        ],
-      ]),
-    );
-    const parsed = parseAttestationObject(encoded).pipe(successOf);
-    expect(parsed.format).toBe(0); // Packed
-    expect(parsed.attestationStatement.get("alg")).toBe(-7);
-    expect(parsed.attestationStatement.get("sig")).toEqual(bytes(1, 2, 3));
-    expect(parsed.attestationStatement.get("x5c")).toEqual([bytes(4, 5, 6)]);
-  });
+  it.effect("parses a packed attestation statement, leaving it undecoded", () =>
+    Effect.gen(function* () {
+      const { cose } = yield* Effect.promise(() => buildKey(-7));
+      const encoded = new Uint8Array(
+        cborMap([
+          [cborText("fmt"), cborText("packed")],
+          [
+            cborText("attStmt"),
+            cborMap([
+              [cborText("alg"), cborNegInt(-7)],
+              [cborText("sig"), cborBytes(bytes(1, 2, 3))],
+              [cborText("x5c"), cborArray([cborBytes(bytes(4, 5, 6))])],
+            ]),
+          ],
+          [
+            cborText("authData"),
+            cborBytes(authData(0x45, 0, { credentialId: new Uint8Array([1]), cose })),
+          ],
+        ]),
+      );
+      const parsed = parseAttestationObject(encoded).pipe(successOf);
+      expect(parsed.format).toBe(0); // Packed
+      expect(parsed.attestationStatement.get("alg")).toBe(-7);
+      expect(parsed.attestationStatement.get("sig")).toEqual(bytes(1, 2, 3));
+      expect(parsed.attestationStatement.get("x5c")).toEqual([bytes(4, 5, 6)]);
+    }),
+  );
 
   it("rejects malformed CBOR", () => {
     expect(failureOf(parseAttestationObject(bytes(0xff, 0xff, 0xff)))).toBeInstanceOf(
@@ -812,51 +868,57 @@ const toBytes = (value: bigint, length: number): Uint8Array => {
 };
 
 const run = <A, E>(effect: Effect.Effect<A, E, PlatformCrypto.Services>) =>
-  Effect.runPromise(PlatformCrypto.provide(effect));
+  PlatformCrypto.provide(effect);
 
 // --- Signature verification --------------------------------------------------
 
 describe("assertion signature verification", () => {
-  it("rejects a corrupted ES256 signature over the assertion message", async () => {
-    const { privateKey, cose } = await buildKey(-7);
-    const [key] = decodeCOSEPublicKey(new Uint8Array(cose)).pipe(successOf);
-    const ec2 = key.ec2().pipe(successOf);
-    const spki = await run(
-      Cipher.jwkToSpkiDer("ES256", {
-        kty: "EC",
-        crv: "P-256",
-        x: Buffer.from(toBytes(ec2.x, 32)).toString("base64url"),
-        y: Buffer.from(toBytes(ec2.y, 32)).toString("base64url"),
-      }),
-    );
+  it.effect("rejects a corrupted ES256 signature over the assertion message", () =>
+    Effect.gen(function* () {
+      const { privateKey, cose } = yield* Effect.promise(() => buildKey(-7));
+      const [key] = decodeCOSEPublicKey(new Uint8Array(cose)).pipe(successOf);
+      const ec2 = key.ec2().pipe(successOf);
+      const spki = yield* run(
+        Cipher.jwkToSpkiDer("ES256", {
+          kty: "EC",
+          crv: "P-256",
+          x: Buffer.from(toBytes(ec2.x, 32)).toString("base64url"),
+          y: Buffer.from(toBytes(ec2.y, 32)).toString("base64url"),
+        }),
+      );
 
-    const message = concatBytes(authData(0x05, 1), sha256(bytes(1, 2, 3)));
-    const raw = new Uint8Array(
-      await globalThis.crypto.subtle.sign(
-        { name: "ECDSA", hash: "SHA-256" },
-        privateKey,
-        new Uint8Array(message),
-      ),
-    );
-    // Authenticators emit DER; Web Crypto emits raw r||s.
-    const derInteger = (value: Uint8Array): Uint8Array => {
-      const firstNonZero = value.findIndex((b) => b !== 0);
-      const start = Math.max(0, firstNonZero === -1 ? value.length - 1 : firstNonZero);
-      const trimmed = value.subarray(start);
-      const content =
-        ((trimmed[0] ?? 0) & 0x80) !== 0 ? concatBytes(bytes(0), trimmed) : new Uint8Array(trimmed);
-      return concatBytes(bytes(0x02, content.length), content);
-    };
-    const body = concatBytes(derInteger(raw.subarray(0, 32)), derInteger(raw.subarray(32, 64)));
-    const der = concatBytes(bytes(0x30, body.length), body);
+      const message = concatBytes(authData(0x05, 1), sha256(bytes(1, 2, 3)));
+      const raw = new Uint8Array(
+        yield* Effect.promise(() =>
+          globalThis.crypto.subtle.sign(
+            { name: "ECDSA", hash: "SHA-256" },
+            privateKey,
+            new Uint8Array(message),
+          ),
+        ),
+      );
+      // Authenticators emit DER; Web Crypto emits raw r||s.
+      const derInteger = (value: Uint8Array): Uint8Array => {
+        const firstNonZero = value.findIndex((b) => b !== 0);
+        const start = Math.max(0, firstNonZero === -1 ? value.length - 1 : firstNonZero);
+        const trimmed = value.subarray(start);
+        const content =
+          ((trimmed[0] ?? 0) & 0x80) !== 0
+            ? concatBytes(bytes(0), trimmed)
+            : new Uint8Array(trimmed);
+        return concatBytes(bytes(0x02, content.length), content);
+      };
+      const body = concatBytes(derInteger(raw.subarray(0, 32)), derInteger(raw.subarray(32, 64)));
+      const der = concatBytes(bytes(0x30, body.length), body);
 
-    expect(await run(Cipher.verifySpkiSignature("ES256", spki, message, der))).toBe(true);
-    // The raw r || s form is not what an authenticator sends.
-    expect(await run(Cipher.verifySpkiSignature("ES256", spki, message, raw))).toBe(false);
+      expect(yield* run(Cipher.verifySpkiSignature("ES256", spki, message, der))).toBe(true);
+      // The raw r || s form is not what an authenticator sends.
+      expect(yield* run(Cipher.verifySpkiSignature("ES256", spki, message, raw))).toBe(false);
 
-    // Flip a bit in the message: the same signature must no longer verify.
-    const tampered = new Uint8Array(message);
-    tampered[0] = (tampered[0] ?? 0) ^ 0x01;
-    expect(await run(Cipher.verifySpkiSignature("ES256", spki, tampered, der))).toBe(false);
-  });
+      // Flip a bit in the message: the same signature must no longer verify.
+      const tampered = new Uint8Array(message);
+      tampered[0] = (tampered[0] ?? 0) ^ 0x01;
+      expect(yield* run(Cipher.verifySpkiSignature("ES256", spki, tampered, der))).toBe(false);
+    }),
+  );
 });

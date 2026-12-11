@@ -1,4 +1,5 @@
-import { assert, describe, it, expect } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -9,7 +10,7 @@ import * as MutableHashMap from "effect/MutableHashMap";
 import * as Result from "effect/Result";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 import { type AuthenticateAttempt, Hooks, composePlugins, makePlugin } from "./Hooks.ts";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
 import * as Errors from "./Errors.ts";
@@ -48,10 +49,7 @@ const authResult: AuthResult = {
 const runWithPlugins = <A, E>(
   plugins: ReadonlyArray<Layer.Layer<Hooks, never, Hooks>>,
   program: Effect.Effect<A, E, Hooks>,
-): Promise<A> =>
-  Effect.runPromise(
-    program.pipe(Effect.provide(composePlugins(plugins).pipe(Layer.provide(Hooks.Default)))),
-  );
+) => program.pipe(Effect.provide(composePlugins(plugins).pipe(Layer.provide(Hooks.Default))));
 
 describe("Hooks - transform chaining", () => {
   const appendA = makePlugin({
@@ -61,228 +59,246 @@ describe("Hooks - transform chaining", () => {
     beforeSignIn: (input) => Effect.succeed({ ...input, email: `${input.email}-b` }),
   });
 
-  it("threads the value through plugins in array order (A then B)", async () => {
-    const result = await runWithPlugins(
-      [appendA, appendB],
-      Effect.gen(function* () {
-        const hooks = yield* Hooks;
-        return yield* hooks.beforeSignIn(signIn("x"));
-      }),
-    );
+  it.effect("threads the value through plugins in array order (A then B)", () =>
+    Effect.gen(function* () {
+      const result = yield* runWithPlugins(
+        [appendA, appendB],
+        Effect.gen(function* () {
+          const hooks = yield* Hooks;
+          return yield* hooks.beforeSignIn(signIn("x"));
+        }),
+      );
 
-    expect(result.email).toBe("x-a-b");
-  });
+      expect(result.email).toBe("x-a-b");
+    }),
+  );
 
-  it("swapping plugin order changes the outcome (B then A)", async () => {
-    const result = await runWithPlugins(
-      [appendB, appendA],
-      Effect.gen(function* () {
-        const hooks = yield* Hooks;
-        return yield* hooks.beforeSignIn(signIn("x"));
-      }),
-    );
+  it.effect("swapping plugin order changes the outcome (B then A)", () =>
+    Effect.gen(function* () {
+      const result = yield* runWithPlugins(
+        [appendB, appendA],
+        Effect.gen(function* () {
+          const hooks = yield* Hooks;
+          return yield* hooks.beforeSignIn(signIn("x"));
+        }),
+      );
 
-    expect(result.email).toBe("x-b-a");
-  });
+      expect(result.email).toBe("x-b-a");
+    }),
+  );
 });
 
 describe("Hooks - defaults", () => {
-  it("leaves unspecified hooks as no-op identity defaults", async () => {
-    // Plugin only specifies beforeSignIn; afterSignIn must fall through untouched.
-    const onlyBeforeSignIn = makePlugin({
-      beforeSignIn: (input) => Effect.succeed({ ...input, email: `${input.email}!` }),
-    });
+  it.effect("leaves unspecified hooks as no-op identity defaults", () =>
+    Effect.gen(function* () {
+      // Plugin only specifies beforeSignIn; afterSignIn must fall through untouched.
+      const onlyBeforeSignIn = makePlugin({
+        beforeSignIn: (input) => Effect.succeed({ ...input, email: `${input.email}!` }),
+      });
 
-    await runWithPlugins(
-      [onlyBeforeSignIn],
-      Effect.gen(function* () {
-        const hooks = yield* Hooks;
-        const transformed = yield* hooks.beforeSignIn(signIn("x"));
-        // afterSignIn was never provided -> identity, returns its input unchanged
-        const observed = yield* hooks.afterSignIn(authResult);
+      yield* runWithPlugins(
+        [onlyBeforeSignIn],
+        Effect.gen(function* () {
+          const hooks = yield* Hooks;
+          const transformed = yield* hooks.beforeSignIn(signIn("x"));
+          // afterSignIn was never provided -> identity, returns its input unchanged
+          const observed = yield* hooks.afterSignIn(authResult);
 
-        expect(transformed.email).toBe("x!");
-        expect(observed).toBe(authResult);
-      }),
-    );
-  });
+          expect(transformed.email).toBe("x!");
+          expect(observed).toBe(authResult);
+        }),
+      );
+    }),
+  );
 
-  it("an empty plugin stack behaves exactly like Hooks.Default", async () => {
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
+  it.effect("an empty plugin stack behaves exactly like Hooks.Default", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.gen(function* () {
         const hooks = yield* Hooks;
         return yield* hooks.beforeSignIn(signIn("untouched"));
-      }).pipe(Effect.provide(composePlugins([]).pipe(Layer.provide(Hooks.Default)))),
-    );
+      }).pipe(Effect.provide(composePlugins([]).pipe(Layer.provide(Hooks.Default))));
 
-    expect(result.email).toBe("untouched");
-  });
+      expect(result.email).toBe("untouched");
+    }),
+  );
 });
 
 describe("Hooks - tap error handling", () => {
-  it("with isolateTaps, every tap fires even when one fails", async () => {
-    const calls: Array<string> = [];
+  it.effect("with isolateTaps, every tap fires even when one fails", () =>
+    Effect.gen(function* () {
+      const calls: Array<string> = [];
 
-    const failingTap = makePlugin(
-      {
-        afterSignIn: Hooks.tap(() =>
-          Effect.sync(() => {
-            calls.push("a");
-          }).pipe(Effect.andThen(Effect.fail(new Errors.AuthError({ message: "boom" })))),
-        ),
-      },
-      { isolateTaps: true },
-    );
+      const failingTap = makePlugin(
+        {
+          afterSignIn: Hooks.tap(() =>
+            Effect.sync(() => {
+              calls.push("a");
+            }).pipe(Effect.andThen(Effect.fail(new Errors.AuthError({ message: "boom" })))),
+          ),
+        },
+        { isolateTaps: true },
+      );
 
-    const recordingTap = makePlugin(
-      {
-        afterSignIn: Hooks.tap(() =>
-          Effect.sync(() => {
-            calls.push("b");
-          }),
-        ),
-      },
-      { isolateTaps: true },
-    );
+      const recordingTap = makePlugin(
+        {
+          afterSignIn: Hooks.tap(() =>
+            Effect.sync(() => {
+              calls.push("b");
+            }),
+          ),
+        },
+        { isolateTaps: true },
+      );
 
-    const result = await runWithPlugins(
-      [failingTap, recordingTap],
-      Effect.gen(function* () {
-        const hooks = yield* Hooks;
-        return yield* hooks.afterSignIn(authResult);
-      }),
-    );
+      const result = yield* runWithPlugins(
+        [failingTap, recordingTap],
+        Effect.gen(function* () {
+          const hooks = yield* Hooks;
+          return yield* hooks.afterSignIn(authResult);
+        }),
+      );
 
-    // Both taps ran in order despite the first failing (isolated),
-    expect(calls).toEqual(["a", "b"]);
-    // and the observed value was threaded through unchanged.
-    expect(result).toBe(authResult);
-  });
+      // Both taps ran in order despite the first failing (isolated),
+      expect(calls).toEqual(["a", "b"]);
+      // and the observed value was threaded through unchanged.
+      expect(result).toBe(authResult);
+    }),
+  );
 
-  it("without isolateTaps, a failing after* tap aborts the hook call", async () => {
-    const strictTap = makePlugin({
-      afterSignIn: Hooks.tap(() => Effect.fail(new Errors.AuthError({ message: "nope" }))),
-    });
+  it.effect("without isolateTaps, a failing after* tap aborts the hook call", () =>
+    Effect.gen(function* () {
+      const strictTap = makePlugin({
+        afterSignIn: Hooks.tap(() => Effect.fail(new Errors.AuthError({ message: "nope" }))),
+      });
 
-    const result = await runWithPlugins(
-      [strictTap],
-      Effect.gen(function* () {
-        const hooks = yield* Hooks;
-        return yield* Effect.result(hooks.afterSignIn(authResult));
-      }),
-    );
+      const result = yield* runWithPlugins(
+        [strictTap],
+        Effect.gen(function* () {
+          const hooks = yield* Hooks;
+          return yield* Effect.result(hooks.afterSignIn(authResult));
+        }),
+      );
 
-    expect(result._tag).toBe("Failure");
-    assert(Result.isFailure(result));
-    expect(result.failure._tag).toBe("AuthError");
-  });
+      expect(result._tag).toBe("Failure");
+      assert(Result.isFailure(result));
+      expect(result.failure._tag).toBe("AuthError");
+    }),
+  );
 });
 
 describe("Hooks - before* transform isolation: isolateTaps must not swallow denies", () => {
-  it("before* deny propagates even when isolateTaps: true is set (primary bug fix)", async () => {
-    // A plugin with isolateTaps:true that also defines a before* transform.
-    // The before* failure must never be swallowed — doing so would silently
-    // allow an operation that the plugin intended to deny (captcha / geo-block
-    // / lockout semantics).
-    const deny = makePlugin(
-      {
-        beforeSignIn: () =>
-          Effect.fail(new Errors.RateLimitError({ message: "blocked", key: "k" })),
-      },
-      { isolateTaps: true },
-    );
+  it.effect("before* deny propagates even when isolateTaps: true is set (primary bug fix)", () =>
+    Effect.gen(function* () {
+      // A plugin with isolateTaps:true that also defines a before* transform.
+      // The before* failure must never be swallowed — doing so would silently
+      // allow an operation that the plugin intended to deny (captcha / geo-block
+      // / lockout semantics).
+      const deny = makePlugin(
+        {
+          beforeSignIn: () =>
+            Effect.fail(new Errors.RateLimitError({ message: "blocked", key: "k" })),
+        },
+        { isolateTaps: true },
+      );
 
-    const result = await runWithPlugins(
-      [deny],
-      Effect.gen(function* () {
-        const hooks = yield* Hooks;
-        return yield* Effect.result(hooks.beforeSignIn(signIn("x")));
-      }),
-    );
-
-    expect(result._tag).toBe("Failure");
-    assert(Result.isFailure(result));
-    expect(result.failure._tag).toBe("RateLimitError");
-  });
-
-  it("before* deny under isolateTaps: true blocks later plugins too", async () => {
-    let laterRan = false;
-
-    const deny = makePlugin(
-      {
-        beforeSignIn: () =>
-          Effect.fail(new Errors.RateLimitError({ message: "blocked", key: "k" })),
-      },
-      { isolateTaps: true },
-    );
-    const later = makePlugin({
-      beforeSignIn: (input) =>
-        Effect.sync(() => {
-          laterRan = true;
-          return input;
+      const result = yield* runWithPlugins(
+        [deny],
+        Effect.gen(function* () {
+          const hooks = yield* Hooks;
+          return yield* Effect.result(hooks.beforeSignIn(signIn("x")));
         }),
-    });
+      );
 
-    const result = await runWithPlugins(
-      [deny, later],
-      Effect.gen(function* () {
-        const hooks = yield* Hooks;
-        return yield* Effect.result(hooks.beforeSignIn(signIn("x")));
-      }),
-    );
+      expect(result._tag).toBe("Failure");
+      assert(Result.isFailure(result));
+      expect(result.failure._tag).toBe("RateLimitError");
+    }),
+  );
 
-    expect(result._tag).toBe("Failure");
-    expect(laterRan).toBe(false);
-  });
+  it.effect("before* deny under isolateTaps: true blocks later plugins too", () =>
+    Effect.gen(function* () {
+      let laterRan = false;
+
+      const deny = makePlugin(
+        {
+          beforeSignIn: () =>
+            Effect.fail(new Errors.RateLimitError({ message: "blocked", key: "k" })),
+        },
+        { isolateTaps: true },
+      );
+      const later = makePlugin({
+        beforeSignIn: (input) =>
+          Effect.sync(() => {
+            laterRan = true;
+            return input;
+          }),
+      });
+
+      const result = yield* runWithPlugins(
+        [deny, later],
+        Effect.gen(function* () {
+          const hooks = yield* Hooks;
+          return yield* Effect.result(hooks.beforeSignIn(signIn("x")));
+        }),
+      );
+
+      expect(result._tag).toBe("Failure");
+      expect(laterRan).toBe(false);
+    }),
+  );
 });
 
 describe("Hooks - transform short-circuit", () => {
-  it("propagates a transform failure as a typed error (deny)", async () => {
-    const deny = makePlugin({
-      beforeSignIn: () =>
-        Effect.fail(new Errors.RateLimitError({ message: "rate limited", key: "k" })),
-    });
+  it.effect("propagates a transform failure as a typed error (deny)", () =>
+    Effect.gen(function* () {
+      const deny = makePlugin({
+        beforeSignIn: () =>
+          Effect.fail(new Errors.RateLimitError({ message: "rate limited", key: "k" })),
+      });
 
-    const result = await runWithPlugins(
-      [deny],
-      Effect.gen(function* () {
-        const hooks = yield* Hooks;
-        return yield* Effect.result(hooks.beforeSignIn(signIn("x")));
-      }),
-    );
-
-    expect(result._tag).toBe("Failure");
-    assert(Result.isFailure(result));
-    expect(result.failure._tag).toBe("RateLimitError");
-  });
-
-  it("a failing earlier transform short-circuits before later ones run", async () => {
-    let laterRan = false;
-
-    const deny = makePlugin({
-      beforeSignIn: () =>
-        Effect.fail(new Errors.RateLimitError({ message: "rate limited", key: "k" })),
-    });
-    const later = makePlugin({
-      beforeSignIn: (input) =>
-        Effect.sync(() => {
-          laterRan = true;
-          return input;
+      const result = yield* runWithPlugins(
+        [deny],
+        Effect.gen(function* () {
+          const hooks = yield* Hooks;
+          return yield* Effect.result(hooks.beforeSignIn(signIn("x")));
         }),
-    });
+      );
 
-    // deny runs first; `later` must never run.
-    const result = await runWithPlugins(
-      [deny, later],
-      Effect.gen(function* () {
-        const hooks = yield* Hooks;
-        return yield* Effect.result(hooks.beforeSignIn(signIn("x")));
-      }),
-    );
+      expect(result._tag).toBe("Failure");
+      assert(Result.isFailure(result));
+      expect(result.failure._tag).toBe("RateLimitError");
+    }),
+  );
 
-    expect(result._tag).toBe("Failure");
-    expect(laterRan).toBe(false);
-  });
+  it.effect("a failing earlier transform short-circuits before later ones run", () =>
+    Effect.gen(function* () {
+      let laterRan = false;
+
+      const deny = makePlugin({
+        beforeSignIn: () =>
+          Effect.fail(new Errors.RateLimitError({ message: "rate limited", key: "k" })),
+      });
+      const later = makePlugin({
+        beforeSignIn: (input) =>
+          Effect.sync(() => {
+            laterRan = true;
+            return input;
+          }),
+      });
+
+      // deny runs first; `later` must never run.
+      const result = yield* runWithPlugins(
+        [deny, later],
+        Effect.gen(function* () {
+          const hooks = yield* Hooks;
+          return yield* Effect.result(hooks.beforeSignIn(signIn("x")));
+        }),
+      );
+
+      expect(result._tag).toBe("Failure");
+      expect(laterRan).toBe(false);
+    }),
+  );
 });
 
 const makeRateLimitStoreLayer = () => {
@@ -316,16 +332,16 @@ const makeRateLimitStoreLayer = () => {
 };
 
 describe("RateLimitPlugin - dependency composition + short-circuit", () => {
-  it("allows attempts up to the limit, then fails with RateLimitError", async () => {
-    // RateLimitPlugin declares its own deps: Layer<Hooks, never, Hooks | RateLimiter | RateLimitStore>.
-    const layer = composePlugins([RateLimitPlugin]).pipe(
-      Layer.provide(Hooks.Default),
-      Layer.provide(RateLimiter.layer()),
-      Layer.provide(makeRateLimitStoreLayer()),
-    );
+  it.effect("allows attempts up to the limit, then fails with RateLimitError", () =>
+    Effect.gen(function* () {
+      // RateLimitPlugin declares its own deps: Layer<Hooks, never, Hooks | RateLimiter | RateLimitStore>.
+      const layer = composePlugins([RateLimitPlugin]).pipe(
+        Layer.provide(Hooks.Default),
+        Layer.provide(RateLimiter.layer()),
+        Layer.provide(makeRateLimitStoreLayer()),
+      );
 
-    const outcomes = await Effect.runPromise(
-      Effect.gen(function* () {
+      const outcomes = yield* Effect.gen(function* () {
         const hooks = yield* Hooks;
         // login preset allows 5 requests per window.
         return yield* Effect.forEach(
@@ -347,87 +363,87 @@ describe("RateLimitPlugin - dependency composition + short-circuit", () => {
             ),
           { concurrency: 1 },
         );
-      }).pipe(Effect.provide(layer)),
-    );
+      }).pipe(Effect.provide(layer));
 
-    expect(outcomes.slice(0, 5)).toEqual(["ok", "ok", "ok", "ok", "ok"]);
-    expect(outcomes[5]).toBe("RateLimitError");
-  });
+      expect(outcomes.slice(0, 5)).toEqual(["ok", "ok", "ok", "ok", "ok"]);
+      expect(outcomes[5]).toBe("RateLimitError");
+    }),
+  );
 });
 
 describe("Hooks - integration with EmailPasswordService", () => {
-  it("a beforeSignUp transform enriches the input the service consumes", async () => {
-    const users = MutableHashMap.empty<string, User>();
-    const identifierRecords = MutableHashMap.empty<string, Identifier>();
-    const passwordHashes = MutableHashMap.empty<string, string>();
-    const sessions = MutableHashMap.empty<string, Session>();
+  it.effect("a beforeSignUp transform enriches the input the service consumes", () =>
+    Effect.gen(function* () {
+      const users = MutableHashMap.empty<string, User>();
+      const identifierRecords = MutableHashMap.empty<string, Identifier>();
+      const passwordHashes = MutableHashMap.empty<string, string>();
+      const sessions = MutableHashMap.empty<string, Session>();
 
-    const sessionStore = {
-      create: (session: Session) =>
-        Effect.sync(() => {
-          MutableHashMap.set(sessions, session.id, session);
-          return session;
-        }),
-      get: (sessionId: string) => Effect.sync(() => MutableHashMap.get(sessions, sessionId)),
-      update: (session: Session) =>
-        Effect.sync(() => {
-          MutableHashMap.set(sessions, session.id, session);
-          return session;
-        }),
-      touch: (sessionId: string, touch: SessionTouch) =>
-        memorySessionStore(sessions).touch(sessionId, touch),
-      delete: (sessionId: string) =>
-        Effect.sync(() => {
-          MutableHashMap.remove(sessions, sessionId);
-        }),
-      deleteByUserId: (userId: string) =>
-        Effect.sync(() => {
-          MutableHashMap.forEach(sessions, (session, id) => {
-            if (session.userId === userId) MutableHashMap.remove(sessions, id);
-          });
-        }),
-      listByUserId: (userId: string) =>
-        Effect.sync(() =>
-          Array.from(MutableHashMap.values(sessions)).filter(
-            (session) => session.userId === userId,
+      const sessionStore = {
+        create: (session: Session) =>
+          Effect.sync(() => {
+            MutableHashMap.set(sessions, session.id, session);
+            return session;
+          }),
+        get: (sessionId: string) => Effect.sync(() => MutableHashMap.get(sessions, sessionId)),
+        update: (session: Session) =>
+          Effect.sync(() => {
+            MutableHashMap.set(sessions, session.id, session);
+            return session;
+          }),
+        touch: (sessionId: string, touch: SessionTouch) =>
+          memorySessionStore(sessions).touch(sessionId, touch),
+        delete: (sessionId: string) =>
+          Effect.sync(() => {
+            MutableHashMap.remove(sessions, sessionId);
+          }),
+        deleteByUserId: (userId: string) =>
+          Effect.sync(() => {
+            MutableHashMap.forEach(sessions, (session, id) => {
+              if (session.userId === userId) MutableHashMap.remove(sessions, id);
+            });
+          }),
+        listByUserId: (userId: string) =>
+          Effect.sync(() =>
+            Array.from(MutableHashMap.values(sessions)).filter(
+              (session) => session.userId === userId,
+            ),
           ),
-        ),
-    };
+      };
 
-    const userStore = {
-      get: (userId: string) => Effect.sync(() => MutableHashMap.get(users, userId)),
-    };
+      const userStore = {
+        get: (userId: string) => Effect.sync(() => MutableHashMap.get(users, userId)),
+      };
 
-    const emailPasswordStore = {
-      createUser: ({ name, attributes }: CreateUserInput) =>
-        Effect.sync(() => {
-          const id = `user-${MutableHashMap.size(users) + 1}`;
-          const user: User = {
-            id,
-            ...(name !== undefined && { name }),
-            createdAt: DateTime.nowUnsafe(),
-            updatedAt: DateTime.nowUnsafe(),
-            attributes: attributes ?? {},
-          };
-          MutableHashMap.set(users, id, user);
-          return { user, created: true };
-        }),
-      getPasswordHash: (userId: string) =>
-        Effect.sync(() => MutableHashMap.get(passwordHashes, userId)),
-      clearPasswordHash: (userId: string) =>
-        Effect.sync(() => void MutableHashMap.remove(passwordHashes, userId)),
-      setPasswordHash: (userId: string, hash: string) =>
-        Effect.sync(() => {
-          MutableHashMap.set(passwordHashes, userId, hash);
-        }),
-    };
+      const emailPasswordStore = {
+        createUser: ({ name, attributes }: CreateUserInput) =>
+          Effect.sync(() => {
+            const id = `user-${MutableHashMap.size(users) + 1}`;
+            const user: User = {
+              id,
+              ...(name !== undefined && { name }),
+              createdAt: DateTime.nowUnsafe(),
+              updatedAt: DateTime.nowUnsafe(),
+              attributes: attributes ?? {},
+            };
+            MutableHashMap.set(users, id, user);
+            return { user, created: true };
+          }),
+        getPasswordHash: (userId: string) =>
+          Effect.sync(() => MutableHashMap.get(passwordHashes, userId)),
+        clearPasswordHash: (userId: string) =>
+          Effect.sync(() => void MutableHashMap.remove(passwordHashes, userId)),
+        setPasswordHash: (userId: string, hash: string) =>
+          Effect.sync(() => {
+            MutableHashMap.set(passwordHashes, userId, hash);
+          }),
+      };
 
-    const sessionConfig: SessionConfig = {
-      sessionExpiresIn: { activePeriod: 1000 * 60 * 60, idlePeriod: 1000 * 60 * 30 },
-    };
+      const sessionConfig: SessionConfig = {
+        sessionExpiresIn: { activePeriod: 1000 * 60 * 60, idlePeriod: 1000 * 60 * 30 },
+      };
 
-    const sessionManager = await Effect.runPromise(
-      Effect.provide(
+      const sessionManager = yield* Effect.provide(
         make(sessionConfig),
         Context.merge(
           Context.merge(
@@ -436,48 +452,46 @@ describe("Hooks - integration with EmailPasswordService", () => {
           ),
           PlatformCrypto.context(),
         ),
-      ).pipe(Effect.provide(Hooks.Default)),
-    );
+      ).pipe(Effect.provide(Hooks.Default));
 
-    const testContext = Context.merge(
-      Context.make(SessionService, sessionManager),
-      Context.merge(
-        Context.merge(
-          Context.make(EmailPasswordStore, emailPasswordStore),
-          Context.make(PasswordHasher, Password.pbkdf2Hasher({ iterations: 1000 })),
-        ),
+      const testContext = Context.merge(
+        Context.make(SessionService, sessionManager),
         Context.merge(
           Context.merge(
-            Context.make(UserStore, userStore),
-            Context.make(IdentifierStore, memoryIdentifierStore(identifierRecords)),
+            Context.make(EmailPasswordStore, emailPasswordStore),
+            Context.make(PasswordHasher, Password.pbkdf2Hasher({ iterations: 1000 })),
           ),
-          PlatformCrypto.context(),
+          Context.merge(
+            Context.merge(
+              Context.make(UserStore, userStore),
+              Context.make(IdentifierStore, memoryIdentifierStore(identifierRecords)),
+            ),
+            PlatformCrypto.context(),
+          ),
         ),
-      ),
-    );
+      );
 
-    // A transform plugin that stamps an attribute onto the sign-up input.
-    const enrich = makePlugin({
-      beforeSignUp: (input) =>
-        Effect.succeed({
-          ...input,
-          attributes: { ...input.attributes, enrichedByPlugin: true },
-        }),
-    });
+      // A transform plugin that stamps an attribute onto the sign-up input.
+      const enrich = makePlugin({
+        beforeSignUp: (input) =>
+          Effect.succeed({
+            ...input,
+            attributes: { ...input.attributes, enrichedByPlugin: true },
+          }),
+      });
 
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
+      const result = yield* Effect.gen(function* () {
         const service = yield* EmailPassword.make();
         return yield* service.signUp({ email: "person@example.com", password: "strong-password" });
       }).pipe(
         Effect.provide(testContext),
         Effect.provide(composePlugins([enrich]).pipe(Layer.provide(Hooks.Default))),
-      ),
-    );
+      );
 
-    // The attribute injected by the beforeSignUp hook reached the persisted user.
-    expect(result.user.attributes.enrichedByPlugin).toBe(true);
-  });
+      // The attribute injected by the beforeSignUp hook reached the persisted user.
+      expect(result.user.attributes.enrichedByPlugin).toBe(true);
+    }),
+  );
 });
 
 /** Fire `attempts` in order, answering `"ok"` or the tag each failed with. */
@@ -496,7 +510,7 @@ const fire = (attempts: ReadonlyArray<AuthenticateAttempt>) =>
   });
 
 const run = <A, E>(effect: Effect.Effect<A, E, Hooks>, base: Layer.Layer<Hooks> = Hooks.Default) =>
-  Effect.runPromise(effect.pipe(Effect.provide(Layer.merge(base, TestClock.layer()))));
+  effect.pipe(Effect.provide(Layer.merge(base, TestClock.layer())));
 
 describe("the Hooks base's per-account token buckets", () => {
   const ada: AuthenticateAttempt = {
@@ -507,98 +521,115 @@ describe("the Hooks base's per-account token buckets", () => {
 
   const five = ["ok", "ok", "ok", "ok", "ok"];
 
-  it("grants five attempts per account, then one a minute, never a lockout", async () => {
-    const result = await run(
-      Effect.gen(function* () {
-        const burst = yield* fire(Arr.makeBy(7, () => ada));
-        const hooks = yield* Hooks;
-        const refused = yield* Effect.flip(hooks.beforeAuthenticate(ada));
-        yield* TestClock.adjust("1 minute");
-        const later = yield* fire([ada, ada]);
-        return { burst, refused, later };
-      }),
-    );
-    expect(result.burst).toEqual([...five, "RateLimitError", "RateLimitError"]);
-    assert(result.refused._tag === "RateLimitError");
-    expect(Duration.toMillis(result.refused.retryAfter ?? Duration.zero)).toBe(60_000);
-    expect(result.later).toEqual(["ok", "RateLimitError"]);
-  });
+  it.effect("grants five attempts per account, then one a minute, never a lockout", () =>
+    Effect.gen(function* () {
+      const result = yield* run(
+        Effect.gen(function* () {
+          const burst = yield* fire(Arr.makeBy(7, () => ada));
+          const hooks = yield* Hooks;
+          const refused = yield* Effect.flip(hooks.beforeAuthenticate(ada));
+          yield* TestClock.adjust("1 minute");
+          const later = yield* fire([ada, ada]);
+          return { burst, refused, later };
+        }),
+      );
+      expect(result.burst).toEqual([...five, "RateLimitError", "RateLimitError"]);
+      assert(result.refused._tag === "RateLimitError");
+      expect(Duration.toMillis(result.refused.retryAfter ?? Duration.zero)).toBe(60_000);
+      expect(result.later).toEqual(["ok", "RateLimitError"]);
+    }),
+  );
 
-  it("shares one bucket across an account's handles, and keeps accounts and kinds apart", async () => {
-    const byUsername: AuthenticateAttempt = {
-      method: "username",
-      identifier: { type: "username", value: "ada" },
-      userId: "u-ada",
-    };
-    const grace: AuthenticateAttempt = { ...ada, userId: "u-grace" };
-    const secondFactor: AuthenticateAttempt = {
-      method: "second-factor",
-      identifier: { type: "user", value: "u-ada" },
-      userId: "u-ada",
-    };
-    const result = await run(
-      fire([ada, ada, ada, byUsername, byUsername, byUsername, grace, secondFactor]),
-    );
-    expect(result).toEqual([...five, "RateLimitError", "ok", "ok"]);
-  });
-
-  it("draws an unknown handle like a known one, and a one-time code per address", async () => {
-    const unknown: AuthenticateAttempt = {
-      method: "email-password",
-      identifier: { type: "email", value: "nobody@example.com" },
-    };
-    // A code names the address; its owner's account does not join the key.
-    const code: AuthenticateAttempt = {
-      method: "email-otp",
-      identifier: { type: "email", value: "ada@example.com" },
-      userId: "u-ada",
-    };
-    const result = await run(
+  it.effect(
+    "shares one bucket across an account's handles, and keeps accounts and kinds apart",
+    () =>
       Effect.gen(function* () {
-        return {
-          unknown: yield* fire(Arr.makeBy(6, () => unknown)),
-          code: yield* fire(Arr.makeBy(6, () => code)),
-          password: yield* fire([ada]),
+        const byUsername: AuthenticateAttempt = {
+          method: "username",
+          identifier: { type: "username", value: "ada" },
+          userId: "u-ada",
         };
-      }),
-    );
-    expect(result.unknown).toEqual([...five, "RateLimitError"]);
-    expect(result.code).toEqual([...five, "RateLimitError"]);
-    expect(result.password).toEqual(["ok"]);
-  });
-
-  it("never draws a magic link, a passkey or an attempt that names no account", async () => {
-    const result = await run(
-      fire([
-        ...Arr.makeBy(6, (): AuthenticateAttempt => ({ method: "magic-link" })),
-        ...Arr.makeBy(6, (): AuthenticateAttempt => ({
-          method: "passkey",
+        const grace: AuthenticateAttempt = { ...ada, userId: "u-grace" };
+        const secondFactor: AuthenticateAttempt = {
+          method: "second-factor",
           identifier: { type: "user", value: "u-ada" },
           userId: "u-ada",
-        })),
-        ...Arr.makeBy(6, (): AuthenticateAttempt => ({ method: "second-factor" })),
-      ]),
-    );
-    expect(result).toEqual(Arr.makeBy(18, () => "ok"));
-  });
+        };
+        const result = yield* run(
+          fire([ada, ada, ada, byUsername, byUsername, byUsername, grace, secondFactor]),
+        );
+        expect(result).toEqual([...five, "RateLimitError", "ok", "ok"]);
+      }),
+  );
 
-  it("turns a bucket off with false, and draws nothing from Hooks.Unthrottled", async () => {
-    const configured = await run(fire(Arr.makeBy(7, () => ada)), Hooks.layer({ password: false }));
-    const unthrottled = await run(fire(Arr.makeBy(7, () => ada)), Hooks.Unthrottled);
-    expect(configured).toEqual(Arr.makeBy(7, () => "ok"));
-    expect(unthrottled).toEqual(Arr.makeBy(7, () => "ok"));
-  });
+  it.effect("draws an unknown handle like a known one, and a one-time code per address", () =>
+    Effect.gen(function* () {
+      const unknown: AuthenticateAttempt = {
+        method: "email-password",
+        identifier: { type: "email", value: "nobody@example.com" },
+      };
+      // A code names the address; its owner's account does not join the key.
+      const code: AuthenticateAttempt = {
+        method: "email-otp",
+        identifier: { type: "email", value: "ada@example.com" },
+        userId: "u-ada",
+      };
+      const result = yield* run(
+        Effect.gen(function* () {
+          return {
+            unknown: yield* fire(Arr.makeBy(6, () => unknown)),
+            code: yield* fire(Arr.makeBy(6, () => code)),
+            password: yield* fire([ada]),
+          };
+        }),
+      );
+      expect(result.unknown).toEqual([...five, "RateLimitError"]);
+      expect(result.code).toEqual([...five, "RateLimitError"]);
+      expect(result.password).toEqual(["ok"]);
+    }),
+  );
 
-  it("keeps its buckets in the RateLimiter's store with layerRateLimited", async () => {
-    const buckets = MutableHashMap.empty<string, TokenBucketState>();
-    const limiter = RateLimiter.layer().pipe(
-      Layer.provide(Layer.succeed(RateLimitStore, memoryRateLimitStore(undefined, buckets))),
-    );
-    const result = await run(
-      fire(Arr.makeBy(6, () => ada)),
-      Hooks.layerRateLimited().pipe(Layer.provide(limiter)),
-    );
-    expect(result).toEqual([...five, "RateLimitError"]);
-    expect(MutableHashMap.has(buckets, "authenticate:password:user:u-ada")).toBe(true);
-  });
+  it.effect("never draws a magic link, a passkey or an attempt that names no account", () =>
+    Effect.gen(function* () {
+      const result = yield* run(
+        fire([
+          ...Arr.makeBy(6, (): AuthenticateAttempt => ({ method: "magic-link" })),
+          ...Arr.makeBy(6, (): AuthenticateAttempt => ({
+            method: "passkey",
+            identifier: { type: "user", value: "u-ada" },
+            userId: "u-ada",
+          })),
+          ...Arr.makeBy(6, (): AuthenticateAttempt => ({ method: "second-factor" })),
+        ]),
+      );
+      expect(result).toEqual(Arr.makeBy(18, () => "ok"));
+    }),
+  );
+
+  it.effect("turns a bucket off with false, and draws nothing from Hooks.Unthrottled", () =>
+    Effect.gen(function* () {
+      const configured = yield* run(
+        fire(Arr.makeBy(7, () => ada)),
+        Hooks.layer({ password: false }),
+      );
+      const unthrottled = yield* run(fire(Arr.makeBy(7, () => ada)), Hooks.Unthrottled);
+      expect(configured).toEqual(Arr.makeBy(7, () => "ok"));
+      expect(unthrottled).toEqual(Arr.makeBy(7, () => "ok"));
+    }),
+  );
+
+  it.effect("keeps its buckets in the RateLimiter's store with layerRateLimited", () =>
+    Effect.gen(function* () {
+      const buckets = MutableHashMap.empty<string, TokenBucketState>();
+      const limiter = RateLimiter.layer().pipe(
+        Layer.provide(Layer.succeed(RateLimitStore, memoryRateLimitStore(undefined, buckets))),
+      );
+      const result = yield* run(
+        fire(Arr.makeBy(6, () => ada)),
+        Hooks.layerRateLimited().pipe(Layer.provide(limiter)),
+      );
+      expect(result).toEqual([...five, "RateLimitError"]);
+      expect(MutableHashMap.has(buckets, "authenticate:password:user:u-ada")).toBe(true);
+    }),
+  );
 });

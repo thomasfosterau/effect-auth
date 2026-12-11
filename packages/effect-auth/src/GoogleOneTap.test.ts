@@ -1,5 +1,6 @@
 import { memoryUserUpdates } from "./testing/MemoryStores.ts";
-import { assert, describe, it, expect } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import { memoryApiKeyStore, memoryEmailPasswordStore } from "./testing/MemoryStores.ts";
 import { ApiKeyStore } from "./ApiKey.ts";
 import * as DateTime from "effect/DateTime";
@@ -507,13 +508,17 @@ describe("GoogleOneTapService", () => {
     expect(results.filter(Result.isSuccess)).toHaveLength(1);
   });
 
-  it("stores a nonce under its digest, never the raw value", async () => {
-    const { layer, nonceStore } = makeStores();
-    const service = await runPromiseHttp(Effect.provide(GoogleOneTap.make(config), layer));
-    const nonce = await Effect.runPromise(service.createNonce.pipe(Effect.provide(layer)));
-    expect(Option.isNone(await Effect.runPromise(nonceStore.consume(nonce)))).toBe(true);
-    expect(Option.isSome(await Effect.runPromise(nonceStore.consume(hashNonce(nonce))))).toBe(true);
-  });
+  it.effect("stores a nonce under its digest, never the raw value", () =>
+    Effect.gen(function* () {
+      const { layer, nonceStore } = makeStores();
+      const service = yield* Effect.promise(() =>
+        runPromiseHttp(Effect.provide(GoogleOneTap.make(config), layer)),
+      );
+      const nonce = yield* service.createNonce.pipe(Effect.provide(layer));
+      expect(Option.isNone(yield* nonceStore.consume(nonce))).toBe(true);
+      expect(Option.isSome(yield* nonceStore.consume(hashNonce(nonce)))).toBe(true);
+    }),
+  );
 
   it("rejects a nonce that was never issued", async () => {
     const { layer } = makeStores();
@@ -702,17 +707,19 @@ const nonceOf = async (response: Response): Promise<string> =>
   (await jsonBody(response, NonceDocument)).data.id;
 
 describe("HTTP Google One Tap endpoint", () => {
-  it("POST /google-one-tap-nonces returns a nonce", async () => {
-    const fx = makeHttpFixture();
-    const res = await fx.handler(nonceRequest());
-    expect(res.status).toBe(201);
-    // The single-use nonce is this caller's alone.
-    expect(res.headers.get("cache-control")).toBe("no-store");
-    const body = await jsonBody(res, NonceDocument);
-    expect(body.data.type).toBe("google-one-tap-nonces");
-    expect(P.isString(body.data.id)).toBe(true);
-    expect(body.data.id.length).toBeGreaterThan(0);
-  });
+  it.effect("POST /google-one-tap-nonces returns a nonce", () =>
+    Effect.gen(function* () {
+      const fx = makeHttpFixture();
+      const res = yield* Effect.promise(() => fx.handler(nonceRequest()));
+      expect(res.status).toBe(201);
+      // The single-use nonce is this caller's alone.
+      expect(res.headers.get("cache-control")).toBe("no-store");
+      const body = yield* Effect.promise(() => jsonBody(res, NonceDocument));
+      expect(body.data.type).toBe("google-one-tap-nonces");
+      expect(P.isString(body.data.id)).toBe(true);
+      expect(body.data.id.length).toBeGreaterThan(0);
+    }),
+  );
 
   it("signs in with a valid credential + nonce and sets cookies", async () => {
     const fx = makeHttpFixture();
@@ -767,9 +774,11 @@ describe("HTTP Google One Tap endpoint", () => {
     expect(replay.status).toBe(401);
   });
 
-  it("returns 404 when One Tap is not configured", async () => {
-    const fx = makeHttpFixture();
-    const res = await fx.handlerWithoutOneTap(signInRequest("x", "y"));
-    expect(res.status).toBe(404);
-  });
+  it.effect("returns 404 when One Tap is not configured", () =>
+    Effect.gen(function* () {
+      const fx = makeHttpFixture();
+      const res = yield* Effect.promise(() => fx.handlerWithoutOneTap(signInRequest("x", "y")));
+      expect(res.status).toBe(404);
+    }),
+  );
 });

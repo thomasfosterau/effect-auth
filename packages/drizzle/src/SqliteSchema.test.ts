@@ -22,7 +22,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Arr from "effect/Array";
 import * as Schema from "effect/Schema";
-import { assert, afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+import { assert, afterEach, beforeEach, describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Auth from "@thomasfosterau/effect-auth";
 import { databaseLayer } from "./Database.ts";
 import { layer } from "./Layers.ts";
@@ -195,97 +196,109 @@ const seedUser = (
 // ---------------------------------------------------------------------------
 
 describe("SQLite / SessionStore", () => {
-  it("round-trips a session through create/get/update/delete", async () => {
-    const result = await runStores(() =>
-      Effect.gen(function* () {
-        const store = yield* Auth.SessionStore.SessionStore;
-        const session = makeSession({ attributes: { device: "laptop" } });
+  it.effect("round-trips a session through create/get/update/delete", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.promise(() =>
+        runStores(() =>
+          Effect.gen(function* () {
+            const store = yield* Auth.SessionStore.SessionStore;
+            const session = makeSession({ attributes: { device: "laptop" } });
 
-        const created = yield* store.create(session);
-        const loaded = yield* store.get(session.id);
-        const updated = yield* store.update({
-          ...session,
-          expiresAt: at(120_000),
-          lastActivityAt: at(30_000),
-          attributes: { device: "phone" },
-        });
-        const reloaded = yield* store.get(session.id);
-        yield* store.delete(session.id);
-        const afterDelete = yield* store.get(session.id);
+            const created = yield* store.create(session);
+            const loaded = yield* store.get(session.id);
+            const updated = yield* store.update({
+              ...session,
+              expiresAt: at(120_000),
+              lastActivityAt: at(30_000),
+              attributes: { device: "phone" },
+            });
+            const reloaded = yield* store.get(session.id);
+            yield* store.delete(session.id);
+            const afterDelete = yield* store.get(session.id);
 
-        return { created, loaded, updated, reloaded, afterDelete };
-      }),
-    );
+            return { created, loaded, updated, reloaded, afterDelete };
+          }),
+        ),
+      );
 
-    expect(result.created).toEqual(makeSession({ attributes: { device: "laptop" } }));
-    // Epoch-millisecond integers come back as the exact `Date` that went in.
-    expect(Option.getOrUndefined(result.loaded)?.createdAt).toEqual(at(0));
-    expect(Option.getOrUndefined(result.loaded)?.expiresAt).toEqual(at(60_000));
-    expect(Option.getOrUndefined(result.loaded)?.attributes).toEqual({ device: "laptop" });
-    expect(result.updated.attributes).toEqual({ device: "phone" });
-    expect(Option.getOrUndefined(result.reloaded)?.expiresAt).toEqual(at(120_000));
-    expect(Option.getOrUndefined(result.reloaded)?.lastActivityAt).toEqual(at(30_000));
-    expect(Option.getOrUndefined(result.reloaded)?.attributes).toEqual({ device: "phone" });
-    expect(Option.isNone(result.afterDelete)).toBe(true);
-  });
+      expect(result.created).toEqual(makeSession({ attributes: { device: "laptop" } }));
+      // Epoch-millisecond integers come back as the exact `Date` that went in.
+      expect(Option.getOrUndefined(result.loaded)?.createdAt).toEqual(at(0));
+      expect(Option.getOrUndefined(result.loaded)?.expiresAt).toEqual(at(60_000));
+      expect(Option.getOrUndefined(result.loaded)?.attributes).toEqual({ device: "laptop" });
+      expect(result.updated.attributes).toEqual({ device: "phone" });
+      expect(Option.getOrUndefined(result.reloaded)?.expiresAt).toEqual(at(120_000));
+      expect(Option.getOrUndefined(result.reloaded)?.lastActivityAt).toEqual(at(30_000));
+      expect(Option.getOrUndefined(result.reloaded)?.attributes).toEqual({ device: "phone" });
+      expect(Option.isNone(result.afterDelete)).toBe(true);
+    }),
+  );
 
-  it("round-trips nested attribute bags through JSON-mode text", async () => {
-    const attributes = {
-      device: "laptop",
-      count: 42,
-      ratio: 0.5,
-      active: true,
-      missing: null,
-      roles: ["admin", "editor"],
-      nested: { ip: "10.0.0.1", tags: [1, 2, 3] },
-    };
+  it.effect("round-trips nested attribute bags through JSON-mode text", () =>
+    Effect.gen(function* () {
+      const attributes = {
+        device: "laptop",
+        count: 42,
+        ratio: 0.5,
+        active: true,
+        missing: null,
+        roles: ["admin", "editor"],
+        nested: { ip: "10.0.0.1", tags: [1, 2, 3] },
+      };
 
-    const result = await runStores(() =>
-      Effect.gen(function* () {
-        const store = yield* Auth.SessionStore.SessionStore;
-        yield* store.create(makeSession({ attributes }));
-        yield* store.create(makeSession({ id: "session-2", attributes: {} }));
-        return {
-          rich: yield* store.get("session-1"),
-          empty: yield* store.get("session-2"),
-        };
-      }),
-    );
+      const result = yield* Effect.promise(() =>
+        runStores(() =>
+          Effect.gen(function* () {
+            const store = yield* Auth.SessionStore.SessionStore;
+            yield* store.create(makeSession({ attributes }));
+            yield* store.create(makeSession({ id: "session-2", attributes: {} }));
+            return {
+              rich: yield* store.get("session-1"),
+              empty: yield* store.get("session-2"),
+            };
+          }),
+        ),
+      );
 
-    expect(Option.getOrUndefined(result.rich)?.attributes).toEqual(attributes);
-    expect(Option.getOrUndefined(result.empty)?.attributes).toEqual({});
-  });
+      expect(Option.getOrUndefined(result.rich)?.attributes).toEqual(attributes);
+      expect(Option.getOrUndefined(result.empty)?.attributes).toEqual({});
+    }),
+  );
 
-  it("returns null on a miss, no-ops absent deletes, and scopes deleteByUserId", async () => {
-    const result = await runStores(() =>
-      Effect.gen(function* () {
-        const store = yield* Auth.SessionStore.SessionStore;
-        const missing = yield* store.get("nope");
-        yield* store.delete("nope");
-        yield* store.deleteByUserId("nobody");
+  it.effect("returns null on a miss, no-ops absent deletes, and scopes deleteByUserId", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.promise(() =>
+        runStores(() =>
+          Effect.gen(function* () {
+            const store = yield* Auth.SessionStore.SessionStore;
+            const missing = yield* store.get("nope");
+            yield* store.delete("nope");
+            yield* store.deleteByUserId("nobody");
 
-        yield* store.create(makeSession({ id: "b", createdAt: at(2000) }));
-        yield* store.create(makeSession({ id: "a", createdAt: at(1000) }));
-        yield* store.create(makeSession({ id: "c", createdAt: at(3000) }));
-        yield* store.create(makeSession({ id: "other", userId: "user-2" }));
+            yield* store.create(makeSession({ id: "b", createdAt: at(2000) }));
+            yield* store.create(makeSession({ id: "a", createdAt: at(1000) }));
+            yield* store.create(makeSession({ id: "c", createdAt: at(3000) }));
+            yield* store.create(makeSession({ id: "other", userId: "user-2" }));
 
-        const listed = yield* store.listByUserId("user-1");
-        yield* store.deleteByUserId("user-1");
+            const listed = yield* store.listByUserId("user-1");
+            yield* store.deleteByUserId("user-1");
 
-        return {
-          missing,
-          listed,
-          afterDelete: yield* store.listByUserId("user-1"),
-          untouched: yield* store.listByUserId("user-2"),
-        };
-      }),
-    );
+            return {
+              missing,
+              listed,
+              afterDelete: yield* store.listByUserId("user-1"),
+              untouched: yield* store.listByUserId("user-2"),
+            };
+          }),
+        ),
+      );
 
-    expect(Option.isNone(result.missing)).toBe(true);
-    expect(result.listed.map((session) => session.id)).toEqual(["a", "b", "c"]);
-    expect(result.afterDelete).toEqual([]);
-    expect(result.untouched.map((session) => session.id)).toEqual(["other"]);
-  });
+      expect(Option.isNone(result.missing)).toBe(true);
+      expect(result.listed.map((session) => session.id)).toEqual(["a", "b", "c"]);
+      expect(result.afterDelete).toEqual([]);
+      expect(result.untouched.map((session) => session.id)).toEqual(["other"]);
+    }),
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -293,50 +306,54 @@ describe("SQLite / SessionStore", () => {
 // ---------------------------------------------------------------------------
 
 describe("SQLite / UserStore", () => {
-  it("maps rows to users, omitting absent optional fields", async () => {
-    const result = await runStores((db, activeTables) =>
-      Effect.gen(function* () {
-        yield* seedUser(db, activeTables, {
+  it.effect("maps rows to users, omitting absent optional fields", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.promise(() =>
+        runStores((db, activeTables) =>
+          Effect.gen(function* () {
+            yield* seedUser(db, activeTables, {
+              id: "full",
+              name: "Ada",
+              image: "https://example.com/a.png",
+              attributes: { plan: "pro", flags: { beta: true } },
+              createdAt: date(0),
+              updatedAt: date(5000),
+            });
+            yield* seedUser(db, activeTables, { id: "bare" });
+
+            const store = yield* Auth.UserStore.UserStore;
+            return {
+              full: yield* store.get("full"),
+              bare: yield* store.get("bare"),
+              missing: yield* store.get("ghost"),
+            };
+          }),
+        ),
+      );
+
+      expect(result.full).toEqual(
+        Option.some({
           id: "full",
           name: "Ada",
           image: "https://example.com/a.png",
+          createdAt: at(0),
+          updatedAt: at(5000),
           attributes: { plan: "pro", flags: { beta: true } },
-          createdAt: date(0),
-          updatedAt: date(5000),
-        });
-        yield* seedUser(db, activeTables, { id: "bare" });
-
-        const store = yield* Auth.UserStore.UserStore;
-        return {
-          full: yield* store.get("full"),
-          bare: yield* store.get("bare"),
-          missing: yield* store.get("ghost"),
-        };
-      }),
-    );
-
-    expect(result.full).toEqual(
-      Option.some({
-        id: "full",
-        name: "Ada",
-        image: "https://example.com/a.png",
-        createdAt: at(0),
-        updatedAt: at(5000),
-        attributes: { plan: "pro", flags: { beta: true } },
-      }),
-    );
-    expect(result.bare).toEqual(
-      Option.some({
-        id: "bare",
-        createdAt: at(0),
-        updatedAt: at(0),
-        attributes: {},
-      }),
-    );
-    expect(Option.exists(result.bare, (found) => "name" in found)).toBe(false);
-    expect(Option.exists(result.bare, (found) => "image" in found)).toBe(false);
-    expect(Option.isNone(result.missing)).toBe(true);
-  });
+        }),
+      );
+      expect(result.bare).toEqual(
+        Option.some({
+          id: "bare",
+          createdAt: at(0),
+          updatedAt: at(0),
+          attributes: {},
+        }),
+      );
+      expect(Option.exists(result.bare, (found) => "name" in found)).toBe(false);
+      expect(Option.exists(result.bare, (found) => "image" in found)).toBe(false);
+      expect(Option.isNone(result.missing)).toBe(true);
+    }),
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -344,129 +361,150 @@ describe("SQLite / UserStore", () => {
 // ---------------------------------------------------------------------------
 
 describe("SQLite / IdentifierStore", () => {
-  it("creates, resolves by (type, value), lists by createdAt and deletes", async () => {
-    const result = await runStores(() =>
+  it.effect("creates, resolves by (type, value), lists by createdAt and deletes", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.promise(() =>
+        runStores(() =>
+          Effect.gen(function* () {
+            const store = yield* Auth.Identifier.IdentifierStore;
+            const created = yield* store.create(identifier());
+            yield* store.create(
+              identifier({
+                id: "identifier-2",
+                type: "username",
+                value: "ada",
+                createdAt: at(1000),
+              }),
+            );
+            yield* store.create(
+              identifier({ id: "identifier-3", value: "b@example.com", createdAt: at(2000) }),
+            );
+            yield* store.create(
+              identifier({ id: "other", userId: "user-2", value: "z@example.com" }),
+            );
+
+            const byEmail = yield* store.getByValue("email", "ada@example.com");
+            const byUsername = yield* store.getByValue("username", "ada");
+            // Same value, different type — the unique key is the pair.
+            const crossType = yield* store.getByValue("phone", "ada@example.com");
+            const missing = yield* store.getByValue("email", "nobody@example.com");
+
+            const listed = yield* store.listByUser("user-1");
+            yield* store.delete("identifier-3");
+            yield* store.delete("never-existed");
+            const afterSingle = yield* store.listByUser("user-1");
+            yield* store.deleteByUser("user-1");
+            yield* store.deleteByUser("ghost");
+
+            return {
+              created,
+              byEmail,
+              byUsername,
+              crossType,
+              missing,
+              listed,
+              afterSingle,
+              afterBulk: yield* store.listByUser("user-1"),
+              kept: yield* store.listByUser("user-2"),
+            };
+          }),
+        ),
+      );
+
+      expect(result.created).toEqual(identifier());
+      expect(result.byEmail).toEqual(Option.some(identifier()));
+      // `verified` survives the 0/1 round trip as a real boolean...
+      expect(Option.getOrUndefined(result.byEmail)?.verified).toBe(false);
+      // ...and a NULL `verified_at` is omitted, not surfaced as null.
+      expect(Option.exists(result.byEmail, (found) => "verifiedAt" in found)).toBe(false);
+      expect(Option.getOrUndefined(result.byUsername)?.id).toBe("identifier-2");
+      expect(Option.isNone(result.crossType)).toBe(true);
+      expect(Option.isNone(result.missing)).toBe(true);
+      expect(result.listed.map((row) => row.id)).toEqual([
+        "identifier-1",
+        "identifier-2",
+        "identifier-3",
+      ]);
+      expect(result.afterSingle.map((row) => row.id)).toEqual(["identifier-1", "identifier-2"]);
+      expect(result.afterBulk).toEqual([]);
+      expect(result.kept.map((row) => row.id)).toEqual(["other"]);
+    }),
+  );
+
+  it.effect(
+    "rejects a duplicate (type, value) with AuthError, which claimIdentifier reads as taken",
+    () =>
       Effect.gen(function* () {
-        const store = yield* Auth.Identifier.IdentifierStore;
-        const created = yield* store.create(identifier());
-        yield* store.create(
-          identifier({ id: "identifier-2", type: "username", value: "ada", createdAt: at(1000) }),
-        );
-        yield* store.create(
-          identifier({ id: "identifier-3", value: "b@example.com", createdAt: at(2000) }),
-        );
-        yield* store.create(identifier({ id: "other", userId: "user-2", value: "z@example.com" }));
+        const result = yield* Effect.promise(() =>
+          runStores(() =>
+            Effect.gen(function* () {
+              const store = yield* Auth.Identifier.IdentifierStore;
+              yield* store.create(identifier());
 
-        const byEmail = yield* store.getByValue("email", "ada@example.com");
-        const byUsername = yield* store.getByValue("username", "ada");
-        // Same value, different type — the unique key is the pair.
-        const crossType = yield* store.getByValue("phone", "ada@example.com");
-        const missing = yield* store.getByValue("email", "nobody@example.com");
+              const duplicate = yield* Effect.flip(
+                store.create(identifier({ id: "identifier-2", userId: "user-2" })),
+              );
+              const claim = yield* Effect.flip(
+                Auth.Identifier.claimIdentifier(
+                  store,
+                  identifier({ id: "identifier-3", userId: "user-2" }),
+                ),
+              );
+              const free = yield* Auth.Identifier.claimIdentifier(
+                store,
+                identifier({ id: "identifier-4", userId: "user-2", value: "grace@example.com" }),
+              );
 
-        const listed = yield* store.listByUser("user-1");
-        yield* store.delete("identifier-3");
-        yield* store.delete("never-existed");
-        const afterSingle = yield* store.listByUser("user-1");
-        yield* store.deleteByUser("user-1");
-        yield* store.deleteByUser("ghost");
-
-        return {
-          created,
-          byEmail,
-          byUsername,
-          crossType,
-          missing,
-          listed,
-          afterSingle,
-          afterBulk: yield* store.listByUser("user-1"),
-          kept: yield* store.listByUser("user-2"),
-        };
-      }),
-    );
-
-    expect(result.created).toEqual(identifier());
-    expect(result.byEmail).toEqual(Option.some(identifier()));
-    // `verified` survives the 0/1 round trip as a real boolean...
-    expect(Option.getOrUndefined(result.byEmail)?.verified).toBe(false);
-    // ...and a NULL `verified_at` is omitted, not surfaced as null.
-    expect(Option.exists(result.byEmail, (found) => "verifiedAt" in found)).toBe(false);
-    expect(Option.getOrUndefined(result.byUsername)?.id).toBe("identifier-2");
-    expect(Option.isNone(result.crossType)).toBe(true);
-    expect(Option.isNone(result.missing)).toBe(true);
-    expect(result.listed.map((row) => row.id)).toEqual([
-      "identifier-1",
-      "identifier-2",
-      "identifier-3",
-    ]);
-    expect(result.afterSingle.map((row) => row.id)).toEqual(["identifier-1", "identifier-2"]);
-    expect(result.afterBulk).toEqual([]);
-    expect(result.kept.map((row) => row.id)).toEqual(["other"]);
-  });
-
-  it("rejects a duplicate (type, value) with AuthError, which claimIdentifier reads as taken", async () => {
-    const result = await runStores(() =>
-      Effect.gen(function* () {
-        const store = yield* Auth.Identifier.IdentifierStore;
-        yield* store.create(identifier());
-
-        const duplicate = yield* Effect.flip(
-          store.create(identifier({ id: "identifier-2", userId: "user-2" })),
-        );
-        const claim = yield* Effect.flip(
-          Auth.Identifier.claimIdentifier(
-            store,
-            identifier({ id: "identifier-3", userId: "user-2" }),
+              return {
+                duplicate,
+                claim,
+                free,
+                owner: yield* store.getByValue("email", "ada@example.com"),
+              };
+            }),
           ),
         );
-        const free = yield* Auth.Identifier.claimIdentifier(
-          store,
-          identifier({ id: "identifier-4", userId: "user-2", value: "grace@example.com" }),
-        );
 
-        return {
-          duplicate,
-          claim,
-          free,
-          owner: yield* store.getByValue("email", "ada@example.com"),
-        };
+        expect(result.duplicate._tag).toBe("AuthError");
+        expect(result.duplicate.message).toBe("drizzle identifier.create failed");
+        expect(result.duplicate.cause).toBeDefined();
+
+        expect(result.claim._tag).toBe("IdentifierTakenError");
+        assert.instanceOf(result.claim, Auth.Identifier.IdentifierTakenError);
+        expect(result.claim.identifierType).toBe("email");
+
+        expect(result.free.id).toBe("identifier-4");
+        // The loser never overwrote the original owner.
+        expect(Option.getOrUndefined(result.owner)?.userId).toBe("user-1");
       }),
-    );
+  );
 
-    expect(result.duplicate._tag).toBe("AuthError");
-    expect(result.duplicate.message).toBe("drizzle identifier.create failed");
-    expect(result.duplicate.cause).toBeDefined();
+  it.effect("setVerified stamps the timestamp and returns null for an unknown id", () =>
+    Effect.gen(function* () {
+      // MySQL has no `RETURNING`, so the store updates and then re-reads. That
+      // path has to behave identically here to the PostgreSQL suite's.
+      const result = yield* Effect.promise(() =>
+        runStores(() =>
+          Effect.gen(function* () {
+            const store = yield* Auth.Identifier.IdentifierStore;
+            yield* store.create(identifier());
+            const verified = yield* store.setVerified("identifier-1", at(9000));
+            return {
+              verified,
+              reloaded: yield* store.getByValue("email", "ada@example.com"),
+              unknown: yield* store.setVerified("ghost", at(9000)),
+            };
+          }),
+        ),
+      );
 
-    expect(result.claim._tag).toBe("IdentifierTakenError");
-    assert.instanceOf(result.claim, Auth.Identifier.IdentifierTakenError);
-    expect(result.claim.identifierType).toBe("email");
-
-    expect(result.free.id).toBe("identifier-4");
-    // The loser never overwrote the original owner.
-    expect(Option.getOrUndefined(result.owner)?.userId).toBe("user-1");
-  });
-
-  it("setVerified stamps the timestamp and returns null for an unknown id", async () => {
-    // MySQL has no `RETURNING`, so the store updates and then re-reads. That
-    // path has to behave identically here to the PostgreSQL suite's.
-    const result = await runStores(() =>
-      Effect.gen(function* () {
-        const store = yield* Auth.Identifier.IdentifierStore;
-        yield* store.create(identifier());
-        const verified = yield* store.setVerified("identifier-1", at(9000));
-        return {
-          verified,
-          reloaded: yield* store.getByValue("email", "ada@example.com"),
-          unknown: yield* store.setVerified("ghost", at(9000)),
-        };
-      }),
-    );
-
-    expect(Option.getOrUndefined(result.verified)?.verified).toBe(true);
-    expect(Option.getOrUndefined(result.verified)?.verifiedAt).toEqual(at(9000));
-    expect(Option.getOrUndefined(result.reloaded)?.verified).toBe(true);
-    expect(Option.getOrUndefined(result.reloaded)?.verifiedAt).toEqual(at(9000));
-    expect(Option.isNone(result.unknown)).toBe(true);
-  });
+      expect(Option.getOrUndefined(result.verified)?.verified).toBe(true);
+      expect(Option.getOrUndefined(result.verified)?.verifiedAt).toEqual(at(9000));
+      expect(Option.getOrUndefined(result.reloaded)?.verified).toBe(true);
+      expect(Option.getOrUndefined(result.reloaded)?.verifiedAt).toEqual(at(9000));
+      expect(Option.isNone(result.unknown)).toBe(true);
+    }),
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -474,70 +512,76 @@ describe("SQLite / IdentifierStore", () => {
 // ---------------------------------------------------------------------------
 
 describe("SQLite / Schema", () => {
-  it("drives every store from custom table names", async () => {
-    const names = {
-      sessions: "app_sessions",
-      users: "app_users",
-      identifiers: "app_identifiers",
-    };
+  it.effect("drives every store from custom table names", () =>
+    Effect.gen(function* () {
+      const names = {
+        sessions: "app_sessions",
+        users: "app_users",
+        identifiers: "app_identifiers",
+      };
 
-    const result = await runStores(
-      (db, activeTables, client) =>
-        Effect.gen(function* () {
-          yield* seedUser(db, activeTables, { id: "user-1" });
+      const result = yield* Effect.promise(() =>
+        runStores(
+          (db, activeTables, client) =>
+            Effect.gen(function* () {
+              yield* seedUser(db, activeTables, { id: "user-1" });
 
-          const sessions = yield* Auth.SessionStore.SessionStore;
-          const users = yield* Auth.UserStore.UserStore;
-          const identifiers = yield* Auth.Identifier.IdentifierStore;
+              const sessions = yield* Auth.SessionStore.SessionStore;
+              const users = yield* Auth.UserStore.UserStore;
+              const identifiers = yield* Auth.Identifier.IdentifierStore;
 
-          yield* sessions.create(makeSession({ attributes: { via: "custom" } }));
-          yield* identifiers.create(identifier());
+              yield* sessions.create(makeSession({ attributes: { via: "custom" } }));
+              yield* identifiers.create(identifier());
 
-          const rows = yield* Effect.sync(() =>
-            client
-              .prepare(
-                "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
-              )
-              .all(),
-          );
-          const present = (yield* Effect.orDie(
-            Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ name: Schema.String })))(rows),
-          )).map((row) => row.name);
+              const rows = yield* Effect.sync(() =>
+                client
+                  .prepare(
+                    "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+                  )
+                  .all(),
+              );
+              const present = (yield* Effect.orDie(
+                Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ name: Schema.String })))(
+                  rows,
+                ),
+              )).map((row) => row.name);
 
-          return {
-            present,
-            session: yield* sessions.get("session-1"),
-            user: yield* users.get("user-1"),
-            identifier: yield* identifiers.getByValue("email", "ada@example.com"),
-          };
-        }),
-      names,
-    );
+              return {
+                present,
+                session: yield* sessions.get("session-1"),
+                user: yield* users.get("user-1"),
+                identifier: yield* identifiers.getByValue("email", "ada@example.com"),
+              };
+            }),
+          names,
+        ),
+      );
 
-    // The tables the names leave out keep their defaults.
-    expect(result.present).toEqual([
-      "app_identifiers",
-      "app_sessions",
-      "app_users",
-      "effect_auth_account_activity",
-      "effect_auth_api_keys",
-      "effect_auth_audit_checkpoints",
-      "effect_auth_audit_records",
-      "effect_auth_device_authorizations",
-      "effect_auth_organization_domains",
-      "effect_auth_organization_invitations",
-      "effect_auth_organization_members",
-      "effect_auth_organization_roles",
-      "effect_auth_organizations",
-      "effect_auth_rate_limits",
-      "effect_auth_team_members",
-      "effect_auth_teams",
-      "effect_auth_tokens",
-    ]);
-    expect(Option.getOrUndefined(result.session)?.attributes).toEqual({ via: "custom" });
-    expect(Option.getOrUndefined(result.user)?.id).toBe("user-1");
-    expect(Option.getOrUndefined(result.identifier)?.id).toBe("identifier-1");
-  });
+      // The tables the names leave out keep their defaults.
+      expect(result.present).toEqual([
+        "app_identifiers",
+        "app_sessions",
+        "app_users",
+        "effect_auth_account_activity",
+        "effect_auth_api_keys",
+        "effect_auth_audit_checkpoints",
+        "effect_auth_audit_records",
+        "effect_auth_device_authorizations",
+        "effect_auth_organization_domains",
+        "effect_auth_organization_invitations",
+        "effect_auth_organization_members",
+        "effect_auth_organization_roles",
+        "effect_auth_organizations",
+        "effect_auth_rate_limits",
+        "effect_auth_team_members",
+        "effect_auth_teams",
+        "effect_auth_tokens",
+      ]);
+      expect(Option.getOrUndefined(result.session)?.attributes).toEqual({ via: "custom" });
+      expect(Option.getOrUndefined(result.user)?.id).toBe("user-1");
+      expect(Option.getOrUndefined(result.identifier)?.id).toBe("identifier-1");
+    }),
+  );
 
   it("emits SQLite DDL matching the requested table names", () => {
     const statements = migrationStatements();

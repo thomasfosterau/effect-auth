@@ -6,7 +6,8 @@
  * The kernel's `verifyArgon2` is wrapped in a spy that still runs the real
  * kernel, so each test can say whether verify reached it.
  */
-import { afterEach, assert, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, assert, beforeEach, describe, expect, vi } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Arr from "effect/Array";
 import { Password } from "@thomasfosterau/effect-auth";
@@ -29,7 +30,7 @@ beforeEach(() => {
   kernel.mockClear();
 });
 
-const run = <A, E>(effect: Effect.Effect<A, E>): Promise<A> => Effect.runPromise(effect);
+const run = <A, E>(effect: Effect.Effect<A, E>) => effect;
 
 /** A well-formed stored hash with the given header; its salt and digest are a fixture's. */
 const stored = (m: number, t: number, p: number): string =>
@@ -40,8 +41,10 @@ const roundtrip = async (
   costs: Argon2.Common.Argon2Options,
   verifier: typeof Password.PasswordHasher.Service,
 ): Promise<boolean> => {
-  const { hash } = await run(Argon2.Argon2.argon2Hasher(costs).hash("at the ceiling"));
-  return run(verifier.verify("at the ceiling", hash));
+  const { hash } = await Effect.runPromise(
+    run(Argon2.Argon2.argon2Hasher(costs).hash("at the ceiling")),
+  );
+  return Effect.runPromise(run(verifier.verify("at the ceiling", hash)));
 };
 
 describe("the default verify ceiling", () => {
@@ -70,20 +73,26 @@ describe("the default verify ceiling", () => {
     ["p one over maxParallelism", stored(256, 1, 9), /p=9 is over maxParallelism=8/],
     ["p of 2^24 - 1", stored(256, 1, 2 ** 24 - 1), /over maxParallelism=8/],
   ])("refuses a stored hash with %s, without entering the kernel", async (_, hash, message) => {
-    const error = await run(Effect.flip(Argon2.Argon2.argon2Hasher().verify("x", hash)));
+    const error = await Effect.runPromise(
+      run(Effect.flip(Argon2.Argon2.argon2Hasher().verify("x", hash))),
+    );
     expect(error._tag).toBe("HashingError");
     expect(error.message).toMatch(/exceeds the verify ceiling/);
     expect(error.message).toMatch(message);
     expect(kernel).not.toHaveBeenCalled();
   });
 
-  it("checks the ceiling after the password guards: an over-long password is still false", async () => {
-    const verdict = await run(
-      Argon2.Argon2.argon2Hasher().verify("x".repeat(1025), stored(2 ** 32 - 1, 1, 1)),
-    );
-    expect(verdict).toBe(false);
-    expect(kernel).not.toHaveBeenCalled();
-  });
+  it.effect(
+    "checks the ceiling after the password guards: an over-long password is still false",
+    () =>
+      Effect.gen(function* () {
+        const verdict = yield* run(
+          Argon2.Argon2.argon2Hasher().verify("x".repeat(1025), stored(2 ** 32 - 1, 1, 1)),
+        );
+        expect(verdict).toBe(false);
+        expect(kernel).not.toHaveBeenCalled();
+      }),
+  );
 
   it.each([
     ["m = maxMemoryKiB (128 MiB)", { memoryCost: 131072, timeCost: 1, parallelism: 1 }],
@@ -99,9 +108,11 @@ describe("the default verify ceiling", () => {
   );
 
   it.each(hashWasmFixtures)("still verifies the hash-wasm fixture: $label", async (fixture) => {
-    expect(await run(Argon2.Argon2.argon2Hasher().verify(fixture.password, fixture.hash))).toBe(
-      true,
-    );
+    expect(
+      await Effect.runPromise(
+        run(Argon2.Argon2.argon2Hasher().verify(fixture.password, fixture.hash)),
+      ),
+    ).toBe(true);
     expect(kernel).toHaveBeenCalledOnce();
   });
 });
@@ -124,13 +135,15 @@ describe("the verify ceiling on Cloudflare Workers", () => {
     expect(Argon2.Common.resolveVerifyLimits(Argon2.Common.serverProfile).maxMemoryKiB).toBe(65536);
   });
 
-  it("refuses a stored hash over 64 MiB that the general default would run", async () => {
-    const error = await run(
-      Effect.flip(Argon2.Argon2.argon2Hasher().verify("x", stored(65537, 1, 1))),
-    );
-    expect(error.message).toMatch(/m=65537 is over maxMemoryKiB=65536/);
-    expect(kernel).not.toHaveBeenCalled();
-  });
+  it.effect("refuses a stored hash over 64 MiB that the general default would run", () =>
+    Effect.gen(function* () {
+      const error = yield* run(
+        Effect.flip(Argon2.Argon2.argon2Hasher().verify("x", stored(65537, 1, 1))),
+      );
+      expect(error.message).toMatch(/m=65537 is over maxMemoryKiB=65536/);
+      expect(kernel).not.toHaveBeenCalled();
+    }),
+  );
 
   it("rises to a configured memoryCost above it, so the hasher's own hashes verify", () => {
     expect(Argon2.Common.resolveVerifyLimits({ memoryCost: 98304 }).maxMemoryKiB).toBe(98304);
@@ -144,29 +157,31 @@ describe("the verify ceiling on Cloudflare Workers", () => {
 });
 
 describe("a configured verify ceiling", () => {
-  it("lowers each limit", async () => {
-    const strict = Argon2.Argon2.argon2Hasher({
-      memoryCost: 256,
-      timeCost: 1,
-      maxMemoryKiB: 1024,
-      maxIterations: 2,
-      maxParallelism: 1,
-    });
-    const cases = [stored(2048, 1, 1), stored(256, 3, 1), stored(256, 1, 2)];
-    const messages = await run(
-      Effect.forEach(
-        cases,
-        (hash) => Effect.map(Effect.flip(strict.verify("x", hash)), ({ message }) => message),
-        { concurrency: 1 },
-      ),
-    );
-    expect(messages).toEqual([
-      "Argon2 hash exceeds the verify ceiling: m=2048 is over maxMemoryKiB=1024",
-      "Argon2 hash exceeds the verify ceiling: t=3 is over maxIterations=2",
-      "Argon2 hash exceeds the verify ceiling: p=2 is over maxParallelism=1",
-    ]);
-    expect(kernel).not.toHaveBeenCalled();
-  });
+  it.effect("lowers each limit", () =>
+    Effect.gen(function* () {
+      const strict = Argon2.Argon2.argon2Hasher({
+        memoryCost: 256,
+        timeCost: 1,
+        maxMemoryKiB: 1024,
+        maxIterations: 2,
+        maxParallelism: 1,
+      });
+      const cases = [stored(2048, 1, 1), stored(256, 3, 1), stored(256, 1, 2)];
+      const messages = yield* run(
+        Effect.forEach(
+          cases,
+          (hash) => Effect.map(Effect.flip(strict.verify("x", hash)), ({ message }) => message),
+          { concurrency: 1 },
+        ),
+      );
+      expect(messages).toEqual([
+        "Argon2 hash exceeds the verify ceiling: m=2048 is over maxMemoryKiB=1024",
+        "Argon2 hash exceeds the verify ceiling: t=3 is over maxIterations=2",
+        "Argon2 hash exceeds the verify ceiling: p=2 is over maxParallelism=1",
+      ]);
+      expect(kernel).not.toHaveBeenCalled();
+    }),
+  );
 
   it("raises each limit", async () => {
     const raised = { maxMemoryKiB: 262144, maxIterations: 12, maxParallelism: 16 } as const;
@@ -177,20 +192,22 @@ describe("a configured verify ceiling", () => {
       { memoryCost: 256, timeCost: 1, parallelism: 16 },
     ];
     // Each is over the default ceiling...
-    const defaults = await run(
-      Effect.forEach(
-        cases,
-        (costs) =>
-          Effect.map(
-            Effect.flip(
-              Argon2.Argon2.argon2Hasher().verify(
-                "x",
-                stored(costs.memoryCost, costs.timeCost, costs.parallelism),
+    const defaults = await Effect.runPromise(
+      run(
+        Effect.forEach(
+          cases,
+          (costs) =>
+            Effect.map(
+              Effect.flip(
+                Argon2.Argon2.argon2Hasher().verify(
+                  "x",
+                  stored(costs.memoryCost, costs.timeCost, costs.parallelism),
+                ),
               ),
+              ({ message }) => message,
             ),
-            ({ message }) => message,
-          ),
-        { concurrency: 1 },
+          { concurrency: 1 },
+        ),
       ),
     );
     expect(defaults).toEqual(Arr.map(cases, () => expect.stringMatching(/verify ceiling/)));
@@ -208,21 +225,23 @@ describe("a configured verify ceiling", () => {
     expect(kernel).toHaveBeenCalledTimes(3);
   });
 
-  it("applies through the layer", async () => {
-    const error = await run(
-      Effect.provide(
-        Effect.flip(
-          Effect.gen(function* () {
-            const hasher = yield* Password.PasswordHasher;
-            return yield* hasher.verify("x", stored(2048, 1, 1));
-          }),
+  it.effect("applies through the layer", () =>
+    Effect.gen(function* () {
+      const error = yield* run(
+        Effect.provide(
+          Effect.flip(
+            Effect.gen(function* () {
+              const hasher = yield* Password.PasswordHasher;
+              return yield* hasher.verify("x", stored(2048, 1, 1));
+            }),
+          ),
+          Argon2.Argon2.argon2HasherLayer({ memoryCost: 256, timeCost: 1, maxMemoryKiB: 1024 }),
         ),
-        Argon2.Argon2.argon2HasherLayer({ memoryCost: 256, timeCost: 1, maxMemoryKiB: 1024 }),
-      ),
-    );
-    expect(error.message).toMatch(/m=2048 is over maxMemoryKiB=1024/);
-    expect(kernel).not.toHaveBeenCalled();
-  });
+      );
+      expect(error.message).toMatch(/m=2048 is over maxMemoryKiB=1024/);
+      expect(kernel).not.toHaveBeenCalled();
+    }),
+  );
 
   it("refuses, at construction, costs over the ceiling: their hashes would not verify", () => {
     expect(() => Argon2.Argon2.argon2Hasher({ memoryCost: 262144 })).toThrow(
@@ -290,8 +309,8 @@ describe("a stored hash the ceiling cannot read is refused before the kernel", (
     ["a missing p", "m=256,t=2", /malformed parameters/],
     ["an empty value", "m=,t=2,p=1", /malformed parameters/],
   ])("%s", async (_, parameters, message) => {
-    const error = await run(
-      Effect.flip(Argon2.Argon2.argon2Hasher().verify("x", withParameters(parameters))),
+    const error = await Effect.runPromise(
+      run(Effect.flip(Argon2.Argon2.argon2Hasher().verify("x", withParameters(parameters)))),
     );
     expect(error._tag).toBe("HashingError");
     expect(error.message).toMatch(/^Invalid Argon2 hash: /);
@@ -299,29 +318,33 @@ describe("a stored hash the ceiling cannot read is refused before the kernel", (
     expect(kernel).not.toHaveBeenCalled();
   });
 
-  it("refuses a stored hash over 512 characters without copying it into the kernel", async () => {
-    const hasher = Argon2.Argon2.argon2Hasher();
-    const fixture = hashWasmFixtures[0];
-    assert(fixture !== undefined, "a hash-wasm fixture exists");
-    const padded = (length: number) => `${fixture.hash}${"A".repeat(length - fixture.hash.length)}`;
+  it.effect("refuses a stored hash over 512 characters without copying it into the kernel", () =>
+    Effect.gen(function* () {
+      const hasher = Argon2.Argon2.argon2Hasher();
+      const fixture = hashWasmFixtures[0];
+      assert(fixture !== undefined, "a hash-wasm fixture exists");
+      const padded = (length: number) =>
+        `${fixture.hash}${"A".repeat(length - fixture.hash.length)}`;
 
-    const cases = [padded(513), padded(4 * 1024 * 1024)];
-    const messages = await run(
-      Effect.forEach(
-        cases,
-        (hash) => Effect.map(Effect.flip(hasher.verify(fixture.password, hash)), (e) => e.message),
-        { concurrency: 1 },
-      ),
-    );
-    expect(messages).toEqual(
-      Arr.map(cases, () => "Invalid Argon2 hash: longer than 512 characters"),
-    );
-    expect(kernel).not.toHaveBeenCalled();
+      const cases = [padded(513), padded(4 * 1024 * 1024)];
+      const messages = yield* run(
+        Effect.forEach(
+          cases,
+          (hash) =>
+            Effect.map(Effect.flip(hasher.verify(fixture.password, hash)), (e) => e.message),
+          { concurrency: 1 },
+        ),
+      );
+      expect(messages).toEqual(
+        Arr.map(cases, () => "Invalid Argon2 hash: longer than 512 characters"),
+      );
+      expect(kernel).not.toHaveBeenCalled();
 
-    // At 512 the string reaches the kernel, which reports the padded digest as
-    // unverifiable: the cap is on length only.
-    const error = await run(Effect.flip(hasher.verify(fixture.password, padded(512))));
-    expect(error.message).toMatch(/cannot be recomputed/);
-    expect(kernel).toHaveBeenCalledOnce();
-  });
+      // At 512 the string reaches the kernel, which reports the padded digest as
+      // unverifiable: the cap is on length only.
+      const error = yield* run(Effect.flip(hasher.verify(fixture.password, padded(512))));
+      expect(error.message).toMatch(/cannot be recomputed/);
+      expect(kernel).toHaveBeenCalledOnce();
+    }),
+  );
 });

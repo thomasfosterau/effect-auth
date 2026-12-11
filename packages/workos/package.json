@@ -44,6 +44,7 @@
   },
   "devDependencies": {
     "@effect/docgen": "catalog:",
+    "@effect/vitest": "catalog:",
     "@types/node": "catalog:",
     "effect": "catalog:",
     "typescript": "catalog:",

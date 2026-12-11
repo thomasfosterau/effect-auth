@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as MutableHashSet from "effect/MutableHashSet";
@@ -62,15 +63,15 @@ describe("fixtureUsers", () => {
     });
   });
 
-  it("run as the principal their id names", async () => {
-    const users = Testing.fixtureUsers();
-    const id = await Effect.runPromise(
-      Effect.map(SessionContext.requireCurrentUser, (user) => user.id).pipe(
+  it.effect("run as the principal their id names", () =>
+    Effect.gen(function* () {
+      const users = Testing.fixtureUsers();
+      const id = yield* Effect.map(SessionContext.requireCurrentUser, (user) => user.id).pipe(
         Testing.runAs(users.member),
-      ),
-    );
-    expect(id).toBe(Testing.fixtureUserIds.member);
-  });
+      );
+      expect(id).toBe(Testing.fixtureUserIds.member);
+    }),
+  );
 });
 
 describe("fixtureUser", () => {

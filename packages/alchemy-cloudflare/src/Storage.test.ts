@@ -1,4 +1,5 @@
-import { assert, describe, it, expect } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -39,110 +40,133 @@ const run = <A, E>(
 };
 
 describe("D1-backed effect-auth storage", () => {
-  it("offers no createWithinLimit, so a per-user session cap is refused at build", async () => {
-    const offered = await run(
-      Effect.map(Auth.SessionStore.SessionStore, (store) => store.createWithinLimit !== undefined),
-    );
-    expect(offered).toBe(false);
-  });
-
-  it("applies the shared schema and converges on a re-run", async () => {
-    const database = makeTestD1();
-    const tables = await runPromise(
-      migrate(database).pipe(
-        // Every statement is `IF NOT EXISTS`: a second apply is a no-op.
-        Effect.andThen(migrate(database)),
-        Effect.andThen(
-          Effect.gen(function* () {
-            const sql = yield* SqlClient.SqlClient;
-            const rows = yield* sql<{
-              readonly name: string;
-            }>`SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'auth_%' ORDER BY name`;
-            return rows.map((row) => row.name);
-          }).pipe(Effect.provide(D1Client.layer({ db: database }))),
+  it.effect("offers no createWithinLimit, so a per-user session cap is refused at build", () =>
+    Effect.gen(function* () {
+      const offered = yield* Effect.promise(() =>
+        run(
+          Effect.map(
+            Auth.SessionStore.SessionStore,
+            (store) => store.createWithinLimit !== undefined,
+          ),
         ),
-      ),
-    );
-    expect(tables).toEqual(Arr.sort(authTableNames, Order.String));
-    expect(tables).toContain("auth_users");
-    expect(tables).toContain("auth_sessions");
-  });
+      );
+      expect(offered).toBe(false);
+    }),
+  );
 
-  it("round-trips users and sessions through the SQL stores", async () => {
-    const result = await run(
-      Effect.gen(function* () {
-        const users = yield* Auth.Email.EmailPasswordStore;
-        const sessions = yield* Auth.SessionStore.SessionStore;
-        const { user } = yield* users.createUser({
-          name: "Test User",
-          attributes: { plan: "pro" },
-        });
-        const now = yield* DateTime.now;
-        const session: Auth.Types.Session = {
-          id: "sess-1",
-          userId: user.id,
-          expiresAt: DateTime.add(now, { milliseconds: 60_000 }),
-          createdAt: now,
-          lastActivityAt: now,
-          attributes: { device: "laptop" },
-        };
-        yield* sessions.create(session);
-        const loaded = yield* sessions.get("sess-1");
-        yield* sessions.delete("sess-1");
-        const deleted = yield* sessions.get("sess-1");
-        return { user, loaded, deleted };
-      }),
-    );
-    expect(result.user.attributes).toEqual({ plan: "pro" });
-    expect(Option.getOrUndefined(result.loaded)?.userId).toBe(result.user.id);
-    expect(Option.getOrUndefined(result.loaded)?.attributes).toEqual({ device: "laptop" });
-    expect(Option.getOrUndefined(result.loaded)?.expiresAt).toSatisfy(DateTime.isDateTime);
-    expect(Option.isNone(result.deleted)).toBe(true);
-  });
+  it.effect("applies the shared schema and converges on a re-run", () =>
+    Effect.gen(function* () {
+      const database = makeTestD1();
+      const tables = yield* Effect.promise(() =>
+        runPromise(
+          migrate(database).pipe(
+            // Every statement is `IF NOT EXISTS`: a second apply is a no-op.
+            Effect.andThen(migrate(database)),
+            Effect.andThen(
+              Effect.gen(function* () {
+                const sql = yield* SqlClient.SqlClient;
+                const rows = yield* sql<{
+                  readonly name: string;
+                }>`SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'auth_%' ORDER BY name`;
+                return rows.map((row) => row.name);
+              }).pipe(Effect.provide(D1Client.layer({ db: database }))),
+            ),
+          ),
+        ),
+      );
+      expect(tables).toEqual(Arr.sort(authTableNames, Order.String));
+      expect(tables).toContain("auth_users");
+      expect(tables).toContain("auth_sessions");
+    }),
+  );
 
-  it("runs the atomic single-statement upserts (ON CONFLICT / RETURNING)", async () => {
-    const result = await run(
-      Effect.gen(function* () {
-        const limits = yield* Auth.RateLimit.RateLimitStore;
-        const first = yield* limits.increment("k", 60);
-        const second = yield* limits.increment("k", 60);
-        yield* limits.delete("k");
-        const deleted = yield* limits.get("k");
-        return { first, second, deleted };
-      }),
-    );
-    expect(result.first).toBe(1);
-    expect(result.second).toBe(2);
-    expect(Option.isNone(result.deleted)).toBe(true);
-  });
+  it.effect("round-trips users and sessions through the SQL stores", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.promise(() =>
+        run(
+          Effect.gen(function* () {
+            const users = yield* Auth.Email.EmailPasswordStore;
+            const sessions = yield* Auth.SessionStore.SessionStore;
+            const { user } = yield* users.createUser({
+              name: "Test User",
+              attributes: { plan: "pro" },
+            });
+            const now = yield* DateTime.now;
+            const session: Auth.Types.Session = {
+              id: "sess-1",
+              userId: user.id,
+              expiresAt: DateTime.add(now, { milliseconds: 60_000 }),
+              createdAt: now,
+              lastActivityAt: now,
+              attributes: { device: "laptop" },
+            };
+            yield* sessions.create(session);
+            const loaded = yield* sessions.get("sess-1");
+            yield* sessions.delete("sess-1");
+            const deleted = yield* sessions.get("sess-1");
+            return { user, loaded, deleted };
+          }),
+        ),
+      );
+      expect(result.user.attributes).toEqual({ plan: "pro" });
+      expect(Option.getOrUndefined(result.loaded)?.userId).toBe(result.user.id);
+      expect(Option.getOrUndefined(result.loaded)?.attributes).toEqual({ device: "laptop" });
+      expect(Option.getOrUndefined(result.loaded)?.expiresAt).toSatisfy(DateTime.isDateTime);
+      expect(Option.isNone(result.deleted)).toBe(true);
+    }),
+  );
 
-  it("purges expired magic links and email OTPs through the binding", async () => {
-    const database = makeTestD1();
-    const result = await runPromise(
-      Effect.gen(function* () {
-        const now = yield* DateTime.now;
-        yield* migrate(database);
-        yield* Effect.gen(function* () {
-          const links = yield* Auth.MagicLink.MagicLinkStore;
-          yield* links.create({
-            token: "stale",
-            email: "a@example.com",
-            createdAt: DateTime.subtract(now, { milliseconds: 600_000 }),
-            expiresAt: DateTime.subtract(now, { milliseconds: 1 }),
-          });
-          yield* links.create({
-            token: "live",
-            email: "b@example.com",
-            createdAt: now,
-            expiresAt: DateTime.add(now, { milliseconds: 300_000 }),
-          });
-        }).pipe(Effect.provide(layer(database)));
-        return yield* purgeExpired(database);
-      }),
-    );
-    expect(result.magicLinks).toBe(1);
-    expect(Arr.reduce(R.values(result), 0, (sum, n) => sum + n)).toBe(1);
-  });
+  it.effect("runs the atomic single-statement upserts (ON CONFLICT / RETURNING)", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.promise(() =>
+        run(
+          Effect.gen(function* () {
+            const limits = yield* Auth.RateLimit.RateLimitStore;
+            const first = yield* limits.increment("k", 60);
+            const second = yield* limits.increment("k", 60);
+            yield* limits.delete("k");
+            const deleted = yield* limits.get("k");
+            return { first, second, deleted };
+          }),
+        ),
+      );
+      expect(result.first).toBe(1);
+      expect(result.second).toBe(2);
+      expect(Option.isNone(result.deleted)).toBe(true);
+    }),
+  );
+
+  it.effect("purges expired magic links and email OTPs through the binding", () =>
+    Effect.gen(function* () {
+      const database = makeTestD1();
+      const result = yield* Effect.promise(() =>
+        runPromise(
+          Effect.gen(function* () {
+            const now = yield* DateTime.now;
+            yield* migrate(database);
+            yield* Effect.gen(function* () {
+              const links = yield* Auth.MagicLink.MagicLinkStore;
+              yield* links.create({
+                token: "stale",
+                email: "a@example.com",
+                createdAt: DateTime.subtract(now, { milliseconds: 600_000 }),
+                expiresAt: DateTime.subtract(now, { milliseconds: 1 }),
+              });
+              yield* links.create({
+                token: "live",
+                email: "b@example.com",
+                createdAt: now,
+                expiresAt: DateTime.add(now, { milliseconds: 300_000 }),
+              });
+            }).pipe(Effect.provide(layer(database)));
+            return yield* purgeExpired(database);
+          }),
+        ),
+      );
+      expect(result.magicLinks).toBe(1);
+      expect(Arr.reduce(R.values(result), 0, (sum, n) => sum + n)).toBe(1);
+    }),
+  );
 
   /**
    * These three stores wrap their DELETE-then-INSERT upsert in
@@ -150,204 +174,220 @@ describe("D1-backed effect-auth storage", () => {
    * sends the transaction's writes as one `batch()` — this asserts that path
    * works end to end rather than dying.
    */
-  it("supports the stores that ask for a transaction", async () => {
-    const bytes = new Uint8Array([0, 1, 2, 250, 255]);
-    const result = await run(
-      Effect.gen(function* () {
-        const challenges = yield* Auth.MultiFactor.ChallengeStore;
-        yield* challenges.create({
-          challenge: bytes,
-          ceremony: "registration",
-          expiresAt: DateTime.add(yield* DateTime.now, { milliseconds: 60_000 }),
-          userId: "user-1",
-        });
-        // A second create replaces the row — the DELETE + INSERT pair.
-        yield* challenges.create({
-          challenge: bytes,
-          ceremony: "authentication",
-          expiresAt: DateTime.add(yield* DateTime.now, { milliseconds: 90_000 }),
-        });
-        const challenge = yield* challenges.get(bytes);
+  it.effect("supports the stores that ask for a transaction", () =>
+    Effect.gen(function* () {
+      const bytes = new Uint8Array([0, 1, 2, 250, 255]);
+      const result = yield* Effect.promise(() =>
+        run(
+          Effect.gen(function* () {
+            const challenges = yield* Auth.MultiFactor.ChallengeStore;
+            yield* challenges.create({
+              challenge: bytes,
+              ceremony: "registration",
+              expiresAt: DateTime.add(yield* DateTime.now, { milliseconds: 60_000 }),
+              userId: "user-1",
+            });
+            // A second create replaces the row — the DELETE + INSERT pair.
+            yield* challenges.create({
+              challenge: bytes,
+              ceremony: "authentication",
+              expiresAt: DateTime.add(yield* DateTime.now, { milliseconds: 90_000 }),
+            });
+            const challenge = yield* challenges.get(bytes);
 
-        const states = yield* Auth.OAuth.OAuthStateStore;
-        yield* states.create({
-          state: "st-1",
-          provider: "google",
-          codeVerifier: "cv",
-          createdAt: yield* DateTime.now,
-          expiresAt: DateTime.add(yield* DateTime.now, { milliseconds: 600_000 }),
-        });
-        const state = yield* states.consume("st-1");
-        const replayed = yield* states.consume("st-1");
+            const states = yield* Auth.OAuth.OAuthStateStore;
+            yield* states.create({
+              state: "st-1",
+              provider: "google",
+              codeVerifier: "cv",
+              createdAt: yield* DateTime.now,
+              expiresAt: DateTime.add(yield* DateTime.now, { milliseconds: 600_000 }),
+            });
+            const state = yield* states.consume("st-1");
+            const replayed = yield* states.consume("st-1");
 
-        const otps = yield* Auth.Email.EmailOtpStore;
-        yield* otps.upsert({
-          email: "otp@example.com",
-          otpHash: "hash",
-          purpose: "sign-in",
-          attempts: 0,
-          createdAt: yield* DateTime.now,
-          expiresAt: DateTime.add(yield* DateTime.now, { milliseconds: 300_000 }),
-        });
-        const attempts = yield* otps.incrementAttempts("otp@example.com", "sign-in");
+            const otps = yield* Auth.Email.EmailOtpStore;
+            yield* otps.upsert({
+              email: "otp@example.com",
+              otpHash: "hash",
+              purpose: "sign-in",
+              attempts: 0,
+              createdAt: yield* DateTime.now,
+              expiresAt: DateTime.add(yield* DateTime.now, { milliseconds: 300_000 }),
+            });
+            const attempts = yield* otps.incrementAttempts("otp@example.com", "sign-in");
 
-        return { challenge, state, replayed, attempts };
-      }),
-    );
-    expect(Array.from(Option.getOrUndefined(result.challenge)?.challenge ?? [])).toEqual([
-      0, 1, 2, 250, 255,
-    ]);
-    expect(Option.getOrUndefined(result.challenge)?.ceremony).toBe("authentication");
-    expect(Option.getOrUndefined(result.challenge)?.userId).toBeUndefined();
-    expect(Option.getOrUndefined(result.state)?.codeVerifier).toBe("cv");
-    // `consume` is one `DELETE … RETURNING`: the state is handed out once.
-    expect(Option.isNone(result.replayed)).toBe(true);
-    expect(result.attempts).toEqual(Option.some(1));
-  });
+            return { challenge, state, replayed, attempts };
+          }),
+        ),
+      );
+      expect(Array.from(Option.getOrUndefined(result.challenge)?.challenge ?? [])).toEqual([
+        0, 1, 2, 250, 255,
+      ]);
+      expect(Option.getOrUndefined(result.challenge)?.ceremony).toBe("authentication");
+      expect(Option.getOrUndefined(result.challenge)?.userId).toBeUndefined();
+      expect(Option.getOrUndefined(result.state)?.codeVerifier).toBe("cv");
+      // `consume` is one `DELETE … RETURNING`: the state is handed out once.
+      expect(Option.isNone(result.replayed)).toBe(true);
+      expect(result.attempts).toEqual(Option.some(1));
+    }),
+  );
 
   /**
    * `IdentifierStore.replace` asks for a transaction too: its INSERT and its
    * `DELETE … RETURNING` go to D1 in one batch, and a taken address is refused
    * by the unique index with the old address kept.
    */
-  it("replaces an identifier, and refuses a taken address keeping the old one", async () => {
-    const result = await run(
-      Effect.gen(function* () {
-        const identifiers = yield* Auth.Identifier.IdentifierStore;
-        const ada = yield* identifiers.create(
-          Auth.Identifier.makeIdentifier({
-            userId: "user-1",
-            type: "email",
-            value: "ada@example.com",
-            now: DateTime.nowUnsafe(),
+  it.effect("replaces an identifier, and refuses a taken address keeping the old one", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.promise(() =>
+        run(
+          Effect.gen(function* () {
+            const identifiers = yield* Auth.Identifier.IdentifierStore;
+            const ada = yield* identifiers.create(
+              Auth.Identifier.makeIdentifier({
+                userId: "user-1",
+                type: "email",
+                value: "ada@example.com",
+                now: yield* DateTime.now,
+              }),
+            );
+            yield* identifiers.create(
+              Auth.Identifier.makeIdentifier({
+                userId: "user-2",
+                type: "email",
+                value: "grace@example.com",
+                now: yield* DateTime.now,
+              }),
+            );
+            const replaced = yield* Auth.Identifier.replaceIdentifier(
+              identifiers,
+              ada,
+              Auth.Identifier.makeIdentifier({
+                userId: "user-1",
+                type: "email",
+                value: "ada-new@example.com",
+                verified: true,
+                now: yield* DateTime.now,
+              }),
+            );
+            const taken = yield* Effect.flip(
+              Auth.Identifier.replaceIdentifier(
+                identifiers,
+                replaced,
+                Auth.Identifier.makeIdentifier({
+                  userId: "user-1",
+                  type: "email",
+                  value: "grace@example.com",
+                  now: yield* DateTime.now,
+                }),
+              ),
+            );
+            // A concurrent claim the read-before-write cannot see: the store's own
+            // unique index refuses it and the old address stays.
+            const raced = yield* Effect.flip(
+              identifiers.replace(
+                replaced,
+                Auth.Identifier.makeIdentifier({
+                  userId: "user-1",
+                  type: "email",
+                  value: "grace@example.com",
+                  now: yield* DateTime.now,
+                }),
+              ),
+            );
+            return {
+              replaced,
+              taken,
+              raced,
+              listed: yield* identifiers.listByUser("user-1"),
+              grace: yield* identifiers.getByValue("email", "grace@example.com"),
+            };
           }),
-        );
-        yield* identifiers.create(
-          Auth.Identifier.makeIdentifier({
-            userId: "user-2",
-            type: "email",
-            value: "grace@example.com",
-            now: DateTime.nowUnsafe(),
-          }),
-        );
-        const replaced = yield* Auth.Identifier.replaceIdentifier(
-          identifiers,
-          ada,
-          Auth.Identifier.makeIdentifier({
-            userId: "user-1",
-            type: "email",
-            value: "ada-new@example.com",
-            verified: true,
-            now: DateTime.nowUnsafe(),
-          }),
-        );
-        const taken = yield* Effect.flip(
-          Auth.Identifier.replaceIdentifier(
-            identifiers,
-            replaced,
-            Auth.Identifier.makeIdentifier({
-              userId: "user-1",
-              type: "email",
-              value: "grace@example.com",
-              now: DateTime.nowUnsafe(),
-            }),
-          ),
-        );
-        // A concurrent claim the read-before-write cannot see: the store's own
-        // unique index refuses it and the old address stays.
-        const raced = yield* Effect.flip(
-          identifiers.replace(
-            replaced,
-            Auth.Identifier.makeIdentifier({
-              userId: "user-1",
-              type: "email",
-              value: "grace@example.com",
-              now: DateTime.nowUnsafe(),
-            }),
-          ),
-        );
-        return {
-          replaced,
-          taken,
-          raced,
-          listed: yield* identifiers.listByUser("user-1"),
-          grace: yield* identifiers.getByValue("email", "grace@example.com"),
-        };
-      }),
-    );
-    expect(result.replaced.value).toBe("ada-new@example.com");
-    expect(result.taken._tag).toBe("IdentifierTakenError");
-    expect(result.raced._tag).toBe("AuthError");
-    expect(result.listed.map((identifier) => [identifier.value, identifier.verified])).toEqual([
-      ["ada-new@example.com", true],
-    ]);
-    expect(Option.getOrUndefined(result.grace)?.userId).toBe("user-2");
-  });
+        ),
+      );
+      expect(result.replaced.value).toBe("ada-new@example.com");
+      expect(result.taken._tag).toBe("IdentifierTakenError");
+      expect(result.raced._tag).toBe("AuthError");
+      expect(result.listed.map((identifier) => [identifier.value, identifier.verified])).toEqual([
+        ["ada-new@example.com", true],
+      ]);
+      expect(Option.getOrUndefined(result.grace)?.userId).toBe("user-2");
+    }),
+  );
 
   /**
    * The release is a compare-and-swap: two replaces of the same address run
    * concurrently, their batches interleaving on the binding, and only one
    * releases it. The other deletes its own claim again.
    */
-  it("lets one of two concurrent replaces of the same address succeed", async () => {
-    const result = await run(
-      Effect.gen(function* () {
-        const identifiers = yield* Auth.Identifier.IdentifierStore;
-        const ada = yield* identifiers.create(
-          Auth.Identifier.makeIdentifier({
-            userId: "user-1",
-            type: "email",
-            value: "ada@example.com",
-            now: DateTime.nowUnsafe(),
-          }),
-        );
-        const outcomes = yield* Effect.forEach(
-          ["ada-a@example.com", "ada-b@example.com"],
-          (value) =>
-            identifiers.replace(
-              ada,
+  it.effect("lets one of two concurrent replaces of the same address succeed", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.promise(() =>
+        run(
+          Effect.gen(function* () {
+            const identifiers = yield* Auth.Identifier.IdentifierStore;
+            const ada = yield* identifiers.create(
               Auth.Identifier.makeIdentifier({
                 userId: "user-1",
                 type: "email",
-                value,
-                verified: true,
-                now: DateTime.nowUnsafe(),
+                value: "ada@example.com",
+                now: yield* DateTime.now,
               }),
-            ),
-          { concurrency: "unbounded" },
-        );
-        return { outcomes, listed: yield* identifiers.listByUser("user-1") };
-      }),
-    );
-    const won = result.outcomes.filter((outcome) => Option.isSome(outcome));
-    const [winner] = won;
-    assert(won.length === 1 && Option.isSome(winner), "exactly one replace wins");
-    expect(result.listed.map((identifier) => identifier.value)).toEqual([
-      Option.getOrUndefined(winner)?.value,
-    ]);
-  });
+            );
+            const outcomes = yield* Effect.forEach(
+              ["ada-a@example.com", "ada-b@example.com"],
+              (value) =>
+                identifiers.replace(
+                  ada,
+                  Auth.Identifier.makeIdentifier({
+                    userId: "user-1",
+                    type: "email",
+                    value,
+                    verified: true,
+                    now: DateTime.nowUnsafe(),
+                  }),
+                ),
+              { concurrency: "unbounded" },
+            );
+            return { outcomes, listed: yield* identifiers.listByUser("user-1") };
+          }),
+        ),
+      );
+      const won = result.outcomes.filter((outcome) => Option.isSome(outcome));
+      const [winner] = won;
+      assert(won.length === 1 && Option.isSome(winner), "exactly one replace wins");
+      expect(result.listed.map((identifier) => identifier.value)).toEqual([
+        Option.getOrUndefined(winner)?.value,
+      ]);
+    }),
+  );
 
-  it("keeps epoch-millisecond timestamps intact through BIGINT columns", async () => {
-    // ~2065: overflows a 32-bit INTEGER, so this is the column-type check.
-    const farFuture = 3_000_000_000_000;
-    const loaded = await run(
-      Effect.gen(function* () {
-        const sessions = yield* Auth.SessionStore.SessionStore;
-        yield* sessions.create({
-          id: "sess-bigint",
-          userId: "user-1",
-          expiresAt: DateTime.makeUnsafe(farFuture),
-          createdAt: DateTime.makeUnsafe(farFuture - 1000),
-          lastActivityAt: DateTime.makeUnsafe(farFuture - 500),
-          attributes: {},
-        });
-        return yield* sessions.get("sess-bigint");
-      }),
-    );
-    expect(Option.map(loaded, (session) => DateTime.toEpochMillis(session.expiresAt))).toEqual(
-      Option.some(farFuture),
-    );
-  });
+  it.effect("keeps epoch-millisecond timestamps intact through BIGINT columns", () =>
+    Effect.gen(function* () {
+      // ~2065: overflows a 32-bit INTEGER, so this is the column-type check.
+      const farFuture = 3_000_000_000_000;
+      const loaded = yield* Effect.promise(() =>
+        run(
+          Effect.gen(function* () {
+            const sessions = yield* Auth.SessionStore.SessionStore;
+            yield* sessions.create({
+              id: "sess-bigint",
+              userId: "user-1",
+              expiresAt: DateTime.makeUnsafe(farFuture),
+              createdAt: DateTime.makeUnsafe(farFuture - 1000),
+              lastActivityAt: DateTime.makeUnsafe(farFuture - 500),
+              attributes: {},
+            });
+            return yield* sessions.get("sess-bigint");
+          }),
+        ),
+      );
+      expect(Option.map(loaded, (session) => DateTime.toEpochMillis(session.expiresAt))).toEqual(
+        Option.some(farFuture),
+      );
+    }),
+  );
 });
 
 // The core's published conformance suites (`@thomasfosterau/effect-auth/testing`),
@@ -409,86 +449,107 @@ describe("D1Client transactions", () => {
     return rows.map((row) => row.id);
   });
 
-  it("rolls back every write of a transaction whose batch fails", async () => {
-    const database = makeTestD1();
-    const result = await withSql(
-      database,
-      Effect.gen(function* () {
-        yield* setUp();
-        const sql = yield* SqlClient.SqlClient;
-        const failure = yield* Effect.flip(
-          sql.withTransaction(
-            Effect.gen(function* () {
-              yield* sql`DELETE FROM t WHERE id = 'a'`;
-              yield* sql`INSERT INTO t (id, n) VALUES ('b', 2)`;
-              // NOT NULL violation: the whole batch, the DELETE included, fails.
-              yield* sql`INSERT INTO t (id, n) VALUES ('c', NULL)`;
-            }),
-          ),
-        );
-        return { failure, ids: yield* ids() };
-      }),
-    );
-    expect(result.failure._tag).toBe("SqlError");
-    expect(result.ids).toEqual(["a"]);
-  });
-
-  it("lets a read inside a transaction see the writes buffered before it", async () => {
-    const database = makeTestD1();
-    const result = await withSql(
-      database,
-      Effect.gen(function* () {
-        yield* setUp();
-        const sql = yield* SqlClient.SqlClient;
-        const inside = yield* sql.withTransaction(
+  it.effect("rolls back every write of a transaction whose batch fails", () =>
+    Effect.gen(function* () {
+      const database = makeTestD1();
+      const result = yield* Effect.promise(() =>
+        withSql(
+          database,
           Effect.gen(function* () {
-            yield* sql`INSERT INTO t (id, n) VALUES ('b', 2)`;
-            return yield* sql<{ readonly id: string }>`DELETE FROM t WHERE id = 'a' RETURNING id`;
-          }),
-        );
-        return { inside: inside.map((row) => row.id), ids: yield* ids() };
-      }),
-    );
-    expect(result.inside).toEqual(["a"]);
-    expect(result.ids).toEqual(["b"]);
-  });
-
-  it("discards a rolled-back transaction, and a nested one back to its savepoint", async () => {
-    const database = makeTestD1();
-    const result = await withSql(
-      database,
-      Effect.gen(function* () {
-        yield* setUp();
-        const sql = yield* SqlClient.SqlClient;
-        yield* Effect.flip(
-          sql.withTransaction(
-            Effect.andThen(sql`INSERT INTO t (id, n) VALUES ('x', 9)`, Effect.fail("abort")),
-          ),
-        );
-        const afterRollback = yield* ids();
-        yield* sql.withTransaction(
-          Effect.gen(function* () {
-            yield* sql`INSERT INTO t (id, n) VALUES ('b', 2)`;
-            yield* Effect.flip(
+            yield* setUp();
+            const sql = yield* SqlClient.SqlClient;
+            const failure = yield* Effect.flip(
               sql.withTransaction(
-                Effect.andThen(sql`INSERT INTO t (id, n) VALUES ('c', 3)`, Effect.fail("inner")),
+                Effect.gen(function* () {
+                  yield* sql`DELETE FROM t WHERE id = 'a'`;
+                  yield* sql`INSERT INTO t (id, n) VALUES ('b', 2)`;
+                  // NOT NULL violation: the whole batch, the DELETE included, fails.
+                  yield* sql`INSERT INTO t (id, n) VALUES ('c', NULL)`;
+                }),
               ),
             );
+            return { failure, ids: yield* ids() };
           }),
-        );
-        return { afterRollback, afterNested: yield* ids() };
-      }),
-    );
-    expect(result.afterRollback).toEqual(["a"]);
-    expect(result.afterNested).toEqual(["a", "b"]);
-  });
+        ),
+      );
+      expect(result.failure._tag).toBe("SqlError");
+      expect(result.ids).toEqual(["a"]);
+    }),
+  );
 
-  it("reports a failed statement as a SqlError", async () => {
-    const database = makeTestD1();
-    const failure = await withSql(
-      database,
-      Effect.flip(Effect.flatMap(SqlClient.SqlClient, (sql) => sql`SELECT * FROM missing`)),
-    );
-    expect(failure._tag).toBe("SqlError");
-  });
+  it.effect("lets a read inside a transaction see the writes buffered before it", () =>
+    Effect.gen(function* () {
+      const database = makeTestD1();
+      const result = yield* Effect.promise(() =>
+        withSql(
+          database,
+          Effect.gen(function* () {
+            yield* setUp();
+            const sql = yield* SqlClient.SqlClient;
+            const inside = yield* sql.withTransaction(
+              Effect.gen(function* () {
+                yield* sql`INSERT INTO t (id, n) VALUES ('b', 2)`;
+                return yield* sql<{
+                  readonly id: string;
+                }>`DELETE FROM t WHERE id = 'a' RETURNING id`;
+              }),
+            );
+            return { inside: inside.map((row) => row.id), ids: yield* ids() };
+          }),
+        ),
+      );
+      expect(result.inside).toEqual(["a"]);
+      expect(result.ids).toEqual(["b"]);
+    }),
+  );
+
+  it.effect("discards a rolled-back transaction, and a nested one back to its savepoint", () =>
+    Effect.gen(function* () {
+      const database = makeTestD1();
+      const result = yield* Effect.promise(() =>
+        withSql(
+          database,
+          Effect.gen(function* () {
+            yield* setUp();
+            const sql = yield* SqlClient.SqlClient;
+            yield* Effect.flip(
+              sql.withTransaction(
+                Effect.andThen(sql`INSERT INTO t (id, n) VALUES ('x', 9)`, Effect.fail("abort")),
+              ),
+            );
+            const afterRollback = yield* ids();
+            yield* sql.withTransaction(
+              Effect.gen(function* () {
+                yield* sql`INSERT INTO t (id, n) VALUES ('b', 2)`;
+                yield* Effect.flip(
+                  sql.withTransaction(
+                    Effect.andThen(
+                      sql`INSERT INTO t (id, n) VALUES ('c', 3)`,
+                      Effect.fail("inner"),
+                    ),
+                  ),
+                );
+              }),
+            );
+            return { afterRollback, afterNested: yield* ids() };
+          }),
+        ),
+      );
+      expect(result.afterRollback).toEqual(["a"]);
+      expect(result.afterNested).toEqual(["a", "b"]);
+    }),
+  );
+
+  it.effect("reports a failed statement as a SqlError", () =>
+    Effect.gen(function* () {
+      const database = makeTestD1();
+      const failure = yield* Effect.promise(() =>
+        withSql(
+          database,
+          Effect.flip(Effect.flatMap(SqlClient.SqlClient, (sql) => sql`SELECT * FROM missing`)),
+        ),
+      );
+      expect(failure._tag).toBe("SqlError");
+    }),
+  );
 });

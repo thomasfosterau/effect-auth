@@ -3,7 +3,8 @@
  * `verify` refuses, is replaced on the next successful sign-in; one at least
  * as strong in every parameter is kept.
  */
-import { assert, describe, expect, it } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { hashWasmFixtures } from "./HashWasm.fixtures.ts";
 import * as Argon2 from "./index.ts";
@@ -26,10 +27,12 @@ const needsRehash = (hash: string): boolean => {
 };
 
 describe("needsRehash", () => {
-  it("keeps a hash the hasher has just written", async () => {
-    const { hash } = await Effect.runPromise(hasher.hash("correct horse battery staple"));
-    expect(needsRehash(hash)).toBe(false);
-  });
+  it.effect("keeps a hash the hasher has just written", () =>
+    Effect.gen(function* () {
+      const { hash } = yield* hasher.hash("correct horse battery staple");
+      expect(needsRehash(hash)).toBe(false);
+    }),
+  );
 
   it("keeps a hash at or above the configured costs in every parameter", () => {
     expect(needsRehash(stored(19456, 2, 2))).toBe(false);

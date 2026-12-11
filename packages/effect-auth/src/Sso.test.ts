@@ -6,7 +6,8 @@ import {
   KEY_ENCIPHERMENT_CERTIFICATE,
   WEAK_RSA_CERTIFICATE,
 } from "./testing/IdpCertificates.ts";
-import { assert, describe, it, expect } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import { enrolledGate, testChallenge } from "./testing/SecondFactor.ts";
 import {
   memoryApiKeyStore,
@@ -18,6 +19,7 @@ import type * as OAuth from "./oauth/OAuth.ts";
 import { ApiKeyStore } from "./ApiKey.ts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as MutableHashMap from "effect/MutableHashMap";
@@ -434,26 +436,28 @@ const jitFixture = (
 };
 
 describe("SsoService", () => {
-  it("registers a provider and routes sign-in by email domain", async () => {
-    const { layer } = makeStores();
-    const sso = await runPromiseHttp(Sso.make().pipe(Effect.provide(layer)));
+  it.effect("registers a provider and routes sign-in by email domain", () =>
+    Effect.gen(function* () {
+      const { layer } = makeStores();
+      const sso = yield* Effect.promise(() =>
+        runPromiseHttp(Sso.make().pipe(Effect.provide(layer))),
+      );
 
-    const result = await Effect.runPromise(
-      Effect.gen(function* () {
+      const result = yield* Effect.gen(function* () {
         const provider = yield* sso.registerProvider("admin", ACME);
         const resolved = yield* sso.resolveProviderForEmail("worker@ACME.test");
         const start = yield* sso.signIn({ email: "worker@acme.test" });
         return { provider, resolved, start };
-      }).pipe(Effect.provide(layer)),
-    );
+      }).pipe(Effect.provide(layer));
 
-    expect(result.provider.domain).toBe("acme.test");
-    expect(Option.getOrUndefined(result.resolved)?.id).toBe(result.provider.id);
-    const url = new URL(result.start.url);
-    expect(url.origin + url.pathname).toBe("https://idp.acme.test/authorize");
-    expect(url.searchParams.get("client_id")).toBe("client-1");
-    expect(url.searchParams.get("state")).toBe(result.start.state);
-  });
+      expect(result.provider.domain).toBe("acme.test");
+      expect(Option.getOrUndefined(result.resolved)?.id).toBe(result.provider.id);
+      const url = new URL(result.start.url);
+      expect(url.origin + url.pathname).toBe("https://idp.acme.test/authorize");
+      expect(url.searchParams.get("client_id")).toBe("client-1");
+      expect(url.searchParams.get("state")).toBe(result.start.state);
+    }),
+  );
 
   it("provisions a user + org membership on first login and reuses on the second", async () => {
     const { layer, users, identifiers, createdWith, members } = makeStores();
@@ -511,129 +515,138 @@ describe("SsoService", () => {
     expect(members.length).toBe(1);
   });
 
-  it("clears a squatter's password, sessions and credentials when the IdP proves the address", async () => {
-    const fx = jitFixture();
-    // A squatter signed up with the address and a password they know; it was
-    // never verified.
-    const now = DateTime.nowUnsafe();
-    MutableHashMap.set(fx.users, "user-squat", {
-      id: "user-squat",
-      createdAt: now,
-      updatedAt: now,
-      attributes: {},
-    });
-    await Effect.runPromise(
-      fx.identifiers.create(
-        makeIdentifier({
+  it.effect(
+    "clears a squatter's password, sessions and credentials when the IdP proves the address",
+    () =>
+      Effect.gen(function* () {
+        const fx = jitFixture();
+        // A squatter signed up with the address and a password they know; it was
+        // never verified.
+        const now = yield* DateTime.now;
+        MutableHashMap.set(fx.users, "user-squat", {
+          id: "user-squat",
+          createdAt: now,
+          updatedAt: now,
+          attributes: {},
+        });
+        yield* fx.identifiers.create(
+          makeIdentifier({
+            userId: "user-squat",
+            type: "email",
+            value: "worker@acme.test",
+            now: yield* DateTime.now,
+          }),
+        );
+        MutableHashMap.set(fx.passwordHashes, "user-squat", "squatter-hash");
+
+        // The squatter also minted an API key, which the first proof removes.
+        const apiKeys = memoryApiKeyStore();
+        yield* apiKeys.create({
+          id: "squatter-key",
+          start: "abcdef",
+          keyHash: "squatter-key-hash",
           userId: "user-squat",
-          type: "email",
-          value: "worker@acme.test",
-          now: DateTime.nowUnsafe(),
-        }),
-      ),
-    );
-    MutableHashMap.set(fx.passwordHashes, "user-squat", "squatter-hash");
+          enabled: true,
+          metadata: {},
+          createdAt: DateTime.makeUnsafe(0),
+          updatedAt: DateTime.makeUnsafe(0),
+        });
 
-    // The squatter also minted an API key, which the first proof removes.
-    const apiKeys = memoryApiKeyStore();
-    await Effect.runPromise(
-      apiKeys.create({
-        id: "squatter-key",
-        start: "abcdef",
-        keyHash: "squatter-key-hash",
-        userId: "user-squat",
-        enabled: true,
-        metadata: {},
-        createdAt: DateTime.makeUnsafe(0),
-        updatedAt: DateTime.makeUnsafe(0),
+        const result = yield* Effect.promise(() => fx.signIn(Layer.succeed(ApiKeyStore, apiKeys)));
+
+        expect(result.isNewUser).toBe(false);
+        expect(result.user.id).toBe("user-squat");
+        expect(MutableHashMap.has(fx.passwordHashes, "user-squat")).toBe(false);
+        expect(fx.sessionsCleared).toEqual(["user-squat"]);
+        const identifier = yield* fx.identifiers.getByValue("email", "worker@acme.test");
+        expect(yield* apiKeys.listByUserId("user-squat")).toEqual([]);
+        expect(Option.getOrUndefined(identifier)?.verified).toBe(true);
       }),
-    );
+  );
 
-    const result = await fx.signIn(Layer.succeed(ApiKeyStore, apiKeys));
+  it.effect("provisions JIT membership from a verified domain when the organization opts in", () =>
+    Effect.gen(function* () {
+      const fx = jitFixture();
+      fx.seedOrganization("org-jit", { jitProvisioning: true, defaultRole: "admin" });
+      fx.seedDomain("org-jit", "acme.test");
 
-    expect(result.isNewUser).toBe(false);
-    expect(result.user.id).toBe("user-squat");
-    expect(MutableHashMap.has(fx.passwordHashes, "user-squat")).toBe(false);
-    expect(fx.sessionsCleared).toEqual(["user-squat"]);
-    const identifier = await Effect.runPromise(
-      fx.identifiers.getByValue("email", "worker@acme.test"),
-    );
-    expect(await Effect.runPromise(apiKeys.listByUserId("user-squat"))).toEqual([]);
-    expect(Option.getOrUndefined(identifier)?.verified).toBe(true);
-  });
+      const result = yield* Effect.promise(() => fx.signIn());
 
-  it("provisions JIT membership from a verified domain when the organization opts in", async () => {
-    const fx = jitFixture();
-    fx.seedOrganization("org-jit", { jitProvisioning: true, defaultRole: "admin" });
-    fx.seedDomain("org-jit", "acme.test");
+      expect(result.isNewUser).toBe(true);
+      expect(fx.members).toEqual([
+        {
+          ...fx.members[0],
+          organizationId: "org-jit",
+          userId: result.user.id,
+          role: "admin",
+          status: "active",
+        },
+      ]);
+    }),
+  );
 
-    const result = await fx.signIn();
+  it.effect("leaves JIT alone by default, and for an unverified domain claim", () =>
+    Effect.gen(function* () {
+      const optedOut = jitFixture();
+      optedOut.seedOrganization("org-jit", {});
+      optedOut.seedDomain("org-jit", "acme.test");
+      yield* Effect.promise(() => optedOut.signIn());
+      expect(optedOut.members).toEqual([]);
 
-    expect(result.isNewUser).toBe(true);
-    expect(fx.members).toEqual([
-      {
-        ...fx.members[0],
-        organizationId: "org-jit",
-        userId: result.user.id,
-        role: "admin",
-        status: "active",
-      },
-    ]);
-  });
+      const unverified = jitFixture();
+      unverified.seedOrganization("org-jit", { jitProvisioning: true });
+      unverified.seedDomain("org-jit", "acme.test", "pending");
+      yield* Effect.promise(() => unverified.signIn());
+      expect(unverified.members).toEqual([]);
+    }),
+  );
 
-  it("leaves JIT alone by default, and for an unverified domain claim", async () => {
-    const optedOut = jitFixture();
-    optedOut.seedOrganization("org-jit", {});
-    optedOut.seedDomain("org-jit", "acme.test");
-    await optedOut.signIn();
-    expect(optedOut.members).toEqual([]);
+  it.effect("still signs the user in when JIT provisioning fails", () =>
+    Effect.gen(function* () {
+      const fx = jitFixture({
+        domainStore: {
+          ...memoryOrganizationDomainStore(),
+          getVerifiedByDomain: () =>
+            Effect.fail(new AuthError({ message: "domain store is down" })),
+        },
+      });
+      fx.seedOrganization("org-jit", { jitProvisioning: true });
 
-    const unverified = jitFixture();
-    unverified.seedOrganization("org-jit", { jitProvisioning: true });
-    unverified.seedDomain("org-jit", "acme.test", "pending");
-    await unverified.signIn();
-    expect(unverified.members).toEqual([]);
-  });
+      const result = yield* Effect.promise(() => fx.signIn());
 
-  it("still signs the user in when JIT provisioning fails", async () => {
-    const fx = jitFixture({
-      domainStore: {
-        ...memoryOrganizationDomainStore(),
-        getVerifiedByDomain: () => Effect.fail(new AuthError({ message: "domain store is down" })),
-      },
-    });
-    fx.seedOrganization("org-jit", { jitProvisioning: true });
+      expect(result.user.id).toBeTypeOf("string");
+      expect(result.session?.userId).toBe(result.user.id);
+      expect(fx.members).toEqual([]);
+    }),
+  );
 
-    const result = await fx.signIn();
+  it.effect("answers a second-factor challenge, and no session, when the gate requires one", () =>
+    Effect.gen(function* () {
+      const challenged: Array<string> = [];
+      const fx = jitFixture();
 
-    expect(result.user.id).toBeTypeOf("string");
-    expect(result.session?.userId).toBe(result.user.id);
-    expect(fx.members).toEqual([]);
-  });
+      const gated = yield* Effect.promise(() => fx.signIn(enrolledGate(challenged)));
 
-  it("answers a second-factor challenge, and no session, when the gate requires one", async () => {
-    const challenged: Array<string> = [];
-    const fx = jitFixture();
+      expect(gated.secondFactor).toEqual(testChallenge);
+      expect(gated.session).toBeUndefined();
+      expect(challenged).toEqual([gated.user.id]);
+    }),
+  );
 
-    const gated = await fx.signIn(enrolledGate(challenged));
+  it.effect("issues a session past the gate when SSO is exempt from it", () =>
+    Effect.gen(function* () {
+      const challenged: Array<string> = [];
+      const fx = jitFixture();
 
-    expect(gated.secondFactor).toEqual(testChallenge);
-    expect(gated.session).toBeUndefined();
-    expect(challenged).toEqual([gated.user.id]);
-  });
+      const exempt = yield* Effect.promise(() =>
+        fx.signIn(Layer.merge(enrolledGate(challenged), exemptFromSecondFactor("sso"))),
+      );
 
-  it("issues a session past the gate when SSO is exempt from it", async () => {
-    const challenged: Array<string> = [];
-    const fx = jitFixture();
-
-    const exempt = await fx.signIn(
-      Layer.merge(enrolledGate(challenged), exemptFromSecondFactor("sso")),
-    );
-
-    expect(exempt.secondFactor).toBeUndefined();
-    expect(exempt.session?.userId).toBe(exempt.user.id);
-    expect(challenged).toEqual([]);
-  });
+      expect(exempt.secondFactor).toBeUndefined();
+      expect(exempt.session?.userId).toBe(exempt.user.id);
+      expect(challenged).toEqual([]);
+    }),
+  );
 
   it("populates endpoints from OIDC discovery", async () => {
     const { layer, providers } = makeStores();
@@ -670,109 +683,125 @@ describe("SsoService", () => {
     expect(MutableHashMap.size(providers)).toBe(1);
   });
 
-  it("refuses to register a connection whose endpoints name a private or plain-http host", async () => {
-    const { layer, providers } = makeStores();
-    const sso = await runPromiseHttp(Sso.make().pipe(Effect.provide(layer)));
-    const register = (overrides: {
-      readonly tokenEndpoint?: string;
-      readonly jwksEndpoint?: string;
-    }) =>
-      Effect.runPromise(
-        sso.registerProvider("admin", { ...ACME, ...overrides }).pipe(
-          Effect.flip,
-          Effect.map((e) => e.message),
-          Effect.provide(layer),
-        ),
+  it.effect(
+    "refuses to register a connection whose endpoints name a private or plain-http host",
+    () =>
+      Effect.gen(function* () {
+        const { layer, providers } = makeStores();
+        const sso = yield* Effect.promise(() =>
+          runPromiseHttp(Sso.make().pipe(Effect.provide(layer))),
+        );
+        const register = (overrides: {
+          readonly tokenEndpoint?: string;
+          readonly jwksEndpoint?: string;
+        }) =>
+          sso.registerProvider("admin", { ...ACME, ...overrides }).pipe(
+            Effect.flip,
+            Effect.map((e) => e.message),
+            Effect.provide(layer),
+          );
+
+        const refused = yield* Effect.promise(() =>
+          Promise.all(
+            [
+              "http://idp.acme.test/token",
+              "https://127.0.0.1/token",
+              "https://169.254.169.254/latest/meta-data",
+              "https://[::1]/token",
+              "https://10.0.0.5/token",
+              "https://localhost/token",
+              "https://idp.internal/token",
+              "https://intranet/token",
+              "https://user:pw@idp.acme.test/token",
+            ].map((tokenEndpoint) => Effect.runPromise(register({ tokenEndpoint }))),
+          ),
+        );
+        expect(refused).toHaveLength(9);
+        expect(refused.filter((message) => !message.startsWith("IdP URL"))).toEqual([]);
+        expect(yield* register({ jwksEndpoint: "https://192.168.1.1/jwks" })).toMatch(/^IdP URL/);
+        expect(MutableHashMap.size(providers)).toBe(0);
+      }),
+  );
+
+  it.effect("checks discovery and the URLs it names before fetching them", () =>
+    Effect.gen(function* () {
+      const { layer, providers } = makeStores();
+      const sso = yield* Effect.promise(() =>
+        runPromiseHttp(Sso.make().pipe(Effect.provide(layer))),
       );
+      const requested: Array<string> = [];
+      const original = globalThis.fetch;
+      globalThis.fetch = (input) => {
+        requested.push(P.isString(input) ? input : input instanceof URL ? input.href : input.url);
+        return Promise.resolve(
+          Response.json({
+            issuer: "https://idp.acme.test",
+            authorization_endpoint: "https://idp.acme.test/auth",
+            token_endpoint: "https://10.1.2.3/token",
+          }),
+        );
+      };
+      const attempts = (async () => {
+        const privateIssuer = await Effect.runPromiseExit(
+          sso
+            .registerProvider("admin", { ...ACME, issuer: "https://10.0.0.1", discover: true })
+            .pipe(Effect.provide(layer)),
+        );
+        expect(Exit.isFailure(privateIssuer)).toBe(true);
+        expect(requested).toEqual([]);
 
-    const refused = await Promise.all(
-      [
-        "http://idp.acme.test/token",
-        "https://127.0.0.1/token",
-        "https://169.254.169.254/latest/meta-data",
-        "https://[::1]/token",
-        "https://10.0.0.5/token",
-        "https://localhost/token",
-        "https://idp.internal/token",
-        "https://intranet/token",
-        "https://user:pw@idp.acme.test/token",
-      ].map((tokenEndpoint) => register({ tokenEndpoint })),
-    );
-    expect(refused).toHaveLength(9);
-    expect(refused.filter((message) => !message.startsWith("IdP URL"))).toEqual([]);
-    expect(await register({ jwksEndpoint: "https://192.168.1.1/jwks" })).toMatch(/^IdP URL/);
-    expect(MutableHashMap.size(providers)).toBe(0);
-  });
-
-  it("checks discovery and the URLs it names before fetching them", async () => {
-    const { layer, providers } = makeStores();
-    const sso = await runPromiseHttp(Sso.make().pipe(Effect.provide(layer)));
-    const requested: Array<string> = [];
-    const original = globalThis.fetch;
-    globalThis.fetch = (input) => {
-      requested.push(P.isString(input) ? input : input instanceof URL ? input.href : input.url);
-      return Promise.resolve(
-        Response.json({
-          issuer: "https://idp.acme.test",
-          authorization_endpoint: "https://idp.acme.test/auth",
-          token_endpoint: "https://10.1.2.3/token",
+        const privateToken = await Effect.runPromiseExit(
+          sso
+            .registerProvider("admin", {
+              issuer: ACME.issuer,
+              domain: ACME.domain,
+              clientId: ACME.clientId,
+              clientSecret: ACME.clientSecret,
+              redirectUri: ACME.redirectUri,
+              discover: true,
+            })
+            .pipe(Effect.provide(layer)),
+        );
+        expect(Exit.isFailure(privateToken)).toBe(true);
+        expect(MutableHashMap.size(providers)).toBe(0);
+      })();
+      yield* Effect.promise(() =>
+        attempts.finally(() => {
+          globalThis.fetch = original;
         }),
       );
-    };
-    const attempts = (async () => {
-      const privateIssuer = await Effect.runPromiseExit(
-        sso
-          .registerProvider("admin", { ...ACME, issuer: "https://10.0.0.1", discover: true })
-          .pipe(Effect.provide(layer)),
-      );
-      expect(Exit.isFailure(privateIssuer)).toBe(true);
-      expect(requested).toEqual([]);
+    }),
+  );
 
-      const privateToken = await Effect.runPromiseExit(
-        sso
-          .registerProvider("admin", {
-            issuer: ACME.issuer,
-            domain: ACME.domain,
-            clientId: ACME.clientId,
-            clientSecret: ACME.clientSecret,
-            redirectUri: ACME.redirectUri,
-            discover: true,
-          })
-          .pipe(Effect.provide(layer)),
+  it.effect("accepts a private IdP with allowPrivateIdpUrls", () =>
+    Effect.gen(function* () {
+      const { layer, providers } = makeStores();
+      const sso = yield* Effect.promise(() =>
+        runPromiseHttp(Sso.make({ allowPrivateIdpUrls: true }).pipe(Effect.provide(layer))),
       );
-      expect(Exit.isFailure(privateToken)).toBe(true);
-      expect(MutableHashMap.size(providers)).toBe(0);
-    })();
-    await attempts.finally(() => {
-      globalThis.fetch = original;
-    });
-  });
-
-  it("accepts a private IdP with allowPrivateIdpUrls", async () => {
-    const { layer, providers } = makeStores();
-    const sso = await runPromiseHttp(
-      Sso.make({ allowPrivateIdpUrls: true }).pipe(Effect.provide(layer)),
-    );
-    await Effect.runPromise(
-      sso
+      yield* sso
         .registerProvider("admin", {
           ...ACME,
           tokenEndpoint: "http://10.0.0.5:8080/token",
           userInfoEndpoint: "http://localhost:8080/userinfo",
         })
-        .pipe(Effect.provide(layer)),
-    );
-    expect(MutableHashMap.size(providers)).toBe(1);
-  });
+        .pipe(Effect.provide(layer));
+      expect(MutableHashMap.size(providers)).toBe(1);
+    }),
+  );
 
-  it("fails sign-in for an unknown domain", async () => {
-    const { layer } = makeStores();
-    const sso = await runPromiseHttp(Sso.make().pipe(Effect.provide(layer)));
-    const err = await Effect.runPromise(
-      Effect.flip(sso.signIn({ email: "nobody@unknown.test" })).pipe(Effect.provide(layer)),
-    );
-    expect(err).toBeInstanceOf(SsoError);
-  });
+  it.effect("fails sign-in for an unknown domain", () =>
+    Effect.gen(function* () {
+      const { layer } = makeStores();
+      const sso = yield* Effect.promise(() =>
+        runPromiseHttp(Sso.make().pipe(Effect.provide(layer))),
+      );
+      const err = yield* Effect.flip(sso.signIn({ email: "nobody@unknown.test" })).pipe(
+        Effect.provide(layer),
+      );
+      expect(err).toBeInstanceOf(SsoError);
+    }),
+  );
 
   it("rejects a callback whose profile email is unverified", async () => {
     const { layer } = makeStores();
@@ -898,85 +927,89 @@ const makeSamlFixture = () => {
 };
 
 describe("SsoService — SAML", () => {
-  it("starts a SAML sign-in and records the request id one-time", async () => {
-    const fx = makeSamlFixture();
-    const sso = await runPromiseHttp(Sso.make().pipe(Effect.provide(fx.layer)));
+  it.effect("starts a SAML sign-in and records the request id one-time", () =>
+    Effect.gen(function* () {
+      const fx = makeSamlFixture();
+      const sso = yield* Effect.promise(() =>
+        runPromiseHttp(Sso.make().pipe(Effect.provide(fx.layer))),
+      );
 
-    const { provider, start } = await Effect.runPromise(
-      Effect.gen(function* () {
+      const { provider, start } = yield* Effect.gen(function* () {
         const registered = yield* sso.registerSamlProvider("admin", ACME_SAML);
         const started = yield* sso.signIn({ email: "worker@ACME.test" });
         return { provider: registered, start: started };
-      }).pipe(Effect.provide(fx.layer)),
-    );
-
-    expect(provider.protocol).toBe("saml");
-    expect(provider.idpCertificates).toEqual(ACME_SAML.idpCertificates);
-
-    const url = new URL(start.url);
-    expect(url.origin + url.pathname).toBe("https://idp.acme.test/sso");
-    expect(url.searchParams.get("RelayState")).toBe(start.state);
-
-    // The request id was minted by core and handed to the verifier, then
-    // banked so the response can be matched against it exactly once.
-    const requestId = fx.requests[0]?.requestId ?? "";
-    expect(requestId).toMatch(/^_[0-9a-f]{32}$/);
-    const key = samlReplayKey("authn-request", provider.id, requestId);
-    const banked = await Effect.runPromise(fx.replay.consume(key));
-    expect(Option.getOrUndefined(banked)?.kind).toBe("authn-request");
-    expect(Option.getOrUndefined(banked)?.relayState).toBe(start.state);
-    expect(Option.isNone(await Effect.runPromise(fx.replay.consume(key)))).toBe(true);
-  });
-
-  it("provisions through the same tail as OIDC, then reuses the user", async () => {
-    const fx = makeSamlFixture();
-    const sso = await runPromiseHttp(Sso.make().pipe(Effect.provide(fx.layer)));
-
-    const signIn = (assertionId: string) =>
-      Effect.gen(function* () {
-        const start = yield* sso.signIn({ email: "worker@acme.test" });
-        const requestId = fx.requests[fx.requests.length - 1]?.requestId ?? "";
-        return yield* sso.handleSamlCallback(
-          providerId,
-          samlResponse({ id: assertionId, inResponseTo: requestId }),
-          start.state,
-        );
       }).pipe(Effect.provide(fx.layer));
 
-    const providerId = (
-      await Effect.runPromise(
-        sso.registerSamlProvider("admin", ACME_SAML).pipe(Effect.provide(fx.layer)),
-      )
-    ).id;
+      expect(provider.protocol).toBe("saml");
+      expect(provider.idpCertificates).toEqual(ACME_SAML.idpCertificates);
 
-    const first = await Effect.runPromise(signIn("_a1"));
-    expect(first.isNewUser).toBe(true);
-    expect(first.provider.protocol).toBe("saml");
-    expect(first.session?.userId).toBe(first.user.id);
-    const identifier = await Effect.runPromise(
-      fx.identifiers.getByValue("email", "worker@acme.test"),
-    );
-    expect(Option.getOrUndefined(identifier)?.userId).toBe(first.user.id);
-    // The IdP attested the address inside a signed assertion, exactly as an
-    // OIDC `email_verified` claim would.
-    expect(Option.getOrUndefined(identifier)?.verified).toBe(true);
-    expect(fx.members).toEqual([
-      { ...fx.members[0], organizationId: "org-1", userId: first.user.id, role: "member" },
-    ]);
+      const url = new URL(start.url);
+      expect(url.origin + url.pathname).toBe("https://idp.acme.test/sso");
+      expect(url.searchParams.get("RelayState")).toBe(start.state);
 
-    const second = await Effect.runPromise(signIn("_a2"));
-    expect(second.isNewUser).toBe(false);
-    expect(second.user.id).toBe(first.user.id);
-    expect(MutableHashMap.size(fx.users)).toBe(1);
-    expect(fx.members.length).toBe(1);
-  });
+      // The request id was minted by core and handed to the verifier, then
+      // banked so the response can be matched against it exactly once.
+      const requestId = fx.requests[0]?.requestId ?? "";
+      expect(requestId).toMatch(/^_[0-9a-f]{32}$/);
+      const key = samlReplayKey("authn-request", provider.id, requestId);
+      const banked = yield* fx.replay.consume(key);
+      expect(Option.getOrUndefined(banked)?.kind).toBe("authn-request");
+      expect(Option.getOrUndefined(banked)?.relayState).toBe(start.state);
+      expect(Option.isNone(yield* fx.replay.consume(key))).toBe(true);
+    }),
+  );
 
-  it("refuses to spend the same assertion twice", async () => {
-    const fx = makeSamlFixture();
-    const sso = await runPromiseHttp(Sso.make().pipe(Effect.provide(fx.layer)));
+  it.effect("provisions through the same tail as OIDC, then reuses the user", () =>
+    Effect.gen(function* () {
+      const fx = makeSamlFixture();
+      const sso = yield* Effect.promise(() =>
+        runPromiseHttp(Sso.make().pipe(Effect.provide(fx.layer))),
+      );
 
-    const outcome = await Effect.runPromise(
-      Effect.gen(function* () {
+      const signIn = (assertionId: string) =>
+        Effect.gen(function* () {
+          const start = yield* sso.signIn({ email: "worker@acme.test" });
+          const requestId = fx.requests[fx.requests.length - 1]?.requestId ?? "";
+          return yield* sso.handleSamlCallback(
+            providerId,
+            samlResponse({ id: assertionId, inResponseTo: requestId }),
+            start.state,
+          );
+        }).pipe(Effect.provide(fx.layer));
+
+      const providerId = (yield* sso
+        .registerSamlProvider("admin", ACME_SAML)
+        .pipe(Effect.provide(fx.layer))).id;
+
+      const first = yield* signIn("_a1");
+      expect(first.isNewUser).toBe(true);
+      expect(first.provider.protocol).toBe("saml");
+      expect(first.session?.userId).toBe(first.user.id);
+      const identifier = yield* fx.identifiers.getByValue("email", "worker@acme.test");
+      expect(Option.getOrUndefined(identifier)?.userId).toBe(first.user.id);
+      // The IdP attested the address inside a signed assertion, exactly as an
+      // OIDC `email_verified` claim would.
+      expect(Option.getOrUndefined(identifier)?.verified).toBe(true);
+      expect(fx.members).toEqual([
+        { ...fx.members[0], organizationId: "org-1", userId: first.user.id, role: "member" },
+      ]);
+
+      const second = yield* signIn("_a2");
+      expect(second.isNewUser).toBe(false);
+      expect(second.user.id).toBe(first.user.id);
+      expect(MutableHashMap.size(fx.users)).toBe(1);
+      expect(fx.members.length).toBe(1);
+    }),
+  );
+
+  it.effect("refuses to spend the same assertion twice", () =>
+    Effect.gen(function* () {
+      const fx = makeSamlFixture();
+      const sso = yield* Effect.promise(() =>
+        runPromiseHttp(Sso.make().pipe(Effect.provide(fx.layer))),
+      );
+
+      const outcome = yield* Effect.gen(function* () {
         const provider = yield* sso.registerSamlProvider("admin", ACME_SAML);
         const first = yield* sso.signIn({ email: "worker@acme.test" });
         const firstId = fx.requests[0]?.requestId ?? "";
@@ -990,26 +1023,26 @@ describe("SsoService — SAML", () => {
         const replayed = samlResponse({ id: "_replayed", inResponseTo: secondId });
         const err = yield* Effect.flip(sso.handleSamlCallback(provider.id, replayed, second.state));
         return { ok, err };
-      }).pipe(Effect.provide(fx.layer)),
-    );
+      }).pipe(Effect.provide(fx.layer));
 
-    expect(outcome.ok.isNewUser).toBe(true);
-    assert.instanceOf(outcome.err, SsoError);
-    expect(outcome.err.message).toMatch(/already been used/);
-  });
+      expect(outcome.ok.isNewUser).toBe(true);
+      assert.instanceOf(outcome.err, SsoError);
+      expect(outcome.err.message).toMatch(/already been used/);
+    }),
+  );
 
-  it("remembers a spent assertion for as long as the clock skew still admits it", async () => {
-    const fx = makeSamlFixture();
-    const skew = 3 * 60 * 1000;
-    const sso = await runPromiseHttp(
-      Sso.make({ samlClockSkew: skew }).pipe(Effect.provide(fx.layer)),
-    );
+  it.effect("remembers a spent assertion for as long as the clock skew still admits it", () =>
+    Effect.gen(function* () {
+      const fx = makeSamlFixture();
+      const skew = 3 * 60 * 1000;
+      const sso = yield* Effect.promise(() =>
+        runPromiseHttp(Sso.make({ samlClockSkew: skew }).pipe(Effect.provide(fx.layer))),
+      );
 
-    // `NotOnOrAfter` has just passed, but within the skew the verifier still
-    // accepts the assertion, so its record must outlive it by the skew too.
-    const notOnOrAfter = DateTime.toEpochMillis(DateTime.nowUnsafe()) - 1000;
-    const outcome = await Effect.runPromise(
-      Effect.gen(function* () {
+      // `NotOnOrAfter` has just passed, but within the skew the verifier still
+      // accepts the assertion, so its record must outlive it by the skew too.
+      const notOnOrAfter = DateTime.toEpochMillis(yield* DateTime.now) - 1000;
+      const outcome = yield* Effect.gen(function* () {
         const provider = yield* sso.registerSamlProvider("admin", ACME_SAML);
         const answer = (index: number) =>
           Effect.gen(function* () {
@@ -1025,26 +1058,26 @@ describe("SsoService — SAML", () => {
         // The captured response, replayed against a fresh request inside the skew.
         const replayed = yield* Effect.flip(answer(1));
         return { first, replayed };
-      }).pipe(Effect.provide(fx.layer)),
-    );
+      }).pipe(Effect.provide(fx.layer));
 
-    expect(outcome.first.isNewUser).toBe(true);
-    assert.instanceOf(outcome.replayed, SsoError);
-    expect(outcome.replayed.message).toMatch(/already been used/);
-    const record = Option.getOrUndefined(
-      MutableHashMap.get(fx.replayRecords, samlReplayKey("assertion", SAML_IDP, "_skewed")),
-    );
-    expect(record?.expiresAt).toEqual(DateTime.makeUnsafe(notOnOrAfter + skew));
-  });
+      expect(outcome.first.isNewUser).toBe(true);
+      assert.instanceOf(outcome.replayed, SsoError);
+      expect(outcome.replayed.message).toMatch(/already been used/);
+      const record = Option.getOrUndefined(
+        MutableHashMap.get(fx.replayRecords, samlReplayKey("assertion", SAML_IDP, "_skewed")),
+      );
+      expect(record?.expiresAt).toEqual(DateTime.makeUnsafe(notOnOrAfter + skew));
+    }),
+  );
 
-  it("never lets a response name a spent assertion's id as its request", async () => {
-    const fx = makeSamlFixture();
-    const sso = await runPromiseHttp(
-      Sso.make({ allowIdpInitiated: true }).pipe(Effect.provide(fx.layer)),
-    );
+  it.effect("never lets a response name a spent assertion's id as its request", () =>
+    Effect.gen(function* () {
+      const fx = makeSamlFixture();
+      const sso = yield* Effect.promise(() =>
+        runPromiseHttp(Sso.make({ allowIdpInitiated: true }).pipe(Effect.provide(fx.layer))),
+      );
 
-    const outcome = await Effect.runPromise(
-      Effect.gen(function* () {
+      const outcome = yield* Effect.gen(function* () {
         const victim = yield* sso.registerSamlProvider("admin", ACME_SAML);
         // A tenant with an IdP of their own, on another connection.
         const attacker = yield* sso.registerSamlProvider("admin", {
@@ -1070,21 +1103,23 @@ describe("SsoService — SAML", () => {
         );
         const replayed = yield* Effect.flip(sso.handleSamlCallback(victim.id, captured));
         return { probe, replayed };
-      }).pipe(Effect.provide(fx.layer)),
-    );
+      }).pipe(Effect.provide(fx.layer));
 
-    assert.instanceOf(outcome.probe, SsoError);
-    expect(outcome.probe.message).toMatch(/unknown, expired, or already-used/);
-    assert.instanceOf(outcome.replayed, SsoError);
-    expect(outcome.replayed.message).toMatch(/already been used/);
-  });
+      assert.instanceOf(outcome.probe, SsoError);
+      expect(outcome.probe.message).toMatch(/unknown, expired, or already-used/);
+      assert.instanceOf(outcome.replayed, SsoError);
+      expect(outcome.replayed.message).toMatch(/already been used/);
+    }),
+  );
 
-  it("refuses a request issued for another connection without spending it", async () => {
-    const fx = makeSamlFixture();
-    const sso = await runPromiseHttp(Sso.make().pipe(Effect.provide(fx.layer)));
+  it.effect("refuses a request issued for another connection without spending it", () =>
+    Effect.gen(function* () {
+      const fx = makeSamlFixture();
+      const sso = yield* Effect.promise(() =>
+        runPromiseHttp(Sso.make().pipe(Effect.provide(fx.layer))),
+      );
 
-    const outcome = await Effect.runPromise(
-      Effect.gen(function* () {
+      const outcome = yield* Effect.gen(function* () {
         const victim = yield* sso.registerSamlProvider("admin", ACME_SAML);
         const other = yield* sso.registerSamlProvider("admin", {
           ...ACME_SAML,
@@ -1107,19 +1142,21 @@ describe("SsoService — SAML", () => {
           start.state,
         );
         return { crossed, answered };
-      }).pipe(Effect.provide(fx.layer)),
-    );
+      }).pipe(Effect.provide(fx.layer));
 
-    assert.instanceOf(outcome.crossed, SsoError);
-    expect(outcome.answered.isNewUser).toBe(true);
-  });
+      assert.instanceOf(outcome.crossed, SsoError);
+      expect(outcome.answered.isNewUser).toBe(true);
+    }),
+  );
 
-  it("rejects a response answering an unknown or already-spent request", async () => {
-    const fx = makeSamlFixture();
-    const sso = await runPromiseHttp(Sso.make().pipe(Effect.provide(fx.layer)));
+  it.effect("rejects a response answering an unknown or already-spent request", () =>
+    Effect.gen(function* () {
+      const fx = makeSamlFixture();
+      const sso = yield* Effect.promise(() =>
+        runPromiseHttp(Sso.make().pipe(Effect.provide(fx.layer))),
+      );
 
-    const err = await Effect.runPromise(
-      Effect.gen(function* () {
+      const err = yield* Effect.gen(function* () {
         const provider = yield* sso.registerSamlProvider("admin", ACME_SAML);
         const start = yield* sso.signIn({ email: "worker@acme.test" });
         return yield* Effect.flip(
@@ -1129,18 +1166,20 @@ describe("SsoService — SAML", () => {
             start.state,
           ),
         );
-      }).pipe(Effect.provide(fx.layer)),
-    );
-    assert.instanceOf(err, SsoError);
-    expect(err.message).toMatch(/unknown, expired, or already-used/);
-  });
+      }).pipe(Effect.provide(fx.layer));
+      assert.instanceOf(err, SsoError);
+      expect(err.message).toMatch(/unknown, expired, or already-used/);
+    }),
+  );
 
-  it("rejects an assertion from a foreign issuer", async () => {
-    const fx = makeSamlFixture();
-    const sso = await runPromiseHttp(Sso.make().pipe(Effect.provide(fx.layer)));
+  it.effect("rejects an assertion from a foreign issuer", () =>
+    Effect.gen(function* () {
+      const fx = makeSamlFixture();
+      const sso = yield* Effect.promise(() =>
+        runPromiseHttp(Sso.make().pipe(Effect.provide(fx.layer))),
+      );
 
-    const err = await Effect.runPromise(
-      Effect.gen(function* () {
+      const err = yield* Effect.gen(function* () {
         const provider = yield* sso.registerSamlProvider("admin", ACME_SAML);
         const start = yield* sso.signIn({ email: "worker@acme.test" });
         const requestId = fx.requests[0]?.requestId ?? "";
@@ -1151,18 +1190,20 @@ describe("SsoService — SAML", () => {
             start.state,
           ),
         );
-      }).pipe(Effect.provide(fx.layer)),
-    );
-    assert.instanceOf(err, SsoError);
-    expect(err.message).toMatch(/does not match this connection/);
-  });
+      }).pipe(Effect.provide(fx.layer));
+      assert.instanceOf(err, SsoError);
+      expect(err.message).toMatch(/does not match this connection/);
+    }),
+  );
 
-  it("rejects a RelayState that does not match the one it minted", async () => {
-    const fx = makeSamlFixture();
-    const sso = await runPromiseHttp(Sso.make().pipe(Effect.provide(fx.layer)));
+  it.effect("rejects a RelayState that does not match the one it minted", () =>
+    Effect.gen(function* () {
+      const fx = makeSamlFixture();
+      const sso = yield* Effect.promise(() =>
+        runPromiseHttp(Sso.make().pipe(Effect.provide(fx.layer))),
+      );
 
-    const err = await Effect.runPromise(
-      Effect.gen(function* () {
+      const err = yield* Effect.gen(function* () {
         const provider = yield* sso.registerSamlProvider("admin", ACME_SAML);
         yield* sso.signIn({ email: "worker@acme.test" });
         const requestId = fx.requests[0]?.requestId ?? "";
@@ -1173,132 +1214,135 @@ describe("SsoService — SAML", () => {
             "not-the-relay-state",
           ),
         );
-      }).pipe(Effect.provide(fx.layer)),
-    );
-    assert.instanceOf(err, SsoError);
-    expect(err.message).toMatch(/RelayState/);
-  });
-
-  it("refuses an unsolicited (IdP-initiated) response unless configured for it", async () => {
-    const fx = makeSamlFixture();
-    const strict = await runPromiseHttp(Sso.make().pipe(Effect.provide(fx.layer)));
-    const permissive = await runPromiseHttp(
-      Sso.make({ allowIdpInitiated: true }).pipe(Effect.provide(fx.layer)),
-    );
-
-    const providerId = (
-      await Effect.runPromise(
-        strict.registerSamlProvider("admin", ACME_SAML).pipe(Effect.provide(fx.layer)),
-      )
-    ).id;
-
-    const err = await Effect.runPromise(
-      Effect.flip(strict.handleSamlCallback(providerId, samlResponse({ id: "_u1" }))).pipe(
-        Effect.provide(fx.layer),
-      ),
-    );
-    assert.instanceOf(err, SsoError);
-    expect(err.message).toMatch(/IdP-initiated/);
-
-    const ok = await Effect.runPromise(
-      permissive
-        .handleSamlCallback(providerId, samlResponse({ id: "_u2" }))
-        .pipe(Effect.provide(fx.layer)),
-    );
-    expect(ok.isNewUser).toBe(true);
-  });
-
-  it("binds an SP-initiated response to the browser that started it", async () => {
-    const fx = makeSamlFixture();
-    const sso = await runPromiseHttp(
-      Sso.make({ allowIdpInitiated: true }).pipe(Effect.provide(fx.layer)),
-    );
-    const providerId = (
-      await Effect.runPromise(
-        sso.registerSamlProvider("admin", ACME_SAML).pipe(Effect.provide(fx.layer)),
-      )
-    ).id;
-
-    /** Start a sign-in, then post its response from a browser holding `browserState`. */
-    const answer = (assertionId: string, browserState: (state: string) => Option.Option<string>) =>
-      Effect.gen(function* () {
-        const start = yield* sso.signIn({ email: "worker@acme.test" });
-        const requestId = fx.requests[fx.requests.length - 1]?.requestId ?? "";
-        return yield* sso.handleSamlCallback(
-          providerId,
-          samlResponse({ id: assertionId, inResponseTo: requestId }),
-          start.state,
-          { browserState: browserState(start.state) },
-        );
       }).pipe(Effect.provide(fx.layer));
+      assert.instanceOf(err, SsoError);
+      expect(err.message).toMatch(/RelayState/);
+    }),
+  );
 
-    // The attacker started the sign-in; the victim's browser holds no state,
-    // or the state of a sign-in of its own.
-    const none = await Effect.runPromise(Effect.flip(answer("_b1", () => Option.none())));
-    assert.instanceOf(none, SsoError);
-    expect(none.message).toMatch(/did not start/);
-    const other = await Effect.runPromise(
-      Effect.flip(answer("_b2", () => Option.some("another-state"))),
-    );
-    assert.instanceOf(other, SsoError);
-    expect(other.message).toMatch(/did not start/);
+  it.effect("refuses an unsolicited (IdP-initiated) response unless configured for it", () =>
+    Effect.gen(function* () {
+      const fx = makeSamlFixture();
+      const strict = yield* Effect.promise(() =>
+        runPromiseHttp(Sso.make().pipe(Effect.provide(fx.layer))),
+      );
+      const permissive = yield* Effect.promise(() =>
+        runPromiseHttp(Sso.make({ allowIdpInitiated: true }).pipe(Effect.provide(fx.layer))),
+      );
 
-    const ok = await Effect.runPromise(answer("_b3", (state) => Option.some(state)));
-    expect(ok.user.id).toBeDefined();
+      const providerId = (yield* strict
+        .registerSamlProvider("admin", ACME_SAML)
+        .pipe(Effect.provide(fx.layer))).id;
 
-    // An IdP-initiated response answers no request, so no browser holds a
-    // state for it: `allowIdpInitiated` alone decides.
-    const unsolicited = await Effect.runPromise(
-      sso
+      const err = yield* Effect.flip(
+        strict.handleSamlCallback(providerId, samlResponse({ id: "_u1" })),
+      ).pipe(Effect.provide(fx.layer));
+      assert.instanceOf(err, SsoError);
+      expect(err.message).toMatch(/IdP-initiated/);
+
+      const ok = yield* permissive
+        .handleSamlCallback(providerId, samlResponse({ id: "_u2" }))
+        .pipe(Effect.provide(fx.layer));
+      expect(ok.isNewUser).toBe(true);
+    }),
+  );
+
+  it.effect("binds an SP-initiated response to the browser that started it", () =>
+    Effect.gen(function* () {
+      const fx = makeSamlFixture();
+      const sso = yield* Effect.promise(() =>
+        runPromiseHttp(Sso.make({ allowIdpInitiated: true }).pipe(Effect.provide(fx.layer))),
+      );
+      const providerId = (yield* sso
+        .registerSamlProvider("admin", ACME_SAML)
+        .pipe(Effect.provide(fx.layer))).id;
+
+      /** Start a sign-in, then post its response from a browser holding `browserState`. */
+      const answer = (
+        assertionId: string,
+        browserState: (state: string) => Option.Option<string>,
+      ) =>
+        Effect.gen(function* () {
+          const start = yield* sso.signIn({ email: "worker@acme.test" });
+          const requestId = fx.requests[fx.requests.length - 1]?.requestId ?? "";
+          return yield* sso.handleSamlCallback(
+            providerId,
+            samlResponse({ id: assertionId, inResponseTo: requestId }),
+            start.state,
+            { browserState: browserState(start.state) },
+          );
+        }).pipe(Effect.provide(fx.layer));
+
+      // The attacker started the sign-in; the victim's browser holds no state,
+      // or the state of a sign-in of its own.
+      const none = yield* Effect.flip(answer("_b1", () => Option.none()));
+      assert.instanceOf(none, SsoError);
+      expect(none.message).toMatch(/did not start/);
+      const other = yield* Effect.flip(answer("_b2", () => Option.some("another-state")));
+      assert.instanceOf(other, SsoError);
+      expect(other.message).toMatch(/did not start/);
+
+      const ok = yield* answer("_b3", (state) => Option.some(state));
+      expect(ok.user.id).toBeDefined();
+
+      // An IdP-initiated response answers no request, so no browser holds a
+      // state for it: `allowIdpInitiated` alone decides.
+      const unsolicited = yield* sso
         .handleSamlCallback(providerId, samlResponse({ id: "_b4" }), undefined, {
           browserState: Option.none(),
         })
-        .pipe(Effect.provide(fx.layer)),
-    );
-    expect(unsolicited.user.id).toBe(ok.user.id);
-  });
+        .pipe(Effect.provide(fx.layer));
+      expect(unsolicited.user.id).toBe(ok.user.id);
+    }),
+  );
 
-  it("keeps the two protocols' callbacks apart", async () => {
-    const fx = makeSamlFixture();
-    const sso = await runPromiseHttp(Sso.make().pipe(Effect.provide(fx.layer)));
+  it.effect("keeps the two protocols' callbacks apart", () =>
+    Effect.gen(function* () {
+      const fx = makeSamlFixture();
+      const sso = yield* Effect.promise(() =>
+        runPromiseHttp(Sso.make().pipe(Effect.provide(fx.layer))),
+      );
 
-    const errors = await Effect.runPromise(
-      Effect.gen(function* () {
+      const errors = yield* Effect.gen(function* () {
         const oidc = yield* sso.registerProvider("admin", { ...ACME, domain: "oidc.test" });
         const wrongProtocol = yield* Effect.flip(sso.handleSamlCallback(oidc.id, samlResponse({})));
         const unknown = yield* Effect.flip(sso.handleSamlCallback("nope", samlResponse({})));
         return { wrongProtocol, unknown };
-      }).pipe(Effect.provide(fx.layer)),
-    );
+      }).pipe(Effect.provide(fx.layer));
 
-    assert.instanceOf(errors.wrongProtocol, SsoError);
-    expect(errors.wrongProtocol.message).toMatch(/is an OIDC connection/);
-    assert.instanceOf(errors.unknown, SsoError);
-    expect(errors.unknown.message).toMatch(/not found/);
-  });
+      assert.instanceOf(errors.wrongProtocol, SsoError);
+      expect(errors.wrongProtocol.message).toMatch(/is an OIDC connection/);
+      assert.instanceOf(errors.unknown, SsoError);
+      expect(errors.unknown.message).toMatch(/not found/);
+    }),
+  );
 
-  it("reports missing SAML support instead of half-working", async () => {
-    // No SamlVerifier / SamlReplayStore in context: the OIDC half still works,
-    // and the SAML half says exactly what is missing.
-    const { layer } = makeStores();
-    const sso = await runPromiseHttp(Sso.make().pipe(Effect.provide(layer)));
+  it.effect("reports missing SAML support instead of half-working", () =>
+    Effect.gen(function* () {
+      // No SamlVerifier / SamlReplayStore in context: the OIDC half still works,
+      // and the SAML half says exactly what is missing.
+      const { layer } = makeStores();
+      const sso = yield* Effect.promise(() =>
+        runPromiseHttp(Sso.make().pipe(Effect.provide(layer))),
+      );
 
-    const err = await Effect.runPromise(
-      Effect.gen(function* () {
+      const err = yield* Effect.gen(function* () {
         const provider = yield* sso.registerSamlProvider("admin", ACME_SAML);
         return yield* Effect.flip(sso.signIn({ providerId: provider.id }));
-      }).pipe(Effect.provide(layer)),
-    );
-    assert.instanceOf(err, SsoError);
-    expect(err.message).toMatch(/SAML support is not installed/);
-  });
+      }).pipe(Effect.provide(layer));
+      assert.instanceOf(err, SsoError);
+      expect(err.message).toMatch(/SAML support is not installed/);
+    }),
+  );
 
-  it("validates a SAML registration before storing it", async () => {
-    const fx = makeSamlFixture();
-    const sso = await runPromiseHttp(Sso.make().pipe(Effect.provide(fx.layer)));
+  it.effect("validates a SAML registration before storing it", () =>
+    Effect.gen(function* () {
+      const fx = makeSamlFixture();
+      const sso = yield* Effect.promise(() =>
+        runPromiseHttp(Sso.make().pipe(Effect.provide(fx.layer))),
+      );
 
-    const errors = await Effect.runPromise(
-      Effect.gen(function* () {
+      const errors = yield* Effect.gen(function* () {
         const noCerts = yield* Effect.flip(
           sso.registerSamlProvider("admin", { ...ACME_SAML, idpCertificates: [] }),
         );
@@ -1306,22 +1350,24 @@ describe("SsoService — SAML", () => {
           sso.registerSamlProvider("admin", { ...ACME_SAML, acsUrl: "/relative" }),
         );
         return { noCerts, badUrl };
-      }).pipe(Effect.provide(fx.layer)),
-    );
+      }).pipe(Effect.provide(fx.layer));
 
-    assert.instanceOf(errors.noCerts, SsoError);
-    expect(errors.noCerts.message).toMatch(/idpCertificates must not be empty/);
-    assert.instanceOf(errors.badUrl, SsoError);
-    expect(errors.badUrl.message).toMatch(/acsUrl must be an absolute URL/);
-    expect(MutableHashMap.size(fx.providers)).toBe(0);
-  });
+      assert.instanceOf(errors.noCerts, SsoError);
+      expect(errors.noCerts.message).toMatch(/idpCertificates must not be empty/);
+      assert.instanceOf(errors.badUrl, SsoError);
+      expect(errors.badUrl.message).toMatch(/acsUrl must be an absolute URL/);
+      expect(MutableHashMap.size(fx.providers)).toBe(0);
+    }),
+  );
 
-  it("refuses a weak or CA pinned certificate at registration and at rotation", async () => {
-    const fx = makeSamlFixture();
-    const sso = await runPromiseHttp(Sso.make().pipe(Effect.provide(fx.layer)));
+  it.effect("refuses a weak or CA pinned certificate at registration and at rotation", () =>
+    Effect.gen(function* () {
+      const fx = makeSamlFixture();
+      const sso = yield* Effect.promise(() =>
+        runPromiseHttp(Sso.make().pipe(Effect.provide(fx.layer))),
+      );
 
-    const errors = await Effect.runPromise(
-      Effect.gen(function* () {
+      const errors = yield* Effect.gen(function* () {
         const weak = yield* Effect.flip(
           sso.registerSamlProvider("admin", {
             ...ACME_SAML,
@@ -1336,67 +1382,76 @@ describe("SsoService — SAML", () => {
           sso.updateProvider(provider.id, { idpCertificates: [GOOD_CERTIFICATE, CA_CERTIFICATE] }),
         );
         return { weak, garbage, ca };
-      }).pipe(Effect.provide(fx.layer)),
-    );
+      }).pipe(Effect.provide(fx.layer));
 
-    assert.instanceOf(errors.weak, SsoError);
-    expect(errors.weak.message).toMatch(/idpCertificates\[1\] holds an RSA 1024-bit key/);
-    assert.instanceOf(errors.garbage, SsoError);
-    expect(errors.garbage.message).toMatch(/idpCertificates\[0\]/);
-    assert.instanceOf(errors.ca, SsoError);
-    expect(errors.ca.message).toMatch(/idpCertificates\[1\] is a CA certificate/);
-    // Only the good registration was stored, and the rotation left it alone.
-    const stored = Arr.fromIterable(MutableHashMap.values(fx.providers));
-    expect(stored.map((p) => p.protocol === "saml" && p.idpCertificates)).toStrictEqual([
-      [GOOD_CERTIFICATE],
-    ]);
-  });
+      assert.instanceOf(errors.weak, SsoError);
+      expect(errors.weak.message).toMatch(/idpCertificates\[1\] holds an RSA 1024-bit key/);
+      assert.instanceOf(errors.garbage, SsoError);
+      expect(errors.garbage.message).toMatch(/idpCertificates\[0\]/);
+      assert.instanceOf(errors.ca, SsoError);
+      expect(errors.ca.message).toMatch(/idpCertificates\[1\] is a CA certificate/);
+      // Only the good registration was stored, and the rotation left it alone.
+      const stored = Arr.fromIterable(MutableHashMap.values(fx.providers));
+      expect(stored.map((p) => p.protocol === "saml" && p.idpCertificates)).toStrictEqual([
+        [GOOD_CERTIFICATE],
+      ]);
+    }),
+  );
 
-  it("renders SP metadata for a connection", async () => {
-    const fx = makeSamlFixture();
-    const sso = await runPromiseHttp(Sso.make().pipe(Effect.provide(fx.layer)));
+  it.effect("renders SP metadata for a connection", () =>
+    Effect.gen(function* () {
+      const fx = makeSamlFixture();
+      const sso = yield* Effect.promise(() =>
+        runPromiseHttp(Sso.make().pipe(Effect.provide(fx.layer))),
+      );
 
-    const xml = await Effect.runPromise(
-      Effect.gen(function* () {
+      const xml = yield* Effect.gen(function* () {
         const provider = yield* sso.registerSamlProvider("admin", ACME_SAML);
         return yield* sso.samlMetadata(provider.id);
-      }).pipe(Effect.provide(fx.layer)),
-    );
-    expect(xml).toContain(SAML_SP);
-  });
+      }).pipe(Effect.provide(fx.layer));
+      expect(xml).toContain(SAML_SP);
+    }),
+  );
 });
 
-const record = (id: string, expiresInMs: number): SamlReplayRecord => ({
-  id,
-  kind: "assertion",
-  providerId: "p1",
-  createdAt: DateTime.nowUnsafe(),
-  expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: expiresInMs }),
-});
+const record = (id: string, expiresInMs: number): Effect.Effect<SamlReplayRecord> =>
+  Effect.map(DateTime.now, (now) => ({
+    id,
+    kind: "assertion",
+    providerId: "p1",
+    createdAt: now,
+    expiresAt: DateTime.add(now, { milliseconds: expiresInMs }),
+  }));
 
 describe("memorySamlReplayStore", () => {
-  it("inserts if absent and reports a duplicate as null", async () => {
-    const store = memorySamlReplayStore();
-    expect(Option.isNone(await Effect.runPromise(store.create(record("a", 60_000))))).toBe(false);
-    expect(Option.isNone(await Effect.runPromise(store.create(record("a", 60_000))))).toBe(true);
-  });
+  it.effect("inserts if absent and reports a duplicate as null", () =>
+    Effect.gen(function* () {
+      const store = memorySamlReplayStore();
+      expect(Option.isNone(yield* store.create(yield* record("a", 60_000)))).toBe(false);
+      expect(Option.isNone(yield* store.create(yield* record("a", 60_000)))).toBe(true);
+    }),
+  );
 
-  it("lets an expired id be re-used, since the window it guarded has passed", async () => {
-    const store = memorySamlReplayStore();
-    await Effect.runPromise(store.create(record("a", -1)));
-    expect(Option.isNone(await Effect.runPromise(store.create(record("a", 60_000))))).toBe(false);
-  });
+  it.effect("lets an expired id be re-used, since the window it guarded has passed", () =>
+    Effect.gen(function* () {
+      const store = memorySamlReplayStore();
+      yield* store.create(yield* record("a", -1));
+      expect(Option.isNone(yield* store.create(yield* record("a", 60_000)))).toBe(false);
+    }),
+  );
 
-  it("consumes exactly once, and treats an expired record as absent", async () => {
-    const store = memorySamlReplayStore();
-    await Effect.runPromise(store.create(record("a", 60_000)));
-    expect(Option.isNone(await Effect.runPromise(store.consume("a")))).toBe(false);
-    expect(Option.isNone(await Effect.runPromise(store.consume("a")))).toBe(true);
+  it.effect("consumes exactly once, and treats an expired record as absent", () =>
+    Effect.gen(function* () {
+      const store = memorySamlReplayStore();
+      yield* store.create(yield* record("a", 60_000));
+      expect(Option.isNone(yield* store.consume("a"))).toBe(false);
+      expect(Option.isNone(yield* store.consume("a"))).toBe(true);
 
-    await Effect.runPromise(store.create(record("b", -1)));
-    expect(Option.isNone(await Effect.runPromise(store.consume("b")))).toBe(true);
-    expect(Option.isNone(await Effect.runPromise(store.consume("missing")))).toBe(true);
-  });
+      yield* store.create(yield* record("b", -1));
+      expect(Option.isNone(yield* store.consume("b"))).toBe(true);
+      expect(Option.isNone(yield* store.consume("missing"))).toBe(true);
+    }),
+  );
 });
 
 // --- HTTP layer --------------------------------------------------------------
@@ -1665,64 +1720,76 @@ const REGISTER_BODY = {
 };
 
 describe("HTTP SSO endpoints", () => {
-  it("registers (admin only), signs in, and completes the callback", async () => {
-    const fx = makeHttpFixture();
-    const adminSid = fx.makeSession(fx.seedUser("admin@acme.test", { role: "admin" }));
+  it.effect("registers (admin only), signs in, and completes the callback", () =>
+    Effect.gen(function* () {
+      const fx = makeHttpFixture();
+      const adminSid = fx.makeSession(fx.seedUser("admin@acme.test", { role: "admin" }));
 
-    // Non-admin cannot register.
-    const nonAdminSid = fx.makeSession(fx.seedUser("user@acme.test"));
-    const denied = await fx.handler(registerProvider(REGISTER_BODY, nonAdminSid));
-    expect(denied.status).toBe(403);
+      // Non-admin cannot register.
+      const nonAdminSid = fx.makeSession(fx.seedUser("user@acme.test"));
+      const denied = yield* Effect.promise(() =>
+        fx.handler(registerProvider(REGISTER_BODY, nonAdminSid)),
+      );
+      expect(denied.status).toBe(403);
 
-    // Admin registers the connection (secret is never echoed back).
-    const registered = await fx.handler(registerProvider(REGISTER_BODY, adminSid));
-    expect(registered.status).toBe(201);
-    const provider = await providerAttributes(registered);
-    expect(provider["domain"]).toBe("acme.test");
-    expect(provider).not.toHaveProperty("clientSecret");
+      // Admin registers the connection (secret is never echoed back).
+      const registered = yield* Effect.promise(() =>
+        fx.handler(registerProvider(REGISTER_BODY, adminSid)),
+      );
+      expect(registered.status).toBe(201);
+      const provider = yield* Effect.promise(() => providerAttributes(registered));
+      expect(provider["domain"]).toBe("acme.test");
+      expect(provider).not.toHaveProperty("clientSecret");
 
-    // Anonymous sign-in resolves the IdP URL by email domain.
-    const signIn = await fx.handler(startSignIn({ email: "worker@acme.test" }));
-    expect(signIn.status).toBe(201);
-    // The single-use state is this caller's alone.
-    expect(signIn.headers.get("cache-control")).toBe("no-store");
-    const { url, state } = await signInUrl(signIn);
-    expect(new URL(url).origin).toBe("https://idp.acme.test");
-    // The pre-login cookie binds the flow to this browser. The SAML ACS is a
-    // cross-site POST, so it is `SameSite=None`, hence `Secure` even here.
-    const preLogin = signIn.headers
-      .getSetCookie()
-      .find((cookie) => cookie.startsWith("conduit_session_sso_state="));
-    expect(preLogin).toContain(`conduit_session_sso_state=${state}`);
-    expect(preLogin).toMatch(/HttpOnly/i);
-    expect(preLogin).toMatch(/SameSite=None/i);
-    expect(preLogin).toMatch(/Secure/i);
+      // Anonymous sign-in resolves the IdP URL by email domain.
+      const signIn = yield* Effect.promise(() =>
+        fx.handler(startSignIn({ email: "worker@acme.test" })),
+      );
+      expect(signIn.status).toBe(201);
+      // The single-use state is this caller's alone.
+      expect(signIn.headers.get("cache-control")).toBe("no-store");
+      const { url, state } = yield* Effect.promise(() => signInUrl(signIn));
+      expect(new URL(url).origin).toBe("https://idp.acme.test");
+      // The pre-login cookie binds the flow to this browser. The SAML ACS is a
+      // cross-site POST, so it is `SameSite=None`, hence `Secure` even here.
+      const preLogin = signIn.headers
+        .getSetCookie()
+        .find((cookie) => cookie.startsWith("conduit_session_sso_state="));
+      expect(preLogin).toContain(`conduit_session_sso_state=${state}`);
+      expect(preLogin).toMatch(/HttpOnly/i);
+      expect(preLogin).toMatch(/SameSite=None/i);
+      expect(preLogin).toMatch(/Secure/i);
 
-    // Callback provisions the user and sets a session cookie.
-    const callback = await withFetch(
-      {
-        "https://idp.acme.test/token": { access_token: "at", token_type: "bearer" },
-        "https://idp.acme.test/userinfo": {
-          sub: "idp-1",
-          email: "worker@acme.test",
-          email_verified: true,
-          name: "Worker",
-        },
-      },
-      () => fx.handler(callbackPost({ state, code: "auth-code" }, ssoStateCookie(signIn))),
-    );
-    expect(callback.status).toBe(200);
-    expect(callback.headers.get("set-cookie")).toContain("conduit_session=");
-    // A finished sign-in clears the pre-login cookie.
-    expect(callback.headers.getSetCookie()).toContainEqual(
-      expect.stringMatching(/^conduit_session_sso_state=;.*Max-Age=0/i),
-    );
-    // The callback keeps its own JSON answer, never a JSON:API document.
-    const callbackBody = await expectSpecJson(callback, "application/json", ["user"]);
-    expect(Schema.decodeUnknownSync(UserEmailBody)(callbackBody).user.email).toBe(
-      "worker@acme.test",
-    );
-  });
+      // Callback provisions the user and sets a session cookie.
+      const callback = yield* Effect.promise(() =>
+        withFetch(
+          {
+            "https://idp.acme.test/token": { access_token: "at", token_type: "bearer" },
+            "https://idp.acme.test/userinfo": {
+              sub: "idp-1",
+              email: "worker@acme.test",
+              email_verified: true,
+              name: "Worker",
+            },
+          },
+          () => fx.handler(callbackPost({ state, code: "auth-code" }, ssoStateCookie(signIn))),
+        ),
+      );
+      expect(callback.status).toBe(200);
+      expect(callback.headers.get("set-cookie")).toContain("conduit_session=");
+      // A finished sign-in clears the pre-login cookie.
+      expect(callback.headers.getSetCookie()).toContainEqual(
+        expect.stringMatching(/^conduit_session_sso_state=;.*Max-Age=0/i),
+      );
+      // The callback keeps its own JSON answer, never a JSON:API document.
+      const callbackBody = yield* Effect.promise(() =>
+        expectSpecJson(callback, "application/json", ["user"]),
+      );
+      expect(Schema.decodeUnknownSync(UserEmailBody)(callbackBody).user.email).toBe(
+        "worker@acme.test",
+      );
+    }),
+  );
 
   it("rotates a connection's credentials over PATCH, for an admin only", async () => {
     const fx = makeHttpFixture();
@@ -1775,43 +1842,61 @@ describe("HTTP SSO endpoints", () => {
     expect(own.status).toBe(200);
   });
 
-  it("takes the organization as the relationship, and answers it the same way", async () => {
-    const fx = makeHttpFixture();
-    const adminSid = fx.makeSession(fx.seedUser("admin@acme.test", { role: "admin" }));
+  it.effect("takes the organization as the relationship, and answers it the same way", () =>
+    Effect.gen(function* () {
+      const fx = makeHttpFixture();
+      const adminSid = fx.makeSession(fx.seedUser("admin@acme.test", { role: "admin" }));
 
-    const linked = await fx.handler(
-      registerProvider(REGISTER_BODY, adminSid, {
-        organization: { data: { type: "organizations", id: "org-1" } },
-      }),
-    );
-    expect(linked.status).toBe(201);
-    expect(await providerOrganization(linked)).toEqual({ type: "organizations", id: "org-1" });
-    expect(
-      Arr.fromIterable(MutableHashMap.values(fx.providers)).map((p) => p.organizationId),
-    ).toEqual(["org-1"]);
+      const linked = yield* Effect.promise(() =>
+        fx.handler(
+          registerProvider(REGISTER_BODY, adminSid, {
+            organization: { data: { type: "organizations", id: "org-1" } },
+          }),
+        ),
+      );
+      expect(linked.status).toBe(201);
+      expect(yield* Effect.promise(() => providerOrganization(linked))).toEqual({
+        type: "organizations",
+        id: "org-1",
+      });
+      expect(
+        Arr.fromIterable(MutableHashMap.values(fx.providers)).map((p) => p.organizationId),
+      ).toEqual(["org-1"]);
 
-    // `data: null` and an absent relationship both mean no organization.
-    const none = await fx.handler(
-      registerProvider({ ...REGISTER_BODY, domain: "b.test" }, adminSid, {
-        organization: { data: null },
-      }),
-    );
-    expect(none.status).toBe(201);
-    expect(await providerOrganization(none)).toBeNull();
+      // `data: null` and an absent relationship both mean no organization.
+      const none = yield* Effect.promise(() =>
+        fx.handler(
+          registerProvider({ ...REGISTER_BODY, domain: "b.test" }, adminSid, {
+            organization: { data: null },
+          }),
+        ),
+      );
+      expect(none.status).toBe(201);
+      expect(yield* Effect.promise(() => providerOrganization(none))).toBeNull();
 
-    // `organizationId` is no longer an attribute: sent as one, it is ignored.
-    const attribute = await fx.handler(
-      registerProvider({ ...REGISTER_BODY, domain: "c.test", organizationId: "org-1" }, adminSid),
-    );
-    expect(attribute.status).toBe(201);
-    expect(await providerOrganization(attribute)).toBeNull();
-  });
+      // `organizationId` is no longer an attribute: sent as one, it is ignored.
+      const attribute = yield* Effect.promise(() =>
+        fx.handler(
+          registerProvider(
+            { ...REGISTER_BODY, domain: "c.test", organizationId: "org-1" },
+            adminSid,
+          ),
+        ),
+      );
+      expect(attribute.status).toBe(201);
+      expect(yield* Effect.promise(() => providerOrganization(attribute))).toBeNull();
+    }),
+  );
 
-  it("returns 404 when SSO is not configured", async () => {
-    const fx = makeHttpFixture();
-    const res = await fx.handlerWithoutSso(startSignIn({ email: "a@b.test" }));
-    expect(res.status).toBe(404);
-  });
+  it.effect("returns 404 when SSO is not configured", () =>
+    Effect.gen(function* () {
+      const fx = makeHttpFixture();
+      const res = yield* Effect.promise(() =>
+        fx.handlerWithoutSso(startSignIn({ email: "a@b.test" })),
+      );
+      expect(res.status).toBe(404);
+    }),
+  );
 });
 
 // --- HTTP: the SAML half -----------------------------------------------------
@@ -1843,22 +1928,26 @@ const acsPost = (providerId: string, fields: Record<string, string>, cookie = ""
   });
 
 describe("HTTP SSO endpoints — SAML", () => {
-  it("registers a SAML connection through the same admin-gated endpoint", async () => {
-    const fx = makeHttpFixture();
-    const adminSid = fx.makeSession(fx.seedUser("admin@acme.test", { role: "admin" }));
+  it.effect("registers a SAML connection through the same admin-gated endpoint", () =>
+    Effect.gen(function* () {
+      const fx = makeHttpFixture();
+      const adminSid = fx.makeSession(fx.seedUser("admin@acme.test", { role: "admin" }));
 
-    const registered = await fx.handler(registerProvider(SAML_REGISTER_BODY, adminSid));
-    expect(registered.status).toBe(201);
-    const provider = await providerAttributes(registered);
-    expect(provider["protocol"]).toBe("saml");
-    expect(provider["entityId"]).toBe(SAML_IDP);
-    expect(provider["idpCertificates"]).toEqual(SAML_REGISTER_BODY.idpCertificates);
-    // The SAML arm has no client secret to leak, and neither arm echoes the
-    // registrar's user id.
-    expect(provider).not.toHaveProperty("clientSecret");
-    expect(provider).not.toHaveProperty("userId");
-    expect(MutableHashMap.size(fx.providers)).toBe(1);
-  });
+      const registered = yield* Effect.promise(() =>
+        fx.handler(registerProvider(SAML_REGISTER_BODY, adminSid)),
+      );
+      expect(registered.status).toBe(201);
+      const provider = yield* Effect.promise(() => providerAttributes(registered));
+      expect(provider["protocol"]).toBe("saml");
+      expect(provider["entityId"]).toBe(SAML_IDP);
+      expect(provider["idpCertificates"]).toEqual(SAML_REGISTER_BODY.idpCertificates);
+      // The SAML arm has no client secret to leak, and neither arm echoes the
+      // registrar's user id.
+      expect(provider).not.toHaveProperty("clientSecret");
+      expect(provider).not.toHaveProperty("userId");
+      expect(MutableHashMap.size(fx.providers)).toBe(1);
+    }),
+  );
 
   it("answers what a pinned certificate warns of beside the connection", async () => {
     const fx = makeHttpFixture();
@@ -1889,87 +1978,109 @@ describe("HTTP SSO endpoints — SAML", () => {
     ]);
   });
 
-  it("still registers an OIDC connection when the body carries no protocol", async () => {
-    const fx = makeHttpFixture();
-    const adminSid = fx.makeSession(fx.seedUser("admin@acme.test", { role: "admin" }));
+  it.effect("still registers an OIDC connection when the body carries no protocol", () =>
+    Effect.gen(function* () {
+      const fx = makeHttpFixture();
+      const adminSid = fx.makeSession(fx.seedUser("admin@acme.test", { role: "admin" }));
 
-    const registered = await fx.handler(registerProvider(REGISTER_BODY, adminSid));
-    expect(registered.status).toBe(201);
-    const provider = await providerAttributes(registered);
-    expect(provider["protocol"]).toBe("oidc");
-    expect(provider["issuer"]).toBe("https://idp.acme.test");
-    expect(provider).not.toHaveProperty("clientSecret");
-    // The OIDC arm of the view carries no SAML fields.
-    expect(provider).not.toHaveProperty("idpCertificates");
-  });
+      const registered = yield* Effect.promise(() =>
+        fx.handler(registerProvider(REGISTER_BODY, adminSid)),
+      );
+      expect(registered.status).toBe(201);
+      const provider = yield* Effect.promise(() => providerAttributes(registered));
+      expect(provider["protocol"]).toBe("oidc");
+      expect(provider["issuer"]).toBe("https://idp.acme.test");
+      expect(provider).not.toHaveProperty("clientSecret");
+      // The OIDC arm of the view carries no SAML fields.
+      expect(provider).not.toHaveProperty("idpCertificates");
+    }),
+  );
 
-  it("rejects an invalid SAML registration with 400", async () => {
-    const fx = makeHttpFixture();
-    const adminSid = fx.makeSession(fx.seedUser("admin@acme.test", { role: "admin" }));
+  it.effect("rejects an invalid SAML registration with 400", () =>
+    Effect.gen(function* () {
+      const fx = makeHttpFixture();
+      const adminSid = fx.makeSession(fx.seedUser("admin@acme.test", { role: "admin" }));
 
-    const res = await fx.handler(
-      registerProvider({ ...SAML_REGISTER_BODY, idpCertificates: [] }, adminSid),
-    );
-    expect(res.status).toBe(400);
-    const { errors } = await jsonBody(
-      res,
-      Schema.Struct({ errors: Schema.Array(Schema.Struct({ detail: Schema.String })) }),
-    );
-    expect(errors[0]?.detail).toMatch(/idpCertificates/);
-  });
+      const res = yield* Effect.promise(() =>
+        fx.handler(registerProvider({ ...SAML_REGISTER_BODY, idpCertificates: [] }, adminSid)),
+      );
+      expect(res.status).toBe(400);
+      const { errors } = yield* Effect.promise(() =>
+        jsonBody(
+          res,
+          Schema.Struct({ errors: Schema.Array(Schema.Struct({ detail: Schema.String })) }),
+        ),
+      );
+      expect(errors[0]?.detail).toMatch(/idpCertificates/);
+    }),
+  );
 
-  it("completes the cross-origin ACS form POST with a redirect and a session cookie", async () => {
-    const fx = makeHttpFixture();
-    const adminSid = fx.makeSession(fx.seedUser("admin@acme.test", { role: "admin" }));
+  it.effect("completes the cross-origin ACS form POST with a redirect and a session cookie", () =>
+    Effect.gen(function* () {
+      const fx = makeHttpFixture();
+      const adminSid = fx.makeSession(fx.seedUser("admin@acme.test", { role: "admin" }));
 
-    const registered = await fx.handler(registerProvider(SAML_REGISTER_BODY, adminSid));
-    const providerId = await providerIdOf(registered);
+      const registered = yield* Effect.promise(() =>
+        fx.handler(registerProvider(SAML_REGISTER_BODY, adminSid)),
+      );
+      const providerId = yield* Effect.promise(() => providerIdOf(registered));
 
-    // Start the flow so the AuthnRequest id is banked, exactly as a browser
-    // redirect would.
-    const signIn = await fx.handler(startSignIn({ email: "worker@acme.test" }));
-    expect(signIn.status).toBe(201);
-    const { state } = await signInUrl(signIn);
-    const requestId = fx.samlRequests[fx.samlRequests.length - 1]?.requestId ?? "";
+      // Start the flow so the AuthnRequest id is banked, exactly as a browser
+      // redirect would.
+      const signIn = yield* Effect.promise(() =>
+        fx.handler(startSignIn({ email: "worker@acme.test" })),
+      );
+      expect(signIn.status).toBe(201);
+      const { state } = yield* Effect.promise(() => signInUrl(signIn));
+      const requestId = fx.samlRequests[fx.samlRequests.length - 1]?.requestId ?? "";
 
-    // The IdP's origin is in no `trustedOrigins`: the ACS is exempt from the
-    // Origin gate and checks the pre-login cookie instead.
-    const acs = await fx.handler(
-      acsPost(
-        providerId,
-        {
-          SAMLResponse: samlResponse({ id: "_http-a1", inResponseTo: requestId }),
-          RelayState: state,
-        },
-        ssoStateCookie(signIn),
-      ),
-    );
-    // A top-level form POST is answered with a redirect, never a body.
-    expect(acs.status).toBe(303);
-    expect(acs.headers.get("location")).toBe("/");
-    expect(await acs.text()).toBe("");
-    expect(acs.headers.get("cache-control")).toBe("no-store");
-    const cookies = acs.headers.getSetCookie();
-    expect(cookies).toContainEqual(expect.stringMatching(/^conduit_session=/));
-    expect(cookies).toContainEqual(
-      expect.stringMatching(/^conduit_session_sso_state=;.*Max-Age=0/i),
-    );
-  });
+      // The IdP's origin is in no `trustedOrigins`: the ACS is exempt from the
+      // Origin gate and checks the pre-login cookie instead.
+      const acs = yield* Effect.promise(() =>
+        fx.handler(
+          acsPost(
+            providerId,
+            {
+              SAMLResponse: samlResponse({ id: "_http-a1", inResponseTo: requestId }),
+              RelayState: state,
+            },
+            ssoStateCookie(signIn),
+          ),
+        ),
+      );
+      // A top-level form POST is answered with a redirect, never a body.
+      expect(acs.status).toBe(303);
+      expect(acs.headers.get("location")).toBe("/");
+      expect(yield* Effect.promise(() => acs.text())).toBe("");
+      expect(acs.headers.get("cache-control")).toBe("no-store");
+      const cookies = acs.headers.getSetCookie();
+      expect(cookies).toContainEqual(expect.stringMatching(/^conduit_session=/));
+      expect(cookies).toContainEqual(
+        expect.stringMatching(/^conduit_session_sso_state=;.*Max-Age=0/i),
+      );
+    }),
+  );
 
-  it("redirects to the error page when the ACS response cannot be trusted", async () => {
-    const fx = makeHttpFixture();
-    const adminSid = fx.makeSession(fx.seedUser("admin@acme.test", { role: "admin" }));
-    const registered = await fx.handler(registerProvider(SAML_REGISTER_BODY, adminSid));
-    const providerId = await providerIdOf(registered);
+  it.effect("redirects to the error page when the ACS response cannot be trusted", () =>
+    Effect.gen(function* () {
+      const fx = makeHttpFixture();
+      const adminSid = fx.makeSession(fx.seedUser("admin@acme.test", { role: "admin" }));
+      const registered = yield* Effect.promise(() =>
+        fx.handler(registerProvider(SAML_REGISTER_BODY, adminSid)),
+      );
+      const providerId = yield* Effect.promise(() => providerIdOf(registered));
 
-    // No AuthnRequest was ever issued, so there is nothing to spend.
-    const res = await fx.handler(
-      acsPost(providerId, { SAMLResponse: samlResponse({ inResponseTo: "_never-issued" }) }),
-    );
-    expect(res.status).toBe(303);
-    expect(res.headers.get("location")).toBe("/?error=access_denied");
-    expect(res.headers.get("set-cookie")).toBeNull();
-  });
+      // No AuthnRequest was ever issued, so there is nothing to spend.
+      const res = yield* Effect.promise(() =>
+        fx.handler(
+          acsPost(providerId, { SAMLResponse: samlResponse({ inResponseTo: "_never-issued" }) }),
+        ),
+      );
+      expect(res.status).toBe(303);
+      expect(res.headers.get("location")).toBe("/?error=access_denied");
+      expect(res.headers.get("set-cookie")).toBeNull();
+    }),
+  );
 
   it("refuses an ACS POST from a browser that did not start the sign-in", async () => {
     const fx = makeHttpFixture({
@@ -2021,41 +2132,53 @@ describe("HTTP SSO endpoints — SAML", () => {
     expect(own.headers.get("location")).toBe("https://app.test/home");
   });
 
-  it("serves SP metadata as XML", async () => {
-    const fx = makeHttpFixture();
-    const adminSid = fx.makeSession(fx.seedUser("admin@acme.test", { role: "admin" }));
-    const registered = await fx.handler(registerProvider(SAML_REGISTER_BODY, adminSid));
-    const providerId = await providerIdOf(registered);
+  it.effect("serves SP metadata as XML", () =>
+    Effect.gen(function* () {
+      const fx = makeHttpFixture();
+      const adminSid = fx.makeSession(fx.seedUser("admin@acme.test", { role: "admin" }));
+      const registered = yield* Effect.promise(() =>
+        fx.handler(registerProvider(SAML_REGISTER_BODY, adminSid)),
+      );
+      const providerId = yield* Effect.promise(() => providerIdOf(registered));
 
-    const res = await fx.handler(
-      new Request(`http://test/sso/saml/metadata/${providerId}`, { method: "GET" }),
-    );
-    expect(res.status).toBe(200);
-    expect(mediaTypeOf(res)).toEqual(Option.some("application/samlmetadata+xml"));
-    const xml = await res.text();
-    expect(xml.trimStart().startsWith("<")).toBe(true);
-    expect(xml).toContain(SAML_SP);
-  });
+      const res = yield* Effect.promise(() =>
+        fx.handler(new Request(`http://test/sso/saml/metadata/${providerId}`, { method: "GET" })),
+      );
+      expect(res.status).toBe(200);
+      expect(mediaTypeOf(res)).toEqual(Option.some("application/samlmetadata+xml"));
+      const xml = yield* Effect.promise(() => res.text());
+      expect(xml.trimStart().startsWith("<")).toBe(true);
+      expect(xml).toContain(SAML_SP);
+    }),
+  );
 
-  it("answers 400 for metadata on an OIDC connection", async () => {
-    const fx = makeHttpFixture();
-    const adminSid = fx.makeSession(fx.seedUser("admin@acme.test", { role: "admin" }));
-    const registered = await fx.handler(registerProvider(REGISTER_BODY, adminSid));
-    const providerId = await providerIdOf(registered);
+  it.effect("answers 400 for metadata on an OIDC connection", () =>
+    Effect.gen(function* () {
+      const fx = makeHttpFixture();
+      const adminSid = fx.makeSession(fx.seedUser("admin@acme.test", { role: "admin" }));
+      const registered = yield* Effect.promise(() =>
+        fx.handler(registerProvider(REGISTER_BODY, adminSid)),
+      );
+      const providerId = yield* Effect.promise(() => providerIdOf(registered));
 
-    const res = await fx.handler(
-      new Request(`http://test/sso/saml/metadata/${providerId}`, { method: "GET" }),
-    );
-    expect(res.status).toBe(400);
-  });
+      const res = yield* Effect.promise(() =>
+        fx.handler(new Request(`http://test/sso/saml/metadata/${providerId}`, { method: "GET" })),
+      );
+      expect(res.status).toBe(400);
+    }),
+  );
 
-  it("returns 404 on the SAML routes when SSO is not configured", async () => {
-    const fx = makeHttpFixture();
-    const res = await fx.handlerWithoutSso(
-      new Request("http://test/sso/saml/metadata/anything", { method: "GET" }),
-    );
-    expect(res.status).toBe(404);
-  });
+  it.effect("returns 404 on the SAML routes when SSO is not configured", () =>
+    Effect.gen(function* () {
+      const fx = makeHttpFixture();
+      const res = yield* Effect.promise(() =>
+        fx.handlerWithoutSso(
+          new Request("http://test/sso/saml/metadata/anything", { method: "GET" }),
+        ),
+      );
+      expect(res.status).toBe(404);
+    }),
+  );
 });
 
 // --- Single-use callback state ----------------------------------------
@@ -2139,25 +2262,31 @@ describe("SSO callback state is single-use", () => {
     expect(refusals[0]?.message).toMatch(/already used/);
   });
 
-  it("answers 400 to a POST /sso/callback replayed after a failed exchange", async () => {
-    const fx = makeHttpFixture();
-    const adminSid = fx.makeSession(fx.seedUser("admin@acme.test", { role: "admin" }));
-    await fx.handler(registerProvider(REGISTER_BODY, adminSid));
-    const signIn = await fx.handler(startSignIn({ email: "worker@acme.test" }));
-    const { state } = await signInUrl(signIn);
-    const cookie = ssoStateCookie(signIn);
+  it.effect("answers 400 to a POST /sso/callback replayed after a failed exchange", () =>
+    Effect.gen(function* () {
+      const fx = makeHttpFixture();
+      const adminSid = fx.makeSession(fx.seedUser("admin@acme.test", { role: "admin" }));
+      yield* Effect.promise(() => fx.handler(registerProvider(REGISTER_BODY, adminSid)));
+      const signIn = yield* Effect.promise(() =>
+        fx.handler(startSignIn({ email: "worker@acme.test" })),
+      );
+      const { state } = yield* Effect.promise(() => signInUrl(signIn));
+      const cookie = ssoStateCookie(signIn);
 
-    const failed = await withFailingIdp(() =>
-      fx.handler(callbackPost({ state, code: "code-1" }, cookie)),
-    );
-    expect(failed.status).toBe(400);
+      const failed = yield* Effect.promise(() =>
+        withFailingIdp(() => fx.handler(callbackPost({ state, code: "code-1" }, cookie))),
+      );
+      expect(failed.status).toBe(400);
 
-    const replay = await withFetch(ACME_IDP_ROUTES, () =>
-      fx.handler(callbackPost({ state, code: "code-2" }, cookie)),
-    );
-    expect(replay.status).toBe(400);
-    expect(replay.headers.get("set-cookie")).toBeNull();
-  });
+      const replay = yield* Effect.promise(() =>
+        withFetch(ACME_IDP_ROUTES, () =>
+          fx.handler(callbackPost({ state, code: "code-2" }, cookie)),
+        ),
+      );
+      expect(replay.status).toBe(400);
+      expect(replay.headers.get("set-cookie")).toBeNull();
+    }),
+  );
 
   it("answers 400 to a replayed SAML ACS POST, and to a fresh assertion for its RelayState", async () => {
     const fx = makeHttpFixture();
@@ -2290,87 +2419,95 @@ const present = <A>(option: Option.Option<A>): A => {
 };
 
 describe("SSO connection secrets and lifecycle", () => {
-  it("hands the store only a sealed client secret, and opens it again", async () => {
-    const stores = makeStores();
-    const { sso, provider } = await registerWith(stores);
+  it.effect("hands the store only a sealed client secret, and opens it again", () =>
+    Effect.gen(function* () {
+      const stores = makeStores();
+      const { sso, provider } = yield* Effect.promise(() => registerWith(stores));
 
-    const stored = present(MutableHashMap.get(stores.providers, provider.id));
-    assert(stored.protocol === "oidc");
-    expect(stored.clientSecret.startsWith("v2.")).toBe(true);
-    expect(stored.clientSecret).not.toContain(ACME.clientSecret);
-    expect(provider.clientSecret).toBe(ACME.clientSecret);
-    const read = await Effect.runPromise(
-      sso.resolveProviderForEmail("worker@acme.test").pipe(Effect.provide(stores.layer)),
-    );
-    expect(present(read)).toMatchObject({ clientSecret: ACME.clientSecret });
+      const stored = present(MutableHashMap.get(stores.providers, provider.id));
+      assert(stored.protocol === "oidc");
+      expect(stored.clientSecret.startsWith("v2.")).toBe(true);
+      expect(stored.clientSecret).not.toContain(ACME.clientSecret);
+      expect(provider.clientSecret).toBe(ACME.clientSecret);
+      const read = yield* sso
+        .resolveProviderForEmail("worker@acme.test")
+        .pipe(Effect.provide(stores.layer));
+      expect(present(read)).toMatchObject({ clientSecret: ACME.clientSecret });
 
-    // Sealed for this row: moved to another connection, it no longer opens.
-    MutableHashMap.set(stores.providers, "moved", { ...stored, id: "moved" });
-    const moved = await Effect.runPromiseExit(
-      sso.signIn({ providerId: "moved" }).pipe(Effect.provide(stores.layer)),
-    );
-    expect(Exit.isFailure(moved)).toBe(true);
-  });
+      // Sealed for this row: moved to another connection, it no longer opens.
+      MutableHashMap.set(stores.providers, "moved", { ...stored, id: "moved" });
+      const moved = yield* Effect.exit(
+        sso.signIn({ providerId: "moved" }).pipe(Effect.provide(stores.layer)),
+      );
+      expect(Exit.isFailure(moved)).toBe(true);
+    }),
+  );
 
-  it("reads a plaintext secret a deployment stored before sealing", async () => {
-    const stores = makeStores();
-    const { sso, provider } = await registerWith(stores);
-    MutableHashMap.set(stores.providers, provider.id, provider);
+  it.effect("reads a plaintext secret a deployment stored before sealing", () =>
+    Effect.gen(function* () {
+      const stores = makeStores();
+      const { sso, provider } = yield* Effect.promise(() => registerWith(stores));
+      MutableHashMap.set(stores.providers, provider.id, provider);
 
-    const read = await Effect.runPromise(
-      sso.resolveProviderForEmail("worker@acme.test").pipe(Effect.provide(stores.layer)),
-    );
-    expect(present(read)).toMatchObject({ clientSecret: ACME.clientSecret });
-  });
+      const read = yield* sso
+        .resolveProviderForEmail("worker@acme.test")
+        .pipe(Effect.provide(stores.layer));
+      expect(present(read)).toMatchObject({ clientSecret: ACME.clientSecret });
+    }),
+  );
 
-  it("rotates a client secret, refuses the other protocol's field, and deletes a connection", async () => {
-    const stores = makeStores();
-    const { sso, provider } = await registerWith(stores);
+  it.effect(
+    "rotates a client secret, refuses the other protocol's field, and deletes a connection",
+    () =>
+      Effect.gen(function* () {
+        const stores = makeStores();
+        const { sso, provider } = yield* Effect.promise(() => registerWith(stores));
 
-    const rotated = await Effect.runPromise(
-      sso.updateProvider(provider.id, { clientSecret: "secret-2" }),
-    );
-    expect(rotated).toMatchObject({ clientSecret: "secret-2" });
-    const wrongField = await Effect.runPromiseExit(
-      sso.updateProvider(provider.id, { idpCertificates: ["pem"] }),
-    );
-    expect(Exit.isFailure(wrongField)).toBe(true);
+        const rotated = yield* sso.updateProvider(provider.id, { clientSecret: "secret-2" });
+        expect(rotated).toMatchObject({ clientSecret: "secret-2" });
+        const wrongField = yield* Effect.exit(
+          sso.updateProvider(provider.id, { idpCertificates: ["pem"] }),
+        );
+        expect(Exit.isFailure(wrongField)).toBe(true);
 
-    await Effect.runPromise(sso.deleteProvider(provider.id));
-    expect(MutableHashMap.size(stores.providers)).toBe(0);
-    const signIn = await Effect.runPromiseExit(sso.signIn({ providerId: provider.id }));
-    expect(Exit.isFailure(signIn)).toBe(true);
-    const again = await Effect.runPromiseExit(sso.deleteProvider(provider.id));
-    expect(Exit.isFailure(again)).toBe(true);
-  });
+        yield* sso.deleteProvider(provider.id);
+        expect(MutableHashMap.size(stores.providers)).toBe(0);
+        const signIn = yield* Effect.exit(sso.signIn({ providerId: provider.id }));
+        expect(Exit.isFailure(signIn)).toBe(true);
+        const again = yield* Effect.exit(sso.deleteProvider(provider.id));
+        expect(Exit.isFailure(again)).toBe(true);
+      }),
+  );
 
-  it("refuses a browser-facing authorization endpoint the IdP URL policy refuses", async () => {
-    const stores = makeStores();
-    const sso = await runPromiseHttp(Sso.make().pipe(Effect.provide(stores.layer)));
-    const refused = await Effect.runPromise(
-      sso
+  it.effect("refuses a browser-facing authorization endpoint the IdP URL policy refuses", () =>
+    Effect.gen(function* () {
+      const stores = makeStores();
+      const sso = yield* Effect.promise(() =>
+        runPromiseHttp(Sso.make().pipe(Effect.provide(stores.layer))),
+      );
+      const refused = yield* sso
         .registerProvider("admin", {
           ...ACME,
           authorizationEndpoint: "http://idp.acme.test/authorize",
         })
-        .pipe(Effect.flip, Effect.provide(stores.layer)),
-    );
-    expect(refused.message).toMatch(/^IdP URL must be https/);
+        .pipe(Effect.flip, Effect.provide(stores.layer));
+      expect(refused.message).toMatch(/^IdP URL must be https/);
 
-    // A record written around registration is held to it at sign-in.
-    const { provider } = await registerWith(stores);
-    assert(provider.protocol === "oidc");
-    const stored = present(MutableHashMap.get(stores.providers, provider.id));
-    assert(stored.protocol === "oidc");
-    MutableHashMap.set(stores.providers, provider.id, {
-      ...stored,
-      authorizationEndpoint: "https://169.254.169.254/authorize",
-    });
-    const signIn = await Effect.runPromise(
-      sso.signIn({ providerId: provider.id }).pipe(Effect.flip, Effect.provide(stores.layer)),
-    );
-    expect(signIn.message).toMatch(/^IdP URL names/);
-  });
+      // A record written around registration is held to it at sign-in.
+      const { provider } = yield* Effect.promise(() => registerWith(stores));
+      assert(provider.protocol === "oidc");
+      const stored = present(MutableHashMap.get(stores.providers, provider.id));
+      assert(stored.protocol === "oidc");
+      MutableHashMap.set(stores.providers, provider.id, {
+        ...stored,
+        authorizationEndpoint: "https://169.254.169.254/authorize",
+      });
+      const signIn = yield* sso
+        .signIn({ providerId: provider.id })
+        .pipe(Effect.flip, Effect.provide(stores.layer));
+      expect(signIn.message).toMatch(/^IdP URL names/);
+    }),
+  );
 
   it("refuses a discovery document that names another issuer", async () => {
     const stores = makeStores();
@@ -2403,154 +2540,192 @@ describe("SSO connection secrets and lifecycle", () => {
 });
 
 describe("SSO signs in only managed users", () => {
-  it("refuses an asserted address off the organization's verified domains, touching nothing", async () => {
-    const stores = makeStores();
-    await seedUser(stores, "victim", "ceo@b.test");
+  it.effect(
+    "refuses an asserted address off the organization's verified domains, touching nothing",
+    () =>
+      Effect.gen(function* () {
+        const stores = makeStores();
+        yield* Effect.promise(() => seedUser(stores, "victim", "ceo@b.test"));
 
-    const result = await signInAs(stores, { email: "ceo@b.test", email_verified: true });
+        const result = yield* Effect.promise(() =>
+          signInAs(stores, { email: "ceo@b.test", email_verified: true }),
+        );
 
-    expect(failureOf(result).message).toMatch(/does not manage/);
-    // The victim's unverified address was not proved: password and sessions stand.
-    expect(MutableHashMap.get(stores.passwordHashes, "victim")).toEqual(Option.some("their-hash"));
-    expect(stores.sessionsCleared).toEqual([]);
-    // Nor was a user created for an unclaimed address.
-    const fresh = await signInAs(makeStores(), { email: "new@b.test", email_verified: true });
-    expect(failureOf(fresh).message).toMatch(/does not manage/);
-  });
-
-  it("refuses an address whose domain claim is still pending", async () => {
-    const stores = makeStores({ claimAcme: false });
-    stores.seedDomain("org-1", "acme.test", "pending");
-
-    const result = await signInAs(stores, { email: "worker@acme.test", email_verified: true });
-
-    expect(failureOf(result).message).toMatch(/does not manage/);
-    expect(MutableHashMap.size(stores.users)).toBe(0);
-  });
-
-  it("refuses another organization's verified domain", async () => {
-    const stores = makeStores();
-    stores.seedDomain("org-2", "b.test");
-
-    const result = await signInAs(stores, { email: "ceo@b.test", email_verified: true });
-
-    expect(failureOf(result).message).toMatch(/does not manage/);
-  });
-
-  it("stamps a user it creates, and signs that user in off the verified domains", async () => {
-    const stores = makeStores();
-    const first = await signInAs(stores, { email: "worker@acme.test", email_verified: true });
-    assert(Result.isSuccess(first));
-    expect(ManagedUser.provisionedBy(first.success.user)).toEqual(
-      Option.some({
-        kind: "sso",
-        connectionId: first.success.provider.id,
-        organizationId: "org-1",
+        expect(failureOf(result).message).toMatch(/does not manage/);
+        // The victim's unverified address was not proved: password and sessions stand.
+        expect(MutableHashMap.get(stores.passwordHashes, "victim")).toEqual(
+          Option.some("their-hash"),
+        );
+        expect(stores.sessionsCleared).toEqual([]);
+        // Nor was a user created for an unclaimed address.
+        const fresh = yield* Effect.promise(() =>
+          signInAs(makeStores(), { email: "new@b.test", email_verified: true }),
+        );
+        expect(failureOf(fresh).message).toMatch(/does not manage/);
       }),
-    );
+  );
 
-    // A user the organization provisioned keeps signing in under an address
-    // it holds outside the claimed domains.
-    await Effect.runPromise(
-      stores.identifiers.create(
+  it.effect("refuses an address whose domain claim is still pending", () =>
+    Effect.gen(function* () {
+      const stores = makeStores({ claimAcme: false });
+      stores.seedDomain("org-1", "acme.test", "pending");
+
+      const result = yield* Effect.promise(() =>
+        signInAs(stores, { email: "worker@acme.test", email_verified: true }),
+      );
+
+      expect(failureOf(result).message).toMatch(/does not manage/);
+      expect(MutableHashMap.size(stores.users)).toBe(0);
+    }),
+  );
+
+  it.effect("refuses another organization's verified domain", () =>
+    Effect.gen(function* () {
+      const stores = makeStores();
+      stores.seedDomain("org-2", "b.test");
+
+      const result = yield* Effect.promise(() =>
+        signInAs(stores, { email: "ceo@b.test", email_verified: true }),
+      );
+
+      expect(failureOf(result).message).toMatch(/does not manage/);
+    }),
+  );
+
+  it.effect("stamps a user it creates, and signs that user in off the verified domains", () =>
+    Effect.gen(function* () {
+      const stores = makeStores();
+      const first = yield* Effect.promise(() =>
+        signInAs(stores, { email: "worker@acme.test", email_verified: true }),
+      );
+      assert(Result.isSuccess(first));
+      expect(ManagedUser.provisionedBy(first.success.user)).toEqual(
+        Option.some({
+          kind: "sso",
+          connectionId: first.success.provider.id,
+          organizationId: "org-1",
+        }),
+      );
+
+      // A user the organization provisioned keeps signing in under an address
+      // it holds outside the claimed domains.
+      yield* stores.identifiers.create(
         makeIdentifier({
           userId: first.success.user.id,
           type: "email",
           value: "worker@personal.test",
           verified: true,
-          now: DateTime.nowUnsafe(),
+          now: yield* DateTime.now,
         }),
-      ),
-    );
-    const again = await signInAs(stores, { email: "worker@personal.test", email_verified: true });
-    assert(Result.isSuccess(again));
-    expect(again.success.user.id).toBe(first.success.user.id);
-  });
+      );
+      const again = yield* Effect.promise(() =>
+        signInAs(stores, { email: "worker@personal.test", email_verified: true }),
+      );
+      assert(Result.isSuccess(again));
+      expect(again.success.user.id).toBe(first.success.user.id);
+    }),
+  );
 
-  it("stops honouring its stamp once the user's membership is gone", async () => {
-    const stores = makeStores();
-    const first = await signInAs(stores, { email: "worker@acme.test", email_verified: true });
-    assert(Result.isSuccess(first));
-    await Effect.runPromise(
-      stores.identifiers.create(
+  it.effect("stops honouring its stamp once the user's membership is gone", () =>
+    Effect.gen(function* () {
+      const stores = makeStores();
+      const first = yield* Effect.promise(() =>
+        signInAs(stores, { email: "worker@acme.test", email_verified: true }),
+      );
+      assert(Result.isSuccess(first));
+      yield* stores.identifiers.create(
         makeIdentifier({
           userId: first.success.user.id,
           type: "email",
           value: "worker@personal.test",
           verified: true,
-          now: DateTime.nowUnsafe(),
+          now: yield* DateTime.now,
         }),
-      ),
-    );
-    // The user leaves the organization (or it is deleted with its members).
-    stores.members.splice(0, stores.members.length);
+      );
+      // The user leaves the organization (or it is deleted with its members).
+      stores.members.splice(0, stores.members.length);
 
-    const after = await signInAs(stores, { email: "worker@personal.test", email_verified: true });
-    expect(failureOf(after).message).toMatch(/does not manage/);
-  });
+      const after = yield* Effect.promise(() =>
+        signInAs(stores, { email: "worker@personal.test", email_verified: true }),
+      );
+      expect(failureOf(after).message).toMatch(/does not manage/);
+    }),
+  );
 
-  it("signs in a user another organization provisioned only on this one's domains", async () => {
-    const stores = makeStores();
-    await seedUser(
-      stores,
-      "elsewhere",
-      "worker@b.test",
-      ManagedUser.provisionedByAttributes({
-        kind: "scim",
-        connectionId: "scim-2",
-        organizationId: "org-2",
-      }),
-    );
+  it.effect("signs in a user another organization provisioned only on this one's domains", () =>
+    Effect.gen(function* () {
+      const stores = makeStores();
+      yield* Effect.promise(() =>
+        seedUser(
+          stores,
+          "elsewhere",
+          "worker@b.test",
+          ManagedUser.provisionedByAttributes({
+            kind: "scim",
+            connectionId: "scim-2",
+            organizationId: "org-2",
+          }),
+        ),
+      );
 
-    const result = await signInAs(stores, { email: "worker@b.test", email_verified: true });
+      const result = yield* Effect.promise(() =>
+        signInAs(stores, { email: "worker@b.test", email_verified: true }),
+      );
 
-    expect(failureOf(result).message).toMatch(/does not manage/);
-  });
+      expect(failureOf(result).message).toMatch(/does not manage/);
+    }),
+  );
 
-  it("binds a connection without an organization to its own domain and users", async () => {
-    const { organizationId: _organizationId, ...withoutOrganization } = ACME;
-    const stores = makeStores({ claimAcme: false });
+  it.effect("binds a connection without an organization to its own domain and users", () =>
+    Effect.gen(function* () {
+      const { organizationId: _organizationId, ...withoutOrganization } = ACME;
+      const stores = makeStores({ claimAcme: false });
 
-    const offDomain = await signInAs(
-      stores,
-      { email: "ceo@b.test", email_verified: true },
-      withoutOrganization,
-    );
-    expect(failureOf(offDomain).message).toMatch(/does not manage/);
+      const offDomain = yield* Effect.promise(() =>
+        signInAs(stores, { email: "ceo@b.test", email_verified: true }, withoutOrganization),
+      );
+      expect(failureOf(offDomain).message).toMatch(/does not manage/);
 
-    const onDomain = await signInAs(
-      stores,
-      { email: "worker@acme.test", email_verified: true },
-      withoutOrganization,
-    );
-    assert(Result.isSuccess(onDomain));
-    expect(ManagedUser.provisionedBy(onDomain.success.user)).toEqual(
-      Option.some({
-        kind: "sso",
-        connectionId: onDomain.success.provider.id,
-      }),
-    );
-  });
+      const onDomain = yield* Effect.promise(() =>
+        signInAs(stores, { email: "worker@acme.test", email_verified: true }, withoutOrganization),
+      );
+      assert(Result.isSuccess(onDomain));
+      expect(ManagedUser.provisionedBy(onDomain.success.user)).toEqual(
+        Option.some({
+          kind: "sso",
+          connectionId: onDomain.success.provider.id,
+        }),
+      );
+    }),
+  );
 
-  it("requires email_verified to be true unless the connection opts out", async () => {
-    const missing = await signInAs(makeStores(), { email: "worker@acme.test" });
-    expect(failureOf(missing).message).toMatch(/verified email/);
+  it.effect("requires email_verified to be true unless the connection opts out", () =>
+    Effect.gen(function* () {
+      const missing = yield* Effect.promise(() =>
+        signInAs(makeStores(), { email: "worker@acme.test" }),
+      );
+      expect(failureOf(missing).message).toMatch(/verified email/);
 
-    const optedOut = await signInAs(
-      makeStores(),
-      { email: "worker@acme.test" },
-      { ...ACME, requireEmailVerified: false },
-    );
-    assert(Result.isSuccess(optedOut));
+      const optedOut = yield* Effect.promise(() =>
+        signInAs(
+          makeStores(),
+          { email: "worker@acme.test" },
+          { ...ACME, requireEmailVerified: false },
+        ),
+      );
+      assert(Result.isSuccess(optedOut));
 
-    // Opting out never accepts an explicit `false`.
-    const refused = await signInAs(
-      makeStores(),
-      { email: "worker@acme.test", email_verified: false },
-      { ...ACME, requireEmailVerified: false },
-    );
-    expect(failureOf(refused).message).toMatch(/verified email/);
-  });
+      // Opting out never accepts an explicit `false`.
+      const refused = yield* Effect.promise(() =>
+        signInAs(
+          makeStores(),
+          { email: "worker@acme.test", email_verified: false },
+          { ...ACME, requireEmailVerified: false },
+        ),
+      );
+      expect(failureOf(refused).message).toMatch(/verified email/);
+    }),
+  );
 
   it("refuses an address with a second @, creating nothing and joining no organization", async () => {
     // A tenant's own IdP, bound to its own domain, asserts an address whose
@@ -2582,25 +2757,29 @@ describe("SSO signs in only managed users", () => {
     expect(stores.members).toEqual([]);
   });
 
-  it("refuses a SAML assertion off the organization's verified domains", async () => {
-    const fx = makeSamlFixture();
-    const result = await runPromiseHttp(
-      Effect.gen(function* () {
-        const sso = yield* Sso.make();
-        const provider = yield* sso.registerSamlProvider("admin", ACME_SAML);
-        const start = yield* sso.signIn({ providerId: provider.id });
-        const requestId = fx.requests[fx.requests.length - 1]?.requestId ?? "";
-        return yield* Effect.result(
-          sso.handleSamlCallback(
-            provider.id,
-            samlResponse({ email: "ceo@b.test", inResponseTo: requestId }),
-            start.state,
-          ),
-        );
-      }).pipe(Effect.provide(fx.layer)),
-    );
-    expect(failureOf(result).message).toMatch(/does not manage/);
-  });
+  it.effect("refuses a SAML assertion off the organization's verified domains", () =>
+    Effect.gen(function* () {
+      const fx = makeSamlFixture();
+      const result = yield* Effect.promise(() =>
+        runPromiseHttp(
+          Effect.gen(function* () {
+            const sso = yield* Sso.make();
+            const provider = yield* sso.registerSamlProvider("admin", ACME_SAML);
+            const start = yield* sso.signIn({ providerId: provider.id });
+            const requestId = fx.requests[fx.requests.length - 1]?.requestId ?? "";
+            return yield* Effect.result(
+              sso.handleSamlCallback(
+                provider.id,
+                samlResponse({ email: "ceo@b.test", inResponseTo: requestId }),
+                start.state,
+              ),
+            );
+          }).pipe(Effect.provide(fx.layer)),
+        ),
+      );
+      expect(failureOf(result).message).toMatch(/does not manage/);
+    }),
+  );
 });
 
 /** An ES256 key pair for an IdP that signs its id_tokens, and its JWKS. */
@@ -2706,86 +2885,112 @@ const idClaims = (
 const WORKER = { sub: "idp-sub-1", email: "worker@acme.test", email_verified: true };
 
 describe("OIDC SSO checks a returned id_token and identifies by subject", () => {
-  it("signs in when the id_token verifies and names the userinfo subject", async () => {
-    const fx = await subjectFixture();
-    const result = await fx.signIn(WORKER, (nonce) => idClaims("idp-sub-1", nonce));
-    assert(Result.isSuccess(result));
-    expect(result.success.isNewUser).toBe(true);
-  });
+  it.effect("signs in when the id_token verifies and names the userinfo subject", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() => subjectFixture());
+      const result = yield* Effect.promise(() =>
+        fx.signIn(WORKER, (nonce) => idClaims("idp-sub-1", nonce)),
+      );
+      assert(Result.isSuccess(result));
+      expect(result.success.isNewUser).toBe(true);
+    }),
+  );
 
-  it("refuses an id_token bound to another nonce, creating no user", async () => {
-    const fx = await subjectFixture();
-    const result = await fx.signIn(WORKER, () => idClaims("idp-sub-1", "someone-elses"));
-    expect(failureOf(result).message).toMatch(/nonce/);
-    expect(MutableHashMap.size(fx.users)).toBe(0);
-  });
+  it.effect("refuses an id_token bound to another nonce, creating no user", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() => subjectFixture());
+      const result = yield* Effect.promise(() =>
+        fx.signIn(WORKER, () => idClaims("idp-sub-1", "someone-elses")),
+      );
+      expect(failureOf(result).message).toMatch(/nonce/);
+      expect(MutableHashMap.size(fx.users)).toBe(0);
+    }),
+  );
 
-  it("refuses an id_token for another audience", async () => {
-    const fx = await subjectFixture();
-    const result = await fx.signIn(WORKER, (nonce) =>
-      idClaims("idp-sub-1", nonce, "another-client"),
-    );
-    assert(Result.isFailure(result));
-    expect(MutableHashMap.size(fx.users)).toBe(0);
-  });
+  it.effect("refuses an id_token for another audience", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() => subjectFixture());
+      const result = yield* Effect.promise(() =>
+        fx.signIn(WORKER, (nonce) => idClaims("idp-sub-1", nonce, "another-client")),
+      );
+      assert(Result.isFailure(result));
+      expect(MutableHashMap.size(fx.users)).toBe(0);
+    }),
+  );
 
-  it("refuses userinfo that names another subject than the id_token", async () => {
-    const fx = await subjectFixture();
-    const result = await fx.signIn(WORKER, (nonce) => idClaims("idp-sub-2", nonce));
-    expect(failureOf(result).message).toMatch(/another subject/);
-    expect(MutableHashMap.size(fx.users)).toBe(0);
-  });
+  it.effect("refuses userinfo that names another subject than the id_token", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() => subjectFixture());
+      const result = yield* Effect.promise(() =>
+        fx.signIn(WORKER, (nonce) => idClaims("idp-sub-2", nonce)),
+      );
+      expect(failureOf(result).message).toMatch(/another subject/);
+      expect(MutableHashMap.size(fx.users)).toBe(0);
+    }),
+  );
 
-  it("reads userinfo alone when the IdP returns no id_token", async () => {
-    const fx = await subjectFixture();
-    const result = await fx.signIn(WORKER);
-    assert(Result.isSuccess(result));
-    expect(result.success.user.id).toBe("u1");
-  });
+  it.effect("reads userinfo alone when the IdP returns no id_token", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() => subjectFixture());
+      const result = yield* Effect.promise(() => fx.signIn(WORKER));
+      assert(Result.isSuccess(result));
+      expect(result.success.user.id).toBe("u1");
+    }),
+  );
 
-  it("signs a linked subject in as its user after the IdP changes its address", async () => {
-    const fx = await subjectFixture();
-    const first = await fx.signIn(WORKER);
-    assert(Result.isSuccess(first));
-    expect(
-      Arr.fromIterable(MutableHashMap.values(fx.links)).map(({ provider, providerId, userId }) => ({
-        provider,
-        providerId,
-        userId,
-      })),
-    ).toEqual([
-      {
-        provider: `sso:${first.success.provider.id}`,
-        providerId: "idp-sub-1",
-        userId: first.success.user.id,
-      },
-    ]);
+  it.effect("signs a linked subject in as its user after the IdP changes its address", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() => subjectFixture());
+      const first = yield* Effect.promise(() => fx.signIn(WORKER));
+      assert(Result.isSuccess(first));
+      expect(
+        Arr.fromIterable(MutableHashMap.values(fx.links)).map(
+          ({ provider, providerId, userId }) => ({
+            provider,
+            providerId,
+            userId,
+          }),
+        ),
+      ).toEqual([
+        {
+          provider: `sso:${first.success.provider.id}`,
+          providerId: "idp-sub-1",
+          userId: first.success.user.id,
+        },
+      ]);
 
-    const renamed = await fx.signIn({ ...WORKER, email: "renamed@acme.test" });
-    assert(Result.isSuccess(renamed));
-    expect(renamed.success.user.id).toBe(first.success.user.id);
-    expect(renamed.success.isNewUser).toBe(false);
-  });
+      const renamed = yield* Effect.promise(() =>
+        fx.signIn({ ...WORKER, email: "renamed@acme.test" }),
+      );
+      assert(Result.isSuccess(renamed));
+      expect(renamed.success.user.id).toBe(first.success.user.id);
+      expect(renamed.success.isNewUser).toBe(false);
+    }),
+  );
 
-  it("refuses a new subject asserting an address another subject's user holds", async () => {
-    const fx = await subjectFixture();
-    const first = await fx.signIn(WORKER);
-    assert(Result.isSuccess(first));
+  it.effect("refuses a new subject asserting an address another subject's user holds", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() => subjectFixture());
+      const first = yield* Effect.promise(() => fx.signIn(WORKER));
+      assert(Result.isSuccess(first));
 
-    // The IdP gave worker@acme.test to someone new.
-    const reassigned = await fx.signIn({ ...WORKER, sub: "idp-sub-2" });
-    expect(failureOf(reassigned).message).toMatch(/linked to another identity/);
-    expect(MutableHashMap.size(fx.links)).toBe(1);
-  });
+      // The IdP gave worker@acme.test to someone new.
+      const reassigned = yield* Effect.promise(() => fx.signIn({ ...WORKER, sub: "idp-sub-2" }));
+      expect(failureOf(reassigned).message).toMatch(/linked to another identity/);
+      expect(MutableHashMap.size(fx.links)).toBe(1);
+    }),
+  );
 
-  it("links an existing user it signs in by address on first use", async () => {
-    const fx = await subjectFixture();
-    await seedUser(fx, "earlier", "worker@acme.test");
-    const result = await fx.signIn(WORKER);
-    assert(Result.isSuccess(result));
-    expect(result.success.user.id).toBe("earlier");
-    expect(Arr.fromIterable(MutableHashMap.values(fx.links)).map((link) => link.userId)).toEqual([
-      "earlier",
-    ]);
-  });
+  it.effect("links an existing user it signs in by address on first use", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() => subjectFixture());
+      yield* Effect.promise(() => seedUser(fx, "earlier", "worker@acme.test"));
+      const result = yield* Effect.promise(() => fx.signIn(WORKER));
+      assert(Result.isSuccess(result));
+      expect(result.success.user.id).toBe("earlier");
+      expect(Arr.fromIterable(MutableHashMap.values(fx.links)).map((link) => link.userId)).toEqual([
+        "earlier",
+      ]);
+    }),
+  );
 });

@@ -1,4 +1,5 @@
-import { assert, describe, expect, it } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -72,16 +73,14 @@ const checkAs = (
   resource: Entity.EntityRef,
   resolved: ReadonlyArray<Entity.Entity> = [],
   declared: AuthorizationModel.Model = model,
-): Promise<boolean> =>
-  Effect.runPromise(
-    Effect.gen(function* () {
-      const authorizer = yield* Authorizer.Authorizer;
-      return yield* authorizer.check({ action, resource });
-    }).pipe(
-      Authorizer.CurrentPrincipal.provide(principal),
-      Effect.provide(Authorizer.Authorizer.layer({ policies, model: declared })),
-      Effect.provideService(Authorizer.EntityResolver, Authorizer.memoryEntityResolver(resolved)),
-    ),
+) =>
+  Effect.gen(function* () {
+    const authorizer = yield* Authorizer.Authorizer;
+    return yield* authorizer.check({ action, resource });
+  }).pipe(
+    Authorizer.CurrentPrincipal.provide(principal),
+    Effect.provide(Authorizer.Authorizer.layer({ policies, model: declared })),
+    Effect.provideService(Authorizer.EntityResolver, Authorizer.memoryEntityResolver(resolved)),
   );
 
 /** Run `authorize` as `principal`, returning the failure (if any) for inspection. */
@@ -91,15 +90,13 @@ const authorizeAs = (
   action: string,
   resource: Entity.EntityRef,
 ) =>
-  Effect.runPromise(
-    Effect.gen(function* () {
-      const authorizer = yield* Authorizer.Authorizer;
-      return yield* authorizer.authorize({ action, resource });
-    }).pipe(
-      Authorizer.CurrentPrincipal.provide(principal),
-      Effect.provide(Authorizer.Authorizer.layer({ policies, model })),
-      Effect.result,
-    ),
+  Effect.gen(function* () {
+    const authorizer = yield* Authorizer.Authorizer;
+    return yield* authorizer.authorize({ action, resource });
+  }).pipe(
+    Authorizer.CurrentPrincipal.provide(principal),
+    Effect.provide(Authorizer.Authorizer.layer({ policies, model })),
+    Effect.result,
   );
 
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
@@ -152,155 +149,185 @@ describe("System.ref", () => {
 });
 
 describe("providing a system principal", () => {
-  it("System.provide makes CurrentPrincipal the System entity, with no session or user", async () => {
-    const principal = await Effect.runPromise(
-      currentPrincipal.pipe(System.provide("billing-cron")),
-    );
-    expect(principal).toEqual(billing);
-  });
+  it.effect(
+    "System.provide makes CurrentPrincipal the System entity, with no session or user",
+    () =>
+      Effect.gen(function* () {
+        const principal = yield* currentPrincipal.pipe(System.provide("billing-cron"));
+        expect(principal).toEqual(billing);
+      }),
+  );
 
-  it("System.layer provides the same principal to a runtime", async () => {
-    const principal = await Effect.runPromise(
-      currentPrincipal.pipe(Effect.provide(System.layer("billing-cron"))),
-    );
-    expect(principal).toEqual(billing);
-  });
+  it.effect("System.layer provides the same principal to a runtime", () =>
+    Effect.gen(function* () {
+      const principal = yield* currentPrincipal.pipe(Effect.provide(System.layer("billing-cron")));
+      expect(principal).toEqual(billing);
+    }),
+  );
 });
 
 describe("a system principal is denied by default", () => {
-  it("with no policy naming it, it is allowed nothing", async () => {
-    expect(await checkAs(billing, [], "invoice:charge", invoice)).toBe(false);
-  });
+  it.effect("with no policy naming it, it is allowed nothing", () =>
+    Effect.gen(function* () {
+      expect(yield* checkAs(billing, [], "invoice:charge", invoice)).toBe(false);
+    }),
+  );
 
-  it("a denial names the system principal and the reason", async () => {
-    const failure = await authorizeAs(billing, [], "invoice:charge", invoice);
-    expect(failure._tag).toBe("Failure");
-    assert(Result.isFailure(failure));
-    expect(failure.failure._tag).toBe("AuthorizationDeniedError");
-    assert(P.isTagged(failure.failure, "AuthorizationDeniedError"));
-    expect(failure.failure.message).toContain('System::"billing-cron"');
-    expect(failure.failure.message).toContain("default-deny");
-    expect(failure.failure.decision.determining).toEqual([]);
-  });
+  it.effect("a denial names the system principal and the reason", () =>
+    Effect.gen(function* () {
+      const failure = yield* authorizeAs(billing, [], "invoice:charge", invoice);
+      expect(failure._tag).toBe("Failure");
+      assert(Result.isFailure(failure));
+      expect(failure.failure._tag).toBe("AuthorizationDeniedError");
+      assert(P.isTagged(failure.failure, "AuthorizationDeniedError"));
+      expect(failure.failure.message).toContain('System::"billing-cron"');
+      expect(failure.failure.message).toContain("default-deny");
+      expect(failure.failure.decision.determining).toEqual([]);
+    }),
+  );
 
-  it("a user-scoped permit for every action does not reach it", async () => {
-    const everythingForUsers = Policy.permit({
-      id: "users-may-do-anything",
-      principal: Policy.isType("User"),
-    });
-    expect(await checkAs(billing, [everythingForUsers], "invoice:charge", invoice)).toBe(false);
-  });
+  it.effect("a user-scoped permit for every action does not reach it", () =>
+    Effect.gen(function* () {
+      const everythingForUsers = Policy.permit({
+        id: "users-may-do-anything",
+        principal: Policy.isType("User"),
+      });
+      expect(yield* checkAs(billing, [everythingForUsers], "invoice:charge", invoice)).toBe(false);
+    }),
+  );
 });
 
 describe("a system principal is allowed exactly what its grant names", () => {
-  it("is allowed the granted action on the granted resource type", async () => {
-    expect(await checkAs(billing, [chargeInvoices], "invoice:charge", invoice)).toBe(true);
-  });
+  it.effect("is allowed the granted action on the granted resource type", () =>
+    Effect.gen(function* () {
+      expect(yield* checkAs(billing, [chargeInvoices], "invoice:charge", invoice)).toBe(true);
+    }),
+  );
 
-  it("is refused a different action on the same resource", async () => {
-    expect(await checkAs(billing, [chargeInvoices], "invoice:void", invoice)).toBe(false);
-  });
+  it.effect("is refused a different action on the same resource", () =>
+    Effect.gen(function* () {
+      expect(yield* checkAs(billing, [chargeInvoices], "invoice:void", invoice)).toBe(false);
+    }),
+  );
 
-  it("is refused the granted action on a resource outside the grant's scope", async () => {
-    expect(await checkAs(billing, [chargeInvoices], "invoice:charge", refund)).toBe(false);
-  });
+  it.effect("is refused the granted action on a resource outside the grant's scope", () =>
+    Effect.gen(function* () {
+      expect(yield* checkAs(billing, [chargeInvoices], "invoice:charge", refund)).toBe(false);
+    }),
+  );
 
-  it("another system principal is not covered by this grant", async () => {
-    expect(await checkAs(retry, [chargeInvoices], "invoice:charge", invoice)).toBe(false);
-  });
+  it.effect("another system principal is not covered by this grant", () =>
+    Effect.gen(function* () {
+      expect(yield* checkAs(retry, [chargeInvoices], "invoice:charge", invoice)).toBe(false);
+    }),
+  );
 
-  it("a grant may carry a condition that must also hold on the request", async () => {
-    const withMfa = System.grant("billing-cron", {
-      id: "billing-cron:charge-with-mfa",
-      action: "invoice:charge",
-      resource: Policy.isType("Invoice"),
-      when: Condition.eq(Condition.attr("context", "mfa"), Condition.lit(true)),
-    });
-    const checkWithContext = (context: Record<string, boolean>) =>
-      Effect.runPromise(
+  it.effect("a grant may carry a condition that must also hold on the request", () =>
+    Effect.gen(function* () {
+      const withMfa = System.grant("billing-cron", {
+        id: "billing-cron:charge-with-mfa",
+        action: "invoice:charge",
+        resource: Policy.isType("Invoice"),
+        when: Condition.eq(Condition.attr("context", "mfa"), Condition.lit(true)),
+      });
+      const checkWithContext = (context: Record<string, boolean>) =>
         Effect.gen(function* () {
           const authorizer = yield* Authorizer.Authorizer;
-          return yield* authorizer.check({ action: "invoice:charge", resource: invoice, context });
+          return yield* authorizer.check({
+            action: "invoice:charge",
+            resource: invoice,
+            context,
+          });
         }).pipe(
           Authorizer.CurrentPrincipal.provide(billing),
           Effect.provide(Authorizer.Authorizer.layer({ policies: [withMfa], model })),
-        ),
-      );
-    expect(await checkWithContext({ mfa: true })).toBe(true);
-    expect(await checkWithContext({ mfa: false })).toBe(false);
-  });
+        );
+      expect(yield* checkWithContext({ mfa: true })).toBe(true);
+      expect(yield* checkWithContext({ mfa: false })).toBe(false);
+    }),
+  );
 });
 
 describe("the principal types stay separate", () => {
-  it("a user policy naming the same id does not grant the system principal", async () => {
-    // `refund:issue` applies to both principal types, so the policy validates.
-    const userPolicy = Policy.permit({
-      id: "user-policy",
-      principal: Policy.eq(billingUser),
-      action: Policy.eq(Entity.ref("Action", "refund:issue")),
-    });
-    expect(await checkAs(billing, [userPolicy], "refund:issue", refund)).toBe(false);
-    expect(await checkAs(billingUser, [userPolicy], "refund:issue", refund)).toBe(true);
-  });
+  it.effect("a user policy naming the same id does not grant the system principal", () =>
+    Effect.gen(function* () {
+      // `refund:issue` applies to both principal types, so the policy validates.
+      const userPolicy = Policy.permit({
+        id: "user-policy",
+        principal: Policy.eq(billingUser),
+        action: Policy.eq(Entity.ref("Action", "refund:issue")),
+      });
+      expect(yield* checkAs(billing, [userPolicy], "refund:issue", refund)).toBe(false);
+      expect(yield* checkAs(billingUser, [userPolicy], "refund:issue", refund)).toBe(true);
+    }),
+  );
 
-  it("a system policy does not grant a user with the same name", async () => {
-    const systemGrantForAlice = System.grant("alice", {
-      id: "alice-system-grant",
-      action: "invoice:charge",
-      resource: Policy.any,
-    });
-    expect(await checkAs(alice, [systemGrantForAlice], "invoice:charge", invoice)).toBe(false);
-    expect(await checkAs(systemAlice, [systemGrantForAlice], "invoice:charge", invoice)).toBe(true);
-  });
+  it.effect("a system policy does not grant a user with the same name", () =>
+    Effect.gen(function* () {
+      const systemGrantForAlice = System.grant("alice", {
+        id: "alice-system-grant",
+        action: "invoice:charge",
+        resource: Policy.any,
+      });
+      expect(yield* checkAs(alice, [systemGrantForAlice], "invoice:charge", invoice)).toBe(false);
+      expect(yield* checkAs(systemAlice, [systemGrantForAlice], "invoice:charge", invoice)).toBe(
+        true,
+      );
+    }),
+  );
 
-  it("a Guard rung policy does not match a system principal carrying a rung attribute", async () => {
-    // The resolver gives the system entity a top-rung `role`. The policy is the
-    // one `Guard` builds for users; it must not grant the system principal.
-    const rungPolicies = guards.policies.roleAtLeast(Axes.corpusWrite);
-    const systemWithRung = Entity.entity(billing, { attributes: { role: "admin" } });
-    const userWithRung = Entity.entity(alice, { attributes: { role: "admin" } });
-    expect(
-      await checkAs(billing, rungPolicies, "role:corpusWrite", invoice, [systemWithRung]),
-    ).toBe(false);
-    expect(await checkAs(alice, rungPolicies, "role:corpusWrite", invoice, [userWithRung])).toBe(
-      true,
-    );
-  });
+  it.effect("a Guard rung policy does not match a system principal carrying a rung attribute", () =>
+    Effect.gen(function* () {
+      // The resolver gives the system entity a top-rung `role`. The policy is the
+      // one `Guard` builds for users; it must not grant the system principal.
+      const rungPolicies = guards.policies.roleAtLeast(Axes.corpusWrite);
+      const systemWithRung = Entity.entity(billing, { attributes: { role: "admin" } });
+      const userWithRung = Entity.entity(alice, { attributes: { role: "admin" } });
+      expect(
+        yield* checkAs(billing, rungPolicies, "role:corpusWrite", invoice, [systemWithRung]),
+      ).toBe(false);
+      expect(yield* checkAs(alice, rungPolicies, "role:corpusWrite", invoice, [userWithRung])).toBe(
+        true,
+      );
+    }),
+  );
 
-  it("a Guard ownership policy does not treat a system principal as the owner", async () => {
-    // A system principal named like the owning user is not that user.
-    const ownerPolicies = guards.policies.ownerOrRole(Axes.corpusWrite);
-    const ownedByAlice = Entity.entity(Entity.ref("Owned", "doc-1"), {
-      attributes: { owner: Entity.entityValue(alice) },
-    });
-    const systemNamedAlice = Entity.entity(systemAlice, { attributes: { role: "user" } });
-    const ownedModel = AuthorizationModel.make({
-      entities: { User: {}, System: System.declaration, Owned: {} },
-      actions: {},
-    });
-    expect(
-      await checkAs(
-        systemAlice,
-        ownerPolicies,
-        "owner-or-role:corpusWrite",
-        ownedByAlice.ref,
-        [ownedByAlice, systemNamedAlice],
-        ownedModel,
-      ),
-    ).toBe(false);
-    // Control: the owning user is the owner.
-    const userNamedAlice = Entity.entity(alice, { attributes: { role: "user" } });
-    expect(
-      await checkAs(
-        alice,
-        ownerPolicies,
-        "owner-or-role:corpusWrite",
-        ownedByAlice.ref,
-        [ownedByAlice, userNamedAlice],
-        ownedModel,
-      ),
-    ).toBe(true);
-  });
+  it.effect("a Guard ownership policy does not treat a system principal as the owner", () =>
+    Effect.gen(function* () {
+      // A system principal named like the owning user is not that user.
+      const ownerPolicies = guards.policies.ownerOrRole(Axes.corpusWrite);
+      const ownedByAlice = Entity.entity(Entity.ref("Owned", "doc-1"), {
+        attributes: { owner: Entity.entityValue(alice) },
+      });
+      const systemNamedAlice = Entity.entity(systemAlice, { attributes: { role: "user" } });
+      const ownedModel = AuthorizationModel.make({
+        entities: { User: {}, System: System.declaration, Owned: {} },
+        actions: {},
+      });
+      expect(
+        yield* checkAs(
+          systemAlice,
+          ownerPolicies,
+          "owner-or-role:corpusWrite",
+          ownedByAlice.ref,
+          [ownedByAlice, systemNamedAlice],
+          ownedModel,
+        ),
+      ).toBe(false);
+      // Control: the owning user is the owner.
+      const userNamedAlice = Entity.entity(alice, { attributes: { role: "user" } });
+      expect(
+        yield* checkAs(
+          alice,
+          ownerPolicies,
+          "owner-or-role:corpusWrite",
+          ownedByAlice.ref,
+          [ownedByAlice, userNamedAlice],
+          ownedModel,
+        ),
+      ).toBe(true);
+    }),
+  );
 
   it("Guard refuses System as a viewer's principal type", () => {
     expect(() =>
@@ -339,51 +366,65 @@ describe("a runtime providing no principal is refused", () => {
 });
 
 describe("decisions about a system principal are audited by name", () => {
-  it("an allow is logged at info with the principal, the action and the granting policy", async () => {
-    const records = await captureLogs(
+  it.effect(
+    "an allow is logged at info with the principal, the action and the granting policy",
+    () =>
       Effect.gen(function* () {
-        const authorizer = yield* Authorizer.Authorizer;
-        return yield* authorizer.check({ action: "invoice:charge", resource: invoice });
-      }).pipe(
-        Authorizer.CurrentPrincipal.provide(billing),
-        Effect.provide(Authorizer.Authorizer.layer({ policies: [chargeInvoices], model })),
-      ),
-    );
-    const decision = records.find((record) => record.text.includes("authorization.decision"));
-    expect(decision?.level).toBe("Info");
-    expect(decision?.text).toContain('System::\\"billing-cron\\"');
-    expect(decision?.text).toContain("billing-cron:charge-invoices");
-    expect(decision?.text).toContain('"allowed":true');
-  });
+        const records = yield* Effect.promise(() =>
+          captureLogs(
+            Effect.gen(function* () {
+              const authorizer = yield* Authorizer.Authorizer;
+              return yield* authorizer.check({ action: "invoice:charge", resource: invoice });
+            }).pipe(
+              Authorizer.CurrentPrincipal.provide(billing),
+              Effect.provide(Authorizer.Authorizer.layer({ policies: [chargeInvoices], model })),
+            ),
+          ),
+        );
+        const decision = records.find((record) => record.text.includes("authorization.decision"));
+        expect(decision?.level).toBe("Info");
+        expect(decision?.text).toContain('System::\\"billing-cron\\"');
+        expect(decision?.text).toContain("billing-cron:charge-invoices");
+        expect(decision?.text).toContain('"allowed":true');
+      }),
+  );
 
-  it("a denial is logged at warning with the principal and the default-deny reason", async () => {
-    const records = await captureLogs(
-      Effect.gen(function* () {
-        const authorizer = yield* Authorizer.Authorizer;
-        return yield* authorizer.check({ action: "invoice:charge", resource: invoice });
-      }).pipe(
-        Authorizer.CurrentPrincipal.provide(billing),
-        Effect.provide(Authorizer.Authorizer.layer({ policies: [], model })),
-      ),
-    );
-    const decision = records.find((record) => record.text.includes("authorization.decision"));
-    expect(decision?.level).toBe("Warn");
-    expect(decision?.text).toContain('System::\\"billing-cron\\"');
-    expect(decision?.text).toContain("default-deny");
-  });
+  it.effect("a denial is logged at warning with the principal and the default-deny reason", () =>
+    Effect.gen(function* () {
+      const records = yield* Effect.promise(() =>
+        captureLogs(
+          Effect.gen(function* () {
+            const authorizer = yield* Authorizer.Authorizer;
+            return yield* authorizer.check({ action: "invoice:charge", resource: invoice });
+          }).pipe(
+            Authorizer.CurrentPrincipal.provide(billing),
+            Effect.provide(Authorizer.Authorizer.layer({ policies: [], model })),
+          ),
+        ),
+      );
+      const decision = records.find((record) => record.text.includes("authorization.decision"));
+      expect(decision?.level).toBe("Warn");
+      expect(decision?.text).toContain('System::\\"billing-cron\\"');
+      expect(decision?.text).toContain("default-deny");
+    }),
+  );
 
-  it("a human's decision is not logged by this module", async () => {
-    const records = await captureLogs(
-      Effect.gen(function* () {
-        const authorizer = yield* Authorizer.Authorizer;
-        return yield* authorizer.check({ action: "invoice:void", resource: invoice });
-      }).pipe(
-        Authorizer.CurrentPrincipal.provide(alice),
-        Effect.provide(Authorizer.Authorizer.layer({ policies: [], model })),
-      ),
-    );
-    expect(records.some((record) => record.text.includes("authorization.decision"))).toBe(false);
-  });
+  it.effect("a human's decision is not logged by this module", () =>
+    Effect.gen(function* () {
+      const records = yield* Effect.promise(() =>
+        captureLogs(
+          Effect.gen(function* () {
+            const authorizer = yield* Authorizer.Authorizer;
+            return yield* authorizer.check({ action: "invoice:void", resource: invoice });
+          }).pipe(
+            Authorizer.CurrentPrincipal.provide(alice),
+            Effect.provide(Authorizer.Authorizer.layer({ policies: [], model })),
+          ),
+        ),
+      );
+      expect(records.some((record) => record.text.includes("authorization.decision"))).toBe(false);
+    }),
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -405,16 +446,14 @@ const decideAs = (
   resource: Entity.EntityRef,
   resolved: ReadonlyArray<Entity.Entity> = [],
   context: Readonly<Record<string, Entity.AttributeValue>> = {},
-): Promise<boolean> =>
-  Effect.runPromise(
-    Effect.gen(function* () {
-      const authorizer = yield* Authorizer.Authorizer;
-      return yield* authorizer.check({ action, resource, context });
-    }).pipe(
-      Authorizer.CurrentPrincipal.provide(principal),
-      Effect.provide(Authorizer.Authorizer.layer({ policies })),
-      Effect.provideService(Authorizer.EntityResolver, Authorizer.memoryEntityResolver(resolved)),
-    ),
+) =>
+  Effect.gen(function* () {
+    const authorizer = yield* Authorizer.Authorizer;
+    return yield* authorizer.check({ action, resource, context });
+  }).pipe(
+    Authorizer.CurrentPrincipal.provide(principal),
+    Effect.provide(Authorizer.Authorizer.layer({ policies })),
+    Effect.provideService(Authorizer.EntityResolver, Authorizer.memoryEntityResolver(resolved)),
   );
 
 /** The actions in {@link everyAction} that `principal` is allowed on `resource`. */
@@ -428,7 +467,9 @@ const allowedActions = async (
   const allowed: string[] = [];
   await Arr.reduce(everyAction, Promise.resolve(), async (previous, action) => {
     await previous;
-    if (await decideAs(principal, policies, action, resource, resolved, context)) {
+    if (
+      await Effect.runPromise(decideAs(principal, policies, action, resource, resolved, context))
+    ) {
       allowed.push(action);
     }
   });
@@ -480,54 +521,74 @@ describe("a system principal is denied under every library policy set with no gr
     );
   });
 
-  it("OwnedAccess.policies: a user is allowed reads on owned rows and no other action", async () => {
-    const publicRow = ownedRow("public", Entity.ref("User", "carol"), "public");
-    const privateRow = ownedRow("private", Entity.ref("User", "carol"), "private");
-    const bob = Entity.entity(Entity.ref("User", "bob"), { attributes: { role: "user" } });
-    // The owned:* permits are read-scoped: `owned:public` admits bob's read of a
-    // public row, and nothing else on it.
-    expect(await allowedActions(bob.ref, owned.policies, publicRow.ref, [publicRow, bob])).toEqual([
-      "read",
-    ]);
-    expect(
-      await allowedActions(bob.ref, owned.policies, privateRow.ref, [privateRow, bob]),
-    ).toEqual([]);
-    // alice holds the viewPrivate rung, so `owned:view-private` admits her read of a
-    // private row, and still nothing else.
-    expect(
-      await allowedActions(alice, owned.policies, privateRow.ref, [privateRow, aliceAsAdmin]),
-    ).toEqual(["read"]);
-  });
+  it.effect("OwnedAccess.policies: a user is allowed reads on owned rows and no other action", () =>
+    Effect.gen(function* () {
+      const publicRow = ownedRow("public", Entity.ref("User", "carol"), "public");
+      const privateRow = ownedRow("private", Entity.ref("User", "carol"), "private");
+      const bob = Entity.entity(Entity.ref("User", "bob"), { attributes: { role: "user" } });
+      // The owned:* permits are read-scoped: `owned:public` admits bob's read of a
+      // public row, and nothing else on it.
+      expect(
+        yield* Effect.promise(() =>
+          allowedActions(bob.ref, owned.policies, publicRow.ref, [publicRow, bob]),
+        ),
+      ).toEqual(["read"]);
+      expect(
+        yield* Effect.promise(() =>
+          allowedActions(bob.ref, owned.policies, privateRow.ref, [privateRow, bob]),
+        ),
+      ).toEqual([]);
+      // alice holds the viewPrivate rung, so `owned:view-private` admits her read of a
+      // private row, and still nothing else.
+      expect(
+        yield* Effect.promise(() =>
+          allowedActions(alice, owned.policies, privateRow.ref, [privateRow, aliceAsAdmin]),
+        ),
+      ).toEqual(["read"]);
+    }),
+  );
 
-  it("Guard policies: neither the rung nor the owner policy reaches it", async () => {
-    const ownedBySystem = ownedRow("by-system", billing, "private");
-    const guardPolicies = [
-      ...guards.policies.roleAtLeast("user"),
-      ...guards.policies.ownerOrRole("user"),
-    ];
-    expect(
-      await allowedActions(billing, guardPolicies, ownedBySystem.ref, [
-        ownedBySystem,
-        billingAsAdmin,
-      ]),
-    ).toEqual([]);
-    expect(
-      await allowedActions(alice, guardPolicies, ownedBySystem.ref, [ownedBySystem, aliceAsAdmin]),
-    ).toEqual(everyAction);
-  });
+  it.effect("Guard policies: neither the rung nor the owner policy reaches it", () =>
+    Effect.gen(function* () {
+      const ownedBySystem = ownedRow("by-system", billing, "private");
+      const guardPolicies = [
+        ...guards.policies.roleAtLeast("user"),
+        ...guards.policies.ownerOrRole("user"),
+      ];
+      expect(
+        yield* Effect.promise(() =>
+          allowedActions(billing, guardPolicies, ownedBySystem.ref, [
+            ownedBySystem,
+            billingAsAdmin,
+          ]),
+        ),
+      ).toEqual([]);
+      expect(
+        yield* Effect.promise(() =>
+          allowedActions(alice, guardPolicies, ownedBySystem.ref, [ownedBySystem, aliceAsAdmin]),
+        ),
+      ).toEqual(everyAction);
+    }),
+  );
 
-  it("Rbac: a role permit never reaches it, even when a resolver gives it the role", async () => {
-    const config = {
-      userRoles: { alice: ["admin"] },
-      rolePermissions: { admin: [{ resource: "*", action: "*" }] },
-    };
-    const policies = Rbac.policies(config);
-    // An application resolver that (wrongly) makes the system principal an admin.
-    const systemAdmin = Entity.entity(billing, { parents: [Rbac.roleRef("admin")] });
-    const resolved = [...Rbac.entities(config), systemAdmin];
-    expect(await allowedActions(billing, policies, invoice, resolved)).toEqual([]);
-    expect(await allowedActions(alice, policies, invoice, resolved)).toEqual(everyAction);
-  });
+  it.effect("Rbac: a role permit never reaches it, even when a resolver gives it the role", () =>
+    Effect.gen(function* () {
+      const config = {
+        userRoles: { alice: ["admin"] },
+        rolePermissions: { admin: [{ resource: "*", action: "*" }] },
+      };
+      const policies = Rbac.policies(config);
+      // An application resolver that (wrongly) makes the system principal an admin.
+      const systemAdmin = Entity.entity(billing, { parents: [Rbac.roleRef("admin")] });
+      const resolved = [...Rbac.entities(config), systemAdmin];
+      expect(
+        yield* Effect.promise(() => allowedActions(billing, policies, invoice, resolved)),
+      ).toEqual([]);
+      expect(
+        yield* Effect.promise(() => allowedActions(alice, policies, invoice, resolved)),
+      ).toEqual(everyAction);
+    }),
+  );
 
   it("Rbac refuses System as the principal type", () => {
     const config = {
@@ -540,56 +601,82 @@ describe("a system principal is denied under every library policy set with no gr
     expect(() => Rbac.layer(config)).toThrow(/reserved for system principals/);
   });
 
-  it('Policy.permission({ action: "*", resource: "*" }) is not an allow-all for it', async () => {
-    const everything = [Policy.permission({ action: "*", resource: "*" })];
-    expect(await allowedActions(billing, everything, invoice)).toEqual([]);
-    expect(await allowedActions(alice, everything, invoice)).toEqual(everyAction);
-  });
+  it.effect('Policy.permission({ action: "*", resource: "*" }) is not an allow-all for it', () =>
+    Effect.gen(function* () {
+      const everything = [Policy.permission({ action: "*", resource: "*" })];
+      expect(yield* Effect.promise(() => allowedActions(billing, everything, invoice))).toEqual([]);
+      expect(yield* Effect.promise(() => allowedActions(alice, everything, invoice))).toEqual(
+        everyAction,
+      );
+    }),
+  );
 
-  it("Policy.action's default principal scope does not reach it", async () => {
-    const charge = [Policy.action("invoice:charge")];
-    expect(await allowedActions(billing, charge, invoice)).toEqual([]);
-    expect(await allowedActions(alice, charge, invoice)).toEqual(["invoice:charge"]);
-  });
+  it.effect("Policy.action's default principal scope does not reach it", () =>
+    Effect.gen(function* () {
+      const charge = [Policy.action("invoice:charge")];
+      expect(yield* Effect.promise(() => allowedActions(billing, charge, invoice))).toEqual([]);
+      expect(yield* Effect.promise(() => allowedActions(alice, charge, invoice))).toEqual([
+        "invoice:charge",
+      ]);
+    }),
+  );
 
-  it("Policy.roleAtLeast's default principal scope does not reach it, whatever its role", async () => {
-    const ladder = [Policy.roleAtLeast(Roles, "user")];
-    expect(await allowedActions(billing, ladder, invoice, [billingAsAdmin])).toEqual([]);
-    expect(await allowedActions(alice, ladder, invoice, [aliceAsAdmin])).toEqual(everyAction);
-  });
-
-  it("a bare Policy.permit and a Policy.custom permit do not reach it", async () => {
-    const bare = [Policy.permit({ id: "everything" })];
-    const custom: ReadonlyArray<Policy.Policy> = [
-      Policy.custom({ id: "always", predicate: () => Effect.succeed(true) }),
-    ];
-    expect(await allowedActions(billing, bare, invoice)).toEqual([]);
-    expect(await allowedActions(billing, custom, invoice)).toEqual([]);
-    expect(await allowedActions(alice, bare, invoice)).toEqual(everyAction);
-    expect(await allowedActions(alice, custom, invoice)).toEqual(everyAction);
-  });
-
-  it("protectedField: an unscoped policy neither shows nor accepts the field", async () => {
-    const View = Schema.Struct({
-      id: Schema.String,
-      secret: protectedField(Schema.String, {
-        policies: Policy.permission({ action: "*", resource: "*" }),
-        action: "account:read-secret",
-        resource: invoice,
+  it.effect(
+    "Policy.roleAtLeast's default principal scope does not reach it, whatever its role",
+    () =>
+      Effect.gen(function* () {
+        const ladder = [Policy.roleAtLeast(Roles, "user")];
+        expect(
+          yield* Effect.promise(() => allowedActions(billing, ladder, invoice, [billingAsAdmin])),
+        ).toEqual([]);
+        expect(
+          yield* Effect.promise(() => allowedActions(alice, ladder, invoice, [aliceAsAdmin])),
+        ).toEqual(everyAction);
       }),
-    });
-    const value = { id: "a-1", secret: "s3cret" };
-    expect(await as(Schema.encodeEffect(View)(value), billing)).toEqual({ id: "a-1" });
-    const refused = await as(Effect.result(Schema.decodeEffect(View)(value)), billing);
-    expect(Result.isFailure(refused)).toBe(true);
-    expect(await as(Schema.encodeEffect(View)(value), alice)).toEqual(value);
-  });
+  );
+
+  it.effect("a bare Policy.permit and a Policy.custom permit do not reach it", () =>
+    Effect.gen(function* () {
+      const bare = [Policy.permit({ id: "everything" })];
+      const custom: ReadonlyArray<Policy.Policy> = [
+        Policy.custom({ id: "always", predicate: () => Effect.succeed(true) }),
+      ];
+      expect(yield* Effect.promise(() => allowedActions(billing, bare, invoice))).toEqual([]);
+      expect(yield* Effect.promise(() => allowedActions(billing, custom, invoice))).toEqual([]);
+      expect(yield* Effect.promise(() => allowedActions(alice, bare, invoice))).toEqual(
+        everyAction,
+      );
+      expect(yield* Effect.promise(() => allowedActions(alice, custom, invoice))).toEqual(
+        everyAction,
+      );
+    }),
+  );
+
+  it.effect("protectedField: an unscoped policy neither shows nor accepts the field", () =>
+    Effect.gen(function* () {
+      const View = Schema.Struct({
+        id: Schema.String,
+        secret: protectedField(Schema.String, {
+          policies: Policy.permission({ action: "*", resource: "*" }),
+          action: "account:read-secret",
+          resource: invoice,
+        }),
+      });
+      const value = { id: "a-1", secret: "s3cret" };
+      expect(yield* as(Schema.encodeEffect(View)(value), billing)).toEqual({
+        id: "a-1",
+      });
+      const refused = yield* as(Effect.result(Schema.decodeEffect(View)(value)), billing);
+      expect(Result.isFailure(refused)).toBe(true);
+      expect(yield* as(Schema.encodeEffect(View)(value), alice)).toEqual(value);
+    }),
+  );
 });
 
 const as = <A, E>(
   effect: Effect.Effect<A, E, Authorizer.CurrentPrincipal>,
   who: Entity.EntityRef,
-) => Effect.runPromise(effect.pipe(Authorizer.CurrentPrincipal.provide(who)));
+) => effect.pipe(Authorizer.CurrentPrincipal.provide(who));
 
 describe("with an explicit grant, a system principal gets exactly that", () => {
   const owned = OwnedAccess.make({ guards, viewPrivate: Axes.corpusWrite });
@@ -607,90 +694,111 @@ describe("with an explicit grant, a system principal gets exactly that", () => {
     resource: Policy.isType("Owned"),
   });
 
-  it("beside every library policy set, only the granted action is allowed", async () => {
-    const policies = [
-      ...owned.policies,
-      ...guards.policies.ownerOrRole("user"),
-      ...Rbac.policies({
-        userRoles: {},
-        rolePermissions: { admin: [{ resource: "*", action: "*" }] },
+  it.effect("beside every library policy set, only the granted action is allowed", () =>
+    Effect.gen(function* () {
+      const policies = [
+        ...owned.policies,
+        ...guards.policies.ownerOrRole("user"),
+        ...Rbac.policies({
+          userRoles: {},
+          rolePermissions: { admin: [{ resource: "*", action: "*" }] },
+        }),
+        Policy.permission({ action: "*", resource: "*" }),
+        Policy.action("delete"),
+        Policy.roleAtLeast(Roles, "user"),
+        purge,
+      ];
+      const resolved = [
+        row,
+        Entity.entity(billing, { attributes: { role: "admin" }, parents: [Rbac.roleRef("admin")] }),
+      ];
+      expect(
+        yield* Effect.promise(() =>
+          allowedActions(billing, policies, row.ref, resolved, { follows: true }),
+        ),
+      ).toEqual(["owned:purge"]);
+      // Another system principal gets nothing from billing's grant.
+      expect(yield* Effect.promise(() => allowedActions(retry, policies, row.ref, [row]))).toEqual(
+        [],
+      );
+    }),
+  );
+
+  it.effect(
+    "a permit scoped to the System type, or to a group of system principals, reaches it",
+    () =>
+      Effect.gen(function* () {
+        const anyJob = Policy.permit({
+          id: "jobs:read",
+          principal: Policy.isType(System.entityType),
+          action: Policy.eq(Entity.ref("Action", "read")),
+        });
+        const jobs = Entity.ref(System.entityType, "jobs");
+        const groupJobs = Policy.permit({
+          id: "jobs-group:update",
+          principal: Policy.inScope(jobs),
+          action: Policy.eq(Entity.ref("Action", "update")),
+        });
+        const inGroup = Entity.entity(billing, { parents: [jobs] });
+        expect(
+          yield* Effect.promise(() =>
+            allowedActions(billing, [anyJob, groupJobs], invoice, [inGroup]),
+          ),
+        ).toEqual(["read", "update"]);
+        expect(
+          yield* Effect.promise(() => allowedActions(retry, [anyJob, groupJobs], invoice)),
+        ).toEqual(["read"]);
+        expect(
+          yield* Effect.promise(() => allowedActions(alice, [anyJob, groupJobs], invoice)),
+        ).toEqual([]);
       }),
-      Policy.permission({ action: "*", resource: "*" }),
-      Policy.action("delete"),
-      Policy.roleAtLeast(Roles, "user"),
-      purge,
-    ];
-    const resolved = [
-      row,
-      Entity.entity(billing, { attributes: { role: "admin" }, parents: [Rbac.roleRef("admin")] }),
-    ];
-    expect(await allowedActions(billing, policies, row.ref, resolved, { follows: true })).toEqual([
-      "owned:purge",
-    ]);
-    // Another system principal gets nothing from billing's grant.
-    expect(await allowedActions(retry, policies, row.ref, [row])).toEqual([]);
-  });
+  );
 
-  it("a permit scoped to the System type, or to a group of system principals, reaches it", async () => {
-    const anyJob = Policy.permit({
-      id: "jobs:read",
-      principal: Policy.isType(System.entityType),
-      action: Policy.eq(Entity.ref("Action", "read")),
-    });
-    const jobs = Entity.ref(System.entityType, "jobs");
-    const groupJobs = Policy.permit({
-      id: "jobs-group:update",
-      principal: Policy.inScope(jobs),
-      action: Policy.eq(Entity.ref("Action", "update")),
-    });
-    const inGroup = Entity.entity(billing, { parents: [jobs] });
-    expect(await allowedActions(billing, [anyJob, groupJobs], invoice, [inGroup])).toEqual([
-      "read",
-      "update",
-    ]);
-    expect(await allowedActions(retry, [anyJob, groupJobs], invoice)).toEqual(["read"]);
-    expect(await allowedActions(alice, [anyJob, groupJobs], invoice)).toEqual([]);
-  });
+  it.effect("an unscoped forbid still binds it, declarative or custom", () =>
+    Effect.gen(function* () {
+      const charge = [chargeInvoices];
+      expect(yield* decideAs(billing, charge, "invoice:charge", invoice)).toBe(true);
+      const freeze = Policy.forbid({
+        id: "freeze",
+        action: Policy.eq(Entity.ref("Action", "invoice:charge")),
+      });
+      expect(yield* decideAs(billing, [...charge, freeze], "invoice:charge", invoice)).toBe(false);
+      const customFreeze: Policy.Policy = Policy.custom({
+        id: "custom-freeze",
+        effect: "forbid",
+        predicate: () => Effect.succeed(true),
+      });
+      expect(yield* decideAs(billing, [...charge, customFreeze], "invoice:charge", invoice)).toBe(
+        false,
+      );
+    }),
+  );
 
-  it("an unscoped forbid still binds it, declarative or custom", async () => {
-    const charge = [chargeInvoices];
-    expect(await decideAs(billing, charge, "invoice:charge", invoice)).toBe(true);
-    const freeze = Policy.forbid({
-      id: "freeze",
-      action: Policy.eq(Entity.ref("Action", "invoice:charge")),
-    });
-    expect(await decideAs(billing, [...charge, freeze], "invoice:charge", invoice)).toBe(false);
-    const customFreeze: Policy.Policy = Policy.custom({
-      id: "custom-freeze",
-      effect: "forbid",
-      predicate: () => Effect.succeed(true),
-    });
-    expect(await decideAs(billing, [...charge, customFreeze], "invoice:charge", invoice)).toBe(
-      false,
-    );
-  });
-
-  it("protectedField: a grant for the field's action shows and accepts it", async () => {
-    const View = Schema.Struct({
-      id: Schema.String,
-      secret: protectedField(Schema.String, {
-        policies: [
-          Policy.permission({ action: "*", resource: "*" }),
-          System.grant("billing-cron", {
-            id: "billing-cron:read-secret",
-            action: "account:read-secret",
-            resource: Policy.isType("Invoice"),
-          }),
-        ],
-        action: "account:read-secret",
-        resource: invoice,
-      }),
-    });
-    const value = { id: "a-1", secret: "s3cret" };
-    expect(await as(Schema.encodeEffect(View)(value), billing)).toEqual(value);
-    expect(await as(Schema.decodeEffect(View)(value), billing)).toEqual(value);
-    expect(await as(Schema.encodeEffect(View)(value), retry)).toEqual({ id: "a-1" });
-  });
+  it.effect("protectedField: a grant for the field's action shows and accepts it", () =>
+    Effect.gen(function* () {
+      const View = Schema.Struct({
+        id: Schema.String,
+        secret: protectedField(Schema.String, {
+          policies: [
+            Policy.permission({ action: "*", resource: "*" }),
+            System.grant("billing-cron", {
+              id: "billing-cron:read-secret",
+              action: "account:read-secret",
+              resource: Policy.isType("Invoice"),
+            }),
+          ],
+          action: "account:read-secret",
+          resource: invoice,
+        }),
+      });
+      const value = { id: "a-1", secret: "s3cret" };
+      expect(yield* as(Schema.encodeEffect(View)(value), billing)).toEqual(value);
+      expect(yield* as(Schema.decodeEffect(View)(value), billing)).toEqual(value);
+      expect(yield* as(Schema.encodeEffect(View)(value), retry)).toEqual({
+        id: "a-1",
+      });
+    }),
+  );
 });
 
 const field = (policies: ReadonlyArray<Policy.Policy>) =>
@@ -710,40 +818,49 @@ const encodeLogged = (policies: ReadonlyArray<Policy.Policy>, who: Entity.Entity
   );
 
 describe("protectedField decisions about a system principal are audited by name", () => {
-  it("an allow is logged at info with the granting policy", async () => {
-    const records = await encodeLogged([chargeInvoices], billing);
-    const decision = records.find((record) => record.text.includes("authorization.decision"));
-    expect(decision?.level).toBe("Info");
-    expect(decision?.text).toContain('System::\\"billing-cron\\"');
-    expect(decision?.text).toContain("billing-cron:charge-invoices");
-  });
+  it.effect("an allow is logged at info with the granting policy", () =>
+    Effect.gen(function* () {
+      const records = yield* Effect.promise(() => encodeLogged([chargeInvoices], billing));
+      const decision = records.find((record) => record.text.includes("authorization.decision"));
+      expect(decision?.level).toBe("Info");
+      expect(decision?.text).toContain('System::\\"billing-cron\\"');
+      expect(decision?.text).toContain("billing-cron:charge-invoices");
+    }),
+  );
 
-  it("a denial is logged at warning", async () => {
-    const records = await encodeLogged(
-      [Policy.permission({ action: "*", resource: "*" })],
-      billing,
-    );
-    const decision = records.find((record) => record.text.includes("authorization.decision"));
-    expect(decision?.level).toBe("Warn");
-    expect(decision?.text).toContain("default-deny");
-  });
+  it.effect("a denial is logged at warning", () =>
+    Effect.gen(function* () {
+      const records = yield* Effect.promise(() =>
+        encodeLogged([Policy.permission({ action: "*", resource: "*" })], billing),
+      );
+      const decision = records.find((record) => record.text.includes("authorization.decision"));
+      expect(decision?.level).toBe("Warn");
+      expect(decision?.text).toContain("default-deny");
+    }),
+  );
 
-  it("a resolver failure denies and is logged at warning", async () => {
-    const records = await captureLogs(
-      Schema.encodeEffect(field([chargeInvoices]))({ secret: "s" }).pipe(
-        Authorizer.CurrentPrincipal.provide(billing),
-        Effect.provideService(Authorizer.EntityResolver, {
-          resolve: () => Effect.fail(new Errors.AuthError({ message: "down" })),
-        }),
-      ),
-    );
-    const decision = records.find((record) => record.text.includes("authorization.decision"));
-    expect(decision?.level).toBe("Warn");
-    expect(decision?.text).toContain("resolver-error");
-  });
+  it.effect("a resolver failure denies and is logged at warning", () =>
+    Effect.gen(function* () {
+      const records = yield* Effect.promise(() =>
+        captureLogs(
+          Schema.encodeEffect(field([chargeInvoices]))({ secret: "s" }).pipe(
+            Authorizer.CurrentPrincipal.provide(billing),
+            Effect.provideService(Authorizer.EntityResolver, {
+              resolve: () => Effect.fail(new Errors.AuthError({ message: "down" })),
+            }),
+          ),
+        ),
+      );
+      const decision = records.find((record) => record.text.includes("authorization.decision"));
+      expect(decision?.level).toBe("Warn");
+      expect(decision?.text).toContain("resolver-error");
+    }),
+  );
 
-  it("a human's field decision is not logged", async () => {
-    const records = await encodeLogged([chargeInvoices], alice);
-    expect(records.some((record) => record.text.includes("authorization.decision"))).toBe(false);
-  });
+  it.effect("a human's field decision is not logged", () =>
+    Effect.gen(function* () {
+      const records = yield* Effect.promise(() => encodeLogged([chargeInvoices], alice));
+      expect(records.some((record) => record.text.includes("authorization.decision"))).toBe(false);
+    }),
+  );
 });

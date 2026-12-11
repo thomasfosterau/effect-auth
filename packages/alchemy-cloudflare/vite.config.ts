@@ -25,6 +25,9 @@ export default defineConfig({
     extra: { "test:alchemy": `vp test run ${alchemyRuntimeSuite}` },
   }),
   test: {
+    // Run `@effect/vitest` through Vite with the tests, so it registers them
+    // with the same Vitest instance `vite-plus/test` does.
+    server: { deps: { inline: ["@effect/vitest"] } },
     globals: true,
     environment: "node",
     exclude: ["**/node_modules/**", "**/dist/**", "**/.reference/**"],
