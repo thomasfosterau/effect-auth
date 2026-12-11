@@ -13,6 +13,7 @@ import type { PGlite } from "@electric-sql/pglite";
 import { eq } from "drizzle-orm";
 import { boolean, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
 import { drizzle } from "drizzle-orm/pglite";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
@@ -26,7 +27,7 @@ import {
   notNullContract,
   singleTableContract,
   USER,
-  USER_CREATED_AT,
+  USER_CREATED_DATE,
   verifiedAtContract,
 } from "./testing/IdentifierStoreContract.ts";
 import { migratedPglite, truncate } from "./testing/PgliteTemplate.ts";
@@ -138,8 +139,8 @@ const seedUsers = async (): Promise<void> => {
   await drizzle({ client })
     .insert(appUsers)
     .values([
-      { userId: USER.ada, createdAt: USER_CREATED_AT, updatedAt: USER_CREATED_AT },
-      { userId: USER.grace, createdAt: USER_CREATED_AT, updatedAt: USER_CREATED_AT },
+      { userId: USER.ada, createdAt: USER_CREATED_DATE, updatedAt: USER_CREATED_DATE },
+      { userId: USER.grace, createdAt: USER_CREATED_DATE, updatedAt: USER_CREATED_DATE },
     ]);
 };
 
@@ -174,12 +175,12 @@ notNullContract("single-table PostgreSQL", {
         {
           userId: USER.ada,
           email: "ada@example.com",
-          createdAt: USER_CREATED_AT,
+          createdAt: USER_CREATED_DATE,
         },
         {
           userId: USER.grace,
           email: "grace@example.com",
-          createdAt: USER_CREATED_AT,
+          createdAt: USER_CREATED_DATE,
         },
       ]);
   },
@@ -204,8 +205,8 @@ verifiedAtContract("single-table PostgreSQL", {
     await drizzle({ client })
       .insert(verifiedUsers)
       .values([
-        { userId: USER.ada, createdAt: USER_CREATED_AT },
-        { userId: USER.grace, createdAt: USER_CREATED_AT },
+        { userId: USER.ada, createdAt: USER_CREATED_DATE },
+        { userId: USER.grace, createdAt: USER_CREATED_DATE },
       ]);
   },
   readUserRow: async (userId: string) => {
@@ -261,7 +262,11 @@ conformance(
         try: () =>
           drizzle({ client })
             .insert(appUsers)
-            .values({ userId: user.id, createdAt: user.createdAt, updatedAt: user.updatedAt }),
+            .values({
+              userId: user.id,
+              createdAt: DateTime.toDateUtc(user.createdAt),
+              updatedAt: DateTime.toDateUtc(user.updatedAt),
+            }),
         catch: (cause) => new Auth.Errors.AuthError({ message: "test setup failed", cause }),
       }).pipe(Effect.orDie),
   }),

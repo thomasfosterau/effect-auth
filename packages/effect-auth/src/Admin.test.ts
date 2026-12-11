@@ -129,7 +129,9 @@ const emailOf = (userId: string): string =>
     Array.from(MutableHashMap.values(identifiers)).filter(
       (identifier) => identifier.userId === userId && identifier.type === "email",
     ),
-    Order.mapInput(Order.Number, (identifier: Identifier) => identifier.createdAt.getTime()),
+    Order.mapInput(Order.Number, (identifier: Identifier) =>
+      DateTime.toEpochMillis(identifier.createdAt),
+    ),
   )[0]?.value ?? "";
 
 /** `localeCompare` as an `Order`. */
@@ -166,8 +168,8 @@ const adminUserStore = {
         id,
         name: input.name,
         image: input.image,
-        createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-        updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+        createdAt: DateTime.nowUnsafe(),
+        updatedAt: DateTime.nowUnsafe(),
         attributes: input.attributes ?? {},
       };
       MutableHashMap.set(users, id, user);
@@ -228,8 +230,8 @@ const makeTestContext = async (
 const seedUser = (id: string, email: string, attributes: Attributes = {}): User => {
   const user: User = {
     id,
-    createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-    updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+    createdAt: DateTime.nowUnsafe(),
+    updatedAt: DateTime.nowUnsafe(),
     attributes,
   };
   MutableHashMap.set(users, id, user);
@@ -238,8 +240,8 @@ const seedUser = (id: string, email: string, attributes: Attributes = {}): User 
     type: "email",
     value: email,
     verified: true,
-    verifiedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-    now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+    verifiedAt: DateTime.nowUnsafe(),
+    now: DateTime.nowUnsafe(),
   });
   MutableHashMap.set(identifiers, identifier.id, identifier);
   return user;
@@ -251,9 +253,9 @@ const sessionOf = (user: User, attributes: Attributes = {}): Session => {
   return {
     id: sha256Hex(`token-${user.id}`),
     userId: user.id,
-    expiresAt: DateTime.toDateUtc(DateTime.add(now, { hours: 1 })),
-    createdAt: DateTime.toDateUtc(now),
-    lastActivityAt: DateTime.toDateUtc(now),
+    expiresAt: DateTime.add(now, { hours: 1 }),
+    createdAt: now,
+    lastActivityAt: now,
     attributes,
   };
 };
@@ -573,8 +575,8 @@ describe("AdminService", () => {
   it("reads ban expiry from the Clock, so TestClock decides when a ban lapses", async () => {
     const user: User = {
       id: "user-clock",
-      createdAt: DateTime.toDateUtc(DateTime.makeUnsafe(0)),
-      updatedAt: DateTime.toDateUtc(DateTime.makeUnsafe(0)),
+      createdAt: DateTime.makeUnsafe(0),
+      updatedAt: DateTime.makeUnsafe(0),
       attributes: { banned: true, banExpires: 10_000 },
     };
     const result = await Effect.runPromise(
@@ -802,7 +804,7 @@ describe("AdminService", () => {
     assert(P.isNumber(impersonationExpiresAt));
     expect(impersonationExpiresAt).toBeGreaterThanOrEqual(before + 15 * 60 * 1000);
     // The session itself ends at the deadline, not at the normal lifetime.
-    expect(session.expiresAt.getTime()).toBe(impersonationExpiresAt);
+    expect(DateTime.toEpochMillis(session.expiresAt)).toBe(impersonationExpiresAt);
     expect(MutableHashMap.has(sessions, session.id)).toBe(true);
 
     const missingTarget = await runService(testContext, {}, (service) =>
@@ -1052,7 +1054,12 @@ describe("AdminService", () => {
     // The store was handed each primary address to create the user with.
     expect(createdWith).toEqual([
       { type: "email", value: "alice@example.com", verified: false },
-      { type: "email", value: "bob@example.com", verified: true, verifiedAt: expect.any(Date) },
+      {
+        type: "email",
+        value: "bob@example.com",
+        verified: true,
+        verifiedAt: expect.objectContaining({ _tag: "Utc" }),
+      },
     ]);
   });
 
@@ -1185,8 +1192,8 @@ describe("AdminService", () => {
     const admin = seedUser("admin-1", "admin@example.com", { role: "admin" });
     const owner: User = {
       id: "owner",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     };
     MutableHashMap.set(users, owner.id, owner);
@@ -1195,7 +1202,7 @@ describe("AdminService", () => {
       type: "email",
       value: "owner@example.com",
       verified: false,
-      now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      now: DateTime.nowUnsafe(),
     });
     MutableHashMap.set(identifiers, ownerEmail.id, ownerEmail);
     MutableHashMap.set(passwordHashes, owner.id, "owner-hash");
@@ -1323,11 +1330,9 @@ describe("AdminService", () => {
         const expiredSession = {
           id: "expired-hash",
           userId: "user-1",
-          expiresAt: DateTime.toDateUtc(
-            DateTime.subtract(yield* DateTime.now, { milliseconds: 1000 }),
-          ),
-          createdAt: yield* DateTime.nowAsDate,
-          lastActivityAt: yield* DateTime.nowAsDate,
+          expiresAt: DateTime.subtract(yield* DateTime.now, { milliseconds: 1000 }),
+          createdAt: yield* DateTime.now,
+          lastActivityAt: yield* DateTime.now,
           attributes: {},
         };
         MutableHashMap.set(sessions, "expired-hash", expiredSession);
@@ -1340,7 +1345,9 @@ describe("AdminService", () => {
     expect(result.length).toBe(2);
     expect(result.every((s) => s.userId === "user-1")).toBe(true);
     expect(
-      result.every((s) => s.expiresAt.getTime() > DateTime.toEpochMillis(DateTime.nowUnsafe())),
+      result.every(
+        (s) => DateTime.toEpochMillis(s.expiresAt) > DateTime.toEpochMillis(DateTime.nowUnsafe()),
+      ),
     ).toBe(true);
   });
 

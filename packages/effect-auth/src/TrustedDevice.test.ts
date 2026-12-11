@@ -62,8 +62,8 @@ const testConfig = { secret: Redacted.make("test-hmac-secret-32bytes-exactly!!")
 
 const testUser: User = {
   id: "user-td-1",
-  createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-  updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+  createdAt: DateTime.nowUnsafe(),
+  updatedAt: DateTime.nowUnsafe(),
   attributes: {},
 };
 

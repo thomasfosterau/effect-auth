@@ -17,13 +17,13 @@ const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 // Fixtures
 // ---------------------------------------------------------------------------
 
-const now = DateTime.toDateUtc(DateTime.nowUnsafe());
+const now = DateTime.nowUnsafe();
 
 const resolved: Types.SessionWithUser = {
   session: {
     id: "session-1",
     userId: "user-42",
-    expiresAt: DateTime.toDateUtc(DateTime.makeUnsafe(now.getTime() + 3600_000)),
+    expiresAt: DateTime.makeUnsafe(DateTime.toEpochMillis(now) + 3600_000),
     createdAt: now,
     lastActivityAt: now,
     attributes: {},

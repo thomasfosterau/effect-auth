@@ -50,12 +50,12 @@ describe.skipIf(skipWithoutServer)("effect-auth on Postgres over @effect/sql-pg"
         const users = yield* Auth.Email.EmailPasswordStore;
         const sessions = yield* Auth.SessionStore.SessionStore;
         const { user } = yield* users.createUser({ name: "Ada", attributes: { plan: "pro" } });
-        const now = yield* DateTime.nowAsDate;
+        const now = yield* DateTime.now;
         const id = `sess-${user.id}`;
         yield* sessions.create({
           id,
           userId: user.id,
-          expiresAt: DateTime.toDateUtc(DateTime.makeUnsafe(now.getTime() + 60_000)),
+          expiresAt: DateTime.add(now, { milliseconds: 60_000 }),
           createdAt: now,
           lastActivityAt: now,
           attributes: {},

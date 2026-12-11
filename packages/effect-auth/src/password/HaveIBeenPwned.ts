@@ -146,7 +146,7 @@ export const HaveIBeenPwnedPlugin = (config: HibpConfig = {}) => {
         Option.match(users, {
           onNone: () => Effect.void,
           onSome: (store) =>
-            DateTime.nowAsDate.pipe(
+            DateTime.now.pipe(
               Effect.flatMap((updatedAt) =>
                 store.updateAttributes(
                   userId,

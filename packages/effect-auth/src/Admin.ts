@@ -648,7 +648,7 @@ export const make = (
                 }),
             },
             ...(!willBeAdmin && { remove: [ROLE_REVALIDATE_BY_ATTRIBUTE] }),
-            updatedAt: yield* DateTime.nowAsDate,
+            updatedAt: yield* DateTime.now,
           }),
         );
         // A demoted administrator is signed out, which ends every
@@ -688,7 +688,7 @@ export const make = (
               [ROLE_REVALIDATE_BY_ATTRIBUTE]:
                 (yield* Clock.currentTimeMillis) + revalidationPeriod.value,
             },
-            updatedAt: yield* DateTime.nowAsDate,
+            updatedAt: yield* DateTime.now,
           }),
         );
       }),
@@ -704,7 +704,7 @@ export const make = (
             ...(enabled
               ? { set: { [PHISHING_RESISTANT_ONLY_ATTRIBUTE]: true } }
               : { remove: [PHISHING_RESISTANT_ONLY_ATTRIBUTE] }),
-            updatedAt: yield* DateTime.nowAsDate,
+            updatedAt: yield* DateTime.now,
           }),
         );
         // A session another method issued would outlive the mark.
@@ -752,7 +752,7 @@ export const make = (
                   : undefined,
               }),
             },
-            updatedAt: yield* DateTime.nowAsDate,
+            updatedAt: yield* DateTime.now,
           }),
         );
 
@@ -769,7 +769,7 @@ export const make = (
           userStore.updateAttributes(userId, {
             remove: BAN_ATTRIBUTES,
             set: { banned: false },
-            updatedAt: yield* DateTime.nowAsDate,
+            updatedAt: yield* DateTime.now,
           }),
         );
       }),
@@ -899,7 +899,7 @@ export const make = (
             type: "email",
             value: normalizeEmail(input.email),
             verified: emailVerified,
-            ...definedKeys({ verifiedAt: emailVerified ? yield* DateTime.nowAsDate : undefined }),
+            ...definedKeys({ verifiedAt: emailVerified ? yield* DateTime.now : undefined }),
           },
           (identifier) =>
             adminStore.createUser({
@@ -914,7 +914,7 @@ export const make = (
           ),
         );
 
-        const now = yield* DateTime.nowAsDate;
+        const now = yield* DateTime.now;
         yield* Effect.forEach(
           extraIdentifiers,
           (ident) =>

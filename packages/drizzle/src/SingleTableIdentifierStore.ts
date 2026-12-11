@@ -31,6 +31,7 @@
 
 import { and, eq, isNotNull, isNull } from "drizzle-orm";
 import type { Table } from "drizzle-orm";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -46,7 +47,7 @@ import {
   writeValues,
 } from "./Columns.ts";
 import { type DrizzleSelected, DrizzleDatabase } from "./Database.ts";
-import { queryRunner, selectOne, presentKeys } from "./internal.ts";
+import { fromColumn, queryRunner, selectOne, presentKeys, toColumn } from "./internal.ts";
 
 // ---------------------------------------------------------------------------
 // Mapping
@@ -137,8 +138,8 @@ const toIdentifier = (row: UserRow): Option.Option<Auth.Identifier.Identifier> =
     type: "email",
     value: row.email,
     verified: row.emailVerified,
-    createdAt: row.createdAt,
-    ...presentKeys({ verifiedAt }),
+    createdAt: fromColumn(row.createdAt),
+    ...presentKeys({ verifiedAt: verifiedAt === null ? undefined : fromColumn(verifiedAt) }),
   });
 };
 
@@ -169,8 +170,10 @@ export const make = (
      * mapped, nothing when it is not (so nothing is written to a column that
      * does not exist).
      */
-    const verifiedAtWrite = (value: Date | null) =>
-      verifiedAtColumn === undefined ? {} : { emailVerifiedAt: value };
+    const verifiedAtWrite = (value: DateTime.Utc | undefined) =>
+      verifiedAtColumn === undefined
+        ? {}
+        : { emailVerifiedAt: value === undefined ? null : toColumn(value) };
 
     /** `users.email IS NOT NULL`: the row holds an identifier. */
     const holdsEmail = () => isNotNull(column.email);
@@ -187,7 +190,7 @@ export const make = (
             writeValues(users, {
               email: null,
               emailVerified: false,
-              ...verifiedAtWrite(null),
+              ...verifiedAtWrite(undefined),
             }),
           )
           .where(eq(column.id, userId))
@@ -263,7 +266,7 @@ export const make = (
                 writeValues(users, {
                   email: identifier.value,
                   emailVerified: identifier.verified,
-                  ...verifiedAtWrite(identifier.verifiedAt ?? null),
+                  ...verifiedAtWrite(identifier.verifiedAt),
                 }),
               )
               .where(and(eq(column.id, identifier.userId), isNull(column.email)))
@@ -304,7 +307,7 @@ export const make = (
                 writeValues(users, {
                   email: to.value,
                   emailVerified: to.verified,
-                  ...verifiedAtWrite(to.verifiedAt ?? null),
+                  ...verifiedAtWrite(to.verifiedAt),
                 }),
               )
               .where(and(eq(column.id, from.userId), eq(column.email, from.value)))

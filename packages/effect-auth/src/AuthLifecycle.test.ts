@@ -71,8 +71,8 @@ const addEmailIdentifier = (userId: string, email: string, verified: boolean) =>
     type: "email",
     value: email,
     verified,
-    ...definedKeys({ verifiedAt: verified ? DateTime.toDateUtc(DateTime.nowUnsafe()) : undefined }),
-    now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+    ...definedKeys({ verifiedAt: verified ? DateTime.nowUnsafe() : undefined }),
+    now: DateTime.nowUnsafe(),
   });
   MutableHashMap.set(identifierRecords, identifier.id, identifier);
 };
@@ -130,8 +130,8 @@ const emailPasswordStore = {
       const user: User = {
         id,
         ...(name !== undefined && { name }),
-        createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-        updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+        createdAt: DateTime.nowUnsafe(),
+        updatedAt: DateTime.nowUnsafe(),
         attributes: attributes ?? {},
       };
       MutableHashMap.set(users, id, user);
@@ -183,7 +183,10 @@ const emailVerificationStore = {
     Effect.sync(() => {
       let latest = Option.none<EmailVerification>();
       MutableHashMap.forEach(verifications, (v) => {
-        if (v.userId === userId && !Option.exists(latest, (l) => l.createdAt >= v.createdAt)) {
+        if (
+          v.userId === userId &&
+          !Option.exists(latest, (l) => DateTime.isGreaterThanOrEqualTo(l.createdAt, v.createdAt))
+        ) {
           latest = Option.some(v);
         }
       });
@@ -371,8 +374,8 @@ describe("AuthLifecycleService", () => {
       id: "user-pending",
       name: "Pending Holder",
       image: "https://example.com/pending.png",
-      createdAt: DateTime.toDateUtc(DateTime.makeUnsafe("2020-01-01T00:00:00Z")),
-      updatedAt: DateTime.toDateUtc(DateTime.makeUnsafe("2021-01-01T00:00:00Z")),
+      createdAt: DateTime.makeUnsafe("2020-01-01T00:00:00Z"),
+      updatedAt: DateTime.makeUnsafe("2021-01-01T00:00:00Z"),
       attributes: { plan: "enterprise", secret: "holder-only" },
     };
     MutableHashMap.set(users, pending.id, pending);
@@ -403,7 +406,9 @@ describe("AuthLifecycleService", () => {
     expect(result.user.image).toBeUndefined();
     expect(result.user.attributes).toEqual({ plan: "free" });
     expect(result.user.createdAt).toEqual(result.user.updatedAt);
-    expect(result.user.createdAt.getTime()).toBeGreaterThan(pending.updatedAt.getTime());
+    expect(DateTime.toEpochMillis(result.user.createdAt)).toBeGreaterThan(
+      DateTime.toEpochMillis(pending.updatedAt),
+    );
     expect(result.identifier).toEqual({ type: "email", value: "pending@example.com" });
     expect(result.needsEmailVerification).toBe(true);
     expect(result.session).toBeUndefined();
@@ -421,8 +426,8 @@ describe("AuthLifecycleService", () => {
 
     const holder: User = {
       id: "user-holder",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     };
     MutableHashMap.set(users, holder.id, holder);
@@ -455,8 +460,8 @@ describe("AuthLifecycleService", () => {
 
     const user: User = {
       id: "user-sign-in-unverified",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     };
 
@@ -497,8 +502,8 @@ describe("AuthLifecycleService", () => {
     );
     MutableHashMap.set(users, "user-cooldown", {
       id: "user-cooldown",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     });
     addEmailIdentifier("user-cooldown", "cooldown@example.com", false);
@@ -545,8 +550,8 @@ describe("AuthLifecycleService", () => {
     );
     MutableHashMap.set(users, "user-capped", {
       id: "user-capped",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     });
     addEmailIdentifier("user-capped", "capped@example.com", false);
@@ -586,8 +591,8 @@ describe("AuthLifecycleService", () => {
 
     const user: User = {
       id: "user-verify",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     };
 
@@ -626,7 +631,7 @@ describe("AuthLifecycleService", () => {
 
   it("answers the sign-in after verification with a challenge when the gate requires one", async () => {
     const testContext = await makeTestContext();
-    const now = DateTime.toDateUtc(DateTime.nowUnsafe());
+    const now = DateTime.nowUnsafe();
     const user: User = { id: "user-gated", createdAt: now, updatedAt: now, attributes: {} };
     MutableHashMap.set(users, user.id, user);
     addEmailIdentifier(user.id, "gated@example.com", false);
@@ -658,8 +663,8 @@ describe("AuthLifecycleService", () => {
 
     const user: User = {
       id: "user-verified",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     };
 
@@ -723,8 +728,8 @@ describe("AuthLifecycleService.signUp for a held address under antiEnumeration",
   const seedHolder = (verified: boolean): User => {
     const holder: User = {
       id: "user-holder",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     };
     MutableHashMap.set(users, holder.id, holder);
@@ -986,8 +991,8 @@ describe("AuthLifecycleService.verifyEmail on an address's first proof", () => {
     const context = await makeTestContext();
     const user: User = {
       id: "user-1",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     };
     MutableHashMap.set(users, user.id, user);
@@ -1015,8 +1020,8 @@ describe("AuthLifecycleService.verifyEmail on an address's first proof", () => {
     const context = await makeTestContext();
     const user: User = {
       id: "user-1",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     };
     MutableHashMap.set(users, user.id, user);
@@ -1067,8 +1072,8 @@ describe("AuthLifecycleService.verifyEmail on an address's first proof", () => {
     const context = await makeTestContext();
     const user: User = {
       id: "user-1",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     };
     MutableHashMap.set(users, user.id, user);
@@ -1098,8 +1103,8 @@ describe("AuthLifecycleService.verifyEmail on an address's first proof", () => {
 const seed = (id: string, email: string, verified: boolean) => {
   MutableHashMap.set(users, id, {
     id,
-    createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-    updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+    createdAt: DateTime.nowUnsafe(),
+    updatedAt: DateTime.nowUnsafe(),
     attributes: {},
   });
   addEmailIdentifier(id, email, verified);
@@ -1225,8 +1230,8 @@ describe("AuthLifecycleService.signUp never stores authority-bearing attributes"
     );
     const holder: User = {
       id: "user-holder",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     };
     MutableHashMap.set(users, holder.id, holder);

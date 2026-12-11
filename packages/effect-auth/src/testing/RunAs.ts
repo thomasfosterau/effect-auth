@@ -50,24 +50,23 @@ export interface RunAsOptions {
 
 const sessionLifetimeMillis = 24 * 60 * 60 * 1000;
 
-const decodeMillis = Schema.decodeUnknownEffect(Schema.DateFromMillis);
+const decodeMillis = Schema.decodeUnknownEffect(Schema.DateTimeUtcFromMillis);
 
 /**
  * A fixture session for `user`, started at `now` and expiring 24 hours later.
  *
- * Fails with a `SchemaError` when `now` is an Invalid Date (or the expiry
- * falls outside the `Date` range), rather than building a session whose
- * instants are Invalid Dates.
+ * Fails with a `SchemaError` when the expiry falls outside the range of a
+ * `Date`, rather than throwing.
  *
  * @since 0.1.0
  * @category constructors
  */
 export const sessionFor = (
   user: Types.User,
-  now: Date,
+  now: DateTime.Utc,
   overrides?: Partial<Omit<Types.Session, "userId">>,
 ): Effect.Effect<Types.SessionWithUser, Schema.SchemaError> =>
-  Effect.map(decodeMillis(now.getTime() + sessionLifetimeMillis), (expiresAt) => ({
+  Effect.map(decodeMillis(DateTime.toEpochMillis(now) + sessionLifetimeMillis), (expiresAt) => ({
     session: {
       id: `fixture-session-${user.id}`,
       expiresAt,
@@ -81,12 +80,12 @@ export const sessionFor = (
   }));
 
 const authenticated = (
-  user: (now: Date) => Types.User,
+  user: (now: DateTime.Utc) => Types.User,
   options: RunAsOptions | undefined,
 ): Layer.Layer<AuthenticatedServices> =>
   Layer.unwrap(
-    DateTime.nowAsDate.pipe(
-      // The Clock's own instant is always a valid Date, so a failure here is a
+    DateTime.now.pipe(
+      // The Clock's own instant is always within range, so a failure here is a
       // defect rather than an expected error.
       Effect.flatMap((now) => sessionFor(user(now), now, options?.session)),
       Effect.orDie,
@@ -139,8 +138,9 @@ export function layerAs(
  * import { SessionContext } from "@thomasfosterau/effect-auth"
  * import { type User } from "@thomasfosterau/effect-auth/Types"
  * import * as Testing from "@thomasfosterau/effect-auth/testing"
+ * import * as DateTime from "effect/DateTime"
  *
- * const now = new Date()
+ * const now = DateTime.nowUnsafe()
  * const ada: User = { id: "u-ada", createdAt: now, updatedAt: now, attributes: {} }
  *
  * const greeting = Effect.map(SessionContext.currentUserOption, (user) =>
@@ -214,12 +214,12 @@ export interface ViewerOptions<User> extends RunAsOptions {
    * field is left out), so `SessionContext.withRole()` reads the
    * same `role` the app's viewer holds.
    */
-  readonly toUser?: (viewer: User, now: Date) => Types.User;
+  readonly toUser?: (viewer: User, now: DateTime.Utc) => Types.User;
 }
 
 const isJson = Schema.is(Schema.Json);
 
-const defaultToUser = (viewer: ViewerFixture, now: Date): Types.User => {
+const defaultToUser = (viewer: ViewerFixture, now: DateTime.Utc): Types.User => {
   const { id, ...fields } = viewer;
   // Attributes are JSON: a field that is not (a `Date`, a function, …) stays
   // on the viewer and is left out of the user.

@@ -271,14 +271,14 @@ export const encodeSessionCacheCookie = (
       sid: primarySessionId,
       session: {
         ...s,
-        expiresAt: s.expiresAt.getTime(),
-        createdAt: s.createdAt.getTime(),
-        lastActivityAt: s.lastActivityAt.getTime(),
+        expiresAt: DateTime.toEpochMillis(s.expiresAt),
+        createdAt: DateTime.toEpochMillis(s.createdAt),
+        lastActivityAt: DateTime.toEpochMillis(s.lastActivityAt),
       },
       user: {
         ...u,
-        createdAt: u.createdAt.getTime(),
-        updatedAt: u.updatedAt.getTime(),
+        createdAt: DateTime.toEpochMillis(u.createdAt),
+        updatedAt: DateTime.toEpochMillis(u.updatedAt),
       },
     };
     const json = encodeJson(payload);
@@ -353,13 +353,13 @@ const restoreSnapshot = (
   const session: Types.Session = {
     id: ss.id,
     userId: ss.userId,
-    expiresAt: DateTime.toDateUtc(DateTime.makeUnsafe(ss.expiresAt)),
-    createdAt: DateTime.toDateUtc(DateTime.makeUnsafe(ss.createdAt)),
-    lastActivityAt: DateTime.toDateUtc(DateTime.makeUnsafe(ss.lastActivityAt)),
+    expiresAt: DateTime.makeUnsafe(ss.expiresAt),
+    createdAt: DateTime.makeUnsafe(ss.createdAt),
+    lastActivityAt: DateTime.makeUnsafe(ss.lastActivityAt),
     attributes: ss.attributes,
   };
   // Honour the session's own expiry even within the cache window.
-  if (now > session.expiresAt.getTime()) return Option.none();
+  if (now > DateTime.toEpochMillis(session.expiresAt)) return Option.none();
   // A key-bound session is validated against its key's proof every time.
   if (isKeyBound(session)) return Option.none();
 
@@ -368,8 +368,8 @@ const restoreSnapshot = (
     id: su.id,
     name: su.name,
     image: su.image,
-    createdAt: DateTime.toDateUtc(DateTime.makeUnsafe(su.createdAt)),
-    updatedAt: DateTime.toDateUtc(DateTime.makeUnsafe(su.updatedAt)),
+    createdAt: DateTime.makeUnsafe(su.createdAt),
+    updatedAt: DateTime.makeUnsafe(su.updatedAt),
     attributes: su.attributes,
   };
   // An authorization-bearing attribute is never served from a snapshot.

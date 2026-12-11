@@ -22,7 +22,7 @@ const readDoc = Entity.ref("Action", "doc:read");
 const doc1 = Entity.ref("Document", "doc-1");
 const doc2 = Entity.ref("Document", "doc-2");
 
-const at = (iso: string) => DateTime.toDateUtc(DateTime.makeUnsafe(iso));
+const at = (iso: string) => DateTime.makeUnsafe(iso);
 
 /** `permit(principal == ?principal, action doc:read, resource == ?resource)`. */
 const shareTemplate = PolicyStore.template({
@@ -137,7 +137,7 @@ describe("PolicyStore CRUD", () => {
           id: "l3",
           templateId: "other",
           principal: carol,
-          now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+          now: DateTime.nowUnsafe(),
         }),
       ),
     );
@@ -190,7 +190,7 @@ describe("instantiate", () => {
         templateId: "org-members",
         principal: Entity.ref("Role", "admin"),
         resource: Entity.ref("Org", "acme"),
-        now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+        now: DateTime.nowUnsafe(),
       }),
     );
     expect(result.ok).toBe(true);
@@ -209,7 +209,7 @@ describe("instantiate", () => {
         id: "l1",
         templateId: "share-doc",
         principal: alice,
-        now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+        now: DateTime.nowUnsafe(),
       }),
     );
     expect(result.ok).toBe(false);
@@ -224,7 +224,7 @@ describe("instantiate", () => {
       PolicyStore.makeLink({
         id: "l1",
         templateId: "flat",
-        now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+        now: DateTime.nowUnsafe(),
       }),
     );
     expect(result.ok).toBe(true);
@@ -243,7 +243,7 @@ describe("instantiate", () => {
         templateId: "flat",
         principal: alice,
         resource: doc1,
-        now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+        now: DateTime.nowUnsafe(),
       }),
     );
     expect(result.ok).toBe(false);
@@ -259,7 +259,7 @@ describe("instantiate", () => {
         templateId: "elsewhere",
         principal: alice,
         resource: doc1,
-        now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+        now: DateTime.nowUnsafe(),
       }),
     );
     expect(result.ok).toBe(false);
@@ -310,7 +310,7 @@ describe("effectivePolicies", () => {
           id: "broken",
           templateId: "share-doc",
           principal: alice,
-          now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+          now: DateTime.nowUnsafe(),
         }),
       ),
     );
@@ -339,7 +339,7 @@ describe("effectivePolicies", () => {
         PolicyStore.makeLink({
           id: "ban-bob",
           templateId: "ban",
-          now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+          now: DateTime.nowUnsafe(),
         }),
       ),
     );

@@ -71,9 +71,9 @@ const sessionFor = (userId: string, minutesAgo = 0, attributes = {}): Types.Sess
   return {
     id: `session-${userId}`,
     userId,
-    createdAt: DateTime.toDateUtc(createdAt),
-    lastActivityAt: DateTime.toDateUtc(createdAt),
-    expiresAt: DateTime.toDateUtc(DateTime.add(createdAt, { days: 1 })),
+    createdAt: createdAt,
+    lastActivityAt: createdAt,
+    expiresAt: DateTime.add(createdAt, { days: 1 }),
     attributes,
   };
 };
@@ -82,7 +82,7 @@ const sessionFor = (userId: string, minutesAgo = 0, attributes = {}): Types.Sess
 const signedIn = (userId: string) => ({ session: sessionFor(userId) });
 
 const makeUser = (id: string): Types.User => {
-  const now = DateTime.toDateUtc(DateTime.nowUnsafe());
+  const now = DateTime.nowUnsafe();
   return {
     id,
     createdAt: now,
@@ -143,8 +143,8 @@ const makeHarness = (wrap?: WrapIdentifiers, options: HarnessOptions = {}): Harn
       type: "email",
       value: email,
       verified: true,
-      verifiedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      verifiedAt: DateTime.nowUnsafe(),
+      now: DateTime.nowUnsafe(),
     });
     MutableHashMap.set(identifiers, identifier.id, identifier);
   };
@@ -542,7 +542,7 @@ const doubleSubmit =
             type: "email",
             value: to.value,
             verified,
-            now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+            now: DateTime.nowUnsafe(),
           }),
         );
         // A store that claims `to` before it looks at `from` (effect-auth/sql's
@@ -565,7 +565,7 @@ const claimedMidConfirm = (owner: string): Harness => {
           userId: owner,
           type: "email",
           value: identifier.value,
-          now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+          now: DateTime.nowUnsafe(),
         });
         MutableHashMap.set(records, concurrent.id, concurrent);
         return store.create(identifier);
@@ -600,7 +600,7 @@ describe("AccountManagement — change email: failed claims keep the previous ad
               type: "email",
               value: NEW_EMAIL,
               verified: true,
-              now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+              now: DateTime.nowUnsafe(),
             }),
           );
           return store.replace(from, to);
@@ -707,7 +707,7 @@ describe("AccountManagement — change email: failed claims keep the previous ad
       userId: "user-1",
       type: "email",
       value: "alice@work.example.com",
-      now: DateTime.toDateUtc(DateTime.add(DateTime.nowUnsafe(), { milliseconds: 1000 })),
+      now: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 1000 }),
     });
     MutableHashMap.set(h.identifiers, second.id, second);
     const { token } = await run(h, (svc) =>
@@ -799,7 +799,7 @@ describe("AccountManagement — change email: failed claims keep the previous ad
               userId: to.userId,
               type: "email",
               value: to.value,
-              now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+              now: DateTime.nowUnsafe(),
             }),
           );
           return yield* store.getByValue(to.type, to.value);
@@ -824,7 +824,7 @@ describe("AccountManagement — change email: failed claims keep the previous ad
       userId: "user-1",
       type: "email",
       value: NEW_EMAIL,
-      now: DateTime.toDateUtc(DateTime.add(DateTime.nowUnsafe(), { milliseconds: 1000 })),
+      now: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 1000 }),
     });
     MutableHashMap.set(h.identifiers, held.id, held);
 

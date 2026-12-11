@@ -91,10 +91,10 @@ const runRequests = <A, E>(db: PgliteDatabase, program: Effect.Effect<A, E, Auth
     program.pipe(Effect.provide(requestsLayer(tables).pipe(Layer.provide(databaseLayer(db))))),
   );
 
-const at = (offsetMs: number): Date =>
-  DateTime.toDateUtc(
-    DateTime.add(DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"), { milliseconds: offsetMs }),
-  );
+const at = (offsetMs: number): DateTime.Utc =>
+  DateTime.add(DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"), { milliseconds: offsetMs });
+
+const date = (offsetMs: number): Date => DateTime.toDateUtc(at(offsetMs));
 
 const seedUsers = (db: PgliteDatabase, rows: ReadonlyArray<{ id: string; hash?: string }>) =>
   db
@@ -106,8 +106,8 @@ const seedUsers = (db: PgliteDatabase, rows: ReadonlyArray<{ id: string; hash?: 
         image: null,
         passwordHash: row.hash ?? null,
         attributes: {},
-        createdAt: at(0),
-        updatedAt: at(0),
+        createdAt: date(0),
+        updatedAt: date(0),
       })),
     )
     .execute();
@@ -132,7 +132,7 @@ const seedIdentifiers = (
         value: row.value,
         verified: false,
         verifiedAt: null,
-        createdAt: row.createdAt ?? at(0),
+        createdAt: row.createdAt ?? date(0),
       })),
     )
     .execute();
@@ -199,9 +199,9 @@ describe("Requests / sessions", () => {
           ["session-1", "session-2"].map((id) => ({
             id,
             userId: "user-1",
-            expiresAt: at(60_000),
-            createdAt: at(0),
-            lastActivityAt: at(0),
+            expiresAt: date(60_000),
+            createdAt: date(0),
+            lastActivityAt: date(0),
             attributes: { device: id },
           })),
         )
@@ -271,21 +271,21 @@ describe("Requests / identifiers", () => {
           userId: "user-1",
           type: "email",
           value: "c@example.com",
-          createdAt: at(3000),
+          createdAt: date(3000),
         },
         {
           id: "first",
           userId: "user-1",
           type: "email",
           value: "a@example.com",
-          createdAt: at(1000),
+          createdAt: date(1000),
         },
         {
           id: "second",
           userId: "user-1",
           type: "email",
           value: "b@example.com",
-          createdAt: at(2000),
+          createdAt: date(2000),
         },
         { id: "other", userId: "user-2", type: "username", value: "grace" },
       ]);

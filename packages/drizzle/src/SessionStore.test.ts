@@ -52,10 +52,8 @@ const runWithDatabase = <A, E>(
     ),
   );
 
-const at = (offsetMs: number): Date =>
-  DateTime.toDateUtc(
-    DateTime.add(DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"), { milliseconds: offsetMs }),
-  );
+const at = (offsetMs: number): DateTime.Utc =>
+  DateTime.add(DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"), { milliseconds: offsetMs });
 
 const makeSession = (overrides: Partial<Auth.Types.Session> = {}): Auth.Types.Session => ({
   id: "session-1",
@@ -138,8 +136,9 @@ describe("SessionStore", () => {
 
     expect(Option.getOrUndefined(result.expired)?.expiresAt).toEqual(at(-60_000));
     assert(Option.isSome(result.future), "the future session is stored");
-    expect(Option.getOrUndefined(result.expired)?.expiresAt.getTime()).toBeLessThan(
-      result.future.value.expiresAt.getTime(),
+    assert(Option.isSome(result.expired), "the expired session is stored");
+    expect(DateTime.isLessThan(result.expired.value.expiresAt, result.future.value.expiresAt)).toBe(
+      true,
     );
 
     expect(Option.getOrUndefined(result.future)?.expiresAt).toEqual(at(86_400_000));

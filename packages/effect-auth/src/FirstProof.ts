@@ -110,7 +110,7 @@ export const proveAddress = (
         ? services.sessions.invalidateUserSessions(identifier.userId)
         : services.sessions.revokeOtherSessions(identifier.userId, proverSessionId);
     }
-    return yield* services.identifiers.setVerified(identifier.id, yield* DateTime.nowAsDate);
+    return yield* services.identifiers.setVerified(identifier.id, yield* DateTime.now);
   });
 
 /**
@@ -133,7 +133,7 @@ export const userForProvenEmail = <E, R, E2>(
       if (!identifier.verified) yield* proveAddress(services, identifier);
       return user;
     }
-    const verifiedAt = yield* DateTime.nowAsDate;
+    const verifiedAt = yield* DateTime.now;
     const created = yield* createUserWithIdentifier(
       services.identifiers,
       { type: "email", value: email, verified: true, verifiedAt },

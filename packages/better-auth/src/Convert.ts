@@ -5,6 +5,7 @@
  * @since 0.1.0
  */
 import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Arr from "effect/Array";
@@ -87,8 +88,8 @@ export const toUser = (user: BetterAuthUser): Auth.Types.User => {
     id: user.id,
     ...(name !== undefined && { name }),
     ...(image !== undefined && { image }),
-    createdAt: user.createdAt,
-    updatedAt: user.updatedAt,
+    createdAt: DateTime.fromDateUnsafe(user.createdAt),
+    updatedAt: DateTime.fromDateUnsafe(user.updatedAt),
     attributes: toAttributes(user, USER_FIELD_COLUMNS),
   };
 };
@@ -103,9 +104,9 @@ export const toUser = (user: BetterAuthUser): Auth.Types.User => {
 export const toSession = (session: BetterAuthSession): Auth.Types.Session => ({
   id: session.id,
   userId: session.userId,
-  expiresAt: session.expiresAt,
-  createdAt: session.createdAt,
-  lastActivityAt: session.updatedAt,
+  expiresAt: DateTime.fromDateUnsafe(session.expiresAt),
+  createdAt: DateTime.fromDateUnsafe(session.createdAt),
+  lastActivityAt: DateTime.fromDateUnsafe(session.updatedAt),
   attributes: toAttributes(session, SESSION_FIELD_COLUMNS),
 });
 
@@ -131,7 +132,7 @@ export const identifiersOf = (user: BetterAuthUser): ReadonlyArray<Auth.Identifi
             type,
             value,
             verified: verified === true,
-            createdAt: user.createdAt,
+            createdAt: DateTime.fromDateUnsafe(user.createdAt),
           },
         ]
       : [];

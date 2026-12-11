@@ -105,7 +105,7 @@ const failure = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     ),
   );
 
-const instant = (ms: number): Date => DateTime.toDateUtc(DateTime.makeUnsafe(ms));
+const instant = (ms: number): DateTime.Utc => DateTime.makeUnsafe(ms);
 
 const buildWith = (config: Parameters<typeof DualAuthorizationService.layer>[0]) =>
   Effect.runSyncExit(

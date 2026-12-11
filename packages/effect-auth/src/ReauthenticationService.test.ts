@@ -36,9 +36,9 @@ const setup = (attributes: Session["attributes"] = {}) => {
   const session: Session = {
     id: "digest-1",
     userId: "u-1",
-    createdAt: DateTime.toDateUtc(DateTime.makeUnsafe(0)),
-    expiresAt: DateTime.toDateUtc(DateTime.makeUnsafe("2999-01-01T00:00:00Z")),
-    lastActivityAt: DateTime.toDateUtc(DateTime.makeUnsafe(0)),
+    createdAt: DateTime.makeUnsafe(0),
+    expiresAt: DateTime.makeUnsafe("2999-01-01T00:00:00Z"),
+    lastActivityAt: DateTime.makeUnsafe(0),
     attributes: { keep: "me", ...attributes },
   };
   MutableHashMap.set(sessions, session.id, session);

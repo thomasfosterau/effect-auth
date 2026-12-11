@@ -136,8 +136,8 @@ const makeTestContext = async () => {
 
 const testUser: User = {
   id: "user-otp-1",
-  createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-  updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+  createdAt: DateTime.nowUnsafe(),
+  updatedAt: DateTime.nowUnsafe(),
   attributes: {},
 };
 

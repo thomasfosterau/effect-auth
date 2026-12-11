@@ -72,9 +72,9 @@ const approverSession = (attributes: Types.Session["attributes"] = {}): Types.Se
   return {
     id: "approver-session",
     userId: "user-1",
-    expiresAt: DateTime.toDateUtc(DateTime.add(now, { minutes: 1 })),
-    createdAt: DateTime.toDateUtc(now),
-    lastActivityAt: DateTime.toDateUtc(now),
+    expiresAt: DateTime.add(now, { minutes: 1 }),
+    createdAt: now,
+    lastActivityAt: now,
     attributes,
   };
 };
@@ -132,7 +132,7 @@ describe("DeviceAuthorizationService", () => {
     MutableHashMap.clear(records);
     MutableHashMap.clear(sessions);
     MutableHashMap.clear(users);
-    const now = DateTime.toDateUtc(DateTime.nowUnsafe());
+    const now = DateTime.nowUnsafe();
     MutableHashMap.set(users, "user-1", {
       id: "user-1",
       createdAt: now,

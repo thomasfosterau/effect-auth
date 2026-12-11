@@ -124,8 +124,8 @@ export const authStoresLayer = (
                   name: user.name ?? null,
                   image: user.image ?? null,
                   attributes: user.attributes,
-                  createdAt: user.createdAt,
-                  updatedAt: user.updatedAt,
+                  createdAt: DateTime.toDateUtc(user.createdAt),
+                  updatedAt: DateTime.toDateUtc(user.updatedAt),
                 }),
               )
               .execute(),
@@ -152,7 +152,7 @@ const millis = (offset: number): number =>
     DateTime.add(DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"), { milliseconds: offset }),
   );
 
-const dateAt = (offset: number): Date => DateTime.toDateUtc(DateTime.makeUnsafe(millis(offset)));
+const dateAt = (offset: number): DateTime.Utc => DateTime.makeUnsafe(millis(offset));
 
 const utcAt = (offset: number): DateTime.Utc => DateTime.makeUnsafe(millis(offset));
 

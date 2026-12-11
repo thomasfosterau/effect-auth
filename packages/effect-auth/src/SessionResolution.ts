@@ -477,13 +477,14 @@ export interface ResolveFailOpenOptions<E, R> extends ResolveOptions<E, R> {
  * import * as Option from "effect/Option"
  * import { SessionCookies, SessionResolution } from "@thomasfosterau/effect-auth"
  * import { type SessionWithUser } from "@thomasfosterau/effect-auth/Types"
+ * import * as DateTime from "effect/DateTime"
  *
- * const now = new Date()
+ * const now = DateTime.nowUnsafe()
  * const signedIn: SessionWithUser = {
  *   session: {
  *     id: "session-token-hash",
  *     userId: "u-1",
- *     expiresAt: new Date(now.getTime() + 24 * 60 * 60 * 1000),
+ *     expiresAt: DateTime.add(now, { days: 1 }),
  *     createdAt: now,
  *     lastActivityAt: now,
  *     attributes: {},

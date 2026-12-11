@@ -11,7 +11,7 @@ import * as HashMap from "effect/HashMap";
 import * as Layer from "effect/Layer";
 import * as Auth from "@thomasfosterau/effect-auth";
 import { type DrizzleInsertValues, type DrizzleResult, DrizzleDatabase } from "./Database.ts";
-import { queryRunner } from "./internal.ts";
+import { fromColumn, queryRunner, toColumn } from "./internal.ts";
 import { tables as defaultTables } from "./PgSchema.ts";
 import type { Tables } from "./Schema.ts";
 
@@ -60,10 +60,10 @@ export const make = (
                 or(
                   inArray(
                     users.id,
-                    sql`(select ${activity.userId} from ${activity} where ${lt(activity.lastSignInAt, before)})`,
+                    sql`(select ${activity.userId} from ${activity} where ${lt(activity.lastSignInAt, toColumn(before))})`,
                   ),
                   and(
-                    lt(users.createdAt, before),
+                    lt(users.createdAt, toColumn(before)),
                     notInArray(users.id, sql`(select ${activity.userId} from ${activity})`),
                   ),
                 ),
@@ -84,16 +84,18 @@ export const make = (
             )
           : [];
         const byUser = HashMap.fromIterable(
-          signIns.map((row) => [row.userId, row.lastSignInAt] as const),
+          signIns.map((row) => [row.userId, fromColumn(row.lastSignInAt)] as const),
         );
         return ids.map((userId) => ({ userId, lastSignInAt: HashMap.get(byUser, userId) }));
       });
 
     return {
-      recordSignIn: (userId, at) =>
-        query("accountActivity.recordSignIn", (db) =>
+      recordSignIn: (userId, instant) => {
+        const at = toColumn(instant);
+        return query("accountActivity.recordSignIn", (db) =>
           keepLater(db.insert(activity).values({ userId, lastSignInAt: at }), activity, at),
-        ).pipe(Effect.asVoid),
+        ).pipe(Effect.asVoid);
+      },
 
       lastSignIn: (userId) =>
         query("accountActivity.lastSignIn", (db) =>
@@ -103,7 +105,7 @@ export const make = (
             .where(eq(activity.userId, userId))
             .limit(1)
             .execute(),
-        ).pipe(Effect.map((rows) => Arr.head(rows.map((row) => row.lastSignInAt)))),
+        ).pipe(Effect.map((rows) => Arr.head(rows.map((row) => fromColumn(row.lastSignInAt))))),
 
       listIdle,
 

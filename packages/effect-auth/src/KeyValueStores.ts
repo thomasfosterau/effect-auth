@@ -1626,7 +1626,7 @@ interface StoredIdentifier {
 const identifierKey = (id: string) => `identifier:${id}`;
 /** Oldest identifier first. */
 const identifierByCreatedAt: Order.Order<Identifier> = Order.mapInput(
-  Order.Date,
+  DateTime.Order,
   (identifier: Identifier) => identifier.createdAt,
 );
 const identifierTypeValueKey = (type: IdentifierType, value: string) =>
@@ -1641,11 +1641,9 @@ const decodeIdentifier = (stored: StoredIdentifier): Identifier => ({
   verified: stored.verified,
   ...definedKeys({
     verifiedAt:
-      stored.verifiedAt !== undefined
-        ? DateTime.toDateUtc(DateTime.makeUnsafe(stored.verifiedAt))
-        : undefined,
+      stored.verifiedAt !== undefined ? DateTime.makeUnsafe(stored.verifiedAt) : undefined,
   }),
-  createdAt: DateTime.toDateUtc(DateTime.makeUnsafe(stored.createdAt)),
+  createdAt: DateTime.makeUnsafe(stored.createdAt),
 });
 
 const encodeIdentifier = (identifier: Identifier): StoredIdentifier => ({
@@ -1655,9 +1653,12 @@ const encodeIdentifier = (identifier: Identifier): StoredIdentifier => ({
   value: identifier.value,
   verified: identifier.verified,
   ...definedKeys({
-    verifiedAt: identifier.verifiedAt !== undefined ? identifier.verifiedAt.getTime() : undefined,
+    verifiedAt:
+      identifier.verifiedAt !== undefined
+        ? DateTime.toEpochMillis(identifier.verifiedAt)
+        : undefined,
   }),
-  createdAt: identifier.createdAt.getTime(),
+  createdAt: DateTime.toEpochMillis(identifier.createdAt),
 });
 
 /**
@@ -1790,7 +1791,7 @@ export const identifierStoreKV: Effect.Effect<
         const updated: StoredIdentifier = {
           ...stored.value,
           verified: true,
-          verifiedAt: verifiedAt.getTime(),
+          verifiedAt: DateTime.toEpochMillis(verifiedAt),
         };
         yield* kv.write(identifierKey(id), updated, "identifier.setVerified");
         return Option.some(decodeIdentifier(updated));

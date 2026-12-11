@@ -1,7 +1,7 @@
 /**
  * The JSON:API resources of the HTTP API, each declared once with
  * effect-jsonapi's `Resource.make`; every endpoint, document and client type
- * derives from them. Attributes mirror the store records (`Date`s as epoch
+ * derives from them. Attributes mirror the store records (instants as epoch
  * milliseconds, foreign keys as relationships), and server-maintained fields,
  * the `attributes` bag included, are read-only.
  *
@@ -18,8 +18,8 @@ import {
   SamlCertificateWarningView,
 } from "./HttpApiSchema.ts";
 
-/** An instant on the wire: epoch milliseconds, a `Date` in code. */
-const Instant = Schema.DateFromMillis;
+/** An instant on the wire: epoch milliseconds, a `DateTime.Utc` in code. */
+const Instant = Schema.DateTimeUtcFromMillis;
 
 /** A server-maintained instant: on the resource, never a write input. */
 const instant = Resource.readOnlyAttribute(Instant);

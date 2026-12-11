@@ -5,6 +5,7 @@
  *
  * @since 0.1.0
  */
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Eq from "effect/Equal";
@@ -127,7 +128,10 @@ export const userServiceStoreLayer: Layer.Layer<
       const changes = yield* changedColumns(context, toUser(row), user);
       if (R.isEmptyRecord(changes)) return toUser(row);
       const updated = yield* adapterCall("updateUser", () =>
-        context.internalAdapter.updateUser(user.id, { ...changes, updatedAt: user.updatedAt }),
+        context.internalAdapter.updateUser(user.id, {
+          ...changes,
+          updatedAt: DateTime.toDateUtc(user.updatedAt),
+        }),
       );
       if (updated === null) {
         return yield* new Auth.Errors.AuthError({
@@ -140,7 +144,7 @@ export const userServiceStoreLayer: Layer.Layer<
       writeColumns(context, userId, {
         ...(update.name !== undefined && { name: update.name }),
         ...(update.image !== undefined && { image: update.image }),
-        updatedAt: update.updatedAt,
+        updatedAt: DateTime.toDateUtc(update.updatedAt),
       }),
     // Every attribute is a column of its own here, so a per-key write is one
     // `updateUser` of the named columns: nothing read earlier is written back.
@@ -161,7 +165,10 @@ export const userServiceStoreLayer: Layer.Layer<
           message: `"${refused.value}" is not a user column BetterAuth declares, or is one it owns`,
         });
       }
-      return yield* writeColumns(context, userId, { ...columns, updatedAt: update.updatedAt });
+      return yield* writeColumns(context, userId, {
+        ...columns,
+        updatedAt: DateTime.toDateUtc(update.updatedAt),
+      });
     }),
     delete: (userId: string) => deleteUser(context, userId),
   })),

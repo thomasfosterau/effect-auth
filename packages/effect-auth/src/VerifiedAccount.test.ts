@@ -24,7 +24,7 @@ const gateFor = (held: ReadonlyArray<{ type: IdentifierType; verified: boolean }
               type,
               value: `${type}-${index}`,
               verified,
-              now: DateTime.toDateUtc(DateTime.makeUnsafe(0)),
+              now: DateTime.makeUnsafe(0),
             }),
           ),
         { concurrency: 1, discard: true },

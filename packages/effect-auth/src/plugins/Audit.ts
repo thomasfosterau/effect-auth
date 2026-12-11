@@ -9,6 +9,7 @@
  *
  * @module plugins/audit
  */
+import * as DateTime from "effect/DateTime";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Match from "effect/Match";
@@ -127,7 +128,7 @@ const impersonationFields = (event: Hooks.ImpersonationEvent) => ({
   impersonatorId: event.impersonatorId,
   userId: event.userId,
   sessionId: event.sessionId,
-  expiresAt: event.expiresAt.toISOString(),
+  expiresAt: DateTime.formatIso(event.expiresAt),
 });
 
 const logFailure = (log: Emit) => (failure: Hooks.AuthenticationFailure) => {

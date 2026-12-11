@@ -58,7 +58,7 @@ const seedEmailIdentifier = (userId: string, email: string, verified: boolean): 
     type: "email",
     value: email,
     verified,
-    now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+    now: DateTime.nowUnsafe(),
   });
   MutableHashMap.set(identifierRecords, identifier.id, identifier);
   return identifier;
@@ -114,8 +114,8 @@ const emailPasswordStore = {
         id,
         ...(name !== undefined && { name }),
         ...(image !== undefined && { image }),
-        createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-        updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+        createdAt: DateTime.nowUnsafe(),
+        updatedAt: DateTime.nowUnsafe(),
         attributes: attributes ?? {},
       };
       MutableHashMap.set(users, id, user);
@@ -248,8 +248,8 @@ describe("EmailPasswordService", () => {
     // reports that it inserted nothing.
     const owner: User = {
       id: "owner",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     };
     const upsertingStore: typeof EmailPasswordStore.Service = {
@@ -333,8 +333,8 @@ describe("EmailPasswordService", () => {
 
     const user: User = {
       id: "user-existing",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     };
 
@@ -369,8 +369,8 @@ describe("EmailPasswordService", () => {
 
     const user: User = {
       id: "user-invalid-cred",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     };
 
@@ -406,8 +406,8 @@ describe("EmailPasswordService", () => {
 
     const user: User = {
       id: "user-unverified",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     };
 
@@ -650,9 +650,7 @@ describe("EmailPasswordService — change and set password hooks and legacy hash
 /** The session as if it had been created `ms` earlier. */
 const aged = (session: Session, ms: number): Session => ({
   ...session,
-  createdAt: DateTime.toDateUtc(
-    DateTime.subtract(DateTime.fromDateUnsafe(session.createdAt), { milliseconds: ms }),
-  ),
+  createdAt: DateTime.subtract(session.createdAt, { milliseconds: ms }),
 });
 
 describe("EmailPasswordService.changePassword for an account without a password", () => {
@@ -868,8 +866,8 @@ describe("EmailPasswordService constant-work sign-in", () => {
 
     const user: User = {
       id: "user-nohash",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     };
     MutableHashMap.set(users, user.id, user);
@@ -940,8 +938,8 @@ describe("EmailPasswordService second-factor gate", () => {
 
     const user: User = {
       id: "user-gated",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     };
     MutableHashMap.set(users, user.id, user);
@@ -985,8 +983,8 @@ describe("EmailPasswordService second-factor gate", () => {
 
     const user: User = {
       id: "user-built-gate",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     };
     MutableHashMap.set(users, user.id, user);
@@ -1025,8 +1023,8 @@ describe("EmailPasswordService second-factor gate", () => {
 
     const user: User = {
       id: "user-ungated",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     };
     MutableHashMap.set(users, user.id, user);
@@ -1109,8 +1107,8 @@ describe("EmailPasswordService — migration and security hardening", () => {
     const oldHash = await makeOldPbkdf2Hash("migration-password");
     const user: User = {
       id: "user-migration",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     };
     MutableHashMap.set(users, user.id, user);
@@ -1157,8 +1155,8 @@ describe("EmailPasswordService — migration and security hardening", () => {
     const oldHash = (await Effect.runPromise(plain.hash("pepper-password"))).hash;
     const user: User = {
       id: "user-pepper",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     };
     MutableHashMap.set(users, user.id, user);
@@ -1190,8 +1188,8 @@ describe("EmailPasswordService — migration and security hardening", () => {
     const oldHash = await makeOldPbkdf2Hash("switch-password");
     const user: User = {
       id: "user-switch",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     };
     MutableHashMap.set(users, user.id, user);
@@ -1238,8 +1236,8 @@ describe("EmailPasswordService — migration and security hardening", () => {
 
     const user: User = {
       id: "user-malformed",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     };
     MutableHashMap.set(users, user.id, user);
@@ -1271,8 +1269,8 @@ describe("EmailPasswordService — migration and security hardening", () => {
 
     const user: User = {
       id: "user-long-pw",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     };
     MutableHashMap.set(users, user.id, user);
@@ -1351,8 +1349,8 @@ describe("EmailPasswordService - dangling session protection", () => {
         const user: User = {
           id,
           ...(name !== undefined && { name }),
-          createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-          updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+          createdAt: DateTime.nowUnsafe(),
+          updatedAt: DateTime.nowUnsafe(),
           attributes: attributes ?? {},
         };
         MutableHashMap.set(localUsers, id, user);
@@ -1669,8 +1667,8 @@ describe("EmailPasswordService — anti-enumeration sign-up mode", () => {
   // sign-up's pre-check found the address free.
   const owner: User = {
     id: "owner",
-    createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-    updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+    createdAt: DateTime.nowUnsafe(),
+    updatedAt: DateTime.nowUnsafe(),
     attributes: {},
   };
   const seedOwner = (email: string) => {
@@ -1965,8 +1963,8 @@ const seedPolicyUser = async () => {
   const { hash } = await Effect.runPromise(hasher.hash("the current password"));
   const user: User = {
     id: "user-policy",
-    createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-    updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+    createdAt: DateTime.nowUnsafe(),
+    updatedAt: DateTime.nowUnsafe(),
     attributes: {},
   };
   MutableHashMap.set(users, user.id, user);
@@ -2098,8 +2096,8 @@ describe("EmailPasswordService — passwords are hashed in NFC", () => {
     const testContext = await makeTestContext();
     const user: User = {
       id: "user-nfc",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     };
     MutableHashMap.set(users, user.id, user);

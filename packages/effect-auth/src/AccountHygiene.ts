@@ -173,15 +173,15 @@ const make = (
     const eviction = yield* evictionStores;
 
     /** Whether the sweep acts on `userId`, read again just before it does. */
-    const actsOn = (userId: string, before: number) =>
+    const actsOn = (userId: string, before: DateTime.Utc) =>
       Effect.gen(function* () {
         const user = yield* users.get(userId);
         if (Option.isNone(user)) return false;
         if (config.exempt?.(user.value) === true) return false;
         if (!(yield* isInGoodStanding(user.value))) return false;
         const last = yield* activity.lastSignIn(userId);
-        const used = Option.getOrElse(last, () => user.value.createdAt).getTime();
-        return used < before;
+        const used = Option.getOrElse(last, () => user.value.createdAt);
+        return DateTime.isLessThan(used, before);
       });
 
     const disableAccount = (userId: string) =>
@@ -189,14 +189,14 @@ const make = (
         yield* users.updateAttributes(userId, {
           remove: BAN_ATTRIBUTES,
           set: { banned: true, banReason: IDLE_BAN_REASON },
-          updatedAt: yield* DateTime.nowAsDate,
+          updatedAt: yield* DateTime.now,
         });
         yield* sessions.invalidateUserSessions(userId);
         yield* revokeStandingAccess(eviction, userId);
       });
 
     const sweepFrom = (
-      before: Date,
+      before: DateTime.Utc,
       after: Option.Option<string>,
       found: ReadonlyArray<string>,
     ): Effect.Effect<ReadonlyArray<string>, Errors.AuthError> =>
@@ -206,11 +206,9 @@ const make = (
           limit: batchSize,
           ...Option.match(after, { onNone: () => ({}), onSome: (id) => ({ after: id }) }),
         });
-        const acted = yield* Effect.filter(
-          page,
-          (account) => actsOn(account.userId, before.getTime()),
-          { concurrency: 1 },
-        );
+        const acted = yield* Effect.filter(page, (account) => actsOn(account.userId, before), {
+          concurrency: 1,
+        });
         if (disable) {
           yield* Effect.forEach(acted, (account) => disableAccount(account.userId), {
             concurrency: 1,
@@ -226,9 +224,7 @@ const make = (
 
     return {
       sweep: Effect.gen(function* () {
-        const before = DateTime.toDateUtc(
-          DateTime.subtract(yield* DateTime.now, { milliseconds: idlePeriod }),
-        );
+        const before = DateTime.subtract(yield* DateTime.now, { milliseconds: idlePeriod });
         const idle = yield* sweepFrom(before, Option.none(), []);
         if (Arr.isReadonlyArrayNonEmpty(idle)) {
           yield* Effect.logInfo(

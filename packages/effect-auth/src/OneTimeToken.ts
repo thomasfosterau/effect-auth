@@ -214,6 +214,7 @@ export const make = (
  * import { SessionStore } from "@thomasfosterau/effect-auth/SessionStore"
  * import { UserStore } from "@thomasfosterau/effect-auth/UserStore"
  * import { type Session, type User } from "@thomasfosterau/effect-auth/Types"
+ * import * as DateTime from "effect/DateTime"
  *
  * // In-memory stores. A real app backs these with its database.
  * const tokens = new Map<string, OneTimeTokenRecord>()
@@ -276,7 +277,7 @@ export const make = (
  *   })
  *
  * const program = Effect.gen(function* () {
- *   const now = new Date()
+ *   const now = DateTime.nowUnsafe()
  *   users.set("u-1", { id: "u-1", name: "Ada", createdAt: now, updatedAt: now, attributes: {} })
  *
  *   // The link emailed to the user carries the raw token; the store keeps only its hash.

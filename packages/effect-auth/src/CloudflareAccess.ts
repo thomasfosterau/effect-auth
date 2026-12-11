@@ -189,9 +189,9 @@ export interface CloudflareAccessIdentity {
   /** The `identity_nonce`, for `/cdn-cgi/access/get-identity`, when present. */
   readonly identityNonce?: string;
   /** When Access issued the token (`iat`), when present. */
-  readonly issuedAt?: Date;
+  readonly issuedAt?: DateTime.Utc;
   /** When the token expires (`exp`). */
-  readonly expiresAt: Date;
+  readonly expiresAt: DateTime.Utc;
   /** Every verified claim. */
   readonly claims: Types.JsonObject;
 }
@@ -263,8 +263,8 @@ const decodeSegment = (segment: string): Types.JsonObject =>
 const Jwks = Schema.Struct({ keys: Schema.Array(Schema.JsonObject) });
 const decodeJwks = Schema.decodeUnknownEffect(Jwks);
 
-/** A JWT `NumericDate` (seconds) as a `Date`. */
-const dateOf = (seconds: number): Date => DateTime.toDateUtc(DateTime.makeUnsafe(seconds * 1000));
+/** A JWT `NumericDate` (seconds) as an instant. */
+const dateOf = (seconds: number): DateTime.Utc => DateTime.makeUnsafe(seconds * 1000);
 
 const findKey = (keys: ReadonlyArray<Types.JsonObject>, kid: string) =>
   keys.find((key) => key["kid"] === kid);

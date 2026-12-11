@@ -60,12 +60,12 @@ const testHasher: typeof Password.PasswordHasher.Service = {
 const sessions: typeof Auth.SessionService.SessionService.Service = {
   createSession: (userId) =>
     Effect.sync(() => {
-      const now = DateTime.toDateUtc(DateTime.nowUnsafe());
+      const now = DateTime.nowUnsafe();
       return {
         session: {
           id: `s-${userId}`,
           userId,
-          expiresAt: DateTime.toDateUtc(DateTime.makeUnsafe(now.getTime() + 3_600_000)),
+          expiresAt: DateTime.add(now, { milliseconds: 3_600_000 }),
           createdAt: now,
           lastActivityAt: now,
           attributes: {},
@@ -120,9 +120,9 @@ export const makeAppWriter = (
         if (existing !== undefined) return { user: existing, created: false };
       }
       const id = globalThis.crypto.randomUUID();
-      const now = yield* DateTime.nowAsDate;
+      const now = yield* DateTime.now;
       yield* Effect.tryPromise({
-        try: () => insertUser(toRow(id, now, input.identifier)),
+        try: () => insertUser(toRow(id, DateTime.toDateUtc(now), input.identifier)),
         catch: (cause) => new Auth.Errors.AuthError({ message: "insert into users failed", cause }),
       });
       const user: Auth.Types.User = { id, createdAt: now, updatedAt: now, attributes: {} };
@@ -315,7 +315,7 @@ export const signUpContract = (label: string, nullable: boolean, harness: SignUp
         (row) => harness.insertUser({ ...row, emailVerified: false }),
         "writes",
       );
-      const verifiedAt = DateTime.toDateUtc(DateTime.makeUnsafe("2026-10-15T00:00:00.000Z"));
+      const verifiedAt = DateTime.makeUnsafe("2026-10-15T00:00:00.000Z");
 
       const { flagged, dropped } = await harness.run(() =>
         Effect.gen(function* () {

@@ -56,7 +56,7 @@ const sign = (
 
 const nowMs = () => DateTime.toEpochMillis(DateTime.nowUnsafe());
 const nowSec = () => Math.floor(nowMs() / 1000);
-const nowDate = () => DateTime.toDateUtc(DateTime.nowUnsafe());
+const nowDate = () => DateTime.nowUnsafe();
 
 const userClaims = (overrides: Types.JsonObject = {}): Types.JsonObject => ({
   aud: [AUD],
@@ -134,7 +134,7 @@ describe("CloudflareAccessVerifier.verify", () => {
     expect(identity.subject).toBe("7335d417-61da-459d-899c-0a01c76a2f94");
     expect(identity.country).toBe("AU");
     expect(identity.identityNonce).toBe("nonce-1");
-    expect(identity.expiresAt.getTime()).toBeGreaterThan(nowMs());
+    expect(DateTime.toEpochMillis(identity.expiresAt)).toBeGreaterThan(nowMs());
     expect(fetches).toEqual([CERTS_URL]);
   });
 

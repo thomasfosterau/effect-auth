@@ -51,15 +51,15 @@ const decodeAttributes = (
       new Auth.Errors.AuthError({ message: `${label}: attributes JSON parse failed`, cause }),
   });
 
-const dateToMs = (date: Date): number => date.getTime();
-const decodeMillis = Schema.decodeUnknownEffect(Schema.DateFromMillis);
+const dateToMs = DateTime.toEpochMillis;
+const decodeMillis = Schema.decodeUnknownEffect(Schema.DateTimeUtcFromMillis);
 
 /**
- * A stored epoch-millis column back to a `Date`, decoded with
- * `Schema.DateFromMillis`: a value outside the `Date` range fails as an
- * `AuthError` instead of becoming an Invalid Date.
+ * A stored epoch-millis column back to an instant, decoded with
+ * `Schema.DateTimeUtcFromMillis`: a value outside the `Date` range fails as an
+ * `AuthError` instead of throwing.
  */
-const msToDate = (ms: number, label: string): Effect.Effect<Date, Auth.Errors.AuthError> =>
+const msToDate = (ms: number, label: string): Effect.Effect<DateTime.Utc, Auth.Errors.AuthError> =>
   decodeMillis(ms).pipe(
     Effect.mapError(
       (cause) =>
@@ -218,7 +218,7 @@ const userQueries = (sql: SqlClient.SqlClient) => {
     label: string,
   ): Effect.Effect<Auth.UserStore.CreateUserResult, Auth.Errors.AuthError> =>
     Effect.gen(function* () {
-      const now = yield* DateTime.nowAsDate;
+      const now = yield* DateTime.now;
       const user: Auth.Types.User = {
         id: yield* PlatformCrypto.instance.uuidV4(),
         createdAt: now,

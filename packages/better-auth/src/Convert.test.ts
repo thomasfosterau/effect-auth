@@ -1,3 +1,4 @@
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 import * as Auth from "@thomasfosterau/effect-auth";
 import { at } from "./testing/Fixtures.ts";
@@ -49,9 +50,9 @@ describe("toUser and toSession", () => {
     expect(session).toEqual({
       id: "s1",
       userId: "u1",
-      expiresAt: epoch,
-      createdAt: epoch,
-      lastActivityAt: at(5),
+      expiresAt: DateTime.makeUnsafe(0),
+      createdAt: DateTime.makeUnsafe(0),
+      lastActivityAt: DateTime.makeUnsafe(5),
       attributes: { ipAddress: "203.0.113.1", userAgent: null, activeOrganizationId: "o1" },
     });
     const user = toUser({
@@ -69,8 +70,8 @@ describe("toUser and toSession", () => {
     expect(user).toEqual({
       id: "u1",
       name: "Ada",
-      createdAt: epoch,
-      updatedAt: epoch,
+      createdAt: DateTime.makeUnsafe(0),
+      updatedAt: DateTime.makeUnsafe(0),
       attributes: { role: "admin", banExpires: 1234 },
     });
   });

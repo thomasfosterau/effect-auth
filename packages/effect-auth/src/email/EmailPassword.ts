@@ -699,7 +699,7 @@ export const make = (
           store.newUserId === undefined
             ? yield* PlatformCrypto.instance.uuidV4()
             : yield* store.newUserId();
-        const now = yield* DateTime.nowAsDate;
+        const now = yield* DateTime.now;
         return {
           user: {
             id,

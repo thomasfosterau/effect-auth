@@ -193,7 +193,7 @@ describe("memoryStores", () => {
 
   it("starts empty on every build", async () => {
     const count = SessionStore.use((store) =>
-      DateTime.nowAsDate.pipe(
+      DateTime.now.pipe(
         Effect.flatMap((now) =>
           store.create({
             id: "s",

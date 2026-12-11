@@ -65,10 +65,11 @@ export interface SecurityNoticeConfig {
  * import { Hooks } from "@thomasfosterau/effect-auth/Hooks"
  * import { IdentifierStore, memoryIdentifierStore } from "@thomasfosterau/effect-auth/Identifier"
  * import { SecurityNoticePlugin } from "@thomasfosterau/effect-auth/Plugins"
+ * import * as DateTime from "effect/DateTime"
  *
  * const sent: Array<EmailMessage> = []
  * const identifiers = memoryIdentifierStore()
- * const now = new Date()
+ * const now = DateTime.nowUnsafe()
  * await Effect.runPromise(
  *   identifiers.create({
  *     id: "i-1", userId: "u-1", type: "email", value: "ada@example.com",

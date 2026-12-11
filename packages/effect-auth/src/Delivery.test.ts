@@ -33,8 +33,8 @@ import type * as Types from "./Types.ts";
 
 const user = (attributes: Types.Attributes = {}): Types.User => ({
   id: "u1",
-  createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-  updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+  createdAt: DateTime.nowUnsafe(),
+  updatedAt: DateTime.nowUnsafe(),
   attributes,
 });
 
@@ -49,7 +49,7 @@ const identifierStoreWith = (
       type: entry.type,
       value: entry.value,
       verified: entry.verified ?? true,
-      now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      now: DateTime.nowUnsafe(),
     });
     MutableHashMap.set(records, identifier.id, identifier);
   });

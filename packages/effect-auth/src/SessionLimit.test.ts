@@ -54,7 +54,7 @@ const held = Effect.flatMap(SessionStore, (store) => store.listByUserId(ada.id))
 const build = (layer: Layer.Layer<SessionService>) =>
   Effect.runPromiseExit(Effect.provide(Effect.asVoid(SessionService), layer));
 
-const instant = (ms: number): Date => DateTime.toDateUtc(DateTime.makeUnsafe(ms));
+const instant = (ms: number): DateTime.Utc => DateTime.makeUnsafe(ms);
 
 const plannedSession = (id: string, createdAt: number): Types.Session => ({
   id,

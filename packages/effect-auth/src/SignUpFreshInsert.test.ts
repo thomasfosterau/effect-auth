@@ -70,8 +70,8 @@ const PHONE = "+15555550123";
 const makeWorld = (type: IdentifierType, value: string) => {
   const owner: Types.User = {
     id: "owner",
-    createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-    updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+    createdAt: DateTime.nowUnsafe(),
+    updatedAt: DateTime.nowUnsafe(),
     attributes: {},
   };
   const users = MutableHashMap.fromIterable<string, Types.User>([[owner.id, owner]]);
@@ -95,7 +95,7 @@ const makeWorld = (type: IdentifierType, value: string) => {
         type,
         value,
         verified: false,
-        now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+        now: DateTime.nowUnsafe(),
       });
       MutableHashMap.set(identifierRecords, held.id, held);
       return { user: owner, created: false };
@@ -109,11 +109,9 @@ const makeWorld = (type: IdentifierType, value: string) => {
           session: {
             id: `s-${userId}`,
             userId,
-            expiresAt: DateTime.toDateUtc(
-              DateTime.add(DateTime.nowUnsafe(), { milliseconds: 3600_000 }),
-            ),
-            createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-            lastActivityAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+            expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 3600_000 }),
+            createdAt: DateTime.nowUnsafe(),
+            lastActivityAt: DateTime.nowUnsafe(),
             attributes: {},
           },
           token: `token-${userId}`,

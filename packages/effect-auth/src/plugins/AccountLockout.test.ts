@@ -26,7 +26,7 @@ const byEmail = (email: string, userId?: string): AuthenticateAttempt => ({
 });
 
 const session = (userId: string, attributes: Types.Attributes = {}): Types.Session => {
-  const now = DateTime.toDateUtc(DateTime.nowUnsafe());
+  const now = DateTime.nowUnsafe();
   return {
     id: "raw-token",
     userId,

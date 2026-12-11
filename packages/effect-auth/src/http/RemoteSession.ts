@@ -418,14 +418,14 @@ export const fromSessionDocument = (
   );
 };
 
-const decodeMillis = Schema.decodeUnknownEffect(Schema.DateFromMillis);
+const decodeMillis = Schema.decodeUnknownEffect(Schema.DateTimeUtcFromMillis);
 
 /**
- * Rebuild the domain record from the wire view: epoch millis back to `Date`s.
+ * Rebuild the domain record from the wire view: epoch millis back to instants.
  *
  * The instants come from a remote server, so each is decoded with
- * `Schema.DateFromMillis`: a value that is not a valid `Date` fails with a
- * `SchemaError` instead of becoming an Invalid Date.
+ * `Schema.DateTimeUtcFromMillis`: a value outside the range of a `Date` fails
+ * with a `SchemaError`.
  *
  * `UserView` also carries derived `email`/`emailVerified`, which are not
  * `Types.User` fields (login handles are `Identifier` records). They are

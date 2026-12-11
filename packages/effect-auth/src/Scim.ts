@@ -726,8 +726,8 @@ const toUserResource = (
         : { value: identifier.value, type: "work" },
     ),
     active,
-    createdAt: DateTime.fromDateUnsafe(user.createdAt),
-    updatedAt: DateTime.fromDateUnsafe(user.updatedAt),
+    createdAt: user.createdAt,
+    updatedAt: user.updatedAt,
   };
 };
 
@@ -926,7 +926,7 @@ export const make = (
      * has (a store that keeps one email per user), is `409 uniqueness`.
      */
     const claimEmail = (userId: string, email: string) =>
-      DateTime.nowAsDate.pipe(
+      DateTime.now.pipe(
         Effect.flatMap((verifiedAt) =>
           Identifier.claimIdentifier(
             identifiers,
@@ -1009,7 +1009,7 @@ export const make = (
       Effect.gen(function* () {
         const { user: holder, identifier, proof } = adoption;
         yield* proveAddress(proof, identifier);
-        const verifiedAt = yield* DateTime.nowAsDate;
+        const verifiedAt = yield* DateTime.now;
         yield* Effect.forEach(
           adoption.ownExtras.filter((own) => !own.verified),
           (own) => identifiers.setVerified(own.id, verifiedAt),
@@ -1034,7 +1034,7 @@ export const make = (
       user: Types.User,
       update: { readonly set?: Types.Attributes; readonly remove?: ReadonlyArray<string> },
     ) =>
-      Effect.flatMap(DateTime.nowAsDate, (updatedAt) =>
+      Effect.flatMap(DateTime.now, (updatedAt) =>
         written(user.id, users.updateAttributes(user.id, { ...update, updatedAt })),
       );
 
@@ -1300,7 +1300,7 @@ export const make = (
           target.user.id,
           users.updateProfile(target.user.id, {
             ...definedKeys({ name: name ?? undefined }),
-            updatedAt: yield* DateTime.nowAsDate,
+            updatedAt: yield* DateTime.now,
           }),
         );
         return withUser(target, updated);
@@ -1559,7 +1559,7 @@ export const make = (
         // the IdP is the system of record for its users' addresses.
         const { user } = yield* createUserWithIdentifier(
           identifiers,
-          { type: "email", value: userName, verified: true, verifiedAt: yield* DateTime.nowAsDate },
+          { type: "email", value: userName, verified: true, verifiedAt: yield* DateTime.now },
           (identifier) =>
             users.create({
               ...(input.displayName !== undefined && { name: input.displayName }),
@@ -1715,7 +1715,7 @@ export const make = (
               current.user.id,
               users.updateProfile(current.user.id, {
                 name: input.displayName,
-                updatedAt: yield* DateTime.nowAsDate,
+                updatedAt: yield* DateTime.now,
               }),
             );
           }

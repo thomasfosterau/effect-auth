@@ -23,7 +23,10 @@ export const USER = {
 } as const;
 
 /** The `created_at` every seeded user row carries. */
-export const USER_CREATED_AT = DateTime.toDateUtc(DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"));
+export const USER_CREATED_AT = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
+
+/** {@link USER_CREATED_AT} as the `Date` a timestamp column takes. */
+export const USER_CREATED_DATE: Date = DateTime.toDateUtc(USER_CREATED_AT);
 
 /** The database a suite runs against. */
 export interface StoreHarness {
@@ -56,7 +59,7 @@ const emailFor = (userId: string, value: string, verified = false): Auth.Identif
     type: "email",
     value,
     verified,
-    now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+    now: DateTime.nowUnsafe(),
   });
 
 /** The semantics every `IdentifierStore` states, over email identifiers. */
@@ -184,12 +187,12 @@ export const identifierStoreContract = (label: string, harness: StoreHarness) =>
           return {
             verified: yield* store.setVerified(
               created.id,
-              DateTime.toDateUtc(DateTime.makeUnsafe("2026-01-02T00:00:00.000Z")),
+              DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
             ),
             reloaded: yield* store.getByValue("email", "ada@example.com"),
             unknown: yield* store.setVerified(
               USER.ghost,
-              DateTime.toDateUtc(DateTime.makeUnsafe("2026-01-02T00:00:00.000Z")),
+              DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
             ),
           };
         }),
@@ -357,7 +360,7 @@ export const identifierStoreContract = (label: string, harness: StoreHarness) =>
                   userId: USER.ada,
                   type: "username",
                   value: "ada",
-                  now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+                  now: DateTime.nowUnsafe(),
                 }),
               ),
             ),
@@ -419,8 +422,8 @@ export const singleTableContract = (label: string, harness: SingleTableHarness) 
               type: "email",
               value: "ada@example.com",
               verified: true,
-              verifiedAt: DateTime.toDateUtc(DateTime.makeUnsafe("2026-01-02T00:00:00.000Z")),
-              now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+              verifiedAt: DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
+              now: DateTime.nowUnsafe(),
             }),
           );
           return {
@@ -447,7 +450,7 @@ export const singleTableContract = (label: string, harness: SingleTableHarness) 
                 userId: USER.ada,
                 type: "username",
                 value: "ada",
-                now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+                now: DateTime.nowUnsafe(),
               }),
             ),
           );
@@ -457,7 +460,7 @@ export const singleTableContract = (label: string, harness: SingleTableHarness) 
                 userId: USER.grace,
                 type: "phone",
                 value: "+61400000000",
-                now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+                now: DateTime.nowUnsafe(),
               }),
             ),
           );
@@ -554,7 +557,7 @@ export const singleTableContract = (label: string, harness: SingleTableHarness) 
             listed: yield* store.listByUser(USER.grace),
             verified: yield* store.setVerified(
               USER.grace,
-              DateTime.toDateUtc(DateTime.makeUnsafe("2026-01-02T00:00:00.000Z")),
+              DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
             ),
           };
         }),
@@ -769,7 +772,7 @@ export const notNullContract = (label: string, harness: NotNullHarness) =>
           const store = yield* Auth.Identifier.IdentifierStore;
           return yield* store.setVerified(
             USER.ada,
-            DateTime.toDateUtc(DateTime.makeUnsafe("2026-01-02T00:00:00.000Z")),
+            DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
           );
         }),
       );
@@ -798,7 +801,7 @@ export const verifiedAtContract = (label: string, harness: VerifiedAtHarness) =>
     beforeEach(() => harness.seedUsers());
 
     it("stores the verification time on setVerified and reports it", async () => {
-      const verifiedAt = DateTime.toDateUtc(DateTime.makeUnsafe("2026-01-02T09:30:00.000Z"));
+      const verifiedAt = DateTime.makeUnsafe("2026-01-02T09:30:00.000Z");
       const result = await harness.run(() =>
         Effect.gen(function* () {
           const store = yield* Auth.Identifier.IdentifierStore;
@@ -812,11 +815,11 @@ export const verifiedAtContract = (label: string, harness: VerifiedAtHarness) =>
 
       expect(Option.getOrUndefined(result.verified)?.verifiedAt).toEqual(verifiedAt);
       expect(Option.getOrUndefined(result.reloaded)?.verifiedAt).toEqual(verifiedAt);
-      expect(await harness.readVerifiedAt(USER.ada)).toEqual(verifiedAt);
+      expect(await harness.readVerifiedAt(USER.ada)).toEqual(DateTime.toDateUtc(verifiedAt));
     });
 
     it("stores and reports a verifiedAt given at claim", async () => {
-      const verifiedAt = DateTime.toDateUtc(DateTime.makeUnsafe("2026-01-03T00:00:00.000Z"));
+      const verifiedAt = DateTime.makeUnsafe("2026-01-03T00:00:00.000Z");
       const result = await harness.run(() =>
         Effect.gen(function* () {
           const store = yield* Auth.Identifier.IdentifierStore;
@@ -827,14 +830,14 @@ export const verifiedAtContract = (label: string, harness: VerifiedAtHarness) =>
               value: "ada@example.com",
               verified: true,
               verifiedAt,
-              now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+              now: DateTime.nowUnsafe(),
             }),
           );
         }),
       );
 
       expect(result.verifiedAt).toEqual(verifiedAt);
-      expect(await harness.readVerifiedAt(USER.ada)).toEqual(verifiedAt);
+      expect(await harness.readVerifiedAt(USER.ada)).toEqual(DateTime.toDateUtc(verifiedAt));
     });
 
     it("reports no verifiedAt for an identifier that was never verified", async () => {
@@ -850,7 +853,7 @@ export const verifiedAtContract = (label: string, harness: VerifiedAtHarness) =>
     });
 
     it("replace writes the replacement's verification time, and clears it for an unverified one", async () => {
-      const verifiedAt = DateTime.toDateUtc(DateTime.makeUnsafe("2026-01-04T00:00:00.000Z"));
+      const verifiedAt = DateTime.makeUnsafe("2026-01-04T00:00:00.000Z");
       const result = await harness.run(() =>
         Effect.gen(function* () {
           const store = yield* Auth.Identifier.IdentifierStore;
@@ -863,7 +866,7 @@ export const verifiedAtContract = (label: string, harness: VerifiedAtHarness) =>
               value: "ada-new@example.com",
               verified: true,
               verifiedAt,
-              now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+              now: DateTime.nowUnsafe(),
             }),
           );
           const storedVerifiedAt = yield* Effect.orDie(
@@ -882,13 +885,13 @@ export const verifiedAtContract = (label: string, harness: VerifiedAtHarness) =>
       );
 
       expect(Option.getOrUndefined(result.verified)?.verifiedAt).toEqual(verifiedAt);
-      expect(result.storedVerifiedAt).toEqual(verifiedAt);
+      expect(result.storedVerifiedAt).toEqual(DateTime.toDateUtc(verifiedAt));
       expect(Option.exists(result.unverified, (found) => "verifiedAt" in found)).toBe(false);
       expect(await harness.readVerifiedAt(USER.ada)).toBeNull();
     });
 
     it("delete clears the verification time with the address", async () => {
-      const verifiedAt = DateTime.toDateUtc(DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"));
+      const verifiedAt = DateTime.makeUnsafe("2026-01-02T00:00:00.000Z");
       const result = await harness.run(() =>
         Effect.gen(function* () {
           const store = yield* Auth.Identifier.IdentifierStore;

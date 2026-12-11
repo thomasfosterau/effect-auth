@@ -69,7 +69,7 @@ const seedEmail = (userId: string, email: string, verified = false): void => {
     type: "email",
     value: email,
     verified,
-    now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+    now: DateTime.nowUnsafe(),
   });
   MutableHashMap.set(identifierRecords, identifier.id, identifier);
 };

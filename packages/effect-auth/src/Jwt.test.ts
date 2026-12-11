@@ -55,8 +55,8 @@ const storeContext = Context.merge(Context.make(JwtKeyStore, jwtKeyStore), testC
 
 const user: User = {
   id: "user-1",
-  createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-  updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+  createdAt: DateTime.nowUnsafe(),
+  updatedAt: DateTime.nowUnsafe(),
   // `email` is not a first-class `User` field (login handles are `Identifier`
   // records), so the claim source for `definePayload` lives in `attributes`.
   attributes: { email: "jwt@example.com" },
@@ -108,7 +108,7 @@ describe("JwtService", () => {
   });
 
   it("refuses to sign for an impersonation session in context", async () => {
-    const now = DateTime.toDateUtc(DateTime.nowUnsafe());
+    const now = DateTime.nowUnsafe();
     const impersonation = {
       id: "digest",
       userId: user.id,

@@ -454,13 +454,13 @@ const dataCookieOptions = (cfg: ResolvedCookieConfig, cache: ResolvedSessionCach
     maxAge: Math.floor(cache.maxAge / 1000),
   }) as const;
 
-const sessionCookieOptions = (cfg: ResolvedCookieConfig, expiresAt: Date) =>
+const sessionCookieOptions = (cfg: ResolvedCookieConfig, expiresAt: DateTime.Utc) =>
   ({
     httpOnly: true,
     sameSite: "lax",
     secure: cfg.secure,
     path: cfg.path,
-    expires: expiresAt,
+    expires: DateTime.toDateUtc(expiresAt),
   }) as const;
 
 /** Options for a browser-session cookie (cleared on browser close, no Max-Age/Expires). */
@@ -2019,10 +2019,7 @@ const clearSessionCookies = (
       yield* setResponseCookie(
         multiCookieName(cfg),
         remaining.join("."),
-        sessionCookieOptions(
-          cfg,
-          DateTime.toDateUtc(DateTime.add(yield* DateTime.now, { days: 30 })),
-        ),
+        sessionCookieOptions(cfg, DateTime.add(yield* DateTime.now, { days: 30 })),
       );
     }
   });
@@ -2480,7 +2477,7 @@ const answerSignIn = (
         data: R.SecondFactorChallenge.make({
           id: outcome.secondFactor.token,
           attributes: {
-            expiresAt: DateTime.toDateUtc(outcome.secondFactor.expiresAt),
+            expiresAt: outcome.secondFactor.expiresAt,
           },
         }),
         meta,
@@ -3627,10 +3624,7 @@ export const deviceSessionsGroupLayer = (
             readDeviceSessionIds(request, cfg)
               .filter((id) => id !== token.value)
               .join("."),
-            sessionCookieOptions(
-              cfg,
-              DateTime.toDateUtc(DateTime.add(yield* DateTime.now, { days: 30 })),
-            ),
+            sessionCookieOptions(cfg, DateTime.add(yield* DateTime.now, { days: 30 })),
           );
         }).pipe(JsonApiErrors.mapHttpErrors),
       ),
@@ -4746,7 +4740,7 @@ const passkeyRegistrationResource = (
         timeout: registration.timeout,
         ...definedKeys({ extensions: registration.extensions }),
       },
-      expiresAt: DateTime.toDateUtc(DateTime.makeUnsafe(registration.expiresAt)),
+      expiresAt: DateTime.makeUnsafe(registration.expiresAt),
     },
   });
 };
@@ -4764,7 +4758,7 @@ const passkeySignInResource = (signIn: AuthenticationChallenge): R.PasskeySignIn
         timeout: signIn.timeout,
         allowCredentials: signIn.allowCredentials,
       },
-      expiresAt: DateTime.toDateUtc(DateTime.makeUnsafe(signIn.expiresAt)),
+      expiresAt: DateTime.makeUnsafe(signIn.expiresAt),
     },
   });
 };
@@ -5455,7 +5449,10 @@ export const authGroupLayer = (
             token_type: P.hasProperty(result.session.attributes, Types.DPOP_JKT_ATTRIBUTE)
               ? ("DPoP" as const)
               : ("Bearer" as const),
-            expires_in: Math.max(0, Math.floor((result.session.expiresAt.getTime() - now) / 1000)),
+            expires_in: Math.max(
+              0,
+              Math.floor((DateTime.toEpochMillis(result.session.expiresAt) - now) / 1000),
+            ),
             scope: Arr.join(result.grant.scopes, " "),
           };
         }),

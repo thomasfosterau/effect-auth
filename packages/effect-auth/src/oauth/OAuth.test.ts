@@ -1614,8 +1614,8 @@ const makeAccountLayer = (
 
 const makeUser = (overrides?: Partial<Types.User>): Types.User => ({
   id: "u1",
-  createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-  updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+  createdAt: DateTime.nowUnsafe(),
+  updatedAt: DateTime.nowUnsafe(),
   attributes: {},
   ...overrides,
 });
@@ -1635,7 +1635,7 @@ const makeIdentifiers = (
       type: "email",
       value: seed.email,
       verified: seed.verified ?? true,
-      now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      now: DateTime.nowUnsafe(),
     });
     MutableHashMap.set(records, identifier.id, identifier);
   });
@@ -1698,9 +1698,9 @@ const makeSessionLayer = (
   const session: Types.Session = {
     id: "sess-test",
     userId,
-    expiresAt: DateTime.toDateUtc(DateTime.add(DateTime.nowUnsafe(), { milliseconds: 3600_000 })),
-    createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-    lastActivityAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+    expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 3600_000 }),
+    createdAt: DateTime.nowUnsafe(),
+    lastActivityAt: DateTime.nowUnsafe(),
     attributes: {},
   };
   const user: Types.User = makeUser({ id: userId });
@@ -2213,9 +2213,14 @@ describe("OAuthService linking controls", () => {
     );
     expect(Option.getOrUndefined(claimed)?.userId).toBe(newUser.id);
     expect(Option.getOrUndefined(claimed)?.verified).toBe(true);
-    expect(Option.getOrUndefined(claimed)?.verifiedAt).toBeInstanceOf(Date);
+    expect(Option.getOrUndefined(claimed)?.verifiedAt).toSatisfy(DateTime.isDateTime);
     expect(createdWith).toEqual([
-      { type: "email", value: "user@example.com", verified: true, verifiedAt: expect.any(Date) },
+      {
+        type: "email",
+        value: "user@example.com",
+        verified: true,
+        verifiedAt: expect.objectContaining({ _tag: "Utc" }),
+      },
     ]);
   });
 
@@ -2250,7 +2255,7 @@ describe("OAuthService linking controls", () => {
             type: "email",
             value: "owner@example.com",
             verified: false,
-            now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+            now: DateTime.nowUnsafe(),
           });
           MutableHashMap.set(identifiers.records, held.id, held);
           return { user: owner, created: false };

@@ -24,8 +24,8 @@ import {
 } from "./HttpMiddleware.ts";
 import { MaybeCurrentSession, OptionalAuthMiddleware } from "./HttpMiddleware.ts";
 
-const now = DateTime.toDateUtc(DateTime.nowUnsafe());
-const later = DateTime.toDateUtc(DateTime.add(DateTime.nowUnsafe(), { hours: 1 }));
+const now = DateTime.nowUnsafe();
+const later = DateTime.add(DateTime.nowUnsafe(), { hours: 1 });
 const user: Types.User = { id: "u-1", createdAt: now, updatedAt: now, attributes: {} };
 const session = (id: string): Types.Session => ({
   id,

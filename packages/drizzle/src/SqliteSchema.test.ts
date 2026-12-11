@@ -134,10 +134,10 @@ const runRequests = <A, E>(
     ),
   );
 
-const at = (offsetMs: number): Date =>
-  DateTime.toDateUtc(
-    DateTime.add(DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"), { milliseconds: offsetMs }),
-  );
+const at = (offsetMs: number): DateTime.Utc =>
+  DateTime.add(DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"), { milliseconds: offsetMs });
+
+const date = (offsetMs: number): Date => DateTime.toDateUtc(at(offsetMs));
 
 const makeSession = (overrides: Partial<Auth.Types.Session> = {}): Auth.Types.Session => ({
   id: "session-1",
@@ -179,8 +179,8 @@ const seedUser = (
             image: null,
             passwordHash: null,
             attributes: {},
-            createdAt: at(0),
-            updatedAt: at(0),
+            createdAt: date(0),
+            updatedAt: date(0),
             ...row,
           })
           .execute();
@@ -301,8 +301,8 @@ describe("SQLite / UserStore", () => {
           name: "Ada",
           image: "https://example.com/a.png",
           attributes: { plan: "pro", flags: { beta: true } },
-          createdAt: at(0),
-          updatedAt: at(5000),
+          createdAt: date(0),
+          updatedAt: date(5000),
         });
         yield* seedUser(db, activeTables, { id: "bare" });
 
@@ -579,8 +579,8 @@ describe("SQLite / Requests", () => {
             image: null,
             passwordHash: "argon2id$hash",
             attributes: {},
-            createdAt: at(0),
-            updatedAt: at(0),
+            createdAt: date(0),
+            updatedAt: date(0),
           },
           {
             id: "user-2",
@@ -588,8 +588,8 @@ describe("SQLite / Requests", () => {
             image: null,
             passwordHash: null,
             attributes: {},
-            createdAt: at(0),
-            updatedAt: at(0),
+            createdAt: date(0),
+            updatedAt: date(0),
           },
         ])
         .execute();
@@ -598,9 +598,9 @@ describe("SQLite / Requests", () => {
         .values({
           id: "session-1",
           userId: "user-1",
-          expiresAt: at(60_000),
-          createdAt: at(0),
-          lastActivityAt: at(0),
+          expiresAt: date(60_000),
+          createdAt: date(0),
+          lastActivityAt: date(0),
           attributes: { device: "laptop" },
         })
         .execute();
@@ -614,7 +614,7 @@ describe("SQLite / Requests", () => {
             value: "ada@example.com",
             verified: false,
             verifiedAt: null,
-            createdAt: at(1000),
+            createdAt: date(1000),
           },
           {
             id: "name-1",
@@ -623,7 +623,7 @@ describe("SQLite / Requests", () => {
             value: "ada",
             verified: false,
             verifiedAt: null,
-            createdAt: at(2000),
+            createdAt: date(2000),
           },
         ])
         .execute();

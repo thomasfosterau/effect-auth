@@ -11,15 +11,16 @@
  * import { Effect } from "effect"
  * import { SessionContext } from "@thomasfosterau/effect-auth"
  * import { type SessionWithUser } from "@thomasfosterau/effect-auth/Types"
+ * import * as DateTime from "effect/DateTime"
  *
  * // `resolved` came from the app's own edge — `event.locals`, a service
  * // binding, a test fixture. No `HttpServerRequest` is involved.
- * const now = new Date()
+ * const now = DateTime.nowUnsafe()
  * const resolved: SessionWithUser = {
  *   session: {
  *     id: "session-token-hash",
  *     userId: "u-1",
- *     expiresAt: new Date(now.getTime() + 24 * 60 * 60 * 1000),
+ *     expiresAt: DateTime.add(now, { days: 1 }),
  *     createdAt: now,
  *     lastActivityAt: now,
  *     attributes: {},
@@ -228,15 +229,16 @@ export const anonymousLayer: Layer.Layer<MaybeCurrentSession> = Layer.succeed(
  * import { Effect } from "effect"
  * import { SessionContext } from "@thomasfosterau/effect-auth"
  * import { type SessionWithUser } from "@thomasfosterau/effect-auth/Types"
+ * import * as DateTime from "effect/DateTime"
  *
  * // SvelteKit: `event.locals.session` is `SessionWithUser | null`, set by the
  * // app's `handle` hook. The fixture below stands in for that hook's output.
- * const now = new Date()
+ * const now = DateTime.nowUnsafe()
  * const signedIn: SessionWithUser = {
  *   session: {
  *     id: "session-token-hash",
  *     userId: "u-1",
- *     expiresAt: new Date(now.getTime() + 24 * 60 * 60 * 1000),
+ *     expiresAt: DateTime.add(now, { days: 1 }),
  *     createdAt: now,
  *     lastActivityAt: now,
  *     attributes: {},

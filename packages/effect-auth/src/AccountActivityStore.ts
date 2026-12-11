@@ -6,6 +6,7 @@
  * @since 0.13.0
  * @module account-activity-store
  */
+import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";
@@ -20,7 +21,7 @@ import type * as Errors from "./Errors.ts";
  */
 export interface IdleAccount {
   readonly userId: string;
-  readonly lastSignInAt: Option.Option<Date>;
+  readonly lastSignInAt: Option.Option<DateTime.Utc>;
 }
 
 /**
@@ -31,7 +32,7 @@ export interface IdleAccount {
  */
 export interface IdleAccountQuery {
   /** A user is idle when their last sign-in, or their creation if they never signed in, is before this. */
-  readonly before: Date;
+  readonly before: DateTime.Utc;
   /** Only users whose id sorts after this one: the last id of the previous page. */
   readonly after?: string;
   readonly limit: number;
@@ -50,10 +51,15 @@ export class AccountActivityStore extends Context.Service<
      * Record that `userId` signed in at `at`. Keeps the later of `at` and the
      * instant already stored, so a delayed write never moves it back.
      */
-    readonly recordSignIn: (userId: string, at: Date) => Effect.Effect<void, Errors.AuthError>;
+    readonly recordSignIn: (
+      userId: string,
+      at: DateTime.Utc,
+    ) => Effect.Effect<void, Errors.AuthError>;
 
     /** When `userId` last signed in, or `None` when no sign-in is recorded. */
-    readonly lastSignIn: (userId: string) => Effect.Effect<Option.Option<Date>, Errors.AuthError>;
+    readonly lastSignIn: (
+      userId: string,
+    ) => Effect.Effect<Option.Option<DateTime.Utc>, Errors.AuthError>;
 
     /**
      * The users who are idle under `query.before`, in ascending id order,

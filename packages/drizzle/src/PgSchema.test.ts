@@ -105,10 +105,10 @@ const runWithCustomNames = <A, E>(
 /** `information_schema.tables` rows, read for their names. */
 const TableNameRows = Schema.Array(Schema.Struct({ table_name: Schema.String }));
 
-const at = (offsetMs: number): Date =>
-  DateTime.toDateUtc(
-    DateTime.add(DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"), { milliseconds: offsetMs }),
-  );
+const at = (offsetMs: number): DateTime.Utc =>
+  DateTime.add(DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"), { milliseconds: offsetMs });
+
+const date = (offsetMs: number): Date => DateTime.toDateUtc(at(offsetMs));
 
 const makeSession = (overrides: Partial<Auth.Types.Session> = {}): Auth.Types.Session => ({
   id: "session-1",
@@ -150,8 +150,8 @@ const seedUser = (
             image: null,
             passwordHash: null,
             attributes: {},
-            createdAt: at(0),
-            updatedAt: at(0),
+            createdAt: date(0),
+            updatedAt: date(0),
             ...row,
           })
           .execute();

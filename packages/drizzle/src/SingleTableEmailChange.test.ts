@@ -34,7 +34,7 @@ import {
   layer as singleTableLayer,
   type SingleTableUsers,
 } from "./SingleTableIdentifierStore.ts";
-import { USER, USER_CREATED_AT } from "./testing/IdentifierStoreContract.ts";
+import { USER, USER_CREATED_AT, USER_CREATED_DATE } from "./testing/IdentifierStoreContract.ts";
 import { migratedPglite, truncate } from "./testing/PgliteTemplate.ts";
 
 /** The key the service stores an account token under. */
@@ -120,7 +120,7 @@ const deleteStrictRow = async (userId: string) => {
 };
 
 const makeUser = (id: string): Auth.Types.User => {
-  const now = DateTime.toDateUtc(DateTime.makeUnsafe(USER_CREATED_AT));
+  const now = DateTime.makeUnsafe(USER_CREATED_AT);
   return { id, createdAt: now, updatedAt: now, attributes: {} };
 };
 
@@ -250,9 +250,9 @@ const signedIn = (userId: string) => {
     session: {
       id: `session-${userId}`,
       userId,
-      createdAt: DateTime.toDateUtc(now),
-      lastActivityAt: DateTime.toDateUtc(now),
-      expiresAt: DateTime.toDateUtc(DateTime.add(now, { days: 1 })),
+      createdAt: now,
+      lastActivityAt: now,
+      expiresAt: DateTime.add(now, { days: 1 }),
       attributes: {},
     },
   };
@@ -264,8 +264,8 @@ describe("single-table IdentifierStore: email change", () => {
       await drizzle({ client })
         .insert(appUsers)
         .values([
-          { userId: USER.ada, email: OLD, emailVerified: true, createdAt: USER_CREATED_AT },
-          { userId: USER.grace, createdAt: USER_CREATED_AT },
+          { userId: USER.ada, email: OLD, emailVerified: true, createdAt: USER_CREATED_DATE },
+          { userId: USER.grace, createdAt: USER_CREATED_DATE },
         ]);
     });
 
@@ -375,8 +375,8 @@ describe("single-table IdentifierStore: email change", () => {
       await drizzle({ client })
         .insert(strictUsers)
         .values([
-          { userId: USER.ada, email: OLD, emailVerified: true, createdAt: USER_CREATED_AT },
-          { userId: USER.grace, email: GRACE, createdAt: USER_CREATED_AT },
+          { userId: USER.ada, email: OLD, emailVerified: true, createdAt: USER_CREATED_DATE },
+          { userId: USER.grace, email: GRACE, createdAt: USER_CREATED_DATE },
         ]);
     });
 

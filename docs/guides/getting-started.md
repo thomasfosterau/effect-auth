@@ -28,7 +28,7 @@ The core never relies on the Node globals `nodejs_compat` sets only from 2024-09
 Implement the store interfaces (or take them from an adapter), provide the service layer, and use the service:
 
 ```typescript
-import { Effect, Layer, Option } from "effect";
+import { DateTime, Effect, Layer, Option } from "effect";
 import * as Auth from "@thomasfosterau/effect-auth";
 
 // Stores are "dumb persistence": lookups return `Option.none()` on a miss, and the
@@ -66,7 +66,12 @@ const sessionStore: typeof Auth.SessionStore.SessionStore.Service = {
 // `attributes` bag for app-specific data; email, username and phone are identifiers.
 const userStore: typeof Auth.UserStore.UserStore.Service = {
   get: (id) =>
-    Effect.succeedSome({ id, createdAt: new Date(), updatedAt: new Date(), attributes: {} }),
+    Effect.succeedSome({
+      id,
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
+      attributes: {},
+    }),
 };
 
 const sessionConfig: Auth.Types.SessionConfig = {

@@ -7,6 +7,7 @@
  *
  * @module policy-store
  */
+import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Match from "effect/Match";
@@ -106,7 +107,7 @@ export const TemplateLink = Schema.Struct({
   templateId: Schema.String,
   principal: Schema.optional(Entity.EntityRef),
   resource: Schema.optional(Entity.EntityRef),
-  createdAt: Schema.Date,
+  createdAt: Schema.DateTimeUtc,
 });
 export type TemplateLink = typeof TemplateLink.Type;
 
@@ -114,14 +115,14 @@ export type TemplateLink = typeof TemplateLink.Type;
  * Construct a new (unpersisted) link record with a random id.
  *
  * `now` is the link's `createdAt`, required so the time comes from the
- * caller's `Clock` (`yield* DateTime.nowAsDate`) rather than the wall clock.
+ * caller's `Clock` (`yield* DateTime.now`) rather than the wall clock.
  */
 export const makeLink = (input: {
   readonly templateId: string;
   readonly id?: string;
   readonly principal?: Entity.EntityRef;
   readonly resource?: Entity.EntityRef;
-  readonly now: Date;
+  readonly now: DateTime.Utc;
 }): TemplateLink => ({
   id: input.id ?? SecureRandom.uuidV4Unsafe(),
   templateId: input.templateId,

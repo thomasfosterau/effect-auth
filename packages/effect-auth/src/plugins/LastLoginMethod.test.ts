@@ -31,7 +31,7 @@ const makeFixture = () => {
   const emailPasswordStore: typeof EmailPasswordStore.Service = {
     createUser: (input) =>
       Effect.sync(() => {
-        const now = DateTime.toDateUtc(DateTime.nowUnsafe());
+        const now = DateTime.nowUnsafe();
         const user: Types.User = {
           id: `user-${++userSeq}`,
           ...(input.name !== undefined && { name: input.name }),
@@ -140,7 +140,7 @@ describe("LastLoginMethodPlugin", () => {
             setSessionAttributes: (sessionId, attributes) =>
               Effect.sync(() => {
                 captured.push(sessionId);
-                const at = DateTime.toDateUtc(DateTime.makeUnsafe(0));
+                const at = DateTime.makeUnsafe(0);
                 return {
                   id: sessionId,
                   userId: "u1",
@@ -155,7 +155,7 @@ describe("LastLoginMethodPlugin", () => {
       ),
     );
 
-    const now = DateTime.toDateUtc(DateTime.nowUnsafe());
+    const now = DateTime.nowUnsafe();
     const user: Types.User = {
       id: "u1",
       createdAt: now,

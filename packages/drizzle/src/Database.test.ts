@@ -39,10 +39,10 @@ type StoreServices =
   | Auth.UserStore.UserStore
   | Auth.Identifier.IdentifierStore;
 
-const at = (offsetMs: number): Date =>
-  DateTime.toDateUtc(
-    DateTime.add(DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"), { milliseconds: offsetMs }),
-  );
+const at = (offsetMs: number): DateTime.Utc =>
+  DateTime.add(DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"), { milliseconds: offsetMs });
+
+const date = (offsetMs: number): Date => DateTime.toDateUtc(at(offsetMs));
 
 const makeSession = (id: string, userId: string): Auth.Types.Session => ({
   id,
@@ -148,7 +148,15 @@ describe("databaseLayer doors", () => {
 });
 
 const seed = async (db: PgliteDatabase, userId: string): Promise<void> => {
-  await db.insert(tables.sessions).values(makeSession("shared", userId)).execute();
+  await db
+    .insert(tables.sessions)
+    .values({
+      ...makeSession("shared", userId),
+      expiresAt: date(60_000),
+      createdAt: date(0),
+      lastActivityAt: date(0),
+    })
+    .execute();
 };
 
 describe("overlapping requests", () => {

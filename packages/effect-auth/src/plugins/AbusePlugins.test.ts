@@ -181,7 +181,7 @@ describe("HaveIBeenPwnedPlugin", () => {
 
 const withUsers = (attributes: Types.Attributes = {}) => {
   const table = memoryUserTable();
-  const now = DateTime.toDateUtc(DateTime.nowUnsafe());
+  const now = DateTime.nowUnsafe();
   MutableHashMap.set(table.users, "u-1", {
     id: "u-1",
     name: "U",

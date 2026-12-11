@@ -239,7 +239,7 @@ const make = (
 
         // Usernames carry no external proof-of-ownership, so the identifier
         // is created verified.
-        const now = yield* DateTime.nowAsDate;
+        const now = yield* DateTime.now;
         yield* Identifier.claimIdentifier(
           identifiers,
           Identifier.makeIdentifier({
@@ -369,7 +369,7 @@ const make = (
           (id) => identifiers.delete(id.id),
           { concurrency: 1, discard: true },
         );
-        const now = yield* DateTime.nowAsDate;
+        const now = yield* DateTime.now;
         return yield* Identifier.claimIdentifier(
           identifiers,
           Identifier.makeIdentifier({

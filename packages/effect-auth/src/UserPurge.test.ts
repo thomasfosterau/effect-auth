@@ -156,7 +156,7 @@ const sent = (box: MutableHashMap.MutableHashMap<string, string>, key: string): 
 const anonymousUsers = Layer.effect(
   AnonymousUserStore,
   Effect.map(UserServiceStore, (users) => ({
-    createAnonymousUser: Effect.flatMap(DateTime.nowAsDate, (now) =>
+    createAnonymousUser: Effect.flatMap(DateTime.now, (now) =>
       users.update({
         id: globalThis.crypto.randomUUID(),
         createdAt: now,
@@ -323,8 +323,8 @@ const addMember = (
 /** One credential of every kind for `user`, and how to find each again. */
 const seed = (user: Types.User, email: string, outbox: Outbox) =>
   Effect.gen(function* () {
-    const now = yield* DateTime.nowAsDate;
-    const at = now.getTime();
+    const now = yield* DateTime.now;
+    const at = DateTime.toEpochMillis(now);
     const phone = `+1555${String(at).slice(-7)}${email.length}`;
     yield* (yield* UserServiceStore).update(user);
     const identifiers = yield* IdentifierStore;
@@ -368,10 +368,7 @@ const seed = (user: Types.User, email: string, outbox: Outbox) =>
       verified: true,
       createdAt: DateTime.makeUnsafe(at),
     });
-    yield* (yield* AccountActivityStore).recordSignIn(
-      user.id,
-      DateTime.toDateUtc(DateTime.makeUnsafe(at)),
-    );
+    yield* (yield* AccountActivityStore).recordSignIn(user.id, DateTime.makeUnsafe(at));
     const deviceHash = `device-${user.id}`;
     yield* (yield* TrustedDeviceStore).upsert({
       tokenHash: deviceHash,

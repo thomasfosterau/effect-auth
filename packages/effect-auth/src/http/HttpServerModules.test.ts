@@ -94,7 +94,7 @@ const makeFixture = (
     attributes: Types.Attributes = {},
     verified = true,
   ) => {
-    const now = DateTime.toDateUtc(DateTime.nowUnsafe());
+    const now = DateTime.nowUnsafe();
     const user: Types.User = {
       id,
       createdAt: now,
@@ -125,14 +125,12 @@ const makeFixture = (
       "hex",
     );
     const tokenHash = sha256Hex(rawToken);
-    const now = DateTime.toDateUtc(DateTime.nowUnsafe());
+    const now = DateTime.nowUnsafe();
     MutableHashMap.set(sessions, tokenHash, {
       id: tokenHash,
       userId,
-      expiresAt: DateTime.toDateUtc(DateTime.add(DateTime.nowUnsafe(), { milliseconds: HOUR })),
-      createdAt: DateTime.toDateUtc(
-        DateTime.subtract(DateTime.nowUnsafe(), { minutes: signedInMinutesAgo }),
-      ),
+      expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: HOUR }),
+      createdAt: DateTime.subtract(DateTime.nowUnsafe(), { minutes: signedInMinutesAgo }),
       lastActivityAt: now,
       attributes,
     });
@@ -321,8 +319,8 @@ const makeFixture = (
           id,
           ...(input.name !== undefined && { name: input.name }),
           ...(input.image !== undefined && { image: input.image }),
-          createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-          updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+          createdAt: DateTime.nowUnsafe(),
+          updatedAt: DateTime.nowUnsafe(),
           attributes: input.attributes ?? {},
         };
         MutableHashMap.set(usersById, id, user);

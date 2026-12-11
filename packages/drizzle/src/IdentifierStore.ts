@@ -25,7 +25,14 @@ import {
   writeValues,
 } from "./Columns.ts";
 import { type DrizzleSelected, DrizzleDatabase } from "./Database.ts";
-import { affectedRows, queryRunner, type Query, presentKeys } from "./internal.ts";
+import {
+  affectedRows,
+  fromColumn,
+  queryRunner,
+  type Query,
+  presentKeys,
+  toColumn,
+} from "./internal.ts";
 import { tables as defaultTables } from "./PgSchema.ts";
 
 // ---------------------------------------------------------------------------
@@ -41,8 +48,8 @@ const toIdentifier = (row: IdentifierRow): Auth.Identifier.Identifier => ({
   type: row.type,
   value: row.value,
   verified: row.verified,
-  ...presentKeys({ verifiedAt: row.verifiedAt }),
-  createdAt: row.createdAt,
+  ...presentKeys({ verifiedAt: row.verifiedAt === null ? undefined : fromColumn(row.verifiedAt) }),
+  createdAt: fromColumn(row.createdAt),
 });
 
 // ---------------------------------------------------------------------------
@@ -70,8 +77,9 @@ export const make = (
               type: identifier.type,
               value: identifier.value,
               verified: identifier.verified,
-              verifiedAt: identifier.verifiedAt ?? null,
-              createdAt: identifier.createdAt,
+              verifiedAt:
+                identifier.verifiedAt === undefined ? null : toColumn(identifier.verifiedAt),
+              createdAt: toColumn(identifier.createdAt),
             }),
           )
           .execute(),
@@ -147,7 +155,7 @@ export const make = (
           yield* query("identifier.setVerified", (db) =>
             db
               .update(table)
-              .set(writeValues(identifiers, { verified: true, verifiedAt }))
+              .set(writeValues(identifiers, { verified: true, verifiedAt: toColumn(verifiedAt) }))
               .where(eq(column.id, id))
               .execute(),
           );

@@ -41,7 +41,7 @@ beforeEach(async () => {
   await truncate(client, ["app_users_readme_strict", "app_users_readme"]);
 });
 
-const verifiedAt = DateTime.toDateUtc(DateTime.makeUnsafe("2026-10-15T00:00:00.000Z"));
+const verifiedAt = DateTime.makeUnsafe("2026-10-15T00:00:00.000Z");
 const ada: Auth.UserStore.NewUserIdentifier = {
   type: "email",
   value: "ada@example.com",
@@ -95,7 +95,12 @@ describe("README: sign-up writer examples", () => {
       .from(notNullUsers)
       .where(eq(notNullUsers.userId, result.user.id));
     expect(rows).toMatchObject([
-      { name: "Ada", email: ada.value, emailVerified: true, emailVerifiedAt: verifiedAt },
+      {
+        name: "Ada",
+        email: ada.value,
+        emailVerified: true,
+        emailVerifiedAt: DateTime.toDateUtc(verifiedAt),
+      },
     ]);
   });
 
@@ -121,7 +126,7 @@ describe("README: sign-up writer examples", () => {
     expect(await read(withAddress.user.id)).toEqual({
       email: ada.value,
       emailVerified: true,
-      emailVerifiedAt: verifiedAt,
+      emailVerifiedAt: DateTime.toDateUtc(verifiedAt),
     });
   });
 

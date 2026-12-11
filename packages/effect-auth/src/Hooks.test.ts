@@ -37,8 +37,8 @@ const signIn = (email: string): SignInInput => ({ email, password: "secret" });
 const authResult: AuthResult = {
   user: {
     id: "user-1",
-    createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-    updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+    createdAt: DateTime.nowUnsafe(),
+    updatedAt: DateTime.nowUnsafe(),
     attributes: {},
   },
   identifier: { type: "email", value: "user-1@example.com" },
@@ -405,8 +405,8 @@ describe("Hooks - integration with EmailPasswordService", () => {
           const user: User = {
             id,
             ...(name !== undefined && { name }),
-            createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-            updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+            createdAt: DateTime.nowUnsafe(),
+            updatedAt: DateTime.nowUnsafe(),
             attributes: attributes ?? {},
           };
           MutableHashMap.set(users, id, user);

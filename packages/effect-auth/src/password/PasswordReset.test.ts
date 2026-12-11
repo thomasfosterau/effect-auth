@@ -60,7 +60,7 @@ const seedEmailIdentifier = (userId: string, email: string, verified: boolean): 
     type: "email",
     value: email,
     verified,
-    now: DateTime.toDateUtc(DateTime.nowUnsafe()),
+    now: DateTime.nowUnsafe(),
   });
   MutableHashMap.set(identifierRecords, identifier.id, identifier);
   return identifier;
@@ -206,8 +206,8 @@ const seedReset = (userId: string, email: string, raw: string) => {
 const seedUser = (id: string): User => {
   const user: User = {
     id,
-    createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-    updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+    createdAt: DateTime.nowUnsafe(),
+    updatedAt: DateTime.nowUnsafe(),
     attributes: {},
   };
   MutableHashMap.set(users, user.id, user);
@@ -263,8 +263,8 @@ describe("PasswordResetService", () => {
 
     const user: User = {
       id: "user-reset-1",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     };
     MutableHashMap.set(users, user.id, user);
@@ -295,8 +295,8 @@ describe("PasswordResetService", () => {
     const testContext = await makeTestContext();
     const bob: User = {
       id: "user-bob",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     };
     MutableHashMap.set(users, bob.id, bob);
@@ -363,8 +363,8 @@ describe("PasswordResetService", () => {
     const testContext = await makeTestContext();
     const user: User = {
       id: "user-reset-writes",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     };
     MutableHashMap.set(users, user.id, user);
@@ -433,8 +433,8 @@ describe("PasswordResetService", () => {
 
     const user: User = {
       id: "user-reset-2",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     };
 
@@ -455,9 +455,9 @@ describe("PasswordResetService", () => {
     MutableHashMap.set(sessions, "session-1", {
       id: "session-1",
       userId: user.id,
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      lastActivityAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      expiresAt: DateTime.toDateUtc(DateTime.add(DateTime.nowUnsafe(), { milliseconds: 3600_000 })),
+      createdAt: DateTime.nowUnsafe(),
+      lastActivityAt: DateTime.nowUnsafe(),
+      expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 3600_000 }),
       attributes: {},
     });
 
@@ -517,8 +517,8 @@ describe("PasswordResetService", () => {
     const testContext = await makeTestContext();
     const user: User = {
       id: "user-reset-race",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     };
     MutableHashMap.set(users, user.id, user);
@@ -562,8 +562,8 @@ describe("PasswordResetService", () => {
 
     const user: User = {
       id: "user-reset-3",
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      updatedAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
+      createdAt: DateTime.nowUnsafe(),
+      updatedAt: DateTime.nowUnsafe(),
       attributes: {},
     };
 
@@ -583,9 +583,9 @@ describe("PasswordResetService", () => {
     MutableHashMap.set(sessions, "session-2", {
       id: "session-2",
       userId: user.id,
-      createdAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      lastActivityAt: DateTime.toDateUtc(DateTime.nowUnsafe()),
-      expiresAt: DateTime.toDateUtc(DateTime.add(DateTime.nowUnsafe(), { milliseconds: 3600_000 })),
+      createdAt: DateTime.nowUnsafe(),
+      lastActivityAt: DateTime.nowUnsafe(),
+      expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 3600_000 }),
       attributes: {},
     });
 

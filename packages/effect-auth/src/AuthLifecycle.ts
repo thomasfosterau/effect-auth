@@ -465,7 +465,7 @@ export const make = (
               // The caller has proven nothing about the address, so the answer
               // is a stand-in built only from their own input: never
               // the holder's id, profile or timestamps.
-              const now = yield* DateTime.nowAsDate;
+              const now = yield* DateTime.now;
               return {
                 recovered: true as const,
                 user: {

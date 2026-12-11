@@ -1,5 +1,6 @@
 import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
@@ -11,8 +12,8 @@ import * as Errors from "./Errors.ts";
  */
 export interface SessionTouch {
   /** The refresh's own time, also the instant the session must outlive. */
-  readonly lastActivityAt: Date;
-  readonly expiresAt: Date;
+  readonly lastActivityAt: DateTime.Utc;
+  readonly expiresAt: DateTime.Utc;
 }
 
 /**
@@ -29,7 +30,7 @@ export interface SessionLimit {
   readonly policy: "evictOldest" | "refuse";
   /** Whether a held session counts against the cap (the new session's own pool). */
   readonly counts: (session: Types.Session) => boolean;
-  readonly now: Date;
+  readonly now: DateTime.Utc;
 }
 
 /**
@@ -43,7 +44,7 @@ export interface SessionLimit {
 export type SessionLimitOutcome = Option.Option<ReadonlyArray<Types.Session>>;
 
 const oldestFirst: Order.Order<Types.Session> = Order.combine(
-  Order.mapInput(Order.Number, (session: Types.Session) => session.createdAt.getTime()),
+  Order.mapInput(DateTime.Order, (session: Types.Session) => session.createdAt),
   Order.mapInput(Order.String, (session: Types.Session) => session.id),
 );
 
@@ -61,7 +62,8 @@ export const planSessionLimit = (
 ): SessionLimitOutcome => {
   const live = Arr.sort(
     held.filter(
-      (session) => session.expiresAt.getTime() >= limit.now.getTime() && limit.counts(session),
+      (session) =>
+        DateTime.isGreaterThanOrEqualTo(session.expiresAt, limit.now) && limit.counts(session),
     ),
     oldestFirst,
   );

@@ -8,6 +8,7 @@
  * @module ClientCertificateStore
  */
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import type * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";
 import type * as Errors from "./Errors.ts";
@@ -36,7 +37,7 @@ export interface ClientCertificateBinding {
   readonly userId: string;
   readonly kind: ClientCertificateBindingKind;
   readonly value: string;
-  readonly createdAt: Date;
+  readonly createdAt: DateTime.Utc;
   /** A label for the user's own list, such as the card's holder name. */
   readonly name?: string;
 }

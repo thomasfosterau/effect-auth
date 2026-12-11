@@ -36,7 +36,7 @@ import { PHISHING_RESISTANT_ONLY_ATTRIBUTE, ROLE_REVALIDATE_BY_ATTRIBUTE } from 
 
 const DAY = 24 * 60 * 60 * 1000;
 
-const at = (millis: number): Date => DateTime.toDateUtc(DateTime.makeUnsafe(millis));
+const at = (millis: number): DateTime.Utc => DateTime.makeUnsafe(millis);
 
 /** An attribute of the user `found` holds, `None` when there is no user. */
 const attributeOf = (found: Option.Option<Types.User>, key: string) =>
@@ -304,7 +304,7 @@ describe("AccountHygieneService.sweep", () => {
       {},
       Effect.gen(function* () {
         const hygiene = yield* AccountHygieneService;
-        yield* TestClock.adjust(fixtureEpoch.getTime() + 44 * DAY);
+        yield* TestClock.adjust(DateTime.toEpochMillis(fixtureEpoch) + 44 * DAY);
         expect((yield* hygiene.sweep).idle).toEqual([]);
         yield* TestClock.adjust(2 * DAY);
         expect((yield* hygiene.sweep).idle).toEqual([fresh.id]);
@@ -318,7 +318,7 @@ describe("AccountHygieneService.sweep", () => {
       users,
       { batchSize: 2, action: "report", exempt: (user) => user.id === "c" },
       Effect.gen(function* () {
-        yield* TestClock.adjust(fixtureEpoch.getTime() + 46 * DAY);
+        yield* TestClock.adjust(DateTime.toEpochMillis(fixtureEpoch) + 46 * DAY);
         const result = yield* (yield* AccountHygieneService).sweep;
         expect(result).toEqual({ idle: ["a", "b", "d", "e"], disabled: false });
         // `report` changes nothing.
@@ -336,9 +336,9 @@ describe("AccountHygieneService.sweep", () => {
         const activity = yield* AccountActivityStore;
         yield* activity.recordSignIn(user.id, at(2_000));
         yield* activity.recordSignIn(user.id, at(1_000));
-        expect(Option.map(yield* activity.lastSignIn(user.id), (date) => date.getTime())).toEqual(
-          Option.some(2_000),
-        );
+        expect(
+          Option.map(yield* activity.lastSignIn(user.id), (date) => DateTime.toEpochMillis(date)),
+        ).toEqual(Option.some(2_000));
       }),
     );
   });
@@ -355,9 +355,9 @@ describe("AccountHygieneService.sweep", () => {
         expect(Option.isNone(yield* activity.lastSignIn(user.id))).toBe(true);
         yield* TestClock.adjust(5_000);
         yield* sessions.createSession(user.id, signedInWith(["password"]));
-        expect(Option.map(yield* activity.lastSignIn(user.id), (date) => date.getTime())).toEqual(
-          Option.some(5_000),
-        );
+        expect(
+          Option.map(yield* activity.lastSignIn(user.id), (date) => DateTime.toEpochMillis(date)),
+        ).toEqual(Option.some(5_000));
       }),
     );
   });
@@ -366,7 +366,7 @@ describe("AccountHygieneService.sweep", () => {
     const idle = fixtureUser();
     const banned = await Effect.runPromise(
       Effect.gen(function* () {
-        yield* TestClock.adjust(fixtureEpoch.getTime() + 46 * DAY);
+        yield* TestClock.adjust(DateTime.toEpochMillis(fixtureEpoch) + 46 * DAY);
         return yield* Effect.scoped(
           Effect.gen(function* () {
             yield* Layer.build(

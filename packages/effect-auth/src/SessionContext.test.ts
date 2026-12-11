@@ -26,7 +26,7 @@ import {
 // ---------------------------------------------------------------------------
 
 const USER_ID = "user-42";
-const now = DateTime.toDateUtc(DateTime.nowUnsafe());
+const now = DateTime.nowUnsafe();
 
 const testUser: Types.User = {
   id: USER_ID,
@@ -38,7 +38,7 @@ const testUser: Types.User = {
 const testSession: Types.Session = {
   id: "session-1",
   userId: USER_ID,
-  expiresAt: DateTime.toDateUtc(DateTime.makeUnsafe(now.getTime() + 60 * 60 * 1000)),
+  expiresAt: DateTime.makeUnsafe(DateTime.toEpochMillis(now) + 60 * 60 * 1000),
   createdAt: now,
   lastActivityAt: now,
   attributes: {},

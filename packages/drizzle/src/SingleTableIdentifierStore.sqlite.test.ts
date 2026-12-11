@@ -24,7 +24,7 @@ import {
   notNullContract,
   singleTableContract,
   USER,
-  USER_CREATED_AT,
+  USER_CREATED_DATE,
   verifiedAtContract,
 } from "./testing/IdentifierStoreContract.ts";
 
@@ -128,8 +128,8 @@ const harness = {
   seedUsers: async (): Promise<void> => {
     db.insert(appUsers)
       .values([
-        { userId: USER.ada, createdAt: USER_CREATED_AT, updatedAt: USER_CREATED_AT },
-        { userId: USER.grace, createdAt: USER_CREATED_AT, updatedAt: USER_CREATED_AT },
+        { userId: USER.ada, createdAt: USER_CREATED_DATE, updatedAt: USER_CREATED_DATE },
+        { userId: USER.grace, createdAt: USER_CREATED_DATE, updatedAt: USER_CREATED_DATE },
       ])
       .run();
   },
@@ -151,8 +151,8 @@ notNullContract("single-table SQLite", {
   seedUsers: async () => {
     db.insert(strictUsers)
       .values([
-        { userId: USER.ada, email: "ada@example.com", createdAt: USER_CREATED_AT },
-        { userId: USER.grace, email: "grace@example.com", createdAt: USER_CREATED_AT },
+        { userId: USER.ada, email: "ada@example.com", createdAt: USER_CREATED_DATE },
+        { userId: USER.grace, email: "grace@example.com", createdAt: USER_CREATED_DATE },
       ])
       .run();
   },
@@ -174,8 +174,8 @@ verifiedAtContract("single-table SQLite", {
   seedUsers: async () => {
     db.insert(verifiedUsers)
       .values([
-        { userId: USER.ada, createdAt: USER_CREATED_AT },
-        { userId: USER.grace, createdAt: USER_CREATED_AT },
+        { userId: USER.ada, createdAt: USER_CREATED_DATE },
+        { userId: USER.grace, createdAt: USER_CREATED_DATE },
       ])
       .run();
   },

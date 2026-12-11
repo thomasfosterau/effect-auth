@@ -38,7 +38,7 @@ describe("fixtureUsers", () => {
   });
 
   it("takes id, role and timestamp overrides", () => {
-    const createdAt = DateTime.toDateUtc(DateTime.makeUnsafe("2030-01-01T00:00:00.000Z"));
+    const createdAt = DateTime.makeUnsafe("2030-01-01T00:00:00.000Z");
     const users = Testing.fixtureUsers({
       ids: { member: "11111111-1111-4111-8111-111111111111" },
       adminRole: "owner",

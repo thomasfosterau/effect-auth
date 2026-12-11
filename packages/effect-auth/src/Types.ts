@@ -59,8 +59,8 @@ export const User = Schema.Struct({
   id: Schema.String,
   name: Schema.optional(Schema.String),
   image: Schema.optional(Schema.String),
-  createdAt: Schema.Date,
-  updatedAt: Schema.Date,
+  createdAt: Schema.DateTimeUtc,
+  updatedAt: Schema.DateTimeUtc,
   attributes: Attributes,
 });
 export type User = typeof User.Type;
@@ -75,9 +75,9 @@ export type User = typeof User.Type;
 export const Session = Schema.Struct({
   id: Schema.String,
   userId: Schema.String,
-  expiresAt: Schema.Date,
-  createdAt: Schema.Date,
-  lastActivityAt: Schema.Date,
+  expiresAt: Schema.DateTimeUtc,
+  createdAt: Schema.DateTimeUtc,
+  lastActivityAt: Schema.DateTimeUtc,
   attributes: Attributes,
 });
 export type Session = typeof Session.Type;
@@ -93,13 +93,14 @@ export type Session = typeof Session.Type;
  * ```ts
  * import assert from "node:assert/strict"
  * import { isImpersonationSession } from "@thomasfosterau/effect-auth/Types"
+ * import * as DateTime from "effect/DateTime"
  *
  * const session = {
  *   id: "digest",
  *   userId: "u-1",
- *   expiresAt: new Date(),
- *   createdAt: new Date(),
- *   lastActivityAt: new Date(),
+ *   expiresAt: DateTime.nowUnsafe(),
+ *   createdAt: DateTime.nowUnsafe(),
+ *   lastActivityAt: DateTime.nowUnsafe(),
  *   attributes: { impersonatedBy: "admin-1" },
  * }
  * assert.equal(isImpersonationSession(session), true)
@@ -200,13 +201,14 @@ export const SESSION_ISSUANCE_ATTRIBUTES: ReadonlyArray<string> = [
  * ```ts
  * import assert from "node:assert/strict"
  * import { sessionCredentialClass } from "@thomasfosterau/effect-auth/Types"
+ * import * as DateTime from "effect/DateTime"
  *
  * const session = {
  *   id: "digest",
  *   userId: "u-1",
- *   expiresAt: new Date(),
- *   createdAt: new Date(),
- *   lastActivityAt: new Date(),
+ *   expiresAt: DateTime.nowUnsafe(),
+ *   createdAt: DateTime.nowUnsafe(),
+ *   lastActivityAt: DateTime.nowUnsafe(),
  *   attributes: {},
  * }
  * assert.equal(sessionCredentialClass(session), "interactive")
@@ -245,7 +247,7 @@ export const sessionAuthentication = (session: Session): SessionAuthentication =
   const at = session.attributes[AUTHENTICATED_AT_ATTRIBUTE];
   const methods = session.attributes[AUTHENTICATION_METHODS_ATTRIBUTE];
   return {
-    at: P.isNumber(at) && Number.isFinite(at) ? at : session.createdAt.getTime(),
+    at: P.isNumber(at) && Number.isFinite(at) ? at : DateTime.toEpochMillis(session.createdAt),
     methods: Arr.isArray(methods) ? methods.filter(P.isString) : [],
   };
 };
@@ -261,8 +263,9 @@ export const sessionAuthentication = (session: Session): SessionAuthentication =
  * import assert from "node:assert/strict"
  * import { Option } from "effect"
  * import { holderAuthentication } from "@thomasfosterau/effect-auth/Types"
+ * import * as DateTime from "effect/DateTime"
  *
- * const at = new Date(0)
+ * const at = DateTime.makeUnsafe(0)
  * const session = {
  *   id: "digest",
  *   userId: "u-1",

@@ -21,7 +21,7 @@ import {
   type UserSchema,
 } from "./Columns.ts";
 import { type DrizzleSelected, DrizzleDatabase } from "./Database.ts";
-import { completeById, queryRunner, presentKeys } from "./internal.ts";
+import { completeById, fromColumn, queryRunner, presentKeys } from "./internal.ts";
 import { tables as defaultTables } from "./PgSchema.ts";
 
 // ---------------------------------------------------------------------------
@@ -85,8 +85,8 @@ export const userFromRow =
     );
     return {
       id: row.id,
-      createdAt: row.createdAt,
-      updatedAt: row.updatedAt,
+      createdAt: fromColumn(row.createdAt),
+      updatedAt: fromColumn(row.updatedAt),
       attributes,
       ...presentKeys({ name: row.name, image: row.image }),
     };

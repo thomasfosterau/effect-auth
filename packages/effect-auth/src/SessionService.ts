@@ -261,12 +261,9 @@ export const make = (
             }
 
             const rawToken = yield* generateSessionId();
-            const nowUtc = yield* DateTime.now;
-            const now = DateTime.toDateUtc(nowUtc);
-            const expiresAt = DateTime.toDateUtc(
-              DateTime.mapEpochMillis(nowUtc, (millis) =>
-                capAt(millis + periods.activePeriod, impersonationDeadline(attributes)),
-              ),
+            const now = yield* DateTime.now;
+            const expiresAt = DateTime.mapEpochMillis(now, (millis) =>
+              capAt(millis + periods.activePeriod, impersonationDeadline(attributes)),
             );
 
             const session: Types.Session = {
@@ -318,9 +315,9 @@ export const make = (
           yield* requireBoundCookie(session);
 
           // Check if session is expired
-          const nowUtc = yield* DateTime.now;
-          const now = DateTime.toDateUtc(nowUtc);
-          if (session.expiresAt.getTime() < now.getTime()) {
+          const now = yield* DateTime.now;
+          const nowMs = DateTime.toEpochMillis(now);
+          if (DateTime.isLessThan(session.expiresAt, now)) {
             yield* bestEffort(sessionStore.delete(tokenHash), "deleting an expired session");
             return yield* new Errors.SessionExpiredError({
               message: "Session has expired",
@@ -329,7 +326,7 @@ export const make = (
           }
 
           // Check if session has been idle for too long
-          const timeSinceLastActivity = now.getTime() - session.lastActivityAt.getTime();
+          const timeSinceLastActivity = nowMs - DateTime.toEpochMillis(session.lastActivityAt);
           if (timeSinceLastActivity > periods.idlePeriod) {
             yield* bestEffort(sessionStore.delete(tokenHash), "deleting an expired session");
             return yield* new Errors.SessionExpiredError({
@@ -339,7 +336,7 @@ export const make = (
           }
 
           // Check if session has exceeded its absolute maximum lifetime
-          const sessionLifetime = now.getTime() - session.createdAt.getTime();
+          const sessionLifetime = nowMs - DateTime.toEpochMillis(session.createdAt);
           if (sessionLifetime > periods.activePeriod) {
             yield* bestEffort(sessionStore.delete(tokenHash), "deleting an expired session");
             return yield* new Errors.SessionExpiredError({
@@ -350,7 +347,7 @@ export const make = (
 
           // An impersonation ends at its own deadline.
           const deadline = impersonationDeadline(session.attributes);
-          if (deadline !== undefined && now.getTime() > deadline) {
+          if (deadline !== undefined && nowMs > deadline) {
             yield* bestEffort(sessionStore.delete(tokenHash), "deleting an expired session");
             return yield* new Errors.SessionExpiredError({
               message: "Impersonation has expired",
@@ -366,7 +363,7 @@ export const make = (
             const actorSession = yield* sessionStore.get(actorSessionId);
             if (
               Option.isNone(actorSession) ||
-              actorSession.value.expiresAt.getTime() < now.getTime()
+              DateTime.isLessThan(actorSession.value.expiresAt, now)
             ) {
               yield* bestEffort(sessionStore.delete(tokenHash), "deleting an ended impersonation");
               return yield* new Errors.SessionExpiredError({
@@ -377,15 +374,13 @@ export const make = (
           }
 
           // Extend expiration (capped at absolute max lifetime).
-          const newExpiresAt = DateTime.toDateUtc(
-            DateTime.mapEpochMillis(nowUtc, (millis) =>
-              capAt(
-                Math.min(
-                  millis + periods.idlePeriod,
-                  session.createdAt.getTime() + periods.activePeriod,
-                ),
-                deadline,
+          const newExpiresAt = DateTime.mapEpochMillis(now, (millis) =>
+            capAt(
+              Math.min(
+                millis + periods.idlePeriod,
+                DateTime.toEpochMillis(session.createdAt) + periods.activePeriod,
               ),
+              deadline,
             ),
           );
 
@@ -402,7 +397,7 @@ export const make = (
           // revoked since the read: its `None` is a revoked session. A failed
           // write is logged and the request goes on with the refreshed copy.
           const updateAge = periods.updateAge;
-          const timeSinceUpdate = now.getTime() - session.lastActivityAt.getTime();
+          const timeSinceUpdate = nowMs - DateTime.toEpochMillis(session.lastActivityAt);
           const stored =
             timeSinceUpdate < updateAge
               ? Option.some(refreshed)
@@ -474,7 +469,7 @@ export const make = (
       listSessions: Effect.fn("SessionService.listSessions")(function* (userId: string) {
         const sessions = yield* sessionStore.listByUserId(userId);
         const now = yield* Clock.currentTimeMillis;
-        return sessions.filter((session) => session.expiresAt.getTime() >= now);
+        return sessions.filter((session) => DateTime.toEpochMillis(session.expiresAt) >= now);
       }),
 
       revokeSessionById: Effect.fn("SessionService.revokeSessionById")(function* (
