@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Entity from "../Entity.ts";
@@ -96,7 +97,7 @@ describe("AuditPlugin under the OWASP Logging Vocabulary", () => {
           userId: "u-1",
           reason: "invalid-credentials",
         });
-      }).pipe(Effect.provideService(ClientIP, { ip: "203.0.113.9" })),
+      }).pipe(Effect.provideService(ClientIP, { ip: Option.some("203.0.113.9") })),
     );
     expect(records).toEqual([
       [

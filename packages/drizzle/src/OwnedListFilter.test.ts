@@ -207,7 +207,7 @@ const withSeam = <A>(
   seam: Seam,
 ) => {
   const provided = effect.pipe(
-    Effect.provide(Auth.SessionContext.viewerLayer(CurrentViewer, viewer)),
+    Effect.provide(Auth.SessionContext.viewerLayer(CurrentViewer, Option.fromNullishOr(viewer))),
   );
   return Match.value(seam).pipe(
     Match.when("absent", () => provided),

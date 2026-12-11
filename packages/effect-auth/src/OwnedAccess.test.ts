@@ -41,6 +41,8 @@ const moderator: AppUser = { id: "u-moderator", role: "moderator" };
 const contributor: AppUser = { id: "u-contributor", role: "contributor" };
 const member: AppUser = { id: "u-member", role: "user" };
 const otherMember: AppUser = { id: "u-other", role: "user" };
+/** The signed-out viewer. */
+const anonymous = Option.none<AppUser>();
 
 /** `otherMember` follows `member`, and nobody else follows anybody. */
 const follows = Layer.succeed(OwnedAccess.IsFollower, {
@@ -55,7 +57,7 @@ const everyoneFollows = Layer.succeed(OwnedAccess.IsFollower, {
 
 const canView = (
   row: OwnedAccess.OwnedRow,
-  viewer: AppUser | null,
+  viewer: AppUser | Option.Option<AppUser>,
   follower?: Layer.Layer<OwnedAccess.IsFollower>,
 ): boolean => {
   const withViewer = owned
@@ -72,7 +74,7 @@ const row = (visibility: OwnedAccess.Visibility, draft?: boolean): OwnedAccess.O
 
 describe("canView (the owned-material read predicate)", () => {
   it("public: everyone, anonymous included", () => {
-    expect(canView(row("public"), null)).toBe(true);
+    expect(canView(row("public"), anonymous)).toBe(true);
     expect(canView(row("public"), otherMember)).toBe(true);
   });
 
@@ -82,7 +84,7 @@ describe("canView (the owned-material read predicate)", () => {
     expect(canView(row("private"), admin)).toBe(true);
     expect(canView(row("private"), otherMember)).toBe(false);
     expect(canView(row("private"), contributor)).toBe(false);
-    expect(canView(row("private"), null)).toBe(false);
+    expect(canView(row("private"), anonymous)).toBe(false);
   });
 
   it("followers: the owner, the viewPrivate axis, and the owner's followers via the seam", () => {
@@ -90,7 +92,7 @@ describe("canView (the owned-material read predicate)", () => {
     expect(canView(row("followers"), moderator)).toBe(true);
     expect(canView(row("followers"), otherMember, follows)).toBe(true);
     expect(canView(row("followers"), contributor, follows)).toBe(false);
-    expect(canView(row("followers"), null, follows)).toBe(false);
+    expect(canView(row("followers"), anonymous, follows)).toBe(false);
   });
 
   it("followers: fails closed when no IsFollower layer is provided at all", () => {
@@ -110,13 +112,13 @@ describe("canView (the owned-material read predicate)", () => {
       expect(canView(row(visibility, true), member), `owner, ${visibility}`).toBe(true);
       expect(canView(row(visibility, true), moderator), `moderator, ${visibility}`).toBe(true);
       expect(canView(row(visibility, true), otherMember, everyoneFollows)).toBe(false);
-      expect(canView(row(visibility, true), null)).toBe(false);
+      expect(canView(row(visibility, true), anonymous)).toBe(false);
     });
   });
 
   it("draft: false reads exactly as an omitted draft axis", () => {
     Arr.forEach(["public", "followers", "private"] as const, (visibility) => {
-      Arr.forEach([member, otherMember, moderator, null], (viewer) => {
+      Arr.forEach([member, otherMember, moderator, anonymous], (viewer) => {
         expect(canView(row(visibility, false), viewer, follows)).toBe(
           canView(row(visibility), viewer, follows),
         );
@@ -126,11 +128,14 @@ describe("canView (the owned-material read predicate)", () => {
 
   it("an owner whose id matches the anonymous sentinel is still not anonymous's row", () => {
     const sentinel = { ownerId: "anonymous", visibility: "private" as const };
-    expect(canView(sentinel, null)).toBe(false);
+    expect(canView(sentinel, anonymous)).toBe(false);
   });
 });
 
-const scope = (viewer: AppUser | null, follower?: Layer.Layer<OwnedAccess.IsFollower>) => {
+const scope = (
+  viewer: AppUser | Option.Option<AppUser>,
+  follower?: Layer.Layer<OwnedAccess.IsFollower>,
+) => {
   const withViewer = owned.readScope.pipe(
     Effect.provide(SessionContext.viewerLayer(CurrentViewer, viewer)),
   );
@@ -139,7 +144,7 @@ const scope = (viewer: AppUser | null, follower?: Layer.Layer<OwnedAccess.IsFoll
 
 describe("readScope (the owned-material list scope)", () => {
   it("anonymous is public", () => {
-    expect(scope(null)).toEqual({ kind: "public" });
+    expect(scope(anonymous)).toEqual({ kind: "public" });
   });
 
   it("the viewPrivate axis and above is all", () => {
@@ -194,6 +199,39 @@ describe("the policies canView decides", () => {
 });
 
 /** `owned.policies` alone, as an application's Authorizer would hold them. */
+/** An owned row owned by `member`, as the resolver sees it. */
+const ownedByMember = (id: string, visibility: OwnedAccess.Visibility, draft = false) =>
+  Entity.entity(Entity.ref("Owned", id), {
+    attributes: {
+      owner: Entity.entityValue(Entity.ref("User", member.id)),
+      visibility,
+      draft,
+      unapproved: false,
+    },
+  });
+
+const memberEntity = Entity.entity(Entity.ref("User", member.id), {
+  attributes: { role: member.role },
+});
+
+/** The decision's principal and the entities it reads, for `viewer` on `resource`. */
+const decisionInputs = (resource: Entity.Entity, viewer: Option.Option<AppUser>) => {
+  const principal = Option.match(viewer, {
+    onNone: () => Entity.ref("Anonymous", "anonymous"),
+    onSome: (user) => Entity.ref("User", user.id),
+  });
+  return {
+    principal,
+    resolved: [
+      resource,
+      memberEntity,
+      ...Arr.fromOption(
+        Option.map(viewer, (user) => Entity.entity(principal, { attributes: { role: user.role } })),
+      ),
+    ],
+  };
+};
+
 const authorize = (
   principal: Entity.EntityRef,
   action: string,
@@ -213,26 +251,12 @@ const authorize = (
   );
 
 describe("handed to an Authorizer, the policies decide reads and nothing else", () => {
-  const memberEntity = Entity.entity(Entity.ref("User", member.id), {
-    attributes: { role: member.role },
-  });
   const moderatorEntity = Entity.entity(Entity.ref("User", moderator.id), {
     attributes: { role: moderator.role },
   });
   const otherMemberEntity = Entity.entity(Entity.ref("User", otherMember.id), {
     attributes: { role: otherMember.role },
   });
-
-  /** An owned row owned by `member`, as the resolver sees it. */
-  const ownedByMember = (id: string, visibility: OwnedAccess.Visibility, draft = false) =>
-    Entity.entity(Entity.ref("Owned", id), {
-      attributes: {
-        owner: Entity.entityValue(Entity.ref("User", member.id)),
-        visibility,
-        draft,
-        unapproved: false,
-      },
-    });
 
   it("a user's update and delete on a public row are denied, owner included", async () => {
     const publicRow = ownedByMember("public-row", "public");
@@ -280,13 +304,10 @@ describe("handed to an Authorizer, the policies decide reads and nothing else", 
   });
 
   it("no viewer can update or delete any row, whatever its visibility or draft state", async () => {
-    const viewers: ReadonlyArray<AppUser | null> = [
-      null,
-      member,
-      otherMember,
-      contributor,
-      moderator,
-    ];
+    const viewers: ReadonlyArray<Option.Option<AppUser>> = Arr.map(
+      [member, otherMember, contributor, moderator],
+      Option.some,
+    ).concat(anonymous);
     // Every (visibility, draft, viewer) row, each under both follower answers
     // (so every follower path is exercised too) and both write actions.
     const cases = Arr.flatMap(["public", "followers", "private"] as const, (visibility) =>
@@ -310,31 +331,20 @@ describe("handed to an Authorizer, the policies decide reads and nothing else", 
       async (previous, { visibility, draft, viewer, follows: viewerFollows, action }) => {
         await previous;
         const resource = ownedByMember(`write-${visibility}-${draft}`, visibility, draft);
-        const principal =
-          viewer === null ? Entity.ref("Anonymous", "anonymous") : Entity.ref("User", viewer.id);
-        const resolved = [
-          resource,
-          memberEntity,
-          ...(viewer === null
-            ? []
-            : [Entity.entity(principal, { attributes: { role: viewer.role } })]),
-        ];
+        const { principal, resolved } = decisionInputs(resource, viewer);
         expect(
           await authorize(principal, action, resource.ref, resolved, viewerFollows),
-          `${viewer?.id ?? "anonymous"} ${action}, ${visibility}, draft=${draft}, follows=${viewerFollows}`,
+          `${principal.id} ${action}, ${visibility}, draft=${draft}, follows=${viewerFollows}`,
         ).toBe(false);
       },
     );
   });
 
   it("read decisions agree with canView, row for row, for every viewer", async () => {
-    const viewers: ReadonlyArray<AppUser | null> = [
-      null,
-      member,
-      otherMember,
-      contributor,
-      moderator,
-    ];
+    const viewers: ReadonlyArray<Option.Option<AppUser>> = Arr.map(
+      [member, otherMember, contributor, moderator],
+      Option.some,
+    ).concat(anonymous);
     const cases = Arr.flatMap(["public", "followers", "private"] as const, (visibility) =>
       Arr.flatMap([false, true], (draft) =>
         Arr.map(viewers, (viewer) => ({ visibility, draft, viewer })),
@@ -343,19 +353,11 @@ describe("handed to an Authorizer, the policies decide reads and nothing else", 
     await Arr.reduce(cases, Promise.resolve(), async (previous, { visibility, draft, viewer }) => {
       await previous;
       const resource = ownedByMember(`row-${visibility}-${draft}`, visibility, draft);
-      const principal =
-        viewer === null ? Entity.ref("Anonymous", "anonymous") : Entity.ref("User", viewer.id);
-      const resolved = [
-        resource,
-        memberEntity,
-        ...(viewer === null
-          ? []
-          : [Entity.entity(principal, { attributes: { role: viewer.role } })]),
-      ];
-      const followsOwner = viewer?.id === otherMember.id;
+      const { principal, resolved } = decisionInputs(resource, viewer);
+      const followsOwner = Option.exists(viewer, (user) => user.id === otherMember.id);
       expect(
         await authorize(principal, "read", resource.ref, resolved, followsOwner),
-        `${viewer?.id ?? "anonymous"}, ${visibility}, draft=${draft}`,
+        `${principal.id}, ${visibility}, draft=${draft}`,
       ).toBe(canView(row(visibility, draft), viewer, follows));
     });
   });

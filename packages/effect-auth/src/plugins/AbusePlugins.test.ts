@@ -486,7 +486,7 @@ describe("CaptchaPlugin", () => {
     await drive(CaptchaPlugin(config), client, (hooks) =>
       hooks
         .beforeSignUp(signUp("pw", "tok"))
-        .pipe(Effect.provideService(ClientIP, { ip: "203.0.113.9" })),
+        .pipe(Effect.provideService(ClientIP, { ip: Option.some("203.0.113.9") })),
     );
     assert(captured !== undefined, "the plugin called the verifier");
     expect(new URLSearchParams(await captured.text()).get("remoteip")).toBe("203.0.113.9");

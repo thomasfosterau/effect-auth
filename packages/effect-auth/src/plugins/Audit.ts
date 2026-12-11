@@ -70,10 +70,14 @@ const eventField = (name: string, parameters: ReadonlyArray<string>): string =>
 /** The client's address, when the request put a `ClientIP` in scope. */
 const sourceIp: Effect.Effect<AuditFields> = Effect.map(
   Effect.serviceOption(ClientIP),
-  (clientIp) => {
-    const ip = Option.getOrUndefined(clientIp)?.ip;
-    return ip === undefined ? {} : { sourceIp: ip };
-  },
+  (clientIp) =>
+    Option.match(
+      Option.flatMap(clientIp, (resolved) => resolved.ip),
+      {
+        onNone: (): AuditFields => ({}),
+        onSome: (ip): AuditFields => ({ sourceIp: ip }),
+      },
+    ),
 );
 
 /** A delivery failure's log line: its purpose and the free-form cause. */

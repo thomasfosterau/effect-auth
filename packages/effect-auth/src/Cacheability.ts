@@ -9,7 +9,6 @@
  */
 import * as Effect from "effect/Effect";
 import * as Arr from "effect/Array";
-import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as R from "effect/Record";
 import * as Entity from "./Entity.ts";
@@ -81,9 +80,7 @@ export const bypassesForFreshness = <Id, User extends Guard.Viewer, Rung extends
   guards: Guard.Guards<Id, User, Rung>,
   axes: ReadonlyArray<NoInfer<Rung> | Ladder.Axis<NoInfer<Rung>>>,
 ): Effect.Effect<boolean, never, Id> =>
-  Effect.map(guards.viewer, (viewer) =>
-    axes.some((axis) => guards.decideRole(Option.getOrNull(viewer), axis)),
-  );
+  Effect.map(guards.viewer, (viewer) => axes.some((axis) => guards.decideRole(viewer, axis)));
 
 /**
  * Whether a list should include soft-deleted rows: only when the request opts
@@ -99,7 +96,7 @@ export const shouldIncludeDeleted =
     guards: Guard.Guards<Id, User, Rung>,
     viewDeleted: NoInfer<Rung> | Ladder.Axis<NoInfer<Rung>>,
   ) =>
-  (input: { readonly includeDeleted?: boolean | undefined }): Effect.Effect<boolean, never, Id> =>
+  (input: { readonly includeDeleted?: boolean }): Effect.Effect<boolean, never, Id> =>
     input.includeDeleted === true ? guards.hasRoleAtLeast(viewDeleted) : Effect.succeed(false);
 
 /**

@@ -81,12 +81,12 @@ const outcomeOf = <A, E>(exit: Exit.Exit<A, E>): string => {
     : "failure";
 };
 
-const refusal = (options: RefusalOptions | undefined, write: string): string =>
+const refusal = (write: string, options?: RefusalOptions): string =>
   (options?.access ?? "write") === "read" ? (options?.notFoundTag ?? "NotFound") : write;
 
 interface Case<User> {
   readonly name: string;
-  readonly user: User | null;
+  readonly user: Option.Option<User>;
   readonly expected: string;
 }
 
@@ -104,17 +104,17 @@ const check = <Id, User extends ViewerFixture, A, E, R>(
     (expectation) =>
       Effect.map(
         Effect.exit(operation.pipe(runAsViewer(viewer, expectation.user))),
-        (exit): GuardMismatch | undefined => {
+        (exit): Option.Option<GuardMismatch> => {
           const actual = outcomeOf(exit);
           return actual === expectation.expected
-            ? undefined
-            : { case: expectation.name, expected: expectation.expected, actual };
+            ? Option.none()
+            : Option.some({ case: expectation.name, expected: expectation.expected, actual });
         },
       ),
     { concurrency: 1 },
   ).pipe(
     Effect.flatMap((results) => {
-      const mismatches = Arr.filter(results, P.isNotUndefined);
+      const mismatches = Arr.getSomes(results);
       return Arr.isReadonlyArrayEmpty(mismatches)
         ? Effect.void
         : Effect.fail(
@@ -145,7 +145,7 @@ export const expectRefusesAnonymous = <Id, User extends ViewerFixture, A, E, R>(
   Exclude<R, Id | SessionContext.MaybeCurrentSession>
 > =>
   check(operation, viewer, [
-    { name: "anonymous", user: null, expected: refusal(options, "Unauthorized") },
+    { name: "anonymous", user: Option.none(), expected: refusal("Unauthorized", options) },
   ]);
 
 /**
@@ -166,7 +166,7 @@ export interface RungOptions<User, Rung extends string> extends RefusalOptions {
 const below = <Rung extends string>(
   ladder: Ladder.Ladder<Rung>,
   min: Rung | Ladder.Axis<Rung>,
-): Rung | undefined => ladder.rungs[ladder.rank(Ladder.minOf(min)) - 1];
+): Option.Option<Rung> => Arr.get(ladder.rungs, ladder.rank(Ladder.minOf(min)) - 1);
 
 /**
  * Assert that `operation` refuses a viewer one rung below `min` (`Forbidden`
@@ -194,16 +194,14 @@ const rungCases = <User, Rung extends string>(
   const min = Ladder.minOf(options.min);
   const lower = below(options.ladder, options.min);
   return [
-    ...(lower === undefined
-      ? []
-      : [
-          {
-            name: `below ${lower}`,
-            user: options.viewerAt(lower),
-            expected: refusal(options, "Forbidden"),
-          },
-        ]),
-    { name: `at ${min}`, user: options.viewerAt(min), expected: "allowed" },
+    ...Arr.fromOption(
+      Option.map(lower, (rung) => ({
+        name: `below ${rung}`,
+        user: Option.some(options.viewerAt(rung)),
+        expected: refusal("Forbidden", options),
+      })),
+    ),
+    { name: `at ${min}`, user: Option.some(options.viewerAt(min)), expected: "allowed" },
   ];
 };
 
@@ -222,7 +220,7 @@ export const expectAllowsOwner = <Id, User extends ViewerFixture, A, E, R>(
   void,
   GuardExpectationError,
   Exclude<R, Id | SessionContext.MaybeCurrentSession>
-> => check(operation, viewer, [{ name: "owner", user: owner, expected: "allowed" }]);
+> => check(operation, viewer, [{ name: "owner", user: Option.some(owner), expected: "allowed" }]);
 
 /**
  * Options for {@link expectGuarded}.
@@ -299,9 +297,9 @@ export const expectGuarded = <Id, User extends ViewerFixture, Rung extends strin
   Exclude<R, Id | SessionContext.MaybeCurrentSession>
 > =>
   check(operation, viewer, [
-    { name: "anonymous", user: null, expected: refusal(options, "Unauthorized") },
+    { name: "anonymous", user: Option.none(), expected: refusal("Unauthorized", options) },
     ...rungCases(options),
     ...(options.owner === undefined
       ? []
-      : [{ name: "owner", user: options.owner, expected: "allowed" }]),
+      : [{ name: "owner", user: Option.some(options.owner), expected: "allowed" }]),
   ]);

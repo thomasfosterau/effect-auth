@@ -44,9 +44,13 @@ const admin: AppUser = { id: "u-admin", role: "admin" };
 const moderator: AppUser = { id: "u-moderator", role: "moderator" };
 const contributor: AppUser = { id: "u-contributor", role: "contributor" };
 const member: AppUser = { id: "u-member", role: "user" };
+/** The signed-out viewer. */
+const anonymous = Option.none<AppUser>();
 
-const run = <A>(effect: Effect.Effect<A, never, CurrentViewer>, viewer: AppUser | null): A =>
-  Effect.runSync(Effect.provide(effect, SessionContext.viewerLayer(CurrentViewer, viewer)));
+const run = <A>(
+  effect: Effect.Effect<A, never, CurrentViewer>,
+  viewer: AppUser | Option.Option<AppUser>,
+): A => Effect.runSync(Effect.provide(effect, SessionContext.viewerLayer(CurrentViewer, viewer)));
 
 describe("bypassesForFreshness", () => {
   const bypasses = Cacheability.bypassesForFreshness(guards, [Axes.viewPrivate, Axes.viewDeleted]);
@@ -56,7 +60,7 @@ describe("bypassesForFreshness", () => {
     expect(run(bypasses, moderator)).toBe(true);
     expect(run(bypasses, contributor)).toBe(false);
     expect(run(bypasses, member)).toBe(false);
-    expect(run(bypasses, null)).toBe(false);
+    expect(run(bypasses, anonymous)).toBe(false);
   });
 
   it("is the union: either axis alone routes the viewer around the cache", () => {
@@ -80,7 +84,7 @@ describe("shouldIncludeDeleted", () => {
     expect(run(include({ includeDeleted: true }), moderator)).toBe(true);
     // Opted in but below the rung → still excluded (permission wins).
     expect(run(include({ includeDeleted: true }), member)).toBe(false);
-    expect(run(include({ includeDeleted: true }), null)).toBe(false);
+    expect(run(include({ includeDeleted: true }), anonymous)).toBe(false);
   });
 });
 
@@ -128,7 +132,7 @@ describe("publiclyServeable", () => {
 
 describe("OwnedAccess.serveableAxes", () => {
   const serveable = Cacheability.publiclyServeable(OwnedAccess.serveableAxes);
-  const viewers = [null, member, contributor, moderator, admin, { id: "owner", role: "user" }];
+  const viewers = [anonymous, member, contributor, moderator, admin, { id: "owner", role: "user" }];
   const everyoneFollows = Layer.succeed(OwnedAccess.IsFollower, {
     isFollower: () => Effect.succeed(true),
     following: () => OwnedAccess.nobody,
@@ -212,8 +216,11 @@ describe("Cacheability.publicReach", () => {
   it("gives the filter for a partly public type, admitting only public published rows", () => {
     const reach = Cacheability.publicReach(policies, ownedBinding);
     assert(P.isTagged(reach, "Some"));
-    const admits = (visibility: string | null, draft: boolean | null, unapproved = false) =>
-      ReadScope.matches(reach.scope, { owner: "u-member", visibility, draft, unapproved });
+    const admits = (
+      visibility: ReadScope.Row[string],
+      draft: ReadScope.Row[string],
+      unapproved = false,
+    ) => ReadScope.matches(reach.scope, { owner: "u-member", visibility, draft, unapproved });
     expect(admits("public", false)).toBe(true);
     expect(admits("public", true)).toBe(false);
     expect(admits("public", false, true)).toBe(false);

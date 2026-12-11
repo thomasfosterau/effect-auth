@@ -177,7 +177,7 @@ const EXISTING_ACCOUNT_TEXT = [
   "If it wasn't you, you can ignore this email.",
 ].join("\n\n");
 
-const emailChangeRequestedText = (newEmail: string | undefined): string =>
+const emailChangeRequestedText = (newEmail?: string): string =>
   [
     `Someone signed in to your account asked to change its email address${newEmail === undefined ? "" : ` to ${newEmail}`}. The change happens only once the new address is confirmed.`,
     "If this was you, there is nothing to do.",
@@ -197,7 +197,7 @@ const SECURITY_NOTICE_ADVICE =
 const securityNoticeText = (
   purpose: DeliveryPurpose,
   params: Readonly<Record<string, string>>,
-): string | undefined => {
+): Option.Option<string> => {
   const what = Match.value(purpose).pipe(
     Match.when("security-notice:password-reset", () => "Your account's password was just reset."),
     Match.when("security-notice:password-changed", () =>
@@ -215,11 +215,10 @@ const securityNoticeText = (
       () =>
         "Someone signed in to your account with its password, then entered a wrong or expired verification code.",
     ),
-    Match.orElse(() => undefined),
+    Match.option,
   );
-  if (what === undefined) return undefined;
   const review = params.url === undefined ? [] : [`Review your account: ${params.url}`];
-  return [what, SECURITY_NOTICE_ADVICE, ...review].join("\n\n");
+  return Option.map(what, (said) => [said, SECURITY_NOTICE_ADVICE, ...review].join("\n\n"));
 };
 
 /**
@@ -242,7 +241,7 @@ export const defaultEmailRender = (message: EmailMessage): RenderedEmail => {
     return { subject, text: IDENTIFIER_REMOVED_TEXT };
   }
   const notice = securityNoticeText(message.purpose, message.params);
-  if (notice !== undefined) return { subject, text: notice };
+  if (Option.isSome(notice)) return { subject, text: notice.value };
   const { otp, token, url } = message.params;
   const lines: Array<string> = [];
   if (otp !== undefined) lines.push(`Your code: ${otp}`);

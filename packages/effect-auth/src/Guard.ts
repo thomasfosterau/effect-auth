@@ -185,13 +185,13 @@ export interface Guards<Id, User extends Viewer, Rung extends string> {
 
   /** {@link Guards.hasRoleAtLeast} for a viewer the caller already holds. */
   readonly decideRole: (
-    viewer: User | null | undefined,
+    viewer: Option.Option<User>,
     min: NoInfer<Rung> | Ladder.Axis<NoInfer<Rung>>,
   ) => boolean;
   /** {@link Guards.isOwnerOrRole} for a viewer the caller already holds. */
   readonly decideOwnerOrRole: (
-    viewer: User | null | undefined,
-    ownerId: string | undefined,
+    viewer: Option.Option<User>,
+    ownerId: Option.Option<string>,
     min: NoInfer<Rung> | Ladder.Axis<NoInfer<Rung>>,
   ) => boolean;
 
@@ -205,7 +205,7 @@ export interface Guards<Id, User extends Viewer, Rung extends string> {
    */
   readonly roleCapabilities: (
     min: NoInfer<Rung> | Ladder.Axis<NoInfer<Rung>>,
-  ) => (viewer: User | null | undefined) => Capabilities;
+  ) => (viewer: Option.Option<User>) => Capabilities;
   /**
    * The capability hook for owned material: the owner, or `min` and above —
    * exactly {@link Guards.requireOwnerOrRole}, restated as `meta`. `ownerOf`
@@ -214,8 +214,8 @@ export interface Guards<Id, User extends Viewer, Rung extends string> {
    */
   readonly ownedCapabilities: <Resource>(
     min: NoInfer<Rung> | Ladder.Axis<NoInfer<Rung>>,
-    ownerOf: (resource: Resource) => string | undefined,
-  ) => (resource: Resource, viewer: User | null | undefined) => Capabilities;
+    ownerOf: (resource: Resource) => Option.Option<string>,
+  ) => (resource: Resource, viewer: Option.Option<User>) => Capabilities;
 
   // -- the policies the kit decides ----------------------------------------
 
@@ -344,25 +344,30 @@ export const make = <Id, User extends Viewer, Rung extends string>(
 
   const noResource = Entity.entity(Entity.ref("Guard", "none"));
 
-  const decideRole = (viewer: User | null | undefined, min: Min): boolean =>
-    viewer !== null &&
-    viewer !== undefined &&
-    decide(roleAtLeast(min), viewer, `role:${axisName(min)}`, noResource);
+  const userHasRole = (user: User, min: Min): boolean =>
+    decide(roleAtLeast(min), user, `role:${axisName(min)}`, noResource);
 
-  const decideOwnerOrRole = (
-    viewer: User | null | undefined,
-    ownerId: string | undefined,
-    min: Min,
-  ): boolean => {
-    if (viewer === null || viewer === undefined) return false;
+  const userOwnsOrHasRole = (user: User, ownerId: Option.Option<string>, min: Min): boolean => {
     const owned = Entity.entity(
       Entity.ref(ownedType, "row"),
-      ownerId === undefined
-        ? {}
-        : { attributes: { owner: Entity.entityValue(Entity.ref(principalType, ownerId)) } },
+      Option.match(ownerId, {
+        onNone: () => ({}),
+        onSome: (id) => ({
+          attributes: { owner: Entity.entityValue(Entity.ref(principalType, id)) },
+        }),
+      }),
     );
-    return decide(ownerOrRole(min), viewer, `owner-or-role:${axisName(min)}`, owned);
+    return decide(ownerOrRole(min), user, `owner-or-role:${axisName(min)}`, owned);
   };
+
+  const decideRole = (viewer: Option.Option<User>, min: Min): boolean =>
+    Option.exists(viewer, (user) => userHasRole(user, min));
+
+  const decideOwnerOrRole = (
+    viewer: Option.Option<User>,
+    ownerId: Option.Option<string>,
+    min: Min,
+  ): boolean => Option.exists(viewer, (user) => userOwnsOrHasRole(user, ownerId, min));
 
   // An empty id names no principal: such a viewer is anonymous, so no
   // gate passes for it and no owned row with an empty owner is its own.
@@ -390,11 +395,13 @@ export const make = <Id, User extends Viewer, Rung extends string>(
     principal: principalOf,
     principalType,
     requireUser,
-    requireRoleAtLeast: (min) => gate((user) => decideRole(user, min)),
-    requireOwnerOrRole: (ownerId, min) => gate((user) => decideOwnerOrRole(user, ownerId, min)),
+    requireRoleAtLeast: (min) => gate((user) => userHasRole(user, min)),
+    requireOwnerOrRole: (ownerId, min) =>
+      gate((user) => userOwnsOrHasRole(user, Option.some(ownerId), min)),
     isSignedIn: Effect.map(viewer, Option.isSome),
-    hasRoleAtLeast: (min) => predicate((user) => decideRole(user, min)),
-    isOwnerOrRole: (ownerId, min) => predicate((user) => decideOwnerOrRole(user, ownerId, min)),
+    hasRoleAtLeast: (min) => predicate((user) => userHasRole(user, min)),
+    isOwnerOrRole: (ownerId, min) =>
+      predicate((user) => userOwnsOrHasRole(user, Option.some(ownerId), min)),
     decideRole,
     decideOwnerOrRole,
     roleCapabilities: (min) => (user) => {

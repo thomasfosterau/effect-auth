@@ -14,8 +14,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
 import * as Str from "effect/String";
+import * as R from "effect/Record";
 import { HttpServerRequest } from "effect/http";
 
 // ---------------------------------------------------------------------------
@@ -141,7 +141,7 @@ const headerNameRe = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
  * `Effect.serviceOption(ClientIP)` — returns `None` when running outside an
  * HTTP request scope.
  */
-export class ClientIP extends Context.Service<ClientIP, { readonly ip: string | undefined }>()(
+export class ClientIP extends Context.Service<ClientIP, { readonly ip: Option.Option<string> }>()(
   "@effect-auth/ClientIP",
 ) {
   /**
@@ -195,20 +195,19 @@ export class ClientIP extends Context.Service<ClientIP, { readonly ip: string | 
 
 const isIPv4Re = /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/;
 
-const ipv4ToUint32 = (ip: string): number | undefined => {
+const ipv4ToUint32 = (ip: string): Option.Option<number> => {
   const parts = ip.split(".").map((n) => Number(n));
   if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255))
-    return undefined;
+    return Option.none();
   const [a = 0, b = 0, c = 0, d = 0] = parts;
-  return ((a << 24) | (b << 16) | (c << 8) | d) >>> 0;
+  return Option.some(((a << 24) | (b << 16) | (c << 8) | d) >>> 0);
 };
 
 /**
  * Expand a (potentially compressed) IPv6 address to the full
- * `xxxx:xxxx:xxxx:xxxx:xxxx:xxxx:xxxx:xxxx` form, or return `undefined` on
- * parse failure.
+ * `xxxx:xxxx:xxxx:xxxx:xxxx:xxxx:xxxx:xxxx` form, or `None` on parse failure.
  */
-const expandIPv6 = (ip: string): string | undefined => {
+const expandIPv6 = (ip: string): Option.Option<string> => {
   // Strip zone ID (e.g. "fe80::1%eth0")
   const zoneIdx = ip.indexOf("%");
   if (zoneIdx >= 0) ip = ip.slice(0, zoneIdx);
@@ -217,37 +216,39 @@ const expandIPv6 = (ip: string): string | undefined => {
   const v4m = ip.match(/^::(?:ffff:)?(\d{1,3}(?:\.\d{1,3}){3})$/i)?.[1];
   if (v4m !== undefined) {
     const parts = v4m.split(".").map(Number);
-    if (parts.some((p) => p < 0 || p > 255)) return undefined;
+    if (parts.some((p) => p < 0 || p > 255)) return Option.none();
     // The pattern matched four dotted groups, so all four parts are present.
     const [p0 = 0, p1 = 0, p2 = 0, p3 = 0] = parts;
     const hi = ((p0 << 8) | p1) >>> 0;
     const lo = ((p2 << 8) | p3) >>> 0;
-    return `0000:0000:0000:0000:0000:ffff:${hi.toString(16).padStart(4, "0")}:${lo.toString(16).padStart(4, "0")}`;
+    return Option.some(
+      `0000:0000:0000:0000:0000:ffff:${hi.toString(16).padStart(4, "0")}:${lo.toString(16).padStart(4, "0")}`,
+    );
   }
 
   // Expand :: compressed form
   const dc = ip.indexOf("::");
   let groups: string[];
   if (dc >= 0) {
-    const L = ip
+    const head = ip
       .slice(0, dc)
       .split(":")
       .filter((s) => s !== "");
-    const R = ip
+    const tail = ip
       .slice(dc + 2)
       .split(":")
       .filter((s) => s !== "");
-    const missing = 8 - L.length - R.length;
-    if (missing < 0) return undefined;
-    groups = [...L, ...Array<string>(missing).fill("0"), ...R];
+    const missing = 8 - head.length - tail.length;
+    if (missing < 0) return Option.none();
+    groups = [...head, ...Array<string>(missing).fill("0"), ...tail];
   } else {
     groups = ip.split(":");
   }
 
-  if (groups.length !== 8) return undefined;
+  if (groups.length !== 8) return Option.none();
 
-  if (!groups.every((g) => /^[0-9a-fA-F]{1,4}$/.test(g))) return undefined;
-  return groups.map((g) => g.padStart(4, "0")).join(":");
+  if (!groups.every((g) => /^[0-9a-fA-F]{1,4}$/.test(g))) return Option.none();
+  return Option.some(groups.map((g) => g.padStart(4, "0")).join(":"));
 };
 
 /** A dotted-quad IPv4 address with no leading zeros in any octet. */
@@ -277,29 +278,31 @@ const isStrictIPv6 = (s: string): boolean => {
 };
 
 /**
- * Parse `raw` as exactly one IPv4 or IPv6 literal, or return `undefined`.
+ * Parse `raw` as exactly one IPv4 or IPv6 literal, or `None`.
  * Surrounding HTTP whitespace (SP, HTAB) is ignored. Anything else is rejected, including a
  * comma-separated list, a port, brackets, a zone ID and a CIDR suffix.
  *
  * Returns IPv4 as written and IPv6 in canonical form (see `canonicalIPv6`).
  */
-const parseIpLiteral = (raw: string): string | undefined => {
+const parseIpLiteral = (raw: string): Option.Option<string> => {
   // HTTP optional whitespace is SP and HTAB only (RFC 9110 §5.6.3).
   const s = raw.replace(/^[ \t]+|[ \t]+$/g, "");
-  if (strictIPv4Re.test(s)) return s;
-  if (!s.includes(":")) return undefined;
+  if (strictIPv4Re.test(s)) return Option.some(s);
+  if (!s.includes(":")) return Option.none();
 
   // An embedded IPv4 tail becomes two hex groups before the colon-hex check.
-  let body = s;
   const lastColon = s.lastIndexOf(":");
   const tail = s.slice(lastColon + 1);
-  if (tail.includes(".")) {
-    if (!strictIPv4Re.test(tail)) return undefined;
-    const n = ipv4ToUint32(tail);
-    if (n === undefined) return undefined;
-    body = `${s.slice(0, lastColon + 1)}${(n >>> 16).toString(16)}:${(n & 0xffff).toString(16)}`;
-  }
-  return isStrictIPv6(body) ? canonicalIPv6(body) : undefined;
+  const body: Option.Option<string> = tail.includes(".")
+    ? strictIPv4Re.test(tail)
+      ? Option.map(
+          ipv4ToUint32(tail),
+          (n) =>
+            `${s.slice(0, lastColon + 1)}${(n >>> 16).toString(16)}:${(n & 0xffff).toString(16)}`,
+        )
+      : Option.none()
+    : Option.some(s);
+  return Option.flatMap(Option.filter(body, isStrictIPv6), canonicalIPv6);
 };
 
 /**
@@ -309,42 +312,36 @@ const parseIpLiteral = (raw: string): string | undefined => {
  * dotted IPv4, as {@link normalizeIp} makes it on the socket path, so a
  * visitor gets the same rate-limit key however the address is written.
  */
-const canonicalIPv6 = (ip: string): string | undefined => {
-  const expanded = expandIPv6(ip);
-  if (expanded === undefined) return undefined;
-  const groups = expanded.split(":").map((g) => parseInt(g, 16));
-  // `expandIPv6` yields exactly eight groups.
-  const [, , , , , g5, hi = 0, lo = 0] = groups;
-  if (groups.slice(0, 5).every((g) => g === 0) && g5 === 0xffff) {
-    return `${hi >>> 8}.${hi & 0xff}.${lo >>> 8}.${lo & 0xff}`;
-  }
-  // The longest run of zero groups; a later run must be strictly longer to win.
-  const { bestStart, bestLength } = Arr.reduce(
-    groups,
-    { bestStart: -1, bestLength: 0, runStart: -1, runLength: 0 },
-    (acc, g, i) => {
-      if (g !== 0) return { ...acc, runLength: 0 };
-      const runStart = acc.runLength === 0 ? i : acc.runStart;
-      const runLength = acc.runLength + 1;
-      return runLength > acc.bestLength
-        ? { bestStart: runStart, bestLength: runLength, runStart, runLength }
-        : { ...acc, runStart, runLength };
-    },
-  );
-  const hex = groups.map((g) => g.toString(16));
-  if (bestLength < 2) return hex.join(":");
-  return `${hex.slice(0, bestStart).join(":")}::${hex.slice(bestStart + bestLength).join(":")}`;
-};
+const canonicalIPv6 = (ip: string): Option.Option<string> =>
+  Option.map(expandIPv6(ip), (expanded) => {
+    const groups = expanded.split(":").map((g) => parseInt(g, 16));
+    // `expandIPv6` yields exactly eight groups.
+    const [, , , , , g5, hi = 0, lo = 0] = groups;
+    if (groups.slice(0, 5).every((g) => g === 0) && g5 === 0xffff) {
+      return `${hi >>> 8}.${hi & 0xff}.${lo >>> 8}.${lo & 0xff}`;
+    }
+    // The longest run of zero groups; a later run must be strictly longer to win.
+    const { bestStart, bestLength } = Arr.reduce(
+      groups,
+      { bestStart: -1, bestLength: 0, runStart: -1, runLength: 0 },
+      (acc, g, i) => {
+        if (g !== 0) return { ...acc, runLength: 0 };
+        const runStart = acc.runLength === 0 ? i : acc.runStart;
+        const runLength = acc.runLength + 1;
+        return runLength > acc.bestLength
+          ? { bestStart: runStart, bestLength: runLength, runStart, runLength }
+          : { ...acc, runStart, runLength };
+      },
+    );
+    const hex = groups.map((g) => g.toString(16));
+    if (bestLength < 2) return hex.join(":");
+    return `${hex.slice(0, bestStart).join(":")}::${hex.slice(bestStart + bestLength).join(":")}`;
+  });
 
-const ipv6ToBigInt = (ip: string): bigint | undefined => {
-  const expanded = expandIPv6(ip);
-  if (expanded === undefined) return undefined;
-  return Arr.reduce(
-    expanded.split(":"),
-    0n,
-    (result, g) => (result << 16n) | BigInt(parseInt(g, 16)),
+const ipv6ToBigInt = (ip: string): Option.Option<bigint> =>
+  Option.map(expandIPv6(ip), (expanded) =>
+    Arr.reduce(expanded.split(":"), 0n, (result, g) => (result << 16n) | BigInt(parseInt(g, 16))),
   );
-};
 
 // ---------------------------------------------------------------------------
 // Public: IPv6 normalization
@@ -395,10 +392,10 @@ export const cidrContains = (cidr: string, ip: string): boolean => {
     if (!Number.isInteger(prefix) || prefix < 0 || prefix > 32) return false;
     const ipInt = ipv4ToUint32(normalizedIp);
     const baseInt = ipv4ToUint32(base);
-    if (ipInt === undefined || baseInt === undefined) return false;
+    if (Option.isNone(ipInt) || Option.isNone(baseInt)) return false;
     if (prefix === 0) return true;
     const mask = (0xffffffff << (32 - prefix)) >>> 0;
-    return (ipInt & mask) === (baseInt & mask);
+    return (ipInt.value & mask) === (baseInt.value & mask);
   }
 
   // IPv6 (or mixed: IPv4 IP matched against IPv6 CIDR via ::ffff mapping)
@@ -409,11 +406,11 @@ export const cidrContains = (cidr: string, ip: string): boolean => {
   const ipForV6 = isIPv4Re.test(normalizedIp) ? `::ffff:${normalizedIp}` : normalizedIp;
   const ipBig = ipv6ToBigInt(ipForV6);
   const baseBig = ipv6ToBigInt(base);
-  if (ipBig === undefined || baseBig === undefined) return false;
+  if (Option.isNone(ipBig) || Option.isNone(baseBig)) return false;
   if (prefix === 0) return true;
 
   const shift = BigInt(128 - prefix);
-  return ipBig >> shift === baseBig >> shift;
+  return ipBig.value >> shift === baseBig.value >> shift;
 };
 
 // ---------------------------------------------------------------------------
@@ -467,14 +464,14 @@ export const rateLimitAddressKey = (
   const address = normalizeIp(ip);
   if (!address.includes(":") || !isIpv6RateLimitPrefix(ipv6PrefixLength)) return address;
   const value = ipv6ToBigInt(address);
-  if (value === undefined) return address;
-  if (ipv6PrefixLength === 128) return canonicalIPv6(address) ?? address;
+  if (Option.isNone(value)) return address;
+  if (ipv6PrefixLength === 128) return Option.getOrElse(canonicalIPv6(address), () => address);
   const hostBits = BigInt(128 - ipv6PrefixLength);
-  const network = (value >> hostBits) << hostBits;
+  const network = (value.value >> hostBits) << hostBits;
   const groups = Arr.makeBy(8, (i) =>
     Number((network >> BigInt((7 - i) * 16)) & 0xffffn).toString(16),
-  );
-  const text = canonicalIPv6(groups.join(":")) ?? groups.join(":");
+  ).join(":");
+  const text = Option.getOrElse(canonicalIPv6(groups), () => groups);
   return `${text}/${ipv6PrefixLength}`;
 };
 
@@ -499,11 +496,12 @@ export const rateLimitAddressKey = (
 export const networkPrefix = (ip: string): Option.Option<string> => {
   const address = normalizeIp(ip);
   if (isIPv4Re.test(address)) {
-    const value = ipv4ToUint32(address);
-    if (value === undefined) return Option.none();
-    return Option.some(`${value >>> 24}.${(value >>> 16) & 255}.${(value >>> 8) & 255}.0/24`);
+    return Option.map(
+      ipv4ToUint32(address),
+      (value) => `${value >>> 24}.${(value >>> 16) & 255}.${(value >>> 8) & 255}.0/24`,
+    );
   }
-  if (!address.includes(":") || ipv6ToBigInt(address) === undefined) return Option.none();
+  if (!address.includes(":") || Option.isNone(ipv6ToBigInt(address))) return Option.none();
   return Option.some(rateLimitAddressKey(address, DEFAULT_IPV6_RATE_LIMIT_PREFIX));
 };
 
@@ -535,7 +533,7 @@ export interface IPResolvableRequest {
  *
  * In both header-chain forms a header entry is used only when it is one IPv4 or
  * IPv6 literal (IPv6 canonicalised as RFC 5952, IPv4-mapped IPv6 as dotted
- * IPv4); a selected or trusted entry that is not one resolves `undefined`.
+ * IPv4); a selected or trusted entry that is not one resolves `None`.
  * - `trustedHeader` — read only that header, and take it only when it is a
  *   single IP literal; otherwise return the socket address. See
  *   {@link TrustedHeaderConfig}.
@@ -547,9 +545,8 @@ export interface IPResolvableRequest {
 export const resolveClientIP = (
   req: IPResolvableRequest,
   config?: TrustedProxyConfig,
-): string | undefined => {
-  const rawRemote = Option.getOrUndefined(req.remoteAddress);
-  const remoteIp = rawRemote !== undefined ? canonicalSocketIp(rawRemote) : undefined;
+): Option.Option<string> => {
+  const remoteIp = Option.map(req.remoteAddress, canonicalSocketIp);
 
   // SECURE DEFAULT: ignore all forwarded headers
   if (config === undefined) return remoteIp;
@@ -557,8 +554,10 @@ export const resolveClientIP = (
   if (config.trustedHeader !== undefined) {
     // Exactly one header, read on its own. Only a single well-formed address is
     // taken; anything else falls back to the socket address.
-    const raw = ownHeader(req, config.trustedHeader);
-    return (P.isString(raw) ? parseIpLiteral(raw) : undefined) ?? remoteIp;
+    return Option.orElse(
+      Option.flatMap(ownHeader(req, config.trustedHeader), parseIpLiteral),
+      () => remoteIp,
+    );
   }
 
   const xffEntries = forwardedEntries(ownHeader(req, config.header ?? "x-forwarded-for"));
@@ -567,11 +566,12 @@ export const resolveClientIP = (
   // Extended chain: leftmost = original client, rightmost = the nearest hop.
   // A Web `Request` has no socket address, so then the chain ends with the
   // header's last entry: the address the nearest trusted proxy saw.
-  const chain: ReadonlyArray<string | undefined> =
-    remoteIp !== undefined ? [...xffEntries, remoteIp] : xffEntries;
+  const chain: ReadonlyArray<Option.Option<string>> = Option.isSome(remoteIp)
+    ? [...xffEntries, remoteIp]
+    : xffEntries;
 
   return config.hopCount !== undefined
-    ? selectByHopCount(chain, config.hopCount, remoteIp !== undefined)
+    ? selectByHopCount(chain, config.hopCount, Option.isSome(remoteIp))
     : selectByCidrs(chain, config.trustedProxyCidrs);
 };
 
@@ -584,24 +584,24 @@ export const resolveClientIP = (
  */
 const canonicalSocketIp = (raw: string): string => {
   const normalized = normalizeIp(raw);
-  return parseIpLiteral(normalized) ?? normalized;
+  return Option.getOrElse(parseIpLiteral(normalized), () => normalized);
 };
 
 /** The request's own value for header `name` (case-insensitive), never an inherited key. */
-const ownHeader = (req: IPResolvableRequest, name: string): string | undefined => {
-  const key = name.toLowerCase();
-  return Object.hasOwn(req.headers, key) ? req.headers[key] : undefined;
-};
+const ownHeader = (req: IPResolvableRequest, name: string): Option.Option<string> =>
+  R.get(req.headers, name.toLowerCase());
 
 /**
  * The non-empty entries of a forwarded-address list, each parsed as one IP
- * literal. Anything else (a hostname, a port, `garbage`) is `undefined`, so it
- * can never become a rate-limit key.
+ * literal. Anything else (a hostname, a port, `garbage`) is `None`, so it can
+ * never become a rate-limit key.
  */
-const forwardedEntries = (raw: string | undefined): ReadonlyArray<string | undefined> =>
-  raw === undefined
-    ? []
-    : Arr.map(Arr.filter(Arr.map(raw.split(","), Str.trim), Str.isNonEmpty), parseIpLiteral);
+const forwardedEntries = (raw: Option.Option<string>): ReadonlyArray<Option.Option<string>> =>
+  Option.match(raw, {
+    onNone: () => [],
+    onSome: (list) =>
+      Arr.map(Arr.filter(Arr.map(list.split(","), Str.trim), Str.isNonEmpty), parseIpLiteral),
+  });
 
 /**
  * The client under `hopCount`. With a socket address the socket peer is the
@@ -611,14 +611,16 @@ const forwardedEntries = (raw: string | undefined): ReadonlyArray<string | undef
  * is not means the chain is not what the config says.
  */
 const selectByHopCount = (
-  chain: ReadonlyArray<string | undefined>,
+  chain: ReadonlyArray<Option.Option<string>>,
   hopCount: number,
   hasSocket: boolean,
-): string | undefined => {
-  if (!Number.isSafeInteger(hopCount) || hopCount < 0) return undefined;
+): Option.Option<string> => {
+  if (!Number.isSafeInteger(hopCount) || hopCount < 0) return Option.none();
   const clientIdx = chain.length - hopCount - (hasSocket ? 1 : 0);
-  if (clientIdx < 0 || clientIdx >= chain.length) return undefined;
-  return Arr.every(Arr.drop(chain, clientIdx), P.isNotUndefined) ? chain[clientIdx] : undefined;
+  if (clientIdx < 0 || clientIdx >= chain.length) return Option.none();
+  return Arr.every(Arr.drop(chain, clientIdx), Option.isSome)
+    ? Option.flatten(Arr.get(chain, clientIdx))
+    : Option.none();
 };
 
 /**
@@ -628,14 +630,16 @@ const selectByHopCount = (
  * indeterminate.
  */
 const selectByCidrs = (
-  chain: ReadonlyArray<string | undefined>,
+  chain: ReadonlyArray<Option.Option<string>>,
   cidrs: ReadonlyArray<string>,
-): string | undefined =>
-  Option.getOrUndefined(
+): Option.Option<string> =>
+  Option.flatten(
     Arr.findLast(
       chain,
-      (candidate) =>
-        candidate === undefined || !cidrs.some((cidr) => cidrContains(cidr, candidate)),
+      Option.match({
+        onNone: () => true,
+        onSome: (candidate) => !cidrs.some((cidr) => cidrContains(cidr, candidate)),
+      }),
     ),
   );
 
@@ -653,7 +657,7 @@ const selectByCidrs = (
  * @example
  * ```ts
  * import assert from "node:assert/strict"
- * import { Effect, Layer } from "effect"
+ * import { Effect, Layer, Option } from "effect"
  * import { HttpServerRequest } from "effect/http"
  * import { clientIPLayer, ClientIP } from "@thomasfosterau/effect-auth/ClientIP"
  *
@@ -675,7 +679,7 @@ const selectByCidrs = (
  *
  * const program = Effect.gen(function* () {
  *   const { ip } = yield* ClientIP
- *   assert.equal(ip, "203.0.113.7")
+ *   assert.deepEqual(ip, Option.some("203.0.113.7"))
  * }).pipe(Effect.provide(myLayer), Effect.provideService(HttpServerRequest.HttpServerRequest, request))
  *
  * await Effect.runPromise(program)

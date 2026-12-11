@@ -384,11 +384,11 @@ const questionsFor = (row: OwnedRow): RelationQuestions => {
  * })
  * const guards = Auth.Guard.make({ ladder: Roles, viewer: CurrentViewer })
  *
- * assert.equal(guards.decideRole({ id: "c", role: "contributor" }, Axes.writeCorpus), true)
- * assert.equal(guards.decideRole({ id: "c", role: "contributor" }, Axes.moderate), false)
+ * assert.equal(guards.decideRole(Option.some({ id: "c", role: "contributor" }), Axes.writeCorpus), true)
+ * assert.equal(guards.decideRole(Option.some({ id: "c", role: "contributor" }), Axes.moderate), false)
  * // A role outside the ladder holds no axis at all.
  * for (const axis of [Axes.viewPrivate, Axes.viewDeleted, Axes.moderate, Axes.writeCorpus]) {
- *   assert.equal(guards.decideRole({ id: "x", role: "superadmin" }, axis), false)
+ *   assert.equal(guards.decideRole(Option.some({ id: "x", role: "superadmin" }), axis), false)
  * }
  * ```
  *
@@ -551,7 +551,7 @@ export const make = <Id, User extends Guard.Viewer, Rung extends string>(
     guards.viewer,
     (viewer): Effect.Effect<OwnedReadScope> => {
       if (Option.isNone(viewer)) return Effect.succeed({ kind: "public" });
-      if (guards.decideRole(viewer.value, viewPrivate)) return Effect.succeed({ kind: "all" });
+      if (guards.decideRole(viewer, viewPrivate)) return Effect.succeed({ kind: "all" });
       const userId = viewer.value.id;
       return Effect.map(
         Effect.all(

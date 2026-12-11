@@ -43,14 +43,14 @@ describe("runAs", () => {
     expect(seen.maybe).toEqual(Option.some({ session: seen.session, user: ada }));
   });
 
-  it("runs an effect anonymously for null", async () => {
+  it("runs an effect anonymously for Option.none()", async () => {
     const seen = await Effect.runPromise(
       Effect.gen(function* () {
         return {
           authenticated: yield* SessionContext.isAuthenticated,
           user: yield* Effect.exit(SessionContext.requireCurrentUser),
         };
-      }).pipe(Testing.runAs(null)),
+      }).pipe(Testing.runAs(Option.none())),
     );
 
     expect(seen.authenticated).toBe(false);
@@ -58,11 +58,13 @@ describe("runAs", () => {
   });
 
   it("does not provide a principal to an anonymous run", () => {
-    const needsPrincipal = Effect.service(Authorizer.CurrentPrincipal).pipe(Testing.runAs(null));
+    const needsPrincipal = Effect.service(Authorizer.CurrentPrincipal).pipe(
+      Testing.runAs(Option.none()),
+    );
     expectTypeOf(needsPrincipal).toEqualTypeOf<
       Effect.Effect<Entity.EntityRef, never, Authorizer.CurrentPrincipal>
     >();
-    expect(Effect.runSync(Effect.succeed(1).pipe(Testing.runAs(undefined)))).toBe(1);
+    expect(Effect.runSync(Effect.succeed(1).pipe(Testing.runAs(Option.none())))).toBe(1);
   });
 
   it("takes the credential class and session overrides", async () => {
@@ -144,7 +146,7 @@ describe("runAsViewer", () => {
       requireModerator.pipe(Testing.runAsViewer(CurrentViewer, member)),
     );
     const asNobody = await Effect.runPromiseExit(
-      requireModerator.pipe(Testing.runAsViewer(CurrentViewer, null)),
+      requireModerator.pipe(Testing.runAsViewer(CurrentViewer, Option.none())),
     );
 
     expect(asModerator).toEqual(Exit.succeed(moderator));
@@ -178,7 +180,7 @@ describe("runAsViewer", () => {
           viewer: yield* CurrentViewer,
           authenticated: yield* SessionContext.isAuthenticated,
         };
-      }).pipe(Testing.runAsViewer(CurrentViewer, null)),
+      }).pipe(Testing.runAsViewer(CurrentViewer, Option.none())),
     );
 
     expect(seen).toEqual({ viewer: Option.none(), authenticated: false });

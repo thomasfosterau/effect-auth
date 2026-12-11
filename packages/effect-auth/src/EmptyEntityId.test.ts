@@ -228,6 +228,6 @@ describe("Guard reads an empty-id viewer as anonymous", () => {
     expect(run(owned.canView({ ownerId: "", visibility: "private" }))).toBe(false);
     expect(run(owned.canView({ ownerId: "", visibility: "public" }))).toBe(true);
     expect(run(owned.readScope)).toEqual({ kind: "public" });
-    expect(guards.decideOwnerOrRole(hollow, "", "admin")).toBe(false);
+    expect(guards.decideOwnerOrRole(Option.some(hollow), Option.some(""), "admin")).toBe(false);
   });
 });

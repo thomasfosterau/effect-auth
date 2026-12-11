@@ -1363,11 +1363,11 @@ const applyRegistrationRateLimit = (
       return yield* refuseWithoutRateLimiter("the dynamic client registration limit");
     }
     const clientIp = yield* Effect.serviceOption(ClientIP);
-    const ip = Option.isSome(clientIp) ? clientIp.value.ip : undefined;
-    if (ip === undefined) return yield* new S.TooManyRequests({ message: NO_CLIENT_ADDRESS });
+    const ip = Option.flatMap(clientIp, (resolved) => resolved.ip);
+    if (Option.isNone(ip)) return yield* new S.TooManyRequests({ message: NO_CLIENT_ADDRESS });
     return yield* consumeRateLimitToken(
       rateLimiterOpt.value,
-      `oidc-register:${rateLimitAddressKey(ip)}`,
+      `oidc-register:${rateLimitAddressKey(ip.value)}`,
       limit,
     );
   });
@@ -6882,12 +6882,12 @@ const consumeEndpointLimit = (
     const limiter = yield* Effect.serviceOption(RateLimiter);
     if (Option.isNone(limiter)) return yield* noRateLimiterResponse();
     const clientIp = yield* Effect.serviceOption(ClientIP);
-    const ip = Option.isSome(clientIp) ? clientIp.value.ip : undefined;
-    if (ip === undefined) {
+    const ip = Option.flatMap(clientIp, (resolved) => resolved.ip);
+    if (Option.isNone(ip)) {
       return HttpServerResponse.jsonUnsafe({ message: NO_CLIENT_ADDRESS }, { status: 429 });
     }
     const denied = yield* limiter.value
-      .consumeToken(`ip:${ruleKey(rule)}:${rateLimitAddressKey(ip, ipv6PrefixLength)}`, {
+      .consumeToken(`ip:${ruleKey(rule)}:${rateLimitAddressKey(ip.value, ipv6PrefixLength)}`, {
         maxRequests: rule.maxRequests,
         window: rule.window,
         ...(rule.blockDuration !== undefined && { blockDuration: rule.blockDuration }),
@@ -7235,7 +7235,7 @@ export interface AuthWebHandlerOptions<E = never> {
    * right (the entry the outermost trusted proxy wrote), never one the client
    * sent ahead of it, and only an IP literal is ever taken. When
    * that data is absent or unusable, the request has no client address:
-   * `ClientIP` carries `undefined`, and a request that reaches a rate-limited
+   * `ClientIP` carries `None`, and a request that reaches a rate-limited
    * endpoint (see {@link ipRateLimit}) or an `IPRateLimitPlugin` hook is refused
    * with `429`.
    */
@@ -7500,7 +7500,7 @@ const ipv6PrefixError = (
 
 /**
  * A `trustedProxy` that can never resolve an address: a `hopCount` that is not
- * a non-negative integer. `resolveClientIP` answers `undefined` for every
+ * a non-negative integer. `resolveClientIP` answers `None` for every
  * request under it, so every limited request would be refused; the handler
  * refuses to start instead.
  */
@@ -7652,7 +7652,7 @@ const serve = <E>(
         const bucketStore = yield* AuthenticationBucketStore;
         const clientRequest: ClientRequest = definedKeys({
           userAgent: req.headers["user-agent"],
-          address: ip,
+          address: Option.getOrUndefined(ip),
           country: Option.getOrUndefined(options.clientGeo?.(req) ?? Option.none<string>()),
         });
         // A DPoP proof is checked and spent once per request; its key binds a

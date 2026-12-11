@@ -7,7 +7,7 @@
  * @example
  * ```ts
  * import assert from "node:assert/strict"
- * import { Effect, Layer, Result } from "effect"
+ * import { Effect, Layer, Option, Result } from "effect"
  * import { KeyValueStore } from "effect/persistence"
  * import { ClientIP } from "@thomasfosterau/effect-auth/ClientIP"
  * import { composePlugins, Hooks } from "@thomasfosterau/effect-auth/Hooks"
@@ -39,7 +39,7 @@
  *   assert.ok(Result.isFailure(refused))
  * }).pipe(
  *   Effect.provide(layer),
- *   Effect.provideService(ClientIP, { ip: "203.0.113.7" }),
+ *   Effect.provideService(ClientIP, { ip: Option.some("203.0.113.7") }),
  * )
  *
  * await Effect.runPromise(program)
@@ -105,7 +105,7 @@ export interface IPRateLimitPluginConfig {
 // ---------------------------------------------------------------------------
 
 /** The plugin's hooks, before {@link IPRateLimitPlugin} records it on `Hooks`. */
-const ipRateLimitHooks = (config: IPRateLimitPluginConfig | undefined) =>
+const ipRateLimitHooks = (config?: IPRateLimitPluginConfig) =>
   Hooks.makePlugin(
     Effect.gen(function* () {
       const rateLimiter = yield* RateLimiter;
@@ -122,11 +122,11 @@ const ipRateLimitHooks = (config: IPRateLimitPluginConfig | undefined) =>
       const check = (operation: string, limitConfig: RateLimitConfig) =>
         Effect.gen(function* () {
           const ipOpt = yield* Effect.serviceOption(ClientIP);
-          const ip = Option.isSome(ipOpt) ? ipOpt.value.ip : undefined;
+          const ip = Option.flatMap(ipOpt, (resolved) => resolved.ip);
           // A request with no resolvable address cannot be keyed, and with no
           // ClientIP service there is no address to resolve. Refuse it rather than
           // skip the limit or count it under a bucket other callers share.
-          if (ip === undefined) {
+          if (Option.isNone(ip)) {
             return yield* new RateLimitError({
               message: Option.isNone(ipOpt)
                 ? "No ClientIP service in scope; this request cannot be rate limited"
@@ -134,7 +134,7 @@ const ipRateLimitHooks = (config: IPRateLimitPluginConfig | undefined) =>
               key: `ip:${operation}`,
             });
           }
-          const key = `ip:${operation}:${rateLimitAddressKey(ip, ipv6PrefixLength)}`;
+          const key = `ip:${operation}:${rateLimitAddressKey(ip.value, ipv6PrefixLength)}`;
           return yield* rateLimiter
             .consumeToken(key, limitConfig)
             .pipe(Effect.provideService(RateLimitStore, store));

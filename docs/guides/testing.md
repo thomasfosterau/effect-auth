@@ -5,7 +5,7 @@ The `@thomasfosterau/effect-auth/testing` subpath: fixture principals, guard ass
 `@thomasfosterau/effect-auth/testing` runs an Effect as a fixture principal in one call, so an app tests its own guards and policies without HTTP. It is not re-exported from the package root and does not load the HTTP tier.
 
 ```ts
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
 import * as Testing from "@thomasfosterau/effect-auth/testing";
 
 // As this library's User: the session context the required-auth middleware provides
@@ -13,7 +13,7 @@ import * as Testing from "@thomasfosterau/effect-auth/testing";
 await Effect.runPromise(program.pipe(Testing.runAs(ada)));
 await Effect.runPromise(program.pipe(Testing.runAs(ada, { credentialClass: "machine" })));
 // Anonymous: MaybeCurrentSession as none, and nothing else.
-await Effect.runPromise(program.pipe(Testing.runAs(null)));
+await Effect.runPromise(program.pipe(Testing.runAs(Option.none())));
 
 // As the app's own viewer (the service handed to Guard.make), plus the same session context.
 await Effect.runPromise(

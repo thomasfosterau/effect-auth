@@ -361,23 +361,25 @@ const typeName = (value: Entity.AttributeValue): string =>
         ? "boolean"
         : "object";
 
-/** The attribute record at `value`, or `null` when a path cannot descend into it. */
+/** The attribute record at `value`, or `None` when a path cannot descend into it. */
 const attributeRecord = (
-  value: Entity.AttributeValue | null,
-): { readonly [key: string]: Entity.AttributeValue } | null =>
-  value === null || !P.isObject(value) || Entity.isEntityValue(value) ? null : value;
+  value: Entity.AttributeValue,
+): Option.Option<{ readonly [key: string]: Entity.AttributeValue }> =>
+  !P.isObject(value) || Entity.isEntityValue(value) ? Option.none() : Option.some(value);
 
 const resolvePath = (
-  root: Entity.AttributeValue | null,
+  root: Entity.AttributeValue,
   path: ReadonlyArray<string>,
   describe: string,
 ): EvalResult<Entity.AttributeValue> => {
-  // `null` is absent: once a segment is missing (or not a record), it stays absent.
-  const resolved = Arr.reduce(path, root, (current: Entity.AttributeValue | null, segment) => {
-    const record = attributeRecord(current);
-    return record !== null && Object.hasOwn(record, segment) ? (record[segment] ?? null) : null;
+  // Once a segment is missing (or not a record), the value stays absent.
+  const resolved = Arr.reduce(path, Option.some(root), (current, segment) =>
+    Option.flatMap(Option.flatMap(current, attributeRecord), (record) => R.get(record, segment)),
+  );
+  return Option.match(resolved, {
+    onNone: () => err(`attribute "${describe}" is absent`),
+    onSome: ok,
   });
-  return resolved === null ? err(`attribute "${describe}" is absent`) : ok(resolved);
 };
 
 const slotRoot = (

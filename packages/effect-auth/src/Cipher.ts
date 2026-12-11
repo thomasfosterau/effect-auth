@@ -72,15 +72,17 @@ const sealWith =
     });
 
 /**
- * Open what {@link sealWith} sealed, or `undefined` when it is malformed,
- * fails authentication or is not UTF-8.
+ * Open what {@link sealWith} sealed, or `None` when it is malformed, fails
+ * authentication or is not UTF-8.
  */
 const openWith =
   (aead: typeof Aead.Aead.Service) =>
-  (key: Aead.Key, sealed: string, aad?: Uint8Array): Effect.Effect<string | undefined> =>
+  (key: Aead.Key, sealed: string, aad?: Uint8Array): Effect.Effect<Option.Option<string>> =>
     Effect.gen(function* () {
-      const bytes = Result.getOrUndefined(Base64Url.decode(sealed));
-      if (bytes === undefined || bytes.length < NONCE_LENGTH + TAG_LENGTH + 1) return undefined;
+      const decoded = Result.getSuccess(Base64Url.decode(sealed));
+      if (Option.isNone(decoded)) return Option.none();
+      const bytes = decoded.value;
+      if (bytes.length < NONCE_LENGTH + TAG_LENGTH + 1) return Option.none();
       const nonce = bytes.subarray(0, NONCE_LENGTH);
       const tag = bytes.subarray(NONCE_LENGTH, NONCE_LENGTH + TAG_LENGTH);
       const body = bytes.subarray(NONCE_LENGTH + TAG_LENGTH);
@@ -90,8 +92,8 @@ const openWith =
       const opened = yield* Effect.option(
         aead.decrypt(key, joined, { nonce, ...(aad !== undefined && { aad }) }),
       );
-      if (Option.isNone(opened)) return undefined;
-      return Result.getOrUndefined(Result.try(() => decoder.decode(opened.value)));
+      if (Option.isNone(opened)) return Option.none();
+      return Result.getSuccess(Result.try(() => decoder.decode(opened.value)));
     });
 
 const aesKey = (bytes: Uint8Array): Effect.Effect<Aead.Key<Aead.AesGcm>, AuthError> =>
@@ -152,10 +154,11 @@ export const aes256GcmCipher = (
           ),
         ),
       decrypt: (ciphertext) =>
-        Effect.filterOrFail(
-          open(key, ciphertext),
-          P.isNotUndefined,
-          () => new AuthError({ message: "Decryption failed" }),
+        Effect.flatMap(open(key, ciphertext), (opened) =>
+          Effect.mapError(
+            Effect.fromOption(opened),
+            () => new AuthError({ message: "Decryption failed" }),
+          ),
         ),
     };
   });
@@ -244,7 +247,7 @@ export const secretSealer = <RK = never, RL = never>(options: {
     /** A suite's keys, imported on first use, its current key first. */
     const keyring = (
       current: Effect.Effect<Uint8Array, never, RK>,
-      previous: Effect.Effect<ReadonlyArray<Uint8Array>, never, RK> | undefined,
+      previous?: Effect.Effect<ReadonlyArray<Uint8Array>, never, RK>,
     ) =>
       Effect.cached(
         Effect.gen(function* () {
@@ -301,9 +304,9 @@ export const secretSealer = <RK = never, RL = never>(options: {
           const opened = yield* Effect.forEach(keys, (k) => open(k, sealed, aad(row)), {
             concurrency: 1,
           });
-          return Arr.findFirstIndex(opened, P.isNotUndefined).pipe(
+          return Arr.findFirstIndex(opened, Option.isSome).pipe(
             Option.flatMap((index) =>
-              Option.map(Option.fromUndefinedOr(opened[index]), (plaintext) => ({
+              Option.map(Option.flatten(Option.fromUndefinedOr(opened[index])), (plaintext) => ({
                 plaintext,
                 stale: index > 0 || prefix !== writePrefix,
               })),
@@ -410,7 +413,7 @@ export const aes256GcmOpen = (
     const open = openWith(yield* Aead.Aead);
     const aes = yield* Effect.option(aesKey(key));
     if (Option.isNone(aes)) return Option.none();
-    return Option.fromUndefinedOr(yield* open(aes.value, sealed));
+    return yield* open(aes.value, sealed);
   });
 
 // ---------------------------------------------------------------------------
@@ -482,48 +485,49 @@ export const supportsMlDsa = (
 
 /**
  * The DER `INTEGER` at `offset`, as `size` big-endian bytes, and the offset
- * after it; `undefined` when it is not a minimal positive integer that fits.
+ * after it; `None` when it is not a minimal positive integer that fits.
  */
 const derInteger = (
   der: Uint8Array,
   offset: number,
   size: number,
-): { readonly value: Uint8Array; readonly next: number } | undefined => {
-  if (der[offset] !== 0x02) return undefined;
+): Option.Option<{ readonly value: Uint8Array; readonly next: number }> => {
+  if (der[offset] !== 0x02) return Option.none();
   const length = der[offset + 1];
-  if (length === undefined || length === 0 || length > 0x7f) return undefined;
+  if (length === undefined || length === 0 || length > 0x7f) return Option.none();
   const start = offset + 2;
   const end = start + length;
-  if (end > der.length) return undefined;
+  if (end > der.length) return Option.none();
   let bytes = der.subarray(start, end);
   // A leading 0x00 only marks a high-bit-set positive value.
-  if ((bytes[0] ?? 0) & 0x80) return undefined;
-  if (bytes.length > 1 && bytes[0] === 0 && ((bytes[1] ?? 0) & 0x80) === 0) return undefined;
+  if ((bytes[0] ?? 0) & 0x80) return Option.none();
+  if (bytes.length > 1 && bytes[0] === 0 && ((bytes[1] ?? 0) & 0x80) === 0) return Option.none();
   if (bytes[0] === 0) bytes = bytes.subarray(1);
-  if (bytes.length > size) return undefined;
+  if (bytes.length > size) return Option.none();
   const value = new Uint8Array(size);
   value.set(bytes, size - bytes.length);
-  return { value, next: end };
+  return Option.some({ value, next: end });
 };
 
 /**
  * A DER `ECDSA-Sig-Value` (`SEQUENCE { r INTEGER, s INTEGER }`) as the
- * IEEE P1363 `r || s` of `size`-byte halves, or `undefined` when malformed.
+ * IEEE P1363 `r || s` of `size`-byte halves, or `None` when malformed.
  *
  * @internal
  */
-export const derToP1363 = (der: Uint8Array, size: number): Uint8Array | undefined => {
-  if (der[0] !== 0x30) return undefined;
+export const derToP1363 = (der: Uint8Array, size: number): Option.Option<Uint8Array> => {
+  if (der[0] !== 0x30) return Option.none();
   const length = der[1];
-  if (length === undefined || length > 0x7f || length + 2 !== der.length) return undefined;
-  const r = derInteger(der, 2, size);
-  if (r === undefined) return undefined;
-  const s = derInteger(der, r.next, size);
-  if (s === undefined || s.next !== der.length) return undefined;
-  const out = new Uint8Array(size * 2);
-  out.set(r.value, 0);
-  out.set(s.value, size);
-  return out;
+  if (length === undefined || length > 0x7f || length + 2 !== der.length) return Option.none();
+  return Option.flatMap(derInteger(der, 2, size), (r) =>
+    Option.flatMap(derInteger(der, r.next, size), (s) => {
+      if (s.next !== der.length) return Option.none();
+      const out = new Uint8Array(size * 2);
+      out.set(r.value, 0);
+      out.set(s.value, size);
+      return Option.some(out);
+    }),
+  );
 };
 
 /**
@@ -546,7 +550,7 @@ export const verifySpkiSignature = (
       SPKI_ALGORITHMS[algorithm],
       publicKeyDer,
     );
-    const encoded = algorithm === "ES256" ? derToP1363(signature, 32) : signature;
-    if (encoded === undefined) return false;
-    return yield* verifier.verify(key, encoded, message);
+    const encoded = algorithm === "ES256" ? derToP1363(signature, 32) : Option.some(signature);
+    if (Option.isNone(encoded)) return false;
+    return yield* verifier.verify(key, encoded.value, message);
   });
