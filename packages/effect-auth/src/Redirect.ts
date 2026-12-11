@@ -6,6 +6,7 @@
  *
  * @module redirect
  */
+import * as Option from "effect/Option";
 import * as Arr from "effect/Array";
 import * as P from "effect/Predicate";
 
@@ -26,25 +27,29 @@ const PROBE_ORIGIN = "https://redirect.invalid";
  * on that origin. That rejects absolute URLs (`https://evil.example`),
  * protocol-relative ones (`//evil.example`), the backslash forms browsers
  * normalise into them (`/\evil.example`), schemes (`javascript:…`) and
- * whitespace tricks (`/\t/evil.example`). A missing or empty target falls
- * back too. `fallback` is returned as given: pass a constant.
+ * whitespace tricks (`/\t/evil.example`). A missing (`None`) or empty target
+ * falls back too; wrap a nullable query value with `Option.fromNullishOr`. `fallback` is returned as given: pass a constant.
  *
  * @example
  * ```ts
  * import { strictEqual } from "node:assert";
+ * import { Option } from "effect";
  * import { safeRedirect } from "@thomasfosterau/effect-auth/Redirect";
  *
  * strictEqual(safeRedirect("/dashboard?tab=1", "/"), "/dashboard?tab=1");
  * strictEqual(safeRedirect("https://evil.example", "/"), "/");
  * strictEqual(safeRedirect("//evil.example", "/"), "/");
- * strictEqual(safeRedirect(null, "/home"), "/home");
+ * strictEqual(safeRedirect(Option.none(), "/home"), "/home");
  * ```
  *
  * @since 0.1.0
  * @category redirects
  */
-export const safeRedirect = (target: string | null | undefined, fallback: string): string => {
-  if (!P.isString(target) || !target.startsWith("/")) return fallback;
+export const safeRedirect = (given: string | Option.Option<string>, fallback: string): string => {
+  const candidate = P.isString(given) ? Option.some(given) : given;
+  if (Option.isNone(candidate)) return fallback;
+  const target = candidate.value;
+  if (!target.startsWith("/")) return fallback;
   if (target.startsWith("//") || target.includes("\\")) return fallback;
   if (Arr.some(Arr.fromIterable(target), isControlCharacter)) return fallback;
   return URL.canParse(target, PROBE_ORIGIN) && new URL(target, PROBE_ORIGIN).origin === PROBE_ORIGIN

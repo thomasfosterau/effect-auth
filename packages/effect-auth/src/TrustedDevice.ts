@@ -10,12 +10,12 @@
  * @example Providing the device cookie per request
  * ```ts
  * import assert from "node:assert/strict"
- * import { Context, Effect } from "effect"
+ * import { Context, Effect, Option } from "effect"
  * import { TrustedDeviceCookieRef } from "@thomasfosterau/effect-auth/TrustedDevice"
  *
  * // The incoming request, with its cookie reader.
  * const request = {
- *   cookie: (name: string): string | undefined => (name === "device" ? "device-token-123" : undefined),
+ *   cookie: (name: string) => (name === "device" ? Option.some("device-token-123") : Option.none()),
  * }
  *
  * const withDeviceCookie = Effect.provide(
@@ -23,7 +23,7 @@
  * )
  *
  * const program = Effect.gen(function* () {
- *   assert.equal(yield* TrustedDeviceCookieRef, "device-token-123")
+ *   assert.deepEqual(yield* TrustedDeviceCookieRef, Option.some("device-token-123"))
  * }).pipe(withDeviceCookie)
  *
  * await Effect.runPromise(program)
@@ -31,6 +31,7 @@
  *
  * @module trusted-device
  */
+import * as Str from "effect/String";
 import * as DateTime from "effect/DateTime";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
@@ -74,13 +75,13 @@ export { type TrustedDeviceRecord, TrustedDeviceStore } from "./TrustedDeviceSto
  *
  * ```ts
  * import assert from "node:assert/strict"
- * import { Context, Effect } from "effect"
+ * import { Context, Effect, Option } from "effect"
  * import { TrustedDeviceCookieRef } from "@thomasfosterau/effect-auth/TrustedDevice"
  *
  * // The incoming request, with its cookie reader.
  * const req = {
- *   cookie: (name: string): string | undefined =>
- *     name === "device-token" ? "device-token-123" : undefined,
+ *   cookie: (name: string) =>
+ *     name === "device-token" ? Option.some("device-token-123") : Option.none(),
  * }
  *
  * const withDeviceCookie = Effect.provide(
@@ -88,7 +89,7 @@ export { type TrustedDeviceRecord, TrustedDeviceStore } from "./TrustedDeviceSto
  * )
  *
  * const program = Effect.gen(function* () {
- *   assert.equal(yield* TrustedDeviceCookieRef, "device-token-123")
+ *   assert.deepEqual(yield* TrustedDeviceCookieRef, Option.some("device-token-123"))
  * }).pipe(withDeviceCookie)
  *
  * await Effect.runPromise(program)
@@ -97,9 +98,9 @@ export { type TrustedDeviceRecord, TrustedDeviceStore } from "./TrustedDeviceSto
  * Because `Context.Reference` carries a `defaultValue`, yielding it has
  * R = never — no explicit provision required in the gate.
  */
-export const TrustedDeviceCookieRef: Context.Reference<string | undefined> = Context.Reference<
-  string | undefined
->("@effect-auth/TrustedDeviceCookieRef", { defaultValue: () => undefined });
+export const TrustedDeviceCookieRef: Context.Reference<Option.Option<string>> = Context.Reference<
+  Option.Option<string>
+>("@effect-auth/TrustedDeviceCookieRef", { defaultValue: () => Option.none() });
 
 // ---------------------------------------------------------------------------
 // Config + Service
@@ -226,7 +227,7 @@ const COOKIE_SCHEMES = { v1: "sha256", v2: "sha384" } as const;
 
 type CookieScheme = keyof typeof COOKIE_SCHEMES;
 
-const isCookieScheme = (scheme: string | undefined): scheme is CookieScheme =>
+const isCookieScheme = (scheme: string): scheme is CookieScheme =>
   scheme === "v1" || scheme === "v2";
 
 /** Constant-time comparison of two hex strings of equal expected length. */
@@ -243,7 +244,7 @@ interface ParsedCookie {
 /** Neither the base64url token nor the hex HMAC contains a `.`. */
 const parseCookie = (cookieValue: string): Option.Option<ParsedCookie> => {
   const parts = cookieValue.split(".");
-  const [scheme] = parts;
+  const [scheme = ""] = parts;
   if (parts.length === 3 && isCookieScheme(scheme)) {
     const [, rawToken = "", hmac = ""] = parts;
     return rawToken && hmac
@@ -373,9 +374,9 @@ export const gate = (
 ): typeof SecondFactorGate.Service => ({
   required: (user: Types.User) =>
     Effect.gen(function* () {
-      const cookie = yield* TrustedDeviceCookieRef;
-      if (cookie !== undefined && cookie !== "") {
-        const userId = yield* service.verify(cookie);
+      const cookie = Option.filter(yield* TrustedDeviceCookieRef, Str.isNonEmpty);
+      if (Option.isSome(cookie)) {
+        const userId = yield* service.verify(cookie.value);
         if (Option.contains(userId, user.id)) return false;
       }
       return yield* inner.required(user);

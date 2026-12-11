@@ -54,6 +54,7 @@ import * as Layer from "effect/Layer";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
+import * as Str from "effect/String";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -731,8 +732,9 @@ export const make = (
     const proxyTrusted = (source: CredentialSource): Effect.Effect<boolean> => {
       const proof = forwarded.proxySecret;
       if (proof === undefined) return Effect.succeed(true);
-      const presented = source.header(proof.header.toLowerCase());
-      if (!P.isString(presented) || presented === "") return Effect.succeed(false);
+      const proofHeader = Option.filter(source.header(proof.header.toLowerCase()), Str.isNonEmpty);
+      if (Option.isNone(proofHeader)) return Effect.succeed(false);
+      const presented = proofHeader.value;
       return Effect.map(
         Effect.all(
           [
@@ -750,8 +752,12 @@ export const make = (
       verifyRequest: Effect.fn("ClientCertificateVerifier.verifyRequest")(function* (
         source: CredentialSource,
       ) {
-        const raw = source.header(header);
-        if (!P.isString(raw) || raw.trim() === "") return Option.none();
+        const forwardedHeader = Option.filter(
+          source.header(header),
+          (value) => value.trim() !== "",
+        );
+        if (Option.isNone(forwardedHeader)) return Option.none();
+        const raw = forwardedHeader.value;
         if (!(yield* proxyTrusted(source))) {
           return yield* fail(
             "proxy",
@@ -835,7 +841,7 @@ export interface ClientCertificateSignInConfig {
 export type ClientCertificateSignInResult = { readonly user: Types.User } & SessionOrChallenge;
 
 /** No second factor: the check a sign-in that satisfies it runs. */
-const satisfied: SecondFactorCheck = () => Effect.succeed(undefined);
+const satisfied: SecondFactorCheck = () => Effect.succeedNone;
 
 /**
  * Smartcard sign-in and card enrolment over a {@link ClientCertificateVerifier}.

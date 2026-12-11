@@ -867,8 +867,11 @@ const makeAttestationJudge = Effect.fnUntraced(function* (
   ) {
     const format = attestationObject.formatName;
     if (attestation === "none") return { format, trust: "none" } satisfies CredentialAttestation;
-    const credential = attestationObject.authenticatorData.credential;
-    if (credential === null) return yield* verificationError("No credential in authenticator data");
+    const attested = attestationObject.authenticatorData.credential;
+    if (Option.isNone(attested)) {
+      return yield* verificationError("No credential in authenticator data");
+    }
+    const credential = attested.value;
     const credentialAlgorithm = yield* Effect.fromResult(credential.publicKey.algorithm()).pipe(
       Effect.mapError(parseFailure("Invalid credential public key")),
     );
@@ -1274,10 +1277,11 @@ export const make = (
       authenticatorData: AuthenticatorData,
       reportedId: Uint8Array,
     ) {
-      const attested = authenticatorData.credential;
-      if (attested === null) {
+      const found = authenticatorData.credential;
+      if (Option.isNone(found)) {
         return yield* verificationError("No credential in authenticator data");
       }
+      const attested = found.value;
       // The stored id is the one the authenticator attested (at most 1023
       // bytes), and it must be the id the client reported.
       if (attested.id.byteLength > 1023) {

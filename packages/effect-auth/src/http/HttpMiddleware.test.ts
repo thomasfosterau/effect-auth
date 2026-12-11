@@ -80,8 +80,18 @@ const makeWebRequest = (opts: { cookie?: string; authorization?: string } = {}) 
 
 const ok = HttpServerResponse.empty({ status: 200 });
 
-type Cell<T> = { value: T | undefined };
-const cell = <T>(): Cell<T> => ({ value: undefined });
+/** A value a handler records, read once the handler has run. */
+class Cell<T> {
+  private held = Option.none<T>();
+  set value(value: T) {
+    this.held = Option.some(value);
+  }
+  get value(): T {
+    assert(Option.isSome(this.held), "the handler ran");
+    return this.held.value;
+  }
+}
+const cell = <T>(): Cell<T> => new Cell<T>();
 
 const standInRoute = HttpRouter.route("GET", "/", ok);
 
@@ -166,10 +176,10 @@ describe("HttpMiddleware.layer – conduit_session handler", () => {
     );
 
     expect(Exit.isSuccess(exit)).toBe(true);
-    expect(sessionCell.value?.id).toBe(RAW_TOKEN);
-    expect(sessionCell.value?.userId).toBe(USER_ID);
-    expect(userCell.value?.id).toBe(USER_ID);
-    expect(userCell.value?.attributes.email).toBe("user@example.com");
+    expect(sessionCell.value.id).toBe(RAW_TOKEN);
+    expect(sessionCell.value.userId).toBe(USER_ID);
+    expect(userCell.value.id).toBe(USER_ID);
+    expect(userCell.value.attributes.email).toBe("user@example.com");
   });
 
   it("no session cookie → Unauthorized failure", async () => {
@@ -270,7 +280,7 @@ describe("HttpMiddleware.layer – conduit_session handler", () => {
     );
 
     expect(Exit.isSuccess(exit)).toBe(true);
-    expect(userCell.value?.id).toBe(USER_ID);
+    expect(userCell.value.id).toBe(USER_ID);
   });
 });
 
@@ -307,8 +317,8 @@ describe("HttpMiddleware.layer – bearer handler", () => {
     );
 
     expect(Exit.isSuccess(exit)).toBe(true);
-    expect(sessionCell.value?.userId).toBe(USER_ID);
-    expect(userCell.value?.id).toBe(USER_ID);
+    expect(sessionCell.value.userId).toBe(USER_ID);
+    expect(userCell.value.id).toBe(USER_ID);
   });
 
   it("valid Bearer token → CurrentPrincipal is provided", async () => {
@@ -385,7 +395,7 @@ describe("HttpMiddleware.optionalLayer", () => {
     const { maybeCell, effect } = runOptional(makeWebRequest({ cookie: RAW_TOKEN }));
     await Effect.runPromise(effect);
     const maybe = maybeCell.value;
-    assert(maybe !== undefined && Option.isSome(maybe), "the session resolved");
+    assert(Option.isSome(maybe), "the session resolved");
     const resolved = maybe.value;
     expect(resolved.session.id).toBe(RAW_TOKEN);
     expect(resolved.user.id).toBe(USER_ID);
@@ -397,7 +407,7 @@ describe("HttpMiddleware.optionalLayer", () => {
     );
     await Effect.runPromise(effect);
     const maybe = maybeCell.value;
-    assert(maybe !== undefined && Option.isSome(maybe), "the session resolved");
+    assert(Option.isSome(maybe), "the session resolved");
     const resolved = maybe.value;
     expect(resolved.user.id).toBe(USER_ID);
   });
@@ -405,7 +415,6 @@ describe("HttpMiddleware.optionalLayer", () => {
   it("no session token → Option.none (unauthenticated, no failure)", async () => {
     const { maybeCell, effect } = runOptional(makeWebRequest());
     await Effect.runPromise(effect);
-    assert(maybeCell.value !== undefined, "the handler ran");
     expect(Option.isNone(maybeCell.value)).toBe(true);
   });
 
@@ -413,7 +422,6 @@ describe("HttpMiddleware.optionalLayer", () => {
     const { maybeCell, effect } = runOptional(makeWebRequest({ cookie: "bad-token-xyz" }));
     const exit = await Effect.runPromiseExit(effect);
     expect(Exit.isSuccess(exit)).toBe(true);
-    assert(maybeCell.value !== undefined, "the handler ran");
     expect(Option.isNone(maybeCell.value)).toBe(true);
   });
 
@@ -439,7 +447,7 @@ describe("HttpMiddleware.optionalLayer", () => {
     const { principalCell, effect } = runOptionalPrincipal(makeWebRequest({ cookie: RAW_TOKEN }));
     await Effect.runPromise(effect);
     const principal = principalCell.value;
-    assert(principal !== undefined && Option.isSome(principal), "a principal is in context");
+    assert(Option.isSome(principal), "a principal is in context");
     expect(principal.value).toEqual(Entity.ref("User", USER_ID));
   });
 
@@ -447,7 +455,6 @@ describe("HttpMiddleware.optionalLayer", () => {
     const { principalCell, effect } = runOptionalPrincipal(makeWebRequest());
     const exit = await Effect.runPromiseExit(effect);
     expect(Exit.isSuccess(exit)).toBe(true);
-    assert(principalCell.value !== undefined, "the handler ran");
     expect(Option.isNone(principalCell.value)).toBe(true);
   });
 });

@@ -1220,7 +1220,7 @@ describe("SsoService — SAML", () => {
     ).id;
 
     /** Start a sign-in, then post its response from a browser holding `browserState`. */
-    const answer = (assertionId: string, browserState: (state: string) => string | undefined) =>
+    const answer = (assertionId: string, browserState: (state: string) => Option.Option<string>) =>
       Effect.gen(function* () {
         const start = yield* sso.signIn({ email: "worker@acme.test" });
         const requestId = fx.requests[fx.requests.length - 1]?.requestId ?? "";
@@ -1234,14 +1234,16 @@ describe("SsoService — SAML", () => {
 
     // The attacker started the sign-in; the victim's browser holds no state,
     // or the state of a sign-in of its own.
-    const none = await Effect.runPromise(Effect.flip(answer("_b1", () => undefined)));
+    const none = await Effect.runPromise(Effect.flip(answer("_b1", () => Option.none())));
     assert.instanceOf(none, SsoError);
     expect(none.message).toMatch(/did not start/);
-    const other = await Effect.runPromise(Effect.flip(answer("_b2", () => "another-state")));
+    const other = await Effect.runPromise(
+      Effect.flip(answer("_b2", () => Option.some("another-state"))),
+    );
     assert.instanceOf(other, SsoError);
     expect(other.message).toMatch(/did not start/);
 
-    const ok = await Effect.runPromise(answer("_b3", (state) => state));
+    const ok = await Effect.runPromise(answer("_b3", (state) => Option.some(state)));
     expect(ok.user.id).toBeDefined();
 
     // An IdP-initiated response answers no request, so no browser holds a
@@ -1249,7 +1251,7 @@ describe("SsoService — SAML", () => {
     const unsolicited = await Effect.runPromise(
       sso
         .handleSamlCallback(providerId, samlResponse({ id: "_b4" }), undefined, {
-          browserState: undefined,
+          browserState: Option.none(),
         })
         .pipe(Effect.provide(fx.layer)),
     );
@@ -2029,7 +2031,7 @@ describe("HTTP SSO endpoints — SAML", () => {
       new Request(`http://test/sso/saml/metadata/${providerId}`, { method: "GET" }),
     );
     expect(res.status).toBe(200);
-    expect(mediaTypeOf(res)).toBe("application/samlmetadata+xml");
+    expect(mediaTypeOf(res)).toEqual(Option.some("application/samlmetadata+xml"));
     const xml = await res.text();
     expect(xml.trimStart().startsWith("<")).toBe(true);
     expect(xml).toContain(SAML_SP);

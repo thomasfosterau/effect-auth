@@ -47,14 +47,11 @@ let seq = 0;
 
 const identifierStore = memoryIdentifierStore(identifierRecords);
 
-const findIdentifier = (type: IdentifierType, value: string): Identifier | null => {
-  return Option.getOrNull(
-    Arr.findFirst(
-      MutableHashMap.values(identifierRecords),
-      (record) => record.type === type && record.value === value,
-    ),
+const findIdentifier = (type: IdentifierType, value: string): Option.Option<Identifier> =>
+  Arr.findFirst(
+    MutableHashMap.values(identifierRecords),
+    (record) => record.type === type && record.value === value,
   );
-};
 
 const emailPasswordStore: typeof EmailPasswordStore.Service = {
   createUser: (input) =>
@@ -185,10 +182,10 @@ describe("UsernameService", () => {
         password: "password-123-strong",
       }),
     );
-    const identifier = findIdentifier("username", "alice_01");
-    expect(identifier?.userId).toBe(result.user.id);
     // Usernames carry no external proof-of-ownership: created verified.
-    expect(identifier?.verified).toBe(true);
+    expect(findIdentifier("username", "alice_01")).toEqual(
+      Option.some(expect.objectContaining({ userId: result.user.id, verified: true })),
+    );
     expect(result.session).toBeDefined();
   });
 
@@ -247,7 +244,9 @@ describe("UsernameService", () => {
     );
     expect(result.session).toBeDefined();
     expect(result.identifier).toEqual({ type: "username", value: "carol" });
-    expect(result.user.id).toBe(findIdentifier("username", "carol")?.userId);
+    expect(Option.map(findIdentifier("username", "carol"), (found) => found.userId)).toEqual(
+      Option.some(result.user.id),
+    );
   });
 
   it("returns a uniform error for a wrong password or unknown username", async () => {
@@ -293,8 +292,9 @@ describe("UsernameService", () => {
     expect(err._tag).toBe("EmailNotVerifiedError");
 
     // Once the email identifier is marked verified the same credentials succeed.
-    const emailIdentifier = findIdentifier("email", "hector@example.com");
-    assert(emailIdentifier !== null, "sign-up stored the email identifier");
+    const stored = findIdentifier("email", "hector@example.com");
+    assert(Option.isSome(stored), "sign-up stored the email identifier");
+    const emailIdentifier = stored.value;
     MutableHashMap.set(identifierRecords, emailIdentifier.id, {
       ...emailIdentifier,
       verified: true,
@@ -379,8 +379,10 @@ describe("UsernameService", () => {
 
     // Changing to a free username succeeds and drops the old identifier.
     await run((svc) => svc.updateUsername(a.user.id, "franklin"));
-    expect(findIdentifier("username", "franklin")?.userId).toBe(a.user.id);
-    expect(findIdentifier("username", "frank")).toBeNull();
+    expect(Option.map(findIdentifier("username", "franklin"), (found) => found.userId)).toEqual(
+      Option.some(a.user.id),
+    );
+    expect(findIdentifier("username", "frank")).toEqual(Option.none());
   });
 });
 
@@ -506,17 +508,17 @@ describe("UsernameService under anti-enumeration", () => {
     {
       name: "a concurrent sign-up winning the claim",
       arrange: () => {
-        let owner: Types.User | undefined;
+        let owner = Option.none<Types.User>();
         return {
           get owner() {
-            assert(owner !== undefined, "the store never ran");
-            return owner;
+            assert(Option.isSome(owner), "the store never ran");
+            return owner.value;
           },
           store: {
             ...emailPasswordStore,
             createUser: (input) =>
               Effect.gen(function* () {
-                if (input.identifier?.value === VICTIM) owner = seedOwner(VICTIM);
+                if (input.identifier?.value === VICTIM) owner = Option.some(seedOwner(VICTIM));
                 return yield* emailPasswordStore.createUser(input);
               }),
           },
@@ -526,19 +528,20 @@ describe("UsernameService under anti-enumeration", () => {
     {
       name: "a store reporting created: false",
       arrange: () => {
-        let owner: Types.User | undefined;
+        let owner = Option.none<Types.User>();
         return {
           get owner() {
-            assert(owner !== undefined, "the store never ran");
-            return owner;
+            assert(Option.isSome(owner), "the store never ran");
+            return owner.value;
           },
           store: {
             ...emailPasswordStore,
             createUser: (input) =>
               input.identifier?.value === VICTIM
                 ? Effect.sync(() => {
-                    owner = seedOwner(VICTIM);
-                    return { user: owner, created: false };
+                    const seeded = seedOwner(VICTIM);
+                    owner = Option.some(seeded);
+                    return { user: seeded, created: false };
                   })
                 : emailPasswordStore.createUser(input),
           },
@@ -568,8 +571,10 @@ describe("UsernameService under anti-enumeration", () => {
 
       // The fresh sign-up claims its username; the stand-in claims none, so
       // neither the owner nor a phantom user holds "squat_me".
-      expect(findIdentifier("username", "fresh_one")?.userId).toBe(fresh.user.id);
-      expect(findIdentifier("username", "squat_me")).toBeNull();
+      expect(Option.map(findIdentifier("username", "fresh_one"), (found) => found.userId)).toEqual(
+        Option.some(fresh.user.id),
+      );
+      expect(findIdentifier("username", "squat_me")).toEqual(Option.none());
       expect(
         Arr.fromIterable(MutableHashMap.values(identifierRecords)).filter(
           (identifier) => identifier.userId === owner.id,
@@ -580,7 +585,9 @@ describe("UsernameService under anti-enumeration", () => {
       const later = await runAntiEnumeration((svc) =>
         svc.signUp({ username: "squat_me", email: "later@example.com", password: PASSWORD }),
       );
-      expect(findIdentifier("username", "squat_me")?.userId).toBe(later.user.id);
+      expect(Option.map(findIdentifier("username", "squat_me"), (found) => found.userId)).toEqual(
+        Option.some(later.user.id),
+      );
     },
   );
 
@@ -597,8 +604,10 @@ describe("UsernameService under anti-enumeration", () => {
     );
 
     expect(taken.user.id).not.toBe(owner.id);
-    expect(findIdentifier("username", "fresh_one")?.userId).toBe(fresh.user.id);
-    expect(findIdentifier("username", "squat_me")).toBeNull();
+    expect(Option.map(findIdentifier("username", "fresh_one"), (found) => found.userId)).toEqual(
+      Option.some(fresh.user.id),
+    );
+    expect(findIdentifier("username", "squat_me")).toEqual(Option.none());
   });
 
   it("a stand-in whose address has no holder by the check claims no username", async () => {
@@ -613,7 +622,7 @@ describe("UsernameService under anti-enumeration", () => {
           Effect.tap(() =>
             Effect.sync(() => {
               const held = findIdentifier("email", VICTIM);
-              if (held !== null) MutableHashMap.remove(identifierRecords, held.id);
+              if (Option.isSome(held)) MutableHashMap.remove(identifierRecords, held.value.id);
             }),
           ),
         ),
@@ -624,8 +633,8 @@ describe("UsernameService under anti-enumeration", () => {
     );
 
     expect(taken.user.id).not.toBe(owner.id);
-    expect(findIdentifier("email", VICTIM)).toBeNull();
-    expect(findIdentifier("username", "squat_me")).toBeNull();
+    expect(findIdentifier("email", VICTIM)).toEqual(Option.none());
+    expect(findIdentifier("username", "squat_me")).toEqual(Option.none());
   });
 
   it("a fresh sign-up whose identifier store has not caught up still claims its username", async () => {
@@ -643,8 +652,12 @@ describe("UsernameService under anti-enumeration", () => {
       { identifiers: lagging },
     );
 
-    expect(findIdentifier("email", "fresh@example.com")?.userId).toBe(fresh.user.id);
-    expect(findIdentifier("username", "fresh_one")?.userId).toBe(fresh.user.id);
+    expect(
+      Option.map(findIdentifier("email", "fresh@example.com"), (found) => found.userId),
+    ).toEqual(Option.some(fresh.user.id));
+    expect(Option.map(findIdentifier("username", "fresh_one"), (found) => found.userId)).toEqual(
+      Option.some(fresh.user.id),
+    );
   });
 
   it("a username taken before sign-up fails the same way for a fresh or a taken address", async () => {
@@ -672,7 +685,7 @@ describe("UsernameService under anti-enumeration", () => {
       ...hasher,
       hash: (password) =>
         Effect.sync(() => {
-          if (findIdentifier("username", "contested") === null) {
+          if (Option.isNone(findIdentifier("username", "contested"))) {
             const identifier = makeIdentifier({
               userId: rival.id,
               type: "username",
@@ -693,8 +706,8 @@ describe("UsernameService under anti-enumeration", () => {
       { hasher: racingHasher },
     );
     const contested = findIdentifier("username", "contested");
-    assert(contested !== null, "the racing sign-up claimed the username");
-    MutableHashMap.remove(identifierRecords, contested.id);
+    assert(Option.isSome(contested), "the racing sign-up claimed the username");
+    MutableHashMap.remove(identifierRecords, contested.value.id);
 
     const taken = await runAntiEnumeration(
       (svc) =>
@@ -703,6 +716,8 @@ describe("UsernameService under anti-enumeration", () => {
     );
     expect(fresh).toEqual(new UsernameError({ message: "Username is already taken" }));
     expect(taken).toEqual(fresh);
-    expect(findIdentifier("username", "contested")?.userId).toBe(rival.id);
+    expect(Option.map(findIdentifier("username", "contested"), (found) => found.userId)).toEqual(
+      Option.some(rival.id),
+    );
   });
 });

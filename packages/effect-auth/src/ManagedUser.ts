@@ -104,17 +104,19 @@ export const isOnDomains = (email: string, domains: ReadonlyArray<string>): bool
  * @category getters
  */
 export const verifiedDomains = (
-  domains: typeof OrganizationDomainStore.Service | undefined,
+  domains: Option.Option<typeof OrganizationDomainStore.Service>,
   organizationId: string,
 ): Effect.Effect<ReadonlyArray<string>, AuthError> =>
-  domains === undefined
-    ? Effect.succeed([])
-    : Effect.map(domains.listByOrganization(organizationId), (claims) =>
+  Option.match(domains, {
+    onNone: () => Effect.succeed([]),
+    onSome: (store) =>
+      Effect.map(store.listByOrganization(organizationId), (claims) =>
         Arr.map(
           Arr.filter(claims, (claim) => claim.verificationState === "verified"),
           (claim) => claim.domain.trim().toLowerCase(),
         ),
-      );
+      ),
+  });
 
 /**
  * Whether `organizationId` manages `user`: one of that organization's
@@ -148,7 +150,7 @@ export const isManagedUser = (
     readonly identifiers: {
       readonly listByUser: (userId: string) => Effect.Effect<ReadonlyArray<Identifier>, AuthError>;
     };
-    readonly domains: typeof OrganizationDomainStore.Service | undefined;
+    readonly domains: Option.Option<typeof OrganizationDomainStore.Service>;
   },
   organizationId: string,
   user: Types.User,

@@ -151,7 +151,7 @@ type Substitution =
 const substitute = (
   slot: "principal" | "resource",
   scope: TemplateScope,
-  value: Entity.EntityRef | undefined,
+  value?: Entity.EntityRef,
 ): Substitution =>
   Match.value(scope).pipe(
     Match.tag("eqSlot", (): Substitution =>
@@ -435,7 +435,7 @@ const replace = <A extends { readonly id: string }>(
 
 const bounded = <B>(
   label: string,
-  value: { readonly id: string; readonly when?: Condition.Condition | undefined },
+  value: Policy.DeclarativePolicy | PolicyTemplate,
   write: Effect.Effect<B, Errors.AuthError>,
 ): Effect.Effect<B, Errors.AuthError> =>
   value.when === undefined || Condition.isWithinBounds(value.when)

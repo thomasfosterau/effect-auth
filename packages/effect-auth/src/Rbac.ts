@@ -39,6 +39,7 @@
  */
 
 import * as Schema from "effect/Schema";
+import * as Option from "effect/Option";
 import * as Layer from "effect/Layer";
 import * as Arr from "effect/Array";
 import * as R from "effect/Record";
@@ -135,8 +136,8 @@ const isMap = <V>(source: StringKeyed<V>): source is ReadonlyMap<string, V> =>
 const entries = <V>(source: StringKeyed<V>): ReadonlyArray<readonly [string, V]> =>
   isMap(source) ? Arr.fromIterable(source) : R.toEntries(source);
 
-const lookup = <V>(source: StringKeyed<V>, key: string): V | undefined =>
-  isMap(source) ? source.get(key) : Object.hasOwn(source, key) ? source[key] : undefined;
+const lookup = <V>(source: StringKeyed<V>, key: string): Option.Option<V> =>
+  isMap(source) ? Option.fromUndefinedOr(source.get(key)) : R.get(source, key);
 
 const dedupeRefs = (refs: ReadonlyArray<Entity.EntityRef>): ReadonlyArray<Entity.EntityRef> =>
   Arr.dedupeWith(refs, (a, b) => Entity.refKey(a) === Entity.refKey(b));
@@ -210,7 +211,7 @@ export const entities = (config: RbacConfig): ReadonlyArray<Entity.Entity> => {
   const principalType = principalTypeOf(config);
   const hierarchy = config.roleHierarchy;
   const parentsOf = (role: string): readonly string[] =>
-    hierarchy === undefined ? [] : (lookup(hierarchy, role) ?? []);
+    hierarchy === undefined ? [] : Option.getOrElse(lookup(hierarchy, role), () => []);
 
   const principals = entries(config.userRoles).map(([userId, roles]) =>
     Entity.entity(Entity.ref(principalType, userId), {

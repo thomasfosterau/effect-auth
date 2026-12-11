@@ -84,17 +84,17 @@ class SessionCacheConfigError extends Schema.TaggedError<
 }) {}
 
 /**
- * Validate a {@link SessionCacheConfig}: `undefined` when the cache is disabled, otherwise the
+ * Validate a {@link SessionCacheConfig}: `None` when the cache is disabled, otherwise the
  * resolved settings. Throws when the secret is shorter than 32 bytes once trimmed, or has fewer
  * than eight distinct characters (the `AUTH_SECRET` rule).
  */
 export const resolveSessionCache = (
-  config: SessionCacheConfig | undefined,
-): ResolvedSessionCache | undefined => {
-  if (!config?.enabled) return undefined;
+  config?: SessionCacheConfig,
+): Option.Option<ResolvedSessionCache> => {
+  if (!config?.enabled) return Option.none();
   const weak = weakSecretProblem("SessionCacheConfig.secret", Redacted.value(config.secret));
   if (Option.isSome(weak)) throw new SessionCacheConfigError({ message: weak.value });
-  return {
+  return Option.some({
     maxAge: lifetimeOrThrow("SessionCacheConfig.maxAge", "5 minutes", config.maxAge, {
       allowZero: true,
     }),
@@ -102,7 +102,7 @@ export const resolveSessionCache = (
     version: config.version ?? "",
     encrypt: config.encrypt === true,
     hmac: config.hmac ?? "sha256",
-  };
+  });
 };
 
 const PAYLOAD_VERSION = 1;
@@ -176,7 +176,7 @@ const SIGNATURE_SCHEMES = { v1: "sha256", v2: "sha384" } as const;
 const schemeFor = (algorithm: CacheHmac): keyof typeof SIGNATURE_SCHEMES =>
   algorithm === "sha384" ? "v2" : "v1";
 
-const isSignatureScheme = (scheme: string | undefined): scheme is keyof typeof SIGNATURE_SCHEMES =>
+const isSignatureScheme = (scheme: string): scheme is keyof typeof SIGNATURE_SCHEMES =>
   scheme === "v1" || scheme === "v2";
 
 /** A cookie split into its HMAC, what was signed, the body and the signature. */
@@ -190,7 +190,7 @@ interface SignedCookie {
 /** Neither the body (base64url, or `~` and base64url) nor a signature contains a `.`. */
 const splitCookie = (cookie: string): Option.Option<SignedCookie> => {
   const parts = cookie.split(".");
-  const [scheme] = parts;
+  const [scheme = ""] = parts;
   if (parts.length === 3 && isSignatureScheme(scheme)) {
     const [, encoded = "", signature = ""] = parts;
     return encoded && signature
@@ -259,11 +259,15 @@ export const encodeSessionCacheCookie = (
   now: number,
   primarySessionId: string,
   gateAttributes: HashSet.HashSet<string> = defaultGate,
-): Effect.Effect<string | undefined, AuthError, Mac.Mac | Aead.Aead | SecureRandom.SecureRandom> =>
+): Effect.Effect<
+  Option.Option<string>,
+  AuthError,
+  Mac.Mac | Aead.Aead | SecureRandom.SecureRandom
+> =>
   Effect.gen(function* () {
     const s = value.session;
     const u = value.user;
-    if (holdsGateAttribute(u, gateAttributes) || isKeyBound(s)) return undefined;
+    if (holdsGateAttribute(u, gateAttributes) || isKeyBound(s)) return Option.none();
     const payload = {
       v: PAYLOAD_VERSION,
       e: cache.version,
@@ -287,7 +291,7 @@ export const encodeSessionCacheCookie = (
       : b64url(new TextEncoder().encode(json));
     const hmac = cache.hmac ?? "sha256";
     const signed = `${schemeFor(hmac)}.${encoded}`;
-    return `${signed}.${yield* sign(hmac, signed, cache.secret)}`;
+    return Option.some(`${signed}.${yield* sign(hmac, signed, cache.secret)}`);
   });
 
 /**

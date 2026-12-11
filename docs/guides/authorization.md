@@ -206,15 +206,15 @@ decides ownerless corpus rows on the same axis: read by a `followersOf` account 
 or by a group's members, with no draft or moderation axis; its `readScope` has the owned shape, so
 one renderer filters both kinds.
 
-| Row                                | Who may read it                                                    |
-| ---------------------------------- | ------------------------------------------------------------------ |
-| `public`, published                | everyone, anonymous included                                       |
-| `followers`, published             | the owner (reference: the `followersOf` account) and its followers |
-| `group`, published                 | the owner (owned rows) and the members of its group                |
-| `private`, a draft, or unapproved  | the owner and the `viewPrivate` axis                               |
-| no owner (`ownerId: undefined`)    | nobody's own: public and published, or the `viewPrivate` axis      |
-| `group` with no group              | read as `private`                                                  |
-| reference row with no `visibility` | everyone: the view has no visibility axis                          |
+| Row                                 | Who may read it                                                    |
+| ----------------------------------- | ------------------------------------------------------------------ |
+| `public`, published                 | everyone, anonymous included                                       |
+| `followers`, published              | the owner (reference: the `followersOf` account) and its followers |
+| `group`, published                  | the owner (owned rows) and the members of its group                |
+| `private`, a draft, or unapproved   | the owner and the `viewPrivate` axis                               |
+| no owner (`ownerId: Option.none()`) | nobody's own: public and published, or the `viewPrivate` axis      |
+| `group` with no group               | read as `private`                                                  |
+| reference row with no `visibility`  | everyone: the view has no visibility axis                          |
 
 Followers and group members are external facts, read through the `IsFollower` and `IsMember`
 seams. Both fail closed: an unprovided seam answers "no" (`isFollowerNever` / `isMemberNever` make

@@ -363,15 +363,15 @@ export const parseStoredParam = (text: string): number =>
 const MAX_PASSWORD_BYTES = 1024;
 
 /** The `$`-separated fields of a stored hash, when there are exactly four. */
-const hashFields4 = (hash: string): readonly [string, string, string, string] | undefined => {
+const hashFields4 = (hash: string): Option.Option<readonly [string, string, string, string]> => {
   const [a, b, c, d, ...rest] = hash.split("$");
   return a !== undefined &&
     b !== undefined &&
     c !== undefined &&
     d !== undefined &&
     Arr.isReadonlyArrayEmpty(rest)
-    ? [a, b, c, d]
-    : undefined;
+    ? Option.some([a, b, c, d])
+    : Option.none();
 };
 
 /**
@@ -381,7 +381,7 @@ const hashFields4 = (hash: string): readonly [string, string, string, string] | 
  */
 export const hashFields6 = (
   hash: string,
-): readonly [string, string, string, string, string, string] | undefined => {
+): Option.Option<readonly [string, string, string, string, string, string]> => {
   const [a, b, c, d, e, f, ...rest] = hash.split("$");
   return a !== undefined &&
     b !== undefined &&
@@ -390,8 +390,8 @@ export const hashFields6 = (
     e !== undefined &&
     f !== undefined &&
     Arr.isReadonlyArrayEmpty(rest)
-    ? [a, b, c, d, e, f]
-    : undefined;
+    ? Option.some([a, b, c, d, e, f])
+    : Option.none();
 };
 
 /**
@@ -430,15 +430,15 @@ export const refuseUnhashablePassword = (
 /**
  * The checks every `verify` runs before its KDF: both inputs are non-empty
  * strings, the stored hash splits into the expected fields and names
- * `algorithm`. `undefined` means the password is over the byte cap, which
+ * `algorithm`. `None` means the password is over the byte cap, which
  * verifies as `false` without running the KDF (anti-DoS).
  */
 const verifiableFields = <Fields extends ReadonlyArray<string>>(
   password: string,
   hash: string,
   algorithm: string,
-  splitFields: (hash: string) => Fields | undefined,
-): Effect.Effect<Fields | undefined, Errors.HashingError> =>
+  splitFields: (hash: string) => Option.Option<Fields>,
+): Effect.Effect<Option.Option<Fields>, Errors.HashingError> =>
   Effect.gen(function* () {
     if (!password || !P.isString(password)) {
       return yield* new Errors.HashingError({
@@ -454,30 +454,31 @@ const verifiableFields = <Fields extends ReadonlyArray<string>>(
 
     // Anti-DoS: bail out before the expensive KDF for absurdly long inputs.
     if (utf8Length(password) > MAX_PASSWORD_BYTES) {
-      return undefined;
+      return Option.none();
     }
 
-    const fields = splitFields(hash);
-    if (fields === undefined) {
+    const split = splitFields(hash);
+    if (Option.isNone(split)) {
       return yield* new Errors.HashingError({
         message: "Invalid hash format",
       });
     }
+    const fields = split.value;
 
     if (fields[0] !== algorithm) {
       return yield* new Errors.HashingError({
         message: `Unsupported algorithm: ${fields[0]}`,
       });
     }
-    return fields;
+    return Option.some(fields);
   });
 
 /** Compare a derived key with the stored one in constant time. */
 const derivedKeyMatches = (derivedKey: Uint8Array, expectedHash: Uint8Array): boolean =>
   timingSafeEqualBytes(derivedKey, expectedHash);
 
-/** Hex-decoded bytes, or `undefined` when `text` is not hex. */
-const hexBytes = (text: string): Uint8Array | undefined => Result.getOrUndefined(Hex.decode(text));
+/** Hex-decoded bytes, or `None` when `text` is not hex. */
+const hexBytes = (text: string): Option.Option<Uint8Array> => Result.getSuccess(Hex.decode(text));
 
 /**
  * A hasher's `hash`: refuse an unhashable password, then let `encode` derive
@@ -504,8 +505,8 @@ export const kdfHash = (
 export interface StoredHash<Params> {
   /** The KDF parameters the hash was written with. */
   readonly params: Params;
-  /** Why the parameters are refused, or `undefined` when they are within the caps. */
-  readonly refused: string | undefined;
+  /** Why the parameters are refused, or `None` when they are within the caps. */
+  readonly refused: Option.Option<string>;
   readonly saltHex: string;
   readonly hashHex: string;
 }
@@ -518,7 +519,7 @@ export interface StoredHash<Params> {
 /** @internal */
 export const kdfVerify = <Fields extends ReadonlyArray<string>, Params>(
   algorithm: string,
-  splitFields: (hash: string) => Fields | undefined,
+  splitFields: (hash: string) => Option.Option<Fields>,
   readStored: (fields: Fields) => StoredHash<Params>,
   deriveKey: (
     password: string,
@@ -531,18 +532,20 @@ export const kdfVerify = <Fields extends ReadonlyArray<string>, Params>(
     attributes: { algorithm },
   })(function* (password: string, hash: string) {
     const fields = yield* verifiableFields(password, hash, algorithm, splitFields);
-    if (fields === undefined) return false;
-    const stored = readStored(fields);
-    if (stored.refused !== undefined) {
+    if (Option.isNone(fields)) return false;
+    const stored = readStored(fields.value);
+    if (Option.isSome(stored.refused)) {
       return yield* new Errors.HashingError({
-        message: `Invalid hash parameters: ${stored.refused}`,
+        message: `Invalid hash parameters: ${stored.refused.value}`,
       });
     }
-    const salt = hexBytes(stored.saltHex);
-    const expectedHash = hexBytes(stored.hashHex);
-    if (salt === undefined || expectedHash === undefined) {
+    const saltBytes = hexBytes(stored.saltHex);
+    const expectedBytes = hexBytes(stored.hashHex);
+    if (Option.isNone(saltBytes) || Option.isNone(expectedBytes)) {
       return yield* new Errors.HashingError({ message: "Invalid hash format" });
     }
+    const salt = saltBytes.value;
+    const expectedHash = expectedBytes.value;
     if (expectedHash.byteLength === 0) {
       return yield* new Errors.HashingError({ message: "Invalid hash format" });
     }
@@ -573,20 +576,20 @@ const PBKDF2_MAX_SALT_BYTES = 64;
 const PBKDF2_MIN_HASH_BYTES = 16;
 const PBKDF2_MAX_HASH_BYTES = 64;
 
-/** Why a stored PBKDF2 salt or digest is refused, or `undefined` when its length is within bounds. */
-const refusedPbkdf2Lengths = (saltHex: string, hashHex: string): string | undefined => {
+/** Why a stored PBKDF2 salt or digest is refused, or `None` when its length is within bounds. */
+const refusedPbkdf2Lengths = (saltHex: string, hashHex: string): Option.Option<string> => {
   if (saltHex.length < 2 * PBKDF2_MIN_SALT_BYTES || saltHex.length > 2 * PBKDF2_MAX_SALT_BYTES) {
-    return `salt must be ${PBKDF2_MIN_SALT_BYTES} to ${PBKDF2_MAX_SALT_BYTES} bytes`;
+    return Option.some(`salt must be ${PBKDF2_MIN_SALT_BYTES} to ${PBKDF2_MAX_SALT_BYTES} bytes`);
   }
   if (hashHex.length < 2 * PBKDF2_MIN_HASH_BYTES || hashHex.length > 2 * PBKDF2_MAX_HASH_BYTES) {
-    return `digest must be ${PBKDF2_MIN_HASH_BYTES} to ${PBKDF2_MAX_HASH_BYTES} bytes`;
+    return Option.some(`digest must be ${PBKDF2_MIN_HASH_BYTES} to ${PBKDF2_MAX_HASH_BYTES} bytes`);
   }
-  return undefined;
+  return Option.none();
 };
 
-/** The stored hash's four fields, or `undefined` when it is longer than any hash `verify` accepts. */
-const pbkdf2Fields = (hash: string): readonly [string, string, string, string] | undefined =>
-  hash.length > PBKDF2_MAX_STORED_HASH_LENGTH ? undefined : hashFields4(hash);
+/** The stored hash's four fields, or `None` when it is longer than any hash `verify` accepts. */
+const pbkdf2Fields = (hash: string): Option.Option<readonly [string, string, string, string]> =>
+  hash.length > PBKDF2_MAX_STORED_HASH_LENGTH ? Option.none() : hashFields4(hash);
 
 /**
  * PBKDF2 Password Hasher implementing the PasswordHasher trait.
@@ -653,16 +656,16 @@ export const pbkdf2Hasher = (options?: {
   const SALT_LENGTH = 16;
 
   /**
-   * Why a stored iteration count is refused, or `undefined` when it is within
+   * Why a stored iteration count is refused, or `None` when it is within
    * the cap. It runs before the KDF, so a crafted hash never makes PBKDF2 run
    * past the cap.
    */
-  const refusedIterations = (iters: number): string | undefined => {
+  const refusedIterations = (iters: number): Option.Option<string> => {
     if (!Number.isSafeInteger(iters) || iters < 1) {
-      return "iterations must be a positive integer";
+      return Option.some("iterations must be a positive integer");
     }
-    if (iters > MAX_ITERATIONS) return `iterations exceeds ${MAX_ITERATIONS}`;
-    return undefined;
+    if (iters > MAX_ITERATIONS) return Option.some(`iterations exceeds ${MAX_ITERATIONS}`);
+    return Option.none();
   };
 
   const derive = (
@@ -692,17 +695,15 @@ export const pbkdf2Hasher = (options?: {
 
     needsRehash: (hash: string): boolean => {
       const fields = pbkdf2Fields(hash);
-      if (fields === undefined) return true;
-      const [algorithm, iterationsStr, saltHex, hashHex] = fields;
+      if (Option.isNone(fields)) return true;
+      const [algorithm, iterationsStr, saltHex, hashHex] = fields.value;
       if (algorithm !== ALGORITHM) return true;
       const iters = parseStoredParam(iterationsStr);
       // verify refuses this hash, so it has to be replaced.
-      if (refusedIterations(iters) !== undefined || iters < ITERATIONS) return true;
-      if (refusedPbkdf2Lengths(saltHex, hashHex) !== undefined) return true;
+      if (Option.isSome(refusedIterations(iters)) || iters < ITERATIONS) return true;
+      if (Option.isSome(refusedPbkdf2Lengths(saltHex, hashHex))) return true;
       // Stored key length must match current KEY_LENGTH.
-      const storedKeyLen = hexBytes(hashHex)?.length;
-      if (storedKeyLen !== KEY_LENGTH) return true;
-      return false;
+      return !Option.exists(hexBytes(hashHex), (bytes) => bytes.length === KEY_LENGTH);
     },
 
     hash: kdfHash(ALGORITHM, (password) =>
@@ -729,7 +730,9 @@ export const pbkdf2Hasher = (options?: {
         // Strict decimal parse, as for scrypt's N, r and p: `parseInt` would read
         // "1e9" as 1 and "600000abc" as 600000. Refused before the KDF, above the cap.
         const iterCount = parseStoredParam(iterationsStr);
-        const refused = refusedIterations(iterCount) ?? refusedPbkdf2Lengths(saltHex, hashHex);
+        const refused = Option.orElse(refusedIterations(iterCount), () =>
+          refusedPbkdf2Lengths(saltHex, hashHex),
+        );
         return { params: iterCount, refused, saltHex, hashHex };
       },
       // Derive using the stored key length so hashes produced with an older

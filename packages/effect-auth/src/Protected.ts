@@ -132,13 +132,13 @@ const decide = <E>(
 ): Effect.Effect<boolean> =>
   Effect.gen(function* () {
     const resolver = yield* Effect.serviceOption(EntityResolver);
-    const slice = yield* Option.isNone(resolver)
-      ? Effect.succeed<Entity.EntitySlice | null>(Entity.emptySlice)
+    const resolved = yield* Option.isNone(resolver)
+      ? Effect.succeedSome(Entity.emptySlice)
       : resolver.value.resolve(requestRefs(policies, request)).pipe(
-          Effect.map((entities): Entity.EntitySlice | null => Entity.slice(entities)),
-          Effect.orElseSucceed(() => null),
+          Effect.map((entities) => Option.some(Entity.slice(entities))),
+          Effect.orElseSucceed(() => Option.none<Entity.EntitySlice>()),
         );
-    if (slice === null) {
+    if (Option.isNone(resolved)) {
       yield* auditSystemDecision(request, {
         allowed: false,
         reason: "resolver-error",
@@ -146,7 +146,7 @@ const decide = <E>(
       });
       return false;
     }
-    const decision = yield* Policy.decide(policies, request, slice);
+    const decision = yield* Policy.decide(policies, request, resolved.value);
     yield* auditSystemDecision(request, decision);
     return decision.allowed;
   });

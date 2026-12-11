@@ -968,10 +968,10 @@ export class OidcProviderService extends Context.Service<
 export const hashOidcSecret = hashToken;
 
 /** Append query parameters to a URL that may already carry a query string. */
-const buildRedirect = (base: string, params: Record<string, string | undefined>): string => {
+const buildRedirect = (base: string, params: Record<string, string>): string => {
   const url = new URL(base);
   R.toEntries(params).forEach(([key, value]) => {
-    if (value !== undefined) url.searchParams.set(key, value);
+    url.searchParams.set(key, value);
   });
   return url.toString();
 };
@@ -985,8 +985,7 @@ const invalidTarget = (description: string) =>
 
 const invalidToken = () => new OidcProviderError({ message: "Invalid or expired access token" });
 
-const parseScopes = (scope: string | undefined): readonly string[] =>
-  (scope ?? "").split(" ").filter(Str.isNonEmpty);
+const parseScopes = (scope = ""): readonly string[] => scope.split(" ").filter(Str.isNonEmpty);
 
 /** Scopes clients may request when `allowedScopes` isn't configured. */
 export const DEFAULT_OIDC_SCOPES = ["openid", "profile", "email", "offline_access"] as const;
@@ -1438,7 +1437,7 @@ export const make = (
 
         // Mint the id_token FIRST — a signing failure here must not leave
         // orphaned access/refresh tokens that can never be revoked.
-        let idToken: string | undefined;
+        let idToken = Option.none<string>();
         if (grant.scopes.includes("openid")) {
           const signed = yield* jwt
             .signIdToken({
@@ -1453,7 +1452,7 @@ export const make = (
                 Effect.fail(new OidcTokenError({ error: "server_error", description: e.message })),
               ),
             );
-          idToken = signed.token;
+          idToken = Option.some(signed.token);
         }
 
         const accessToken = yield* randomToken();
@@ -1470,13 +1469,14 @@ export const make = (
           ...(Option.isSome(grant.audience) && { audience: grant.audience.value }),
         });
 
-        let refreshToken: string | undefined;
+        let refreshToken = Option.none<string>();
         if (grant.scopes.includes("offline_access")) {
-          refreshToken = yield* randomToken();
+          const minted = yield* randomToken();
+          refreshToken = Option.some(minted);
           const slidingExpiresAt = DateTime.add(now, { milliseconds: refreshTokenExpiresIn });
           const absoluteExpiresAt = grant.absoluteExpiresAt ?? slidingExpiresAt;
           yield* tokenStore.create({
-            tokenHash: yield* hashSecret(refreshToken),
+            tokenHash: yield* hashSecret(minted),
             kind: "refresh",
             clientId: grant.clientId,
             userId: grant.userId,
@@ -1495,8 +1495,8 @@ export const make = (
           accessToken,
           tokenType: Option.isSome(grant.jkt) ? "DPoP" : "Bearer",
           expiresIn: Math.floor(accessTokenExpiresIn / 1000),
-          ...(refreshToken !== undefined && { refreshToken }),
-          ...(idToken !== undefined && { idToken }),
+          ...(Option.isSome(refreshToken) && { refreshToken: refreshToken.value }),
+          ...(Option.isSome(idToken) && { idToken: idToken.value }),
           scope: grant.scopes.join(" "),
         } satisfies OidcTokenResult;
       });
@@ -1529,7 +1529,7 @@ export const make = (
      * ignored and the tokens are bearer tokens, as §5.1 allows; a client
      * registered for bound tokens then gets none.
      */
-    const tokenRequestKey = (client: OidcClient, proof: string | undefined) =>
+    const tokenRequestKey = (client: OidcClient, proof?: string) =>
       Effect.gen(function* () {
         if (proof === undefined || Option.isNone(replayStore)) {
           if (client.dpopBoundAccessTokens === true) {
@@ -1624,16 +1624,16 @@ export const make = (
      * resources the parameter is ignored.
      */
     const grantAudience = (
-      requested: string | undefined,
-      granted: string | undefined,
+      requested: Option.Option<string>,
+      granted: Option.Option<string>,
     ): Effect.Effect<Option.Option<string>, OidcTokenError> => {
       if (Arr.isReadonlyArrayEmpty(resources)) return Effect.succeedNone;
-      if (requested === undefined) return Effect.succeed(Option.fromUndefinedOr(granted));
-      if (!knownResource(requested)) return Effect.fail(invalidTarget("Unknown resource"));
-      if (granted !== undefined && granted !== requested) {
+      if (Option.isNone(requested)) return Effect.succeed(granted);
+      if (!knownResource(requested.value)) return Effect.fail(invalidTarget("Unknown resource"));
+      if (Option.isSome(granted) && granted.value !== requested.value) {
         return Effect.fail(invalidTarget("The grant is for another resource"));
       }
-      return Effect.succeedSome(requested);
+      return Effect.succeed(requested);
     };
 
     /** The client's key for an assertion's header, from its `jwks` or its `jwks_uri`. */
@@ -1646,8 +1646,7 @@ export const make = (
       if (jwksUri === undefined || Option.isNone(outbound)) return Effect.succeedNone;
       const remote = outbound.value;
       return remote.keySets.forUrl(jwksUri, ClientAssertion.fetchClientJwks(remote, jwksUri)).pipe(
-        Effect.flatMap((set) => set.key((keys) => Option.getOrUndefined(pick(keys)))),
-        Effect.map(Option.fromUndefinedOr),
+        Effect.flatMap((set) => set.key(pick)),
         Effect.mapError(() => invalidClient("Could not read the client's JWK Set")),
       );
     };
@@ -1767,7 +1766,7 @@ export const make = (
     );
 
     /** RFC 7591 §3.1 initial access token, when the deployment requires one. */
-    const verifyInitialAccessToken = (token: string | undefined) =>
+    const verifyInitialAccessToken = (token?: string) =>
       Effect.gen(function* () {
         const required = dcr?.initialAccessToken;
         if (required === undefined) return yield* Effect.void;
@@ -1813,9 +1812,10 @@ export const make = (
         return Effect.fail(invalidMetadata("jwks_uri is not supported; register jwks instead"));
       }
       const refusal = outbound.value.urlPolicy(jwksUri);
-      return refusal === undefined
-        ? Effect.succeed({ jwksUri })
-        : Effect.fail(invalidMetadata(`Unacceptable jwks_uri: ${refusal}`));
+      return Option.match(refusal, {
+        onNone: () => Effect.succeed({ jwksUri }),
+        onSome: (reason) => Effect.fail(invalidMetadata(`Unacceptable jwks_uri: ${reason}`)),
+      });
     };
 
     /**
@@ -2410,7 +2410,10 @@ export const make = (
             }
             const record = foundRecord.value;
             // Checked before the spend, so a wrong resource leaves the code.
-            const audience = yield* grantAudience(request.resource, record.resource);
+            const audience = yield* grantAudience(
+              Option.fromUndefinedOr(request.resource),
+              Option.fromUndefinedOr(record.resource),
+            );
             // The family this code's tokens join, recorded before the spend so
             // that a replay which finds the code gone always finds it.
             const familyId = yield* randomToken();
@@ -2523,7 +2526,10 @@ export const make = (
             if (record.jkt !== undefined && !Option.contains(jkt, record.jkt)) {
               return yield* invalidDpopProof("The refresh token is bound to another DPoP key");
             }
-            const audience = yield* grantAudience(request.resource, record.audience);
+            const audience = yield* grantAudience(
+              Option.fromUndefinedOr(request.resource),
+              Option.fromUndefinedOr(record.audience),
+            );
 
             // Carry the family lineage and absolute lifetime through all rotations.
             const familyId = record.familyId ?? (yield* randomToken());

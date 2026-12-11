@@ -1,3 +1,4 @@
+import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
 import { idpUrlPolicy } from "./IdpUrlPolicy.ts";
 
@@ -6,9 +7,9 @@ const lenient = idpUrlPolicy(true);
 
 describe("idpUrlPolicy", () => {
   it("accepts a public https URL", () => {
-    expect(strict("https://login.example.com/oauth2/token")).toBeUndefined();
-    expect(strict("https://8.8.8.8/jwks")).toBeUndefined();
-    expect(strict("https://[2001:4860:4860::8888]/jwks")).toBeUndefined();
+    expect(strict("https://login.example.com/oauth2/token")).toEqual(Option.none());
+    expect(strict("https://8.8.8.8/jwks")).toEqual(Option.none());
+    expect(strict("https://[2001:4860:4860::8888]/jwks")).toEqual(Option.none());
   });
 
   it.each([
@@ -41,13 +42,13 @@ describe("idpUrlPolicy", () => {
     ["a single label", "https://intranet/token"],
     ["a trailing dot", "https://localhost./token"],
   ])("refuses %s", (_label, url) => {
-    expect(strict(url)).toBeTypeOf("string");
+    expect(Option.isSome(strict(url))).toBe(true);
   });
 
   it("with allowPrivate, accepts private and plain-http URLs but still refuses credentials", () => {
-    expect(lenient("http://10.0.0.5:8080/token")).toBeUndefined();
-    expect(lenient("https://localhost/token")).toBeUndefined();
-    expect(lenient("https://user:pw@idp.local/token")).toBeTypeOf("string");
-    expect(lenient("ftp://idp.example.com/token")).toBeTypeOf("string");
+    expect(lenient("http://10.0.0.5:8080/token")).toEqual(Option.none());
+    expect(lenient("https://localhost/token")).toEqual(Option.none());
+    expect(Option.isSome(lenient("https://user:pw@idp.local/token"))).toBe(true);
+    expect(Option.isSome(lenient("ftp://idp.example.com/token"))).toBe(true);
   });
 });

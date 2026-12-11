@@ -40,6 +40,7 @@ import * as Layer from "effect/Layer";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
+import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
 import type { HttpClient } from "effect/http";
 import type { CredentialClass, CurrentCredential, CurrentPrincipal } from "./Authorizer.ts";
@@ -243,15 +244,15 @@ const fail = (reason: CloudflareAccessFailure, message: string, cause?: unknown)
   new CloudflareAccessError({ reason, message, ...(cause !== undefined && { cause }) });
 
 /** `https://<host>` from a team domain given with or without its scheme. */
-const issuerOf = (teamDomain: string): string | undefined => {
+const issuerOf = (teamDomain: string): Option.Option<string> => {
   const host = teamDomain
     .trim()
     .replace(/^https:\/\//i, "")
     .replace(/\/+$/, "")
     .toLowerCase();
   return /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/.test(host)
-    ? `https://${host}`
-    : undefined;
+    ? Option.some(`https://${host}`)
+    : Option.none();
 };
 
 const decodeSegmentJson = Schema.decodeSync(Schema.fromJsonString(Schema.JsonObject));
@@ -267,45 +268,50 @@ const decodeJwks = Schema.decodeUnknownEffect(Jwks);
 const dateOf = (seconds: number): DateTime.Utc => DateTime.makeUnsafe(seconds * 1000);
 
 const findKey = (keys: ReadonlyArray<Types.JsonObject>, kid: string) =>
-  keys.find((key) => key["kid"] === kid);
+  Arr.findFirst(keys, (key) => key["kid"] === kid);
 
 const missingKey = () => fail("key", "No Cloudflare Access key matches the token's kid");
 
-const nonEmpty = (value: string | null | undefined): value is string =>
-  P.isString(value) && value.trim() !== "";
+const nonBlank = (value: string): boolean => value.trim() !== "";
 
 /** Read one token source from a request. */
 const readSource = (source: CredentialSource) => (from: CloudflareAccessSource) =>
   from === "header" ? source.header(ACCESS_JWT_HEADER) : source.cookie(ACCESS_JWT_COOKIE);
 
-const optionalString = (claims: Types.JsonObject, name: string): string | undefined => {
-  const value = claims[name];
-  return P.isString(value) && value !== "" ? value : undefined;
-};
+const optionalString = (claims: Types.JsonObject, name: string): Option.Option<string> =>
+  Option.filter(R.get(claims, name), (value): value is string => P.isString(value) && value !== "");
 
-/** The identity in a verified payload, or `undefined` when it names neither a user nor a service token. */
+/** The identity in a verified payload, or `None` when it names neither a user nor a service token. */
 const identityOf = (
   claims: Types.JsonObject,
   exp: number,
-): CloudflareAccessIdentity | undefined => {
+): Option.Option<CloudflareAccessIdentity> => {
   const email = optionalString(claims, "email");
   const commonName = optionalString(claims, "common_name");
   const sub = optionalString(claims, "sub");
-  const iat = claims["iat"];
   const common = definedKeys({
-    country: optionalString(claims, "country"),
-    identityNonce: optionalString(claims, "identity_nonce"),
-    issuedAt: P.isNumber(iat) ? dateOf(iat) : undefined,
+    country: Option.getOrUndefined(optionalString(claims, "country")),
+    identityNonce: Option.getOrUndefined(optionalString(claims, "identity_nonce")),
+    issuedAt: Option.getOrUndefined(
+      Option.map(Option.filter(R.get(claims, "iat"), P.isNumber), dateOf),
+    ),
     expiresAt: dateOf(exp),
     claims,
   });
-  if (email !== undefined && sub !== undefined) {
-    return { kind: "user", subject: sub, email, ...common };
+  if (Option.isSome(email)) {
+    return Option.map(sub, (subject) => ({
+      kind: "user" as const,
+      subject,
+      email: email.value,
+      ...common,
+    }));
   }
-  if (email === undefined && commonName !== undefined) {
-    return { kind: "service-token", subject: commonName, commonName, ...common };
-  }
-  return undefined;
+  return Option.map(commonName, (name) => ({
+    kind: "service-token" as const,
+    subject: name,
+    commonName: name,
+    ...common,
+  }));
 };
 
 /** The first claim check (`iss`, `aud`, `exp`, `nbf`) the payload fails, if any. */
@@ -315,21 +321,21 @@ const claimFailure = (
   audiences: ReadonlyArray<string>,
   now: number,
   toleranceMs: number,
-): CloudflareAccessError | undefined => {
-  if (payload["iss"] !== issuer) return fail("issuer", "Access token issuer mismatch");
+): Option.Option<CloudflareAccessError> => {
+  if (payload["iss"] !== issuer) return Option.some(fail("issuer", "Access token issuer mismatch"));
   const aud = payload["aud"];
   const tokenAudiences = P.isString(aud) ? [aud] : Array.isArray(aud) ? aud : [];
   if (!tokenAudiences.some((a) => P.isString(a) && audiences.includes(a))) {
-    return fail("audience", "Access token audience mismatch");
+    return Option.some(fail("audience", "Access token audience mismatch"));
   }
   const exp = payload["exp"];
-  if (!P.isNumber(exp)) return fail("claims", "Access token has no exp");
-  if (now - toleranceMs >= exp * 1000) return fail("expired", "Access token expired");
+  if (!P.isNumber(exp)) return Option.some(fail("claims", "Access token has no exp"));
+  if (now - toleranceMs >= exp * 1000) return Option.some(fail("expired", "Access token expired"));
   const nbf = payload["nbf"];
   if (nbf !== undefined && (!P.isNumber(nbf) || now + toleranceMs < nbf * 1000)) {
-    return fail("not-yet-valid", "Access token is not valid yet");
+    return Option.some(fail("not-yet-valid", "Access token is not valid yet"));
   }
-  return undefined;
+  return Option.none();
 };
 
 /**
@@ -347,13 +353,14 @@ export const make = (
   HttpClient.HttpClient
 > =>
   Effect.gen(function* () {
-    const issuer = issuerOf(config.teamDomain);
-    if (issuer === undefined) {
+    const issuerOption = issuerOf(config.teamDomain);
+    if (Option.isNone(issuerOption)) {
       return yield* fail(
         "config",
         `Invalid Cloudflare Access team domain: ${Formatter.format(config.teamDomain)}`,
       );
     }
+    const issuer = issuerOption.value;
     const audiences: ReadonlyArray<string> = P.isString(config.audience)
       ? [config.audience]
       : config.audience;
@@ -428,7 +435,7 @@ export const make = (
     const keyFor = (kid: string): Effect.Effect<Types.JsonObject, CloudflareAccessError> =>
       keySet
         .key((keys) => findKey(keys, kid))
-        .pipe(Effect.filterOrFail(P.isNotUndefined, missingKey));
+        .pipe(Effect.flatMap((found) => Effect.mapError(Effect.fromOption(found), missingKey)));
 
     const verify = Effect.fn("CloudflareAccessVerifier.verify")(function* (token: string) {
       const [headerSeg, payloadSeg, signatureSeg, ...rest] = token.split(".");
@@ -473,25 +480,28 @@ export const make = (
         yield* Clock.currentTimeMillis,
         toleranceMs,
       );
-      if (failure !== undefined) return yield* failure;
+      if (Option.isSome(failure)) return yield* failure.value;
 
       // `claimFailure` has checked that `exp` is a number.
       const exp = payload["exp"];
-      const identity = P.isNumber(exp) ? identityOf(payload, exp) : undefined;
-      if (identity === undefined) {
+      const identity = P.isNumber(exp) ? identityOf(payload, exp) : Option.none();
+      if (Option.isNone(identity)) {
         return yield* fail("claims", "Access token names neither a user nor a service token");
       }
-      return identity;
+      return identity.value;
     });
 
-    const tokenIn = (source: CredentialSource): string | undefined =>
-      Option.getOrUndefined(Arr.findFirst(Arr.map(sources, readSource(source)), nonEmpty))?.trim();
+    const tokenIn = (source: CredentialSource): Option.Option<string> =>
+      Option.map(
+        Arr.findFirst(sources, (from) => Option.filter(readSource(source)(from), nonBlank)),
+        (token) => token.trim(),
+      );
 
     return {
       verify,
       verifyRequest: (source) => {
         const token = tokenIn(source);
-        return token === undefined ? Effect.succeedNone : Effect.asSome(verify(token));
+        return Option.isNone(token) ? Effect.succeedNone : Effect.asSome(verify(token.value));
       },
     };
   });

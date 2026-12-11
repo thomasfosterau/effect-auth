@@ -559,15 +559,15 @@ export const verifyIdToken = (
 
 type IdTokenParams = Parameters<typeof verifyIdToken>[1];
 
-/** The three segments of a compact JWS, or `undefined` when it has another shape. */
-const splitIdToken = (idToken: string): readonly [string, string, string] | undefined => {
+/** The three segments of a compact JWS, or `None` when it has another shape. */
+const splitIdToken = (idToken: string): Option.Option<readonly [string, string, string]> => {
   const [headerSeg, payloadSeg, signatureSeg, ...rest] = idToken.split(".");
   return headerSeg === undefined ||
     payloadSeg === undefined ||
     signatureSeg === undefined ||
     Arr.isReadonlyArrayNonEmpty(rest)
-    ? undefined
-    : [headerSeg, payloadSeg, signatureSeg];
+    ? Option.none()
+    : Option.some([headerSeg, payloadSeg, signatureSeg]);
 };
 
 /** Fetch a provider's JWKS document and read its keys. */
@@ -621,7 +621,10 @@ const fetchIdTokenJwk = (
   Effect.gen(function* () {
     const kid = header["kid"];
     const pick: RemoteJwks.Pick = (keys) =>
-      keys.find((k) => k["kid"] === kid) ?? (keys.length === 1 ? keys[0] : undefined);
+      Option.orElse(
+        Arr.findFirst(keys, (k) => k["kid"] === kid),
+        () => (keys.length === 1 ? Arr.head(keys) : Option.none()),
+      );
     const fetch = fetchProviderJwks(params.provider, params.jwksEndpoint);
     const keySets = yield* Effect.serviceOption(RemoteJwks.KeySets);
     const jwk = Option.isSome(keySets)
@@ -629,20 +632,22 @@ const fetchIdTokenJwk = (
           Effect.flatMap(keySets.value.forUrl(params.jwksEndpoint, cached), (set) => set.key(pick)),
         )
       : pick(yield* fetch);
-    if (!jwk) {
+    if (Option.isNone(jwk)) {
       return yield* new OAuthProviderError({
         message: "No matching JWKS key for id_token",
         provider: params.provider,
       });
     }
-    return jwk;
+    return jwk.value;
   });
 
 /** `iss` is the expected issuer, or one of them. */
 const issuerFailure = (payload: Types.JsonObject, params: IdTokenParams) => {
   const iss = payload["iss"];
   const issuers = P.isString(params.issuer) ? [params.issuer] : params.issuer;
-  return P.isString(iss) && issuers.includes(iss) ? undefined : "id_token issuer mismatch";
+  return P.isString(iss) && issuers.includes(iss)
+    ? Option.none()
+    : Option.some("id_token issuer mismatch");
 };
 
 /**
@@ -652,23 +657,23 @@ const issuerFailure = (payload: Types.JsonObject, params: IdTokenParams) => {
 const audienceFailure = (payload: Types.JsonObject, params: IdTokenParams) => {
   const aud = payload["aud"];
   const audiences = P.isString(aud) ? [aud] : Array.isArray(aud) ? aud : [];
-  if (!audiences.includes(params.audience)) return "id_token audience mismatch";
+  if (!audiences.includes(params.audience)) return Option.some("id_token audience mismatch");
   const azp = payload["azp"];
   return (audiences.length > 1 || azp !== undefined) && azp !== params.audience
-    ? "id_token authorized party mismatch"
-    : undefined;
+    ? Option.some("id_token authorized party mismatch")
+    : Option.none();
 };
 
 /** A numeric `exp` not passed, and no `nbf` in the future. */
 const lifetimeFailure = (payload: Types.JsonObject, now: number) => {
   const nowSec = now / 1000;
   const exp = payload["exp"];
-  if (!P.isNumber(exp)) return "id_token has no exp";
-  if (nowSec > exp) return "id_token expired";
+  if (!P.isNumber(exp)) return Option.some("id_token has no exp");
+  if (nowSec > exp) return Option.some("id_token expired");
   const nbf = payload["nbf"];
   return nbf !== undefined && (!P.isNumber(nbf) || nbf > nowSec)
-    ? "id_token not yet valid"
-    : undefined;
+    ? Option.some("id_token not yet valid")
+    : Option.none();
 };
 
 /** The first id_token claim check (`iss`, `aud`, `azp`, `exp`, `nbf`, `nonce`) the payload fails, if any. */
@@ -676,13 +681,16 @@ const idTokenClaimFailure = (
   payload: Types.JsonObject,
   params: IdTokenParams,
   now: number,
-): string | undefined =>
-  issuerFailure(payload, params) ??
-  audienceFailure(payload, params) ??
-  lifetimeFailure(payload, now) ??
-  (params.nonce !== undefined && payload["nonce"] !== params.nonce
-    ? "id_token nonce mismatch"
-    : undefined);
+): Option.Option<string> =>
+  issuerFailure(payload, params).pipe(
+    Option.orElse(() => audienceFailure(payload, params)),
+    Option.orElse(() => lifetimeFailure(payload, now)),
+    Option.orElse(() =>
+      params.nonce !== undefined && payload["nonce"] !== params.nonce
+        ? Option.some("id_token nonce mismatch")
+        : Option.none(),
+    ),
+  );
 
 /** {@link verifyIdToken}, with the claims typed as the JSON object they are. */
 const verifyIdTokenClaims = (
@@ -693,10 +701,11 @@ const verifyIdTokenClaims = (
     const fail = (message: string) =>
       new OAuthProviderError({ message, provider: params.provider });
 
-    const segments = splitIdToken(idToken);
-    if (segments === undefined) {
+    const split = splitIdToken(idToken);
+    if (Option.isNone(split)) {
       return yield* fail("Malformed id_token");
     }
+    const segments = split.value;
     const [headerSeg, payloadSeg] = segments;
 
     const { header, payload } = yield* Effect.try({
@@ -741,8 +750,8 @@ const verifyIdTokenClaims = (
       params,
       params.now ?? (yield* Clock.currentTimeMillis),
     );
-    if (failure !== undefined) {
-      return yield* fail(failure);
+    if (Option.isSome(failure)) {
+      return yield* fail(failure.value);
     }
 
     return payload;
@@ -1209,7 +1218,9 @@ export const oauthServiceOptionsConfig = Config.all({
     Config.withDefault(true),
   ),
   encryptTokens: optionalSecret("OAUTH_ENCRYPT_TOKENS_SECRET").pipe(
-    Config.map((secret) => (secret === undefined ? undefined : ({ secret } as const))),
+    Config.map((secret) =>
+      Option.getOrUndefined(Option.map(secret, (value) => ({ secret: value }) as const)),
+    ),
   ),
 });
 
@@ -1298,7 +1309,7 @@ const tokenRow = (account: OAuthAccount, which: "access" | "refresh") =>
  * Refuse a state started for another flow: a link state outside a link
  * for its own user, and a sign-in state inside a link.
  */
-const requireIntent = (stateEntry: OAuthState, linkUserId: string | undefined) =>
+const requireIntent = (stateEntry: OAuthState, linkUserId?: string) =>
   stateEntry.linkUserId === linkUserId
     ? Effect.void
     : Effect.fail(
@@ -1318,7 +1329,7 @@ const providerMismatch = (expected: string, actual: string) =>
   });
 
 /** RFC 9207: an `iss` on the callback must be the provider's own issuer. */
-const requireIssuer = (providerInstance: OAuthProvider, iss: string | undefined) =>
+const requireIssuer = (providerInstance: OAuthProvider, iss?: string) =>
   iss === undefined || iss === providerInstance.config.issuer
     ? Effect.void
     : Effect.fail(
@@ -1418,12 +1429,12 @@ export const make = (
       providerInstance: OAuthProvider,
       state: string,
       entry: OAuthState,
-    ): Effect.Effect<string | undefined> =>
+    ): Effect.Effect<Option.Option<string>> =>
       entry.codeVerifier !== undefined
-        ? Effect.succeed(entry.codeVerifier)
+        ? Effect.succeedSome(entry.codeVerifier)
         : providerInstance.usePKCE === true
-          ? deriveVerifier(state)
-          : Effect.void.pipe(Effect.as(undefined));
+          ? Effect.asSome(deriveVerifier(state))
+          : Effect.succeedNone;
 
     /**
      * Spend a callback's state. It is consumed atomically before
@@ -1463,7 +1474,7 @@ export const make = (
       Effect.gen(function* () {
         const tokens = yield* providerInstance.exchangeCode(
           code,
-          yield* callbackVerifier(providerInstance, state, stateEntry),
+          Option.getOrUndefined(yield* callbackVerifier(providerInstance, state, stateEntry)),
         );
         const profile = yield* providerInstance.getProfile(tokens, {
           ...(stateEntry.nonce !== undefined && { expectedNonce: stateEntry.nonce }),
@@ -1481,8 +1492,8 @@ export const make = (
     const resolveCallback = (
       state: string,
       code: string,
-      binding: CallbackBinding | undefined,
-      linkUserId: string | undefined,
+      binding?: CallbackBinding,
+      linkUserId?: string,
     ) =>
       Effect.gen(function* () {
         const stateEntry = yield* consumeState(state);
@@ -1564,7 +1575,7 @@ export const make = (
       providerName: string,
       tokens: OAuthTokenResponse,
       userInfo: OAuthUserInfo,
-      linkOptions: { linkToUserId?: string } | undefined,
+      linkOptions?: { linkToUserId?: string },
     ) =>
       Effect.gen(function* () {
         const newAccountId = yield* randomAccountId();
@@ -1719,12 +1730,7 @@ export const make = (
       signInWithCallback: Effect.fn("OAuthService.signInWithCallback")(
         (state: string, code: string, binding?: CallbackBinding) =>
           Effect.gen(function* () {
-            const { stateEntry, tokens, userInfo } = yield* resolveCallback(
-              state,
-              code,
-              binding,
-              undefined,
-            );
+            const { stateEntry, tokens, userInfo } = yield* resolveCallback(state, code, binding);
             const now = yield* DateTime.now;
 
             const tokenFields = {
@@ -2077,7 +2083,7 @@ export const GoogleProvider = (config: {
 const githubPrimaryEmail = (
   accessToken: string,
 ): Effect.Effect<
-  { readonly email: string; readonly verified: boolean } | undefined,
+  Option.Option<{ readonly email: string; readonly verified: boolean }>,
   OAuthProviderError,
   HttpClient.HttpClient
 > =>
@@ -2091,12 +2097,16 @@ const githubPrimaryEmail = (
     Effect.flatMap((response) => readJson("github", response, "email list")),
     Effect.map((body) => {
       const primary = Array.isArray(body)
-        ? body.find((entry) => isJsonObject(entry) && entry["primary"] === true)
-        : undefined;
-      const email = isJsonObject(primary) ? str(primary["email"]) : Option.none();
-      return Option.isNone(email) || !isJsonObject(primary)
-        ? undefined
-        : { email: email.value, verified: primary["verified"] === true };
+        ? Arr.findFirst(body, (entry) => isJsonObject(entry) && entry["primary"] === true).pipe(
+            Option.filter(isJsonObject),
+          )
+        : Option.none();
+      return Option.flatMap(primary, (entry) =>
+        Option.map(str(entry["email"]), (email) => ({
+          email,
+          verified: entry["verified"] === true,
+        })),
+      );
     }),
   );
 
@@ -2137,12 +2147,12 @@ export const GitHubProvider = (config: {
         Effect.catch((error) =>
           Effect.logWarning("GitHub email lookup failed; using the public address").pipe(
             Effect.annotateLogs({ error: error.message }),
-            Effect.as(undefined),
+            Effect.as(Option.none()),
           ),
         ),
       );
-      if (primary === undefined) return info;
-      return { ...info, email: primary.email, email_verified: primary.verified };
+      if (Option.isNone(primary)) return info;
+      return { ...info, email: primary.value.email, email_verified: primary.value.verified };
     });
   return {
     ...base,

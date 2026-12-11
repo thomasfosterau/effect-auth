@@ -22,12 +22,12 @@ export const lazyDecoyHash = (
   passwordHasher: typeof PasswordHasher.Service,
   spanName: string,
 ): (() => Effect.Effect<string, Errors.HashingError>) => {
-  let cachedDecoyHash: string | undefined;
+  let cachedDecoyHash = Option.none<string>();
   return Effect.fn(spanName)(function* (): Effect.fn.Return<string, Errors.HashingError> {
-    if (cachedDecoyHash !== undefined) return cachedDecoyHash;
+    if (Option.isSome(cachedDecoyHash)) return cachedDecoyHash.value;
     const result = yield* passwordHasher.hash("effect-auth-decoy");
-    cachedDecoyHash = result.hash;
-    return cachedDecoyHash;
+    cachedDecoyHash = Option.some(result.hash);
+    return result.hash;
   });
 };
 

@@ -97,10 +97,7 @@ const namesSystem = (scope: Scope): boolean =>
  * declarative one whose principal scope does not name `System`). The single
  * place the kernel keeps system principals default-deny under unscoped permits.
  */
-const permitBarredFromSystem = (
-  principal: Entity.EntityRef,
-  principalScope: Scope | undefined,
-): boolean =>
+const permitBarredFromSystem = (principal: Entity.EntityRef, principalScope?: Scope): boolean =>
   principal.type === Entity.systemType &&
   (principalScope === undefined || !namesSystem(principalScope));
 
@@ -497,7 +494,7 @@ const decideWellFormed = <E, R>(
       }
       // A custom permit cannot name a system principal in a way the kernel can
       // see, so it never reaches one; its predicate is not run for it.
-      if (policy.effect === "permit" && permitBarredFromSystem(req.principal, undefined)) {
+      if (policy.effect === "permit" && permitBarredFromSystem(req.principal)) {
         return Effect.succeed<PolicyOutcome>({
           policyId: policy.id,
           effect: policy.effect,

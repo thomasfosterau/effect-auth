@@ -87,7 +87,7 @@ const EXPIRES_AT = "~expiresAt";
 /** A decoded entry: its value, and its expiry when it was written with one. */
 interface StoredEntry<A> {
   readonly value: A;
-  readonly expiresAt: number | undefined;
+  readonly expiresAt: Option.Option<number>;
 }
 
 /** An entry's JSON as `writeExpiring` writes it. */
@@ -194,23 +194,26 @@ const NonceRecord: Schema.Codec<GoogleOneTapNonceEntry, unknown> = Schema.Struct
 const encodeNonceRecord = Schema.encodeSync(NonceRecord);
 const IndexRecord = Schema.Array(Schema.String);
 
-/** A stored JSON text, or `undefined` for a miss, with its envelope opened. */
+/** A stored JSON text, `None` for a miss, with its envelope opened. */
 const decodeEntry = <A>(
   schema: Schema.Decoder<A>,
-  value: string | undefined,
+  stored: Option.Option<string>,
   label: string,
 ): Effect.Effect<Option.Option<StoredEntry<A>>, Errors.AuthError> => {
   const decode = Schema.decodeUnknownEffect(schema);
-  return value === undefined
+  return Option.isNone(stored)
     ? Effect.succeedNone
-    : decodeJsonText(value).pipe(
+    : decodeJsonText(stored.value).pipe(
         Effect.flatMap((parsed): Effect.Effect<StoredEntry<A>, Schema.SchemaError> =>
           isEnvelope(parsed)
             ? Effect.map(decode(parsed.value), (record) => ({
                 value: record,
-                expiresAt: parsed[EXPIRES_AT],
+                expiresAt: Option.some(parsed[EXPIRES_AT]),
               }))
-            : Effect.map(decode(parsed), (record) => ({ value: record, expiresAt: undefined })),
+            : Effect.map(decode(parsed), (record) => ({
+                value: record,
+                expiresAt: Option.none(),
+              })),
         ),
         Effect.map(Option.some),
         Effect.mapError(toAuthError(label)),
@@ -255,7 +258,7 @@ const jsonKv = (kv: KeyValueStore.KeyValueStore) => {
   ): Effect.Effect<Option.Option<StoredEntry<A>>, Errors.AuthError> =>
     kv.get(key).pipe(
       Effect.mapError(toAuthError(label)),
-      Effect.flatMap((value) => decodeEntry(schema, value, label)),
+      Effect.flatMap((value) => decodeEntry(schema, Option.fromUndefinedOr(value), label)),
     );
 
   /**
@@ -371,7 +374,7 @@ const jsonKv = (kv: KeyValueStore.KeyValueStore) => {
  * the record with one `take` call instead, which holds across processes.
  *
  * `take(key)` deletes the value under `key` and returns it, or returns
- * `undefined` when there is none, as one indivisible operation: of two
+ * `None` when there is none, as one indivisible operation: of two
  * concurrent calls with one key, at most one receives the value. It must name
  * keys as the `KeyValueStore` does: behind a `KeyValueStore.prefix` view, add
  * that prefix before calling the backend.
@@ -379,7 +382,7 @@ const jsonKv = (kv: KeyValueStore.KeyValueStore) => {
  * @example
  * ```ts
  * import assert from "node:assert/strict"
- * import { Effect, Layer } from "effect"
+ * import { Effect, Layer, Option } from "effect"
  * import * as Auth from "@thomasfosterau/effect-auth"
  *
  * // A Redis client's `getDel`, standing in for a host's binding.
@@ -393,7 +396,7 @@ const jsonKv = (kv: KeyValueStore.KeyValueStore) => {
  * const TakeLive = Layer.succeed(Auth.KeyValueStores.KeyValueStoreTake, {
  *   take: (key) =>
  *     Effect.tryPromise({
- *       try: async () => (await getDel(key)) ?? undefined,
+ *       try: async () => Option.fromNullishOr(await getDel(key)),
  *       catch: (cause) => new Auth.Errors.AuthError({ message: "GETDEL failed", cause }),
  *     }),
  * })
@@ -403,8 +406,8 @@ const jsonKv = (kv: KeyValueStore.KeyValueStore) => {
  *   return [yield* take("oauth-state:s1"), yield* take("oauth-state:s1")]
  * })
  * assert.deepEqual(await Effect.runPromise(program.pipe(Effect.provide(TakeLive))), [
- *   "{}",
- *   undefined,
+ *   Option.some("{}"),
+ *   Option.none(),
  * ])
  * ```
  *
@@ -415,7 +418,7 @@ export class KeyValueStoreTake extends Context.Service<
   KeyValueStoreTake,
   {
     /** Delete the value under `key` and return it, as one indivisible step. */
-    readonly take: (key: string) => Effect.Effect<string | undefined, Errors.AuthError>;
+    readonly take: (key: string) => Effect.Effect<Option.Option<string>, Errors.AuthError>;
   }
 >()("@effect-auth/KeyValueStoreTake") {}
 
@@ -1156,7 +1159,7 @@ export const layerMemoryKeyValueStore: Layer.Layer<
       Layer.succeed(KeyValueStoreTake, {
         take: (key) =>
           Effect.sync(() => {
-            const value = Option.getOrUndefined(MutableHashMap.get(entries, key));
+            const value = MutableHashMap.get(entries, key);
             MutableHashMap.remove(entries, key);
             return value;
           }),
@@ -1223,7 +1226,7 @@ const storeKeys = (store: KeyValueStore.KeyValueStore): typeof KeyValueStoreKeys
 const hasExpired =
   (now: number) =>
   (entry: StoredEntry<{ readonly expiresAt: number | DateTime.Utc }>): boolean =>
-    (entry.expiresAt ?? epochMillis(entry.value.expiresAt)) < now;
+    Option.getOrElse(entry.expiresAt, () => epochMillis(entry.value.expiresAt)) < now;
 
 const epochMillis = (instant: number | DateTime.Utc): number =>
   DateTime.isDateTime(instant) ? DateTime.toEpochMillis(instant) : instant;
@@ -1239,7 +1242,7 @@ const isSpentRateLimit =
   ({ value: entry, expiresAt }: StoredEntry<RateLimitEntry>): boolean =>
     entry.resetAt <= now &&
     (entry.blockedUntil === undefined || entry.blockedUntil <= now) &&
-    (expiresAt === undefined || expiresAt <= now);
+    !Option.exists(expiresAt, (at) => at > now);
 
 const purgeExpiredRecords = <A>(options: {
   readonly schema: Schema.Decoder<A>;
@@ -1455,11 +1458,8 @@ export const purgeExpiredKVWith = (
           rateLimitKey(""),
           isSpentRateLimit(now),
         ),
-        tokenBuckets: yield* purge(
-          TokenBucketRecord,
-          "tokenBuckets",
-          tokenBucketKey(""),
-          (entry) => entry.expiresAt !== undefined && entry.expiresAt <= now,
+        tokenBuckets: yield* purge(TokenBucketRecord, "tokenBuckets", tokenBucketKey(""), (entry) =>
+          Option.exists(entry.expiresAt, (at) => at <= now),
         ),
         googleOneTapNonces: yield* purge(
           NonceRecord,

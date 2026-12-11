@@ -218,24 +218,26 @@ const authTables: ReadonlyArray<string> = schemaStatements.flatMap((statement) =
  * three, so the contract runs once per shape.
  */
 const pgliteEngine = (name: string, int8?: (text: string) => bigint | string): StoreEngine => {
-  let database: PGlite | undefined;
+  let database = Option.none<PGlite>();
   const openDatabase = (): PGlite => {
-    assert(database !== undefined, "the PGlite database is opened in the suite's beforeAll");
-    return database;
+    assert(Option.isSome(database), "the PGlite database is opened in the suite's beforeAll");
+    return database.value;
   };
   return {
     name,
     compiler: PgliteClient.makeCompiler(),
     hooks: () => {
       beforeAll(async () => {
-        database = await migratedPglite(int8 === undefined ? undefined : { [types.INT8]: int8 });
+        database = Option.some(
+          await migratedPglite(int8 === undefined ? undefined : { [types.INT8]: int8 }),
+        );
       });
       beforeEach(async () => {
         await openDatabase().exec(`TRUNCATE ${authTables.map((table) => `"${table}"`).join(", ")}`);
       });
       afterAll(async () => {
-        await database?.close();
-        database = undefined;
+        if (Option.isSome(database)) await database.value.close();
+        database = Option.none();
       });
     },
     client: () => PgliteClient.layer({ liveClient: openDatabase() }),

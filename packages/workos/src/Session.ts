@@ -316,7 +316,7 @@ export const make = Effect.fn("WorkOS.Session.make")(function* () {
     issuer: config.issuer,
     // WorkOS access tokens carry no `typ`; the issuer, signature, `exp` and the
     // user-token claims below are what tell them apart.
-    tokenType: null,
+    tokenType: false,
     clockSkewLeeway: config.clockSkewLeeway,
   }).pipe(Effect.provide(Auth.PlatformCrypto.layer), Effect.orDie);
   const revoked = Option.getOrUndefined(yield* Effect.serviceOption(RevokedSessions));

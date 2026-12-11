@@ -330,7 +330,9 @@ export const jwtServiceConfig = Config.all({
     Config.orElse(() => Config.succeed(undefined)),
   ),
   encryptPrivateKey: optionalSecret("JWT_ENCRYPT_PRIVATE_KEY_SECRET").pipe(
-    Config.map((secret) => (secret === undefined ? undefined : ({ secret } as const))),
+    Config.map((secret) =>
+      Option.getOrUndefined(Option.map(secret, (value) => ({ secret: value }) as const)),
+    ),
   ),
 });
 
@@ -830,11 +832,11 @@ export interface RemoteJwksConfig {
   /**
    * The `typ` header a token must carry (default: {@link ACCESS_TOKEN_TYPE}).
    * Media types compare case-insensitively and without the `application/`
-   * prefix, so an `id_token` (`typ: "JWT"`) is refused by default. `null`
+   * prefix, so an `id_token` (`typ: "JWT"`) is refused by default. `false`
    * skips the check, for an issuer whose access tokens carry no `typ` (WorkOS);
    * the issuer, signature and `exp` are checked whatever it says.
    */
-  readonly tokenType?: string | null;
+  readonly tokenType?: string | false;
 }
 
 /**
@@ -902,7 +904,7 @@ export const remoteJwksVerifier = (
       config.algorithms ?? ["RS256", ...JWT_ALGORITHMS],
     );
     const options: JoseJwt.VerifyWithKeySetOptions = {
-      ...(config.tokenType !== null && { typ: config.tokenType ?? ACCESS_TOKEN_TYPE }),
+      ...(config.tokenType !== false && { typ: config.tokenType ?? ACCESS_TOKEN_TYPE }),
       algorithms,
       issuer: config.issuer,
       ...(config.audience !== undefined && { audience: config.audience }),

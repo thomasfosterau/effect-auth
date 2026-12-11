@@ -501,16 +501,16 @@ export interface RemoteSessionOptions {
   /**
    * The client's address for an inbound request, as the app's runtime knows
    * it (the socket address, or a header an edge in front of the app sets), or
-   * `undefined` when it does not. It is sent in {@link clientAddressHeader}
+   * `None` when it does not. It is sent in {@link clientAddressHeader}
    * on every call to the auth service, replacing any value the browser sent
-   * there, and the header is removed when this answers `undefined`. A call's
+   * there, and the header is removed when this answers `None`. A call's
    * own {@link RequestContext.clientAddress} takes precedence.
    *
    * Configure the auth service to trust that one header, for example
    * `trustedProxy: ClientIP.trustedHeader("x-forwarded-for")`, and keep it
    * reachable only through the app.
    */
-  readonly clientAddress?: (request: Request) => string | undefined;
+  readonly clientAddress?: (request: Request) => Option.Option<string>;
   /** The header {@link clientAddress} is sent in. Default `x-forwarded-for`. */
   readonly clientAddressHeader?: string;
 }
@@ -667,12 +667,15 @@ export const make = (options: RemoteSessionOptions): RemoteSessionClient => {
   const withClientAddress = (
     headers: Headers,
     request: Request,
-    context: RequestContext | undefined,
+    context?: RequestContext,
   ): Headers => {
-    if (context?.clientAddress === undefined && options.clientAddress === undefined) return headers;
-    const address = context?.clientAddress ?? options.clientAddress?.(request);
-    if (address === undefined) headers.delete(addressHeader);
-    else headers.set(addressHeader, address);
+    const given = context?.clientAddress;
+    const configured = options.clientAddress;
+    if (given === undefined && configured === undefined) return headers;
+    const address =
+      given === undefined ? (configured?.(request) ?? Option.none()) : Option.some(given);
+    if (Option.isNone(address)) headers.delete(addressHeader);
+    else headers.set(addressHeader, address.value);
     return headers;
   };
   // The headers that count as an API key are the ones forwarded as one: a key
@@ -683,7 +686,7 @@ export const make = (options: RemoteSessionOptions): RemoteSessionClient => {
     ...options.headers,
     also: [...(options.headers?.also ?? []), ...apiKeyHeaders],
   };
-  const outboundHeaders = (request: Request, context: RequestContext | undefined): Headers =>
+  const outboundHeaders = (request: Request, context?: RequestContext): Headers =>
     withClientAddress(forwardedHeaders(request, headerPolicy), request, context);
 
   /** `Set-Cookie` lines a caller may receive: none for a machine caller. */
@@ -871,7 +874,7 @@ export const relayResponse = (
 
   const headers = new Headers(upstream.headers);
   headers.delete("set-cookie");
-  headers.set("cache-control", mergeNoStore(headers.get("cache-control")));
+  headers.set("cache-control", mergeNoStore(Option.fromNullishOr(headers.get("cache-control"))));
   return new Response(upstream.body, {
     status: upstream.status,
     statusText: upstream.statusText,

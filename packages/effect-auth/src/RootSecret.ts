@@ -269,7 +269,7 @@ export class RootSecret extends Context.Service<
         const previous = yield* optionalSecret(PREVIOUS_ROOT_SECRETS_ENV);
         return RootSecret.layer(
           secret,
-          previous === undefined ? undefined : { previous: splitSecrets(previous) },
+          Option.getOrUndefined(Option.map(previous, (list) => ({ previous: splitSecrets(list) }))),
         );
       }),
     );

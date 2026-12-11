@@ -128,7 +128,7 @@ describe("LastLoginMethodPlugin", () => {
 
   it("does nothing when no session was issued", async () => {
     const { sessions } = makeFixture();
-    const captured: Array<string | undefined> = [];
+    const captured: Array<string> = [];
 
     // Drive the hook directly with a session-less result (e.g. a pending
     // second factor): the plugin must not attempt to record anything.

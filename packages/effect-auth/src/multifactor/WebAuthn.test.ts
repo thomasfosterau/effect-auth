@@ -799,17 +799,17 @@ const buildKey = async (
 };
 
 /** SHA-256 of the relying party id, memoized since it never changes. */
-let rpIdHashCache: Uint8Array | undefined;
+let rpIdHashCache = Option.none<Uint8Array>();
 const getRpIdHash = async (): Promise<Uint8Array> => {
-  if (rpIdHashCache === undefined) {
-    rpIdHashCache = new Uint8Array(
-      await globalThis.crypto.subtle.digest(
-        "SHA-256",
-        new TextEncoder().encode(config.relyingPartyId),
-      ),
-    );
-  }
-  return rpIdHashCache;
+  if (Option.isSome(rpIdHashCache)) return rpIdHashCache.value;
+  const hash = new Uint8Array(
+    await globalThis.crypto.subtle.digest(
+      "SHA-256",
+      new TextEncoder().encode(config.relyingPartyId),
+    ),
+  );
+  rpIdHashCache = Option.some(hash);
+  return hash;
 };
 
 /** `signAssertion` rejected; a test-setup failure, surfaced as a defect. */
@@ -1321,7 +1321,7 @@ const assertion = (
   privateKey: CryptoKey,
   credentialId: Uint8Array,
   challenge: Uint8Array,
-  options: { readonly flags?: number | undefined; readonly counter?: number | undefined } = {},
+  options: { readonly flags?: number; readonly counter?: number } = {},
 ) =>
   Effect.gen(function* () {
     const rpIdHash = yield* Effect.tryPromise({

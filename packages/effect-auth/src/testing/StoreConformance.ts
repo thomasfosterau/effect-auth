@@ -233,7 +233,7 @@ const makeUser = (id: string): Types.User => ({
 
 const suite = <E, R, S>(
   contract: string,
-  options: ConformanceOptions<E, R> | undefined,
+  options: ConformanceOptions<E, R> = {},
   cases: ReadonlyArray<{
     readonly name: string;
     readonly run: (
@@ -247,7 +247,7 @@ const suite = <E, R, S>(
 ): ConformanceSuite<E, R | S> => {
   const newUser = (): Effect.Effect<string, E, R> => {
     const id = uuid();
-    const seed = options?.seedUser;
+    const seed = options.seedUser;
     return seed === undefined ? Effect.succeed(id) : Effect.as(seed(makeUser(id)), id);
   };
   return {
@@ -2580,7 +2580,7 @@ const failuresAt = (count: number, offset: number): Types.OtpFailures => ({
 /** The cases `EmailOtpStore` and `PhoneOtpStore` share, over two of the store's purposes. */
 const codeStoreSuite = <P, A extends CodeRecord, S, E, R>(
   contract: string,
-  options: ConformanceOptions<E, R> | undefined,
+  options: ConformanceOptions<E, R> = {},
   spec: {
     readonly store: Effect.Effect<CodeStoreMethods<P, A>, never, S>;
     readonly purposes: readonly [P, P];
@@ -2906,7 +2906,7 @@ const perUserDeleteCase = <I, S, A, E, R>(store: Context.Key<I, S>, spec: PerUse
 /** A suite of one contract's per-user-delete case. */
 const perUserDeleteSuite = <I, S, A, E, R>(
   contract: string,
-  options: ConformanceOptions<E, R> | undefined,
+  options: ConformanceOptions<E, R> = {},
   store: Context.Key<I, S>,
   spec: PerUserDelete<S, A>,
 ): ConformanceSuite<E, R | I> =>

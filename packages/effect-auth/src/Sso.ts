@@ -373,22 +373,22 @@ export interface SsoConfig {
 export interface SamlCallbackOptions {
   /**
    * The `RelayState` the browser posting the response holds from the start of
-   * its sign-in (the HTTP tier's pre-login cookie), or `undefined` when it
+   * its sign-in (the HTTP tier's pre-login cookie), or `None` when it
    * holds none. A response that answers a request is refused unless this
    * equals that request's `RelayState`.
    */
-  readonly browserState: string | undefined;
+  readonly browserState: Option.Option<string>;
 }
 
 /** Whether the browser's state names exactly the request's, compared in constant time. */
 const browserHolds = (
   digest: (token: string) => Effect.Effect<string>,
-  browserState: string | undefined,
-  requestState: string | undefined,
+  browserState: Option.Option<string>,
+  requestState?: string,
 ): Effect.Effect<boolean> =>
-  browserState === undefined || requestState === undefined
+  Option.isNone(browserState) || requestState === undefined
     ? Effect.succeed(false)
-    : Effect.zipWith(digest(browserState), digest(requestState), constantTimeHashEqual);
+    : Effect.zipWith(digest(browserState.value), digest(requestState), constantTimeHashEqual);
 
 /** `provider` with its OIDC client secret passed through `f`; a SAML connection as it is. */
 const mapClientSecret = (
@@ -414,7 +414,7 @@ const sealedProviderStore = (
   const openFound = (found: Option.Option<SsoProvider>) =>
     Option.match(found, {
       onNone: () => Effect.succeed(Option.none<SsoProvider>()),
-      onSome: (provider) => Effect.map(open(provider), Option.some),
+      onSome: (provider) => Effect.asSome(open(provider)),
     });
   return Effect.succeed({
     create: (provider) =>
@@ -436,8 +436,8 @@ const sealedProviderStore = (
 
 /** The `sso:`-prefixed provider name stored in OAuth state, encoding the id. */
 const stateProviderName = (id: string): string => `sso:${id}`;
-const idFromStateProvider = (name: string): string | null =>
-  name.startsWith("sso:") ? name.slice(4) : null;
+const idFromStateProvider = (name: string): Option.Option<string> =>
+  name.startsWith("sso:") ? Option.some(name.slice(4)) : Option.none();
 
 /**
  * Refuse `user` when the connection already links them to a subject: a new
@@ -527,15 +527,17 @@ const logCertificateWarnings = Effect.fn("SsoService.logCertificateWarnings")(fu
  * address (or left the format unspecified and sent something that plainly
  * is one). Both sources sit inside the signature, so either is IdP-attested.
  */
-const emailFromAssertion = (assertion: SamlAssertion): string | null => {
-  if (assertion.email !== undefined && isEmailAddress(assertion.email)) return assertion.email;
+const emailFromAssertion = (assertion: SamlAssertion): Option.Option<string> => {
+  if (assertion.email !== undefined && isEmailAddress(assertion.email)) {
+    return Option.some(assertion.email);
+  }
   const format = assertion.nameIdFormat;
   const looksLikeEmail = isEmailAddress(assertion.nameId);
   const emailFormat =
     format === undefined ||
     format.endsWith(":emailAddress") ||
     format.endsWith(":nameid-format:unspecified");
-  return looksLikeEmail && emailFormat ? assertion.nameId : null;
+  return looksLikeEmail && emailFormat ? Option.some(assertion.nameId) : Option.none();
 };
 
 export const make = (
@@ -652,8 +654,8 @@ export const make = (
       replay: typeof SamlReplayStore.Service,
       providerId: string,
       inResponseTo: string,
-      relayState: string | undefined,
-      options: SamlCallbackOptions | undefined,
+      relayState?: string,
+      options?: SamlCallbackOptions,
     ) =>
       Effect.gen(function* () {
         // Keyed by kind and connection, so a response naming another
@@ -804,10 +806,7 @@ export const make = (
         return true;
       }
       const domainStore = yield* Effect.serviceOption(OrganizationDomainStore);
-      const domains = yield* verifiedDomains(
-        Option.getOrUndefined(domainStore),
-        provider.organizationId,
-      );
+      const domains = yield* verifiedDomains(domainStore, provider.organizationId);
       return isOnDomains(email, domains);
     });
 
@@ -1073,7 +1072,7 @@ export const make = (
           [authorizationEndpoint, tokenEndpoint, userInfoEndpoint, jwksEndpoint].filter(
             P.isNotUndefined,
           ),
-          (url) => Option.fromUndefinedOr(urlPolicy(url)),
+          urlPolicy,
         );
         if (Option.isSome(refusal)) {
           return yield* new SsoError({ message: refusal.value });
@@ -1127,7 +1126,9 @@ export const make = (
         // The browser is sent to the IdP's SSO endpoint, so it is held to the
         // same policy as the endpoints this service fetches.
         const ssoUrlRefusal = urlPolicy(input.ssoUrl);
-        if (ssoUrlRefusal !== undefined) return yield* new SsoError({ message: ssoUrlRefusal });
+        if (Option.isSome(ssoUrlRefusal)) {
+          return yield* new SsoError({ message: ssoUrlRefusal.value });
+        }
         if (input.entityId.trim() === "" || input.spEntityId.trim() === "") {
           return yield* new SsoError({ message: "entityId and spEntityId are required" });
         }
@@ -1224,8 +1225,8 @@ export const make = (
         const redirectRefusal = urlPolicy(
           provider.protocol === "saml" ? provider.ssoUrl : provider.authorizationEndpoint,
         );
-        if (redirectRefusal !== undefined) {
-          return yield* new SsoError({ message: redirectRefusal });
+        if (Option.isSome(redirectRefusal)) {
+          return yield* new SsoError({ message: redirectRefusal.value });
         }
 
         if (provider.protocol === "saml") {
@@ -1302,10 +1303,11 @@ export const make = (
           return yield* new SsoError({ message: "SSO state expired" });
         }
 
-        const providerId = idFromStateProvider(stateEntry.provider);
-        if (providerId === null) {
+        const stateProviderId = idFromStateProvider(stateEntry.provider);
+        if (Option.isNone(stateProviderId)) {
           return yield* new SsoError({ message: "State does not belong to an SSO sign-in" });
         }
+        const providerId = stateProviderId.value;
         const foundProvider = yield* store.getById(providerId);
         if (Option.isNone(foundProvider)) {
           return yield* new SsoError({ message: "SSO provider no longer exists" });
@@ -1441,12 +1443,13 @@ export const make = (
           return yield* new SsoError({ message: "SAML assertion has already been used" });
         }
 
-        const email = emailFromAssertion(assertion);
-        if (email === null) {
+        const assertedEmail = emailFromAssertion(assertion);
+        if (Option.isNone(assertedEmail)) {
           return yield* new SsoError({
             message: "SAML assertion did not carry an email address",
           });
         }
+        const email = assertedEmail.value;
 
         return yield* provisionAndSignIn(provider, {
           email,

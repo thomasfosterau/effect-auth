@@ -767,7 +767,7 @@ export const make = (
     const credentials = yield* userCredentialStores;
     const crypto = yield* SecureRandom.SecureRandom;
     // Without domain claims an organization manages only the users it created.
-    const domainStore = Option.getOrUndefined(yield* Effect.serviceOption(OrganizationDomainStore));
+    const domainStore = yield* Effect.serviceOption(OrganizationDomainStore);
     // Adopting an unverified sign-up clears its password, so it needs the
     // password store; without one such an address stays a `409`.
     const firstProof = yield* Effect.serviceOption(EmailPasswordStore).pipe(

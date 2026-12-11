@@ -53,7 +53,7 @@ export interface PasskeySignInConfig {
 export type PasskeySignInResult = { readonly user: Types.User } & SessionOrChallenge;
 
 /** No second factor: the check a user-verified passkey sign-in runs. */
-const satisfied: SecondFactorCheck = () => Effect.succeed(undefined);
+const satisfied: SecondFactorCheck = () => Effect.succeedNone;
 
 /**
  * Passkey sign-in over `WebAuthnService`. Requires `WebAuthnService`,

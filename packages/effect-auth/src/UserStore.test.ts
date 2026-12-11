@@ -30,7 +30,7 @@ const rowWriter = (
   id: string,
   written?: Partial<Identifier>,
 ) => {
-  const inputs: Array<NewUserIdentifier | undefined> = [];
+  const inputs: Array<NewUserIdentifier> = [];
   const create = (identifier: NewUserIdentifier) =>
     Effect.suspend(() => {
       inputs.push(identifier);
@@ -79,7 +79,7 @@ const findOrCreateWriter = (
 
 /** A user writer that keeps identifiers elsewhere, and so ignores the field. */
 const tableWriter = (id: string) => {
-  const inputs: Array<NewUserIdentifier | undefined> = [];
+  const inputs: Array<NewUserIdentifier> = [];
   const create = (identifier: NewUserIdentifier) =>
     Effect.sync(() => {
       inputs.push(identifier);

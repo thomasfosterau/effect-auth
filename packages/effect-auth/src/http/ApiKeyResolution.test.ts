@@ -366,15 +366,11 @@ describe("GET /api-keys/current", () => {
 
   describe("a key whose owner is banned, SCIM-deactivated or gone", () => {
     const owners = {
-      banned: (user: Auth.Types.User): Auth.Types.User | null => ({
-        ...user,
-        attributes: { ...user.attributes, banned: true },
-      }),
-      deactivated: (user: Auth.Types.User): Auth.Types.User | null => ({
-        ...user,
-        attributes: { ...user.attributes, scimDeactivated: true },
-      }),
-      gone: (): Auth.Types.User | null => null,
+      banned: (user: Auth.Types.User): Option.Option<Auth.Types.User> =>
+        Option.some({ ...user, attributes: { ...user.attributes, banned: true } }),
+      deactivated: (user: Auth.Types.User): Option.Option<Auth.Types.User> =>
+        Option.some({ ...user, attributes: { ...user.attributes, scimDeactivated: true } }),
+      gone: (): Option.Option<Auth.Types.User> => Option.none(),
     };
 
     it.each(Struct.keys(owners))(
@@ -394,8 +390,8 @@ describe("GET /api-keys/current", () => {
         const owner = Option.getOrUndefined(MutableHashMap.get(fixture.usersById, userId));
         assert(owner !== undefined, "the key's owner exists before the change");
         const changed = owners[state](owner);
-        if (changed === null) MutableHashMap.remove(fixture.usersById, userId);
-        else MutableHashMap.set(fixture.usersById, userId, changed);
+        if (Option.isNone(changed)) MutableHashMap.remove(fixture.usersById, userId);
+        else MutableHashMap.set(fixture.usersById, userId, changed.value);
         const before = [under, over].map(({ id }) => record(id));
 
         const unknown = await refusalSummary(

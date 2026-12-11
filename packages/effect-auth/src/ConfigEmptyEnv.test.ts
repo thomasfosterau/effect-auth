@@ -1,4 +1,5 @@
 import { assert, describe, expect, it } from "vite-plus/test";
+import * as Option from "effect/Option";
 import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -40,8 +41,8 @@ const run = <A>(config: Config.Config<A>, provider: ConfigProvider.ConfigProvide
 const env = (e: Record<string, string>, opts?: { preserveEmptyStrings?: boolean }) =>
   ConfigProvider.fromEnv({ env: e, ...opts });
 
-const value = (exit: Exit.Exit<Redacted.Redacted | undefined, unknown>) =>
-  Exit.isSuccess(exit) ? (exit.value ? Redacted.value(exit.value) : undefined) : "FAILED";
+const value = (exit: Exit.Exit<Option.Option<Redacted.Redacted>, unknown>) =>
+  Exit.isSuccess(exit) ? Option.getOrUndefined(Option.map(exit.value, Redacted.value)) : "FAILED";
 
 describe("empty environment variables", () => {
   const jwtEnv = { JWT_ISSUER: "https://issuer.test" };

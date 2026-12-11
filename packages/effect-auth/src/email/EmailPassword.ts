@@ -304,14 +304,14 @@ export const exemptFromSecondFactor = (
 /**
  * The second-factor check a sign-in runs after its first factor succeeds:
  * the {@link SecondFactorGate}'s challenge for `user` signing in with
- * `method`, or `undefined` when there is no gate, the method is exempt
+ * `method`, or `None` when there is no gate, the method is exempt
  * ({@link SecondFactorExemptMethods}) or the gate does not require a second
  * factor for this user. Build one with {@link resolveSecondFactorCheck}.
  */
 export type SecondFactorCheck = (
   user: Types.User,
   method: SignInMethod,
-) => Effect.Effect<SecondFactorChallenge | undefined, Errors.AuthError>;
+) => Effect.Effect<Option.Option<SecondFactorChallenge>, Errors.AuthError>;
 
 /**
  * Resolve the {@link SecondFactorCheck} where a sign-in service is built, as
@@ -332,12 +332,12 @@ export const resolveSecondFactorCheck: Effect.Effect<SecondFactorCheck> = Effect
       const gate = Option.isSome(builtGate)
         ? builtGate
         : yield* Effect.serviceOption(SecondFactorGate);
-      if (Option.isNone(gate)) return undefined;
+      if (Option.isNone(gate)) return Option.none();
       if (builtExempt.includes(method) || (yield* SecondFactorExemptMethods).includes(method)) {
-        return undefined;
+        return Option.none();
       }
-      if (!(yield* gate.value.required(user))) return undefined;
-      return yield* gate.value.begin(user);
+      if (!(yield* gate.value.required(user))) return Option.none();
+      return Option.some(yield* gate.value.begin(user));
     }),
 );
 
@@ -366,7 +366,7 @@ export const resolveHasSecondFactor: Effect.Effect<
  * Consult the {@link SecondFactorGate} for `user` signing in with `method`,
  * after the first factor succeeded and before a session is created: the
  * {@link SecondFactorCheck} of the calling context. Answers the challenge to
- * return instead of a session, or `undefined` when there is no gate, the
+ * return instead of a session, or `None` when there is no gate, the
  * method is exempt ({@link SecondFactorExemptMethods}) or the gate does not
  * require a second factor for this user.
  *
@@ -378,7 +378,7 @@ export const resolveHasSecondFactor: Effect.Effect<
 export const secondFactorChallenge = (
   user: Types.User,
   method: SignInMethod,
-): Effect.Effect<SecondFactorChallenge | undefined, Errors.AuthError> =>
+): Effect.Effect<Option.Option<SecondFactorChallenge>, Errors.AuthError> =>
   Effect.flatMap(resolveSecondFactorCheck, (check) => check(user, method));
 
 /**
@@ -415,12 +415,14 @@ export const sessionOrChallenge = (
   Effect.flatMap(
     check(user, method),
     (secondFactor): Effect.Effect<SessionOrChallenge, Errors.AuthError | HookError> =>
-      secondFactor === undefined
-        ? sessions.createSession(
+      Option.match(secondFactor, {
+        onNone: () =>
+          sessions.createSession(
             user.id,
             stampAuthentication(attributes ?? {}, [authenticationMethodOf(method)]),
-          )
-        : Effect.succeed({ secondFactor }),
+          ),
+        onSome: (challenge) => Effect.succeed({ secondFactor: challenge }),
+      }),
   );
 
 /**
@@ -883,10 +885,10 @@ export const make = (
           // Second factor: when a gate is present and required for this user,
           // return a challenge instead of a session.
           const secondFactor = yield* checkSecondFactor(user, "email-password");
-          if (secondFactor !== undefined) {
+          if (Option.isSome(secondFactor)) {
             return yield* hooks.afterSignIn({
               user,
-              secondFactor,
+              secondFactor: secondFactor.value,
               identifier: handle,
               method: "email-password",
             });

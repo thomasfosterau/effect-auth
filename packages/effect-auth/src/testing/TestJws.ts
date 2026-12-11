@@ -4,6 +4,7 @@
  * library signs. Internal test support: not exported from `./testing`.
  */
 import * as crypto from "node:crypto";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 /** The algorithms the test signer supports. */
@@ -35,8 +36,9 @@ export const testJwsKeyPair = (algorithm: TestJwsAlgorithm) => {
   };
 };
 
-const digest = (algorithm: TestJwsAlgorithm): string | null =>
-  algorithm === "EdDSA" ? null : algorithm === "ES384" ? "sha384" : "sha256";
+/** The digest Node's `crypto.sign` takes for `algorithm`; Ed25519 names none. */
+const digest = (algorithm: TestJwsAlgorithm): Option.Option<string> =>
+  algorithm === "EdDSA" ? Option.none() : Option.some(algorithm === "ES384" ? "sha384" : "sha256");
 
 /** RSASSA-PSS with a salt as long as the SHA-256 digest (RFC 7518 §3.5). */
 const pss = (algorithm: TestJwsAlgorithm) =>
@@ -49,7 +51,7 @@ export const testSignJws = (
   privateKeyPem: string,
 ): Uint8Array =>
   new Uint8Array(
-    crypto.sign(digest(algorithm), data, {
+    crypto.sign(Option.getOrNull(digest(algorithm)), data, {
       key: privateKeyPem,
       dsaEncoding: "ieee-p1363",
       ...pss(algorithm),
@@ -64,7 +66,7 @@ export const testVerifyJws = (
   jwk: Schema.JsonObject,
 ): boolean =>
   crypto.verify(
-    digest(algorithm),
+    Option.getOrNull(digest(algorithm)),
     data,
     { key: jwk, format: "jwk", dsaEncoding: "ieee-p1363", ...pss(algorithm) },
     signature,

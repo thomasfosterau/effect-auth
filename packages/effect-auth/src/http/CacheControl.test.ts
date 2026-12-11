@@ -5,6 +5,7 @@
  * with the response a handler would have produced.
  */
 import { describe, expect, it } from "vite-plus/test";
+import * as Option from "effect/Option";
 import { mergeNoStore, noStoreWithSetCookie } from "./CacheControl.ts";
 
 const served = (headers: Record<string, string>) =>
@@ -34,9 +35,9 @@ describe("the serve backstop: noStoreWithSetCookie", () => {
   });
 
   it("merges no-store once into any Cache-Control", () => {
-    expect(mergeNoStore(undefined)).toBe("no-store");
-    expect(mergeNoStore("  ")).toBe("no-store");
-    expect(mergeNoStore("private")).toBe("private, no-store");
-    expect(mergeNoStore("private, no-store")).toBe("private, no-store");
+    expect(mergeNoStore(Option.none())).toBe("no-store");
+    expect(mergeNoStore(Option.some("  "))).toBe("no-store");
+    expect(mergeNoStore(Option.some("private"))).toBe("private, no-store");
+    expect(mergeNoStore(Option.some("private, no-store"))).toBe("private, no-store");
   });
 });

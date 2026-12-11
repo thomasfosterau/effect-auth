@@ -122,12 +122,14 @@ const captureLogs = <A, E>(effect: Effect.Effect<A, E>) => {
 /** A failure's `_tag`; a failure without one fails the test. */
 const decodeTagged = Schema.decodeUnknownSync(Schema.Struct({ _tag: Schema.String }));
 
-const tagOf = (exit: Exit.Exit<unknown, unknown>): string | undefined =>
+/** The tag of the exit's typed failure, `"success"` or `"defect"` without one. */
+const tagOf = (exit: Exit.Exit<unknown, unknown>): string =>
   Exit.isFailure(exit)
-    ? Option.getOrUndefined(
-        Option.map(Exit.findErrorOption(exit), (error) => decodeTagged(error)._tag),
-      )
-    : undefined;
+    ? Option.match(Exit.findErrorOption(exit), {
+        onNone: () => "defect",
+        onSome: (error) => decodeTagged(error)._tag,
+      })
+    : "success";
 
 /** The principal the current execution holds. */
 const currentPrincipal = Effect.service(Authorizer.CurrentPrincipal);

@@ -1,3 +1,4 @@
+import * as Option from "effect/Option";
 import { assert, describe, expect, it } from "vite-plus/test";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -88,14 +89,14 @@ describe("OutboundHttp.send", () => {
   });
 
   it("asks fetch not to follow redirects", async () => {
-    let redirect: RequestRedirect | undefined;
+    let redirect = Option.none<RequestRedirect>();
     await sendVia((_input, init) => {
-      redirect = init?.redirect;
+      redirect = Option.fromUndefinedOr(init?.redirect);
       return Promise.resolve(
         new Response(null, { status: 302, headers: { location: "https://b.test/" } }),
       );
     }, "https://a.test/");
-    expect(redirect).toBe("manual");
+    expect(redirect).toEqual(Option.some("manual"));
   });
 
   it("never sends a request whose URL the policy refuses", async () => {
@@ -107,7 +108,7 @@ describe("OutboundHttp.send", () => {
       },
       "https://a.test/",
       OutboundHttp.defaultLimits,
-      () => "refused",
+      () => Option.some("refused"),
     );
     expect(failureReason(result)).toBe("refused-url");
     expect(sent).toBe(false);

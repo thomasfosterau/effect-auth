@@ -349,7 +349,7 @@ describe("JwtService", () => {
           sub: "u",
           exp: now + 60,
         };
-        const forge = (typ: string | undefined) =>
+        const forge = (typ?: string) =>
           Effect.map(
             JoseJwt.sign(Schema.Json, claims, signingKey, {
               kid: pair.id,
@@ -935,7 +935,7 @@ describe("RemoteJwksVerifier", () => {
     );
 
   const verifyWithTokenType = (
-    tokenType: string | null | undefined,
+    tokenType: Option.Option<string | false>,
     issuer: string,
     token: string,
   ) =>
@@ -945,7 +945,10 @@ describe("RemoteJwksVerifier", () => {
           const verifier = yield* Jwt.remoteJwksVerifier({
             jwksUri: rsaJwksUrl,
             issuer,
-            ...(tokenType !== undefined && { tokenType }),
+            ...Option.match(tokenType, {
+              onNone: () => ({}),
+              onSome: (value) => ({ tokenType: value }),
+            }),
           });
           return yield* verifier.verify(token);
         }),
@@ -1068,10 +1071,10 @@ describe("RemoteJwksVerifier", () => {
   });
 
   it("asks fetch not to follow a redirect from the JWKS URL", async () => {
-    const redirectModes: Array<string | undefined> = [];
+    const redirectModes: Array<Option.Option<string>> = [];
     const recordingClient = HttpClient.make((request, _url, _signal, fiber) => {
       const init = Context.getOption(fiber.context, FetchHttpClient.RequestInit);
-      redirectModes.push(Option.isSome(init) ? init.value.redirect : undefined);
+      redirectModes.push(Option.flatMap(init, (value) => Option.fromUndefinedOr(value.redirect)));
       return issuerClient.execute(request);
     });
 
@@ -1089,7 +1092,7 @@ describe("RemoteJwksVerifier", () => {
       ),
     );
 
-    expect(redirectModes).toEqual(["manual"]);
+    expect(redirectModes).toEqual([Option.some("manual")]);
   });
 
   it("should reject a token with a future nbf via the remote verifier", async () => {
@@ -1171,18 +1174,22 @@ describe("RemoteJwksVerifier", () => {
     expect(result.failure.message).toContain("Token type");
   });
 
-  it("checks no typ with tokenType null, and still checks the issuer", async () => {
+  it("checks no typ with tokenType false, and still checks the issuer", async () => {
     const untyped = { alg: "RS256", kid: "rsa-1" };
     const token = rsaSigned(rsaClaims(), untyped);
-    const refused = await verifyWithTokenType(undefined, baseConfig.issuer, token);
+    const refused = await verifyWithTokenType(Option.none(), baseConfig.issuer, token);
     assert(Result.isFailure(refused));
     expect(refused.failure.message).toContain("Token type");
 
-    const accepted = await verifyWithTokenType(null, baseConfig.issuer, token);
+    const accepted = await verifyWithTokenType(Option.some(false), baseConfig.issuer, token);
     assert(Result.isSuccess(accepted));
     expect(accepted.success["sub"]).toBe("rsa-user");
 
-    const wrongIssuer = await verifyWithTokenType(null, "https://wrong-issuer.example.com", token);
+    const wrongIssuer = await verifyWithTokenType(
+      Option.some(false),
+      "https://wrong-issuer.example.com",
+      token,
+    );
     assert(Result.isFailure(wrongIssuer));
   });
 

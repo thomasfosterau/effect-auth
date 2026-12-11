@@ -210,7 +210,7 @@ const makeFixture = (
     /** Shared config for the magic-link, email OTP and phone OTP services. */
     readonly passwordless?: {
       readonly disableSignUp: boolean;
-      readonly resendCooldown?: number | undefined;
+      readonly resendCooldown?: number;
     };
     /** The email and phone OTP services' `requesterBinding`. Default off. */
     readonly otpRequesterBinding?: boolean;
@@ -229,16 +229,14 @@ const makeFixture = (
      * Replace the `EmailPasswordStore`, given the fixture's own and a way to
      * create users and email identifiers in the fixture's shared state.
      */
-    readonly emailPasswordStore?:
-      | ((
-          base: typeof EmailPasswordStore.Service,
-          state: {
-            readonly createUser: (input: { readonly name?: string }) => Types.User;
-            readonly claimEmail: (userId: string, email: string) => void;
-            readonly nextUserId: () => string;
-          },
-        ) => typeof EmailPasswordStore.Service)
-      | undefined;
+    readonly emailPasswordStore?: (
+      base: typeof EmailPasswordStore.Service,
+      state: {
+        readonly createUser: (input: { readonly name?: string }) => Types.User;
+        readonly claimEmail: (userId: string, email: string) => void;
+        readonly nextUserId: () => string;
+      },
+    ) => typeof EmailPasswordStore.Service;
   } = {},
 ): Fixture => {
   const passwordless =
@@ -391,13 +389,16 @@ const makeFixture = (
       }),
     getLatestByUserId: (userId) =>
       Effect.sync(() => {
-        let latest: EmailVerification | null = null;
+        let latest = Option.none<EmailVerification>();
         MutableHashMap.forEach(verifications, (v) => {
-          if (v.userId === userId && (latest === null || v.createdAt > latest.createdAt)) {
-            latest = v;
+          if (
+            v.userId === userId &&
+            !Option.exists(latest, (held) => held.createdAt >= v.createdAt)
+          ) {
+            latest = Option.some(v);
           }
         });
-        return Option.fromNullishOr(latest);
+        return latest;
       }),
   };
 
@@ -828,7 +829,7 @@ const memoryRateLimitStoreLayer = (): Layer.Layer<RateLimitStore> => {
 type Handler = (request: Request) => Promise<Response>;
 
 /** How {@link handlerFor} presents a request: as a same-origin page sends it, unless `false`. */
-const presentedAs = (sameOriginBrowser: boolean | undefined) =>
+const presentedAs = (sameOriginBrowser?: boolean) =>
   sameOriginBrowser === false ? (handler: Handler) => handler : asSameOriginBrowser<[]>;
 
 const handlerFor = (
@@ -1023,14 +1024,14 @@ class TestFailure extends Schema.TaggedError<TestFailure, { readonly brand: uniq
 
 const jsonRequest = (
   path: string,
-  body: Schema.Json | undefined,
+  body: Schema.Json,
   headers: Record<string, string> = {},
   method: string = "POST",
 ) =>
   new Request(`http://test${path}`, {
     method,
     headers: { "content-type": "application/json", ...headers },
-    ...(body !== undefined && { body: toJson(body) }),
+    body: toJson(body),
   });
 
 const getRequest = (path: string, headers: Record<string, string> = {}) =>
@@ -1039,8 +1040,9 @@ const getRequest = (path: string, headers: Record<string, string> = {}) =>
 const deleteRequest = (path: string, headers: Record<string, string> = {}) =>
   new Request(`http://test${path}`, { method: "DELETE", headers });
 
-const sessionIdFromSetCookie = (setCookie: string | null): string => {
-  const match = /conduit_session=([^;]+)/.exec(setCookie ?? "");
+const sessionIdFromSetCookie = (response: Response): string => {
+  const setCookie = response.headers.get("set-cookie") ?? "";
+  const match = /conduit_session=([^;]+)/.exec(setCookie);
   if (match === null) return assert.fail(`no session cookie in: ${setCookie}`);
   return match[1];
 };
@@ -1274,14 +1276,14 @@ const authBody = async <S extends Schema.ConstraintDecoder<unknown>>(
 const signUp = async (handler: Handler, email: string, password: string = PW): Promise<string> => {
   const res = await handler(authRequest("sign-up", { email, password }));
   expect(res.status).toBe(201);
-  return sessionIdFromSetCookie(res.headers.get("set-cookie"));
+  return sessionIdFromSetCookie(res);
 };
 
 /** Sign an existing user in and return their session id. */
 const signIn = async (handler: Handler, email: string, password: string = PW): Promise<string> => {
   const res = await handler(authRequest("password", { email, password }));
   expect(res.status).toBe(201);
-  return sessionIdFromSetCookie(res.headers.get("set-cookie"));
+  return sessionIdFromSetCookie(res);
 };
 
 // As long as VICTIM, so bodies match in length.
@@ -1379,7 +1381,7 @@ describe("anti-enumeration sign-up over HTTP", () => {
       const fixture = makeFixture({
         emailPassword: { antiEnumeration: true },
         lifecycle,
-        emailPasswordStore: store,
+        ...(store !== undefined && { emailPasswordStore: store }),
       });
       const handler = handlerFor(fixture);
 
@@ -1827,7 +1829,7 @@ describe("identifier endpoints", () => {
     const up = await handler(authRequest("sign-up", { email: "a@b.com", password: PW }));
     expect(up.status).toBe(201);
     const userId = (await authBody(up, UserIdBody)).user.id;
-    const sid = sessionIdFromSetCookie(up.headers.get("set-cookie"));
+    const sid = sessionIdFromSetCookie(up);
     fixture.registerUsername(userId, "cooluser");
     const otherSid = await signUp(handler, "other@b.com");
 
@@ -1878,7 +1880,7 @@ describe("identifier endpoints", () => {
     );
     const up = await handler(authRequest("sign-up", { email: "a@b.com", password: PW }));
     const userId = (await authBody(up, UserIdBody)).user.id;
-    const sid = sessionIdFromSetCookie(up.headers.get("set-cookie"));
+    const sid = sessionIdFromSetCookie(up);
     fixture.registerUsername(userId, "cooluser");
     const list = await collectionBody(
       await handler(getRequest("/identifiers", asCookie(sid))),
@@ -1898,7 +1900,7 @@ describe("identifier endpoints", () => {
     const handler = handlerFor(fixture);
     const up = await handler(authRequest("sign-up", { email: "a@b.com", password: PW }));
     const userId = (await authBody(up, UserIdBody)).user.id;
-    const sid = sessionIdFromSetCookie(up.headers.get("set-cookie"));
+    const sid = sessionIdFromSetCookie(up);
     fixture.registerUsername(userId, "cooluser");
     const ids = (
       await collectionBody(await handler(getRequest("/identifiers", asCookie(sid))), IdListBody)
@@ -2393,7 +2395,7 @@ describe("CSRF protection (trusted origins)", () => {
     const up = await handler(
       authRequest("sign-up", { email: "a@b.com", password: PW }, { origin: "http://test" }),
     );
-    const sid = sessionIdFromSetCookie(up.headers.get("set-cookie"));
+    const sid = sessionIdFromSetCookie(up);
     const change = (headers: Record<string, string>) =>
       handler(authRequest("change-password", { currentPassword: PW, newPassword: PW2 }, headers));
 
@@ -2475,7 +2477,7 @@ describe("CSRF protection (trusted origins)", () => {
     const up = await handler(
       authRequest("sign-up", { email: "a@b.com", password: PW }, { origin: "http://test" }),
     );
-    const sid = sessionIdFromSetCookie(up.headers.get("set-cookie"));
+    const sid = sessionIdFromSetCookie(up);
     expect(logs.some((log) => log.message.includes("CSRF"))).toBe(false);
 
     const change = await handler(
@@ -2693,7 +2695,7 @@ describe("magic link", () => {
     expect(body.user.emailVerified).toBe(true);
     expect(body.needsEmailVerification).toBe(false);
 
-    const sid = sessionIdFromSetCookie(verify.headers.get("set-cookie"));
+    const sid = sessionIdFromSetCookie(verify);
     expect((await handler(getRequest(CURRENT_SESSION, asCookie(sid)))).status).toBe(200);
 
     // Tokens are single use.
@@ -2824,7 +2826,7 @@ describe("email OTP", () => {
     expect(body.user.email).toBe("otp@example.com");
     expect(body.user.emailVerified).toBe(true);
 
-    const sid = sessionIdFromSetCookie(res.headers.get("set-cookie"));
+    const sid = sessionIdFromSetCookie(res);
     expect((await handler(getRequest(CURRENT_SESSION, asCookie(sid)))).status).toBe(200);
   });
 
@@ -2963,7 +2965,7 @@ describe("multi-factor", () => {
     expect(verified.status).toBe(201);
     const verifiedBody = await authBody(verified, UserEmailBody);
     expect(verifiedBody.user.email).toBe("2fa@example.com");
-    const newSid = sessionIdFromSetCookie(verified.headers.get("set-cookie"));
+    const newSid = sessionIdFromSetCookie(verified);
     expect((await handler(getRequest(CURRENT_SESSION, asCookie(newSid)))).status).toBe(200);
 
     // The pending token was consumed (one-time use).
@@ -3532,7 +3534,7 @@ describe("HTTP phone OTP", () => {
       authRequest("phone-otp", { phoneNumber: "+15551234567", otp }),
     );
     expect(signInResponse.status).toBe(201);
-    const sid = sessionIdFromSetCookie(signInResponse.headers.get("set-cookie"));
+    const sid = sessionIdFromSetCookie(signInResponse);
 
     const sess = await handler(getRequest(CURRENT_SESSION, asCookie(sid)));
     expect(sess.status).toBe(200);
@@ -3872,7 +3874,7 @@ describe("HTTP anonymous sign-in", () => {
     const handler = handlerFor(makeFixture(), { features: true });
     const res = await handler(authRequest("anonymous"));
     expect(res.status).toBe(201);
-    const sid = sessionIdFromSetCookie(res.headers.get("set-cookie"));
+    const sid = sessionIdFromSetCookie(res);
 
     const sess = await handler(getRequest(CURRENT_SESSION, asCookie(sid)));
     expect(sess.status).toBe(200);
@@ -4021,10 +4023,10 @@ describe("HTTP account management (change email / delete user)", () => {
   });
 });
 
-const dataCookieFromSetCookie = (setCookie: string | null): string | null => {
-  const match = /conduit_session_data=([^;]+)/.exec(setCookie ?? "");
-  return match?.[1] ?? null;
-};
+const dataCookieFromSetCookie = (response: Response): Option.Option<string> =>
+  Option.fromUndefinedOr(
+    /conduit_session_data=([^;]+)/.exec(response.headers.get("set-cookie") ?? "")?.[1],
+  );
 
 const bothCookies = (sid: string, data: string) => ({
   cookie: `conduit_session=${sid}; conduit_session_data=${data}`,
@@ -4045,8 +4047,9 @@ describe("HTTP session cookie cache", () => {
     expect(first.status).toBe(200);
     const firstBody = await sessionBody(first, UserIdEmailBody);
     expect(firstBody.user.email).toBe("cache@example.com");
-    const data = dataCookieFromSetCookie(first.headers.get("set-cookie"));
-    assert(data !== null, "the store-served response issues the data cookie");
+    const dataCookie = dataCookieFromSetCookie(first);
+    assert(Option.isSome(dataCookie), "the store-served response issues the data cookie");
+    const data = dataCookie.value;
     const afterFirst = fixture.sessionStoreReads();
     expect(afterFirst).toBeGreaterThan(before);
 
@@ -4066,8 +4069,9 @@ describe("HTTP session cookie cache", () => {
     const handler = handlerFor(fixture, { cache: { secret: SECRET } });
     const sid = await signUp(handler, "tamper@example.com");
     const first = await handler(getRequest(CURRENT_SESSION, asCookie(sid)));
-    const data = dataCookieFromSetCookie(first.headers.get("set-cookie"));
-    assert(data !== null, "the first /session issues the data cookie");
+    const dataCookie = dataCookieFromSetCookie(first);
+    assert(Option.isSome(dataCookie), "the first /session issues the data cookie");
+    const data = dataCookie.value;
 
     const before = fixture.sessionStoreReads();
     const tampered = data.slice(0, -1) + (data.endsWith("A") ? "B" : "A");
@@ -4082,8 +4086,9 @@ describe("HTTP session cookie cache", () => {
     const handler = handlerFor(fixture, { cache: { secret: SECRET, maxAge: 0 } });
     const sid = await signUp(handler, "expire@example.com");
     const first = await handler(getRequest(CURRENT_SESSION, asCookie(sid)));
-    const data = dataCookieFromSetCookie(first.headers.get("set-cookie"));
-    assert(data !== null, "the first /session issues the data cookie");
+    const dataCookie = dataCookieFromSetCookie(first);
+    assert(Option.isSome(dataCookie), "the first /session issues the data cookie");
+    const data = dataCookie.value;
 
     const before = fixture.sessionStoreReads();
     const res = await handler(getRequest(CURRENT_SESSION, bothCookies(sid, data)));
@@ -4111,7 +4116,7 @@ describe("HTTP session cookie cache", () => {
       }),
     );
     expect(body.user.attributes["role"]).toBe("admin");
-    expect(dataCookieFromSetCookie(first.headers.get("set-cookie"))).toBeNull();
+    expect(dataCookieFromSetCookie(first)).toEqual(Option.none());
 
     const before = fixture.sessionStoreReads();
     await handler(getRequest(CURRENT_SESSION, asCookie(sid)));
@@ -4123,8 +4128,9 @@ describe("HTTP session cookie cache", () => {
     const v1 = handlerFor(fixture, { cache: { secret: SECRET, version: "v1" } });
     const sid = await signUp(v1, "epoch@example.com");
     const first = await v1(getRequest(CURRENT_SESSION, asCookie(sid)));
-    const data = dataCookieFromSetCookie(first.headers.get("set-cookie"));
-    assert(data !== null, "the first /session issues the data cookie");
+    const dataCookie = dataCookieFromSetCookie(first);
+    assert(Option.isSome(dataCookie), "the first /session issues the data cookie");
+    const data = dataCookie.value;
 
     const v2 = handlerFor(fixture, { cache: { secret: SECRET, version: "v2" } });
     const before = fixture.sessionStoreReads();
@@ -4147,17 +4153,15 @@ describe("HTTP session cookie cache", () => {
   });
 });
 
-const setCookieValue = (res: Response, name: string): string | null =>
-  Option.getOrNull(
-    Arr.findFirst(res.headers.getSetCookie(), (c) =>
-      Option.fromNullishOr(new RegExp(`^${name}=([^;]*)`).exec(c)?.[1]),
-    ),
+const setCookieValue = (res: Response, name: string): Option.Option<string> =>
+  Arr.findFirst(res.headers.getSetCookie(), (c) =>
+    Option.fromNullishOr(new RegExp(`^${name}=([^;]*)`).exec(c)?.[1]),
   );
 
 const requireSetCookie = (res: Response, name: string): string => {
   const value = setCookieValue(res, name);
-  assert(value !== null, `the response sets ${name}`);
-  return value;
+  assert(Option.isSome(value), `the response sets ${name}`);
+  return value.value;
 };
 
 /** The `Cache-Control` a response carries, `null` without one. */
@@ -4193,10 +4197,7 @@ describe("every response carrying Set-Cookie is no-store", () => {
     const sid = await signUp(handler, "ns@test.com");
     const res = await handler(getRequest(CURRENT_SESSION, asCookie(sid)));
     expect(res.status).toBe(200);
-    assert(
-      dataCookieFromSetCookie(res.headers.get("set-cookie")) !== null,
-      "issues the data cookie",
-    );
+    assert(Option.isSome(dataCookieFromSetCookie(res)), "issues the data cookie");
     expect(cacheControl(res)).toBe("no-store");
   });
 
@@ -4336,7 +4337,7 @@ describe("HTTP multi-session", () => {
       ),
     );
     expect(setActive.status).toBe(204);
-    expect(setCookieValue(setActive, "conduit_session")).toBe(sidA);
+    expect(setCookieValue(setActive, "conduit_session")).toEqual(Option.some(sidA));
 
     // A session the device does not hold cannot be switched to or revoked.
     const foreign = await handler(
@@ -4359,7 +4360,7 @@ describe("HTTP multi-session", () => {
     expect(revoke.status).toBe(204);
     const newMulti = requireSetCookie(revoke, "conduit_session_multi");
     expect(newMulti.split(".").filter(Boolean)).toEqual([sidA]);
-    expect(setCookieValue(revoke, "conduit_session")).toBe("");
+    expect(setCookieValue(revoke, "conduit_session")).toEqual(Option.some(""));
     // B's session is now invalid, A still works.
     expect(
       (await handler(getRequest(CURRENT_SESSION, { cookie: `conduit_session=${sidB}` }))).status,
@@ -4668,7 +4669,7 @@ const forwardedAttempt = (handler: Handler, xForwardedFor: string) =>
  * is caught.
  */
 const issuedResponse = async (res: Response) => {
-  const token = sessionIdFromSetCookie(res.headers.get("set-cookie"));
+  const token = sessionIdFromSetCookie(res);
   const text = await res.text();
   const id = Schema.decodeUnknownSync(
     Schema.Struct({ data: Schema.Struct({ id: Schema.String }) }),
@@ -4800,8 +4801,9 @@ describe("the session token never reaches a response body", () => {
     const miss = await handler(getRequest(CURRENT_SESSION, asCookie(token)));
     expect(miss.status).toBe(200);
     expect(await miss.text()).not.toContain(token);
-    const data = dataCookieFromSetCookie(miss.headers.get("set-cookie"));
-    assert(data !== null, "a store read issues the cache cookie");
+    const dataCookie = dataCookieFromSetCookie(miss);
+    assert(Option.isSome(dataCookie), "a store read issues the cache cookie");
+    const data = dataCookie.value;
     // The signed (unencrypted) payload is base64url JSON: no token in it.
     const [, payload = ""] = data.split(".");
     const decoded = Base64Url.decodeString(payload);
@@ -4849,7 +4851,7 @@ describe("the session token never reaches a response body", () => {
   it("multi-session: the device list names each account by its digest", async () => {
     const handler = handlerFor(makeFixture(), { multiSession: {} });
     const first = await handler(authRequest("sign-up", { email: "one@test.com", password: PW }));
-    const firstToken = sessionIdFromSetCookie(first.headers.get("set-cookie"));
+    const firstToken = sessionIdFromSetCookie(first);
     const list = /conduit_session_multi=([^;]+)/.exec(first.headers.get("set-cookie") ?? "")?.[1];
     assert(list !== undefined, "sign-up writes the device list");
     const res = await handler(
@@ -6257,7 +6259,7 @@ describe("make builds services synchronously, up to their exit", () => {
     const BOUND = 10_000;
     let thrown = false;
     let spins = 0;
-    let detached: Fiber.Fiber<never> | undefined;
+    let detached = Option.none<Fiber.Fiber<never>>();
     const spinner = Layer.effectDiscard(
       Effect.forkDetach(
         Effect.forever(
@@ -6270,7 +6272,7 @@ describe("make builds services synchronously, up to their exit", () => {
             }),
           ),
         ),
-      ).pipe(Effect.tap((fiber) => Effect.sync(() => void (detached = fiber)))),
+      ).pipe(Effect.tap((fiber) => Effect.sync(() => void (detached = Option.some(fiber))))),
     );
     const failure = new BootError({ reason: "after the fork" });
     const services = Layer.effectDiscard(Effect.fail(failure)).pipe(
@@ -6286,8 +6288,8 @@ describe("make builds services synchronously, up to their exit", () => {
     const atThrow = spins;
     await macrotasks(3);
     expect(spins).toBeGreaterThan(atThrow);
-    assert(detached !== undefined, "the services build forked the spinner");
-    await Effect.runPromise(Fiber.interrupt(detached));
+    assert(Option.isSome(detached), "the services build forked the spinner");
+    await Effect.runPromise(Fiber.interrupt(detached.value));
   });
 });
 

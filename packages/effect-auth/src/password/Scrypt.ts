@@ -8,6 +8,7 @@
  */
 
 import * as crypto from "node:crypto";
+import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
@@ -88,25 +89,25 @@ export const scryptHasher = (options?: {
   );
 
   /**
-   * Why a parameter set is refused, or `undefined` when it is within the caps.
+   * Why a parameter set is refused, or `None` when it is within the caps.
    * It runs before any allocation, so a crafted hash never makes Node allocate
    * past the caps.
    */
-  const refusedParams = (N: number, r: number, p: number): string | undefined => {
+  const refusedParams = (N: number, r: number, p: number): Option.Option<string> => {
     if (!Number.isSafeInteger(N) || N < 2 || 2 ** Math.round(Math.log2(N)) !== N) {
-      return "N must be a power of two, at least 2";
+      return Option.some("N must be a power of two, at least 2");
     }
-    if (N > MAX_N) return `N exceeds ${MAX_N}`;
+    if (N > MAX_N) return Option.some(`N exceeds ${MAX_N}`);
     if (!Number.isSafeInteger(r) || r < 1 || r > MAX_R) {
-      return `r must be an integer from 1 to ${MAX_R}`;
+      return Option.some(`r must be an integer from 1 to ${MAX_R}`);
     }
     if (!Number.isSafeInteger(p) || p < 1 || p > MAX_P) {
-      return `p must be an integer from 1 to ${MAX_P}`;
+      return Option.some(`p must be an integer from 1 to ${MAX_P}`);
     }
     if (scryptMemory(N, r, p) > MAX_MEMORY) {
-      return `scrypt would need more than ${MAX_MEMORY} bytes`;
+      return Option.some(`scrypt would need more than ${MAX_MEMORY} bytes`);
     }
-    return undefined;
+    return Option.none();
   };
 
   const scrypt = (
@@ -156,14 +157,14 @@ export const scryptHasher = (options?: {
 
     needsRehash: (hash: string): boolean => {
       const fields = hashFields6(hash);
-      if (fields === undefined) return true;
-      const [algorithm, costStr, blockSizeStr, parallelizationStr] = fields;
+      if (Option.isNone(fields)) return true;
+      const [algorithm, costStr, blockSizeStr, parallelizationStr] = fields.value;
       if (algorithm !== ALGORITHM) return true;
       const N = parseStoredParam(costStr);
       const r = parseStoredParam(blockSizeStr);
       const p = parseStoredParam(parallelizationStr);
       // verify refuses this hash, so it has to be replaced.
-      if (refusedParams(N, r, p) !== undefined) return true;
+      if (Option.isSome(refusedParams(N, r, p))) return true;
       // Each parameter raises the cost, so only a weaker stored set is upgraded.
       return N < COST || r < BLOCK_SIZE || p < PARALLELIZATION;
     },
@@ -173,9 +174,9 @@ export const scryptHasher = (options?: {
         // Never write a hash this hasher's own verify would refuse: Node accepts
         // some configurations (blockSize 0) that the stored-hash checks reject.
         const misconfigured = refusedParams(COST, BLOCK_SIZE, PARALLELIZATION);
-        if (misconfigured !== undefined) {
+        if (Option.isSome(misconfigured)) {
           return yield* new Errors.HashingError({
-            message: `Invalid scrypt configuration: ${misconfigured}`,
+            message: `Invalid scrypt configuration: ${misconfigured.value}`,
           });
         }
 

@@ -9,6 +9,8 @@
 import * as Match from "effect/Match";
 import * as Order from "effect/Order";
 import * as Struct from "effect/Struct";
+import * as Option from "effect/Option";
+import * as R from "effect/Record";
 import * as Arr from "effect/Array";
 import * as P from "effect/Predicate";
 import * as Condition from "./Condition.ts";
@@ -463,8 +465,8 @@ const member = (fact: SetFact): Predicate => ({
   set: fact.set,
 });
 
-/** The scalar a value of `kind` binds as, or `null` when `value` is no value of `kind`. */
-const scalarOf = (kind: ElementKind, value: Entity.AttributeValue): Scalar | null => {
+/** The scalar a value of `kind` binds as, or `None` when `value` is no value of `kind`. */
+const scalarOf = (kind: ElementKind, value: Entity.AttributeValue): Option.Option<Scalar> => {
   if (!P.isString(kind)) {
     // An empty id or type names no entity, so it equals no row,
     // as in the kernel.
@@ -472,17 +474,17 @@ const scalarOf = (kind: ElementKind, value: Entity.AttributeValue): Scalar | nul
       Entity.isEntityValue(value) &&
       value.__entity.type === kind.entity &&
       Entity.namesEntity(value.__entity)
-      ? text(value.__entity.id)
-      : null;
+      ? Option.some(text(value.__entity.id))
+      : Option.none();
   }
   return Match.value(kind).pipe(
-    Match.when("Text", () => (P.isString(value) ? text(value) : null)),
-    Match.when("Boolean", () => (P.isBoolean(value) ? boolean(value) : null)),
+    Match.when("Text", () => (P.isString(value) ? Option.some(text(value)) : Option.none())),
+    Match.when("Boolean", () => (P.isBoolean(value) ? Option.some(boolean(value)) : Option.none())),
     Match.when("Integer", () =>
-      P.isNumber(value) && Number.isInteger(value) ? integer(value) : null,
+      P.isNumber(value) && Number.isInteger(value) ? Option.some(integer(value)) : Option.none(),
     ),
-    Match.when("Double", () => (P.isNumber(value) ? double(value) : null)),
-    Match.when("Instant", () => (P.isNumber(value) ? instant(value) : null)),
+    Match.when("Double", () => (P.isNumber(value) ? Option.some(double(value)) : Option.none())),
+    Match.when("Instant", () => (P.isNumber(value) ? Option.some(instant(value)) : Option.none())),
     Match.exhaustive,
   );
 };
@@ -499,18 +501,20 @@ const isArrayKind = (kind: AttributeKind): kind is { readonly array: ElementKind
 
 /** The atom "`name` is present and equals `value`", or `false` when no value of `kind` can. */
 const equalsAtom = (name: string, kind: ElementKind, value: Entity.AttributeValue): Expr => {
-  const scalar = scalarOf(kind, value);
-  return scalar === null ? false : { _tag: "Eq", attribute: name, value: scalar };
+  return Option.match(scalarOf(kind, value), {
+    onNone: (): Expr => false,
+    onSome: (scalar): Expr => ({ _tag: "Eq", attribute: name, value: scalar }),
+  });
 };
 
-const numericScalar = (kind: AttributeKind, value: number): Scalar | null =>
+const numericScalar = (kind: AttributeKind, value: number): Option.Option<Scalar> =>
   kind === "Integer"
-    ? integer(value)
+    ? Option.some(integer(value))
     : kind === "Double"
-      ? double(value)
+      ? Option.some(double(value))
       : kind === "Instant"
-        ? instant(value)
-        : null;
+        ? Option.some(instant(value))
+        : Option.none();
 
 interface Env {
   readonly binding: Binding;
@@ -528,9 +532,11 @@ const resourceOperand = (binding: Binding, path: ReadonlyArray<string>): Operand
 };
 
 /** The set fact a context read names, if any. */
-const setFactOf = (binding: Binding, attr: Condition.Attr): SetFact | undefined => {
+const setFactOf = (binding: Binding, attr: Condition.Attr): Option.Option<SetFact> => {
   const head = attr.path[0];
-  return attr.of === "context" && head !== undefined ? binding.setFacts?.[head] : undefined;
+  return attr.of === "context" && head !== undefined && binding.setFacts !== undefined
+    ? R.get(binding.setFacts, head)
+    : Option.none();
 };
 
 /** A read the request decides on its own: its value, or absent. */
@@ -542,9 +548,9 @@ const requestOperand = (env: Env, attr: Condition.Attr): Operand => {
 const attrOperand = (env: Env, attr: Condition.Attr): Operand => {
   if (attr.of === "resource") return resourceOperand(env.binding, attr.path);
   const fact = setFactOf(env.binding, attr);
-  if (fact === undefined) return requestOperand(env, attr);
+  if (Option.isNone(fact)) return requestOperand(env, attr);
   // A set fact is a boolean: it has no fields to read.
-  return attr.path.length === 1 ? { _tag: "Fact", fact } : { _tag: "Absent" };
+  return attr.path.length === 1 ? { _tag: "Fact", fact: fact.value } : { _tag: "Absent" };
 };
 
 const resolveOperand = (env: Env, operand: Condition.Operand): Operand =>
@@ -584,9 +590,9 @@ const equalsRow = (row: Operand, value: Entity.AttributeValue): Partial => {
 const compareRow = (row: Operand, op: Compare["op"], value: Entity.AttributeValue): Partial => {
   // A set fact is a boolean, never a number: the comparison errors.
   if (!P.isTagged(row, "Attribute")) return errored;
-  const scalar = P.isNumber(value) ? numericScalar(row.kind, value) : null;
-  if (scalar === null) return errored;
-  const atom: Predicate = { _tag: "Compare", op, attribute: row.name, value: scalar };
+  const scalar = P.isNumber(value) ? numericScalar(row.kind, value) : Option.none();
+  if (Option.isNone(scalar)) return errored;
+  const atom: Predicate = { _tag: "Compare", op, attribute: row.name, value: scalar.value };
   return decided({
     t: atom,
     f: conjunction([present(row.name), negation(atom)]),
@@ -595,11 +601,13 @@ const compareRow = (row: Operand, op: Compare["op"], value: Entity.AttributeValu
 };
 
 /** The first operand that makes a comparison unsupported or an error on every row, if any. */
-const failing = (left: Operand, right: Operand): Partial | null => {
-  if (P.isTagged(left, "Unsupported")) return left;
-  if (P.isTagged(right, "Unsupported")) return right;
+const failing = (left: Operand, right: Operand): Option.Option<Partial> => {
+  if (P.isTagged(left, "Unsupported")) return Option.some(left);
+  if (P.isTagged(right, "Unsupported")) return Option.some(right);
   // Either side failing to evaluate makes the whole comparison an error, on every row.
-  return P.isTagged(left, "Absent") || P.isTagged(right, "Absent") ? errored : null;
+  return P.isTagged(left, "Absent") || P.isTagged(right, "Absent")
+    ? Option.some(errored)
+    : Option.none();
 };
 
 const binary = (
@@ -608,7 +616,7 @@ const binary = (
   onRow: (row: Operand, value: Entity.AttributeValue, rowOnLeft: boolean) => Partial,
 ): Partial => {
   const failed = failing(left, right);
-  if (failed !== null) return failed;
+  if (Option.isSome(failed)) return failed.value;
   if (P.isTagged(left, "Known")) return onRow(right, left.value, false);
   if (P.isTagged(right, "Known")) return onRow(left, right.value, true);
   return unsupported("a comparison between two row values");
@@ -629,7 +637,7 @@ const arrayOpRow = (row: Operand, op: ArrayOp["op"], known: Entity.AttributeValu
   if (!isValueArray(known)) return errored;
   const element = row.kind.array;
   const scalars = Arr.map(known, (value) => scalarOf(element, value));
-  const bound = Arr.filter(scalars, (scalar): scalar is Scalar => scalar !== null);
+  const bound = Arr.getSomes(scalars);
   // A value no element of the row can equal: `containsAll` cannot hold, and
   // `containsAny` and `within` simply never match it.
   if (op === "containsAll" && bound.length < scalars.length) return presentAtom(row.name, false);
@@ -640,7 +648,7 @@ const arrayOpRow = (row: Operand, op: ArrayOp["op"], known: Entity.AttributeValu
 /** `contains(collection, value)` with one side bound to a row. */
 const containsRow = (collection: Operand, value: Operand): Partial => {
   const failed = failing(collection, value);
-  if (failed !== null) return failed;
+  if (Option.isSome(failed)) return failed.value;
   if (P.isTagged(value, "Known")) return arrayOpRow(collection, "containsAll", [value.value]);
   if (!P.isTagged(collection, "Known")) return unsupported("a containment between two row values");
   // A known array and a row scalar: the row equals one of its elements.
@@ -662,7 +670,7 @@ const setOpRow = (
   values: Operand,
 ): Partial => {
   const failed = failing(collection, values);
-  if (failed !== null) return failed;
+  if (Option.isSome(failed)) return failed.value;
   if (P.isTagged(values, "Known")) return arrayOpRow(collection, op, values.value);
   if (P.isTagged(collection, "Known")) {
     // The row's values against a known collection: "all of the row's are in
@@ -794,20 +802,20 @@ const scopesApply = (env: Env, policy: Policy.DeclarativePolicy): boolean =>
     env.slice,
   ).outcomes.some((outcome) => outcome.result === "matched");
 
-/** Whether a policy's resource scope can apply to rows of the bound type: `null` when it is undecidable. */
-const resourceScopeApplies = (binding: Binding, scope: Policy.Scope): boolean | null =>
+/** Whether a policy's resource scope can apply to rows of the bound type: `None` when it is undecidable. */
+const resourceScopeApplies = (binding: Binding, scope: Policy.Scope): Option.Option<boolean> =>
   Match.valueTags(scope, {
-    any: () => true,
-    is: ({ entityType }) => entityType === binding.resourceType,
+    any: () => Option.some(true),
+    is: ({ entityType }) => Option.some(entityType === binding.resourceType),
     // One named resource, or a hierarchy: neither is a column of the row.
-    eq: ({ ref }) => (ref.type === binding.resourceType ? null : false),
-    in: () => null,
+    eq: ({ ref }) => (ref.type === binding.resourceType ? Option.none() : Option.some(false)),
+    in: () => Option.none(),
   });
 
 const policyOutcomes = (env: Env, policy: Policy.DeclarativePolicy): Partial => {
   const resourceScope = resourceScopeApplies(env.binding, policy.resource);
-  if (resourceScope === false || !scopesApply(env, policy)) return constant(false);
-  if (resourceScope === null) {
+  if (Option.contains(resourceScope, false) || !scopesApply(env, policy)) return constant(false);
+  if (Option.isNone(resourceScope)) {
     return unsupported(`policy ${policy.id}: a resource scope naming one resource or a hierarchy`);
   }
   if (policy.when === undefined) return constant(true);

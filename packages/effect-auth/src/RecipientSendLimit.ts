@@ -40,13 +40,13 @@ export type RecipientSendGate = (
 ) => Effect.Effect<void, RateLimitError | AuthError>;
 
 /**
- * Build a flow's gate from its `recipientSendLimit` option: `undefined` means
+ * Build a flow's gate from its `recipientSendLimit` option: omitted means
  * {@link defaultRecipientSendLimit}, `false` a gate that counts nothing. The
  * refusal carries the time left in the window as `retryAfter`, and a message
  * that names neither the address nor the key.
  */
 export const buildRecipientSendGate = (
-  limit: RecipientSendLimit | false | undefined,
+  limit?: RecipientSendLimit | false,
 ): Effect.Effect<RecipientSendGate, never, RateLimit.RateLimitStore | Digest.Digest> =>
   Effect.gen(function* () {
     if (limit === false) {

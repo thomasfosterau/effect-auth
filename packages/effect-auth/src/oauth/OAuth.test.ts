@@ -119,21 +119,22 @@ const runWithState = <A, E>(
   Effect.runPromise(eff.pipe(Effect.provide(Layer.mergeAll(StateStoreLive(), testCryptoLayer))));
 
 /** A single captured fetch call. */
-/** A request body as `fetch` received it, as text (`null` without one). */
-const requestBodyText = (body: BodyInit | null | undefined): string | null =>
+/** A request body as `fetch` received it, as text (empty without one). */
+const requestBodyText = (body: RequestInit["body"]): string =>
   P.isString(body)
     ? body
     : body instanceof Uint8Array
       ? new TextDecoder().decode(body)
       : body instanceof URLSearchParams
         ? body.toString()
-        : null;
+        : "";
 
 interface Captured {
   url: string;
   method: string;
   headers: Headers;
-  body: string | null;
+  /** The body as text, empty without one. */
+  body: string;
 }
 
 /**
@@ -141,7 +142,7 @@ interface Captured {
  * every request into the returned array.
  */
 const withFetch = async <A>(
-  handler: (url: string, init: RequestInit | undefined) => Response,
+  handler: (url: string, init?: RequestInit) => Response,
   thunk: (calls: Captured[]) => Promise<A>,
 ): Promise<A> => {
   const calls: Captured[] = [];
@@ -1259,15 +1260,13 @@ describe("OAuthService encryptTokens", () => {
       ).pipe(Effect.provide(Layer.mergeAll(accountStoreLive, unusedDepsLayer))),
     );
 
-    let capturedRefreshToken: string | null = null;
+    let capturedRefreshToken = Option.none<string>();
     const tokenResp: OAuthTokenResponse = { access_token: NEW_ACCESS, token_type: "bearer" };
 
     const newAccessToken = await withFetch(
       (_url, init) => {
         const body = requestBodyText(init?.body);
-        if (body !== null) {
-          capturedRefreshToken = new URLSearchParams(body).get("refresh_token");
-        }
+        capturedRefreshToken = Option.fromNullishOr(new URLSearchParams(body).get("refresh_token"));
         return json(tokenResp);
       },
       () =>
@@ -1277,7 +1276,7 @@ describe("OAuthService encryptTokens", () => {
     );
 
     // HTTP call must use the decrypted refresh token.
-    expect(capturedRefreshToken).toBe(PLAIN_REFRESH);
+    expect(capturedRefreshToken).toEqual(Option.some(PLAIN_REFRESH));
     // Returned access token must be plaintext.
     expect(newAccessToken).toBe(NEW_ACCESS);
     // The new token is sealed in the current format, which the legacy cipher cannot open.
@@ -1365,15 +1364,13 @@ describe("OAuthService encryptTokens", () => {
       ),
     );
 
-    let capturedRefreshToken: string | null = null;
+    let capturedRefreshToken = Option.none<string>();
     const tokenResp: OAuthTokenResponse = { access_token: NEW_ACCESS, token_type: "bearer" };
 
     await withFetch(
       (_url, init) => {
         const body = requestBodyText(init?.body);
-        if (body !== null) {
-          capturedRefreshToken = new URLSearchParams(body).get("refresh_token");
-        }
+        capturedRefreshToken = Option.fromNullishOr(new URLSearchParams(body).get("refresh_token"));
         return json(tokenResp);
       },
       () =>
@@ -1382,7 +1379,7 @@ describe("OAuthService encryptTokens", () => {
         ),
     );
 
-    expect(capturedRefreshToken).toBe(PLAIN_REFRESH);
+    expect(capturedRefreshToken).toEqual(Option.some(PLAIN_REFRESH));
   });
 });
 
@@ -3044,7 +3041,7 @@ describe("OAuthService first proof over the real services", () => {
 
 const profileFrom = (
   oauthProvider: OAuthProvider,
-  handler: (url: string, init: RequestInit | undefined) => Response,
+  handler: (url: string, init?: RequestInit) => Response,
 ) =>
   withFetch(handler, () =>
     runPromiseHttp(oauthProvider.getProfile({ access_token: "at", token_type: "bearer" })),

@@ -64,7 +64,6 @@ import * as Layer from "effect/Layer";
 import * as Match from "effect/Match";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
 import type * as Errors from "./Errors.ts";
 import { OrganizationStore, isActiveMember } from "./Organization.ts";
 import * as Entity from "./Entity.ts";
@@ -126,26 +125,26 @@ export const organizationEntityResolver = (
 ): typeof EntityResolver.Service => {
   const resolveOrganization = (
     organizationId: string,
-  ): Effect.Effect<Entity.Entity | null, Errors.AuthError> =>
-    Effect.map(store.getOrganizationById(organizationId), (found) =>
-      Option.getOrNull(
-        Option.map(found, (organization) =>
-          Entity.entity(organizationRef(organization.id), {
-            attributes: { name: organization.name, slug: organization.slug },
-          }),
-        ),
+  ): Effect.Effect<Option.Option<Entity.Entity>, Errors.AuthError> =>
+    Effect.map(
+      store.getOrganizationById(organizationId),
+      Option.map((organization) =>
+        Entity.entity(organizationRef(organization.id), {
+          attributes: { name: organization.name, slug: organization.slug },
+        }),
       ),
     );
 
-  const resolveTeam = (teamId: string): Effect.Effect<Entity.Entity | null, Errors.AuthError> =>
-    Effect.map(store.getTeam(teamId), (found) =>
-      Option.getOrNull(
-        Option.map(found, (team) =>
-          Entity.entity(teamRef(team.id), {
-            attributes: { name: team.name, organizationId: team.organizationId },
-            parents: [organizationRef(team.organizationId)],
-          }),
-        ),
+  const resolveTeam = (
+    teamId: string,
+  ): Effect.Effect<Option.Option<Entity.Entity>, Errors.AuthError> =>
+    Effect.map(
+      store.getTeam(teamId),
+      Option.map((team) =>
+        Entity.entity(teamRef(team.id), {
+          attributes: { name: team.name, organizationId: team.organizationId },
+          parents: [organizationRef(team.organizationId)],
+        }),
       ),
     );
 
@@ -180,14 +179,12 @@ export const organizationEntityResolver = (
 
   const resolveOne = (
     ref: Entity.EntityRef,
-  ): Effect.Effect<Entity.Entity | null, Errors.AuthError> =>
+  ): Effect.Effect<Option.Option<Entity.Entity>, Errors.AuthError> =>
     Match.value(ref.type).pipe(
-      Match.when(UserEntityType, (): Effect.Effect<Entity.Entity | null, Errors.AuthError> =>
-        resolveUser(ref.id),
-      ),
+      Match.when(UserEntityType, () => Effect.asSome(resolveUser(ref.id))),
       Match.when(TeamEntityType, () => resolveTeam(ref.id)),
       Match.when(OrganizationEntityType, () => resolveOrganization(ref.id)),
-      Match.orElse(() => Effect.succeed(null)),
+      Match.orElse(() => Effect.succeedNone),
     );
 
   /**
@@ -206,7 +203,7 @@ export const organizationEntityResolver = (
     );
     const nextSeen = Arr.reduce(pending, seen, (acc, ref) => HashSet.add(acc, Entity.refKey(ref)));
     return Effect.flatMap(Effect.forEach(pending, resolveOne, { concurrency: 1 }), (entities) => {
-      const found = Arr.filter(entities, P.isNotNull);
+      const found = Arr.getSomes(entities);
       return walk(
         Arr.flatMap(found, (entity) => entity.parents),
         nextSeen,

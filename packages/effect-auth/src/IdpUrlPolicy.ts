@@ -4,6 +4,7 @@
  * are checked as written, never resolved (Workers have no DNS), so egress
  * filtering is the defence against a name that resolves privately.
  */
+import * as Option from "effect/Option";
 import * as Arr from "effect/Array";
 import { cidrContains } from "./ClientIP.ts";
 import type { UrlPolicy } from "./OutboundHttp.ts";
@@ -50,29 +51,29 @@ const internalSuffixes: ReadonlyArray<string> = [".localhost", ".local", ".inter
 
 const ipv4Re = /^\d{1,3}(?:\.\d{1,3}){3}$/;
 
-/** Why a host is internal, or `undefined` for a public one. */
-const internalHost = (hostname: string): string | undefined => {
+const reservedAddress = (blocked: boolean): Option.Option<string> =>
+  blocked ? Option.some("a private or reserved address") : Option.none();
+
+/** Why a host is internal, or `None` for a public one. */
+const internalHost = (hostname: string): Option.Option<string> => {
   const host = hostname.toLowerCase().replace(/\.$/, "");
   if (host.startsWith("[") && host.endsWith("]")) {
     const address = host.slice(1, -1);
-    return Arr.some(blockedIpv6, (range) => cidrContains(range, address))
-      ? "a private or reserved address"
-      : undefined;
+    return reservedAddress(Arr.some(blockedIpv6, (range) => cidrContains(range, address)));
   }
   if (ipv4Re.test(host)) {
-    return Arr.some(blockedIpv4, (range) => cidrContains(range, host))
-      ? "a private or reserved address"
-      : undefined;
+    return reservedAddress(Arr.some(blockedIpv4, (range) => cidrContains(range, host)));
   }
   if (host === "localhost" || Arr.some(internalSuffixes, (suffix) => host.endsWith(suffix))) {
-    return "an internal host name";
+    return Option.some("an internal host name");
   }
-  if (!host.includes(".")) return "a single-label host name";
-  return undefined;
+  if (!host.includes(".")) return Option.some("a single-label host name");
+  return Option.none();
 };
 
-/** The parsed URL, or `undefined` when it is not one. */
-const parse = (url: string): URL | undefined => (URL.canParse(url) ? new URL(url) : undefined);
+/** The parsed URL, or `None` when it is not one. */
+const parse = (url: string): Option.Option<URL> =>
+  URL.canParse(url) ? Option.some(new URL(url)) : Option.none();
 
 /**
  * The strict policy, or with `allowPrivate` (`SsoConfig.allowPrivateIdpUrls`)
@@ -81,19 +82,21 @@ const parse = (url: string): URL | undefined => (URL.canParse(url) ? new URL(url
 export const idpUrlPolicy =
   (allowPrivate: boolean): UrlPolicy =>
   (url) => {
-    const parsed = parse(url);
-    if (parsed === undefined) return `Invalid IdP URL: ${url}`;
+    const parsedOption = parse(url);
+    if (Option.isNone(parsedOption)) return Option.some(`Invalid IdP URL: ${url}`);
+    const parsed = parsedOption.value;
     if (parsed.username !== "" || parsed.password !== "") {
-      return `IdP URL must not carry credentials: ${parsed.origin}`;
+      return Option.some(`IdP URL must not carry credentials: ${parsed.origin}`);
     }
     if (allowPrivate) {
       return parsed.protocol === "https:" || parsed.protocol === "http:"
-        ? undefined
-        : `IdP URL must be http or https: ${url}`;
+        ? Option.none()
+        : Option.some(`IdP URL must be http or https: ${url}`);
     }
-    if (parsed.protocol !== "https:") return `IdP URL must be https: ${url}`;
-    const internal = internalHost(parsed.hostname);
-    return internal === undefined
-      ? undefined
-      : `IdP URL names ${internal} (set allowPrivateIdpUrls for an IdP on a private network): ${url}`;
+    if (parsed.protocol !== "https:") return Option.some(`IdP URL must be https: ${url}`);
+    return Option.map(
+      internalHost(parsed.hostname),
+      (internal) =>
+        `IdP URL names ${internal} (set allowPrivateIdpUrls for an IdP on a private network): ${url}`,
+    );
   };

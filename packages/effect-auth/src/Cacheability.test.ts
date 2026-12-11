@@ -155,7 +155,7 @@ describe("OwnedAccess.serveableAxes", () => {
     Arr.forEach(["public", "followers", "private"] as const, (visibility) => {
       Arr.forEach([undefined, false, true], (draft) => {
         const row: OwnedAccess.OwnedRow = {
-          ownerId: "owner",
+          ownerId: Option.some("owner"),
           visibility,
           ...definedKeys({ draft }),
         };

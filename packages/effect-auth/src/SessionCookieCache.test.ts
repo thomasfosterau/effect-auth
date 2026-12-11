@@ -32,7 +32,7 @@ const cache: ResolvedSessionCache = {
 /** Run an encode or decode over the platform's WebCrypto. */
 const encode = (
   ...args: Parameters<typeof encodeSessionCacheCookie>
-): Promise<string | undefined> =>
+): Promise<Option.Option<string>> =>
   Effect.runPromise(PlatformCrypto.provide(encodeSessionCacheCookie(...args)));
 const decode = (
   ...args: Parameters<typeof decodeSessionCacheCookie>
@@ -44,15 +44,15 @@ const mustEncode = async (
   ...args: Parameters<typeof encodeSessionCacheCookie>
 ): Promise<string> => {
   const cookie = await encode(...args);
-  assert(cookie !== undefined, "encodeSessionCacheCookie refused the snapshot");
-  return cookie;
+  assert(Option.isSome(cookie), "encodeSessionCacheCookie refused the snapshot");
+  return cookie.value;
 };
 
 /** Resolve, failing the test when the config leaves the cache off. */
 const mustResolve = (...args: Parameters<typeof resolveSessionCache>): ResolvedSessionCache => {
   const resolved = resolveSessionCache(...args);
-  assert(resolved !== undefined, "resolveSessionCache left the cache off");
-  return resolved;
+  assert(Option.isSome(resolved), "resolveSessionCache left the cache off");
+  return resolved.value;
 };
 
 /** Decode, failing the test when the cookie is rejected. */
@@ -88,8 +88,10 @@ const value: Types.SessionWithUser = { session: makeSession(), user: makeUser() 
 
 describe("resolveSessionCache", () => {
   it("returns undefined when disabled", () => {
-    expect(resolveSessionCache({ enabled: false, secret: Redacted.make(SECRET) })).toBeUndefined();
-    expect(resolveSessionCache(undefined)).toBeUndefined();
+    expect(resolveSessionCache({ enabled: false, secret: Redacted.make(SECRET) })).toEqual(
+      Option.none(),
+    );
+    expect(resolveSessionCache()).toEqual(Option.none());
   });
 
   it("resolves with defaults when enabled", () => {
@@ -288,17 +290,17 @@ describe("server-only attributes", () => {
   };
 
   it("never snapshots a user holding a server-only attribute (default role)", async () => {
-    expect(await encode(admin, cache, now, SESSION_ID)).toBeUndefined();
+    expect(await encode(admin, cache, now, SESSION_ID)).toEqual(Option.none());
   });
 
   it("follows the configured list", async () => {
     const gate = HashSet.make("tier");
-    expect(await encode(admin, cache, now, SESSION_ID, gate)).toBeDefined();
+    expect(Option.isSome(await encode(admin, cache, now, SESSION_ID, gate))).toBe(true);
     const tiered: Types.SessionWithUser = {
       session: makeSession(),
       user: makeUser({ attributes: { tier: "gold" } }),
     };
-    expect(await encode(tiered, cache, now, SESSION_ID, gate)).toBeUndefined();
+    expect(await encode(tiered, cache, now, SESSION_ID, gate)).toEqual(Option.none());
   });
 
   it("never serves a cookie that carries one, so the request falls through to the store", async () => {
@@ -320,7 +322,7 @@ describe("standing attributes", () => {
   it.each([{ banned: true }, { banned: false }, { banExpires: 0 }, { scimDeactivated: true }])(
     "never snapshots or serves a user holding %o",
     async (attributes) => {
-      expect(await encode(holding(attributes), cache, now, SESSION_ID)).toBeUndefined();
+      expect(await encode(holding(attributes), cache, now, SESSION_ID)).toEqual(Option.none());
       const cookie = await mustEncode(holding(attributes), cache, now, SESSION_ID, HashSet.empty());
       expect(Option.isNone(await decode(cookie, cache, now, SESSION_ID))).toBe(true);
     },
@@ -349,7 +351,7 @@ describe("DPoP-bound sessions", () => {
       session: makeSession({ attributes: { [DPOP_JKT_ATTRIBUTE]: "thumbprint" } }),
       user: makeUser(),
     };
-    expect(await encode(bound, cache, now, SESSION_ID)).toBeUndefined();
+    expect(await encode(bound, cache, now, SESSION_ID)).toEqual(Option.none());
   });
 });
 
@@ -359,7 +361,7 @@ describe("device-bound sessions", () => {
       session: makeSession({ attributes: { [DEVICE_BOUND_KEY_ATTRIBUTE]: { kty: "EC" } } }),
       user: makeUser(),
     };
-    expect(await encode(bound, cache, now, SESSION_ID)).toBeUndefined();
+    expect(await encode(bound, cache, now, SESSION_ID)).toEqual(Option.none());
   });
 });
 

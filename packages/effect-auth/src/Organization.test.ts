@@ -2943,9 +2943,9 @@ describe("OrganizationService - domains", () => {
       create: (provider) =>
         Effect.sync(() => (MutableHashMap.set(ssoRows, provider.id, provider), provider)),
       getById: (id) => Effect.sync(() => MutableHashMap.get(ssoRows, id)),
-      getByDomain: () => Effect.succeed(Option.none()),
+      getByDomain: () => Effect.succeedNone,
       list: Effect.sync(() => Arr.fromIterable(MutableHashMap.values(ssoRows))),
-      update: () => Effect.succeed(Option.none()),
+      update: () => Effect.succeedNone,
       delete: (id) => Effect.sync(() => void MutableHashMap.remove(ssoRows, id)),
     };
     const scimRows = MutableHashMap.empty<string, ScimConnection>();
@@ -3542,9 +3542,9 @@ describe("OrganizationStore conformance", () => {
   );
 });
 
-/** The tag of an exit's typed failure, or `null` when it has none. */
-const failureTag = (exit: Exit.Exit<unknown, { readonly _tag: string }>): string | null =>
-  Option.getOrNull(Option.map(Exit.findErrorOption(exit), (error) => error._tag));
+/** The tag of an exit's typed failure, or `None` when it has none. */
+const failureTag = (exit: Exit.Exit<unknown, { readonly _tag: string }>): Option.Option<string> =>
+  Option.map(Exit.findErrorOption(exit), (error) => error._tag);
 
 describe("OrganizationService - role names that are prototype members", () => {
   beforeEach(resetStores);
@@ -3596,8 +3596,8 @@ describe("OrganizationService - role names that are prototype members", () => {
       }),
     );
 
-    expect(failureTag(result.asDefault)).toBe("OrganizationError");
-    expect(failureTag(result.asAssigned)).toBe("OrganizationError");
+    expect(failureTag(result.asDefault)).toEqual(Option.some("OrganizationError"));
+    expect(failureTag(result.asAssigned)).toEqual(Option.some("OrganizationError"));
   });
 });
 

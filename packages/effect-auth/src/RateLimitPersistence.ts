@@ -50,6 +50,7 @@
  *
  * @module rate-limit-persistence
  */
+import * as Option from "effect/Option";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -100,10 +101,10 @@ const blockOptions = (key: string, blockDurationMs: number) =>
     algorithm: "fixed-window",
   }) as const;
 
-/** The block duration a rule carries, or `undefined` when it sets none. */
-const blockDuration = (config: RateLimitConfig): number | undefined => {
+/** The block duration a rule carries, or `None` when it sets none. */
+const blockDuration = (config: RateLimitConfig): Option.Option<number> => {
   const millis = blockMillis(config);
-  return millis > 0 ? millis : undefined;
+  return millis > 0 ? Option.some(millis) : Option.none();
 };
 
 const exceeded = (key: string, retryAfter: Duration.Duration): RateLimitError =>
@@ -123,15 +124,17 @@ export const rateLimiterPersistence: Effect.Effect<
   never,
   PersistenceRateLimiter.RateLimiter
 > = PersistenceRateLimiter.RateLimiter.useSync((limiter) => {
-  /** The time left on the key's block, or `undefined` when it is not blocked. */
+  /** The time left on the key's block, or `None` when it is not blocked. */
   const blockedFor = (
     key: string,
     config: RateLimitConfig,
-  ): Effect.Effect<Duration.Duration | undefined, AuthError | RateLimitError> => {
+  ): Effect.Effect<Option.Option<Duration.Duration>, AuthError | RateLimitError> => {
     const duration = blockDuration(config);
-    if (duration === undefined) return Effect.undefined;
-    return limiter.consume({ ...blockOptions(key, duration), tokens: 0 }).pipe(
-      Effect.map((result) => (result.remaining <= 0 ? result.resetAfter : undefined)),
+    if (Option.isNone(duration)) return Effect.succeedNone;
+    return limiter.consume({ ...blockOptions(key, duration.value), tokens: 0 }).pipe(
+      Effect.map((result) =>
+        result.remaining <= 0 ? Option.some(result.resetAfter) : Option.none(),
+      ),
       Effect.mapError(toError),
     );
   };
@@ -142,8 +145,9 @@ export const rateLimiterPersistence: Effect.Effect<
     config: RateLimitConfig,
     retryAfter: Duration.Duration,
   ): Effect.Effect<never, AuthError | RateLimitError> => {
-    const duration = blockDuration(config);
-    if (duration === undefined) return Effect.fail(exceeded(key, retryAfter));
+    const blockFor = blockDuration(config);
+    if (Option.isNone(blockFor)) return Effect.fail(exceeded(key, retryAfter));
+    const duration = blockFor.value;
     return limiter.consume({ ...blockOptions(key, duration), onExceeded: "fail" }).pipe(
       Effect.mapError(toError),
       // A block already open stands; the refusal is the same either way.
@@ -156,7 +160,7 @@ export const rateLimiterPersistence: Effect.Effect<
     consumeToken: (key, config) =>
       Effect.gen(function* () {
         const blocked = yield* blockedFor(key, config);
-        if (blocked !== undefined) return yield* exceeded(key, blocked);
+        if (Option.isSome(blocked)) return yield* exceeded(key, blocked.value);
         return yield* limiter.consume({ ...consumeOptions(key, config), onExceeded: "fail" }).pipe(
           Effect.mapError(toError),
           Effect.asVoid,
@@ -169,7 +173,7 @@ export const rateLimiterPersistence: Effect.Effect<
     checkLimit: (key, config) =>
       Effect.gen(function* () {
         const blocked = yield* blockedFor(key, config);
-        if (blocked !== undefined) return yield* exceeded(key, blocked);
+        if (Option.isSome(blocked)) return yield* exceeded(key, blocked.value);
         const result = yield* limiter
           .consume({ ...consumeOptions(key, config), tokens: 0 })
           .pipe(Effect.mapError(toError));
@@ -185,7 +189,7 @@ export const rateLimiterPersistence: Effect.Effect<
     getRemainingTokens: (key, config) =>
       Effect.gen(function* () {
         const blocked = yield* blockedFor(key, config);
-        if (blocked !== undefined) return 0;
+        if (Option.isSome(blocked)) return 0;
         const result = yield* limiter.consume({ ...consumeOptions(key, config), tokens: 0 });
         return result.remaining;
       }).pipe(Effect.orElseSucceed(() => 0)),

@@ -99,7 +99,7 @@ const sharedBackend = () => {
     take: (key) =>
       Effect.sync(() => {
         takes += 1;
-        const value = Option.getOrUndefined(MutableHashMap.get(entries, key));
+        const value = MutableHashMap.get(entries, key);
         MutableHashMap.remove(entries, key);
         return value;
       }),

@@ -441,7 +441,10 @@ export const submitCredential = async <Input, Fields>(
       options.target === undefined
         ? event.url.searchParams.get(options.redirectParam ?? "redirect")
         : options.target(input, event);
-    return { kind: "signed-in", location: safeRedirect(target, options.fallback) };
+    return {
+      kind: "signed-in",
+      location: safeRedirect(Option.fromNullishOr(target), options.fallback),
+    };
   }
 
   const kind = response === null ? "unavailable" : kindOf(response.status);

@@ -19,7 +19,7 @@ import * as Order from "effect/Order";
 import * as Result from "effect/Result";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
+import * as R from "effect/Record";
 import { Hex } from "effect/encoding";
 import { Digest, SecureRandom } from "effect/crypto";
 import { IdentifierStore } from "./Identifier.ts";
@@ -1609,8 +1609,8 @@ export const make = (
     // A role name is caller input: read only the record's own keys, so a role
     // named `constructor` or `__proto__` is unknown rather than a prototype
     // member.
-    const staticRolePermissions = (role: string): ReadonlyArray<string> | null =>
-      Object.hasOwn(roles, role) ? (roles[role] ?? null) : null;
+    const staticRolePermissions = (role: string): Option.Option<ReadonlyArray<string>> =>
+      R.get(roles, role);
 
     const store = yield* OrganizationStore;
     const hashToken = yield* tokenHasher;
@@ -1661,16 +1661,16 @@ export const make = (
     /**
      * The permissions a role name resolves to in an organization: the custom
      * {@link OrgRole} when one exists (it *replaces* the static entry - no
-     * merging), else the static `config.roles` entry, else `null` for an
+     * merging), else the static `config.roles` entry, else `None` for an
      * unknown role (fail closed: no permissions at all).
      */
     const resolveRolePermissions = (
       organizationId: string,
       role: string,
-    ): Effect.Effect<ReadonlyArray<string> | null, Errors.AuthError> =>
+    ): Effect.Effect<Option.Option<ReadonlyArray<string>>, Errors.AuthError> =>
       Effect.gen(function* () {
         const custom = yield* customRole(organizationId, role);
-        if (Option.isSome(custom)) return custom.value.permissions;
+        if (Option.isSome(custom)) return Option.some(custom.value.permissions);
         return staticRolePermissions(role);
       });
 
@@ -1682,9 +1682,9 @@ export const make = (
     ): Effect.Effect<boolean, Errors.AuthError> =>
       Effect.map(
         resolveRolePermissions(organizationId, role),
-        (permissions) =>
-          permissions !== null &&
+        Option.exists((permissions) =>
           permissions.some((granted) => grantSatisfies(granted, permission)),
+        ),
       );
 
     /**
@@ -1694,12 +1694,14 @@ export const make = (
      */
     const requireDefinedRole = (organizationId: string, role: string) =>
       resolveRolePermissions(organizationId, role).pipe(
-        Effect.filterOrFail(
-          P.isNotNull,
-          () =>
-            new OrganizationError({
-              message: `Role '${role}' is not defined for this organization`,
-            }),
+        Effect.flatMap((permissions) =>
+          Effect.mapError(
+            Effect.fromOption(permissions),
+            () =>
+              new OrganizationError({
+                message: `Role '${role}' is not defined for this organization`,
+              }),
+          ),
         ),
       );
 
@@ -1715,7 +1717,10 @@ export const make = (
       subject: string,
     ) =>
       Effect.gen(function* () {
-        const held = (yield* resolveRolePermissions(organizationId, actor.role)) ?? [];
+        const held = Option.getOrElse(
+          yield* resolveRolePermissions(organizationId, actor.role),
+          () => [],
+        );
         const unheld = Arr.findFirst(
           permissions,
           (permission) => !held.some((granted) => grantSatisfies(granted, permission)),
@@ -1750,7 +1755,12 @@ export const make = (
       subject: string,
     ) =>
       Effect.flatMap(resolveRolePermissions(organizationId, role), (permissions) =>
-        requireHoldsAll(organizationId, actor, permissions ?? [], subject),
+        requireHoldsAll(
+          organizationId,
+          actor,
+          Option.getOrElse(permissions, () => []),
+          subject,
+        ),
       );
 
     /**
@@ -2534,7 +2544,7 @@ export const make = (
         const managed =
           Option.isSome(user) &&
           (yield* isManagedUser(
-            { identifiers, domains: Option.getOrUndefined(domainStoreOption) },
+            { identifiers, domains: domainStoreOption },
             organizationId,
             user.value,
           ));
@@ -3046,7 +3056,7 @@ export const make = (
         yield* requireHoldsAll(
           organizationId,
           actor,
-          staticRolePermissions(role) ?? [],
+          Option.getOrElse(staticRolePermissions(role), () => []),
           `The '${role}' role`,
         );
         yield* store.deleteOrgRole(organizationId, role);

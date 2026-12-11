@@ -7,6 +7,7 @@
  * @module plugins/rate-limit
  */
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Hooks from "../Hooks.ts";
 import { RateLimitPresets, RateLimitStore, RateLimiter } from "../RateLimit.ts";
 
@@ -29,8 +30,9 @@ export const RateLimitPlugin = Hooks.makePlugin(
 
     return {
       beforeAuthenticate: (attempt: Hooks.AuthenticateAttempt) => {
-        const subject = Hooks.authenticationSubject(attempt);
-        if (subject === undefined) return Effect.succeed(attempt);
+        const subjectOption = Hooks.authenticationSubject(attempt);
+        if (Option.isNone(subjectOption)) return Effect.succeed(attempt);
+        const subject = subjectOption.value;
         return (
           attempt.method === "second-factor"
             ? rateLimiter.consumeToken(

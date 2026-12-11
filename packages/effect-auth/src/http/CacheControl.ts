@@ -7,6 +7,8 @@
  * @module cache-control
  */
 import * as Arr from "effect/Array";
+import * as Str from "effect/String";
+import * as Option from "effect/Option";
 
 /** The directive every session-bearing response carries. */
 const NO_STORE = "no-store";
@@ -17,11 +19,11 @@ const hasNoStore = (value: string): boolean =>
 
 /**
  * The `Cache-Control` value to send in place of `existing`: `no-store` when
- * there is none, `existing` when it already has `no-store`, else `existing`
+ * there is none (or it is blank), `existing` when it already has `no-store`, else `existing`
  * with `no-store` appended.
  */
-export const mergeNoStore = (existing: string | null | undefined): string => {
-  const trimmed = existing?.trim() ?? "";
+export const mergeNoStore = (existing: Option.Option<string>): string => {
+  const trimmed = Option.getOrElse(Option.map(existing, Str.trim), () => "");
   if (trimmed === "") return NO_STORE;
   return hasNoStore(trimmed) ? trimmed : `${trimmed}, ${NO_STORE}`;
 };
@@ -34,7 +36,7 @@ export const mergeNoStore = (existing: string | null | undefined): string => {
 export const noStoreWithSetCookie = (response: Response): Response => {
   if (Arr.isReadonlyArrayEmpty(response.headers.getSetCookie())) return response;
   const existing = response.headers.get("cache-control");
-  const merged = mergeNoStore(existing);
+  const merged = mergeNoStore(Option.fromNullishOr(existing));
   if (merged === existing) return response;
   const headers = new Headers(response.headers);
   headers.set("cache-control", merged);
