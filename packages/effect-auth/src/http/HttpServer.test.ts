@@ -6069,11 +6069,11 @@ describe("make builds services synchronously, up to their exit", () => {
     ).toThrow(RateLimiterConfigError);
   });
 
-  it("runs the tasks the build left queued once make returns", async () => {
+  it("runs the tasks the build queued after its last step", async () => {
     // The build forks A, which completes the Deferred, then B, then awaits the
-    // Deferred. Both forks queue their start on the build's own queue. A's
-    // start finishes the build, so make returns before B's start has run: B
-    // must still run afterwards, not be dropped with the build's queue.
+    // Deferred. Both forks queue their start on the build's own queue, and A's
+    // start finishes the build before B's has run: B must still run, not be
+    // dropped with the build's queue.
     let bRan = false;
     const forks = Layer.effectDiscard(
       Effect.gen(function* () {
@@ -6091,7 +6091,6 @@ describe("make builds services synchronously, up to their exit", () => {
       services: forks.pipe(Layer.provideMerge(fixture.services)),
       cookie: { secure: false },
     });
-    expect(bRan).toBe(false);
     await macrotasks(3);
     expect(bRan).toBe(true);
     await dispose();

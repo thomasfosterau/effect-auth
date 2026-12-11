@@ -7,8 +7,10 @@
  * @module cache-control
  */
 import * as Arr from "effect/Array";
+import * as Effect from "effect/Effect";
 import * as Str from "effect/String";
 import * as Option from "effect/Option";
+import { HttpEffect, HttpServerRequest, HttpServerResponse } from "effect/http";
 
 /** The directive every session-bearing response carries. */
 const NO_STORE = "no-store";
@@ -46,3 +48,35 @@ export const noStoreWithSetCookie = (response: Response): Response => {
     headers,
   });
 };
+
+/**
+ * `response` with `no-store` merged into its `Cache-Control`: kept as
+ * it is when it already has `no-store`, else with `no-store` appended.
+ */
+export const withNoStore = (
+  response: HttpServerResponse.HttpServerResponse,
+): HttpServerResponse.HttpServerResponse =>
+  HttpServerResponse.setHeader(
+    response,
+    "cache-control",
+    mergeNoStore(Option.fromUndefinedOr(response.headers["cache-control"])),
+  );
+
+/**
+ * Mark the response a handler is about to send `no-store`, whatever it turns
+ * out to be: for the bodies that hand a credential over.
+ */
+export const noStore: Effect.Effect<void, never, HttpServerRequest.HttpServerRequest> =
+  HttpEffect.appendPreResponseHandler((_request, response) =>
+    Effect.succeed(withNoStore(response)),
+  );
+
+/**
+ * `Referrer-Policy: no-referrer` on whatever the handler answers, for the
+ * endpoints that redeem a bearer token taken from an emailed link, so the
+ * token never travels on in a `Referer`.
+ */
+export const noReferrer: Effect.Effect<void, never, HttpServerRequest.HttpServerRequest> =
+  HttpEffect.appendPreResponseHandler((_request, response) =>
+    Effect.succeed(HttpServerResponse.setHeader(response, "referrer-policy", "no-referrer")),
+  );
