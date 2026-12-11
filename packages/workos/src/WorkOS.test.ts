@@ -14,7 +14,8 @@ import * as Auth from "@thomasfosterau/effect-auth";
 import * as Fake from "./FakeWorkOS.fixtures.ts";
 import * as Backend from "./index.ts";
 import { RevokedSessions, SessionAttribute, WorkOSSessions } from "./Session.ts";
-import type { WorkOSConfig } from "./WorkOS.ts";
+import { passwordGrantError } from "./EmailPassword.ts";
+import { WorkOSError, type WorkOSConfig } from "./WorkOS.ts";
 
 const email = "ada@example.com";
 const password = "correct horse battery staple";
@@ -435,6 +436,23 @@ describe("sessions", () => {
 });
 
 describe("email and password", () => {
+  it("refuses each further step WorkOS documents, without reading it as a wrong password", () => {
+    const steps = [
+      "mfa_enrollment",
+      "mfa_challenge",
+      "organization_selection_required",
+      "organization_authentication_methods_required",
+      "sso_required",
+      "radar_email_challenge",
+      "radar_sms_challenge",
+    ];
+    const tags = steps.map(
+      (code) =>
+        passwordGrantError(email, new WorkOSError({ message: code, status: 403, code }))._tag,
+    );
+    expect(tags).toEqual(steps.map(() => "AuthError"));
+  });
+
   it.effect("maps WorkOS refusals to the core's errors", () =>
     Effect.gen(function* () {
       yield* Effect.promise(() =>

@@ -96,8 +96,8 @@ export const resolveConfig = (options: WorkOSConfig): ResolvedConfig => {
     clientId: options.clientId,
     cookiePasswords: [options.cookiePassword, ...(options.previousCookiePasswords ?? [])],
     baseUrl,
-    // TODO(#900): the default issuer is from memory of the AuthKit docs; check
-    // it against a live access token before the package is published.
+    // The issuer in the AuthKit session-token reference's decoded example; a
+    // custom auth domain changes it, so such an environment sets `issuer`.
     issuer: options.issuer ?? `${baseUrl}/user_management/${options.clientId}`,
     redirectUri: Option.fromUndefinedOr(options.redirectUri),
     delivery: options.delivery ?? "workos",
