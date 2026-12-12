@@ -66,6 +66,14 @@ const allTargets: ReadonlyArray<Target> = [
   { dir: "sveltekit" },
   { dir: "workos" },
   { dir: "drizzle", peers: ["drizzle-orm"] },
+  {
+    dir: "orm",
+    peers: [
+      "@thomasfosterau/effect-orm",
+      "@thomasfosterau/effect-orm-pg",
+      "@thomasfosterau/effect-orm-sqlite",
+    ],
+  },
   { dir: "alchemy-cloudflare", peers: ["alchemy", "@alchemy.run/cloudflare"] },
   { dir: "alchemy-postgres", peers: ["alchemy", "@effect/sql-pg"] },
 ];

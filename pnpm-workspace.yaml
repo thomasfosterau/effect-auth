@@ -27,6 +27,9 @@ catalog:
   "@thomasfosterau/argon2": ^0.2.0
   "@thomasfosterau/effect-connect": ^0.7.0
   "@thomasfosterau/effect-jsonapi": ^0.28.0
+  "@thomasfosterau/effect-orm": ^0.2.0
+  "@thomasfosterau/effect-orm-pg": ^0.2.0
+  "@thomasfosterau/effect-orm-sqlite": ^0.2.0
   "@types/node": ^26.6.11
   "@types/pg": ^8.15.0
   "@types/semver": ^7.8.0
@@ -69,6 +72,11 @@ catalogs:
     # The latest release when the package was added (Nov 2026); its `internalAdapter` and
     # `returnHeaders` call option are what the package is tested against.
     better-auth: ^1.7.28
+  orm-peers:
+    # The release the website migrates onto; effect-orm peers on effect ^4.2.0, as the core does.
+    "@thomasfosterau/effect-orm": ^0.2.0
+    "@thomasfosterau/effect-orm-pg": ^0.2.0
+    "@thomasfosterau/effect-orm-sqlite": ^0.2.0
   drizzle-peers:
     drizzle-orm: ">=1.0.0-rc.5 <2"
   alchemy-peers:
@@ -113,6 +121,9 @@ minimumReleaseAge: 1440
 minimumReleaseAgeExclude:
   - "@thomasfosterau/argon2"
   - "@thomasfosterau/effect-jsonapi"
+  - "@thomasfosterau/effect-orm"
+  - "@thomasfosterau/effect-orm-pg"
+  - "@thomasfosterau/effect-orm-sqlite"
 # Vite+ selects Node.js (.node-version) and pnpm (packageManager); pnpm
 # must not download or switch to its own.
 runtimeOnFail: ignore
