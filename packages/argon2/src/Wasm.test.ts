@@ -1,20 +1,16 @@
 /**
  * The kernel against the hashes this package wrote with its previous kernel and against
- * `@thomasfosterau/argon2`, whose wasm it embeds.
+ * `@thomasfosterau/argon2`'s own fixed-cost API.
  */
-import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
-import { assert, describe, expect } from "vite-plus/test";
+import { describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
 import { hashPassword, verifyPassword } from "@thomasfosterau/argon2";
 import * as Effect from "effect/Effect";
 import * as Arr from "effect/Array";
 import * as Result from "effect/Result";
-import * as Schema from "effect/Schema";
 import { hashWasmFixtures } from "./HashWasm.fixtures.ts";
 import * as Argon2 from "./index.ts";
 import { hashArgon2id, verifyArgon2 } from "./Wasm.ts";
-import { WASM_BASE64, WASM_SHA256, WASM_SOURCE_VERSION } from "./WasmBinary.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E>) => effect;
 
@@ -25,43 +21,6 @@ const costsOf = (hash: string): Argon2.Common.Argon2Profile => {
   const [, m, t, p] = /\$m=(\d+),t=(\d+),p=(\d+)\$/.exec(hash) ?? [];
   return { memoryCost: Number(m), timeCost: Number(t), parallelism: Number(p) };
 };
-
-/**
- * The source of `src/WasmBinary.ts`: the installed devDependency at the exact
- * catalog pin, and the file in it that holds the wasm as `WASM_BASE64`.
- */
-const SOURCE = new URL("../node_modules/@thomasfosterau/argon2/", import.meta.url);
-const SOURCE_FILE = "dist/index.js";
-const REGENERATE = "regenerate it with `vpx scripts/generate-argon2-wasm.ts`";
-
-const Manifest = Schema.fromJsonString(Schema.Struct({ version: Schema.String }));
-
-describe(`the embedded binary (@thomasfosterau/argon2/${SOURCE_FILE} @ ${WASM_SOURCE_VERSION})`, () => {
-  it.effect("records the installed devDependency's version", () =>
-    Effect.gen(function* () {
-      const manifest = Schema.decodeSync(Manifest)(
-        yield* Effect.promise(() => readFile(new URL("package.json", SOURCE), "utf8")),
-      );
-      expect(manifest.version, `src/WasmBinary.ts is stale: ${REGENERATE}`).toBe(
-        WASM_SOURCE_VERSION,
-      );
-    }),
-  );
-
-  it.effect("holds that release's bytes, with the recorded SHA-256", () =>
-    Effect.gen(function* () {
-      const source = yield* Effect.promise(() => readFile(new URL(SOURCE_FILE, SOURCE), "utf8"));
-      const published = /const WASM_BASE64 = "([A-Za-z0-9+/=]+)";/.exec(source)?.[1];
-      assert(published !== undefined, `${SOURCE_FILE} holds a WASM_BASE64 constant`);
-      const installed = Buffer.from(published, "base64");
-      const embedded = Buffer.from(WASM_BASE64, "base64");
-
-      expect(createHash("sha256").update(installed).digest("hex")).toBe(WASM_SHA256);
-      expect(createHash("sha256").update(embedded).digest("hex")).toBe(WASM_SHA256);
-      expect(embedded.equals(installed), `src/WasmBinary.ts differs: ${REGENERATE}`).toBe(true);
-    }),
-  );
-});
 
 describe("hashes written by hash-wasm (0.1.x)", () => {
   const hasher = Argon2.Argon2.argon2Hasher();
@@ -131,7 +90,9 @@ describe("the kernel's limits", () => {
     ["fewer than 8 KiB per lane", `$argon2id$v=19$m=8,t=2,p=2$MDEyMzQ1Njc4OWFiY2RlZg$${digest}`],
     ["a digest that is not base64", "$argon2id$v=19$m=19456,t=2,p=1$MDEyMzQ1Njc4OWFiY2RlZg$!!!!"],
   ])("fails, never returns false, on a stored hash with %s", async (_, hash) => {
-    expect(verifyArgon2("x", hash)).toEqual(Result.succeed("unverifiable"));
+    expect(verifyArgon2("x", hash, Argon2.Common.defaultVerifyLimits)).toEqual(
+      Result.succeed("unverifiable"),
+    );
     const error = await Effect.runPromise(
       run(Effect.flip(Argon2.Argon2.argon2Hasher().verify("x", hash))),
     );

@@ -321,7 +321,7 @@ export const argon2Hasher = (options?: Argon2Options): PasswordHasherService => 
       yield* checkHash(hash, limits);
 
       const verdict = yield* Effect.mapError(
-        Effect.suspend(() => Effect.fromResult(verifyArgon2(password, hash))),
+        Effect.suspend(() => Effect.fromResult(verifyArgon2(password, hash, limits))),
         (cause) =>
           new HashingError({ message: "Failed to verify password against Argon2 hash", cause }),
       );
