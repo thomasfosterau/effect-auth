@@ -1,5 +1,176 @@
 # @thomasfosterau/effect-auth-drizzle
 
+## 0.13.0
+
+### Minor Changes
+
+- 22912d9: Drizzle stores for account hygiene and the per-user session cap:
+  
+  - `AccountActivityStore` (`Drizzle.AccountActivityStore.layer(tables)`) keeps each user's last sign-in in the new `effect_auth_account_activity` table on PostgreSQL, SQLite and MySQL, so `AccountHygieneService` runs on drizzle. Run the new table's DDL from `migrationStatements`, or generate it with drizzle-kit.
+  - `SessionStore.createWithinLimit`, so `SessionConfig.maxSessionsPerUser` works over the drizzle session store. It runs in one `db.transaction` that first locks the user's row; a driver without transactions (D1, `mysql-proxy`) fails the call.
+  - `Testing.accountActivityStoreConformance`, the `AccountActivityStore` contract as a conformance suite.
+- 13a9d72: Add `AuditStore` (`./AuditStore`) for the core's tamper-evident `AuditLog`, over the new `auditRecords` and `auditCheckpoints` tables (`effect_auth_audit_records`, `effect_auth_audit_checkpoints`) in every dialect's `tables` and `migrationStatements`. It only inserts and selects; an append of a taken sequence writes nothing, so concurrent writers keep one chain. `DrizzleRowSelectFiltered.orderBy` now returns `DrizzleRowSelectOrdered`, which can still be cut by `limit`.
+- 45015cc: Per-account token buckets, on by default. `Hooks.Default` now draws every password and second-factor attempt from a bucket per account, and every email and phone OTP guess from a bucket per address (capacity 5, one token a minute), before any plugin runs; an empty bucket is `RateLimitError` (`429`). The default buckets live in the process, except that `Http.make` keeps them in its `RateLimiter` when `services` has one (`Hooks.AuthenticationBucketStore`); `Hooks.layerRateLimited` keeps them in the `RateLimitStore` anywhere, `Hooks.layer` tunes them and `Hooks.Unthrottled` turns them off. `RateLimiter.takeToken` and the pure `takeFromBucket` are new.
+  
+  The email and phone OTP send backoff is gone: knowing an address no longer holds its owner's codes back for up to a day. `backoff` is deprecated and ignored, and the OTP stores' failure budgets are no longer written.
+  
+  Breaking for custom stores: `RateLimitStore` gains `takeToken` (`Testing.tokenBucketStoreConformance` checks it). `./sql` and drizzle keep buckets in the existing rate-limit table, so there is no migration.
+- b5e9808: Policy conditions gain the set operators `Condition.containsAll` and `Condition.containsAny` (Cedar's `containsAll` / `containsAny`), so "the principal holds every compartment on the resource" is one condition rather than one forbid per compartment. Both need two arrays and otherwise error, so they fail closed.
+  
+  Read scopes now compile array checks. A binding declares an array attribute as `{ array: kind }`, and `contains`, `containsAll` and `containsAny` between it and a known set compile to the new `ReadScope.ArrayOp` predicate (`containsAll`, `containsAny`, `within`); `contains` of a scalar column in a known list compiles to equality with one of its values. `ReadScope.matches` reads array rows. `./sql`'s `readScopeWhere` renders array tests over JSON-array columns (`jsonb` `@>` on PostgreSQL, `json_each` on SQLite and D1), and effect-auth-drizzle adds `ReadScopeFilter.readScopeFilter`, which renders any compiled read scope for PostgreSQL, SQLite or MySQL.
+  
+  Type changes for exhaustive consumers: `Condition.Condition`, `ReadScope.Predicate` and `ReadScope.AttributeKind` each gain a member, and `ReadScope.Row` admits arrays.
+- 3e52af5: Passkeys can now be post-quantum. `WebAuthnService` offers ML-DSA-65, ML-DSA-44 and ML-DSA-87 (RFC 9964; COSE -49, -48, -50) ahead of ES256, RS256 and EdDSA wherever the runtime can verify them (Node 24.7 or later, or Cloudflare Workers with the `webcrypto_modern_algorithms` flag), and verifies them at sign-in; `postQuantum: false` turns this off. A registration may now use only an algorithm the service offered. `Cipher` gains `mlDsaPublicKeyToSpkiDer` and `supportsMlDsa`, and `SpkiAlgorithm` the ML-DSA names. The `effect` peer of every package is now `^4.2.0`, the first release with ML-DSA in `effect/crypto`.
+- 6420c89: User writes no longer undo a concurrent ban, demotion or SCIM deactivation. `UserServiceStore` and `ScimUserStore` gain `updateProfile` (only the named profile fields) and `updateAttributes` (only the named attribute keys, merged into the bag as it is when the write lands), and `UserService`, `AdminService`, `ScimService` and `AccountManagementService` write through them instead of writing back a user they read earlier. `ScimUserStore` drops `update`. Custom stores must implement both methods: `Auth.User.applyProfileUpdate` / `applyAttributesUpdate` are the contract as pure functions, `Testing.memoryUserUpdates` implements both over a map, and `Testing.userServiceStoreConformance` checks a store, concurrent writers included. The `./sql` and drizzle stores implement `updateAttributes` as a compare-and-set (on the bag's stored text, and on `updatedAt`, respectively), retried when another write landed first.
+
+### Patch Changes
+
+- d348b95: The OIDC provider, device grant, dual-authorization and SAML replay records now hold their instants as `DateTime.Utc` rather than epoch milliseconds, read from `Clock` through `DateTime.now`.
+  
+  Breaking: these fields and arguments change type from `number` to `DateTime.Utc`.
+  
+  - `OidcClient.createdAt` / `updatedAt`; `createdAt` / `expiresAt` on `OidcAuthorizationCode` and `OidcToken`, and `OidcToken.absoluteExpiresAt`; `OidcConsent.createdAt` / `updatedAt`; `OidcAccessTokenInfo.expiresAt`; the `expiresAt` that `OidcJwtReplayStore.claim` takes.
+  - `DeviceAuthorizationRecord.createdAt` / `expiresAt` / `lastPolledAt` (a request not yet polled holds the new `NEVER_POLLED`, the epoch), `DevicePollTouch.lastPolledAt`, `DeviceAuthorizationStore.settle`'s `now`, and `DeviceAuthorizationRequest.expiresAt`.
+  - `DualAuthorizationRequest.createdAt` / `expiresAt` / `decidedAt`, `Approval.approvedAt` / `authenticatedAt`, `Settlement.decidedAt`, and the `now` of `DualAuthorizationStore.listPending` / `addApproval` / `settle`, `applyApproval` and `applySettlement`.
+  - `SamlReplayRecord.createdAt` / `expiresAt`.
+  
+  A store implemented outside this package converts at its boundary (`DateTime.makeUnsafe(ms)` in, `DateTime.toEpochMillis` out). Stored data and wire formats are unchanged: `./sql` keeps epoch milliseconds, the OAuth client resource and RFC 7591 response keep their numbers, and `approvalContext` still hands the policy kernel epoch milliseconds.
+- 138f79e: API keys, OAuth account links, multi-factor enrolments, passkeys and JWT signing keys now hold their instants as `DateTime.Utc` rather than epoch milliseconds, read from `Clock` through `DateTime.now`.
+  
+  Breaking: these fields and arguments change type from `number` to `DateTime.Utc`.
+  
+  - `ApiKey.createdAt` / `updatedAt` / `expiresAt` / `lastUsedAt` / `lastRefillAt`; `ApiKeyUpdate.expiresAt` / `lastRefillAt`; `ApiKeyUse.usedAt` and its `refill.from` / `refill.to`.
+  - `OAuthAccount.createdAt` / `updatedAt` / `expiresAt`.
+  - `MultiFactorRecord.createdAt` and `WebAuthnCredential.createdAt`.
+  - `JwtKeyPair.createdAt` / `retiredAt`, `GeneratedJwtKeyPair.createdAt`, the `retiredAt` that `JwtKeyStore.retire` takes, `JwtSignResult.expiresAt`, and `Signer.SignerKey.retiredAt`.
+  
+  A store or signer implemented outside this package converts at its boundary (`DateTime.makeUnsafe(ms)` in, `DateTime.toEpochMillis` out). Stored data and wire formats are unchanged: `./sql` and the drizzle stores keep their columns, and the `api-keys`, `passkeys` and `tokens` resources keep epoch milliseconds. `PATCH /api-keys/:id` now refuses an `expiresAt` outside the range of a date with `400`.
+- 6a3f583: A store that compares strings loosely (MySQL's default `utf8mb4_0900_ai_ci`) no longer leaks or aliases organization data. `OrganizationService` keeps only invitations addressed to exactly the address it looked up, so `GET /invitations` never lists `josé@…`'s invitation to the holder of `jose@…`, and only a custom role named exactly as asked, so `Owner` never stands in for `owner`. The drizzle MySQL tables declare those columns (invitation `email` and `role`, member `role` and `previous_role`, `default_role`, custom role `role`, domain `domain`) `utf8mb4_bin`; tables created earlier keep their collation until altered (the Drizzle guide has the statement). Drizzle's `IdentifierStore.replace` now releases the old identifier with a compare-and-swap and takes its claim back when it loses, so two concurrent email-change confirmations no longer leave the account holding both new addresses. `Testing.identifierStoreConformance` gains a concurrent-replace case.
+- 9930ff5: The first proof of an address now removes every pending grant the earlier holder could come back with, not only their credentials: an approved device grant not yet polled, an OIDC authorization code not yet exchanged, a one-time token, a password-reset token and a pending email-change or deletion token. A ban and SCIM deactivation (`revokeStandingAccess`) also remove the device grants, OIDC codes and one-time tokens, and deleting a user deletes them.
+  
+  A password reset is now a mailbox proof like the others: on an unverified address it runs the first proof before writing the new password, so a squatter's API keys, passkeys, OAuth links and multi-factor enrolment go, and it refuses a link once the account no longer holds the address it was sent to.
+  
+  Breaking for custom stores: `DeviceAuthorizationStore`, `OidcCodeStore` and `OneTimeTokenStore` each require a `deleteByUserId` (for one-time tokens, by `subject`). The memory stores, the Drizzle `DeviceAuthorizationStore` and the `./testing` conformance suites cover it.
+- a42b9e3: Organization, SCIM and SSO connection records now hold their instants as `DateTime.Utc` rather than epoch milliseconds, read from `Clock` through `DateTime.now`.
+  
+  Breaking: these fields change type from `number` to `DateTime.Utc`.
+  
+  - `Organization.createdAt`; `Member.createdAt`; `Invitation.createdAt` / `expiresAt` / `sentAt`; `Team.createdAt` / `updatedAt`; `TeamMember.createdAt`; `OrgRole.createdAt` / `updatedAt`; `OrganizationDomain.createdAt` / `verifiedAt`.
+  - `ScimConnection.createdAt` / `lastUsedAt`; `ScimUserResource` and `ScimGroupResource` `createdAt` / `updatedAt`.
+  - `OidcSsoProvider.createdAt` and `SamlSsoProvider.createdAt`.
+  
+  A store implemented outside this package converts at its boundary (`DateTime.makeUnsafe(ms)` in, `DateTime.toEpochMillis` out). Stored data and wire formats are unchanged: `./sql` and the drizzle stores keep their columns, the JSON:API resources keep epoch milliseconds, and SCIM `meta` keeps its ISO timestamps.
+- e8a6569: Users, sessions and identifiers now hold their instants as `DateTime.Utc` rather than `Date`, read from `Clock` through `DateTime.now`. This finishes moving every record instant in the core to `DateTime.Utc`.
+  
+  Breaking: these fields and arguments change type from `Date` to `DateTime.Utc`.
+  
+  - `Types.User.createdAt` / `updatedAt`; `Types.Session.expiresAt` / `createdAt` / `lastActivityAt`; `Identifier.verifiedAt` / `createdAt`, the `verifiedAt` that `IdentifierStore.setVerified` takes, and `NewUserIdentifier.verifiedAt`.
+  - `UserProfileUpdate.updatedAt`, `UserAttributesUpdate.updatedAt`, `SessionTouch.lastActivityAt` / `expiresAt` and `SessionLimit.now`.
+  - `AccountActivityStore`'s `recordSignIn` instant, `lastSignIn` result, `IdleAccountQuery.before` and `IdleAccount.lastSignInAt`.
+  - `TemplateLink.createdAt` and `makeLink`'s `now`, `ClientCertificateIdentity.notAfter`, `CloudflareAccessIdentity.issuedAt` / `expiresAt`, the impersonation hooks' `expiresAt`, `Testing.fixtureEpoch`, `Testing.sessionFor`'s `now` and `RunAs`'s `toUser` `now`.
+  
+  A store implemented outside these packages converts at its boundary (`DateTime.makeUnsafe(ms)` or `DateTime.fromDateUnsafe(date)` in, `DateTime.toEpochMillis` or `DateTime.toDateUtc` out). Stored data and wire formats are unchanged: `./sql`, the key-value stores and the drizzle stores keep their columns, and the `users`, `sessions`, `identifiers` and `second-factor-challenges` resources keep epoch milliseconds, now decoded to `DateTime.Utc` (`RemoteSession` included).
+- 8d37eee: The single-use token and challenge records now hold their instants as `DateTime.Utc` rather than epoch milliseconds, read from `Clock` through `DateTime.now`, so `TestClock` drives them.
+  
+  Breaking: these fields change type from `number` to `DateTime.Utc`.
+  
+  - `createdAt` / `expiresAt` on `MagicLinkToken`, `PasswordResetToken`, `EmailVerification`, `OneTimeTokenRecord`, `AccountToken`, `EmailOtpRecord`, `PhoneOtpRecord`, `OtpSecondFactorRecord`, `PendingMultiFactor`, `OAuthState` and `TrustedDeviceRecord`.
+  - `expiresAt` on `WebAuthnChallenge`, the registration and authentication challenges, `MultiFactorChallenge`, `SecondFactorChallenge`, `GoogleOneTapNonceEntry` (and `GoogleOneTapNonceStore.create`'s second argument), and the results of `EmailVerificationService.createVerification` / `resendVerification`, `AccountManagementService`'s requests and `TrustedDeviceService.issue`.
+  - `OtpFailures.lastFailureAt`, and the `at` of the OTP stores' `recordFailure`.
+  
+  A store implemented outside this package converts at its boundary (`DateTime.makeUnsafe(millis)` in, `DateTime.toEpochMillis` out). What is stored does not change: `./sql` columns and `KeyValueStore` records keep epoch milliseconds, and the wire formats keep their numbers. Sessions, users and the credential records (API keys, passkeys, OAuth accounts, the multi-factor enrolment) are unchanged here.
+- Updated dependencies [ff6e2ef]
+- Updated dependencies [c9fe22f]
+- Updated dependencies [5da7282]
+- Updated dependencies [2712b52]
+- Updated dependencies [d348b95]
+- Updated dependencies [94e08d5]
+- Updated dependencies [e9822da]
+- Updated dependencies [59fa706]
+- Updated dependencies [138f79e]
+- Updated dependencies [867ddf0]
+- Updated dependencies [114fc40]
+- Updated dependencies [3f997bb]
+- Updated dependencies [22912d9]
+- Updated dependencies [6a3f583]
+- Updated dependencies [ca1085d]
+- Updated dependencies [c572ba4]
+- Updated dependencies [90b0f1a]
+- Updated dependencies [7182848]
+- Updated dependencies [5d2763e]
+- Updated dependencies [28985ab]
+- Updated dependencies [7438828]
+- Updated dependencies [54dd0ed]
+- Updated dependencies [9930ff5]
+- Updated dependencies [3d0546a]
+- Updated dependencies [dc00769]
+- Updated dependencies [4070981]
+- Updated dependencies [cc2caa7]
+- Updated dependencies [055a0ff]
+- Updated dependencies [36a0fa3]
+- Updated dependencies [6ce55ed]
+- Updated dependencies [552f6b8]
+- Updated dependencies [ccfee2e]
+- Updated dependencies [245637d]
+- Updated dependencies [c944324]
+- Updated dependencies [416658e]
+- Updated dependencies [fd27251]
+- Updated dependencies [490f2e0]
+- Updated dependencies [bea0304]
+- Updated dependencies [26750ab]
+- Updated dependencies [612c5e1]
+- Updated dependencies [22b7743]
+- Updated dependencies [a42b9e3]
+- Updated dependencies [b924505]
+- Updated dependencies [bb62c1d]
+- Updated dependencies [bac4dbb]
+- Updated dependencies [771f991]
+- Updated dependencies [0880509]
+- Updated dependencies [68864c2]
+- Updated dependencies [45015cc]
+- Updated dependencies [377a266]
+- Updated dependencies [b5e9808]
+- Updated dependencies [3e52af5]
+- Updated dependencies [fdc7bb8]
+- Updated dependencies [d0428c9]
+- Updated dependencies [fc22e68]
+- Updated dependencies [be7cc0d]
+- Updated dependencies [bcc01b1]
+- Updated dependencies [230fa75]
+- Updated dependencies [f6253a5]
+- Updated dependencies [d372b26]
+- Updated dependencies [6fba4fa]
+- Updated dependencies [a17430d]
+- Updated dependencies [05d155b]
+- Updated dependencies [2d47a9b]
+- Updated dependencies [62263e2]
+- Updated dependencies [dbbb582]
+- Updated dependencies [5111073]
+- Updated dependencies [5c872b0]
+- Updated dependencies [e8a6569]
+- Updated dependencies [31268f5]
+- Updated dependencies [527ed92]
+- Updated dependencies [2965007]
+- Updated dependencies [1986afa]
+- Updated dependencies [65b7a71]
+- Updated dependencies [8d37eee]
+- Updated dependencies [83ad5e1]
+- Updated dependencies [642c508]
+- Updated dependencies [ad30bcb]
+- Updated dependencies [a705dc1]
+- Updated dependencies [56391c4]
+- Updated dependencies [2d44c44]
+- Updated dependencies [934d5c7]
+- Updated dependencies [ff549cc]
+- Updated dependencies [6420c89]
+- Updated dependencies [4f55917]
+- Updated dependencies [9c60c55]
+- Updated dependencies [45cd5e6]
+- Updated dependencies [b7da2b9]
+- Updated dependencies [eeddea7]
+- Updated dependencies [36054f1]
+  - @thomasfosterau/effect-auth@0.13.0
+
 ## 0.9.0
 
 ### Minor Changes

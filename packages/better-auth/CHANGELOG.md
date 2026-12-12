@@ -1,5 +1,118 @@
 # @thomasfosterau/effect-auth-better-auth
 
+## 0.13.0
+
+### Minor Changes
+
+- ebfff6b: `BetterAuthCredentials` now sends sign-up, sign-in and sign-out through BetterAuth's own router (`auth.handler`) instead of `auth.api.*`, so BetterAuth's rate limiter, origin check and trusted origins apply to them. It needs BetterAuth's `baseURL` set; without it each call fails with `AuthError`. Pass the browser's request headers unchanged.
+  
+  `usersLayer`'s `updateUserAttributes` now refuses every user column BetterAuth declares `input: false` (the admin plugin's ban columns, `twoFactorEnabled`, `additionalFields` declared so) and other known plugin authority columns, with `InvalidInputError`, as BetterAuth's own routes refuse them to a client.
+- 3e52af5: Passkeys can now be post-quantum. `WebAuthnService` offers ML-DSA-65, ML-DSA-44 and ML-DSA-87 (RFC 9964; COSE -49, -48, -50) ahead of ES256, RS256 and EdDSA wherever the runtime can verify them (Node 24.7 or later, or Cloudflare Workers with the `webcrypto_modern_algorithms` flag), and verifies them at sign-in; `postQuantum: false` turns this off. A registration may now use only an algorithm the service offered. `Cipher` gains `mlDsaPublicKeyToSpkiDer` and `supportsMlDsa`, and `SpkiAlgorithm` the ML-DSA names. The `effect` peer of every package is now `^4.2.0`, the first release with ML-DSA in `effect/crypto`.
+
+### Patch Changes
+
+- e8a6569: Users, sessions and identifiers now hold their instants as `DateTime.Utc` rather than `Date`, read from `Clock` through `DateTime.now`. This finishes moving every record instant in the core to `DateTime.Utc`.
+  
+  Breaking: these fields and arguments change type from `Date` to `DateTime.Utc`.
+  
+  - `Types.User.createdAt` / `updatedAt`; `Types.Session.expiresAt` / `createdAt` / `lastActivityAt`; `Identifier.verifiedAt` / `createdAt`, the `verifiedAt` that `IdentifierStore.setVerified` takes, and `NewUserIdentifier.verifiedAt`.
+  - `UserProfileUpdate.updatedAt`, `UserAttributesUpdate.updatedAt`, `SessionTouch.lastActivityAt` / `expiresAt` and `SessionLimit.now`.
+  - `AccountActivityStore`'s `recordSignIn` instant, `lastSignIn` result, `IdleAccountQuery.before` and `IdleAccount.lastSignInAt`.
+  - `TemplateLink.createdAt` and `makeLink`'s `now`, `ClientCertificateIdentity.notAfter`, `CloudflareAccessIdentity.issuedAt` / `expiresAt`, the impersonation hooks' `expiresAt`, `Testing.fixtureEpoch`, `Testing.sessionFor`'s `now` and `RunAs`'s `toUser` `now`.
+  
+  A store implemented outside these packages converts at its boundary (`DateTime.makeUnsafe(ms)` or `DateTime.fromDateUnsafe(date)` in, `DateTime.toEpochMillis` or `DateTime.toDateUtc` out). Stored data and wire formats are unchanged: `./sql`, the key-value stores and the drizzle stores keep their columns, and the `users`, `sessions`, `identifiers` and `second-factor-challenges` resources keep epoch milliseconds, now decoded to `DateTime.Utc` (`RemoteSession` included).
+- Updated dependencies [ff6e2ef]
+- Updated dependencies [c9fe22f]
+- Updated dependencies [5da7282]
+- Updated dependencies [2712b52]
+- Updated dependencies [d348b95]
+- Updated dependencies [94e08d5]
+- Updated dependencies [e9822da]
+- Updated dependencies [59fa706]
+- Updated dependencies [138f79e]
+- Updated dependencies [867ddf0]
+- Updated dependencies [114fc40]
+- Updated dependencies [3f997bb]
+- Updated dependencies [22912d9]
+- Updated dependencies [6a3f583]
+- Updated dependencies [ca1085d]
+- Updated dependencies [c572ba4]
+- Updated dependencies [90b0f1a]
+- Updated dependencies [7182848]
+- Updated dependencies [5d2763e]
+- Updated dependencies [28985ab]
+- Updated dependencies [7438828]
+- Updated dependencies [54dd0ed]
+- Updated dependencies [9930ff5]
+- Updated dependencies [3d0546a]
+- Updated dependencies [dc00769]
+- Updated dependencies [4070981]
+- Updated dependencies [cc2caa7]
+- Updated dependencies [055a0ff]
+- Updated dependencies [36a0fa3]
+- Updated dependencies [6ce55ed]
+- Updated dependencies [552f6b8]
+- Updated dependencies [ccfee2e]
+- Updated dependencies [245637d]
+- Updated dependencies [c944324]
+- Updated dependencies [416658e]
+- Updated dependencies [fd27251]
+- Updated dependencies [490f2e0]
+- Updated dependencies [bea0304]
+- Updated dependencies [26750ab]
+- Updated dependencies [612c5e1]
+- Updated dependencies [22b7743]
+- Updated dependencies [a42b9e3]
+- Updated dependencies [b924505]
+- Updated dependencies [bb62c1d]
+- Updated dependencies [bac4dbb]
+- Updated dependencies [771f991]
+- Updated dependencies [0880509]
+- Updated dependencies [68864c2]
+- Updated dependencies [45015cc]
+- Updated dependencies [377a266]
+- Updated dependencies [b5e9808]
+- Updated dependencies [3e52af5]
+- Updated dependencies [fdc7bb8]
+- Updated dependencies [d0428c9]
+- Updated dependencies [fc22e68]
+- Updated dependencies [be7cc0d]
+- Updated dependencies [bcc01b1]
+- Updated dependencies [230fa75]
+- Updated dependencies [f6253a5]
+- Updated dependencies [d372b26]
+- Updated dependencies [6fba4fa]
+- Updated dependencies [a17430d]
+- Updated dependencies [05d155b]
+- Updated dependencies [2d47a9b]
+- Updated dependencies [62263e2]
+- Updated dependencies [dbbb582]
+- Updated dependencies [5111073]
+- Updated dependencies [5c872b0]
+- Updated dependencies [e8a6569]
+- Updated dependencies [31268f5]
+- Updated dependencies [527ed92]
+- Updated dependencies [2965007]
+- Updated dependencies [1986afa]
+- Updated dependencies [65b7a71]
+- Updated dependencies [8d37eee]
+- Updated dependencies [83ad5e1]
+- Updated dependencies [642c508]
+- Updated dependencies [ad30bcb]
+- Updated dependencies [a705dc1]
+- Updated dependencies [56391c4]
+- Updated dependencies [2d44c44]
+- Updated dependencies [934d5c7]
+- Updated dependencies [ff549cc]
+- Updated dependencies [6420c89]
+- Updated dependencies [4f55917]
+- Updated dependencies [9c60c55]
+- Updated dependencies [45cd5e6]
+- Updated dependencies [b7da2b9]
+- Updated dependencies [eeddea7]
+- Updated dependencies [36054f1]
+  - @thomasfosterau/effect-auth@0.13.0
+
 ## 0.1.2
 
 ### Patch Changes
