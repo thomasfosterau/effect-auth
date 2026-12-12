@@ -1,5 +1,0 @@
----
-"@thomasfosterau/effect-auth": minor
----
-
-Passkeys verify the user and are discoverable by default. `WebAuthnConfig.userVerification` and `residentKey` now default to `"required"` (was `"preferred"` and unset), and a registration under `"required"` asks the authenticator for `credProtect` (`userVerificationRequired`, not enforced). This is breaking for apps that register security keys without a PIN as a second factor: set `userVerification: "preferred"` and `residentKey: "preferred"` to keep the old behaviour. A sign-in whose signature counter does not advance now succeeds with a logged warning and a count on the new `effect_auth_webauthn_counter_regressions_total` metric, never moving the stored counter back; `onCounterRegression: "refuse"` restores the old refusal. A user may hold at most `maxCredentialsPerUser` passkeys (default 10, `false` for no limit), refused with the new `PasskeyLimitError` (`PASSKEY_LIMIT_REACHED`, `409` over HTTP). `aaguidName` names a new passkey from its AAGUID, RS256 keys must use the exponent 65537, and `./client/testing`'s server fixture takes a `webAuthn` option.
