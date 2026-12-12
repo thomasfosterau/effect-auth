@@ -164,6 +164,7 @@ export default defineConfig({
         files: [
           "packages/sveltekit/src/**",
           "packages/drizzle/src/**",
+          "packages/orm/src/**",
           "packages/better-auth/src/**",
           "packages/workos/src/FakeWorkOS.fixtures.ts",
           "packages/alchemy-cloudflare/src/D1Client.ts",
@@ -257,6 +258,7 @@ export default defineConfig({
         files: [
           "packages/alchemy-cloudflare/src/Storage.test.ts",
           "packages/drizzle/src/testing/Conformance.ts",
+          "packages/orm/src/testing/Conformance.ts",
           "packages/effect-auth/src/sql/Stores.test.ts",
           "packages/effect-auth/src/testing/MemoryStores.test.ts",
           "packages/effect-auth/src/testing/StoreConformance.test.ts",
@@ -450,7 +452,9 @@ export default defineConfig({
       {
         // drizzle's dialect table brands keep its three handles from sharing a
         // type, and a generic table's columns lose their value types, so the
-        // adapter restates what `ColumnKey` checked at the caller. `effect/sql`
+        // adapter restates what `ColumnKey` checked at the caller; effect-orm's
+        // selects over a mapping's `AnyColumn`s lose their row type the same
+        // way, which `rowsAs` restores. `effect/sql`
         // types `transformRows` over the row object its D1 client builds, and
         // the test shim fakes only the D1 binding members the suites reach.
         // Alchemy's `Stack.make` declares services an `AuthSchema` deploy never
@@ -463,6 +467,8 @@ export default defineConfig({
           "packages/drizzle/src/Database.ts",
           "packages/drizzle/src/RateLimitStore.ts",
           "packages/drizzle/src/UserStore.ts",
+          "packages/orm/src/Columns.ts",
+          "packages/orm/src/internal.ts",
           "packages/alchemy-cloudflare/src/D1Client.ts",
           "packages/alchemy-cloudflare/src/testShim.ts",
           "packages/alchemy-cloudflare/src/AuthSchema.test.ts",
@@ -518,6 +524,7 @@ export default defineConfig({
           "@thomasfosterau/effect-auth-argon2#check",
           "@thomasfosterau/effect-auth-better-auth#check",
           "@thomasfosterau/effect-auth-drizzle#check",
+          "@thomasfosterau/effect-auth-orm#check",
           "@thomasfosterau/effect-auth-svelte#check",
           "@thomasfosterau/effect-auth-sveltekit#check",
           "@thomasfosterau/effect-auth-workos#check",
@@ -533,6 +540,7 @@ export default defineConfig({
           "@thomasfosterau/effect-auth-argon2#docs",
           "@thomasfosterau/effect-auth-better-auth#docs",
           "@thomasfosterau/effect-auth-drizzle#docs",
+          "@thomasfosterau/effect-auth-orm#docs",
           "@thomasfosterau/effect-auth-svelte#docs",
           "@thomasfosterau/effect-auth-sveltekit#docs",
           "@thomasfosterau/effect-auth-workos#docs",
@@ -589,6 +597,7 @@ export default defineConfig({
           "@thomasfosterau/effect-auth-argon2#build",
           "@thomasfosterau/effect-auth-better-auth#build",
           "@thomasfosterau/effect-auth-drizzle#build",
+          "@thomasfosterau/effect-auth-orm#build",
           "@thomasfosterau/effect-auth-svelte#build",
           "@thomasfosterau/effect-auth-sveltekit#build",
           "@thomasfosterau/effect-auth-workos#build",

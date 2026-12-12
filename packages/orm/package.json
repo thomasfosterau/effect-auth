@@ -1,0 +1,139 @@
+{
+  "name": "@thomasfosterau/effect-auth-orm",
+  "version": "0.13.0",
+  "description": "PostgreSQL and SQLite storage layers for effect-auth on effect-orm.",
+  "keywords": [
+    "auth",
+    "effect",
+    "effect-auth",
+    "effect-orm",
+    "postgres",
+    "postgresql",
+    "sqlite",
+    "storage"
+  ],
+  "homepage": "https://github.com/thomasfosterau/effect-auth#readme",
+  "bugs": {
+    "url": "https://github.com/thomasfosterau/effect-auth/issues"
+  },
+  "license": "MIT",
+  "author": "Thomas Foster <me@thomasfoster.au>",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/thomasfosterau/effect-auth.git",
+    "directory": "packages/orm"
+  },
+  "files": [
+    "dist",
+    "CHANGELOG.md"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./ApiKeyStore": {
+      "types": "./dist/ApiKeyStore.d.ts",
+      "import": "./dist/ApiKeyStore.js"
+    },
+    "./Columns": {
+      "types": "./dist/Columns.d.ts",
+      "import": "./dist/Columns.js"
+    },
+    "./Database": {
+      "types": "./dist/Database.d.ts",
+      "import": "./dist/Database.js"
+    },
+    "./DeviceAuthorizationStore": {
+      "types": "./dist/DeviceAuthorizationStore.d.ts",
+      "import": "./dist/DeviceAuthorizationStore.js"
+    },
+    "./EmailPasswordStore": {
+      "types": "./dist/EmailPasswordStore.d.ts",
+      "import": "./dist/EmailPasswordStore.js"
+    },
+    "./IdentifierStore": {
+      "types": "./dist/IdentifierStore.d.ts",
+      "import": "./dist/IdentifierStore.js"
+    },
+    "./Layers": {
+      "types": "./dist/Layers.d.ts",
+      "import": "./dist/Layers.js"
+    },
+    "./Pg": {
+      "types": "./dist/Pg.d.ts",
+      "import": "./dist/Pg.js"
+    },
+    "./RateLimitStore": {
+      "types": "./dist/RateLimitStore.d.ts",
+      "import": "./dist/RateLimitStore.js"
+    },
+    "./SessionStore": {
+      "types": "./dist/SessionStore.d.ts",
+      "import": "./dist/SessionStore.js"
+    },
+    "./SingleTableIdentifierStore": {
+      "types": "./dist/SingleTableIdentifierStore.d.ts",
+      "import": "./dist/SingleTableIdentifierStore.js"
+    },
+    "./Sqlite": {
+      "types": "./dist/Sqlite.d.ts",
+      "import": "./dist/Sqlite.js"
+    },
+    "./TableNames": {
+      "types": "./dist/TableNames.d.ts",
+      "import": "./dist/TableNames.js"
+    },
+    "./TokenStore": {
+      "types": "./dist/TokenStore.d.ts",
+      "import": "./dist/TokenStore.js"
+    },
+    "./UserServiceStore": {
+      "types": "./dist/UserServiceStore.d.ts",
+      "import": "./dist/UserServiceStore.js"
+    },
+    "./UserStore": {
+      "types": "./dist/UserStore.d.ts",
+      "import": "./dist/UserStore.js"
+    }
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "docs": "docgen"
+  },
+  "dependencies": {
+    "@thomasfosterau/effect-auth": "workspace:^"
+  },
+  "devDependencies": {
+    "@effect/docgen": "catalog:",
+    "@effect/sql-pglite": "catalog:",
+    "@effect/vitest": "catalog:",
+    "@thomasfosterau/effect-orm": "catalog:",
+    "@thomasfosterau/effect-orm-pg": "catalog:",
+    "@thomasfosterau/effect-orm-sqlite": "catalog:",
+    "@types/node": "catalog:",
+    "effect": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  },
+  "peerDependencies": {
+    "@thomasfosterau/effect-orm": "catalog:orm-peers",
+    "@thomasfosterau/effect-orm-pg": "catalog:orm-peers",
+    "@thomasfosterau/effect-orm-sqlite": "catalog:orm-peers",
+    "effect": "catalog:peers"
+  },
+  "peerDependenciesMeta": {
+    "@thomasfosterau/effect-orm-sqlite": {
+      "optional": true
+    }
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

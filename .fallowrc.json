@@ -16,7 +16,7 @@
     "packages/effect-auth/src/sql/index.ts",
     "packages/effect-auth/src/saml/index.ts",
     "packages/effect-auth/src/password/Scrypt.ts",
-    "packages/{alchemy-cloudflare,alchemy-postgres,argon2,better-auth,drizzle,resend,svelte,sveltekit,twilio,workos}/src/index.ts",
+    "packages/{alchemy-cloudflare,alchemy-postgres,argon2,better-auth,drizzle,orm,resend,svelte,sveltekit,twilio,workos}/src/index.ts",
     "packages/*/src/**/PgliteTemplate.setup.ts",
     "packages/*/src/**/*.test.ts",
     "packages/svelte/scripts/postbuild.mjs",
@@ -84,6 +84,7 @@
         "name": "storage-adapters",
         "patterns": [
           "packages/drizzle/**",
+          "packages/orm/**",
           "packages/alchemy-cloudflare/**",
           "packages/alchemy-postgres/**"
         ]

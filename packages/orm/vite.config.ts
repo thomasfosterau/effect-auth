@@ -1,0 +1,23 @@
+import { defineConfig } from "vite-plus";
+import { packageTasks } from "../../vite.tasks.ts";
+
+export default defineConfig({
+  run: packageTasks({
+    build: "tsc",
+    check: "tsc --noEmit && tsc --noEmit -p tsconfig.test.json && vp test --typecheck --run",
+    test: "vp test run",
+  }),
+  test: {
+    // Run `@effect/vitest` through Vite with the tests, so it registers them
+    // with the same Vitest instance `vite-plus/test` does.
+    server: { deps: { inline: ["@effect/vitest"] } },
+    globals: true,
+    environment: "node",
+    exclude: ["**/node_modules/**", "**/dist/**", "**/.reference/**"],
+    // Opening that instance in a file's `beforeAll` still costs about 1 s idle
+    // and has taken 10–18 s when every package's suite runs at once on a loaded
+    // host, past vitest's 10 s default. The raise is this package's
+    // alone; `testTimeout` stays at the default.
+    hookTimeout: 30_000,
+  },
+});
