@@ -52,12 +52,12 @@
     "docs": "docgen"
   },
   "dependencies": {
+    "@thomasfosterau/argon2": "catalog:",
     "@thomasfosterau/effect-auth": "workspace:^"
   },
   "devDependencies": {
     "@effect/docgen": "catalog:",
     "@effect/vitest": "catalog:",
-    "@thomasfosterau/argon2": "catalog:",
     "@types/node": "catalog:",
     "effect": "catalog:",
     "typescript": "catalog:",

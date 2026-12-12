@@ -23,8 +23,8 @@ catalog:
   "@sveltejs/vite-plugin-svelte": ^7.3.2
   "@testing-library/svelte": ^5.4.2
   "@types/better-sqlite3": ^9.6.0
-  # Exact: the argon2 adapter embeds this release's wasm.
-  "@thomasfosterau/argon2": 0.1.1
+  # The argon2 adapter's runtime dependency; 0.2.0 added cost parameters and verify limits.
+  "@thomasfosterau/argon2": ^0.2.0
   "@thomasfosterau/effect-connect": ^0.7.0
   "@thomasfosterau/effect-jsonapi": ^0.28.0
   "@types/node": ^26.6.11

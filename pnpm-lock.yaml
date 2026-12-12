@@ -216,8 +216,8 @@ catalogs:
       specifier: ^5.4.2
       version: 5.4.2
     '@thomasfosterau/argon2':
-      specifier: 0.1.1
-      version: 0.1.1
+      specifier: ^0.2.0
+      version: 0.2.0
     '@thomasfosterau/effect-connect':
       specifier: ^0.7.0
       version: 0.7.0
@@ -413,6 +413,9 @@ importers:
 
   packages/argon2:
     dependencies:
+      '@thomasfosterau/argon2':
+        specifier: 'catalog:'
+        version: 0.2.0
       '@thomasfosterau/effect-auth':
         specifier: workspace:^
         version: link:../effect-auth
@@ -423,9 +426,6 @@ importers:
       '@effect/vitest':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1)(vitest@5.1.1)
-      '@thomasfosterau/argon2':
-        specifier: 'catalog:'
-        version: 0.1.1
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11
@@ -2082,8 +2082,8 @@ packages:
     peerDependencies:
       '@testing-library/dom': '>=7.21.4'
 
-  '@thomasfosterau/argon2@0.1.1':
-    resolution: {integrity: sha512-HBH0XtYGsuCTC2TI8N34X/Y0AvksrfHcp2tXDDFKG09FrnRDbl1O6zNbI4bPbYVOVEVGTvPEMCBz+r1oS0/8Jg==}
+  '@thomasfosterau/argon2@0.2.0':
+    resolution: {integrity: sha512-cbmqrnW5KEAd9Dp17OsO9vfKdqRjrSekTb/BVq8zYI2HBEhu6hksu0x45q1irmg4S6Ib/3cXtXq2P7oWcTg2Fg==}
     engines: {node: ^20.19.0 || >=22.12.0}
 
   '@thomasfosterau/effect-connect@0.7.0':
@@ -5178,7 +5178,7 @@ snapshots:
     dependencies:
       '@testing-library/dom': 10.4.2
 
-  '@thomasfosterau/argon2@0.1.1': {}
+  '@thomasfosterau/argon2@0.2.0': {}
 
   '@thomasfosterau/effect-connect@0.7.0(effect@4.2.1)':
     dependencies:
