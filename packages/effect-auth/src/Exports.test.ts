@@ -16,6 +16,8 @@ const LOWERCASE = [
   "./client/atoms",
   "./client/testing",
   "./sql",
+  "./sql/pg",
+  "./sql/sqlite",
   "./scrypt",
   "./saml",
   "./testing",

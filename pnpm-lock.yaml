@@ -549,6 +549,15 @@ importers:
       '@thomasfosterau/effect-jsonapi':
         specifier: 'catalog:'
         version: 0.28.0(@effect/platform-node@4.1.5(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)
+      '@thomasfosterau/effect-orm':
+        specifier: 'catalog:'
+        version: 0.2.0(effect@4.2.1)(redis@6.3.0)
+      '@thomasfosterau/effect-orm-pg':
+        specifier: 'catalog:'
+        version: 0.2.0(effect@4.2.1)(redis@6.3.0)
+      '@thomasfosterau/effect-orm-sqlite':
+        specifier: 'catalog:'
+        version: 0.2.0(effect@4.2.1)(redis@6.3.0)
       '@types/better-sqlite3':
         specifier: 'catalog:'
         version: 9.6.0
@@ -576,43 +585,6 @@ importers:
       xml-crypto:
         specifier: 'catalog:'
         version: 6.4.0
-
-  packages/orm:
-    dependencies:
-      '@thomasfosterau/effect-auth':
-        specifier: workspace:^
-        version: link:../effect-auth
-    devDependencies:
-      '@effect/docgen':
-        specifier: 'catalog:'
-        version: 4.1.5(@typescript/typescript6@6.0.2)(redis@6.3.0)(tsx@4.23.15)
-      '@effect/sql-pglite':
-        specifier: 'catalog:'
-        version: 4.1.5(effect@4.2.1)
-      '@effect/vitest':
-        specifier: 'catalog:'
-        version: 4.2.1(effect@4.2.1)(vitest@5.1.1)
-      '@thomasfosterau/effect-orm':
-        specifier: 'catalog:'
-        version: 0.2.0(effect@4.2.1)(redis@6.3.0)
-      '@thomasfosterau/effect-orm-pg':
-        specifier: 'catalog:'
-        version: 0.2.0(effect@4.2.1)(redis@6.3.0)
-      '@thomasfosterau/effect-orm-sqlite':
-        specifier: 'catalog:'
-        version: 0.2.0(effect@4.2.1)(redis@6.3.0)
-      '@types/node':
-        specifier: 'catalog:'
-        version: 26.6.11
-      effect:
-        specifier: 4.2.1
-        version: 4.2.1
-      typescript:
-        specifier: 'catalog:'
-        version: '@typescript/typescript6@6.0.2'
-      vitest:
-        specifier: 5.1.1
-        version: 5.1.1(@types/node@26.6.11)(@vitest/browser-preview@5.1.1)(@vitest/coverage-istanbul@5.1.1)(@vitest/ui@5.1.1)(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@26.6.11)(@typescript/typescript6@6.0.2)(@volar/typescript@2.4.30(@typescript/typescript6@6.0.2))(@vue/language-core@3.3.14)(esbuild@0.28.1)(tsx@4.23.15)(vue-tsc@3.3.14(@typescript/typescript6@6.0.2))(yaml@2.9.1))(jsdom@31.0.1(@noble/hashes@2.4.0))
 
   packages/svelte:
     dependencies:

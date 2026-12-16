@@ -23,6 +23,7 @@
     "src/testing/TestDpop.ts",
     "src/testing/TestEpoch.ts",
     "src/testing/WireFormat.ts",
-    "src/sql/testing"
+    "src/sql/testing",
+    "src/sql/orm/testing"
   ]
 }

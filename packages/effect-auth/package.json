@@ -397,6 +397,14 @@
       "types": "./dist/sql/index.d.ts",
       "import": "./dist/sql/index.js"
     },
+    "./sql/pg": {
+      "types": "./dist/sql/orm/pg.d.ts",
+      "import": "./dist/sql/orm/pg.js"
+    },
+    "./sql/sqlite": {
+      "types": "./dist/sql/orm/sqlite.d.ts",
+      "import": "./dist/sql/orm/sqlite.js"
+    },
     "./scrypt": {
       "types": "./dist/password/Scrypt.d.ts",
       "import": "./dist/password/Scrypt.js"
@@ -425,6 +433,9 @@
     "@electric-sql/pglite": "catalog:",
     "@node-saml/node-saml": "catalog:",
     "@thomasfosterau/effect-jsonapi": "catalog:",
+    "@thomasfosterau/effect-orm": "catalog:",
+    "@thomasfosterau/effect-orm-pg": "catalog:",
+    "@thomasfosterau/effect-orm-sqlite": "catalog:",
     "@types/better-sqlite3": "catalog:",
     "@types/node": "catalog:",
     "better-sqlite3": "catalog:",
@@ -438,6 +449,9 @@
   "peerDependencies": {
     "@node-saml/node-saml": "catalog:peers",
     "@thomasfosterau/effect-jsonapi": "catalog:peers",
+    "@thomasfosterau/effect-orm": "catalog:orm-peers",
+    "@thomasfosterau/effect-orm-pg": "catalog:orm-peers",
+    "@thomasfosterau/effect-orm-sqlite": "catalog:orm-peers",
     "effect": "catalog:peers"
   },
   "peerDependenciesMeta": {
@@ -445,6 +459,15 @@
       "optional": true
     },
     "@thomasfosterau/effect-jsonapi": {
+      "optional": true
+    },
+    "@thomasfosterau/effect-orm": {
+      "optional": true
+    },
+    "@thomasfosterau/effect-orm-pg": {
+      "optional": true
+    },
+    "@thomasfosterau/effect-orm-sqlite": {
       "optional": true
     }
   },

@@ -58,22 +58,24 @@ interface Target {
 const allTargets: ReadonlyArray<Target> = [
   // effect-jsonapi is the optional peer of the `./http` entry, and of
   // the `./client/testing` entry through it; `@node-saml/node-saml` is the
-  // optional peer of the `./saml` entry. Both are installed at their floors so
-  // those entries import like the rest.
-  { dir: "effect-auth", peers: ["@thomasfosterau/effect-jsonapi", "@node-saml/node-saml"] },
-  { dir: "argon2" },
-  { dir: "better-auth", peers: ["better-auth"] },
-  { dir: "sveltekit" },
-  { dir: "workos" },
-  { dir: "drizzle", peers: ["drizzle-orm"] },
+  // optional peer of the `./saml` entry; effect-orm and its two dialect packages
+  // are the optional peers of `./sql/pg` and `./sql/sqlite`. All are installed
+  // at their floors so those entries import like the rest.
   {
-    dir: "orm",
+    dir: "effect-auth",
     peers: [
+      "@thomasfosterau/effect-jsonapi",
+      "@node-saml/node-saml",
       "@thomasfosterau/effect-orm",
       "@thomasfosterau/effect-orm-pg",
       "@thomasfosterau/effect-orm-sqlite",
     ],
   },
+  { dir: "argon2" },
+  { dir: "better-auth", peers: ["better-auth"] },
+  { dir: "sveltekit" },
+  { dir: "workos" },
+  { dir: "drizzle", peers: ["drizzle-orm"] },
   { dir: "alchemy-cloudflare", peers: ["alchemy", "@alchemy.run/cloudflare"] },
   { dir: "alchemy-postgres", peers: ["alchemy", "@effect/sql-pg"] },
 ];

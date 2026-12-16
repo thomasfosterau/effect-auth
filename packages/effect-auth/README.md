@@ -2,7 +2,7 @@
 
 An experimental Auth library for Effect: sessions, passwords, multi-factor, passkeys, OAuth, SSO, organizations, API keys, JWT and a policy-based authorization kernel, as Effect services and layers.
 
-The headless core is the whole library as far as a consumer is concerned; the HTTP API (`/http`), the typed browser client (`/client`), SQL storage (`/sql`) and SAML (`/saml`) are subpaths you opt into, and the framework bindings and the adapters that bring a dependency of their own are the other `@thomasfosterau/effect-auth-*` packages. The core's only required peer is `effect`; the root barrel loads none of the subpaths. It runs on Node.js 22 or later and on Cloudflare Workers (`nodejs_compat`, compatibility date 2023-01-01 or later); `/saml` is Node-only.
+The headless core is the whole library as far as a consumer is concerned; the HTTP API (`/http`), the typed browser client (`/client`), SQL storage (`/sql`, and on effect-orm `/sql/pg` and `/sql/sqlite`) and SAML (`/saml`) are subpaths you opt into, and the framework bindings and the adapters that bring a dependency of their own are the other `@thomasfosterau/effect-auth-*` packages. The core's only required peer is `effect`; the root barrel loads none of the subpaths. It runs on Node.js 22 or later and on Cloudflare Workers (`nodejs_compat`, compatibility date 2023-01-01 or later); `/saml` is Node-only.
 
 > [!WARNING]
 > Experimental, pre-1.0 and not audited. The API will change.
@@ -13,7 +13,7 @@ The headless core is the whole library as far as a consumer is concerned; the HT
 pnpm add @thomasfosterau/effect-auth effect
 ```
 
-`effect` is a peer dependency (`^4.1.0`). Two subpaths take an optional peer: `/http` (and `/client/testing` through it) needs `@thomasfosterau/effect-jsonapi`, and `/saml` needs `@node-saml/node-saml`. Storage comes from your own store implementations, the [`/sql` subpath](https://github.com/thomasfosterau/effect-auth/blob/trunk/docs/guides/storage.md#sql-storage-sql) or an adapter package (`@thomasfosterau/effect-auth-drizzle`).
+`effect` is a peer dependency (`^4.1.0`). Two subpaths take an optional peer: `/http` (and `/client/testing` through it) needs `@thomasfosterau/effect-jsonapi`, `/saml` needs `@node-saml/node-saml`, and `/sql/pg` and `/sql/sqlite` need `@thomasfosterau/effect-orm` with `@thomasfosterau/effect-orm-pg` or `-sqlite`. Storage comes from your own store implementations, the [`/sql` subpath](https://github.com/thomasfosterau/effect-auth/blob/trunk/docs/guides/storage.md#sql-storage-sql) or an adapter package (`@thomasfosterau/effect-auth-drizzle`).
 
 ## Usage
 
@@ -58,6 +58,8 @@ The [getting-started guide](https://github.com/thomasfosterau/effect-auth/blob/t
 | `@thomasfosterau/effect-auth/client/atoms`   | — (subpath only)   | The client session as `effect/reactivity` Atoms ([guide](https://github.com/thomasfosterau/effect-auth/blob/trunk/docs/guides/client-reference.md#the-session-atoms-clientatoms))       |
 | `@thomasfosterau/effect-auth/client/testing` | — (subpath only)   | An in-process server fixture and cookie-jar `fetch` for client tests                                                                                                                    |
 | `@thomasfosterau/effect-auth/sql`            | — (subpath only)   | Every store contract it covers over `effect/sql`'s `SqlClient`, plus the DDL ([guide](https://github.com/thomasfosterau/effect-auth/blob/trunk/docs/guides/storage.md#sql-storage-sql)) |
+| `@thomasfosterau/effect-auth/sql/pg`         | — (subpath only)   | The sign-in, password, API-key, rate-limit, token and device-authorization stores on effect-orm, with their PostgreSQL tables                                                           |
+| `@thomasfosterau/effect-auth/sql/sqlite`     | — (subpath only)   | The same stores with their SQLite tables                                                                                                                                                |
 | `@thomasfosterau/effect-auth/saml`           | — (subpath only)   | The `SamlVerifier` over `@node-saml/node-saml`; Node-only ([guide](https://github.com/thomasfosterau/effect-auth/blob/trunk/docs/guides/saml.md))                                       |
 | `@thomasfosterau/effect-auth/scrypt`         | — (subpath only)   | `scryptHasher` and its layer, to verify and rehash scrypt hashes; Node-only                                                                                                             |
 | `@thomasfosterau/effect-auth/Ladder`         | —                  | An ordered role ladder for browser UX gates; imports only `effect/Option`                                                                                                               |
