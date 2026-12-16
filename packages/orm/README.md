@@ -1,6 +1,6 @@
 # @thomasfosterau/effect-auth-orm
 
-Storage layers for [`@thomasfosterau/effect-auth`](https://github.com/thomasfosterau/effect-auth/tree/trunk/packages/effect-auth) on [effect-orm](https://github.com/thomasfosterau/effect-orm), for PostgreSQL and SQLite: sessions, users, identifiers, passwords, API keys, rate limits, verification and reset tokens, and device authorizations, in your effect-orm `Database` or under the `effect_auth_*` tables this package declares.
+Storage layers for [`@thomasfosterau/effect-auth`](https://github.com/thomasfosterau/effect-auth/tree/trunk/packages/effect-auth) on [effect-orm](https://github.com/thomasfosterau/effect-orm), for PostgreSQL and SQLite: sessions, users, identifiers, passwords, API keys, rate limits, verification and reset tokens, device authorizations, passkeys, OAuth, magic links, one-time codes, second factors, lockouts, organizations, dual authorization, the audit chain and account activity, in your effect-orm `Database` or under the `effect_auth_*` tables this package declares.
 
 ## Install
 
@@ -22,14 +22,16 @@ const stores = Orm.Layers.layer().pipe(Layer.provide(Orm.Database.layerEffect(Cl
 
 ## Entry points
 
-| Export                                                                                                                    | What it is                                                      |
-| ------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| `Layers.layer(schema?)`                                                                                                   | The session, user and identifier stores at once                 |
-| `Database.layer`, `Database.layerEffect`                                                                                  | The client the stores run on (`OrmDatabase`)                    |
-| `SessionStore`, `UserStore`, `IdentifierStore`, `SingleTableIdentifierStore`                                              | One namespace per store: `make`, `layer`, and batched resolvers |
-| `EmailPasswordStore`, `UserServiceStore`, `ApiKeyStore`, `RateLimitStore`, `TokenStore`, `DeviceAuthorizationStore`       | The stores beyond sign-in                                       |
-| `Pg`, `./Sqlite`                                                                                                          | This package's tables, `defineTables(names)` and their `group`  |
-| `Columns.defineSchema`, `defineApiKeyTable`, `defineTokenTable`, `defineRateLimitTable`, `defineDeviceAuthorizationTable` | The stores over tables you already have                         |
+| Export                                                                                                                                                       | What it is                                                              |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------- |
+| `Layers.layer(schema?)`                                                                                                                                      | The session, user and identifier stores at once                         |
+| `Database.layer`, `Database.layerEffect`                                                                                                                     | The client the stores run on (`OrmDatabase`)                            |
+| `SessionStore`, `UserStore`, `IdentifierStore`, `SingleTableIdentifierStore`                                                                                 | One namespace per store: `make`, `layer`, and batched resolvers         |
+| `EmailPasswordStore`, `UserServiceStore`, `ApiKeyStore`, `RateLimitStore`, `TokenStore`, `DeviceAuthorizationStore`                                          | The stores beyond sign-in                                               |
+| `WebAuthnStores`, `OAuthStores`, `MagicLinkStore`, `EmailOtpStore`, `MultiFactorStore`, `PendingMultiFactorStore`, `AccountLockoutStore`, `SignUpUserStores` | Passkeys, OAuth, passwordless sign-in and second factors                |
+| `OrganizationStores`, `DualAuthorizationStore`, `AuditStore`, `AccountActivityStore`                                                                         | Organizations, dual authorization, the audit chain and account activity |
+| `Pg`, `./Sqlite`                                                                                                                                             | This package's tables, `defineTables(names)` and their `group`          |
+| `Columns.defineSchema`, `defineApiKeyTable`, `defineTokenTable`, `defineRateLimitTable`, `defineDeviceAuthorizationTable`                                    | The stores over tables you already have                                 |
 
 ## Links
 

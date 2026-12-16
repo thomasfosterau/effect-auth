@@ -71,6 +71,55 @@ const writePassword = (
       .where(eq(users.columns.id, userId)),
   ).pipe(Effect.asVoid);
 
+/** The fields every sign-up path creates a user from. */
+export interface CreateUserInput {
+  readonly name?: string;
+  readonly image?: string;
+  readonly attributes?: Auth.Types.Attributes;
+}
+
+/**
+ * Insert a new user with a fresh id: every success is a new user, so the
+ * result's `created` is always `true`. Promoted attributes go to their own
+ * columns, the rest to the bag.
+ */
+export const userCreator = (query: Query, users: UserSchema, label: string) => {
+  const toUser = userFromRow(users);
+  const keys = promotedKeys(users);
+  const asRows = rowsAs<UserRow>();
+  return (
+    input: CreateUserInput,
+  ): Effect.Effect<Auth.UserStore.CreateUserResult, Auth.Errors.AuthError> =>
+    Effect.gen(function* () {
+      const { columns, bag } = yield* splitAttributes(users, keys, input.attributes ?? {}, label);
+      const id = yield* PlatformCrypto.instance.uuidV4();
+      const now = yield* DateTime.now;
+      const rows = yield* query(label, (db) =>
+        db
+          .insert(users.table)
+          .values({
+            ...writeValues(users, {
+              id,
+              name: input.name ?? null,
+              image: input.image ?? null,
+              attributes: bag,
+              createdAt: now,
+              updatedAt: now,
+            }),
+            ...columns,
+          })
+          .returning(selection(users)),
+      );
+      const user = Option.map(Arr.head(asRows(rows)), toUser);
+      if (Option.isNone(user)) {
+        return yield* new Auth.Errors.AuthError({
+          message: `effect-orm ${label} failed: the insert returned no row`,
+        });
+      }
+      return { user: user.value, created: true };
+    });
+};
+
 /** `EmailPasswordStore` over the users table of `schema`. */
 export const make = (
   schema: SchemaInput = defaultTables,
@@ -81,44 +130,7 @@ export const make = (
     const read = routed(handle);
     const users = resolveSchema(schema).users;
     const password = yield* passwordColumn(users);
-    const toUser = userFromRow(users);
-    const keys = promotedKeys(users);
-    const asRows = rowsAs<UserRow>();
-
-    const createUser: (typeof Auth.Email.EmailPasswordStore.Service)["createUser"] = (input) =>
-      Effect.gen(function* () {
-        const { columns, bag } = yield* splitAttributes(
-          users,
-          keys,
-          input.attributes ?? {},
-          "emailPassword.createUser",
-        );
-        const id = yield* PlatformCrypto.instance.uuidV4();
-        const now = yield* DateTime.now;
-        const rows = yield* query("emailPassword.createUser", (db) =>
-          db
-            .insert(users.table)
-            .values({
-              ...writeValues(users, {
-                id,
-                name: input.name ?? null,
-                image: input.image ?? null,
-                attributes: bag,
-                createdAt: now,
-                updatedAt: now,
-              }),
-              ...columns,
-            })
-            .returning(selection(users)),
-        );
-        const user = Option.map(Arr.head(asRows(rows)), toUser);
-        if (Option.isNone(user)) {
-          return yield* new Auth.Errors.AuthError({
-            message: "effect-orm emailPassword.createUser failed: the insert returned no row",
-          });
-        }
-        return { user: user.value, created: true };
-      });
+    const createUser = userCreator(query, users, "emailPassword.createUser");
 
     return {
       createUser,

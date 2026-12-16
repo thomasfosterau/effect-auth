@@ -37,13 +37,29 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./AccountActivityStore": {
+      "types": "./dist/AccountActivityStore.d.ts",
+      "import": "./dist/AccountActivityStore.js"
+    },
+    "./AccountLockoutStore": {
+      "types": "./dist/AccountLockoutStore.d.ts",
+      "import": "./dist/AccountLockoutStore.js"
+    },
     "./ApiKeyStore": {
       "types": "./dist/ApiKeyStore.d.ts",
       "import": "./dist/ApiKeyStore.js"
     },
+    "./AuditStore": {
+      "types": "./dist/AuditStore.d.ts",
+      "import": "./dist/AuditStore.js"
+    },
     "./Columns": {
       "types": "./dist/Columns.d.ts",
       "import": "./dist/Columns.js"
+    },
+    "./CoreTables": {
+      "types": "./dist/CoreTables.d.ts",
+      "import": "./dist/CoreTables.js"
     },
     "./Database": {
       "types": "./dist/Database.d.ts",
@@ -52,6 +68,14 @@
     "./DeviceAuthorizationStore": {
       "types": "./dist/DeviceAuthorizationStore.d.ts",
       "import": "./dist/DeviceAuthorizationStore.js"
+    },
+    "./DualAuthorizationStore": {
+      "types": "./dist/DualAuthorizationStore.d.ts",
+      "import": "./dist/DualAuthorizationStore.js"
+    },
+    "./EmailOtpStore": {
+      "types": "./dist/EmailOtpStore.d.ts",
+      "import": "./dist/EmailOtpStore.js"
     },
     "./EmailPasswordStore": {
       "types": "./dist/EmailPasswordStore.d.ts",
@@ -65,6 +89,26 @@
       "types": "./dist/Layers.d.ts",
       "import": "./dist/Layers.js"
     },
+    "./MagicLinkStore": {
+      "types": "./dist/MagicLinkStore.d.ts",
+      "import": "./dist/MagicLinkStore.js"
+    },
+    "./MultiFactorStore": {
+      "types": "./dist/MultiFactorStore.d.ts",
+      "import": "./dist/MultiFactorStore.js"
+    },
+    "./OAuthStores": {
+      "types": "./dist/OAuthStores.d.ts",
+      "import": "./dist/OAuthStores.js"
+    },
+    "./OrganizationStores": {
+      "types": "./dist/OrganizationStores.d.ts",
+      "import": "./dist/OrganizationStores.js"
+    },
+    "./PendingMultiFactorStore": {
+      "types": "./dist/PendingMultiFactorStore.d.ts",
+      "import": "./dist/PendingMultiFactorStore.js"
+    },
     "./Pg": {
       "types": "./dist/Pg.d.ts",
       "import": "./dist/Pg.js"
@@ -76,6 +120,10 @@
     "./SessionStore": {
       "types": "./dist/SessionStore.d.ts",
       "import": "./dist/SessionStore.js"
+    },
+    "./SignUpUserStores": {
+      "types": "./dist/SignUpUserStores.d.ts",
+      "import": "./dist/SignUpUserStores.js"
     },
     "./SingleTableIdentifierStore": {
       "types": "./dist/SingleTableIdentifierStore.d.ts",
@@ -100,6 +148,10 @@
     "./UserStore": {
       "types": "./dist/UserStore.d.ts",
       "import": "./dist/UserStore.js"
+    },
+    "./WebAuthnStores": {
+      "types": "./dist/WebAuthnStores.d.ts",
+      "import": "./dist/WebAuthnStores.js"
     }
   },
   "publishConfig": {

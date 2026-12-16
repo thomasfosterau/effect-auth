@@ -1,6 +1,6 @@
 # @thomasfosterau/effect-auth-orm
 
-`SessionStore`, `UserStore` and `IdentifierStore` (plus a single-table `IdentifierStore`), and `EmailPasswordStore` / `PasswordResetUserStore`, `UserServiceStore`, `ApiKeyStore`, `RateLimitStore`, the email-verification / password-reset token stores and `DeviceAuthorizationStore`, over [effect-orm](https://github.com/thomasfosterau/effect-orm) for PostgreSQL and SQLite. The counterpart of effect-auth-drizzle for applications whose schema is an effect-orm `Database`.
+`SessionStore`, `UserStore` and `IdentifierStore` (plus a single-table `IdentifierStore`), and `EmailPasswordStore` / `PasswordResetUserStore`, `UserServiceStore`, `ApiKeyStore`, `RateLimitStore`, the email-verification / password-reset token stores, `DeviceAuthorizationStore`, and the stores over the remaining `effect_auth_*` tables (`CoreTables.ts`: passkeys, OAuth, magic links, one-time codes, second factors, lockouts, organizations, dual authorization, audit, account activity) with the sign-up user stores, over [effect-orm](https://github.com/thomasfosterau/effect-orm) for PostgreSQL and SQLite. The counterpart of effect-auth-drizzle for applications whose schema is an effect-orm `Database`.
 
 ## Boundary
 
@@ -12,8 +12,9 @@ Archetype **Storage adapter** (`.fallowrc.json` zone `storage-adapters`, which m
 - **Rows are decoded by the columns' codecs**; `rowsAs` only restores the row type the select's `AnyColumn`s lose, and `ColumnKey` checked at the mapping's call site that each column reads back as its field's type.
 - **Reads go to the primary unless `replicaReads` is set**: a session written by one request must be readable by the next. A read right after a store's own write always takes `.primary()`.
 - **Store contract**: a miss is `Option.none()`, a delete of a missing row is a no-op, a query failure (constraint violations included) is `AuthError` with the cause. The single-table store's refusals are `IdentifierRefusedError`, as in effect-auth-drizzle.
-- **`SessionStore.createWithinLimit` is the only store method that opens a transaction**: it writes the user's `updated_at` back unchanged first (the row lock on PostgreSQL, the write lock on SQLite), lists, plans with core's `planSessionLimit`, evicts and inserts. Nested in an application's transaction it is a savepoint. It passes no transaction options, which effect-orm refuses on a nested transaction.
-- **The tables match effect-auth-drizzle's** column for column (`Pg.ts`, `Sqlite.ts`), so data written by either adapter reads back through the other.
+- **Transactions are few**: `SessionStore.createWithinLimit`, `DualAuthorizationStore`'s `create` and `addApproval`, and `OrganizationStores`' `deleteOrganization` and `deleteTeam`, through `internal.transaction`. `createWithinLimit` writes the user's `updated_at` back unchanged first (the row lock on PostgreSQL, the write lock on SQLite), lists, plans with core's `planSessionLimit`, evicts and inserts. Nested in an application's transaction it is a savepoint. None passes transaction options, which effect-orm refuses on a nested transaction.
+- **The tables match effect-auth-drizzle's** column for column (`Pg.ts`, `Sqlite.ts`), so data written by either adapter reads back through the other. `CoreTables.ts` declares the rest once over a dialect's column kit; bytes (WebAuthn ids and keys) are base64url text, since D1 returns BLOBs as arrays.
+- **Never in the core.** These stores stay in this package; the core's `./sql` does not depend on effect-orm.
 
 ## Terms
 
