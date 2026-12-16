@@ -208,8 +208,9 @@ export const defineCoreTables = (kit: ColumnKit, names: CoreTableNames) => {
   const accountLockouts = OrmTable.make(names.accountLockouts, {
     key: text().primaryKey(),
     failures: integer(),
-    lockedUntil: named(timestamp(), "locked_until").nullable(),
-    lastAttemptAt: named(timestamp(), "last_attempt_at").nullable(),
+    // Epoch milliseconds, as `AccountLockoutStore` speaks them.
+    lockedUntil: named(millis(), "locked_until").nullable(),
+    lastAttemptAt: named(millis(), "last_attempt_at").nullable(),
   });
 
   const organizations = OrmTable.make(names.organizations, {
