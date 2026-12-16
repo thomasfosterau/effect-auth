@@ -18,8 +18,10 @@ import { resolveSchema, writeValues } from "./Columns.ts";
 import { OrmDatabase } from "./Database.ts";
 import * as EmailOtpStore from "./EmailOtpStore.ts";
 import * as MagicLinkStore from "./MagicLinkStore.ts";
+import * as MultiFactorStore from "./MultiFactorStore.ts";
 import * as OAuthStores from "./OAuthStores.ts";
 import * as PendingMultiFactorStore from "./PendingMultiFactorStore.ts";
+import * as WebAuthnStores from "./WebAuthnStores.ts";
 import { conformance } from "./testing/Conformance.ts";
 import { engines, runtime } from "./testing/Engines.ts";
 
@@ -31,6 +33,9 @@ engines.forEach(({ label, tables, database }) => {
       EmailOtpStore.layer(tables),
       PendingMultiFactorStore.layer(tables),
       AccountLockoutStore.layer(tables),
+      MultiFactorStore.layer(tables),
+      WebAuthnStores.challengeLayer(tables),
+      WebAuthnStores.credentialLayer(tables),
       OAuthStores.oauthStateLayer(tables),
       OAuthStores.oauthAccountLayer({ oauthAccounts: tables.oauthAccounts, users: tables }),
     ),
@@ -70,6 +75,9 @@ engines.forEach(({ label, tables, database }) => {
     Testing.pendingMultiFactorStoreConformance(),
     run,
   );
+  conformance(`${label}: MultiFactorStore`, Testing.multiFactorStoreConformance(), run);
+  conformance(`${label}: ChallengeStore`, Testing.challengeStoreConformance(), run);
+  conformance(`${label}: CredentialStore`, Testing.credentialStoreConformance(), run);
   conformance(`${label}: OAuthAccountStore`, Testing.oauthAccountStoreConformance(), run);
 
   describe(`${label}: store behaviour beyond the conformance suites`, () => {
