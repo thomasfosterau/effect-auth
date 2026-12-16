@@ -22,6 +22,7 @@ import * as EmailOtpStore from "./EmailOtpStore.ts";
 import * as MagicLinkStore from "./MagicLinkStore.ts";
 import * as MultiFactorStore from "./MultiFactorStore.ts";
 import * as OAuthStores from "./OAuthStores.ts";
+import * as OrganizationStores from "./OrganizationStores.ts";
 import * as PendingMultiFactorStore from "./PendingMultiFactorStore.ts";
 import * as WebAuthnStores from "./WebAuthnStores.ts";
 import { conformance } from "./testing/Conformance.ts";
@@ -38,6 +39,8 @@ engines.forEach(({ label, tables, database }) => {
       MultiFactorStore.layer(tables),
       AuditStore.layer(tables),
       DualAuthorizationStore.layer(tables),
+      OrganizationStores.organizationLayer(tables),
+      OrganizationStores.organizationDomainLayer(tables),
       WebAuthnStores.challengeLayer(tables),
       WebAuthnStores.credentialLayer(tables),
       OAuthStores.oauthStateLayer(tables),
@@ -77,6 +80,12 @@ engines.forEach(({ label, tables, database }) => {
   conformance(
     `${label}: PendingMultiFactorStore`,
     Testing.pendingMultiFactorStoreConformance(),
+    run,
+  );
+  conformance(`${label}: OrganizationStore`, Testing.organizationStoreConformance(), run);
+  conformance(
+    `${label}: OrganizationDomainStore`,
+    Testing.organizationDomainStoreConformance(),
     run,
   );
   conformance(
