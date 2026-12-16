@@ -14,7 +14,9 @@ import * as Testing from "../../testing/index.ts";
 import { afterAll, beforeAll, describe, expect } from "vite-plus/test";
 import * as AccountActivityStore from "./AccountActivityStore.ts";
 import * as AccountLockoutStore from "./AccountLockoutStore.ts";
+import * as AuditStore from "./AuditStore.ts";
 import { resolveSchema, writeValues } from "./Columns.ts";
+import * as DualAuthorizationStore from "./DualAuthorizationStore.ts";
 import { OrmDatabase } from "./Database.ts";
 import * as EmailOtpStore from "./EmailOtpStore.ts";
 import * as MagicLinkStore from "./MagicLinkStore.ts";
@@ -34,6 +36,8 @@ engines.forEach(({ label, tables, database }) => {
       PendingMultiFactorStore.layer(tables),
       AccountLockoutStore.layer(tables),
       MultiFactorStore.layer(tables),
+      AuditStore.layer(tables),
+      DualAuthorizationStore.layer(tables),
       WebAuthnStores.challengeLayer(tables),
       WebAuthnStores.credentialLayer(tables),
       OAuthStores.oauthStateLayer(tables),
@@ -75,6 +79,12 @@ engines.forEach(({ label, tables, database }) => {
     Testing.pendingMultiFactorStoreConformance(),
     run,
   );
+  conformance(
+    `${label}: DualAuthorizationStore`,
+    Testing.dualAuthorizationStoreConformance(),
+    run,
+  );
+  conformance(`${label}: AuditStore`, Testing.auditStoreConformance(), run);
   conformance(`${label}: MultiFactorStore`, Testing.multiFactorStoreConformance(), run);
   conformance(`${label}: ChallengeStore`, Testing.challengeStoreConformance(), run);
   conformance(`${label}: CredentialStore`, Testing.credentialStoreConformance(), run);

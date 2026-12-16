@@ -14,6 +14,7 @@ import * as OrmTable from "@thomasfosterau/effect-orm/Table";
 import * as Constraint from "@thomasfosterau/effect-orm/Constraint";
 import * as Index from "@thomasfosterau/effect-orm/TableIndex";
 import { eq } from "@thomasfosterau/effect-orm";
+import { AttributeValue } from "../../Entity.ts";
 
 type Builder = OrmColumn.AnyColumnBuilder;
 
@@ -88,6 +89,7 @@ export const defaultCoreTableNames: CoreTableNames = {
 
 const StringList = Schema.Array(Schema.String);
 const JsonRecord = Schema.Record(Schema.String, Schema.Unknown);
+const RequestContext = Schema.Record(Schema.String, AttributeValue);
 
 /** Declare the core tables and their indexes in one dialect. */
 export const defineCoreTables = (kit: ColumnKit, names: CoreTableNames) => {
@@ -307,7 +309,7 @@ export const defineCoreTables = (kit: ColumnKit, names: CoreTableNames) => {
     actionId: named(text(), "action_id"),
     resourceType: named(text(), "resource_type"),
     resourceId: named(text(), "resource_id"),
-    context: json(JsonRecord),
+    context: json(RequestContext),
     requesterType: named(text(), "requester_type"),
     requesterId: named(text(), "requester_id"),
     createdAt: named(timestamp(), "created_at"),
