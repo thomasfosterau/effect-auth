@@ -2,8 +2,10 @@
  * The SQL names of this package's tables.
  */
 
+import { type CoreTableNames, defaultCoreTableNames } from "./CoreTables.ts";
+
 /** The SQL name of each table this package declares. */
-export interface TableNames {
+export interface TableNames extends CoreTableNames {
   readonly sessions: string;
   readonly users: string;
   readonly identifiers: string;
@@ -15,6 +17,7 @@ export interface TableNames {
 
 /** The `effect_auth_*` names, which effect-auth-drizzle uses too. */
 export const defaultTableNames: TableNames = {
+  ...defaultCoreTableNames,
   sessions: "effect_auth_sessions",
   users: "effect_auth_users",
   identifiers: "effect_auth_identifiers",

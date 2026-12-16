@@ -10,9 +10,19 @@ import * as OrmDatabase from "@thomasfosterau/effect-orm/Database";
 import * as Index from "@thomasfosterau/effect-orm/TableIndex";
 import * as Column from "@thomasfosterau/effect-orm-sqlite/Column";
 import * as Table from "@thomasfosterau/effect-orm-sqlite/Table";
+import { type ColumnKit, defineCoreTables } from "./CoreTables.ts";
 import { type TableNames, resolveTableNames } from "./TableNames.ts";
 
 const Permissions = Schema.Record(Schema.String, Schema.Array(Schema.String));
+const kit: ColumnKit = {
+  text: Column.text,
+  integer: Column.integer,
+  millis: Column.integer,
+  timestamp: Column.timestamp,
+  boolean: Column.boolean,
+  json: (schema) => Column.json(schema),
+};
+
 const instant = (name: string) => Column.timestamp().named(name);
 
 /**
@@ -103,7 +113,10 @@ export const defineTables = (names?: Partial<TableNames>) => {
     interval: Column.integer().named("poll_interval"),
   });
 
+  const core = defineCoreTables(kit, resolved);
+
   return {
+    ...core.tables,
     sessions,
     users,
     identifiers,
@@ -137,6 +150,8 @@ export const defineTables = (names?: Partial<TableNames>) => {
         [deviceAuthorizations.userCode],
         { unique: true },
       ),
+      ...Object.values(core.tables),
+      ...core.indexes,
     ),
   };
 };

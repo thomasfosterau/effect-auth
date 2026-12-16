@@ -9,9 +9,19 @@ import * as Auth from "../../index.ts";
 import * as OrmDatabase from "@thomasfosterau/effect-orm/Database";
 import * as Index from "@thomasfosterau/effect-orm/TableIndex";
 import { Column, Table } from "@thomasfosterau/effect-orm-pg";
+import { type ColumnKit, defineCoreTables } from "./CoreTables.ts";
 import { type TableNames, resolveTableNames } from "./TableNames.ts";
 
 const Permissions = Schema.Record(Schema.String, Schema.Array(Schema.String));
+const kit: ColumnKit = {
+  text: Column.text,
+  integer: Column.integer,
+  millis: () => Column.bigint({ mode: "number" }),
+  timestamp: Column.timestamp,
+  boolean: Column.boolean,
+  json: (schema) => Column.jsonb(schema),
+};
+
 const instant = (name: string) => Column.timestamp().named(name);
 
 /**
@@ -102,7 +112,10 @@ export const defineTables = (names?: Partial<TableNames>) => {
     interval: Column.integer().named("poll_interval"),
   });
 
+  const core = defineCoreTables(kit, resolved);
+
   return {
+    ...core.tables,
     sessions,
     users,
     identifiers,
@@ -136,6 +149,8 @@ export const defineTables = (names?: Partial<TableNames>) => {
         [deviceAuthorizations.userCode],
         { unique: true },
       ),
+      ...Object.values(core.tables),
+      ...core.indexes,
     ),
   };
 };
