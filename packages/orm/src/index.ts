@@ -31,6 +31,8 @@ export * as DualAuthorizationStore from "./DualAuthorizationStore.ts";
 export * as EmailOtpStore from "./EmailOtpStore.ts";
 /** @since 0.13.0 */
 export * as EmailPasswordStore from "./EmailPasswordStore.ts";
+/** @since 0.17.0 */
+export * as FromSql from "./FromSql.ts";
 /** @since 0.13.0 */
 export * as IdentifierStore from "./IdentifierStore.ts";
 /** @since 0.13.0 */

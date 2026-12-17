@@ -32,6 +32,7 @@ const stores = Orm.Layers.layer().pipe(Layer.provide(Orm.Database.layerEffect(Cl
 | `OrganizationStores`, `DualAuthorizationStore`, `AuditStore`, `AccountActivityStore`                                                                         | Organizations, dual authorization, the audit chain and account activity |
 | `Pg`, `./Sqlite`                                                                                                                                             | This package's tables, `defineTables(names)` and their `group`          |
 | `Portable`                                                                                                                                                   | The same tables in portable SQL under `auth_*` names, for any dialect   |
+| `FromSql.migrate`, `FromSql.statements(dialect)`                                                                                                             | Moves a database the core `./sql` created onto `Portable.tables`        |
 | `Columns.defineSchema`, `defineApiKeyTable`, `defineTokenTable`, `defineRateLimitTable`, `defineDeviceAuthorizationTable`                                    | The stores over tables you already have                                 |
 
 ## Links
