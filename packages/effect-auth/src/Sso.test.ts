@@ -1,5 +1,6 @@
 import { memoryUserUpdates } from "./testing/MemoryStores.ts";
 import { sha256Hex } from "./testing/Sha256.ts";
+import { expectFailTag } from "./testing/ResultAssertions.ts";
 import {
   CA_CERTIFICATE,
   GOOD_CERTIFICATE,
@@ -747,7 +748,7 @@ describe("SsoService", () => {
             .registerProvider("admin", { ...ACME, issuer: "https://10.0.0.1", discover: true })
             .pipe(Effect.provide(layer)),
         );
-        expect(Exit.isFailure(privateIssuer)).toBe(true);
+        expectFailTag(privateIssuer, "SsoError");
         expect(requested).toEqual([]);
 
         const privateToken = yield* Effect.exit(
@@ -762,7 +763,7 @@ describe("SsoService", () => {
             })
             .pipe(Effect.provide(layer)),
         );
-        expect(Exit.isFailure(privateToken)).toBe(true);
+        expectFailTag(privateToken, "SsoError");
         expect(MutableHashMap.size(providers)).toBe(0);
       }).pipe(
         Effect.ensuring(

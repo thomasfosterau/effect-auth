@@ -8,6 +8,7 @@ import * as Redacted from "effect/Redacted";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
+import { expectFailTag } from "../testing/ResultAssertions.ts";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, OpenApi } from "effect/http-api";
 import { cookieNames } from "../SessionCookies.ts";
@@ -189,7 +190,7 @@ describe("HttpMiddleware.layer – sessionCookie handler", () => {
   it.effect("no session cookie → Unauthorized failure", () =>
     Effect.gen(function* () {
       const exit = yield* Effect.exit(runCookiePath(makeWebRequest(), Effect.succeed(ok)));
-      expect(Exit.isFailure(exit)).toBe(true);
+      expectFailTag(exit, "Unauthorized");
     }),
   );
 
@@ -198,7 +199,7 @@ describe("HttpMiddleware.layer – sessionCookie handler", () => {
       const exit = yield* Effect.exit(
         runCookiePath(makeWebRequest({ cookie: "bad-token-xyz" }), Effect.succeed(ok)),
       );
-      expect(Exit.isFailure(exit)).toBe(true);
+      expectFailTag(exit, "Unauthorized");
     }),
   );
 
@@ -382,14 +383,14 @@ describe("HttpMiddleware.layer – bearer handler", () => {
   it.effect("invalid Bearer token → Unauthorized failure", () =>
     Effect.gen(function* () {
       const exit = yield* Effect.exit(runBearerPath("bad-token-xyz", Effect.succeed(ok)));
-      expect(Exit.isFailure(exit)).toBe(true);
+      expectFailTag(exit, "Unauthorized");
     }),
   );
 
   it.effect("empty Bearer token → Unauthorized failure", () =>
     Effect.gen(function* () {
       const exit = yield* Effect.exit(runBearerPath("", Effect.succeed(ok)));
-      expect(Exit.isFailure(exit)).toBe(true);
+      expectFailTag(exit, "Unauthorized");
     }),
   );
 
@@ -427,7 +428,8 @@ describe("HttpMiddleware.layer – bearer handler", () => {
         ),
       );
 
-      expect(exits.map(Exit.isFailure)).toEqual([true, true]);
+      expectFailTag(exits[0], "Unauthorized");
+      expectFailTag(exits[1], "Unauthorized");
       expect(validations).toBe(1);
     }),
   );
