@@ -42,8 +42,13 @@ export interface ReferenceRow {
  * @category models
  */
 export interface ReferenceAccess<Id> {
-  /** The per-row predicate. Never fails; `false` is a 404 to the caller. */
-  readonly canView: (row: ReferenceRow) => Effect.Effect<boolean, never, Id>;
+  /**
+   * The per-row predicate; `false` is a 404 to the caller. Fails only when a
+   * provided seam does (`OwnedAccess.RelationLookupError`), a server error.
+   */
+  readonly canView: (
+    row: ReferenceRow,
+  ) => Effect.Effect<boolean, OwnedAccess.RelationLookupError, Id>;
   /** The per-request read scope a list renders as its `WHERE`; the owned shape. */
   readonly readScope: Effect.Effect<OwnedAccess.OwnedReadScope, never, Id>;
   /**
@@ -222,7 +227,9 @@ export const make = <Id, User extends Guard.Viewer, Rung extends string>(
     ).allowed;
   };
 
-  const canView = (row: ReferenceRow): Effect.Effect<boolean, never, Id> =>
+  const canView = (
+    row: ReferenceRow,
+  ): Effect.Effect<boolean, OwnedAccess.RelationLookupError, Id> =>
     Effect.gen(function* () {
       const viewer = yield* guards.viewer;
       if (decide(viewer, row, { follows: false, member: false })) return true;

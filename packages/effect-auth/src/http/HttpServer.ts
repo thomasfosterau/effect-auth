@@ -2236,7 +2236,8 @@ const signInWithGoogleOneTap = (credential: { readonly idToken: string; readonly
     const oneTap = yield* resolveGoogleOneTap;
     const result = yield* oneTap.service.signIn(credential.idToken, credential.nonce).pipe(
       Effect.catchTags({
-        GoogleOneTapError: (e) => Effect.fail(new S.Unauthorized({ message: e.message })),
+        GoogleOneTapError: (e) =>
+          Effect.fail(new S.Unauthorized({ message: e.message, code: e.code })),
         AuthError: (e) => internalServerError(e),
         ...hookFailures,
       }),
@@ -2606,6 +2607,7 @@ export const passwordResetsGroupLayer = HttpApiBuilder.group(
           yield* passwordReset.resetPassword(token, newPassword).pipe(
             Effect.catchTags({
               PasswordResetError: (e) => Effect.fail(new S.BadRequest({ message: e.message })),
+              PasswordPolicyError: passwordPolicyFailure,
               AuthError: (e) => internalServerError(e),
               HashingError: (e) => internalServerError(e),
               ...hookFailures,
@@ -4573,7 +4575,7 @@ const asSsoRequest = <A, R>(
   self: Effect.Effect<A, SsoError | AuthError, R>,
 ): Effect.Effect<A, S.BadRequest | S.InternalServerError, R> =>
   Effect.catchTags(self, {
-    SsoError: (e) => Effect.fail(new S.BadRequest({ message: e.message })),
+    SsoError: (e) => Effect.fail(new S.BadRequest({ message: e.message, code: e.code })),
     AuthError: (e) => internalServerError(e),
   });
 
@@ -5022,7 +5024,9 @@ export const authGroupLayer = (
           }
           const result = yield* sso.service.handleCallback(payload.state, payload.code).pipe(
             Effect.catchTags({
-              SsoError: (e) => Effect.fail(new S.BadRequest({ message: e.message })),
+              SsoError: (e) => Effect.fail(new S.BadRequest({ message: e.message, code: e.code })),
+              // The IdP failed, not the caller: logged, and answered generically.
+              SsoUpstreamError: (e) => internalServerError(e),
               AuthError: (e) => internalServerError(e),
               ...hookFailures,
             }),
@@ -5089,7 +5093,7 @@ export const authGroupLayer = (
           const sso = yield* resolveSso;
           return yield* sso.service.samlMetadata(params.providerId).pipe(
             Effect.catchTags({
-              SsoError: (e) => Effect.fail(new S.BadRequest({ message: e.message })),
+              SsoError: (e) => Effect.fail(new S.BadRequest({ message: e.message, code: e.code })),
               AuthError: (e) => internalServerError(e),
             }),
           );
@@ -5239,7 +5243,8 @@ export const authGroupLayer = (
           const { token, presentation } = presented.value;
           return yield* oidc.service.userinfo(token, presentation).pipe(
             Effect.catchTags({
-              OidcProviderError: (e) => Effect.fail(new S.Unauthorized({ message: e.message })),
+              OidcProviderError: (e) =>
+                Effect.fail(new S.Unauthorized({ message: e.message, code: e.code })),
               AuthError: (e) => internalServerError(e),
             }),
           );

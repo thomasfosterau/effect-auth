@@ -8,6 +8,7 @@
 
 import { eq, getTableColumns, type Column } from "drizzle-orm";
 import * as DateTime from "effect/DateTime";
+import { SecureRandom } from "effect/crypto";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Arr from "effect/Array";
@@ -105,6 +106,11 @@ export const make = (
 ): Effect.Effect<typeof Auth.Email.EmailPasswordStore.Service, never, DrizzleDatabase> =>
   Effect.gen(function* () {
     const query = queryRunner(yield* DrizzleDatabase);
+    // New user ids come from the SecureRandom in context where the store is built.
+    const random = Option.getOrElse(
+      yield* Effect.serviceOption(SecureRandom.SecureRandom),
+      () => PlatformCrypto.instance,
+    );
     const users = resolveSchema(schema).users;
     const password = yield* passwordColumn(users);
     const column = users.columns;
@@ -129,7 +135,7 @@ export const make = (
           input.attributes ?? {},
           "emailPassword.createUser",
         );
-        const id = yield* PlatformCrypto.instance.uuidV4();
+        const id = yield* random.uuidV4();
         const now = yield* DateTime.nowAsDate;
         yield* query("emailPassword.createUser", (db) =>
           db

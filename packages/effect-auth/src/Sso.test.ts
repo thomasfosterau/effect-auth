@@ -67,7 +67,7 @@ import { type SsoProvider } from "./Sso.ts";
 import { type OAuthCreateUserInput, OAuthStateStore, OAuthUserStore } from "./oauth/OAuth.ts";
 import { oauthStateStoreKV } from "./KeyValueStores.ts";
 import { KeyValueStore } from "effect/persistence";
-import { SsoProviderStore, SsoError, SsoService } from "./Sso.ts";
+import { SsoProviderStore, SsoError, SsoService, SsoUpstreamError } from "./Sso.ts";
 import * as Sso from "./Sso.ts";
 import * as ManagedUser from "./ManagedUser.ts";
 import {
@@ -2236,7 +2236,9 @@ describe("SSO callback state is single-use", () => {
   it("refuses a callback replayed after the first use failed at the IdP", async () => {
     const callback = await started();
     const failed = await withFailingIdp(() => Effect.runPromise(Effect.flip(callback("code-1"))));
-    expect(failed).toBeInstanceOf(SsoError);
+    // The IdP's failure is upstream, never the caller's refusal.
+    expect(failed).toBeInstanceOf(SsoUpstreamError);
+    expect(failed.code).toBe("SSO_UPSTREAM_FAILED");
 
     // The failed attempt spent the state: a retry with a code the IdP would
     // accept is still refused.
@@ -2245,6 +2247,7 @@ describe("SSO callback state is single-use", () => {
     );
     expect(replay).toBeInstanceOf(SsoError);
     expect(replay.message).toMatch(/already used/);
+    expect(replay.code).toBe("SSO_ERROR");
   });
 
   it("admits only one of two concurrent callbacks carrying the same state", async () => {
@@ -2262,7 +2265,7 @@ describe("SSO callback state is single-use", () => {
     expect(refusals[0]?.message).toMatch(/already used/);
   });
 
-  it.effect("answers 400 to a POST /sso/callback replayed after a failed exchange", () =>
+  it.effect("answers a failed exchange with a generic 500, and its replay with 400", () =>
     Effect.gen(function* () {
       const fx = makeHttpFixture();
       const adminSid = fx.makeSession(fx.seedUser("admin@acme.test", { role: "admin" }));
@@ -2276,7 +2279,9 @@ describe("SSO callback state is single-use", () => {
       const failed = yield* Effect.promise(() =>
         withFailingIdp(() => fx.handler(callbackPost({ state, code: "code-1" }, cookie))),
       );
-      expect(failed.status).toBe(400);
+      // The IdP failed, not the caller: a logged 500 that shows none of its answer.
+      expect(failed.status).toBe(500);
+      expect(yield* Effect.promise(() => failed.text())).not.toMatch(/invalid_grant|status 400/);
 
       const replay = yield* Effect.promise(() =>
         withFetch(ACME_IDP_ROUTES, () =>
@@ -2285,6 +2290,8 @@ describe("SSO callback state is single-use", () => {
       );
       expect(replay.status).toBe(400);
       expect(replay.headers.get("set-cookie")).toBeNull();
+      const body = yield* Effect.promise(() => replay.json());
+      expect(body).toMatchObject({ code: "SSO_ERROR" });
     }),
   );
 

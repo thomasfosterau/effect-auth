@@ -11,6 +11,7 @@ import * as Arr from "effect/Array";
 import * as P from "effect/Predicate";
 import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
+import { SecureRandom } from "effect/crypto";
 import { SqlClient, SqlConnection, SqlError, Statement } from "effect/sql";
 import { Reactivity } from "effect/reactivity";
 import * as TestClock from "effect/testing/TestClock";
@@ -19,6 +20,7 @@ import { types, type PGlite } from "@electric-sql/pglite";
 import * as PgliteClient from "@effect/sql-pglite/PgliteClient";
 import * as Auth from "../index.ts";
 import * as Testing from "../testing/index.ts";
+import { zeroCrypto } from "../testing/Passwordless.ts";
 import { migrate, schemaStatements } from "./Schema.ts";
 import * as Sql from "./Stores.ts";
 import { layer } from "./Stores.ts";
@@ -368,6 +370,22 @@ const storeContract = (engine: StoreEngine): void => {
 
   describe(`@thomasfosterau/effect-auth/sql stores over ${engine.name}`, () => {
     engine.hooks();
+
+    it.effect("draws a new user's id from the SecureRandom provided where the store is built", () =>
+      Effect.gen(function* () {
+        const { user } = yield* Effect.promise(() =>
+          run(
+            Effect.gen(function* () {
+              const store = yield* Sql.makeEmailPasswordStore.pipe(
+                Effect.provideService(SecureRandom.SecureRandom, zeroCrypto),
+              );
+              return yield* store.createUser({});
+            }),
+          ),
+        );
+        expect(user.id).toBe("00000000-0000-4000-8000-000000000000");
+      }),
+    );
 
     it.effect("migrate is idempotent and creates every auth_ table", () =>
       Effect.gen(function* () {

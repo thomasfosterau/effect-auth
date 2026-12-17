@@ -134,7 +134,10 @@ export const ownedListFilter =
  * @category layers
  */
 export const isFollowerLayer = (options: {
-  readonly isFollower: (followerId: string, ownerId: string) => Effect.Effect<boolean>;
+  readonly isFollower: (
+    followerId: string,
+    ownerId: string,
+  ) => Effect.Effect<boolean, Auth.OwnedAccess.RelationLookupError>;
   readonly followingQuery: (followerId: string) => SQLWrapper;
 }): Layer.Layer<Auth.OwnedAccess.IsFollower> =>
   Layer.succeed(Auth.OwnedAccess.IsFollower, {
@@ -152,7 +155,10 @@ export const isFollowerLayer = (options: {
  * @category layers
  */
 export const isMemberLayer = (options: {
-  readonly isMember: (accountId: string, groupId: string) => Effect.Effect<boolean>;
+  readonly isMember: (
+    accountId: string,
+    groupId: string,
+  ) => Effect.Effect<boolean, Auth.OwnedAccess.RelationLookupError>;
   readonly groupsQuery: (accountId: string) => SQLWrapper;
 }): Layer.Layer<Auth.OwnedAccess.IsMember> =>
   Layer.succeed(Auth.OwnedAccess.IsMember, {

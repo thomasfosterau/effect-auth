@@ -17,7 +17,7 @@ import * as P from "effect/Predicate";
 import { Digest, SecureRandom } from "effect/crypto";
 import type { HttpClient } from "effect/http";
 import * as OutboundHttp from "./OutboundHttp.ts";
-import type { AuthError } from "./Errors.ts";
+import { ErrorCode, type AuthError } from "./Errors.ts";
 import type { HookError } from "./Hooks.ts";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
 import { SessionService } from "./SessionService.ts";
@@ -43,7 +43,11 @@ export class GoogleOneTapError extends Schema.TaggedError<
 >()("GoogleOneTapError", {
   message: Schema.String,
   cause: Schema.optionalKey(Schema.Unknown),
-}) {}
+}) {
+  get code(): typeof ErrorCode.GOOGLE_ONE_TAP_ERROR {
+    return ErrorCode.GOOGLE_ONE_TAP_ERROR;
+  }
+}
 
 /** Google's JWKS document location. */
 export const GOOGLE_JWKS_ENDPOINT = "https://www.googleapis.com/oauth2/v3/certs";

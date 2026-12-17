@@ -11,6 +11,7 @@ import * as LastLoginMethod from "./LastLoginMethod.ts";
 import * as EmailPassword from "../email/EmailPassword.ts";
 import { EmailPasswordStore } from "../email/EmailPassword.ts";
 import { IdentifierStore, memoryIdentifierStore, type Identifier } from "../Identifier.ts";
+import * as PlatformCrypto from "../PlatformCrypto.ts";
 import { PasswordHasher } from "../password/Password.ts";
 import * as Password from "../password/Password.ts";
 import { SessionService } from "../SessionService.ts";
@@ -85,7 +86,7 @@ const makeFixture = () => {
     Layer.provide(sessionManager),
   );
 
-  return { layer: Layer.mergeAll(stores, sessionManager, hooks), sessions };
+  return { layer: Layer.mergeAll(stores, sessionManager, hooks, PlatformCrypto.layer), sessions };
 };
 
 describe("LastLoginMethodPlugin", () => {

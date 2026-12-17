@@ -8,6 +8,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import { SecureRandom } from "effect/crypto";
 import * as R from "effect/Record";
 import * as Auth from "@thomasfosterau/effect-auth";
 import * as PlatformCrypto from "@thomasfosterau/effect-auth/PlatformCrypto";
@@ -92,7 +93,11 @@ export const userCreator = (query: Query, users: UserSchema, label: string) => {
   ): Effect.Effect<Auth.UserStore.CreateUserResult, Auth.Errors.AuthError> =>
     Effect.gen(function* () {
       const { columns, bag } = yield* splitAttributes(users, keys, input.attributes ?? {}, label);
-      const id = yield* PlatformCrypto.instance.uuidV4();
+      const random = Option.getOrElse(
+        yield* Effect.serviceOption(SecureRandom.SecureRandom),
+        () => PlatformCrypto.instance,
+      );
+      const id = yield* random.uuidV4();
       const now = yield* DateTime.now;
       const rows = yield* query(label, (db) =>
         db

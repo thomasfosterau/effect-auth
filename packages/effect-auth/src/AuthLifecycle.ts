@@ -40,6 +40,7 @@ import {
 } from "./User.ts";
 import type * as Types from "./Types.ts";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
+import { SecureRandom } from "effect/crypto";
 import type { Digest } from "effect/crypto";
 
 /**
@@ -291,8 +292,10 @@ export const make = (
   | Hooks
   | RateLimitStore
   | Digest.Digest
+  | SecureRandom.SecureRandom
 > =>
   Effect.gen(function* () {
+    const random = yield* SecureRandom.SecureRandom;
     const requireEmailVerification = config.requireEmailVerification ?? false;
     const sendOnSignUp = config.sendOnSignUp ?? requireEmailVerification;
     const sendOnSignIn = config.sendOnSignIn ?? false;
@@ -469,7 +472,7 @@ export const make = (
               return {
                 recovered: true as const,
                 user: {
-                  id: yield* PlatformCrypto.instance.uuidV4(),
+                  id: yield* random.uuidV4(),
                   ...(input.name !== undefined && { name: input.name }),
                   createdAt: now,
                   updatedAt: now,

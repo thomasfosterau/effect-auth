@@ -12,6 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
+import * as Schema from "effect/Schema";
 import type { ServeableAxis } from "./Cacheability.ts";
 import * as Condition from "./Condition.ts";
 import * as Entity from "./Entity.ts";
@@ -158,6 +159,31 @@ export const serveableAxes: ReadonlyArray<ServeableAxis> = [
 // ---------------------------------------------------------------------------
 
 /**
+ * A provided {@link IsFollower} or {@link IsMember} seam could not read its
+ * answer (its store failed). The row checks fail with it rather than answer
+ * `false`, so an outage is a server error to the caller, never a missing row.
+ * An adapter maps its store's failure into it, keeping the cause.
+ *
+ * @since 0.16.0
+ * @category errors
+ */
+export class RelationLookupError extends Schema.TaggedError<
+  RelationLookupError,
+  { readonly brand: unique symbol }
+>()("RelationLookupError", {
+  relation: Schema.Literals(["follower", "member"]),
+  cause: Schema.optionalKey(Schema.Unknown),
+}) {
+  get code(): "RELATION_LOOKUP_FAILED" {
+    return "RELATION_LOOKUP_FAILED";
+  }
+
+  override get message(): string {
+    return `The ${this.relation} relation could not be read`;
+  }
+}
+
+/**
  * Whether one account follows another — the `followers` state's one external
  * fact — in both of the shapes a read needs: a row check, and the viewer's
  * follow set for a list.
@@ -172,7 +198,11 @@ export const serveableAxes: ReadonlyArray<ServeableAxis> = [
 export class IsFollower extends Context.Service<
   IsFollower,
   {
-    readonly isFollower: (followerId: string, ownerId: string) => Effect.Effect<boolean>;
+    /** Fails with {@link RelationLookupError} when the answer cannot be read. */
+    readonly isFollower: (
+      followerId: string,
+      ownerId: string,
+    ) => Effect.Effect<boolean, RelationLookupError>;
     readonly following: (followerId: string) => FollowingSet;
   }
 >()("@effect-auth/IsFollower") {}
@@ -205,7 +235,11 @@ export const isFollowerNever: Layer.Layer<IsFollower> = Layer.succeed(IsFollower
 export class IsMember extends Context.Service<
   IsMember,
   {
-    readonly isMember: (accountId: string, groupId: string) => Effect.Effect<boolean>;
+    /** Fails with {@link RelationLookupError} when the answer cannot be read. */
+    readonly isMember: (
+      accountId: string,
+      groupId: string,
+    ) => Effect.Effect<boolean, RelationLookupError>;
     readonly groupsOf: (accountId: string) => FollowingSet;
   }
 >()("@effect-auth/IsMember") {}
@@ -220,6 +254,54 @@ export const isMemberNever: Layer.Layer<IsMember> = Layer.succeed(IsMember, {
   isMember: () => Effect.succeed(false),
   groupsOf: () => nobody,
 });
+
+/** A seam answer that reads a {@link RelationLookupError} as `false`, logging it. */
+const orNobody = (answer: Effect.Effect<boolean, RelationLookupError>): Effect.Effect<boolean> =>
+  Effect.catchTag(answer, "RelationLookupError", (error) =>
+    Effect.as(
+      Effect.logWarning("Relation lookup failed; answering false", { relation: error.relation }),
+      false,
+    ),
+  );
+
+/**
+ * {@link IsFollower} from `layer`, with a failed row check answered as `false`
+ * (logged as a warning) instead of failing the read. This is an explicit
+ * choice to turn an outage into 404s; by default a failure reaches the caller.
+ *
+ * @since 0.16.0
+ * @category layers
+ */
+export const isFollowerOrNobody = <E, R>(
+  layer: Layer.Layer<IsFollower, E, R>,
+): Layer.Layer<IsFollower, E, R> =>
+  Layer.effect(
+    IsFollower,
+    Effect.map(Effect.service(IsFollower), (seam) => ({
+      isFollower: (followerId: string, ownerId: string) =>
+        orNobody(seam.isFollower(followerId, ownerId)),
+      following: seam.following,
+    })),
+  ).pipe(Layer.provide(layer));
+
+/**
+ * {@link IsMember} from `layer`, with a failed row check answered as `false`
+ * (logged as a warning) instead of failing the read. See
+ * {@link isFollowerOrNobody}.
+ *
+ * @since 0.16.0
+ * @category layers
+ */
+export const isMemberOrNobody = <E, R>(
+  layer: Layer.Layer<IsMember, E, R>,
+): Layer.Layer<IsMember, E, R> =>
+  Layer.effect(
+    IsMember,
+    Effect.map(Effect.service(IsMember), (seam) => ({
+      isMember: (accountId: string, groupId: string) => orNobody(seam.isMember(accountId, groupId)),
+      groupsOf: seam.groupsOf,
+    })),
+  ).pipe(Layer.provide(layer));
 
 /**
  * The relationship questions one read may ask of the seams: whether the
@@ -252,8 +334,8 @@ const noRelations: RelationFacts = { follows: false, member: false };
 const ask = <I, S>(
   key: Context.Key<I, S>,
   subject: Option.Option<string>,
-  question: (seam: S, subject: string) => Effect.Effect<boolean>,
-): Effect.Effect<boolean> =>
+  question: (seam: S, subject: string) => Effect.Effect<boolean, RelationLookupError>,
+): Effect.Effect<boolean, RelationLookupError> =>
   Option.match(Option.filter(subject, P.isString), {
     onNone: () => Effect.succeed(false),
     onSome: (asked) =>
@@ -265,7 +347,8 @@ const ask = <I, S>(
 /**
  * Ask {@link IsFollower} and {@link IsMember} about `accountId`, failing
  * closed: an unprovided seam answers `false`, and a question whose subject is
- * absent or not a string is never put to the seam at all.
+ * absent or not a string is never put to the seam at all. A provided seam's
+ * {@link RelationLookupError} is passed on, never read as `false`.
  *
  * @since 0.3.0
  * @category seams
@@ -273,7 +356,7 @@ const ask = <I, S>(
 export const relationFacts = (
   accountId: string,
   questions: RelationQuestions,
-): Effect.Effect<RelationFacts> =>
+): Effect.Effect<RelationFacts, RelationLookupError> =>
   Effect.all(
     {
       follows: ask(IsFollower, Option.fromUndefinedOr(questions.followersOf), (seam, ownerId) =>
@@ -299,8 +382,12 @@ export const relationFacts = (
  * @category models
  */
 export interface OwnedAccess<Id> {
-  /** The per-row predicate. Never fails; `false` is a 404 to the caller. */
-  readonly canView: (row: OwnedRow) => Effect.Effect<boolean, never, Id>;
+  /**
+   * The per-row predicate; `false` is a 404 to the caller. Fails only when a
+   * provided seam does ({@link RelationLookupError}), which is a server error,
+   * never a 404.
+   */
+  readonly canView: (row: OwnedRow) => Effect.Effect<boolean, RelationLookupError, Id>;
   /** The per-request read scope a list renders as its `WHERE`. */
   readonly readScope: Effect.Effect<OwnedReadScope, never, Id>;
   /**
@@ -543,7 +630,7 @@ export const make = <Id, User extends Guard.Viewer, Rung extends string>(
     ).allowed;
   };
 
-  const canView = (row: OwnedRow): Effect.Effect<boolean, never, Id> =>
+  const canView = (row: OwnedRow): Effect.Effect<boolean, RelationLookupError, Id> =>
     Effect.gen(function* () {
       const viewer = yield* guards.viewer;
       if (decide(viewer, row, noRelations)) return true;

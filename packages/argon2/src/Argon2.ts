@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
+import { SecureRandom } from "effect/crypto";
 import * as R from "effect/Record";
 import { HashingError } from "@thomasfosterau/effect-auth/Errors";
 import { Password } from "@thomasfosterau/effect-auth";
@@ -343,14 +344,24 @@ export const argon2Hasher = (options?: Argon2Options): PasswordHasherService => 
 export const argon2HasherLayer = (
   options?: Argon2Options,
 ): Layer.Layer<Password.PasswordHasher> => {
-  const hasher = argon2Hasher(options);
   const concurrency = options?.concurrency;
-  return Layer.succeed(
-    PasswordHasher,
+  const bounded = (hasher: PasswordHasherService) =>
     concurrency === false
       ? hasher
       : concurrency === undefined
         ? Password.withConcurrency(hasher)
-        : Password.withConcurrency(hasher, concurrency),
+        : Password.withConcurrency(hasher, concurrency);
+  // Built here so an invalid configuration throws when the layer is made.
+  const pinned = bounded(argon2Hasher(options));
+  return Layer.effect(
+    PasswordHasher,
+    // Salts come from `options.random`, else the SecureRandom in context, else Web Crypto.
+    Effect.serviceOption(SecureRandom.SecureRandom).pipe(
+      Effect.map((ambient) =>
+        options?.random === undefined && Option.isSome(ambient)
+          ? bounded(argon2Hasher({ ...options, random: ambient.value }))
+          : pinned,
+      ),
+    ),
   );
 };
