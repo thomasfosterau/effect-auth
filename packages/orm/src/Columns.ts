@@ -48,7 +48,8 @@ export class SchemaMappingError extends Schema.TaggedError<
   message: Schema.String,
 }) {}
 
-const columnOf = (table: OrmTable.AnyTable, key: string): OrmTable.AnyColumn =>
+/** The column of `table` keyed `key`; a missing one is a `SchemaMappingError` defect. */
+export const columnOf = (table: OrmTable.AnyTable, key: string): OrmTable.AnyColumn =>
   Option.getOrThrowWith(
     OrmTable.column(table, key),
     () =>
