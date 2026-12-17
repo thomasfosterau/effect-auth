@@ -31,6 +31,7 @@ const stores = Orm.Layers.layer().pipe(Layer.provide(Orm.Database.layerEffect(Cl
 | `WebAuthnStores`, `OAuthStores`, `MagicLinkStore`, `EmailOtpStore`, `MultiFactorStore`, `PendingMultiFactorStore`, `AccountLockoutStore`, `SignUpUserStores` | Passkeys, OAuth, passwordless sign-in and second factors                |
 | `OrganizationStores`, `DualAuthorizationStore`, `AuditStore`, `AccountActivityStore`                                                                         | Organizations, dual authorization, the audit chain and account activity |
 | `Pg`, `./Sqlite`                                                                                                                                             | This package's tables, `defineTables(names)` and their `group`          |
+| `Portable`                                                                                                                                                   | The same tables in portable SQL under `auth_*` names, for any dialect   |
 | `Columns.defineSchema`, `defineApiKeyTable`, `defineTokenTable`, `defineRateLimitTable`, `defineDeviceAuthorizationTable`                                    | The stores over tables you already have                                 |
 
 ## Links

@@ -47,6 +47,8 @@ export * as OrganizationStores from "./OrganizationStores.ts";
 export * as PendingMultiFactorStore from "./PendingMultiFactorStore.ts";
 /** @since 0.13.0 */
 export * as Pg from "./Pg.ts";
+/** @since 0.17.0 */
+export * as Portable from "./Portable.ts";
 /** @since 0.13.0 */
 export * as RateLimitStore from "./RateLimitStore.ts";
 /** @since 0.13.0 */
