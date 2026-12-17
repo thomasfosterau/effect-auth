@@ -155,6 +155,11 @@ export interface OidcClient {
    */
   readonly dpopBoundAccessTokens?: boolean;
   /**
+   * OIDC Dynamic Client Registration §2 `application_type`, when the client
+   * declared one: its redirect URIs follow {@link OIDC_APPLICATION_TYPES}' rules.
+   */
+  readonly applicationType?: OidcApplicationType;
+  /**
    * RFC 7591 `grant_types` the client registered for. When present the token
    * endpoint refuses any other grant with `unauthorized_client`; when absent
    * (statically/admin-registered clients) every supported grant is allowed.
@@ -400,6 +405,18 @@ export type OidcTokenEndpointAuthMethod = (typeof OIDC_TOKEN_ENDPOINT_AUTH_METHO
 /** Grant types a dynamically registered client may ask for. */
 export const OIDC_DYNAMIC_GRANT_TYPES = ["authorization_code", "refresh_token"] as const;
 
+/**
+ * OIDC Dynamic Client Registration §2 `application_type` values. A `web`
+ * client's redirect URIs are https on a host other than a loopback one; a
+ * `native` client's are loopback http on any port, https (a claimed URL), or
+ * a private-use scheme named after a domain the client controls
+ * (`com.example.app:/callback`, RFC 8252 §7.1), or one of
+ * `allowedRedirectUriSchemes`.
+ */
+export const OIDC_APPLICATION_TYPES = ["web", "native"] as const;
+/** One of {@link OIDC_APPLICATION_TYPES}. */
+export type OidcApplicationType = (typeof OIDC_APPLICATION_TYPES)[number];
+
 /** Response types a dynamically registered client may ask for. */
 export const OIDC_DYNAMIC_RESPONSE_TYPES = ["code"] as const;
 
@@ -433,6 +450,13 @@ export interface OidcClientMetadata {
    * {@link OidcJwtReplayStore}.
    */
   readonly dpopBoundAccessTokens?: boolean;
+  /**
+   * OIDC Dynamic Client Registration §2: `web` (https redirects, never a
+   * loopback host) or `native` (loopback http, claimed https, or a
+   * reverse-domain private-use scheme, RFC 8252 §7). Omitted, the provider's
+   * default rule applies.
+   */
+  readonly applicationType?: string;
 }
 
 /** {@link OidcClientMetadata} after validation, with every RFC default applied. */
@@ -449,6 +473,8 @@ export interface NormalizedOidcClientMetadata {
   readonly jwksUri?: string;
   /** Set only when the client asked for DPoP-bound access tokens. */
   readonly dpopBoundAccessTokens?: true;
+  /** Set only when the client declared one. */
+  readonly applicationType?: OidcApplicationType;
 }
 
 /**
@@ -1132,7 +1158,11 @@ const metadataDocumentRecord = (
   responseTypes: normalized.responseTypes,
   // Without a `scope`, the client may ask for any grantable scope.
   ...(document.scope !== undefined && { scope: normalized.scope }),
-  ...definedKeys({ jwks: normalized.jwks, jwksUri: normalized.jwksUri }),
+  ...definedKeys({
+    jwks: normalized.jwks,
+    jwksUri: normalized.jwksUri,
+    applicationType: normalized.applicationType,
+  }),
   metadataDocument: true,
 });
 
@@ -1197,6 +1227,92 @@ const isAllowedDynamicRedirectUri = (uri: string, extraSchemes: readonly string[
   if (extraSchemes.some((s) => s.toLowerCase() === scheme)) return true;
   return isAllowedRedirectUri(uri);
 };
+
+/** The loopback hosts RFC 8252 §7.3 allows over http. */
+const isLoopbackRedirectHost = (hostname: string): boolean =>
+  hostname === "127.0.0.1" || hostname === "[::1]" || hostname === "localhost";
+
+/**
+ * A private-use scheme named after a domain (RFC 8252 §7.1): at least two
+ * labels separated by `.`, so `javascript`, `data` and `file` never qualify.
+ */
+const isReverseDomainScheme = (scheme: string): boolean => {
+  const labels = scheme.split(".");
+  return labels.length >= 2 && labels.every((label) => /^[a-z][a-z0-9+-]*$/.test(label));
+};
+
+/**
+ * The redirect-URI rule for a client that declared its `application_type`
+ * (OIDC Dynamic Client Registration §2, RFC 8252 §7). Never a fragment.
+ */
+const isAllowedTypedRedirectUri = (
+  uri: string,
+  applicationType: OidcApplicationType,
+  extraSchemes: readonly string[],
+): boolean => {
+  const result = parseUrl(uri);
+  if (Option.isNone(result) || result.value.hash !== "" || uri.includes("#")) return false;
+  const parsed = result.value;
+  const scheme = parsed.protocol.slice(0, -1).toLowerCase();
+  if (applicationType === "web") {
+    return scheme === "https" && !isLoopbackRedirectHost(parsed.hostname);
+  }
+  if (scheme === "https") return true;
+  if (scheme === "http") return isLoopbackRedirectHost(parsed.hostname);
+  return isReverseDomainScheme(scheme) || extraSchemes.some((s) => s.toLowerCase() === scheme);
+};
+
+const isApplicationType = (value: string): value is OidcApplicationType =>
+  OIDC_APPLICATION_TYPES.some((type) => type === value);
+
+/** What a refused redirect URI should have been, for the error description. */
+const redirectRuleText = (applicationType: Option.Option<OidcApplicationType>): string =>
+  Option.match(applicationType, {
+    onNone: () => "redirect_uri must be https, loopback http, or a registered private-use scheme",
+    onSome: (type) => REDIRECT_RULES[type],
+  });
+
+const REDIRECT_RULES: Record<OidcApplicationType, string> = {
+  web: "a web client's redirect_uri must be https on a host other than a loopback one",
+  native:
+    "a native client's redirect_uri must be loopback http, https, or a reverse-domain private-use scheme",
+};
+
+/**
+ * The redirect URIs a registration names, held to the rules of the
+ * `application_type` it declares (OIDC Dynamic Client Registration §2), or to
+ * the dynamic-registration rule when it declares none; answers the type.
+ */
+const checkRegisteredRedirectUris = (
+  metadata: OidcClientMetadata,
+  extraSchemes: ReadonlyArray<string>,
+): Effect.Effect<Option.Option<OidcApplicationType>, OidcRegistrationError> =>
+  Effect.gen(function* () {
+    if (Arr.isReadonlyArrayEmpty(metadata.redirectUris)) {
+      return yield* new OidcRegistrationError({
+        error: "invalid_redirect_uri",
+        description: "At least one redirect_uri is required",
+      });
+    }
+    const declared = metadata.applicationType;
+    if (declared !== undefined && !isApplicationType(declared)) {
+      return yield* invalidMetadata(`Unsupported application_type: ${declared}`);
+    }
+    const applicationType = Option.fromUndefinedOr(declared);
+    const badUri = Arr.findFirst(metadata.redirectUris, (uri) =>
+      Option.match(applicationType, {
+        onNone: () => !isAllowedDynamicRedirectUri(uri, extraSchemes),
+        onSome: (type) => !isAllowedTypedRedirectUri(uri, type, extraSchemes),
+      }),
+    );
+    if (Option.isSome(badUri)) {
+      return yield* new OidcRegistrationError({
+        error: "invalid_redirect_uri",
+        description: `${redirectRuleText(applicationType)}, without a fragment: ${badUri.value}`,
+      });
+    }
+    return applicationType;
+  });
 
 /**
  * The OIDC provider configuration an MCP server needs: PKCE enforced for every
@@ -2008,23 +2124,10 @@ export const make = (
       metadata: OidcClientMetadata,
     ): Effect.Effect<NormalizedOidcClientMetadata, OidcRegistrationError> =>
       Effect.gen(function* () {
-        if (Arr.isReadonlyArrayEmpty(metadata.redirectUris)) {
-          return yield* new OidcRegistrationError({
-            error: "invalid_redirect_uri",
-            description: "At least one redirect_uri is required",
-          });
-        }
-        const extraSchemes = dcr?.allowedRedirectUriSchemes ?? [];
-        const badUri = Arr.findFirst(
-          metadata.redirectUris,
-          (uri) => !isAllowedDynamicRedirectUri(uri, extraSchemes),
+        const applicationType = yield* checkRegisteredRedirectUris(
+          metadata,
+          dcr?.allowedRedirectUriSchemes ?? [],
         );
-        if (Option.isSome(badUri)) {
-          return yield* new OidcRegistrationError({
-            error: "invalid_redirect_uri",
-            description: `redirect_uri must be https, loopback http, or a registered private-use scheme, without a fragment: ${badUri.value}`,
-          });
-        }
 
         // RFC 7591 §2: omitted `token_endpoint_auth_method` means client_secret_basic.
         const authMethod = metadata.tokenEndpointAuthMethod ?? "client_secret_basic";
@@ -2094,6 +2197,7 @@ export const make = (
           scope: scopes.join(" "),
           ...keys,
           ...(metadata.dpopBoundAccessTokens === true && { dpopBoundAccessTokens: true }),
+          ...(Option.isSome(applicationType) && { applicationType: applicationType.value }),
         } satisfies NormalizedOidcClientMetadata;
       });
 
@@ -2124,6 +2228,7 @@ export const make = (
             scope: document.scope,
             jwks: document.jwks,
             jwksUri: document.jwksUri,
+            applicationType: document.applicationType,
           }),
         });
         const client = metadataDocumentRecord(document, normalized, yield* DateTime.now);
@@ -2307,6 +2412,9 @@ export const make = (
               ...(normalized.jwks !== undefined && { jwks: normalized.jwks }),
               ...(normalized.jwksUri !== undefined && { jwksUri: normalized.jwksUri }),
               ...(normalized.dpopBoundAccessTokens === true && { dpopBoundAccessTokens: true }),
+              ...(normalized.applicationType !== undefined && {
+                applicationType: normalized.applicationType,
+              }),
               dynamicallyRegistered: true,
             });
             return {
@@ -2350,10 +2458,14 @@ export const make = (
           jwks: _jwks,
           jwksUri: _jwksUri,
           dpopBoundAccessTokens: _dpopBoundAccessTokens,
+          applicationType: _applicationType,
           ...kept
         } = existing;
         return yield* clientStore.update({
           ...kept,
+          ...(normalized.applicationType !== undefined && {
+            applicationType: normalized.applicationType,
+          }),
           ...(normalized.jwks !== undefined && { jwks: normalized.jwks }),
           ...(normalized.jwksUri !== undefined && { jwksUri: normalized.jwksUri }),
           ...(normalized.dpopBoundAccessTokens === true && { dpopBoundAccessTokens: true }),

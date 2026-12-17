@@ -121,6 +121,14 @@ describe("Client ID Metadata Documents", () => {
     }),
   );
 
+  it("holds a document to the redirect rules of its application_type", async () => {
+    const web = provider({ body: encodeJson(document({ application_type: "web" })) });
+    // The document lists a loopback redirect, which a web client may not use.
+    expect(await outcome(authorize(web.service))).toBe("Unknown client");
+    const native = provider({ body: encodeJson(document({ application_type: "native" })) });
+    expect(await outcome(authorize(native.service))).toBe("succeeded");
+  });
+
   it("refuses a redirect_uri the document does not list", async () => {
     const { service } = provider();
     expect(await outcome(authorize(service, CLIENT_ID, "https://evil.test/cb"))).not.toBe(
