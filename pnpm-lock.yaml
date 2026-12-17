@@ -225,14 +225,14 @@ catalogs:
       specifier: ^0.28.0
       version: 0.28.0
     '@thomasfosterau/effect-orm':
-      specifier: ^0.2.0
-      version: 0.2.0
+      specifier: ^0.3.0
+      version: 0.3.0
     '@thomasfosterau/effect-orm-pg':
-      specifier: ^0.2.0
-      version: 0.2.0
+      specifier: ^0.3.0
+      version: 0.3.0
     '@thomasfosterau/effect-orm-sqlite':
-      specifier: ^0.2.0
-      version: 0.2.0
+      specifier: ^0.3.0
+      version: 0.3.0
     '@types/better-sqlite3':
       specifier: ^9.6.0
       version: 9.6.0
@@ -594,13 +594,13 @@ importers:
         version: 4.2.1(effect@4.2.1)(vitest@5.1.1)
       '@thomasfosterau/effect-orm':
         specifier: 'catalog:'
-        version: 0.2.0(effect@4.2.1)(redis@6.3.0)
+        version: 0.3.0(effect@4.2.1)(redis@6.3.0)
       '@thomasfosterau/effect-orm-pg':
         specifier: 'catalog:'
-        version: 0.2.0(effect@4.2.1)(redis@6.3.0)
+        version: 0.3.0(effect@4.2.1)(redis@6.3.0)
       '@thomasfosterau/effect-orm-sqlite':
         specifier: 'catalog:'
-        version: 0.2.0(effect@4.2.1)(redis@6.3.0)
+        version: 0.3.0(effect@4.2.1)(redis@6.3.0)
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11
@@ -2183,13 +2183,13 @@ packages:
     peerDependencies:
       effect: 4.2.1
 
-  '@thomasfosterau/effect-orm-pg@0.2.0':
-    resolution: {integrity: sha512-GMtxZTNCgMKSoflwCk193COj01uTVjp/9H9xfZ5cjYycUYEhX+/A/hkJvIjc9ksRAk0WxSVr+0KAUPa0FDGO5g==}
+  '@thomasfosterau/effect-orm-pg@0.3.0':
+    resolution: {integrity: sha512-v8m3QvMfI7rP78pd2MIkvdNpXb5S09LhfBMXnmAt3EP/cXZ+O//vdZp4HmuyaN7fbC7WguuZI2zOnetnJZdpeQ==}
     peerDependencies:
       effect: 4.2.1
 
-  '@thomasfosterau/effect-orm-sqlite@0.2.0':
-    resolution: {integrity: sha512-TOPEUGeuEvv3BZb3YIykOq2N6NG9zMKepDvigz4/dSHtaNofYHcT58rM5tciOmjA1wCOrsqDeJb89dDaQ16P8Q==}
+  '@thomasfosterau/effect-orm-sqlite@0.3.0':
+    resolution: {integrity: sha512-QKzero/bkaYXEISsqlhIVI5XCMy18rOoaO6uQHpCTTaub47Wr48pmno/4tmcZPJorK4qZ0IuYRnyrqnDYgmiBA==}
     peerDependencies:
       effect: 4.2.1
       sqlite-vec: '>=0.1.6'
@@ -2197,8 +2197,8 @@ packages:
       sqlite-vec:
         optional: true
 
-  '@thomasfosterau/effect-orm@0.2.0':
-    resolution: {integrity: sha512-d+OsQYjFpYsqV6CVvOOSNAzK8XYprloEon9WoeFMuQiRhnOx+2+FJXReDlKpYxVOWT2mVa4G790tjpCn7xTwOA==}
+  '@thomasfosterau/effect-orm@0.3.0':
+    resolution: {integrity: sha512-PXl99ceqg40DCKPAQSccV/x9gJD1jQ5FPkBVIGvz2RkJ+IciPzyfOwnh89W741hSZimM/IPfWC4Y33Kh+DAvOA==}
     hasBin: true
     peerDependencies:
       effect: 4.2.1
@@ -5322,26 +5322,26 @@ snapshots:
       - '@effect/platform-node'
       - '@thomasfosterau/effect-parse'
 
-  '@thomasfosterau/effect-orm-pg@0.2.0(effect@4.2.1)(redis@6.3.0)':
+  '@thomasfosterau/effect-orm-pg@0.3.0(effect@4.2.1)(redis@6.3.0)':
     dependencies:
-      '@thomasfosterau/effect-orm': 0.2.0(effect@4.2.1)(redis@6.3.0)
+      '@thomasfosterau/effect-orm': 0.3.0(effect@4.2.1)(redis@6.3.0)
       effect: 4.2.1
     transitivePeerDependencies:
       - bufferutil
       - redis
       - utf-8-validate
 
-  '@thomasfosterau/effect-orm-sqlite@0.2.0(effect@4.2.1)(redis@6.3.0)':
+  '@thomasfosterau/effect-orm-sqlite@0.3.0(effect@4.2.1)(redis@6.3.0)':
     dependencies:
       '@effect/sql-sqlite-node': 4.2.1(effect@4.2.1)
-      '@thomasfosterau/effect-orm': 0.2.0(effect@4.2.1)(redis@6.3.0)
+      '@thomasfosterau/effect-orm': 0.3.0(effect@4.2.1)(redis@6.3.0)
       effect: 4.2.1
     transitivePeerDependencies:
       - bufferutil
       - redis
       - utf-8-validate
 
-  '@thomasfosterau/effect-orm@0.2.0(effect@4.2.1)(redis@6.3.0)':
+  '@thomasfosterau/effect-orm@0.3.0(effect@4.2.1)(redis@6.3.0)':
     dependencies:
       '@effect/platform-node': 4.2.1(effect@4.2.1)(redis@6.3.0)
       effect: 4.2.1
