@@ -16,6 +16,8 @@ const alchemySuites = "src/AuthSchema.test.ts src/Postgres.test.ts";
 
 export default defineConfig({
   run: packageTasks({
+    // No unit suite of its own to measure.
+    coverage: false,
     build: "tsc",
     check:
       "tsc --noEmit && tsc --noEmit -p tsconfig.test.json && vp test --typecheck --run --passWithNoTests --exclude src/AuthSchema.test.ts --exclude src/Postgres.test.ts",

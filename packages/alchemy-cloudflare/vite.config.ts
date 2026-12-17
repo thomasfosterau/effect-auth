@@ -1,4 +1,5 @@
 import { defineConfig } from "vite-plus";
+import { packageCoverage } from "../../vite.coverage.ts";
 import { packageTasks } from "../../vite.tasks.ts";
 
 // `AuthSchema.test.ts` is the one suite that loads the alchemy engine (the
@@ -25,6 +26,8 @@ export default defineConfig({
     extra: { "test:alchemy": `vp test run ${alchemyRuntimeSuite}` },
   }),
   test: {
+    // Measured lines / branches / functions / statements: 77.14 / 72 / 71.83 / 75.75.
+    coverage: packageCoverage({ lines: 77, branches: 72, functions: 71, statements: 75 }),
     // Run `@effect/vitest` through Vite with the tests, so it registers them
     // with the same Vitest instance `vite-plus/test` does.
     server: { deps: { inline: ["@effect/vitest"] } },
