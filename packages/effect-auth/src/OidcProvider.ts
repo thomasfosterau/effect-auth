@@ -11,8 +11,10 @@ import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
-import type * as Duration from "effect/Duration";
+import * as Duration from "effect/Duration";
+import * as Cache from "effect/Cache";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as HashMap from "effect/HashMap";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -22,6 +24,7 @@ import * as P from "effect/Predicate";
 import * as R from "effect/Record";
 import * as Str from "effect/String";
 import * as MutableHashMap from "effect/MutableHashMap";
+import * as MutableHashSet from "effect/MutableHashSet";
 import { HttpClient } from "effect/http";
 import { Digest, SecureRandom } from "effect/crypto";
 import { Base64Url, Hex } from "effect/encoding";
@@ -53,6 +56,8 @@ import { idpUrlPolicy } from "./IdpUrlPolicy.ts";
 import * as ClientAssertion from "./OidcClientAssertion.ts";
 import * as Dpop from "./OidcDpop.ts";
 import * as OutboundHttp from "./OutboundHttp.ts";
+import * as MetadataDocument from "./OidcClientMetadataDocument.ts";
+import { definedKeys } from "./DefinedKeys.ts";
 
 /** Failure to register a client or process an authorization request. */
 export class OidcProviderError extends Schema.TaggedError<
@@ -164,6 +169,11 @@ export interface OidcClient {
   readonly scope?: string;
   /** `true` when the client was created via RFC 7591 dynamic registration. */
   readonly dynamicallyRegistered?: boolean;
+  /**
+   * `true` for a client known only from its Client ID Metadata Document:
+   * the `clientId` is the document's URL, and the record is never stored.
+   */
+  readonly metadataDocument?: boolean;
 }
 
 /** Persistent registry of OIDC clients. */
@@ -623,6 +633,39 @@ export interface OidcRevocationRequest {
   readonly clientAssertion?: string;
 }
 
+/**
+ * RFC 7662 §2.1 introspection request, with the same client authentication as
+ * the token endpoint. `resourceRequest` is an extension for a protected
+ * resource in another process: the token is then judged as
+ * `verifyAccessToken` judges it there, its DPoP proof included.
+ */
+export interface OidcIntrospectionRequest extends OidcRevocationRequest {
+  readonly resourceRequest?: OidcResourceRequest;
+}
+
+/** What an active access token is, as introspection reports it (RFC 7662 §2.2). */
+export interface OidcIntrospection {
+  readonly userId: string;
+  readonly clientId: string;
+  readonly scopes: readonly string[];
+  /** The resource the token is for (RFC 8707); `None` for a userinfo token. */
+  readonly audience: Option.Option<string>;
+  readonly expiresAt: DateTime.Utc;
+  readonly issuedAt: DateTime.Utc;
+  readonly tokenType: "Bearer" | "DPoP";
+  /** The thumbprint of the key a DPoP-bound token is bound to (RFC 9449 §6.2). */
+  readonly jkt: Option.Option<string>;
+}
+
+/** Who may call the introspection endpoint (RFC 7662 §2.1). */
+export interface OidcIntrospectionConfig {
+  /**
+   * The client ids allowed to introspect: confidential clients only, such as
+   * the protected resources' own. Any other caller is `invalid_client`.
+   */
+  readonly clients: readonly string[];
+}
+
 /** A successful token response (camelCase; the HTTP layer encodes snake_case). */
 export interface OidcTokenResult {
   readonly accessToken: string;
@@ -750,9 +793,13 @@ export interface OidcProviderConfig {
    * `state` when given, and `dynamic_client=true` for a dynamically
    * registered client; the page posts the user's decision to the consent
    * endpoint. `client_name` is the client's own choice, so the page must
-   * show the host of `redirect_uri`, where the code will go, and should flag a
-   * dynamic client. When unset, requests requiring consent are answered with
-   * an `error=consent_required` redirect.
+   * show `redirect_host` (the host of `redirect_uri`, where the code will go),
+   * say so when `localhost_redirect=true` (a loopback address, this device),
+   * and should flag a dynamic client. A client known by its metadata document
+   * adds `metadata_document=true` and `client_host`. The page must refuse to
+   * be framed (`Content-Security-Policy: frame-ancestors 'none'`). When
+   * unset, requests requiring consent are answered with an
+   * `error=consent_required` redirect.
    */
   readonly consentPage?: string;
   /** Authorization code lifetime (a number is milliseconds; default `"10 minutes"`). */
@@ -789,6 +836,41 @@ export interface OidcProviderConfig {
    * only in a request that names that resource, and needs no `openid`.
    */
   readonly resources?: ReadonlyArray<string | OidcProtectedResource>;
+  /**
+   * Turn on token introspection (RFC 7662, `POST /oauth2/introspect`) for the
+   * listed clients, so a protected resource in another process verifies an
+   * access token without the token store. The answer is read from the store
+   * on every call, so a revoked token is inactive at once. Omitted, the
+   * endpoint refuses every caller.
+   */
+  readonly introspection?: OidcIntrospectionConfig;
+  /**
+   * Accept Client ID Metadata Documents (draft-ietf-oauth-client-id-metadata-document,
+   * MCP 2026-07-28's preferred registration): a `client_id` that is an https
+   * URL with a path is fetched, checked and cached, with no registration.
+   * Off unless set; needs an `HttpClient` in context.
+   */
+  readonly clientIdMetadataDocuments?: OidcClientIdMetadataDocumentConfig;
+}
+
+/** How the provider trusts and caches Client ID Metadata Documents. */
+export interface OidcClientIdMetadataDocumentConfig {
+  /**
+   * Hosts whose documents are accepted (`URL.host`, port included). Omitted,
+   * any https host the outbound URL policy allows is accepted, and each
+   * first fetch from a host is logged as a warning.
+   */
+  readonly allowedHosts?: ReadonlyArray<string>;
+  /** Largest document read, in bytes (default 5120). */
+  readonly maxBytes?: number;
+  /** Cache lifetime for a document with no `Cache-Control: max-age` (default `"5 minutes"`). */
+  readonly defaultMaxAge?: Duration.Input;
+  /** Longest a document is cached, whatever it says (default `"1 day"`). */
+  readonly maxAge?: Duration.Input;
+  /** How long a refused document is remembered (default `"1 minute"`). */
+  readonly refusalMaxAge?: Duration.Input;
+  /** Most documents cached at once (default 1000). */
+  readonly capacity?: number;
 }
 
 /**
@@ -933,6 +1015,17 @@ export class OidcProviderService extends Context.Service<
     ) => Effect.Effect<void, OidcTokenError | AuthError>;
 
     /**
+     * Introspection endpoint (RFC 7662): whether an access token is active,
+     * for a confidential client `config.introspection` lists. `None` is
+     * `{ "active": false }`: unknown, expired, revoked, a refresh token, a
+     * token whose client or user is no longer active, or, with
+     * `resourceRequest`, any refusal `verifyAccessToken` would give.
+     */
+    readonly introspect: (
+      request: OidcIntrospectionRequest,
+    ) => Effect.Effect<Option.Option<OidcIntrospection>, OidcTokenError | AuthError>;
+
+    /**
      * Resolve the standard claims for an access token
      * (`sub` always; `email`/`email_verified` with the `email` scope;
      * `name`/`picture` with the `profile` scope). A DPoP-bound token is
@@ -1024,6 +1117,18 @@ const invalidTarget = (description: string) =>
 
 const invalidToken = () => new OidcProviderError({ message: "Invalid or expired access token" });
 
+/** An active token as introspection reports it. */
+const introspection = (record: OidcToken): OidcIntrospection => ({
+  userId: record.userId,
+  clientId: record.clientId,
+  scopes: record.scopes,
+  audience: Option.fromUndefinedOr(record.audience),
+  expiresAt: record.expiresAt,
+  issuedAt: record.createdAt,
+  tokenType: record.jkt === undefined ? "Bearer" : "DPoP",
+  jkt: Option.fromUndefinedOr(record.jkt),
+});
+
 const parseScopes = (scope = ""): readonly string[] => scope.split(" ").filter(Str.isNonEmpty);
 
 /** Scopes clients may request when `allowedScopes` isn't configured. */
@@ -1042,6 +1147,58 @@ const invalidDpopProof = (description: string) =>
 
 const invalidClient = (description: string) =>
   new OidcTokenError({ error: "invalid_client", description });
+
+/** Largest Client ID Metadata Document read by default, as the draft suggests. */
+const DEFAULT_METADATA_DOCUMENT_BYTES = 5120;
+
+/**
+ * What a consent page must show about where the code goes: the redirect
+ * URI's host, and whether it is this device (a loopback address).
+ */
+const redirectDisplay = (redirectUri: string): Record<string, string> =>
+  Option.match(parseUrl(redirectUri), {
+    onNone: () => ({}),
+    onSome: (url) => ({
+      redirect_host: url.host,
+      ...(isLoopbackHost(url.hostname) && { localhost_redirect: "true" }),
+    }),
+  });
+const isLoopbackHost = (hostname: string): boolean =>
+  hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]";
+
+/** What the consent page shows about the client and where its code goes. */
+const clientDisplay = (client: OidcClient, redirectUri: string) => ({
+  ...redirectDisplay(redirectUri),
+  ...(client.dynamicallyRegistered === true && { dynamic_client: "true" }),
+  ...(client.metadataDocument === true && {
+    metadata_document: "true",
+    client_host: new URL(client.clientId).host,
+  }),
+});
+
+/** The record of a client known by its metadata document; never stored. */
+const metadataDocumentRecord = (
+  document: MetadataDocument.FetchedDocument,
+  normalized: NormalizedOidcClientMetadata,
+  now: DateTime.Utc,
+): OidcClient => ({
+  clientId: document.clientId,
+  name: normalized.clientName,
+  redirectUris: normalized.redirectUris,
+  type: normalized.tokenEndpointAuthMethod === "none" ? "native" : "web",
+  skipConsent: false,
+  disabled: false,
+  metadata: document.display,
+  createdAt: now,
+  updatedAt: now,
+  tokenEndpointAuthMethod: normalized.tokenEndpointAuthMethod,
+  grantTypes: normalized.grantTypes,
+  responseTypes: normalized.responseTypes,
+  // Without a `scope`, the client may ask for any grantable scope.
+  ...(document.scope !== undefined && { scope: normalized.scope }),
+  ...definedKeys({ jwks: normalized.jwks, jwksUri: normalized.jwksUri }),
+  metadataDocument: true,
+});
 
 /** The most keys a client may register inline. */
 const MAX_CLIENT_KEYS = 10;
@@ -1339,6 +1496,8 @@ export const make = (
     );
     const tokenEndpoint = `${config.issuer}/oauth2/token`;
     const revocationEndpoint = `${config.issuer}/oauth2/revoke`;
+    const introspectionEndpoint = `${config.issuer}/oauth2/introspect`;
+    const introspectionClients = config.introspection?.clients ?? [];
     const userinfoEndpoint = `${config.issuer}/oauth2/userinfo`;
 
     const randomToken = (): Effect.Effect<string> => randomBase64UrlToken(crypto);
@@ -1356,7 +1515,16 @@ export const make = (
       Effect.gen(function* () {
         const trusted = HashMap.get(trustedClients, clientId);
         if (Option.isSome(trusted)) return trusted;
-        return yield* clientStore.getByClientId(clientId);
+        const stored = yield* clientStore.getByClientId(clientId);
+        if (
+          Option.isSome(stored) ||
+          Option.isNone(metadataDocuments) ||
+          !MetadataDocument.isMetadataDocumentUrl(clientId)
+        ) {
+          return stored;
+        }
+        const fetched = yield* Cache.get(metadataDocuments.value, clientId);
+        return Option.map(fetched, ([client]) => client);
       });
 
     /** Create + persist an authorization-code (or pending-consent) record. */
@@ -1696,6 +1864,37 @@ export const make = (
         return { record, user: user.value };
       });
 
+    /** RFC 7662 without a resource: the token's own state, its binding reported, not checked. */
+    const introspectToken = (accessToken: string) =>
+      Effect.gen(function* () {
+        const found = yield* lookupByToken(secretDigests, tokenStore.get)(accessToken);
+        if (
+          Option.isNone(found) ||
+          found.value.kind !== "access" ||
+          DateTime.isGreaterThan(yield* DateTime.now, found.value.expiresAt) ||
+          !(yield* clientActive(found.value.clientId)) ||
+          Option.isNone(yield* activeUser(found.value.userId))
+        ) {
+          return Option.none<OidcIntrospection>();
+        }
+        return Option.some(introspection(found.value));
+      });
+
+    /** The resource's own check, over the wire: any refusal is an inactive token. */
+    const introspectAtResource = (accessToken: string, request: OidcResourceRequest) =>
+      (knownResource(request.resource)
+        ? acceptAccessToken(
+            accessToken,
+            Option.some(request.resource),
+            request.presentation ?? { scheme: "Bearer" },
+            request,
+          )
+        : Effect.fail(new OidcProviderError({ message: "Unknown resource" }))
+      ).pipe(
+        Effect.map(({ record }) => Option.some(introspection(record))),
+        Effect.catchTag("OidcProviderError", () => Effect.succeedNone),
+      );
+
     /**
      * The audience a token request's tokens get (RFC 8707 §2.2): the
      * `resource` it names, which must be configured and, where the grant
@@ -1995,6 +2194,93 @@ export const make = (
         } satisfies NormalizedOidcClientMetadata;
       });
 
+    /**
+     * A client from its Client ID Metadata Document, with how long to cache
+     * it: fetched only from an allowed host, checked like a registration, and
+     * never stored. A refusal is logged and reads as an unknown client.
+     */
+    const metadataDocumentClient = (
+      remote: OutboundHttp.Outbound,
+      settings: OidcClientIdMetadataDocumentConfig,
+      clientId: string,
+    ): Effect.Effect<Option.Option<readonly [OidcClient, Duration.Duration]>> =>
+      Effect.gen(function* () {
+        yield* admitHost(settings, new URL(clientId).host);
+        const document = yield* MetadataDocument.fetchDocument(remote, clientId, {
+          maxBytes: settings.maxBytes ?? DEFAULT_METADATA_DOCUMENT_BYTES,
+          defaultMaxAge: Duration.fromInputUnsafe(settings.defaultMaxAge ?? "5 minutes"),
+          maxAge: Duration.fromInputUnsafe(settings.maxAge ?? "1 day"),
+        });
+        const normalized = yield* normalizeMetadata({
+          redirectUris: document.redirectUris,
+          tokenEndpointAuthMethod: document.tokenEndpointAuthMethod,
+          clientName: document.clientName,
+          ...definedKeys({
+            grantTypes: document.grantTypes,
+            responseTypes: document.responseTypes,
+            scope: document.scope,
+            jwks: document.jwks,
+            jwksUri: document.jwksUri,
+          }),
+        });
+        const client = metadataDocumentRecord(document, normalized, yield* DateTime.now);
+        return Option.some([client, document.maxAge] as const);
+      }).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("Refused a client metadata document").pipe(
+            Effect.annotateLogs({
+              host: new URL(clientId).host,
+              reason: P.isTagged(error, "MetadataDocumentError")
+                ? error.message
+                : error.description,
+            }),
+            Effect.as(Option.none()),
+          ),
+        ),
+      );
+    const warnedHosts = MutableHashSet.empty<string>();
+    /** Refuse a host outside `allowedHosts`; with none, log each new host once. */
+    const warnOnce = (host: string) =>
+      Effect.suspend(() => {
+        if (MutableHashSet.has(warnedHosts, host)) return Effect.void;
+        MutableHashSet.add(warnedHosts, host);
+        return Effect.logWarning("Accepting a client metadata document from a new host").pipe(
+          Effect.annotateLogs({ host }),
+        );
+      });
+    const admitHost = (settings: OidcClientIdMetadataDocumentConfig, host: string) => {
+      if (settings.allowedHosts === undefined) return warnOnce(host);
+      return settings.allowedHosts.includes(host)
+        ? Effect.void
+        : Effect.fail(
+            new MetadataDocument.MetadataDocumentError({ message: "Host is not in allowedHosts" }),
+          );
+    };
+    const metadataDocumentSettings = config.clientIdMetadataDocuments;
+    if (metadataDocumentSettings !== undefined && Option.isNone(outbound)) {
+      return yield* Effect.die(
+        new OidcProviderConfigError({
+          message: "clientIdMetadataDocuments needs an HttpClient in context",
+        }),
+      );
+    }
+    const metadataDocuments =
+      metadataDocumentSettings === undefined || Option.isNone(outbound)
+        ? Option.none()
+        : Option.some(
+            yield* Cache.makeWith(
+              (clientId: string) =>
+                metadataDocumentClient(outbound.value, metadataDocumentSettings, clientId),
+              {
+                capacity: metadataDocumentSettings.capacity ?? 1000,
+                timeToLive: (exit) =>
+                  Exit.isSuccess(exit) && Option.isSome(exit.value)
+                    ? exit.value.value[1]
+                    : (metadataDocumentSettings.refusalMaxAge ?? "1 minute"),
+              },
+            ),
+          );
+
     /** Run the registration policy and turn its verdict into a disposition. */
     const applyRegistrationPolicy = (metadata: NormalizedOidcClientMetadata) =>
       Effect.gen(function* () {
@@ -2063,6 +2349,12 @@ export const make = (
       token_endpoint_auth_methods_supported: [...authMethodsSupported],
       revocation_endpoint: revocationEndpoint,
       revocation_endpoint_auth_methods_supported: [...authMethodsSupported],
+      ...(Arr.isReadonlyArrayNonEmpty(introspectionClients) && {
+        introspection_endpoint: introspectionEndpoint,
+        introspection_endpoint_auth_methods_supported: authMethodsSupported.filter(
+          (method) => method !== "none",
+        ),
+      }),
       ...(Option.isSome(replayStore) && {
         token_endpoint_auth_signing_alg_values_supported: [
           ...ClientAssertion.CLIENT_ASSERTION_ALGORITHMS,
@@ -2074,6 +2366,7 @@ export const make = (
       }),
       code_challenge_methods_supported: ["S256"],
       authorization_response_iss_parameter_supported: true,
+      ...(Option.isSome(metadataDocuments) && { client_id_metadata_document_supported: true }),
     });
 
     return {
@@ -2372,7 +2665,7 @@ export const make = (
                   client_id: client.clientId,
                   client_name: client.name,
                   redirect_uri: request.redirectUri,
-                  ...(client.dynamicallyRegistered === true && { dynamic_client: "true" }),
+                  ...clientDisplay(client, request.redirectUri),
                   scope: scopes.join(" "),
                   ...(request.state !== undefined && { state: request.state }),
                 }),
@@ -2724,6 +3017,18 @@ export const make = (
         yield* record.familyId === undefined
           ? tokenStore.delete(tokenHash)
           : revokeFamily(record.familyId, record);
+      }),
+
+      introspect: Effect.fn("OidcProviderService.introspect")(function* (
+        request: OidcIntrospectionRequest,
+      ) {
+        const client = yield* authenticateClient(request);
+        if (!isConfidential(client) || !introspectionClients.includes(client.clientId)) {
+          return yield* invalidClient("The client may not introspect tokens");
+        }
+        return yield* request.resourceRequest === undefined
+          ? introspectToken(request.token)
+          : introspectAtResource(request.token, request.resourceRequest);
       }),
 
       userinfo: Effect.fn("OidcProviderService.userinfo")(

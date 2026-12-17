@@ -1,5 +1,6 @@
 import { svelte } from "@sveltejs/vite-plugin-svelte";
 import { defineConfig } from "vite-plus";
+import { packageCoverage } from "../../vite.coverage.ts";
 import { packageTasks } from "../../vite.tasks.ts";
 
 export default defineConfig({
@@ -13,6 +14,8 @@ export default defineConfig({
   // `@testing-library/svelte` calls) is unavailable there.
   resolve: { conditions: ["browser"] },
   test: {
+    // Measured lines / branches / functions / statements: 99.19 / 93 / 97.87 / 98.46.
+    coverage: packageCoverage({ lines: 99, branches: 93, functions: 97, statements: 98 }),
     globals: true,
     environment: "jsdom",
     // Scoped to the sources: `svelte-package` copies everything under `src/`

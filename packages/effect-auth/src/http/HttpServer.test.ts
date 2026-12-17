@@ -2639,7 +2639,7 @@ describe("CSRF protection (trusted origins)", () => {
     // cross-site by design and carry their own proof: they reach the router
     // (here `404`, their modules are not configured), never `403`.
     await inSequence(
-      ["/oauth2/token", "/oauth2/revoke", "/register", "/sso/saml/acs/acme"],
+      ["/oauth2/token", "/oauth2/revoke", "/oauth2/introspect", "/register", "/sso/saml/acs/acme"],
       async (path) => {
         expect((await postFrom(path)).status).not.toBe(403);
       },
@@ -2650,6 +2650,7 @@ describe("CSRF protection (trusted origins)", () => {
         "/OAuth2/Token",
         "/oauth2/token/",
         "/oauth2/revoke/",
+        "/oauth2/introspect/",
         "/register/client-1",
         "/sso/saml/acs/acme/",
         "/sso/saml/acs",
@@ -6065,6 +6066,7 @@ const LIMITED_ENDPOINTS: ReadonlyArray<readonly [method: string, path: string, m
   ["POST", "/sso/saml/acs/acme", 20],
   ["POST", "/oauth2/token", 60],
   ["POST", "/oauth2/revoke", 60],
+  ["POST", "/oauth2/introspect", 600],
   ["POST", "/register", 10],
   ["GET", "/register/client-1", 20],
   ["GET", "/oauth2/userinfo", 60],
@@ -6429,7 +6431,7 @@ describe("Http.make refuses to start without the IP limit's dependencies", () =>
 
   // RFC 6749 §5.2: every token endpoint answer is no-store, the IP limit's
   // 429 included, so the limit must not run outside the marking.
-  it.each(["/oauth2/token", "/oauth2/revoke", "/device/token"])(
+  it.each(["/oauth2/token", "/oauth2/revoke", "/oauth2/introspect", "/device/token"])(
     "marks a rate-limited %s 429 no-store",
     async (path) => {
       const handler = ipLimitedHandler({

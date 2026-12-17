@@ -185,6 +185,9 @@ export const defaultEndpointRules: ReadonlyArray<EndpointRateLimitRule> = [
   postRule("/oauth2/token", 60, MINUTE_MS, 5 * MINUTE_MS),
   // RFC 7009 revocation verifies the client's secret on each call.
   postRule("/oauth2/revoke", 60, MINUTE_MS, 5 * MINUTE_MS),
+  // RFC 7662 introspection verifies the caller's secret, once per request a
+  // protected resource answers.
+  postRule("/oauth2/introspect", 600, MINUTE_MS, 5 * MINUTE_MS),
   // RFC 7591 dynamic client registration is open to anonymous callers.
   postRule("/register", 10, HOUR_MS, HOUR_MS),
   // RFC 7592 management verifies the registration access token on each call.

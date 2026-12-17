@@ -124,6 +124,21 @@ Rejections use the RFC 7591 §3.2.2 body:
 { "error": "invalid_redirect_uri", "error_description": "…" }
 ```
 
+### Or skip registration: Client ID Metadata Documents
+
+MCP 2026-07-28 prefers a client that names itself by a URL serving its metadata ([draft-ietf-oauth-client-id-metadata-document](https://datatracker.ietf.org/doc/draft-ietf-oauth-client-id-metadata-document/)). Turn it on with `clientIdMetadataDocuments`, and provide an `HttpClient` to fetch with:
+
+```ts
+OidcProviderService.layer({
+  ...config,
+  clientIdMetadataDocuments: { allowedHosts: ["client.example.com"] },
+});
+```
+
+A `client_id` that is a canonical https URL with a path (no credentials, fragment or dot segments) is then fetched when no registered client has it. The document must be a `200` `application/json` body of at most `maxBytes` (default 5120) whose `client_id` is exactly that URL, with `redirect_uris`, a `token_endpoint_auth_method` of `none` (the default) or `private_key_jwt`, and no `client_secret`. It is checked like a registration, never stored, and cached for its `Cache-Control: max-age` (`no-store` and `no-cache` mean not at all), at most `maxAge` (default a day); without the header, `defaultMaxAge` (default five minutes). A refused document reads as an unknown client, the reason only in the log, and is remembered for `refusalMaxAge` (default a minute). The fetch goes through the outbound URL policy: https only, no private, loopback or link-local host, no redirects, and a time limit. Workers resolve no DNS, so a public name that points at a private address is not caught; `allowedHosts` is the defence there. Without `allowedHosts`, any host is accepted and the first document from each is logged as a warning. The discovery documents advertise `client_id_metadata_document_supported: true`.
+
+Such a client always gets the consent page, with `metadata_document=true` and `client_host` (the host serving the document) besides the usual parameters.
+
 ### Authorize (PKCE `S256`)
 
 The client generates a verifier, sends its `S256` challenge, and opens the URL in a browser. An unauthenticated visitor is bounced to `loginPage` with the original URL in `redirect_to`; a first-time client shows `consentPage`.
@@ -258,11 +273,88 @@ OidcProviderService.layer({
 
 Such a scope is granted only in a request that names its resource (`scope=site:read&resource=https://mcp.example.com/mcp`); without it, or with another resource, the answer is `invalid_scope`. A request without `openid` is plain OAuth: no ID token, userinfo refuses the token, and a refresh token comes without `offline_access` whenever the client registered the `refresh_token` grant. A client may register with a resource's scopes alone, and the discovery documents list them in `scopes_supported`. A resource scope may not also be one of `allowedScopes`; the layer build dies if it is.
 
+### The resource server: metadata, bearer check and challenges
+
+`@thomasfosterau/effect-auth/http` exports `ResourceServer`, the protected-resource side for an HTTP API or an MCP server:
+
+- `metadataRoutes(config)` serves the Protected Resource Metadata (RFC 9728) at `/.well-known/oauth-protected-resource/mcp` (the resource's path inserted) and at the bare `/.well-known/oauth-protected-resource`, which MCP clients try second.
+- `middleware(config, { scopes })` authenticates each request to the routes it is provided to. It reads the token from `Authorization: Bearer` (or `DPoP`) only, never a query parameter, checks it for `config.resource` through the `AccessTokenVerifier`, holds it to `scopes`, and provides `CurrentAccessGrant` (`{ userId, clientId, scopes, audience, expiresAt }`). A refusal is a `401` with `WWW-Authenticate: Bearer resource_metadata="…"` (plus `error="invalid_token"` when a token was sent), or a `403` `error="insufficient_scope", scope="…"` naming every scope needed. A verifier fault is a logged `500`, never a challenge.
+- `requireScopes(config, scopes)` checks the current grant inside a route, such as before one tool runs, and `hasScopes` / `effectiveScopes` follow `scopeImplications` (`{ "site:write": ["site:read"] }`), for filtering the tool list.
+- `AccessTokenVerifier.layerFromProvider` verifies with the `OidcProviderService` in the same process. A resource server in another Worker uses `AccessTokenVerifier.layerIntrospection` instead (below).
+
+`config.resource` must be the canonical URI the provider lists in `resources`: `https`, no trailing slash, no query or fragment. The middleware dies at build otherwise.
+
+In front of `McpServer.layerHttpRequestScoped` from `effect/ai`:
+
+```ts
+import { Layer } from "effect";
+import { McpServer, McpProtocol } from "effect/ai";
+import { ResourceServer } from "@thomasfosterau/effect-auth/http";
+
+const resource: ResourceServer.ResourceServerConfig = {
+  resource: "https://example.com/mcp",
+  authorizationServers: ["https://example.com/api/auth"],
+  scopesSupported: ["site:read", "site:write"],
+  scopeImplications: { "site:write": ["site:read"] },
+};
+
+const Mcp = McpServer.layerHttpRequestScoped({
+  name: "example",
+  version: "1.0.0",
+  path: "/mcp",
+  protocols: [McpProtocol.v2026_07_28],
+  registrations: Tools, // your toolkit; a tool reads CurrentAccessGrant or calls requireScopes
+}).pipe(Layer.provide(ResourceServer.middleware(resource, { scopes: ["site:read"] }).layer));
+
+export const App = Layer.mergeAll(Mcp, ResourceServer.metadataRoutes(resource)).pipe(
+  Layer.provide(ResourceServer.AccessTokenVerifier.layerFromProvider),
+);
+```
+
+Every answer from a route behind the middleware is `Cache-Control: no-store`, since it depends on the token.
+
+### A resource server in another Worker: introspection (RFC 7662)
+
+Access tokens are opaque and live in the token store, so a protected resource that cannot reach the store asks the provider. List the resource server's client in `introspection` and give it a secret, as a trusted client:
+
+```ts
+OidcProviderService.layer({
+  // ...
+  resources: ["https://example.com/mcp"],
+  trustedClients: [
+    {
+      clientId: "mcp-worker",
+      clientSecret: Redacted.make(env.MCP_INTROSPECTION_SECRET),
+      name: "MCP Worker",
+      redirectUris: ["https://example.com/mcp"],
+    },
+  ],
+  introspection: { clients: ["mcp-worker"] },
+});
+```
+
+`POST /oauth2/introspect` then answers that client (and no other) with `{ "active": true, "sub", "client_id", "scope", "aud", "exp", "iat", "token_type", "cnf" }`, or `{ "active": false }` for a token that is unknown, expired, revoked, a refresh token, or whose client or user is no longer active. The discovery documents list it as `introspection_endpoint`. Every answer is read from the store, so a token revoked at `/oauth2/revoke`, by a refresh-token replay or by a ban is inactive on the very next call: there is no cache to wait out.
+
+The resource server's side is one layer, over an `HttpClient` whose `fetch` is the service binding:
+
+```ts
+const verifier = ResourceServer.AccessTokenVerifier.layerIntrospection({
+  endpoint: "https://example.com/api/auth/oauth2/introspect",
+  clientId: "mcp-worker",
+  clientSecret: Redacted.make(env.MCP_INTROSPECTION_SECRET),
+}).pipe(
+  Layer.provide(FetchHttpClient.layer),
+  Layer.provide(Layer.succeed(FetchHttpClient.Fetch, (input, init) => env.AUTH.fetch(input, init))),
+);
+```
+
+It sends the extension parameters `resource`, `resource_method`, `resource_url`, `presentation_scheme` and `dpop_proof`, so the provider runs the same check `verifyAccessToken` would, DPoP proof and replay store included, and it refuses an answer for another resource. The MCP Worker holds no database credentials and no replay store of its own.
+
 ## 4. Guardrails
 
 Open registration means an anonymous caller can create a `client_id`. Three independent controls apply, and they compose:
 
-**The consent page.** A registered client chooses its own `client_name`, so the name proves nothing. The provider sends `consentPage` the `redirect_uri` the code will go to and, for a dynamically registered client, `dynamic_client=true`. Show the redirect URI's host beside the name, and mark a dynamically registered client as unverified, so a user can tell a client posing as a known application from the real one. A redirect URI with a fragment is refused at registration and on update (RFC 6749 §3.1.2), and a client lists at most 32.
+**The consent page.** A registered client chooses its own `client_name`, so the name proves nothing. The provider sends `consentPage` the `redirect_uri` the code will go to, its host as `redirect_host`, `localhost_redirect=true` when that is a loopback address, and, for a dynamically registered client, `dynamic_client=true`. Show the redirect host beside the name, say when the code goes to this device, and mark a dynamically registered client as unverified, so a user can tell a client posing as a known application from the real one. Serve the page with `Content-Security-Policy: frame-ancestors 'none'`, so no other site can frame it and trick a click; the decision it posts is covered by the handler's trusted-origin check. A redirect URI with a fragment is refused at registration and on update (RFC 6749 §3.1.2), and a client lists at most 32.
 
 **Initial access token** (RFC 7591 §3.1). Set `dynamicRegistration.initialAccessToken` to a `Redacted` secret and `POST /register` requires `Authorization: Bearer <token>`; a missing or wrong token is a `401` with `code: "invalid_token"`. For per-tenant tokens, pass a verifier instead:
 

@@ -20,6 +20,7 @@ effect-auth is a pnpm workspace of ten `@thomasfosterau/effect-auth*` packages u
 | `vp check`             | Format and lint (type-aware; run after `build`, since lint reads siblings' `dist/`). `--fix` applies fixes.                                 |
 | `vp run check`         | The type gate: every package's `tsc` / `svelte-check`, `vp test --typecheck` and `scripts/`.                                                |
 | `vp run -r test:unit`  | Every package's unit tests.                                                                                                                 |
+| `vp run -r test:floor` | The same suites with coverage, failing under each package's floor (`packageCoverage` in its `vite.config.ts`). CI runs this.                |
 | `vp run docs`          | Docgen for the core: type-checks and runs every JSDoc `@example`.                                                                           |
 | `vp run check:dist`    | Packs the packages, installs them from the registry and imports every entry (network). `-- --effect catalog` uses the workspace's `effect`. |
 | `vp run test:coverage` | One Istanbul map at `coverage/coverage-final.json`, which `fallow audit` reads.                                                             |
@@ -60,7 +61,7 @@ A package README says what the package is, how to install it, one minimal exampl
 
 ### Tests
 
-Tests follow the shared [testing policy](https://github.com/thomasfosterau/create/blob/trunk/docs/testing.md), sit beside the source (`Foo.test.ts`) and import from `vite-plus/test`, never `vitest`. Test logic that can break: error cases and the security properties (timing, entropy, expiry, replay). Don't test what the type system already checks. Storage adapters test against real engines in-process (PGlite, better-sqlite3).
+Tests follow the shared [testing policy](https://github.com/thomasfosterau/create/blob/trunk/docs/testing.md), sit beside the source (`Foo.test.ts`) and import from `vite-plus/test`, never `vitest`. Test logic that can break: error cases and the security properties (timing, entropy, expiry, replay). Don't test what the type system already checks. Storage adapters test against real engines in-process (PGlite, better-sqlite3). Each package holds a coverage floor (`vp run -r test:floor`, in CI), the core's security-critical modules a stricter one each: raise a floor when coverage rises, and never lower one to make a change pass; add the tests instead.
 
 Effect code is tested with [`@effect/vitest`](https://effect.website/docs/testing/vitest/): `it` comes from `@effect/vitest` (`describe` and `expect` still from `vite-plus/test`), and a test that runs an Effect is `it.effect(name, () => Effect.gen(...))` (or `it.layer` for a shared layer), never `Effect.runPromise` inside `async`. `it.effect` runs on the `TestClock`, which starts at epoch 0: an expiry test moves it with `TestClock.adjust` / `setTime` rather than sleeping or reading the wall clock, and a test whose code reads an absolute time starts with `yield* atTestEpoch` (`src/testing/TestEpoch.ts`). `it.live` is only for suites that need real time (workerd, real backoffs, fixtures built on the wall clock). Codecs and round trips get a property test (`it.prop` / `it.effect.prop` over `Schema`s). A package that uses `@effect/vitest` lists it under `test.server.deps.inline` in its `vite.config.ts`, so it registers its tests with the same Vitest instance as `vite-plus/test`.
 
@@ -78,7 +79,7 @@ The published `effect` peer is `^4.0.0` unless a dependency or an Effect module 
 
 ## Adding a package
 
-Code that needs only `effect` (or a dependency the core already has) is a core subpath, not a package ([ADR-0022](adr/0022-package-boundaries.md)). A new package needs: a `vite.config.ts` using `packageTasks` (`vite.tasks.ts`), an `AGENTS.md` (boundary, invariants) with a one-line `CLAUDE.md` importing it, a row in the root README, its entries and zone in `.fallowrc.json`, its `#build` edge in the root `test:coverage` task, its `check:dist` target in `scripts/check-dist.ts`, and a changeset.
+Code that needs only `effect` (or a dependency the core already has) is a core subpath, not a package ([ADR-0022](adr/0022-package-boundaries.md)). A new package needs: a `vite.config.ts` using `packageTasks` (`vite.tasks.ts`) with a measured `packageCoverage` floor (`vite.coverage.ts`), an `AGENTS.md` (boundary, invariants) with a one-line `CLAUDE.md` importing it, a row in the root README, its entries and zone in `.fallowrc.json`, its `#build` edge in the root `test:coverage` task, its `check:dist` target in `scripts/check-dist.ts`, and a changeset.
 
 ## Changesets
 

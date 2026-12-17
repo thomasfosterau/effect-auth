@@ -146,6 +146,7 @@ import {
   OidcProviderService,
   type OidcClient,
   type OidcClientMetadata,
+  type OidcIntrospection,
   type OidcTokenError,
   type OidcTokenPresentation,
   type OidcRegistrationError,
@@ -848,6 +849,43 @@ const answerTokenErrors = <A, R>(effect: Effect.Effect<A, OidcTokenError | AuthE
       AuthError: (e) => internalServerError(e),
     }),
   );
+
+/**
+ * The resource request an introspection names with its extension parameters,
+ * or `None` without `resource`; `resource` without its method and URL is
+ * `invalid_request`.
+ */
+const introspectionResourceRequest = (payload: S.OidcIntrospectionPayload) => {
+  const { resource, resource_method: method, resource_url: url } = payload;
+  if (resource === undefined) return Effect.succeedNone;
+  if (method === undefined || url === undefined) {
+    return tokenError("invalid_request", "resource needs resource_method and resource_url");
+  }
+  return Effect.succeedSome({
+    resource,
+    method,
+    url,
+    presentation: {
+      scheme: payload.presentation_scheme ?? "Bearer",
+      ...(payload.dpop_proof !== undefined && { dpopProof: payload.dpop_proof }),
+    },
+  });
+};
+
+const epochSeconds = (instant: DateTime.Utc) => Math.floor(DateTime.toEpochMillis(instant) / 1000);
+
+const introspectionView = (issuer: string, token: OidcIntrospection): S.OidcIntrospectionView => ({
+  active: true,
+  sub: token.userId,
+  client_id: token.clientId,
+  scope: token.scopes.join(" "),
+  iss: issuer,
+  exp: epochSeconds(token.expiresAt),
+  iat: epochSeconds(token.issuedAt),
+  token_type: token.tokenType,
+  ...(Option.isSome(token.audience) && { aud: token.audience.value }),
+  ...(Option.isSome(token.jkt) && { cnf: { jkt: token.jkt.value } }),
+});
 
 /** Resolve the JWT service, or fail with 404. */
 const resolveJwt = resolveOptional(JwtService, "JWT is not enabled");
@@ -4806,9 +4844,10 @@ export const groupLayers = (
   multiSession?: MultiSessionConfig,
   signUpAttributes?: ReadonlyArray<string>,
   ssoRedirect?: SsoRedirectConfig,
+  publicDocumentCacheControl?: string,
 ) =>
   Layer.mergeAll(
-    authGroupLayer(config, multiSession, ssoRedirect),
+    authGroupLayer(config, multiSession, ssoRedirect, publicDocumentCacheControl),
     sessionsGroupLayer(config, multiSession),
     identifiersGroupLayer(config, multiSession),
     usersGroupLayer(config, multiSession, signUpAttributes),
@@ -4915,11 +4954,16 @@ export const authGroupLayer = (
   config?: CookieConfig,
   multiSession?: MultiSessionConfig,
   ssoRedirect?: SsoRedirectConfig,
+  publicDocumentCacheControl?: string,
 ) => {
   const cfg = resolveCookieConfig(config, multiSession);
   const ssoRedirectTo = ssoRedirect?.redirectTo ?? "/";
   const ssoErrorRedirectTo = ssoRedirect?.errorRedirectTo ?? ssoRedirectTo;
   const ssoSecondFactorRedirectTo = ssoRedirect?.secondFactorRedirectTo ?? ssoRedirectTo;
+  const publicCacheControl =
+    publicDocumentCacheControl !== undefined
+      ? setResponseHeader("cache-control", publicDocumentCacheControl)
+      : Effect.void;
 
   const refused = (error: string) => (cause: Cause.YieldableError) =>
     Effect.logWarning("[effect-auth] SAML response refused", cause).pipe(
@@ -5096,7 +5140,7 @@ export const authGroupLayer = (
           );
         }),
       )
-      .handle("jwtJwks", () => jwksDocument())
+      .handle("jwtJwks", () => Effect.andThen(publicCacheControl, jwksDocument()))
       // --- OIDC provider ------------------------------------------------------
       .handle("oidcAuthorize", ({ query, request }) =>
         Effect.gen(function* () {
@@ -5231,6 +5275,28 @@ export const authGroupLayer = (
             .pipe(answerTokenErrors);
         }),
       )
+      .handle("oidcIntrospect", ({ payload, request }) =>
+        Effect.gen(function* () {
+          const oidc = yield* resolveOidcProvider;
+          yield* noStore;
+          const client = yield* oidcClientAuthentication(payload, request.headers["authorization"]);
+          const resourceRequest = yield* introspectionResourceRequest(payload);
+          const result = yield* oidc.service
+            .introspect({
+              token: payload.token,
+              ...(payload.token_type_hint !== undefined && {
+                tokenTypeHint: payload.token_type_hint,
+              }),
+              ...client,
+              ...(Option.isSome(resourceRequest) && { resourceRequest: resourceRequest.value }),
+            })
+            .pipe(answerTokenErrors);
+          return Option.match(result, {
+            onNone: () => ({ active: false }),
+            onSome: (token) => introspectionView(oidc.service.issuer, token),
+          });
+        }),
+      )
       .handle("oidcUserInfo", ({ request }) =>
         Effect.gen(function* () {
           const oidc = yield* resolveOidcProvider;
@@ -5311,19 +5377,21 @@ export const authGroupLayer = (
       )
       .handle("oidcDiscovery", () =>
         Effect.gen(function* () {
+          yield* publicCacheControl;
           const oidc = yield* resolveOidcProvider;
           return oidc.service.getMetadata();
         }),
       )
       .handle("oauthAuthorizationServerMetadata", () =>
         Effect.gen(function* () {
+          yield* publicCacheControl;
           const oidc = yield* resolveOidcProvider;
           return oidc.service.getAuthorizationServerMetadata();
         }),
       )
       .handle("oidcJwks", () =>
         // 404 when the OIDC provider is disabled.
-        Effect.andThen(resolveOidcProvider, jwksDocument()),
+        Effect.andThen(Effect.andThen(resolveOidcProvider, publicCacheControl), jwksDocument()),
       ),
   ).pipe(
     // The token endpoints and `/device/code` answer a request they cannot
@@ -5710,7 +5778,12 @@ const PlatformLayer = Layer.mergeAll(Etag.layer, Path.layer, HttpPlatform.layer)
  * The token endpoints, by path template: RFC 6749 §5.1 / §5.2 and RFC 8628
  * §3.5, and RFC 7009 revocation, whose request carries a token too.
  */
-const TOKEN_ENDPOINTS: ReadonlyArray<string> = ["/oauth2/token", "/oauth2/revoke", "/device/token"];
+const TOKEN_ENDPOINTS: ReadonlyArray<string> = [
+  "/oauth2/token",
+  "/oauth2/revoke",
+  "/oauth2/introspect",
+  "/device/token",
+];
 
 /**
  * A token endpoint's every answer is `no-store`, an error included (RFC 6749
@@ -6056,6 +6129,19 @@ export interface AuthWebHandlerOptions<E = never> {
    * protected `signUpAttributes`.
    */
   readonly strict?: boolean;
+  /**
+   * `Cache-Control` for the public, non-secret documents this server serves:
+   * `/jwks`, the OIDC provider's `/.well-known/jwks.json`, and the discovery
+   * documents (`/.well-known/openid-configuration`,
+   * `/.well-known/oauth-authorization-server`). Off by default (no
+   * `Cache-Control` header): `rotate` makes the new key active at once, so a
+   * JWKS cached downstream for longer than a relying party's
+   * refetch-on-unknown-`kid` window would make freshly signed tokens fail
+   * verification there until the cache expires. If you turn it on (for example
+   * `public, max-age=300`), rotate keys at least that long before their first
+   * use.
+   */
+  readonly publicDocumentCacheControl?: string;
 }
 
 /**
@@ -6119,6 +6205,7 @@ const isOriginExempt = (method: string, path: string): boolean =>
   method.toUpperCase() === "POST" &&
   (path === "/oauth2/token" ||
     path === "/oauth2/revoke" ||
+    path === "/oauth2/introspect" ||
     path === "/register" ||
     /^\/sso\/saml\/acs\/[^/]+$/.test(path));
 
@@ -6197,7 +6284,13 @@ const serve = <E>(
     ),
     Layer.provide(tokenEndpointsNoStore),
     Layer.provide(
-      groupLayers(options.cookie, options.multiSession, options.signUpAttributes, options.sso),
+      groupLayers(
+        options.cookie,
+        options.multiSession,
+        options.signUpAttributes,
+        options.sso,
+        options.publicDocumentCacheControl,
+      ),
     ),
     Layer.provide(PlatformLayer),
   );
