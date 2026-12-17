@@ -15,6 +15,24 @@ const builtDependencies = {
 } as const;
 
 /**
+ * What a package task's cache fingerprints: the files it reads, less the ones
+ * the tasks themselves write (`docs/` from `vp run docs`, a stray
+ * `*.tsbuildinfo`), so one task's output never invalidates another's replay.
+ * `pnpm-lock.yaml` stands for the installed dependencies.
+ */
+const cacheInputs = [
+  { auto: true },
+  "!node_modules/**",
+  "!docs/**",
+  "!**/*.tsbuildinfo",
+  { pattern: "!node_modules/**", base: "workspace" as const },
+  { pattern: "pnpm-lock.yaml", base: "workspace" as const },
+];
+
+/** `build` writes `dist/`, so its own `dist/` is never an input. */
+const buildInputs = [...cacheInputs, "!dist/**"];
+
+/**
  * An extra task: its command, or its command and the environment variables it
  * reads. A cached task sees only the variables it declares, so a variable the
  * command needs (a test server's `DATABASE_URL`, `CI`) goes in `env`, which
@@ -25,8 +43,12 @@ type ExtraTask = string | { readonly command: string; readonly env: ReadonlyArra
 
 const extraTask = (task: ExtraTask) =>
   typeof task === "string"
-    ? { command: task, dependsOn: [builtDependencies] }
-    : { command: task.command, dependsOn: [builtDependencies], cache: { env: [...task.env] } };
+    ? { command: task, dependsOn: [builtDependencies], cache: { input: cacheInputs } }
+    : {
+        command: task.command,
+        dependsOn: [builtDependencies],
+        cache: { env: [...task.env], input: cacheInputs },
+      };
 
 export const packageTasks = (commands: {
   readonly build: string;
@@ -36,9 +58,21 @@ export const packageTasks = (commands: {
   readonly extra?: Readonly<Record<string, ExtraTask>>;
 }) => ({
   tasks: {
-    build: { command: commands.build, dependsOn: [builtDependencies] },
-    check: { command: commands.check, dependsOn: [builtDependencies] },
-    "test:unit": { command: commands.test ?? "vp test run", dependsOn: [builtDependencies] },
+    build: {
+      command: commands.build,
+      dependsOn: [builtDependencies],
+      cache: { input: buildInputs },
+    },
+    check: {
+      command: commands.check,
+      dependsOn: [builtDependencies],
+      cache: { input: cacheInputs },
+    },
+    "test:unit": {
+      command: commands.test ?? "vp test run",
+      dependsOn: [builtDependencies],
+      cache: { input: cacheInputs },
+    },
     ...Object.fromEntries(
       Object.entries(commands.extra ?? {}).map(([name, task]) => [name, extraTask(task)]),
     ),
