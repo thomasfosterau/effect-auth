@@ -5124,9 +5124,11 @@ export const authGroupLayer = (
                   .pipe(Effect.catchTag("AuthError", () => Effect.succeedNone));
                 const redirectUri = query.redirect_uri;
                 if (Option.exists(client, (c) => c.redirectUris.includes(redirectUri))) {
-                  const errUrl = new URL(query.redirect_uri);
+                  const errUrl = new URL(redirectUri);
                   errUrl.searchParams.set("error", "login_required");
                   if (query.state !== undefined) errUrl.searchParams.set("state", query.state);
+                  // RFC 9207: every authorization response names its issuer.
+                  errUrl.searchParams.set("iss", oidc.service.issuer);
                   return HttpServerResponse.redirect(errUrl.toString(), { status: 302 });
                 }
               }

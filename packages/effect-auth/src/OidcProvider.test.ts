@@ -393,6 +393,8 @@ describe("OidcProviderService", () => {
           expect(url.origin + url.pathname).toBe("https://rp.test/callback");
           expect(url.searchParams.get("error")).toBe(error);
           expect(url.searchParams.get("state")).toBe("s1");
+          // RFC 9207: error responses name the issuer too.
+          expect(url.searchParams.get("iss")).toBe(ISSUER);
         },
       );
     }),
@@ -552,6 +554,7 @@ describe("OidcProviderService", () => {
       // Trusted clients skip consent by default.
       expect(result.type).toBe("code");
       expect(new URL(result.redirectTo).searchParams.get("code")).toBeTruthy();
+      expect(new URL(result.redirectTo).searchParams.get("iss")).toBe(ISSUER);
     }),
   );
 
@@ -2367,6 +2370,7 @@ describe("HTTP OIDC provider endpoints", () => {
         );
         expect(deniedRedirect.searchParams.get("error")).toBe("access_denied");
         expect(deniedRedirect.searchParams.get("state")).toBe("st-2");
+        expect(deniedRedirect.searchParams.get("iss")).toBe(ISSUER);
 
         // A consent code is single use.
         const reused = yield* Effect.promise(() =>
@@ -2393,6 +2397,7 @@ describe("HTTP OIDC provider endpoints", () => {
         const code = searchParam(acceptedRedirect, "code");
         expect(code).toBeTruthy();
         expect(acceptedRedirect.searchParams.get("state")).toBe("st-2");
+        expect(acceptedRedirect.searchParams.get("iss")).toBe(ISSUER);
 
         // The consent-issued code exchanges normally.
         const tokenRes = yield* Effect.promise(() =>
@@ -3087,6 +3092,7 @@ describe("HTTP OIDC provider endpoints", () => {
       expect(loc.origin + loc.pathname).toBe("https://rp.test/cb");
       expect(loc.searchParams.get("error")).toBe("login_required");
       expect(loc.searchParams.get("state")).toBe("s1");
+      expect(loc.searchParams.get("iss")).toBe(ISSUER);
     }),
   );
 
@@ -3783,6 +3789,7 @@ describe("HTTP dynamic client registration (RFC 7591 / 7592)", () => {
     expect(baseDoc["token_endpoint"]).toBe(`${ISSUER}/oauth2/token`);
     expect(baseDoc["jwks_uri"]).toBe(`${ISSUER}/.well-known/jwks.json`);
     expect(baseDoc["code_challenge_methods_supported"]).toEqual(["S256"]);
+    expect(baseDoc["authorization_response_iss_parameter_supported"]).toBe(true);
     expect(baseDoc["grant_types_supported"]).toEqual(["authorization_code", "refresh_token"]);
     expect(baseDoc["response_types_supported"]).toEqual(["code"]);
     expect(baseDoc["token_endpoint_auth_methods_supported"]).toEqual([
