@@ -1450,6 +1450,8 @@ export const OidcRegistrationPayload = Schema.Struct({
   jwks_uri: Schema.optional(UrlInput),
   /** RFC 9449 §5.2: require a DPoP proof on every token request. */
   dpop_bound_access_tokens: Schema.optional(Schema.Boolean),
+  /** OIDC Dynamic Client Registration §2: `web` or `native`. */
+  application_type: Schema.optional(TokenInput),
 });
 export type OidcRegistrationPayload = typeof OidcRegistrationPayload.Type;
 
@@ -1474,6 +1476,7 @@ export const OidcRegistrationView = Schema.Struct({
   jwks: Schema.optional(Types.JsonObject),
   jwks_uri: Schema.optional(Schema.String),
   dpop_bound_access_tokens: Schema.optional(Schema.Boolean),
+  application_type: Schema.optional(Schema.String),
   registration_access_token: Schema.optional(Schema.String),
   registration_client_uri: Schema.optional(Schema.String),
 });
