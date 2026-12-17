@@ -14,6 +14,7 @@ import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import { type AuthenticateAttempt, Hooks } from "../Hooks.ts";
 import { authenticateGate } from "../testing/AuthenticateGate.ts";
+import { expectFailTag, expectFailTagResult } from "../testing/ResultAssertions.ts";
 import { testCryptoContext, testPepper } from "../testing/TestCrypto.ts";
 import { testRootSecret } from "../testing/RootSecret.ts";
 import { RootSecret, sealerFor } from "../RootSecret.ts";
@@ -419,7 +420,7 @@ describe("MultiFactorService", () => {
           const record = Option.getOrUndefined(
             MutableHashMap.get(multiFactorRecords, "user-2fa-restart"),
           );
-          expect(Result.isFailure(stale)).toBe(true);
+          expectFailTagResult(stale, "MultiFactorError");
           expect(record?.verified).toBe(true);
           expect(record?.secret).toBeDefined();
           expect(record?.secret).not.toBe(firstSealed);
@@ -607,10 +608,10 @@ describe("MultiFactorService", () => {
           testContext,
         ).pipe(Effect.provide(Hooks.Default));
 
-        expect(Exit.isFailure(outcomes.notEnrolled)).toBe(true);
-        expect(Exit.isFailure(outcomes.wrong)).toBe(true);
+        expectFailTag(outcomes.notEnrolled, "MultiFactorError");
+        expectFailTag(outcomes.wrong, "MultiFactorError");
         expect(Exit.isSuccess(outcomes.first)).toBe(true);
-        expect(Exit.isFailure(outcomes.replay)).toBe(true);
+        expectFailTag(outcomes.replay, "MultiFactorError");
         // A code spent re-authenticating never redeems a sign-in challenge either.
         expect(
           Option.getOrUndefined(MutableHashMap.get(multiFactorRecords, "user-2fa-reauth"))

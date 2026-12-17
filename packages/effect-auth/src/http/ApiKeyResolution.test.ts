@@ -6,6 +6,7 @@
  * falls back to a session cookie the request also carries.
  */
 import { sha256Hex } from "../testing/Sha256.ts";
+import { expectFailTag } from "../testing/ResultAssertions.ts";
 import { assert, describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
@@ -594,7 +595,7 @@ describe("RemoteSession's API-key path", () => {
           request: inbound({ "x-api-key": "ak_any", ...cookie(token) }),
         }),
       );
-      expect(Exit.isFailure(exit)).toBe(true);
+      expectFailTag(exit, "RemoteSessionError");
     }),
   );
 });
