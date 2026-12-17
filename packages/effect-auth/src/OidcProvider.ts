@@ -939,6 +939,13 @@ export class OidcProviderService extends Context.Service<
       request: OidcResourceRequest,
     ) => Effect.Effect<OidcAccessTokenInfo, OidcProviderError | AuthError>;
 
+    /**
+     * The issuer identifier, sent as `iss` on every authorization response
+     * (RFC 9207) so a client with several authorization servers can tell
+     * which one answered.
+     */
+    readonly issuer: string;
+
     /** The OpenID Provider Metadata document (OIDC Discovery). */
     readonly getMetadata: () => Types.JsonObject;
 
@@ -979,6 +986,16 @@ const buildRedirect = (base: string, params: Record<string, string>): string => 
   });
   return url.toString();
 };
+
+/**
+ * An authorization response to the client's redirect URI, success or error,
+ * carrying the issuer as `iss` (RFC 9207 §2) against mix-up attacks.
+ */
+const authorizationResponse = (
+  issuer: string,
+  redirectUri: string,
+  params: Record<string, string>,
+): string => buildRedirect(redirectUri, { ...params, iss: issuer });
 
 /** RFC 8707 §2: a resource indicator is an absolute URI without a fragment. */
 const isResourceUri = (uri: string): boolean =>
@@ -1993,6 +2010,7 @@ export const make = (
         dpop_signing_alg_values_supported: [...Dpop.DPOP_ALGORITHMS],
       }),
       code_challenge_methods_supported: ["S256"],
+      authorization_response_iss_parameter_supported: true,
     });
 
     return {
@@ -2191,7 +2209,7 @@ export const make = (
             const errorRedirect = (error: string): OidcAuthorizeResult => ({
               type: "error",
               error,
-              redirectTo: buildRedirect(request.redirectUri, {
+              redirectTo: authorizationResponse(config.issuer, request.redirectUri, {
                 error,
                 ...(request.state !== undefined && { state: request.state }),
               }),
@@ -2299,7 +2317,7 @@ export const make = (
             const code = yield* issueCode("authorization_code", codeFields);
             return {
               type: "code",
-              redirectTo: buildRedirect(request.redirectUri, {
+              redirectTo: authorizationResponse(config.issuer, request.redirectUri, {
                 code,
                 ...(request.state !== undefined && { state: request.state }),
               }),
@@ -2333,7 +2351,7 @@ export const make = (
 
             if (!accept) {
               return {
-                redirectTo: buildRedirect(pending.redirectUri, {
+                redirectTo: authorizationResponse(config.issuer, pending.redirectUri, {
                   error: "access_denied",
                   ...(pending.state !== undefined && { state: pending.state }),
                 }),
@@ -2363,7 +2381,7 @@ export const make = (
             } = pending;
             const code = yield* issueCode("authorization_code", fields);
             return {
-              redirectTo: buildRedirect(pending.redirectUri, {
+              redirectTo: authorizationResponse(config.issuer, pending.redirectUri, {
                 code,
                 ...(pending.state !== undefined && { state: pending.state }),
               }),
@@ -2683,6 +2701,8 @@ export const make = (
         id_token_signing_alg_values_supported: ["ES256", "EdDSA"],
         claims_supported: ["sub", "email", "email_verified", "name", "picture", "updated_at"],
       }),
+
+      issuer: config.issuer,
 
       getAuthorizationServerMetadata: authorizationServerMetadata,
 
