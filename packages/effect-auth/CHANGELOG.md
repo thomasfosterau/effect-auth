@@ -1,5 +1,35 @@
 # @thomasfosterau/effect-auth
 
+## 0.16.0
+
+### Minor Changes
+
+- 3e38a72: Correctness fixes from the 17 December audit:
+  
+  - **Password reset keeps the policy's refusal.** `PasswordResetService.resetPassword` fails with the `PasswordPolicyError` itself (`PASSWORD_TOO_SHORT` and the rest) instead of a generic `PasswordResetError`, and `POST /password-resets/redemptions` answers `400` with that code in `meta.code`. The reset token is not spent, so the user can try another password. Breaking for callers that `catchTag("PasswordResetError")` to see a policy refusal.
+  - **Ids and salts come from the `SecureRandom` in context.** `EmailPasswordService` and `AuthLifecycleService` resolve `SecureRandom` in `make` (`EmailPasswordService.layer` now provides `PlatformCrypto.layer`, as the other service layers do; a direct `EmailPassword.make` caller provides a `SecureRandom`). The `./sql` user stores, the drizzle `EmailPasswordStore`, `argon2idHasherLayer` and effect-auth-argon2's `argon2HasherLayer` use the `SecureRandom` in context where they are built, falling back to Web Crypto, so a seeded or validated generator is no longer bypassed.
+  - **Follower and member lookups can fail.** `OwnedAccess.IsFollower.isFollower` and `IsMember.isMember` now have an error channel, `OwnedAccess.RelationLookupError`, and `relationFacts`, `OwnedAccess.canView` and `ReferenceAccess.canView` pass it on instead of reading an outage as "not visible". An unprovided seam still answers `false`. Wrap a seam's layer in `OwnedAccess.isFollowerOrNobody` / `isMemberOrNobody` to keep the old answer, logged. Breaking for implementers who typed the error channel as `never` explicitly, and for callers relying on `canView` never failing. The drizzle `isFollowerLayer` / `isMemberLayer` accept the new error type.
+  - **The OpenAPI cookie scheme names the real cookie.** `AuthMiddleware`'s cookie scheme is now keyed `sessionCookie` (was `conduit_session`) and advertises the cookie the default configuration sets, `__Host-conduit_session`. `makeAuthMiddleware(config)` builds a middleware tag and layer whose scheme names the cookie a given `CookieConfig` sets, and `sessionCookieSecurityFor(config)` the scheme alone. Breaking for code that implements `AuthMiddleware`'s handlers itself (`conduit_session` is now `sessionCookie`). The cookie name is unchanged.
+  - **SSO, OIDC provider, Google One Tap and JWT errors carry a `code`** (`SSO_ERROR`, `OIDC_PROVIDER_ERROR`, `GOOGLE_ONE_TAP_ERROR`, `JWT_ERROR`), which the HTTP tier now sends with their refusals. A failure of the identity provider during the SSO callback (the code exchange or profile fetch) is the new `SsoUpstreamError` (`SSO_UPSTREAM_FAILED`), answered as a logged, generic `500` instead of a `400` carrying the IdP's answer. Breaking for callers that caught those failures as `SsoError`.
+- 21f976b: Depend on effect-connect `^0.10.0`. That release refuses line breaks in email subjects and custom headers, ignores `RESEND_BASE_URL` / `TWILIO_BASE_URL`, and reports a no-op transport's drop as `dropped: true`. An app that provides its own effect-connect provider layer must move to 0.10 too, so both share one `EmailService`.
+- cd55efa: Depend on `@thomasfosterau/effect-connect` ^0.9.0. Its `EmailAddress` is stricter: it rejects quoted local parts, domain literals such as `a@[192.0.2.1]`, whitespace and the address-list specials. effect-auth's own sign-up checks already refuse most of these, but an address that passes them and fails effect-connect's schema now fails to send with `EmailValidationError` instead of being sent.
+- e1b7c6c: Add `SessionStore.SessionUserReader`, an optional joined read of a session and its user, and `./sql`'s `SessionUserReaderLayer`: provided, `validateSession` reads both in one statement instead of two. It is not in any default layer, since a join bypasses an overridden `UserStore`.
+  
+  Add the optional `RateLimitStore.incrementUnlessBlocked`, which counts an attempt and reads the key's block in one store call; `RateLimiter.consumeToken` uses it when present. `./sql`'s store and the memory store implement it.
+
+### Patch Changes
+
+- e1b7c6c: Sessions and requests:
+  
+  - A new session's `expiresAt` now starts at the idle deadline (capped by `activePeriod`), not at `activePeriod`, so a session never used again expires after `idlePeriod`.
+  - `SessionService.layer` refuses an `updateAge` that is not shorter than `idlePeriod` (`SessionConfigError`), since such a throttle would let an active session idle out.
+  - The `RateLimiter` refusal that starts a block now names the block's end in `retryAfter`.
+  - An OAuth token refresh whose response states no `expires_in` clears the replaced token's `expiresAt` instead of keeping it.
+  - Verifying a JWS with a JWK reuses the imported key for the same key and algorithm.
+  - The session cookie cache imports its HMAC and AES-GCM keys once per secret.
+  - `AuthMiddleware`'s `bearer` fallback no longer validates a token the `conduit_session` path already refused.
+  - `./sql`'s RBAC entity resolver reads every user's roles in batched `IN` queries rather than one query per user, and `UserStore.get` no longer selects the password hash.
+
 ## 0.15.0
 
 ### Minor Changes
