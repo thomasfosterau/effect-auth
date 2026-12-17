@@ -23,6 +23,7 @@ import { HttpApiBuilder } from "effect/http-api";
 import { Hooks } from "./Hooks.ts";
 import { CurrentSession } from "./SessionContext.ts";
 import { testCryptoLayer } from "./testing/TestCrypto.ts";
+import { expectFailTagResult } from "./testing/ResultAssertions.ts";
 import { SessionStore } from "./SessionStore.ts";
 import { UserStore } from "./UserStore.ts";
 import { SessionService } from "./SessionService.ts";
@@ -623,7 +624,7 @@ describe("OidcProviderService", () => {
         expect(claims["sub"]).toBe("u1");
         expect(claims["aud"]).toBe("first-party");
         expect(claims["roles"]).toBeUndefined();
-        expect(Result.isFailure(verified)).toBe(true);
+        expectFailTagResult(verified, "JwtError");
       }),
   );
 
@@ -998,7 +999,7 @@ describe("OidcProviderService token state", () => {
       const info = await Effect.runPromise(
         Effect.result(service.userinfo(tokens.success.accessToken)),
       );
-      expect(Result.isFailure(info)).toBe(true);
+      expectFailTagResult(info, "OidcProviderError");
       const refreshed = await Effect.runPromise(
         refresh(service, credentials, tokens.success.refreshToken ?? "", scope),
       );
@@ -1076,7 +1077,7 @@ describe("OidcProviderService token state", () => {
 
       yield* service.updateClient(credentials.clientId, { disabled: true });
       const disabled = yield* Effect.result(service.userinfo(tokens.success.accessToken));
-      expect(Result.isFailure(disabled)).toBe(true);
+      expectFailTagResult(disabled, "OidcProviderError");
 
       yield* service.updateClient(credentials.clientId, { disabled: false });
       yield* service.userinfo(tokens.success.accessToken);
@@ -1189,8 +1190,8 @@ describe("OidcProviderService token state", () => {
         return { replay, info, refreshed };
       });
       expect(outcome.replay).toMatchObject({ error: "invalid_grant" });
-      expect(Result.isFailure(outcome.info)).toBe(true);
-      expect(Result.isFailure(outcome.refreshed)).toBe(true);
+      expectFailTagResult(outcome.info, "OidcProviderError");
+      expectFailTagResult(outcome.refreshed, "OidcTokenError");
     }),
   );
 

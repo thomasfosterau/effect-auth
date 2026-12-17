@@ -3,6 +3,7 @@ import { it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import { expectFailTag } from "./testing/ResultAssertions.ts";
 import { jwtServiceConfig } from "./Jwt.ts";
 
 const resolve = (env: Record<string, string>) =>
@@ -31,7 +32,7 @@ describe("jwtServiceConfig JWT_ALGORITHM", () => {
   it.effect("fails on an algorithm it does not support, rather than ignoring it", () =>
     Effect.gen(function* () {
       const exit = yield* resolve({ ...issuer, JWT_ALGORITHM: "HS256" });
-      expect(Exit.isFailure(exit)).toBe(true);
+      expectFailTag(exit, "ConfigError");
     }),
   );
 });

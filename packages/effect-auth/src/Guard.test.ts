@@ -17,6 +17,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import { expectFailTag } from "./testing/ResultAssertions.ts";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Arr from "effect/Array";
@@ -307,7 +308,7 @@ describe("the capability hooks", () => {
     // `pages` gates on moderate; inheriting the corpus-write
     // default advertised canEdit to a contributor the operation refused.
     expect(guards.roleCapabilities(Axes.moderate)(Option.some(contributor)).canEdit).toBe(false);
-    expect(Exit.isFailure(runGate(requireModerator, contributor))).toBe(true);
+    expectFailTag(runGate(requireModerator, contributor), "Forbidden");
   });
 
   it("ownedCapabilities is requireOwnerOrRole restated as meta", () => {

@@ -3,6 +3,7 @@ import { it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import { expectFailTag } from "./testing/ResultAssertions.ts";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import type * as Types from "./Types.ts";
@@ -222,7 +223,7 @@ describe("SessionContext.anonymousLayer", () => {
       const exit = yield* Effect.exit(
         requireCurrentUser.pipe(Effect.provide(SessionContext.anonymousLayer)),
       );
-      expect(Exit.isFailure(exit)).toBe(true);
+      expectFailTag(exit, "NotAuthenticatedError");
       const error = yield* requireCurrentUser.pipe(
         Effect.provide(SessionContext.anonymousLayer),
         Effect.flip,
