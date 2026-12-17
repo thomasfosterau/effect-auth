@@ -335,20 +335,20 @@ export const middleware = (
           const outcome = yield* authenticate(config, request, options.scopes).pipe(
             Effect.provideService(AccessTokenVerifier, verifier),
             Effect.map((grant) => ({ grant })),
-            Effect.catchTag("ResourceServerChallenge", (refusal) =>
-              Effect.succeed({ response: challengeResponse(config, refusal) }),
-            ),
-            Effect.catchTag("AuthError", (error) =>
-              Effect.logError("Access token verification failed").pipe(
-                Effect.annotateLogs({ cause: error.message }),
-                Effect.as({
-                  response: HttpServerResponse.empty({
-                    status: 500,
-                    headers: { "cache-control": "no-store" },
+            Effect.catchTags({
+              ResourceServerChallenge: (refusal) =>
+                Effect.succeed({ response: challengeResponse(config, refusal) }),
+              AuthError: (error) =>
+                Effect.logError("Access token verification failed").pipe(
+                  Effect.annotateLogs({ cause: error.message }),
+                  Effect.as({
+                    response: HttpServerResponse.empty({
+                      status: 500,
+                      headers: { "cache-control": "no-store" },
+                    }),
                   }),
-                }),
-              ),
-            ),
+                ),
+            }),
           );
           if ("response" in outcome) return outcome.response;
           return yield* httpEffect.pipe(
