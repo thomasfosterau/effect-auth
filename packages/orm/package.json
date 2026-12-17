@@ -113,6 +113,10 @@
       "types": "./dist/Pg.d.ts",
       "import": "./dist/Pg.js"
     },
+    "./Portable": {
+      "types": "./dist/Portable.d.ts",
+      "import": "./dist/Portable.js"
+    },
     "./RateLimitStore": {
       "types": "./dist/RateLimitStore.d.ts",
       "import": "./dist/RateLimitStore.js"

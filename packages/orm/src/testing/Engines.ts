@@ -14,10 +14,12 @@ import * as PgMigrator from "@thomasfosterau/effect-orm-pg/Migrator";
 import * as SqliteOrm from "@thomasfosterau/effect-orm-sqlite";
 import { type AnyClient, OrmDatabase } from "../Database.ts";
 import * as Pg from "../Pg.ts";
+import * as Portable from "../Portable.ts";
 import * as Sqlite from "../Sqlite.ts";
 
 const pgDatabase = Database.make("auth", Pg.tables.group);
 const sqliteDatabase = Database.make("auth", Sqlite.tables.group);
+const portableDatabase = Database.make("auth", Portable.tables.group);
 
 const handle = <E1, E2, R>(
   migrate: Effect.Effect<unknown, E1, R>,
@@ -53,10 +55,21 @@ const sqliteLayer = sqliteDatabaseLayer(
   Client.make(sqliteDatabase),
 );
 
+const portablePgLayer = pgDatabaseLayer(
+  PgMigrator.apply(portableDatabase),
+  Client.make(portableDatabase),
+);
+const portableSqliteLayer = sqliteDatabaseLayer(
+  SqliteOrm.Migrator.apply(portableDatabase),
+  Client.make(portableDatabase),
+);
+
 /** The engines, by label, for a suite to run on each. */
 export const engines = [
   { label: "PostgreSQL", tables: Pg.tables, database: pgLayer },
   { label: "SQLite", tables: Sqlite.tables, database: sqliteLayer },
+  { label: "PostgreSQL (auth_*)", tables: Portable.tables, database: portablePgLayer },
+  { label: "SQLite (auth_*)", tables: Portable.tables, database: portableSqliteLayer },
 ] as const;
 
 /** A runtime over `stores` and one engine's database, shared by a file's cases. */
