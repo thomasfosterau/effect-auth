@@ -233,4 +233,88 @@ describe("RateLimiter.consumeToken", () => {
       expect(retryAfter && Duration.toMillis(retryAfter)).toBe(45_000);
     }),
   );
+
+  it.effect("names the block's end on the refusal that starts it", () =>
+    Effect.gen(function* () {
+      const { layer } = makeStore();
+      const limit = { maxRequests: 1, window: "15 minutes", blockDuration: "30 minutes" } as const;
+      const error = yield* Effect.gen(function* () {
+        yield* TestClock.setTime(1_000_000);
+        yield* consume(layer, "blocking", limit);
+        return yield* Effect.flip(consume(layer, "blocking", limit));
+      }).pipe(Effect.provide(TestClock.layer()));
+      const retryAfter = error instanceof RateLimitError ? error.retryAfter : undefined;
+      expect(retryAfter && Duration.toMillis(retryAfter)).toBe(30 * 60_000);
+    }),
+  );
+});
+
+/** A memory rate-limit store holding `entries`, recording its `get` and `increment` calls. */
+const layerWith = (...entries: ReadonlyArray<RateLimitEntry>) => {
+  const stored = MutableHashMap.fromIterable<string, RateLimitEntry>(
+    entries.map((entry) => [entry.key, entry]),
+  );
+  const base = memoryRateLimitStore(stored);
+  const calls: Array<string> = [];
+  const layer = Layer.succeed(RateLimitStore)({
+    ...base,
+    get: (key) =>
+      Effect.andThen(
+        Effect.sync(() => calls.push("get")),
+        base.get(key),
+      ),
+    increment: (key, ttl) =>
+      Effect.andThen(
+        Effect.sync(() => calls.push("increment")),
+        base.increment(key, ttl),
+      ),
+  });
+  return { stored, calls, layer };
+};
+
+describe("RateLimiter.consumeToken over a store with incrementUnlessBlocked", () => {
+  it.effect("allows a request in one store call", () =>
+    Effect.gen(function* () {
+      const { calls, layer } = layerWith();
+      yield* consume(layer, "one", config);
+      expect(calls).toEqual([]);
+    }),
+  );
+
+  it.effect("refuses a blocked key without counting it", () =>
+    Effect.gen(function* () {
+      const entry: RateLimitEntry = {
+        key: "blocked",
+        count: 2,
+        resetAt: 1,
+        blockedUntil: OPEN_UNTIL,
+      };
+      const { stored, layer } = layerWith(entry);
+      const error = yield* Effect.flip(consume(layer, "blocked", config));
+      expect(error).toBeInstanceOf(RateLimitError);
+      expect(Option.getOrUndefined(MutableHashMap.get(stored, "blocked"))).toEqual(entry);
+    }),
+  );
+
+  it.effect("allows the limit, then blocks and names the block's end", () =>
+    Effect.gen(function* () {
+      const { stored, layer } = layerWith();
+      const limit = { maxRequests: 2, window: 60_000, blockDuration: 120_000 };
+      const results = yield* Effect.gen(function* () {
+        yield* TestClock.setTime(1_000_000);
+        return yield* Effect.forEach([1, 2, 3], () => Effect.result(consume(layer, "w", limit)), {
+          concurrency: 1,
+        });
+      }).pipe(Effect.provide(TestClock.layer()));
+      expect(results.map(Result.isSuccess)).toEqual([true, true, false]);
+      const failure = results[2];
+      const error =
+        failure !== undefined && Result.isFailure(failure) ? failure.failure : undefined;
+      const retryAfter = error instanceof RateLimitError ? error.retryAfter : undefined;
+      expect(retryAfter && Duration.toMillis(retryAfter)).toBe(120_000);
+      expect(Option.getOrUndefined(MutableHashMap.get(stored, "w"))?.blockedUntil).toBe(
+        1_000_000 + 120_000,
+      );
+    }),
+  );
 });

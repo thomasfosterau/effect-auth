@@ -4,6 +4,8 @@
  * tokens, the Apple client secret). Internal.
  */
 import * as Effect from "effect/Effect";
+import * as MutableHashMap from "effect/MutableHashMap";
+import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import type { Signature } from "effect/crypto";
@@ -46,6 +48,46 @@ export const jwkSuitsAlgorithm = (algorithm: IdTokenAlgorithm, jwk: Types.JsonOb
   return jwk["kty"] === keyType.kty && (keyType.crv === undefined || jwk["crv"] === keyType.crv);
 };
 
+/** Imported keys kept by {@link importPublicCached}; past it the cache starts again. */
+const IMPORTED_KEY_LIMIT = 256;
+
+/** Keyed by the algorithm and the JWK, compared structurally. */
+const importedKeys = MutableHashMap.empty<
+  readonly [Jwk.AsymmetricAlgorithm, Types.JsonObject],
+  Jwk.PublicKey
+>();
+
+/**
+ * `jwk` imported as a public key for `algorithm`, reused while the same key
+ * (by content) keeps arriving: a verifier with a cached key set, or a DPoP
+ * client proving with one key, would otherwise re-import identical bytes on
+ * every request. Only a successful import is kept, and every signature and
+ * claim is still checked per token.
+ */
+const importPublicCached = (
+  jwk: Types.JsonObject,
+  algorithm: Jwk.AsymmetricAlgorithm,
+): Effect.Effect<Jwk.PublicKey, JoseError.JoseError | Schema.SchemaError> =>
+  Effect.suspend(() => {
+    const id = [algorithm, jwk] as const;
+    return Option.match(MutableHashMap.get(importedKeys, id), {
+      onSome: Effect.succeed,
+      onNone: () =>
+        Effect.flatMap(decodePublicJwk(jwk), (decoded) =>
+          Jwk.importPublic(decoded, algorithm),
+        ).pipe(
+          Effect.tap((key) =>
+            Effect.sync(() => {
+              if (MutableHashMap.size(importedKeys) >= IMPORTED_KEY_LIMIT) {
+                MutableHashMap.clear(importedKeys);
+              }
+              MutableHashMap.set(importedKeys, id, key);
+            }),
+          ),
+        ),
+    });
+  });
+
 /**
  * Whether `token`'s signature verifies under the public JWK `jwk` for
  * `algorithm`. A signature that does not verify, or a header naming another
@@ -58,7 +100,7 @@ export const verifiesWithJwk = (
   algorithm: Jwk.AsymmetricAlgorithm,
 ): Effect.Effect<boolean, JoseError.JoseError | Schema.SchemaError> =>
   Effect.gen(function* () {
-    const key = yield* Jwk.importPublic(yield* decodePublicJwk(jwk), algorithm);
+    const key = yield* importPublicCached(jwk, algorithm);
     return yield* Jws.verify(token, key).pipe(
       Effect.as(true),
       Effect.catchIf(

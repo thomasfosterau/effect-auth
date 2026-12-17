@@ -180,13 +180,22 @@ const rowToUser = (
     })),
   );
 
+/** Every `auth_users` column {@link rowToUser} reads: all but `password_hash`. */
+const USER_PROFILE_COLUMNS = "id, name, image, attributes, created_at, updated_at";
+
 /** User-facing helpers shared by every store that reads/creates users. */
 const userQueries = (sql: SqlClient.SqlClient) => {
   const getById = (userId: string, label: string) =>
     firstRow(label, sql<UserRow>`SELECT * FROM auth_users WHERE id = ${userId}`);
 
+  // Never the password hash: a profile read has no use for it.
   const findById = (userId: string, label: string) =>
-    getById(userId, label).pipe(Effect.flatMap(decodeRow((r) => rowToUser(r, label))));
+    firstRow(
+      label,
+      sql<
+        Omit<UserRow, "password_hash">
+      >`SELECT ${sql.literal(USER_PROFILE_COLUMNS)} FROM auth_users WHERE id = ${userId}`,
+    ).pipe(Effect.flatMap(decodeRow((r) => rowToUser(r, label))));
 
   const requireById = (userId: string, label: string) =>
     getById(userId, label).pipe(
@@ -286,6 +295,81 @@ const rowToSession = (
       attributes,
     })),
   );
+
+/** A session row joined with its user's profile columns, the user's under `user_`. */
+interface SessionUserRow extends SessionRow {
+  readonly user_name: string | null;
+  readonly user_image: string | null;
+  readonly user_attributes: string | null;
+  readonly user_created_at: number | null;
+  readonly user_updated_at: number | null;
+  /** The joined user's id: `null` when no user has the session's `user_id`. */
+  readonly joined_user_id: string | null;
+}
+
+const joinedRowToSessionWithUser = (
+  row: SessionUserRow,
+  label: string,
+): Effect.Effect<Auth.SessionStore.SessionWithUser, Auth.Errors.AuthError> =>
+  Effect.gen(function* () {
+    const sessionRow = yield* decodeBigintColumns<SessionRow>(
+      {
+        id: row.id,
+        user_id: row.user_id,
+        expires_at: row.expires_at,
+        created_at: row.created_at,
+        last_activity_at: row.last_activity_at,
+        attributes: row.attributes,
+      },
+      label,
+    );
+    const session = yield* rowToSession(sessionRow, label);
+    if (
+      row.joined_user_id === null ||
+      row.user_created_at === null ||
+      row.user_updated_at === null
+    ) {
+      return { session, user: Option.none() };
+    }
+    // Under the table's own column names, so the timestamps decode as `BIGINT`s.
+    const userRow = yield* decodeBigintColumns<Omit<UserRow, "password_hash">>(
+      {
+        id: row.joined_user_id,
+        name: row.user_name,
+        image: row.user_image,
+        attributes: row.user_attributes,
+        created_at: row.user_created_at,
+        updated_at: row.user_updated_at,
+      },
+      label,
+    );
+    return { session, user: Option.some(yield* rowToUser(userRow, label)) };
+  });
+
+/**
+ * `Auth.SessionStore.SessionUserReader` over `auth_sessions` joined with
+ * `auth_users`: one statement per session validation instead of two. Never
+ * part of {@link layer}; provide {@link SessionUserReaderLayer} only where
+ * `UserStore` reads `auth_users` too.
+ *
+ * @since 0.16.0
+ */
+export const makeSessionUserReader: Effect.Effect<
+  typeof Auth.SessionStore.SessionUserReader.Service,
+  never,
+  SqlClient.SqlClient
+> = SqlClient.SqlClient.useSync((sql) => ({
+  get: (sessionId) =>
+    sql<SessionUserRow>`SELECT s.id, s.user_id, s.expires_at, s.created_at, s.last_activity_at, s.attributes,
+        u.name AS user_name, u.image AS user_image, u.attributes AS user_attributes,
+        u.created_at AS user_created_at, u.updated_at AS user_updated_at, u.id AS joined_user_id
+      FROM auth_sessions s LEFT JOIN auth_users u ON u.id = s.user_id
+      WHERE s.id = ${sessionId}`.pipe(
+      Effect.mapError(toAuthError("sessionUser.get")),
+      Effect.map(Arr.head),
+      Effect.flatMap(decodeRow((row) => joinedRowToSessionWithUser(row, "sessionUser.get"))),
+    ),
+}));
 
 /** `Auth.SessionStore.SessionStore` over the `auth_sessions` table; requires `SqlClient`. */
 export const makeSessionStore: Effect.Effect<
@@ -563,9 +647,13 @@ export const makePasswordResetUserStore: Effect.Effect<
 // declarative permits. There is no `RoleStore` service and no second
 // evaluation path — both halves flow into `Authorizer`/`Policy.decide`.
 
-interface RoleRow {
+interface UserRoleRow {
+  readonly user_id: string;
   readonly role: string;
 }
+
+/** Users per `auth_user_roles` lookup, under SQLite's default 999 bound parameters. */
+const ROLE_LOOKUP_BATCH = 500;
 
 interface RolePermissionRow {
   readonly role: string;
@@ -590,23 +678,33 @@ export const makeRbacEntityResolver: Effect.Effect<
   never,
   SqlClient.SqlClient
 > = SqlClient.SqlClient.useSync((sql) => {
-  const rolesFor = (userId: string) =>
-    sql<RoleRow>`SELECT role FROM auth_user_roles WHERE user_id = ${userId}`.pipe(
-      Effect.map((rows) => rows.map((row) => row.role)),
+  // One query per batch of users, not one per user: a decision resolves the
+  // principal and every `User::` its policies name. Batches stay under
+  // SQLite's bound-parameter limit.
+  const rolesOf = (userIds: ReadonlyArray<string>) =>
+    Effect.forEach(
+      Arr.chunksOf(Arr.dedupe(userIds), ROLE_LOOKUP_BATCH),
+      (batch) =>
+        sql<UserRoleRow>`SELECT user_id, role FROM auth_user_roles WHERE user_id IN ${sql.in(batch)}`,
+      { concurrency: 1 },
+    ).pipe(
+      Effect.map((batches) => Arr.groupBy(Arr.flatten(batches), (row) => row.user_id)),
       Effect.mapError(toAuthError("rbacEntityResolver.resolve")),
     );
   return {
     resolve: Effect.fn("Sql.rbacEntityResolver.resolve")(function* (
       refs: ReadonlyArray<Auth.Entity.EntityRef>,
     ) {
+      // No users reads nothing: `rolesOf` runs one query per batch.
       const users = refs.filter((ref) => ref.type === Auth.Rbac.DefaultPrincipalType);
-      return yield* Effect.forEach(
-        users,
-        (ref) =>
-          Effect.map(rolesFor(ref.id), (roles) =>
-            Auth.Entity.entity(ref, { parents: roles.map(Auth.Rbac.roleRef) }),
-          ),
-        { concurrency: 1 },
+      const roles = yield* rolesOf(users.map((ref) => ref.id));
+      return users.map((ref) =>
+        Auth.Entity.entity(ref, {
+          parents: Option.match(R.get(roles, ref.id), {
+            onNone: () => [],
+            onSome: (rows) => rows.map((row) => Auth.Rbac.roleRef(row.role)),
+          }),
+        }),
       );
     }),
   } satisfies typeof Auth.Authorizer.EntityResolver.Service;
@@ -700,6 +798,32 @@ export const makeRateLimitStore: Effect.Effect<
         );
         return rows[0]?.count ?? 1;
       }),
+    // `increment` and the block check in one upsert: a blocked row is left
+    // as it is, and every SET expression reads the row as it was.
+    incrementUnlessBlocked: (key, ttlSeconds, now) => {
+      const resetAt = now + ttlSeconds * 1000;
+      const blocked = sql`(auth_rate_limits.blocked_until IS NOT NULL AND auth_rate_limits.blocked_until > ${now})`;
+      const expired = sql`${now} >= auth_rate_limits.reset_at`;
+      return firstRow(
+        "rateLimit.incrementUnlessBlocked",
+        sql<RateLimitRow>`
+          INSERT INTO auth_rate_limits (key, count, reset_at, blocked_until)
+            VALUES (${key}, 1, ${resetAt}, NULL)
+            ON CONFLICT(key) DO UPDATE SET
+              count = CASE WHEN ${blocked} THEN auth_rate_limits.count WHEN ${expired} THEN 1 ELSE auth_rate_limits.count + 1 END,
+              reset_at = CASE WHEN ${blocked} THEN auth_rate_limits.reset_at WHEN ${expired} THEN ${resetAt} ELSE auth_rate_limits.reset_at END,
+              blocked_until = CASE WHEN ${blocked} THEN auth_rate_limits.blocked_until WHEN ${expired} THEN NULL ELSE auth_rate_limits.blocked_until END
+            RETURNING key, count, reset_at, blocked_until`,
+      ).pipe(
+        Effect.flatMap(
+          Option.match({
+            onNone: () =>
+              Effect.fail(new Auth.Errors.AuthError({ message: "Rate limit entry not returned" })),
+            onSome: (row) => Effect.succeed(rowToRateLimit(row)),
+          }),
+        ),
+      );
+    },
     delete: (key) =>
       asVoid("rateLimit.delete", sql`DELETE FROM auth_rate_limits WHERE key = ${key}`),
     // A bucket is a row of the same table under its own key: `count` holds
@@ -3545,6 +3669,13 @@ export const AccountActivityStoreLayer: Layer.Layer<
   never,
   SqlClient.SqlClient
 > = Layer.effect(Auth.AccountActivityStore.AccountActivityStore, makeAccountActivityStore);
+
+/** Provides `Auth.SessionStore.SessionUserReader` from {@link makeSessionUserReader}; requires `SqlClient`. */
+export const SessionUserReaderLayer: Layer.Layer<
+  Auth.SessionStore.SessionUserReader,
+  never,
+  SqlClient.SqlClient
+> = Layer.effect(Auth.SessionStore.SessionUserReader, makeSessionUserReader);
 
 /** Provides `Auth.SessionStore.SessionStore` from {@link makeSessionStore}; requires `SqlClient`. */
 export const SessionStoreLayer: Layer.Layer<

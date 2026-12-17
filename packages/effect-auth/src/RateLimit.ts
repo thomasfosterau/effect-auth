@@ -160,6 +160,23 @@ export class RateLimitStore extends Context.Service<
      * overshoot the limit.
      */
     readonly increment: (key: string, ttl: number) => Effect.Effect<number, AuthError>;
+    /**
+     * Optional: `increment` with the block check folded into the same
+     * atomic step, so an allowed request costs one round trip. When the
+     * entry is blocked at `now` (`blockedUntil` after `now`), leave it
+     * unchanged; otherwise count as `increment` does (a new or expired
+     * window starts at 1 with a `resetAt` `ttl` seconds from `now` and no
+     * block). Return the entry as it stands afterwards.
+     * `RateLimiter.consumeToken` uses it when present, and otherwise reads
+     * the block and then increments.
+     *
+     * @since 0.16.0
+     */
+    readonly incrementUnlessBlocked?: (
+      key: string,
+      ttl: number,
+      now: number,
+    ) => Effect.Effect<RateLimitEntry, AuthError>;
     readonly delete: (key: string) => Effect.Effect<void, AuthError>;
     /**
      * Take one token from the bucket `key` at `now`, in one atomic step, as
@@ -294,10 +311,12 @@ export const make: Effect.Effect<typeof RateLimiter.Service, never, RateLimitSto
             yield* store.set(key, blockedEntry, Math.ceil(blockMs / 1000));
           }
 
+          // The refusal that starts a block names its end, as every
+          // refusal after it does.
           return yield* new RateLimitError({
             message: RATE_LIMIT_EXCEEDED_MESSAGE,
             key,
-            retryAfter: retryAfter(entry.resetAt, now),
+            retryAfter: retryAfter(Math.max(entry.resetAt, now + blockMs), now),
           });
         }
 
@@ -308,49 +327,58 @@ export const make: Effect.Effect<typeof RateLimiter.Service, never, RateLimitSto
     consumeToken: Effect.fn("RateLimiter.consumeToken")((key: string, config: RateLimitConfig) =>
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
-
-        // A block outlives the window it was set in, so it is checked
-        // before the window is.
-        const blockedUntil = activeBlock(yield* store.get(key), now);
-        if (Option.isSome(blockedUntil)) {
-          return yield* new RateLimitError({
+        const windowMs = windowMillis(config);
+        const ttl = Math.ceil(windowMs / 1000);
+        const blockMs = blockMillis(config);
+        const refuse = (until: number) =>
+          new RateLimitError({
             message: RATE_LIMIT_EXCEEDED_MESSAGE,
             key,
-            retryAfter: retryAfter(blockedUntil.value, now),
+            retryAfter: retryAfter(until, now),
           });
-        }
 
         // Count first, then decide from the count the store returns: the
         // increment is the one step a concurrent request cannot interleave
-        // with. The store starts a new window when there is none or
-        // the current one has expired.
-        const windowMs = windowMillis(config);
-        const count = yield* store.increment(key, Math.ceil(windowMs / 1000));
+        // with. A block outlives the window it was set in, so it is checked
+        // before the window is: in the same step when the store can, else by
+        // a read first.
+        const incrementUnlessBlocked = store.incrementUnlessBlocked;
+        const { count, resetAt } = yield* incrementUnlessBlocked === undefined
+          ? Effect.gen(function* () {
+              const blockedUntil = activeBlock(yield* store.get(key), now);
+              if (Option.isSome(blockedUntil)) return yield* refuse(blockedUntil.value);
+              const counted = yield* store.increment(key, ttl);
+              return { count: counted, resetAt: Option.none<number>() };
+            })
+          : Effect.gen(function* () {
+              const entry = yield* incrementUnlessBlocked(key, ttl, now);
+              const blockedUntil = activeBlock(Option.some(entry), now);
+              if (Option.isSome(blockedUntil)) return yield* refuse(blockedUntil.value);
+              return { count: entry.count, resetAt: Option.some(entry.resetAt) };
+            });
         if (count <= config.maxRequests) return yield* Effect.void;
 
-        const current = yield* store.get(key);
-        const resetAt = Option.match(current, {
-          onNone: () => now + windowMs,
-          onSome: (entry) => entry.resetAt,
-        });
+        const windowEnd = Option.isSome(resetAt)
+          ? resetAt.value
+          : Option.match(yield* store.get(key), {
+              onNone: () => now + windowMs,
+              onSome: (entry) => entry.resetAt,
+            });
 
         // Apply block if configured
-        const blockMs = blockMillis(config);
         if (blockMs > 0) {
           const blockedEntry: RateLimitEntry = {
             key,
             count,
-            resetAt,
+            resetAt: windowEnd,
             blockedUntil: now + blockMs,
           };
           yield* store.set(key, blockedEntry, Math.ceil(blockMs / 1000));
         }
 
-        return yield* new RateLimitError({
-          message: RATE_LIMIT_EXCEEDED_MESSAGE,
-          key,
-          retryAfter: retryAfter(resetAt, now),
-        });
+        // The refusal that starts a block names its end, as every refusal
+        // after it does.
+        return yield* refuse(Math.max(windowEnd, now + blockMs));
       }).pipe(recordRateLimitHit(key)),
     ),
 

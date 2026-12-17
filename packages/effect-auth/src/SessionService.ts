@@ -29,7 +29,7 @@ import * as PlatformCrypto from "./PlatformCrypto.ts";
 import { storedDigest, tokenDigests, tokenHasher } from "./TokenHash.ts";
 import { randomBase64UrlToken } from "./RandomToken.ts";
 import * as Obs from "./Observability.ts";
-import { SessionStore } from "./SessionStore.ts";
+import { SessionStore, SessionUserReader } from "./SessionStore.ts";
 import { UserStore } from "./UserStore.ts";
 import { requireGoodStanding, requirePermittedMethods } from "./UserStanding.ts";
 import { AccountActivityStore } from "./AccountActivityStore.ts";
@@ -73,6 +73,14 @@ const resolveSessionPeriods = (
   if (Option.isNone(updateAge)) {
     return Result.fail(
       `sessionExpiresIn.updateAge must be a finite duration, 0 or more (got ${describeDuration(config.updateAge)})`,
+    );
+  }
+  // The idle check reads the stored `lastActivityAt`, which moves only once
+  // per `updateAge`: a throttle as long as the idle period would expire a
+  // session in constant use.
+  if (updateAge.value >= idlePeriod.value) {
+    return Result.fail(
+      `sessionExpiresIn.updateAge must be shorter than idlePeriod (got ${describeDuration(config.updateAge)} against ${describeDuration(config.idlePeriod)})`,
     );
   }
   return Result.succeed({
@@ -184,7 +192,33 @@ export const make = (
     const hooks = yield* Hooks;
     const crypto = yield* SecureRandom.SecureRandom;
     const activity = yield* Effect.serviceOption(AccountActivityStore);
+    const sessionUserReader = yield* Effect.serviceOption(SessionUserReader);
     const summarizeClient = yield* summarizer;
+
+    /**
+     * The session stored under `tokenHash`, with the read of its user: one
+     * joined statement when a {@link SessionUserReader} is provided, else the
+     * session now and the user from `UserStore` when asked.
+     */
+    const readSession = (tokenHash: string) =>
+      Option.match(sessionUserReader, {
+        onNone: () =>
+          sessionStore
+            .get(tokenHash)
+            .pipe(
+              Effect.map(
+                Option.map((session) => ({ session, user: userStore.get(session.userId) })),
+              ),
+            ),
+        onSome: (reader) =>
+          reader
+            .get(tokenHash)
+            .pipe(
+              Effect.map(
+                Option.map(({ session, user }) => ({ session, user: Effect.succeed(user) })),
+              ),
+            ),
+      });
 
     const generateSessionId = (): Effect.Effect<string> => randomBase64UrlToken(crypto);
 
@@ -266,7 +300,13 @@ export const make = (
             const rawToken = yield* generateSessionId();
             const now = yield* DateTime.now;
             const expiresAt = DateTime.mapEpochMillis(now, (millis) =>
-              capAt(millis + periods.activePeriod, impersonationDeadline(attributes)),
+              // The idle deadline from now, as every refresh sets it: a session
+              // never used again reads as expired when `validateSession`
+              // would refuse it.
+              capAt(
+                millis + Math.min(periods.idlePeriod, periods.activePeriod),
+                impersonationDeadline(attributes),
+              ),
             );
 
             const session: Types.Session = {
@@ -304,14 +344,14 @@ export const make = (
           const digests = yield* candidateDigests(rawSessionId);
           const tokenHash = yield* storedDigest(digests, sessionStore.get);
           yield* hooks.beforeValidateSession({ sessionId: tokenHash });
-          const foundSession = yield* sessionStore.get(tokenHash);
+          const foundSession = yield* readSession(tokenHash);
           if (Option.isNone(foundSession)) {
             return yield* new Errors.SessionNotFoundError({
               message: "Session not found",
               sessionId: tokenHash,
             });
           }
-          const session = foundSession.value;
+          const { session, user: readUser } = foundSession.value;
           // A DPoP-bound session answers only a proof by its key.
           yield* requirePresentedKey(session);
           // A device-bound session answers only beside its current bound cookie.
@@ -421,8 +461,7 @@ export const make = (
           }
           const updatedSession = stored.value;
 
-          // Get user
-          const foundUser = yield* userStore.get(session.userId);
+          const foundUser = yield* readUser;
           if (Option.isNone(foundUser)) {
             return yield* new Errors.UserNotFoundError({
               message: "User not found",

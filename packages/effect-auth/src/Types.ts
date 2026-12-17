@@ -336,7 +336,7 @@ export type IssuedSession = typeof IssuedSession.Type;
  *
  * | Field          | Role 1 — initial state      | Role 2 — ongoing renewal         |
  * |----------------|-----------------------------|----------------------------------|
- * | `activePeriod` | Initial `expiresAt` at creation | **Absolute max lifetime** — sessions are rejected once `now − createdAt > activePeriod`, regardless of recent activity. |
+ * | `activePeriod` | Caps the initial `expiresAt` (`min(now + idlePeriod, now + activePeriod)`) | **Absolute max lifetime** — sessions are rejected once `now − createdAt > activePeriod`, regardless of recent activity. |
  * | `idlePeriod`   | Idle timeout — sessions are rejected when `now − lastActivityAt > idlePeriod` | **Renewal window** — on each valid request, `expiresAt` is extended to `min(now + idlePeriod, createdAt + activePeriod)`. |
  *
  * **Worked example** (`activePeriod = 30 d`, `idlePeriod = 14 d`):
@@ -364,8 +364,8 @@ export type IssuedSession = typeof IssuedSession.Type;
 export interface SessionConfig {
   readonly sessionExpiresIn: {
     /**
-     * Initial `expiresAt` at session creation, and the **absolute maximum
-     * lifetime** — sessions whose `now − createdAt > activePeriod` are always
+     * The **absolute maximum lifetime** (and the cap on the initial
+     * `expiresAt`, which is `now + idlePeriod` when that is sooner) — sessions whose `now − createdAt > activePeriod` are always
      * rejected. A number is milliseconds.
      */
     readonly activePeriod: Duration.Input;
@@ -385,6 +385,7 @@ export interface SessionConfig {
      * Expiry and idle-timeout checks still run on every call — only the
      * refresh *write* is throttled.
      *
+     * Must be shorter than `idlePeriod`; the layer refuses one that is not.
      * Default `min(idlePeriod / 2, 1 day)`. `0` writes on every request.
      */
     readonly updateAge?: Duration.Input;

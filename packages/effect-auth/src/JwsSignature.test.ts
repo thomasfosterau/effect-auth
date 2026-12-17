@@ -71,6 +71,20 @@ describe("verifiesWithJwk", () => {
     }),
   );
 
+  it.effect("reuses an imported key only for the same key and algorithm", () =>
+    Effect.gen(function* () {
+      const token = nodeSigned("RS256", { sub: "u-1" });
+      // A copy, not the same object: the reuse is by content.
+      const jwk = { ...publicJwk("RS256") };
+      expect(yield* verifiesWithJwk(token, jwk, "RS256")).toBe(true);
+      expect(yield* verifiesWithJwk(token, { ...jwk }, "RS256")).toBe(true);
+      // The same RSA key under PS256 is another import, and refuses the RS256 token.
+      expect(yield* verifiesWithJwk(token, jwk, "PS256")).toBe(false);
+      // Another key never answers with the cached one.
+      expect(yield* verifiesWithJwk(token, publicJwk("PS256"), "RS256")).toBe(false);
+    }),
+  );
+
   it.each(ALGORITHMS)(
     "verifies what Node signs with %s, and refuses it tampered",
     async (algorithm) => {

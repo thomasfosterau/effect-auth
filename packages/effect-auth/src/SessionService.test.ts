@@ -21,7 +21,7 @@ import { composePlugins, Hooks, makePlugin, type PluginImpls, type SessionRef } 
 import { AuditPlugin } from "./plugins/Audit.ts";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
 import { make } from "./SessionService.ts";
-import { SessionStore, type SessionTouch } from "./SessionStore.ts";
+import { SessionStore, SessionUserReader, type SessionTouch } from "./SessionStore.ts";
 import { memorySessionStore } from "./testing/MemoryStores.ts";
 import { UserStore } from "./UserStore.ts";
 import type { Session, User, SessionConfig } from "./Types.ts";
@@ -117,7 +117,72 @@ const writeEveryCall: SessionConfig = {
   sessionExpiresIn: { ...sessionConfig.sessionExpiresIn, updateAge: 0 },
 };
 
+/** The lifetime a new session starts with under `sessionExpiresIn`. */
+const initialLifetime = (sessionExpiresIn: SessionConfig["sessionExpiresIn"]) =>
+  Effect.provide(
+    Effect.gen(function* () {
+      const manager = yield* make({ sessionExpiresIn });
+      const { session } = yield* manager.createSession("user1");
+      return DateTime.toEpochMillis(session.expiresAt) - DateTime.toEpochMillis(session.createdAt);
+    }),
+    Context.merge(SessionStoreTest, UserStoreTest),
+  ).pipe(Effect.provide(Layer.merge(Hooks.Default, PlatformCrypto.layer)));
+
 describe("SessionService", () => {
+  it.effect("starts a session's expiresAt at the idle deadline, capped by activePeriod", () =>
+    Effect.gen(function* () {
+      expect(yield* initialLifetime(sessionConfig.sessionExpiresIn)).toBe(14 * DAY);
+      expect(yield* initialLifetime({ activePeriod: HOUR, idlePeriod: DAY })).toBe(HOUR);
+    }),
+  );
+
+  it.effect(
+    "reads the user through a SessionUserReader instead of UserStore when one is given",
+    () =>
+      Effect.gen(function* () {
+        const joinedUser: User = {
+          id: "user1",
+          name: "Joined",
+          createdAt: DateTime.nowUnsafe(),
+          updatedAt: DateTime.nowUnsafe(),
+          attributes: {},
+        };
+        let userReads = 0;
+        const result = yield* Effect.provide(
+          Effect.gen(function* () {
+            const manager = yield* make(sessionConfig);
+            const { token } = yield* manager.createSession("user1");
+            const before = userReads;
+            const validated = yield* manager.validateSession(token);
+            return { validated, userReadsWhileValidating: userReads - before };
+          }),
+          Context.mergeAll(
+            SessionStoreTest,
+            Context.make(UserStore, {
+              get: (userId: string) =>
+                Effect.suspend(() => {
+                  userReads += 1;
+                  return mockUserStore.get(userId);
+                }),
+            }),
+            Context.make(SessionUserReader, {
+              get: (sessionId: string) =>
+                mockSessionStore
+                  .get(sessionId)
+                  .pipe(
+                    Effect.map(
+                      Option.map((session) => ({ session, user: Option.some(joinedUser) })),
+                    ),
+                  ),
+            }),
+          ),
+        ).pipe(Effect.provide(Layer.merge(Hooks.Default, PlatformCrypto.layer)));
+
+        expect(result.validated.user.name).toBe("Joined");
+        expect(result.userReadsWhileValidating).toBe(0);
+      }),
+  );
+
   it.effect("should create a new session", () =>
     Effect.gen(function* () {
       const { session, token } = yield* Effect.provide(
@@ -678,8 +743,8 @@ describe("SessionService", () => {
               const manager = yield* make({
                 sessionExpiresIn: {
                   activePeriod: 1000,
-                  idlePeriod: 1000,
-                  updateAge: 365 * 24 * 60 * 60 * 1000, // 1 year — throttle always active
+                  idlePeriod: 2 * 365 * DAY,
+                  updateAge: 365 * DAY, // 1 year — throttle always active
                 },
               });
               const session = yield* manager.createSession("user1");
@@ -963,6 +1028,11 @@ describe("session config and best-effort writes", () => {
     [
       "a NaN updateAge",
       { activePeriod: 1000, idlePeriod: 1000, updateAge: Number.NaN },
+      "updateAge",
+    ],
+    [
+      "an updateAge as long as idlePeriod",
+      { activePeriod: 10_000, idlePeriod: 1000, updateAge: 1000 },
       "updateAge",
     ],
   ] as const)("dies at build with SessionConfigError for %s", async (_, config, field) => {

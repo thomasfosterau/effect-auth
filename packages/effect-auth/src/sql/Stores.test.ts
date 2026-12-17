@@ -329,6 +329,16 @@ const magicLink = (token: string, email: string): Auth.MagicLink.MagicLinkToken 
 
 const at = (ms: number) => DateTime.makeUnsafe(ms);
 
+/** A live session for the joined-read case. */
+const joinedReadSession = (id: string, userId: string): Auth.Types.Session => ({
+  id,
+  userId,
+  expiresAt: at(9_000_000_000_000),
+  createdAt: at(3_000),
+  lastActivityAt: at(4_000),
+  attributes: { authenticationMethods: ["password"] },
+});
+
 const lockoutOptions = (now: number) => ({ maxAttempts: 2, lockoutDurationMs: 60_000, now });
 
 const simulatedFailure = () => driverError(new SimulatedFailure({ message: "simulated failure" }));
@@ -923,6 +933,76 @@ const storeContract = (engine: StoreEngine): void => {
         expect(result.allowed).toBe(true);
         expect(result.otherAction).toBe(false);
         expect(result.otherUser).toBe(false);
+      }),
+    );
+
+    it.effect("RateLimitStore incrementUnlessBlocked counts, skips a block and reopens", () =>
+      Effect.gen(function* () {
+        const now = 1_700_000_000_000;
+        const result = yield* Effect.promise(() =>
+          run(
+            Effect.gen(function* () {
+              const store = yield* Auth.RateLimit.RateLimitStore;
+              const increment = store.incrementUnlessBlocked;
+              if (increment === undefined) return yield* Effect.die("not implemented");
+              const first = yield* increment("u", 60, now);
+              const second = yield* increment("u", 60, now + 1);
+              yield* store.set(
+                "u",
+                { key: "u", count: 5, resetAt: now + 60_000, blockedUntil: now + 120_000 },
+                120,
+              );
+              const blocked = yield* increment("u", 60, now + 90_000);
+              const reopened = yield* increment("u", 60, now + 120_000);
+              return { first, second, blocked, reopened };
+            }),
+          ),
+        );
+        expect(result.first).toEqual({ key: "u", count: 1, resetAt: now + 60_000 });
+        expect(result.second).toEqual({ key: "u", count: 2, resetAt: now + 60_000 });
+        expect(result.blocked).toEqual({
+          key: "u",
+          count: 5,
+          resetAt: now + 60_000,
+          blockedUntil: now + 120_000,
+        });
+        expect(result.reopened).toEqual({ key: "u", count: 1, resetAt: now + 180_000 });
+      }),
+    );
+
+    it.effect("SessionUserReader reads a session with its user in one statement", () =>
+      Effect.gen(function* () {
+        const result = yield* Effect.promise(() =>
+          run(
+            Effect.gen(function* () {
+              const sql = yield* SqlClient.SqlClient;
+              const reader = yield* Sql.makeSessionUserReader;
+              const sessions = yield* Auth.SessionStore.SessionStore;
+              yield* sql`INSERT INTO auth_users (id, name, image, password_hash, attributes, created_at, updated_at)
+                VALUES (${"joined-user"}, ${"Ada"}, ${null}, ${"$argon2id$secret"}, ${'{"role":"admin"}'}, ${1_000}, ${2_000})`;
+              yield* sessions.create(joinedReadSession("joined-session", "joined-user"));
+              yield* sessions.create(joinedReadSession("orphan-session", "no-such-user"));
+              return {
+                joined: yield* reader.get("joined-session"),
+                orphan: yield* reader.get("orphan-session"),
+                missing: yield* reader.get("no-such-session"),
+                stored: yield* sessions.get("joined-session"),
+              };
+            }),
+          ),
+        );
+        expect(Option.map(result.joined, ({ session }) => session)).toEqual(result.stored);
+        expect(Option.flatMap(result.joined, ({ user }) => user)).toEqual(
+          Option.some({
+            id: "joined-user",
+            name: "Ada",
+            attributes: { role: "admin" },
+            createdAt: at(1_000),
+            updatedAt: at(2_000),
+          }),
+        );
+        expect(Option.map(result.orphan, ({ user }) => user)).toEqual(Option.some(Option.none()));
+        expect(Option.isNone(result.missing)).toBe(true);
       }),
     );
 
