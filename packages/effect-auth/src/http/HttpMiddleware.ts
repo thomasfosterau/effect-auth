@@ -707,6 +707,15 @@ export interface ConfiguredAuthMiddleware {
  */
 export const makeAuthMiddleware = (config?: CookieConfig): ConfiguredAuthMiddleware => {
   const cookie = sessionCookieSecurityFor(config);
+  /**
+   * Per-request, as {@link AuthMiddleware}.
+   *
+   * @effect-expect-leaking SessionService
+   * @effect-expect-leaking Hooks
+   * @effect-expect-leaking HttpServerRequest
+   * @effect-expect-leaking ParsedSearchParams
+   * @effect-expect-leaking RouteContext
+   */
   class Configured extends HttpApiMiddleware.Service<
     ConfiguredAuthMiddlewareId,
     {

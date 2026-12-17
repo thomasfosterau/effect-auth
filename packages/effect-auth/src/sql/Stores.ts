@@ -1749,7 +1749,7 @@ export const makeEmailOtpStore: Effect.Effect<
         Effect.flatMap((row) =>
           Option.match(row, {
             onNone: () => Effect.succeedNone,
-            onSome: (found) => Effect.map(rowToEmailOtp(found, "emailOtp.get"), Option.some),
+            onSome: (found) => Effect.asSome(rowToEmailOtp(found, "emailOtp.get")),
           }),
         ),
       ),
@@ -1768,7 +1768,7 @@ export const makeEmailOtpStore: Effect.Effect<
         Effect.flatMap((row) =>
           Option.match(row, {
             onNone: () => Effect.succeedNone,
-            onSome: (found) => Effect.map(rowToEmailOtp(found, "emailOtp.consume"), Option.some),
+            onSome: (found) => Effect.asSome(rowToEmailOtp(found, "emailOtp.consume")),
           }),
         ),
       ),

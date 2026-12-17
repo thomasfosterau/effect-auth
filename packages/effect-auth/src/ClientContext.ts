@@ -177,7 +177,7 @@ export const summarizer: Effect.Effect<
         RootSecret.networkHasher.pipe(
           Effect.provideService(RootSecret.RootSecret, rootSecret),
           PlatformCrypto.provide,
-          Effect.map(Option.some),
+          Effect.asSome,
         ),
     }),
   ),

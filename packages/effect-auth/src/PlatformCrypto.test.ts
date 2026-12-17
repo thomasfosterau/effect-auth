@@ -9,19 +9,17 @@ import { layer } from "./PlatformCrypto.ts";
 
 describe("PlatformCrypto", () => {
   it.effect("generates non-deterministic random bytes of the requested length", () =>
-    Effect.gen(function* () {
-      yield* Effect.provide(
-        Effect.gen(function* () {
-          const crypto = yield* SecureRandom.SecureRandom;
-          const a = yield* crypto.randomBytes(32);
-          const b = yield* crypto.randomBytes(32);
-          expect(a.length).toBe(32);
-          expect(b.length).toBe(32);
-          expect(Hex.encode(a)).not.toBe(Hex.encode(b));
-        }),
-        layer,
-      );
-    }),
+    Effect.provide(
+      Effect.gen(function* () {
+        const crypto = yield* SecureRandom.SecureRandom;
+        const a = yield* crypto.randomBytes(32);
+        const b = yield* crypto.randomBytes(32);
+        expect(a.length).toBe(32);
+        expect(b.length).toBe(32);
+        expect(Hex.encode(a)).not.toBe(Hex.encode(b));
+      }),
+      layer,
+    ),
   );
 
   it.effect("computes a correct SHA-256 digest", () =>

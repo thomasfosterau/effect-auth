@@ -95,9 +95,7 @@ const bound = async (handler: Handler, key: DbscKey) => {
   const challenge = parameter(registration ?? "", "challenge") ?? "";
   const res = await register(handler, session, dbscProof(key, challenge, "header"));
   expect(res.status).toBe(200);
-  const instructions = Schema.decodeUnknownSync(Schema.fromJsonString(Instructions))(
-    await res.text(),
-  );
+  const instructions = Schema.decodeSync(Schema.fromJsonString(Instructions))(await res.text());
   return { session, boundCookie: cookieNamed(res, "_dbsc") ?? "", instructions };
 };
 
@@ -137,9 +135,7 @@ describe("HTTP device-bound sessions (W3C DBSC)", () => {
     const res = await register(server.handler, session, dbscProof(key, challenge, "header"));
     expect(res.status).toBe(200);
     expect(res.headers.get("cache-control")).toContain("no-store");
-    const instructions = Schema.decodeUnknownSync(Schema.fromJsonString(Instructions))(
-      await res.text(),
-    );
+    const instructions = Schema.decodeSync(Schema.fromJsonString(Instructions))(await res.text());
     const [stored] = [...server.sessions].map(([, value]) => value);
     expect(instructions.session_identifier).toBe(stored?.id);
     expect(instructions.refresh_url).toBe("/device-bound-sessions/refresh");

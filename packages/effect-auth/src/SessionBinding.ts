@@ -61,7 +61,10 @@ export const PresentedDpopKey: Context.Reference<Option.Option<PresentedKey>> = 
  * @since 0.13.0
  * @category errors
  */
-export class DpopProofError extends Schema.TaggedError<DpopProofError>()("DpopProofError", {
+export class DpopProofError extends Schema.TaggedError<
+  DpopProofError,
+  { readonly brand: unique symbol }
+>()("DpopProofError", {
   message: Schema.String,
 }) {}
 

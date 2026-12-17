@@ -52,7 +52,7 @@ describe("Impersonation.guardCurrentSession", () => {
     Effect.gen(function* () {
       const cases = [
         Impersonation.guardCurrentSession.pipe(
-          Effect.provide(Layer.succeed(CurrentSession, impersonation)),
+          Effect.provideService(CurrentSession, impersonation),
         ),
         Impersonation.guardCurrentSession.pipe(
           Effect.provide(
@@ -67,7 +67,7 @@ describe("Impersonation.guardCurrentSession", () => {
         expect(result.failure.code).toBe("IMPERSONATION_FORBIDDEN");
       });
       const allowed = Impersonation.guardCurrentSession.pipe(
-        Effect.provide(Layer.succeed(CurrentSession, plain)),
+        Effect.provideService(CurrentSession, plain),
       );
       expect(Result.isSuccess(yield* Effect.promise(() => outcome(allowed)))).toBe(true);
     }),

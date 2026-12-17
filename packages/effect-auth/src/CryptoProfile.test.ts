@@ -79,12 +79,10 @@ const named = (algorithm: string, wraps?: string): typeof PasswordHasher.Service
 describe("crypto profiles: password hashers", () => {
   it.effect("fips refuses Argon2id and scrypt at layer build, and accepts PBKDF2", () =>
     Effect.gen(function* () {
-      const refused = yield* Effect.promise(() =>
-        Promise.all(
-          ["argon2id", "scrypt"].map((algorithm) =>
-            Effect.runPromise(emailPasswordUnder("fips", named(algorithm))),
-          ),
-        ),
+      const refused = yield* Effect.forEach(
+        ["argon2id", "scrypt"],
+        (algorithm) => emailPasswordUnder("fips", named(algorithm)),
+        { concurrency: "unbounded" },
       );
       expect(
         refused.map((exit) => Option.map(profileError(exit), (error) => error.message)),

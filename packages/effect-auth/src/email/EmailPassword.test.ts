@@ -1212,7 +1212,7 @@ describe("EmailPasswordService — migration and security hardening", () => {
       MutableHashMap.set(passwordHashes, user.id, oldHash);
 
       const signIn = (password: string) =>
-        Effect.runPromiseExit(
+        Effect.exit(
           Effect.provide(
             Effect.gen(function* () {
               const service = yield* EmailPassword.make();
@@ -1222,12 +1222,12 @@ describe("EmailPasswordService — migration and security hardening", () => {
           ).pipe(Effect.provide(Hooks.Default)),
         );
 
-      expect(Exit.isSuccess(yield* Effect.promise(() => signIn("pepper-password")))).toBe(true);
+      expect(Exit.isSuccess(yield* signIn("pepper-password"))).toBe(true);
       const updatedHash = Option.getOrUndefined(MutableHashMap.get(passwordHashes, user.id));
       assert(updatedHash !== undefined, "the user has a password hash");
       expect(updatedHash.startsWith(`$${Password.PEPPERED_ALGORITHM}$`)).toBe(true);
-      expect(Exit.isSuccess(yield* Effect.promise(() => signIn("pepper-password")))).toBe(true);
-      expect(Exit.isFailure(yield* Effect.promise(() => signIn("wrong-password")))).toBe(true);
+      expect(Exit.isSuccess(yield* signIn("pepper-password"))).toBe(true);
+      expect(Exit.isFailure(yield* signIn("wrong-password"))).toBe(true);
     }),
   );
 

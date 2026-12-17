@@ -209,7 +209,7 @@ export const passwordResetLayer: Layer.Layer<
             schema: PasswordReset,
           })
           .pipe(
-            Effect.map(Option.some),
+            Effect.asSome,
             // An unknown address is answered as a known one.
             Effect.catchTag("WorkOSError", (error) =>
               refused(error) ? Effect.succeedNone : Effect.fail(toAuthError(error)),

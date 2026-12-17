@@ -70,52 +70,46 @@ const reasonOf = (result: Result.Result<WorkOSEvent, { readonly _tag: string }>)
 
 describe("Webhook.verify", () => {
   it.effect("accepts a signed event within the tolerance and types it", () =>
-    Effect.gen(function* () {
-      yield* run(
-        Effect.gen(function* () {
-          const raw = body("user.deleted", user);
-          const event = yield* verify(raw, yield* sign(raw, NOW - 60_000), secret);
-          assert(event.known && event.event === "user.deleted");
-          expect(event.data.id).toBe("user_1");
-        }),
-      );
-    }),
+    run(
+      Effect.gen(function* () {
+        const raw = body("user.deleted", user);
+        const event = yield* verify(raw, yield* sign(raw, NOW - 60_000), secret);
+        assert(event.known && event.event === "user.deleted");
+        expect(event.data.id).toBe("user_1");
+      }),
+    ),
   );
 
   it.effect("refuses a missing, malformed, stale, forged or re-serialized webhook", () =>
-    Effect.gen(function* () {
-      yield* run(
-        Effect.gen(function* () {
-          const raw = body("user.deleted", user);
-          const check = (header: Option.Option<string>, payload = raw) =>
-            Effect.map(Effect.result(verify(payload, header, secret)), reasonOf);
-          expect(yield* check(Option.none())).toBe("missing-header");
-          expect(yield* check(Option.some("v1=abc"))).toBe("malformed-header");
-          expect(yield* check(Option.some(`t=${NOW}, v1=zz`))).toBe("malformed-header");
-          expect(yield* check(yield* sign(raw, NOW - 181_000))).toBe("stale");
-          expect(yield* check(yield* sign(raw, NOW + 181_000))).toBe("stale");
-          expect(yield* check(yield* sign(raw, NOW, "whsec_other"))).toBe("bad-signature");
-          const reformatted = raw.replaceAll(",", ", ");
-          expect(yield* check(yield* sign(raw, NOW), reformatted)).toBe("bad-signature");
-          const junk = "not json";
-          expect(yield* check(yield* sign(junk, NOW), junk)).toBe("bad-body");
-        }),
-      );
-    }),
+    run(
+      Effect.gen(function* () {
+        const raw = body("user.deleted", user);
+        const check = (header: Option.Option<string>, payload = raw) =>
+          Effect.map(Effect.result(verify(payload, header, secret)), reasonOf);
+        expect(yield* check(Option.none())).toBe("missing-header");
+        expect(yield* check(Option.some("v1=abc"))).toBe("malformed-header");
+        expect(yield* check(Option.some(`t=${NOW}, v1=zz`))).toBe("malformed-header");
+        expect(yield* check(yield* sign(raw, NOW - 181_000))).toBe("stale");
+        expect(yield* check(yield* sign(raw, NOW + 181_000))).toBe("stale");
+        expect(yield* check(yield* sign(raw, NOW, "whsec_other"))).toBe("bad-signature");
+        const reformatted = raw.replaceAll(",", ", ");
+        expect(yield* check(yield* sign(raw, NOW), reformatted)).toBe("bad-signature");
+        const junk = "not json";
+        expect(yield* check(yield* sign(junk, NOW), junk)).toBe("bad-body");
+      }),
+    ),
   );
 
   it.effect("keeps an unknown event, or one whose data does not decode, as unknown", () =>
-    Effect.gen(function* () {
-      yield* run(
-        Effect.gen(function* () {
-          const other = body("organization.created", { id: "org_1" });
-          const event = yield* verify(other, yield* sign(other, NOW), secret);
-          expect(event.known).toBe(false);
-          const odd = body("user.deleted", { id: 1 });
-          expect((yield* verify(odd, yield* sign(odd, NOW), secret)).known).toBe(false);
-        }),
-      );
-    }),
+    run(
+      Effect.gen(function* () {
+        const other = body("organization.created", { id: "org_1" });
+        const event = yield* verify(other, yield* sign(other, NOW), secret);
+        expect(event.known).toBe(false);
+        const odd = body("user.deleted", { id: 1 });
+        expect((yield* verify(odd, yield* sign(odd, NOW), secret)).known).toBe(false);
+      }),
+    ),
   );
 });
 

@@ -631,7 +631,7 @@ const readEntries = (
   const strings = Arr.map(entries, (entry) => Option.map(entryString(entry), normalize));
   return Arr.isReadonlyArrayNonEmpty(strings) &&
     Arr.every(strings, (entry) => Option.isSome(entry) && Str.isNonEmpty(entry.value))
-    ? Effect.succeed(Option.some(Arr.getSomes(strings)))
+    ? Effect.succeedSome(Arr.getSomes(strings))
     : Effect.fail(badRequest(`Unreadable ${attribute} value`, "invalidValue"));
 };
 

@@ -619,23 +619,21 @@ describe("SamlVerifier.buildAuthnRequest", () => {
   it.effect("sets ForceAuthn only when asked", () =>
     Effect.gen(function* () {
       const { inflateRawSync } = yield* Effect.promise(() => import("node:zlib"));
-      const inflate = async (forceAuthn: boolean): Promise<string> => {
-        const request = await Effect.runPromise(
-          run(
-            verifier.buildAuthnRequest({
-              ssoUrl: SSO_URL,
-              spEntityId: SP,
-              acsUrl: ACS,
-              requestId: REQUEST_ID,
-              forceAuthn,
-            }),
-          ),
+      const inflate = Effect.fnUntraced(function* (forceAuthn: boolean) {
+        const request = yield* run(
+          verifier.buildAuthnRequest({
+            ssoUrl: SSO_URL,
+            spEntityId: SP,
+            acsUrl: ACS,
+            requestId: REQUEST_ID,
+            forceAuthn,
+          }),
         );
         const raw = new URL(request.url).searchParams.get("SAMLRequest") ?? "";
         return inflateRawSync(Buffer.from(raw, "base64")).toString("utf8");
-      };
-      expect(yield* Effect.promise(() => inflate(true))).toContain('ForceAuthn="true"');
-      expect(yield* Effect.promise(() => inflate(false))).not.toContain("ForceAuthn");
+      });
+      expect(yield* inflate(true)).toContain('ForceAuthn="true"');
+      expect(yield* inflate(false)).not.toContain("ForceAuthn");
     }),
   );
 });

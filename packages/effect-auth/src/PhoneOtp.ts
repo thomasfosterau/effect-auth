@@ -429,10 +429,7 @@ export const make = (
     ): Effect.Effect<string, Errors.AuthError | Errors.InvalidInputError> =>
       config.normalizePhoneNumber !== undefined
         ? config.normalizePhoneNumber(raw)
-        : Option.match(normalizePhoneNumber(raw), {
-            onSome: Effect.succeed,
-            onNone: () => Effect.fail(invalidPhoneNumber()),
-          });
+        : Effect.fromOption(normalizePhoneNumber(raw), invalidPhoneNumber);
 
     /**
      * Whether `send` hides, for this purpose, whether the number has an

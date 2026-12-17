@@ -45,7 +45,7 @@ Run `vp run ci` (CI runs exactly that on Node LTS, and `vp run ci:node`, the bui
 - "Nothing" is an `Option`: a lookup, result or field that may be absent is `Option<T>`, never `T | null` or `T | undefined` (`effect/prefer-option-over-null` is an error). Members of an options object are `readonly x?: T` with no `| undefined` (`exactOptionalPropertyTypes` is on), so a caller holding a value that may be `undefined` leaves the key out, with a conditional spread (`...(x !== undefined && { x })`) or, inside the core, `definedKeys`. Use `x?: Option<T>` only for a member whose absence callers inspect and pass along. Optional function parameters are plain `x?: T`. Wire-shape schemas keep their native optionals, and values a third party spells `null` (JSON, SQL rows, node-saml) keep it behind a scoped override in `vite.config.ts`; convert at the boundary (`Option.fromNullishOr` in, `Option.getOrNull` out).
 - Relative imports carry `.ts`.
 - Compare secrets with `constantTimeHashEqual` / `timingSafeEqualBytes`, draw randomness from `SecureRandom`, store tokens as digests, and never log a credential. Generated ids are UUIDv4s from `SecureRandom` too. Keep `node:crypto` inside `password/Scrypt.ts`. Configuration errors thrown at construction are tagged errors too, never bare `RangeError`s.
-- Fix lint findings in code. A rule is turned off only in `vite.config.ts`, with the reason.
+- Fix lint findings in code, warnings included: CI and the pre-commit hook run `vp check --deny-warnings`. A rule is turned off only in `vite.config.ts`, with the reason.
 
 ### Comments
 

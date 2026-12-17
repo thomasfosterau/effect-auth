@@ -96,10 +96,10 @@ export const RequiredBinding: Context.Reference<Option.Option<number>> = Context
  * @since 0.13.0
  * @category errors
  */
-export class DeviceBoundSessionError extends Schema.TaggedError<DeviceBoundSessionError>()(
-  "DeviceBoundSessionError",
-  { message: Schema.String },
-) {}
+export class DeviceBoundSessionError extends Schema.TaggedError<
+  DeviceBoundSessionError,
+  { readonly brand: unique symbol }
+>()("DeviceBoundSessionError", { message: Schema.String }) {}
 
 const encoder = new TextEncoder();
 
@@ -181,7 +181,7 @@ export const verifyBoundCookie = (
   now: number,
 ): Effect.Effect<Option.Option<string>, never, RootSecret | Mac.Mac> => {
   const [sessionId, ...rest] = Str.split(value, ".");
-  if (sessionId === "" || rest.length !== 2) return Effect.succeed(Option.none());
+  if (sessionId === "" || rest.length !== 2) return Effect.succeedNone;
   return Effect.map(verified("cookie", sessionId, Arr.join(rest, ".")), (expiresAt) =>
     Option.as(
       Option.filter(expiresAt, (at) => now < at),

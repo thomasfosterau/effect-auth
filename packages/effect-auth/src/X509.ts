@@ -804,9 +804,7 @@ export const firstSome = <A, B, E, R>(
   Option.match(Arr.head(items), {
     onNone: () => Effect.succeedNone,
     onSome: (head) =>
-      Effect.flatMap(f(head), (found) =>
-        Option.isSome(found) ? Effect.succeed(found) : firstSome(Arr.drop(items, 1), f),
-      ),
+      Effect.filterOrElse(f(head), Option.isSome, () => firstSome(Arr.drop(items, 1), f)),
   });
 
 /** Where {@link buildPath} looks for issuers, and how it judges a signature. */
@@ -838,20 +836,19 @@ export const buildPath = (
           sameBytes(candidate.subject, current.issuer) &&
           !path.some((held) => sameBytes(held.der, candidate.der)),
       );
-    return Effect.flatMap(
+    return Effect.filterOrElse(
       firstSome(issuersIn(search.anchors), (anchor) =>
         Effect.map(search.signedBy(current, anchor), (ok) =>
           ok ? Option.some(Arr.append(path, anchor)) : Option.none(),
         ),
       ),
-      (anchored) =>
-        Option.isSome(anchored)
-          ? Effect.succeed(anchored)
-          : firstSome(issuersIn(search.intermediates), (intermediate) =>
-              Effect.flatMap(search.signedBy(current, intermediate), (ok) =>
-                ok ? extend(Arr.append(path, intermediate)) : Effect.succeedNone,
-              ),
-            ),
+      Option.isSome,
+      () =>
+        firstSome(issuersIn(search.intermediates), (intermediate) =>
+          Effect.flatMap(search.signedBy(current, intermediate), (ok) =>
+            ok ? extend(Arr.append(path, intermediate)) : Effect.succeedNone,
+          ),
+        ),
     );
   };
   return extend([leaf]);

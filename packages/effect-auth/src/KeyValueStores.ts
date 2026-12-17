@@ -215,7 +215,7 @@ const decodeEntry = <A>(
                 expiresAt: Option.none(),
               })),
         ),
-        Effect.map(Option.some),
+        Effect.asSome,
         Effect.mapError(toAuthError(label)),
       );
 };

@@ -289,7 +289,7 @@ const make = (resolved: ResolvedConfig) =>
         const json = yield* Auth.OutboundHttp.parseJson(
           response.body === "" ? "null" : response.body,
         );
-        return yield* Schema.decodeUnknownEffect(schema)(json);
+        return yield* Schema.decodeEffect(schema)(json);
       }).pipe(
         Effect.catchTag("SchemaError", (cause) =>
           Effect.fail(

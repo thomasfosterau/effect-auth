@@ -331,28 +331,18 @@ describe("organization entities in policies", () => {
       }).pipe(Layer.provide(resolverLayer));
 
       const check = (userId: string, resource: Entity.EntityRef) =>
-        Effect.runPromise(
-          Effect.gen(function* () {
-            const authorizer = yield* Authorizer.Authorizer;
-            return yield* authorizer.check({ action: "team:update", resource });
-          }).pipe(
-            Authorizer.CurrentPrincipal.provide(OrganizationEntities.userRef(userId)),
-            Effect.provide(authorizerLayer),
-          ),
+        Effect.gen(function* () {
+          const authorizer = yield* Authorizer.Authorizer;
+          return yield* authorizer.check({ action: "team:update", resource });
+        }).pipe(
+          Authorizer.CurrentPrincipal.provide(OrganizationEntities.userRef(userId)),
+          Effect.provide(authorizerLayer),
         );
 
-      expect(
-        yield* Effect.promise(() => check("alice", OrganizationEntities.teamRef("team-eng"))),
-      ).toBe(true);
-      expect(
-        yield* Effect.promise(() => check("alice", OrganizationEntities.organizationRef(ACME))),
-      ).toBe(true);
-      expect(
-        yield* Effect.promise(() => check("bob", OrganizationEntities.teamRef("team-eng"))),
-      ).toBe(false);
-      expect(
-        yield* Effect.promise(() => check("alice", OrganizationEntities.teamRef("team-ops"))),
-      ).toBe(false);
+      expect(yield* check("alice", OrganizationEntities.teamRef("team-eng"))).toBe(true);
+      expect(yield* check("alice", OrganizationEntities.organizationRef(ACME))).toBe(true);
+      expect(yield* check("bob", OrganizationEntities.teamRef("team-eng"))).toBe(false);
+      expect(yield* check("alice", OrganizationEntities.teamRef("team-ops"))).toBe(false);
     }),
   );
 });

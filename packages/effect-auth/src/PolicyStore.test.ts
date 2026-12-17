@@ -484,7 +484,7 @@ describe("document format", () => {
       const document = PolicyStore.policyDocument(policy);
 
       const encoded = yield* run(PolicyStore.encodePolicyDocument(document));
-      const json = Schema.decodeSync(Json)(Schema.encodeSync(Json)(encoded));
+      const json = yield* Schema.decodeEffect(Json)(yield* Schema.encodeEffect(Json)(encoded));
       const decoded = yield* run(PolicyStore.decodePolicyDocument(json));
 
       expect(decoded).toEqual(document);
@@ -496,7 +496,7 @@ describe("document format", () => {
     Effect.gen(function* () {
       const document = PolicyStore.templateDocument(shareTemplate);
       const encoded = yield* run(PolicyStore.encodeTemplateDocument(document));
-      const json = Schema.decodeSync(Json)(Schema.encodeSync(Json)(encoded));
+      const json = yield* Schema.decodeEffect(Json)(yield* Schema.encodeEffect(Json)(encoded));
       const decoded = yield* run(PolicyStore.decodeTemplateDocument(json));
       expect(decoded).toEqual(document);
       expect(decoded.template.principal).toEqual(PolicyStore.eqSlot);

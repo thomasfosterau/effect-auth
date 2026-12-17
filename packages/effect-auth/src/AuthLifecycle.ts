@@ -325,14 +325,8 @@ export const make = (
         }),
       );
     }
-    const requireLinks = Option.match(links, {
-      onNone: () => Effect.fail(notConfigured("Verification links")),
-      onSome: Effect.succeed,
-    });
-    const requireCodes = Option.match(codes, {
-      onNone: () => Effect.fail(notConfigured("Verification codes")),
-      onSome: Effect.succeed,
-    });
+    const requireLinks = Effect.fromOption(links, () => notConfigured("Verification links"));
+    const requireCodes = Effect.fromOption(codes, () => notConfigured("Verification codes"));
     const userService = yield* UserService;
     const hooks = yield* Hooks;
     const sessionManager = yield* SessionService;

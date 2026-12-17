@@ -159,14 +159,10 @@ describe("argon2idHasher refusals", () => {
       const { hasher, calls } = hasherWith();
       const salt = "MDEyMzQ1Njc4OWFiY2RlZg";
       const digest = "gy5SuVm5Z7Vw7keB9se9p87QGcomaseB/S2U1OhTsM0";
-      const exits = yield* Effect.promise(() =>
-        Promise.all(
-          ["m=4194304,t=2,p=1", "m=19456,t=11,p=1", "m=19456,t=2,p=9"].map((params) =>
-            Effect.runPromise(
-              runExit(hasher.verify("pw", `$argon2id$v=19$${params}$${salt}$${digest}`)),
-            ),
-          ),
-        ),
+      const exits = yield* Effect.forEach(
+        ["m=4194304,t=2,p=1", "m=19456,t=11,p=1", "m=19456,t=2,p=9"],
+        (params) => runExit(hasher.verify("pw", `$argon2id$v=19$${params}$${salt}$${digest}`)),
+        { concurrency: "unbounded" },
       );
       expect(exits.every(Exit.isFailure)).toBe(true);
       expect(calls()).toBe(0);

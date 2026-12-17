@@ -355,7 +355,10 @@ describe("MySQL / UserServiceStore updateAttributes", () => {
 });
 
 /** What mysql2 rejects an insert of a taken key with, as far as the store cares. */
-class DuplicateEntry extends Schema.TaggedError<DuplicateEntry>()("DuplicateEntry", {}) {}
+class DuplicateEntry extends Schema.TaggedError<
+  DuplicateEntry,
+  { readonly brand: unique symbol }
+>()("DuplicateEntry", {}) {}
 
 /** A server whose insert fails as a duplicate key, and whose `SELECT` answers `rows`. */
 const duplicate = (rows: ReadonlyArray<ReadonlyArray<unknown>>) => {
