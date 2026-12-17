@@ -69,10 +69,12 @@ describe("pepperedHasher", () => {
     Effect.gen(function* () {
       const legacy = (yield* inner.hash("correct horse")).hash;
       const exit = yield* withHasher(under(NEW_SECRET), (hasher) =>
-        Effect.map(hasher.verify("correct horse", legacy), (ok) => [
-          ok,
-          hasher.needsRehash?.(legacy),
-        ]),
+        Effect.gen(function* () {
+          const ok = yield* hasher.verify("correct horse", legacy);
+          const rehash =
+            hasher.needsRehash !== undefined ? yield* hasher.needsRehash(legacy) : false;
+          return [ok, rehash];
+        }),
       );
       assert(Exit.isSuccess(exit));
       expect(exit.value).toEqual([true, true]);
@@ -87,7 +89,9 @@ describe("pepperedHasher", () => {
           const ok = yield* hasher.verify("correct horse", old);
           const wrong = yield* hasher.verify("wrong horse", old);
           const fresh = yield* hasher.hash("correct horse");
-          return [ok, wrong, hasher.needsRehash?.(old), hasher.needsRehash?.(fresh.hash)];
+          assert(hasher.needsRehash !== undefined, "the hasher reports rehashing");
+          const nr = hasher.needsRehash;
+          return [ok, wrong, yield* nr(old), yield* nr(fresh.hash)];
         }),
       );
       assert(Exit.isSuccess(exit));
@@ -101,7 +105,10 @@ describe("pepperedHasher", () => {
       const exit = yield* withHasher(
         under(NEW_SECRET),
         (hasher) =>
-          Effect.map(hasher.verify("correct horse", hash), () => hasher.needsRehash?.(hash)),
+          Effect.gen(function* () {
+            yield* hasher.verify("correct horse", hash);
+            return hasher.needsRehash !== undefined ? yield* hasher.needsRehash(hash) : false;
+          }),
         pbkdf2Hasher({ iterations: 2000 }),
       );
       assert(Exit.isSuccess(exit));
