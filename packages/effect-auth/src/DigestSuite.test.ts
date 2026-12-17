@@ -102,6 +102,43 @@ describe("the cnsa2 digest suite", () => {
       }),
     ));
 
+  it("reads a session once per validation, whichever digest holds it", () =>
+    run(
+      Effect.gen(function* () {
+        const store = yield* SessionStore;
+        const reads = { count: 0 };
+        const counting: typeof SessionStore.Service = {
+          ...store,
+          get: (id) => Effect.suspend(() => ((reads.count += 1), store.get(id))),
+        };
+        const before = yield* Effect.provideService(
+          makeSessions(sessionConfig),
+          SessionStore,
+          counting,
+        );
+        const after = yield* Effect.provideService(
+          cnsa2(makeSessions(sessionConfig)),
+          SessionStore,
+          counting,
+        );
+        const old = yield* before.createSession(user.id);
+        const fresh = yield* after.createSession(user.id);
+
+        const readsFor = <A, E>(validation: Effect.Effect<A, E>) =>
+          Effect.map(
+            Effect.andThen(
+              Effect.sync(() => (reads.count = 0)),
+              validation,
+            ),
+            () => reads.count,
+          );
+        expect(yield* readsFor(after.validateSession(fresh.token))).toBe(1);
+        // The SHA-384 digest misses, the SHA-256 one finds it: no third read.
+        expect(yield* readsFor(after.validateSession(old.token))).toBe(2);
+        expect(yield* readsFor(before.validateSession(old.token))).toBe(1);
+      }),
+    ));
+
   it("accepts a DPoP-bound session's key proved over any digest of its token", () =>
     run(
       Effect.gen(function* () {

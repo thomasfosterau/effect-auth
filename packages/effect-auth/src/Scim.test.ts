@@ -47,6 +47,7 @@ import {
   SCIM_DEACTIVATED_ATTRIBUTE,
   SCIM_EXTERNAL_ID_ATTRIBUTE,
   type ScimConnection,
+  type ScimPatchOperation,
 } from "./Scim.ts";
 import { SessionService } from "./SessionService.ts";
 import { type NewUserIdentifier, UserStore } from "./UserStore.ts";
@@ -985,6 +986,120 @@ describe("ScimService — users", () => {
     }),
   );
 
+  it.effect("removes only the address a filtered emails path selects", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() => makeFixture());
+      const ada = yield* Effect.promise(() =>
+        fx.run(
+          fx.service.createUser(fx.a.connection, {
+            ...ADA,
+            emails: [{ value: "old@acme.test" }, { value: "other@acme.test" }],
+          }),
+        ),
+      );
+      const emailsAfter = (operation: ScimPatchOperation) =>
+        Effect.promise(() =>
+          fx.run(
+            Effect.map(fx.service.patchUser(fx.a.connection, ada.id, [operation]), (user) =>
+              Arr.sort(
+                user.emails.map((e) => e.value),
+                Order.String,
+              ),
+            ),
+          ),
+        );
+
+      expect(
+        yield* emailsAfter({ op: "remove", path: 'emails[value eq "old@acme.test"]' }),
+      ).toEqual(["ada@acme.test", "other@acme.test"]);
+      expect(
+        yield* emailsAfter({ op: "remove", path: "emails[value eq 'OTHER@acme.test'].value" }),
+      ).toEqual(["ada@acme.test"]);
+    }),
+  );
+
+  it.effect("replaces emails instead of adding to them", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() => makeFixture());
+      const ada = yield* Effect.promise(() =>
+        fx.run(
+          fx.service.createUser(fx.a.connection, { ...ADA, emails: [{ value: "old@acme.test" }] }),
+        ),
+      );
+      const emailsAfter = (operation: ScimPatchOperation) =>
+        Effect.promise(() =>
+          fx.run(
+            Effect.map(fx.service.patchUser(fx.a.connection, ada.id, [operation]), (user) =>
+              Arr.sort(
+                user.emails.map((e) => e.value),
+                Order.String,
+              ),
+            ),
+          ),
+        );
+
+      // Without a filter, the new set is authoritative (userName's address stays).
+      expect(
+        yield* emailsAfter({ op: "replace", path: "emails", value: [{ value: "new@acme.test" }] }),
+      ).toEqual(["ada@acme.test", "new@acme.test"]);
+      // Entra's form when a user's work address changes.
+      expect(
+        yield* emailsAfter({
+          op: "replace",
+          path: 'emails[type eq "work"].value',
+          value: "newer@acme.test",
+        }),
+      ).toEqual(["ada@acme.test", "newer@acme.test"]);
+      // A value filter replaces only the address it selects.
+      yield* emailsAfter({ op: "add", path: "emails", value: "kept@acme.test" });
+      expect(
+        yield* emailsAfter({
+          op: "replace",
+          path: 'emails[value eq "newer@acme.test"]',
+          value: { value: "latest@acme.test" },
+        }),
+      ).toEqual(["ada@acme.test", "kept@acme.test", "latest@acme.test"]);
+    }),
+  );
+
+  it.effect("refuses an emails value or path it cannot read, changing nothing", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() => makeFixture());
+      const ada = yield* Effect.promise(() =>
+        fx.run(
+          fx.service.createUser(fx.a.connection, { ...ADA, emails: [{ value: "old@acme.test" }] }),
+        ),
+      );
+      const refusal = (operation: ScimPatchOperation) =>
+        Effect.promise(() =>
+          fx.run(Effect.flip(fx.service.patchUser(fx.a.connection, ada.id, [operation]))),
+        );
+
+      const errors = yield* Effect.forEach(
+        [
+          { op: "remove", path: "emails", value: [] },
+          { op: "remove", path: "emails", value: [{ value: 42 }] },
+          { op: "remove", path: "emails", value: [{ display: "Ada" }] },
+          { op: "replace", path: "emails" },
+          { op: "remove", path: 'emails[type eq "home"]' },
+          { op: "remove", path: "emails[primary eq true]" },
+        ],
+        refusal,
+        { concurrency: 1 },
+      );
+      expect(errors.map((err) => err instanceof ScimError && err.scimType)).toEqual([
+        "invalidValue",
+        "invalidValue",
+        "invalidValue",
+        "invalidValue",
+        "invalidPath",
+        "invalidPath",
+      ]);
+      const read = yield* Effect.promise(() => fx.run(fx.service.getUser(fx.a.connection, ada.id)));
+      expect(read.emails).toHaveLength(2);
+    }),
+  );
+
   it.effect("refuses an email already claimed by someone else", () =>
     Effect.gen(function* () {
       const fx = yield* Effect.promise(() => makeFixture());
@@ -1255,6 +1370,51 @@ describe("ScimService — groups", () => {
     }),
   );
 
+  it.effect("removes no member for an empty or unreadable members value", () =>
+    Effect.gen(function* () {
+      const fx = yield* Effect.promise(() => makeFixture());
+      const ada = yield* Effect.promise(() => fx.run(fx.service.createUser(fx.a.connection, ADA)));
+      const group = yield* Effect.promise(() =>
+        fx.run(
+          fx.service.createGroup(fx.a.connection, {
+            displayName: "Engineering",
+            members: [{ value: ada.id }],
+          }),
+        ),
+      );
+
+      const errors = yield* Effect.forEach(
+        [[], [{ value: 42 }], [{ display: "Ada" }], null],
+        (value) =>
+          Effect.promise(() =>
+            fx.run(
+              Effect.flip(
+                fx.service.patchGroup(fx.a.connection, group.id, [
+                  { op: "remove", path: "members", value },
+                ]),
+              ),
+            ),
+          ),
+        { concurrency: 1 },
+      );
+      expect(errors.map((err) => err instanceof ScimError && err.scimType)).toEqual(
+        Arr.replicate("invalidValue", 4),
+      );
+      const read = yield* Effect.promise(() =>
+        fx.run(fx.service.getGroup(fx.a.connection, group.id)),
+      );
+      expect(read.members.map((m) => m.value)).toEqual([ada.id]);
+
+      // No value at all still clears the membership.
+      const cleared = yield* Effect.promise(() =>
+        fx.run(
+          fx.service.patchGroup(fx.a.connection, group.id, [{ op: "remove", path: "members" }]),
+        ),
+      );
+      expect(cleared.members).toEqual([]);
+    }),
+  );
+
   it.effect("renames a group through PATCH and through PUT", () =>
     Effect.gen(function* () {
       const fx = yield* Effect.promise(() => makeFixture());
@@ -1316,6 +1476,18 @@ describe("ScimService — groups", () => {
       );
       expect(filtered.totalResults).toBe(1);
       expect(filtered.resources[0]?.displayName).toBe("Design");
+
+      // `displayName` is `caseExact: false`.
+      const caseless = yield* Effect.promise(() =>
+        fx.run(fx.service.listGroups(fx.a.connection, { filter: 'displayName eq "engineering"' })),
+      );
+      expect(caseless.resources.map((g) => g.id)).toEqual([engineering.id]);
+
+      const page = yield* Effect.promise(() =>
+        fx.run(fx.service.listGroups(fx.a.connection, { startIndex: 2, count: 1 })),
+      );
+      expect(page).toMatchObject({ totalResults: 2, startIndex: 2, itemsPerPage: 1 });
+      expect(page.resources.map((g) => g.displayName)).toEqual(["Design"]);
 
       const badFilter = yield* Effect.promise(() =>
         fx.run(Effect.flip(fx.service.listGroups(fx.a.connection, { filter: 'members eq "x"' }))),
