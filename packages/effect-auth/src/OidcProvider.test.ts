@@ -358,10 +358,10 @@ describe("OidcProviderService", () => {
           responseType: "code",
           scope: "openid admin:everything",
         });
-        const missingOpenid = yield* service.authorize(user, {
+        const emptyScope = yield* service.authorize(user, {
           ...base,
           responseType: "code",
-          scope: "profile",
+          scope: "",
         });
         const plainPkce = yield* service.authorize(user, {
           ...base,
@@ -376,14 +376,14 @@ describe("OidcProviderService", () => {
           scope: "openid",
           codeChallenge: "challenge",
         });
-        return { badResponseType, badScope, missingOpenid, plainPkce, pkceWithoutMethod };
+        return { badResponseType, badScope, emptyScope, plainPkce, pkceWithoutMethod };
       }).pipe(Effect.provide(layer));
 
       Arr.forEach(
         [
           [results.badResponseType, "unsupported_response_type"],
           [results.badScope, "invalid_scope"],
-          [results.missingOpenid, "invalid_scope"],
+          [results.emptyScope, "invalid_scope"],
           [results.plainPkce, "invalid_request"],
           [results.pkceWithoutMethod, "invalid_request"],
         ] as const,
@@ -1403,7 +1403,7 @@ describe("OidcProviderService dynamic client registration", () => {
       { grantTypes: ["refresh_token"] },
       { responseTypes: ["token"] },
       { scope: "openid admin:everything" },
-      { scope: "profile" },
+      { scope: " " },
       // refresh_token without offline_access can never mint a refresh token.
       { grantTypes: ["authorization_code", "refresh_token"], scope: "openid" },
     ];

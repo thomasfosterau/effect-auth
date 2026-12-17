@@ -14,6 +14,12 @@ import {
 
 const MCP = "https://mcp.test/mcp";
 const OTHER = "https://other.test/api";
+
+const mcpProvider = (): Service =>
+  oidcProvider({
+    config: { resources: [{ uri: MCP, scopes: ["site:read", "site:write"] }, OTHER] },
+  });
+const mcpClient = (service: Service) => registerClient(service, { scope: "site:read site:write" });
 const resourceRequest = (resource: string) => ({
   resource,
   method: "POST",
@@ -145,4 +151,101 @@ describe("resource indicators (RFC 8707)", () => {
       expect(flow.redirect.searchParams.get("error")).toBe("invalid_target");
     }),
   );
+
+  describe("plain OAuth requests for a resource's scopes", () => {
+    it.live("issues a resource token without openid, with no ID token", () =>
+      Effect.gen(function* () {
+        const service = mcpProvider();
+        const { client } = yield* Effect.promise(() => mcpClient(service));
+        const tokens = yield* exchange(
+          service,
+          client.clientId,
+          {},
+          { scope: "site:read", resource: MCP },
+        );
+        expect(tokens.idToken).toBeUndefined();
+        expect(tokens.scope).toBe("site:read");
+        const accepted = yield* service.verifyAccessToken(tokens.accessToken, resourceRequest(MCP));
+        expect(accepted).toMatchObject({ audience: MCP, scopes: ["site:read"] });
+
+        // Refreshable without offline_access: the client registered the grant.
+        const refreshToken = tokens.refreshToken;
+        assert(refreshToken !== undefined);
+        const refreshed = yield* service.token({
+          grantType: "refresh_token",
+          refreshToken,
+          clientId: client.clientId,
+        });
+        expect(refreshed.idToken).toBeUndefined();
+        expect(
+          yield* Effect.promise(() =>
+            outcome(service.verifyAccessToken(refreshed.accessToken, resourceRequest(MCP))),
+          ),
+        ).toBe("succeeded");
+      }),
+    );
+
+    it.effect("refuses a resource's scope without that resource", () =>
+      Effect.gen(function* () {
+        const service = mcpProvider();
+        const { client } = yield* Effect.promise(() => mcpClient(service));
+        const error = (resource?: string) =>
+          exchangeCode(
+            service,
+            client.clientId,
+            {},
+            { scope: "site:read", ...(resource !== undefined && { resource }) },
+          ).pipe(Effect.map((flow) => flow.redirect.searchParams.get("error")));
+        expect(yield* error()).toBe("invalid_scope");
+        expect(yield* error(OTHER)).toBe("invalid_scope");
+        expect(yield* error(MCP)).toBeNull();
+      }),
+    );
+
+    it.live("refuses userinfo to a token granted no openid", () =>
+      Effect.gen(function* () {
+        const service = oidcProvider();
+        const { client } = yield* Effect.promise(() =>
+          registerClient(service, { scope: "openid profile offline_access" }),
+        );
+        const tokens = yield* exchange(service, client.clientId, {}, { scope: "profile" });
+        expect(tokens.idToken).toBeUndefined();
+        expect(yield* Effect.promise(() => outcome(service.userinfo(tokens.accessToken)))).toBe(
+          "Invalid or expired access token",
+        );
+      }),
+    );
+
+    it("refuses a resource scope that is also a provider scope", () => {
+      const clash = Effect.runSyncExit(
+        Effect.sync(() =>
+          oidcProvider({ config: { resources: [{ uri: MCP, scopes: ["profile"] }] } }),
+        ),
+      );
+      expect(Exit.isFailure(clash)).toBe(true);
+    });
+
+    it("registers a client for a resource's scopes alone", async () => {
+      const service = mcpProvider();
+      const { client } = await mcpClient(service);
+      expect(client.scope).toBe("site:read site:write");
+      expect(
+        await outcome(
+          service.registerDynamicClient({
+            redirectUris: ["https://rp.test/cb"],
+            tokenEndpointAuthMethod: "none",
+            scope: "site:admin",
+          }),
+        ),
+      ).toBe("invalid_client_metadata");
+      expect(service.getAuthorizationServerMetadata()["scopes_supported"]).toEqual([
+        "openid",
+        "profile",
+        "email",
+        "offline_access",
+        "site:read",
+        "site:write",
+      ]);
+    });
+  });
 });
