@@ -2234,8 +2234,10 @@ export const make = (
             const pkceRequired = client.type === "native" || (config.requirePKCE ?? true);
             if (request.codeChallenge === undefined) {
               if (pkceRequired) return errorRedirect("invalid_request");
-            } else if ((request.codeChallengeMethod ?? "S256") !== "S256") {
-              // Only S256 is supported; `plain` defeats the point of PKCE.
+            } else if (request.codeChallengeMethod !== "S256") {
+              // Only S256 is supported; `plain` defeats the point of PKCE. An
+              // absent method means `plain` (RFC 7636 §4.3), so it is refused
+              // here rather than failing later at the token endpoint.
               return errorRedirect("invalid_request");
             }
 
