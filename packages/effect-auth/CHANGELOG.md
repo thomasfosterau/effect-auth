@@ -1,5 +1,11 @@
 # @thomasfosterau/effect-auth
 
+## 0.15.0
+
+### Minor Changes
+
+- 171a4a1: Depend on `@thomasfosterau/effect-connect` ^0.8.0, which quotes recipient display names and rejects control characters in them. effect-auth puts no user-supplied name in an email, so sign-up, verification and reset mail are unaffected; a `ConnectEmailSenderConfig.from.name` containing a line break or other control character now fails with `EmailValidationError`.
+
 ## 0.14.0
 
 No changes in this release.
