@@ -2535,6 +2535,21 @@ export const make = (
               Option.fromUndefinedOr(record.audience),
             );
 
+            // RFC 6749 §6: client may request a strict subset of original scopes.
+            // Checked before the rotation: an error response rejects the
+            // request, it does not spend the refresh token (RFC 6749 §5.2).
+            let effectiveScopes = record.scopes;
+            if (request.scope !== undefined) {
+              const requested = parseScopes(request.scope);
+              if (requested.some((s) => !record.scopes.includes(s))) {
+                return yield* new OidcTokenError({
+                  error: "invalid_scope",
+                  description: "Requested scopes exceed those of the original grant",
+                });
+              }
+              effectiveScopes = requested;
+            }
+
             // Carry the family lineage and absolute lifetime through all rotations.
             const familyId = record.familyId ?? (yield* randomToken());
             const absoluteExpiresAt = record.absoluteExpiresAt ?? record.expiresAt;
@@ -2573,19 +2588,6 @@ export const make = (
                 error: "invalid_grant",
                 description: "Refresh token expired",
               });
-            }
-
-            // RFC 6749 §6: client may request a strict subset of original scopes.
-            let effectiveScopes = record.scopes;
-            if (request.scope !== undefined) {
-              const requested = parseScopes(request.scope);
-              if (requested.some((s) => !record.scopes.includes(s))) {
-                return yield* new OidcTokenError({
-                  error: "invalid_scope",
-                  description: "Requested scopes exceed those of the original grant",
-                });
-              }
-              effectiveScopes = requested;
             }
 
             const issued = yield* issueTokens({

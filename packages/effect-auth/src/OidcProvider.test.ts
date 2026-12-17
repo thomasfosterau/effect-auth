@@ -3031,6 +3031,20 @@ describe("HTTP OIDC provider endpoints", () => {
       expect((yield* Effect.promise(() => jsonBody(upScoped, OAuthErrorBody))).error).toBe(
         "invalid_scope",
       );
+
+      // The refused request spent nothing: the same refresh token still rotates,
+      // and is not read as reuse.
+      const retried = yield* Effect.promise(() =>
+        fx.handler(
+          post("/oauth2/token", {
+            grant_type: "refresh_token",
+            refresh_token: rt2,
+            client_id: client.clientId,
+            client_secret: clientSecret,
+          }),
+        ),
+      );
+      expect(retried.status).toBe(200);
     }),
   );
 
