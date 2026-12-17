@@ -1,7 +1,7 @@
 /**
  * The single-table `IdentifierStore` on PGlite, over three application-shaped
  * users tables: a nullable email, a NOT NULL one, and one with its own
- * verification time. Runs the shared contract (`testing/IdentifierStoreContract.ts`)
+ * verification time. Runs the shared contract (`@thomasfosterau/effect-auth-adapter-testing/IdentifierStoreContract`)
  * for each shape and the core's published suite.
  */
 
@@ -21,8 +21,11 @@ import type * as OrmTable from "@thomasfosterau/effect-orm/Table";
 import { Column, Table } from "@thomasfosterau/effect-orm-pg";
 import { type AnyClient, OrmDatabase as Handle } from "./Database.ts";
 import { defineUsers, layer, type SingleTableUsers } from "./SingleTableIdentifierStore.ts";
-import { conformance } from "./testing/Conformance.ts";
-import { signUpContract, type UserRowInsert } from "./testing/SingleTableSignUpContract.ts";
+import { conformance } from "@thomasfosterau/effect-auth-adapter-testing/Conformance";
+import {
+  signUpContract,
+  type UserRowInsert,
+} from "@thomasfosterau/effect-auth-adapter-testing/SingleTableSignUpContract";
 import { pgDatabaseLayer } from "./testing/Engines.ts";
 import {
   identifierStoreContract,
@@ -31,7 +34,7 @@ import {
   USER,
   USER_CREATED_AT,
   verifiedAtContract,
-} from "./testing/IdentifierStoreContract.ts";
+} from "@thomasfosterau/effect-auth-adapter-testing/IdentifierStoreContract";
 
 const appUsers = Table.make("app_users", {
   userId: Column.uuid().named("id").primaryKey(),

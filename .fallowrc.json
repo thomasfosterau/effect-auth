@@ -81,6 +81,10 @@
         "patterns": ["packages/effect-auth/**"]
       },
       {
+        "name": "adapter-testing",
+        "patterns": ["packages/adapter-testing/**"]
+      },
+      {
         "name": "storage-adapters",
         "patterns": [
           "packages/drizzle/**",
@@ -120,8 +124,12 @@
         "allow": ["ladder"]
       },
       {
-        "from": "storage-adapters",
+        "from": "adapter-testing",
         "allow": ["core", "ladder"]
+      },
+      {
+        "from": "storage-adapters",
+        "allow": ["adapter-testing", "core", "ladder"]
       },
       {
         "from": "vendor-adapters",

@@ -26,7 +26,7 @@ import {
   USER,
   USER_CREATED_DATE,
   verifiedAtContract,
-} from "./testing/IdentifierStoreContract.ts";
+} from "@thomasfosterau/effect-auth-adapter-testing/IdentifierStoreContract";
 
 /** The application's users table: text key, nullable unique email. */
 const appUsers = sqliteTable("app_users", {

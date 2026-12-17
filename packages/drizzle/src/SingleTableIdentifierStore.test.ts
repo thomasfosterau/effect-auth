@@ -4,7 +4,7 @@
  * nullable or NOT NULL, the verified flag on the row, and optionally the
  * verification time.
  *
- * Runs the shared contract (`testing/IdentifierStoreContract.ts`) for each shape:
+ * Runs the shared contract (`@thomasfosterau/effect-auth-adapter-testing/IdentifierStoreContract`) for each shape:
  * the nullable table, the NOT NULL table (where a delete is refused and account
  * deletion removes the row), and the table that maps `email_verified_at`.
  */
@@ -19,7 +19,7 @@ import * as Layer from "effect/Layer";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
 import * as Auth from "@thomasfosterau/effect-auth";
 import * as Testing from "@thomasfosterau/effect-auth/testing";
-import { conformance } from "./testing/Conformance.ts";
+import { conformance } from "@thomasfosterau/effect-auth-adapter-testing/Conformance";
 import { databaseLayer } from "./Database.ts";
 import { defineUsers, layer } from "./SingleTableIdentifierStore.ts";
 import {
@@ -29,7 +29,7 @@ import {
   USER,
   USER_CREATED_DATE,
   verifiedAtContract,
-} from "./testing/IdentifierStoreContract.ts";
+} from "@thomasfosterau/effect-auth-adapter-testing/IdentifierStoreContract";
 import { migratedPglite, truncate } from "./testing/PgliteTemplate.ts";
 
 /** The application's users table: `uuid` key, nullable unique email. */

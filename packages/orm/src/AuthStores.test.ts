@@ -18,7 +18,7 @@ import * as SessionStore from "./SessionStore.ts";
 import * as TokenStore from "./TokenStore.ts";
 import * as UserServiceStore from "./UserServiceStore.ts";
 import * as UserStore from "./UserStore.ts";
-import { conformance } from "./testing/Conformance.ts";
+import { conformance } from "@thomasfosterau/effect-auth-adapter-testing/Conformance";
 import { engines, runtime } from "./testing/Engines.ts";
 
 engines.forEach(({ label, tables, database }) => {

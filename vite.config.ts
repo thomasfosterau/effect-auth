@@ -7,6 +7,7 @@ import { defineConfig } from "vite-plus";
 const nonLibraryFiles = [
   "**/*.test.ts",
   "**/testing/**",
+  "packages/adapter-testing/**",
   "**/scripts/**",
   "**/*.config.ts",
   "**/*.mjs",
@@ -159,12 +160,13 @@ export default defineConfig({
         // action data with devalue, which cannot carry an `Option`, and its
         // event API answers `undefined`; Drizzle column and row types; Better
         // Auth's API objects; the WorkOS wire shapes and the fake that serves
-        // them; the D1 and `effect/sql` driver API; Node's child-process API
+        // them; the row harnesses the adapters' shared contracts read; the D1 and `effect/sql` driver API; Node's child-process API
         // in the workerd suite.
         files: [
           "packages/sveltekit/src/**",
           "packages/drizzle/src/**",
           "packages/orm/src/**",
+          "packages/adapter-testing/src/**",
           "packages/better-auth/src/**",
           "packages/workos/src/FakeWorkOS.fixtures.ts",
           "packages/alchemy-cloudflare/src/D1Client.ts",
@@ -257,8 +259,7 @@ export default defineConfig({
         // rule cannot see statically.
         files: [
           "packages/alchemy-cloudflare/src/Storage.test.ts",
-          "packages/drizzle/src/testing/Conformance.ts",
-          "packages/orm/src/testing/Conformance.ts",
+          "packages/adapter-testing/src/Conformance.ts",
           "packages/effect-auth/src/sql/Stores.test.ts",
           "packages/effect-auth/src/testing/MemoryStores.test.ts",
           "packages/effect-auth/src/testing/StoreConformance.test.ts",
@@ -519,6 +520,7 @@ export default defineConfig({
         command: "tsc -p tsconfig.scripts.json",
         dependsOn: [
           "@thomasfosterau/effect-auth#check",
+          "@thomasfosterau/effect-auth-adapter-testing#check",
           "@thomasfosterau/effect-auth-alchemy-cloudflare#check",
           "@thomasfosterau/effect-auth-alchemy-postgres#check",
           "@thomasfosterau/effect-auth-argon2#check",
@@ -615,7 +617,7 @@ export default defineConfig({
       reporter: ["text-summary", "json-summary", "json"],
       reportsDirectory: "./coverage",
       include: ["packages/*/src/**/*.{ts,svelte}"],
-      exclude: ["**/*.d.ts", "**/*.test.ts", "**/testing/**"],
+      exclude: ["**/*.d.ts", "**/*.test.ts", "**/testing/**", "packages/adapter-testing/**"],
     },
   },
 });

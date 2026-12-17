@@ -228,6 +228,9 @@ const Manifest = Schema.Struct({
 type Manifest = typeof Manifest.Type;
 
 const parseManifest = Schema.decodeSync(Schema.fromJsonString(Manifest));
+const parseFiles = Schema.decodeSync(
+  Schema.fromJsonString(Schema.Struct({ files: Schema.optionalKey(Schema.Array(Schema.String)) })),
+);
 const parseVersion = Schema.decodeSync(
   Schema.fromJsonString(Schema.Struct({ version: Schema.String })),
 );
@@ -642,11 +645,17 @@ const typeCheckDrizzleConsumer = (project: string): void => {
 
 const scratch = mkdtempSync(join(tmpdir(), "effect-auth-dist-"));
 try {
-  // Every package, the binding too: their manifests are checked below even
-  // though nothing imports them.
+  // Every package that ships files, the binding too: their manifests are
+  // checked below even though nothing imports them. One that lists no `files`
+  // (the adapters' shared test contracts) ships nothing and has no `dist/`.
   const dirs = readdirSync(join(root, "packages"), { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
-    .map((entry) => entry.name);
+    .map((entry) => entry.name)
+    .filter(
+      (dir) =>
+        parseFiles(readFileSync(join(root, "packages", dir, "package.json"), "utf8")).files !==
+        undefined,
+    );
   dirs.sort();
   const directoryErrors: Array<string> = [];
   const packed: Array<Packed> = [];

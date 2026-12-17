@@ -15,11 +15,11 @@ import { assert, afterAll, beforeAll, beforeEach, describe, expect } from "vite-
 import { it } from "@effect/vitest";
 import * as Auth from "@thomasfosterau/effect-auth";
 import * as Testing from "@thomasfosterau/effect-auth/testing";
-import { conformance } from "./testing/Conformance.ts";
+import { conformance } from "@thomasfosterau/effect-auth-adapter-testing/Conformance";
 import { databaseLayer } from "./Database.ts";
 import { layer as identifierStoreLayer } from "./IdentifierStore.ts";
 import { tables } from "./PgSchema.ts";
-import { identifierStoreContract } from "./testing/IdentifierStoreContract.ts";
+import { identifierStoreContract } from "@thomasfosterau/effect-auth-adapter-testing/IdentifierStoreContract";
 import { migratedPglite, truncateTables } from "./testing/PgliteTemplate.ts";
 
 /**

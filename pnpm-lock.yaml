@@ -352,6 +352,24 @@ importers:
         specifier: 5.1.1
         version: 5.1.1(@types/node@26.6.11)(@vitest/browser-preview@5.1.1)(@vitest/coverage-istanbul@5.1.1)(@vitest/ui@5.1.1)(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@26.6.11)(@typescript/typescript6@6.0.2)(@volar/typescript@2.4.30(@typescript/typescript6@6.0.2))(@vue/language-core@3.3.14)(esbuild@0.28.1)(tsx@4.23.15)(vue-tsc@3.3.14(@typescript/typescript6@6.0.2))(yaml@2.9.1))(jsdom@31.0.1(@noble/hashes@2.4.0))
 
+  packages/adapter-testing:
+    devDependencies:
+      '@thomasfosterau/effect-auth':
+        specifier: workspace:*
+        version: link:../effect-auth
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.11
+      effect:
+        specifier: 4.2.1
+        version: 4.2.1
+      typescript:
+        specifier: 'catalog:'
+        version: '@typescript/typescript6@6.0.2'
+      vite-plus:
+        specifier: 'catalog:'
+        version: 1.8.0(@types/node@26.6.11)(@typescript/typescript6@6.0.2)(@vitest/coverage-istanbul@5.1.1)(@vitest/ui@5.1.1)(@volar/typescript@2.4.30(@typescript/typescript6@6.0.2))(@vue/language-core@3.3.14)(esbuild@0.28.1)(jsdom@31.0.1(@noble/hashes@2.4.0))(svelte@5.59.2)(tsx@4.23.15)(vue-tsc@3.3.14(@typescript/typescript6@6.0.2))(yaml@2.9.1)
+
   packages/alchemy-cloudflare:
     dependencies:
       '@thomasfosterau/effect-auth':
@@ -503,6 +521,9 @@ importers:
       '@electric-sql/pglite':
         specifier: 'catalog:'
         version: 0.6.0
+      '@thomasfosterau/effect-auth-adapter-testing':
+        specifier: workspace:*
+        version: link:../adapter-testing
       '@types/better-sqlite3':
         specifier: 'catalog:'
         version: 9.6.0
@@ -592,6 +613,9 @@ importers:
       '@effect/vitest':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1)(vitest@5.1.1)
+      '@thomasfosterau/effect-auth-adapter-testing':
+        specifier: workspace:*
+        version: link:../adapter-testing
       '@thomasfosterau/effect-orm':
         specifier: 'catalog:'
         version: 0.3.0(effect@4.2.1)(redis@6.3.0)

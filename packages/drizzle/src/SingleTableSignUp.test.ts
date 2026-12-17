@@ -4,7 +4,7 @@
  *
  * Core hands the store's `createUser` the address it signs the user up with; the
  * application's writer inserts the row holding it, and the claim that follows
- * finds it there. The shared suite is `testing/SingleTableSignUpContract.ts`.
+ * finds it there. The shared suite is `@thomasfosterau/effect-auth-adapter-testing/SingleTableSignUpContract`.
  */
 
 import type { PGlite } from "@electric-sql/pglite";
@@ -18,7 +18,10 @@ import type * as Auth from "@thomasfosterau/effect-auth";
 import { databaseLayer } from "./Database.ts";
 import { defineUsers, layer, type SingleTableUsers } from "./SingleTableIdentifierStore.ts";
 import { migratedPglite, truncate } from "./testing/PgliteTemplate.ts";
-import { signUpContract, type UserRowInsert } from "./testing/SingleTableSignUpContract.ts";
+import {
+  signUpContract,
+  type UserRowInsert,
+} from "@thomasfosterau/effect-auth-adapter-testing/SingleTableSignUpContract";
 
 /** The application's users table with `email` NOT NULL. */
 const strictUsers = pgTable("app_users_sign_up_strict", {

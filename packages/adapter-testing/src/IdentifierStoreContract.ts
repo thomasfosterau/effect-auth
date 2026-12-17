@@ -1,5 +1,5 @@
 /**
- * The `IdentifierStore` contract suites, run against every drizzle store that
+ * The `IdentifierStore` contract suites, run against every adapter store that
  * claims it: the shared contract (email identifiers only), the single-table
  * store's own rules, a `NOT NULL` email column and a mapped `emailVerifiedAt`.
  * A harness supplies the database and the user rows. Never published.

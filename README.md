@@ -39,8 +39,9 @@ Provide `EmailPasswordService.layer()` with its stores (in memory, `/sql` or an 
 | [`effect-auth-argon2`](packages/argon2)                         | Argon2id over WebAssembly, for Workers                          |
 | [`effect-auth-better-auth`](packages/better-auth)               | BetterAuth as the backend for the core services                 |
 | [`effect-auth-workos`](packages/workos)                         | WorkOS AuthKit as the backend for the core services (private)   |
+| [`effect-auth-adapter-testing`](packages/adapter-testing)       | The store contract suites both SQL adapters run (test-only)     |
 
-All are published under `@thomasfosterau/`, except `effect-auth-workos` and `effect-auth-orm`, which are not published yet.
+All are published under `@thomasfosterau/`, except `effect-auth-workos` and `effect-auth-orm`, which are not published yet, and `effect-auth-adapter-testing`, which never is.
 
 ## Links
 

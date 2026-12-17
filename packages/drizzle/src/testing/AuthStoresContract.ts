@@ -38,7 +38,7 @@ import * as TokenStore from "../TokenStore.ts";
 import * as UserServiceStore from "../UserServiceStore.ts";
 import * as UserStore from "../UserStore.ts";
 import { presentKeys, queryRunner } from "../internal.ts";
-import { conformance } from "./Conformance.ts";
+import { conformance } from "@thomasfosterau/effect-auth-adapter-testing/Conformance";
 
 /** The store key a service computes for `token`: its SHA-256 hex digest. */
 const hashToken = (token: string): string => createHash("sha256").update(token).digest("hex");
