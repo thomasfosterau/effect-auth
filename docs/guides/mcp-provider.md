@@ -258,6 +258,46 @@ OidcProviderService.layer({
 
 Such a scope is granted only in a request that names its resource (`scope=site:read&resource=https://mcp.example.com/mcp`); without it, or with another resource, the answer is `invalid_scope`. A request without `openid` is plain OAuth: no ID token, userinfo refuses the token, and a refresh token comes without `offline_access` whenever the client registered the `refresh_token` grant. A client may register with a resource's scopes alone, and the discovery documents list them in `scopes_supported`. A resource scope may not also be one of `allowedScopes`; the layer build dies if it is.
 
+### The resource server: metadata, bearer check and challenges
+
+`@thomasfosterau/effect-auth/http` exports `ResourceServer`, the protected-resource side for an HTTP API or an MCP server:
+
+- `metadataRoutes(config)` serves the Protected Resource Metadata (RFC 9728) at `/.well-known/oauth-protected-resource/mcp` (the resource's path inserted) and at the bare `/.well-known/oauth-protected-resource`, which MCP clients try second.
+- `middleware(config, { scopes })` authenticates each request to the routes it is provided to. It reads the token from `Authorization: Bearer` (or `DPoP`) only, never a query parameter, checks it for `config.resource` through the `AccessTokenVerifier`, holds it to `scopes`, and provides `CurrentAccessGrant` (`{ userId, clientId, scopes, audience, expiresAt }`). A refusal is a `401` with `WWW-Authenticate: Bearer resource_metadata="…"` (plus `error="invalid_token"` when a token was sent), or a `403` `error="insufficient_scope", scope="…"` naming every scope needed. A verifier fault is a logged `500`, never a challenge.
+- `requireScopes(config, scopes)` checks the current grant inside a route, such as before one tool runs, and `hasScopes` / `effectiveScopes` follow `scopeImplications` (`{ "site:write": ["site:read"] }`), for filtering the tool list.
+- `AccessTokenVerifier.layerFromProvider` verifies with the `OidcProviderService` in the same process. A resource server in another Worker provides its own verifier, for example one that asks the auth Worker over a service binding.
+
+`config.resource` must be the canonical URI the provider lists in `resources`: `https`, no trailing slash, no query or fragment. The middleware dies at build otherwise.
+
+In front of `McpServer.layerHttpRequestScoped` from `effect/ai`:
+
+```ts
+import { Layer } from "effect";
+import { McpServer, McpProtocol } from "effect/ai";
+import { ResourceServer } from "@thomasfosterau/effect-auth/http";
+
+const resource: ResourceServer.ResourceServerConfig = {
+  resource: "https://example.com/mcp",
+  authorizationServers: ["https://example.com/api/auth"],
+  scopesSupported: ["site:read", "site:write"],
+  scopeImplications: { "site:write": ["site:read"] },
+};
+
+const Mcp = McpServer.layerHttpRequestScoped({
+  name: "example",
+  version: "1.0.0",
+  path: "/mcp",
+  protocols: [McpProtocol.v2026_07_28],
+  registrations: Tools, // your toolkit; a tool reads CurrentAccessGrant or calls requireScopes
+}).pipe(Layer.provide(ResourceServer.middleware(resource, { scopes: ["site:read"] }).layer));
+
+export const App = Layer.mergeAll(Mcp, ResourceServer.metadataRoutes(resource)).pipe(
+  Layer.provide(ResourceServer.AccessTokenVerifier.layerFromProvider),
+);
+```
+
+Every answer from a route behind the middleware is `Cache-Control: no-store`, since it depends on the token.
+
 ## 4. Guardrails
 
 Open registration means an anonymous caller can create a `client_id`. Three independent controls apply, and they compose:
