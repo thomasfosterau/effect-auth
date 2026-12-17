@@ -124,6 +124,21 @@ Rejections use the RFC 7591 §3.2.2 body:
 { "error": "invalid_redirect_uri", "error_description": "…" }
 ```
 
+### Or skip registration: Client ID Metadata Documents
+
+MCP 2026-07-28 prefers a client that names itself by a URL serving its metadata ([draft-ietf-oauth-client-id-metadata-document](https://datatracker.ietf.org/doc/draft-ietf-oauth-client-id-metadata-document/)). Turn it on with `clientIdMetadataDocuments`, and provide an `HttpClient` to fetch with:
+
+```ts
+OidcProviderService.layer({
+  ...config,
+  clientIdMetadataDocuments: { allowedHosts: ["client.example.com"] },
+});
+```
+
+A `client_id` that is a canonical https URL with a path (no credentials, fragment or dot segments) is then fetched when no registered client has it. The document must be a `200` `application/json` body of at most `maxBytes` (default 5120) whose `client_id` is exactly that URL, with `redirect_uris`, a `token_endpoint_auth_method` of `none` (the default) or `private_key_jwt`, and no `client_secret`. It is checked like a registration, never stored, and cached for its `Cache-Control: max-age` (`no-store` and `no-cache` mean not at all), at most `maxAge` (default a day); without the header, `defaultMaxAge` (default five minutes). A refused document reads as an unknown client, the reason only in the log, and is remembered for `refusalMaxAge` (default a minute). The fetch goes through the outbound URL policy: https only, no private, loopback or link-local host, no redirects, and a time limit. Workers resolve no DNS, so a public name that points at a private address is not caught; `allowedHosts` is the defence there. Without `allowedHosts`, any host is accepted and the first document from each is logged as a warning. The discovery documents advertise `client_id_metadata_document_supported: true`.
+
+Such a client always gets the consent page, with `metadata_document=true` and `client_host` (the host serving the document) besides the usual parameters.
+
 ### Authorize (PKCE `S256`)
 
 The client generates a verifier, sends its `S256` challenge, and opens the URL in a browser. An unauthenticated visitor is bounced to `loginPage` with the original URL in `redirect_to`; a first-time client shows `consentPage`.
@@ -302,7 +317,7 @@ Every answer from a route behind the middleware is `Cache-Control: no-store`, si
 
 Open registration means an anonymous caller can create a `client_id`. Three independent controls apply, and they compose:
 
-**The consent page.** A registered client chooses its own `client_name`, so the name proves nothing. The provider sends `consentPage` the `redirect_uri` the code will go to and, for a dynamically registered client, `dynamic_client=true`. Show the redirect URI's host beside the name, and mark a dynamically registered client as unverified, so a user can tell a client posing as a known application from the real one. A redirect URI with a fragment is refused at registration and on update (RFC 6749 §3.1.2), and a client lists at most 32.
+**The consent page.** A registered client chooses its own `client_name`, so the name proves nothing. The provider sends `consentPage` the `redirect_uri` the code will go to, its host as `redirect_host`, `localhost_redirect=true` when that is a loopback address, and, for a dynamically registered client, `dynamic_client=true`. Show the redirect host beside the name, say when the code goes to this device, and mark a dynamically registered client as unverified, so a user can tell a client posing as a known application from the real one. Serve the page with `Content-Security-Policy: frame-ancestors 'none'`, so no other site can frame it and trick a click; the decision it posts is covered by the handler's trusted-origin check. A redirect URI with a fragment is refused at registration and on update (RFC 6749 §3.1.2), and a client lists at most 32.
 
 **Initial access token** (RFC 7591 §3.1). Set `dynamicRegistration.initialAccessToken` to a `Redacted` secret and `POST /register` requires `Authorization: Bearer <token>`; a missing or wrong token is a `401` with `code: "invalid_token"`. For per-tenant tokens, pass a verifier instead:
 
