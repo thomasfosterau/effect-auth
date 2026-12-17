@@ -14,7 +14,7 @@ Archetype **Storage adapter** (`.fallowrc.json` zone `storage-adapters`, which m
 - **Store contract**: a miss is `Option.none()`, a delete of a missing row is a no-op, a query failure (constraint violations included) is `AuthError` with the cause. The single-table store's refusals are `IdentifierRefusedError`, as in effect-auth-drizzle.
 - **Transactions are few**: `SessionStore.createWithinLimit`, `DualAuthorizationStore`'s `create` and `addApproval`, and `OrganizationStores`' `deleteOrganization` and `deleteTeam`, through `internal.transaction`. `createWithinLimit` writes the user's `updated_at` back unchanged first (the row lock on PostgreSQL, the write lock on SQLite), lists, plans with core's `planSessionLimit`, evicts and inserts. Nested in an application's transaction it is a savepoint. None passes transaction options, which effect-orm refuses on a nested transaction.
 - **The tables match effect-auth-drizzle's** column for column (`Pg.ts`, `Sqlite.ts`), so data written by either adapter reads back through the other. `CoreTables.ts` declares the rest once over a dialect's column kit; bytes (WebAuthn ids and keys) are base64url text, since D1 returns BLOBs as arrays.
-- **Never in the core.** These stores stay in this package; the core's `./sql` does not depend on effect-orm.
+- **The one effect-orm implementation of each store**: these stores stay in this package, and the core never depends on it (that would be a workspace cycle). The core's `./sql` is being replaced by them, not rewritten on effect-orm: its fixed `auth_*` tables move here as a preset, the Alchemy packages build on that, and `./sql` is deprecated. Never add a second effect-orm store to the core.
 
 ## Terms
 
