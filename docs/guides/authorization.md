@@ -219,7 +219,10 @@ one renderer filters both kinds.
 Followers and group members are external facts, read through the `IsFollower` and `IsMember`
 seams. Both fail closed: an unprovided seam answers "no" (`isFollowerNever` / `isMemberNever` make
 it explicit), and neither is ever asked about a missing owner, followers-of account or group. A
-`false` from `canView` is a 404, never a 403.
+`false` from `canView` is a 404, never a 403. A provided seam whose store fails answers with
+`RelationLookupError` instead, and `canView` fails with it: answer that with a 5xx, so a client
+retries rather than drops the row. To read such a failure as "no" (logged), wrap the seam's layer
+in `OwnedAccess.isFollowerOrNobody` / `isMemberOrNobody`.
 
 `Auth.Cacheability.publiclyServeable(Auth.OwnedAccess.serveableAxes)` decides whether a
 representation may sit in a viewer-less cache: `visibility` must be `public`, `draft` and

@@ -25,7 +25,7 @@ import * as MutableHashMap from "effect/MutableHashMap";
 import { HttpClient } from "effect/http";
 import { Digest, SecureRandom } from "effect/crypto";
 import { Base64Url, Hex } from "effect/encoding";
-import { AuthError, type ImpersonationForbiddenError } from "./Errors.ts";
+import { AuthError, ErrorCode, type ImpersonationForbiddenError } from "./Errors.ts";
 import { guardCurrentSession } from "./Impersonation.ts";
 import { randomBase64UrlToken } from "./RandomToken.ts";
 import { JwtService } from "./Jwt.ts";
@@ -61,7 +61,11 @@ export class OidcProviderError extends Schema.TaggedError<
 >()("OidcProviderError", {
   message: Schema.String,
   cause: Schema.optionalKey(Schema.Unknown),
-}) {}
+}) {
+  get code(): typeof ErrorCode.OIDC_PROVIDER_ERROR {
+    return ErrorCode.OIDC_PROVIDER_ERROR;
+  }
+}
 
 /**
  * Token endpoint failure carrying an RFC 6749 error code

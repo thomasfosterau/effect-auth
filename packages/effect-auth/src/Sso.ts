@@ -23,7 +23,7 @@ import type { HttpClient } from "effect/http";
 import { idpUrlPolicy } from "./IdpUrlPolicy.ts";
 import { assessPinnedCertificates, type SamlCertificateWarning } from "./IdpCertificate.ts";
 import * as OutboundHttp from "./OutboundHttp.ts";
-import { AuthError } from "./Errors.ts";
+import { AuthError, ErrorCode } from "./Errors.ts";
 import { constantTimeHashEqual } from "./TokenHash.ts";
 import { IdentifierStore, findIdentifierOwner } from "./Identifier.ts";
 import {
@@ -81,7 +81,28 @@ export class SsoError extends Schema.TaggedError<SsoError, { readonly brand: uni
     message: Schema.String,
     cause: Schema.optionalKey(Schema.Unknown),
   },
-) {}
+) {
+  get code(): typeof ErrorCode.SSO_ERROR {
+    return ErrorCode.SSO_ERROR;
+  }
+}
+
+/**
+ * The identity provider could not be reached or answered with a failure
+ * (discovery, the code exchange, the profile fetch): an upstream fault, not
+ * the caller's. The HTTP tier logs it and answers a generic `500`.
+ */
+export class SsoUpstreamError extends Schema.TaggedError<
+  SsoUpstreamError,
+  { readonly brand: unique symbol }
+>()("SsoUpstreamError", {
+  message: Schema.String,
+  cause: Schema.optionalKey(Schema.Unknown),
+}) {
+  get code(): typeof ErrorCode.SSO_UPSTREAM_FAILED {
+    return ErrorCode.SSO_UPSTREAM_FAILED;
+  }
+}
 
 export {
   CERTIFICATE_EXPIRY_WARNING_MS,
@@ -271,7 +292,7 @@ export class SsoService extends Context.Service<
     readonly handleCallback: (
       state: string,
       code: string,
-    ) => Effect.Effect<SsoSignInResult, SsoError | AuthError | HookError>;
+    ) => Effect.Effect<SsoSignInResult, SsoError | SsoUpstreamError | AuthError | HookError>;
 
     /**
      * Complete the SAML assertion consumer service (ACS) POST: verify the
@@ -1330,7 +1351,7 @@ export const make = (
           stateEntry.codeVerifier ?? (provider.usePKCE ? yield* deriveVerifier(state) : undefined);
         const tokens = yield* oauth.exchangeCode(code, codeVerifier).pipe(
           OutboundHttp.provide(outbound),
-          Effect.mapError((e) => new SsoError({ message: e.message, cause: e })),
+          Effect.mapError((e) => new SsoUpstreamError({ message: e.message, cause: e })),
         );
         const profile = yield* oauth
           .getProfile(tokens, {
@@ -1338,7 +1359,7 @@ export const make = (
           })
           .pipe(
             OutboundHttp.provide(outbound),
-            Effect.mapError((e) => new SsoError({ message: e.message, cause: e })),
+            Effect.mapError((e) => new SsoUpstreamError({ message: e.message, cause: e })),
           );
 
         // A missing claim is not a verified address, unless the connection

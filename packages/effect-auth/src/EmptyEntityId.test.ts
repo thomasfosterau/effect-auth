@@ -215,7 +215,7 @@ describe("Guard reads an empty-id viewer as anonymous", () => {
   const owned = OwnedAccess.make({ guards, viewPrivate: Roles.axes({ all: "admin" }).all });
   const hollow: AppUser = { id: "", role: "admin" };
   const asHollow = SessionContext.viewerLayer(CurrentViewer, hollow);
-  const run = <A>(effect: Effect.Effect<A, never, CurrentViewer>): A =>
+  const run = <A, E>(effect: Effect.Effect<A, E, CurrentViewer>): A =>
     Effect.runSync(effect.pipe(Effect.provide(asHollow)));
 
   it("has no viewer, so no gate passes", () => {

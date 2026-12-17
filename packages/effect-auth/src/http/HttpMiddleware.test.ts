@@ -9,7 +9,8 @@ import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
-import { HttpApi, HttpApiEndpoint, HttpApiGroup } from "effect/http-api";
+import { HttpApi, HttpApiEndpoint, HttpApiGroup, OpenApi } from "effect/http-api";
+import { cookieNames } from "../SessionCookies.ts";
 import type * as Types from "../Types.ts";
 import { SessionService } from "../SessionService.ts";
 import { Hooks } from "../Hooks.ts";
@@ -145,16 +146,16 @@ type AuthHandler = Effect.Effect<
 >;
 
 // ---------------------------------------------------------------------------
-// AuthMiddleware – conduit_session handler
+// AuthMiddleware – sessionCookie handler
 // ---------------------------------------------------------------------------
 
-describe("HttpMiddleware.layer – conduit_session handler", () => {
+describe("HttpMiddleware.layer – sessionCookie handler", () => {
   const authLayer = HttpMiddleware.layer({ secure: false });
 
   const runCookiePath = (request: HttpServerRequest.HttpServerRequest, handler: AuthHandler) =>
     Effect.gen(function* () {
       const svc = yield* AuthMiddleware;
-      const applied = svc.conduit_session(handler, {
+      const applied = svc.sessionCookie(handler, {
         ...standIn,
         credential: Redacted.make(""),
       });
@@ -279,7 +280,7 @@ describe("HttpMiddleware.layer – conduit_session handler", () => {
     }),
   );
 
-  it.effect("Bearer Authorization header is also checked in conduit_session path", () =>
+  it.effect("Bearer Authorization header is also checked in sessionCookie path", () =>
     Effect.gen(function* () {
       const userCell = cell<Types.User>();
 
@@ -408,7 +409,7 @@ describe("HttpMiddleware.layer – bearer handler", () => {
         const svc = yield* AuthMiddleware;
         const viaSession = yield* Effect.exit(
           svc
-            .conduit_session(Effect.succeed(ok), { ...standIn, credential: Redacted.make("") })
+            .sessionCookie(Effect.succeed(ok), { ...standIn, credential: Redacted.make("") })
             .pipe(provideRouterServices(request)),
         );
         const viaBearer = yield* Effect.exit(
@@ -565,7 +566,7 @@ describe("MaybeCurrentSession is provided by both middlewares", () => {
 
         const effect = Effect.gen(function* () {
           const svc = yield* AuthMiddleware;
-          const applied = svc.conduit_session(
+          const applied = svc.sessionCookie(
             Effect.gen(function* () {
               roleCell.value = yield* viewerRole;
               return ok;
@@ -612,4 +613,45 @@ describe("MaybeCurrentSession is provided by both middlewares", () => {
       expect(role).toBe("user@example.com");
     }),
   );
+});
+
+const schemesOf = <Groups extends HttpApiGroup.Constraint>(api: HttpApi.HttpApi<"Api", Groups>) =>
+  OpenApi.fromApi(api).components.securitySchemes;
+
+describe("the OpenAPI session cookie scheme", () => {
+  const me = HttpApiEndpoint.get("me", "/me");
+
+  it("names the cookie the default configuration sets", () => {
+    expect(
+      schemesOf(
+        HttpApi.make("Api").add(
+          HttpApiGroup.make("account").add(me.middleware(HttpMiddleware.AuthMiddleware)),
+        ),
+      )["sessionCookie"],
+    ).toEqual({
+      type: "apiKey",
+      name: cookieNames().session,
+      in: "cookie",
+    });
+  });
+
+  it("names the cookie a configured server sets", () => {
+    Arr.forEach(
+      [{ name: "app_session" }, { name: "app_session", secure: false }, { hostPrefix: false }],
+      (config) => {
+        const configured = HttpMiddleware.makeAuthMiddleware(config);
+        expect(
+          schemesOf(
+            HttpApi.make("Api").add(
+              HttpApiGroup.make("account").add(me.middleware(configured.AuthMiddleware)),
+            ),
+          )["sessionCookie"],
+        ).toEqual({
+          type: "apiKey",
+          name: cookieNames(config).session,
+          in: "cookie",
+        });
+      },
+    );
+  });
 });

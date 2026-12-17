@@ -59,7 +59,11 @@ export interface Argon2Options {
   readonly maxIterations?: number;
   /** Refuse to verify a stored hash whose `p` exceeds this. Default `8`. */
   readonly maxParallelism?: number;
-  /** Where salts are drawn from. Default the core's `PlatformCrypto.instance` (Web Crypto). */
+  /**
+   * Where salts are drawn from. Default: `argon2HasherLayer` uses the
+   * `SecureRandom` in context where it is built, and otherwise (and
+   * `argon2Hasher` always) the core's `PlatformCrypto.instance` (Web Crypto).
+   */
   readonly random?: typeof SecureRandom.SecureRandom.Service;
   /**
    * How many hashes and verifies `argon2HasherLayer` runs at once (the core's

@@ -291,6 +291,8 @@ export const argon2idHasher = (
  * `effect/crypto` `Password` service hashing with `Kdf.argon2id` at the
  * configured costs, over the `Kdf` the application provides
  * (`NodeCrypto.layerKdf` from `@effect/platform-node` or `@effect/platform-bun`).
+ * Salts are drawn from the `SecureRandom` in context where the layer is
+ * built, else from Web Crypto.
  * At most `options.concurrency` hashes and verifies run at once (default the
  * runtime's reported parallelism; see {@link Argon2Options.concurrency}).
  *
@@ -335,6 +337,14 @@ export const argon2idHasherLayer = (
         }),
       }),
     ),
-    Layer.provide(Layer.succeed(SecureRandom.SecureRandom, PlatformCrypto.instance)),
+    // Salts come from the application's SecureRandom when it provides one.
+    Layer.provide(
+      Layer.effect(
+        SecureRandom.SecureRandom,
+        Effect.serviceOption(SecureRandom.SecureRandom).pipe(
+          Effect.map(Option.getOrElse(() => PlatformCrypto.instance)),
+        ),
+      ),
+    ),
   );
 };

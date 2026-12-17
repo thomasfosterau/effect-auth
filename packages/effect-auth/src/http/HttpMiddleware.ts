@@ -124,6 +124,7 @@ import * as Option from "effect/Option";
 import { HttpApiMiddleware, HttpApiSecurity } from "effect/http-api";
 import { HttpServerRequest } from "effect/http";
 import { Hooks } from "../Hooks.ts";
+import { resolveNaming } from "../SessionCookies.ts";
 import { SessionService } from "../SessionService.ts";
 import { CurrentAuthentication, CurrentPrincipal, CurrentCredential } from "../Authorizer.ts";
 import {
@@ -176,19 +177,25 @@ export { CurrentSession, CurrentUser, MaybeCurrentSession } from "../SessionCont
 // =============================================================================
 
 /**
- * `HttpApiSecurity` describing the session cookie scheme.
+ * `HttpApiSecurity` describing the session cookie a server built from `config`
+ * sets: the name `SessionCookies.resolveNaming` derives, `__Host-` prefix
+ * included.
  *
- * The cookie name shown in the OpenAPI spec defaults to `"conduit_session"`.
- * Construct your own with `HttpApiSecurity.apiKey({ key: yourName, in: "cookie" })`
- * when your cookie name differs.
+ * @since 0.16.0
+ * @category security
+ */
+export const sessionCookieSecurityFor = (config?: CookieConfig): HttpApiSecurity.ApiKey =>
+  HttpApiSecurity.apiKey({ key: resolveNaming(config).name, in: "cookie" });
+
+/**
+ * `HttpApiSecurity` describing the default session cookie
+ * (`__Host-conduit_session`). Use {@link sessionCookieSecurityFor} when the
+ * cookie configuration differs.
  *
  * @since 0.1.0
  * @category security
  */
-export const sessionCookieSecurity: HttpApiSecurity.ApiKey = HttpApiSecurity.apiKey({
-  key: "conduit_session",
-  in: "cookie",
-});
+export const sessionCookieSecurity: HttpApiSecurity.ApiKey = sessionCookieSecurityFor();
 
 /**
  * `HttpApiSecurity` describing the `Authorization: Bearer` scheme.
@@ -200,10 +207,8 @@ export const bearerTokenSecurity: HttpApiSecurity.Http = HttpApiSecurity.bearer;
 
 // Security scheme record attached to AuthMiddleware (drives OpenAPI output).
 // Key names become OpenAPI securityScheme names.
-const _authSecurity = {
-  conduit_session: sessionCookieSecurity,
-  bearer: bearerTokenSecurity,
-} as const;
+const authSecurity = (cookie: HttpApiSecurity.ApiKey) =>
+  ({ sessionCookie: cookie, bearer: bearerTokenSecurity }) as const;
 
 // =============================================================================
 // AuthMiddleware — required auth
@@ -266,7 +271,7 @@ export class AuthMiddleware extends HttpApiMiddleware.Service<
   }
 >()("@effect-auth/AuthMiddleware", {
   error: [S.UnauthorizedError, S.InternalError],
-  security: _authSecurity,
+  security: authSecurity(sessionCookieSecurity),
 }) {}
 
 // =============================================================================
@@ -391,14 +396,14 @@ const resolveSessionFromRequest = (
   });
 
 /**
- * The requests whose `conduit_session` attempt met a store fault, so the
+ * The requests whose `sessionCookie` attempt met a store fault, so the
  * `bearer` fallback answers the same `500` rather than a `401` of its own: the
  * security runtime answers with the last scheme's failure.
  */
 const faultedRequests = new WeakSet<HttpServerRequest.HttpServerRequest>();
 
 /**
- * The requests whose `conduit_session` attempt refused a bearer token, with
+ * The requests whose `sessionCookie` attempt refused a bearer token, with
  * the token and the refusal, so the `bearer` fallback answers the same token
  * with that refusal instead of validating it a second time.
  */
@@ -444,7 +449,9 @@ type SchemeHandlerArgs<Scheme extends keyof AuthMiddleware["Service"]> = Paramet
  *
  * @param config - Optional cookie configuration (name, secure, cache, …).
  *   Defaults match `HttpServer.make` defaults (`name: "conduit_session"`,
- *   `secure: true`).
+ *   `secure: true`). The OpenAPI document advertises the default cookie; an
+ *   application with another cookie configuration uses
+ *   {@link makeAuthMiddleware} instead, so the two agree.
  *
  * @example
  * ```ts
@@ -551,15 +558,19 @@ type SchemeHandlerArgs<Scheme extends keyof AuthMiddleware["Service"]> = Paramet
  * @since 0.1.0
  * @category constructors
  */
-export const layer = (config?: CookieConfig): Layer.Layer<AuthMiddleware> => {
+export const layer = (config?: CookieConfig): Layer.Layer<AuthMiddleware> =>
+  Layer.succeed(AuthMiddleware, authHandlers(config));
+
+/** The scheme handlers of {@link AuthMiddleware}, over one cookie configuration. */
+const authHandlers = (config?: CookieConfig): AuthMiddleware["Service"] => {
   const cfg = resolveCookieConfig(config);
 
-  return Layer.succeed(AuthMiddleware, {
-    // `conduit_session` scheme handler: tried first by the security middleware
+  return {
+    // `sessionCookie` scheme handler: tried first by the security middleware
     // runtime. Reads the request directly so both the cookie AND Bearer/Token
     // header paths are covered, and the signed cookie cache is honoured.
-    conduit_session: Effect.fn("AuthMiddleware.conduit_session")(function* (
-      ...[handler]: SchemeHandlerArgs<"conduit_session">
+    sessionCookie: Effect.fn("AuthMiddleware.sessionCookie")(function* (
+      ...[handler]: SchemeHandlerArgs<"sessionCookie">
     ) {
       const request = yield* HttpServerRequest.HttpServerRequest;
       const maybeResolved = yield* resolveSessionFromRequest(request, cfg).pipe(
@@ -580,7 +591,7 @@ export const layer = (config?: CookieConfig): Layer.Layer<AuthMiddleware> => {
       );
     }),
 
-    // `bearer` scheme handler: fallback tried when `conduit_session` fails.
+    // `bearer` scheme handler: fallback tried when `sessionCookie` fails.
     // At this point no valid session was found via cookie or bearer in the
     // primary path, so this re-validates the pre-decoded Bearer credential.
     // The credential class is the session's own, whichever header carried
@@ -619,7 +630,102 @@ export const layer = (config?: CookieConfig): Layer.Layer<AuthMiddleware> => {
         Effect.provideService(CurrentAuthentication, holderAuthentication(resolved.session)),
       );
     }),
-  });
+  };
+};
+
+/**
+ * The identity of a middleware {@link makeAuthMiddleware} builds.
+ *
+ * @since 0.16.0
+ * @category models
+ */
+export interface ConfiguredAuthMiddlewareId {
+  readonly "~effect/http-api/HttpApiMiddleware": {
+    readonly requires: SessionService | Hooks;
+    readonly provides: AuthMiddlewareProvides;
+    readonly error: readonly [typeof S.UnauthorizedError, typeof S.InternalError];
+    readonly clientError: never;
+    readonly requiredForClient: false;
+  };
+}
+
+type AuthMiddlewareProvides =
+  | CurrentSession
+  | CurrentUser
+  | MaybeCurrentSession
+  | CurrentPrincipal
+  | CurrentCredential;
+
+/**
+ * What {@link makeAuthMiddleware} returns: the middleware tag and its layer.
+ *
+ * @since 0.16.0
+ * @category models
+ */
+export interface ConfiguredAuthMiddleware {
+  readonly AuthMiddleware: HttpApiMiddleware.ServiceClass<
+    ConfiguredAuthMiddlewareId,
+    string,
+    {
+      requires: SessionService | Hooks;
+      provides: AuthMiddlewareProvides;
+      error: readonly [typeof S.UnauthorizedError, typeof S.InternalError];
+      clientError: never;
+      requiredForClient: false;
+      security: ReturnType<typeof authSecurity>;
+    }
+  >;
+  readonly layer: Layer.Layer<ConfiguredAuthMiddlewareId>;
+}
+
+/**
+ * A required-auth middleware for an application whose session cookie differs
+ * from the default: a tag like {@link AuthMiddleware}, whose OpenAPI cookie
+ * scheme names the cookie `config` sets (`SessionCookies.resolveNaming`), and
+ * the layer implementing it over the same `config`. Pass the same cookie
+ * configuration the server is built with.
+ *
+ * @example
+ * ```ts
+ * import assert from "node:assert/strict"
+ * import { HttpApi, HttpApiEndpoint, HttpApiGroup, OpenApi } from "effect/http-api"
+ * import { makeAuthMiddleware } from "@thomasfosterau/effect-auth/http"
+ *
+ * const Auth = makeAuthMiddleware({ name: "app_session" })
+ * const Api = HttpApi.make("Api").add(
+ *   HttpApiGroup.make("account").add(
+ *     HttpApiEndpoint.get("me", "/me").middleware(Auth.AuthMiddleware),
+ *   ),
+ * )
+ * const schemes = OpenApi.fromApi(Api).components.securitySchemes
+ * assert.deepEqual(schemes["sessionCookie"], { type: "apiKey", name: "__Host-app_session", in: "cookie" })
+ * // Provide `Auth.layer` where the default `layer()` would go.
+ * ```
+ *
+ * @since 0.16.0
+ * @category constructors
+ */
+export const makeAuthMiddleware = (config?: CookieConfig): ConfiguredAuthMiddleware => {
+  const cookie = sessionCookieSecurityFor(config);
+  class Configured extends HttpApiMiddleware.Service<
+    ConfiguredAuthMiddlewareId,
+    {
+      requires: SessionService | Hooks;
+      provides:
+        | CurrentSession
+        | CurrentUser
+        | MaybeCurrentSession
+        | CurrentPrincipal
+        | CurrentCredential;
+    }
+  >()(`@effect-auth/AuthMiddleware(${cookie.key})`, {
+    error: [S.UnauthorizedError, S.InternalError],
+    security: authSecurity(cookie),
+  }) {}
+  return {
+    AuthMiddleware: Configured,
+    layer: Layer.succeed(Configured, authHandlers(config)),
+  };
 };
 
 /**

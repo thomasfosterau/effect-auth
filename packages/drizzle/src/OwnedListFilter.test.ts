@@ -202,8 +202,8 @@ const databaseFollowers = () =>
 
 type Seam = "database" | "absent" | "never";
 
-const withSeam = <A>(
-  effect: Effect.Effect<A, never, CurrentViewer>,
+const withSeam = <A, E>(
+  effect: Effect.Effect<A, E, CurrentViewer>,
   viewer: AppUser | null,
   seam: Seam,
 ) => {
@@ -350,8 +350,8 @@ const databaseMembers = () =>
         .where(eq(memberships.accountId, accountId)),
   });
 
-const withSeams = <A>(
-  effect: Effect.Effect<A, never, CurrentViewer>,
+const withSeams = <A, E>(
+  effect: Effect.Effect<A, E, CurrentViewer>,
   viewer: AppUser | null,
   follower: Seam,
   member: Seam,

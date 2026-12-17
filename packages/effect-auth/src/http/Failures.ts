@@ -43,7 +43,7 @@ export const oidcProviderFailures = <A, R>(
 ): Effect.Effect<A, S.BadRequest | S.InternalServerError, R> =>
   effect.pipe(
     Effect.catchTags({
-      OidcProviderError: (e) => Effect.fail(new S.BadRequest({ message: e.message })),
+      OidcProviderError: (e) => Effect.fail(new S.BadRequest({ message: e.message, code: e.code })),
       AuthError: (e) => internalServerError(e),
     }),
   );
@@ -58,7 +58,7 @@ export const oidcCallerFailures = <A, R>(
   effect.pipe(
     Effect.catchTags({
       ImpersonationForbiddenError: (e) => forbiddenFor(e),
-      OidcProviderError: (e) => Effect.fail(new S.BadRequest({ message: e.message })),
+      OidcProviderError: (e) => Effect.fail(new S.BadRequest({ message: e.message, code: e.code })),
       AuthError: (e) => internalServerError(e),
     }),
   );

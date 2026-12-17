@@ -14,6 +14,7 @@ import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
+import { SecureRandom } from "effect/crypto";
 import { SqlClient, SqlError, Statement } from "effect/sql";
 import * as Auth from "../index.ts";
 import { decodeBigintColumns } from "./Int8.ts";
@@ -184,7 +185,10 @@ const rowToUser = (
 const USER_PROFILE_COLUMNS = "id, name, image, attributes, created_at, updated_at";
 
 /** User-facing helpers shared by every store that reads/creates users. */
-const userQueries = (sql: SqlClient.SqlClient) => {
+const userQueries = (
+  sql: SqlClient.SqlClient,
+  random: typeof SecureRandom.SecureRandom.Service,
+) => {
   const getById = (userId: string, label: string) =>
     firstRow(label, sql<UserRow>`SELECT * FROM auth_users WHERE id = ${userId}`);
 
@@ -229,7 +233,7 @@ const userQueries = (sql: SqlClient.SqlClient) => {
     Effect.gen(function* () {
       const now = yield* DateTime.now;
       const user: Auth.Types.User = {
-        id: yield* PlatformCrypto.instance.uuidV4(),
+        id: yield* random.uuidV4(),
         createdAt: now,
         updatedAt: now,
         attributes: input.attributes ?? {},
@@ -259,6 +263,22 @@ const userQueries = (sql: SqlClient.SqlClient) => {
     hasPassword,
   };
 };
+
+/**
+ * Builds a store over `userQueries`, drawing new user ids from the
+ * `SecureRandom` in context where the store is built, else Web Crypto.
+ */
+const withUserQueries = <A>(
+  build: (users: ReturnType<typeof userQueries>, sql: SqlClient.SqlClient) => A,
+): Effect.Effect<A, never, SqlClient.SqlClient> =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const random = Option.getOrElse(
+      yield* Effect.serviceOption(SecureRandom.SecureRandom),
+      () => PlatformCrypto.instance,
+    );
+    return build(userQueries(sql, random), sql);
+  });
 
 // ---------------------------------------------------------------------------
 // SessionStore + UserStore
@@ -520,8 +540,7 @@ export const makeUserStore: Effect.Effect<
   typeof Auth.UserStore.UserStore.Service,
   never,
   SqlClient.SqlClient
-> = SqlClient.SqlClient.useSync((sql) => {
-  const users = userQueries(sql);
+> = withUserQueries((users) => {
   return {
     get: (userId) => users.findById(userId, "user.get"),
   } satisfies typeof Auth.UserStore.UserStore.Service;
@@ -547,8 +566,7 @@ export const makeUserServiceStore: Effect.Effect<
   typeof Auth.User.UserServiceStore.Service,
   never,
   SqlClient.SqlClient
-> = SqlClient.SqlClient.useSync((sql) => {
-  const users = userQueries(sql);
+> = withUserQueries((users, sql) => {
   const tx = makeTx(sql);
   // A compare-and-set on the bag's stored text: the merge is computed from
   // the row as read, and written only while the row still holds that text,
@@ -609,8 +627,7 @@ export const makeEmailPasswordStore: Effect.Effect<
   typeof Auth.Email.EmailPasswordStore.Service,
   never,
   SqlClient.SqlClient
-> = SqlClient.SqlClient.useSync((sql) => {
-  const users = userQueries(sql);
+> = withUserQueries((users) => {
   return {
     createUser: (input) => users.create(input, "emailPassword.createUser"),
     getPasswordHash: (userId) =>
@@ -629,8 +646,7 @@ export const makePasswordResetUserStore: Effect.Effect<
   typeof Auth.Password.PasswordResetUserStore.Service,
   never,
   SqlClient.SqlClient
-> = SqlClient.SqlClient.useSync((sql) => {
-  const users = userQueries(sql);
+> = withUserQueries((users) => {
   return {
     setPasswordHash: (userId, hash) =>
       users.setPasswordHash(userId, hash, "passwordResetUser.setPasswordHash"),
@@ -1417,9 +1433,7 @@ export const makeOAuthAccountStore: Effect.Effect<
   typeof Auth.OAuth.OAuthAccountStore.Service,
   never,
   SqlClient.SqlClient
-> = SqlClient.SqlClient.useSync((sql) => {
-  const users = userQueries(sql);
-
+> = withUserQueries((users, sql) => {
   const read = (provider: string, providerId: string, label: string) =>
     firstRow(
       label,
@@ -1512,8 +1526,7 @@ export const makeOAuthUserStore: Effect.Effect<
   typeof Auth.OAuth.OAuthUserStore.Service,
   never,
   SqlClient.SqlClient
-> = SqlClient.SqlClient.useSync((sql) => {
-  const users = userQueries(sql);
+> = withUserQueries((users, sql) => {
   return {
     getUser: (userId) => users.requireById(userId, "oauthUser.getUser"),
     createUser: (input) => users.create(input, "oauthUser.createUser"),
@@ -1654,8 +1667,7 @@ export const makeMagicLinkUserStore: Effect.Effect<
   typeof Auth.MagicLink.MagicLinkUserStore.Service,
   never,
   SqlClient.SqlClient
-> = SqlClient.SqlClient.useSync((sql) => {
-  const users = userQueries(sql);
+> = withUserQueries((users) => {
   return {
     createUser: (input) => users.create(input, "magicLinkUser.createUser"),
   } satisfies typeof Auth.MagicLink.MagicLinkUserStore.Service;
@@ -1811,8 +1823,7 @@ export const makeEmailOtpUserStore: Effect.Effect<
   typeof Auth.Email.EmailOtpUserStore.Service,
   never,
   SqlClient.SqlClient
-> = SqlClient.SqlClient.useSync((sql) => {
-  const users = userQueries(sql);
+> = withUserQueries((users) => {
   return {
     createUser: (input) => users.create(input, "emailOtpUser.createUser"),
   } satisfies typeof Auth.Email.EmailOtpUserStore.Service;
@@ -3610,9 +3621,7 @@ export const makeAdminUserStore: Effect.Effect<
   typeof Auth.Admin.AdminUserStore.Service,
   never,
   SqlClient.SqlClient
-> = SqlClient.SqlClient.useSync((sql) => {
-  const users = userQueries(sql);
-
+> = withUserQueries((users, sql) => {
   // Each user with their earliest email identifier, the column `listUsers`
   // searches and orders by.
   const listed = sql`SELECT u.id, u.name, u.image, u.attributes, u.created_at, u.updated_at, (

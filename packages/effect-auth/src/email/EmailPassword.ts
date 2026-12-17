@@ -40,6 +40,7 @@ import * as Obs from "../Observability.ts";
 import { evictionStores, revokePendingGrants, revokeStandingAccess } from "../Eviction.ts";
 import { definedKeys } from "../DefinedKeys.ts";
 import * as PlatformCrypto from "../PlatformCrypto.ts";
+import { SecureRandom } from "effect/crypto";
 import { lifetime } from "../Lifetime.ts";
 import {
   checkNewPassword,
@@ -619,7 +620,7 @@ export class EmailPasswordService extends Context.Service<
    * Construct a Layer providing this service.
    */
   static readonly layer = (config: EmailPasswordConfig = {}) =>
-    Layer.effect(EmailPasswordService, make(config));
+    Layer.effect(EmailPasswordService, make(config)).pipe(Layer.provide(PlatformCrypto.layer));
 }
 
 export const make = (
@@ -627,9 +628,16 @@ export const make = (
 ): Effect.Effect<
   typeof EmailPasswordService.Service,
   never,
-  EmailPasswordStore | IdentifierStore | UserStore | PasswordHasher | SessionService | Hooks
+  | EmailPasswordStore
+  | IdentifierStore
+  | UserStore
+  | PasswordHasher
+  | SessionService
+  | Hooks
+  | SecureRandom.SecureRandom
 > =>
   Effect.gen(function* () {
+    const random = yield* SecureRandom.SecureRandom;
     const resolved = {
       disableSignUp: config.disableSignUp ?? false,
       requireEmailVerification: config.requireEmailVerification ?? false,
@@ -698,9 +706,7 @@ export const make = (
         }
         yield* passwordHasher.hash(input.password);
         const id =
-          store.newUserId === undefined
-            ? yield* PlatformCrypto.instance.uuidV4()
-            : yield* store.newUserId();
+          store.newUserId === undefined ? yield* random.uuidV4() : yield* store.newUserId();
         const now = yield* DateTime.now;
         return {
           user: {

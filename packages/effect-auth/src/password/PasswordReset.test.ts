@@ -13,7 +13,6 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Result from "effect/Result";
-import * as Errors from "../Errors.ts";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import { Hooks } from "../Hooks.ts";
@@ -502,7 +501,8 @@ describe("PasswordResetService", () => {
 
       const short = yield* attempt("fourteen-chars");
       assert(Result.isFailure(short), "a short password is refused");
-      expect(short.failure).toBeInstanceOf(Errors.PasswordResetError);
+      assert(short.failure._tag === "PasswordPolicyError", "the policy's own refusal");
+      expect(short.failure.code).toBe("PASSWORD_TOO_SHORT");
       expect(short.failure.message).toBe("Password must be at least 15 characters");
       const padded = yield* attempt(" a long enough password");
       assert(Result.isFailure(padded), "a padded password is refused");

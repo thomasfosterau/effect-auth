@@ -281,7 +281,7 @@ const makeTestContext = async (
             Context.make(SessionService, sessionManager),
           ),
         ),
-      ),
+      ).pipe(Context.merge(cryptoContext)),
     ).pipe(Effect.provide(options.hooks ?? Hooks.Unthrottled)),
   );
 

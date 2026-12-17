@@ -102,7 +102,11 @@ export class PasswordResetService extends Context.Service<
       newPassword: string,
     ) => Effect.Effect<
       PasswordResetResult,
-      Errors.AuthError | Errors.PasswordResetError | Errors.HashingError | HookError
+      | Errors.AuthError
+      | Errors.PasswordResetError
+      | Errors.PasswordPolicyError
+      | Errors.HashingError
+      | HookError
     >;
   }
 >()("@effect-auth/PasswordResetService") {
@@ -290,10 +294,6 @@ export const make = (
           newPassword,
           Effect.flatMap(users.get(reset.userId), (user) =>
             Option.isSome(user) ? hasSecondFactor(user.value) : Effect.succeed(false),
-          ),
-        ).pipe(
-          Effect.catchTag("PasswordPolicyError", (error) =>
-            Effect.fail(new Errors.PasswordResetError({ message: error.message })),
           ),
         );
 

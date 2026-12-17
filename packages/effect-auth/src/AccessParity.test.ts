@@ -131,8 +131,8 @@ const spySeams = (
       ]),
 ];
 
-const runAs = <A>(
-  effect: Effect.Effect<A, never, CurrentViewer>,
+const runAs = <A, E>(
+  effect: Effect.Effect<A, E, CurrentViewer>,
   viewer: Option.Option<AppUser>,
   follower: SeamMode,
   member: SeamMode,

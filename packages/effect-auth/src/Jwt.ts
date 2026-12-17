@@ -49,7 +49,11 @@ export class JwtError extends Schema.TaggedError<JwtError, { readonly brand: uni
     message: Schema.String,
     cause: Schema.optionalKey(Schema.Unknown),
   },
-) {}
+) {
+  get code(): typeof Errors.ErrorCode.JWT_ERROR {
+    return Errors.ErrorCode.JWT_ERROR;
+  }
+}
 
 /**
  * The algorithms {@link JwtService} signs and verifies with. Each stored key

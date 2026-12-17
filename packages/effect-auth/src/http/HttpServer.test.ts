@@ -3086,6 +3086,29 @@ describe("magic link", () => {
     }),
   );
 
+  it("answers a reset's too-short password with the policy's code, and keeps the token", async () => {
+    const fixture = makeFixture();
+    const handler = handlerFor(fixture, { features: true });
+    await signUp(handler, "reset-policy@example.com");
+    await handler(authRequest("request-reset", { email: "reset-policy@example.com" }));
+    const token = fixture.sentResetTokens[0];
+    const refused = await handler(authRequest("reset-password", { token, newPassword: "short" }));
+    expect(refused.status).toBe(400);
+    const error = (
+      await jsonBody(
+        refused,
+        Schema.Struct({
+          errors: Schema.Array(
+            Schema.Struct({ meta: Schema.optional(Schema.Struct({ code: Schema.String })) }),
+          ),
+        }),
+      )
+    ).errors[0];
+    expect(error?.meta?.code).toBe("PASSWORD_TOO_SHORT");
+    const reset = await handler(authRequest("reset-password", { token, newPassword: PW }));
+    expect(reset.status).toBe(204);
+  });
+
   it("answers an enrolled user's link with a second-factor challenge and no session", async () => {
     const fixture = makeFixture();
     const handler = handlerFor(fixture, { features: true });

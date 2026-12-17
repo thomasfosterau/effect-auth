@@ -11,6 +11,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
@@ -20,6 +21,7 @@ import * as Guard from "./Guard.ts";
 import * as Ladder from "./Ladder.ts";
 import * as OwnedAccess from "./OwnedAccess.ts";
 import * as Policy from "./Policy.ts";
+import * as ReferenceAccess from "./ReferenceAccess.ts";
 import * as SessionContext from "./SessionContext.ts";
 import { definedKeys } from "./DefinedKeys.ts";
 
@@ -129,6 +131,66 @@ describe("canView (the owned-material read predicate)", () => {
   it("an owner whose id matches the anonymous sentinel is still not anonymous's row", () => {
     const sentinel = { ownerId: Option.some("anonymous"), visibility: "private" as const };
     expect(canView(sentinel, anonymous)).toBe(false);
+  });
+});
+
+/** A follower seam whose store is down. */
+const followsDown = Layer.succeed(OwnedAccess.IsFollower, {
+  isFollower: () =>
+    Effect.fail(new OwnedAccess.RelationLookupError({ relation: "follower", cause: "down" })),
+  following: () => OwnedAccess.subquery("down"),
+});
+
+const canViewExit = (
+  target: OwnedAccess.OwnedRow,
+  viewer: AppUser,
+  follower: Layer.Layer<OwnedAccess.IsFollower>,
+) =>
+  Effect.runSyncExit(
+    owned
+      .canView(target)
+      .pipe(
+        Effect.provide(Layer.merge(SessionContext.viewerLayer(CurrentViewer, viewer), follower)),
+      ),
+  );
+
+describe("canView when a provided seam fails", () => {
+  it("fails with RelationLookupError rather than reading the failure as a missing row", () => {
+    const exit = canViewExit(row("followers"), otherMember, followsDown);
+    expect(Exit.isFailure(exit)).toBe(true);
+    expect(Exit.findErrorOption(exit).pipe(Option.map((error) => error._tag))).toEqual(
+      Option.some("RelationLookupError"),
+    );
+  });
+
+  it("never asks the seam when the answer is already decided", () => {
+    expect(Exit.isSuccess(canViewExit(row("public"), otherMember, followsDown))).toBe(true);
+    expect(Exit.isSuccess(canViewExit(row("private"), member, followsDown))).toBe(true);
+  });
+
+  it("fails the same way for a reference row", () => {
+    const reference = ReferenceAccess.make({ guards, viewPrivate: Axes.viewPrivate });
+    const exit = Effect.runSyncExit(
+      reference
+        .canView({ visibility: "followers", followersOf: member.id })
+        .pipe(
+          Effect.provide(
+            Layer.merge(SessionContext.viewerLayer(CurrentViewer, otherMember), followsDown),
+          ),
+        ),
+    );
+    expect(Exit.findErrorOption(exit).pipe(Option.map((error) => error._tag))).toEqual(
+      Option.some("RelationLookupError"),
+    );
+  });
+
+  it("isFollowerOrNobody reads the failure as false, by explicit choice", () => {
+    expect(
+      canView(row("followers"), otherMember, OwnedAccess.isFollowerOrNobody(followsDown)),
+    ).toBe(false);
+    expect(canView(row("followers"), otherMember, OwnedAccess.isFollowerOrNobody(follows))).toBe(
+      true,
+    );
   });
 });
 
