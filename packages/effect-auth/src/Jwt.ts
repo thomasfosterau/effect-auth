@@ -18,6 +18,7 @@ import * as Layer from "effect/Layer";
 import * as Match from "effect/Match";
 import * as Redacted from "effect/Redacted";
 import * as MutableHashMap from "effect/MutableHashMap";
+import * as MutableRef from "effect/MutableRef";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as Schema from "effect/Schema";
@@ -709,6 +710,28 @@ export const makeWithSigner = (
       exp: Math.floor((now + expiresIn) / 1000),
     });
 
+    /**
+     * The Jwks with its importer, memoised on the key-set fingerprint: a fresh
+     * `JoseJwks.makeLocal` per `verify` would re-import the verifying public
+     * key on every call, since its WeakMap cache is local to that build.
+     */
+    const keySetCache = MutableRef.make({
+      fingerprint: "",
+      keySet: Option.none<JoseJwks.Jwks["Service"]>(),
+    });
+    const keySetFor = Effect.fn("JwtService.keySetFor")(function* (
+      keys: ReadonlyArray<Signer.SignerKey>,
+    ) {
+      const fingerprint = Arr.map(keys, (key) => `${key.id}|${key.algorithm}`).join(";");
+      const cached = MutableRef.get(keySetCache);
+      if (cached.fingerprint === fingerprint && Option.isSome(cached.keySet)) {
+        return cached.keySet.value;
+      }
+      const keySet = yield* JoseJwks.makeLocal(keySetOf(keys));
+      MutableRef.set(keySetCache, { fingerprint, keySet: Option.some(keySet) });
+      return keySet;
+    });
+
     /** Sign `payload`, which expires at `exp` (seconds), under the active key with header type `typ`. */
     const signToken = Effect.fn(Obs.spanNames.tokenSign)(function* (
       typ: string,
@@ -757,7 +780,7 @@ export const makeWithSigner = (
       verify: Effect.fn("JwtService.verify")((token: string) =>
         Effect.gen(function* () {
           const keys = yield* verifyingKeys();
-          const keySet = yield* JoseJwks.makeLocal(keySetOf(keys));
+          const keySet = yield* keySetFor(keys);
           const verified = yield* JoseJwt.verifyWithKeySet(Claims, token, {
             typ: ACCESS_TOKEN_TYPE,
             algorithms: yield* profileAlgorithms(verifyingAlgorithms(keys)),
