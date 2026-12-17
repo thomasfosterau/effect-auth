@@ -572,6 +572,13 @@ const parseFilter = (
 /** `members[value eq "abc"]` — the path filter both major IdPs use on removes. */
 const MEMBER_PATH_PATTERN = /^members\[\s*value\s+eq\s+(?:"([^"]*)"|'([^']*)')\s*\]$/i;
 
+/**
+ * `emails[value eq "a@b"]` or `emails[type eq "work"]`, optionally followed
+ * by `.value`: the value-selection filters IdPs send on `emails`.
+ */
+const EMAIL_PATH_PATTERN =
+  /^emails\[\s*(value|type)\s+eq\s+(?:"([^"]*)"|'([^']*)')\s*\](?:\.value)?$/i;
+
 // ---------------------------------------------------------------------------
 // Implementation
 // ---------------------------------------------------------------------------
@@ -599,26 +606,57 @@ const asString = flow(
   Option.getOrNull,
 );
 
+/** One entry of a multi-valued patch value: a string, or an object with a string `value`. */
+const entryString = (entry: unknown): Option.Option<string> =>
+  P.isString(entry)
+    ? Option.some(entry)
+    : P.isObjectOrArray(entry) && P.hasProperty(entry, "value") && P.isString(entry.value)
+      ? Option.some(entry.value)
+      : Option.none();
+
 /**
- * Read the strings out of a multi-valued patch value: an array, or a bare
- * entry, where each entry is a string or an object with a string `value`.
+ * Read the strings out of a multi-valued patch value (an array, or a bare
+ * entry). An absent value is `None`, which only `remove` may mean as "every
+ * value"; a present value must yield at least one non-empty string, and an
+ * entry that is not one is a `400 invalidValue`, never skipped, so a
+ * malformed value can never widen into a remove-all.
  */
-const stringEntries = (value: unknown): ReadonlyArray<string> => {
+const readEntries = (
+  value: unknown,
+  attribute: string,
+  normalize: (value: string) => string = Str.trim,
+): Effect.Effect<Option.Option<ReadonlyArray<string>>, ScimError> => {
+  if (value === undefined) return Effect.succeedNone;
   const entries: ReadonlyArray<unknown> = Array.isArray(value) ? value : [value];
-  return Arr.flatMap(entries, (entry) =>
-    P.isString(entry)
-      ? [entry]
-      : P.isObjectOrArray(entry) && P.hasProperty(entry, "value") && P.isString(entry.value)
-        ? [entry.value]
-        : [],
-  );
+  const strings = Arr.map(entries, (entry) => Option.map(entryString(entry), normalize));
+  return Arr.isReadonlyArrayNonEmpty(strings) &&
+    Arr.every(strings, (entry) => Option.isSome(entry) && Str.isNonEmpty(entry.value))
+    ? Effect.succeed(Option.some(Arr.getSomes(strings)))
+    : Effect.fail(badRequest(`Unreadable ${attribute} value`, "invalidValue"));
 };
 
-/** Read `emails`-shaped patch values: an array, or a bare object/string. */
-const emailValues = flow(stringEntries, Arr.map(normalizeEmail));
-
-/** Read `members`-shaped patch values into core user ids. */
-const memberValues = stringEntries;
+/**
+ * Read an `emails` PATCH path into the one address it selects, or `None` for
+ * every address. Every address is reported as `type: "work"`,
+ * so `type eq "work"` selects them all; any other filter is a `400
+ * invalidPath` rather than a path whose selection is silently dropped.
+ */
+const parseEmailPath = (path: string): Effect.Effect<Option.Option<string>, ScimError> => {
+  const lowered = path.toLowerCase();
+  if (lowered === "emails" || lowered === "emails.value") {
+    return Effect.succeedNone;
+  }
+  const match = EMAIL_PATH_PATTERN.exec(path);
+  const attribute = match?.[1]?.toLowerCase();
+  const operand = match?.[2] ?? match?.[3] ?? "";
+  if (attribute === "value" && operand.trim() !== "") {
+    return Effect.succeedSome(normalizeEmail(operand));
+  }
+  if (attribute === "type" && operand.trim().toLowerCase() === "work") {
+    return Effect.succeedNone;
+  }
+  return Effect.fail(badRequest(`Unsupported PATCH path "${path}"`, "invalidPath"));
+};
 
 /** The PATCH ops SCIM defines. */
 type PatchOp = "add" | "remove" | "replace";
@@ -799,29 +837,37 @@ export const make = (
             ),
           );
 
+    /** The target as a SCIM `User`, re-reading its identifiers (after a write). */
     const readUserResource = (target: ScimTarget) =>
       Effect.map(identifiers.listByUser(target.user.id), (all) =>
         toUserResource(target.user, all, isActive(target)),
       );
 
-    /** A member and their user, with whether the connection's organization manages them. */
-    const targetOf = (
+    /**
+     * A member and their user, with whether the connection's organization
+     * manages them, and the identifiers that decided it, so a read-only path
+     * builds the resource without reading them again.
+     */
+    const resolvedTargetOf = (
       connection: ScimConnection,
       member: Member,
       user: Types.User,
       domains: ReadonlyArray<string>,
     ) =>
-      Effect.map(identifiers.listByUser(user.id), (all): ScimTarget => ({
-        user,
-        member,
-        domains,
-        managed: isManagedBy({
+      Effect.map(identifiers.listByUser(user.id), (all) => {
+        const target: ScimTarget = {
           user,
-          identifiers: all,
-          organizationId: connection.organizationId,
-          verifiedDomains: domains,
-        }),
-      }));
+          member,
+          domains,
+          managed: isManagedBy({
+            user,
+            identifiers: all,
+            organizationId: connection.organizationId,
+            verifiedDomains: domains,
+          }),
+        };
+        return { target, resource: toUserResource(user, all, isActive(target)) };
+      });
 
     /**
      * Resolve a user *within the connection's organization*.
@@ -830,7 +876,7 @@ export const make = (
      * belongs to another organization is reported as absent, so a connection
      * cannot use 404-vs-403 to enumerate the rest of the directory.
      */
-    const requireUser = (connection: ScimConnection, userId: string) =>
+    const requireResolvedUser = (connection: ScimConnection, userId: string) =>
       Effect.gen(function* () {
         const foundMember = yield* orgs.getMember(connection.organizationId, userId);
         if (Option.isNone(foundMember)) return yield* notFound(`User "${userId}" not found`);
@@ -839,8 +885,11 @@ export const make = (
         if (Option.isNone(foundUser)) return yield* notFound(`User "${userId}" not found`);
         const user = foundUser.value;
         const domains = yield* verifiedDomains(domainStore, connection.organizationId);
-        return yield* targetOf(connection, member, user, domains);
+        return yield* resolvedTargetOf(connection, member, user, domains);
       });
+
+    const requireUser = (connection: ScimConnection, userId: string) =>
+      Effect.map(requireResolvedUser(connection, userId), ({ target }) => target);
 
     const requireTeam = (connection: ScimConnection, groupId: string) =>
       Effect.gen(function* () {
@@ -874,7 +923,10 @@ export const make = (
         Option.isNone(user)
           ? Effect.succeed(Option.none<ScimUserResource>())
           : Effect.asSome(
-              Effect.flatMap(targetOf(connection, member, user.value, domains), readUserResource),
+              Effect.map(
+                resolvedTargetOf(connection, member, user.value, domains),
+                ({ resource }) => resource,
+              ),
             ),
       );
 
@@ -1217,16 +1269,12 @@ export const make = (
       });
 
     /**
-     * Unclaim the listed email addresses (every address on the verified
-     * domains when `values` is empty), keeping the one `userName` resolves to.
-     * An address off the verified domains is never SCIM's to unclaim.
+     * Unclaim the user's addresses `selected` picks, keeping the one
+     * `userName` resolves to. An address off the verified domains is never
+     * SCIM's to unclaim.
      */
-    const removeUserEmails = (target: ScimTarget, values: ReadonlyArray<string>) =>
+    const unclaimUserEmails = (target: ScimTarget, selected: (email: string) => boolean) =>
       Effect.gen(function* () {
-        yield* Effect.forEach(values, (email) => requireOnDomains(email, target.domains), {
-          concurrency: 1,
-          discard: true,
-        });
         const all = yield* identifiers.listByUser(target.user.id);
         const userName = toUserResource(target.user, all).userName;
         yield* Effect.forEach(
@@ -1237,12 +1285,22 @@ export const make = (
               // would leave the resource without the handle it is keyed by.
               identifier.value !== userName &&
               isOnDomains(identifier.value, target.domains) &&
-              (Arr.isReadonlyArrayEmpty(values) || values.includes(identifier.value)),
+              selected(identifier.value),
           ),
           (identifier) => identifiers.delete(identifier.id),
           { concurrency: 1, discard: true },
         );
       });
+
+    /** Unclaim the listed addresses, each of which must be on the verified domains. */
+    const removeUserEmails = (target: ScimTarget, values: ReadonlyArray<string>) =>
+      Effect.andThen(
+        Effect.forEach(values, (email) => requireOnDomains(email, target.domains), {
+          concurrency: 1,
+          discard: true,
+        }),
+        unclaimUserEmails(target, (email) => values.includes(email)),
+      );
 
     /** Claim one email address for the user; another user's address is a `409`. */
     const addUserEmail = (target: ScimTarget, email: string) =>
@@ -1259,19 +1317,62 @@ export const make = (
         return yield* Effect.asVoid(claimEmail(target.user.id, email));
       });
 
-    /** Apply an `emails` PATCH entry: unclaim on `remove`, else claim each address. */
-    const patchUserEmails = (target: ScimTarget, op: PatchOp, { value }: PatchEntry) => {
-      const values = emailValues(value);
-      const applied =
-        op === "remove"
-          ? removeUserEmails(target, values)
-          : Effect.forEach(
-              Arr.filter(values, (email) => email !== ""),
-              (email) => addUserEmail(target, email),
-              { concurrency: 1, discard: true },
-            );
-      return Effect.as(Effect.andThen(requireManaged(target), applied), target);
-    };
+    /** Claim each address, in order. */
+    const addUserEmails = (target: ScimTarget, values: ReadonlyArray<string>) =>
+      Effect.forEach(values, (email) => addUserEmail(target, email), {
+        concurrency: 1,
+        discard: true,
+      });
+
+    /**
+     * Apply an `emails` PATCH entry (RFC 7644 §3.5.2). `remove` with no value
+     * unclaims every address the path selects, and with a value only those
+     * listed; `replace` claims the new addresses and then unclaims the
+     * selected ones it does not keep, as `PUT` does; `add` claims. New
+     * addresses are claimed before old ones are released.
+     */
+    const patchUserEmails = (target: ScimTarget, op: PatchOp, { path, value }: PatchEntry) =>
+      Effect.gen(function* () {
+        const selection = yield* parseEmailPath(path);
+        const values = yield* readEntries(value, "emails", normalizeEmail);
+        yield* requireManaged(target);
+        if (op === "remove") {
+          yield* Option.match(selection, {
+            onSome: (selected) => removeUserEmails(target, [selected]),
+            onNone: () =>
+              Option.match(values, {
+                onNone: () => unclaimUserEmails(target, () => true),
+                onSome: (emails) => removeUserEmails(target, emails),
+              }),
+          });
+          return target;
+        }
+        if (Option.isNone(values)) {
+          return yield* badRequest(`\`${op}\` on "${path}" needs a value`, "invalidValue");
+        }
+        const emails = values.value;
+        if (op === "add") {
+          if (Option.isSome(selection)) {
+            return yield* badRequest(`\`add\` is not supported on "${path}"`, "invalidPath");
+          }
+          yield* addUserEmails(target, emails);
+          return target;
+        }
+        if (Option.isSome(selection)) {
+          yield* requireOnDomains(selection.value, target.domains);
+        }
+        yield* addUserEmails(target, emails);
+        yield* unclaimUserEmails(
+          target,
+          (email) =>
+            !emails.includes(email) &&
+            Option.match(selection, {
+              onNone: () => true,
+              onSome: (selected) => email === selected,
+            }),
+        );
+        return target;
+      });
 
     /** Apply an `active` PATCH entry. */
     const patchActive = (target: ScimTarget, { value }: PatchEntry) => {
@@ -1361,13 +1462,13 @@ export const make = (
         return renamed;
       });
 
-    /** Remove the listed members, or every member when `ids` is empty. */
-    const removeTeamMembers = (team: Team, ids: ReadonlyArray<string>) =>
+    /** Remove the listed members, or every member when no value was sent. */
+    const removeTeamMembers = (team: Team, ids: Option.Option<ReadonlyArray<string>>) =>
       Effect.gen(function* () {
-        // `remove` with no value clears the membership entirely.
-        const targets = Arr.isReadonlyArrayEmpty(ids)
-          ? Arr.map(yield* orgs.listTeamMembers(team.id), (member) => member.userId)
-          : ids;
+        // Only `remove` with no value at all clears the membership.
+        const targets = Option.isSome(ids)
+          ? ids.value
+          : Arr.map(yield* orgs.listTeamMembers(team.id), (member) => member.userId);
         yield* Effect.forEach(targets, (userId) => orgs.removeTeamMember(team.id, userId), {
           concurrency: 1,
           discard: true,
@@ -1380,19 +1481,34 @@ export const make = (
       team: Team,
       op: PatchOp,
       operation: ScimPatchOperation,
-    ) => {
-      const ids = memberValues(operation.value);
-      const applied =
-        op === "remove"
-          ? removeTeamMembers(team, ids)
-          : op === "replace"
-            ? replaceTeamMembers(connection, team.id, ids)
-            : Effect.forEach(ids, (userId) => addTeamMemberScoped(connection, team.id, userId), {
+    ) =>
+      Effect.gen(function* () {
+        // `replace` with an empty list is the one way to send "no members".
+        const ids =
+          op === "replace" &&
+          Array.isArray(operation.value) &&
+          Arr.isReadonlyArrayEmpty(operation.value)
+            ? Option.some<ReadonlyArray<string>>([])
+            : yield* readEntries(operation.value, "members");
+        if (op === "remove") {
+          yield* removeTeamMembers(team, ids);
+          return team;
+        }
+        if (Option.isNone(ids)) {
+          return yield* badRequest(`\`${op}\` on "members" needs a value`, "invalidValue");
+        }
+        yield* op === "replace"
+          ? replaceTeamMembers(connection, team.id, ids.value)
+          : Effect.forEach(
+              ids.value,
+              (userId) => addTeamMemberScoped(connection, team.id, userId),
+              {
                 concurrency: 1,
                 discard: true,
-              });
-      return Effect.as(applied, team);
-    };
+              },
+            );
+        return team;
+      });
 
     /** Apply a path-less PATCH operation (an attribute map) to a team. */
     const patchTeamAttributes = (groupId: string, team: Team, { value }: ScimPatchOperation) => {
@@ -1584,7 +1700,7 @@ export const make = (
         connection: ScimConnection,
         userId: string,
       ) {
-        return yield* readUserResource(yield* requireUser(connection, userId));
+        return (yield* requireResolvedUser(connection, userId)).resource;
       }),
 
       listUsers: Effect.fn("ScimService.listUsers")(function* (
@@ -1611,11 +1727,21 @@ export const make = (
             yield* orgs.listMembersByOrganization(organizationId),
             byCreatedAt,
           );
+          // `externalId` is the user's own attribute: test it on the row and
+          // build the resource only for a match.
           const matched = yield* Effect.forEach(
             members,
             (member) =>
-              Effect.map(memberResource(connection, member, domains), (resource) =>
-                Option.filter(resource, ({ externalId }) => externalId === parsed.value),
+              Effect.flatMap(users.get(member.userId), (user) =>
+                Option.isSome(user) &&
+                user.value.attributes[SCIM_EXTERNAL_ID_ATTRIBUTE] === parsed.value
+                  ? Effect.asSome(
+                      Effect.map(
+                        resolvedTargetOf(connection, member, user.value, domains),
+                        ({ resource }) => resource,
+                      ),
+                    )
+                  : Effect.succeedNone,
               ),
             { concurrency: 1 },
           );
@@ -1795,12 +1921,17 @@ export const make = (
         const teams = yield* orgs.listTeams(connection.organizationId);
         const ordered = Arr.sort(teams, byCreatedAt);
 
-        const resources = yield* Effect.forEach(
-          Arr.filter(ordered, (team) => parsed === null || team.name === parsed.value),
-          (team) => toGroupResource(team),
-          { concurrency: 1 },
+        // `displayName` is `caseExact: false` in this server's schema.
+        const wanted = parsed?.value.toLowerCase();
+        const page = paginate(
+          Arr.filter(ordered, (team) => wanted === undefined || team.name.toLowerCase() === wanted),
+          query,
         );
-        return paginate(resources, query);
+        // Members are read for the page only.
+        const resources = yield* Effect.forEach(page.resources, (team) => toGroupResource(team), {
+          concurrency: 1,
+        });
+        return { ...page, resources };
       }),
 
       replaceGroup: Effect.fn("ScimService.replaceGroup")(function* (

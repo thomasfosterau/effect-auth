@@ -26,7 +26,7 @@ import { requireBoundCookie } from "./DeviceBoundSession.ts";
 import * as Errors from "./Errors.ts";
 import { Hooks, type HookError, notifyAfter } from "./Hooks.ts";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
-import { storedDigest, tokenDigests, tokenHasher } from "./TokenHash.ts";
+import { findByDigest, storedDigest, tokenDigests, tokenHasher } from "./TokenHash.ts";
 import { randomBase64UrlToken } from "./RandomToken.ts";
 import * as Obs from "./Observability.ts";
 import { SessionStore, SessionUserReader } from "./SessionStore.ts";
@@ -342,9 +342,20 @@ export const make = (
           // to the store or to a hook. The hook observes or denies:
           // what it returns is not read back, so it cannot redirect the lookup.
           const digests = yield* candidateDigests(rawSessionId);
-          const tokenHash = yield* storedDigest(digests, sessionStore.get);
+          // With one digest the read follows the hook. With several (the
+          // `cnsa2` rotation) the read that finds the digest is the read:
+          // the hook still sees only the digest and can still deny.
+          const located = Arr.isReadonlyArrayNonEmpty(Arr.drop(digests, 1))
+            ? Option.some(yield* findByDigest(digests, readSession))
+            : Option.none();
+          const tokenHash = Option.match(Option.flatten(located), {
+            onNone: () => Arr.headNonEmpty(digests),
+            onSome: ({ digest }) => digest,
+          });
           yield* hooks.beforeValidateSession({ sessionId: tokenHash });
-          const foundSession = yield* readSession(tokenHash);
+          const foundSession = Option.isSome(located)
+            ? Option.map(located.value, ({ value }) => value)
+            : yield* readSession(tokenHash);
           if (Option.isNone(foundSession)) {
             return yield* new Errors.SessionNotFoundError({
               message: "Session not found",
