@@ -20,7 +20,10 @@ import { it } from "@effect/vitest";
 import { databaseLayer } from "./Database.ts";
 import { binaryVarchar } from "./MySqlSchema.ts";
 import { defineUsers, layer } from "./SingleTableIdentifierStore.ts";
-import { makeAppWriter, type UserRowInsert } from "./testing/SingleTableSignUpContract.ts";
+import {
+  makeAppWriter,
+  type UserRowInsert,
+} from "@thomasfosterau/effect-auth-adapter-testing/SingleTableSignUpContract";
 
 /** The application's users table with `email` NOT NULL. */
 const strictUsers = mysqlTable("app_users_strict", {

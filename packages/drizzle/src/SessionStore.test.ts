@@ -17,7 +17,7 @@ import { afterAll, assert, beforeAll, beforeEach, describe, expect } from "vite-
 import { it } from "@effect/vitest";
 import * as Auth from "@thomasfosterau/effect-auth";
 import * as Testing from "@thomasfosterau/effect-auth/testing";
-import { conformance } from "./testing/Conformance.ts";
+import { conformance } from "@thomasfosterau/effect-auth-adapter-testing/Conformance";
 import { databaseLayer } from "./Database.ts";
 import { tables } from "./PgSchema.ts";
 import { layer as sessionStoreLayer } from "./SessionStore.ts";

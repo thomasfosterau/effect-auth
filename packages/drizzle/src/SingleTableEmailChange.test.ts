@@ -35,7 +35,11 @@ import {
   layer as singleTableLayer,
   type SingleTableUsers,
 } from "./SingleTableIdentifierStore.ts";
-import { USER, USER_CREATED_AT, USER_CREATED_DATE } from "./testing/IdentifierStoreContract.ts";
+import {
+  USER,
+  USER_CREATED_AT,
+  USER_CREATED_DATE,
+} from "@thomasfosterau/effect-auth-adapter-testing/IdentifierStoreContract";
 import { migratedPglite, truncate } from "./testing/PgliteTemplate.ts";
 
 /** The key the service stores an account token under. */

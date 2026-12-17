@@ -167,6 +167,7 @@
     "@effect/docgen": "catalog:",
     "@effect/sql-pglite": "catalog:",
     "@effect/vitest": "catalog:",
+    "@thomasfosterau/effect-auth-adapter-testing": "workspace:*",
     "@thomasfosterau/effect-orm": "catalog:",
     "@thomasfosterau/effect-orm-pg": "catalog:",
     "@thomasfosterau/effect-orm-sqlite": "catalog:",

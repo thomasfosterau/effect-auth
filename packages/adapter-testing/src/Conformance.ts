@@ -3,7 +3,7 @@
  * (`@thomasfosterau/effect-auth/testing`) as a `describe` block, one test per
  * case. `run` runs a case against the store under test.
  *
- * Never published (`tsconfig.json` excludes `src/testing/`).
+ * Shared by the storage adapters' suites; never published.
  */
 
 import { describe, expect, it } from "vite-plus/test";

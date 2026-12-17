@@ -36,8 +36,8 @@ import {
   type AuthRequests,
 } from "./Requests.ts";
 import { defineTables, migrationStatements, tables, type Tables } from "./SqliteSchema.ts";
-import { identifierStoreContract } from "./testing/IdentifierStoreContract.ts";
-import { conformance } from "./testing/Conformance.ts";
+import { identifierStoreContract } from "@thomasfosterau/effect-auth-adapter-testing/IdentifierStoreContract";
+import { conformance } from "@thomasfosterau/effect-auth-adapter-testing/Conformance";
 import * as Testing from "@thomasfosterau/effect-auth/testing";
 
 // ---------------------------------------------------------------------------

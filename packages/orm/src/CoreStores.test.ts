@@ -25,7 +25,7 @@ import * as OAuthStores from "./OAuthStores.ts";
 import * as OrganizationStores from "./OrganizationStores.ts";
 import * as PendingMultiFactorStore from "./PendingMultiFactorStore.ts";
 import * as WebAuthnStores from "./WebAuthnStores.ts";
-import { conformance } from "./testing/Conformance.ts";
+import { conformance } from "@thomasfosterau/effect-auth-adapter-testing/Conformance";
 import { engines, runtime } from "./testing/Engines.ts";
 
 const at = (millis: number) => DateTime.makeUnsafe(millis);
