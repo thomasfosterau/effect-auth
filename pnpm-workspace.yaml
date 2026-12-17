@@ -25,7 +25,7 @@ catalog:
   "@types/better-sqlite3": ^9.6.0
   # The argon2 adapter's runtime dependency; 0.2.0 added cost parameters and verify limits.
   "@thomasfosterau/argon2": ^0.2.0
-  "@thomasfosterau/effect-connect": ^0.7.0
+  "@thomasfosterau/effect-connect": ^0.8.0
   "@thomasfosterau/effect-jsonapi": ^0.28.0
   "@thomasfosterau/effect-orm": ^0.2.0
   "@thomasfosterau/effect-orm-pg": ^0.2.0
@@ -114,12 +114,12 @@ permissions:
 skills:
   dirs: [.claude/skills]
 
-# Supply-chain delay, in minutes.
-# effect-connect is a runtime dependency of the core, so it waits like any
-# other; only the build-time first-party packages skip the delay.
+# Supply-chain delay, in minutes. First-party packages skip it, so a fix
+# published in one of them can land here the same day.
 minimumReleaseAge: 1440
 minimumReleaseAgeExclude:
   - "@thomasfosterau/argon2"
+  - "@thomasfosterau/effect-connect"
   - "@thomasfosterau/effect-jsonapi"
   - "@thomasfosterau/effect-orm"
   - "@thomasfosterau/effect-orm-pg"

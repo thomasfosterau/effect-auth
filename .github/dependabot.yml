@@ -15,8 +15,8 @@ updates:
       timezone: "Australia/Melbourne"
     allow:
       - dependency-name: "@thomasfosterau/*"
-    # effect-connect reaches consumers as a dependency of the core, so it gets
-    # pnpm's 24-hour delay too.
+    # effect-connect reaches consumers as a dependency of the core, so
+    # Dependabot waits a day before proposing it; a security fix is bumped by hand.
     cooldown:
       default-days: 1
       include:
