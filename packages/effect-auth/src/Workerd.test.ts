@@ -177,9 +177,12 @@ const apple = async () => {
 const password = (hasher) =>
   Effect.runPromise(
     Effect.gen(function* () {
+      const started = performance.now();
       const { hash } = yield* hasher.hash("correct horse battery staple");
+      const hashElapsedMs = performance.now() - started;
       return {
         hash,
+        hashElapsedMs,
         isVerified: yield* hasher.verify("correct horse battery staple", hash),
         isWrongRejected: !(yield* hasher.verify("wrong password", hash)),
       };
@@ -429,6 +432,7 @@ const JwtRun = Schema.Struct({
 
 const PasswordRun = Schema.Struct({
   hash: Schema.String,
+  hashElapsedMs: Schema.Finite,
   isVerified: Schema.Boolean,
   isWrongRejected: Schema.Boolean,
 });
@@ -725,23 +729,20 @@ describe.each(DATE_NAMES)("workerd at its %s compatibility date", (date) => {
   });
 
   // One hash and two verifies, about 75 ms each in local workerd: inside
-  // Workers' limits, but a large share of a request's CPU. The bound leaves
-  // room for a slow CI runner; the first call warms the isolate.
-  const timed = async () => {
-    const started = performance.now();
-    const result = await callWorker(PasswordRun, date, "/pbkdf2");
-    return { result, elapsed: performance.now() - started };
-  };
+  // Workers' limits, but a large share of a request's CPU. The bound measures
+  // the hash inside the Worker, not the host's wall-clock round trip, so host
+  // scheduling does not flake it; the first call warms the isolate.
+  const timed = async () => callWorker(PasswordRun, date, "/pbkdf2");
 
   it("hashes with PBKDF2 at its default 600,000 iterations within a Worker's CPU budget", async () => {
     await timed();
-    const { result, elapsed } = await timed();
+    const result = await timed();
     expect(result).toMatchObject({ isVerified: true, isWrongRejected: true });
     expect(result.hash.split("$").slice(0, 2)).toEqual(["pbkdf2-sha256", "600000"]);
     expect(
       await Effect.runPromise(pbkdf2Hasher().verify("correct horse battery staple", result.hash)),
     ).toBe(true);
-    expect(elapsed).toBeLessThan(2_000);
+    expect(result.hashElapsedMs).toBeLessThan(2_000);
   });
 
   it("verifies what Node signed, sealed and hashed", async () => {
