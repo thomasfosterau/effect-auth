@@ -1,0 +1,219 @@
+import { describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
+import { HttpRouter, HttpServerResponse } from "effect/http";
+import { OidcProviderService } from "../OidcProvider.ts";
+import {
+  exchange,
+  oidcProvider,
+  registerClient,
+  type Service,
+  user,
+} from "../testing/OidcProviderFixture.ts";
+import * as ResourceServer from "./ResourceServer.ts";
+
+const MCP = "https://site.test/mcp";
+const OTHER = "https://other.test/api";
+
+const config: ResourceServer.ResourceServerConfig = {
+  resource: MCP,
+  authorizationServers: ["https://idp.test/api/auth"],
+  scopesSupported: ["site:read", "site:write"],
+  scopeImplications: { "site:write": ["site:read"] },
+};
+
+const route = HttpRouter.add(
+  "POST",
+  "/mcp",
+  Effect.map(ResourceServer.CurrentAccessGrant, (grant) =>
+    HttpServerResponse.jsonUnsafe({ userId: grant.userId, scopes: grant.scopes }),
+  ),
+);
+
+const app = (
+  verifier: Layer.Layer<ResourceServer.AccessTokenVerifier>,
+  options: { readonly scopes?: ReadonlyArray<string> } = {},
+  settings: ResourceServer.ResourceServerConfig = config,
+) =>
+  Layer.mergeAll(
+    route.pipe(Layer.provide(ResourceServer.middleware(settings, options).layer)),
+    ResourceServer.metadataRoutes(settings),
+  ).pipe(Layer.provide(verifier));
+
+const call = (
+  layer: Layer.Layer<never, never, HttpRouter.HttpRouter>,
+  request: Request,
+): Effect.Effect<Response> =>
+  Effect.acquireUseRelease(
+    Effect.sync(() => HttpRouter.toWebHandler(layer, { disableLogger: true })),
+    ({ handler }) => Effect.promise(() => handler(request)),
+    ({ dispose }) => Effect.promise(dispose),
+  );
+
+const post = (headers: Record<string, string> = {}, url = MCP) =>
+  new Request(url, { method: "POST", headers });
+
+const grantWith = (scopes: ReadonlyArray<string>) => ({
+  userId: "user-1",
+  clientId: "client-1",
+  scopes,
+  audience: MCP,
+  expiresAt: DateTime.makeUnsafe("2100-01-01T00:00:00Z"),
+});
+
+/** A verifier that accepts `good` with `scopes` and calls anything else expired. */
+const stubVerifier = (scopes: ReadonlyArray<string>) =>
+  Layer.succeed(ResourceServer.AccessTokenVerifier, {
+    verify: (token) =>
+      token === "good"
+        ? Effect.succeed(grantWith(scopes))
+        : Effect.fail(new ResourceServer.InvalidAccessToken({ message: "The token has expired" })),
+  });
+
+const providerVerifier = (service: Service) =>
+  ResourceServer.AccessTokenVerifier.layerFromProvider.pipe(
+    Layer.provide(Layer.succeed(OidcProviderService, service)),
+  );
+
+const challengeOf = (response: Response) => response.headers.get("www-authenticate") ?? "";
+
+describe("ResourceServer", () => {
+  it.effect("answers a request without a token with a challenge naming the metadata", () =>
+    Effect.gen(function* () {
+      const response = yield* call(app(stubVerifier([])), post());
+      expect(response.status).toBe(401);
+      expect(challengeOf(response)).toBe(
+        'Bearer resource_metadata="https://site.test/.well-known/oauth-protected-resource/mcp"',
+      );
+      expect(response.headers.get("cache-control")).toBe("no-store");
+    }),
+  );
+
+  it.effect("refuses an expired token with invalid_token", () =>
+    Effect.gen(function* () {
+      const response = yield* call(app(stubVerifier([])), post({ authorization: "Bearer stale" }));
+      expect(response.status).toBe(401);
+      expect(challengeOf(response)).toContain('error="invalid_token"');
+      expect(challengeOf(response)).toContain("resource_metadata=");
+    }),
+  );
+
+  it.effect("ignores a token in the query string", () =>
+    Effect.gen(function* () {
+      const response = yield* call(app(stubVerifier([])), post({}, `${MCP}?access_token=good`));
+      expect(response.status).toBe(401);
+      expect(challengeOf(response)).not.toContain("error=");
+    }),
+  );
+
+  it.effect("refuses a missing scope with 403 naming every scope needed", () =>
+    Effect.gen(function* () {
+      const response = yield* call(
+        app(stubVerifier(["site:read"]), { scopes: ["site:read", "site:write"] }),
+        post({ authorization: "Bearer good" }),
+      );
+      expect(response.status).toBe(403);
+      expect(challengeOf(response)).toContain('error="insufficient_scope"');
+      expect(challengeOf(response)).toContain('scope="site:read site:write"');
+    }),
+  );
+
+  it.effect("passes a scope another scope implies, and provides the grant", () =>
+    Effect.gen(function* () {
+      const response = yield* call(
+        app(stubVerifier(["site:write"]), { scopes: ["site:read"] }),
+        post({ authorization: "Bearer good" }),
+      );
+      expect(response.status).toBe(200);
+      expect(yield* Effect.promise(() => response.json())).toEqual({
+        userId: "user-1",
+        scopes: ["site:write"],
+      });
+      expect(response.headers.get("cache-control")).toContain("no-store");
+    }),
+  );
+
+  it.effect("requires DPoP when configured", () =>
+    Effect.gen(function* () {
+      const response = yield* call(
+        app(stubVerifier([]), {}, { ...config, requireDpop: true }),
+        post({ authorization: "Bearer good" }),
+      );
+      expect(response.status).toBe(401);
+      expect(challengeOf(response)).toMatch(/^DPoP /);
+    }),
+  );
+
+  it.effect("answers a verifier fault with 500, not a challenge", () =>
+    Effect.gen(function* () {
+      const faulty = Layer.succeed(ResourceServer.AccessTokenVerifier, {
+        verify: () => Effect.die("down"),
+      });
+      const exit = yield* Effect.exit(call(app(faulty), post({ authorization: "Bearer good" })));
+      expect(Exit.isSuccess(exit) ? exit.value.status : 500).toBe(500);
+    }),
+  );
+
+  it.live("accepts the provider's token for this resource and refuses one for another", () =>
+    Effect.gen(function* () {
+      const service = oidcProvider({ config: { resources: [MCP, OTHER] } });
+      const { client } = yield* Effect.promise(() => registerClient(service));
+      const mine = yield* exchange(service, client.clientId, {}, { resource: MCP });
+      const theirs = yield* exchange(service, client.clientId, {}, { resource: OTHER });
+      const layer = app(providerVerifier(service));
+
+      const ok = yield* call(layer, post({ authorization: `Bearer ${mine.accessToken}` }));
+      expect(ok.status).toBe(200);
+      expect(yield* Effect.promise(() => ok.json())).toMatchObject({ userId: user.id });
+
+      const other = yield* call(layer, post({ authorization: `Bearer ${theirs.accessToken}` }));
+      expect(other.status).toBe(401);
+      expect(challengeOf(other)).toContain('error="invalid_token"');
+    }),
+  );
+
+  it.effect("serves the metadata at the path-inserted and the bare well-known URL", () =>
+    Effect.gen(function* () {
+      const layer = app(stubVerifier([]));
+      yield* Effect.forEach(
+        ["/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-protected-resource"],
+        (path) =>
+          Effect.gen(function* () {
+            const response = yield* call(layer, new Request(`https://site.test${path}`));
+            expect(response.status).toBe(200);
+            expect(yield* Effect.promise(() => response.json())).toEqual({
+              resource: MCP,
+              authorization_servers: ["https://idp.test/api/auth"],
+              bearer_methods_supported: ["header"],
+              scopes_supported: ["site:read", "site:write"],
+            });
+          }),
+        { concurrency: 1 },
+      );
+    }),
+  );
+
+  it.effect("refuses a resource URI that is not canonical", () =>
+    Effect.gen(function* () {
+      const exits = yield* Effect.forEach(
+        [`${MCP}/`, "http://site.test/mcp", `${MCP}#x`, `${MCP}?a=1`],
+        (resource) => Effect.exit(ResourceServer.validateConfig({ ...config, resource })),
+        { concurrency: 1 },
+      );
+      expect(exits.every(Exit.isFailure)).toBe(true);
+      expect(Exit.isSuccess(yield* Effect.exit(ResourceServer.validateConfig(config)))).toBe(true);
+      expect(ResourceServer.metadataPath("https://site.test")).toBe(
+        "/.well-known/oauth-protected-resource",
+      );
+    }),
+  );
+
+  it("follows scope implications transitively", () => {
+    const implications = { admin: ["site:write"], "site:write": ["site:read"] };
+    expect(ResourceServer.hasScopes(["admin"], ["site:read"], implications)).toBe(true);
+    expect(ResourceServer.hasScopes(["site:read"], ["site:write"], implications)).toBe(false);
+  });
+});
