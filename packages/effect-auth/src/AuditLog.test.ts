@@ -5,7 +5,6 @@ import * as Duration from "effect/Duration";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
-import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { Digest } from "effect/crypto";
@@ -25,6 +24,7 @@ import { RootSecret, type RootSecretError } from "./RootSecret.ts";
 import * as Signer from "./Signer.ts";
 import { memoryAuditStore } from "./testing/MemoryStores.ts";
 import { atTestEpoch } from "./testing/TestEpoch.ts";
+import { expectFailTag } from "./testing/FailureAssertions.ts";
 
 const secret = "an audit test root secret, 32 bytes or more";
 const rotated = "the rotated audit test root secret, also long";
@@ -390,7 +390,7 @@ describe("AuditLog", () => {
       const exit = yield* Effect.exit(
         write(1).pipe(Effect.provide(logLayer(state, {}, undefined, failing))),
       );
-      expect(Exit.isFailure(exit)).toBe(true);
+      expectFailTag(exit, "AuthError");
     }),
   );
 });

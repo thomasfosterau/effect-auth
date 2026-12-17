@@ -567,6 +567,11 @@ export default defineConfig({
       "check:changesets": { command: "vpx scripts/release.ts changesets", cache: false },
       // The pins Dependabot can't move: the devcontainer digest and the Pages theme commit.
       "check:pins": { command: "vpx scripts/check-pins.ts", cache: false },
+      // A bare `expect(Exit.isFailure(x)).toBe(true)` passes on a defect or the wrong error.
+      "check:failure-assertions": {
+        command: "vpx scripts/check-failure-assertions.ts",
+        cache: false,
+      },
       fallow: { command: "vp exec fallow --summary", cache: false },
       // Run by the pre-commit hook; fallow scores complexity from the coverage map.
       "fallow:audit": {
@@ -580,6 +585,7 @@ export default defineConfig({
         command: [
           "vp run check:changesets",
           "vp run check:pins",
+          "vp run check:failure-assertions",
           "vp run build",
           "vp check --deny-warnings",
           "vp run docs",

@@ -42,6 +42,7 @@ import { AccountManagementStore } from "../AccountManagementStore.ts";
 import { ApiKeyStore } from "../ApiKey.ts";
 import type { SessionTouch } from "../SessionStore.ts";
 import { TrustedDeviceStore } from "../TrustedDevice.ts";
+import { expectFailTag } from "../testing/FailureAssertions.ts";
 
 const users = MutableHashMap.empty<string, User>();
 const identifierRecords = MutableHashMap.empty<string, Identifier>();
@@ -1227,7 +1228,7 @@ describe("EmailPasswordService — migration and security hardening", () => {
       assert(updatedHash !== undefined, "the user has a password hash");
       expect(updatedHash.startsWith(`$${Password.PEPPERED_ALGORITHM}$`)).toBe(true);
       expect(Exit.isSuccess(yield* signIn("pepper-password"))).toBe(true);
-      expect(Exit.isFailure(yield* signIn("wrong-password"))).toBe(true);
+      expectFailTag(yield* signIn("wrong-password"), "InvalidCredentialsError");
     }),
   );
 

@@ -3,7 +3,6 @@ import { assert, describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
@@ -13,6 +12,7 @@ import * as SessionResolution from "../SessionResolution.ts";
 import * as SessionContext from "../SessionContext.ts";
 import { CurrentUser } from "../SessionContext.ts";
 import { makeServerFixture } from "../client/testing/fixture.ts";
+import { expectFailTag } from "../testing/FailureAssertions.ts";
 
 // ---------------------------------------------------------------------------
 // A stand-in auth service
@@ -501,7 +501,7 @@ describe("RemoteSession never follows a redirect", () => {
       const relayed = yield* client.relay(keyed, "/oauth2/authorize");
       const exit = yield* Effect.exit(client.readApiKey(keyed));
       expect(relayed.status).toBe(302);
-      expect(Exit.isFailure(exit)).toBe(true);
+      expectFailTag(exit, "RemoteSessionError");
       expect(reachedTarget).toEqual([]);
     }),
   );
@@ -614,7 +614,7 @@ describe("RemoteSession.resolveAtEdge", () => {
       const exit = yield* Effect.exit(
         RemoteSession.resolveAtEdge({ client, request: inbound(withSession) }),
       );
-      expect(Exit.isFailure(exit)).toBe(true);
+      expectFailTag(exit, "RemoteSessionError");
     }),
   );
 

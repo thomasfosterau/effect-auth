@@ -16,6 +16,7 @@ import { PasswordHasher } from "./password/Password.ts";
 import { SessionService } from "./SessionService.ts";
 import * as Testing from "./testing/index.ts";
 import { UserService } from "./User.ts";
+import { expectDieTag } from "./testing/FailureAssertions.ts";
 
 const passwordOf = (email: string) => `${email}-correct-horse`;
 
@@ -166,7 +167,7 @@ describe('AuthLifecycleService with verification: "code"', () => {
           ),
         ),
       );
-      expect(Exit.isFailure(exit)).toBe(true);
+      expectDieTag(exit, "AuthLifecycleConfigError");
       assertDefect(exit, "AuthLifecycleConfigError");
     }),
   );

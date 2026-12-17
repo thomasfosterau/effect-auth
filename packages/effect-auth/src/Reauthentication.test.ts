@@ -7,6 +7,7 @@ import * as Schema from "effect/Schema";
 import * as Reauthentication from "./Reauthentication.ts";
 import { CurrentSession } from "./SessionContext.ts";
 import type { Session } from "./Types.ts";
+import { expectFailTag } from "./testing/FailureAssertions.ts";
 
 const NOW = 1_000_000_000;
 const MAX_AGE = 5 * 60 * 1000;
@@ -82,7 +83,7 @@ describe("guardRecentSession", () => {
 
   it("refuses a stale interactive session and leaves a machine session to the HTTP tier", () => {
     const exit = run(Option.some(sessionAt(0)));
-    expect(Exit.isFailure(exit)).toBe(true);
+    expectFailTag(exit, "ReauthenticationRequiredError");
     expect(tagOf(exit)).toEqual(Option.some("ReauthenticationRequiredError"));
     expect(Exit.isSuccess(run(Option.some(sessionAt(0, { credentialClass: "machine" }))))).toBe(
       true,

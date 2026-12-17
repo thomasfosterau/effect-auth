@@ -18,7 +18,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Formatter from "effect/Formatter";
 import * as Arr from "effect/Array";
@@ -35,6 +34,7 @@ import * as ReadScope from "./ReadScope.ts";
 import * as ReferenceAccess from "./ReferenceAccess.ts";
 import * as SessionContext from "./SessionContext.ts";
 import { definedKeys } from "./DefinedKeys.ts";
+import { expectFailTag } from "./testing/FailureAssertions.ts";
 
 interface AppUser {
   readonly id: string;
@@ -819,7 +819,7 @@ describe("the four role axes fail closed on a role outside the ladder", () => {
             .requireOwnerOrRole(OWNER, axis)
             .pipe(Effect.provide(SessionContext.viewerLayer(CurrentViewer, viewer))),
         );
-        expect(Exit.isFailure(gate)).toBe(true);
+        expectFailTag(gate, "Forbidden");
       });
     });
   });

@@ -3,7 +3,6 @@ import { it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { HttpServerRequest } from "effect/http";
@@ -11,6 +10,7 @@ import type * as Types from "./Types.ts";
 import * as SessionResolution from "./SessionResolution.ts";
 import * as SessionCookies from "./SessionCookies.ts";
 import { resolveCookieConfig, sessionIdFromRequest } from "./http/HttpServer.ts";
+import { expectFailTag } from "./testing/FailureAssertions.ts";
 
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
@@ -299,7 +299,7 @@ describe("SessionResolution.resolve (fail closed)", () => {
           resolve: Effect.fail(new Unreachable()),
         }),
       );
-      expect(Exit.isFailure(exit)).toBe(true);
+      expectFailTag(exit, "Unreachable");
     }),
   );
 

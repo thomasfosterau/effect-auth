@@ -1,7 +1,6 @@
 import { assert, describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as P from "effect/Predicate";
 import * as Auth from "@thomasfosterau/effect-auth";
 import { makeAuth, rowOf, signUp } from "./testing/Fixtures.ts";
@@ -50,13 +49,13 @@ describe("betterAuthHasher", () => {
     "fails on a hash that is not BetterAuth's, and refuses empty or oversized passwords",
     () =>
       Effect.gen(function* () {
-        const malformed = yield* Effect.exit(hasher.verify("pw", "$argon2id$v=19$m=1"));
-        expect(Exit.isFailure(malformed)).toBe(true);
+        const malformed = yield* Effect.flip(hasher.verify("pw", "$argon2id$v=19$m=1"));
+        expect(malformed._tag).toBe("HashingError");
         const { hash } = yield* hasher.hash("pw-long-enough");
         expect(yield* hasher.verify("", hash)).toBe(false);
         expect(yield* hasher.verify("x".repeat(1025), hash)).toBe(false);
-        expect(Exit.isFailure(yield* Effect.exit(hasher.hash("")))).toBe(true);
-        expect(Exit.isFailure(yield* Effect.exit(hasher.hash("x".repeat(1025))))).toBe(true);
+        expect((yield* Effect.flip(hasher.hash("")))._tag).toBe("HashingError");
+        expect((yield* Effect.flip(hasher.hash("x".repeat(1025))))._tag).toBe("HashingError");
       }),
   );
 });

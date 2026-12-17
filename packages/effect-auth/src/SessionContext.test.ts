@@ -21,6 +21,7 @@ import {
   CurrentCredential,
   CurrentPrincipal,
 } from "./Authorizer.ts";
+import { expectFailTag } from "./testing/FailureAssertions.ts";
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -222,7 +223,7 @@ describe("SessionContext.anonymousLayer", () => {
       const exit = yield* Effect.exit(
         requireCurrentUser.pipe(Effect.provide(SessionContext.anonymousLayer)),
       );
-      expect(Exit.isFailure(exit)).toBe(true);
+      expectFailTag(exit, "NotAuthenticatedError");
       const error = yield* requireCurrentUser.pipe(
         Effect.provide(SessionContext.anonymousLayer),
         Effect.flip,

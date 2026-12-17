@@ -20,6 +20,7 @@ import {
 } from "./RootSecret.ts";
 import { testRootSecret } from "./testing/RootSecret.ts";
 import { testCryptoLayer, testKey } from "./testing/TestCrypto.ts";
+import { expectFailTag } from "./testing/FailureAssertions.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E, PlatformCrypto.Services | RootSecret>) =>
   effect.pipe(Effect.provide(testCryptoLayer));
@@ -100,7 +101,7 @@ describe("the cnsa2 key suite", () => {
           return yield* strict.open(`v2.${sealed.slice(3)}`, "user-1");
         }).pipe(Effect.provide(testCryptoLayer)),
       );
-      expect(Exit.isFailure(exit)).toBe(true);
+      expectFailTag(exit, "AuthError");
     }),
   );
 

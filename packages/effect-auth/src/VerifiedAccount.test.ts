@@ -9,6 +9,7 @@ import {
   memoryIdentifierStore,
 } from "./Identifier.ts";
 import { verifiedAccountGate } from "./VerifiedAccount.ts";
+import { expectErrTag } from "./testing/FailureAssertions.ts";
 
 /** The gate's answer for an account holding `held`. */
 const gateFor = (held: ReadonlyArray<{ type: IdentifierType; verified: boolean }>) => {
@@ -46,7 +47,7 @@ describe("verifiedAccountGate: a credential is enrolled only on an account holdi
   });
 
   it("refuses an account with no identifier at all", () => {
-    expect(Result.isFailure(gateFor([]))).toBe(true);
+    expectErrTag(gateFor([]), "UnverifiedAccountError");
   });
 
   it.each([

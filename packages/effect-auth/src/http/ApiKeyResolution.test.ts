@@ -24,6 +24,7 @@ import { makeServerFixture, type ServerFixtureOptions } from "../client/testing/
 import * as RemoteSession from "./RemoteSession.ts";
 import { API_KEY_AUTHORITY_ATTRIBUTES } from "./HttpServer.ts";
 import { asSameOriginBrowser } from "../testing/SameOriginBrowser.ts";
+import { expectFailTag } from "../testing/FailureAssertions.ts";
 
 const JSON_API = "application/vnd.api+json";
 const BASE = "http://auth.internal";
@@ -594,7 +595,7 @@ describe("RemoteSession's API-key path", () => {
           request: inbound({ "x-api-key": "ak_any", ...cookie(token) }),
         }),
       );
-      expect(Exit.isFailure(exit)).toBe(true);
+      expectFailTag(exit, "RemoteSessionError");
     }),
   );
 });

@@ -2,7 +2,6 @@ import { describe, expect, it } from "vite-plus/test";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Option from "effect/Option";
 import * as CryptoProfile from "./CryptoProfile.ts";
@@ -18,6 +17,7 @@ import { sha256Hex } from "./testing/Sha256.ts";
 import { allTokenDigests } from "./TokenHash.ts";
 import type * as Types from "./Types.ts";
 import { UserStore } from "./UserStore.ts";
+import { expectFailTag } from "./testing/FailureAssertions.ts";
 
 const SHA384_ID = /^sha384:[0-9a-f]{96}$/;
 
@@ -93,13 +93,19 @@ describe("the cnsa2 digest suite", () => {
         expect((yield* after.validateSession(old.token)).session.id).toBe(old.session.id);
         expect((yield* after.validateSession(fresh.token)).session.id).toBe(fresh.session.id);
         // The default profile reads only the digests it writes.
-        expect(Exit.isFailure(yield* Effect.exit(before.validateSession(fresh.token)))).toBe(true);
+        expectFailTag(
+          yield* Effect.exit(before.validateSession(fresh.token)),
+          "SessionNotFoundError",
+        );
 
         // Signing out finds the session under the digest it was stored under.
         yield* after.invalidateSession(old.token);
-        expect(Exit.isFailure(yield* Effect.exit(after.validateSession(old.token)))).toBe(true);
+        expectFailTag(yield* Effect.exit(after.validateSession(old.token)), "SessionNotFoundError");
         yield* after.invalidateSession(fresh.token);
-        expect(Exit.isFailure(yield* Effect.exit(after.validateSession(fresh.token)))).toBe(true);
+        expectFailTag(
+          yield* Effect.exit(after.validateSession(fresh.token)),
+          "SessionNotFoundError",
+        );
       }),
     ));
 
@@ -152,7 +158,7 @@ describe("the cnsa2 digest suite", () => {
         );
         // The SHA-256 digest alone names no session issued under cnsa2.
         const sha256Only = sessions.validateSession(token).pipe(presenting([sha256Hex(token)]));
-        expect(Exit.isFailure(yield* Effect.exit(sha256Only))).toBe(true);
+        expectFailTag(yield* Effect.exit(sha256Only), "SessionNotFoundError");
       }),
     ));
 
@@ -164,10 +170,10 @@ describe("the cnsa2 digest suite", () => {
 
         const old = yield* before.generate("subject-1");
         expect((yield* after.verify(old)).subject).toBe("subject-1");
-        expect(Exit.isFailure(yield* Effect.exit(after.verify(old)))).toBe(true);
+        expectFailTag(yield* Effect.exit(after.verify(old)), "OneTimeTokenError");
 
         const fresh = yield* after.generate("subject-2");
-        expect(Exit.isFailure(yield* Effect.exit(before.verify(fresh)))).toBe(true);
+        expectFailTag(yield* Effect.exit(before.verify(fresh)), "OneTimeTokenError");
         expect((yield* after.verify(fresh)).subject).toBe("subject-2");
       }),
     ));

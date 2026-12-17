@@ -52,6 +52,7 @@ import {
 import * as Metric from "effect/Metric";
 import * as Obs from "../Observability.ts";
 import { definedKeys } from "../DefinedKeys.ts";
+import { expectErrTag } from "../testing/FailureAssertions.ts";
 
 // Mock implementations for testing
 const mockChallengeStore = {
@@ -1809,7 +1810,7 @@ describe("WebAuthn spends each challenge and counter once", () => {
           ] as const;
         }),
       );
-      expect(Result.isFailure(failed)).toBe(true);
+      expectErrTag(failed, "WebAuthnVerificationError");
       expect(Result.isFailure(retried) && retried.failure._tag).toBe("ChallengeNotFoundError");
     }),
   );

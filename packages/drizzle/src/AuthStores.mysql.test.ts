@@ -7,6 +7,7 @@
  */
 
 import { drizzle } from "drizzle-orm/mysql-proxy";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -14,7 +15,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
-import { describe, expect } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
 import * as Auth from "@thomasfosterau/effect-auth";
 import * as AccountActivityStore from "./AccountActivityStore.ts";
@@ -403,7 +404,11 @@ describe("MySQL / AuditStore", () => {
         "select `sequence` from `effect_auth_audit_records` where `effect_auth_audit_records`.`sequence` = ? limit ?",
       );
 
-      expect(Exit.isFailure(yield* Effect.promise(() => append(duplicate([]).db)))).toBe(true);
+      const refused = yield* Effect.promise(() => append(duplicate([]).db));
+      assert(Exit.isFailure(refused));
+      expect(Cause.findErrorOption(refused.cause)).toMatchObject(
+        Option.some({ _tag: "AuthError" }),
+      );
     }),
   );
 

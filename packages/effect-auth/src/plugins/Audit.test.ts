@@ -22,6 +22,7 @@ import {
   auditAuthorizationDecision,
   auditAuthorizationDecisionTo,
 } from "./Audit.ts";
+import { expectFailTag, expectDieTag } from "../testing/FailureAssertions.ts";
 
 /** Run `effect` under the Audit plugin, collecting every log record's message. */
 const captureLogs = <A, E>(effect: Effect.Effect<A, E, Hooks | Authorizer>) => {
@@ -303,7 +304,7 @@ describe("AuditLogPlugin", () => {
 
   it.effect("fails the operation when the append fails, under strict", () =>
     Effect.gen(function* () {
-      expect(Exit.isFailure(yield* writeAudited(failingAuditStore, true))).toBe(true);
+      expectFailTag(yield* writeAudited(failingAuditStore, true), "AuthError");
     }),
   );
 
@@ -313,7 +314,7 @@ describe("AuditLogPlugin", () => {
       expect(yield* decideAudited(memoryAuditStore(records), false)).toEqual(Exit.succeed(false));
       expect(records).toMatchObject([{ event: "authz_fail", level: "error" }]);
       expect(yield* decideAudited(failingAuditStore, false)).toEqual(Exit.succeed(false));
-      expect(Exit.isFailure(yield* decideAudited(failingAuditStore, true))).toBe(true);
+      expectDieTag(yield* decideAudited(failingAuditStore, true), "AuthError");
     }),
   );
 });

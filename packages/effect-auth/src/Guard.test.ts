@@ -31,6 +31,7 @@ import * as Policy from "./Policy.ts";
 import * as System from "./System.ts";
 import * as SessionContext from "./SessionContext.ts";
 import type * as Types from "./Types.ts";
+import { expectFailTag } from "./testing/FailureAssertions.ts";
 
 const encodeJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 
@@ -307,7 +308,7 @@ describe("the capability hooks", () => {
     // `pages` gates on moderate; inheriting the corpus-write
     // default advertised canEdit to a contributor the operation refused.
     expect(guards.roleCapabilities(Axes.moderate)(Option.some(contributor)).canEdit).toBe(false);
-    expect(Exit.isFailure(runGate(requireModerator, contributor))).toBe(true);
+    expectFailTag(runGate(requireModerator, contributor), "Forbidden");
   });
 
   it("ownedCapabilities is requireOwnerOrRole restated as meta", () => {

@@ -23,6 +23,7 @@ import * as OwnedAccess from "./OwnedAccess.ts";
 import * as Policy from "./Policy.ts";
 import * as ReadScope from "./ReadScope.ts";
 import * as SessionContext from "./SessionContext.ts";
+import { expectFailTag } from "./testing/FailureAssertions.ts";
 
 const nobody = Entity.ref("User", "");
 const alice = Entity.ref("User", "alice");
@@ -187,7 +188,7 @@ describe("Entity: an empty id names no entity", () => {
 
   it("is refused when decoded", () => {
     const decode = Schema.decodeExit(Entity.EntityRef);
-    expect(Exit.isFailure(decode({ type: "User", id: "" }))).toBe(true);
+    expectFailTag(decode({ type: "User", id: "" }), "SchemaError");
     expect(Exit.isSuccess(decode({ type: "User", id: "alice" }))).toBe(true);
     expect(
       Exit.isFailure(
@@ -221,7 +222,7 @@ describe("Guard reads an empty-id viewer as anonymous", () => {
   it("has no viewer, so no gate passes", () => {
     expect(run(guards.viewer)).toEqual(Option.none());
     const exit = Effect.runSyncExit(guards.requireUser.pipe(Effect.provide(asHollow)));
-    expect(Exit.isFailure(exit)).toBe(true);
+    expectFailTag(exit, "Unauthorized");
   });
 
   it("owns no empty-owner row and gets only the public scope", () => {

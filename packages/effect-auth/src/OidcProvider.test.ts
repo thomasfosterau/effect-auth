@@ -84,6 +84,7 @@ import { Base64Url } from "effect/encoding";
 import { Digest } from "effect/crypto";
 import { asSameOriginBrowser } from "./testing/SameOriginBrowser.ts";
 import { atTestEpoch } from "./testing/TestEpoch.ts";
+import { expectErrTag } from "./testing/FailureAssertions.ts";
 
 const ISSUER = "http://idp.test/api/auth";
 
@@ -620,7 +621,7 @@ describe("OidcProviderService", () => {
         expect(claims["sub"]).toBe("u1");
         expect(claims["aud"]).toBe("first-party");
         expect(claims["roles"]).toBeUndefined();
-        expect(Result.isFailure(verified)).toBe(true);
+        expectErrTag(verified, "JwtError");
       }),
   );
 
@@ -995,7 +996,7 @@ describe("OidcProviderService token state", () => {
       const info = await Effect.runPromise(
         Effect.result(service.userinfo(tokens.success.accessToken)),
       );
-      expect(Result.isFailure(info)).toBe(true);
+      expectErrTag(info, "OidcProviderError");
       const refreshed = await Effect.runPromise(
         refresh(service, credentials, tokens.success.refreshToken ?? "", scope),
       );
@@ -1073,7 +1074,7 @@ describe("OidcProviderService token state", () => {
 
       yield* service.updateClient(credentials.clientId, { disabled: true });
       const disabled = yield* Effect.result(service.userinfo(tokens.success.accessToken));
-      expect(Result.isFailure(disabled)).toBe(true);
+      expectErrTag(disabled, "OidcProviderError");
 
       yield* service.updateClient(credentials.clientId, { disabled: false });
       yield* service.userinfo(tokens.success.accessToken);
@@ -1186,8 +1187,8 @@ describe("OidcProviderService token state", () => {
         return { replay, info, refreshed };
       });
       expect(outcome.replay).toMatchObject({ error: "invalid_grant" });
-      expect(Result.isFailure(outcome.info)).toBe(true);
-      expect(Result.isFailure(outcome.refreshed)).toBe(true);
+      expectErrTag(outcome.info, "OidcProviderError");
+      expectErrTag(outcome.refreshed, "OidcTokenError");
     }),
   );
 

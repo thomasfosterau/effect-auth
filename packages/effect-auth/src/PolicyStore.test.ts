@@ -1,9 +1,7 @@
 import { describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
-import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Option from "effect/Option";
 import * as Arr from "effect/Array";
@@ -13,6 +11,7 @@ import * as Entity from "./Entity.ts";
 import * as AuthorizationModel from "./AuthorizationModel.ts";
 import * as Policy from "./Policy.ts";
 import * as PolicyStore from "./PolicyStore.ts";
+import { expectFailTag } from "./testing/FailureAssertions.ts";
 
 const Json = Schema.fromJsonString(Schema.Unknown);
 
@@ -423,8 +422,7 @@ describe("condition bounds", () => {
           }),
         ),
       );
-      expect(Exit.isFailure(policy) && Cause.hasFails(policy.cause)).toBe(true);
-      expect(Exit.isFailure(policy) && Cause.hasDies(policy.cause)).toBe(false);
+      expectFailTag(policy, "SchemaError");
 
       const template = yield* run(
         Effect.exit(
@@ -434,8 +432,7 @@ describe("condition bounds", () => {
           }),
         ),
       );
-      expect(Exit.isFailure(template) && Cause.hasFails(template.cause)).toBe(true);
-      expect(Exit.isFailure(template) && Cause.hasDies(template.cause)).toBe(false);
+      expectFailTag(template, "SchemaError");
     }),
   );
 

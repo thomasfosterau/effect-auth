@@ -27,6 +27,7 @@ import * as SessionContext from "../SessionContext.ts";
 import * as Entity from "../Entity.ts";
 import * as Policy from "../Policy.ts";
 import { Authorizer, CurrentAuthentication, CurrentPrincipal } from "../Authorizer.ts";
+import { expectFailTag } from "../testing/FailureAssertions.ts";
 
 // ---------------------------------------------------------------------------
 // Shared fixtures
@@ -189,7 +190,7 @@ describe("HttpMiddleware.layer – sessionCookie handler", () => {
   it.effect("no session cookie → Unauthorized failure", () =>
     Effect.gen(function* () {
       const exit = yield* Effect.exit(runCookiePath(makeWebRequest(), Effect.succeed(ok)));
-      expect(Exit.isFailure(exit)).toBe(true);
+      expectFailTag(exit, "Unauthorized");
     }),
   );
 
@@ -198,7 +199,7 @@ describe("HttpMiddleware.layer – sessionCookie handler", () => {
       const exit = yield* Effect.exit(
         runCookiePath(makeWebRequest({ cookie: "bad-token-xyz" }), Effect.succeed(ok)),
       );
-      expect(Exit.isFailure(exit)).toBe(true);
+      expectFailTag(exit, "Unauthorized");
     }),
   );
 
@@ -382,14 +383,14 @@ describe("HttpMiddleware.layer – bearer handler", () => {
   it.effect("invalid Bearer token → Unauthorized failure", () =>
     Effect.gen(function* () {
       const exit = yield* Effect.exit(runBearerPath("bad-token-xyz", Effect.succeed(ok)));
-      expect(Exit.isFailure(exit)).toBe(true);
+      expectFailTag(exit, "Unauthorized");
     }),
   );
 
   it.effect("empty Bearer token → Unauthorized failure", () =>
     Effect.gen(function* () {
       const exit = yield* Effect.exit(runBearerPath("", Effect.succeed(ok)));
-      expect(Exit.isFailure(exit)).toBe(true);
+      expectFailTag(exit, "Unauthorized");
     }),
   );
 

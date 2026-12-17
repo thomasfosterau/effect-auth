@@ -26,6 +26,7 @@ import { memorySessionStore } from "./testing/MemoryStores.ts";
 import { UserStore } from "./UserStore.ts";
 import type { Session, User, SessionConfig } from "./Types.ts";
 import { sessionCredentialClass } from "./Types.ts";
+import { expectErrTag } from "./testing/FailureAssertions.ts";
 
 // Mock implementations for testing
 const mockSessionStore = {
@@ -306,7 +307,7 @@ describe("SessionService", () => {
         expect(result.validated.session.id).toBe(sha256Hex(result.token));
         expect(result.validated.session.id).toBe(result.session.id);
         expect(result.validated.user.id).toBe("user1");
-        expect(Result.isFailure(result.byStoredId)).toBe(true);
+        expectErrTag(result.byStoredId, "SessionNotFoundError");
       }),
   );
 
@@ -329,7 +330,7 @@ describe("SessionService", () => {
       ).pipe(Effect.provide(Layer.merge(Hooks.Default, PlatformCrypto.layer)));
 
       expect(Result.isSuccess(result.kept)).toBe(true);
-      expect(Result.isFailure(result.other)).toBe(true);
+      expectErrTag(result.other, "SessionNotFoundError");
     }),
   );
 

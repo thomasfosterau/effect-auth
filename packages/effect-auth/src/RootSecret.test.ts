@@ -25,6 +25,7 @@ import {
 } from "./RootSecret.ts";
 import { testRootSecret } from "./testing/RootSecret.ts";
 import { testCryptoLayer, testKey, testPepper } from "./testing/TestCrypto.ts";
+import { expectFailTag } from "./testing/FailureAssertions.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E, PlatformCrypto.Services | RootSecret>) =>
   effect.pipe(Effect.provide(testCryptoLayer));
@@ -101,7 +102,7 @@ describe("RootSecret", () => {
       const exit = yield* withEnv({ AUTH_SECRET: testRootSecret });
       assert(Exit.isSuccess(exit));
       expect(exit.value).toEqual(testKey("otp-pepper"));
-      expect(Exit.isFailure(yield* withEnv({}))).toBe(true);
+      expectFailTag(yield* withEnv({}), "ConfigError");
     }),
   );
 });
@@ -357,7 +358,7 @@ describe("rotation", () => {
           ),
         ),
       );
-      expect(Exit.isFailure(empty)).toBe(true);
+      expectFailTag(empty, "ConfigError");
     }),
   );
 

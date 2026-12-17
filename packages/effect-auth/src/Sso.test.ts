@@ -20,7 +20,6 @@ import { ApiKeyStore } from "./ApiKey.ts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
-import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Result from "effect/Result";
@@ -86,6 +85,7 @@ import type { SessionTouch } from "./SessionStore.ts";
 import { globalFetchHttpClient, runPromiseHttp } from "./testing/HttpClient.ts";
 import { definedKeys } from "./DefinedKeys.ts";
 import { asSameOriginBrowser } from "./testing/SameOriginBrowser.ts";
+import { expectFailTag } from "./testing/FailureAssertions.ts";
 
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
@@ -747,7 +747,10 @@ describe("SsoService", () => {
             .registerProvider("admin", { ...ACME, issuer: "https://10.0.0.1", discover: true })
             .pipe(Effect.provide(layer)),
         );
-        expect(Exit.isFailure(privateIssuer)).toBe(true);
+        // The IdP URL policy refuses it before anything is sent.
+        expect(expectFailTag(privateIssuer, "SsoError").cause).toMatchObject({
+          cause: { _tag: "OutboundHttpError", reason: "refused-url" },
+        });
         expect(requested).toEqual([]);
 
         const privateToken = yield* Effect.exit(
@@ -762,7 +765,7 @@ describe("SsoService", () => {
             })
             .pipe(Effect.provide(layer)),
         );
-        expect(Exit.isFailure(privateToken)).toBe(true);
+        expectFailTag(privateToken, "SsoError");
         expect(MutableHashMap.size(providers)).toBe(0);
       }).pipe(
         Effect.ensuring(
@@ -2447,7 +2450,7 @@ describe("SSO connection secrets and lifecycle", () => {
       const moved = yield* Effect.exit(
         sso.signIn({ providerId: "moved" }).pipe(Effect.provide(stores.layer)),
       );
-      expect(Exit.isFailure(moved)).toBe(true);
+      expectFailTag(moved, "AuthError");
     }),
   );
 
@@ -2476,14 +2479,14 @@ describe("SSO connection secrets and lifecycle", () => {
         const wrongField = yield* Effect.exit(
           sso.updateProvider(provider.id, { idpCertificates: ["pem"] }),
         );
-        expect(Exit.isFailure(wrongField)).toBe(true);
+        expectFailTag(wrongField, "SsoError");
 
         yield* sso.deleteProvider(provider.id);
         expect(MutableHashMap.size(stores.providers)).toBe(0);
         const signIn = yield* Effect.exit(sso.signIn({ providerId: provider.id }));
-        expect(Exit.isFailure(signIn)).toBe(true);
+        expectFailTag(signIn, "SsoError");
         const again = yield* Effect.exit(sso.deleteProvider(provider.id));
-        expect(Exit.isFailure(again)).toBe(true);
+        expectFailTag(again, "SsoError");
       }),
   );
 

@@ -24,6 +24,7 @@ import * as Policy from "./Policy.ts";
 import * as ReferenceAccess from "./ReferenceAccess.ts";
 import * as SessionContext from "./SessionContext.ts";
 import { definedKeys } from "./DefinedKeys.ts";
+import { expectFailTag } from "./testing/FailureAssertions.ts";
 
 interface AppUser {
   readonly id: string;
@@ -157,7 +158,7 @@ const canViewExit = (
 describe("canView when a provided seam fails", () => {
   it("fails with RelationLookupError rather than reading the failure as a missing row", () => {
     const exit = canViewExit(row("followers"), otherMember, followsDown);
-    expect(Exit.isFailure(exit)).toBe(true);
+    expectFailTag(exit, "RelationLookupError");
     expect(Exit.findErrorOption(exit).pipe(Option.map((error) => error._tag))).toEqual(
       Option.some("RelationLookupError"),
     );

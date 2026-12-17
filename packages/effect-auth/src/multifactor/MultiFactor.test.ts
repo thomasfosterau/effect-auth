@@ -46,6 +46,7 @@ import { memorySessionStore } from "../testing/MemoryStores.ts";
 import type { SessionTouch } from "../SessionStore.ts";
 import { TrustedDeviceStore } from "../TrustedDevice.ts";
 import { atTestEpoch } from "../testing/TestEpoch.ts";
+import { expectErrTag, expectFailTag } from "../testing/FailureAssertions.ts";
 
 const users = MutableHashMap.empty<string, User>();
 const identifiers = MutableHashMap.empty<string, Identifier>();
@@ -419,7 +420,7 @@ describe("MultiFactorService", () => {
           const record = Option.getOrUndefined(
             MutableHashMap.get(multiFactorRecords, "user-2fa-restart"),
           );
-          expect(Result.isFailure(stale)).toBe(true);
+          expectErrTag(stale, "MultiFactorError");
           expect(record?.verified).toBe(true);
           expect(record?.secret).toBeDefined();
           expect(record?.secret).not.toBe(firstSealed);
@@ -607,10 +608,10 @@ describe("MultiFactorService", () => {
           testContext,
         ).pipe(Effect.provide(Hooks.Default));
 
-        expect(Exit.isFailure(outcomes.notEnrolled)).toBe(true);
-        expect(Exit.isFailure(outcomes.wrong)).toBe(true);
+        expectFailTag(outcomes.notEnrolled, "MultiFactorError");
+        expectFailTag(outcomes.wrong, "MultiFactorError");
         expect(Exit.isSuccess(outcomes.first)).toBe(true);
-        expect(Exit.isFailure(outcomes.replay)).toBe(true);
+        expectFailTag(outcomes.replay, "MultiFactorError");
         // A code spent re-authenticating never redeems a sign-in challenge either.
         expect(
           Option.getOrUndefined(MutableHashMap.get(multiFactorRecords, "user-2fa-reauth"))

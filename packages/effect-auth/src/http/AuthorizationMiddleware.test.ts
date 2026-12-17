@@ -31,6 +31,7 @@ import {
 } from "./AuthorizationMiddleware.ts";
 import * as S from "./HttpApiSchema.ts";
 import { AuthMiddleware } from "./HttpMiddleware.ts";
+import { expectFailTag } from "../testing/FailureAssertions.ts";
 
 // ---------------------------------------------------------------------------
 // Shared fixtures
@@ -328,7 +329,7 @@ describe("makeAuthorizationMiddleware – instance isolation", () => {
         const aliceOnDoc2 = yield* Effect.exit(runGate(GuardDoc2, { principal: alice }));
 
         expect(Exit.isSuccess(aliceOnDoc1)).toBe(true);
-        expect(Exit.isFailure(aliceOnDoc2)).toBe(true);
+        expectFailTag(aliceOnDoc2, "Forbidden");
       }),
   );
 });
@@ -514,9 +515,9 @@ describe("makeAuthorizationMiddleware – guard identity", () => {
     // @ts-expect-error -- RequireDocRead's layer is missing: only RequireDocWrite.layer is provided.
     // @effect-diagnostics-next-line missingEffectContext:off
     const exit = await Effect.runPromiseExit(Effect.scoped(Layer.build(app)));
-    expect(Exit.isFailure(exit)).toBe(true);
     // The defect names the guard whose layer is missing (`#<n>` is the factory call count).
-    expect(Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "").toMatch(
+    assert(Exit.isFailure(exit) && Cause.hasDies(exit.cause), "expected a defect");
+    expect(Cause.pretty(exit.cause)).toMatch(
       /Service not found: @effect-auth\/AuthorizationMiddleware\/RequireDocRead#\d+/,
     );
   });

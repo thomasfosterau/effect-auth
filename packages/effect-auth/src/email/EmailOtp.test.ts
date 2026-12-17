@@ -59,6 +59,7 @@ import type { AuthenticateAttempt } from "../Hooks.ts";
 import { memorySessionStore } from "../testing/MemoryStores.ts";
 import type { SessionTouch } from "../SessionStore.ts";
 import { definedKeys } from "../DefinedKeys.ts";
+import { expectErrTag } from "../testing/FailureAssertions.ts";
 
 /** The no-op hooks, with the detached sends run in place so a test reads them on return. */
 const TestHooks = Layer.merge(Hooks.Default, inlineDeliveryScheduler);
@@ -381,8 +382,8 @@ describe("EmailOtpService", () => {
             { requesterBinding: true },
           ),
         );
-        expect(Result.isFailure(outcome.bare)).toBe(true);
-        expect(Result.isFailure(outcome.other)).toBe(true);
+        expectErrTag(outcome.bare, "EmailOtpError");
+        expectErrTag(outcome.other, "EmailOtpError");
         expect(outcome.beside.verified).toBe(true);
       }),
     );

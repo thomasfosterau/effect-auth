@@ -17,6 +17,7 @@ import * as Condition from "./Condition.ts";
 import * as Entity from "./Entity.ts";
 import * as Policy from "./Policy.ts";
 import * as ReadScope from "./ReadScope.ts";
+import { expectFailTag } from "./testing/FailureAssertions.ts";
 
 const untyped = Entity.ref("", "alice");
 const alice = Entity.ref("User", "alice");
@@ -219,7 +220,7 @@ describe("Entity: an empty type names no entity", () => {
 
   it("is refused when decoded", () => {
     const decode = Schema.decodeExit(Entity.EntityRef);
-    expect(Exit.isFailure(decode({ type: "", id: "alice" }))).toBe(true);
+    expectFailTag(decode({ type: "", id: "alice" }), "SchemaError");
     expect(Exit.isSuccess(decode({ type: "User", id: "alice" }))).toBe(true);
     expect(
       Exit.isFailure(
