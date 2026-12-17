@@ -265,7 +265,7 @@ Such a scope is granted only in a request that names its resource (`scope=site:r
 - `metadataRoutes(config)` serves the Protected Resource Metadata (RFC 9728) at `/.well-known/oauth-protected-resource/mcp` (the resource's path inserted) and at the bare `/.well-known/oauth-protected-resource`, which MCP clients try second.
 - `middleware(config, { scopes })` authenticates each request to the routes it is provided to. It reads the token from `Authorization: Bearer` (or `DPoP`) only, never a query parameter, checks it for `config.resource` through the `AccessTokenVerifier`, holds it to `scopes`, and provides `CurrentAccessGrant` (`{ userId, clientId, scopes, audience, expiresAt }`). A refusal is a `401` with `WWW-Authenticate: Bearer resource_metadata="…"` (plus `error="invalid_token"` when a token was sent), or a `403` `error="insufficient_scope", scope="…"` naming every scope needed. A verifier fault is a logged `500`, never a challenge.
 - `requireScopes(config, scopes)` checks the current grant inside a route, such as before one tool runs, and `hasScopes` / `effectiveScopes` follow `scopeImplications` (`{ "site:write": ["site:read"] }`), for filtering the tool list.
-- `AccessTokenVerifier.layerFromProvider` verifies with the `OidcProviderService` in the same process. A resource server in another Worker provides its own verifier, for example one that asks the auth Worker over a service binding.
+- `AccessTokenVerifier.layerFromProvider` verifies with the `OidcProviderService` in the same process. A resource server in another Worker uses `AccessTokenVerifier.layerIntrospection` instead (below).
 
 `config.resource` must be the canonical URI the provider lists in `resources`: `https`, no trailing slash, no query or fragment. The middleware dies at build otherwise.
 
@@ -297,6 +297,43 @@ export const App = Layer.mergeAll(Mcp, ResourceServer.metadataRoutes(resource)).
 ```
 
 Every answer from a route behind the middleware is `Cache-Control: no-store`, since it depends on the token.
+
+### A resource server in another Worker: introspection (RFC 7662)
+
+Access tokens are opaque and live in the token store, so a protected resource that cannot reach the store asks the provider. List the resource server's client in `introspection` and give it a secret, as a trusted client:
+
+```ts
+OidcProviderService.layer({
+  // ...
+  resources: ["https://example.com/mcp"],
+  trustedClients: [
+    {
+      clientId: "mcp-worker",
+      clientSecret: Redacted.make(env.MCP_INTROSPECTION_SECRET),
+      name: "MCP Worker",
+      redirectUris: ["https://example.com/mcp"],
+    },
+  ],
+  introspection: { clients: ["mcp-worker"] },
+});
+```
+
+`POST /oauth2/introspect` then answers that client (and no other) with `{ "active": true, "sub", "client_id", "scope", "aud", "exp", "iat", "token_type", "cnf" }`, or `{ "active": false }` for a token that is unknown, expired, revoked, a refresh token, or whose client or user is no longer active. The discovery documents list it as `introspection_endpoint`. Every answer is read from the store, so a token revoked at `/oauth2/revoke`, by a refresh-token replay or by a ban is inactive on the very next call: there is no cache to wait out.
+
+The resource server's side is one layer, over an `HttpClient` whose `fetch` is the service binding:
+
+```ts
+const verifier = ResourceServer.AccessTokenVerifier.layerIntrospection({
+  endpoint: "https://example.com/api/auth/oauth2/introspect",
+  clientId: "mcp-worker",
+  clientSecret: Redacted.make(env.MCP_INTROSPECTION_SECRET),
+}).pipe(
+  Layer.provide(FetchHttpClient.layer),
+  Layer.provide(Layer.succeed(FetchHttpClient.Fetch, (input, init) => env.AUTH.fetch(input, init))),
+);
+```
+
+It sends the extension parameters `resource`, `resource_method`, `resource_url`, `presentation_scheme` and `dpop_proof`, so the provider runs the same check `verifyAccessToken` would, DPoP proof and replay store included, and it refuses an answer for another resource. The MCP Worker holds no database credentials and no replay store of its own.
 
 ## 4. Guardrails
 

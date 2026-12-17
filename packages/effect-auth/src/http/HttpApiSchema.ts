@@ -1385,6 +1385,38 @@ export const OidcRevocationPayload = Schema.Struct({
 });
 export type OidcRevocationPayload = typeof OidcRevocationPayload.Type;
 
+/**
+ * RFC 7662 §2.1 introspection request, with the same client authentication as
+ * the token endpoint. The `resource*`, `presentation_scheme` and `dpop_proof`
+ * extension parameters ask for the protected resource's own check: the token
+ * must be for `resource` and presented as it is bound, by a proof naming
+ * `resource_method` and `resource_url`.
+ */
+export const OidcIntrospectionPayload = Schema.Struct({
+  ...OidcRevocationPayload.fields,
+  resource: Schema.optional(UrlInput),
+  resource_method: Schema.optional(TokenInput),
+  resource_url: Schema.optional(UrlInput),
+  presentation_scheme: Schema.optional(Schema.Literals(["Bearer", "DPoP"])),
+  dpop_proof: Schema.optional(TokenInput),
+});
+export type OidcIntrospectionPayload = typeof OidcIntrospectionPayload.Type;
+
+/** RFC 7662 §2.2 introspection response: `active` alone for an inactive token. */
+export const OidcIntrospectionView = Schema.Struct({
+  active: Schema.Boolean,
+  sub: Schema.optional(Schema.String),
+  client_id: Schema.optional(Schema.String),
+  scope: Schema.optional(Schema.String),
+  aud: Schema.optional(Schema.String),
+  iss: Schema.optional(Schema.String),
+  exp: Schema.optional(Schema.Finite),
+  iat: Schema.optional(Schema.Finite),
+  token_type: Schema.optional(Schema.String),
+  cnf: Schema.optional(Schema.Struct({ jkt: Schema.String })),
+});
+export type OidcIntrospectionView = typeof OidcIntrospectionView.Type;
+
 /** Token endpoint success response (RFC 6749 snake_case). */
 export const OidcTokenView = Schema.Struct({
   access_token: Schema.String,

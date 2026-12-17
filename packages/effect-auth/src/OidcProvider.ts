@@ -623,6 +623,39 @@ export interface OidcRevocationRequest {
   readonly clientAssertion?: string;
 }
 
+/**
+ * RFC 7662 §2.1 introspection request, with the same client authentication as
+ * the token endpoint. `resourceRequest` is an extension for a protected
+ * resource in another process: the token is then judged as
+ * `verifyAccessToken` judges it there, its DPoP proof included.
+ */
+export interface OidcIntrospectionRequest extends OidcRevocationRequest {
+  readonly resourceRequest?: OidcResourceRequest;
+}
+
+/** What an active access token is, as introspection reports it (RFC 7662 §2.2). */
+export interface OidcIntrospection {
+  readonly userId: string;
+  readonly clientId: string;
+  readonly scopes: readonly string[];
+  /** The resource the token is for (RFC 8707); `None` for a userinfo token. */
+  readonly audience: Option.Option<string>;
+  readonly expiresAt: DateTime.Utc;
+  readonly issuedAt: DateTime.Utc;
+  readonly tokenType: "Bearer" | "DPoP";
+  /** The thumbprint of the key a DPoP-bound token is bound to (RFC 9449 §6.2). */
+  readonly jkt: Option.Option<string>;
+}
+
+/** Who may call the introspection endpoint (RFC 7662 §2.1). */
+export interface OidcIntrospectionConfig {
+  /**
+   * The client ids allowed to introspect: confidential clients only, such as
+   * the protected resources' own. Any other caller is `invalid_client`.
+   */
+  readonly clients: readonly string[];
+}
+
 /** A successful token response (camelCase; the HTTP layer encodes snake_case). */
 export interface OidcTokenResult {
   readonly accessToken: string;
@@ -789,6 +822,14 @@ export interface OidcProviderConfig {
    * only in a request that names that resource, and needs no `openid`.
    */
   readonly resources?: ReadonlyArray<string | OidcProtectedResource>;
+  /**
+   * Turn on token introspection (RFC 7662, `POST /oauth2/introspect`) for the
+   * listed clients, so a protected resource in another process verifies an
+   * access token without the token store. The answer is read from the store
+   * on every call, so a revoked token is inactive at once. Omitted, the
+   * endpoint refuses every caller.
+   */
+  readonly introspection?: OidcIntrospectionConfig;
 }
 
 /**
@@ -933,6 +974,17 @@ export class OidcProviderService extends Context.Service<
     ) => Effect.Effect<void, OidcTokenError | AuthError>;
 
     /**
+     * Introspection endpoint (RFC 7662): whether an access token is active,
+     * for a confidential client `config.introspection` lists. `None` is
+     * `{ "active": false }`: unknown, expired, revoked, a refresh token, a
+     * token whose client or user is no longer active, or, with
+     * `resourceRequest`, any refusal `verifyAccessToken` would give.
+     */
+    readonly introspect: (
+      request: OidcIntrospectionRequest,
+    ) => Effect.Effect<Option.Option<OidcIntrospection>, OidcTokenError | AuthError>;
+
+    /**
      * Resolve the standard claims for an access token
      * (`sub` always; `email`/`email_verified` with the `email` scope;
      * `name`/`picture` with the `profile` scope). A DPoP-bound token is
@@ -1023,6 +1075,18 @@ const invalidTarget = (description: string) =>
   new OidcTokenError({ error: "invalid_target", description });
 
 const invalidToken = () => new OidcProviderError({ message: "Invalid or expired access token" });
+
+/** An active token as introspection reports it. */
+const introspection = (record: OidcToken): OidcIntrospection => ({
+  userId: record.userId,
+  clientId: record.clientId,
+  scopes: record.scopes,
+  audience: Option.fromUndefinedOr(record.audience),
+  expiresAt: record.expiresAt,
+  issuedAt: record.createdAt,
+  tokenType: record.jkt === undefined ? "Bearer" : "DPoP",
+  jkt: Option.fromUndefinedOr(record.jkt),
+});
 
 const parseScopes = (scope = ""): readonly string[] => scope.split(" ").filter(Str.isNonEmpty);
 
@@ -1339,6 +1403,8 @@ export const make = (
     );
     const tokenEndpoint = `${config.issuer}/oauth2/token`;
     const revocationEndpoint = `${config.issuer}/oauth2/revoke`;
+    const introspectionEndpoint = `${config.issuer}/oauth2/introspect`;
+    const introspectionClients = config.introspection?.clients ?? [];
     const userinfoEndpoint = `${config.issuer}/oauth2/userinfo`;
 
     const randomToken = (): Effect.Effect<string> => randomBase64UrlToken(crypto);
@@ -1695,6 +1761,37 @@ export const make = (
         if (Option.isNone(user)) return yield* invalidToken();
         return { record, user: user.value };
       });
+
+    /** RFC 7662 without a resource: the token's own state, its binding reported, not checked. */
+    const introspectToken = (accessToken: string) =>
+      Effect.gen(function* () {
+        const found = yield* lookupByToken(secretDigests, tokenStore.get)(accessToken);
+        if (
+          Option.isNone(found) ||
+          found.value.kind !== "access" ||
+          DateTime.isGreaterThan(yield* DateTime.now, found.value.expiresAt) ||
+          !(yield* clientActive(found.value.clientId)) ||
+          Option.isNone(yield* activeUser(found.value.userId))
+        ) {
+          return Option.none<OidcIntrospection>();
+        }
+        return Option.some(introspection(found.value));
+      });
+
+    /** The resource's own check, over the wire: any refusal is an inactive token. */
+    const introspectAtResource = (accessToken: string, request: OidcResourceRequest) =>
+      (knownResource(request.resource)
+        ? acceptAccessToken(
+            accessToken,
+            Option.some(request.resource),
+            request.presentation ?? { scheme: "Bearer" },
+            request,
+          )
+        : Effect.fail(new OidcProviderError({ message: "Unknown resource" }))
+      ).pipe(
+        Effect.map(({ record }) => Option.some(introspection(record))),
+        Effect.catchTag("OidcProviderError", () => Effect.succeedNone),
+      );
 
     /**
      * The audience a token request's tokens get (RFC 8707 §2.2): the
@@ -2063,6 +2160,12 @@ export const make = (
       token_endpoint_auth_methods_supported: [...authMethodsSupported],
       revocation_endpoint: revocationEndpoint,
       revocation_endpoint_auth_methods_supported: [...authMethodsSupported],
+      ...(Arr.isReadonlyArrayNonEmpty(introspectionClients) && {
+        introspection_endpoint: introspectionEndpoint,
+        introspection_endpoint_auth_methods_supported: authMethodsSupported.filter(
+          (method) => method !== "none",
+        ),
+      }),
       ...(Option.isSome(replayStore) && {
         token_endpoint_auth_signing_alg_values_supported: [
           ...ClientAssertion.CLIENT_ASSERTION_ALGORITHMS,
@@ -2724,6 +2827,18 @@ export const make = (
         yield* record.familyId === undefined
           ? tokenStore.delete(tokenHash)
           : revokeFamily(record.familyId, record);
+      }),
+
+      introspect: Effect.fn("OidcProviderService.introspect")(function* (
+        request: OidcIntrospectionRequest,
+      ) {
+        const client = yield* authenticateClient(request);
+        if (!isConfidential(client) || !introspectionClients.includes(client.clientId)) {
+          return yield* invalidClient("The client may not introspect tokens");
+        }
+        return yield* request.resourceRequest === undefined
+          ? introspectToken(request.token)
+          : introspectAtResource(request.token, request.resourceRequest);
       }),
 
       userinfo: Effect.fn("OidcProviderService.userinfo")(
