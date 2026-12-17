@@ -586,7 +586,7 @@ export default defineConfig({
           "vp run check:dist",
           "vp run check:dist -- --effect catalog",
           "vp run check",
-          "vp run -r test:unit",
+          "vp run -r test:floor",
           "pnpm audit --audit-level high",
           "vp run --filter @thomasfosterau/effect-auth-alchemy-cloudflare --filter @thomasfosterau/effect-auth-alchemy-postgres test:alchemy",
         ].join(" && "),
@@ -596,7 +596,7 @@ export default defineConfig({
       // gates run once (create's docs/testing.md).
       "ci:node": {
         command:
-          "vp run build && vp run check:dist && vp run -r test:unit && vp run --filter @thomasfosterau/effect-auth-alchemy-cloudflare --filter @thomasfosterau/effect-auth-alchemy-postgres test:alchemy",
+          "vp run build && vp run check:dist && vp run -r test:floor && vp run --filter @thomasfosterau/effect-auth-alchemy-cloudflare --filter @thomasfosterau/effect-auth-alchemy-postgres test:alchemy",
         cache: false,
       },
       // One Istanbul map over every package's suite, for `fallow audit`. One

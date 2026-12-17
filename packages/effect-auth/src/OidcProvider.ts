@@ -11,8 +11,10 @@ import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
-import type * as Duration from "effect/Duration";
+import * as Duration from "effect/Duration";
+import * as Cache from "effect/Cache";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as HashMap from "effect/HashMap";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
@@ -22,6 +24,7 @@ import * as P from "effect/Predicate";
 import * as R from "effect/Record";
 import * as Str from "effect/String";
 import * as MutableHashMap from "effect/MutableHashMap";
+import * as MutableHashSet from "effect/MutableHashSet";
 import { HttpClient } from "effect/http";
 import { Digest, SecureRandom } from "effect/crypto";
 import { Base64Url, Hex } from "effect/encoding";
@@ -53,6 +56,8 @@ import { idpUrlPolicy } from "./IdpUrlPolicy.ts";
 import * as ClientAssertion from "./OidcClientAssertion.ts";
 import * as Dpop from "./OidcDpop.ts";
 import * as OutboundHttp from "./OutboundHttp.ts";
+import * as MetadataDocument from "./OidcClientMetadataDocument.ts";
+import { definedKeys } from "./DefinedKeys.ts";
 
 /** Failure to register a client or process an authorization request. */
 export class OidcProviderError extends Schema.TaggedError<
@@ -164,6 +169,11 @@ export interface OidcClient {
   readonly scope?: string;
   /** `true` when the client was created via RFC 7591 dynamic registration. */
   readonly dynamicallyRegistered?: boolean;
+  /**
+   * `true` for a client known only from its Client ID Metadata Document:
+   * the `clientId` is the document's URL, and the record is never stored.
+   */
+  readonly metadataDocument?: boolean;
 }
 
 /** Persistent registry of OIDC clients. */
@@ -783,9 +793,13 @@ export interface OidcProviderConfig {
    * `state` when given, and `dynamic_client=true` for a dynamically
    * registered client; the page posts the user's decision to the consent
    * endpoint. `client_name` is the client's own choice, so the page must
-   * show the host of `redirect_uri`, where the code will go, and should flag a
-   * dynamic client. When unset, requests requiring consent are answered with
-   * an `error=consent_required` redirect.
+   * show `redirect_host` (the host of `redirect_uri`, where the code will go),
+   * say so when `localhost_redirect=true` (a loopback address, this device),
+   * and should flag a dynamic client. A client known by its metadata document
+   * adds `metadata_document=true` and `client_host`. The page must refuse to
+   * be framed (`Content-Security-Policy: frame-ancestors 'none'`). When
+   * unset, requests requiring consent are answered with an
+   * `error=consent_required` redirect.
    */
   readonly consentPage?: string;
   /** Authorization code lifetime (a number is milliseconds; default `"10 minutes"`). */
@@ -830,6 +844,33 @@ export interface OidcProviderConfig {
    * endpoint refuses every caller.
    */
   readonly introspection?: OidcIntrospectionConfig;
+  /**
+   * Accept Client ID Metadata Documents (draft-ietf-oauth-client-id-metadata-document,
+   * MCP 2026-07-28's preferred registration): a `client_id` that is an https
+   * URL with a path is fetched, checked and cached, with no registration.
+   * Off unless set; needs an `HttpClient` in context.
+   */
+  readonly clientIdMetadataDocuments?: OidcClientIdMetadataDocumentConfig;
+}
+
+/** How the provider trusts and caches Client ID Metadata Documents. */
+export interface OidcClientIdMetadataDocumentConfig {
+  /**
+   * Hosts whose documents are accepted (`URL.host`, port included). Omitted,
+   * any https host the outbound URL policy allows is accepted, and each
+   * first fetch from a host is logged as a warning.
+   */
+  readonly allowedHosts?: ReadonlyArray<string>;
+  /** Largest document read, in bytes (default 5120). */
+  readonly maxBytes?: number;
+  /** Cache lifetime for a document with no `Cache-Control: max-age` (default `"5 minutes"`). */
+  readonly defaultMaxAge?: Duration.Input;
+  /** Longest a document is cached, whatever it says (default `"1 day"`). */
+  readonly maxAge?: Duration.Input;
+  /** How long a refused document is remembered (default `"1 minute"`). */
+  readonly refusalMaxAge?: Duration.Input;
+  /** Most documents cached at once (default 1000). */
+  readonly capacity?: number;
 }
 
 /**
@@ -1106,6 +1147,58 @@ const invalidDpopProof = (description: string) =>
 
 const invalidClient = (description: string) =>
   new OidcTokenError({ error: "invalid_client", description });
+
+/** Largest Client ID Metadata Document read by default, as the draft suggests. */
+const DEFAULT_METADATA_DOCUMENT_BYTES = 5120;
+
+/**
+ * What a consent page must show about where the code goes: the redirect
+ * URI's host, and whether it is this device (a loopback address).
+ */
+const redirectDisplay = (redirectUri: string): Record<string, string> =>
+  Option.match(parseUrl(redirectUri), {
+    onNone: () => ({}),
+    onSome: (url) => ({
+      redirect_host: url.host,
+      ...(isLoopbackHost(url.hostname) && { localhost_redirect: "true" }),
+    }),
+  });
+const isLoopbackHost = (hostname: string): boolean =>
+  hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]";
+
+/** What the consent page shows about the client and where its code goes. */
+const clientDisplay = (client: OidcClient, redirectUri: string) => ({
+  ...redirectDisplay(redirectUri),
+  ...(client.dynamicallyRegistered === true && { dynamic_client: "true" }),
+  ...(client.metadataDocument === true && {
+    metadata_document: "true",
+    client_host: new URL(client.clientId).host,
+  }),
+});
+
+/** The record of a client known by its metadata document; never stored. */
+const metadataDocumentRecord = (
+  document: MetadataDocument.FetchedDocument,
+  normalized: NormalizedOidcClientMetadata,
+  now: DateTime.Utc,
+): OidcClient => ({
+  clientId: document.clientId,
+  name: normalized.clientName,
+  redirectUris: normalized.redirectUris,
+  type: normalized.tokenEndpointAuthMethod === "none" ? "native" : "web",
+  skipConsent: false,
+  disabled: false,
+  metadata: document.display,
+  createdAt: now,
+  updatedAt: now,
+  tokenEndpointAuthMethod: normalized.tokenEndpointAuthMethod,
+  grantTypes: normalized.grantTypes,
+  responseTypes: normalized.responseTypes,
+  // Without a `scope`, the client may ask for any grantable scope.
+  ...(document.scope !== undefined && { scope: normalized.scope }),
+  ...definedKeys({ jwks: normalized.jwks, jwksUri: normalized.jwksUri }),
+  metadataDocument: true,
+});
 
 /** The most keys a client may register inline. */
 const MAX_CLIENT_KEYS = 10;
@@ -1422,7 +1515,16 @@ export const make = (
       Effect.gen(function* () {
         const trusted = HashMap.get(trustedClients, clientId);
         if (Option.isSome(trusted)) return trusted;
-        return yield* clientStore.getByClientId(clientId);
+        const stored = yield* clientStore.getByClientId(clientId);
+        if (
+          Option.isSome(stored) ||
+          Option.isNone(metadataDocuments) ||
+          !MetadataDocument.isMetadataDocumentUrl(clientId)
+        ) {
+          return stored;
+        }
+        const fetched = yield* Cache.get(metadataDocuments.value, clientId);
+        return Option.map(fetched, ([client]) => client);
       });
 
     /** Create + persist an authorization-code (or pending-consent) record. */
@@ -2092,6 +2194,93 @@ export const make = (
         } satisfies NormalizedOidcClientMetadata;
       });
 
+    /**
+     * A client from its Client ID Metadata Document, with how long to cache
+     * it: fetched only from an allowed host, checked like a registration, and
+     * never stored. A refusal is logged and reads as an unknown client.
+     */
+    const metadataDocumentClient = (
+      remote: OutboundHttp.Outbound,
+      settings: OidcClientIdMetadataDocumentConfig,
+      clientId: string,
+    ): Effect.Effect<Option.Option<readonly [OidcClient, Duration.Duration]>> =>
+      Effect.gen(function* () {
+        yield* admitHost(settings, new URL(clientId).host);
+        const document = yield* MetadataDocument.fetchDocument(remote, clientId, {
+          maxBytes: settings.maxBytes ?? DEFAULT_METADATA_DOCUMENT_BYTES,
+          defaultMaxAge: Duration.fromInputUnsafe(settings.defaultMaxAge ?? "5 minutes"),
+          maxAge: Duration.fromInputUnsafe(settings.maxAge ?? "1 day"),
+        });
+        const normalized = yield* normalizeMetadata({
+          redirectUris: document.redirectUris,
+          tokenEndpointAuthMethod: document.tokenEndpointAuthMethod,
+          clientName: document.clientName,
+          ...definedKeys({
+            grantTypes: document.grantTypes,
+            responseTypes: document.responseTypes,
+            scope: document.scope,
+            jwks: document.jwks,
+            jwksUri: document.jwksUri,
+          }),
+        });
+        const client = metadataDocumentRecord(document, normalized, yield* DateTime.now);
+        return Option.some([client, document.maxAge] as const);
+      }).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("Refused a client metadata document").pipe(
+            Effect.annotateLogs({
+              host: new URL(clientId).host,
+              reason: P.isTagged(error, "MetadataDocumentError")
+                ? error.message
+                : error.description,
+            }),
+            Effect.as(Option.none()),
+          ),
+        ),
+      );
+    const warnedHosts = MutableHashSet.empty<string>();
+    /** Refuse a host outside `allowedHosts`; with none, log each new host once. */
+    const warnOnce = (host: string) =>
+      Effect.suspend(() => {
+        if (MutableHashSet.has(warnedHosts, host)) return Effect.void;
+        MutableHashSet.add(warnedHosts, host);
+        return Effect.logWarning("Accepting a client metadata document from a new host").pipe(
+          Effect.annotateLogs({ host }),
+        );
+      });
+    const admitHost = (settings: OidcClientIdMetadataDocumentConfig, host: string) => {
+      if (settings.allowedHosts === undefined) return warnOnce(host);
+      return settings.allowedHosts.includes(host)
+        ? Effect.void
+        : Effect.fail(
+            new MetadataDocument.MetadataDocumentError({ message: "Host is not in allowedHosts" }),
+          );
+    };
+    const metadataDocumentSettings = config.clientIdMetadataDocuments;
+    if (metadataDocumentSettings !== undefined && Option.isNone(outbound)) {
+      return yield* Effect.die(
+        new OidcProviderConfigError({
+          message: "clientIdMetadataDocuments needs an HttpClient in context",
+        }),
+      );
+    }
+    const metadataDocuments =
+      metadataDocumentSettings === undefined || Option.isNone(outbound)
+        ? Option.none()
+        : Option.some(
+            yield* Cache.makeWith(
+              (clientId: string) =>
+                metadataDocumentClient(outbound.value, metadataDocumentSettings, clientId),
+              {
+                capacity: metadataDocumentSettings.capacity ?? 1000,
+                timeToLive: (exit) =>
+                  Exit.isSuccess(exit) && Option.isSome(exit.value)
+                    ? exit.value.value[1]
+                    : (metadataDocumentSettings.refusalMaxAge ?? "1 minute"),
+              },
+            ),
+          );
+
     /** Run the registration policy and turn its verdict into a disposition. */
     const applyRegistrationPolicy = (metadata: NormalizedOidcClientMetadata) =>
       Effect.gen(function* () {
@@ -2177,6 +2366,7 @@ export const make = (
       }),
       code_challenge_methods_supported: ["S256"],
       authorization_response_iss_parameter_supported: true,
+      ...(Option.isSome(metadataDocuments) && { client_id_metadata_document_supported: true }),
     });
 
     return {
@@ -2475,7 +2665,7 @@ export const make = (
                   client_id: client.clientId,
                   client_name: client.name,
                   redirect_uri: request.redirectUri,
-                  ...(client.dynamicallyRegistered === true && { dynamic_client: "true" }),
+                  ...clientDisplay(client, request.redirectUri),
                   scope: scopes.join(" "),
                   ...(request.state !== undefined && { state: request.state }),
                 }),

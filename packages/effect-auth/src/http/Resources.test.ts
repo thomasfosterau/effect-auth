@@ -182,6 +182,7 @@ const oidcClientKeys = {
   jwks: false,
   jwksUri: false,
   dpopBoundAccessTokens: false,
+  metadataDocument: false,
 } satisfies Record<keyof OidcClient, boolean>;
 
 const ssoProviderKeys = {

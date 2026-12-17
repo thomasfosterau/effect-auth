@@ -1,6 +1,7 @@
 /**
  * The per-package task triple every workspace package declares in its own
- * `vite.config.ts`: `build`, `check` (the type gates) and `test:unit`.
+ * `vite.config.ts`: `build`, `check` (the type gates), `test:unit` and
+ * `test:floor` (the unit tests under the package's coverage floor).
  *
  * Each task first runs `build` in the workspace packages this one depends on.
  * A package's `exports` point at its gitignored `dist/`, so a dependent cannot
@@ -54,6 +55,12 @@ export const packageTasks = (commands: {
   readonly build: string;
   readonly check: string;
   readonly test?: string;
+  /**
+   * Whether the package has a `test:floor` task: its `test` run with coverage,
+   * failing under the floors its `vite.config.ts` sets (`packageCoverage`).
+   * Default `true`.
+   */
+  readonly coverage?: boolean;
   /** Extra tasks, each built behind the same `build` dependencies. */
   readonly extra?: Readonly<Record<string, ExtraTask>>;
 }) => ({
@@ -73,6 +80,13 @@ export const packageTasks = (commands: {
       dependsOn: [builtDependencies],
       cache: { input: cacheInputs },
     },
+    ...(commands.coverage !== false && {
+      "test:floor": {
+        command: `${commands.test ?? "vp test run"} --coverage`,
+        dependsOn: [builtDependencies],
+        cache: { input: [...cacheInputs, "!coverage/**"] },
+      },
+    }),
     ...Object.fromEntries(
       Object.entries(commands.extra ?? {}).map(([name, task]) => [name, extraTask(task)]),
     ),

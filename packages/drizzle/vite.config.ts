@@ -1,4 +1,5 @@
 import { defineConfig } from "vite-plus";
+import { packageCoverage } from "../../vite.coverage.ts";
 import { packageTasks } from "../../vite.tasks.ts";
 
 export default defineConfig({
@@ -8,6 +9,8 @@ export default defineConfig({
     test: "vp test run",
   }),
   test: {
+    // Measured lines / branches / functions / statements: 95.21 / 76.08 / 92.64 / 95.39.
+    coverage: packageCoverage({ lines: 95, branches: 76, functions: 92, statements: 95 }),
     // Run `@effect/vitest` through Vite with the tests, so it registers them
     // with the same Vitest instance `vite-plus/test` does.
     server: { deps: { inline: ["@effect/vitest"] } },
