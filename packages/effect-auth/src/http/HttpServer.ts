@@ -4844,9 +4844,10 @@ export const groupLayers = (
   multiSession?: MultiSessionConfig,
   signUpAttributes?: ReadonlyArray<string>,
   ssoRedirect?: SsoRedirectConfig,
+  publicDocumentCacheControl?: string,
 ) =>
   Layer.mergeAll(
-    authGroupLayer(config, multiSession, ssoRedirect),
+    authGroupLayer(config, multiSession, ssoRedirect, publicDocumentCacheControl),
     sessionsGroupLayer(config, multiSession),
     identifiersGroupLayer(config, multiSession),
     usersGroupLayer(config, multiSession, signUpAttributes),
@@ -4953,11 +4954,16 @@ export const authGroupLayer = (
   config?: CookieConfig,
   multiSession?: MultiSessionConfig,
   ssoRedirect?: SsoRedirectConfig,
+  publicDocumentCacheControl?: string,
 ) => {
   const cfg = resolveCookieConfig(config, multiSession);
   const ssoRedirectTo = ssoRedirect?.redirectTo ?? "/";
   const ssoErrorRedirectTo = ssoRedirect?.errorRedirectTo ?? ssoRedirectTo;
   const ssoSecondFactorRedirectTo = ssoRedirect?.secondFactorRedirectTo ?? ssoRedirectTo;
+  const publicCacheControl =
+    publicDocumentCacheControl !== undefined
+      ? setResponseHeader("cache-control", publicDocumentCacheControl)
+      : Effect.void;
 
   const refused = (error: string) => (cause: Cause.YieldableError) =>
     Effect.logWarning("[effect-auth] SAML response refused", cause).pipe(
@@ -5134,7 +5140,7 @@ export const authGroupLayer = (
           );
         }),
       )
-      .handle("jwtJwks", () => jwksDocument())
+      .handle("jwtJwks", () => Effect.andThen(publicCacheControl, jwksDocument()))
       // --- OIDC provider ------------------------------------------------------
       .handle("oidcAuthorize", ({ query, request }) =>
         Effect.gen(function* () {
@@ -5371,19 +5377,21 @@ export const authGroupLayer = (
       )
       .handle("oidcDiscovery", () =>
         Effect.gen(function* () {
+          yield* publicCacheControl;
           const oidc = yield* resolveOidcProvider;
           return oidc.service.getMetadata();
         }),
       )
       .handle("oauthAuthorizationServerMetadata", () =>
         Effect.gen(function* () {
+          yield* publicCacheControl;
           const oidc = yield* resolveOidcProvider;
           return oidc.service.getAuthorizationServerMetadata();
         }),
       )
       .handle("oidcJwks", () =>
         // 404 when the OIDC provider is disabled.
-        Effect.andThen(resolveOidcProvider, jwksDocument()),
+        Effect.andThen(Effect.andThen(resolveOidcProvider, publicCacheControl), jwksDocument()),
       ),
   ).pipe(
     // The token endpoints and `/device/code` answer a request they cannot
@@ -6121,6 +6129,19 @@ export interface AuthWebHandlerOptions<E = never> {
    * protected `signUpAttributes`.
    */
   readonly strict?: boolean;
+  /**
+   * `Cache-Control` for the public, non-secret documents this server serves:
+   * `/jwks`, the OIDC provider's `/.well-known/jwks.json`, and the discovery
+   * documents (`/.well-known/openid-configuration`,
+   * `/.well-known/oauth-authorization-server`). Off by default (no
+   * `Cache-Control` header): `rotate` makes the new key active at once, so a
+   * JWKS cached downstream for longer than a relying party's
+   * refetch-on-unknown-`kid` window would make freshly signed tokens fail
+   * verification there until the cache expires. If you turn it on (for example
+   * `public, max-age=300`), rotate keys at least that long before their first
+   * use.
+   */
+  readonly publicDocumentCacheControl?: string;
 }
 
 /**
@@ -6263,7 +6284,13 @@ const serve = <E>(
     ),
     Layer.provide(tokenEndpointsNoStore),
     Layer.provide(
-      groupLayers(options.cookie, options.multiSession, options.signUpAttributes, options.sso),
+      groupLayers(
+        options.cookie,
+        options.multiSession,
+        options.signUpAttributes,
+        options.sso,
+        options.publicDocumentCacheControl,
+      ),
     ),
     Layer.provide(PlatformLayer),
   );
