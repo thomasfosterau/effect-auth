@@ -179,7 +179,7 @@
     "@thomasfosterau/effect-orm": "catalog:orm-peers",
     "@thomasfosterau/effect-orm-pg": "catalog:orm-peers",
     "@thomasfosterau/effect-orm-sqlite": "catalog:orm-peers",
-    "effect": "catalog:peers"
+    "effect": "catalog:orm-peers"
   },
   "peerDependenciesMeta": {
     "@thomasfosterau/effect-orm-sqlite": {

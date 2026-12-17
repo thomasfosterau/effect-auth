@@ -73,10 +73,12 @@ catalogs:
     # `returnHeaders` call option are what the package is tested against.
     better-auth: ^1.7.28
   orm-peers:
-    # The release the website migrates onto; effect-orm peers on effect ^4.2.0, as the core does.
+    # The release the website migrates onto. effect-orm 0.3 peers on effect ^4.2.1, a patch
+    # above the core's floor.
     "@thomasfosterau/effect-orm": ^0.3.0
     "@thomasfosterau/effect-orm-pg": ^0.3.0
     "@thomasfosterau/effect-orm-sqlite": ^0.3.0
+    effect: ^4.2.1
   drizzle-peers:
     drizzle-orm: ">=1.0.0-rc.5 <2"
   alchemy-peers:
