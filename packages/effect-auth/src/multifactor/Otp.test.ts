@@ -4,6 +4,7 @@ import { failureOf, successOf } from "../testing/ResultAssertions.ts";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Option from "effect/Option";
+import * as TestClock from "effect/testing/TestClock";
 import * as P from "effect/Predicate";
 import * as Otp from "./Otp.ts";
 import * as PlatformCrypto from "../PlatformCrypto.ts";
@@ -194,123 +195,120 @@ describe("HOTP (RFC 4226)", () => {
 });
 
 describe("TOTP (RFC 6238)", () => {
-  // RFC 6238 Appendix B - Test Values
-  // Secret: "12345678901234567890" (ASCII)
   const rfcSecret = Buffer.from("12345678901234567890", "ascii");
-  const rfcSecret32 = Buffer.from("12345678901234567890123456789012", "ascii");
+  const seeds = {
+    sha1: rfcSecret,
+    sha256: Buffer.from("12345678901234567890123456789012", "ascii"),
+    sha512: Buffer.from(
+      "1234567890123456789012345678901234567890123456789012345678901234",
+      "ascii",
+    ),
+  } as const;
 
-  // Note: We can't test exact time-based values without mocking Date.now()
-  // But we can test the TOTP generation and verification logic
+  // RFC 6238 Appendix B: T (seconds), then the 8-digit code per algorithm.
+  const vectors: ReadonlyArray<readonly [number, string, string, string]> = [
+    [59, "94287082", "46119246", "90693936"],
+    [1111111109, "07081804", "68084774", "25091201"],
+    [1111111111, "14050471", "67062674", "99943326"],
+    [1234567890, "89005924", "91819424", "93441116"],
+    [2000000000, "69279037", "90698825", "38618901"],
+    [20000000000, "65353130", "77737706", "47863826"],
+  ];
+  const cases = vectors.flatMap(([time, sha1, sha256, sha512]) =>
+    (
+      [
+        ["sha1", sha1],
+        ["sha256", sha256],
+        ["sha512", sha512],
+      ] as const
+    ).map(([algorithm, code]) => ({ time, algorithm, code })),
+  );
 
-  it.effect("should generate TOTP token", () =>
+  it.effect.each(cases)("Appendix B: T=$time $algorithm is $code", ({ time, algorithm, code }) =>
     Effect.gen(function* () {
-      const base32Secret = Otp.encodeBase32(rfcSecret);
-      const result = yield* Otp.generateTotp(base32Secret, {
-        digits: 6,
-        period: 30,
-        algorithm: "sha1",
-      });
+      yield* TestClock.setTime(time * 1000);
+      const config = { digits: 8, period: 30, algorithm, window: 0 } as const;
 
-      expect(result).toBeDefined();
-      expect(result.length).toBe(6);
-      expect(/^\d+$/.test(result)).toBe(true);
+      expect(yield* Otp.generateTotp(seeds[algorithm], config)).toBe(code);
+      const counter = yield* Otp.verifyTotp(code, seeds[algorithm], config);
+      expect(counter).toEqual(Option.some(Math.floor(time / 30)));
     }),
   );
 
-  it.effect("should verify correct TOTP token", () =>
+  it.effect("accepts a base32 secret the same as its bytes", () =>
     Effect.gen(function* () {
-      yield* atTestEpoch;
-      const base32Secret = Otp.encodeBase32(rfcSecret);
+      yield* TestClock.setTime(59_000);
+      const code = yield* Otp.generateTotp(Otp.encodeBase32(rfcSecret), { digits: 8 });
 
-      // Generate and immediately verify
-      const token = yield* Otp.generateTotp(base32Secret, {
-        digits: 6,
-        period: 30,
-        algorithm: "sha1",
-      });
-
-      const counter = yield* Otp.verifyTotp(token, base32Secret, {
-        digits: 6,
-        period: 30,
-        algorithm: "sha1",
-      });
-
-      expect(Option.isNone(counter)).toBe(false);
+      expect(code).toBe("94287082");
     }),
   );
 
-  it.effect("should reject incorrect TOTP token", () =>
+  it.effect("defaults to six digits, SHA-1 and 30-second steps", () =>
     Effect.gen(function* () {
-      yield* atTestEpoch;
-      const base32Secret = Otp.encodeBase32(rfcSecret);
-      const counter = yield* Otp.verifyTotp("000000", base32Secret, {
-        digits: 6,
-        period: 30,
-        algorithm: "sha1",
-      });
+      yield* TestClock.setTime(59_000);
 
-      expect(Option.isNone(counter)).toBe(true);
+      expect(yield* Otp.generateTotp(rfcSecret)).toBe("287082");
     }),
   );
 
-  it.effect("should work with default config", () =>
+  it.effect("rejects a code from no step in the window", () =>
     Effect.gen(function* () {
-      yield* atTestEpoch;
-      const base32Secret = Otp.encodeBase32(rfcSecret);
-      const token = yield* Otp.generateTotp(base32Secret);
+      yield* TestClock.setTime(59_000);
 
-      expect(token.length).toBe(6);
-
-      const counter = yield* Otp.verifyTotp(token, base32Secret);
-
-      expect(Option.isNone(counter)).toBe(false);
+      expect(Option.isNone(yield* Otp.verifyTotp("000000", rfcSecret))).toBe(true);
     }),
   );
 
-  it.effect("should support different algorithms", () =>
+  // The clock sits at the start of step 100; each code is generated at its own step.
+  const step = 100;
+  const codeAt = (offset: number, period = 30) =>
     Effect.gen(function* () {
-      const base32Secret = Otp.encodeBase32(rfcSecret32);
+      yield* TestClock.setTime((step + offset) * period * 1000);
+      const code = yield* Otp.generateTotp(rfcSecret, { period });
+      yield* TestClock.setTime(step * period * 1000);
+      return code;
+    });
 
-      const sha256Token = yield* Otp.generateTotp(base32Secret, { algorithm: "sha256" });
+  it.effect.each([-1, 0, 1])("window 1 accepts step %i and returns its counter", (offset) =>
+    Effect.gen(function* () {
+      const code = yield* codeAt(offset);
 
-      expect(sha256Token.length).toBe(6);
+      expect(yield* Otp.verifyTotp(code, rfcSecret, { window: 1 })).toEqual(
+        Option.some(step + offset),
+      );
     }),
   );
 
-  it.effect("should support custom period", () =>
+  it.effect.each([-2, 2])("window 1 refuses step %i", (offset) =>
     Effect.gen(function* () {
-      yield* atTestEpoch;
-      const base32Secret = Otp.encodeBase32(rfcSecret);
+      const code = yield* codeAt(offset);
 
-      const token = yield* Otp.generateTotp(base32Secret, { period: 60 });
-
-      const counter = yield* Otp.verifyTotp(token, base32Secret, { period: 60 });
-
-      expect(Option.isNone(counter)).toBe(false);
+      expect(Option.isNone(yield* Otp.verifyTotp(code, rfcSecret, { window: 1 }))).toBe(true);
     }),
   );
 
-  it.effect("should verify tokens within window", () =>
+  it.effect.each([-1, 1])("window 0 refuses step %i", (offset) =>
     Effect.gen(function* () {
-      yield* atTestEpoch;
-      const base32Secret = Otp.encodeBase32(rfcSecret);
+      const code = yield* codeAt(offset);
 
-      // Generate token with current time
-      const token = yield* Otp.generateTotp(base32Secret, {
-        digits: 6,
-        period: 30,
-        algorithm: "sha1",
-      });
+      expect(Option.isNone(yield* Otp.verifyTotp(code, rfcSecret, { window: 0 }))).toBe(true);
+    }),
+  );
 
-      // Verify with a window of 1 (should accept previous and next time steps)
-      const counter = yield* Otp.verifyTotp(token, base32Secret, {
-        digits: 6,
-        period: 30,
-        algorithm: "sha1",
-        window: 1,
-      });
+  it.effect("window 0 accepts the current step", () =>
+    Effect.gen(function* () {
+      const code = yield* codeAt(0);
 
-      expect(Option.isNone(counter)).toBe(false);
+      expect(yield* Otp.verifyTotp(code, rfcSecret, { window: 0 })).toEqual(Option.some(step));
+    }),
+  );
+
+  it.effect("counts steps by a custom period", () =>
+    Effect.gen(function* () {
+      const code = yield* codeAt(-1, 60);
+
+      expect(yield* Otp.verifyTotp(code, rfcSecret, { period: 60 })).toEqual(Option.some(step - 1));
     }),
   );
 });
