@@ -1966,6 +1966,16 @@ export const authGroup = HttpApiGroup.make("auth").add(
     success: HttpApiSchema.Empty(200),
     error: [S.NotFoundError, S.OAuthInvalidClientError, S.OAuthBadRequestError, S.InternalError],
   }).middleware(S.OAuthTokenSchemaErrors),
+  // Introspection endpoint (RFC 7662), for the clients the provider's
+  // `introspection` lists; refusals are RFC 6749 §5.2 error responses.
+  HttpApiEndpoint.post("oidcIntrospect", "/oauth2/introspect", {
+    payload: [
+      S.OidcIntrospectionPayload,
+      S.OidcIntrospectionPayload.pipe(HttpApiSchema.asFormUrlEncoded()),
+    ],
+    success: S.OidcIntrospectionView,
+    error: [S.NotFoundError, S.OAuthInvalidClientError, S.OAuthBadRequestError, S.InternalError],
+  }).middleware(S.OAuthTokenSchemaErrors),
   // UserInfo endpoint: bearer access token -> standard claims.
   HttpApiEndpoint.get("oidcUserInfo", "/oauth2/userinfo", {
     success: S.ClaimsView,

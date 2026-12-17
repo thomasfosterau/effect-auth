@@ -43,13 +43,17 @@ export type Service = typeof OidcProvider.OidcProviderService.Service;
  * The provider, with an `OidcJwtReplayStore` unless `replayStore` is `false`,
  * dynamic registration on and `config` merged over the defaults.
  */
-export const oidcProvider = (
-  options: {
-    readonly replayStore?: boolean;
-    readonly config?: Partial<OidcProvider.OidcProviderConfig>;
-    readonly http?: Layer.Layer<HttpClient.HttpClient>;
-  } = {},
-): Service => {
+export const oidcProvider = (options: OidcProviderOptions = {}): Service =>
+  Effect.runSync(makeOidcProvider(options));
+
+interface OidcProviderOptions {
+  readonly replayStore?: boolean;
+  readonly config?: Partial<OidcProvider.OidcProviderConfig>;
+  readonly http?: Layer.Layer<HttpClient.HttpClient>;
+}
+
+/** {@link oidcProvider} as an effect, for a configuration that hashes secrets when built. */
+export const makeOidcProvider = (options: OidcProviderOptions = {}) => {
   const stores = Layer.mergeAll(
     Layer.succeed(OidcProvider.OidcClientStore, memoryOidcClientStore()),
     Layer.succeed(OidcProvider.OidcCodeStore, memoryOidcCodeStore()),
@@ -68,14 +72,12 @@ export const oidcProvider = (
       : Layer.succeed(OidcProvider.OidcJwtReplayStore, OidcProvider.memoryOidcJwtReplayStore()),
     options.http ?? Layer.empty,
   );
-  return Effect.runSync(
-    OidcProvider.make({
-      issuer: ISSUER,
-      loginPage: "https://idp.test/login",
-      dynamicRegistration: { skipConsent: true },
-      ...options.config,
-    }).pipe(Effect.provide(stores)),
-  );
+  return OidcProvider.make({
+    issuer: ISSUER,
+    loginPage: "https://idp.test/login",
+    dynamicRegistration: { skipConsent: true },
+    ...options.config,
+  }).pipe(Effect.provide(stores));
 };
 
 /** Register a public client (unless `metadata` says otherwise) for codes and refreshes. */

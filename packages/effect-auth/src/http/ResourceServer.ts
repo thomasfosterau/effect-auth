@@ -10,14 +10,24 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
-import type { AuthError } from "../Errors.ts";
+import * as DateTime from "effect/DateTime";
+import * as Redacted from "effect/Redacted";
+import {
+  HttpClient,
+  HttpClientRequest,
+  HttpClientResponse,
+  HttpRouter,
+  HttpServerRequest,
+  HttpServerResponse,
+} from "effect/http";
+import { AuthError } from "../Errors.ts";
 import {
   type OidcAccessTokenInfo,
   OidcProviderService,
   type OidcResourceRequest,
 } from "../OidcProvider.ts";
 import { withNoStore } from "./CacheControl.ts";
+import { OidcIntrospectionView } from "./HttpApiSchema.ts";
 
 /** Where this resource server is and who issues its tokens. */
 export interface ResourceServerConfig {
@@ -99,7 +109,82 @@ export class AccessTokenVerifier extends Context.Service<
       };
     }),
   );
+
+  /**
+   * Verify by RFC 7662 introspection at the authorization server, with the
+   * `HttpClient` in context (over a service binding, its `fetch`). Every call
+   * asks the server, so a revoked token is refused at once. The client must be
+   * one the provider's `introspection.clients` lists; it authenticates with
+   * `client_secret_post`. The server runs the resource's own check, DPoP
+   * proof included, and the answer must name the resource. A refusal is
+   * {@link InvalidAccessToken}; anything else, the server's `invalid_client`
+   * included, is an `AuthError`.
+   */
+  static readonly layerIntrospection = (options: IntrospectionOptions) =>
+    Layer.effect(
+      AccessTokenVerifier,
+      Effect.map(HttpClient.HttpClient, (client) => ({
+        verify: (accessToken: string, request: OidcResourceRequest) =>
+          introspect(client, options, accessToken, request),
+      })),
+    );
 }
+
+/** Where and as whom {@link AccessTokenVerifier.layerIntrospection} introspects. */
+export interface IntrospectionOptions {
+  /** The authorization server's introspection endpoint (`<issuer>/oauth2/introspect`). */
+  readonly endpoint: string;
+  readonly clientId: string;
+  readonly clientSecret: Redacted.Redacted;
+}
+
+const introspectionFault = (cause: unknown) =>
+  new AuthError({ message: "Token introspection failed", cause });
+
+const introspect = (
+  client: HttpClient.HttpClient,
+  options: IntrospectionOptions,
+  accessToken: string,
+  request: OidcResourceRequest,
+): Effect.Effect<OidcAccessTokenInfo, InvalidAccessToken | AuthError> =>
+  Effect.gen(function* () {
+    const presentation = request.presentation ?? { scheme: "Bearer" };
+    const answer = yield* HttpClientRequest.post(options.endpoint).pipe(
+      HttpClientRequest.acceptJson,
+      HttpClientRequest.bodyUrlParams({
+        token: accessToken,
+        token_type_hint: "access_token",
+        client_id: options.clientId,
+        client_secret: Redacted.value(options.clientSecret),
+        resource: request.resource,
+        resource_method: request.method,
+        resource_url: request.url,
+        presentation_scheme: presentation.scheme,
+        ...(presentation.dpopProof !== undefined && { dpop_proof: presentation.dpopProof }),
+      }),
+      client.execute,
+      Effect.flatMap(HttpClientResponse.filterStatusOk),
+      Effect.flatMap(HttpClientResponse.schemaBodyJson(OidcIntrospectionView)),
+      Effect.mapError(introspectionFault),
+    );
+    const { sub, client_id: clientId, aud, exp } = answer;
+    if (
+      !answer.active ||
+      sub === undefined ||
+      clientId === undefined ||
+      exp === undefined ||
+      aud !== request.resource
+    ) {
+      return yield* new InvalidAccessToken({ message: "Invalid or expired access token" });
+    }
+    return {
+      userId: sub,
+      clientId,
+      scopes: (answer.scope ?? "").split(" ").filter(Str.isNonEmpty),
+      audience: aud,
+      expiresAt: DateTime.makeUnsafe(exp * 1000),
+    };
+  });
 
 /** The access grant of the request being served, provided by {@link middleware}. */
 export class CurrentAccessGrant extends Context.Service<CurrentAccessGrant, OidcAccessTokenInfo>()(

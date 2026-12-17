@@ -18,7 +18,7 @@ import * as P from "effect/Predicate";
 import * as Option from "effect/Option";
 import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
-import { Etag, HttpPlatform, HttpRouter } from "effect/http";
+import { Etag, FetchHttpClient, HttpPlatform, HttpRouter } from "effect/http";
 import { HttpApiBuilder } from "effect/http-api";
 import { Hooks } from "./Hooks.ts";
 import { CurrentSession } from "./SessionContext.ts";
@@ -44,6 +44,7 @@ import {
 } from "./password/PasswordReset.ts";
 import { type AuthServices } from "./http/HttpServer.ts";
 import * as HttpServer from "./http/HttpServer.ts";
+import * as ResourceServer from "./http/ResourceServer.ts";
 import { AuthApi } from "./http/HttpApi.ts";
 import { ClientIP, type TrustedProxyConfig } from "./ClientIP.ts";
 import { RateLimiter, RateLimitStore, type RateLimitEntry } from "./RateLimit.ts";
@@ -63,6 +64,8 @@ import {
   type OidcClient,
   type OidcConsent,
   type OidcDynamicRegistrationConfig,
+  type OidcIntrospectionConfig,
+  type TrustedOidcClient,
   type OidcProviderConfig,
   type OidcToken,
   OidcProviderService,
@@ -1636,6 +1639,8 @@ const makeHttpFixture = (
     readonly clientAssertions?: boolean;
     /** `OidcProviderConfig.resources`: the RFC 8707 resources tokens may be for. */
     readonly resources?: readonly string[];
+    readonly trustedClients?: readonly TrustedOidcClient[];
+    readonly introspection?: OidcIntrospectionConfig;
   } = {},
 ) => {
   const usersById = MutableHashMap.empty<string, Types.User>();
@@ -1781,6 +1786,8 @@ const makeHttpFixture = (
       dynamicRegistration: options.dynamicRegistration,
     }),
     ...(options.resources !== undefined && { resources: options.resources }),
+    ...(options.trustedClients !== undefined && { trustedClients: options.trustedClients }),
+    ...(options.introspection !== undefined && { introspection: options.introspection }),
   }).pipe(Layer.provide(oidcDeps));
 
   const oidcLayer = Layer.mergeAll(oidcDeps, oidcServiceLayer);
@@ -3431,6 +3438,126 @@ describe("HTTP dynamic client registration (RFC 7591 / 7592)", () => {
     expect(
       (await fx.handler(get("/oauth2/userinfo", {}, { bearer: tokens.access_token }))).status,
     ).toBe(401);
+  });
+
+  it("introspects a token for a protected resource in another process (RFC 7662)", async () => {
+    const mcp = "https://mcp.test/mcp";
+    const rs = { clientId: "mcp-rs", secret: "mcp-resource-server-secret-0123" };
+    const fx = makeHttpFixture({
+      dynamicRegistration: { skipConsent: true },
+      resources: [mcp],
+      trustedClients: [
+        {
+          clientId: rs.clientId,
+          clientSecret: Redacted.make(rs.secret),
+          name: "MCP",
+          redirectUris: ["https://mcp.test/unused"],
+        },
+      ],
+      introspection: { clients: [rs.clientId] },
+    });
+    const userId = fx.seedUser("introspect@idp.test");
+    const userSid = fx.makeSession(userId);
+    const client = await jsonBody(
+      await fx.handler(
+        post("/register", {
+          redirect_uris: ["https://rp.test/cb"],
+          token_endpoint_auth_method: "none",
+          scope: "openid",
+        }),
+      ),
+      RegistrationResponse,
+    );
+    const pkce = await Effect.runPromise(generatePKCE.pipe(Effect.provide(testCryptoLayer)));
+    const authorize = await fx.handler(
+      get(
+        "/oauth2/authorize",
+        {
+          response_type: "code",
+          client_id: client.client_id,
+          redirect_uri: "https://rp.test/cb",
+          scope: "openid",
+          code_challenge: pkce.codeChallenge,
+          code_challenge_method: "S256",
+          resource: mcp,
+        },
+        { sessionId: userSid },
+      ),
+    );
+    const tokens = await jsonBody(
+      await fx.handler(
+        post("/oauth2/token", {
+          grant_type: "authorization_code",
+          code: searchParam(locationOf(authorize), "code"),
+          redirect_uri: "https://rp.test/cb",
+          code_verifier: pkce.codeVerifier,
+          client_id: client.client_id,
+        }),
+      ),
+      Schema.Struct({ access_token: Schema.String }),
+    );
+
+    const introspect = (form: Record<string, string>) =>
+      fx.handler(post("/oauth2/introspect", form));
+    const Answer = Schema.Struct({
+      active: Schema.Boolean,
+      sub: Schema.optional(Schema.String),
+      aud: Schema.optional(Schema.String),
+      token_type: Schema.optional(Schema.String),
+    });
+    const caller = { client_id: rs.clientId, client_secret: rs.secret };
+    const answered = await introspect({ token: tokens.access_token, ...caller });
+    expect(answered.status).toBe(200);
+    expect(answered.headers.get("cache-control")).toBe("no-store");
+    expect(await jsonBody(answered, Answer)).toEqual({
+      active: true,
+      sub: userId,
+      aud: mcp,
+      token_type: "Bearer",
+    });
+    // The token's own client is not a listed caller.
+    const refused = await introspect({ token: tokens.access_token, client_id: client.client_id });
+    expect(refused.status).toBe(401);
+    expect((await jsonBody(refused, OAuthErrorBody)).error).toBe("invalid_client");
+    // `resource` without the request it answers is malformed.
+    const partial = await introspect({ token: tokens.access_token, ...caller, resource: mcp });
+    expect((await jsonBody(partial, OAuthErrorBody)).error).toBe("invalid_request");
+
+    // The remote verifier: over the handler, as over a service binding.
+    const verifier = ResourceServer.AccessTokenVerifier.layerIntrospection({
+      endpoint: "http://idp.test/oauth2/introspect",
+      clientId: rs.clientId,
+      clientSecret: Redacted.make(rs.secret),
+    }).pipe(
+      Layer.provide(FetchHttpClient.layer),
+      Layer.provide(
+        Layer.succeed(FetchHttpClient.Fetch, (input, init) => {
+          const request = new Request(input, init);
+          request.headers.set("cf-connecting-ip", FIXTURE_CLIENT_HEADERS["cf-connecting-ip"]);
+          return fx.handler(request);
+        }),
+      ),
+    );
+    const verify = (resource: string) =>
+      Effect.runPromise(
+        Effect.flatMap(ResourceServer.AccessTokenVerifier, (v) =>
+          v.verify(tokens.access_token, { resource, method: "POST", url: resource }),
+        ).pipe(
+          Effect.match({ onSuccess: (accepted) => accepted.userId, onFailure: (e) => e._tag }),
+          Effect.provide(verifier),
+        ),
+      );
+    expect(await verify(mcp)).toBe(userId);
+
+    // Revoked at the authorization server: refused by the next request at once.
+    const revoked = await fx.handler(
+      post("/oauth2/revoke", { token: tokens.access_token, client_id: client.client_id }),
+    );
+    expect(revoked.status).toBe(200);
+    expect(await verify(mcp)).toBe("InvalidAccessToken");
+    expect(
+      await jsonBody(await introspect({ token: tokens.access_token, ...caller }), Answer),
+    ).toEqual({ active: false });
   });
 
   it.effect("registers an MCP client and runs authorization_code + PKCE S256 to a token", () =>
