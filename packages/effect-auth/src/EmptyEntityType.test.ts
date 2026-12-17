@@ -8,6 +8,7 @@
  * refuse a request that names an empty type, and an empty-type reference
  * equals nothing, itself included.
  */
+import { expectFailTag } from "./testing/ResultAssertions.ts";
 import { assert, describe, expect, it } from "vite-plus/test";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -219,7 +220,7 @@ describe("Entity: an empty type names no entity", () => {
 
   it("is refused when decoded", () => {
     const decode = Schema.decodeExit(Entity.EntityRef);
-    expect(Exit.isFailure(decode({ type: "", id: "alice" }))).toBe(true);
+    expectFailTag(decode({ type: "", id: "alice" }), "SchemaError");
     expect(Exit.isSuccess(decode({ type: "User", id: "alice" }))).toBe(true);
     expect(
       Exit.isFailure(
