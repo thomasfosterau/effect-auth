@@ -1,10 +1,15 @@
 /**
- * Test-only assertions over a `Result`, for the parsers that answer one.
+ * Test-only assertions over a `Result` or `Exit`, for the parsers and refusal
+ * paths that answer one.
  *
  * Never published (`tsconfig.json` excludes this file).
  */
 
 import { assert } from "vite-plus/test";
+import * as Cause from "effect/Cause";
+import * as Exit from "effect/Exit";
+import * as Option from "effect/Option";
+import * as P from "effect/Predicate";
 import * as Result from "effect/Result";
 
 /** The success of `result`; a failure fails the test with its message. */
@@ -21,5 +26,37 @@ export const successOf = <A, E extends { readonly message: string }>(
 /** The failure of `result`; a success fails the test. */
 export const failureOf = <A, E>(result: Result.Result<A, E>): E => {
   assert(Result.isFailure(result), "expected a failure");
+  return result.failure;
+};
+
+/**
+ * Asserts `exit` failed with a typed error tagged `tag` (never a defect) and
+ * returns it. `Exit.findErrorOption` returns only typed `Fail` reasons, so a
+ * pure `Die` fails the assertion.
+ */
+export const expectFailTag = <A, E>(exit: Exit.Exit<A, E>, tag: string): E => {
+  assert(Exit.isFailure(exit), "expected a failure, got a success");
+  const failure = Exit.findErrorOption(exit);
+  assert(
+    Option.isSome(failure),
+    `expected a typed failure tagged ${tag}, got a defect:\n${Cause.pretty(exit.cause)}`,
+  );
+  assert(
+    P.hasProperty(failure.value, "_tag") && failure.value._tag === tag,
+    `expected failure tagged ${tag}, got ${String(P.hasProperty(failure.value, "_tag") ? failure.value._tag : "no _tag")}`,
+  );
+  return failure.value;
+};
+
+/**
+ * Asserts `result` is a failure tagged `tag` and returns it. Unlike
+ * `Result.isFailure`, this also rejects a defect-shaped failure.
+ */
+export const expectFailTagResult = <A, E>(result: Result.Result<A, E>, tag: string): E => {
+  assert(Result.isFailure(result), "expected a failure, got a success");
+  assert(
+    P.hasProperty(result.failure, "_tag") && result.failure._tag === tag,
+    `expected failure tagged ${tag}, got ${String(P.hasProperty(result.failure, "_tag") ? result.failure._tag : "no _tag")}`,
+  );
   return result.failure;
 };

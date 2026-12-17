@@ -3,6 +3,7 @@ import { it } from "@effect/vitest";
 import { type RateLimitEntry, RateLimitStore } from "../RateLimit.ts";
 import { EmailPasswordStore, exemptFromSecondFactor } from "./EmailPassword.ts";
 import { enrolledGate, testChallenge } from "../testing/SecondFactor.ts";
+import { expectFailTagResult } from "../testing/ResultAssertions.ts";
 import {
   memoryApiKeyStore,
   memoryEmailPasswordStore,
@@ -381,8 +382,8 @@ describe("EmailOtpService", () => {
             { requesterBinding: true },
           ),
         );
-        expect(Result.isFailure(outcome.bare)).toBe(true);
-        expect(Result.isFailure(outcome.other)).toBe(true);
+        expectFailTagResult(outcome.bare, "EmailOtpError");
+        expectFailTagResult(outcome.other, "EmailOtpError");
         expect(outcome.beside.verified).toBe(true);
       }),
     );

@@ -7,6 +7,7 @@ import * as PlatformCrypto from "../PlatformCrypto.ts";
 import { RootSecret, type RootSecretError } from "../RootSecret.ts";
 import { pbkdf2Hasher, type PasswordHasher } from "./Password.ts";
 import { pepperedHasher } from "./Pepper.ts";
+import { expectFailTag } from "../testing/ResultAssertions.ts";
 
 const OLD_SECRET = "0123456789abcdef".repeat(4);
 const NEW_SECRET = "fedcba9876543210".repeat(4);
@@ -61,7 +62,7 @@ describe("pepperedHasher", () => {
       const exit = yield* withHasher(under(NEW_SECRET), (hasher) =>
         hasher.verify("correct horse", hash),
       );
-      expect(Exit.isFailure(exit)).toBe(true);
+      expectFailTag(exit, "HashingError");
     }),
   );
 
@@ -125,10 +126,10 @@ describe("pepperedHasher", () => {
       );
       assert(Exit.isSuccess(exit));
       const [emptyHash, emptyVerify, long, malformed] = exit.value;
-      expect(Exit.isFailure(emptyHash)).toBe(true);
-      expect(Exit.isFailure(emptyVerify)).toBe(true);
+      expectFailTag(emptyHash, "HashingError");
+      expectFailTag(emptyVerify, "HashingError");
       expect(long).toBe(false);
-      expect(Exit.isFailure(malformed)).toBe(true);
+      expectFailTag(malformed, "HashingError");
     }),
   );
 });
