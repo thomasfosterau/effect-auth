@@ -11,6 +11,8 @@ The core's default `PasswordHasher` is PBKDF2-SHA256 at 600,000 iterations, beca
 | Node.js 24.7+, Bun 1.4+           | the core's `Password.argon2idHasherLayer` with `NodeCrypto.layerKdf` |
 | Cloudflare Workers, Deno, browser | this package's `argon2HasherLayer`                                   |
 
+On Node, prefer the core's hasher where you can: it runs `crypto.argon2` off the event loop, and native Argon2 is faster. In [rust-wasm-packages' benchmark](https://github.com/thomasfosterau/rust-wasm-packages/blob/trunk/docs/benchmarks.md) (Node 26 on a 4-CPU x86-64 machine), a `defaultProfile` hash took about 19 ms natively against 23 ms in WebAssembly, and at RFC 9106's 64 MiB, t = 3, p = 4 profile 53 ms against 158 ms, because the native code runs the lanes on threads. Either hasher verifies the other's hashes.
+
 Existing PBKDF2 hashes keep verifying behind `multiAlgorithmVerifier` ([migrating](#migrating-from-another-hasher)) and are rewritten as Argon2id at each user's next sign-in.
 
 ## The hasher on its own
