@@ -129,10 +129,10 @@ const checkDocument = (
     return Effect.fail(refuse("A metadata document must not hold a client secret"));
   }
   const method = document.token_endpoint_auth_method ?? "none";
-  return Option.match(Option.fromUndefinedOr(SECRETLESS_AUTH_METHODS.find((m) => m === method)), {
-    onNone: () => Effect.fail(refuse(`Unsupported token_endpoint_auth_method: ${method}`)),
-    onSome: Effect.succeed,
-  });
+  return Effect.fromOption(
+    Option.fromUndefinedOr(SECRETLESS_AUTH_METHODS.find((m) => m === method)),
+    () => refuse(`Unsupported token_endpoint_auth_method: ${method}`),
+  );
 };
 
 /** `logo_uri` and `client_uri`, kept only when they are https URLs. */
