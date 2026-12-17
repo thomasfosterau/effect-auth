@@ -288,10 +288,11 @@ export const argon2Hasher = (options?: Argon2Options): PasswordHasherService => 
   return Password.normalizingHasher({
     algorithm: ARGON2ID,
 
-    needsRehash: (hash: string): boolean => {
-      const read = readHash(hash, limits);
-      return "refused" in read || isWeaker(read.stored, costs);
-    },
+    needsRehash: (hash: string) =>
+      Effect.sync(() => {
+        const read = readHash(hash, limits);
+        return "refused" in read || isWeaker(read.stored, costs);
+      }),
 
     hash: Effect.fn("effect-auth.password.hash", {
       attributes: { algorithm: ARGON2ID },

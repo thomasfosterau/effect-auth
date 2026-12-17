@@ -54,10 +54,13 @@ export const verifyPasswordOrDecoy = (
         ? checkPassword(multiVerifier.value, password, hashToVerify)
         : checkPassword(passwordHasher, password, hashToVerify)
     ).pipe(Effect.catchTag("HashingError", () => Effect.succeed({ valid: false, rehash: false })));
+    const extraRehash =
+      checked.valid && !checked.rehash && passwordHasher.needsRehash !== undefined
+        ? yield* passwordHasher.needsRehash(hashToVerify)
+        : false;
     return {
       valid: checked.valid,
-      rehash:
-        checked.valid && (checked.rehash || (passwordHasher.needsRehash?.(hashToVerify) ?? false)),
+      rehash: checked.valid && (checked.rehash || extraRehash),
     };
   });
 

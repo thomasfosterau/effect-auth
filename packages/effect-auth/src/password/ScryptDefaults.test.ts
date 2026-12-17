@@ -79,13 +79,17 @@ describe("scrypt defaults", () => {
     }),
   );
 
-  it("needsRehash flags any hash below the default cost", () => {
-    const hasher = scryptHasher();
-    const salt = "00".repeat(16);
-    const key = "00".repeat(64);
-    expect(hasher.needsRehash?.(`scrypt$131072$8$1$${salt}$${key}`)).toBe(false);
-    expect(hasher.needsRehash?.(`scrypt$65536$8$1$${salt}$${key}`)).toBe(true);
-  });
+  it.effect("needsRehash flags any hash below the default cost", () =>
+    Effect.gen(function* () {
+      const hasher = scryptHasher();
+      const salt = "00".repeat(16);
+      const key = "00".repeat(64);
+      assert(hasher.needsRehash !== undefined, "the hasher reports rehashing");
+      const nr = hasher.needsRehash;
+      expect(yield* nr(`scrypt$131072$8$1$${salt}$${key}`)).toBe(false);
+      expect(yield* nr(`scrypt$65536$8$1$${salt}$${key}`)).toBe(true);
+    }),
+  );
 
   it.effect("verify accepts a stored hash at the default parameters", () =>
     Effect.gen(function* () {

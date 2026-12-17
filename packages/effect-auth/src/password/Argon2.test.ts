@@ -133,8 +133,10 @@ describe.skipIf(!hasArgon2)("argon2idHasher derivation", () => {
       const { hash } = yield* run(writer.hash("pw"));
       const { hasher: reader } = hasherWith({ memoryCost: 512, timeCost: 2 });
       expect(yield* run(reader.verify("pw", hash))).toBe(true);
-      expect(reader.needsRehash?.(hash)).toBe(true);
-      expect(writer.needsRehash?.(hash)).toBe(false);
+      expect(reader.needsRehash !== undefined ? yield* reader.needsRehash(hash) : false).toBe(true);
+      expect(writer.needsRehash !== undefined ? yield* writer.needsRehash(hash) : false).toBe(
+        false,
+      );
     }),
   );
 
@@ -186,7 +188,9 @@ describe("argon2idHasher refusals", () => {
     const exit = await Effect.runPromise(runExit(hasher.verify("pw", hash)));
     assert(Exit.isFailure(exit));
     expect(calls()).toBe(0);
-    expect(hasher.needsRehash?.(hash)).toBe(true);
+    expect(
+      await Effect.runPromise((hasher.needsRehash ?? (() => Effect.succeed(false)))(hash)),
+    ).toBe(true);
   });
 
   it.effect("refuses empty inputs and caps the password before the KDF", () =>

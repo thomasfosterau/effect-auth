@@ -54,16 +54,26 @@ describe("pbkdf2 defaults", () => {
     }),
   );
 
-  it("needsRehash flags any hash below the default count", () => {
-    const hasher = pbkdf2Hasher();
-    expect(hasher.needsRehash?.(`pbkdf2-sha256$600000$${SALT}$${KEY}`)).toBe(false);
-    expect(hasher.needsRehash?.(`pbkdf2-sha256$599999$${SALT}$${KEY}`)).toBe(true);
-  });
+  it.effect("needsRehash flags any hash below the default count", () =>
+    Effect.gen(function* () {
+      const hasher = pbkdf2Hasher();
+      assert(hasher.needsRehash !== undefined, "the hasher reports rehashing");
+      const nr = hasher.needsRehash;
+      expect(yield* nr(`pbkdf2-sha256$600000$${SALT}$${KEY}`)).toBe(false);
+      expect(yield* nr(`pbkdf2-sha256$599999$${SALT}$${KEY}`)).toBe(true);
+    }),
+  );
 
-  it("needsRehash flags a stored key that is not 32 bytes, even at the current count", () => {
-    const hasher = pbkdf2Hasher();
-    expect(hasher.needsRehash?.(`pbkdf2-sha256$600000$${SALT}$${"00".repeat(64)}`)).toBe(true);
-  });
+  it.effect("needsRehash flags a stored key that is not 32 bytes, even at the current count", () =>
+    Effect.gen(function* () {
+      const hasher = pbkdf2Hasher();
+      expect(
+        yield* hasher.needsRehash === undefined
+          ? Effect.succeed(false)
+          : hasher.needsRehash(`pbkdf2-sha256$600000$${SALT}$${"00".repeat(64)}`),
+      ).toBe(true);
+    }),
+  );
 });
 
 describe("pbkdf2 iterations option", () => {
@@ -99,13 +109,17 @@ describe("pbkdf2 iterations option", () => {
     });
   });
 
-  it("needsRehash compares against the configured count, not the default", () => {
-    const hasher = pbkdf2Hasher({ iterations: 1000 });
-    expect(hasher.needsRehash?.(`pbkdf2-sha256$1000$${SALT}$${KEY}`)).toBe(false);
-    expect(hasher.needsRehash?.(`pbkdf2-sha256$999$${SALT}$${KEY}`)).toBe(true);
-    // A stronger stored hash is kept, even above the configured count.
-    expect(hasher.needsRehash?.(`pbkdf2-sha256$600000$${SALT}$${KEY}`)).toBe(false);
-  });
+  it.effect("needsRehash compares against the configured count, not the default", () =>
+    Effect.gen(function* () {
+      const hasher = pbkdf2Hasher({ iterations: 1000 });
+      assert(hasher.needsRehash !== undefined, "the hasher reports rehashing");
+      const nr = hasher.needsRehash;
+      expect(yield* nr(`pbkdf2-sha256$1000$${SALT}$${KEY}`)).toBe(false);
+      expect(yield* nr(`pbkdf2-sha256$999$${SALT}$${KEY}`)).toBe(true);
+      // A stronger stored hash is kept, even above the configured count.
+      expect(yield* nr(`pbkdf2-sha256$600000$${SALT}$${KEY}`)).toBe(false);
+    }),
+  );
 
   it.effect("verify reads the count from the stored hash, not the configured one", () =>
     Effect.gen(function* () {
@@ -161,7 +175,11 @@ describe("pbkdf2 stored iteration limit", () => {
       // Refused before any derivation: an unguarded verify would run PBKDF2 at
       // this count, minutes of CPU at the top of the range.
       expect(derive).not.toHaveBeenCalled();
-      expect(pbkdf2Hasher().needsRehash?.(hash)).toBe(true);
+      expect(
+        await Effect.runPromise(
+          (pbkdf2Hasher().needsRehash ?? (() => Effect.succeed(false)))(hash),
+        ),
+      ).toBe(true);
     },
   );
 
@@ -233,7 +251,9 @@ describe("pbkdf2 stored salt and digest lengths", () => {
     assert(Result.isFailure(result));
     expect(result.failure._tag).toBe("HashingError");
     expect(derive).not.toHaveBeenCalled();
-    expect(pbkdf2Hasher().needsRehash?.(hash)).toBe(true);
+    expect(
+      await Effect.runPromise((pbkdf2Hasher().needsRehash ?? (() => Effect.succeed(false)))(hash)),
+    ).toBe(true);
   });
 
   it.effect("refuses a stored hash longer than 512 characters before parsing it", () =>
@@ -243,7 +263,7 @@ describe("pbkdf2 stored salt and digest lengths", () => {
       assert(Result.isFailure(result));
       expect(result.failure._tag).toBe("HashingError");
       expect(derive).not.toHaveBeenCalled();
-      expect(pbkdf2Hasher().needsRehash?.(hash)).toBe(true);
+      expect(yield* (pbkdf2Hasher().needsRehash ?? (() => Effect.succeed(false)))(hash)).toBe(true);
     }),
   );
 

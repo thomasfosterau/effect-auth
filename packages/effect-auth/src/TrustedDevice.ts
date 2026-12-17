@@ -56,7 +56,7 @@ import {
   tokenHasher,
 } from "./TokenHash.ts";
 import type * as Types from "./Types.ts";
-import { MultiFactorService } from "./multifactor/MultiFactor.ts";
+import { MultiFactorService, totpSecondFactorGate } from "./multifactor/MultiFactor.ts";
 import { randomBase64UrlToken } from "./RandomToken.ts";
 import { type TrustedDeviceRecord, TrustedDeviceStore } from "./TrustedDeviceStore.ts";
 import { lifetime } from "./Lifetime.ts";
@@ -468,18 +468,6 @@ export const TrustedDeviceWithMultiFactorGateLayer: Layer.Layer<
     const trustedDeviceService = yield* TrustedDeviceService;
     const multiFactor = yield* MultiFactorService;
 
-    const totpGate: typeof SecondFactorGate.Service = {
-      required: (user) => multiFactor.isEnabled(user.id),
-      begin: (user) =>
-        multiFactor
-          .beginChallenge(user.id)
-          .pipe(
-            Effect.catchTag("MultiFactorError", (err) =>
-              Effect.fail(new Errors.AuthError({ message: err.message })),
-            ),
-          ),
-    };
-
-    return gate(trustedDeviceService, totpGate);
+    return gate(trustedDeviceService, totpSecondFactorGate(multiFactor));
   }),
 );
