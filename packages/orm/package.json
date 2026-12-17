@@ -81,6 +81,10 @@
       "types": "./dist/EmailPasswordStore.d.ts",
       "import": "./dist/EmailPasswordStore.js"
     },
+    "./FromSql": {
+      "types": "./dist/FromSql.d.ts",
+      "import": "./dist/FromSql.js"
+    },
     "./IdentifierStore": {
       "types": "./dist/IdentifierStore.d.ts",
       "import": "./dist/IdentifierStore.js"
