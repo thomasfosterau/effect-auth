@@ -93,16 +93,24 @@ const RequestContext = Schema.Record(Schema.String, Entity.AttributeValue);
 
 const named = (builder: Builder, name: string) => builder.named(name);
 
-const index = (
-  table: OrmTable.AnyTable,
-  suffix: string,
-  columns: ReadonlyArray<OrmTable.AnyColumn>,
-  options?: Parameters<typeof Index.make>[3],
-) => Index.make(`${OrmTable.getName(table)}_${suffix}`, table, columns, options);
+/** An index's SQL name, from its table's name and what it indexes. */
+export type IndexNamer = (table: string, suffix: string) => string;
+
+const defaultIndexName: IndexNamer = (table, suffix) => `${table}_${suffix}`;
 
 /** Declare the core tables and their indexes in one dialect. */
-export const defineCoreTables = (kit: ColumnKit, names: CoreTableNames) => {
+export const defineCoreTables = (
+  kit: ColumnKit,
+  names: CoreTableNames,
+  indexName: IndexNamer = defaultIndexName,
+) => {
   const { text, integer, millis, timestamp, boolean, json } = kit;
+  const index = (
+    table: OrmTable.AnyTable,
+    suffix: string,
+    columns: ReadonlyArray<OrmTable.AnyColumn>,
+    options?: Parameters<typeof Index.make>[3],
+  ) => Index.make(indexName(OrmTable.getName(table), suffix), table, columns, options);
 
   const userRoles = OrmTable.make(
     names.userRoles,

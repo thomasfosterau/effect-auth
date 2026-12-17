@@ -6,6 +6,7 @@
  * them as they do `Pg.tables`.
  */
 
+import * as Option from "effect/Option";
 import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
@@ -14,7 +15,7 @@ import * as Column from "@thomasfosterau/effect-orm/Column";
 import * as OrmDatabase from "@thomasfosterau/effect-orm/Database";
 import * as Index from "@thomasfosterau/effect-orm/TableIndex";
 import * as Table from "@thomasfosterau/effect-orm/Table";
-import { type ColumnKit, defineCoreTables } from "./CoreTables.ts";
+import { type ColumnKit, type IndexNamer, defineCoreTables } from "./CoreTables.ts";
 import { type TableNames, defaultTableNames } from "./TableNames.ts";
 
 const SafeInteger = Schema.Int.check(
@@ -74,6 +75,31 @@ const kit: ColumnKit = {
 export const defaultPortableTableNames: TableNames = R.map(defaultTableNames, (name) =>
   name.replace(/^effect_auth_/, "auth_"),
 );
+
+/**
+ * The core `./sql`'s names for the indexes it has, by the name `CoreTables`
+ * would give them, so a database it created keeps its indexes.
+ */
+const sqlIndexSuffixes = {
+  expires_at_idx: "expires_idx",
+  user_id_idx: "user_idx",
+  provider_key: "provider_idx",
+  last_failure_at_idx: "last_idx",
+  locked_until_idx: "locked_idx",
+  slug_key: "slug_idx",
+  organization_id_user_id_key: "org_user_idx",
+  organization_id_created_at_idx: "org_created_idx",
+  organization_id_idx: "org_idx",
+  team_id_user_id_key: "team_user_idx",
+  organization_id_role_key: "org_role_idx",
+  organization_id_domain_key: "org_domain_idx",
+  verified_domain_key: "verified_idx",
+  domain_created_at_idx: "domain_idx",
+  status_expires_at_idx: "pending_idx",
+} satisfies Readonly<Record<string, string>>;
+
+const sqlIndexName: IndexNamer = (table, suffix) =>
+  `${table}_${Option.getOrElse(R.get<string, string>(sqlIndexSuffixes, suffix), () => suffix)}`;
 
 const Permissions = Schema.Record(Schema.String, Schema.Array(Schema.String));
 
@@ -171,7 +197,7 @@ export const defineTables = (names?: Partial<TableNames>) => {
     interval: Column.integer().named("poll_interval"),
   });
 
-  const core = defineCoreTables(kit, resolved);
+  const core = defineCoreTables(kit, resolved, sqlIndexName);
 
   return {
     ...core.tables,
@@ -203,7 +229,7 @@ export const defineTables = (names?: Partial<TableNames>) => {
       Index.make(`${resolved.rateLimits}_reset_idx`, rateLimits, [rateLimits.resetAt]),
       tokens,
       Index.make(`${resolved.tokens}_purpose_user_id_idx`, tokens, [tokens.purpose, tokens.userId]),
-      Index.make(`${resolved.tokens}_expires_at_idx`, tokens, [tokens.expiresAt]),
+      Index.make(`${resolved.tokens}_expires_idx`, tokens, [tokens.expiresAt]),
       deviceAuthorizations,
       Index.make(
         `${resolved.deviceAuthorizations}_user_code_key`,
