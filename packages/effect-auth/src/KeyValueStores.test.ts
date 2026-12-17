@@ -186,16 +186,75 @@ const link = (token: string, email: string): MagicLinkToken => ({
 });
 
 describe("KeyValueStores", () => {
-  it("exports individual layers", () => {
-    expect(OAuthStateStoreKV).toBeDefined();
-    expect(ChallengeStoreKV).toBeDefined();
-    expect(RateLimitStoreKV).toBeDefined();
-    expect(EmailVerificationStoreKV).toBeDefined();
-    expect(PasswordResetStoreKV).toBeDefined();
-    expect(MagicLinkStoreKV).toBeDefined();
-    expect(EmailOtpStoreKV).toBeDefined();
-    expect(PendingMultiFactorStoreKV).toBeDefined();
-  });
+  it.effect("each exported layer provides its store service over the in-memory KV", () =>
+    Effect.gen(function* () {
+      const kv = KeyValueStore.layerMemory;
+      expect(
+        Option.isSome(
+          yield* Effect.provide(
+            Effect.serviceOption(OAuthStateStore),
+            Layer.provide(OAuthStateStoreKV, kv),
+          ),
+        ),
+      ).toBe(true);
+      expect(
+        Option.isSome(
+          yield* Effect.provide(
+            Effect.serviceOption(ChallengeStore),
+            Layer.provide(ChallengeStoreKV, kv),
+          ),
+        ),
+      ).toBe(true);
+      expect(
+        Option.isSome(
+          yield* Effect.provide(
+            Effect.serviceOption(RateLimitStore),
+            Layer.provide(RateLimitStoreKV, kv),
+          ),
+        ),
+      ).toBe(true);
+      expect(
+        Option.isSome(
+          yield* Effect.provide(
+            Effect.serviceOption(EmailVerificationStore),
+            Layer.provide(EmailVerificationStoreKV, kv),
+          ),
+        ),
+      ).toBe(true);
+      expect(
+        Option.isSome(
+          yield* Effect.provide(
+            Effect.serviceOption(PasswordResetStore),
+            Layer.provide(PasswordResetStoreKV, kv),
+          ),
+        ),
+      ).toBe(true);
+      expect(
+        Option.isSome(
+          yield* Effect.provide(
+            Effect.serviceOption(MagicLinkStore),
+            Layer.provide(MagicLinkStoreKV, kv),
+          ),
+        ),
+      ).toBe(true);
+      expect(
+        Option.isSome(
+          yield* Effect.provide(
+            Effect.serviceOption(EmailOtpStore),
+            Layer.provide(EmailOtpStoreKV, kv),
+          ),
+        ),
+      ).toBe(true);
+      expect(
+        Option.isSome(
+          yield* Effect.provide(
+            Effect.serviceOption(PendingMultiFactorStore),
+            Layer.provide(PendingMultiFactorStoreKV, kv),
+          ),
+        ),
+      ).toBe(true);
+    }),
+  );
 
   describe("a failing backend", () => {
     const backendError = new KeyValueStore.KeyValueStoreError({ message: "down", method: "get" });
