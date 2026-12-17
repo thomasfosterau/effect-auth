@@ -1,3 +1,4 @@
+import { expectFailTag } from "../testing/ResultAssertions.ts";
 import { describe, expect, it } from "vite-plus/test";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
@@ -7,7 +8,7 @@ describe("request input bounds", () => {
   it("refuses a decoded string over the bound and accepts one at it", () => {
     const decode = Schema.decodeUnknownExit(S.NameInput);
     expect(Exit.isSuccess(decode("n".repeat(S.MAX_NAME_LENGTH)))).toBe(true);
-    expect(Exit.isFailure(decode("n".repeat(S.MAX_NAME_LENGTH + 1)))).toBe(true);
+    expectFailTag(decode("n".repeat(S.MAX_NAME_LENGTH + 1)), "SchemaError");
   });
 
   it("encodes a stored value of any size, so a record above a bound stays readable", () => {
@@ -22,6 +23,6 @@ describe("request input bounds", () => {
     // `{"a":""}` is 8 bytes; each "é" is two.
     const within = { a: "é".repeat((S.MAX_ATTRIBUTES_BYTES - 8) / 2) };
     expect(Exit.isSuccess(decode(within))).toBe(true);
-    expect(Exit.isFailure(decode({ ...within, b: 1 }))).toBe(true);
+    expectFailTag(decode({ ...within, b: 1 }), "SchemaError");
   });
 });

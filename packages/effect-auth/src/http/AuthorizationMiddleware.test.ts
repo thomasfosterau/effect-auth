@@ -1,3 +1,4 @@
+import { expectFailTag } from "../testing/ResultAssertions.ts";
 import { assert, describe, expect, onTestFinished } from "vite-plus/test";
 import { it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
@@ -328,7 +329,7 @@ describe("makeAuthorizationMiddleware – instance isolation", () => {
         const aliceOnDoc2 = yield* Effect.exit(runGate(GuardDoc2, { principal: alice }));
 
         expect(Exit.isSuccess(aliceOnDoc1)).toBe(true);
-        expect(Exit.isFailure(aliceOnDoc2)).toBe(true);
+        expectFailTag(aliceOnDoc2, "Forbidden");
       }),
   );
 });

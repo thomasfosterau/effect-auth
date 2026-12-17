@@ -1,3 +1,4 @@
+import { expectFailTag } from "../testing/ResultAssertions.ts";
 import { sha256Hex } from "../testing/Sha256.ts";
 import { testCryptoLayer } from "../testing/TestCrypto.ts";
 import { describe, expect, beforeEach, assert } from "vite-plus/test";
@@ -1227,7 +1228,7 @@ describe("EmailPasswordService — migration and security hardening", () => {
       assert(updatedHash !== undefined, "the user has a password hash");
       expect(updatedHash.startsWith(`$${Password.PEPPERED_ALGORITHM}$`)).toBe(true);
       expect(Exit.isSuccess(yield* signIn("pepper-password"))).toBe(true);
-      expect(Exit.isFailure(yield* signIn("wrong-password"))).toBe(true);
+      expectFailTag(yield* signIn("wrong-password"), "InvalidCredentialsError");
     }),
   );
 
