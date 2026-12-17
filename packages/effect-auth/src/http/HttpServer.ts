@@ -861,17 +861,15 @@ const introspectionResourceRequest = (payload: S.OidcIntrospectionPayload) => {
   if (method === undefined || url === undefined) {
     return tokenError("invalid_request", "resource needs resource_method and resource_url");
   }
-  return Effect.succeed(
-    Option.some({
-      resource,
-      method,
-      url,
-      presentation: {
-        scheme: payload.presentation_scheme ?? "Bearer",
-        ...(payload.dpop_proof !== undefined && { dpopProof: payload.dpop_proof }),
-      },
-    }),
-  );
+  return Effect.succeedSome({
+    resource,
+    method,
+    url,
+    presentation: {
+      scheme: payload.presentation_scheme ?? "Bearer",
+      ...(payload.dpop_proof !== undefined && { dpopProof: payload.dpop_proof }),
+    },
+  });
 };
 
 const epochSeconds = (instant: DateTime.Utc) => Math.floor(DateTime.toEpochMillis(instant) / 1000);
