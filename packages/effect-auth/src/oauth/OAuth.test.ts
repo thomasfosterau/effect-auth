@@ -1483,6 +1483,42 @@ describe("OAuthService encryptTokens", () => {
     );
   });
 
+  it("clears the replaced token's expiresAt when the refresh response states no lifetime", async () => {
+    const { stored, layer: accountStoreLive } = makeAccountStore();
+    const past = DateTime.makeUnsafe("2020-01-01T00:00:00Z");
+    MutableHashMap.set(stored, "github:gh-1", {
+      id: "acc-1",
+      userId: "user-1",
+      provider: "github",
+      providerId: "gh-1",
+      accessToken: "old-access",
+      refreshToken: "old-refresh",
+      expiresAt: past,
+      createdAt: past,
+      updatedAt: past,
+    });
+    const service = await runPromiseHttp(
+      OAuth.make({ github: githubProvider }).pipe(
+        Effect.provide(Layer.mergeAll(accountStoreLive, unusedDepsLayer)),
+      ),
+    );
+    const refresh = (tokens: OAuthTokenResponse) =>
+      withFetch(
+        () => json(tokens),
+        () =>
+          Effect.runPromise(
+            service.refreshAccessToken("user-1", "github").pipe(Effect.provide(accountStoreLive)),
+          ),
+      ).then(() => Option.getOrUndefined(MutableHashMap.get(stored, "github:gh-1")));
+
+    const unknown = await refresh({ access_token: "a1", token_type: "bearer" });
+    expect(unknown?.expiresAt).toBeUndefined();
+    expect(unknown?.refreshToken).toBeDefined();
+
+    const known = await refresh({ access_token: "a2", token_type: "bearer", expires_in: 3600 });
+    assert(known?.expiresAt !== undefined, "a stated lifetime is stored");
+    expect(DateTime.isGreaterThan(known.expiresAt, past)).toBe(true);
+  });
   it("accepts a custom TokenCipher via { cipher }", async () => {
     const { stored, layer: accountStoreLive } = makeAccountStore();
     const customCipher = await Effect.runPromise(makeCipher(TEST_SECRET));

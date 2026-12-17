@@ -391,6 +391,45 @@ describe("HttpMiddleware.layer – bearer handler", () => {
       expect(Exit.isFailure(exit)).toBe(true);
     }),
   );
+
+  it.effect("a token the session path refused is not validated again by the bearer fallback", () =>
+    Effect.gen(function* () {
+      let validations = 0;
+      const counting: typeof SessionService.Service = {
+        ...mockSessionService,
+        validateSession: (id: string) =>
+          Effect.suspend(() => {
+            validations += 1;
+            return mockSessionService.validateSession(id);
+          }),
+      };
+      const request = makeWebRequest({ authorization: "Bearer dead-token-xyz" });
+      const exits = yield* Effect.gen(function* () {
+        const svc = yield* AuthMiddleware;
+        const viaSession = yield* Effect.exit(
+          svc
+            .conduit_session(Effect.succeed(ok), { ...standIn, credential: Redacted.make("") })
+            .pipe(provideRouterServices(request)),
+        );
+        const viaBearer = yield* Effect.exit(
+          svc
+            .bearer(Effect.succeed(ok), {
+              ...standIn,
+              credential: Redacted.make("dead-token-xyz"),
+            })
+            .pipe(provideRouterServices(request)),
+        );
+        return [viaSession, viaBearer] as const;
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(authLayer, Layer.succeed(SessionService, counting), Hooks.Default),
+        ),
+      );
+
+      expect(exits.map(Exit.isFailure)).toEqual([true, true]);
+      expect(validations).toBe(1);
+    }),
+  );
 });
 
 // ---------------------------------------------------------------------------

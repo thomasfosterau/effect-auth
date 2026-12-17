@@ -9,6 +9,7 @@ import * as DateTime from "effect/DateTime";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as HashSet from "effect/HashSet";
+import * as MutableHashMap from "effect/MutableHashMap";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Arr from "effect/Array";
@@ -111,22 +112,71 @@ const b64url = (data: Uint8Array): string => Base64Url.encode(data);
 
 type CacheHmac = "sha256" | "sha384";
 
+/**
+ * The keys one secret signs and encrypts under, kept per secret object (the
+ * same `Redacted` for the life of the resolved config) so a request on the
+ * cache's hit path imports no key: the `Mac` and `Aead` services cache the
+ * imported key per key object. A rotated secret is a new object, with keys
+ * of its own.
+ */
+interface SecretKeys {
+  readonly mac: MutableHashMap.MutableHashMap<CacheHmac, Mac.Key>;
+  readonly aead: MutableHashMap.MutableHashMap<CacheHmac, Aead.Key>;
+}
+
+const keysBySecret = new WeakMap<Redacted.Redacted, SecretKeys>();
+
+const keysOf = (secret: Redacted.Redacted): SecretKeys => {
+  const found = keysBySecret.get(secret);
+  if (found !== undefined) return found;
+  const created: SecretKeys = {
+    mac: MutableHashMap.empty(),
+    aead: MutableHashMap.empty(),
+  };
+  keysBySecret.set(secret, created);
+  return created;
+};
+
+/** Memoise `make` under `slot` of `map`; only a key that was built is kept. */
+const memoised = <K, V, E, R>(
+  map: MutableHashMap.MutableHashMap<K, V>,
+  slot: K,
+  make: Effect.Effect<V, E, R>,
+): Effect.Effect<V, E, R> =>
+  Effect.suspend(() =>
+    Option.match(MutableHashMap.get(map, slot), {
+      onSome: Effect.succeed,
+      onNone: () =>
+        Effect.tap(make, (built) => Effect.sync(() => MutableHashMap.set(map, slot, built))),
+    }),
+  );
+
+const macKey = (algorithm: CacheHmac, secret: Redacted.Redacted) =>
+  memoised(keysOf(secret).mac, algorithm, Cipher.hmacKey(algorithm, Redacted.value(secret)));
+
 const sign = (
   algorithm: CacheHmac,
   data: string,
   secret: Redacted.Redacted,
 ): Effect.Effect<string, AuthError, Mac.Mac> =>
-  Effect.map(Cipher.hmac(algorithm, Redacted.value(secret), data), b64url);
+  Effect.flatMap(macKey(algorithm, secret), (key) =>
+    Effect.map(Cipher.hmacWith(key, data), b64url),
+  );
 
 // A key of its own, derived from the secret, so the HMAC key is never also the
 // encryption key; under HMAC-SHA384, its first 32 bytes.
 const encryptionKey = (
   algorithm: CacheHmac,
   secret: Redacted.Redacted,
-): Effect.Effect<Uint8Array, AuthError, Mac.Mac> =>
-  Effect.map(
-    Cipher.hmac(algorithm, Redacted.value(secret), "effect-auth/session-cache/encrypt"),
-    (key) => key.subarray(0, 32),
+): Effect.Effect<Aead.Key, AuthError, Mac.Mac> =>
+  memoised(
+    keysOf(secret).aead,
+    algorithm,
+    Effect.flatMap(macKey(algorithm, secret), (key) =>
+      Effect.flatMap(Cipher.hmacWith(key, "effect-auth/session-cache/encrypt"), (derived) =>
+        Cipher.aes256GcmKey(derived.subarray(0, 32)),
+      ),
+    ),
   );
 
 const timingSafeEqualStr = (a: string, b: string): boolean =>
@@ -287,7 +337,7 @@ export const encodeSessionCacheCookie = (
     };
     const json = encodeJson(payload);
     const encoded = cache.encrypt
-      ? `${ENCRYPTED_PREFIX}${yield* Cipher.aes256GcmSeal(yield* encryptionKey(cache.hmac ?? "sha256", cache.secret), json)}`
+      ? `${ENCRYPTED_PREFIX}${yield* Cipher.aes256GcmSealWith(yield* encryptionKey(cache.hmac ?? "sha256", cache.secret), json)}`
       : b64url(new TextEncoder().encode(json));
     const hmac = cache.hmac ?? "sha256";
     const signed = `${schemeFor(hmac)}.${encoded}`;
@@ -335,7 +385,7 @@ const payloadJson = (
     if (!cache.encrypt) return Result.getSuccess(Base64Url.decodeString(encoded));
     const key = yield* Effect.option(encryptionKey(algorithm, cache.secret));
     if (Option.isNone(key)) return Option.none();
-    return yield* Cipher.aes256GcmOpen(key.value, encoded.slice(ENCRYPTED_PREFIX.length));
+    return yield* Cipher.aes256GcmOpenWith(key.value, encoded.slice(ENCRYPTED_PREFIX.length));
   });
 
 /** The snapshot a verified payload carries, or `None` when it may not be served. */

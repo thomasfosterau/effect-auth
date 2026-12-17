@@ -397,6 +397,26 @@ const resolveSessionFromRequest = (
  */
 const faultedRequests = new WeakSet<HttpServerRequest.HttpServerRequest>();
 
+/**
+ * The requests whose `conduit_session` attempt refused a bearer token, with
+ * the token and the refusal, so the `bearer` fallback answers the same token
+ * with that refusal instead of validating it a second time.
+ */
+const refusedBearers = new WeakMap<
+  HttpServerRequest.HttpServerRequest,
+  { readonly token: string; readonly refusal: S.Unauthorized }
+>();
+
+/** Record `refusal` of the token `request` presented, for the `bearer` fallback. */
+const recordRefusal =
+  (request: HttpServerRequest.HttpServerRequest, cfg: ResolvedCookieConfig) =>
+  (refusal: S.Unauthorized) =>
+    Effect.sync(() =>
+      Option.map(sessionIdFromRequest(request, cfg), (token) =>
+        refusedBearers.set(request, { token, refusal }),
+      ),
+    );
+
 /** The required-auth answer to a store fault: a logged `500`, never a `401`. */
 const requiredAuthFault = (request: HttpServerRequest.HttpServerRequest) => (error: AuthError) =>
   Effect.sync(() => faultedRequests.add(request)).pipe(Effect.andThen(internalServerError(error)));
@@ -544,6 +564,7 @@ export const layer = (config?: CookieConfig): Layer.Layer<AuthMiddleware> => {
       const request = yield* HttpServerRequest.HttpServerRequest;
       const maybeResolved = yield* resolveSessionFromRequest(request, cfg).pipe(
         Effect.catchTag("AuthError", requiredAuthFault(request)),
+        Effect.tapErrorTag("Unauthorized", recordRefusal(request, cfg)),
       );
       if (Option.isNone(maybeResolved)) {
         return yield* new S.Unauthorized({ message: "Not authenticated" });
@@ -568,12 +589,20 @@ export const layer = (config?: CookieConfig): Layer.Layer<AuthMiddleware> => {
       ...[handler, { credential }]: SchemeHandlerArgs<"bearer">
     ) {
       const token = Redacted.value(credential);
+      const request = yield* Effect.serviceOption(HttpServerRequest.HttpServerRequest);
       if (!token) {
         // The session path already met a store fault: answer it, not a 401.
-        const request = yield* Effect.serviceOption(HttpServerRequest.HttpServerRequest);
         return yield* Option.isSome(request) && faultedRequests.has(request.value)
           ? new S.InternalServerError({ message: "Internal server error" })
           : new S.Unauthorized({ message: "Not authenticated" });
+      }
+      // The session path already refused this very token: the same answer,
+      // without a second validation (digest, hook, store read, metric).
+      const refused = Option.flatMap(request, (found) =>
+        Option.fromUndefinedOr(refusedBearers.get(found)),
+      );
+      if (Option.isSome(refused) && refused.value.token === token) {
+        return yield* refused.value.refusal;
       }
       const sessionService = yield* SessionService;
       const resolved = yield* sessionService.validateSession(token).pipe(

@@ -153,3 +153,43 @@ export class SessionStore extends Context.Service<
     ) => Effect.Effect<ReadonlyArray<Types.Session>, Errors.AuthError>;
   }
 >()("@effect-auth/SessionStore") {}
+
+/**
+ * A session and its user read together: what {@link SessionUserReader}
+ * answers. `user` is `None` when no user has the session's `userId`.
+ *
+ * @since 0.16.0
+ * @category models
+ */
+export interface SessionWithUser {
+  readonly session: Types.Session;
+  readonly user: Option.Option<Types.User>;
+}
+
+/**
+ * An optional joined read of a session and its user in one round trip (a
+ * `LEFT JOIN` in `./sql`'s `SessionUserReaderLayer`).
+ * When it is provided, `SessionService.validateSession` reads the session
+ * with its user through it and skips the separate `UserStore.get`; every
+ * check runs as before, in the same order.
+ *
+ * It is never part of a default layer: an application that overrides
+ * `UserStore` (a decorator, another backend) on top of a store layer would
+ * have that override bypassed by a join. Provide it only where `UserStore`
+ * reads the same rows.
+ *
+ * @since 0.16.0
+ * @category services
+ */
+export class SessionUserReader extends Context.Service<
+  SessionUserReader,
+  {
+    /**
+     * The session with this token hash and its user, or `None` when no such
+     * session exists.
+     */
+    readonly get: (
+      sessionId: string,
+    ) => Effect.Effect<Option.Option<SessionWithUser>, Errors.AuthError>;
+  }
+>()("@effect-auth/SessionUserReader") {}

@@ -370,13 +370,39 @@ export const hmac = (
   secret: Uint8Array | string,
   data: Uint8Array | string,
 ): Effect.Effect<Uint8Array, AuthError, Mac.Mac> =>
+  Effect.flatMap(hmacKey(algorithm, secret), (key) => hmacWith(key, data));
+
+/**
+ * The HMAC key {@link hmac} signs with. A caller that signs often under one
+ * secret keeps it: the `Mac` service caches the imported key per key object.
+ *
+ * @internal
+ */
+export const hmacKey = (
+  algorithm: "sha1" | "sha256" | "sha384" | "sha512",
+  secret: Uint8Array | string,
+): Effect.Effect<Mac.Key, AuthError> =>
+  Mac.key(MAC_ALGORITHMS[algorithm], utf8(secret)).pipe(
+    Effect.mapError((cause) => new AuthError({ message: `HMAC failed: ${cause.message}`, cause })),
+  );
+
+/**
+ * {@link hmac} under a key from {@link hmacKey}.
+ *
+ * @internal
+ */
+export const hmacWith = (
+  key: Mac.Key,
+  data: Uint8Array | string,
+): Effect.Effect<Uint8Array, AuthError, Mac.Mac> =>
   Mac.Mac.use((mac) =>
-    Mac.key(MAC_ALGORITHMS[algorithm], utf8(secret)).pipe(
-      Effect.flatMap((key) => mac.sign(key, utf8(data))),
-      Effect.mapError(
-        (cause) => new AuthError({ message: `HMAC failed: ${cause.message}`, cause }),
+    mac
+      .sign(key, utf8(data))
+      .pipe(
+        Effect.mapError(
+          (cause) => new AuthError({ message: `HMAC failed: ${cause.message}`, cause }),
+        ),
       ),
-    ),
   );
 
 /**
@@ -390,14 +416,44 @@ export const aes256GcmSeal = (
   key: Uint8Array,
   plaintext: string,
 ): Effect.Effect<string, AuthError, Aead.Aead | SecureRandom.SecureRandom> =>
+  Effect.flatMap(aesKey(key), (aes) => aes256GcmSealWith(aes, plaintext));
+
+/**
+ * The AES-256-GCM key of 32 bytes, for {@link aes256GcmSealWith} and
+ * {@link aes256GcmOpenWith}.
+ *
+ * @internal
+ */
+export const aes256GcmKey = (key: Uint8Array): Effect.Effect<Aead.Key, AuthError> => aesKey(key);
+
+/**
+ * {@link aes256GcmSeal} under a key from {@link aes256GcmKey}.
+ *
+ * @internal
+ */
+export const aes256GcmSealWith = (
+  key: Aead.Key,
+  plaintext: string,
+): Effect.Effect<string, AuthError, Aead.Aead | SecureRandom.SecureRandom> =>
   Effect.gen(function* () {
     const seal = sealWith(yield* Aead.Aead, yield* SecureRandom.SecureRandom);
-    return yield* seal(yield* aesKey(key), plaintext).pipe(
+    return yield* seal(key, plaintext).pipe(
       Effect.mapError(
         (cause) => new AuthError({ message: `Encryption failed: ${cause.message}`, cause }),
       ),
     );
   });
+
+/**
+ * {@link aes256GcmOpen} under a key from {@link aes256GcmKey}.
+ *
+ * @internal
+ */
+export const aes256GcmOpenWith = (
+  key: Aead.Key,
+  sealed: string,
+): Effect.Effect<Option.Option<string>, never, Aead.Aead> =>
+  Aead.Aead.use((aead) => openWith(aead)(key, sealed));
 
 /**
  * Open what {@link aes256GcmSeal} sealed, or `None` when it is malformed or

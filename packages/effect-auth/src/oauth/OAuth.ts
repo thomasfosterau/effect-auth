@@ -808,6 +808,35 @@ const claimsToUserInfo = (claims: Types.JsonObject): OAuthUserInfo => {
 };
 
 /**
+ * The expiry a token response states, from `now`: `expires_in` is only
+ * RECOMMENDED (RFC 6749 §5.1), and without it the lifetime is unknown.
+ */
+const tokenExpiry = (tokens: OAuthTokenResponse, now: DateTime.Utc) =>
+  tokens.expires_in === undefined
+    ? {}
+    : { expiresAt: DateTime.add(now, { seconds: tokens.expires_in }) };
+
+/**
+ * `account` holding a fresh token response. A response without `expires_in`
+ * clears the replaced token's `expiresAt` rather than inheriting it; one
+ * without `refresh_token` keeps the stored refresh token.
+ */
+const withFreshTokens = (
+  account: OAuthAccount,
+  tokens: OAuthTokenResponse,
+  now: DateTime.Utc,
+): OAuthAccount => {
+  const { expiresAt: _replaced, ...rest } = account;
+  return {
+    ...rest,
+    accessToken: tokens.access_token,
+    ...(tokens.refresh_token && { refreshToken: tokens.refresh_token }),
+    ...tokenExpiry(tokens, now),
+    updatedAt: now,
+  };
+};
+
+/**
  * An account record holding the provider profile (`email`, `name`,
  * `picture` when present) and the tokens just issued, stamped updated now.
  */
@@ -831,9 +860,7 @@ const profileAccount = (
   ...(userInfo.picture && { picture: userInfo.picture }),
   accessToken: tokens.access_token,
   ...(tokens.refresh_token && { refreshToken: tokens.refresh_token }),
-  ...(tokens.expires_in && {
-    expiresAt: DateTime.add(now, { seconds: tokens.expires_in }),
-  }),
+  ...tokenExpiry(tokens, now),
   createdAt: base.createdAt,
   updatedAt: now,
 });
@@ -1546,17 +1573,7 @@ export const make = (
     const refreshCallbackAccount = (existingAccount: OAuthAccount, tokens: OAuthTokenResponse) =>
       Effect.gen(function* () {
         const plainExisting = yield* decryptAccount(existingAccount);
-        const updatedAccount: OAuthAccount = {
-          ...plainExisting,
-          accessToken: tokens.access_token,
-          ...(tokens.refresh_token && {
-            refreshToken: tokens.refresh_token,
-          }),
-          ...(tokens.expires_in && {
-            expiresAt: DateTime.add(yield* DateTime.now, { seconds: tokens.expires_in }),
-          }),
-          updatedAt: yield* DateTime.now,
-        };
+        const updatedAccount = withFreshTokens(plainExisting, tokens, yield* DateTime.now);
         yield* accountStore.update(yield* encryptAccount(updatedAccount));
 
         return {
@@ -1736,9 +1753,7 @@ export const make = (
             const tokenFields = {
               accessToken: tokens.access_token,
               ...(tokens.refresh_token && { refreshToken: tokens.refresh_token }),
-              ...(tokens.expires_in && {
-                expiresAt: DateTime.add(now, { seconds: tokens.expires_in }),
-              }),
+              ...tokenExpiry(tokens, now),
             };
 
             const existingAccount = yield* accountStore.get(stateEntry.provider, userInfo.id);
@@ -1752,11 +1767,7 @@ export const make = (
               }
 
               const plainExisting = yield* decryptAccount(existingAccount.value);
-              const updatedAccount: OAuthAccount = {
-                ...plainExisting,
-                ...tokenFields,
-                updatedAt: now,
-              };
+              const updatedAccount = withFreshTokens(plainExisting, tokens, now);
               yield* accountStore.update(yield* encryptAccount(updatedAccount));
 
               const user = yield* userStore.getUser(updatedAccount.userId);
@@ -2023,15 +2034,7 @@ export const make = (
             const data = yield* readTokenResponse(providerName, response);
 
             // Update account with new tokens
-            const updatedAccount: OAuthAccount = {
-              ...plainAccount,
-              accessToken: data.access_token,
-              ...(data.refresh_token && { refreshToken: data.refresh_token }),
-              ...(data.expires_in && {
-                expiresAt: DateTime.add(yield* DateTime.now, { seconds: data.expires_in }),
-              }),
-              updatedAt: yield* DateTime.now,
-            };
+            const updatedAccount = withFreshTokens(plainAccount, data, yield* DateTime.now);
 
             yield* accountStore.update(yield* encryptAccount(updatedAccount));
 

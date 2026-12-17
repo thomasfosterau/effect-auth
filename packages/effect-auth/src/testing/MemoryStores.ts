@@ -705,6 +705,17 @@ export const memoryRateLimitStore = (
         return next.count;
       }),
     ),
+  incrementUnlessBlocked: (key, ttl, now) =>
+    Effect.sync(() => {
+      const entry = Option.getOrUndefined(MutableHashMap.get(entries, key));
+      if (entry?.blockedUntil !== undefined && now < entry.blockedUntil) return entry;
+      const next: RateLimitEntry =
+        entry === undefined || now >= entry.resetAt
+          ? { key, count: 1, resetAt: now + ttl * 1000 }
+          : { ...entry, count: entry.count + 1 };
+      MutableHashMap.set(entries, key, next);
+      return next;
+    }),
   delete: (key) => Effect.sync(() => void MutableHashMap.remove(entries, key)),
   takeToken: (key, config, now) =>
     Effect.sync(() => {

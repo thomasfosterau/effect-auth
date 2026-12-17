@@ -909,7 +909,7 @@ export class ClientAddressConfigError extends Schema.TaggedError<
  * `sessionExpiresIn` that cannot work: an `activePeriod` or
  * `idlePeriod` that is not a finite, positive number of milliseconds (`NaN`
  * from an unset `Number(env)`, for example), or an `updateAge` that is not a
- * finite number, 0 or more. The layer build dies with it, so the app fails to
+ * finite number, 0 or more, shorter than `idlePeriod`. The layer build dies with it, so the app fails to
  * start instead of issuing sessions that never expire.
  */
 export class SessionConfigError extends Schema.TaggedError<
