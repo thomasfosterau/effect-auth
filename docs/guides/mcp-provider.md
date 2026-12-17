@@ -138,7 +138,7 @@ GET /api/auth/oauth2/authorize
   &code_challenge_method=S256
 ```
 
-PKCE is not optional here: a client that omits `code_challenge` is redirected back with `error=invalid_request`, and `code_challenge_method=plain` is refused. `requirePKCE` defaults to `true` for every client, preset or not; set it to `false` only for confidential clients that cannot send a challenge, and native clients still need one. A `code_verifier` sent for a code issued without a challenge is refused (`invalid_grant`), so a client cannot be downgraded to a flow without PKCE. The success case is a `302` to `http://127.0.0.1:33418/callback?code=…&state=…`.
+PKCE is not optional here: a client that omits `code_challenge` is redirected back with `error=invalid_request`, and a `code_challenge` sent with `code_challenge_method=plain` or with no method (which RFC 7636 reads as `plain`) is refused the same way. `requirePKCE` defaults to `true` for every client, preset or not; set it to `false` only for confidential clients that cannot send a challenge, and native clients still need one. A `code_verifier` sent for a code issued without a challenge is refused (`invalid_grant`), so a client cannot be downgraded to a flow without PKCE. The success case is a `302` to `http://127.0.0.1:33418/callback?code=…&state=…`.
 
 ### Token
 

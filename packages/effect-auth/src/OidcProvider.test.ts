@@ -370,7 +370,13 @@ describe("OidcProviderService", () => {
           codeChallenge: "challenge",
           codeChallengeMethod: "plain",
         });
-        return { badResponseType, badScope, missingOpenid, plainPkce };
+        const pkceWithoutMethod = yield* service.authorize(user, {
+          ...base,
+          responseType: "code",
+          scope: "openid",
+          codeChallenge: "challenge",
+        });
+        return { badResponseType, badScope, missingOpenid, plainPkce, pkceWithoutMethod };
       }).pipe(Effect.provide(layer));
 
       Arr.forEach(
@@ -379,6 +385,7 @@ describe("OidcProviderService", () => {
           [results.badScope, "invalid_scope"],
           [results.missingOpenid, "invalid_scope"],
           [results.plainPkce, "invalid_request"],
+          [results.pkceWithoutMethod, "invalid_request"],
         ] as const,
         ([result, error]) => {
           expect(result.type).toBe("error");
