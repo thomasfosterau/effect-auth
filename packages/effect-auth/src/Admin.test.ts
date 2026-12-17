@@ -727,18 +727,16 @@ describe("AdminService", () => {
             expiresAt: DateTime.makeUnsafe(4_102_444_800_000),
             createdAt: DateTime.makeUnsafe(0),
           });
-          Effect.runSync(
-            consentStore.upsert({
-              userId,
-              clientId: "client",
-              scopes: ["openid"],
-              createdAt: DateTime.makeUnsafe(0),
-              updatedAt: DateTime.makeUnsafe(0),
-            }),
-          );
+          return consentStore.upsert({
+            userId,
+            clientId: "client",
+            scopes: ["openid"],
+            createdAt: DateTime.makeUnsafe(0),
+            updatedAt: DateTime.makeUnsafe(0),
+          });
         };
-        seedGrants("user-1");
-        seedGrants("user-2");
+        yield* seedGrants("user-1");
+        yield* seedGrants("user-2");
         const testContext = (yield* Effect.promise(() => makeTestContext())).pipe(
           Context.add(ApiKeyStore, apiKeyStore),
           Context.add(OidcTokenStore, tokenStore),

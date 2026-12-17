@@ -974,29 +974,31 @@ const makeSignIn = (config: ClientCertificateSignInConfig) =>
       );
 
     return {
-      signIn: (source: CredentialSource, attributes?: Types.Attributes) =>
-        Effect.gen(function* () {
-          const identity = yield* requireIdentity(source);
-          const userId = yield* firstSome(mapping, (kind) => userIdFor(identity, kind));
-          const user = Option.isSome(userId) ? yield* users.get(userId.value) : Option.none();
-          if (Option.isNone(user)) {
-            return yield* refuseUnkeyed(
-              fail("unbound", "The certificate is not bound to an account"),
-            );
-          }
-          yield* hooks.beforeAuthenticate({
-            method: "client-certificate",
-            userId: user.value.id,
-          });
-          const outcome = yield* sessionOrChallenge(
-            sessions,
-            checkSecondFactor,
-            user.value,
-            "client-certificate",
-            attributes,
+      signIn: Effect.fn("ClientCertificateSignInService.signIn")(function* (
+        source: CredentialSource,
+        attributes?: Types.Attributes,
+      ) {
+        const identity = yield* requireIdentity(source);
+        const userId = yield* firstSome(mapping, (kind) => userIdFor(identity, kind));
+        const user = Option.isSome(userId) ? yield* users.get(userId.value) : Option.none();
+        if (Option.isNone(user)) {
+          return yield* refuseUnkeyed(
+            fail("unbound", "The certificate is not bound to an account"),
           );
-          return { user: user.value, ...outcome };
-        }).pipe(reportFailure, Effect.withSpan("ClientCertificateSignInService.signIn")),
+        }
+        yield* hooks.beforeAuthenticate({
+          method: "client-certificate",
+          userId: user.value.id,
+        });
+        const outcome = yield* sessionOrChallenge(
+          sessions,
+          checkSecondFactor,
+          user.value,
+          "client-certificate",
+          attributes,
+        );
+        return { user: user.value, ...outcome };
+      }, reportFailure),
       enroll: Effect.fn("ClientCertificateSignInService.enroll")(function* (
         userId: string,
         source: CredentialSource,

@@ -396,18 +396,16 @@ describe("rotation", () => {
           stored: string,
           row = "user-1",
         ) =>
-          Effect.runPromise(
-            runUnder(
-              layer,
-              Effect.flatMap(sealerFor("totp-secret"), (sealer) => sealer.open(stored, row)),
-            ),
+          runUnder(
+            layer,
+            Effect.flatMap(sealerFor("totp-secret"), (sealer) => sealer.open(stored, row)),
           );
-        expect(yield* Effect.promise(() => openUnder(current, sealed))).toBe("JBSWY3DPEHPK3PXP");
-        yield* Effect.promise(() =>
-          expect(openUnder(current, sealed, "user-2")).rejects.toThrow(/Decryption failed/),
+        expect(yield* openUnder(current, sealed)).toBe("JBSWY3DPEHPK3PXP");
+        expect(String(yield* Effect.flip(openUnder(current, sealed, "user-2")))).toMatch(
+          /Decryption failed/,
         );
-        yield* Effect.promise(() =>
-          expect(openUnder(forgotten, sealed)).rejects.toThrow(/Decryption failed/),
+        expect(String(yield* Effect.flip(openUnder(forgotten, sealed)))).toMatch(
+          /Decryption failed/,
         );
 
         const resealed = yield* runUnder(
@@ -416,9 +414,7 @@ describe("rotation", () => {
             sealer.seal("JBSWY3DPEHPK3PXP", "user-1"),
           ),
         );
-        expect(yield* Effect.promise(() => openUnder(forgotten, resealed))).toBe(
-          "JBSWY3DPEHPK3PXP",
-        );
+        expect(yield* openUnder(forgotten, resealed)).toBe("JBSWY3DPEHPK3PXP");
         yield* Effect.promise(() =>
           expect(open("totp-secret", resealed, "user-1")).rejects.toThrow(/Decryption failed/),
         );

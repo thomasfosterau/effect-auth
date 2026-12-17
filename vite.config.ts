@@ -19,7 +19,10 @@ export default defineConfig({
   // rewrite staged files at commit time and the commit would differ from the
   // tree the gates ran on.
   staged: {
-    "*": ["vp check --fix --no-lint", "vp check --no-fmt --no-error-on-unmatched-pattern"],
+    "*": [
+      "vp check --fix --no-lint",
+      "vp check --no-fmt --deny-warnings --no-error-on-unmatched-pattern",
+    ],
   },
   // Changesets writes each package's CHANGELOG.md in the version PR, in its own
   // layout (blank lines that carry list indentation); formatting it here would
@@ -240,6 +243,16 @@ export default defineConfig({
           "packages/effect-auth/src/Scim.test.ts",
         ],
         rules: { "effect/require-is-prefix-for-boolean-schema-field": "off" },
+      },
+      {
+        // Published service members typed `() => Effect`: `newUserId` and
+        // `begin` are called as functions by every adapter and caller, so
+        // making them plain Effects is a breaking change for another release.
+        files: [
+          "packages/effect-auth/src/email/EmailPassword.ts",
+          "packages/effect-auth/src/multifactor/PasskeySignIn.ts",
+        ],
+        rules: { "effecttsgo/lazy-effect": "off" },
       },
       {
         // Third-party API boundary: `Context.ServiceClass.Shape` is Effect's
@@ -568,7 +581,7 @@ export default defineConfig({
           "vp run check:changesets",
           "vp run check:pins",
           "vp run build",
-          "vp check",
+          "vp check --deny-warnings",
           "vp run docs",
           "vp run check:dist",
           "vp run check:dist -- --effect catalog",

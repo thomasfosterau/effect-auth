@@ -131,15 +131,11 @@ describe("the suites share one store", () => {
   it.effect("runs every case of a suite against a single store instance", () =>
     Effect.gen(function* () {
       const layer = Layer.succeed(SessionStore, sessionStore());
-      const allCases = Arr.reduce(
+      yield* Effect.forEach(
         Testing.sessionStoreConformance().cases,
-        Promise.resolve(),
-        async (previous, testCase) => {
-          await previous;
-          await Effect.runPromise(testCase.run.pipe(Effect.provide(layer)));
-        },
+        (testCase) => testCase.run.pipe(Effect.provide(layer)),
+        { concurrency: 1, discard: true },
       );
-      yield* Effect.promise(() => expect(allCases).resolves.toBeUndefined());
     }),
   );
 
@@ -319,7 +315,7 @@ describe("a broken store fails its suite", () => {
             return Layer.succeed(OAuthAccountStore, {
               ...Testing.memoryOAuthAccountStore(undefined, accounts),
               create: upsert,
-              update: (account) => Effect.map(upsert(account), Option.some),
+              update: (account) => Effect.asSome(upsert(account)),
             });
           }),
         );

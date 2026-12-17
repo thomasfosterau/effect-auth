@@ -98,7 +98,7 @@ const EcJwk = Schema.Struct({ x: Schema.String, y: Schema.String });
 /** A P-256 signer's key as an ES256 COSE key, with its raw coordinates. */
 const coseKeyOf = (signer: Signer) =>
   Effect.gen(function* () {
-    const jwk = Schema.decodeUnknownSync(EcJwk)(
+    const jwk = yield* Schema.decodeUnknownEffect(EcJwk)(
       yield* Effect.orDie(KeyFormat.encode(KeyFormat.jwk, signer.keys.publicKey)),
     );
     const x = new Uint8Array(Buffer.from(jwk.x, "base64url"));

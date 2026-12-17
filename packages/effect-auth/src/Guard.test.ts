@@ -32,6 +32,8 @@ import * as System from "./System.ts";
 import * as SessionContext from "./SessionContext.ts";
 import type * as Types from "./Types.ts";
 
+const encodeJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
+
 interface AppUser {
   readonly id: string;
   readonly role: string;
@@ -454,7 +456,6 @@ describe("requireSystem", () => {
   it.effect("logs the decision with the system principal's name", () =>
     Effect.gen(function* () {
       const records: Array<string> = [];
-      const encodeJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
       const collector = Logger.make((options) => void records.push(encodeJson(options.message)));
       yield* gate("page:write").pipe(
         System.provide("translation-pipeline"),

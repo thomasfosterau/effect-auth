@@ -168,19 +168,17 @@ describe("JwtService", () => {
   );
 
   it.effect("verifies an ES256 key's tokens after new keys switch to ES384", () =>
-    Effect.gen(function* () {
-      yield* run(
-        Effect.gen(function* () {
-          const before = yield* Jwt.make({ ...baseConfig, algorithm: "ES256" });
-          const { token } = yield* before.sign(user);
-          // A later key in another algorithm becomes active; the old key still verifies.
-          yield* (yield* JwtKeyStore).create(verifyOnly(yield* generateKeyPair("ES384")));
-          const after = yield* Jwt.make({ ...baseConfig, algorithm: "ES384" });
-          expect((yield* after.verify(token))["sub"]).toBe("user-1");
-          expect((yield* after.getJwks).keys.map((key) => key["alg"])).toEqual(["ES256", "ES384"]);
-        }),
-      );
-    }),
+    run(
+      Effect.gen(function* () {
+        const before = yield* Jwt.make({ ...baseConfig, algorithm: "ES256" });
+        const { token } = yield* before.sign(user);
+        // A later key in another algorithm becomes active; the old key still verifies.
+        yield* (yield* JwtKeyStore).create(verifyOnly(yield* generateKeyPair("ES384")));
+        const after = yield* Jwt.make({ ...baseConfig, algorithm: "ES384" });
+        expect((yield* after.verify(token))["sub"]).toBe("user-1");
+        expect((yield* after.getJwks).keys.map((key) => key["alg"])).toEqual(["ES256", "ES384"]);
+      }),
+    ),
   );
 
   it.effect("should lazily create a key pair on first sign", () =>
@@ -857,32 +855,30 @@ describe("JwtService — rotation", () => {
   const config: JwtConfig = { ...baseConfig, expiresIn: 60_000 };
 
   it.effect("signs with the new key, and verifies the retired key's tokens until they expire", () =>
-    Effect.gen(function* () {
-      yield* run(
-        Effect.gen(function* () {
-          const service = yield* Jwt.make(config);
-          const { token: old } = yield* service.sign(user);
-          const oldKid = jweHeader(old)["kid"];
+    run(
+      Effect.gen(function* () {
+        const service = yield* Jwt.make(config);
+        const { token: old } = yield* service.sign(user);
+        const oldKid = jweHeader(old)["kid"];
 
-          const rotated = yield* service.rotateKey;
-          const { token: fresh } = yield* service.sign(user);
-          expect(jweHeader(fresh)["kid"]).toBe(rotated.id);
-          expect(rotated.id).not.toBe(oldKid);
-          expect(keyPairs.find((pair) => pair.id === oldKid)?.retiredAt).toSatisfy(
-            DateTime.isDateTime,
-          );
-          expect((yield* service.verify(old))["sub"]).toBe("user-1");
-          expect((yield* service.getJwks).keys.map((key) => key.kid)).toEqual([oldKid, rotated.id]);
+        const rotated = yield* service.rotateKey;
+        const { token: fresh } = yield* service.sign(user);
+        expect(jweHeader(fresh)["kid"]).toBe(rotated.id);
+        expect(rotated.id).not.toBe(oldKid);
+        expect(keyPairs.find((pair) => pair.id === oldKid)?.retiredAt).toSatisfy(
+          DateTime.isDateTime,
+        );
+        expect((yield* service.verify(old))["sub"]).toBe("user-1");
+        expect((yield* service.getJwks).keys.map((key) => key.kid)).toEqual([oldKid, rotated.id]);
 
-          // Past the last token the retired key signed, it leaves the JWKS and verifies nothing.
-          yield* TestClock.adjust(60_001);
-          expect((yield* service.getJwks).keys.map((key) => key.kid)).toEqual([rotated.id]);
-          const refused = yield* Effect.result(service.verify(old));
-          assert(Result.isFailure(refused));
-          expect(refused.failure.message).toBe("Unknown signing key (kid not found)");
-        }),
-      );
-    }),
+        // Past the last token the retired key signed, it leaves the JWKS and verifies nothing.
+        yield* TestClock.adjust(60_001);
+        expect((yield* service.getJwks).keys.map((key) => key.kid)).toEqual([rotated.id]);
+        const refused = yield* Effect.result(service.verify(old));
+        assert(Result.isFailure(refused));
+        expect(refused.failure.message).toBe("Unknown signing key (kid not found)");
+      }),
+    ),
   );
 
   it.effect("creates a first key when there is none to retire", () =>

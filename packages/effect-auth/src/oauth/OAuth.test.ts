@@ -1213,11 +1213,11 @@ describe("OAuth.appleClientSecret", () => {
         now,
       });
 
-      const [headerSeg, payloadSeg, signatureSeg] = Schema.decodeUnknownSync(
+      const [headerSeg, payloadSeg, signatureSeg] = yield* Schema.decodeUnknownEffect(
         Schema.Tuple([Schema.String, Schema.String, Schema.String]),
       )(secret.split("."));
       const header = decodeJson(Buffer.from(headerSeg, "base64url").toString("utf8"));
-      const payload = Schema.decodeSync(
+      const payload = yield* Schema.decodeEffect(
         Schema.fromJsonString(
           Schema.Struct({
             iss: Schema.String,

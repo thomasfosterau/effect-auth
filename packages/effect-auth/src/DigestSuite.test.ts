@@ -67,9 +67,10 @@ const run = <A, E>(
   return Effect.runPromise(
     program.pipe(
       Effect.provide(
-        Context.make(SessionStore, memorySessionStore())
-          .pipe(Context.add(UserStore, memoryUserStore(table)))
-          .pipe(Context.add(OneTimeTokenStore, oneTimeTokenStore(MutableHashMap.empty()))),
+        Context.make(SessionStore, memorySessionStore()).pipe(
+          Context.add(UserStore, memoryUserStore(table)),
+          Context.add(OneTimeTokenStore, oneTimeTokenStore(MutableHashMap.empty())),
+        ),
       ),
       Effect.provide(Hooks.Default),
       PlatformCrypto.provide,

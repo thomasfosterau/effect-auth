@@ -3617,9 +3617,11 @@ describe("HTTP device authorization (RFC 8628)", () => {
           "interval",
         ]),
       );
-      const deviceCode = Schema.decodeUnknownSync(Schema.String)(code["device_code"]);
-      const userCode = Schema.decodeUnknownSync(Schema.String)(code["user_code"]);
-      const verificationUri = Schema.decodeUnknownSync(Schema.String)(code["verification_uri"]);
+      const deviceCode = yield* Schema.decodeUnknownEffect(Schema.String)(code["device_code"]);
+      const userCode = yield* Schema.decodeUnknownEffect(Schema.String)(code["user_code"]);
+      const verificationUri = yield* Schema.decodeUnknownEffect(Schema.String)(
+        code["verification_uri"],
+      );
       expect(code["verification_uri_complete"]).toBe(
         `${verificationUri}?user_code=${encodeURIComponent(userCode)}`,
       );
@@ -5467,7 +5469,7 @@ describe("the session token never reaches a response body", () => {
       expect(current.status).toBe(200);
       const text = yield* Effect.promise(() => current.text());
       expect(text).not.toContain(token);
-      const read = Schema.decodeUnknownSync(SessionDocumentBody)(parseJson(text));
+      const read = yield* Schema.decodeUnknownEffect(SessionDocumentBody)(parseJson(text));
       expect(read.data.id).toBe(sha256Hex(token));
 
       // The digest is the session's one id: the list, `GET /sessions/:id` and
@@ -5475,9 +5477,9 @@ describe("the session token never reaches a response body", () => {
       const list = yield* Effect.promise(() => handler(getRequest("/sessions", asCookie(token))));
       const listText = yield* Effect.promise(() => list.text());
       expect(listText).not.toContain(token);
-      expect(Schema.decodeUnknownSync(CollectionBody)(parseJson(listText)).data[0]?.id).toBe(
-        read.data.id,
-      );
+      expect(
+        (yield* Schema.decodeUnknownEffect(CollectionBody)(parseJson(listText))).data[0]?.id,
+      ).toBe(read.data.id);
       const byId = yield* Effect.promise(() =>
         handler(getRequest(`/sessions/${read.data.id}`, asCookie(token))),
       );
@@ -5599,9 +5601,9 @@ describe("the session token never reaches a response body", () => {
       expect(hit.status).toBe(200);
       const hitText = yield* Effect.promise(() => hit.text());
       expect(hitText).not.toContain(token);
-      expect(Schema.decodeUnknownSync(SessionDocumentBody)(parseJson(hitText)).data.id).toBe(
-        sha256Hex(token),
-      );
+      expect(
+        (yield* Schema.decodeUnknownEffect(SessionDocumentBody)(parseJson(hitText))).data.id,
+      ).toBe(sha256Hex(token));
     }),
   );
 
@@ -5631,9 +5633,9 @@ describe("the session token never reaches a response body", () => {
         expect(current.status).toBe(200);
         const text = yield* Effect.promise(() => current.text());
         expect(text).not.toContain(issued.token);
-        expect(Schema.decodeUnknownSync(SessionDocumentBody)(parseJson(text)).data.id).toBe(
-          issued.id,
-        );
+        expect(
+          (yield* Schema.decodeUnknownEffect(SessionDocumentBody)(parseJson(text))).data.id,
+        ).toBe(issued.id);
       }),
   );
 
@@ -5669,7 +5671,7 @@ describe("the session token never reaches a response body", () => {
       expect(res.status).toBe(200);
       const text = yield* Effect.promise(() => res.text());
       expect(text).not.toContain(firstToken);
-      const listed = Schema.decodeUnknownSync(CollectionBody)(parseJson(text)).data;
+      const listed = (yield* Schema.decodeUnknownEffect(CollectionBody)(parseJson(text))).data;
       expect(listed.map((resource) => resource.id)).toEqual([sha256Hex(firstToken)]);
       expect(listed[0]?.attributes["active"]).toBe(true);
     }),

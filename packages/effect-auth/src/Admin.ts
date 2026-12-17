@@ -571,15 +571,13 @@ export const make = (
         Match.when("phone", () =>
           config.normalizePhoneNumber !== undefined
             ? config.normalizePhoneNumber(value)
-            : Option.match(normalizePhoneNumber(value), {
-                onSome: Effect.succeed,
-                onNone: () =>
-                  Effect.fail(
-                    new AdminError({
-                      message: "A phone identifier must be in E.164 form, such as +15550100",
-                    }),
-                  ),
-              }),
+            : Effect.fromOption(
+                normalizePhoneNumber(value),
+                () =>
+                  new AdminError({
+                    message: "A phone identifier must be in E.164 form, such as +15550100",
+                  }),
+              ),
         ),
         Match.exhaustive,
       );

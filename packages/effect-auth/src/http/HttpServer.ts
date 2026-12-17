@@ -2547,7 +2547,7 @@ export const emailVerificationsGroupLayer = (
                   // address; without one (or with one no longer valid) it is
                   // bound to the address alone.
                   const requester = yield* requireSession(request, cfg).pipe(
-                    Effect.map(Option.some),
+                    Effect.asSome,
                     Effect.catchTag("Unauthorized", () => Effect.succeedNone),
                   );
                   return yield* lifecycle.verifyEmailCode({
@@ -4393,12 +4393,9 @@ const ownPasskey = (
   credentialId: string,
 ) =>
   Effect.flatMap(storeFailure(webAuthn.listCredentials(userId)), (credentials) =>
-    Option.match(
+    Effect.fromOption(
       Arr.findFirst(credentials, (credential) => credential.id === credentialId),
-      {
-        onNone: () => Effect.fail(new S.NotFound({ message: "Passkey not found" })),
-        onSome: Effect.succeed,
-      },
+      () => new S.NotFound({ message: "Passkey not found" }),
     ),
   );
 
@@ -6460,8 +6457,9 @@ const validatedOrNone = (token: string) =>
     const sessions = yield* SessionService;
     return yield* sessions.validateSession(token).pipe(
       Effect.asSome,
-      Effect.catch((error) =>
-        P.isTagged(error, "AuthError") ? Effect.fail(error) : Effect.succeedNone,
+      Effect.catchIf(
+        (error) => !P.isTagged(error, "AuthError"),
+        () => Effect.succeedNone,
       ),
     );
   });

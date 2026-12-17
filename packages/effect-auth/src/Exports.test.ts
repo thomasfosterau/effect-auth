@@ -30,7 +30,7 @@ const Manifest = Schema.fromJsonString(
 describe("the export layout", () => {
   it("re-exports only namespaces from the root, each on its own subpath", async () => {
     const index = await read("index.ts");
-    const manifest = Schema.decodeUnknownSync(Manifest)(await read("../package.json"));
+    const manifest = Schema.decodeSync(Manifest)(await read("../package.json"));
     const statements = index.match(/^export .*$/gm) ?? [];
     const namespaces = [...index.matchAll(/^export \* as (\w+) from "\.\/([\w/]+)\.ts";$/gm)];
     expect(namespaces.length).toBe(statements.length);

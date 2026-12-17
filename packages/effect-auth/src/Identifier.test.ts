@@ -240,18 +240,16 @@ describe("IdentifierStoreKV", () => {
   );
 
   it.effect("delete is a no-op for unknown id", () =>
-    Effect.gen(function* () {
-      yield* Effect.promise(() =>
-        expect(
-          run(
-            Effect.gen(function* () {
-              const store = yield* IdentifierStore;
-              return yield* store.delete("no-such-id");
-            }),
-          ),
-        ).resolves.toBeUndefined(),
-      );
-    }),
+    Effect.promise(() =>
+      expect(
+        run(
+          Effect.gen(function* () {
+            const store = yield* IdentifierStore;
+            return yield* store.delete("no-such-id");
+          }),
+        ),
+      ).resolves.toBeUndefined(),
+    ),
   );
 
   // -------------------------------------------------------------------------
@@ -303,18 +301,16 @@ describe("IdentifierStoreKV", () => {
   );
 
   it.effect("deleteByUser is a no-op for unknown user", () =>
-    Effect.gen(function* () {
-      yield* Effect.promise(() =>
-        expect(
-          run(
-            Effect.gen(function* () {
-              const store = yield* IdentifierStore;
-              return yield* store.deleteByUser("no-such-user");
-            }),
-          ),
-        ).resolves.toBeUndefined(),
-      );
-    }),
+    Effect.promise(() =>
+      expect(
+        run(
+          Effect.gen(function* () {
+            const store = yield* IdentifierStore;
+            return yield* store.deleteByUser("no-such-user");
+          }),
+        ),
+      ).resolves.toBeUndefined(),
+    ),
   );
 });
 

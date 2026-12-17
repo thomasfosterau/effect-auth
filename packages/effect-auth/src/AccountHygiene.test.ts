@@ -115,17 +115,15 @@ describe("phishing-resistant-only accounts", () => {
   );
 
   it.effect("leave machine and impersonation sessions to their own checks", () =>
-    Effect.gen(function* () {
-      yield* run(
-        [strict],
-        Effect.gen(function* () {
-          const sessions = yield* SessionService;
-          yield* sessions.createSession(strict.id, { credentialClass: "machine" });
-          yield* sessions.createSession(strict.id, { impersonatedBy: "admin-1" });
-          expect(yield* sessions.listSessions(strict.id)).toHaveLength(2);
-        }),
-      );
-    }),
+    run(
+      [strict],
+      Effect.gen(function* () {
+        const sessions = yield* SessionService;
+        yield* sessions.createSession(strict.id, { credentialClass: "machine" });
+        yield* sessions.createSession(strict.id, { impersonatedBy: "admin-1" });
+        expect(yield* sessions.listSessions(strict.id)).toHaveLength(2);
+      }),
+    ),
   );
 
   it.effect("does nothing to an account without the mark", () =>

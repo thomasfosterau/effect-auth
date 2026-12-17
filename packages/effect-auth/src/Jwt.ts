@@ -801,9 +801,7 @@ export const make = (
   | Kdf.Kdf
   | RootSecret.RootSecret
 > =>
-  Effect.flatMap(keyStoreSigner(config), (signer) =>
-    makeWithSigner(config).pipe(Effect.provideService(Signer.Signer, signer)),
-  );
+  makeWithSigner(config).pipe(Effect.provideServiceEffect(Signer.Signer, keyStoreSigner(config)));
 
 // ---------------------------------------------------------------------------
 // Remote JWKS verification

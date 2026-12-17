@@ -35,12 +35,10 @@ describe("DeviceBoundSession", () => {
     Effect.gen(function* () {
       const value = yield* run(DeviceBoundSession.boundCookieValue("session-a", NOW + 1_000));
       const [, expiresAt, mac] = value.split(".");
-      const verdicts = yield* Effect.promise(() =>
-        Promise.all(
-          [`session-b.${expiresAt}.${mac}`, `session-a.${NOW + 9_000}.${mac}`].map((forged) =>
-            Effect.runPromise(run(DeviceBoundSession.verifyBoundCookie(forged, NOW))),
-          ),
-        ),
+      const verdicts = yield* Effect.forEach(
+        [`session-b.${expiresAt}.${mac}`, `session-a.${NOW + 9_000}.${mac}`],
+        (forged) => run(DeviceBoundSession.verifyBoundCookie(forged, NOW)),
+        { concurrency: "unbounded" },
       );
       expect(verdicts).toEqual([Option.none(), Option.none()]);
     }),

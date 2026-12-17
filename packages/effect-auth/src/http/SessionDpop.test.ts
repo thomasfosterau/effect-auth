@@ -12,7 +12,7 @@ const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Json));
 const TokenBody = Schema.Struct({ access_token: Schema.String, token_type: Schema.String });
 const CodeBody = Schema.Struct({ device_code: Schema.String, user_code: Schema.String });
 const decode = async <S extends Schema.ConstraintDecoder<unknown>>(res: Response, schema: S) =>
-  Schema.decodeUnknownSync(Schema.fromJsonString(schema))(await res.text());
+  Schema.decodeSync(Schema.fromJsonString(schema))(await res.text());
 
 const fixture = (sessionDpop?: boolean | { readonly origin?: string }) =>
   makeServerFixture({

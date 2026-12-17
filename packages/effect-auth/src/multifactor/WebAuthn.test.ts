@@ -187,81 +187,73 @@ describe("WebAuthn Service", () => {
   });
 
   it.effect("should generate a registration challenge", () =>
-    Effect.gen(function* () {
-      yield* Effect.provide(
-        Effect.gen(function* () {
-          const service = yield* WebAuthn.make(config);
-          const result = yield* service.generateRegistrationChallenge(testUser);
+    Effect.provide(
+      Effect.gen(function* () {
+        const service = yield* WebAuthn.make(config);
+        const result = yield* service.generateRegistrationChallenge(testUser);
 
-          expect(result.challenge).toBeInstanceOf(Uint8Array);
-          expect(result.challenge.length).toBe(32); // 256 bits
-          expect(DateTime.toEpochMillis(result.expiresAt)).toBeGreaterThan(
-            yield* Clock.currentTimeMillis,
-          );
+        expect(result.challenge).toBeInstanceOf(Uint8Array);
+        expect(result.challenge.length).toBe(32); // 256 bits
+        expect(DateTime.toEpochMillis(result.expiresAt)).toBeGreaterThan(
+          yield* Clock.currentTimeMillis,
+        );
 
-          // Verify challenge was stored
-          expect(MutableHashMap.size(mockChallengeStore.challenges)).toBe(1);
-        }),
-        dependencies,
-      );
-    }),
+        // Verify challenge was stored
+        expect(MutableHashMap.size(mockChallengeStore.challenges)).toBe(1);
+      }),
+      dependencies,
+    ),
   );
 
   it.effect("should generate unique challenges", () =>
-    Effect.gen(function* () {
-      yield* Effect.provide(
-        Effect.gen(function* () {
-          const service = yield* WebAuthn.make(config);
-          const result1 = yield* service.generateRegistrationChallenge(testUser);
-          const result2 = yield* service.generateRegistrationChallenge(testUser);
+    Effect.provide(
+      Effect.gen(function* () {
+        const service = yield* WebAuthn.make(config);
+        const result1 = yield* service.generateRegistrationChallenge(testUser);
+        const result2 = yield* service.generateRegistrationChallenge(testUser);
 
-          expect(result1.challenge).not.toEqual(result2.challenge);
-          expect(MutableHashMap.size(mockChallengeStore.challenges)).toBe(2);
-        }),
-        dependencies,
-      );
-    }),
+        expect(result1.challenge).not.toEqual(result2.challenge);
+        expect(MutableHashMap.size(mockChallengeStore.challenges)).toBe(2);
+      }),
+      dependencies,
+    ),
   );
 
   it.effect("should generate an authentication challenge", () =>
-    Effect.gen(function* () {
-      yield* Effect.provide(
-        Effect.gen(function* () {
-          const service = yield* WebAuthn.make(config);
-          const result = yield* service.generateAuthenticationChallenge(testUser.id);
+    Effect.provide(
+      Effect.gen(function* () {
+        const service = yield* WebAuthn.make(config);
+        const result = yield* service.generateAuthenticationChallenge(testUser.id);
 
-          expect(result.challenge).toBeInstanceOf(Uint8Array);
-          expect(result.challenge.length).toBe(32);
-          expect(DateTime.toEpochMillis(result.expiresAt)).toBeGreaterThan(
-            yield* Clock.currentTimeMillis,
-          );
+        expect(result.challenge).toBeInstanceOf(Uint8Array);
+        expect(result.challenge.length).toBe(32);
+        expect(DateTime.toEpochMillis(result.expiresAt)).toBeGreaterThan(
+          yield* Clock.currentTimeMillis,
+        );
 
-          // Verify challenge was stored with userId
-          const stored = Array.from(MutableHashMap.values(mockChallengeStore.challenges))[0];
-          expect(stored.userId).toBe(testUser.id);
-        }),
-        dependencies,
-      );
-    }),
+        // Verify challenge was stored with userId
+        const stored = Array.from(MutableHashMap.values(mockChallengeStore.challenges))[0];
+        expect(stored.userId).toBe(testUser.id);
+      }),
+      dependencies,
+    ),
   );
 
   it.effect("should generate a usernameless authentication challenge (no userId)", () =>
-    Effect.gen(function* () {
-      yield* Effect.provide(
-        Effect.gen(function* () {
-          const service = yield* WebAuthn.make(config);
-          const result = yield* service.generateAuthenticationChallenge();
+    Effect.provide(
+      Effect.gen(function* () {
+        const service = yield* WebAuthn.make(config);
+        const result = yield* service.generateAuthenticationChallenge();
 
-          expect(result.challenge).toBeInstanceOf(Uint8Array);
-          expect(result.challenge.length).toBe(32);
+        expect(result.challenge).toBeInstanceOf(Uint8Array);
+        expect(result.challenge.length).toBe(32);
 
-          // Verify challenge was stored WITHOUT userId
-          const stored = Array.from(MutableHashMap.values(mockChallengeStore.challenges))[0];
-          expect(stored.userId).toBeUndefined();
-        }),
-        dependencies,
-      );
-    }),
+        // Verify challenge was stored WITHOUT userId
+        const stored = Array.from(MutableHashMap.values(mockChallengeStore.challenges))[0];
+        expect(stored.userId).toBeUndefined();
+      }),
+      dependencies,
+    ),
   );
 
   it.effect("should fail to verify with expired challenge", () =>
@@ -364,118 +356,110 @@ describe("WebAuthn Service", () => {
   );
 
   it.effect("should store credential with correct user ID", () =>
-    Effect.gen(function* () {
-      yield* Effect.provide(
-        Effect.gen(function* () {
-          const service = yield* WebAuthn.make(config);
-          yield* service.generateRegistrationChallenge(testUser);
+    Effect.provide(
+      Effect.gen(function* () {
+        const service = yield* WebAuthn.make(config);
+        yield* service.generateRegistrationChallenge(testUser);
 
-          // Create a mock credential
-          const mockCredential: WebAuthnCredential = {
-            id: "test-credential-id",
-            userId: testUser.id,
-            publicKey: globalThis.crypto.getRandomValues(new Uint8Array(65)),
-            algorithm: -7, // ES256
-            counter: 0,
-            createdAt: yield* DateTime.now,
-          };
+        // Create a mock credential
+        const mockCredential: WebAuthnCredential = {
+          id: "test-credential-id",
+          userId: testUser.id,
+          publicKey: globalThis.crypto.getRandomValues(new Uint8Array(65)),
+          algorithm: -7, // ES256
+          counter: 0,
+          createdAt: yield* DateTime.now,
+        };
 
-          yield* mockCredentialStore.create(mockCredential);
+        yield* mockCredentialStore.create(mockCredential);
 
-          const stored = yield* mockCredentialStore.get("test-credential-id");
-          expect(Option.getOrUndefined(stored)?.userId).toBe(testUser.id);
-        }),
-        dependencies,
-      );
-    }),
+        const stored = yield* mockCredentialStore.get("test-credential-id");
+        expect(Option.getOrUndefined(stored)?.userId).toBe(testUser.id);
+      }),
+      dependencies,
+    ),
   );
 
   it.effect("should support multiple credentials per user", () =>
-    Effect.gen(function* () {
-      yield* Effect.provide(
-        Effect.gen(function* () {
-          const credentials: WebAuthnCredential[] = [
-            {
-              id: "cred-1",
-              userId: testUser.id,
-              publicKey: globalThis.crypto.getRandomValues(new Uint8Array(65)),
-              algorithm: -7,
-              counter: 0,
-              createdAt: yield* DateTime.now,
-            },
-            {
-              id: "cred-2",
-              userId: testUser.id,
-              publicKey: globalThis.crypto.getRandomValues(new Uint8Array(65)),
-              algorithm: -7,
-              counter: 0,
-              createdAt: yield* DateTime.now,
-            },
-          ];
-
-          yield* Effect.forEach(credentials, (cred) => mockCredentialStore.create(cred), {
-            concurrency: 1,
-            discard: true,
-          });
-
-          const userCredentials = yield* mockCredentialStore.listByUserId(testUser.id);
-          expect(userCredentials.length).toBe(2);
-        }),
-        dependencies,
-      );
-    }),
-  );
-
-  it.effect("should update credential counter", () =>
-    Effect.gen(function* () {
-      yield* Effect.provide(
-        Effect.gen(function* () {
-          const mockCredential: WebAuthnCredential = {
-            id: "test-cred",
+    Effect.provide(
+      Effect.gen(function* () {
+        const credentials: WebAuthnCredential[] = [
+          {
+            id: "cred-1",
             userId: testUser.id,
             publicKey: globalThis.crypto.getRandomValues(new Uint8Array(65)),
             algorithm: -7,
-            counter: 5,
+            counter: 0,
             createdAt: yield* DateTime.now,
-          };
+          },
+          {
+            id: "cred-2",
+            userId: testUser.id,
+            publicKey: globalThis.crypto.getRandomValues(new Uint8Array(65)),
+            algorithm: -7,
+            counter: 0,
+            createdAt: yield* DateTime.now,
+          },
+        ];
 
-          yield* mockCredentialStore.create(mockCredential);
+        yield* Effect.forEach(credentials, (cred) => mockCredentialStore.create(cred), {
+          concurrency: 1,
+          discard: true,
+        });
 
-          const updated = { ...mockCredential, counter: 6 };
-          yield* mockCredentialStore.update(updated);
+        const userCredentials = yield* mockCredentialStore.listByUserId(testUser.id);
+        expect(userCredentials.length).toBe(2);
+      }),
+      dependencies,
+    ),
+  );
 
-          const retrieved = yield* mockCredentialStore.get("test-cred");
-          expect(Option.getOrUndefined(retrieved)?.counter).toBe(6);
-        }),
-        dependencies,
-      );
-    }),
+  it.effect("should update credential counter", () =>
+    Effect.provide(
+      Effect.gen(function* () {
+        const mockCredential: WebAuthnCredential = {
+          id: "test-cred",
+          userId: testUser.id,
+          publicKey: globalThis.crypto.getRandomValues(new Uint8Array(65)),
+          algorithm: -7,
+          counter: 5,
+          createdAt: yield* DateTime.now,
+        };
+
+        yield* mockCredentialStore.create(mockCredential);
+
+        const updated = { ...mockCredential, counter: 6 };
+        yield* mockCredentialStore.update(updated);
+
+        const retrieved = yield* mockCredentialStore.get("test-cred");
+        expect(Option.getOrUndefined(retrieved)?.counter).toBe(6);
+      }),
+      dependencies,
+    ),
   );
 
   it.effect("advertises ML-DSA ahead of ES256, RS256 and EdDSA in the registration challenge", () =>
-    Effect.gen(function* () {
-      yield* Effect.provide(
-        Effect.gen(function* () {
-          const service = yield* WebAuthn.make(config);
-          const result = yield* service.generateRegistrationChallenge(testUser);
-          expect(result.pubKeyCredParams.map((p) => p.alg)).toEqual(
-            mlDsaAvailable ? [-49, -48, -50, -7, -257, -8] : [-7, -257, -8],
-          );
-          expect(result.authenticatorSelection).toEqual({
-            residentKey: "required",
-            requireResidentKey: true,
-            userVerification: "required",
-          });
-          expect(result.extensions).toEqual({
-            credentialProtectionPolicy: "userVerificationRequired",
-            enforceCredentialProtectionPolicy: false,
-          });
-          expect(result.excludeCredentials).toEqual([]);
-          expect(result.attestation).toBe("none");
-        }),
-        dependencies,
-      );
-    }),
+    Effect.provide(
+      Effect.gen(function* () {
+        const service = yield* WebAuthn.make(config);
+        const result = yield* service.generateRegistrationChallenge(testUser);
+        expect(result.pubKeyCredParams.map((p) => p.alg)).toEqual(
+          mlDsaAvailable ? [-49, -48, -50, -7, -257, -8] : [-7, -257, -8],
+        );
+        expect(result.authenticatorSelection).toEqual({
+          residentKey: "required",
+          requireResidentKey: true,
+          userVerification: "required",
+        });
+        expect(result.extensions).toEqual({
+          credentialProtectionPolicy: "userVerificationRequired",
+          enforceCredentialProtectionPolicy: false,
+        });
+        expect(result.excludeCredentials).toEqual([]);
+        expect(result.attestation).toBe("none");
+      }),
+      dependencies,
+    ),
   );
 
   // Attestation statements are never verified, so asking for one is refused
@@ -505,77 +489,73 @@ describe("WebAuthn Service", () => {
   // --- Credential management tests ------------------------------------------
 
   it.effect("listCredentials returns all passkeys for a user", () =>
-    Effect.gen(function* () {
-      yield* Effect.provide(
-        Effect.gen(function* () {
-          const service = yield* WebAuthn.make(config);
+    Effect.provide(
+      Effect.gen(function* () {
+        const service = yield* WebAuthn.make(config);
 
-          // Pre-populate two credentials for testUser and one for another user.
-          const cred1: WebAuthnCredential = {
-            id: "cred-a",
-            userId: testUser.id,
-            publicKey: globalThis.crypto.getRandomValues(new Uint8Array(65)),
-            algorithm: -7,
-            counter: 0,
-            createdAt: yield* DateTime.now,
-          };
-          const cred2: WebAuthnCredential = {
-            id: "cred-b",
-            userId: testUser.id,
-            publicKey: globalThis.crypto.getRandomValues(new Uint8Array(65)),
-            algorithm: -7,
-            counter: 0,
-            createdAt: yield* DateTime.now,
-          };
-          const other: WebAuthnCredential = {
-            id: "cred-c",
-            userId: "other-user",
-            publicKey: globalThis.crypto.getRandomValues(new Uint8Array(65)),
-            algorithm: -7,
-            counter: 0,
-            createdAt: yield* DateTime.now,
-          };
-          yield* mockCredentialStore.create(cred1);
-          yield* mockCredentialStore.create(cred2);
-          yield* mockCredentialStore.create(other);
+        // Pre-populate two credentials for testUser and one for another user.
+        const cred1: WebAuthnCredential = {
+          id: "cred-a",
+          userId: testUser.id,
+          publicKey: globalThis.crypto.getRandomValues(new Uint8Array(65)),
+          algorithm: -7,
+          counter: 0,
+          createdAt: yield* DateTime.now,
+        };
+        const cred2: WebAuthnCredential = {
+          id: "cred-b",
+          userId: testUser.id,
+          publicKey: globalThis.crypto.getRandomValues(new Uint8Array(65)),
+          algorithm: -7,
+          counter: 0,
+          createdAt: yield* DateTime.now,
+        };
+        const other: WebAuthnCredential = {
+          id: "cred-c",
+          userId: "other-user",
+          publicKey: globalThis.crypto.getRandomValues(new Uint8Array(65)),
+          algorithm: -7,
+          counter: 0,
+          createdAt: yield* DateTime.now,
+        };
+        yield* mockCredentialStore.create(cred1);
+        yield* mockCredentialStore.create(cred2);
+        yield* mockCredentialStore.create(other);
 
-          const list = yield* service.listCredentials(testUser.id);
-          expect(list.length).toBe(2);
-          expect(
-            Arr.sort(
-              list.map((c) => c.id),
-              Order.String,
-            ),
-          ).toEqual(["cred-a", "cred-b"]);
-        }),
-        dependencies,
-      );
-    }),
+        const list = yield* service.listCredentials(testUser.id);
+        expect(list.length).toBe(2);
+        expect(
+          Arr.sort(
+            list.map((c) => c.id),
+            Order.String,
+          ),
+        ).toEqual(["cred-a", "cred-b"]);
+      }),
+      dependencies,
+    ),
   );
 
   it.effect("deleteCredential removes the passkey when the owner calls it", () =>
-    Effect.gen(function* () {
-      yield* Effect.provide(
-        Effect.gen(function* () {
-          const service = yield* WebAuthn.make(config);
-          const cred: WebAuthnCredential = {
-            id: "del-cred",
-            userId: testUser.id,
-            publicKey: globalThis.crypto.getRandomValues(new Uint8Array(65)),
-            algorithm: -7,
-            counter: 0,
-            createdAt: yield* DateTime.now,
-          };
-          yield* mockCredentialStore.create(cred);
+    Effect.provide(
+      Effect.gen(function* () {
+        const service = yield* WebAuthn.make(config);
+        const cred: WebAuthnCredential = {
+          id: "del-cred",
+          userId: testUser.id,
+          publicKey: globalThis.crypto.getRandomValues(new Uint8Array(65)),
+          algorithm: -7,
+          counter: 0,
+          createdAt: yield* DateTime.now,
+        };
+        yield* mockCredentialStore.create(cred);
 
-          yield* service.deleteCredential(testUser.id, cred.id);
+        yield* service.deleteCredential(testUser.id, cred.id);
 
-          const after = yield* mockCredentialStore.get(cred.id);
-          expect(Option.isNone(after)).toBe(true);
-        }),
-        dependencies,
-      );
-    }),
+        const after = yield* mockCredentialStore.get(cred.id);
+        expect(Option.isNone(after)).toBe(true);
+      }),
+      dependencies,
+    ),
   );
 
   it.effect("deleteCredential fails with CredentialNotFoundError for an unknown id", () =>
@@ -615,29 +595,27 @@ describe("WebAuthn Service", () => {
   );
 
   it.effect("renameCredential updates the name when the owner calls it", () =>
-    Effect.gen(function* () {
-      yield* Effect.provide(
-        Effect.gen(function* () {
-          const service = yield* WebAuthn.make(config);
-          const cred: WebAuthnCredential = {
-            id: "rename-cred",
-            userId: testUser.id,
-            publicKey: globalThis.crypto.getRandomValues(new Uint8Array(65)),
-            algorithm: -7,
-            counter: 0,
-            createdAt: yield* DateTime.now,
-          };
-          yield* mockCredentialStore.create(cred);
+    Effect.provide(
+      Effect.gen(function* () {
+        const service = yield* WebAuthn.make(config);
+        const cred: WebAuthnCredential = {
+          id: "rename-cred",
+          userId: testUser.id,
+          publicKey: globalThis.crypto.getRandomValues(new Uint8Array(65)),
+          algorithm: -7,
+          counter: 0,
+          createdAt: yield* DateTime.now,
+        };
+        yield* mockCredentialStore.create(cred);
 
-          const updated = yield* service.renameCredential(testUser.id, cred.id, "My YubiKey");
-          expect(updated.name).toBe("My YubiKey");
+        const updated = yield* service.renameCredential(testUser.id, cred.id, "My YubiKey");
+        expect(updated.name).toBe("My YubiKey");
 
-          const stored = yield* mockCredentialStore.get(cred.id);
-          expect(Option.getOrUndefined(stored)?.name).toBe("My YubiKey");
-        }),
-        dependencies,
-      );
-    }),
+        const stored = yield* mockCredentialStore.get(cred.id);
+        expect(Option.getOrUndefined(stored)?.name).toBe("My YubiKey");
+      }),
+      dependencies,
+    ),
   );
 
   it.effect("renameCredential fails with AuthError when another user tries to rename", () =>

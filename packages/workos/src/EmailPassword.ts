@@ -218,7 +218,7 @@ export const emailPasswordLayer: Layer.Layer<
         email,
         password: input.password,
       }).pipe(
-        Effect.map(Option.some),
+        Effect.asSome,
         // A sign-up that still needs its address verified is a success without
         // a session; WorkOS has emailed the code.
         Effect.catchTag("WorkOSError", (error) =>

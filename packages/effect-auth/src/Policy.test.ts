@@ -441,7 +441,7 @@ describe("declarative policies are data", () => {
 
       const encoded = yield* Schema.encodeEffect(Policy.DeclarativePolicy)(policy);
       const Json = Schema.fromJsonString(Schema.Unknown);
-      const json = Schema.decodeSync(Json)(Schema.encodeSync(Json)(encoded));
+      const json = yield* Schema.decodeEffect(Json)(yield* Schema.encodeEffect(Json)(encoded));
       const decoded = yield* Schema.decodeUnknownEffect(Policy.DeclarativePolicy)(json);
       expect(decoded).toEqual(policy);
 

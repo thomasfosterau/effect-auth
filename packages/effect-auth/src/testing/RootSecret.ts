@@ -12,10 +12,10 @@ import { RootSecret } from "../RootSecret.ts";
 export const testRootSecret = "0123456789abcdef".repeat(4);
 
 /** A `./testing` layer was built with `NODE_ENV` set to `production`. */
-export class TestingInProductionError extends Schema.TaggedError<TestingInProductionError>()(
-  "TestingInProductionError",
-  { message: Schema.String },
-) {}
+export class TestingInProductionError extends Schema.TaggedError<
+  TestingInProductionError,
+  { readonly brand: unique symbol }
+>()("TestingInProductionError", { message: Schema.String }) {}
 
 const isProduction = Config.String("NODE_ENV").pipe(
   Config.map((env) => env === "production"),

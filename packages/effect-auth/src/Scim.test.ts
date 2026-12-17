@@ -1559,18 +1559,16 @@ describe("ScimService — deactivation revokes access", () => {
           expiresAt: DateTime.makeUnsafe(4_102_444_800_000),
           createdAt: DateTime.makeUnsafe(0),
         });
-        Effect.runSync(
-          consentStore.upsert({
-            userId,
-            clientId: "client",
-            scopes: ["openid"],
-            createdAt: DateTime.makeUnsafe(0),
-            updatedAt: DateTime.makeUnsafe(0),
-          }),
-        );
+        return consentStore.upsert({
+          userId,
+          clientId: "client",
+          scopes: ["openid"],
+          createdAt: DateTime.makeUnsafe(0),
+          updatedAt: DateTime.makeUnsafe(0),
+        });
       };
-      seedGrants(ada.id);
-      seedGrants(grace.id);
+      yield* seedGrants(ada.id);
+      yield* seedGrants(grace.id);
 
       yield* service.deactivateUser(connection, ada.id);
 
@@ -1833,12 +1831,15 @@ describe("HTTP SCIM endpoints", () => {
       );
       expect(duplicate.status).toBe(409);
       const conflictJson: unknown = yield* Effect.promise(() => duplicate.json());
-      const conflict = Schema.decodeUnknownSync(ScimErrorBody)(conflictJson);
+      const conflict = yield* Schema.decodeUnknownEffect(ScimErrorBody)(conflictJson);
       expect(conflict.status).toBe("409");
       expect(conflict.scimType).toBe("uniqueness");
       // The body is RFC 7644 §3.12 verbatim — no repo-specific members.
       expect(
-        Arr.sort(Struct.keys(Schema.decodeUnknownSync(JsonFields)(conflictJson)), Order.String),
+        Arr.sort(
+          Struct.keys(yield* Schema.decodeUnknownEffect(JsonFields)(conflictJson)),
+          Order.String,
+        ),
       ).toEqual(["detail", "schemas", "scimType", "status"]);
 
       // 4. The filter now finds them.
@@ -1962,7 +1963,7 @@ describe("HTTP SCIM endpoints", () => {
           scimReq("POST", "/Users", { token: fx.token, body: { userName: "ada@acme.test" } }),
         ),
       );
-      const user = Schema.decodeUnknownSync(Schema.Struct({ id: Schema.String }))(
+      const user = yield* Schema.decodeUnknownEffect(Schema.Struct({ id: Schema.String }))(
         yield* Effect.promise(() => created.json()),
       );
 
@@ -2070,7 +2071,7 @@ describe("HTTP SCIM endpoints", () => {
             scimReq("POST", "/Users", { token: fx.token, body: { userName: "ada@acme.test" } }),
           ),
         );
-        const user = Schema.decodeUnknownSync(Schema.Struct({ id: Schema.String }))(
+        const user = yield* Schema.decodeUnknownEffect(Schema.Struct({ id: Schema.String }))(
           yield* Effect.promise(() => created.json()),
         );
 

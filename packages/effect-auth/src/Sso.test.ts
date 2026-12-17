@@ -701,20 +701,20 @@ describe("SsoService", () => {
             Effect.provide(layer),
           );
 
-        const refused = yield* Effect.promise(() =>
-          Promise.all(
-            [
-              "http://idp.acme.test/token",
-              "https://127.0.0.1/token",
-              "https://169.254.169.254/latest/meta-data",
-              "https://[::1]/token",
-              "https://10.0.0.5/token",
-              "https://localhost/token",
-              "https://idp.internal/token",
-              "https://intranet/token",
-              "https://user:pw@idp.acme.test/token",
-            ].map((tokenEndpoint) => Effect.runPromise(register({ tokenEndpoint }))),
-          ),
+        const refused = yield* Effect.forEach(
+          [
+            "http://idp.acme.test/token",
+            "https://127.0.0.1/token",
+            "https://169.254.169.254/latest/meta-data",
+            "https://[::1]/token",
+            "https://10.0.0.5/token",
+            "https://localhost/token",
+            "https://idp.internal/token",
+            "https://intranet/token",
+            "https://user:pw@idp.acme.test/token",
+          ],
+          (tokenEndpoint) => register({ tokenEndpoint }),
+          { concurrency: "unbounded" },
         );
         expect(refused).toHaveLength(9);
         expect(refused.filter((message) => !message.startsWith("IdP URL"))).toEqual([]);
@@ -741,8 +741,8 @@ describe("SsoService", () => {
           }),
         );
       };
-      const attempts = (async () => {
-        const privateIssuer = await Effect.runPromiseExit(
+      yield* Effect.gen(function* () {
+        const privateIssuer = yield* Effect.exit(
           sso
             .registerProvider("admin", { ...ACME, issuer: "https://10.0.0.1", discover: true })
             .pipe(Effect.provide(layer)),
@@ -750,7 +750,7 @@ describe("SsoService", () => {
         expect(Exit.isFailure(privateIssuer)).toBe(true);
         expect(requested).toEqual([]);
 
-        const privateToken = await Effect.runPromiseExit(
+        const privateToken = yield* Effect.exit(
           sso
             .registerProvider("admin", {
               issuer: ACME.issuer,
@@ -764,11 +764,12 @@ describe("SsoService", () => {
         );
         expect(Exit.isFailure(privateToken)).toBe(true);
         expect(MutableHashMap.size(providers)).toBe(0);
-      })();
-      yield* Effect.promise(() =>
-        attempts.finally(() => {
-          globalThis.fetch = original;
-        }),
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            globalThis.fetch = original;
+          }),
+        ),
       );
     }),
   );
@@ -1785,7 +1786,7 @@ describe("HTTP SSO endpoints", () => {
       const callbackBody = yield* Effect.promise(() =>
         expectSpecJson(callback, "application/json", ["user"]),
       );
-      expect(Schema.decodeUnknownSync(UserEmailBody)(callbackBody).user.email).toBe(
+      expect((yield* Schema.decodeUnknownEffect(UserEmailBody)(callbackBody)).user.email).toBe(
         "worker@acme.test",
       );
     }),

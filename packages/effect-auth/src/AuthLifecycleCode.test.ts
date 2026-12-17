@@ -149,9 +149,7 @@ describe('AuthLifecycleService with verification: "code"', () => {
   it.effect("dies at build without EmailOtpService", () =>
     Effect.gen(function* () {
       const exit = yield* Effect.exit(
-        Effect.gen(function* () {
-          yield* AuthLifecycle.AuthLifecycleService;
-        }).pipe(
+        AuthLifecycle.AuthLifecycleService.pipe(
           Effect.provide(
             AuthLifecycle.AuthLifecycleService.layer({ verification: "code" }).pipe(
               Layer.provideMerge(UserService.layer()),

@@ -360,13 +360,11 @@ describe("HaveIBeenPwnedPlugin checkOnSignIn", () => {
   );
 
   it.effect('"mark" without a UserServiceStore dies at build', () =>
-    Effect.gen(function* () {
-      yield* Effect.promise(() =>
-        expect(
-          drive(HaveIBeenPwnedPlugin({ checkOnSignIn: "mark" }), clean, () => Effect.void),
-        ).rejects.toBeInstanceOf(HibpConfigError),
-      );
-    }),
+    Effect.promise(() =>
+      expect(
+        drive(HaveIBeenPwnedPlugin({ checkOnSignIn: "mark" }), clean, () => Effect.void),
+      ).rejects.toBeInstanceOf(HibpConfigError),
+    ),
   );
 });
 
