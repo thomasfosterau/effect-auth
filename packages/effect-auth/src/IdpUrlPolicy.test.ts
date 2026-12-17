@@ -1,5 +1,7 @@
 import * as Option from "effect/Option";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import * as Schema from "effect/Schema";
 import { idpUrlPolicy } from "./IdpUrlPolicy.ts";
 
 const strict = idpUrlPolicy(false);
@@ -51,4 +53,86 @@ describe("idpUrlPolicy", () => {
     expect(Option.isSome(lenient("https://user:pw@idp.local/token"))).toBe(true);
     expect(Option.isSome(lenient("ftp://idp.example.com/token"))).toBe(true);
   });
+});
+
+const Octet = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 255 }));
+const Hextet = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0xffff }));
+
+type Octets = readonly [number, number, number, number];
+
+/** The private, loopback and link-local IPv4 ranges: a fixed prefix and free octets. */
+const RANGE = Schema.Literals([
+  "10/8",
+  "127/8",
+  "169.254/16",
+  "172.16/12",
+  "192.168/16",
+  "100.64/10",
+  "0/8",
+]);
+const PRIVATE_RANGES: Record<typeof RANGE.Type, (a: number, b: number, c: number) => Octets> = {
+  "10/8": (a: number, b: number, c: number): Octets => [10, a, b, c],
+  "127/8": (a: number, b: number, c: number): Octets => [127, a, b, c],
+  "169.254/16": (_: number, b: number, c: number): Octets => [169, 254, b, c],
+  "172.16/12": (a: number, b: number, c: number): Octets => [172, 16 + (a % 16), b, c],
+  "192.168/16": (_: number, b: number, c: number): Octets => [192, 168, b, c],
+  "100.64/10": (a: number, b: number, c: number): Octets => [100, 64 + (a % 64), b, c],
+  "0/8": (a: number, b: number, c: number): Octets => [0, a, b, c],
+};
+
+const toNumber = (octets: Octets): number => octets.reduce((sum, octet) => sum * 256 + octet, 0);
+
+/** The spellings the WHATWG parser reads as an IPv4 address. */
+const SPELLING = Schema.Literals([
+  "dotted",
+  "decimal",
+  "hex",
+  "octalDotted",
+  "mapped",
+  "hexDotted",
+]);
+const SPELLINGS: Record<typeof SPELLING.Type, (octets: Octets) => string> = {
+  dotted: (octets: Octets): string => octets.join("."),
+  decimal: (octets: Octets): string => String(toNumber(octets)),
+  hex: (octets: Octets): string => `0x${toNumber(octets).toString(16)}`,
+  octalDotted: (octets: Octets): string => octets.map((octet) => `0${octet.toString(8)}`).join("."),
+  mapped: (octets: Octets): string => `[::ffff:${octets.join(".")}]`,
+  hexDotted: (octets: Octets): string => octets.map((octet) => `0x${octet.toString(16)}`).join("."),
+};
+
+describe("idpUrlPolicy (properties)", () => {
+  it.prop(
+    "refuses a private IPv4 address however it is spelled",
+    {
+      range: RANGE,
+      spelling: SPELLING,
+      a: Octet,
+      b: Octet,
+      c: Octet,
+    },
+    ({ range, spelling, a, b, c }) => {
+      const url = `https://${SPELLINGS[spelling](PRIVATE_RANGES[range](a, b, c))}/jwks`;
+      expect(Option.isSome(strict(url)), url).toBe(true);
+    },
+  );
+
+  it.prop(
+    "refuses a loopback, unique-local or link-local IPv6 address",
+    {
+      range: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 2 })),
+      rest: Schema.Array(Hextet).check(Schema.isMinLength(7), Schema.isMaxLength(7)),
+      byte: Octet,
+    },
+    ({ range, rest, byte }) => {
+      const tail = rest.map((hextet) => hextet.toString(16));
+      const address =
+        range === 0
+          ? "::1"
+          : range === 1
+            ? [(0xfc00 | byte).toString(16), ...tail].join(":")
+            : [(0xfe80 | (byte & 0x3f)).toString(16), ...tail].join(":");
+      const url = `https://[${address}]/jwks`;
+      expect(Option.isSome(strict(url)), url).toBe(true);
+    },
+  );
 });

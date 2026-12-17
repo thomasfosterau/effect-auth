@@ -1,4 +1,6 @@
-import { describe, it, expect } from "vite-plus/test";
+import { describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 import { MAX_ELEMENT_DEPTH, wellFormedProblem } from "./WellFormed.ts";
 
@@ -48,5 +50,51 @@ describe("wellFormedProblem", () => {
     wellFormedProblem(`<r>${"&amp;".repeat(12_000)}</r>`);
     wellFormedProblem(`<r>${"<a b='1' c='2'/>".repeat(4_000)}</r>`);
     expect(performance.now() - started).toBeLessThan(200);
+  });
+});
+
+const Name = Schema.String.check(
+  Schema.isPattern(/^[A-Za-z_][\w.-]{0,8}(:[A-Za-z_][\w.-]{0,8})?$/),
+);
+const escapeText = (text: string): string =>
+  text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+const escapeAttribute = (text: string): string => escapeText(text).replaceAll('"', "&quot;");
+
+/** One level of the generated document: its name, attributes, text and an empty sibling. */
+const Level = Schema.Struct({
+  name: Name,
+  attributes: Schema.Array(Schema.String).check(Schema.isMaxLength(3)),
+  text: Schema.String,
+  hasSibling: Schema.Boolean,
+});
+
+/** A document nesting `levels` one inside the next, as deep as there are levels. */
+const document = (levels: ReadonlyArray<typeof Level.Type>): string =>
+  levels.reduceRight((inner, level) => {
+    const attributes = level.attributes
+      .map((value, index) => ` a${index}="${escapeAttribute(value)}"`)
+      .join("");
+    const sibling = level.hasSibling ? "<s/>" : "";
+    return `<${level.name}${attributes}>${escapeText(level.text)}${inner}${sibling}</${level.name}>`;
+  }, "");
+
+describe("wellFormedProblem (properties)", () => {
+  it.prop("answers any string without throwing", [Schema.String], ([xml]) => {
+    wellFormedProblem(xml);
+  });
+
+  it.prop(
+    "accepts every generated well-formed document up to the depth cap",
+    [Schema.Array(Level).check(Schema.isMinLength(1), Schema.isMaxLength(MAX_ELEMENT_DEPTH - 1))],
+    ([levels]) => {
+      expectAccepted(document(levels));
+    },
+  );
+
+  it.prop("refuses a generated document one level past the cap", [Level], ([level]) => {
+    expectRefused(
+      document(Array.from({ length: MAX_ELEMENT_DEPTH + 1 }, () => level)),
+      /nest deeper/,
+    );
   });
 });

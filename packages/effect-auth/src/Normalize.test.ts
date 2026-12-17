@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
@@ -10,8 +11,14 @@ import {
   normalizeDomain,
   normalizeEmail,
   normalizePhoneNumber,
+  normalizeUsername,
+  parseEmail,
   STRICT_MAX_EMAIL_LENGTH,
 } from "./Normalize.ts";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Cause from "effect/Cause";
+import * as Schema from "effect/Schema";
 
 const refusal = (email: string, policy: "normalize" | "strict"): string =>
   Result.match(checkEmail(email, policy), {
@@ -175,5 +182,68 @@ describe("normalizePhoneNumber", () => {
     (spelling) => {
       expect(normalizePhoneNumber(spelling)).toEqual(Option.none());
     },
+  );
+});
+
+// Arbitrary text with the characters normalisers trip on mixed in.
+const IdentifierPiece = Schema.Union([
+  Schema.Literals([
+    "@",
+    ".",
+    " ",
+    "\t",
+    "xn--",
+    "-",
+    "+",
+    "ä",
+    "a\u0308",
+    "Ä",
+    "İ",
+    "ß",
+    "１",
+    "。",
+    "[",
+    "]",
+    ":",
+    "%",
+    "0",
+  ]),
+  Schema.String,
+]);
+const identifier = Schema.Array(IdentifierPiece);
+
+describe("normalisers (properties)", () => {
+  it.prop("normalizeEmail is idempotent", [identifier], ([pieces]) => {
+    const once = normalizeEmail(pieces.join(""));
+    expect(normalizeEmail(once)).toBe(once);
+  });
+
+  it.prop("normalizeDomain is idempotent", [identifier], ([pieces]) => {
+    const once = normalizeDomain(pieces.join(""));
+    expect(normalizeDomain(once)).toBe(once);
+  });
+
+  it.prop("normalizeUsername is idempotent", [identifier], ([pieces]) => {
+    const once = normalizeUsername(pieces.join(""));
+    expect(normalizeUsername(once)).toBe(once);
+  });
+
+  it.prop("normalizePhoneNumber returns a number it keeps unchanged", [identifier], ([pieces]) => {
+    Option.map(normalizePhoneNumber(pieces.join("")), (phone) =>
+      expect(normalizePhoneNumber(phone)).toEqual(Option.some(phone)),
+    );
+  });
+
+  it.effect.prop(
+    "checkEmail and parseEmail answer or refuse, never die",
+    [identifier, Schema.Literals(["normalize", "strict"])],
+    ([pieces, policy]) =>
+      Effect.gen(function* () {
+        const email = pieces.join("");
+        const checked = checkEmail(email, policy);
+        const exit = yield* Effect.exit(parseEmail(email, policy));
+        expect(Exit.isFailure(exit) && Cause.hasDies(exit.cause)).toBe(false);
+        expect(Exit.isSuccess(exit)).toBe(Result.isSuccess(checked));
+      }),
   );
 });

@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as HashSet from "effect/HashSet";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
 import * as Cipher from "./Cipher.ts";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
@@ -492,5 +493,58 @@ describe("HMAC-SHA384 cache cookies", () => {
         Option.some(value.user.id),
       );
     }),
+  );
+});
+
+const COOKIE_ALPHABET = Schema.Literals(
+  "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.".split(""),
+);
+
+describe("encode/decode (properties)", () => {
+  it.effect.prop(
+    "decodes what it encoded under the same secret",
+    { name: Schema.String, plan: Schema.String },
+    ({ name, plan }) =>
+      Effect.gen(function* () {
+        const snapshot: Types.SessionWithUser = {
+          session: makeSession(),
+          user: makeUser({ name, attributes: { plan } }),
+        };
+        const cookie = yield* encode(snapshot, cache, now, SESSION_ID);
+        assert(Option.isSome(cookie));
+        const decoded = yield* decode(cookie.value, cache, now, SESSION_ID);
+        assert(Option.isSome(decoded));
+        expect(decoded.value.user.name).toBe(name);
+        expect(decoded.value.user.attributes["plan"]).toBe(plan);
+      }),
+  );
+
+  it.effect.prop(
+    "any single-character change decodes to no cache entry",
+    { at: Schema.Int, replacement: COOKIE_ALPHABET },
+    ({ at, replacement }) =>
+      Effect.gen(function* () {
+        const cookie = yield* encode(value, cache, now, SESSION_ID);
+        assert(Option.isSome(cookie));
+        const original = cookie.value;
+        const index = Math.abs(at) % original.length;
+        const swapped =
+          original[index] === replacement ? (replacement === "A" ? "B" : "A") : replacement;
+        const tampered = original.slice(0, index) + swapped + original.slice(index + 1);
+        expect(Option.isNone(yield* decode(tampered, cache, now, SESSION_ID))).toBe(true);
+      }),
+  );
+
+  it.effect.prop(
+    "a cookie sealed under another secret decodes to no cache entry",
+    { secret: Schema.String.check(Schema.isMinLength(32)) },
+    ({ secret }) =>
+      Effect.gen(function* () {
+        if (secret === SECRET) return;
+        const other: ResolvedSessionCache = { ...cache, secret: Redacted.make(secret) };
+        const cookie = yield* encode(value, other, now, SESSION_ID);
+        assert(Option.isSome(cookie));
+        expect(Option.isNone(yield* decode(cookie.value, cache, now, SESSION_ID))).toBe(true);
+      }),
   );
 });

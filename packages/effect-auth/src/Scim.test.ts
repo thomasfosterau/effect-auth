@@ -2543,3 +2543,48 @@ describe("ScimService — managed users", () => {
     );
   });
 });
+
+const FilterPiece = Schema.Union([
+  Schema.Literals([
+    "userName",
+    "externalId",
+    "emails.value",
+    " eq ",
+    " ne ",
+    " co ",
+    " and ",
+    " or ",
+    " pr",
+    "not ",
+    '"',
+    '\\"',
+    "\\",
+    "(",
+    ")",
+    "[",
+    "]",
+    " ",
+    "ada@acme.test",
+  ]),
+  Schema.String,
+]);
+
+describe("ScimService — filter parsing (properties)", () => {
+  const fixture = makeFixture();
+
+  it.effect.prop(
+    "any filter either parses or fails with invalidFilter, and never dies",
+    { pieces: Schema.Array(FilterPiece).check(Schema.isMaxLength(12)) },
+    ({ pieces }) =>
+      Effect.gen(function* () {
+        const fx = yield* Effect.promise(() => fixture);
+        const error = yield* fx.service
+          .listUsers(fx.a.connection, { filter: pieces.join("") })
+          .pipe(Effect.as(undefined), Effect.flip, Effect.option);
+        if (Option.isNone(error)) return;
+        assert(error.value instanceof Scim.ScimError, `unexpected failure ${String(error.value)}`);
+        expect(error.value.status).toBe(400);
+        expect(error.value.scimType).toBe("invalidFilter");
+      }),
+  );
+});
