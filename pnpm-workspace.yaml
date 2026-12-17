@@ -25,7 +25,7 @@ catalog:
   "@types/better-sqlite3": ^9.6.0
   # The argon2 adapter's runtime dependency; 0.2.0 added cost parameters and verify limits.
   "@thomasfosterau/argon2": ^0.2.0
-  "@thomasfosterau/effect-connect": ^0.9.0
+  "@thomasfosterau/effect-connect": ^0.10.0
   "@thomasfosterau/effect-jsonapi": ^0.28.0
   "@thomasfosterau/effect-orm": ^0.3.0
   "@thomasfosterau/effect-orm-pg": ^0.3.0

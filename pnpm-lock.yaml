@@ -219,8 +219,8 @@ catalogs:
       specifier: ^0.2.0
       version: 0.2.0
     '@thomasfosterau/effect-connect':
-      specifier: ^0.9.0
-      version: 0.9.0
+      specifier: ^0.10.0
+      version: 0.10.0
     '@thomasfosterau/effect-jsonapi':
       specifier: ^0.28.0
       version: 0.28.0
@@ -532,7 +532,7 @@ importers:
     dependencies:
       '@thomasfosterau/effect-connect':
         specifier: 'catalog:'
-        version: 0.9.0(effect@4.2.1)
+        version: 0.10.0(effect@4.2.1)
     devDependencies:
       '@effect/sql-pglite':
         specifier: 'catalog:'
@@ -2150,8 +2150,8 @@ packages:
     resolution: {integrity: sha512-cbmqrnW5KEAd9Dp17OsO9vfKdqRjrSekTb/BVq8zYI2HBEhu6hksu0x45q1irmg4S6Ib/3cXtXq2P7oWcTg2Fg==}
     engines: {node: ^20.19.0 || >=22.12.0}
 
-  '@thomasfosterau/effect-connect@0.9.0':
-    resolution: {integrity: sha512-6x6z+W+shZ/PqH+/QyaPsUU7IubyPxl+IU2g4xWU++TDm5urGw/y7FoqLgu80o9flWkjiNykzpkHZB1h95bbgA==}
+  '@thomasfosterau/effect-connect@0.10.0':
+    resolution: {integrity: sha512-c0RKq8qoCcft7qp//odytByMk5XWR6iKk9RpqIsvozTl6xAWvKkUwTPuRJkb9veSXtQy5bIIQam5zpKvdVV6TQ==}
     engines: {node: '>=22'}
     peerDependencies:
       '@thomasfosterau/effect-domain': 0.0.0 || ^0.1.0
@@ -5303,7 +5303,7 @@ snapshots:
 
   '@thomasfosterau/argon2@0.2.0': {}
 
-  '@thomasfosterau/effect-connect@0.9.0(effect@4.2.1)':
+  '@thomasfosterau/effect-connect@0.10.0(effect@4.2.1)':
     dependencies:
       effect: 4.2.1
 
