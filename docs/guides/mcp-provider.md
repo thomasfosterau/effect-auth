@@ -247,6 +247,17 @@ const caller =
 
 Userinfo is a resource of its own: it refuses a token restricted to another one, so a token stolen from one MCP server works nowhere else. Without `resources` the parameter is ignored, as before, and tokens are for userinfo alone. One `resource` per request is supported; there is no introspection endpoint (RFC 7662) for a resource server elsewhere.
 
+A resource can define scopes of its own, which MCP clients ask for instead of OIDC's. List them with the resource:
+
+```ts
+OidcProviderService.layer({
+  ...config,
+  resources: [{ uri: "https://mcp.example.com/mcp", scopes: ["site:read", "site:write"] }],
+});
+```
+
+Such a scope is granted only in a request that names its resource (`scope=site:read&resource=https://mcp.example.com/mcp`); without it, or with another resource, the answer is `invalid_scope`. A request without `openid` is plain OAuth: no ID token, userinfo refuses the token, and a refresh token comes without `offline_access` whenever the client registered the `refresh_token` grant. A client may register with a resource's scopes alone, and the discovery documents list them in `scopes_supported`. A resource scope may not also be one of `allowedScopes`; the layer build dies if it is.
+
 ## 4. Guardrails
 
 Open registration means an anonymous caller can create a `client_id`. Three independent controls apply, and they compose:

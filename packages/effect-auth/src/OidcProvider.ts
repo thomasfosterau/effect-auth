@@ -783,8 +783,26 @@ export interface OidcProviderConfig {
    * resource checks it with `verifyAccessToken`, and userinfo refuses it. A
    * `resource` not listed is refused with `invalid_target`. Omitted, the
    * parameter is ignored and every token is for userinfo alone.
+   *
+   * An entry given as an {@link OidcProtectedResource} also lists the scopes
+   * that resource defines (for example `site:read`). Such a scope is accepted
+   * only in a request that names that resource, and needs no `openid`.
    */
-  readonly resources?: readonly string[];
+  readonly resources?: ReadonlyArray<string | OidcProtectedResource>;
+}
+
+/**
+ * A protected resource (RFC 8707) with the scopes it defines, such as an MCP
+ * server. A client asks for its scopes together with `resource={uri}`.
+ */
+export interface OidcProtectedResource {
+  /** The resource's absolute URI, without a fragment. */
+  readonly uri: string;
+  /**
+   * The scopes this resource defines. Each is accepted only in a request
+   * naming this resource, and must not also be one of `allowedScopes`.
+   */
+  readonly scopes: readonly string[];
 }
 
 /**
@@ -1195,7 +1213,10 @@ export const make = (
     const rotationRecordKey = (tokenHash: string) => hashSecret(`rotated:${tokenHash}`);
     /** The stand-in a redeemed authorization code leaves for its replay check. */
     const spentCodeKey = (codeHash: string) => hashSecret(`spent-code:${codeHash}`);
-    const resources = config.resources ?? [];
+    const protectedResources = Arr.map(config.resources ?? [], (entry): OidcProtectedResource =>
+      P.isString(entry) ? { uri: entry, scopes: [] } : entry,
+    );
+    const resources = Arr.map(protectedResources, (r) => r.uri);
     const badResource = Arr.findFirst(resources, (uri) => !isResourceUri(uri));
     if (Option.isSome(badResource)) {
       return yield* Effect.die(
@@ -1204,6 +1225,8 @@ export const make = (
         }),
       );
     }
+    /** Every scope a configured resource defines. */
+    const resourceScopes = Arr.dedupe(Arr.flatMap(protectedResources, (r) => r.scopes));
     /** Whether `resource` names a configured protected resource. */
     const knownResource = (resource: string) => resources.includes(resource);
     const codeExpiresIn = yield* lifetime(
@@ -1222,6 +1245,30 @@ export const make = (
       config.refreshTokenExpiresIn,
     );
     const allowedScopes = config.allowedScopes ?? DEFAULT_OIDC_SCOPES;
+    const clashingScope = Arr.findFirst(resourceScopes, (s) => allowedScopes.includes(s));
+    if (Option.isSome(clashingScope)) {
+      return yield* Effect.die(
+        new OidcProviderConfigError({
+          message: `A resource scope must not also be in OidcProviderConfig.allowedScopes: ${clashingScope.value}`,
+        }),
+      );
+    }
+    /** Every scope a client can ever be granted: the provider's and the resources'. */
+    const supportedScopes = [...allowedScopes, ...resourceScopes];
+    /**
+     * Whether a request may be granted `scopes` (non-empty): each is one of
+     * `allowedScopes`, or is defined by the resource the request names.
+     */
+    const grantableScopes = (scopes: readonly string[], resource: Option.Option<string>) =>
+      Arr.isReadonlyArrayNonEmpty(scopes) &&
+      scopes.every(
+        (s) =>
+          allowedScopes.includes(s) ||
+          Arr.some(
+            protectedResources,
+            (r) => Option.contains(resource, r.uri) && r.scopes.includes(s),
+          ),
+      );
     const dcr = config.dynamicRegistration;
     const dynamicRegistration: OidcDynamicRegistrationInfo = {
       enabled: dcr !== undefined,
@@ -1419,6 +1466,10 @@ export const make = (
         };
       });
 
+    /** Whether a client may use the `refresh_token` grant (RFC 7591 `grant_types`). */
+    const refreshGrantAllowed = (client: OidcClient) =>
+      client.grantTypes === undefined || client.grantTypes.includes("refresh_token");
+
     /** Mint access (+ refresh) tokens and the id_token for a grant. */
     const issueTokens = (grant: {
       readonly clientId: string;
@@ -1435,6 +1486,8 @@ export const make = (
       readonly bindRefreshToken: boolean;
       /** The protected resource the tokens are for (RFC 8707). */
       readonly audience: Option.Option<string>;
+      /** The client may use the `refresh_token` grant. */
+      readonly refreshGrantAllowed: boolean;
     }) =>
       Effect.gen(function* () {
         const now = yield* DateTime.now;
@@ -1490,8 +1543,13 @@ export const make = (
           ...(Option.isSome(grant.audience) && { audience: grant.audience.value }),
         });
 
+        // OIDC asks for a refresh token with `offline_access`; a plain OAuth
+        // grant (no `openid`) gets one whenever the client may refresh.
         let refreshToken = Option.none<string>();
-        if (grant.scopes.includes("offline_access")) {
+        if (
+          grant.scopes.includes("offline_access") ||
+          (!grant.scopes.includes("openid") && grant.refreshGrantAllowed)
+        ) {
           const minted = yield* randomToken();
           refreshToken = Option.some(minted);
           const slidingExpiresAt = DateTime.add(now, { milliseconds: refreshTokenExpiresIn });
@@ -1907,16 +1965,21 @@ export const make = (
 
         const scope = metadata.scope ?? dcr?.defaultScope ?? allowedScopes.join(" ");
         const scopes = parseScopes(scope);
-        const badScope = Arr.findFirst(scopes, (s) => !allowedScopes.includes(s));
+        const badScope = Arr.findFirst(scopes, (s) => !supportedScopes.includes(s));
         if (Option.isSome(badScope))
           return yield* invalidMetadata(`Unsupported scope: ${badScope.value}`);
-        if (!scopes.includes("openid")) {
-          return yield* invalidMetadata("scope must include openid");
+        if (Arr.isReadonlyArrayEmpty(scopes)) {
+          return yield* invalidMetadata("scope must not be empty");
         }
-        // A refresh_token grant is only reachable with offline_access.
-        if (grantTypes.includes("refresh_token") && !scopes.includes("offline_access")) {
+        // An OpenID client reaches the refresh_token grant only with
+        // offline_access; a plain OAuth client needs none.
+        if (
+          grantTypes.includes("refresh_token") &&
+          scopes.includes("openid") &&
+          !scopes.includes("offline_access")
+        ) {
           return yield* invalidMetadata(
-            "the refresh_token grant requires the offline_access scope",
+            "the refresh_token grant requires the offline_access scope with openid",
           );
         }
 
@@ -1993,7 +2056,7 @@ export const make = (
       ...(dynamicRegistration.enabled && {
         registration_endpoint: `${config.issuer}/register`,
       }),
-      scopes_supported: [...allowedScopes],
+      scopes_supported: [...supportedScopes],
       response_types_supported: ["code"],
       response_modes_supported: ["query"],
       grant_types_supported: ["authorization_code", "refresh_token"],
@@ -2236,7 +2299,9 @@ export const make = (
               return errorRedirect("invalid_target");
             }
             const scopes = parseScopes(request.scope);
-            if (!scopes.includes("openid") || scopes.some((s) => !allowedScopes.includes(s))) {
+            // OIDC applies only with `openid`; a plain OAuth request (an MCP
+            // client asking for a resource's scopes) needs none.
+            if (!grantableScopes(scopes, Option.fromUndefinedOr(request.resource))) {
               return errorRedirect("invalid_scope");
             }
             // Likewise for the scopes it registered for (RFC 7591 §2 `scope`).
@@ -2512,6 +2577,7 @@ export const make = (
               jkt,
               bindRefreshToken,
               audience,
+              refreshGrantAllowed: refreshGrantAllowed(client),
             });
             // A replay of this code arrived meanwhile and revoked the family;
             // these tokens belong to it too.
@@ -2619,6 +2685,7 @@ export const make = (
               jkt,
               bindRefreshToken,
               audience,
+              refreshGrantAllowed: true,
             });
             // A concurrent refresh with the same token lost the race and
             // revoked the family; these tokens belong to it too.
@@ -2668,6 +2735,8 @@ export const make = (
               presentation,
               { method: "GET", url: userinfoEndpoint },
             );
+            // OIDC Core §5.3: userinfo answers only a token granted `openid`.
+            if (!record.scopes.includes("openid")) return yield* invalidToken();
             return yield* claimsFor(user, record.scopes);
           }).pipe(Effect.withSpan(Obs.spanNames.oidcUserinfo)),
       ),
