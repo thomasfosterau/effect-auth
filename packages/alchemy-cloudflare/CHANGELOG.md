@@ -1,5 +1,11 @@
 # @thomasfosterau/effect-auth-alchemy-cloudflare
 
+## 0.17.1
+
+### Patch Changes
+
+- @thomasfosterau/effect-auth@0.17.1
+
 ## 0.17.0
 
 ### Patch Changes
