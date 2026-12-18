@@ -121,11 +121,6 @@ const overCeiling = (costs: Argon2Profile, limits: Argon2VerifyLimits): Option.O
 };
 
 /**
- * Refuse a configuration whose costs or limits are not positive integers, or
- * whose costs exceed the ceiling: such a hasher would write hashes its own
- * `verify` refuses.
- */
-/**
  * An Argon2id hasher configured so it could not verify its own hashes: a cost
  * or limit that is not a positive integer, or costs over the verify ceiling.
  * Thrown when the hasher is built.
@@ -137,6 +132,11 @@ export class Argon2ConfigError extends Schema.TaggedError<
   message: Schema.String,
 }) {}
 
+/**
+ * Refuse a configuration whose costs or limits are not positive integers, or
+ * whose costs exceed the ceiling: such a hasher would write hashes its own
+ * `verify` refuses.
+ */
 const requireUsableConfig = (costs: Argon2Profile, limits: Argon2VerifyLimits): void => {
   const invalid = Arr.findFirst(
     [
@@ -241,17 +241,14 @@ export const argon2idHasher = (
   const limits = resolveLimits(options);
   requireUsableConfig(costs, limits);
 
-  const refused = (hash: string): boolean =>
-    Exit.isFailure(Effect.runSyncExit(readStored(hash, limits)));
-
   return normalizingHasher({
     algorithm: ARGON2ID,
 
-    needsRehash: (hash: string): boolean =>
-      refused(hash) ||
-      Exit.match(Effect.runSyncExit(passwords.needsRehash(hash)), {
-        onFailure: () => true,
-        onSuccess: (stale) => stale,
+    needsRehash: (hash: string) =>
+      Effect.gen(function* () {
+        const read = yield* Effect.exit(readStored(hash, limits));
+        if (Exit.isFailure(read)) return true;
+        return yield* Effect.orElseSucceed(passwords.needsRehash(hash), () => true);
       }),
 
     hash: Effect.fn("effect-auth.password.hash", { attributes: { algorithm: ARGON2ID } })(

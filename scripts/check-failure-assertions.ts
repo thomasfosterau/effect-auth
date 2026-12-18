@@ -1,8 +1,8 @@
 /**
  * Fails on a test that asserts only that an effect failed
  * (`expect(Exit.isFailure(x)).toBe(true)`), which passes on a defect or on the
- * wrong error. Name the error with `expectFailTag` / `expectErrTag`
- * (`packages/effect-auth/src/testing/FailureAssertions.ts`), or check `_tag`.
+ * wrong error. Name the error with `expectFailTag` / `expectFailTagResult`
+ * (`packages/effect-auth/src/testing/ResultAssertions.ts`), or check `_tag`.
  */
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";

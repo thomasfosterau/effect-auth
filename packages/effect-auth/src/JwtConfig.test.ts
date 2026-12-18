@@ -3,8 +3,8 @@ import { it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import { expectFailTag } from "./testing/ResultAssertions.ts";
 import { jwtServiceConfig } from "./Jwt.ts";
-import { expectFailTag } from "./testing/FailureAssertions.ts";
 
 const resolve = (env: Record<string, string>) =>
   Effect.exit(

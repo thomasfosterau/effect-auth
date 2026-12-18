@@ -8,7 +8,7 @@ import * as Schema from "effect/Schema";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { generatePKCE } from "./oauth/OAuth.ts";
 import { cacheLifetime } from "./OidcClientMetadataDocument.ts";
-import { expectDieTag } from "./testing/FailureAssertions.ts";
+import { expectDieTag } from "./testing/ResultAssertions.ts";
 import {
   oidcProvider,
   outcome,

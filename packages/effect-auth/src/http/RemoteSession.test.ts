@@ -12,7 +12,7 @@ import * as SessionResolution from "../SessionResolution.ts";
 import * as SessionContext from "../SessionContext.ts";
 import { CurrentUser } from "../SessionContext.ts";
 import { makeServerFixture } from "../client/testing/fixture.ts";
-import { expectFailTag } from "../testing/FailureAssertions.ts";
+import { expectFailTag } from "../testing/ResultAssertions.ts";
 
 // ---------------------------------------------------------------------------
 // A stand-in auth service

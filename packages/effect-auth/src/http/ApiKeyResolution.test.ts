@@ -6,6 +6,7 @@
  * falls back to a session cookie the request also carries.
  */
 import { sha256Hex } from "../testing/Sha256.ts";
+import { expectFailTag } from "../testing/ResultAssertions.ts";
 import { assert, describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
@@ -24,7 +25,6 @@ import { makeServerFixture, type ServerFixtureOptions } from "../client/testing/
 import * as RemoteSession from "./RemoteSession.ts";
 import { API_KEY_AUTHORITY_ATTRIBUTES } from "./HttpServer.ts";
 import { asSameOriginBrowser } from "../testing/SameOriginBrowser.ts";
-import { expectFailTag } from "../testing/FailureAssertions.ts";
 
 const JSON_API = "application/vnd.api+json";
 const BASE = "http://auth.internal";

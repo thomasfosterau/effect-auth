@@ -27,7 +27,7 @@ import * as Policy from "./Policy.ts";
 import { CurrentSession } from "./SessionContext.ts";
 import { memoryDualAuthorizationStore } from "./testing/MemoryStores.ts";
 import type * as Types from "./Types.ts";
-import { expectFailTag } from "./testing/FailureAssertions.ts";
+import { expectFailTag } from "./testing/ResultAssertions.ts";
 
 const user = (id: string, clearance: number) =>
   Entity.entity(Entity.ref("User", id), { attributes: { clearance } });

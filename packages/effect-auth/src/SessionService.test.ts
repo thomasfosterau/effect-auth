@@ -20,13 +20,13 @@ import { AuthError, SessionConfigError } from "./Errors.ts";
 import { composePlugins, Hooks, makePlugin, type PluginImpls, type SessionRef } from "./Hooks.ts";
 import { AuditPlugin } from "./plugins/Audit.ts";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
+import { expectFailTagResult } from "./testing/ResultAssertions.ts";
 import { make } from "./SessionService.ts";
 import { SessionStore, SessionUserReader, type SessionTouch } from "./SessionStore.ts";
 import { memorySessionStore } from "./testing/MemoryStores.ts";
 import { UserStore } from "./UserStore.ts";
 import type { Session, User, SessionConfig } from "./Types.ts";
 import { sessionCredentialClass } from "./Types.ts";
-import { expectErrTag } from "./testing/FailureAssertions.ts";
 
 // Mock implementations for testing
 const mockSessionStore = {
@@ -307,7 +307,7 @@ describe("SessionService", () => {
         expect(result.validated.session.id).toBe(sha256Hex(result.token));
         expect(result.validated.session.id).toBe(result.session.id);
         expect(result.validated.user.id).toBe("user1");
-        expectErrTag(result.byStoredId, "SessionNotFoundError");
+        expectFailTagResult(result.byStoredId, "SessionNotFoundError");
       }),
   );
 
@@ -330,7 +330,7 @@ describe("SessionService", () => {
       ).pipe(Effect.provide(Layer.merge(Hooks.Default, PlatformCrypto.layer)));
 
       expect(Result.isSuccess(result.kept)).toBe(true);
-      expectErrTag(result.other, "SessionNotFoundError");
+      expectFailTagResult(result.other, "SessionNotFoundError");
     }),
   );
 

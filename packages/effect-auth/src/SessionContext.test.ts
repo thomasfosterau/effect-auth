@@ -3,6 +3,7 @@ import { it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import { expectFailTag } from "./testing/ResultAssertions.ts";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import type * as Types from "./Types.ts";
@@ -21,7 +22,6 @@ import {
   CurrentCredential,
   CurrentPrincipal,
 } from "./Authorizer.ts";
-import { expectFailTag } from "./testing/FailureAssertions.ts";
 
 // ---------------------------------------------------------------------------
 // Fixtures

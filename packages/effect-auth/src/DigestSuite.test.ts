@@ -14,10 +14,10 @@ import { make as makeSessions } from "./SessionService.ts";
 import { SessionStore } from "./SessionStore.ts";
 import { memorySessionStore, memoryUserStore, memoryUserTable } from "./testing/MemoryStores.ts";
 import { sha256Hex } from "./testing/Sha256.ts";
+import { expectFailTag } from "./testing/ResultAssertions.ts";
 import { allTokenDigests } from "./TokenHash.ts";
 import type * as Types from "./Types.ts";
 import { UserStore } from "./UserStore.ts";
-import { expectFailTag } from "./testing/FailureAssertions.ts";
 
 const SHA384_ID = /^sha384:[0-9a-f]{96}$/;
 

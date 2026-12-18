@@ -24,7 +24,7 @@ import { RootSecret, type RootSecretError } from "./RootSecret.ts";
 import * as Signer from "./Signer.ts";
 import { memoryAuditStore } from "./testing/MemoryStores.ts";
 import { atTestEpoch } from "./testing/TestEpoch.ts";
-import { expectFailTag } from "./testing/FailureAssertions.ts";
+import { expectFailTag } from "./testing/ResultAssertions.ts";
 
 const secret = "an audit test root secret, 32 bytes or more";
 const rotated = "the rotated audit test root secret, also long";

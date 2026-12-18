@@ -1,3 +1,4 @@
+import { expectFailTag } from "../testing/ResultAssertions.ts";
 import { assert, describe, expect, onTestFinished } from "vite-plus/test";
 import { it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
@@ -31,7 +32,6 @@ import {
 } from "./AuthorizationMiddleware.ts";
 import * as S from "./HttpApiSchema.ts";
 import { AuthMiddleware } from "./HttpMiddleware.ts";
-import { expectFailTag } from "../testing/FailureAssertions.ts";
 
 // ---------------------------------------------------------------------------
 // Shared fixtures

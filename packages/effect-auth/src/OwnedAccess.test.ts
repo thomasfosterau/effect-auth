@@ -24,7 +24,7 @@ import * as Policy from "./Policy.ts";
 import * as ReferenceAccess from "./ReferenceAccess.ts";
 import * as SessionContext from "./SessionContext.ts";
 import { definedKeys } from "./DefinedKeys.ts";
-import { expectFailTag } from "./testing/FailureAssertions.ts";
+import { expectFailTag } from "./testing/ResultAssertions.ts";
 
 interface AppUser {
   readonly id: string;

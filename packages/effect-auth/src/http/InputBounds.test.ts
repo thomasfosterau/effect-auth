@@ -1,8 +1,8 @@
+import { expectFailTag } from "../testing/ResultAssertions.ts";
 import { describe, expect, it } from "vite-plus/test";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import * as S from "./HttpApiSchema.ts";
-import { expectFailTag } from "../testing/FailureAssertions.ts";
 
 describe("request input bounds", () => {
   it("refuses a decoded string over the bound and accepts one at it", () => {

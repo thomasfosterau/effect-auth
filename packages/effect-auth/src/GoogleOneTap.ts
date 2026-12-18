@@ -36,18 +36,28 @@ import type * as Types from "./Types.ts";
 import { normalizeEmail } from "./Normalize.ts";
 import { lifetime } from "./Lifetime.ts";
 
-/** Failure to verify a One Tap credential or complete the sign-in. */
+/**
+ * Failure to verify a One Tap credential or complete the sign-in.
+ *
+ * `code` names the refusal: `ONE_TAP_TOKEN_INVALID` (signature, audience,
+ * issuer or expiry check failed), `ONE_TAP_NONCE_UNKNOWN` (unknown or
+ * already-used nonce), `ONE_TAP_NONCE_EXPIRED`, `ONE_TAP_ACCOUNT_UNAVAILABLE`
+ * (banned or deactivated), or `ONE_TAP_EMAIL_IN_USE`.
+ */
 export class GoogleOneTapError extends Schema.TaggedError<
   GoogleOneTapError,
   { readonly brand: unique symbol }
 >()("GoogleOneTapError", {
+  code: Schema.Literals([
+    ErrorCode.ONE_TAP_TOKEN_INVALID,
+    ErrorCode.ONE_TAP_NONCE_UNKNOWN,
+    ErrorCode.ONE_TAP_NONCE_EXPIRED,
+    ErrorCode.ONE_TAP_ACCOUNT_UNAVAILABLE,
+    ErrorCode.ONE_TAP_EMAIL_IN_USE,
+  ]),
   message: Schema.String,
   cause: Schema.optionalKey(Schema.Unknown),
-}) {
-  get code(): typeof ErrorCode.GOOGLE_ONE_TAP_ERROR {
-    return ErrorCode.GOOGLE_ONE_TAP_ERROR;
-  }
-}
+}) {}
 
 /** Google's JWKS document location. */
 export const GOOGLE_JWKS_ENDPOINT = "https://www.googleapis.com/oauth2/v3/certs";
@@ -214,7 +224,16 @@ export const make = (
             yield* hashNonce(nonce),
             DateTime.add(yield* DateTime.now, { milliseconds: nonceTtlMs }),
           )
-          .pipe(Effect.mapError((e) => new GoogleOneTapError({ message: e.message, cause: e })));
+          .pipe(
+            Effect.mapError(
+              (e) =>
+                new GoogleOneTapError({
+                  code: ErrorCode.ONE_TAP_TOKEN_INVALID,
+                  message: e.message,
+                  cause: e,
+                }),
+            ),
+          );
         return nonce;
       }).pipe(Effect.withSpan("GoogleOneTapService.createNonce")),
 
@@ -225,14 +244,27 @@ export const make = (
         // --- Nonce: spent atomically first, so it cannot be reused even if
         // verification fails, and of concurrent sign-ins only one goes on ---
         const spent = yield* findByDigest(yield* nonceDigests(nonce), nonceStore.consume).pipe(
-          Effect.mapError((e) => new GoogleOneTapError({ message: e.message, cause: e })),
+          Effect.mapError(
+            (e) =>
+              new GoogleOneTapError({
+                code: ErrorCode.ONE_TAP_TOKEN_INVALID,
+                message: e.message,
+                cause: e,
+              }),
+          ),
         );
         if (Option.isNone(spent)) {
-          return yield* new GoogleOneTapError({ message: "Unknown or already-used nonce" });
+          return yield* new GoogleOneTapError({
+            code: ErrorCode.ONE_TAP_NONCE_UNKNOWN,
+            message: "Unknown or already-used nonce",
+          });
         }
         const { digest: nonceHash, value: entry } = spent.value;
         if (DateTime.isGreaterThan(yield* DateTime.now, entry.expiresAt)) {
-          return yield* new GoogleOneTapError({ message: "Nonce has expired" });
+          return yield* new GoogleOneTapError({
+            code: ErrorCode.ONE_TAP_NONCE_EXPIRED,
+            message: "Nonce has expired",
+          });
         }
 
         // --- Signature / aud / exp / nonce via the shared verifier -----------
@@ -244,12 +276,20 @@ export const make = (
           nonce: nonceHash,
         }).pipe(
           OutboundHttp.provide(outbound),
-          Effect.mapError((e) => new GoogleOneTapError({ message: e.message, cause: e })),
+          Effect.mapError(
+            (e) =>
+              new GoogleOneTapError({
+                code: ErrorCode.ONE_TAP_TOKEN_INVALID,
+                message: e.message,
+                cause: e,
+              }),
+          ),
         );
 
         const email = claims["email"];
         if (!P.isString(email) || claims["email_verified"] !== true) {
           return yield* new GoogleOneTapError({
+            code: ErrorCode.ONE_TAP_TOKEN_INVALID,
             message: "Google did not attest a verified email address",
           });
         }
@@ -260,7 +300,11 @@ export const make = (
           users.get,
           "email",
           normalized,
-          () => new GoogleOneTapError({ message: "Account is unavailable" }),
+          () =>
+            new GoogleOneTapError({
+              code: ErrorCode.ONE_TAP_ACCOUNT_UNAVAILABLE,
+              message: "Account is unavailable",
+            }),
         );
         const isNewUser = Option.isNone(found);
         // Google attested the address as verified.
@@ -274,7 +318,11 @@ export const make = (
               ...(P.isString(claims["picture"]) && { image: claims["picture"] }),
               identifier,
             }),
-          () => new GoogleOneTapError({ message: "This email is already in use" }),
+          () =>
+            new GoogleOneTapError({
+              code: ErrorCode.ONE_TAP_EMAIL_IN_USE,
+              message: "This email is already in use",
+            }),
         );
 
         const issued = yield* sessionOrChallenge(

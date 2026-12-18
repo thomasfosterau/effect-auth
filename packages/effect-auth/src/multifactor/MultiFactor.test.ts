@@ -14,6 +14,7 @@ import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import { type AuthenticateAttempt, Hooks } from "../Hooks.ts";
 import { authenticateGate } from "../testing/AuthenticateGate.ts";
+import { expectFailTag, expectFailTagResult } from "../testing/ResultAssertions.ts";
 import { testCryptoContext, testPepper } from "../testing/TestCrypto.ts";
 import { testRootSecret } from "../testing/RootSecret.ts";
 import { RootSecret, sealerFor } from "../RootSecret.ts";
@@ -46,7 +47,6 @@ import { memorySessionStore } from "../testing/MemoryStores.ts";
 import type { SessionTouch } from "../SessionStore.ts";
 import { TrustedDeviceStore } from "../TrustedDevice.ts";
 import { atTestEpoch } from "../testing/TestEpoch.ts";
-import { expectErrTag, expectFailTag } from "../testing/FailureAssertions.ts";
 
 const users = MutableHashMap.empty<string, User>();
 const identifiers = MutableHashMap.empty<string, Identifier>();
@@ -420,7 +420,7 @@ describe("MultiFactorService", () => {
           const record = Option.getOrUndefined(
             MutableHashMap.get(multiFactorRecords, "user-2fa-restart"),
           );
-          expectErrTag(stale, "MultiFactorError");
+          expectFailTagResult(stale, "MultiFactorError");
           expect(record?.verified).toBe(true);
           expect(record?.secret).toBeDefined();
           expect(record?.secret).not.toBe(firstSealed);

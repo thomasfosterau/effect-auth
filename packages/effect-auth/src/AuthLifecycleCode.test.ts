@@ -16,7 +16,7 @@ import { PasswordHasher } from "./password/Password.ts";
 import { SessionService } from "./SessionService.ts";
 import * as Testing from "./testing/index.ts";
 import { UserService } from "./User.ts";
-import { expectDieTag } from "./testing/FailureAssertions.ts";
+import { expectDieTag } from "./testing/ResultAssertions.ts";
 
 const passwordOf = (email: string) => `${email}-correct-horse`;
 

@@ -63,7 +63,7 @@ export class PasswordHasher extends Context.Service<
      * algorithm). When present in `signIn`, the stored hash is silently upgraded
      * on a successful login so users are migrated without any downtime.
      */
-    readonly needsRehash?: (hash: string) => boolean;
+    readonly needsRehash?: (hash: string) => Effect.Effect<boolean, Errors.HashingError>;
 
     /**
      * Verify like `verify`, and also say whether the stored hash should be
@@ -245,7 +245,8 @@ export const normalizingHasher = (
     Effect.gen(function* () {
       const normalized = normalizePassword(password);
       if (yield* inner.verify(normalized, hash)) {
-        return { valid: true, rehash: inner.needsRehash?.(hash) ?? false };
+        const rehash = inner.needsRehash !== undefined ? yield* inner.needsRehash(hash) : false;
+        return { valid: true, rehash };
       }
       if (normalized === password) return { valid: false, rehash: false };
       const valid = yield* inner.verify(password, hash);
@@ -270,10 +271,12 @@ export const checkPassword = (
 ): Effect.Effect<PasswordCheck, Errors.HashingError> =>
   hasher.check !== undefined
     ? hasher.check(password, hash)
-    : Effect.map(hasher.verify(password, hash), (valid) => ({
-        valid,
-        rehash: valid && (hasher.needsRehash?.(hash) ?? false),
-      }));
+    : Effect.gen(function* () {
+        const valid = yield* hasher.verify(password, hash);
+        const rehash =
+          valid && hasher.needsRehash !== undefined ? yield* hasher.needsRehash(hash) : false;
+        return { valid, rehash };
+      });
 
 /**
  * Parse a PHC format string to extract the algorithm identifier
@@ -693,18 +696,19 @@ export const pbkdf2Hasher = (options?: {
   return normalizingHasher({
     algorithm: ALGORITHM,
 
-    needsRehash: (hash: string): boolean => {
-      const fields = pbkdf2Fields(hash);
-      if (Option.isNone(fields)) return true;
-      const [algorithm, iterationsStr, saltHex, hashHex] = fields.value;
-      if (algorithm !== ALGORITHM) return true;
-      const iters = parseStoredParam(iterationsStr);
-      // verify refuses this hash, so it has to be replaced.
-      if (Option.isSome(refusedIterations(iters)) || iters < ITERATIONS) return true;
-      if (Option.isSome(refusedPbkdf2Lengths(saltHex, hashHex))) return true;
-      // Stored key length must match current KEY_LENGTH.
-      return !Option.exists(hexBytes(hashHex), (bytes) => bytes.length === KEY_LENGTH);
-    },
+    needsRehash: (hash: string) =>
+      Effect.sync(() => {
+        const fields = pbkdf2Fields(hash);
+        if (Option.isNone(fields)) return true;
+        const [algorithm, iterationsStr, saltHex, hashHex] = fields.value;
+        if (algorithm !== ALGORITHM) return true;
+        const iters = parseStoredParam(iterationsStr);
+        // verify refuses this hash, so it has to be replaced.
+        if (Option.isSome(refusedIterations(iters)) || iters < ITERATIONS) return true;
+        if (Option.isSome(refusedPbkdf2Lengths(saltHex, hashHex))) return true;
+        // Stored key length must match current KEY_LENGTH.
+        return !Option.exists(hexBytes(hashHex), (bytes) => bytes.length === KEY_LENGTH);
+      }),
 
     hash: kdfHash(ALGORITHM, (password) =>
       Effect.gen(function* () {

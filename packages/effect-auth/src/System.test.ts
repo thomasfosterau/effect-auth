@@ -21,7 +21,7 @@ import * as Policy from "./Policy.ts";
 import { protectedField } from "./Protected.ts";
 import * as Rbac from "./Rbac.ts";
 import * as System from "./System.ts";
-import { expectFailTag, expectErrTag } from "./testing/FailureAssertions.ts";
+import { expectFailTag, expectFailTagResult } from "./testing/ResultAssertions.ts";
 
 interface AppUser {
   readonly id: string;
@@ -668,7 +668,7 @@ describe("a system principal is denied under every library policy set with no gr
         id: "a-1",
       });
       const refused = yield* as(Effect.result(Schema.decodeEffect(View)(value)), billing);
-      expectErrTag(refused, "SchemaError");
+      expectFailTagResult(refused, "SchemaError");
       expect(yield* as(Schema.encodeEffect(View)(value), alice)).toEqual(value);
     }),
   );

@@ -7,7 +7,7 @@ import * as Schema from "effect/Schema";
 import * as Reauthentication from "./Reauthentication.ts";
 import { CurrentSession } from "./SessionContext.ts";
 import type { Session } from "./Types.ts";
-import { expectFailTag } from "./testing/FailureAssertions.ts";
+import { expectFailTag } from "./testing/ResultAssertions.ts";
 
 const NOW = 1_000_000_000;
 const MAX_AGE = 5 * 60 * 1000;

@@ -155,19 +155,20 @@ export const scryptHasher = (options?: {
   return normalizingHasher({
     algorithm: ALGORITHM,
 
-    needsRehash: (hash: string): boolean => {
-      const fields = hashFields6(hash);
-      if (Option.isNone(fields)) return true;
-      const [algorithm, costStr, blockSizeStr, parallelizationStr] = fields.value;
-      if (algorithm !== ALGORITHM) return true;
-      const N = parseStoredParam(costStr);
-      const r = parseStoredParam(blockSizeStr);
-      const p = parseStoredParam(parallelizationStr);
-      // verify refuses this hash, so it has to be replaced.
-      if (Option.isSome(refusedParams(N, r, p))) return true;
-      // Each parameter raises the cost, so only a weaker stored set is upgraded.
-      return N < COST || r < BLOCK_SIZE || p < PARALLELIZATION;
-    },
+    needsRehash: (hash: string) =>
+      Effect.sync(() => {
+        const fields = hashFields6(hash);
+        if (Option.isNone(fields)) return true;
+        const [algorithm, costStr, blockSizeStr, parallelizationStr] = fields.value;
+        if (algorithm !== ALGORITHM) return true;
+        const N = parseStoredParam(costStr);
+        const r = parseStoredParam(blockSizeStr);
+        const p = parseStoredParam(parallelizationStr);
+        // verify refuses this hash, so it has to be replaced.
+        if (Option.isSome(refusedParams(N, r, p))) return true;
+        // Each parameter raises the cost, so only a weaker stored set is upgraded.
+        return N < COST || r < BLOCK_SIZE || p < PARALLELIZATION;
+      }),
 
     hash: kdfHash(ALGORITHM, (password) =>
       Effect.gen(function* () {

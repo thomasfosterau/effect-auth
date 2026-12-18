@@ -1,5 +1,6 @@
 import { memoryUserUpdates } from "./testing/MemoryStores.ts";
 import { sha256Hex } from "./testing/Sha256.ts";
+import { expectFailTag } from "./testing/ResultAssertions.ts";
 import {
   CA_CERTIFICATE,
   GOOD_CERTIFICATE,
@@ -85,7 +86,6 @@ import type { SessionTouch } from "./SessionStore.ts";
 import { globalFetchHttpClient, runPromiseHttp } from "./testing/HttpClient.ts";
 import { definedKeys } from "./DefinedKeys.ts";
 import { asSameOriginBrowser } from "./testing/SameOriginBrowser.ts";
-import { expectFailTag } from "./testing/FailureAssertions.ts";
 
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 

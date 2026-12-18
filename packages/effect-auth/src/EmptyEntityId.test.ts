@@ -8,6 +8,7 @@
  * callers. Both paths now refuse a request that names an empty id, and an
  * empty-id reference equals nothing, itself included.
  */
+import { expectFailTag } from "./testing/ResultAssertions.ts";
 import { assert, describe, expect, it } from "vite-plus/test";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -23,7 +24,6 @@ import * as OwnedAccess from "./OwnedAccess.ts";
 import * as Policy from "./Policy.ts";
 import * as ReadScope from "./ReadScope.ts";
 import * as SessionContext from "./SessionContext.ts";
-import { expectFailTag } from "./testing/FailureAssertions.ts";
 
 const nobody = Entity.ref("User", "");
 const alice = Entity.ref("User", "alice");

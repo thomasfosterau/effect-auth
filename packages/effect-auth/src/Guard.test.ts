@@ -17,6 +17,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import { expectFailTag } from "./testing/ResultAssertions.ts";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Arr from "effect/Array";
@@ -31,7 +32,6 @@ import * as Policy from "./Policy.ts";
 import * as System from "./System.ts";
 import * as SessionContext from "./SessionContext.ts";
 import type * as Types from "./Types.ts";
-import { expectFailTag } from "./testing/FailureAssertions.ts";
 
 const encodeJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 

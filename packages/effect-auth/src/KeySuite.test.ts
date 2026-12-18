@@ -19,8 +19,8 @@ import {
   sealerFor,
 } from "./RootSecret.ts";
 import { testRootSecret } from "./testing/RootSecret.ts";
+import { expectFailTag } from "./testing/ResultAssertions.ts";
 import { testCryptoLayer, testKey } from "./testing/TestCrypto.ts";
-import { expectFailTag } from "./testing/FailureAssertions.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E, PlatformCrypto.Services | RootSecret>) =>
   effect.pipe(Effect.provide(testCryptoLayer));
@@ -148,9 +148,10 @@ describe("the cnsa2 key suite", () => {
               v1ByCnsa2: yield* strict.verify("correct horse battery", v1),
               v2ByClassic: yield* classic.verify("correct horse battery", v2),
               wrong: yield* strict.verify("wrong horse battery", v2),
-              rehashV1: strict.needsRehash?.(v1),
-              rehashV2: strict.needsRehash?.(v2),
-              classicRehashV2: classic.needsRehash?.(v2),
+              rehashV1: strict.needsRehash !== undefined ? yield* strict.needsRehash(v1) : false,
+              rehashV2: strict.needsRehash !== undefined ? yield* strict.needsRehash(v2) : false,
+              classicRehashV2:
+                classic.needsRehash !== undefined ? yield* classic.needsRehash(v2) : false,
             };
           }),
         );

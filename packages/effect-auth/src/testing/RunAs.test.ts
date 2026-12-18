@@ -15,7 +15,7 @@ import * as Policy from "../Policy.ts";
 import * as SessionContext from "../SessionContext.ts";
 import type * as Types from "../Types.ts";
 import * as Testing from "./index.ts";
-import { expectFailTag } from "./FailureAssertions.ts";
+import { expectFailTag } from "./ResultAssertions.ts";
 
 const createdAt = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
 const ada: Types.User = { id: "u-ada", createdAt, updatedAt: createdAt, attributes: {} };

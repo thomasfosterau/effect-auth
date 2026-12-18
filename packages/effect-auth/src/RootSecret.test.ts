@@ -25,7 +25,7 @@ import {
 } from "./RootSecret.ts";
 import { testRootSecret } from "./testing/RootSecret.ts";
 import { testCryptoLayer, testKey, testPepper } from "./testing/TestCrypto.ts";
-import { expectFailTag } from "./testing/FailureAssertions.ts";
+import { expectFailTag } from "./testing/ResultAssertions.ts";
 
 const run = <A, E>(effect: Effect.Effect<A, E, PlatformCrypto.Services | RootSecret>) =>
   effect.pipe(Effect.provide(testCryptoLayer));

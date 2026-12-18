@@ -1199,23 +1199,25 @@ export const make = (
  * await Effect.runPromise(program.pipe(Effect.provide(services)))
  * ```
  */
+export const totpSecondFactorGate = (
+  multiFactor: typeof MultiFactorService.Service,
+): typeof SecondFactorGate.Service => ({
+  required: (user) => multiFactor.isEnabled(user.id),
+  begin: (user) =>
+    multiFactor
+      .beginChallenge(user.id)
+      .pipe(
+        Effect.catchTag("MultiFactorError", (error) =>
+          Effect.fail(new Errors.AuthError({ message: error.message, cause: error })),
+        ),
+      ),
+});
+
 export const MultiFactorGateLayer: Layer.Layer<SecondFactorGate, never, MultiFactorService> =
   Layer.effect(
     SecondFactorGate,
     Effect.gen(function* () {
       const multiFactor = yield* MultiFactorService;
-
-      const gate: typeof SecondFactorGate.Service = {
-        required: (user) => multiFactor.isEnabled(user.id),
-        begin: (user) =>
-          multiFactor
-            .beginChallenge(user.id)
-            .pipe(
-              Effect.catchTag("MultiFactorError", (error) =>
-                Effect.fail(new Errors.AuthError({ message: error.message })),
-              ),
-            ),
-      };
-      return gate;
+      return totpSecondFactorGate(multiFactor);
     }),
   );

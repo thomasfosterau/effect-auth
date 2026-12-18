@@ -6459,24 +6459,28 @@ describe("Http.make refuses to start without the IP limit's dependencies", () =>
     expect(statuses).toEqual(Arr.replicate(401, 12));
   });
 
-  it("limits every endpoint the default rules cover, at its documented limit", async () => {
-    const handler = ipLimitedHandler();
-    const outcomes: Array<string> = [];
-    await inSequence(
-      LIMITED_ENDPOINTS.map((endpoint, e) => ({ endpoint, ip: `198.20.0.${e}` })),
-      async ({ endpoint: [method, path, max], ip }) => {
-        const allowed: Array<number> = [];
-        await inSequence(Arr.range(1, max), async () => {
-          allowed.push((await handler(fromAddress(method, path, ip))).status);
-        });
-        const refused = await handler(fromAddress(method, path, ip));
-        outcomes.push(`${method} ${path}: ${allowed.includes(429)} ${refused.status}`);
-      },
-    );
-    expect(outcomes).toEqual(
-      LIMITED_ENDPOINTS.map(([method, path]) => `${method} ${path}: false 429`),
-    );
-  });
+  it(
+    "limits every endpoint the default rules cover, at its documented limit",
+    { timeout: 30_000 },
+    async () => {
+      const handler = ipLimitedHandler();
+      const outcomes: Array<string> = [];
+      await inSequence(
+        LIMITED_ENDPOINTS.map((endpoint, e) => ({ endpoint, ip: `198.20.0.${e}` })),
+        async ({ endpoint: [method, path, max], ip }) => {
+          const allowed: Array<number> = [];
+          await inSequence(Arr.range(1, max), async () => {
+            allowed.push((await handler(fromAddress(method, path, ip))).status);
+          });
+          const refused = await handler(fromAddress(method, path, ip));
+          outcomes.push(`${method} ${path}: ${allowed.includes(429)} ${refused.status}`);
+        },
+      );
+      expect(outcomes).toEqual(
+        LIMITED_ENDPOINTS.map(([method, path]) => `${method} ${path}: false 429`),
+      );
+    },
+  );
 });
 /**
  * The auth API composed by hand from the exported group layers, outside

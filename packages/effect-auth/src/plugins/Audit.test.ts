@@ -22,7 +22,7 @@ import {
   auditAuthorizationDecision,
   auditAuthorizationDecisionTo,
 } from "./Audit.ts";
-import { expectFailTag, expectDieTag } from "../testing/FailureAssertions.ts";
+import { expectFailTag, expectDieTag } from "../testing/ResultAssertions.ts";
 
 /** Run `effect` under the Audit plugin, collecting every log record's message. */
 const captureLogs = <A, E>(effect: Effect.Effect<A, E, Hooks | Authorizer>) => {

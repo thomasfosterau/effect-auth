@@ -428,7 +428,7 @@ export const OtpSecondFactorGateLayer: Layer.Layer<
           .begin(user)
           .pipe(
             Effect.catchTag("OtpSecondFactorError", (err) =>
-              Effect.fail(new Errors.AuthError({ message: err.message })),
+              Effect.fail(new Errors.AuthError({ message: err.message, cause: err })),
             ),
           ),
     };
@@ -532,7 +532,7 @@ export const TrustedDeviceWithOtpSecondFactorGateLayer: Layer.Layer<
           .begin(user)
           .pipe(
             Effect.catchTag("OtpSecondFactorError", (err) =>
-              Effect.fail(new Errors.AuthError({ message: err.message })),
+              Effect.fail(new Errors.AuthError({ message: err.message, cause: err })),
             ),
           ),
     };

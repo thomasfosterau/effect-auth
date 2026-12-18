@@ -11,7 +11,7 @@ import {
   type Service,
   user,
 } from "./testing/OidcProviderFixture.ts";
-import { expectDieTag } from "./testing/FailureAssertions.ts";
+import { expectDieTag } from "./testing/ResultAssertions.ts";
 
 const MCP = "https://mcp.test/mcp";
 const OTHER = "https://other.test/api";

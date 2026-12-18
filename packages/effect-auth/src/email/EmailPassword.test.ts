@@ -1,3 +1,4 @@
+import { expectFailTag } from "../testing/ResultAssertions.ts";
 import { sha256Hex } from "../testing/Sha256.ts";
 import { testCryptoLayer } from "../testing/TestCrypto.ts";
 import { describe, expect, beforeEach, assert } from "vite-plus/test";
@@ -42,7 +43,6 @@ import { AccountManagementStore } from "../AccountManagementStore.ts";
 import { ApiKeyStore } from "../ApiKey.ts";
 import type { SessionTouch } from "../SessionStore.ts";
 import { TrustedDeviceStore } from "../TrustedDevice.ts";
-import { expectFailTag } from "../testing/FailureAssertions.ts";
 
 const users = MutableHashMap.empty<string, User>();
 const identifierRecords = MutableHashMap.empty<string, Identifier>();

@@ -8,6 +8,7 @@ import * as Redacted from "effect/Redacted";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
+import { expectFailTag } from "../testing/ResultAssertions.ts";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { HttpApi, HttpApiEndpoint, HttpApiGroup, OpenApi } from "effect/http-api";
 import { cookieNames } from "../SessionCookies.ts";
@@ -27,7 +28,6 @@ import * as SessionContext from "../SessionContext.ts";
 import * as Entity from "../Entity.ts";
 import * as Policy from "../Policy.ts";
 import { Authorizer, CurrentAuthentication, CurrentPrincipal } from "../Authorizer.ts";
-import { expectFailTag } from "../testing/FailureAssertions.ts";
 
 // ---------------------------------------------------------------------------
 // Shared fixtures
@@ -428,7 +428,8 @@ describe("HttpMiddleware.layer – bearer handler", () => {
         ),
       );
 
-      expect(exits.map(Exit.isFailure)).toEqual([true, true]);
+      expectFailTag(exits[0], "Unauthorized");
+      expectFailTag(exits[1], "Unauthorized");
       expect(validations).toBe(1);
     }),
   );

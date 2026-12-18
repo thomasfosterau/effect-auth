@@ -10,7 +10,7 @@ import type * as Types from "./Types.ts";
 import * as SessionResolution from "./SessionResolution.ts";
 import * as SessionCookies from "./SessionCookies.ts";
 import { resolveCookieConfig, sessionIdFromRequest } from "./http/HttpServer.ts";
-import { expectFailTag } from "./testing/FailureAssertions.ts";
+import { expectFailTag } from "./testing/ResultAssertions.ts";
 
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 

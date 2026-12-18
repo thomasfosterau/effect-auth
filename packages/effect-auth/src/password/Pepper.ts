@@ -129,15 +129,17 @@ export const pepperedHasher = (
       algorithm: PEPPERED_ALGORITHM,
       wraps: inner.algorithm,
 
-      needsRehash: (hash: string): boolean =>
-        Option.match(parse(hash), {
-          onNone: () => true,
-          onSome: (peppered) =>
-            Option.exists(
-              MutableRef.get(current),
-              (key) => key.id !== peppered.keyId || key.suite !== peppered.suite,
-            ) ||
-            (inner.needsRehash?.(peppered.inner) ?? false),
+      needsRehash: (hash: string) =>
+        Effect.gen(function* () {
+          const parsed = parse(hash);
+          if (Option.isNone(parsed)) return true;
+          const peppered = parsed.value;
+          const keyMismatch = Option.exists(
+            MutableRef.get(current),
+            (key) => key.id !== peppered.keyId || key.suite !== peppered.suite,
+          );
+          if (keyMismatch) return true;
+          return inner.needsRehash !== undefined ? yield* inner.needsRehash(peppered.inner) : false;
         }),
 
       hash: Effect.fn("effect-auth.password.pepper")(function* (password: string) {

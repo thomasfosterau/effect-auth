@@ -3,6 +3,7 @@ import { it } from "@effect/vitest";
 import { type RateLimitEntry, RateLimitStore } from "../RateLimit.ts";
 import { EmailPasswordStore, exemptFromSecondFactor } from "./EmailPassword.ts";
 import { enrolledGate, testChallenge } from "../testing/SecondFactor.ts";
+import { expectFailTagResult } from "../testing/ResultAssertions.ts";
 import {
   memoryApiKeyStore,
   memoryEmailPasswordStore,
@@ -59,7 +60,6 @@ import type { AuthenticateAttempt } from "../Hooks.ts";
 import { memorySessionStore } from "../testing/MemoryStores.ts";
 import type { SessionTouch } from "../SessionStore.ts";
 import { definedKeys } from "../DefinedKeys.ts";
-import { expectErrTag } from "../testing/FailureAssertions.ts";
 
 /** The no-op hooks, with the detached sends run in place so a test reads them on return. */
 const TestHooks = Layer.merge(Hooks.Default, inlineDeliveryScheduler);
@@ -382,8 +382,8 @@ describe("EmailOtpService", () => {
             { requesterBinding: true },
           ),
         );
-        expectErrTag(outcome.bare, "EmailOtpError");
-        expectErrTag(outcome.other, "EmailOtpError");
+        expectFailTagResult(outcome.bare, "EmailOtpError");
+        expectFailTagResult(outcome.other, "EmailOtpError");
         expect(outcome.beside.verified).toBe(true);
       }),
     );

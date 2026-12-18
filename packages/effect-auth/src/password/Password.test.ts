@@ -127,7 +127,9 @@ describe("PasswordHasher", () => {
     expect(result._tag).toBe("Failure");
     assert(Result.isFailure(result));
     expect(result.failure._tag).toBe("HashingError");
-    expect(hasher.needsRehash?.(malformed)).toBe(true);
+    assert(hasher.needsRehash !== undefined, "the hasher reports rehashing");
+    const rehash = await Effect.runPromise(hasher.needsRehash(malformed));
+    expect(rehash).toBe(true);
   });
 
   it.effect("should fail cleanly on negative iterations", () =>
@@ -162,7 +164,7 @@ describe("PasswordHasher", () => {
       const h = Password.pbkdf2Hasher({ iterations: CURRENT_ITERATIONS });
       const current = yield* h.hash("pw");
       expect(current.hash.startsWith(`pbkdf2-sha256$${CURRENT_ITERATIONS}$`)).toBe(true);
-      expect(h.needsRehash?.(current.hash)).toBe(false);
+      expect(h.needsRehash !== undefined ? yield* h.needsRehash(current.hash) : false).toBe(false);
 
       // Simulate a hash produced with old params (fewer iterations, 64-byte key).
       const salt = globalThis.crypto.getRandomValues(new Uint8Array(16));
@@ -180,7 +182,7 @@ describe("PasswordHasher", () => {
       );
       const oldKey = Buffer.from(bits);
       const oldHash = `pbkdf2-sha256$${OLD_ITERATIONS}$${Buffer.from(salt).toString("hex")}$${oldKey.toString("hex")}`;
-      expect(h.needsRehash?.(oldHash)).toBe(true);
+      expect(h.needsRehash !== undefined ? yield* h.needsRehash(oldHash) : false).toBe(true);
 
       // Old hash must still verify correctly (uses stored key length).
       const valid = yield* h.verify("pw", oldHash);
@@ -378,20 +380,32 @@ describe("scrypt stored parameter limits", () => {
     }),
   );
 
-  it("needsRehash flags a stored r or p below the configured value and keeps a stronger one", () => {
-    const hasher = scryptHasher({ cost: 1024, blockSize: 8, parallelization: 2 });
-    expect(hasher.needsRehash?.(stored("1024", "4", "2"))).toBe(true);
-    expect(hasher.needsRehash?.(stored("1024", "8", "1"))).toBe(true);
-    expect(hasher.needsRehash?.(stored("1024", "8", "2"))).toBe(false);
-    expect(hasher.needsRehash?.(stored("1024", "16", "4"))).toBe(false);
-  });
+  it.effect(
+    "needsRehash flags a stored r or p below the configured value and keeps a stronger one",
+    () =>
+      Effect.gen(function* () {
+        const hasher = scryptHasher({ cost: 1024, blockSize: 8, parallelization: 2 });
+        assert(hasher.needsRehash !== undefined, "the hasher reports rehashing");
+        const nr = hasher.needsRehash;
+        expect(yield* nr(stored("1024", "4", "2"))).toBe(true);
+        expect(yield* nr(stored("1024", "8", "1"))).toBe(true);
+        expect(yield* nr(stored("1024", "8", "2"))).toBe(false);
+        expect(yield* nr(stored("1024", "16", "4"))).toBe(false);
+      }),
+  );
 
-  it("needsRehash flags a stored hash that verify would refuse", () => {
-    const hasher = scryptHasher({ cost: 1024 });
-    Arr.forEach(refused, ([, hash]) => {
-      expect(hasher.needsRehash?.(hash)).toBe(true);
-    });
-  });
+  it.effect("needsRehash flags a stored hash that verify would refuse", () =>
+    Effect.gen(function* () {
+      const hasher = scryptHasher({ cost: 1024 });
+      assert(hasher.needsRehash !== undefined, "the hasher reports rehashing");
+      const nr = hasher.needsRehash;
+      yield* Effect.forEach(
+        refused,
+        ([, hash]) => Effect.map(nr(hash), (r) => expect(r).toBe(true)),
+        { concurrency: 1 },
+      );
+    }),
+  );
 });
 
 describe("PBKDF2 iterations option", () => {
@@ -424,7 +438,7 @@ const recording = (accepts: string) => {
         seen.push(password);
         return password === accepts;
       }),
-    needsRehash: () => false,
+    needsRehash: () => Effect.succeed(false),
   };
   return { seen, hasher: Password.normalizingHasher(inner) };
 };
@@ -599,7 +613,9 @@ describe("pbkdf2Hasher over SHA-512", () => {
       expect(sameKind).toBe(true);
       expect(wrong).toBe(false);
       expect(Result.isFailure(otherKind) || !otherKind.success).toBe(true);
-      expect(sha512.needsRehash?.(hash)).toBe(false);
+      expect(sha512.needsRehash !== undefined ? yield* sha512.needsRehash(hash) : false).toBe(
+        false,
+      );
     }),
   );
 

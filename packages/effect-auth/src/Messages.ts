@@ -171,6 +171,12 @@ const catalog: Catalog = {
 
   [ErrorCode.IMPERSONATION_FORBIDDEN]: "This change is not allowed while impersonating a user",
   [ErrorCode.INTERACTIVE_SESSION_REQUIRED]: "This operation requires an interactive session",
+
+  [ErrorCode.ONE_TAP_TOKEN_INVALID]: "The One Tap credential is invalid or has expired",
+  [ErrorCode.ONE_TAP_NONCE_UNKNOWN]: "Unknown or already-used nonce",
+  [ErrorCode.ONE_TAP_NONCE_EXPIRED]: "The nonce has expired",
+  [ErrorCode.ONE_TAP_ACCOUNT_UNAVAILABLE]: "This account is unavailable",
+  [ErrorCode.ONE_TAP_EMAIL_IN_USE]: "A user with this email already exists",
 };
 
 function defaultResolve(code: string, _locale?: string, params?: MessageParams): string {
