@@ -1,5 +1,12 @@
 # @thomasfosterau/effect-auth-orm
 
+## 0.17.1
+
+### Patch Changes
+
+- abc07a4: First OIDC trusted-publishing release of `@thomasfosterau/effect-auth-orm`. The package is public since 0.14.0 (hand-published once so its npm trusted publisher could be bound); this patch release goes through `release.yml` under OIDC, with no `NPM_TOKEN`.
+- @thomasfosterau/effect-auth@0.17.1
+
 ## 0.14.0
 
 ### Minor Changes
