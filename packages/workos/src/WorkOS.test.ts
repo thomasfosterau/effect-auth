@@ -376,7 +376,8 @@ describe("sessions", () => {
             );
           const base = { sub: user.id, sid: "session_x", iat: 0, exp: 300 };
           const wrongIssuer = yield* issue({ ...base, iss: "https://evil.test" });
-          expect(Result.isFailure(wrongIssuer)).toBe(true);
+          assert(Result.isFailure(wrongIssuer));
+          expect(wrongIssuer.failure._tag).toBe("AuthError");
           const otherUser = yield* issue({ ...base, iss: Fake.ISSUER, sub: "user_other" });
           assert(Result.isFailure(otherUser));
           const machine = yield* issue({ ...base, iss: Fake.ISSUER, sub_type: "m2m" });

@@ -2,13 +2,13 @@ import { describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import { generatePKCE } from "./oauth/OAuth.ts";
 import { cacheLifetime } from "./OidcClientMetadataDocument.ts";
+import { expectDieTag } from "./testing/ResultAssertions.ts";
 import {
   oidcProvider,
   outcome,
@@ -207,7 +207,7 @@ describe("Client ID Metadata Documents", () => {
     const exit = Effect.runSyncExit(
       Effect.sync(() => oidcProvider({ config: { clientIdMetadataDocuments: {} } })),
     );
-    expect(Exit.isFailure(exit)).toBe(true);
+    expectDieTag(exit, "OidcProviderConfigError");
   });
 
   it("is off by default: a URL client id is just unknown", async () => {

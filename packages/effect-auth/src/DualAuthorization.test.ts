@@ -27,6 +27,7 @@ import * as Policy from "./Policy.ts";
 import { CurrentSession } from "./SessionContext.ts";
 import { memoryDualAuthorizationStore } from "./testing/MemoryStores.ts";
 import type * as Types from "./Types.ts";
+import { expectFailTag } from "./testing/ResultAssertions.ts";
 
 const user = (id: string, clearance: number) =>
   Entity.entity(Entity.ref("User", id), { attributes: { clearance } });
@@ -439,8 +440,11 @@ describe("DualAuthorizationService", () => {
   );
 
   it("refuses a configuration it cannot honour", () => {
-    expect(Exit.isFailure(buildWith({ minimumApprovals: 0 }))).toBe(true);
-    expect(Exit.isFailure(buildWith({ expiresIn: Number.POSITIVE_INFINITY }))).toBe(true);
+    expectFailTag(buildWith({ minimumApprovals: 0 }), "DualAuthorizationConfigError");
+    expectFailTag(
+      buildWith({ expiresIn: Number.POSITIVE_INFINITY }),
+      "DualAuthorizationConfigError",
+    );
     expect(Exit.isSuccess(buildWith({ minimumApprovals: 2 }))).toBe(true);
   });
 });

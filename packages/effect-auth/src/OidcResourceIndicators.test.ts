@@ -11,6 +11,7 @@ import {
   type Service,
   user,
 } from "./testing/OidcProviderFixture.ts";
+import { expectDieTag } from "./testing/ResultAssertions.ts";
 
 const MCP = "https://mcp.test/mcp";
 const OTHER = "https://other.test/api";
@@ -33,8 +34,8 @@ const provider = (): Service => oidcProvider({ config: { resources: [MCP, OTHER]
 
 describe("resource indicators (RFC 8707)", () => {
   it("refuses a configured resource that is not an absolute URI", () => {
-    expect(Exit.isFailure(build("/relative"))).toBe(true);
-    expect(Exit.isFailure(build("https://mcp.test/#fragment"))).toBe(true);
+    expectDieTag(build("/relative"), "OidcProviderConfigError");
+    expectDieTag(build("https://mcp.test/#fragment"), "OidcProviderConfigError");
     expect(Exit.isSuccess(build(MCP))).toBe(true);
   });
 
@@ -222,7 +223,7 @@ describe("resource indicators (RFC 8707)", () => {
           oidcProvider({ config: { resources: [{ uri: MCP, scopes: ["profile"] }] } }),
         ),
       );
-      expect(Exit.isFailure(clash)).toBe(true);
+      expectDieTag(clash, "OidcProviderConfigError");
     });
 
     it("registers a client for a resource's scopes alone", async () => {

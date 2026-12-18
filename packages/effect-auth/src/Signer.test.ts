@@ -11,6 +11,7 @@ import * as Jwt from "./Jwt.ts";
 import * as Signer from "./Signer.ts";
 import { testCryptoContext } from "./testing/TestCrypto.ts";
 import * as Types from "./Types.ts";
+import { expectFailTagResult } from "./testing/ResultAssertions.ts";
 
 const user: Types.User = {
   id: "user-1",
@@ -237,7 +238,7 @@ describe("ecdsaDerToJose", () => {
       );
       expect(results.map((result) => Result.isFailure(result))).toEqual([true, true, true, true]);
       const refusedAlgorithm = yield* Effect.result(Signer.ecdsaDerToJose(valid, "EdDSA"));
-      expect(Result.isFailure(refusedAlgorithm)).toBe(true);
+      expectFailTagResult(refusedAlgorithm, "SignerError");
     }),
   );
 });

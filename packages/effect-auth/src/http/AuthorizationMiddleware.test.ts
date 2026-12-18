@@ -515,9 +515,9 @@ describe("makeAuthorizationMiddleware – guard identity", () => {
     // @ts-expect-error -- RequireDocRead's layer is missing: only RequireDocWrite.layer is provided.
     // @effect-diagnostics-next-line missingEffectContext:off
     const exit = await Effect.runPromiseExit(Effect.scoped(Layer.build(app)));
-    expect(Exit.isFailure(exit)).toBe(true);
     // The defect names the guard whose layer is missing (`#<n>` is the factory call count).
-    expect(Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "").toMatch(
+    assert(Exit.isFailure(exit) && Cause.hasDies(exit.cause), "expected a defect");
+    expect(Cause.pretty(exit.cause)).toMatch(
       /Service not found: @effect-auth\/AuthorizationMiddleware\/RequireDocRead#\d+/,
     );
   });

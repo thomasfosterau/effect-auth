@@ -15,6 +15,7 @@ import * as Policy from "../Policy.ts";
 import * as SessionContext from "../SessionContext.ts";
 import type * as Types from "../Types.ts";
 import * as Testing from "./index.ts";
+import { expectFailTag } from "./ResultAssertions.ts";
 
 const createdAt = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
 const ada: Types.User = { id: "u-ada", createdAt, updatedAt: createdAt, attributes: {} };
@@ -56,7 +57,7 @@ describe("runAs", () => {
       }).pipe(Testing.runAs(Option.none()));
 
       expect(seen.authenticated).toBe(false);
-      expect(Exit.isFailure(seen.user)).toBe(true);
+      expectFailTag(seen.user, "NotAuthenticatedError");
     }),
   );
 
@@ -154,8 +155,8 @@ describe("runAsViewer", () => {
       );
 
       expect(asModerator).toEqual(Exit.succeed(moderator));
-      expect(Exit.isFailure(asMember)).toBe(true);
-      expect(Exit.isFailure(asNobody)).toBe(true);
+      expectFailTag(asMember, "Forbidden");
+      expectFailTag(asNobody, "Unauthorized");
     }),
   );
 

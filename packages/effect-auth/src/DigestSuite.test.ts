@@ -2,7 +2,6 @@ import { describe, expect, it } from "vite-plus/test";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Option from "effect/Option";
 import * as CryptoProfile from "./CryptoProfile.ts";
@@ -174,7 +173,7 @@ describe("the cnsa2 digest suite", () => {
         expectFailTag(yield* Effect.exit(after.verify(old)), "OneTimeTokenError");
 
         const fresh = yield* after.generate("subject-2");
-        expect(Exit.isFailure(yield* Effect.exit(before.verify(fresh)))).toBe(true);
+        expectFailTag(yield* Effect.exit(before.verify(fresh)), "OneTimeTokenError");
         expect((yield* after.verify(fresh)).subject).toBe("subject-2");
       }),
     ));

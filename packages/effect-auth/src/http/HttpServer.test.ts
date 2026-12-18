@@ -2942,8 +2942,10 @@ describe("request body size limit", () => {
         expect((yield* Effect.promise(() => jsonBody(res, MessageBody))).message).toBe(
           "Payload too large",
         );
-        // The read stopped at the limit rather than buffering the whole body
-        // (one extra chunk may be pulled before the limit check fires).
+        // The read stopped at the limit rather than buffering the whole body.
+        // The source runs chunks ahead of the reader before the cancellation
+        // propagates, and how many depends on the Node version (Node 26 lets
+        // one more 256-byte chunk through than Node 24), so allow that slack.
         expect(pulled.bytes).toBeLessThanOrEqual(1024 + 256 * 4);
         // No user was created: the address is still free.
         const signUpResponse = yield* Effect.promise(() =>

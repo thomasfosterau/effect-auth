@@ -60,3 +60,21 @@ export const expectFailTagResult = <A, E>(result: Result.Result<A, E>, tag: stri
   );
   return result.failure;
 };
+
+/**
+ * Asserts `exit` died with a defect tagged `tag` (never a typed failure),
+ * for the config errors that die by design. Returns nothing.
+ */
+export const expectDieTag = <A, E>(exit: Exit.Exit<A, E>, tag: string): void => {
+  assert(Exit.isFailure(exit), "expected a defect, got a success");
+  const die = Cause.findDie(exit.cause);
+  assert(
+    Result.isSuccess(die),
+    `expected a defect tagged ${tag}, got a typed failure:\n${Cause.pretty(exit.cause)}`,
+  );
+  const defect = die.success.defect;
+  assert(
+    P.hasProperty(defect, "_tag") && defect._tag === tag,
+    `expected defect tagged ${tag}, got ${String(P.hasProperty(defect, "_tag") ? defect._tag : "no _tag")}`,
+  );
+};

@@ -222,7 +222,7 @@ describe("Guard reads an empty-id viewer as anonymous", () => {
   it("has no viewer, so no gate passes", () => {
     expect(run(guards.viewer)).toEqual(Option.none());
     const exit = Effect.runSyncExit(guards.requireUser.pipe(Effect.provide(asHollow)));
-    expect(Exit.isFailure(exit)).toBe(true);
+    expectFailTag(exit, "Unauthorized");
   });
 
   it("owns no empty-owner row and gets only the public scope", () => {
