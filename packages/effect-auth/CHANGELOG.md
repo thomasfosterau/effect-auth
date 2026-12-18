@@ -1,5 +1,33 @@
 # @thomasfosterau/effect-auth
 
+## 0.17.0
+
+### Minor Changes
+
+- 70253d2: `GoogleOneTapError` now carries a stable per-failure `code` (`ONE_TAP_TOKEN_INVALID`, `ONE_TAP_NONCE_UNKNOWN`, `ONE_TAP_NONCE_EXPIRED`, `ONE_TAP_ACCOUNT_UNAVAILABLE`, `ONE_TAP_EMAIL_IN_USE`) instead of only the generic `GOOGLE_ONE_TAP_ERROR`, with matching entries in the default message catalogue. The HTTP tier already forwards `code` on the 401. Breaking for callers that construct or pattern-match `GoogleOneTapError` without `code`.
+- a6c7a4b: OIDC provider: accept Client ID Metadata Documents (MCP 2026-07-28's preferred registration) under the new `clientIdMetadataDocuments` option. A `client_id` that is a canonical https URL is fetched through the outbound URL policy, checked (matching `client_id`, redirect URIs, no shared secret, size and content type), cached by its `Cache-Control` within a cap, and optionally limited to `allowedHosts`. Discovery advertises `client_id_metadata_document_supported`. The consent page now also gets `redirect_host`, `localhost_redirect`, and for such clients `metadata_document` and `client_host`.
+- 35ac7a3: OIDC provider: every authorization response, success or error, carries the issuer as `iss` (RFC 9207), and the discovery documents advertise `authorization_response_iss_parameter_supported: true`. `OidcProviderService` gains an `issuer` member.
+- 1df2ed0: OIDC provider: plain OAuth requests without `openid`, for resource servers such as MCP. `resources` entries may be `{ uri, scopes }`, and a resource's scopes are granted only in a request naming that resource. `/authorize` and dynamic registration accept any non-empty set of supported scopes; an ID token is issued only with `openid`, userinfo refuses a token without it, and a plain OAuth grant gets a refresh token without `offline_access` when the client may use the `refresh_token` grant. `scopes_supported` lists the resources' scopes too.
+- e2555eb: Add `ResourceServer` to `./http`: Protected Resource Metadata routes (RFC 9728), a bearer middleware that checks a token for one resource and provides `CurrentAccessGrant`, the `401` / `403` challenges with `resource_metadata` and `insufficient_scope`, scope implications, and an `AccessTokenVerifier` seam with a layer over the in-process OIDC provider.
+- 43de781: SCIM PATCH and list fixes, and one fewer session read under `cnsa2`.
+  
+  - `emails[value eq "…"]` and `emails[type eq "work"]` paths (with or without `.value`) now select the addresses they name. A `remove` on a filtered path unclaims only the selected address, where before it unclaimed every secondary email. Any other `emails[...]` filter is a `400 invalidPath`.
+  - `replace` on `emails` now replaces: the new addresses are claimed, then the selected addresses not kept are unclaimed (the `userName` address always stays), as `PUT` does. Before, it only added.
+  - A present `emails` or `members` value that is empty or holds an entry that is neither a string nor `{ value: string }` is a `400 invalidValue`. Before, it was skipped, and an empty result meant "remove every member" or "every address". Only a `remove` with no value at all still clears. `add` and `replace` with no value are a `400 invalidValue`; `replace` on `members` with `[]` still empties the team.
+  - `displayName eq` group filters compare case-insensitively, as the advertised `caseExact: false` says.
+  - `listGroups` reads team members for the returned page only, and `listUsers` / `getUser` read each member's identifiers once; the `externalId` filter builds resources only for matching users.
+  - Under the `cnsa2` crypto profile, `validateSession` reuses the read that found the session's digest instead of reading the session again.
+- a02d097: Add token introspection (RFC 7662): `OidcProviderConfig.introspection` lists the clients that may call the new `POST /oauth2/introspect` endpoint, `OidcProviderService.introspect` answers from the token store (so a revoked token is inactive at once), and `ResourceServer.AccessTokenVerifier.layerIntrospection` verifies access tokens from another Worker over an `HttpClient`, with the resource's own audience and DPoP checks run by the provider.
+
+### Patch Changes
+
+- e26f13d: Tidy Effect idioms the lint flagged, with no change in behaviour: `ClientCertificateSignInService.signIn` is an `Effect.fn` (its span keeps its name), the tagged errors `DeviceBoundSessionError`, `DpopProofError` and `TestingInProductionError` carry the repository's brand, and a few `Option` lookups use `Effect.fromOption` / `Effect.asSome`.
+- 75ee30b: `JwtService.verify` no longer re-imports the verifying public key on every call: the `Jwks` importer built by `JoseJwks.makeLocal` is memoised on a content fingerprint of the key set (ids, algorithms, public JWKs) and rebuilt only when the fingerprint changes. Verification results are identical; the per-call retirement filter still runs.
+- 2cc7e33: HTTP tier: new opt-in `publicDocumentCacheControl` option on `Http.make` sets `Cache-Control` on the public documents (`/jwks`, the OIDC provider's `/.well-known/jwks.json`, and the discovery documents). Off by default, since key rotation makes a new key active at once and a downstream-cached JWKS could outlive a relying party's refetch window.
+- e82fe2a: Small cleanups from the architecture audit: second-factor gate adapters keep the domain error as `cause` on the `AuthError` they raise (the shared `totpSecondFactorGate` is exported from `MultiFactor` and reused by `TrustedDevice`); `PasswordHasher.needsRehash` now returns `Effect<boolean, HashingError>` instead of a synchronous boolean, removing `Effect.runSyncExit` from library code (breaking for custom hashers); an orphaned JSDoc on `requireUsableConfig` is moved to the function it documents.
+- 30aae10: OIDC provider: an authorization request with a `code_challenge` and no `code_challenge_method` is refused with `invalid_request`. RFC 7636 reads an absent method as `plain`, which the provider does not support; it was stored as S256 and then failed at the token endpoint.
+- 769e9e1: OIDC provider: a refresh request whose `scope` is wider than the grant is refused with `invalid_scope` before the refresh token is rotated, so the client can retry with the same token instead of having its whole grant revoked as token reuse.
+
 ## 0.16.0
 
 ### Minor Changes

@@ -1,5 +1,25 @@
 # @thomasfosterau/effect-auth-argon2
 
+## 0.17.0
+
+### Patch Changes
+
+- e82fe2a: Small cleanups from the architecture audit: second-factor gate adapters keep the domain error as `cause` on the `AuthError` they raise (the shared `totpSecondFactorGate` is exported from `MultiFactor` and reused by `TrustedDevice`); `PasswordHasher.needsRehash` now returns `Effect<boolean, HashingError>` instead of a synchronous boolean, removing `Effect.runSyncExit` from library code (breaking for custom hashers); an orphaned JSDoc on `requireUsableConfig` is moved to the function it documents.
+- Updated dependencies [e26f13d]
+- Updated dependencies [75ee30b]
+- Updated dependencies [2cc7e33]
+- Updated dependencies [70253d2]
+- Updated dependencies [e82fe2a]
+- Updated dependencies [a6c7a4b]
+- Updated dependencies [35ac7a3]
+- Updated dependencies [30aae10]
+- Updated dependencies [1df2ed0]
+- Updated dependencies [769e9e1]
+- Updated dependencies [e2555eb]
+- Updated dependencies [43de781]
+- Updated dependencies [a02d097]
+  - @thomasfosterau/effect-auth@0.17.0
+
 ## 0.16.0
 
 ### Patch Changes
