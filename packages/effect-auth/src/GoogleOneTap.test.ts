@@ -46,6 +46,8 @@ import type * as Types from "./Types.ts";
 import { memorySessionStore } from "./testing/MemoryStores.ts";
 import type { SessionTouch } from "./SessionStore.ts";
 import { globalFetchHttpClient, runPromiseHttp } from "./testing/HttpClient.ts";
+import * as Clock from "effect/Clock";
+import { atTestEpoch } from "./testing/TestEpoch.ts";
 
 const CLIENT_ID = "client-123.apps.googleusercontent.com";
 const JWKS_ENDPOINT = "https://fake-google.test/certs";
@@ -533,25 +535,33 @@ describe("GoogleOneTapService", () => {
     expect(err.message).toMatch(/unknown|already.used/i);
   });
 
-  it("rejects an expired nonce", async () => {
-    const { layer, nonceStore } = makeStores();
-    const service = await runPromiseHttp(Effect.provide(GoogleOneTap.make(config), layer));
-    const nonce = "expired-nonce";
-    // Create with a timestamp that is already in the past
-    await Effect.runPromise(
-      nonceStore.create(
-        hashNonce(nonce),
-        DateTime.subtract(DateTime.nowUnsafe(), { milliseconds: 1 }),
-      ),
-    );
-    const credential = signCredential(validClaims({ nonce: hashNonce(nonce) }));
+  it.effect("rejects an expired nonce", () =>
+    Effect.gen(function* () {
+      yield* atTestEpoch;
+      const { layer, nonceStore } = makeStores();
+      const service = yield* Effect.provide(
+        GoogleOneTap.make(config),
+        Layer.merge(layer, globalFetchHttpClient),
+      );
+      const nonce = "expired-nonce";
+      const now = yield* Clock.currentTimeMillis;
+      yield* nonceStore.create(hashNonce(nonce), DateTime.makeUnsafe(now - 1));
+      const credential = signCredential(validClaims({ nonce: hashNonce(nonce) }));
 
-    const err = await withJwks(() =>
-      Effect.runPromise(Effect.flip(service.signIn(credential, nonce)).pipe(Effect.provide(layer))),
-    );
-    assert.instanceOf(err, GoogleOneTapError);
-    expect(err.message).toMatch(/expired/i);
-  });
+      const original = globalThis.fetch;
+      globalThis.fetch = () => Promise.resolve(Response.json(JWKS));
+      const err = yield* Effect.flip(service.signIn(credential, nonce)).pipe(
+        Effect.provide(layer),
+        Effect.ensuring(
+          Effect.sync(() => {
+            globalThis.fetch = original;
+          }),
+        ),
+      );
+      assert.instanceOf(err, GoogleOneTapError);
+      expect(err.message).toMatch(/expired/i);
+    }),
+  );
 
   it("rejects when nonce in id_token does not match the supplied nonce", async () => {
     const { layer, nonceStore } = makeStores();
