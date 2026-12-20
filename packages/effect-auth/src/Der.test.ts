@@ -1,4 +1,4 @@
-import { describe, expect } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
 import * as Arbitrary from "effect/Arbitrary";
 import * as Arr from "effect/Array";
@@ -10,15 +10,11 @@ import * as Der from "./Der.ts";
 import * as X509 from "./X509.ts";
 import { GOOD_CERTIFICATE } from "./testing/IdpCertificates.ts";
 
-const certificateItems = Result.getOrElse(
-  X509.derItems(GOOD_CERTIFICATE, "CERTIFICATE"),
-  (error) => {
-    throw new Error(`Invalid certificate fixture: ${error}`);
-  },
-);
-const certificateDer = Option.getOrElse(Arr.head(certificateItems), () => {
-  throw new Error("Certificate fixture is empty");
-});
+const certificateItems = Result.getSuccess(X509.derItems(GOOD_CERTIFICATE, "CERTIFICATE"));
+assert(Option.isSome(certificateItems), "certificate fixture parses");
+const certificateDerOption = Arr.head(certificateItems.value);
+assert(Option.isSome(certificateDerOption), "certificate fixture is non-empty");
+const certificateDer = certificateDerOption.value;
 
 const certificateMutation = Arbitrary.map(
   Arbitrary.all({
@@ -37,7 +33,7 @@ const certificateMutation = Arbitrary.map(
   },
 );
 
-const tlvSchema = Schema.Struct({
+const TlvRecord = Schema.Struct({
   tag: Schema.Int,
   tagNumber: Schema.Int,
   offset: Schema.Int,
@@ -84,7 +80,7 @@ describe("untrusted DER and X.509 input", () => {
 
   it.prop(
     "nth returns the requested tag or a typed failure",
-    [Schema.Array(tlvSchema), Schema.Int, Schema.Int],
+    [Schema.Array(TlvRecord), Schema.Int, Schema.Int],
     ([list, index, tag]) =>
       Result.match(Der.nth(list, index, tag, "an element"), {
         onSuccess: (found) => found.tag === tag,

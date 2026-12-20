@@ -1529,9 +1529,7 @@ describe("Scim filter properties", () => {
     [Schema.String],
     ([filter]) =>
       Effect.gen(function* () {
-        const fx = Option.getOrElse(fixture, () => {
-          throw new Error("SCIM fixture is not initialized");
-        });
+        const fx = yield* Effect.fromOption(fixture);
         const result = yield* Effect.result(fx.service.listGroups(fx.a.connection, { filter }));
         return Result.match(result, {
           onSuccess: () => true,
