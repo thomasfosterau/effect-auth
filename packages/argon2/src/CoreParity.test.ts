@@ -1,6 +1,7 @@
-import { describe, expect } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
 import * as Redacted from "effect/Redacted";
 import { Password as CryptoPassword } from "effect/crypto";
 import { verify as verifyKernel } from "@thomasfosterau/argon2";
@@ -107,20 +108,21 @@ describe("core and effect-auth-argon2 parity", () => {
   ] satisfies ReadonlyArray<Password.Argon2Options>)(
     "has the same configuration error for %j",
     (options) => {
-      const errors = [
-        () => Password.argon2idHasher(passwords, options),
-        () => Argon2.Argon2.argon2Hasher(options),
-      ].map((make) => {
-        try {
-          make();
-          return undefined;
-        } catch (error) {
-          return error;
-        }
+      const coreAttempt = Result.try({
+        try: () => Password.argon2idHasher(passwords, options),
+        catch: (error) => error,
       });
-      expect(errors[0]).toBeInstanceOf(Password.Argon2ConfigError);
-      expect(errors[1]).toBeInstanceOf(Password.Argon2ConfigError);
-      expect((errors[1] as Error).message).toBe((errors[0] as Error).message);
+      const wasmAttempt = Result.try({
+        try: () => Argon2.Argon2.argon2Hasher(options),
+        catch: (error) => error,
+      });
+      assert(Result.isFailure(coreAttempt), "core construction fails");
+      assert(Result.isFailure(wasmAttempt), "wasm construction fails");
+      const coreError = coreAttempt.failure;
+      const wasmError = wasmAttempt.failure;
+      assert(coreError instanceof Password.Argon2ConfigError);
+      assert(wasmError instanceof Password.Argon2ConfigError);
+      expect(wasmError.message).toBe(coreError.message);
     },
   );
 

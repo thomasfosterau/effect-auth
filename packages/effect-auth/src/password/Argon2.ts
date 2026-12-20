@@ -204,8 +204,8 @@ export interface Argon2Header {
   readonly decoded: CryptoPassword.PasswordHash;
 }
 
-const argon2Variant = (name: string): Argon2Variant | undefined =>
-  name === "argon2d" || name === "argon2i" || name === ARGON2ID ? name : undefined;
+const argon2Variant = (name: string): Option.Option<Argon2Variant> =>
+  name === "argon2d" || name === "argon2i" || name === ARGON2ID ? Option.some(name) : Option.none();
 
 // `effect/crypto` fixes the cost order. Trying the six permutations keeps that
 // decoder as the only cost and Base64 parser while accepting any PHC order.
@@ -229,12 +229,8 @@ const decodeHeader = (
 ): Effect.Effect<Option.Option<DecodedHeader>, CryptoError.CryptoError> => {
   const segments = hash.split("$");
   const variant = argon2Variant(segments[1] ?? "");
-  if (
-    segments.length !== 6 ||
-    segments[0] !== "" ||
-    variant === undefined ||
-    segments[2] !== "v=19"
-  ) {
+  if (Option.isNone(variant)) return Effect.succeedNone;
+  if (segments.length !== 6 || segments[0] !== "" || segments[2] !== "v=19") {
     return Effect.succeedNone;
   }
   const parameters = (segments[3] ?? "").split(",");
@@ -247,7 +243,7 @@ const decodeHeader = (
         CryptoPassword.decode(`$argon2id$v=19$${ordered.join(",")}$${salt}$${digest}`),
       ),
     ),
-    (decoded) => Option.some({ variant, decoded }),
+    (decoded) => Option.some({ variant: variant.value, decoded }),
   );
 };
 

@@ -427,12 +427,11 @@ export const refuseEmptyHash = (hash: string): Effect.Effect<void, Errors.Hashin
 export const refuseUnhashablePassword = (
   password: string,
 ): Effect.Effect<void, Errors.HashingError> =>
-  Effect.gen(function* () {
-    yield* refuseEmptyPassword(password);
-    if (exceedsPasswordCap(password)) {
-      return yield* new Errors.HashingError({ message: "Password exceeds maximum length" });
-    }
-  });
+  Effect.flatMap(refuseEmptyPassword(password), () =>
+    exceedsPasswordCap(password)
+      ? Effect.fail(new Errors.HashingError({ message: "Password exceeds maximum length" }))
+      : Effect.void,
+  );
 
 /**
  * The checks every `verify` runs before its KDF: both inputs are non-empty
