@@ -16,7 +16,7 @@ import * as Auth from "@thomasfosterau/effect-auth";
 import { and, eq, lt } from "@thomasfosterau/effect-orm";
 import type { CoreTables } from "./CoreTables.ts";
 import { OrmDatabase } from "./Database.ts";
-import { queryRunner, routed, rowsAs } from "./internal.ts";
+import { presentKeys, queryRunner, routed, rowsAs, writeOptional } from "./internal.ts";
 
 /** What `ChallengeStore` takes. */
 export interface ChallengeTables {
@@ -41,7 +41,7 @@ const bytes = (encoded: string, label: string): Effect.Effect<Uint8Array, Auth.E
 interface ChallengeRow {
   readonly challenge: string;
   readonly ceremony: string;
-  readonly userId: string | null;
+  readonly userId: Option.Option<string>;
   readonly expiresAt: DateTime.Utc;
 }
 
@@ -61,7 +61,7 @@ const decode =
                 challenge,
                 ceremony,
                 expiresAt: row.expiresAt,
-                ...(row.userId !== null && { userId: row.userId }),
+                ...presentKeys({ userId: row.userId }),
               }),
             )
           : Effect.succeedNone;
@@ -87,7 +87,7 @@ export const makeChallengeStore = (
       create: (challenge) => {
         const values = {
           ceremony: challenge.ceremony,
-          userId: challenge.userId ?? null,
+          userId: writeOptional(challenge.userId),
           expiresAt: challenge.expiresAt,
         };
         return query("challenge.create", (db) =>
@@ -129,13 +129,13 @@ interface CredentialRow {
   readonly algorithm: number;
   readonly counter: number;
   readonly createdAt: DateTime.Utc;
-  readonly name: string | null;
-  readonly transports: ReadonlyArray<string> | null;
-  readonly backupEligible: boolean | null;
-  readonly backupState: boolean | null;
-  readonly aaguid: string | null;
-  readonly attestationFormat: string | null;
-  readonly attestationTrust: string | null;
+  readonly name: Option.Option<string>;
+  readonly transports: Option.Option<ReadonlyArray<string>>;
+  readonly backupEligible: Option.Option<boolean>;
+  readonly backupState: Option.Option<boolean>;
+  readonly aaguid: Option.Option<string>;
+  readonly attestationFormat: Option.Option<string>;
+  readonly attestationTrust: Option.Option<string>;
 }
 
 const decodeTrust = Schema.decodeUnknownResult(
@@ -149,12 +149,12 @@ const toCredential = (
 ): Effect.Effect<Auth.MultiFactor.WebAuthnCredential, Auth.Errors.AuthError> =>
   Effect.gen(function* () {
     const publicKey = yield* bytes(row.publicKey, label);
-    const attestation =
-      row.attestationFormat === null || row.attestationTrust === null
-        ? Option.none()
-        : Option.some({
-            format: row.attestationFormat,
-            trust: yield* Result.match(decodeTrust(row.attestationTrust), {
+    const attestation = yield* Effect.transposeOption(
+      Option.map(
+        Option.all({ format: row.attestationFormat, trust: row.attestationTrust }),
+        ({ format, trust }) =>
+          Effect.map(
+            Result.match(decodeTrust(trust), {
               onFailure: (cause) =>
                 Effect.fail(
                   new Auth.Errors.AuthError({
@@ -164,7 +164,10 @@ const toCredential = (
                 ),
               onSuccess: Effect.succeed,
             }),
-          });
+            (trust) => ({ format, trust }),
+          ),
+      ),
+    );
     return {
       id: row.id,
       userId: row.userId,
@@ -172,12 +175,14 @@ const toCredential = (
       algorithm: row.algorithm,
       counter: row.counter,
       createdAt: row.createdAt,
-      ...(row.name !== null && { name: row.name }),
-      ...(row.transports !== null && { transports: row.transports }),
-      ...(row.backupEligible !== null && { backupEligible: row.backupEligible }),
-      ...(row.backupState !== null && { backupState: row.backupState }),
-      ...(row.aaguid !== null && { aaguid: row.aaguid }),
-      ...(Option.isSome(attestation) && { attestation: attestation.value }),
+      ...presentKeys({
+        name: row.name,
+        transports: row.transports,
+        backupEligible: row.backupEligible,
+        backupState: row.backupState,
+        aaguid: row.aaguid,
+        attestation,
+      }),
     };
   });
 
@@ -195,13 +200,13 @@ const credentialValues = (credential: Auth.MultiFactor.WebAuthnCredential) => ({
   algorithm: credential.algorithm,
   counter: credential.counter,
   createdAt: credential.createdAt,
-  name: credential.name ?? null,
-  transports: credential.transports ?? null,
-  backupEligible: credential.backupEligible ?? null,
-  backupState: credential.backupState ?? null,
-  aaguid: credential.aaguid ?? null,
-  attestationFormat: credential.attestation?.format ?? null,
-  attestationTrust: credential.attestation?.trust ?? null,
+  name: writeOptional(credential.name),
+  transports: writeOptional(credential.transports),
+  backupEligible: writeOptional(credential.backupEligible),
+  backupState: writeOptional(credential.backupState),
+  aaguid: writeOptional(credential.aaguid),
+  attestationFormat: writeOptional(credential.attestation?.format),
+  attestationTrust: writeOptional(credential.attestation?.trust),
 });
 
 /** `CredentialStore` over `tables`. */

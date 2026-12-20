@@ -115,19 +115,19 @@ export interface SessionColumnNames<T extends OrmTable.AnyTable> {
   readonly expiresAt: ColumnKey<T, DateTime.Utc>;
   readonly createdAt: ColumnKey<T, DateTime.Utc>;
   readonly lastActivityAt: ColumnKey<T, DateTime.Utc>;
-  readonly attributes: ColumnKey<T, JsonObject | null>;
+  readonly attributes: ColumnKey<T, JsonObject | Option.Option<JsonObject>>;
 }
 
 export interface UserColumnNames<T extends OrmTable.AnyTable> {
   readonly id: ColumnKey<T, string>;
-  readonly name: ColumnKey<T, string | null>;
-  readonly image: ColumnKey<T, string | null>;
+  readonly name: ColumnKey<T, string | Option.Option<string>>;
+  readonly image: ColumnKey<T, string | Option.Option<string>>;
   /** The attribute bag; leave it out when every attribute is promoted. */
-  readonly attributes?: ColumnKey<T, JsonObject | null>;
+  readonly attributes?: ColumnKey<T, JsonObject | Option.Option<JsonObject>>;
   readonly createdAt: ColumnKey<T, DateTime.Utc>;
   readonly updatedAt: ColumnKey<T, DateTime.Utc>;
   /** Needed by `EmailPasswordStore`. */
-  readonly passwordHash?: ColumnKey<T, string | null>;
+  readonly passwordHash?: ColumnKey<T, string | Option.Option<string>>;
 }
 
 export interface IdentifierColumnNames<T extends OrmTable.AnyTable> {
@@ -136,7 +136,7 @@ export interface IdentifierColumnNames<T extends OrmTable.AnyTable> {
   readonly type: ColumnKey<T, string>;
   readonly value: ColumnKey<T, string>;
   readonly verified: ColumnKey<T, boolean>;
-  readonly verifiedAt: ColumnKey<T, DateTime.Utc | null>;
+  readonly verifiedAt: ColumnKey<T, DateTime.Utc | Option.Option<DateTime.Utc>>;
   readonly createdAt: ColumnKey<T, DateTime.Utc>;
 }
 
@@ -145,7 +145,8 @@ export type UserField = keyof UserColumnNames<OrmTable.AnyTable>;
 export type IdentifierField = keyof IdentifierColumnNames<OrmTable.AnyTable>;
 
 /** A promoted attribute's value: a scalar of its own column. */
-export type PromotedValue = string | number | boolean | null;
+export type PromotedValue = string | number | boolean;
+export type PromotedColumnValue = PromotedValue | Option.Option<PromotedValue>;
 
 export type SessionSchema = TableSchema<SessionField>;
 
@@ -181,7 +182,7 @@ export interface AuthSchemaSpec<
   readonly sessions: TableSpec<S, SessionColumnNames<S>>;
   readonly users: TableSpec<U, UserColumnNames<U>> & {
     /** Attributes held in columns of their own, by attribute name. */
-    readonly promoted?: Readonly<Record<string, ColumnKey<U, PromotedValue>>>;
+    readonly promoted?: Readonly<Record<string, ColumnKey<U, PromotedColumnValue>>>;
   };
   /** Leave out when `SingleTableIdentifierStore` holds the address on the user. */
   readonly identifiers?: TableSpec<I, IdentifierColumnNames<I>>;
@@ -249,22 +250,22 @@ export type TokenPurpose = "email-verification" | "password-reset";
 export interface ApiKeyColumnNames<T extends OrmTable.AnyTable> {
   readonly id: ColumnKey<T, string>;
   readonly userId: ColumnKey<T, string>;
-  readonly name: ColumnKey<T, string | null>;
-  readonly prefix: ColumnKey<T, string | null>;
+  readonly name: ColumnKey<T, string | Option.Option<string>>;
+  readonly prefix: ColumnKey<T, string | Option.Option<string>>;
   readonly start: ColumnKey<T, string>;
   readonly keyHash: ColumnKey<T, string>;
   readonly enabled: ColumnKey<T, boolean>;
-  readonly expiresAt: ColumnKey<T, DateTime.Utc | null>;
-  readonly lastUsedAt: ColumnKey<T, DateTime.Utc | null>;
-  readonly permissions: ColumnKey<T, ApiKeyPermissions | null>;
-  readonly metadata: ColumnKey<T, JsonObject | null>;
-  readonly remaining: ColumnKey<T, number | null>;
-  readonly refillAmount: ColumnKey<T, number | null>;
-  readonly refillInterval: ColumnKey<T, number | null>;
-  readonly refillMax: ColumnKey<T, number | null>;
-  readonly lastRefillAt: ColumnKey<T, DateTime.Utc | null>;
-  readonly rateLimitMaxRequests: ColumnKey<T, number | null>;
-  readonly rateLimitWindowMs: ColumnKey<T, number | null>;
+  readonly expiresAt: ColumnKey<T, DateTime.Utc | Option.Option<DateTime.Utc>>;
+  readonly lastUsedAt: ColumnKey<T, DateTime.Utc | Option.Option<DateTime.Utc>>;
+  readonly permissions: ColumnKey<T, ApiKeyPermissions | Option.Option<ApiKeyPermissions>>;
+  readonly metadata: ColumnKey<T, JsonObject | Option.Option<JsonObject>>;
+  readonly remaining: ColumnKey<T, number | Option.Option<number>>;
+  readonly refillAmount: ColumnKey<T, number | Option.Option<number>>;
+  readonly refillInterval: ColumnKey<T, number | Option.Option<number>>;
+  readonly refillMax: ColumnKey<T, number | Option.Option<number>>;
+  readonly lastRefillAt: ColumnKey<T, DateTime.Utc | Option.Option<DateTime.Utc>>;
+  readonly rateLimitMaxRequests: ColumnKey<T, number | Option.Option<number>>;
+  readonly rateLimitWindowMs: ColumnKey<T, number | Option.Option<number>>;
   readonly createdAt: ColumnKey<T, DateTime.Utc>;
   readonly updatedAt: ColumnKey<T, DateTime.Utc>;
 }
@@ -282,7 +283,7 @@ export interface RateLimitColumnNames<T extends OrmTable.AnyTable> {
   readonly key: ColumnKey<T, string>;
   readonly count: ColumnKey<T, number>;
   readonly resetAt: ColumnKey<T, DateTime.Utc>;
-  readonly blockedUntil: ColumnKey<T, DateTime.Utc | null>;
+  readonly blockedUntil: ColumnKey<T, DateTime.Utc | Option.Option<DateTime.Utc>>;
 }
 
 export interface DeviceAuthorizationColumnNames<T extends OrmTable.AnyTable> {
@@ -291,7 +292,7 @@ export interface DeviceAuthorizationColumnNames<T extends OrmTable.AnyTable> {
   readonly clientId: ColumnKey<T, string>;
   readonly scopes: ColumnKey<T, ReadonlyArray<string>>;
   readonly status: ColumnKey<T, string>;
-  readonly userId: ColumnKey<T, string | null>;
+  readonly userId: ColumnKey<T, string | Option.Option<string>>;
   readonly createdAt: ColumnKey<T, DateTime.Utc>;
   readonly expiresAt: ColumnKey<T, DateTime.Utc>;
   readonly lastPolledAt: ColumnKey<T, DateTime.Utc>;

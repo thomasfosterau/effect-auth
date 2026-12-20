@@ -22,7 +22,15 @@ import {
   writeValues,
 } from "./Columns.ts";
 import { type OrmHandle, OrmDatabase } from "./Database.ts";
-import { landed, presentKeys, queryRunner, type Query, routed, rowsAs } from "./internal.ts";
+import {
+  landed,
+  presentKeys,
+  queryRunner,
+  type Query,
+  routed,
+  rowsAs,
+  writeOptional,
+} from "./internal.ts";
 import { tables as defaultTables } from "./Pg.ts";
 
 interface IdentifierRow {
@@ -31,7 +39,7 @@ interface IdentifierRow {
   readonly type: Auth.Identifier.IdentifierType;
   readonly value: string;
   readonly verified: boolean;
-  readonly verifiedAt: DateTime.Utc | null;
+  readonly verifiedAt: DateTime.Utc | Option.Option<DateTime.Utc>;
   readonly createdAt: DateTime.Utc;
 }
 
@@ -68,7 +76,7 @@ export const make = (
             type: identifier.type,
             value: identifier.value,
             verified: identifier.verified,
-            verifiedAt: identifier.verifiedAt ?? null,
+            verifiedAt: writeOptional(identifier.verifiedAt),
             createdAt: identifier.createdAt,
           }),
         ),

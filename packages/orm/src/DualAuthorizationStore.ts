@@ -16,7 +16,16 @@ import * as Auth from "@thomasfosterau/effect-auth";
 import { and, asc, eq, gte } from "@thomasfosterau/effect-orm";
 import type { CoreTables } from "./CoreTables.ts";
 import { OrmDatabase } from "./Database.ts";
-import { landed, type Query, queryRunner, routed, rowsAs, transaction } from "./internal.ts";
+import {
+  landed,
+  presentKeys,
+  type Query,
+  queryRunner,
+  routed,
+  rowsAs,
+  transaction,
+  writeOptional,
+} from "./internal.ts";
 
 /** What the store takes. */
 export interface DualAuthorizationTables {
@@ -39,10 +48,10 @@ interface RequestRow {
   readonly createdAt: DateTime.Utc;
   readonly expiresAt: DateTime.Utc;
   readonly status: string;
-  readonly decidedByType: string | null;
-  readonly decidedById: string | null;
-  readonly decidedAt: DateTime.Utc | null;
-  readonly reason: string | null;
+  readonly decidedByType: Option.Option<string>;
+  readonly decidedById: Option.Option<string>;
+  readonly decidedAt: Option.Option<DateTime.Utc>;
+  readonly reason: Option.Option<string>;
 }
 
 interface ApprovalRow {
@@ -50,7 +59,7 @@ interface ApprovalRow {
   readonly approverId: string;
   readonly approvedAt: DateTime.Utc;
   readonly authenticationMethods: ReadonlyArray<string>;
-  readonly authenticatedAt: DateTime.Utc | null;
+  readonly authenticatedAt: Option.Option<DateTime.Utc>;
 }
 
 const isStatus = Schema.is(Schema.Literals(["pending", "rejected", "cancelled", "executed"]));
@@ -59,7 +68,7 @@ const toApproval = (row: ApprovalRow): Approval => ({
   approver: Auth.Entity.ref(row.approverType, row.approverId),
   approvedAt: row.approvedAt,
   authenticationMethods: row.authenticationMethods,
-  ...(row.authenticatedAt !== null && { authenticatedAt: row.authenticatedAt }),
+  ...presentKeys({ authenticatedAt: row.authenticatedAt }),
 });
 
 const approvalValues = (id: string, approval: Approval) => ({
@@ -68,7 +77,7 @@ const approvalValues = (id: string, approval: Approval) => ({
   approverId: approval.approver.id,
   approvedAt: approval.approvedAt,
   authenticationMethods: approval.authenticationMethods,
-  authenticatedAt: approval.authenticatedAt ?? null,
+  authenticatedAt: writeOptional(approval.authenticatedAt),
 });
 
 /** `DualAuthorizationStore` over `tables`. */
@@ -150,12 +159,14 @@ export const make = (
           expiresAt: row.expiresAt,
           status,
           approvals: held.map(toApproval),
-          ...(row.decidedByType !== null &&
-            row.decidedById !== null && {
-              decidedBy: Auth.Entity.ref(row.decidedByType, row.decidedById),
-            }),
-          ...(row.decidedAt !== null && { decidedAt: row.decidedAt }),
-          ...(row.reason !== null && { reason: row.reason }),
+          ...presentKeys({
+            decidedBy: Option.map(
+              Option.all({ type: row.decidedByType, id: row.decidedById }),
+              ({ type, id }) => Auth.Entity.ref(type, id),
+            ),
+            decidedAt: row.decidedAt,
+            reason: row.reason,
+          }),
         };
       });
 
@@ -182,10 +193,10 @@ export const make = (
                 createdAt: request.createdAt,
                 expiresAt: request.expiresAt,
                 status: request.status,
-                decidedByType: request.decidedBy?.type ?? null,
-                decidedById: request.decidedBy?.id ?? null,
-                decidedAt: request.decidedAt ?? null,
-                reason: request.reason ?? null,
+                decidedByType: writeOptional(request.decidedBy?.type),
+                decidedById: writeOptional(request.decidedBy?.id),
+                decidedAt: writeOptional(request.decidedAt),
+                reason: writeOptional(request.reason),
               }),
             );
             if (Arr.isReadonlyArrayNonEmpty(request.approvals)) {
@@ -265,7 +276,7 @@ export const make = (
               decidedByType: settlement.decidedBy.type,
               decidedById: settlement.decidedBy.id,
               decidedAt: settlement.decidedAt,
-              reason: settlement.reason ?? null,
+              reason: writeOptional(settlement.reason),
             })
             .where(live(id, now))
             .returning(requestColumns),

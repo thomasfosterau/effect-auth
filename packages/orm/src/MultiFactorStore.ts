@@ -9,7 +9,7 @@ import * as Auth from "@thomasfosterau/effect-auth";
 import { and, eq, isNull, lt, or } from "@thomasfosterau/effect-orm";
 import type { CoreTables } from "./CoreTables.ts";
 import { OrmDatabase } from "./Database.ts";
-import { landed, queryRunner, routed, rowsAs } from "./internal.ts";
+import { landed, presentKeys, queryRunner, routed, rowsAs, writeOptional } from "./internal.ts";
 
 /** What the store takes. */
 export interface MultiFactorTables {
@@ -22,7 +22,7 @@ interface MultiFactorRow {
   readonly backupCodes: ReadonlyArray<string>;
   readonly verified: boolean;
   readonly createdAt: DateTime.Utc;
-  readonly lastUsedCounter: number | null;
+  readonly lastUsedCounter: Option.Option<number>;
 }
 
 /** How many times `useBackupCode` re-reads after losing its compare-and-set to a concurrent change. */
@@ -63,7 +63,7 @@ export const make = (
           Effect.map((rows) =>
             Option.map(Arr.head(rowsAs<MultiFactorRow>()(rows)), ({ lastUsedCounter, ...row }) => ({
               ...row,
-              ...(lastUsedCounter !== null && { lastUsedCounter }),
+              ...presentKeys({ lastUsedCounter }),
             })),
           ),
         ),
@@ -73,7 +73,7 @@ export const make = (
           backupCodes: record.backupCodes,
           verified: record.verified,
           createdAt: record.createdAt,
-          lastUsedCounter: record.lastUsedCounter ?? null,
+          lastUsedCounter: writeOptional(record.lastUsedCounter),
         };
         return query("multiFactor.upsert", (db) =>
           db

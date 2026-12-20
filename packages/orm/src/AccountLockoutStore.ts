@@ -17,7 +17,7 @@ export interface AccountLockoutTables {
 
 interface LockoutRow {
   readonly failures: number;
-  readonly lockedUntil: number | null;
+  readonly lockedUntil: Option.Option<number>;
 }
 
 const first = (rows: ReadonlyArray<unknown>) =>
@@ -53,7 +53,7 @@ export const make = (
             .values({
               key,
               failures: 1,
-              lockedUntil: 1 >= maxAttempts ? lockedUntil : null,
+              lockedUntil: 1 >= maxAttempts ? lockedUntil : Option.none(),
               lastAttemptAt: now,
             })
             .onConflictDoUpdate({

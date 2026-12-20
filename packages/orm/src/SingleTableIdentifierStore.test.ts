@@ -154,7 +154,18 @@ const readRow =
         .where(eq(table.userId, userId))
         .limit(1)
         .asEffect(),
-    ).then((rows) => Option.getOrNull(Arr.head(rows)));
+    )
+      .then((rows) => Option.getOrNull(Arr.head(rows)))
+      .then((row) =>
+        row === null
+          ? null
+          : {
+              ...row,
+              email: Option.getOrNull(
+                Option.isOption(row.email) ? row.email : Option.some(row.email),
+              ),
+            },
+      );
 
 // oxlint-disable-next-line effect/no-unsafe-dictionary-type -- rows for whichever fixture table, which effect-orm encodes
 const seed = (table: OrmTable.AnyTable, rows: ReadonlyArray<Record<string, unknown>>) =>
@@ -206,9 +217,7 @@ verifiedAtContract("single-table PostgreSQL", {
         .limit(1)
         .asEffect(),
     )
-      .then((rows) =>
-        Option.getOrNull(Option.flatMapNullishOr(Arr.head(rows), (row) => row.verifiedAt)),
-      )
+      .then((rows) => Option.getOrNull(Option.flatMap(Arr.head(rows), (row) => row.verifiedAt)))
       .then((at) => (at === null ? null : DateTime.toDateUtc(at))),
 });
 
@@ -216,6 +225,45 @@ describe("defineUsers", () => {
   it("reads the email column's NOT NULL setting", () => {
     expect(usersMapping.emailNullable).toBe(true);
     expect(strictMapping.emailNullable).toBe(false);
+  });
+
+  it("replace refuses other identifier types and ids that are not the user id", async () => {
+    await runWith(usersMapping)(() =>
+      Effect.gen(function* () {
+        const store = yield* Auth.Identifier.IdentifierStore;
+        const username: Auth.Identifier.Identifier = {
+          id: "old-username",
+          userId: USER.ada,
+          type: "username",
+          value: "ada",
+          verified: false,
+          createdAt: USER_CREATED_AT,
+        };
+        const failure = yield* Effect.flip(
+          store.replace(username, {
+            ...username,
+            id: "new-username",
+            value: "ada-new",
+          }),
+        );
+        expect(failure).toBeInstanceOf(Auth.Errors.AuthError);
+        const email: Auth.Identifier.Identifier = {
+          id: "not-the-user-id",
+          userId: USER.ada,
+          type: "email",
+          value: "ada@example.com",
+          verified: false,
+          createdAt: USER_CREATED_AT,
+        };
+        expect(
+          yield* store.replace(email, {
+            ...email,
+            id: "new-email-id",
+            value: "new@example.com",
+          }),
+        ).toEqual(Option.none());
+      }),
+    );
   });
 });
 
@@ -249,7 +297,7 @@ const signUpHarness = (table: typeof signUpUsers | typeof strictSignUpUsers) => 
     seed(table, [
       {
         userId: row.id,
-        email: row.email,
+        ...(row.email !== null && { email: row.email }),
         emailVerified: row.emailVerified,
         createdAt: DateTime.fromDateUnsafe(row.createdAt),
       },

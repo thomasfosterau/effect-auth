@@ -13,7 +13,12 @@ import * as Request from "effect/Request";
 import * as RequestResolver from "effect/RequestResolver";
 import * as Auth from "@thomasfosterau/effect-auth";
 import { eq, inArray } from "@thomasfosterau/effect-orm";
-import { type PromotedValue, resolveSchema, type SchemaInput, type UserSchema } from "./Columns.ts";
+import {
+  type PromotedColumnValue,
+  resolveSchema,
+  type SchemaInput,
+  type UserSchema,
+} from "./Columns.ts";
 import { OrmDatabase } from "./Database.ts";
 import {
   type ColumnSelection,
@@ -22,6 +27,7 @@ import {
   queryRunner,
   routed,
   rowsAs,
+  valueOrElse,
 } from "./internal.ts";
 import { tables as defaultTables } from "./Pg.ts";
 
@@ -32,12 +38,12 @@ const promotedKey = (attribute: string): PromotedKey => `promoted:${attribute}`;
 /** A users row as the stores select it. */
 export interface UserRow {
   readonly id: string;
-  readonly name: string | null;
-  readonly image: string | null;
-  readonly attributes?: Auth.Types.JsonObject | null;
+  readonly name: string | Option.Option<string>;
+  readonly image: string | Option.Option<string>;
+  readonly attributes?: Auth.Types.JsonObject | Option.Option<Auth.Types.JsonObject>;
   readonly createdAt: DateTime.Utc;
   readonly updatedAt: DateTime.Utc;
-  readonly [promoted: PromotedKey]: PromotedValue | undefined;
+  readonly [promoted: PromotedKey]: PromotedColumnValue | undefined;
 }
 
 /**
@@ -59,18 +65,16 @@ export const selection = (users: UserSchema): ColumnSelection => {
 export const userFromRow =
   (users: UserSchema) =>
   (row: UserRow): Auth.Types.User => {
-    const bag: Auth.Types.Attributes = row.attributes ?? {};
-    const promoted = R.map(users.promoted, (_column, attribute) => row[promotedKey(attribute)]);
-    const attributes = R.filter(
-      { ...bag, ...promoted },
-      (value, attribute): value is Auth.Types.Json =>
-        value !== undefined && !(R.has(users.promoted, attribute) && value === null),
+    const stored = valueOrElse(row.attributes, () => ({}));
+    const bag = R.filter(stored, (_value, attribute) => !R.has(users.promoted, attribute));
+    const promoted = presentKeys(
+      R.map(users.promoted, (_column, attribute) => row[promotedKey(attribute)]),
     );
     return {
       id: row.id,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
-      attributes,
+      attributes: { ...bag, ...promoted },
       ...presentKeys({ name: row.name, image: row.image }),
     };
   };
