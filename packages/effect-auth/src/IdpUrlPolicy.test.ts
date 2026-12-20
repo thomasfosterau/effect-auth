@@ -1,6 +1,44 @@
+import { describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import * as Arbitrary from "effect/Arbitrary";
 import * as Option from "effect/Option";
-import { describe, expect, it } from "vite-plus/test";
+import * as Schema from "effect/Schema";
 import { idpUrlPolicy } from "./IdpUrlPolicy.ts";
+
+const octet = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 255 }));
+const hextet = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 0xffff }));
+
+const privateUrl = Arbitrary.map(
+  Arbitrary.all({
+    family: Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 12 }))),
+    a: Arbitrary.schema(octet),
+    b: Arbitrary.schema(octet),
+    c: Arbitrary.schema(octet),
+    d: Arbitrary.schema(octet),
+    h: Arbitrary.schema(hextet),
+  }),
+  ({ family, a, b, c, d, h }) => {
+    const hex = h.toString(16);
+    const decimal = (((127 * 256 + b) * 256 + c) * 256 + d) >>> 0;
+    const hosts = [
+      `10.${b}.${c}.${d}`,
+      `127.${b}.${c}.${d}`,
+      `169.254.${c}.${d}`,
+      `172.${16 + (a % 16)}.${c}.${d}`,
+      `192.168.${c}.${d}`,
+      `100.${64 + (a % 64)}.${c}.${d}`,
+      "::1",
+      `fd00::${hex}`,
+      `fe80::${hex}`,
+      "::ffff:127.0.0.1",
+      String(decimal),
+      `0177.0${b.toString(8)}.0${c.toString(8)}.0${d.toString(8)}`,
+      "::ffff:7f00:1",
+    ];
+    const host = hosts[family] ?? "127.0.0.1";
+    return `https://${host.includes(":") ? `[${host}]` : host}/token`;
+  },
+);
 
 const strict = idpUrlPolicy(false);
 const lenient = idpUrlPolicy(true);
@@ -65,5 +103,14 @@ describe("idpUrlPolicy", () => {
     expect(lenient("https://localhost/token")).toEqual(Option.none());
     expect(Option.isSome(lenient("https://user:pw@idp.local/token"))).toBe(true);
     expect(Option.isSome(lenient("ftp://idp.example.com/token"))).toBe(true);
+  });
+
+  it.prop("refuses generated private and alternative IP URLs", [privateUrl], ([url]) => {
+    expect(URL.canParse(url)).toBe(true);
+    expect(Option.isSome(strict(url))).toBe(true);
+  });
+
+  it.prop("never throws on arbitrary URL text", [Schema.String], ([url]) => {
+    expect(() => strict(url)).not.toThrow();
   });
 });

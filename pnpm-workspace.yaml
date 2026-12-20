@@ -26,10 +26,10 @@ catalog:
   # The argon2 adapter's runtime dependency; 0.2.0 added cost parameters and verify limits.
   "@thomasfosterau/argon2": ^0.2.0
   "@thomasfosterau/effect-connect": ^0.10.0
-  "@thomasfosterau/effect-jsonapi": ^0.28.0
-  "@thomasfosterau/effect-orm": ^0.3.0
-  "@thomasfosterau/effect-orm-pg": ^0.3.0
-  "@thomasfosterau/effect-orm-sqlite": ^0.3.0
+  "@thomasfosterau/effect-jsonapi": ^0.32.0
+  "@thomasfosterau/effect-orm": ^0.4.0
+  "@thomasfosterau/effect-orm-pg": ^0.4.0
+  "@thomasfosterau/effect-orm-sqlite": ^0.4.0
   "@types/node": ^26.6.11
   "@types/pg": ^8.15.0
   "@types/semver": ^7.8.0
@@ -62,7 +62,7 @@ catalog:
 # Published peer ranges.
 catalogs:
   peers:
-    "@thomasfosterau/effect-jsonapi": ^0.24.0 || ^0.25.0 || ^0.26.0 || ^0.27.0 || ^0.28.0
+    "@thomasfosterau/effect-jsonapi": ^0.24.0 || ^0.25.0 || ^0.26.0 || ^0.27.0 || ^0.28.0 || ^0.29.0 || ^0.30.0 || ^0.31.0 || ^0.32.0
     "@node-saml/node-saml": ^5.2.0
     # Raised from ^4.0.0: the core uses `effect/crypto` (4.1), its `Password` module (4.1.5)
     # and its ML-DSA signatures (4.2.0), for post-quantum passkeys.
@@ -73,11 +73,10 @@ catalogs:
     # `returnHeaders` call option are what the package is tested against.
     better-auth: ^1.7.28
   orm-peers:
-    # The release the website migrates onto. effect-orm 0.3 peers on effect ^4.2.1, a patch
-    # above the core's floor.
-    "@thomasfosterau/effect-orm": ^0.3.0
-    "@thomasfosterau/effect-orm-pg": ^0.3.0
-    "@thomasfosterau/effect-orm-sqlite": ^0.3.0
+    # effect-orm 0.3 and 0.4 peer on effect ^4.2.1, a patch above the core's floor.
+    "@thomasfosterau/effect-orm": ^0.3.0 || ^0.4.0
+    "@thomasfosterau/effect-orm-pg": ^0.3.0 || ^0.4.0
+    "@thomasfosterau/effect-orm-sqlite": ^0.3.0 || ^0.4.0
     effect: ^4.2.1
   drizzle-peers:
     drizzle-orm: ">=1.0.0-rc.5 <2"

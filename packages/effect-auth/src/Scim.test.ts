@@ -1,5 +1,5 @@
 import { memoryUserUpdates } from "./testing/MemoryStores.ts";
-import { assert, describe, expect } from "vite-plus/test";
+import { assert, beforeAll, describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -9,6 +9,7 @@ import * as Order from "effect/Order";
 import * as Struct from "effect/Struct";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { AuthLifecycleService } from "./AuthLifecycle.ts";
 import { EmailPasswordService, EmailPasswordStore } from "./email/EmailPassword.ts";
@@ -1513,6 +1514,33 @@ describe("ScimService — groups", () => {
       expect(group.displayName).toBe("Founders");
       expect(group.members).toEqual([]);
     }),
+  );
+});
+
+describe("Scim filter properties", () => {
+  let fixture: Awaited<ReturnType<typeof makeFixture>> | undefined;
+
+  beforeAll(async () => {
+    fixture = await makeFixture();
+  });
+
+  it.effect.prop(
+    "parseFilter answers a value or invalidFilter, never a defect",
+    [Schema.String],
+    ([filter]) =>
+      Effect.gen(function* () {
+        const fx = fixture;
+        assert(fx !== undefined);
+        const result = yield* Effect.result(fx.service.listGroups(fx.a.connection, { filter }));
+        return Result.match(result, {
+          onSuccess: () => true,
+          onFailure: (error) => {
+            expect(error).toBeInstanceOf(ScimError);
+            expect(error instanceof ScimError && error.scimType === "invalidFilter").toBe(true);
+            return true;
+          },
+        });
+      }),
   );
 });
 

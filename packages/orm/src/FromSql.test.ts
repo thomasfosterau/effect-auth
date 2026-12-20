@@ -11,6 +11,7 @@ import { Client, Database } from "@thomasfosterau/effect-orm";
 import * as Catalog from "@thomasfosterau/effect-orm-pg/Catalog";
 import * as PgMigrator from "@thomasfosterau/effect-orm-pg/Migrator";
 import * as SqliteOrm from "@thomasfosterau/effect-orm-sqlite";
+import * as SqliteClient from "@thomasfosterau/effect-orm-sqlite/Client";
 import { describe, expect } from "vite-plus/test";
 import * as AccountLockoutStore from "./AccountLockoutStore.ts";
 import { OrmDatabase } from "./Database.ts";
@@ -168,7 +169,7 @@ describe("FromSql.migrate", () => {
       expect(yield* moveAndRead()).toEqual(moved);
       yield* SqliteOrm.Migrator.baseline(database);
       expect((yield* SqliteOrm.Migrator.plan(database)).statements).toEqual([]);
-    }).pipe(Effect.provide(SqliteOrm.layer({ filename: ":memory:" }))),
+    }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
   );
 
   it.effect("leaves a database without the core's tables alone", () =>
@@ -177,6 +178,6 @@ describe("FromSql.migrate", () => {
       const sql = yield* SqlClient.SqlClient;
       const rows = yield* sql`SELECT name FROM sqlite_master WHERE type = 'table'`;
       expect(rows).toEqual([]);
-    }).pipe(Effect.provide(SqliteOrm.layer({ filename: ":memory:" }))),
+    }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
   );
 });
