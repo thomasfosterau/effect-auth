@@ -1,6 +1,27 @@
-import { describe, it, expect } from "vite-plus/test";
+import { describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import * as Arbitrary from "effect/Arbitrary";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { MAX_ELEMENT_DEPTH, wellFormedProblem } from "./WellFormed.ts";
+
+const wellFormedDocument = Arbitrary.map(
+  Arbitrary.all({
+    depth: Arbitrary.schema(
+      Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: MAX_ELEMENT_DEPTH })),
+    ),
+    name: Arbitrary.schema(Schema.Literals(["a", "p:Response", "_x"])),
+    text: Arbitrary.schema(
+      Schema.Literals(["", "plain", "&amp;", "&#38;", "<![CDATA[<raw>&x;]]>"]),
+    ),
+  }),
+  ({ depth, name, text }) => `<${name} a="1">`.repeat(depth) + text + `</${name}>`.repeat(depth),
+);
+
+const excessiveDocument = Arbitrary.map(
+  Arbitrary.schema(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 8 }))),
+  (depth) => nested(MAX_ELEMENT_DEPTH + depth),
+);
 
 const expectAccepted = (xml: string) =>
   expect(Option.getOrUndefined(wellFormedProblem(xml))).toBe(undefined);
@@ -48,5 +69,21 @@ describe("wellFormedProblem", () => {
     wellFormedProblem(`<r>${"&amp;".repeat(12_000)}</r>`);
     wellFormedProblem(`<r>${"<a b='1' c='2'/>".repeat(4_000)}</r>`);
     expect(performance.now() - started).toBeLessThan(200);
+  });
+
+  it.prop("never throws on arbitrary input", [Schema.String], ([xml]) => {
+    expect(() => wellFormedProblem(xml)).not.toThrow();
+  });
+
+  it.prop(
+    "accepts generated well-formed documents within the depth cap",
+    [wellFormedDocument],
+    ([xml]) => {
+      expect(wellFormedProblem(xml)).toEqual(Option.none());
+    },
+  );
+
+  it.prop("refuses generated documents beyond the depth cap", [excessiveDocument], ([xml]) => {
+    expect(Option.isSome(wellFormedProblem(xml))).toBe(true);
   });
 });

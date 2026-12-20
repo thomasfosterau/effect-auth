@@ -1,7 +1,12 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect } from "vite-plus/test";
+import { it } from "@effect/vitest";
 import * as Arr from "effect/Array";
+import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as P from "effect/Predicate";
 import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
+import * as Errors from "./Errors.ts";
 import {
   checkEmail,
   emailDomain,
@@ -10,6 +15,8 @@ import {
   normalizeDomain,
   normalizeEmail,
   normalizePhoneNumber,
+  normalizeUsername,
+  parseEmail,
   STRICT_MAX_EMAIL_LENGTH,
 } from "./Normalize.ts";
 
@@ -175,5 +182,43 @@ describe("normalizePhoneNumber", () => {
     (spelling) => {
       expect(normalizePhoneNumber(spelling)).toEqual(Option.none());
     },
+  );
+});
+
+describe("untrusted identifier properties", () => {
+  it.prop("normalisers are idempotent", [Schema.String], ([input]) => {
+    const email = normalizeEmail(input);
+    const domain = normalizeDomain(input);
+    const username = normalizeUsername(input);
+    const phone = normalizePhoneNumber(input);
+    expect(normalizeEmail(email)).toBe(email);
+    expect(normalizeDomain(domain)).toBe(domain);
+    expect(normalizeUsername(username)).toBe(username);
+    expect(Option.flatMap(phone, normalizePhoneNumber)).toEqual(phone);
+  });
+
+  it.prop(
+    "checkEmail answers a typed result for arbitrary input",
+    [Schema.String, Schema.Literals(["normalize", "strict"])],
+    ([input, policy]) => {
+      const result = checkEmail(input, policy);
+      expect(Option.exists(Result.getFailure(result), (error) => !P.isString(error))).toBe(false);
+    },
+  );
+
+  it.effect.prop(
+    "parseEmail never defects on arbitrary input",
+    [Schema.String, Schema.Literals(["normalize", "strict"])],
+    ([input, policy]) =>
+      Effect.gen(function* () {
+        const result = yield* Effect.result(parseEmail(input, policy));
+        expect(
+          Option.exists(
+            Result.getFailure(result),
+            (error) => !(error instanceof Errors.InvalidInputError),
+          ),
+        ).toBe(false);
+        return true;
+      }),
   );
 });

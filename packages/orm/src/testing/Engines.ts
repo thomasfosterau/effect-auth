@@ -12,6 +12,7 @@ import type * as SqlClient from "effect/sql/SqlClient";
 import { Client, Database } from "@thomasfosterau/effect-orm";
 import * as PgMigrator from "@thomasfosterau/effect-orm-pg/Migrator";
 import * as SqliteOrm from "@thomasfosterau/effect-orm-sqlite";
+import * as SqliteClient from "@thomasfosterau/effect-orm-sqlite/Client";
 import { type AnyClient, OrmDatabase } from "../Database.ts";
 import * as Pg from "../Pg.ts";
 import * as Portable from "../Portable.ts";
@@ -45,7 +46,7 @@ const sqliteDatabaseLayer = <E1, E2>(
   client: Effect.Effect<AnyClient, E2, SqlClient.SqlClient>,
 ): Layer.Layer<OrmDatabase> =>
   handle(migrate, client).pipe(
-    Layer.provide(SqliteOrm.layer({ filename: ":memory:" })),
+    Layer.provide(SqliteClient.layer({ filename: ":memory:" })),
     Layer.orDie,
   );
 

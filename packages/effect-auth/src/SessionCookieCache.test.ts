@@ -1,11 +1,13 @@
 import { assert, describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
+import * as Arbitrary from "effect/Arbitrary";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as HashSet from "effect/HashSet";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as Cipher from "./Cipher.ts";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
 import {
@@ -82,6 +84,35 @@ const makeUser = (overrides?: Partial<Types.User>): Types.User => ({
 });
 
 const value: Types.SessionWithUser = { session: makeSession(), user: makeUser() };
+
+const jsonValue = Schema.Union([
+  Schema.String,
+  Schema.Boolean,
+  Schema.Null,
+  Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 1_000_000 })),
+]);
+
+const snapshotArbitrary = Arbitrary.map(
+  Arbitrary.all({
+    sessionId: Arbitrary.schema(Schema.String),
+    userId: Arbitrary.schema(Schema.String),
+    name: Arbitrary.schema(Schema.String),
+    image: Arbitrary.schema(Schema.String),
+    sessionAttribute: Arbitrary.schema(jsonValue),
+    userAttribute: Arbitrary.schema(jsonValue),
+  }),
+  ({ sessionId, userId, name, image, sessionAttribute, userAttribute }) => ({
+    session: makeSession({
+      id: sessionId,
+      userId,
+      attributes: { plan: sessionAttribute },
+    }),
+    user: makeUser({ id: userId, name, image, attributes: { plan: userAttribute } }),
+  }),
+);
+
+const mutationIndex = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 1024 }));
+const mutationBit = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 7 }));
 
 describe("resolveSessionCache", () => {
   it("returns undefined when disabled", () => {
@@ -494,5 +525,43 @@ describe("HMAC-SHA384 cache cookies", () => {
         Option.some(value.user.id),
       );
     }),
+  );
+});
+
+describe("untrusted cache cookie properties", () => {
+  it.effect.prop(
+    "decodes what it encodes under the same secret",
+    [snapshotArbitrary],
+    ([snapshot]) =>
+      Effect.gen(function* () {
+        const cookie = yield* encode(snapshot, cache, now, snapshot.session.id);
+        if (Option.isNone(cookie)) return false;
+        const decoded = yield* decode(cookie.value, cache, now, snapshot.session.id);
+        expect(decoded).toEqual(Option.some(snapshot));
+        return true;
+      }),
+  );
+
+  it.effect.prop(
+    "rejects single-byte mutations and a different secret",
+    [snapshotArbitrary, mutationIndex, mutationBit],
+    ([snapshot, index, bit]) =>
+      Effect.gen(function* () {
+        const cookie = yield* encode(snapshot, cache, now, snapshot.session.id);
+        if (Option.isNone(cookie)) return false;
+        const bytes = new TextEncoder().encode(cookie.value);
+        const at = index % bytes.length;
+        const byte = bytes[at];
+        if (byte === undefined) return false;
+        bytes[at] = byte ^ (1 << bit);
+        const tampered = new TextDecoder().decode(bytes);
+        expect(yield* decode(tampered, cache, now, snapshot.session.id)).toEqual(Option.none());
+        const other = {
+          ...cache,
+          secret: Redacted.make("7d2e8b4f1a6c093e5d8a2f7b4c1e9d06"),
+        };
+        expect(yield* decode(cookie.value, other, now, snapshot.session.id)).toEqual(Option.none());
+        return true;
+      }),
   );
 });

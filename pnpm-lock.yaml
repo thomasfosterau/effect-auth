@@ -222,17 +222,17 @@ catalogs:
       specifier: ^0.10.0
       version: 0.10.0
     '@thomasfosterau/effect-jsonapi':
-      specifier: ^0.28.0
-      version: 0.28.0
+      specifier: ^0.32.0
+      version: 0.32.0
     '@thomasfosterau/effect-orm':
-      specifier: ^0.3.0
-      version: 0.3.0
+      specifier: ^0.4.0
+      version: 0.4.0
     '@thomasfosterau/effect-orm-pg':
-      specifier: ^0.3.0
-      version: 0.3.0
+      specifier: ^0.4.0
+      version: 0.4.0
     '@thomasfosterau/effect-orm-sqlite':
-      specifier: ^0.3.0
-      version: 0.3.0
+      specifier: ^0.4.0
+      version: 0.4.0
     '@types/better-sqlite3':
       specifier: ^9.6.0
       version: 9.6.0
@@ -569,7 +569,7 @@ importers:
         version: 5.2.0
       '@thomasfosterau/effect-jsonapi':
         specifier: 'catalog:'
-        version: 0.28.0(@effect/platform-node@4.1.5(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)
+        version: 0.32.0(@effect/platform-node@4.1.5(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)
       '@types/better-sqlite3':
         specifier: 'catalog:'
         version: 9.6.0
@@ -618,13 +618,13 @@ importers:
         version: link:../adapter-testing
       '@thomasfosterau/effect-orm':
         specifier: 'catalog:'
-        version: 0.3.0(effect@4.2.1)(redis@6.3.0)
+        version: 0.4.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)
       '@thomasfosterau/effect-orm-pg':
         specifier: 'catalog:'
-        version: 0.3.0(effect@4.2.1)(redis@6.3.0)
+        version: 0.4.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)
       '@thomasfosterau/effect-orm-sqlite':
         specifier: 'catalog:'
-        version: 0.3.0(effect@4.2.1)(redis@6.3.0)
+        version: 0.4.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(@effect/sql-sqlite-node@4.2.1(effect@4.2.1))(effect@4.2.1)
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11
@@ -2184,48 +2184,52 @@ packages:
       '@thomasfosterau/effect-domain':
         optional: true
 
-  '@thomasfosterau/effect-ext@0.3.1':
-    resolution: {integrity: sha512-r9co+0cnkrrUjPoyyiFXC82AIjYDCqhboXlDitsc1hL231WwSlxIGjqqQIdWMgufCAcphLCJkGHKsd+1P+uvPw==}
+  '@thomasfosterau/effect-ext@0.8.1':
+    resolution: {integrity: sha512-LY/PPugI560GKQasDc1mVh6QunJT2Nqnzj7co8AMIbnrvPKRUG+LaVysPNprkO9enx/TDk5BZLFPewQsaRS/Rw==}
     engines: {node: '>=22'}
     hasBin: true
     peerDependencies:
-      '@effect/platform-browser': ^4.0.0
       '@effect/platform-node': ^4.0.0
-      '@thomasfosterau/effect-parse': ^0.4.1 || ^0.5.0 || ^0.6.0
+      '@thomasfosterau/effect-parse': ^0.4.1 || ^0.5.0 || ^0.6.0 || ^0.7.0
       effect: 4.2.1
     peerDependenciesMeta:
-      '@effect/platform-browser':
-        optional: true
       '@effect/platform-node':
         optional: true
       '@thomasfosterau/effect-parse':
         optional: true
 
-  '@thomasfosterau/effect-jsonapi@0.28.0':
-    resolution: {integrity: sha512-G68lSVWg8K6b9ID5Z061MYVskzKiD1S2+UMpEdiae/VWsbDCyY/okib/VzKYfMJefNt33ISiPhRldu4Zkc6GsQ==}
+  '@thomasfosterau/effect-jsonapi@0.32.0':
+    resolution: {integrity: sha512-D+CiQlQIE/L6JVYY1WjRUp+/xzwsTb8A+ytcbqwtWE5OLZgv8UoF9rKr7mgtFBabKMmjUYkYCGlfCN9cCPkjng==}
     engines: {node: '>=22'}
     peerDependencies:
       effect: 4.2.1
 
-  '@thomasfosterau/effect-orm-pg@0.3.0':
-    resolution: {integrity: sha512-v8m3QvMfI7rP78pd2MIkvdNpXb5S09LhfBMXnmAt3EP/cXZ+O//vdZp4HmuyaN7fbC7WguuZI2zOnetnJZdpeQ==}
+  '@thomasfosterau/effect-orm-pg@0.4.0':
+    resolution: {integrity: sha512-7W2UOeFaZzm6anqFh+ENgDv/Ao0cHeXj33vuJpyS0CukKHpp6apXkLuqdRSjJIPzUifEUXHPH2kyZFSyatP+KA==}
     peerDependencies:
       effect: 4.2.1
 
-  '@thomasfosterau/effect-orm-sqlite@0.3.0':
-    resolution: {integrity: sha512-QKzero/bkaYXEISsqlhIVI5XCMy18rOoaO6uQHpCTTaub47Wr48pmno/4tmcZPJorK4qZ0IuYRnyrqnDYgmiBA==}
+  '@thomasfosterau/effect-orm-sqlite@0.4.0':
+    resolution: {integrity: sha512-BxO5d9TziUWZDXoPUFAqSsU6HrNgO5XE00JFSEF0ltZDt2wMIKqvoaxG6k/uDuK9M1mqYpL4yRnsM2JL1YID7w==}
     peerDependencies:
+      '@effect/sql-sqlite-node': ^4.2.1
       effect: 4.2.1
       sqlite-vec: '>=0.1.6'
     peerDependenciesMeta:
+      '@effect/sql-sqlite-node':
+        optional: true
       sqlite-vec:
         optional: true
 
-  '@thomasfosterau/effect-orm@0.3.0':
-    resolution: {integrity: sha512-PXl99ceqg40DCKPAQSccV/x9gJD1jQ5FPkBVIGvz2RkJ+IciPzyfOwnh89W741hSZimM/IPfWC4Y33Kh+DAvOA==}
+  '@thomasfosterau/effect-orm@0.4.0':
+    resolution: {integrity: sha512-CKkJ0QDMamR3TAuos4uqV0lRdknZA+x0XwQMk+s0OsJx9Q7zl1hkdf40Xz3uVZWUMSmMshlrg/mKbP6pClIPVg==}
     hasBin: true
     peerDependencies:
+      '@effect/platform-node': ^4.2.1
       effect: 4.2.1
+    peerDependenciesMeta:
+      '@effect/platform-node':
+        optional: true
 
   '@ts-morph/common@0.29.0':
     resolution: {integrity: sha512-35oUmphHbJvQ/+UTwFNme/t2p3FoKiGJ5auTjjpNTop2dyREspirjMy82PLSC1pnDJ8ah1GU98hwpVt64YXQsg==}
@@ -4652,6 +4656,7 @@ snapshots:
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
+    optional: true
 
   '@effect/platform-node@4.1.5(effect@4.2.1)(redis@6.3.0)':
     dependencies:
@@ -4672,6 +4677,7 @@ snapshots:
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
+    optional: true
 
   '@effect/sql-d1@4.1.4(effect@4.2.1)':
     dependencies:
@@ -4690,6 +4696,7 @@ snapshots:
   '@effect/sql-sqlite-node@4.2.1(effect@4.2.1)':
     dependencies:
       effect: 4.2.1
+    optional: true
 
   '@effect/tsgo-darwin-arm64@0.73.4':
     optional: true
@@ -5331,48 +5338,41 @@ snapshots:
     dependencies:
       effect: 4.2.1
 
-  '@thomasfosterau/effect-ext@0.3.1(@effect/platform-node@4.1.5(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)':
+  '@thomasfosterau/effect-ext@0.8.1(@effect/platform-node@4.1.5(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)':
     dependencies:
       effect: 4.2.1
     optionalDependencies:
       '@effect/platform-node': 4.1.5(effect@4.2.1)(redis@6.3.0)
 
-  '@thomasfosterau/effect-jsonapi@0.28.0(@effect/platform-node@4.1.5(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)':
+  '@thomasfosterau/effect-jsonapi@0.32.0(@effect/platform-node@4.1.5(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)':
     dependencies:
-      '@thomasfosterau/effect-ext': 0.3.1(@effect/platform-node@4.1.5(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)
+      '@thomasfosterau/effect-ext': 0.8.1(@effect/platform-node@4.1.5(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)
       effect: 4.2.1
     transitivePeerDependencies:
-      - '@effect/platform-browser'
       - '@effect/platform-node'
       - '@thomasfosterau/effect-parse'
 
-  '@thomasfosterau/effect-orm-pg@0.3.0(effect@4.2.1)(redis@6.3.0)':
+  '@thomasfosterau/effect-orm-pg@0.4.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)':
     dependencies:
-      '@thomasfosterau/effect-orm': 0.3.0(effect@4.2.1)(redis@6.3.0)
+      '@thomasfosterau/effect-orm': 0.4.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)
       effect: 4.2.1
     transitivePeerDependencies:
-      - bufferutil
-      - redis
-      - utf-8-validate
+      - '@effect/platform-node'
 
-  '@thomasfosterau/effect-orm-sqlite@0.3.0(effect@4.2.1)(redis@6.3.0)':
+  '@thomasfosterau/effect-orm-sqlite@0.4.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(@effect/sql-sqlite-node@4.2.1(effect@4.2.1))(effect@4.2.1)':
     dependencies:
+      '@thomasfosterau/effect-orm': 0.4.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)
+      effect: 4.2.1
+    optionalDependencies:
       '@effect/sql-sqlite-node': 4.2.1(effect@4.2.1)
-      '@thomasfosterau/effect-orm': 0.3.0(effect@4.2.1)(redis@6.3.0)
-      effect: 4.2.1
     transitivePeerDependencies:
-      - bufferutil
-      - redis
-      - utf-8-validate
+      - '@effect/platform-node'
 
-  '@thomasfosterau/effect-orm@0.3.0(effect@4.2.1)(redis@6.3.0)':
+  '@thomasfosterau/effect-orm@0.4.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)':
     dependencies:
-      '@effect/platform-node': 4.2.1(effect@4.2.1)(redis@6.3.0)
       effect: 4.2.1
-    transitivePeerDependencies:
-      - bufferutil
-      - redis
-      - utf-8-validate
+    optionalDependencies:
+      '@effect/platform-node': 4.2.1(effect@4.2.1)(redis@6.3.0)
 
   '@ts-morph/common@0.29.0':
     dependencies:
@@ -6872,7 +6872,8 @@ snapshots:
 
   undici@8.12.4: {}
 
-  undici@8.14.1: {}
+  undici@8.14.1:
+    optional: true
 
   unenv@2.0.0-rc.24:
     dependencies:
@@ -7043,7 +7044,8 @@ snapshots:
 
   ws@8.23.0: {}
 
-  ws@8.23.2: {}
+  ws@8.23.2:
+    optional: true
 
   xml-crypto@6.4.0:
     dependencies:
