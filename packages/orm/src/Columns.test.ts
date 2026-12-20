@@ -15,9 +15,12 @@ import { Client, Database } from "@thomasfosterau/effect-orm";
 import type * as OrmTable from "@thomasfosterau/effect-orm/Table";
 import { Column, Table } from "@thomasfosterau/effect-orm-pg";
 import * as PgMigrator from "@thomasfosterau/effect-orm-pg/Migrator";
-import { defineSchema, resolveIdentifiers, SchemaMappingError } from "./Columns.ts";
+import { defineSchema, resolveIdentifiers, SchemaMappingError, writeValues } from "./Columns.ts";
 import { OrmDatabase } from "./Database.ts";
 import * as EmailPasswordStore from "./EmailPasswordStore.ts";
+import { routed } from "./internal.ts";
+import * as OAuthStores from "./OAuthStores.ts";
+import { tables as defaultTables } from "./Pg.ts";
 import * as SessionStore from "./SessionStore.ts";
 import * as UserServiceStore from "./UserServiceStore.ts";
 import * as UserStore from "./UserStore.ts";
@@ -81,6 +84,12 @@ const bagless = defineSchema({
   users: { table: users, columns: userColumns, promoted: { role: "role", plan: "plan" } },
 });
 
+const { passwordHash: _passwordHash, ...profileColumns } = userColumns;
+const withoutPassword = defineSchema({
+  sessions: { table: sessions, columns: sessionColumns },
+  users: { table: users, columns: profileColumns },
+});
+
 const database = pgDatabaseLayer(PgMigrator.apply(app), Client.make(app));
 
 const ids = {
@@ -110,6 +119,16 @@ export const mistypedMapping = () =>
   });
 
 describe("stores over an application's own schema", () => {
+  it("omits undefined and unmapped write keys", () => {
+    expect(
+      writeValues(bagless.users, {
+        attributes: { theme: "dark" },
+        name: undefined,
+        image: "Ada",
+      }),
+    ).toEqual({ avatar: "Ada" });
+  });
+
   it("refuses a promoted attribute mapped onto a fixed column", () => {
     expect(() =>
       defineSchema({
@@ -165,7 +184,7 @@ describe("stores over an application's own schema", () => {
           {
             userId: ids.grace,
             meta: { role: "admin" },
-            role: null,
+            role: Option.none(),
             created: at(0),
             updated: at(0),
           },
@@ -195,7 +214,11 @@ describe("stores over an application's own schema", () => {
           const [row] = yield* db
             .select({ role: users.role, meta: users.meta, name: users.displayName })
             .from(users);
-          expect(row).toEqual({ role: "moderator", meta: { theme: "dark" }, name: "Ada" });
+          expect(row).toEqual({
+            role: Option.some("moderator"),
+            meta: Option.some({ theme: "dark" }),
+            name: Option.some("Ada"),
+          });
           expect(user.attributes).toEqual({ role: "moderator", theme: "dark" });
         }),
     );
@@ -237,6 +260,87 @@ describe("stores over an application's own schema", () => {
         expect(Option.map(yield* store.get(ids.ada), (user) => "passwordHash" in user)).toEqual(
           Option.some(false),
         );
+      }),
+    );
+
+    layered.effect("creates a bagless user when every attribute is promoted", () =>
+      Effect.gen(function* () {
+        yield* seed([]);
+        const store = yield* EmailPasswordStore.make(bagless);
+        const { user } = yield* store.createUser({ attributes: { role: "moderator" } });
+        expect(user.attributes).toEqual({ role: "moderator" });
+      }),
+    );
+
+    layered.effect(
+      "omits an unchanged profile key and accepts a remove-only attribute update",
+      () =>
+        Effect.gen(function* () {
+          yield* seed([
+            {
+              userId: ids.ada,
+              displayName: "Ada",
+              avatar: "ada.png",
+              meta: { plan: "stale", theme: "dark" },
+              role: "admin",
+              plan: "free",
+              created: at(0),
+              updated: at(0),
+            },
+          ]);
+          const store = yield* UserServiceStore.make(withBag);
+          const profiled = yield* store.updateProfile(ids.ada, {
+            name: "Ada Lovelace",
+            updatedAt: at(1_000),
+          });
+          expect(Option.map(profiled, (user) => user.name)).toEqual(Option.some("Ada Lovelace"));
+          expect(Option.map(profiled, (user) => user.image)).toEqual(Option.some("ada.png"));
+          const updated = yield* store.updateAttributes(ids.ada, {
+            remove: ["plan"],
+            updatedAt: at(2_000),
+          });
+          expect(Option.map(updated, (user) => user.attributes)).toEqual(
+            Option.some({ role: "admin", theme: "dark" }),
+          );
+        }),
+    );
+
+    layered.effect("guards password mappings and detects a stored password hash", () =>
+      Effect.gen(function* () {
+        const defect = yield* EmailPasswordStore.make(withoutPassword).pipe(
+          Effect.catchDefect((cause) => Effect.succeed(cause)),
+        );
+        expect(defect).toBeInstanceOf(Auth.Errors.AuthError);
+        yield* seed([{ userId: ids.ada, password: "hash", created: at(0), updated: at(0) }]);
+        const withPassword = yield* OAuthStores.makeOAuthAccountStore({
+          oauthAccounts: defaultTables.oauthAccounts,
+          users: withBag,
+        });
+        const hasPassword = yield* Effect.fromNullishOr(withPassword.hasPassword);
+        expect(yield* hasPassword(ids.ada)).toBe(true);
+        const without = yield* OAuthStores.makeOAuthAccountStore({
+          oauthAccounts: defaultTables.oauthAccounts,
+          users: withoutPassword,
+        });
+        const hasNoPassword = yield* Effect.fromNullishOr(without.hasPassword);
+        expect(yield* hasNoPassword(ids.ada)).toBe(false);
+      }),
+    );
+
+    layered.effect("routes plain reads to a replica only when allowed", () =>
+      Effect.gen(function* () {
+        const handle = yield* OrmDatabase;
+        const query = {
+          calls: 0,
+          primary() {
+            this.calls++;
+            return this;
+          },
+        };
+        expect(routed({ ...handle, replicaReads: true })(query)).toBe(query);
+        expect(query.calls).toBe(0);
+        expect(routed({ ...handle, replicaReads: false })(query)).toBe(query);
+        expect(query.calls).toBe(1);
       }),
     );
   });

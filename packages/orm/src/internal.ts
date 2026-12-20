@@ -10,30 +10,54 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
-import * as P from "effect/Predicate";
 import * as R from "effect/Record";
+import * as Result from "effect/Result";
 import * as Auth from "@thomasfosterau/effect-auth";
 import type * as OrmTable from "@thomasfosterau/effect-orm/Table";
 import type { AnyClient, OrmHandle } from "./Database.ts";
 
-/** `A` with every key that may hold `null` made optional and non-nullable. */
+type PresentValue<V> = V extends Option.Option<infer A> ? A : V;
+type HasOption<V> = true extends (V extends Option.Option<unknown> ? true : false) ? true : false;
+
+/** `A` with every `Option` or possibly-undefined key made optional and unwrapped. */
 export type PresentKeys<A> = {
-  [K in keyof A as null extends A[K] ? never : undefined extends A[K] ? never : K]: A[K];
+  [K in keyof A as undefined extends A[K] ? never : HasOption<A[K]> extends true ? never : K]: A[K];
 } & {
-  [K in keyof A as null extends A[K] ? K : undefined extends A[K] ? K : never]?: NonNullable<A[K]>;
+  [
+    K in keyof A as undefined extends A[K] ? K : HasOption<A[K]> extends true ? K : never
+  ]?: PresentValue<Exclude<A[K], undefined>>;
 } extends infer B
   ? { [K in keyof B]: B[K] }
   : never;
 
 /**
- * Drops the keys of `fields` whose value is `null` or `undefined`: a nullable
+ * Unwraps `Option.some` and drops `Option.none` and `undefined`: a nullable
  * column maps to an optional record field, which `exactOptionalPropertyTypes`
  * spells by leaving the key out.
  */
 export function presentKeys<const A extends object>(fields: A): PresentKeys<A>;
 export function presentKeys(fields: R.ReadonlyRecord<string, unknown>): object {
-  return R.filter(fields, P.isNotNullish);
+  return R.filterMap(fields, (value) =>
+    Option.match(valueOption(value), {
+      onNone: () => Result.failVoid,
+      onSome: Result.succeed,
+    }),
+  );
 }
+
+/** A bare or `Option` column value as an `Option`. */
+export const valueOption = <A>(value: A | Option.Option<A> | undefined): Option.Option<A> =>
+  Option.isOption(value) ? value : Option.fromUndefinedOr(value);
+
+/** A bare or `Option` column value, with a fallback for an absent one. */
+export const valueOrElse = <A>(value: A | Option.Option<A> | undefined, onNone: () => A): A =>
+  Option.getOrElse(valueOption(value), onNone);
+
+/** A defined value stays bare for `NOT NULL` columns; a nullish one writes SQL `NULL`. */
+export const writeOptional = <A>(
+  value: A | null | undefined,
+): NonNullable<A> | Option.Option<never> =>
+  value === null || value === undefined ? Option.none() : value;
 
 /** `effect`, with any failure as the `AuthError` the store interfaces expose. */
 const run = <A, E>(

@@ -12,7 +12,7 @@ import { and, eq, isNotNull, or } from "@thomasfosterau/effect-orm";
 import { resolveSchema, type SchemaInput } from "./Columns.ts";
 import type { CoreTables } from "./CoreTables.ts";
 import { OrmDatabase } from "./Database.ts";
-import { landed, presentKeys, queryRunner, routed, rowsAs } from "./internal.ts";
+import { landed, presentKeys, queryRunner, routed, rowsAs, writeOptional } from "./internal.ts";
 
 /** What `OAuthStateStore` takes. */
 export interface OAuthStateTables {
@@ -28,20 +28,20 @@ export interface OAuthAccountTables {
 interface OAuthStateRow {
   readonly state: string;
   readonly provider: string;
-  readonly codeVerifier: string | null;
-  readonly nonce: string | null;
-  readonly returnTo: string | null;
-  readonly linkUserId: string | null;
+  readonly codeVerifier: Option.Option<string>;
+  readonly nonce: Option.Option<string>;
+  readonly returnTo: Option.Option<string>;
+  readonly linkUserId: Option.Option<string>;
   readonly createdAt: Auth.OAuth.OAuthState["createdAt"];
   readonly expiresAt: Auth.OAuth.OAuthState["expiresAt"];
 }
 
 const values = (state: Auth.OAuth.OAuthState) => ({
   provider: state.provider,
-  codeVerifier: state.codeVerifier ?? null,
-  nonce: state.nonce ?? null,
-  returnTo: state.returnTo ?? null,
-  linkUserId: state.linkUserId ?? null,
+  codeVerifier: writeOptional(state.codeVerifier),
+  nonce: writeOptional(state.nonce),
+  returnTo: writeOptional(state.returnTo),
+  linkUserId: writeOptional(state.linkUserId),
   createdAt: state.createdAt,
   expiresAt: state.expiresAt,
 });
@@ -88,7 +88,7 @@ export const makeOAuthStateStore = (
 
 type Row = {
   readonly [K in keyof Auth.OAuth.OAuthAccount]-?: undefined extends Auth.OAuth.OAuthAccount[K]
-    ? NonNullable<Auth.OAuth.OAuthAccount[K]> | null
+    ? Option.Option<NonNullable<Auth.OAuth.OAuthAccount[K]>>
     : Auth.OAuth.OAuthAccount[K];
 };
 
@@ -96,12 +96,12 @@ const accounts = (rows: ReadonlyArray<unknown>): ReadonlyArray<Auth.OAuth.OAuthA
   rowsAs<Row>()(rows).map((row) => presentKeys(row));
 
 const mutable = (account: Auth.OAuth.OAuthAccount) => ({
-  email: account.email ?? null,
-  name: account.name ?? null,
-  picture: account.picture ?? null,
+  email: writeOptional(account.email),
+  name: writeOptional(account.name),
+  picture: writeOptional(account.picture),
   accessToken: account.accessToken,
-  refreshToken: account.refreshToken ?? null,
-  expiresAt: account.expiresAt ?? null,
+  refreshToken: writeOptional(account.refreshToken),
+  expiresAt: writeOptional(account.expiresAt),
   updatedAt: account.updatedAt,
 });
 

@@ -10,21 +10,29 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Auth from "@thomasfosterau/effect-auth";
 import type * as Expr from "@thomasfosterau/effect-orm/Expr";
+import type * as OrmTable from "@thomasfosterau/effect-orm/Table";
 import { and, eq, inArray, isNull, lte, or, sql } from "@thomasfosterau/effect-orm";
 import { type RateLimitTableInput, resolveRateLimitTable, writeValues } from "./Columns.ts";
 import { OrmDatabase } from "./Database.ts";
-import { landed, presentKeys, queryRunner, rowsAs } from "./internal.ts";
+import {
+  landed,
+  presentKeys,
+  queryRunner,
+  rowsAs,
+  valueOption,
+  writeOptional,
+} from "./internal.ts";
 import { tables as defaultTables } from "./Pg.ts";
 
 interface RateLimitRow {
   readonly key: string;
   readonly count: number;
   readonly resetAt: DateTime.Utc;
-  readonly blockedUntil: DateTime.Utc | null;
+  readonly blockedUntil: DateTime.Utc | Option.Option<DateTime.Utc>;
 }
 
 type RateLimitWrite = Partial<{
-  readonly [K in keyof RateLimitRow]: RateLimitRow[K] | Expr.AnyExpr;
+  readonly [K in keyof RateLimitRow]: OrmTable.WriteValue<RateLimitRow[K]> | Expr.AnyExpr;
 }>;
 
 const asRows = rowsAs<RateLimitRow>();
@@ -34,7 +42,7 @@ const toEntry = (row: RateLimitRow): Auth.RateLimit.RateLimitEntry => ({
   count: row.count,
   resetAt: DateTime.toEpochMillis(row.resetAt),
   ...presentKeys({
-    blockedUntil: row.blockedUntil === null ? null : DateTime.toEpochMillis(row.blockedUntil),
+    blockedUntil: Option.map(valueOption(row.blockedUntil), DateTime.toEpochMillis),
   }),
 });
 
@@ -91,7 +99,9 @@ export const make = (
         const values = {
           count: entry.count,
           resetAt: instant(entry.resetAt),
-          blockedUntil: entry.blockedUntil === undefined ? null : instant(entry.blockedUntil),
+          blockedUntil: writeOptional(
+            entry.blockedUntil === undefined ? undefined : instant(entry.blockedUntil),
+          ),
         };
         return upsert("rateLimit.set", key, values, values).pipe(Effect.asVoid);
       },
@@ -103,13 +113,13 @@ export const make = (
           yield* query("rateLimit.increment.reopen", (db) =>
             db
               .update(table)
-              .set(writeValues(schema, { count: 0, resetAt, blockedUntil: null }))
+              .set(writeValues(schema, { count: 0, resetAt, blockedUntil: Option.none() }))
               .where(and(eq(column.key, key), lte(column.resetAt, now))),
           );
           const counted = yield* upsert(
             "rateLimit.increment",
             key,
-            { count: 1, resetAt, blockedUntil: null },
+            { count: 1, resetAt, blockedUntil: Option.none() },
             { count: sql`${column.count} + 1` },
           );
           return Option.match(Arr.head(counted), { onNone: () => 1, onSome: (row) => row.count });

@@ -25,6 +25,7 @@ import {
   routed,
   rowsAs,
   transaction,
+  writeOptional,
 } from "./internal.ts";
 
 /** What `OrganizationStore` takes. */
@@ -45,15 +46,26 @@ export interface OrganizationDomainTables {
 
 /** `A` as its row reads: every optional field a nullable column. */
 type Row<A> = {
-  readonly [K in keyof A]-?: undefined extends A[K] ? Exclude<A[K], undefined> | null : A[K];
+  readonly [K in keyof A]-?: undefined extends A[K]
+    ? Option.Option<Exclude<A[K], undefined>>
+    : A[K];
 };
 
-/** `A` as its row writes: every optional field `null` when absent. */
-const nulls = <A extends object>(value: A, optional: ReadonlyArray<keyof A & string>): Row<A> => {
-  const absent = R.fromEntries(Arr.map(optional, (key) => [key, value[key] ?? null] as const));
-  // SAFETY: `absent` fills every optional key named, `null` when it was absent.
+type WriteRow<A> = {
+  readonly [K in keyof A]-?: OrmTable.WriteValue<Row<A>[K]>;
+};
+
+/** `A` as its row writes: every optional field `Option.none()` when absent. */
+const nulls = <A extends object>(
+  value: A,
+  optional: ReadonlyArray<keyof A & string>,
+): WriteRow<A> => {
+  const absent = R.fromEntries(
+    Arr.map(optional, (key) => [key, writeOptional(value[key])] as const),
+  );
+  // SAFETY: `absent` fills every optional key named, with `Option.none()` when it was absent.
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion, effect/casting-awareness -- the spread loses which keys `absent` holds
-  return { ...value, ...absent } as Row<A>;
+  return { ...value, ...absent } as WriteRow<A>;
 };
 
 /** The row's own columns, keyed as the record's fields. */

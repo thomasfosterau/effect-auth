@@ -16,7 +16,7 @@ import { eq } from "@thomasfosterau/effect-orm";
 import type * as OrmTable from "@thomasfosterau/effect-orm/Table";
 import { resolveSchema, type SchemaInput, type UserSchema, writeValues } from "./Columns.ts";
 import { OrmDatabase } from "./Database.ts";
-import { queryRunner, routed, rowsAs, type Query } from "./internal.ts";
+import { queryRunner, routed, rowsAs, type Query, valueOption, writeOptional } from "./internal.ts";
 import { tables as defaultTables } from "./Pg.ts";
 import { selection, type UserRow, userFromRow } from "./UserStore.ts";
 
@@ -63,7 +63,7 @@ const writePassword = (
   users: UserSchema,
   label: string,
   userId: string,
-  hash: string | null,
+  hash: string | Option.Option<string>,
 ) =>
   query(label, (db) =>
     db
@@ -105,8 +105,8 @@ export const userCreator = (query: Query, users: UserSchema, label: string) => {
           .values({
             ...writeValues(users, {
               id,
-              name: input.name ?? null,
-              image: input.image ?? null,
+              name: writeOptional(input.name),
+              image: writeOptional(input.image),
               attributes: bag,
               createdAt: now,
               updatedAt: now,
@@ -150,15 +150,16 @@ export const make = (
           ).asEffect(),
         ).pipe(
           Effect.map((rows) =>
-            Option.flatMap(Arr.head(rowsAs<{ readonly hash: string | null }>()(rows)), (row) =>
-              Option.fromNullishOr(row.hash),
+            Option.flatMap(
+              Arr.head(rowsAs<{ readonly hash: string | Option.Option<string> }>()(rows)),
+              (row) => valueOption(row.hash),
             ),
           ),
         ),
       setPasswordHash: (userId, hash) =>
         writePassword(query, users, "emailPassword.setPasswordHash", userId, hash),
       clearPasswordHash: (userId) =>
-        writePassword(query, users, "emailPassword.clearPasswordHash", userId, null),
+        writePassword(query, users, "emailPassword.clearPasswordHash", userId, Option.none()),
     } satisfies typeof Auth.Email.EmailPasswordStore.Service;
   });
 

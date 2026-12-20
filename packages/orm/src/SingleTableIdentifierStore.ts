@@ -19,14 +19,22 @@ import {
   writeValues,
 } from "./Columns.ts";
 import { OrmDatabase } from "./Database.ts";
-import { type ColumnSelection, presentKeys, queryRunner, routed, rowsAs } from "./internal.ts";
+import {
+  type ColumnSelection,
+  presentKeys,
+  queryRunner,
+  routed,
+  rowsAs,
+  valueOption,
+  writeOptional,
+} from "./internal.ts";
 
 export interface SingleTableUserColumnNames<T extends OrmTable.AnyTable> {
   readonly id: ColumnKey<T, string>;
-  readonly email: ColumnKey<T, string | null>;
+  readonly email: ColumnKey<T, string | Option.Option<string>>;
   readonly emailVerified: ColumnKey<T, boolean>;
   /** Leave out when the table keeps no verification time. */
-  readonly emailVerifiedAt?: ColumnKey<T, DateTime.Utc | null>;
+  readonly emailVerifiedAt?: ColumnKey<T, DateTime.Utc | Option.Option<DateTime.Utc>>;
   readonly createdAt: ColumnKey<T, DateTime.Utc>;
 }
 
@@ -48,26 +56,26 @@ export const defineUsers = <T extends OrmTable.AnyTable>(
 
 interface UserRow {
   readonly id: string;
-  readonly email: string | null;
+  readonly email: string | Option.Option<string>;
   readonly emailVerified: boolean;
-  readonly emailVerifiedAt?: DateTime.Utc | null;
+  readonly emailVerifiedAt?: DateTime.Utc | Option.Option<DateTime.Utc>;
   readonly createdAt: DateTime.Utc;
 }
 
 const asRows = rowsAs<UserRow>();
 
+const emailOf = (row: UserRow): Option.Option<string> => valueOption(row.email);
+
 const toIdentifier = (row: UserRow): Option.Option<Auth.Identifier.Identifier> =>
-  row.email === null
-    ? Option.none()
-    : Option.some({
-        id: row.id,
-        userId: row.id,
-        type: "email",
-        value: row.email,
-        verified: row.emailVerified,
-        createdAt: row.createdAt,
-        ...presentKeys({ verifiedAt: row.emailVerifiedAt }),
-      });
+  Option.map(emailOf(row), (email) => ({
+    id: row.id,
+    userId: row.id,
+    type: "email",
+    value: email,
+    verified: row.emailVerified,
+    createdAt: row.createdAt,
+    ...presentKeys({ verifiedAt: row.emailVerifiedAt }),
+  }));
 
 const firstIdentifier = (rows: ReadonlyArray<unknown>) =>
   Option.flatMap(Arr.head(asRows(rows)), toIdentifier);
@@ -92,7 +100,7 @@ export const make = (
     };
 
     const verifiedAtWrite = (value: DateTime.Utc | undefined) =>
-      verifiedAtColumn === undefined ? {} : { [verifiedAtColumn.key]: value ?? null };
+      verifiedAtColumn === undefined ? {} : { [verifiedAtColumn.key]: writeOptional(value) };
 
     const readUser = (userId: string, label: string) =>
       query(label, (db) =>
@@ -104,7 +112,7 @@ export const make = (
         db
           .update(table)
           .set({
-            ...writeValues(users, { email: null, emailVerified: false }),
+            ...writeValues(users, { email: Option.none(), emailVerified: false }),
             ...verifiedAtWrite(undefined),
           })
           .where(eq(column.id, userId)),
@@ -160,7 +168,7 @@ export const make = (
               message: "the single-table IdentifierStore has no user row to hold the email",
             });
           }
-          if (current.value.email !== null) {
+          if (Option.isSome(emailOf(current.value))) {
             return yield* new Auth.Identifier.IdentifierRefusedError({
               message:
                 "the single-table IdentifierStore allows one email identifier per user, and this user already has one",

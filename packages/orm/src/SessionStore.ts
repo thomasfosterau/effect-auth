@@ -13,7 +13,15 @@ import * as Auth from "@thomasfosterau/effect-auth";
 import { and, asc, eq, gte, inArray } from "@thomasfosterau/effect-orm";
 import { resolveSchema, type SchemaInput, writeValues } from "./Columns.ts";
 import { type AnyClient, OrmDatabase } from "./Database.ts";
-import { completeById, queryRunner, routed, rowsAs, transaction, type Query } from "./internal.ts";
+import {
+  completeById,
+  queryRunner,
+  routed,
+  rowsAs,
+  transaction,
+  type Query,
+  valueOrElse,
+} from "./internal.ts";
 import { tables as defaultTables } from "./Pg.ts";
 
 interface SessionRow {
@@ -22,7 +30,7 @@ interface SessionRow {
   readonly expiresAt: DateTime.Utc;
   readonly createdAt: DateTime.Utc;
   readonly lastActivityAt: DateTime.Utc;
-  readonly attributes: Auth.Types.JsonObject | null;
+  readonly attributes: Auth.Types.JsonObject | Option.Option<Auth.Types.JsonObject>;
 }
 
 const toSession = (row: SessionRow): Auth.Types.Session => ({
@@ -31,7 +39,7 @@ const toSession = (row: SessionRow): Auth.Types.Session => ({
   expiresAt: row.expiresAt,
   createdAt: row.createdAt,
   lastActivityAt: row.lastActivityAt,
-  attributes: row.attributes ?? {},
+  attributes: valueOrElse(row.attributes, () => ({})),
 });
 
 /** `SessionStore` over the sessions table of `schema` (this package's PostgreSQL tables by default). */

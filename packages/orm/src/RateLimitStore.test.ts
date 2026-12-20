@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
 import * as Auth from "@thomasfosterau/effect-auth";
+import { resolveRateLimitTable } from "./Columns.ts";
 import * as RateLimitStore from "./RateLimitStore.ts";
 import { engines, runtime } from "./testing/Engines.ts";
 
@@ -58,7 +59,7 @@ engines.forEach(({ label, tables, database }) => {
             { key: "b", count: 1, resetAt: now - 60_000 },
             { key: "c", count: 1, resetAt: now + 60_000 },
           ]);
-          yield* RateLimitStore.purgeExpired(tables, { limit: 1 });
+          yield* RateLimitStore.purgeExpired(resolveRateLimitTable(tables), { limit: 1 });
           return yield* present(["a", "b", "c"]);
         }),
       );

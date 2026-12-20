@@ -15,7 +15,7 @@ import { and, eq } from "@thomasfosterau/effect-orm";
 import { resolveSchema, type SchemaInput, writeValues } from "./Columns.ts";
 import { OrmDatabase } from "./Database.ts";
 import { promotedKeys, splitAttributes } from "./EmailPasswordStore.ts";
-import { landed, queryRunner, routed, rowsAs } from "./internal.ts";
+import { landed, queryRunner, routed, rowsAs, writeOptional } from "./internal.ts";
 import { tables as defaultTables } from "./Pg.ts";
 import { selection, type UserRow, userFromRow } from "./UserStore.ts";
 
@@ -35,7 +35,7 @@ export const make = (
     const projection = selection(users);
     const toUser = userFromRow(users);
     const keys = promotedKeys(users);
-    const cleared = R.fromEntries(R.values(keys).map((key) => [key, null] as const));
+    const cleared = R.fromEntries(R.values(keys).map((key) => [key, Option.none()] as const));
     const asRows = rowsAs<UserRow>();
 
     const firstUser = (rows: ReadonlyArray<unknown>) => Option.map(Arr.head(asRows(rows)), toUser);
@@ -60,8 +60,8 @@ export const make = (
             .update(users.table)
             .set({
               ...writeValues(users, {
-                name: user.name ?? null,
-                image: user.image ?? null,
+                name: writeOptional(user.name),
+                image: writeOptional(user.image),
                 attributes: bag,
                 updatedAt: user.updatedAt,
               }),
@@ -120,7 +120,7 @@ export const make = (
             const key = keys[name];
             return key === undefined
               ? Result.failVoid
-              : Result.succeed([key, columns[key] ?? null] as const);
+              : Result.succeed([key, writeOptional(columns[key])] as const);
           }),
         );
         const touchesBag = Arr.some(named, (name) => !R.has(keys, name));

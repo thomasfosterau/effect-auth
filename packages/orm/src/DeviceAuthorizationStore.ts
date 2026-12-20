@@ -16,7 +16,7 @@ import {
   writeValues,
 } from "./Columns.ts";
 import { OrmDatabase } from "./Database.ts";
-import { queryRunner, routed, rowsAs } from "./internal.ts";
+import { presentKeys, queryRunner, routed, rowsAs, writeOptional } from "./internal.ts";
 import { tables as defaultTables } from "./Pg.ts";
 
 type DeviceRecord = Auth.DeviceAuthorization.DeviceAuthorizationRecord;
@@ -27,7 +27,7 @@ interface Row {
   readonly clientId: string;
   readonly scopes: ReadonlyArray<string>;
   readonly status: Auth.DeviceAuthorization.DeviceAuthorizationStatus;
-  readonly userId: string | null;
+  readonly userId: string | Option.Option<string>;
   readonly createdAt: DateTime.Utc;
   readonly expiresAt: DateTime.Utc;
   readonly lastPolledAt: DateTime.Utc;
@@ -38,7 +38,7 @@ const asRows = rowsAs<Row>();
 
 const toRecord = ({ userId, ...row }: Row): DeviceRecord => ({
   ...row,
-  ...(userId !== null && { userId }),
+  ...presentKeys({ userId }),
 });
 
 const first = (rows: ReadonlyArray<unknown>) => Option.map(Arr.head(asRows(rows)), toRecord);
@@ -63,9 +63,12 @@ export const make = (
     return {
       create: (record) =>
         query("deviceAuthorization.create", (db) =>
-          db
-            .insert(table)
-            .values(writeValues(schema, { ...record, userId: record.userId ?? null })),
+          db.insert(table).values(
+            writeValues(schema, {
+              ...record,
+              userId: writeOptional(record.userId),
+            }),
+          ),
         ).pipe(Effect.as(record)),
 
       getByDeviceCode: (deviceCode) =>
