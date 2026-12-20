@@ -228,12 +228,18 @@ export const generateHotp = (
     );
 
     // Dynamic truncation (RFC 4226 Section 5.3)
-    const offset = hash[hash.length - 1] & 0x0f;
-    const binary =
-      ((hash[offset] & 0x7f) << 24) |
-      ((hash[offset + 1] & 0xff) << 16) |
-      ((hash[offset + 2] & 0xff) << 8) |
-      (hash[offset + 3] & 0xff);
+    const binary = yield* Effect.fromOption(
+      Option.gen(function* () {
+        const byteAt = (index: number) => Option.fromNullishOr(hash[index]);
+        const offset = (yield* byteAt(hash.length - 1)) & 0x0f;
+        const first = yield* byteAt(offset);
+        const second = yield* byteAt(offset + 1);
+        const third = yield* byteAt(offset + 2);
+        const fourth = yield* byteAt(offset + 3);
+        return ((first & 0x7f) << 24) | (second << 16) | (third << 8) | fourth;
+      }),
+      () => new Errors.HashingError({ message: "HMAC output is too short for HOTP" }),
+    );
 
     // Generate OTP
     const otp = binary % Math.pow(10, digits);

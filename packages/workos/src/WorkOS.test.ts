@@ -751,6 +751,7 @@ describe("Seal", () => {
       expect(Option.getOrUndefined(yield* one.open(sealed))).toBe("payload");
       expect(Option.isNone(yield* other.open(sealed))).toBe(true);
       const [prefix, kid, body] = sealed.split("~");
+      assert(prefix !== undefined && kid !== undefined && body !== undefined);
       const flipped = `${prefix}~${kid}~${body.slice(0, 20)}${body[20] === "A" ? "B" : "A"}${body.slice(21)}`;
       expect(Option.isNone(yield* one.open(flipped))).toBe(true);
       expect(Option.isNone(yield* one.open("payload"))).toBe(true);

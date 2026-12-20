@@ -178,7 +178,9 @@ describe("signature verification", () => {
       const [scheme, encoded = "", sig] = cookie.split(".");
       // Flip a byte in the payload
       const raw = Buffer.from(encoded, "base64url");
-      raw[10] ^= 0xff;
+      const byte = raw[10];
+      assert(byte !== undefined);
+      raw[10] = byte ^ 0xff;
       const tampered = `${scheme}.${raw.toString("base64url")}.${sig}`;
       expect(Option.isNone(yield* decode(tampered, cache, now, SESSION_ID))).toBe(true);
     }),

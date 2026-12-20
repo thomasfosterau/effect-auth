@@ -234,6 +234,7 @@ describe("WebAuthn Service", () => {
 
         // Verify challenge was stored with userId
         const stored = Array.from(MutableHashMap.values(mockChallengeStore.challenges))[0];
+        assert(stored !== undefined);
         expect(stored.userId).toBe(testUser.id);
       }),
       dependencies,
@@ -251,6 +252,7 @@ describe("WebAuthn Service", () => {
 
         // Verify challenge was stored WITHOUT userId
         const stored = Array.from(MutableHashMap.values(mockChallengeStore.challenges))[0];
+        assert(stored !== undefined);
         expect(stored.userId).toBeUndefined();
       }),
       dependencies,

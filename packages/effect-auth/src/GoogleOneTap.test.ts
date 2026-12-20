@@ -47,6 +47,7 @@ import { memorySessionStore } from "./testing/MemoryStores.ts";
 import type { SessionTouch } from "./SessionStore.ts";
 import { globalFetchHttpClient, runPromiseHttp } from "./testing/HttpClient.ts";
 import * as Clock from "effect/Clock";
+import * as TestClock from "effect/testing/TestClock";
 import { atTestEpoch } from "./testing/TestEpoch.ts";
 
 const CLIENT_ID = "client-123.apps.googleusercontent.com";
@@ -146,9 +147,9 @@ const makeStores = () => {
       return u ? Effect.succeed(u) : Effect.fail(new UserNotFoundError({ message: "nf", userId }));
     },
     createUser: (input) =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
         createdWith.push(input.identifier);
-        const now = DateTime.nowUnsafe();
+        const now = yield* DateTime.now;
         const user: Types.User = {
           id: `u${++userSeq}`,
           ...(input.name !== undefined && { name: input.name }),
@@ -167,16 +168,19 @@ const makeStores = () => {
   const sessionsCleared: Array<string> = [];
   const sessionManager: typeof SessionService.Service = {
     createSession: (userId) =>
-      Effect.succeed({
-        session: {
-          id: `s-${userId}`,
-          userId,
-          expiresAt: DateTime.add(DateTime.nowUnsafe(), { milliseconds: 3600_000 }),
-          createdAt: DateTime.nowUnsafe(),
-          lastActivityAt: DateTime.nowUnsafe(),
-          attributes: {},
-        },
-        token: `token-${userId}`,
+      Effect.gen(function* () {
+        const now = yield* DateTime.now;
+        return {
+          session: {
+            id: `s-${userId}`,
+            userId,
+            expiresAt: DateTime.add(now, { milliseconds: 3600_000 }),
+            createdAt: now,
+            lastActivityAt: now,
+            attributes: {},
+          },
+          token: `token-${userId}`,
+        };
       }),
     validateSession: () => Effect.die("unused"),
     invalidateSession: () => Effect.die("unused"),
@@ -330,66 +334,72 @@ describe("GoogleOneTapService", () => {
     expect(Option.getOrUndefined(emailIdentifier)?.userId).toBe(result.user.id);
   });
 
-  it("rejects wrong audience, wrong issuer, expiry, unverified email, and bad signatures", async () => {
-    const { layer, nonceStore } = makeStores();
-    const service = await runPromiseHttp(Effect.provide(GoogleOneTap.make(config), layer));
+  it.effect(
+    "rejects wrong audience, wrong issuer, expiry, unverified email, and bad signatures",
+    () =>
+      Effect.gen(function* () {
+        yield* atTestEpoch;
+        const { layer, nonceStore } = makeStores();
+        const service = yield* Effect.provide(
+          GoogleOneTap.make(config),
+          Layer.merge(layer, globalFetchHttpClient),
+        );
+        const now = yield* Clock.currentTimeMillis;
+        const nowSec = Math.floor(now / 1000);
+        const expiresAt = DateTime.add(DateTime.makeUnsafe(now), { milliseconds: 60_000 });
+        const nonces = ["n1", "n2", "n3", "n4", "n5"] as const;
+        const claimsAtTestClock = (overrides: Schema.JsonObject = {}) =>
+          validClaims({ exp: nowSec + 300, iat: nowSec, ...overrides });
+        const cases: ReadonlyArray<readonly [string, string]> = [
+          [
+            signCredential(claimsAtTestClock({ aud: "someone-else", nonce: hashNonce(nonces[0]) })),
+            nonces[0],
+          ],
+          [
+            signCredential(
+              claimsAtTestClock({ iss: "https://evil.test", nonce: hashNonce(nonces[1]) }),
+            ),
+            nonces[1],
+          ],
+          [
+            signCredential(claimsAtTestClock({ exp: nowSec - 10, nonce: hashNonce(nonces[2]) })),
+            nonces[2],
+          ],
+          [
+            signCredential(
+              claimsAtTestClock({ email_verified: false, nonce: hashNonce(nonces[3]) }),
+            ),
+            nonces[3],
+          ],
+          [
+            `${signCredential(claimsAtTestClock({ nonce: hashNonce(nonces[4]) })).slice(0, -8)}AAAAAAAA`,
+            nonces[4],
+          ],
+        ];
 
-    const nonces = ["n1", "n2", "n3", "n4", "n5"];
-    await Arr.reduce(nonces, Promise.resolve(), async (previous, n) => {
-      await previous;
-      await Effect.runPromise(
-        nonceStore.create(
-          hashNonce(n),
-          DateTime.add(DateTime.nowUnsafe(), { milliseconds: 60_000 }),
-        ),
-      );
-    });
-
-    const cases: [string, string][] = [
-      [
-        signCredential(validClaims({ aud: "someone-else", nonce: hashNonce(nonces[0]) })),
-        nonces[0],
-      ],
-      [
-        signCredential(validClaims({ iss: "https://evil.test", nonce: hashNonce(nonces[1]) })),
-        nonces[1],
-      ],
-      [
-        signCredential(
-          validClaims({
-            exp: Math.floor(DateTime.toEpochMillis(DateTime.nowUnsafe()) / 1000) - 10,
-            nonce: hashNonce(nonces[2]),
-          }),
-        ),
-        nonces[2],
-      ],
-      [
-        signCredential(validClaims({ email_verified: false, nonce: hashNonce(nonces[3]) })),
-        nonces[3],
-      ],
-      [
-        `${signCredential(validClaims({ nonce: hashNonce(nonces[4]) })).slice(0, -8)}AAAAAAAA`,
-        nonces[4],
-      ],
-    ];
-
-    await Arr.reduce(cases, Promise.resolve(), async (previous, [credential, nonce]) => {
-      await previous;
-      // Re-create nonce if already consumed by a previous failure
-      await Effect.runPromise(
-        nonceStore.create(
-          hashNonce(nonce),
-          DateTime.add(DateTime.nowUnsafe(), { milliseconds: 60_000 }),
-        ),
-      );
-      const err = await withJwks(() =>
-        Effect.runPromise(
-          Effect.flip(service.signIn(credential, nonce)).pipe(Effect.provide(layer)),
-        ),
-      );
-      expect(err).toBeInstanceOf(GoogleOneTapError);
-    });
-  });
+        const original = globalThis.fetch;
+        globalThis.fetch = () => Promise.resolve(Response.json(JWKS));
+        const errors = yield* Effect.forEach(
+          cases,
+          ([credential, nonce]) =>
+            Effect.gen(function* () {
+              yield* nonceStore.create(hashNonce(nonce), expiresAt);
+              return yield* Effect.flip(
+                service.signIn(credential, nonce).pipe(Effect.provide(layer)),
+              );
+            }),
+          { concurrency: 1 },
+        ).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              globalThis.fetch = original;
+            }),
+          ),
+        );
+        expect(errors).toHaveLength(cases.length);
+        Arr.forEach(errors, (err) => expect(err).toBeInstanceOf(GoogleOneTapError));
+      }),
+  );
 
   it("clears a squatter's password, sessions and credentials when Google proves the address", async () => {
     const { layer, users, identifiers, nonceStore, passwordHashes, sessionsCleared } = makeStores();
@@ -535,7 +545,7 @@ describe("GoogleOneTapService", () => {
     expect(err.message).toMatch(/unknown|already.used/i);
   });
 
-  it.effect("rejects an expired nonce", () =>
+  it.effect("accepts a nonce at expiry and rejects it 1 ms later", () =>
     Effect.gen(function* () {
       yield* atTestEpoch;
       const { layer, nonceStore } = makeStores();
@@ -543,23 +553,35 @@ describe("GoogleOneTapService", () => {
         GoogleOneTap.make(config),
         Layer.merge(layer, globalFetchHttpClient),
       );
-      const nonce = "expired-nonce";
+      const nonce = "expiry-boundary-nonce";
       const now = yield* Clock.currentTimeMillis;
-      yield* nonceStore.create(hashNonce(nonce), DateTime.makeUnsafe(now - 1));
-      const credential = signCredential(validClaims({ nonce: hashNonce(nonce) }));
+      const nowSec = Math.floor(now / 1000);
+      const expiresAt = DateTime.makeUnsafe(now);
+      yield* nonceStore.create(hashNonce(nonce), expiresAt);
+      const credential = signCredential(
+        validClaims({ exp: nowSec + 300, iat: nowSec, nonce: hashNonce(nonce) }),
+      );
 
       const original = globalThis.fetch;
       globalThis.fetch = () => Promise.resolve(Response.json(JWKS));
-      const err = yield* Effect.flip(service.signIn(credential, nonce)).pipe(
-        Effect.provide(layer),
+      const { atExpiry, expired } = yield* Effect.gen(function* () {
+        const atExpiry = yield* service.signIn(credential, nonce).pipe(Effect.provide(layer));
+        yield* nonceStore.create(hashNonce(nonce), expiresAt);
+        yield* TestClock.adjust("1 millis");
+        const expired = yield* Effect.flip(
+          service.signIn(credential, nonce).pipe(Effect.provide(layer)),
+        );
+        return { atExpiry, expired };
+      }).pipe(
         Effect.ensuring(
           Effect.sync(() => {
             globalThis.fetch = original;
           }),
         ),
       );
-      assert.instanceOf(err, GoogleOneTapError);
-      expect(err.message).toMatch(/expired/i);
+      expect(atExpiry.user.id).toBe("u1");
+      assert.instanceOf(expired, GoogleOneTapError);
+      expect(expired.message).toMatch(/expired/i);
     }),
   );
 

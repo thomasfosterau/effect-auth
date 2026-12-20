@@ -7,23 +7,12 @@ import { createHmac, hkdfSync } from "node:crypto";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Arr from "effect/Array";
-import * as R from "effect/Record";
 import * as PlatformCrypto from "../PlatformCrypto.ts";
 import { RootSecret, type Purpose } from "../RootSecret.ts";
 import { testRootSecret, testRootSecretLayer } from "./RootSecret.ts";
 
 /** The services {@link testCryptoContext} holds. */
 export type TestCryptoServices = PlatformCrypto.Services | RootSecret;
-
-const purposes: ReadonlyArray<Purpose> = [
-  "otp-pepper",
-  "password-pepper",
-  "pkce-verifier",
-  "totp-secret",
-  "oauth-tokens",
-  "jwt-private-key",
-];
 
 /** The key {@link RootSecret.layer} derives for `purpose` from {@link testRootSecret}. */
 export const testKey = (purpose: Purpose): Uint8Array =>
@@ -35,14 +24,12 @@ export const testKey = (purpose: Purpose): Uint8Array =>
 export const testPepper = (secret: string): string =>
   createHmac("sha256", testKey("otp-pepper")).update(secret).digest("hex");
 
-const keys = R.fromEntries(Arr.map(purposes, (purpose) => [purpose, testKey(purpose)] as const));
-
 /** {@link PlatformCrypto.context} with the test root secret beside it. */
 export const testCryptoContext = (): Context.Context<TestCryptoServices> =>
   Context.add(
     PlatformCrypto.context(),
     RootSecret,
-    RootSecret.of({ key: (purpose) => Effect.succeed(keys[purpose]) }),
+    RootSecret.of({ key: (purpose) => Effect.succeed(testKey(purpose)) }),
   );
 
 /** {@link PlatformCrypto.layer} with the test root secret beside it. */

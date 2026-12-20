@@ -961,17 +961,19 @@ describe("MultiFactorService", () => {
           });
 
           const { backupCodes } = yield* service.enable("user-2fa-8", "correct-password");
+          const [firstCode, secondCode] = backupCodes;
+          assert(firstCode !== undefined && secondCode !== undefined);
 
           const firstChallenge = yield* service.beginChallenge("user-2fa-8");
-          const firstUse = yield* service.verifyBackupCode(firstChallenge.token, backupCodes[0]);
+          const firstUse = yield* service.verifyBackupCode(firstChallenge.token, firstCode);
 
           const secondChallenge = yield* service.beginChallenge("user-2fa-8");
           const reuse = yield* Effect.result(
-            service.verifyBackupCode(secondChallenge.token, backupCodes[0]),
+            service.verifyBackupCode(secondChallenge.token, firstCode),
           );
 
           // A failed attempt does not consume the pending token; another code works
-          const secondUse = yield* service.verifyBackupCode(secondChallenge.token, backupCodes[1]);
+          const secondUse = yield* service.verifyBackupCode(secondChallenge.token, secondCode);
 
           expect(firstUse.userId).toBe("user-2fa-8");
           expect(reuse._tag).toBe("Failure");
@@ -1111,11 +1113,14 @@ describe("MultiFactorService", () => {
 
           const newCodes = yield* service.regenerateBackupCodes("user-2fa-9", "correct-password");
 
+          const [oldCode] = oldCodes;
+          const [newCode] = newCodes;
+          assert(oldCode !== undefined && newCode !== undefined);
           const challenge = yield* service.beginChallenge("user-2fa-9");
           const oldCodeResult = yield* Effect.result(
-            service.verifyBackupCode(challenge.token, oldCodes[0]),
+            service.verifyBackupCode(challenge.token, oldCode),
           );
-          const newCodeResult = yield* service.verifyBackupCode(challenge.token, newCodes[0]);
+          const newCodeResult = yield* service.verifyBackupCode(challenge.token, newCode);
 
           expect(wrongPassword._tag).toBe("Failure");
           assert(Result.isFailure(wrongPassword));
@@ -1300,9 +1305,11 @@ describe("MultiFactorService with TOTP secret encryption", () => {
           });
 
           const { backupCodes } = yield* service.enable("user-enc-4", "correct-password");
+          const [backupCode] = backupCodes;
+          assert(backupCode !== undefined);
 
           const challenge = yield* service.beginChallenge("user-enc-4");
-          return yield* service.verifyBackupCode(challenge.token, backupCodes[0]);
+          return yield* service.verifyBackupCode(challenge.token, backupCode);
         }),
         testContext,
       ).pipe(Effect.provide(Hooks.Default));

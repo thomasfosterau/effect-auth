@@ -228,15 +228,21 @@ const decodeHeader = (
   hash: string,
 ): Effect.Effect<Option.Option<DecodedHeader>, CryptoError.CryptoError> => {
   const segments = hash.split("$");
-  const variant = argon2Variant(segments[1] ?? "");
-  if (Option.isNone(variant)) return Effect.succeedNone;
   if (segments.length !== 6 || segments[0] !== "" || segments[2] !== "v=19") {
     return Effect.succeedNone;
   }
-  const parameters = (segments[3] ?? "").split(",");
+  const parts = Option.all({
+    variant: Arr.get(segments, 1),
+    parameters: Arr.get(segments, 3),
+    salt: Arr.get(segments, 4),
+    digest: Arr.get(segments, 5),
+  });
+  if (Option.isNone(parts)) return Effect.succeedNone;
+  const variant = argon2Variant(parts.value.variant);
+  if (Option.isNone(variant)) return Effect.succeedNone;
+  const parameters = parts.value.parameters.split(",");
   if (parameters.length !== 3) return Effect.succeedNone;
-  const salt = segments[4] ?? "";
-  const digest = segments[5] ?? "";
+  const { salt, digest } = parts.value;
   return Effect.map(
     Effect.firstSuccessOf(
       Arr.map(permutations(parameters), (ordered) =>

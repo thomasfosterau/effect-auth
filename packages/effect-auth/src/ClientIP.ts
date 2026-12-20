@@ -270,8 +270,8 @@ const isStrictIPv6 = (s: string): boolean => {
   if (!/^[0-9a-fA-F:]+$/.test(s)) return false;
   const halves = s.split("::");
   if (halves.length > 2) return false;
-  const head = groupsOf(halves[0] ?? "");
-  const tail = halves.length === 2 ? groupsOf(halves[1] ?? "") : [];
+  const head = groupsOf(Option.getOrThrow(Arr.head(halves)));
+  const tail = halves.length === 2 ? groupsOf(Option.getOrThrow(Arr.get(halves, 1))) : [];
   const groups = [...head, ...tail];
   if (!groups.every((g) => hexGroupRe.test(g))) return false;
   // `::` stands for at least one zero group, so it needs room for one more.

@@ -464,6 +464,13 @@ describe("defineSchema's promoted attributes", () => {
   it("accepts an attribute promoted onto a column of its own", () => {
     expect(R.keys(withPromoted({ role: "role" }).users.promoted)).toEqual(["role"]);
   });
+
+  it("refuses an unknown promoted column at runtime", () => {
+    expect(() =>
+      // @ts-expect-error exercise an untyped JavaScript caller.
+      withPromoted({ role: "missing" }),
+    ).toThrow('unknown column "missing"');
+  });
 });
 
 describe("a mapping with no identifiers table", () => {

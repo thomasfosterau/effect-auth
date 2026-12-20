@@ -40,9 +40,11 @@ const confusables = (): HashMap.HashMap<number, string> => {
     return match === null
       ? Result.failVoid
       : Result.succeed([
-          Number.parseInt(match[1] ?? "", 36),
+          Number.parseInt(Option.getOrThrow(Arr.get(match, 1)), 36),
           String.fromCodePoint(
-            ...Arr.map((match[2] ?? "").split("."), (cp) => Number.parseInt(cp, 36)),
+            ...Arr.map(Option.getOrThrow(Arr.get(match, 2)).split("."), (cp) =>
+              Number.parseInt(cp, 36),
+            ),
           ),
         ] as const);
   });
@@ -59,7 +61,8 @@ const confusables = (): HashMap.HashMap<number, string> => {
 /** The code points of `input`, one string each. */
 const codePoints = (input: string): ReadonlyArray<string> => Arr.fromIterable(input);
 
-const codePointOf = (char: string): number => char.codePointAt(0) ?? 0;
+const codePointOf = (char: string): number =>
+  Option.getOrThrow(Option.fromNullishOr(char.codePointAt(0)));
 
 const ASCII = /^\p{ASCII}*$/u;
 

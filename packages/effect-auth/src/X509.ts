@@ -250,7 +250,7 @@ const oidList = (bytes: Uint8Array, value: Tlv, what: string): Read<ReadonlyArra
     const list = yield* children(bytes, yield* ofTag(value, TAG.sequence, what));
     return yield* Result.all(
       Arr.map(list, (item) =>
-        Result.map(ofTag(item, TAG.oid, what), (oid) => dottedOid(bytes, oid)),
+        Result.flatMap(ofTag(item, TAG.oid, what), (oid) => dottedOid(bytes, oid)),
       ),
     );
   });
@@ -283,7 +283,7 @@ const readPolicies = (bytes: Uint8Array, value: Tlv): Read<ReadonlyArray<string>
             bytes,
             yield* ofTag(information, TAG.sequence, "a policy"),
           );
-          return dottedOid(bytes, yield* nth(fields, 0, TAG.oid, "a policy id"));
+          return yield* dottedOid(bytes, yield* nth(fields, 0, TAG.oid, "a policy id"));
         }),
       ),
     );
@@ -412,19 +412,18 @@ const applyExtension = (
     );
   }
   if (Arr.contains(IGNORED, id)) return Result.succeed(extensions);
-  const dotted = dottedOid(bytes, extension.oid);
-  const withOther: Extensions = {
-    ...extensions,
-    others: [
-      ...extensions.others,
-      { id: dotted, critical: extension.critical, value: encoded(bytes, value) },
-    ],
-  };
-  return Result.succeed(
-    extension.critical
+  return Result.map(dottedOid(bytes, extension.oid), (dotted) => {
+    const withOther: Extensions = {
+      ...extensions,
+      others: [
+        ...extensions.others,
+        { id: dotted, critical: extension.critical, value: encoded(bytes, value) },
+      ],
+    };
+    return extension.critical
       ? { ...withOther, unhandledCritical: [...extensions.unhandledCritical, dotted] }
-      : withOther,
-  );
+      : withOther;
+  });
 };
 
 const readCommonName = (bytes: Uint8Array, name: Tlv): Read<Option.Option<string>> =>
@@ -495,17 +494,13 @@ export const readCertificate = (der: Uint8Array): Read<Certificate> =>
     const validity = yield* children(der, yield* nth(rest, 3, TAG.sequence, "a validity period"));
     const subject = yield* nth(rest, 4, TAG.sequence, "a subject");
     const spki = yield* nth(rest, 5, TAG.sequence, "a public key");
-    const [notBefore, notAfter] = yield* Result.all(
-      [0, 1].map((index) =>
-        Result.flatMap(
-          Result.fromOption(
-            Option.filter(Arr.get(validity, index), isTime),
-            () => "expected a time",
-          ),
-          (time) => readTime(der, time),
-        ),
-      ),
-    );
+    const timeAt = (index: number) =>
+      Result.flatMap(
+        Result.fromOption(Option.filter(Arr.get(validity, index), isTime), () => "expected a time"),
+        (time) => readTime(der, time),
+      );
+    const notBefore = yield* timeAt(0);
+    const notAfter = yield* timeAt(1);
     const extensions = yield* extensionList(
       der,
       Arr.findFirst(Arr.drop(rest, 6), (field) => field.tag === TAG.explicit3),
@@ -519,8 +514,8 @@ export const readCertificate = (der: Uint8Array): Read<Certificate> =>
       issuer: encoded(der, issuer),
       subject: encoded(der, subject),
       commonName: yield* readCommonName(der, subject),
-      notBefore: notBefore ?? 0,
-      notAfter: notAfter ?? 0,
+      notBefore,
+      notAfter,
       spki: encoded(der, spki),
       key: yield* readKey(der, spki),
       extensions: yield* Arr.reduce(extensions, START_EXTENSIONS, (read, extension) =>
@@ -566,10 +561,12 @@ const criticalOids = (
   bytes: Uint8Array,
   extensions: ReadonlyArray<ExtensionRead>,
   handled: ReadonlyArray<string>,
-): ReadonlyArray<string> =>
-  Arr.map(
-    Arr.filter(extensions, (extension) => extension.critical && !handled.includes(extension.id)),
-    (extension) => dottedOid(bytes, extension.oid),
+): Read<ReadonlyArray<string>> =>
+  Result.all(
+    Arr.map(
+      Arr.filter(extensions, (extension) => extension.critical && !handled.includes(extension.id)),
+      (extension) => dottedOid(bytes, extension.oid),
+    ),
   );
 
 /** One `revokedCertificates` entry: its serial, and any critical entry extension. */
@@ -592,7 +589,7 @@ const readEntry = (
     );
     return {
       serial: hexOf(bytes, serial),
-      unhandledCritical: criticalOids(bytes, entryExtensions, [EXT.reasonCode]),
+      unhandledCritical: yield* criticalOids(bytes, entryExtensions, [EXT.reasonCode]),
     };
   });
 
@@ -647,6 +644,7 @@ export const readCrl = (der: Uint8Array): Read<Crl> =>
       EXT.authorityKeyIdentifier,
       EXT.issuingDistributionPoint,
     ];
+    const unhandledCritical = yield* criticalOids(der, extensions, handled);
     return {
       tbs: encoded(der, tbs),
       signatureAlgorithm,
@@ -657,7 +655,7 @@ export const readCrl = (der: Uint8Array): Read<Crl> =>
       revoked: Arr.map(entries, (entry) => entry.serial),
       scope,
       unhandledCritical: [
-        ...criticalOids(der, extensions, handled),
+        ...unhandledCritical,
         ...Arr.flatMap(entries, (entry) => entry.unhandledCritical),
       ],
     };
@@ -769,13 +767,18 @@ export const nameAttributes = (name: Uint8Array): Read<ReadonlyArray<NameAttribu
     const sets = yield* children(name, yield* readWhole(name, TAG.sequence, "a name"));
     const attributes = Arr.flatten(yield* Result.all(Arr.map(sets, (set) => children(name, set))));
     const pairs = yield* Result.all(Arr.map(attributes, (attribute) => children(name, attribute)));
-    return Arr.flatMap(pairs, (pair) => {
-      const type = Option.filter(Arr.get(pair, 0), (oid) => oid.tag === TAG.oid);
-      const value = Option.flatMap(Arr.get(pair, 1), (field) => text(name, field));
-      return Option.isSome(type) && Option.isSome(value)
-        ? [{ type: dottedOid(name, type.value), value: value.value }]
-        : [];
-    });
+    const decoded = yield* Result.all(
+      Arr.map(pairs, (pair) => {
+        const type = Option.filter(Arr.get(pair, 0), (oid) => oid.tag === TAG.oid);
+        const value = Option.flatMap(Arr.get(pair, 1), (field) => text(name, field));
+        return Option.isSome(type) && Option.isSome(value)
+          ? Result.map(dottedOid(name, type.value), (dotted) => [
+              { type: dotted, value: value.value },
+            ])
+          : Result.succeed([]);
+      }),
+    );
+    return Arr.flatten(decoded);
   });
 
 // ---------------------------------------------------------------------------

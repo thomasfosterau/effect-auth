@@ -555,10 +555,15 @@ const derInteger = (
   const end = start + length;
   if (end > der.length) return Option.none();
   let bytes = der.subarray(start, end);
+  const first = bytes[0];
+  const second = bytes[1];
+  if (first === undefined) return Option.none();
   // A leading 0x00 only marks a high-bit-set positive value.
-  if ((bytes[0] ?? 0) & 0x80) return Option.none();
-  if (bytes.length > 1 && bytes[0] === 0 && ((bytes[1] ?? 0) & 0x80) === 0) return Option.none();
-  if (bytes[0] === 0) bytes = bytes.subarray(1);
+  if ((first & 0x80) !== 0) return Option.none();
+  if (bytes.length > 1 && first === 0 && second !== undefined && (second & 0x80) === 0) {
+    return Option.none();
+  }
+  if (first === 0) bytes = bytes.subarray(1);
   if (bytes.length > size) return Option.none();
   const value = new Uint8Array(size);
   value.set(bytes, size - bytes.length);

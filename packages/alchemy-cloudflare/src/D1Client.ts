@@ -92,7 +92,7 @@ const makeConnection = (
       }
       const savepoint = SAVEPOINT.exec(sql);
       if (savepoint !== null) {
-        tx.savepoints.push([savepoint[2] ?? "", tx.pending.length]);
+        tx.savepoints.push([Option.getOrThrow(Arr.get(savepoint, 2)), tx.pending.length]);
         return Effect.succeed([]);
       }
       const release = RELEASE.exec(sql);

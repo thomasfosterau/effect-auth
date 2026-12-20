@@ -303,7 +303,10 @@ describe("JwtService", () => {
         Effect.gen(function* () {
           const service = yield* Jwt.make({
             ...baseConfig,
-            definePayload: (u) => ({ email: u.attributes["email"], plan: "pro" }),
+            definePayload: (u) => ({
+              email: Option.getOrNull(Option.fromNullishOr(u.attributes["email"])),
+              plan: "pro",
+            }),
           });
           const { token } = yield* service.sign(user, { role: "admin" });
           return yield* service.verify(token);

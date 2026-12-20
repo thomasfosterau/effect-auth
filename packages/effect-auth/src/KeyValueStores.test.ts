@@ -1290,13 +1290,14 @@ describe("KeyValueStores", () => {
       Effect.gen(function* () {
         const count = yield* onShared(
           Effect.gen(function* () {
-            const stores = [yield* rateLimitStoreKV, yield* rateLimitStoreKV];
+            const first = yield* rateLimitStoreKV;
+            const second = yield* rateLimitStoreKV;
             yield* Effect.forEach(
               Arr.range(1, 50),
-              (i) => stores[i % 2].increment("login:1.2.3.4", 60),
+              (i) => (i % 2 === 0 ? first : second).increment("login:1.2.3.4", 60),
               { concurrency: "unbounded", discard: true },
             );
-            return yield* stores[0].get("login:1.2.3.4");
+            return yield* first.get("login:1.2.3.4");
           }),
         );
         expect(Option.getOrUndefined(count)?.count).toBe(50);
@@ -1307,14 +1308,19 @@ describe("KeyValueStores", () => {
       Effect.gen(function* () {
         const failures = yield* onShared(
           Effect.gen(function* () {
-            const stores = [yield* emailOtpStoreKV, yield* emailOtpStoreKV];
+            const first = yield* emailOtpStoreKV;
+            const second = yield* emailOtpStoreKV;
             yield* Effect.forEach(
               Arr.range(1, 20),
               (i) =>
-                stores[i % 2].recordFailure("a@example.com", "sign-in", DateTime.makeUnsafe(i)),
+                (i % 2 === 0 ? first : second).recordFailure(
+                  "a@example.com",
+                  "sign-in",
+                  DateTime.makeUnsafe(i),
+                ),
               { concurrency: "unbounded", discard: true },
             );
-            return yield* stores[0].getFailures("a@example.com", "sign-in");
+            return yield* first.getFailures("a@example.com", "sign-in");
           }),
         );
         expect(Option.getOrUndefined(failures)?.count).toBe(20);
@@ -1325,16 +1331,17 @@ describe("KeyValueStores", () => {
       Effect.gen(function* () {
         const left = yield* onShared(
           Effect.gen(function* () {
-            const stores = [yield* passwordResetStoreKV, yield* passwordResetStoreKV];
+            const first = yield* passwordResetStoreKV;
+            const second = yield* passwordResetStoreKV;
             const tokens = Arr.map(Arr.range(1, 5), (i) => `pr-${i}`);
             yield* Effect.forEach(
               tokens,
-              (token, i) => stores[i % 2].create(reset(token, "user-1")),
+              (token, i) => (i % 2 === 0 ? first : second).create(reset(token, "user-1")),
               { concurrency: "unbounded", discard: true },
             );
-            yield* stores[1].deleteByUserId("user-1");
+            yield* second.deleteByUserId("user-1");
             return Arr.getSomes(
-              yield* Effect.forEach(tokens, (token) => stores[0].get(token), {
+              yield* Effect.forEach(tokens, (token) => first.get(token), {
                 concurrency: "unbounded",
               }),
             );
@@ -1348,13 +1355,14 @@ describe("KeyValueStores", () => {
       Effect.gen(function* () {
         const outcomes = yield* onShared(
           Effect.gen(function* () {
-            const stores = [yield* identifierStoreKV, yield* identifierStoreKV];
+            const first = yield* identifierStoreKV;
+            const second = yield* identifierStoreKV;
             const createdAt = yield* DateTime.now;
             return yield* Effect.forEach(
               Arr.range(1, 5),
               (i) =>
                 Effect.result(
-                  stores[i % 2].create({
+                  (i % 2 === 0 ? first : second).create({
                     id: `id-${i}`,
                     userId: `user-${i}`,
                     type: "email",

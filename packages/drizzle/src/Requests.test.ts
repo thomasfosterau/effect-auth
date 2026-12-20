@@ -15,7 +15,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+import { afterAll, beforeAll, assert, describe, expect, it } from "vite-plus/test";
 import type * as Auth from "@thomasfosterau/effect-auth";
 import { databaseLayer } from "./Database.ts";
 import { tables } from "./PgSchema.ts";
@@ -181,7 +181,9 @@ describe("Requests / users", () => {
         null,
       ]);
       // Results are matched back by id, not by row order.
-      expect(Option.getOrUndefined(found[0])?.name).toBe("name-user-1");
+      const [first] = found;
+      assert(first !== undefined);
+      expect(Option.getOrUndefined(first)?.name).toBe("name-user-1");
     });
   });
 });

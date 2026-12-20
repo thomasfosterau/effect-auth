@@ -21,7 +21,9 @@ import { schemaStatements } from "./Schema.ts";
  */
 export const bigintColumns: ReadonlyArray<string> = Arr.dedupe(
   schemaStatements.flatMap((statement) =>
-    Array.from(statement.matchAll(/^\s*(\w+)\s+BIGINT\b/gm), (match) => match[1] ?? ""),
+    Arr.getSomes(
+      Arr.map([...statement.matchAll(/^\s*(\w+)\s+BIGINT\b/gm)], (match) => Arr.get(match, 1)),
+    ),
   ),
 );
 

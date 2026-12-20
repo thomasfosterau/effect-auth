@@ -1,4 +1,4 @@
-import { assert, describe, expect } from "vite-plus/test";
+import { describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -355,11 +355,9 @@ describe("D1-backed effect-auth storage", () => {
         ),
       );
       const won = result.outcomes.filter((outcome) => Option.isSome(outcome));
-      const [winner] = won;
-      assert(won.length === 1 && Option.isSome(winner), "exactly one replace wins");
-      expect(result.listed.map((identifier) => identifier.value)).toEqual([
-        Option.getOrUndefined(winner)?.value,
-      ]);
+      expect(won).toHaveLength(1);
+      const winner = Option.getOrThrow(Option.flatten(Arr.head(won)));
+      expect(result.listed.map((identifier) => identifier.value)).toEqual([winner.value]);
     }),
   );
 

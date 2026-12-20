@@ -177,10 +177,11 @@ export const attributeValueEquals = (a: AttributeValue, b: AttributeValue): bool
   const recordB: { readonly [key: string]: AttributeValue } = b;
   const entriesA = R.toEntries(recordA);
   if (entriesA.length !== R.keys(recordB).length) return false;
-  return Arr.every(
-    entriesA,
-    // SAFETY: `recordB` owns `key`, so the read is defined.
-    ([key, valueA]) => Object.hasOwn(recordB, key) && attributeValueEquals(valueA, recordB[key]),
+  return Arr.every(entriesA, ([key, valueA]) =>
+    Option.match(R.get(recordB, key), {
+      onNone: () => false,
+      onSome: (valueB) => attributeValueEquals(valueA, valueB),
+    }),
   );
 };
 

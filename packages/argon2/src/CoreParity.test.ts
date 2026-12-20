@@ -76,7 +76,7 @@ describe("core and effect-auth-argon2 parity", () => {
   it.effect.each([
     ["an empty", ""],
     ["an over-cap", "x".repeat(Password.MAX_PASSWORD_BYTES + 1)],
-  ])("has the same hash guard for %s password", ([, candidate]) =>
+  ] as const)("has the same hash guard for %s password", ([, candidate]) =>
     Effect.gen(function* () {
       const coreError = yield* Effect.flip(core.hash(candidate));
       const wasmError = yield* Effect.flip(wasm.hash(candidate));
@@ -91,7 +91,7 @@ describe("core and effect-auth-argon2 parity", () => {
     ["a repeated parameter", withParameters("m=19456,m=19456,t=2,p=1")],
     ["a short salt", `$argon2id$v=19$m=19456,t=2,p=1$c2hvcnQ$${digest}`],
     ["a long digest", `$argon2id$v=19$m=19456,t=2,p=1$${salt}$${"A".repeat(128)}`],
-  ])("has the same needsRehash verdict for %s", ([, hash]) =>
+  ] as const)("has the same needsRehash verdict for %s", ([, hash]) =>
     Effect.gen(function* () {
       const coreResult = yield* core.needsRehash?.(hash) ?? Effect.succeed(false);
       const wasmResult = yield* wasm.needsRehash?.(hash) ?? Effect.succeed(false);

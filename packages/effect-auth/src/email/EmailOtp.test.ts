@@ -10,6 +10,7 @@ import {
   memoryRateLimitStore,
 } from "../testing/MemoryStores.ts";
 import { ApiKeyStore } from "../ApiKey.ts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -17,6 +18,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Result from "effect/Result";
+import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
@@ -60,6 +62,7 @@ import type { AuthenticateAttempt } from "../Hooks.ts";
 import { memorySessionStore } from "../testing/MemoryStores.ts";
 import type { SessionTouch } from "../SessionStore.ts";
 import { definedKeys } from "../DefinedKeys.ts";
+import { atTestEpoch } from "../testing/TestEpoch.ts";
 
 /** The no-op hooks, with the detached sends run in place so a test reads them on return. */
 const TestHooks = Layer.merge(Hooks.Default, inlineDeliveryScheduler);
@@ -151,13 +154,14 @@ const findEmailIdentifier = (email: string): Option.Option<Identifier> =>
 
 const emailOtpUserStore = {
   createUser: (input: EmailOtpCreateUserInput) =>
-    Effect.sync(() => {
+    Effect.gen(function* () {
       createdWith.push(input.identifier);
+      const now = yield* DateTime.now;
       const user: User = {
         id: `user-${MutableHashMap.size(users) + 1}`,
         ...(input.name !== undefined && { name: input.name }),
-        createdAt: DateTime.nowUnsafe(),
-        updatedAt: DateTime.nowUnsafe(),
+        createdAt: now,
+        updatedAt: now,
         attributes: {},
       };
       addUser(user);
@@ -907,32 +911,41 @@ describe("EmailOtpService", () => {
     }),
   );
 
-  it.effect("should reject expired OTPs and delete the record", () =>
+  it.effect("accepts an OTP at expiry and rejects it 1 ms later", () =>
     Effect.gen(function* () {
+      yield* atTestEpoch;
       const testContext = yield* Effect.promise(() => makeTestContext());
-
-      MutableHashMap.set(otpRecords, "late@example.com:sign-in", {
-        email: "late@example.com",
+      const expiresAt = DateTime.makeUnsafe(yield* Clock.currentTimeMillis);
+      const createdAt = DateTime.subtract(expiresAt, { milliseconds: 60 * 1000 });
+      const record = (email: string): EmailOtpRecord => ({
+        email,
         otpHash: testPepper("123456"),
         purpose: "sign-in",
         attempts: 0,
-        createdAt: DateTime.subtract(yield* DateTime.now, { milliseconds: 10 * 60 * 1000 }),
-        expiresAt: DateTime.subtract(yield* DateTime.now, { milliseconds: 60 * 1000 }),
+        createdAt,
+        expiresAt,
       });
+      MutableHashMap.set(otpRecords, "edge@example.com:sign-in", record("edge@example.com"));
+      MutableHashMap.set(otpRecords, "late@example.com:sign-in", record("late@example.com"));
 
-      const result = yield* Effect.provide(
+      const { atExpiry, expired } = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* EmailOtp.make({ sendVerificationOtp: recordingSend });
-          return yield* Effect.result(service.signIn("late@example.com", "123456"));
+          const atExpiry = yield* service.signIn("edge@example.com", "123456");
+          yield* TestClock.adjust("1 millis");
+          const expired = yield* Effect.result(service.signIn("late@example.com", "123456"));
+          return { atExpiry, expired };
         }),
         testContext,
       ).pipe(Effect.provide(TestHooks));
 
-      expect(result._tag).toBe("Failure");
-      assert(Result.isFailure(result));
-      expect(result.failure._tag).toBe("EmailOtpError");
+      expect(atExpiry.user.id).toBeDefined();
+      expect(expired._tag).toBe("Failure");
+      assert(Result.isFailure(expired));
+      expect(expired.failure._tag).toBe("EmailOtpError");
+      expect(expired.failure.message).toBe("OTP has expired");
       expect(MutableHashMap.size(otpRecords)).toBe(0);
-      expect(MutableHashMap.size(sessions)).toBe(0);
+      expect(MutableHashMap.size(sessions)).toBe(1);
     }),
   );
 

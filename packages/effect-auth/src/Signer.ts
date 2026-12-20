@@ -143,9 +143,12 @@ const readInteger = (
   der: Uint8Array,
   offset: number,
 ): Option.Option<{ readonly value: Uint8Array; readonly next: number }> => {
-  const length = der[offset + 1] ?? 0x80;
+  const length = der[offset + 1];
   const start = offset + 2;
-  return der[offset] === 0x02 && length <= 0x7f && start + length <= der.length
+  return der[offset] === 0x02 &&
+    length !== undefined &&
+    length <= 0x7f &&
+    start + length <= der.length
     ? Option.some({ value: der.subarray(start, start + length), next: start + length })
     : Option.none();
 };
@@ -163,11 +166,17 @@ const fixedWidth = (value: Uint8Array, size: number): Option.Option<Uint8Array> 
 /** The `r || s` a DER `ECDSA-Sig-Value` holds, at `size` bytes each. */
 const parseEcdsaDer = (der: Uint8Array, size: number): Option.Option<Uint8Array> => {
   // A SEQUENCE, with a long-form length only for ES512.
-  const lengthByte = der[1] ?? 0xff;
+  const lengthByte = der[1];
+  if (lengthByte === undefined) return Option.none();
   const longForm = lengthByte === 0x81;
   const bodyStart = longForm ? 3 : 2;
-  const bodyLength = longForm ? (der[2] ?? 0) : lengthByte;
-  if (der[0] !== 0x30 || lengthByte > 0x81 || bodyStart + bodyLength !== der.length) {
+  const bodyLength = longForm ? der[2] : lengthByte;
+  if (
+    bodyLength === undefined ||
+    der[0] !== 0x30 ||
+    lengthByte > 0x81 ||
+    bodyStart + bodyLength !== der.length
+  ) {
     return Option.none();
   }
   return Option.gen(function* () {
