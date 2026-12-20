@@ -1,6 +1,6 @@
 {
   "name": "@thomasfosterau/effect-auth-orm",
-  "version": "0.18.0",
+  "version": "0.19.0",
   "description": "PostgreSQL and SQLite storage layers for effect-auth on effect-orm.",
   "keywords": [
     "auth",
