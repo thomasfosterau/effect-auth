@@ -4,15 +4,18 @@ import * as crypto from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Result from "effect/Result";
 import * as P from "effect/Predicate";
 import { Kdf, Password as CryptoPassword } from "effect/crypto";
 import * as PlatformCrypto from "../PlatformCrypto.ts";
 import {
   Argon2ConfigError,
   argon2DefaultProfile,
+  argon2DefaultVerifyLimits,
   argon2idHasher,
   argon2idHasherLayer,
   argon2ServerProfile,
+  checkArgon2Config,
   type Argon2Options,
 } from "./Argon2.ts";
 import { PasswordHasher } from "./Password.ts";
@@ -96,6 +99,44 @@ const legacyArgon2id = [
   },
 ];
 
+const storedFixture = legacyArgon2id[0];
+assert(storedFixture !== undefined, "an effect-auth-argon2 fixture exists");
+
+const stubPasswords = (
+  overrides: Partial<typeof CryptoPassword.Password.Service> = {},
+): typeof CryptoPassword.Password.Service =>
+  CryptoPassword.Password.of({
+    hash: () => Effect.succeed(storedFixture.hash),
+    verify: (password, hash) =>
+      Effect.succeed(password === storedFixture.password && hash === storedFixture.hash),
+    needsRehash: (hash) => Effect.succeed(hash !== storedFixture.hash),
+    ...overrides,
+  });
+
+describe("argon2idHasher PHC normalization", () => {
+  it.effect("canonicalizes reordered costs before calling effect/crypto", () =>
+    Effect.gen(function* () {
+      const hasher = argon2idHasher(stubPasswords());
+      const reordered = storedFixture.hash.replace("$m=19456,t=2,p=1$", "$t=2,p=1,m=19456$");
+      expect(yield* run(hasher.verify(storedFixture.password, reordered))).toBe(true);
+      expect(yield* run(hasher.needsRehash?.(reordered) ?? Effect.succeed(false))).toBe(false);
+    }),
+  );
+
+  it.effect("rehashes when effect/crypto cannot read the canonical hash", () =>
+    Effect.gen(function* () {
+      const hasher = argon2idHasher(
+        stubPasswords({
+          needsRehash: () => CryptoPassword.decode("not a PHC string").pipe(Effect.as(true)),
+        }),
+      );
+      expect(yield* run(hasher.needsRehash?.(storedFixture.hash) ?? Effect.succeed(false))).toBe(
+        true,
+      );
+    }),
+  );
+});
+
 describe.skipIf(!hasArgon2)("argon2idHasher derivation", () => {
   it.effect("round-trips and rejects a wrong password", () =>
     Effect.gen(function* () {
@@ -107,6 +148,16 @@ describe.skipIf(!hasArgon2)("argon2idHasher derivation", () => {
       );
       expect(yield* run(hasher.verify("correct horse", hash))).toBe(true);
       expect(yield* run(hasher.verify("correct hors", hash))).toBe(false);
+    }),
+  );
+
+  it.effect("accepts the stored costs in any PHC order", () =>
+    Effect.gen(function* () {
+      const { hasher } = hasherWith(cheap);
+      const { hash } = yield* run(hasher.hash("pw"));
+      const reordered = hash.replace("$m=256,t=1,p=1$", "$t=1,p=1,m=256$");
+      expect(yield* run(hasher.verify("pw", reordered))).toBe(true);
+      expect(yield* run(hasher.needsRehash?.(reordered) ?? Effect.succeed(false))).toBe(false);
     }),
   );
 
@@ -172,6 +223,7 @@ describe("argon2idHasher refusals", () => {
   );
 
   it.each([
+    "not-a-phc-string",
     "$argon2i$v=19$m=4096,t=3,p=1$c2FsdHNhbHRzYWx0c2FsdA$VBRqg4+btGy7IwGibYuU9f0M9kmWU0rIiVedJHJJyHI",
     "$pbkdf2-sha256$i=1000,l=32$MDEyMzQ1Njc4OWFiY2RlZg$gy5SuVm5Z7Vw7keB9se9p87QGcomaseB/S2U1OhTsM0",
     "$argon2id$v=19$m=19456,t=2,p=1$MDEyMzQ1Njc4OWFiY2RlZg$Z3k",
@@ -179,6 +231,7 @@ describe("argon2idHasher refusals", () => {
     "$argon2id$v=19$m=19456,m=1,t=2,p=1$MDEyMzQ1Njc4OWFiY2RlZg$gy5SuVm5Z7Vw7keB9se9p87QGcomaseB/S2U1OhTsM0",
     "$argon2id$v=19$m=19456,t=2,p=1,x=1$MDEyMzQ1Njc4OWFiY2RlZg$gy5SuVm5Z7Vw7keB9se9p87QGcomaseB/S2U1OhTsM0",
     "$argon2id$v=19$m=1e4,t=2,p=1$MDEyMzQ1Njc4OWFiY2RlZg$gy5SuVm5Z7Vw7keB9se9p87QGcomaseB/S2U1OhTsM0",
+    "$argon2id$v=19$m=0,t=2,p=1$MDEyMzQ1Njc4OWFiY2RlZg$gy5SuVm5Z7Vw7keB9se9p87QGcomaseB/S2U1OhTsM0",
     "$argon2id$v=19$m=19456,t=2,p=1$c2hvcnQ$gy5SuVm5Z7Vw7keB9se9p87QGcomaseB/S2U1OhTsM0",
     "$argon2id$v=19$m=19456,t=2,p=1$MDEyMzQ1Njc4OWFiY2RlZg==$gy5SuVm5Z7Vw7keB9se9p87QGcomaseB/S2U1OhTsM0",
     "$argon2id$v=19$m=19456,t=2,p=1$MDEyMzQ1Njc4OWFiY2RlZg",
@@ -206,6 +259,20 @@ describe("argon2idHasher refusals", () => {
       expect(calls()).toBe(0);
     }),
   );
+
+  it("returns configuration failures as Results", () => {
+    expect(
+      Result.isSuccess(checkArgon2Config(argon2DefaultProfile, argon2DefaultVerifyLimits)),
+    ).toBe(true);
+    const checked = checkArgon2Config(
+      { ...argon2DefaultProfile, memoryCost: 262144 },
+      argon2DefaultVerifyLimits,
+    );
+    assert(Result.isFailure(checked));
+    expect(checked.failure.message).toBe(
+      "Argon2 memoryCost=262144 is over maxMemoryKiB=131072: its hashes would not verify",
+    );
+  });
 
   it("throws on a configuration whose hashes would not verify", () => {
     const { kdf } = nodeKdf();

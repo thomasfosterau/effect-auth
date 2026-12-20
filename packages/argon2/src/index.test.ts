@@ -1,6 +1,7 @@
 import { describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Arr from "effect/Array";
 import { SecureRandom } from "effect/crypto";
 import { ARGON2ID } from "./Common.ts";
@@ -188,6 +189,25 @@ describe("layer", () => {
         ),
       );
       expect(result).toEqual({ algorithm: ARGON2ID, verified: true });
+    }),
+  );
+
+  it.effect("uses an ambient SecureRandom with concurrency disabled", () =>
+    Effect.gen(function* () {
+      const random = SecureRandom.make((size) => new Uint8Array(size).fill(7));
+      const { hash } = yield* run(
+        Effect.gen(function* () {
+          const hasher = yield* Password.PasswordHasher;
+          return yield* hasher.hash("through-the-layer");
+        }).pipe(
+          Effect.provide(
+            Argon2.Argon2.argon2HasherLayer({ ...cheap, concurrency: false }).pipe(
+              Layer.provide(Layer.succeed(SecureRandom.SecureRandom, random)),
+            ),
+          ),
+        ),
+      );
+      expect(hash.split("$")[4]).toBe("BwcHBwcHBwcHBwcHBwcHBw");
     }),
   );
 

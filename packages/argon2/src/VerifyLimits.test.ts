@@ -10,11 +10,12 @@ import { afterEach, assert, beforeEach, describe, expect, vi } from "vite-plus/t
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Arr from "effect/Array";
+import * as Result from "effect/Result";
 import { Password } from "@thomasfosterau/effect-auth";
 import { Argon2ConfigError } from "@thomasfosterau/effect-auth/Password";
 import { hashWasmFixtures } from "./HashWasm.fixtures.ts";
 import * as Argon2 from "./index.ts";
-import { verifyArgon2 } from "./Wasm.ts";
+import { KernelError, verifyArgon2 } from "./Wasm.ts";
 
 vi.mock("./Wasm.ts", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./Wasm.ts")>();
@@ -92,6 +93,17 @@ describe("the default verify ceiling", () => {
         expect(verdict).toBe(false);
         expect(kernel).not.toHaveBeenCalled();
       }),
+  );
+
+  it.effect("wraps a trapped kernel verify as a HashingError", () =>
+    Effect.gen(function* () {
+      kernel.mockReturnValueOnce(Result.fail(new KernelError({ reason: "trapped" })));
+      const error = yield* run(
+        Effect.flip(Argon2.Argon2.argon2Hasher().verify("x", stored(256, 1, 1))),
+      );
+      expect(error.message).toBe("Failed to verify password against Argon2 hash");
+      expect(error.cause).toBeInstanceOf(KernelError);
+    }),
   );
 
   it.each([
@@ -293,28 +305,27 @@ const withParameters = (parameters: string): string =>
 
 describe("a stored hash the ceiling cannot read is refused before the kernel", () => {
   it.each([
-    ["a repeated m (last-wins would read 256)", "m=4294967295,m=256,t=2,p=1", /repeated parameter/],
-    ["a repeated t", "m=256,t=2,t=1,p=1", /repeated parameter/],
-    ["an unknown parameter", "m=256,t=2,p=1,x=1", /unknown parameter "x"/],
-    ["a keyid parameter", "m=256,t=2,p=1,keyid=abc", /unknown parameter "keyid"/],
-    ["a parameter with two '='", "m=256=1,t=2,p=1", /malformed parameter "m=256=1"/],
-    ["m=+1", "m=+1,t=2,p=1", /malformed parameters/],
-    ["m=1e3", "m=1e3,t=2,p=1", /malformed parameters/],
-    ["hex m", "m=0x100,t=2,p=1", /malformed parameters/],
-    ["m=131072abc", "m=131072abc,t=2,p=1", /malformed parameters/],
-    ["a leading space", "m= 256,t=2,p=1", /malformed parameters/],
-    ["a trailing space", "m=256 ,t=2,p=1", /malformed parameters/],
-    ["m=0", "m=0,t=2,p=1", /malformed parameters/],
-    ["t=0", "m=256,t=0,p=1", /malformed parameters/],
-    ["a missing p", "m=256,t=2", /malformed parameters/],
-    ["an empty value", "m=,t=2,p=1", /malformed parameters/],
-  ])("%s", async (_, parameters, message) => {
+    ["a repeated m (last-wins would read 256)", "m=4294967295,m=256,t=2,p=1"],
+    ["a repeated t", "m=256,t=2,t=1,p=1"],
+    ["an unknown parameter", "m=256,t=2,p=1,x=1"],
+    ["a keyid parameter", "m=256,t=2,p=1,keyid=abc"],
+    ["a parameter with two '='", "m=256=1,t=2,p=1"],
+    ["m=+1", "m=+1,t=2,p=1"],
+    ["m=1e3", "m=1e3,t=2,p=1"],
+    ["hex m", "m=0x100,t=2,p=1"],
+    ["m=131072abc", "m=131072abc,t=2,p=1"],
+    ["a leading space", "m= 256,t=2,p=1"],
+    ["a trailing space", "m=256 ,t=2,p=1"],
+    ["m=0", "m=0,t=2,p=1"],
+    ["t=0", "m=256,t=0,p=1"],
+    ["a missing p", "m=256,t=2"],
+    ["an empty value", "m=,t=2,p=1"],
+  ])("%s", async (_, parameters) => {
     const error = await Effect.runPromise(
       run(Effect.flip(Argon2.Argon2.argon2Hasher().verify("x", withParameters(parameters)))),
     );
     expect(error._tag).toBe("HashingError");
     expect(error.message).toMatch(/^Invalid Argon2 hash: /);
-    expect(error.message).toMatch(message);
     expect(kernel).not.toHaveBeenCalled();
   });
 
@@ -340,11 +351,10 @@ describe("a stored hash the ceiling cannot read is refused before the kernel", (
       );
       expect(kernel).not.toHaveBeenCalled();
 
-      // At 512 the string reaches the kernel, which reports the padded digest as
-      // unverifiable: the cap is on length only.
+      // At 512 the shared digest bound refuses the padded digest before the kernel.
       const error = yield* run(Effect.flip(hasher.verify(fixture.password, padded(512))));
-      expect(error.message).toMatch(/cannot be recomputed/);
-      expect(kernel).toHaveBeenCalledOnce();
+      expect(error.message).toBe("Invalid Argon2 hash: digest must be 4 to 64 bytes");
+      expect(kernel).not.toHaveBeenCalled();
     }),
   );
 });

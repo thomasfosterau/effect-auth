@@ -8,13 +8,21 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Arr from "effect/Array";
+import * as Result from "effect/Result";
 import { CryptoError, Kdf, Password as CryptoPassword, SecureRandom } from "effect/crypto";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
-import * as Str from "effect/String";
 import * as Errors from "../Errors.ts";
 import * as PlatformCrypto from "../PlatformCrypto.ts";
-import { normalizingHasher, PasswordHasher, withConcurrency } from "./Password.ts";
+import {
+  exceedsPasswordCap,
+  normalizingHasher,
+  PasswordHasher,
+  refuseEmptyHash,
+  refuseEmptyPassword,
+  refuseUnhashablePassword,
+  withConcurrency,
+} from "./Password.ts";
 
 /** The PHC identifier of the hashes {@link argon2idHasher} writes and verifies. */
 export const ARGON2ID = "argon2id";
@@ -78,16 +86,18 @@ export const argon2DefaultVerifyLimits: Argon2VerifyLimits = {
   maxParallelism: 8,
 };
 
-const MAX_PASSWORD_BYTES = 1024;
 // `Password.decode` bounds none of these: a multi-megabyte stored value is
 // refused before it is parsed, a salt or digest out of range before the KDF.
-const MAX_STORED_HASH_LENGTH = 512;
-const MIN_SALT_BYTES = 8;
-const MAX_SALT_BYTES = 64;
-const MIN_HASH_BYTES = 4;
-const MAX_HASH_BYTES = 64;
-
-const encoder = new TextEncoder();
+/** The longest stored PHC string read before decoding. */
+export const MAX_STORED_HASH_LENGTH = 512;
+/** The shortest accepted salt, in bytes. */
+export const MIN_SALT_BYTES = 8;
+/** The longest accepted salt, in bytes. */
+export const MAX_SALT_BYTES = 64;
+/** The shortest accepted digest, in bytes. */
+export const MIN_HASH_BYTES = 4;
+/** The longest accepted digest, in bytes. */
+export const MAX_HASH_BYTES = 64;
 
 const fail = (message: string, cause?: unknown): Effect.Effect<never, Errors.HashingError> =>
   Effect.fail(new Errors.HashingError(cause === undefined ? { message } : { message, cause }));
@@ -133,11 +143,14 @@ export class Argon2ConfigError extends Schema.TaggedError<
 }) {}
 
 /**
- * Refuse a configuration whose costs or limits are not positive integers, or
- * whose costs exceed the ceiling: such a hasher would write hashes its own
- * `verify` refuses.
+ * Check that costs and limits are positive integers and costs fit within the
+ * ceiling. Returns an error when the hasher would write hashes its own `verify`
+ * refuses.
  */
-const requireUsableConfig = (costs: Argon2Profile, limits: Argon2VerifyLimits): void => {
+export const checkArgon2Config = (
+  costs: Argon2Profile,
+  limits: Argon2VerifyLimits,
+): Result.Result<void, Argon2ConfigError> => {
   const invalid = Arr.findFirst(
     [
       ["memoryCost", costs.memoryCost],
@@ -151,59 +164,152 @@ const requireUsableConfig = (costs: Argon2Profile, limits: Argon2VerifyLimits): 
   );
   if (Option.isSome(invalid)) {
     const [name, value] = invalid.value;
-    throw new Argon2ConfigError({
-      message: `Argon2 ${name} must be a positive integer, got ${value}`,
-    });
+    return Result.fail(
+      new Argon2ConfigError({
+        message: `Argon2 ${name} must be a positive integer, got ${value}`,
+      }),
+    );
   }
-  const over = overCeiling(costs, limits);
+  const checks = [
+    ["memoryCost", costs.memoryCost, "maxMemoryKiB", limits.maxMemoryKiB],
+    ["timeCost", costs.timeCost, "maxIterations", limits.maxIterations],
+    ["parallelism", costs.parallelism, "maxParallelism", limits.maxParallelism],
+  ] as const;
+  const over = Arr.findFirst(checks, ([, value, , max]) => value > max);
   if (Option.isSome(over)) {
-    throw new Argon2ConfigError({ message: `Argon2 ${over.value}: its hashes would not verify` });
+    const [cost, value, limit, max] = over.value;
+    return Result.fail(
+      new Argon2ConfigError({
+        message: `Argon2 ${cost}=${value} is over ${limit}=${max}: its hashes would not verify`,
+      }),
+    );
   }
+  return Result.succeed(undefined);
 };
 
+/** Throw the configuration error returned by {@link checkArgon2Config}, if any. @internal */
+export const requireUsableConfig = (costs: Argon2Profile, limits: Argon2VerifyLimits): void => {
+  const checked = checkArgon2Config(costs, limits);
+  if (Result.isFailure(checked)) throw checked.failure;
+};
+
+/** The Argon2 variants a stored PHC string can name. */
+export type Argon2Variant = "argon2d" | "argon2i" | "argon2id";
+
+/** A decoded Argon2 PHC header, with its original variant and normalized costs. */
+export interface Argon2Header {
+  readonly variant: Argon2Variant;
+  readonly costs: Argon2Profile;
+  /** The `effect/crypto` decode, normalized to canonical argon2id. */
+  readonly decoded: CryptoPassword.PasswordHash;
+}
+
+const argon2Variant = (name: string): Argon2Variant | undefined =>
+  name === "argon2d" || name === "argon2i" || name === ARGON2ID ? name : undefined;
+
+// `effect/crypto` fixes the cost order. Trying the six permutations keeps that
+// decoder as the only cost and Base64 parser while accepting any PHC order.
+const permutations = (values: ReadonlyArray<string>): ReadonlyArray<ReadonlyArray<string>> =>
+  values.length < 2
+    ? [values]
+    : Arr.flatMap(values, (value, index) =>
+        Arr.map(permutations([...values.slice(0, index), ...values.slice(index + 1)]), (rest) => [
+          value,
+          ...rest,
+        ]),
+      );
+
+interface DecodedHeader {
+  readonly variant: Argon2Variant;
+  readonly decoded: CryptoPassword.PasswordHash;
+}
+
+const decodeHeader = (
+  hash: string,
+): Effect.Effect<Option.Option<DecodedHeader>, CryptoError.CryptoError> => {
+  const segments = hash.split("$");
+  const variant = argon2Variant(segments[1] ?? "");
+  if (
+    segments.length !== 6 ||
+    segments[0] !== "" ||
+    variant === undefined ||
+    segments[2] !== "v=19"
+  ) {
+    return Effect.succeedNone;
+  }
+  const parameters = (segments[3] ?? "").split(",");
+  if (parameters.length !== 3) return Effect.succeedNone;
+  const salt = segments[4] ?? "";
+  const digest = segments[5] ?? "";
+  return Effect.map(
+    Effect.firstSuccessOf(
+      Arr.map(permutations(parameters), (ordered) =>
+        CryptoPassword.decode(`$argon2id$v=19$${ordered.join(",")}$${salt}$${digest}`),
+      ),
+    ),
+    (decoded) => Option.some({ variant, decoded }),
+  );
+};
+
+const invalidHeader = "Invalid Argon2 hash: expected $argon2id$v=19$m=...,t=...,p=...$salt$hash";
+
 /**
- * Decode a stored hash and check it is one `verify` runs: argon2id, within
- * the ceiling, with a salt and digest in range. Fails with the reason.
+ * Decode an Argon2 PHC string and check its costs, salt and digest before a
+ * KDF runs. Legacy variants are returned for the caller to accept or refuse.
  */
-const readStored = (
+export const readArgon2Header = (
   hash: string,
   limits: Argon2VerifyLimits,
-): Effect.Effect<CryptoPassword.PasswordHash, Errors.HashingError> =>
+): Effect.Effect<Argon2Header, Errors.HashingError> =>
   Effect.gen(function* () {
     if (hash.length > MAX_STORED_HASH_LENGTH) {
       return yield* fail(`Invalid Argon2 hash: longer than ${MAX_STORED_HASH_LENGTH} characters`);
     }
-    const stored = yield* CryptoPassword.decode(hash).pipe(
-      Effect.catchTag("CryptoError", (error) =>
-        fail("Invalid Argon2 hash: expected $argon2id$v=19$m=...,t=...,p=...$salt$hash", error),
-      ),
+    const read = yield* decodeHeader(hash).pipe(
+      Effect.catchTag("CryptoError", (error) => fail(invalidHeader, error)),
     );
-    const { algorithm } = stored;
+    if (Option.isNone(read)) return yield* fail(invalidHeader);
+    const { variant, decoded } = read.value;
+    const { algorithm } = decoded;
     if (!P.isTagged(algorithm, "Argon2id")) {
       return yield* fail(`Invalid Argon2 hash: unsupported algorithm "${algorithm.name}"`);
     }
-    const over = overCeiling(
-      {
-        memoryCost: algorithm.memory,
-        timeCost: algorithm.passes,
-        parallelism: algorithm.parallelism,
-      },
-      limits,
-    );
+    const costs = {
+      memoryCost: algorithm.memory,
+      timeCost: algorithm.passes,
+      parallelism: algorithm.parallelism,
+    };
+    if (!Arr.every([costs.memoryCost, costs.timeCost, costs.parallelism], isPositiveInteger)) {
+      return yield* fail("Invalid Argon2 hash: costs must be positive integers");
+    }
+    const over = overCeiling(costs, limits);
     if (Option.isSome(over)) {
       return yield* fail(`Argon2 hash exceeds the verify ceiling: ${over.value}`);
     }
-    if (stored.salt.length < MIN_SALT_BYTES || stored.salt.length > MAX_SALT_BYTES) {
+    if (decoded.salt.length < MIN_SALT_BYTES || decoded.salt.length > MAX_SALT_BYTES) {
       return yield* fail(
         `Invalid Argon2 hash: salt must be ${MIN_SALT_BYTES} to ${MAX_SALT_BYTES} bytes`,
       );
     }
-    if (stored.hash.length < MIN_HASH_BYTES || stored.hash.length > MAX_HASH_BYTES) {
+    if (decoded.hash.length < MIN_HASH_BYTES || decoded.hash.length > MAX_HASH_BYTES) {
       return yield* fail(
         `Invalid Argon2 hash: digest must be ${MIN_HASH_BYTES} to ${MAX_HASH_BYTES} bytes`,
       );
     }
-    return stored;
+    return { variant, costs, decoded };
+  });
+
+/** Read an argon2id hash and return its canonical PHC string for `effect/crypto`. */
+const readStored = (
+  hash: string,
+  limits: Argon2VerifyLimits,
+): Effect.Effect<string, Errors.HashingError> =>
+  Effect.gen(function* () {
+    const header = yield* readArgon2Header(hash, limits);
+    if (header.variant !== ARGON2ID) {
+      return yield* fail(`Invalid Argon2 hash: unsupported algorithm "${header.variant}"`);
+    }
+    return CryptoPassword.encode(header.decoded);
   });
 
 const kdfFailure = (action: string) => (error: CryptoError.CryptoError) =>
@@ -248,17 +354,12 @@ export const argon2idHasher = (
       Effect.gen(function* () {
         const read = yield* Effect.exit(readStored(hash, limits));
         if (Exit.isFailure(read)) return true;
-        return yield* Effect.orElseSucceed(passwords.needsRehash(hash), () => true);
+        return yield* Effect.orElseSucceed(passwords.needsRehash(read.value), () => true);
       }),
 
     hash: Effect.fn("effect-auth.password.hash", { attributes: { algorithm: ARGON2ID } })(
       function* (password: string) {
-        if (!Str.isNonEmpty(password)) {
-          return yield* fail("Password must be a non-empty string");
-        }
-        if (encoder.encode(password).length > MAX_PASSWORD_BYTES) {
-          return yield* fail("Password exceeds maximum length");
-        }
+        yield* refuseUnhashablePassword(password);
         const hash = yield* passwords
           .hash(password)
           .pipe(Effect.catchTag("CryptoError", kdfFailure("hash")));
@@ -268,15 +369,13 @@ export const argon2idHasher = (
 
     verify: Effect.fn("effect-auth.password.verify", { attributes: { algorithm: ARGON2ID } })(
       function* (password: string, hash: string) {
-        if (!Str.isNonEmpty(password)) {
-          return yield* fail("Password must be a non-empty string");
-        }
-        if (!Str.isNonEmpty(hash)) return yield* fail("Hash must be a non-empty string");
+        yield* refuseEmptyPassword(password);
+        yield* refuseEmptyHash(hash);
         // Anti-DoS: an absurdly long password never reaches the KDF.
-        if (encoder.encode(password).length > MAX_PASSWORD_BYTES) return false;
-        yield* readStored(hash, limits);
+        if (exceedsPasswordCap(password)) return false;
+        const stored = yield* readStored(hash, limits);
         return yield* passwords
-          .verify(password, hash)
+          .verify(password, stored)
           .pipe(Effect.catchTag("CryptoError", kdfFailure("verify")));
       },
     ),

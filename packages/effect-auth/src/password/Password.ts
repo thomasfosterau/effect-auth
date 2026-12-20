@@ -363,7 +363,9 @@ const utf8Length = (text: string): number => encoder.encode(text).length;
 /** @internal */
 export const parseStoredParam = (text: string): number =>
   /^[0-9]+$/.test(text) ? Number(text) : NaN;
-const MAX_PASSWORD_BYTES = 1024;
+
+/** The largest UTF-8 password every hasher accepts before running its KDF. */
+export const MAX_PASSWORD_BYTES = 1024;
 
 /** The `$`-separated fields of a stored hash, when there are exactly four. */
 const hashFields4 = (hash: string): Option.Option<readonly [string, string, string, string]> => {
@@ -405,6 +407,18 @@ export const hashFields6 = (
 export const exceedsPasswordCap = (password: string): boolean =>
   utf8Length(password) > MAX_PASSWORD_BYTES;
 
+/** Refuse an empty or non-string password. @internal */
+export const refuseEmptyPassword = (password: string): Effect.Effect<void, Errors.HashingError> =>
+  !password || !P.isString(password)
+    ? Effect.fail(new Errors.HashingError({ message: "Password must be a non-empty string" }))
+    : Effect.void;
+
+/** Refuse an empty or non-string stored hash. @internal */
+export const refuseEmptyHash = (hash: string): Effect.Effect<void, Errors.HashingError> =>
+  !hash || !P.isString(hash)
+    ? Effect.fail(new Errors.HashingError({ message: "Hash must be a non-empty string" }))
+    : Effect.void;
+
 /**
  * Refuse a password `hash` will not hash: empty, not a string, or over the byte cap.
  *
@@ -412,23 +426,13 @@ export const exceedsPasswordCap = (password: string): boolean =>
  */
 export const refuseUnhashablePassword = (
   password: string,
-): Effect.Effect<void, Errors.HashingError> => {
-  if (!password || !P.isString(password)) {
-    return Effect.fail(
-      new Errors.HashingError({
-        message: "Password must be a non-empty string",
-      }),
-    );
-  }
-  if (utf8Length(password) > MAX_PASSWORD_BYTES) {
-    return Effect.fail(
-      new Errors.HashingError({
-        message: "Password exceeds maximum length",
-      }),
-    );
-  }
-  return Effect.void;
-};
+): Effect.Effect<void, Errors.HashingError> =>
+  Effect.gen(function* () {
+    yield* refuseEmptyPassword(password);
+    if (exceedsPasswordCap(password)) {
+      return yield* new Errors.HashingError({ message: "Password exceeds maximum length" });
+    }
+  });
 
 /**
  * The checks every `verify` runs before its KDF: both inputs are non-empty
@@ -443,22 +447,11 @@ const verifiableFields = <Fields extends ReadonlyArray<string>>(
   splitFields: (hash: string) => Option.Option<Fields>,
 ): Effect.Effect<Option.Option<Fields>, Errors.HashingError> =>
   Effect.gen(function* () {
-    if (!password || !P.isString(password)) {
-      return yield* new Errors.HashingError({
-        message: "Password must be a non-empty string",
-      });
-    }
-
-    if (!hash || !P.isString(hash)) {
-      return yield* new Errors.HashingError({
-        message: "Hash must be a non-empty string",
-      });
-    }
+    yield* refuseEmptyPassword(password);
+    yield* refuseEmptyHash(hash);
 
     // Anti-DoS: bail out before the expensive KDF for absurdly long inputs.
-    if (utf8Length(password) > MAX_PASSWORD_BYTES) {
-      return Option.none();
-    }
+    if (exceedsPasswordCap(password)) return Option.none();
 
     const split = splitFields(hash);
     if (Option.isNone(split)) {
