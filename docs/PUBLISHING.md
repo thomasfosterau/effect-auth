@@ -1,6 +1,6 @@
 # Publishing
 
-Releases use [Changesets](https://github.com/changesets/changesets) and npm trusted publishing (OIDC) through `vp pm publish` (pnpm), with no npm CLI, from [release.yml](../.github/workflows/release.yml); there is no `NPM_TOKEN`.
+Releases use [Changesets](https://github.com/changesets/changesets) and npm trusted publishing (OIDC) through `vp pm publish` (pnpm), with no npm CLI in the release workflow, from [release.yml](../.github/workflows/release.yml); there is no `NPM_TOKEN`.
 
 1. Commit a changeset with your change ([CONTRIBUTING.md → Changesets](CONTRIBUTING.md#changesets)).
 2. On `trunk`, the workflow opens or updates the `chore: version packages` PR, which bumps versions and writes each `CHANGELOG.md`.
@@ -13,9 +13,27 @@ Releases use [Changesets](https://github.com/changesets/changesets) and npm trus
 
 1. **Settings → Actions → General**: allow GitHub Actions to create pull requests.
 2. **Settings → Environments**: create `release`, limited to `trunk`, with the owner as a required reviewer. Merging a PR is not enough on its own: any credential that can merge a PR could otherwise publish, so approving the publish job is the human step between `trunk` and npm.
-3. On npm, give each package a trusted publisher: GitHub Actions, `thomasfosterau/effect-auth`, `release.yml`, environment `release`. The published packages are on npm with one. A new package needs a placeholder published once by hand, so its npm settings exist, before its trusted publisher can be added.
+3. On npm, give each package a trusted publisher: GitHub Actions, `thomasfosterau/effect-auth`, `release.yml`, environment `release`. The published packages are on npm with one. For a package not yet on npm, follow **First publish / new package** below, including the required **Allowed actions** setting and deadline.
 4. Protect `trunk`: pull requests and passing CI required.
 5. **Settings → Rules**: a tag ruleset over `@thomasfosterau/*` that blocks updates and deletions, and **Settings → General → Releases**: immutable releases, so a published version's tag and notes can't be moved afterwards.
+
+## First publish / new package
+
+npm can attach a Trusted Publisher only to a package that already exists. Check out the Version Packages PR head and confirm which package versions are absent from npm. Use the repository-pinned pnpm through `vp` for installation, building and packing; use the npm CLI only for login, tarball publication and logout. Publish **only the unpublished package(s)**. Do not use the release task for this manual step: it can publish other unpublished packages and create local tags.
+
+```sh
+vp install --frozen-lockfile
+vp run release:pack
+npm login
+npm publish release/<tarball> --access public
+npm logout
+```
+
+`vp run release:pack` builds and packs only public package versions absent from npm; `release/manifest.json` lists those tarballs in dependency order. Publish each listed tarball and no others. If only one package is new, publish only its tarball; never republish a version already on npm.
+
+Do not push local tags, including with `git push origin --tags`. After the Version Packages PR merges, the release workflow skips versions already on npm and creates the tags and GitHub releases.
+
+After the first publish creates the npm package, configure its Trusted Publisher on npmjs.com for GitHub Actions: repository `thomasfosterau/effect-auth`, workflow `release.yml`, environment `release`. Under **Allowed actions**, enable **Allow `npm publish` / Direct publishing**. npm defaults new Trusted Publishers to staged publishing only; without this setting, the release workflow fails with `403 OIDC permission denied for this action`. Configure the Trusted Publisher within 2 days of running the release workflow so it does not expire; a new unused binding expires after 2 days.
 
 ## Verifying a release
 
@@ -38,4 +56,4 @@ Each version carries three independent proofs:
 
 The publish job stops at the first failure, before anything is tagged. Fix the cause and re-run the failed jobs (the build job's digests carry over to a re-run of the same workflow run): versions already on npm, and versions already released on GitHub, are skipped, and a tag already pushed to the release commit is kept (one on any other commit fails the job).
 
-`vp run release:pack` publishes nothing, so it is the dry run: `release/manifest.json` lists what the next release would publish. To publish by hand (a recovery, with npm credentials): run it, `vp pm publish release/<tarball> --access public` for each entry in order, then `GH_TOKEN=$(gh auth token) node scripts/release.ts tag "$(git rev-parse HEAD)"`, which signs the tags with your own git signing configuration (`git tag --sign`).
+`vp run release:pack` publishes nothing, so it is the dry run: `release/manifest.json` lists what the next release would publish. For a first publish, use **First publish / new package** above. For any other manual recovery, publish only the unpublished tarballs with `npm login` → `npm publish release/<tarball> --access public` → `npm logout`, and leave tagging to the Release workflow rather than pushing local tags.
