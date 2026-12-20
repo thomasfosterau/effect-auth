@@ -1,35 +1,21 @@
 /**
- * Shared Argon2id vocabulary: the PHC algorithm identifier, the cost-parameter
- * interface, the recommended cost profiles, the verify ceiling, and the input
- * guards the hasher applies before running a KDF.
+ * Shared Argon2id vocabulary, aliases for the core's profiles, verify ceiling
+ * and input guards, and this package's Workers-specific limit resolution.
  *
  * This module intentionally depends on nothing but `effect` and
  * `@thomasfosterau/effect-auth`.
  *
  * @module argon2/common
  */
-import * as Effect from "effect/Effect";
-import type { SecureRandom } from "effect/crypto";
 import * as P from "effect/Predicate";
-import * as Str from "effect/String";
-import { HashingError } from "@thomasfosterau/effect-auth/Errors";
+import type { SecureRandom } from "effect/crypto";
+import * as Password from "@thomasfosterau/effect-auth/Password";
 
 /** PHC/`parseAlgorithm` identifier for the hashes this package produces. */
-export const ARGON2ID = "argon2id";
+export const ARGON2ID = Password.ARGON2ID;
 
-/**
- * The verify ceiling: the largest costs `verify` will run for a **stored**
- * hash. Names and defaults match `@thomasfosterau/argon2`'s
- * `verify(password, hash, { maxMemoryKiB, maxIterations, maxParallelism })`.
- */
-export interface Argon2VerifyLimits {
-  /** Largest stored `m`, in KiB. Default `131072` (128 MiB). */
-  readonly maxMemoryKiB: number;
-  /** Largest stored `t`. Default `10`. */
-  readonly maxIterations: number;
-  /** Largest stored `p`. Default `8`. */
-  readonly maxParallelism: number;
-}
+/** The largest costs `verify` runs for a stored hash. */
+export type Argon2VerifyLimits = Password.Argon2VerifyLimits;
 
 /**
  * Argon2id cost parameters, plus the verify ceiling. The cost names match
@@ -75,35 +61,24 @@ export interface Argon2Options {
   readonly concurrency?: number | false;
 }
 
-/** A fully-resolved set of Argon2id cost parameters — an {@link Argon2Options} with no holes. */
-export interface Argon2Profile {
-  /** Memory cost in KiB. */
-  readonly memoryCost: number;
-  /** Time cost (iterations). */
-  readonly timeCost: number;
-  /** Degree of parallelism (lanes). */
-  readonly parallelism: number;
-}
+/** A fully-resolved set of Argon2id cost parameters. */
+export type Argon2Profile = Password.Argon2Profile;
 
 /**
  * The default profile: OWASP's **low-memory** Argon2id recommendation
- * (m = 19 MiB, t = 2, p = 1).
+ * (m = 19 MiB, t = 2, p = 1), shared with the core.
  *
  * Chosen so the defaults are safe everywhere the package can run, including
  * Cloudflare Workers (128 MiB isolate limit) and other constrained serverless
  * runtimes. On a plain Node server prefer {@link serverProfile}.
  */
-export const defaultProfile: Argon2Profile = {
-  memoryCost: 19456,
-  timeCost: 2,
-  parallelism: 1,
-};
+export const defaultProfile: Argon2Profile = Password.argon2DefaultProfile;
 
 /**
  * A stronger profile for plain-Node deployments with memory to spare
- * (m = 64 MiB, t = 3, p = 1). Roughly 5× the work of {@link defaultProfile};
- * measure it against your own latency budget before adopting it, and do not
- * use it on Cloudflare Workers.
+ * (m = 64 MiB, t = 3, p = 1), shared with the core. Roughly 5× the work of
+ * {@link defaultProfile}; measure it against your own latency budget before
+ * adopting it, and do not use it on Cloudflare Workers.
  *
  * @example
  * ```ts
@@ -113,11 +88,7 @@ export const defaultProfile: Argon2Profile = {
  * const layer = argon2HasherLayer(serverProfile);
  * ```
  */
-export const serverProfile: Argon2Profile = {
-  memoryCost: 65536,
-  timeCost: 3,
-  parallelism: 1,
-};
+export const serverProfile: Argon2Profile = Password.argon2ServerProfile;
 
 /** Fill in any unset {@link Argon2Options} field from {@link defaultProfile}. */
 export const resolveOptions = (options?: Argon2Options): Argon2Profile => ({
@@ -127,18 +98,11 @@ export const resolveOptions = (options?: Argon2Options): Argon2Profile => ({
 });
 
 /**
- * The default verify ceiling (m ≤ 128 MiB, t ≤ 10, p ≤ 8). It sits above
- * {@link serverProfile}, so every hash this package writes with either
- * profile verifies, and it keeps a corrupt or attacker-written stored hash
- * from demanding gigabytes of memory or billions of iterations, which on
- * Workers would exceed the isolate's 128 MiB and kill it for every request it
- * serves.
+ * The default verify ceiling (m ≤ 128 MiB, t ≤ 10, p ≤ 8), shared with the
+ * core. It sits above {@link serverProfile}, so every hash this package writes
+ * with either profile verifies.
  */
-export const defaultVerifyLimits: Argon2VerifyLimits = {
-  maxMemoryKiB: 131072,
-  maxIterations: 10,
-  maxParallelism: 8,
-};
+export const defaultVerifyLimits: Argon2VerifyLimits = Password.argon2DefaultVerifyLimits;
 
 /**
  * The verify ceiling on Cloudflare Workers (m ≤ 64 MiB, t ≤ 10, p ≤ 8). A
@@ -148,9 +112,8 @@ export const defaultVerifyLimits: Argon2VerifyLimits = {
  * raises it to that cost, so the hasher's own hashes always verify.
  */
 export const workerdVerifyLimits: Argon2VerifyLimits = {
+  ...Password.argon2DefaultVerifyLimits,
   maxMemoryKiB: 65536,
-  maxIterations: 10,
-  maxParallelism: 8,
 };
 
 /** True inside workerd, the Cloudflare Workers runtime, which names itself in `navigator.userAgent`. */
@@ -183,34 +146,18 @@ export const SALT_LENGTH = 16;
 /** Derived key length in bytes. Matches `@node-rs/argon2`'s default. */
 export const HASH_LENGTH = 32;
 
-/**
- * Anti-DoS ceiling: reject inputs longer than this before running any KDF.
- * Same value core `effect-auth` uses; legitimate passwords are far below it.
- */
-export const MAX_PASSWORD_BYTES = 1024;
-
-const encoder = new TextEncoder();
+/** The core's anti-DoS ceiling for UTF-8 password bytes. */
+export const MAX_PASSWORD_BYTES = Password.MAX_PASSWORD_BYTES;
 
 /** True when `password` is short enough to be worth running the KDF on. */
 export const isWithinMaxLength = (password: string): boolean =>
-  encoder.encode(password).length <= MAX_PASSWORD_BYTES;
+  !Password.exceedsPasswordCap(password);
 
 /** Fails unless `password` is a non-empty string. */
-export const requireNonEmptyPassword = (password: string): Effect.Effect<void, HashingError> =>
-  P.isString(password) && Str.isNonEmpty(password)
-    ? Effect.void
-    : Effect.fail(new HashingError({ message: "Password must be a non-empty string" }));
+export const requireNonEmptyPassword = Password.refuseEmptyPassword;
 
 /** Fails unless `hash` is a non-empty string. */
-export const requireNonEmptyHash = (hash: string): Effect.Effect<void, HashingError> =>
-  P.isString(hash) && Str.isNonEmpty(hash)
-    ? Effect.void
-    : Effect.fail(new HashingError({ message: "Hash must be a non-empty string" }));
+export const requireNonEmptyHash = Password.refuseEmptyHash;
 
 /** Fails unless `password` is a non-empty string within {@link MAX_PASSWORD_BYTES}. */
-export const requireHashablePassword = (password: string): Effect.Effect<void, HashingError> =>
-  Effect.flatMap(requireNonEmptyPassword(password), () =>
-    isWithinMaxLength(password)
-      ? Effect.void
-      : Effect.fail(new HashingError({ message: "Password exceeds maximum length" })),
-  );
+export const requireHashablePassword = Password.refuseUnhashablePassword;
