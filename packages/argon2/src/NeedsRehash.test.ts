@@ -51,7 +51,7 @@ describe("needsRehash", () => {
     ["a shorter digest", stored(19456, 2, 2, { digest: "gy5SuVm5Z7Vw7keB9se9p87Q" })],
     ["argon2i", stored(19456, 2, 2, { variant: "argon2i" })],
     ["argon2d", stored(19456, 2, 2, { variant: "argon2d" })],
-  ])("replaces a hash with %s", ([, hash]) =>
+  ] as const)("replaces a hash with %s", ([, hash]) =>
     Effect.map(needsRehash(hash), (result) => {
       expect(result).toBe(true);
     }),
@@ -78,7 +78,7 @@ describe("needsRehash", () => {
     ["a repeated parameter", `$argon2id$v=19$m=19456,t=2,p=2,m=19456$${SALT}$${DIGEST}`],
     ["costs over the verify ceiling", stored(262144, 2, 2)],
     ["a stored string over 512 characters", stored(19456, 2, 2, { digest: "A".repeat(600) })],
-  ])("replaces a hash verify refuses: %s", ([, hash]) =>
+  ] as const)("replaces a hash verify refuses: %s", ([, hash]) =>
     Effect.map(needsRehash(hash), (result) => {
       expect(result).toBe(true);
     }),

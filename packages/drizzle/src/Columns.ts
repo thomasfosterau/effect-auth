@@ -353,7 +353,15 @@ export const defineSchema = <
     sessions: resolveTable<SessionColumns>(spec.sessions),
     users: {
       ...resolveTable<UserColumns>(spec.users),
-      promoted: R.map(spec.users.promoted ?? {}, (key) => userColumns[key]),
+      promoted: R.map(spec.users.promoted ?? {}, (key) =>
+        Option.getOrThrowWith(
+          R.get(userColumns, key),
+          () =>
+            new SchemaMappingError({
+              message: `defineSchema: users.promoted names unknown column "${key}"`,
+            }),
+        ),
+      ),
     },
     identifiers: Option.map(Option.fromUndefinedOr(spec.identifiers), (identifiers) =>
       resolveTable<IdentifierColumns>(identifiers),

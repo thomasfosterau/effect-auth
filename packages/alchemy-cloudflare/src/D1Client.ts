@@ -92,7 +92,9 @@ const makeConnection = (
       }
       const savepoint = SAVEPOINT.exec(sql);
       if (savepoint !== null) {
-        tx.savepoints.push([savepoint[2] ?? "", tx.pending.length]);
+        const name = Arr.get(savepoint, 2);
+        if (Option.isNone(name)) return Effect.die("SAVEPOINT match has no name");
+        tx.savepoints.push([name.value, tx.pending.length]);
         return Effect.succeed([]);
       }
       const release = RELEASE.exec(sql);

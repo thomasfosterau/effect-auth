@@ -354,13 +354,17 @@ const urlDecoded = (raw: string): Read<string> =>
 
 /** An XFCC element's `key=value` pairs, a quoted value unquoted. */
 const xfccFields = (element: string): ReadonlyArray<readonly [string, string]> =>
-  Arr.map(Arr.fromIterable(element.matchAll(/([A-Za-z]+)=("(?:[^"\\]|\\.)*"|[^;]*)/g)), (match) => {
-    const value = match[2] ?? "";
-    return [
-      (match[1] ?? "").toLowerCase(),
-      value.startsWith('"') ? value.slice(1, -1).replace(/\\(.)/g, "$1") : value,
-    ] as const;
-  });
+  Arr.getSomes(
+    Arr.map(Arr.fromIterable(element.matchAll(/([A-Za-z]+)=("(?:[^"\\]|\\.)*"|[^;]*)/g)), (match) =>
+      Option.map(Option.all({ name: Arr.get(match, 1), value: Arr.get(match, 2) }), (field) => {
+        const { name, value } = field;
+        return [
+          name.toLowerCase(),
+          value.startsWith('"') ? value.slice(1, -1).replace(/\\(.)/g, "$1") : value,
+        ] as const;
+      }),
+    ),
+  );
 
 /** The certificate PEM of an XFCC header's last element: `Chain`, else `Cert`. */
 const xfccPem = (header: string): Read<string> => {

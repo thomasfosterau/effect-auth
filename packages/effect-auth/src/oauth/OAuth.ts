@@ -669,7 +669,7 @@ const lifetimeFailure = (payload: Types.JsonObject, now: number) => {
   const nowSec = now / 1000;
   const exp = payload["exp"];
   if (!P.isNumber(exp)) return Option.some("id_token has no exp");
-  if (nowSec > exp) return Option.some("id_token expired");
+  if (nowSec >= exp) return Option.some("id_token expired");
   const nbf = payload["nbf"];
   return nbf !== undefined && (!P.isNumber(nbf) || nbf > nowSec)
     ? Option.some("id_token not yet valid")

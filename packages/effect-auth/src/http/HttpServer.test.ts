@@ -1040,11 +1040,19 @@ const getRequest = (path: string, headers: Record<string, string> = {}) =>
 const deleteRequest = (path: string, headers: Record<string, string> = {}) =>
   new Request(`http://test${path}`, { method: "DELETE", headers });
 
+const firstValue = <A>(values: ReadonlyArray<A>): A =>
+  Option.match(Arr.head(values), {
+    onNone: () => assert.fail("expected at least one value"),
+    onSome: (value) => value,
+  });
+
 const sessionIdFromSetCookie = (response: Response): string => {
   const setCookie = response.headers.get("set-cookie") ?? "";
   const match = /conduit_session=([^;]+)/.exec(setCookie);
   if (match === null) return assert.fail(`no session cookie in: ${setCookie}`);
-  return match[1];
+  const sessionId = match[1];
+  if (sessionId === undefined) return assert.fail(`no session id in: ${setCookie}`);
+  return sessionId;
 };
 
 const asCookie = (sessionId: string) => ({ cookie: `conduit_session=${sessionId}` });
@@ -1501,7 +1509,7 @@ describe("sign-up for an address held unverified over HTTP", () => {
       // The holder verifies the address through the token a sign-up re-issued.
       yield* Effect.promise(() => handler(authRequest("sign-up", { email: HELD, password: PW })));
       const verify = yield* Effect.promise(() =>
-        handler(authRequest("verify-email", { token: fixture.sentVerificationTokens[0] })),
+        handler(authRequest("verify-email", { token: firstValue(fixture.sentVerificationTokens) })),
       );
       expect(verify.status).toBe(201);
 
@@ -2390,7 +2398,7 @@ describe("email verification roundtrip", () => {
       expect(yield* Effect.promise(() => send.text())).toBe("");
       expect(fixture.sentVerificationTokens).toHaveLength(1);
 
-      const token = fixture.sentVerificationTokens[0];
+      const token = firstValue(fixture.sentVerificationTokens);
       const verify = yield* Effect.promise(() => handler(authRequest("verify-email", { token })));
       expect(verify.status).toBe(201);
       const body = yield* Effect.promise(() =>
@@ -2430,7 +2438,7 @@ describe("email verification roundtrip", () => {
       expect(fixture.sentVerificationTokens).toHaveLength(1);
       // The link sent first still verifies.
       const verify = yield* Effect.promise(() =>
-        handler(authRequest("verify-email", { token: fixture.sentVerificationTokens[0] })),
+        handler(authRequest("verify-email", { token: firstValue(fixture.sentVerificationTokens) })),
       );
       expect(verify.status).toBe(201);
     }),
@@ -2489,7 +2497,7 @@ describe("password reset roundtrip", () => {
       expect(yield* Effect.promise(() => request.text())).toBe("");
       expect(fixture.sentResetTokens).toHaveLength(1);
 
-      const token = fixture.sentResetTokens[0];
+      const token = firstValue(fixture.sentResetTokens);
       const reset = yield* Effect.promise(() =>
         handler(authRequest("reset-password", { token, newPassword: PW2 })),
       );
@@ -3070,7 +3078,7 @@ describe("magic link", () => {
       expect(yield* Effect.promise(() => send.text())).toBe("");
       expect(fixture.sentMagicLinkTokens).toHaveLength(1);
 
-      const token = fixture.sentMagicLinkTokens[0];
+      const token = firstValue(fixture.sentMagicLinkTokens);
       const verify = yield* Effect.promise(() => handler(authRequest("magic-link", { token })));
       expect(verify.status).toBe(201);
       const body = yield* Effect.promise(() => authBody(verify, UserVerificationBody));
@@ -3095,7 +3103,7 @@ describe("magic link", () => {
     const handler = handlerFor(fixture, { features: true });
     await signUp(handler, "reset-policy@example.com");
     await handler(authRequest("request-reset", { email: "reset-policy@example.com" }));
-    const token = fixture.sentResetTokens[0];
+    const token = firstValue(fixture.sentResetTokens);
     const refused = await handler(authRequest("reset-password", { token, newPassword: "short" }));
     expect(refused.status).toBe(400);
     const error = (
@@ -3120,13 +3128,16 @@ describe("magic link", () => {
     // A verified address, so the link is not its first proof (which clears the enrolment).
     await handler(authRequest("send-verification", { email: "ml2fa@example.com" }));
     const verified = await handler(
-      authRequest("verify-email", { token: fixture.sentVerificationTokens[0] }),
+      authRequest("verify-email", { token: firstValue(fixture.sentVerificationTokens) }),
     );
     expect(verified.status).toBe(201);
     // The first proof cleared the sign-up's password: set it again by reset.
     await handler(authRequest("request-reset", { email: "ml2fa@example.com" }));
     const reset = await handler(
-      authRequest("reset-password", { token: fixture.sentResetTokens[0], newPassword: PW }),
+      authRequest("reset-password", {
+        token: firstValue(fixture.sentResetTokens),
+        newPassword: PW,
+      }),
     );
     expect(reset.status).toBe(204);
     const sid = await signIn(handler, "ml2fa@example.com");
@@ -3139,7 +3150,7 @@ describe("magic link", () => {
 
     await handler(authRequest("send-magic-link", { email: "ml2fa@example.com" }));
     const gated = await handler(
-      authRequest("magic-link", { token: fixture.sentMagicLinkTokens[0] }),
+      authRequest("magic-link", { token: firstValue(fixture.sentMagicLinkTokens) }),
     );
 
     expect(gated.status).toBe(202);
@@ -3236,9 +3247,9 @@ describe("email OTP", () => {
       expect(send.status).toBe(202);
       expect(yield* Effect.promise(() => send.text())).toBe("");
       expect(fixture.sentOtps).toHaveLength(1);
-      expect(fixture.sentOtps[0].purpose).toBe("sign-in");
+      expect(firstValue(fixture.sentOtps).purpose).toBe("sign-in");
 
-      const otp = fixture.sentOtps[0].otp;
+      const otp = firstValue(fixture.sentOtps).otp;
       const res = yield* Effect.promise(() =>
         handler(authRequest("email-otp", { email: "otp@example.com", otp })),
       );
@@ -3269,7 +3280,7 @@ describe("email OTP", () => {
       expect(send.headers.get("cache-control")).toContain("no-store");
       const attempt = setCookie.split(";")[0] ?? "";
 
-      const otp = Arr.getUnsafe(fixture.sentOtps, 0).otp;
+      const otp = firstValue(fixture.sentOtps).otp;
       const elsewhere = yield* Effect.promise(() =>
         handler(authRequest("email-otp", { email: "bound@example.com", otp })),
       );
@@ -3301,7 +3312,7 @@ describe("email OTP", () => {
       yield* Effect.promise(() =>
         handler(authRequest("send-email-otp", { email: "otp@example.com", purpose: "sign-in" })),
       );
-      const otp = fixture.sentOtps[0].otp;
+      const otp = firstValue(fixture.sentOtps).otp;
       const wrong = otp === "000000" ? "111111" : "000000";
 
       const res = yield* Effect.promise(() =>
@@ -3434,7 +3445,7 @@ describe("multi-factor", () => {
       return body.secondFactor.token;
     };
 
-    const backupCode = enrollment.backupCodes[0];
+    const backupCode = firstValue(enrollment.backupCodes);
     const first = await handler(
       authRequest("verify-backup-code", {
         token: await challengeToken(),
@@ -3486,7 +3497,7 @@ describe("multi-factor", () => {
     const staleCode = await handler(
       authRequest("verify-backup-code", {
         token: gatedBody.secondFactor.token,
-        code: enrollment.backupCodes[0],
+        code: firstValue(enrollment.backupCodes),
       }),
     );
     expect(staleCode.status).toBe(401);
@@ -5112,7 +5123,7 @@ interface CookieDirectives {
 const parseCookieDirectives = (res: Response, name: string): CookieDirectives => {
   const found = Arr.findFirst(
     Arr.map(res.headers.getSetCookie(), (header) => header.split(/;\s*/)),
-    ([pair]) => pair.startsWith(`${name}=`),
+    ([pair]) => pair !== undefined && pair.startsWith(`${name}=`),
   );
   const out: CookieDirectives = {};
   if (Option.isNone(found)) return out;

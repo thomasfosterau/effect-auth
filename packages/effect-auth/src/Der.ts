@@ -53,7 +53,11 @@ export interface Tlv {
 }
 
 /** A byte the caller has already bounds-checked. */
-export const byteAt = (bytes: Uint8Array, index: number): number => bytes[index] ?? 0;
+export const byteAt = (bytes: Uint8Array, index: number): number => {
+  const byte = bytes[index];
+  if (byte === undefined) throw new RangeError(`DER byte ${index} is out of bounds`);
+  return byte;
+};
 
 /** At most three base-128 octets: tag numbers up to 2^21, past any the structures read here use. */
 const MAX_TAG_OCTETS = 3;
@@ -195,7 +199,7 @@ export const namedBits = (bytes: Uint8Array, tlv: Tlv): Read<number> =>
 export const hasBit = (bits: number, index: number): boolean => (bits & (0x8000 >> index)) !== 0;
 
 /** An OBJECT IDENTIFIER's contents in dotted form, `2.5.29.19`. */
-export const dottedOid = (bytes: Uint8Array, tlv: Tlv): string => {
+export const dottedOid = (bytes: Uint8Array, tlv: Tlv): Read<string> => {
   const arcs = contents(bytes, tlv).reduce<{
     readonly done: ReadonlyArray<number>;
     readonly pending: number;
@@ -208,9 +212,13 @@ export const dottedOid = (bytes: Uint8Array, tlv: Tlv): string => {
     },
     { done: [], pending: 0 },
   ).done;
-  const first = arcs[0] ?? 0;
-  const head = first < 40 ? [0, first] : first < 80 ? [1, first - 40] : [2, first - 80];
-  return [...head, ...arcs.slice(1)].join(".");
+  return Result.map(
+    Result.fromOption(Arr.head(arcs), () => "empty object identifier"),
+    (first) => {
+      const head = first < 40 ? [0, first] : first < 80 ? [1, first - 40] : [2, first - 80];
+      return [...head, ...arcs.slice(1)].join(".");
+    },
+  );
 };
 
 /** A `UTCTime` or `GeneralizedTime`, in UTC, as epoch milliseconds. */
@@ -306,10 +314,11 @@ const PEM_BLOCK = /-----BEGIN ([A-Z0-9 ]+)-----([^-]*)-----END \1-----/g;
 export const pemBlocks = (
   text: string,
 ): ReadonlyArray<{ readonly label: string; readonly body: string }> =>
-  Arr.map(Arr.fromIterable(text.matchAll(PEM_BLOCK)), (block) => ({
-    label: block[1] ?? "",
-    body: block[2] ?? "",
-  }));
+  Arr.getSomes(
+    Arr.map(Arr.fromIterable(text.matchAll(PEM_BLOCK)), (block) =>
+      Option.all({ label: Arr.get(block, 1), body: Arr.get(block, 2) }),
+    ),
+  );
 
 /** Base64 with any whitespace in it, as PEM bodies and metadata carry it. */
 export const decodeBase64 = (body: string): Read<Uint8Array> =>

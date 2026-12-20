@@ -3,6 +3,7 @@ import { it } from "@effect/vitest";
 import { createHash } from "node:crypto";
 import { testCryptoLayer, type TestCryptoServices } from "../testing/TestCrypto.ts";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -15,6 +16,7 @@ import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as TestClock from "effect/testing/TestClock";
 import { KeyValueStore } from "effect/persistence";
 import { oauthStateStoreKV } from "../KeyValueStores.ts";
 import { ApiKeyStore } from "../ApiKey.ts";
@@ -90,7 +92,11 @@ import {
 import * as RootSecret from "../RootSecret.ts";
 import * as OAuth from "./OAuth.ts";
 import type { HttpClient } from "effect/http";
-import { runPromiseExitHttp, runPromiseHttp } from "../testing/HttpClient.ts";
+import {
+  globalFetchHttpClient,
+  runPromiseExitHttp,
+  runPromiseHttp,
+} from "../testing/HttpClient.ts";
 import * as RemoteJwks from "../RemoteJwks.ts";
 import { atTestEpoch } from "../testing/TestEpoch.ts";
 
@@ -840,6 +846,24 @@ const expectFailure = async (
     () => runPromiseHttp(Effect.flip(verifyIdToken(token, params))),
   );
 
+const verifyIdTokenWithJwks = (
+  token: string,
+  jwks: { keys: unknown[] },
+  params: Parameters<typeof verifyIdToken>[1],
+) =>
+  Effect.gen(function* () {
+    const original = globalThis.fetch;
+    globalThis.fetch = () => Promise.resolve(json(jwks));
+    return yield* verifyIdToken(token, params).pipe(
+      Effect.provide(globalFetchHttpClient),
+      Effect.ensuring(
+        Effect.sync(() => {
+          globalThis.fetch = original;
+        }),
+      ),
+    );
+  });
+
 describe("verifyIdToken", () => {
   const now = 1_700_000_000_000;
 
@@ -954,24 +978,29 @@ describe("verifyIdToken", () => {
     }),
   );
 
-  it.effect("rejects an expired token", () =>
+  it.effect("accepts an id_token 1 ms before exp and rejects it at exp", () =>
     Effect.gen(function* () {
+      yield* atTestEpoch;
+      const current = yield* Clock.currentTimeMillis;
       const key = yield* Effect.promise(() => makeSigningKey("ES256"));
       const token = yield* Effect.promise(() =>
         signIdToken("ES256", key.privateKey, {
-          ...baseClaims(now),
-          exp: Math.floor(now / 1000) - 10,
+          ...baseClaims(current),
+          exp: current / 1000 + 1,
         }),
       );
-      const err = yield* Effect.promise(() =>
-        expectFailure(token, key.jwks, {
-          provider: "idp",
-          jwksEndpoint: JWKS_URL,
-          issuer: "https://idp",
-          audience: "client-123",
-          now,
-        }),
-      );
+      const params = {
+        provider: "idp",
+        jwksEndpoint: JWKS_URL,
+        issuer: "https://idp",
+        audience: "client-123",
+      };
+      yield* TestClock.adjust("999 millis");
+      const claims = yield* verifyIdTokenWithJwks(token, key.jwks, params);
+      expect(claims["sub"]).toBe("user-1");
+
+      yield* TestClock.adjust("1 millis");
+      const err = yield* Effect.flip(verifyIdTokenWithJwks(token, key.jwks, params));
       expect(err.message).toMatch(/expired/i);
     }),
   );
@@ -1011,12 +1040,30 @@ describe("verifyIdToken", () => {
     });
   };
 
-  it.effect("rejects a token not yet valid (nbf in the future)", () =>
+  it.effect("rejects an id_token 1 ms before nbf and accepts it at nbf", () =>
     Effect.gen(function* () {
-      const err = yield* Effect.promise(() =>
-        expectClaimFailure({ nbf: Math.floor(now / 1000) + 60 }, "https://idp"),
+      yield* atTestEpoch;
+      const current = yield* Clock.currentTimeMillis;
+      const key = yield* Effect.promise(() => makeSigningKey("ES256"));
+      const token = yield* Effect.promise(() =>
+        signIdToken("ES256", key.privateKey, {
+          ...baseClaims(current),
+          nbf: Math.floor(current / 1000) + 1,
+        }),
       );
-      expect(err.message).toBe("id_token not yet valid");
+      const params = {
+        provider: "idp",
+        jwksEndpoint: JWKS_URL,
+        issuer: "https://idp",
+        audience: "client-123",
+      };
+      yield* TestClock.adjust("999 millis");
+      const early = yield* Effect.flip(verifyIdTokenWithJwks(token, key.jwks, params));
+      expect(early.message).toBe("id_token not yet valid");
+
+      yield* TestClock.adjust("1 millis");
+      const claims = yield* verifyIdTokenWithJwks(token, key.jwks, params);
+      expect(claims["sub"]).toBe("user-1");
     }),
   );
 
@@ -1279,7 +1326,10 @@ describe("Cipher.aes256GcmCipher", () => {
       const cipher = yield* makeCipher(TEST_SECRET);
       const encrypted = yield* cipher.encrypt("hello");
       const buf = Buffer.from(encrypted, "base64url");
-      buf[buf.length - 1] ^= 0xff;
+      const index = buf.length - 1;
+      const last = buf[index];
+      assert(last !== undefined);
+      buf[index] = last ^ 0xff;
       const err = yield* Effect.flip(cipher.decrypt(buf.toString("base64url")));
       expect(err._tag).toBe("AuthError");
       expect(err.message).toMatch(/decrypt/i);

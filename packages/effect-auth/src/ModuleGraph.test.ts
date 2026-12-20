@@ -22,7 +22,7 @@ const isRelativeSpecifier = (specifier: string): boolean =>
   specifier.startsWith(".") || specifier.startsWith("/");
 
 const extractSpecifiers = (source: string): string[] =>
-  [...source.matchAll(SPECIFIER_PATTERN)].map((match) => match[1]);
+  Arr.getSomes(Arr.map([...source.matchAll(SPECIFIER_PATTERN)], (match) => Arr.get(match, 1)));
 
 /** Whether `file` exists (any access failure reads as absent, as `existsSync`). */
 const exists = (file: string): Promise<boolean> =>
@@ -118,8 +118,10 @@ const valueImportsOf = async (file: string): Promise<string[]> => {
   const code = (await readFile(file, "utf8"))
     .replace(/\/\*[\s\S]*?\*\//g, "")
     .replace(/\/\/.*$/gm, "");
-  return [...code.matchAll(/^import\s+(?!type\b)[^;]*?from\s+["']([^"']+)["']/gm)].map(
-    (match) => match[1],
+  return Arr.getSomes(
+    Arr.map([...code.matchAll(/^import\s+(?!type\b)[^;]*?from\s+["']([^"']+)["']/gm)], (match) =>
+      Arr.get(match, 1),
+    ),
   );
 };
 

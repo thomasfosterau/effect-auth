@@ -41,10 +41,9 @@ export interface UnverifiedAssertion {
 export const readAssertion = (assertion: string): Option.Option<UnverifiedAssertion> => {
   const segments = assertion.split(".");
   if (segments.length !== 3) return Option.none();
-  const [header, claims] = segments;
   return Option.all({
-    header: decodeSegment(header ?? ""),
-    claims: decodeSegment(claims ?? ""),
+    header: Option.flatMap(Arr.get(segments, 0), decodeSegment),
+    claims: Option.flatMap(Arr.get(segments, 1), decodeSegment),
   });
 };
 

@@ -297,13 +297,21 @@ const purposeKeys = (secret: string, suite: KeySuite) =>
     R.fromEntries,
   );
 
+type PurposeKeys = Readonly<Record<string, Effect.Effect<Uint8Array>>>;
+
+const keyAt = (keys: PurposeKeys, purpose: Purpose): Effect.Effect<Uint8Array> =>
+  Effect.suspend(() =>
+    Option.getOrElse(R.get(keys, purpose), () =>
+      Effect.die(`The root secret has no key for ${purpose}`),
+    ),
+  );
+
 /** Each set's key for a purpose, in order. */
-const each =
-  (sets: ReadonlyArray<Record<Purpose, Effect.Effect<Uint8Array>>>) => (purpose: Purpose) =>
-    Effect.all(
-      Arr.map(sets, (set) => set[purpose]),
-      { concurrency: "unbounded" },
-    );
+const each = (sets: ReadonlyArray<PurposeKeys>) => (purpose: Purpose) =>
+  Effect.all(
+    Arr.map(sets, (set) => keyAt(set, purpose)),
+    { concurrency: "unbounded" },
+  );
 
 const make = (
   secret: string,
@@ -330,9 +338,12 @@ const make = (
       { concurrency: 1 },
     );
     return RootSecret.of({
-      key: (purpose) => keys[purpose],
+      key: (purpose) => keyAt(keys, purpose),
       previousKeys: each(previousKeys),
-      sha384: { key: (purpose) => sha384Keys[purpose], previousKeys: each(previousSha384Keys) },
+      sha384: {
+        key: (purpose) => keyAt(sha384Keys, purpose),
+        previousKeys: each(previousSha384Keys),
+      },
       allowLegacyPlaintext: options?.allowLegacyPlaintext ?? true,
     });
   });

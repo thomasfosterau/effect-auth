@@ -19,7 +19,10 @@ const enc = (text: string): Uint8Array => new TextEncoder().encode(text);
 
 const flipLast = (bytes: Uint8Array): Uint8Array => {
   const copy = new Uint8Array(bytes);
-  copy[copy.length - 1] ^= 1;
+  const index = copy.length - 1;
+  const last = copy[index];
+  assert(last !== undefined);
+  copy[index] = last ^ 1;
   return copy;
 };
 
@@ -50,7 +53,10 @@ describe("aes256GcmSeal / aes256GcmOpen", () => {
       expect(yield* run(Cipher.aes256GcmOpen(key, sealed))).toEqual(Option.some("payload"));
       expect(Option.isNone(yield* run(Cipher.aes256GcmOpen(other, sealed)))).toBe(true);
       const tampered = Buffer.from(sealed, "base64url");
-      tampered[tampered.length - 1] ^= 1;
+      const index = tampered.length - 1;
+      const last = tampered[index];
+      assert(last !== undefined);
+      tampered[index] = last ^ 1;
       expect(
         Option.isNone(yield* run(Cipher.aes256GcmOpen(key, tampered.toString("base64url")))),
       ).toBe(true);

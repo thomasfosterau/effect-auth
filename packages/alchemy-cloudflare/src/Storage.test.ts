@@ -355,11 +355,10 @@ describe("D1-backed effect-auth storage", () => {
         ),
       );
       const won = result.outcomes.filter((outcome) => Option.isSome(outcome));
+      expect(won).toHaveLength(1);
       const [winner] = won;
-      assert(won.length === 1 && Option.isSome(winner), "exactly one replace wins");
-      expect(result.listed.map((identifier) => identifier.value)).toEqual([
-        Option.getOrUndefined(winner)?.value,
-      ]);
+      assert(winner !== undefined && Option.isSome(winner), "exactly one replace wins");
+      expect(result.listed.map((identifier) => identifier.value)).toEqual([winner.value.value]);
     }),
   );
 

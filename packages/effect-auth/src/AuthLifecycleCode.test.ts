@@ -103,18 +103,19 @@ describe('AuthLifecycleService with verification: "code"', () => {
   it.effect("refuses a wrong code and a spent one alike", () =>
     Effect.gen(function* () {
       const { services, lastCode } = codeVerification();
-      const [wrong, spent] = yield* Effect.gen(function* () {
+      const outcome = yield* Effect.gen(function* () {
         yield* signUp("ada@example.com");
         const code = lastCode("ada@example.com") ?? "";
         const wrongCode = code === "000000" ? "111111" : "000000";
-        const refused = yield* Effect.flip(
+        const wrong = yield* Effect.flip(
           verifyEmailCode({ email: "ada@example.com", code: wrongCode }),
         );
         yield* verifyEmailCode({ email: "ada@example.com", code });
-        return [refused, yield* Effect.flip(verifyEmailCode({ email: "ada@example.com", code }))];
+        const spent = yield* Effect.flip(verifyEmailCode({ email: "ada@example.com", code }));
+        return { wrong, spent };
       }).pipe(Effect.provide(services));
-      expect(wrong._tag).toBe("EmailVerificationError");
-      expect(spent._tag).toBe("EmailVerificationError");
+      expect(outcome.wrong._tag).toBe("EmailVerificationError");
+      expect(outcome.spent._tag).toBe("EmailVerificationError");
     }),
   );
 

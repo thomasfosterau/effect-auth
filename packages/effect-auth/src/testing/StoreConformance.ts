@@ -2146,10 +2146,9 @@ export const organizationStoreConformance = <E = never, R = never>(
           const organization = yield* store.createOrganization(makeOrganization());
           const other = yield* store.createOrganization(makeOrganization());
           const userId = yield* newUser();
-          const inOrganization = [
-            makeMember(organization.id, userId, "owner"),
-            makeMember(organization.id, yield* newUser()),
-          ];
+          const owner = makeMember(organization.id, userId, "owner");
+          const colleague = makeMember(organization.id, yield* newUser());
+          const inOrganization = [owner, colleague];
           const elsewhere = makeMember(other.id, userId);
           yield* Effect.forEach(
             [...inOrganization, elsewhere],
@@ -2164,7 +2163,7 @@ export const organizationStoreConformance = <E = never, R = never>(
           yield* expectEqual(
             "listMembersByUser",
             byId(yield* store.listMembersByUser(userId)),
-            byId([inOrganization[0], elsewhere]),
+            byId([owner, elsewhere]),
           );
           yield* expectEqual(
             "countMembersByOrganization",

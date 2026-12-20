@@ -1,4 +1,4 @@
-import { describe, expect } from "vite-plus/test";
+import { assert, describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -63,6 +63,7 @@ describe("Http.make over WorkOS", () => {
       expect(refreshed?.user.id).toBe(signedIn.user?.id);
       expect(refreshes()).toBe(1);
       const answer = responses[before];
+      assert(answer !== undefined);
       const setCookie = answer.headers.getSetCookie().join("\n");
       expect(setCookie).toMatch(/w1~/);
       expect(answer.headers.get("cache-control")).toContain("no-store");

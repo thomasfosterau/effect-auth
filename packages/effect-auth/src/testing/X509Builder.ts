@@ -50,7 +50,9 @@ const hexBytes = (hex: string): Uint8Array =>
 
 const integer = (hex: string): Uint8Array => {
   const bytes = hexBytes(hex.length % 2 === 0 ? hex : `0${hex}`);
-  return tlv(0x02, (bytes[0] ?? 0) & 0x80 ? concat(Uint8Array.of(0), bytes) : bytes);
+  const first = bytes[0];
+  if (first === undefined) throw new RangeError("DER INTEGER has no bytes");
+  return tlv(0x02, (first & 0x80) !== 0 ? concat(Uint8Array.of(0), bytes) : bytes);
 };
 
 const utf8 = (text: string) => tlv(0x0c, new TextEncoder().encode(text));
@@ -189,7 +191,9 @@ export const makeSigner = (
 const asInteger = (bytes: Uint8Array) => {
   const first = bytes.findIndex((byte) => byte !== 0);
   const trimmed = first === -1 ? Uint8Array.of(0) : bytes.subarray(first);
-  return tlv(0x02, (trimmed[0] ?? 0) & 0x80 ? concat(Uint8Array.of(0), trimmed) : trimmed);
+  const leading = trimmed[0];
+  if (leading === undefined) throw new RangeError("DER INTEGER has no bytes");
+  return tlv(0x02, (leading & 0x80) !== 0 ? concat(Uint8Array.of(0), trimmed) : trimmed);
 };
 
 /** An IEEE P1363 ECDSA signature as DER. */

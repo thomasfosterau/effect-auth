@@ -803,7 +803,9 @@ describe("AdminService", () => {
 
       const remaining = Array.from(MutableHashMap.values(sessions));
       expect(remaining).toHaveLength(1);
-      expect(remaining[0].userId).toBe("user-2");
+      const [session] = remaining;
+      assert(session !== undefined);
+      expect(session.userId).toBe("user-2");
     }),
   );
 

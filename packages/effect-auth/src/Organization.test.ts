@@ -54,6 +54,11 @@ import { atTestEpoch } from "./testing/TestEpoch.ts";
 const organizations = MutableHashMap.empty<string, Organization>();
 const members = MutableHashMap.empty<string, Member>();
 const invitations = MutableHashMap.empty<string, Invitation>();
+const storedInvitation = () =>
+  Option.match(Arr.head(Arr.fromIterable(MutableHashMap.values(invitations))), {
+    onNone: () => assert.fail("expected a stored invitation"),
+    onSome: (invitation) => invitation,
+  });
 const teams = MutableHashMap.empty<string, Team>();
 const teamMembers: TeamMember[] = [];
 const orgRoles = MutableHashMap.empty<string, OrgRole>();
@@ -580,10 +585,14 @@ describe("OrganizationService", () => {
       expect(result.organization.logo).toBe("https://example.com/logo.png");
       expect(result.organization.metadata).toEqual({ plan: "pro" });
       expect(result.full.members).toHaveLength(1);
-      expect(result.full.members[0].userId).toBe("user-1");
-      expect(result.full.members[0].role).toBe("owner");
+      const [member] = result.full.members;
+      assert(member !== undefined);
+      expect(member.userId).toBe("user-1");
+      expect(member.role).toBe("owner");
       expect(result.listed).toHaveLength(1);
-      expect(result.listed[0].id).toBe(result.organization.id);
+      const [listed] = result.listed;
+      assert(listed !== undefined);
+      expect(listed.id).toBe(result.organization.id);
     }),
   );
 
@@ -784,12 +793,14 @@ describe("OrganizationService", () => {
       expect(result.invitation.status).toBe("pending");
       expect(result.invitation.inviterId).toBe("owner-1");
       expect(sentInvitations).toHaveLength(1);
-      expect(sentInvitations[0].invitation.id).toBe(result.invitation.id);
-      expect(sentInvitations[0].organization.slug).toBe("acme");
+      const [delivery] = sentInvitations;
+      assert(delivery !== undefined);
+      expect(delivery.invitation.id).toBe(result.invitation.id);
+      expect(delivery.organization.slug).toBe("acme");
       // Only the token's digest is stored.
-      expect(result.invitation.tokenHash).toBe(sha256Hex(sentInvitations[0].token));
+      expect(result.invitation.tokenHash).toBe(sha256Hex(delivery.token));
       const { sentAt, ...stored } = result.invitation;
-      expect([...R.values(stored), sentAt]).not.toContain(sentInvitations[0].token);
+      expect([...R.values(stored), sentAt]).not.toContain(delivery.token);
       expect(result.duplicate._tag).toBe("Failure");
       expect(result.userInvitations).toHaveLength(1);
       expect(result.member.userId).toBe("invitee-user");
@@ -825,7 +836,7 @@ describe("OrganizationService", () => {
       expect(result._tag).toBe("Failure");
       assert(Result.isFailure(result));
       expect(result.failure._tag).toBe("OrganizationError");
-      expect(Array.from(MutableHashMap.values(invitations))[0].status).toBe("pending");
+      expect(storedInvitation().status).toBe("pending");
     }),
   );
 
@@ -972,7 +983,9 @@ describe("OrganizationService", () => {
       expect(result.memberCancel._tag).toBe("Failure");
       expect(result.ownerCancel.status).toBe("canceled");
       expect(result.orgInvitations).toHaveLength(1);
-      expect(result.orgInvitations[0].status).toBe("canceled");
+      const [invitation] = result.orgInvitations;
+      assert(invitation !== undefined);
+      expect(invitation.status).toBe("canceled");
     }),
   );
 
@@ -1256,7 +1269,10 @@ describe("OrganizationService", () => {
     Effect.gen(function* () {
       const config: OrganizationConfig = {
         roles: {
-          founder: [...defaultOrganizationRoles["owner"]],
+          founder: Option.match(R.get(defaultOrganizationRoles, "owner"), {
+            onNone: () => assert.fail("missing the default owner role"),
+            onSome: (role) => [...role],
+          }),
           collaborator: ["invitation:create"],
         },
       };
@@ -1361,9 +1377,11 @@ describe("OrganizationService", () => {
         ),
       ).toEqual(["Design", "Engineering"]);
       expect(result.teamMembership).toHaveLength(1);
-      expect(result.teamMembership[0].userId).toBe("member-1");
+      const [membership] = result.teamMembership;
+      assert(membership !== undefined);
+      expect(membership.userId).toBe("member-1");
       // The service mints the team membership's id; the store reads it back.
-      expect(result.teamMembership[0].id).toBe(result.added.id);
+      expect(membership.id).toBe(result.added.id);
       expect(result.byId).toEqual(Option.some(result.added));
       expect(result.forMember.map((team) => team.id)).toEqual([result.engineering.id]);
       expect(result.renamed.name).toBe("Design Ops");
@@ -1922,7 +1940,9 @@ describe("OrganizationService", () => {
         true,
       );
       expect(result.listed).toHaveLength(1);
-      expect(result.listed[0].permissions).toEqual(["team:create", "team:delete"]);
+      const [listed] = result.listed;
+      assert(listed !== undefined);
+      expect(listed.permissions).toEqual(["team:create", "team:delete"]);
     }),
   );
 });
@@ -2689,9 +2709,11 @@ describe("OrganizationService - invitations", () => {
       ]);
       // The resend re-dates from "now", which in a single tick can equal the
       // original expiry - what matters is that the aged row was pushed forward.
-      expect(DateTime.isGreaterThanOrEqualTo(delivered[1].expiresAt, delivered[0].expiresAt)).toBe(
-        true,
-      );
+      const [firstDelivery, secondDelivery] = delivered;
+      assert(firstDelivery !== undefined && secondDelivery !== undefined);
+      expect(
+        DateTime.isGreaterThanOrEqualTo(secondDelivery.expiresAt, firstDelivery.expiresAt),
+      ).toBe(true);
       expect(tokenFor(result.invitation.id)).not.toBe(result.firstToken);
       expect(result.resent.tokenHash).not.toBe(result.invitation.tokenHash);
       expect(result.staleLink._tag).toBe("Failure");
@@ -2839,7 +2861,7 @@ describe("OrganizationService - invitation tokens", () => {
       expect(result.reject.message).toBe("Invitation not found");
       expect(result.full.members.map((member) => member.userId)).toEqual(["owner-1"]);
       expect(Option.getOrUndefined(inviteeEmail())?.verified).toBe(false);
-      expect(Arr.fromIterable(MutableHashMap.values(invitations))[0].status).toBe("pending");
+      expect(storedInvitation().status).toBe("pending");
     }),
   );
 
@@ -2943,7 +2965,7 @@ describe("OrganizationService - answering by id from a verified address", () => 
       );
 
       expect(result.member).toMatchObject({ userId: "invitee-user", role: "admin" });
-      expect(Arr.fromIterable(MutableHashMap.values(invitations))[0].status).toBe("accepted");
+      expect(storedInvitation().status).toBe("accepted");
       // The verified address was the proof: nothing is revoked or cleared.
       expect(result.sessions).toEqual([true, true]);
       expect(MutableHashMap.has(userTable.passwordHashes, "invitee-user")).toBe(true);
@@ -2973,7 +2995,7 @@ describe("OrganizationService - answering by id from a verified address", () => 
             const reject = yield* refusal(
               service.rejectInvitation("invitee-user", { invitationId: invitation.id }),
             );
-            const pending = Arr.fromIterable(MutableHashMap.values(invitations))[0].status;
+            const pending = storedInvitation().status;
             const { member } = yield* service.acceptInvitation("invitee-user", {
               ...answer(invitation),
               currentSessionId: current.id,
@@ -3018,7 +3040,7 @@ describe("OrganizationService - answering by id from a verified address", () => 
         reject: "Invitation not found",
         unknown: "Invitation not found",
       });
-      expect(Arr.fromIterable(MutableHashMap.values(invitations))[0].status).toBe("pending");
+      expect(storedInvitation().status).toBe("pending");
     }),
   );
 });

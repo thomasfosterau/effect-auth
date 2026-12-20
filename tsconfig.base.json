@@ -8,6 +8,7 @@
     "lib": ["ESNext"],
     "types": ["node"],
     "strict": true,
+    "noUncheckedIndexedAccess": true,
     "exactOptionalPropertyTypes": true,
     "noImplicitOverride": true,
     "esModuleInterop": true,

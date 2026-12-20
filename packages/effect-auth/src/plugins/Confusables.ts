@@ -37,14 +37,15 @@ const confusables = (): HashMap.HashMap<number, string> => {
   if (Option.isSome(confusableTable)) return confusableTable.value;
   const entries = Arr.filterMap(CONFUSABLES.split(","), (entry) => {
     const match = ENTRY.exec(entry);
-    return match === null
-      ? Result.failVoid
-      : Result.succeed([
-          Number.parseInt(match[1] ?? "", 36),
-          String.fromCodePoint(
-            ...Arr.map((match[2] ?? "").split("."), (cp) => Number.parseInt(cp, 36)),
-          ),
-        ] as const);
+    if (match === null) return Result.failVoid;
+    return Option.match(Option.all({ delta: Arr.get(match, 1), targets: Arr.get(match, 2) }), {
+      onNone: () => Result.failVoid,
+      onSome: ({ delta, targets }) =>
+        Result.succeed([
+          Number.parseInt(delta, 36),
+          String.fromCodePoint(...Arr.map(targets.split("."), (cp) => Number.parseInt(cp, 36))),
+        ] as const),
+    });
   });
   // Each source is a delta from the previous one.
   const [, pairs] = Arr.mapAccum(entries, 0, (source, [delta, target]) => [
@@ -59,7 +60,11 @@ const confusables = (): HashMap.HashMap<number, string> => {
 /** The code points of `input`, one string each. */
 const codePoints = (input: string): ReadonlyArray<string> => Arr.fromIterable(input);
 
-const codePointOf = (char: string): number => char.codePointAt(0) ?? 0;
+const codePointOf = (char: string): number => {
+  const codePoint = char.codePointAt(0);
+  if (codePoint === undefined) throw new RangeError("expected a non-empty character");
+  return codePoint;
+};
 
 const ASCII = /^\p{ASCII}*$/u;
 
