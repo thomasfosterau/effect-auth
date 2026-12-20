@@ -1,5 +1,12 @@
 # @thomasfosterau/effect-auth
 
+## 0.17.2
+
+### Patch Changes
+
+- 207e557: Share Argon2 cost profiles, verify limits, configuration checks, input guards and PHC header decoding between the core and WebAssembly hashers. Preserve legacy argon2i/argon2d verification and the workerd memory ceiling, and enforce the shared stored-hash bounds before either KDF runs.
+- c8d1102: Harden identity-provider URL checks against multiple trailing dots and block the reserved 6to4 relay anycast, IPv4 documentation, IPv6 benchmarking and RFC 9637 documentation ranges. Preserve the distinct IPv4-compatible and IPv4-mapped forms when expanding IPv6 addresses for CIDR matching.
+
 ## 0.17.1
 
 No changes in this release.
