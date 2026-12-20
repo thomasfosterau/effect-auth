@@ -1,6 +1,6 @@
 {
   "name": "@thomasfosterau/effect-auth-drizzle",
-  "version": "0.17.2",
+  "version": "0.17.3",
   "description": "PostgreSQL, SQLite and MySQL storage layers for effect-auth built on Drizzle ORM.",
   "keywords": [
     "auth",
