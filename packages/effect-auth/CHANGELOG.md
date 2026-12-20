@@ -1,5 +1,11 @@
 # @thomasfosterau/effect-auth
 
+## 0.17.3
+
+### Patch Changes
+
+- 48a8151: Reject malformed indexed reads, including empty DER object identifiers and unknown Drizzle promoted-column mappings, instead of silently substituting fallback values. Also reject OIDC id_tokens exactly at their `exp` boundary.
+
 ## 0.17.2
 
 ### Patch Changes
