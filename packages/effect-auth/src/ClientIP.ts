@@ -212,7 +212,7 @@ const expandIPv6 = (ip: string): Option.Option<string> => {
   const zoneIdx = ip.indexOf("%");
   if (zoneIdx >= 0) ip = ip.slice(0, zoneIdx);
 
-  // IPv4-mapped: ::ffff:a.b.c.d or ::a.b.c.d
+  // IPv4-mapped (::ffff:a.b.c.d) and IPv4-compatible (::a.b.c.d)
   const v4m = ip.match(/^::(?:ffff:)?(\d{1,3}(?:\.\d{1,3}){3})$/i)?.[1];
   if (v4m !== undefined) {
     const parts = v4m.split(".").map(Number);
@@ -221,8 +221,9 @@ const expandIPv6 = (ip: string): Option.Option<string> => {
     const [p0 = 0, p1 = 0, p2 = 0, p3 = 0] = parts;
     const hi = ((p0 << 8) | p1) >>> 0;
     const lo = ((p2 << 8) | p3) >>> 0;
+    const group5 = /^::ffff:/i.test(ip) ? "ffff" : "0000";
     return Option.some(
-      `0000:0000:0000:0000:0000:ffff:${hi.toString(16).padStart(4, "0")}:${lo.toString(16).padStart(4, "0")}`,
+      `0000:0000:0000:0000:0000:${group5}:${hi.toString(16).padStart(4, "0")}:${lo.toString(16).padStart(4, "0")}`,
     );
   }
 

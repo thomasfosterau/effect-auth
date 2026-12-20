@@ -108,6 +108,18 @@ describe("cidrContains", () => {
       expect(cidrContains("10.0.0.0/8", "::FFFF:11.0.0.1")).toBe(false);
     });
   });
+
+  describe("IPv4-compatible IPv6", () => {
+    it("keeps compatible addresses out of the mapped range", () => {
+      expect(cidrContains("::/96", "::127.0.0.1")).toBe(true);
+      expect(cidrContains("::ffff:0:0/96", "::127.0.0.1")).toBe(false);
+    });
+
+    it("keeps mapped addresses out of the compatible range", () => {
+      expect(cidrContains("::/96", "::ffff:127.0.0.1")).toBe(false);
+      expect(cidrContains("::ffff:0:0/96", "::ffff:127.0.0.1")).toBe(true);
+    });
+  });
 });
 
 // ---------------------------------------------------------------------------

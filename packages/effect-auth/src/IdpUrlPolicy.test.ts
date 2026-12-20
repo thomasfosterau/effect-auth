@@ -41,8 +41,23 @@ describe("idpUrlPolicy", () => {
     ["an internal zone", "https://idp.corp.internal/token"],
     ["a single label", "https://intranet/token"],
     ["a trailing dot", "https://localhost./token"],
+    ["multiple trailing dots on localhost", "https://localhost../token"],
+    ["multiple trailing dots on an internal zone", "https://metadata.internal../token"],
+    ["many trailing dots on a single label", "https://intranet.../token"],
   ])("refuses %s", (_label, url) => {
     expect(Option.isSome(strict(url))).toBe(true);
+  });
+
+  it.each([
+    ["192.0.2.0/24", "https://192.0.2.255/token", "https://192.0.3.1/token"],
+    ["192.88.99.0/24", "https://192.88.99.255/token", "https://192.88.100.1/token"],
+    ["198.51.100.0/24", "https://198.51.100.255/token", "https://198.51.101.1/token"],
+    ["203.0.113.0/24", "https://203.0.113.255/token", "https://203.0.114.1/token"],
+    ["2001:2::/48", "https://[2001:2:0:ffff::1]/token", "https://[2001:2:1::1]/token"],
+    ["3fff::/20", "https://[3fff:fff::1]/token", "https://[3fff:1000::1]/token"],
+  ])("refuses %s without blocking the next public range", (_range, inside, outside) => {
+    expect(Option.isSome(strict(inside))).toBe(true);
+    expect(strict(outside)).toEqual(Option.none());
   });
 
   it("with allowPrivate, accepts private and plain-http URLs but still refuses credentials", () => {
