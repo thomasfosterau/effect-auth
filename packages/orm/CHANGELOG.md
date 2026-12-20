@@ -1,5 +1,15 @@
 # @thomasfosterau/effect-auth-orm
 
+## 0.19.0
+
+### Minor Changes
+
+- 4318633: Upgrade `effect-orm`, `effect-orm-pg` and `effect-orm-sqlite` to `^0.6.0`. Read nullable columns as `Option`, write SQL `NULL` as `Option.none()`, and omit undefined optional options-object keys.
+
+### Patch Changes
+
+- @thomasfosterau/effect-auth@0.19.0
+
 ## 0.18.0
 
 ### Patch Changes
