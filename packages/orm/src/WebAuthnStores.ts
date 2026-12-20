@@ -152,9 +152,9 @@ const toCredential = (
     const attestation = yield* Effect.transposeOption(
       Option.map(
         Option.all({ format: row.attestationFormat, trust: row.attestationTrust }),
-        ({ format, trust }) =>
+        ({ format, trust: rawTrust }) =>
           Effect.map(
-            Result.match(decodeTrust(trust), {
+            Result.match(decodeTrust(rawTrust), {
               onFailure: (cause) =>
                 Effect.fail(
                   new Auth.Errors.AuthError({
