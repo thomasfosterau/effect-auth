@@ -92,7 +92,7 @@ const jsonValue = Schema.Union([
   Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 1_000_000 })),
 ]);
 
-const snapshot = Arbitrary.map(
+const snapshotArbitrary = Arbitrary.map(
   Arbitrary.all({
     sessionId: Arbitrary.schema(Schema.String),
     userId: Arbitrary.schema(Schema.String),
@@ -529,19 +529,22 @@ describe("HMAC-SHA384 cache cookies", () => {
 });
 
 describe("untrusted cache cookie properties", () => {
-  it.effect.prop("decodes what it encodes under the same secret", [snapshot], ([snapshot]) =>
-    Effect.gen(function* () {
-      const cookie = yield* encode(snapshot, cache, now, snapshot.session.id);
-      if (Option.isNone(cookie)) return false;
-      const decoded = yield* decode(cookie.value, cache, now, snapshot.session.id);
-      expect(decoded).toEqual(Option.some(snapshot));
-      return true;
-    }),
+  it.effect.prop(
+    "decodes what it encodes under the same secret",
+    [snapshotArbitrary],
+    ([snapshot]) =>
+      Effect.gen(function* () {
+        const cookie = yield* encode(snapshot, cache, now, snapshot.session.id);
+        if (Option.isNone(cookie)) return false;
+        const decoded = yield* decode(cookie.value, cache, now, snapshot.session.id);
+        expect(decoded).toEqual(Option.some(snapshot));
+        return true;
+      }),
   );
 
   it.effect.prop(
     "rejects single-byte mutations and a different secret",
-    [snapshot, mutationIndex, mutationBit],
+    [snapshotArbitrary, mutationIndex, mutationBit],
     ([snapshot, index, bit]) =>
       Effect.gen(function* () {
         const cookie = yield* encode(snapshot, cache, now, snapshot.session.id);

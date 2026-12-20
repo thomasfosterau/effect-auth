@@ -3,6 +3,7 @@ import { it } from "@effect/vitest";
 import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as P from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Errors from "./Errors.ts";
@@ -201,9 +202,7 @@ describe("untrusted identifier properties", () => {
     [Schema.String, Schema.Literals(["normalize", "strict"])],
     ([input, policy]) => {
       const result = checkEmail(input, policy);
-      expect(Option.exists(Result.getFailure(result), (error) => typeof error !== "string")).toBe(
-        false,
-      );
+      expect(Option.exists(Result.getFailure(result), (error) => !P.isString(error))).toBe(false);
     },
   );
 

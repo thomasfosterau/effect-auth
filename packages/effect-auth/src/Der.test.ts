@@ -3,15 +3,22 @@ import { it } from "@effect/vitest";
 import * as Arbitrary from "effect/Arbitrary";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
+import * as P from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Der from "./Der.ts";
 import * as X509 from "./X509.ts";
 import { GOOD_CERTIFICATE } from "./testing/IdpCertificates.ts";
 
-const certificateDer = Option.getOrThrow(
-  Arr.head(Result.getOrThrow(X509.derItems(GOOD_CERTIFICATE, "CERTIFICATE"))),
+const certificateItems = Result.getOrElse(
+  X509.derItems(GOOD_CERTIFICATE, "CERTIFICATE"),
+  (error) => {
+    throw new Error(`Invalid certificate fixture: ${error}`);
+  },
 );
+const certificateDer = Option.getOrElse(Arr.head(certificateItems), () => {
+  throw new Error("Certificate fixture is empty");
+});
 
 const certificateMutation = Arbitrary.map(
   Arbitrary.all({
@@ -30,7 +37,7 @@ const certificateMutation = Arbitrary.map(
   },
 );
 
-const tlv = Schema.Struct({
+const tlvSchema = Schema.Struct({
   tag: Schema.Int,
   tagNumber: Schema.Int,
   offset: Schema.Int,
@@ -40,9 +47,7 @@ const tlv = Schema.Struct({
 
 const expectCertificateRead = (der: Uint8Array) => {
   const result = X509.readCertificate(der);
-  expect(Option.exists(Result.getFailure(result), (error) => typeof error !== "string")).toBe(
-    false,
-  );
+  expect(Option.exists(Result.getFailure(result), (error) => !P.isString(error))).toBe(false);
 };
 
 describe("dottedOid", () => {
@@ -79,11 +84,11 @@ describe("untrusted DER and X.509 input", () => {
 
   it.prop(
     "nth returns the requested tag or a typed failure",
-    [Schema.Array(tlv), Schema.Int, Schema.Int],
+    [Schema.Array(tlvSchema), Schema.Int, Schema.Int],
     ([list, index, tag]) =>
       Result.match(Der.nth(list, index, tag, "an element"), {
         onSuccess: (found) => found.tag === tag,
-        onFailure: (error) => typeof error === "string",
+        onFailure: (error) => P.isString(error),
       }),
   );
 

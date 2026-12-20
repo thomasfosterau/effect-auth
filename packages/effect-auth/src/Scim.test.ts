@@ -1518,10 +1518,10 @@ describe("ScimService — groups", () => {
 });
 
 describe("Scim filter properties", () => {
-  let fixture: Awaited<ReturnType<typeof makeFixture>> | undefined;
+  let fixture: Option.Option<Awaited<ReturnType<typeof makeFixture>>> = Option.none();
 
   beforeAll(async () => {
-    fixture = await makeFixture();
+    fixture = Option.some(await makeFixture());
   });
 
   it.effect.prop(
@@ -1529,8 +1529,9 @@ describe("Scim filter properties", () => {
     [Schema.String],
     ([filter]) =>
       Effect.gen(function* () {
-        const fx = fixture;
-        assert(fx !== undefined);
+        const fx = Option.getOrElse(fixture, () => {
+          throw new Error("SCIM fixture is not initialized");
+        });
         const result = yield* Effect.result(fx.service.listGroups(fx.a.connection, { filter }));
         return Result.match(result, {
           onSuccess: () => true,
