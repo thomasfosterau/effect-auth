@@ -349,7 +349,7 @@ describe("GoogleOneTapService", () => {
         const expiresAt = DateTime.add(DateTime.makeUnsafe(now), { milliseconds: 60_000 });
         const nonces = ["n1", "n2", "n3", "n4", "n5"] as const;
         const claimsAtTestClock = (overrides: Schema.JsonObject = {}) =>
-          validClaims({ exp: nowSec + 300, iat: nowSec, ...overrides });
+          validClaims(Object.assign({ exp: nowSec + 300, iat: nowSec }, overrides));
         const cases: ReadonlyArray<readonly [string, string]> = [
           [
             signCredential(claimsAtTestClock({ aud: "someone-else", nonce: hashNonce(nonces[0]) })),
@@ -565,13 +565,13 @@ describe("GoogleOneTapService", () => {
       const original = globalThis.fetch;
       globalThis.fetch = () => Promise.resolve(Response.json(JWKS));
       const { atExpiry, expired } = yield* Effect.gen(function* () {
-        const atExpiry = yield* service.signIn(credential, nonce).pipe(Effect.provide(layer));
+        const atExpiryResult = yield* service.signIn(credential, nonce).pipe(Effect.provide(layer));
         yield* nonceStore.create(hashNonce(nonce), expiresAt);
         yield* TestClock.adjust("1 millis");
-        const expired = yield* Effect.flip(
+        const expiredResult = yield* Effect.flip(
           service.signIn(credential, nonce).pipe(Effect.provide(layer)),
         );
-        return { atExpiry, expired };
+        return { atExpiry: atExpiryResult, expired: expiredResult };
       }).pipe(
         Effect.ensuring(
           Effect.sync(() => {

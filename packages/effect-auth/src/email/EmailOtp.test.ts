@@ -931,10 +931,10 @@ describe("EmailOtpService", () => {
       const { atExpiry, expired } = yield* Effect.provide(
         Effect.gen(function* () {
           const service = yield* EmailOtp.make({ sendVerificationOtp: recordingSend });
-          const atExpiry = yield* service.signIn("edge@example.com", "123456");
+          const atExpiryResult = yield* service.signIn("edge@example.com", "123456");
           yield* TestClock.adjust("1 millis");
-          const expired = yield* Effect.result(service.signIn("late@example.com", "123456"));
-          return { atExpiry, expired };
+          const expiredResult = yield* Effect.result(service.signIn("late@example.com", "123456"));
+          return { atExpiry: atExpiryResult, expired: expiredResult };
         }),
         testContext,
       ).pipe(Effect.provide(TestHooks));

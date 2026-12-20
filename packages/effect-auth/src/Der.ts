@@ -53,8 +53,11 @@ export interface Tlv {
 }
 
 /** A byte the caller has already bounds-checked. */
-export const byteAt = (bytes: Uint8Array, index: number): number =>
-  Option.getOrThrow(Option.fromNullishOr(bytes[index]));
+export const byteAt = (bytes: Uint8Array, index: number): number => {
+  const byte = bytes[index];
+  if (byte === undefined) throw new RangeError(`DER byte ${index} is out of bounds`);
+  return byte;
+};
 
 /** At most three base-128 octets: tag numbers up to 2^21, past any the structures read here use. */
 const MAX_TAG_OCTETS = 3;

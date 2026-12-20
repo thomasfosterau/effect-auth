@@ -55,7 +55,10 @@ const organizations = MutableHashMap.empty<string, Organization>();
 const members = MutableHashMap.empty<string, Member>();
 const invitations = MutableHashMap.empty<string, Invitation>();
 const storedInvitation = () =>
-  Option.getOrThrow(Arr.head(Arr.fromIterable(MutableHashMap.values(invitations))));
+  Option.match(Arr.head(Arr.fromIterable(MutableHashMap.values(invitations))), {
+    onNone: () => assert.fail("expected a stored invitation"),
+    onSome: (invitation) => invitation,
+  });
 const teams = MutableHashMap.empty<string, Team>();
 const teamMembers: TeamMember[] = [];
 const orgRoles = MutableHashMap.empty<string, OrgRole>();
@@ -1266,7 +1269,10 @@ describe("OrganizationService", () => {
     Effect.gen(function* () {
       const config: OrganizationConfig = {
         roles: {
-          founder: [...Option.getOrThrow(R.get(defaultOrganizationRoles, "owner"))],
+          founder: Option.match(R.get(defaultOrganizationRoles, "owner"), {
+            onNone: () => assert.fail("missing the default owner role"),
+            onSome: (role) => [...role],
+          }),
           collaborator: ["invitation:create"],
         },
       };

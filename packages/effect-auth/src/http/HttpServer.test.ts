@@ -1040,7 +1040,11 @@ const getRequest = (path: string, headers: Record<string, string> = {}) =>
 const deleteRequest = (path: string, headers: Record<string, string> = {}) =>
   new Request(`http://test${path}`, { method: "DELETE", headers });
 
-const firstValue = <A>(values: ReadonlyArray<A>): A => Option.getOrThrow(Arr.head(values));
+const firstValue = <A>(values: ReadonlyArray<A>): A =>
+  Option.match(Arr.head(values), {
+    onNone: () => assert.fail("expected at least one value"),
+    onSome: (value) => value,
+  });
 
 const sessionIdFromSetCookie = (response: Response): string => {
   const setCookie = response.headers.get("set-cookie") ?? "";
@@ -5119,7 +5123,7 @@ interface CookieDirectives {
 const parseCookieDirectives = (res: Response, name: string): CookieDirectives => {
   const found = Arr.findFirst(
     Arr.map(res.headers.getSetCookie(), (header) => header.split(/;\s*/)),
-    ([pair]) => pair?.startsWith(`${name}=`) === true,
+    ([pair]) => pair !== undefined && pair.startsWith(`${name}=`),
   );
   const out: CookieDirectives = {};
   if (Option.isNone(found)) return out;
