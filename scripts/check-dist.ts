@@ -74,8 +74,25 @@ const allTargets: ReadonlyArray<Target> = [
       "@thomasfosterau/effect-orm-sqlite",
     ],
   },
-  { dir: "alchemy-cloudflare", peers: ["alchemy", "@alchemy.run/cloudflare"] },
-  { dir: "alchemy-postgres", peers: ["alchemy", "@effect/sql-pg"] },
+  {
+    dir: "alchemy-cloudflare",
+    peers: [
+      "alchemy",
+      "@alchemy.run/cloudflare",
+      "@thomasfosterau/effect-orm",
+      "@thomasfosterau/effect-orm-pg",
+      "@thomasfosterau/effect-orm-sqlite",
+    ],
+  },
+  {
+    dir: "alchemy-postgres",
+    peers: [
+      "alchemy",
+      "@effect/sql-pg",
+      "@thomasfosterau/effect-orm",
+      "@thomasfosterau/effect-orm-pg",
+    ],
+  },
 ];
 
 const arg = (flag: string): string | undefined => {

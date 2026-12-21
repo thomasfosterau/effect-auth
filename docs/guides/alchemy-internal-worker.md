@@ -41,8 +41,9 @@ const providers = Layer.mergeAll(
 yield * Postgres.AuthSchema.AuthSchema("auth-schema");
 ```
 
-Every deploy reconciles the `auth_*` tables in Postgres. The DDL is idempotent `CREATE … IF NOT
-EXISTS`, and the tables are dropped only with `dropOnDelete: true`.
+Every deploy migrates effect-auth-orm's `auth_*` preset in Postgres with effect-orm's migrator,
+which records each migration in `_effect_orm_schema` and refuses destructive changes. The tables
+are dropped only with `dropOnDelete: true`.
 
 ### Living with drizzle-kit migrations
 
@@ -51,11 +52,11 @@ ways. Choose one, not both:
 
 - **`AuthSchema` owns them.** Keep the `auth_*` tables out of your Drizzle schema, or declare
   them with `tablesFilter: ["!auth_*"]` in `drizzle.config.ts`, so drizzle-kit neither generates
-  nor drops them. `AuthSchema` reconciles them on each deploy.
-- **Your migrations own them.** Put `@thomasfosterau/effect-auth/sql`'s `schemaStatements` into a custom
-  migration (`drizzle-kit generate --custom`), keep the tables out of drizzle-kit's diff as above,
-  and don't declare `AuthSchema`. On each effect-auth upgrade, add the statements it gained to
-  a new custom migration.
+  nor drops them. `AuthSchema` migrates them on each deploy.
+- **Your migrations own them.** Generate the SQL for effect-auth-orm's `Preset.database` with
+  effect-orm's migration files (`effect-orm generate`), apply it from a custom migration
+  (`drizzle-kit generate --custom`), keep the tables out of drizzle-kit's diff as above, and
+  don't declare `AuthSchema`. On each effect-auth upgrade, generate again and add what changed.
 
 The first keeps the auth schema in step with the library version you deploy. The second keeps one
 migration history.

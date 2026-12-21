@@ -60,12 +60,16 @@
     "docs": "docgen"
   },
   "dependencies": {
-    "@thomasfosterau/effect-auth": "workspace:^"
+    "@thomasfosterau/effect-auth": "workspace:^",
+    "@thomasfosterau/effect-auth-orm": "workspace:^"
   },
   "devDependencies": {
     "@alchemy.run/cloudflare": "catalog:",
     "@effect/docgen": "catalog:",
     "@effect/vitest": "catalog:",
+    "@thomasfosterau/effect-orm": "catalog:",
+    "@thomasfosterau/effect-orm-pg": "catalog:",
+    "@thomasfosterau/effect-orm-sqlite": "catalog:",
     "@types/better-sqlite3": "catalog:",
     "@types/node": "catalog:",
     "alchemy": "catalog:",
@@ -75,6 +79,9 @@
   },
   "peerDependencies": {
     "@alchemy.run/cloudflare": "catalog:alchemy-peers",
+    "@thomasfosterau/effect-orm": "catalog:alchemy-peers",
+    "@thomasfosterau/effect-orm-pg": "catalog:alchemy-peers",
+    "@thomasfosterau/effect-orm-sqlite": "catalog:alchemy-peers",
     "alchemy": "catalog:alchemy-peers",
     "effect": "catalog:alchemy-peers"
   },

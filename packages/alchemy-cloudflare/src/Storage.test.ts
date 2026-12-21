@@ -8,12 +8,14 @@ import * as Option from "effect/Option";
 import * as Arr from "effect/Array";
 import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { SqlClient } from "effect/sql";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Auth from "@thomasfosterau/effect-auth";
 import * as Testing from "@thomasfosterau/effect-auth/testing";
-import { authTableNames } from "@thomasfosterau/effect-auth/sql";
 import * as D1Client from "./D1Client.ts";
+import * as Sql from "@thomasfosterau/effect-auth/sql";
+import { tableNames as authTableNames } from "@thomasfosterau/effect-auth-orm/Preset";
 import { layer, migrate, purgeExpired } from "./Storage.ts";
 import { makeTestD1, runtimeContext } from "./testShim.ts";
 
@@ -23,7 +25,7 @@ const runPromise = <A, E>(effect: Effect.Effect<A, E, RuntimeContext>): Promise<
 
 /**
  * Run an effect against a fresh D1-backed database with the schema applied and
- * every `@thomasfosterau/effect-auth/sql` store provided. Nothing is mocked
+ * every store of effect-auth-orm's preset provided. Nothing is mocked
  * above the raw binding: the stores, the DDL, the `SqlClient` and Alchemy's
  * D1 client are the real ones, and the binding is SQLite — which is what D1 is.
  */
@@ -60,7 +62,7 @@ describe("D1-backed effect-auth storage", () => {
       const tables = yield* Effect.promise(() =>
         runPromise(
           migrate(database).pipe(
-            // Every statement is `IF NOT EXISTS`: a second apply is a no-op.
+            // The migrator has recorded the schema: a second apply is a no-op.
             Effect.andThen(migrate(database)),
             Effect.andThen(
               Effect.gen(function* () {
@@ -77,6 +79,31 @@ describe("D1-backed effect-auth storage", () => {
       expect(tables).toEqual(Arr.sort(authTableNames, Order.String));
       expect(tables).toContain("auth_users");
       expect(tables).toContain("auth_sessions");
+    }),
+  );
+
+  it.effect("moves a database an earlier core `Sql.migrate` deploy created", () =>
+    Effect.gen(function* () {
+      const database = makeTestD1();
+      const client = D1Client.layer({ db: database });
+      const name = yield* Effect.promise(() =>
+        runPromise(
+          Effect.gen(function* () {
+            yield* Sql.migrate.pipe(Effect.provide(client));
+            yield* Effect.gen(function* () {
+              const sql = yield* SqlClient.SqlClient;
+              yield* sql`INSERT INTO auth_users (id, name, created_at, updated_at) VALUES ('u1', 'Ada', 1, 1)`;
+            }).pipe(Effect.provide(client));
+            yield* migrate(database);
+            const users = yield* Effect.gen(function* () {
+              const store = yield* Auth.UserStore.UserStore;
+              return yield* store.get("u1");
+            }).pipe(Effect.provide(layer(database)));
+            return Option.map(users, (user) => user.name);
+          }),
+        ),
+      );
+      expect(name).toEqual(Option.some("Ada"));
     }),
   );
 
@@ -536,6 +563,37 @@ describe("D1Client transactions", () => {
       );
       expect(result.afterRollback).toEqual(["a"]);
       expect(result.afterNested).toEqual(["a", "b"]);
+    }),
+  );
+
+  it.effect("keeps a committed savepoint's writes, and reads positional rows and streams", () =>
+    Effect.gen(function* () {
+      const database = makeTestD1();
+      const result = yield* Effect.promise(() =>
+        withSql(
+          database,
+          Effect.gen(function* () {
+            yield* setUp();
+            const sql = yield* SqlClient.SqlClient;
+            const positional = yield* sql.withTransaction(
+              Effect.gen(function* () {
+                yield* sql.withTransaction(sql`INSERT INTO t (id, n) VALUES ('b', 2)`);
+                // A positional read inside the transaction sees the released savepoint's write.
+                return yield* sql`SELECT id, n FROM t ORDER BY id`.values;
+              }),
+            );
+            const streamed = yield* Stream.runCollect(
+              sql<{ readonly id: string }>`SELECT id FROM t ORDER BY id`.stream,
+            );
+            return { positional, streamed: Arr.map(Arr.fromIterable(streamed), (row) => row.id) };
+          }),
+        ),
+      );
+      expect(result.positional).toEqual([
+        ["a", 1],
+        ["b", 2],
+      ]);
+      expect(result.streamed).toEqual(["a", "b"]);
     }),
   );
 

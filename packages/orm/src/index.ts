@@ -13,6 +13,8 @@
 export * as AccountActivityStore from "./AccountActivityStore.ts";
 /** @since 0.15.0 */
 export * as AccountLockoutStore from "./AccountLockoutStore.ts";
+/** @since 0.20.0 */
+export * as AdminUserStore from "./AdminUserStore.ts";
 /** @since 0.13.0 */
 export * as ApiKeyStore from "./ApiKeyStore.ts";
 /** @since 0.15.0 */
@@ -51,6 +53,8 @@ export * as PendingMultiFactorStore from "./PendingMultiFactorStore.ts";
 export * as Pg from "./Pg.ts";
 /** @since 0.17.0 */
 export * as Portable from "./Portable.ts";
+/** @since 0.20.0 */
+export * as Preset from "./Preset.ts";
 /** @since 0.13.0 */
 export * as RateLimitStore from "./RateLimitStore.ts";
 /** @since 0.13.0 */

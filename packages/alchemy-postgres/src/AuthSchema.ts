@@ -1,7 +1,7 @@
 /**
- * `AuthSchema`: an Alchemy v2 resource that reconciles
- * `@thomasfosterau/effect-auth/sql`'s `schemaStatements` in a Postgres
- * database. The database is given to the provider, never as a prop, because
+ * `AuthSchema`: an Alchemy v2 resource that brings a Postgres database onto
+ * effect-auth-orm's `auth_*` preset with effect-orm's migrator, moving the
+ * tables an earlier `@thomasfosterau/effect-auth/sql` deploy created. The database is given to the provider, never as a prop, because
  * props persist as plain data and a destroy runs from them. Tables survive
  * teardown unless `dropOnDelete` is set.
  *
@@ -18,13 +18,15 @@ import * as Effect from "effect/Effect";
 import type * as Layer from "effect/Layer";
 import * as Arr from "effect/Array";
 import * as R from "effect/Record";
-import { SqlClient, type SqlError } from "effect/sql";
-import * as Sql from "@thomasfosterau/effect-auth/sql";
+import { SqlClient, SqlError } from "effect/sql";
+import * as Auth from "@thomasfosterau/effect-auth";
+import * as Preset from "@thomasfosterau/effect-auth-orm/Preset";
+import * as Migrator from "@thomasfosterau/effect-orm-pg/Migrator";
 import * as Provider from "alchemy/Provider";
 import { Resource } from "alchemy/Resource";
 
-/** Every table the effect-auth schema creates (`@thomasfosterau/effect-auth/sql`'s list). */
-export const authTableNames: readonly string[] = Sql.authTableNames;
+/** Every table the effect-auth schema creates (effect-auth-orm's preset), sorted. */
+export const authTableNames: readonly string[] = Preset.tableNames;
 
 /**
  * The name a single-database {@link AuthSchemaProvider} registers its database
@@ -56,8 +58,8 @@ export interface AuthSchemaProps {
 export interface AuthSchemaAttributes {
   /** The auth tables observed in the database after reconciling, sorted. */
   readonly tables: readonly string[];
-  /** Number of DDL statements in the applied schema. */
-  readonly statements: number;
+  /** Number of effect-orm migrations recorded for the schema. */
+  readonly migrations: number;
   /** Epoch milliseconds at which the schema was last reconciled. */
   readonly appliedAt: number;
 }
@@ -130,31 +132,40 @@ const listAuthTables = (
     return rows.map((row) => row.name);
   }).pipe(Effect.provide(clientOf(database)));
 
-/** Drop every auth table. Idempotent (`DROP TABLE IF EXISTS`). */
-const dropAuthTables = (database: AuthSchemaDatabase): Effect.Effect<void, SqlError.SqlError> =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    yield* Effect.forEach(authTableNames, (name) => sql.unsafe(`DROP TABLE IF EXISTS ${name}`), {
-      concurrency: 1,
-      discard: true,
-    });
-  }).pipe(Effect.provide(clientOf(database)));
+/**
+ * Drop every auth table and the migrator's record of it (`Preset.drop`).
+ * Idempotent.
+ */
+const dropAuthTables = (
+  database: AuthSchemaDatabase,
+): Effect.Effect<void, Auth.Errors.AuthError | SqlError.SqlError> =>
+  Preset.drop.pipe(Effect.provide(clientOf(database)));
 
-/** Apply `@thomasfosterau/effect-auth/sql`'s DDL. Every statement is `IF NOT EXISTS`. */
+/** Bring the database onto the preset (`Preset.migrate`). Safe on every deploy. */
 const migrate = (database: AuthSchemaDatabase) =>
-  Sql.migrate.pipe(Effect.provide(clientOf(database)));
+  Preset.migrate(Migrator).pipe(Effect.provide(clientOf(database)));
+
+const migrations = (
+  database: AuthSchemaDatabase,
+): Effect.Effect<number, Auth.Errors.AuthError | SqlError.SqlError> =>
+  Migrator.history(Preset.database).pipe(
+    Effect.map((entries) => entries.length),
+    Effect.mapError((cause) =>
+      SqlError.isSqlError(cause)
+        ? cause
+        : new Auth.Errors.AuthError({ message: "effect-orm migration history unreadable", cause }),
+    ),
+    Effect.provide(clientOf(database)),
+  );
 
 const observe = (
   database: AuthSchemaDatabase,
   appliedAt: number,
-): Effect.Effect<AuthSchemaAttributes, SqlError.SqlError> =>
-  listAuthTables(database).pipe(
-    Effect.map((tables) => ({
-      tables,
-      statements: Sql.schemaStatements.length,
-      appliedAt,
-    })),
-  );
+): Effect.Effect<AuthSchemaAttributes, Auth.Errors.AuthError | SqlError.SqlError> =>
+  Effect.all(
+    { tables: listAuthTables(database), migrations: migrations(database) },
+    { concurrency: 1 },
+  ).pipe(Effect.map(({ tables, migrations: count }) => ({ tables, migrations: count, appliedAt })));
 
 /**
  * The databases an {@link AuthSchemaProvider} drives: {@link PostgresDatabase}s.
@@ -238,21 +249,14 @@ export const AuthSchemaProvider = (options: AuthSchemaProviderOptions) => {
   return Provider.succeed(AuthSchema, {
     read: ({ id, olds, output }) =>
       resolve(id, propsOrEmpty(olds)).pipe(
-        Effect.flatMap(listAuthTables),
-        Effect.map((tables) =>
-          Arr.match(tables, {
-            onEmpty: () => undefined,
-            onNonEmpty: (present) => ({
-              tables: present,
-              statements: Sql.schemaStatements.length,
-              appliedAt: output?.appliedAt ?? 0,
-            }),
-          }),
+        Effect.flatMap((database) => observe(database, output?.appliedAt ?? 0)),
+        Effect.map((observed) =>
+          Arr.isReadonlyArrayNonEmpty(observed.tables) ? observed : undefined,
         ),
       ),
 
-    // The schema is additive and idempotent: changes are always applied in
-    // place by re-running the migration. The bound database is never a
+    // Changes are always applied in place by re-running the migrator, which
+    // refuses destructive changes. The bound database is never a
     // replacement trigger, so a diff can never destroy auth data.
     diff: () => Effect.succeed({ action: "update" as const }),
 

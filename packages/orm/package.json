@@ -44,6 +44,10 @@
       "types": "./dist/AccountLockoutStore.d.ts",
       "import": "./dist/AccountLockoutStore.js"
     },
+    "./AdminUserStore": {
+      "types": "./dist/AdminUserStore.d.ts",
+      "import": "./dist/AdminUserStore.js"
+    },
     "./ApiKeyStore": {
       "types": "./dist/ApiKeyStore.d.ts",
       "import": "./dist/ApiKeyStore.js"
@@ -119,6 +123,10 @@
     "./Portable": {
       "types": "./dist/Portable.d.ts",
       "import": "./dist/Portable.js"
+    },
+    "./Preset": {
+      "types": "./dist/Preset.d.ts",
+      "import": "./dist/Preset.js"
     },
     "./RateLimitStore": {
       "types": "./dist/RateLimitStore.d.ts",

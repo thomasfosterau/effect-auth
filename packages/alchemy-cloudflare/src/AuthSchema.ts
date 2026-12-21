@@ -1,9 +1,9 @@
 /**
- * `AuthSchema`: an Alchemy Action that applies
- * `@thomasfosterau/effect-auth/sql`'s `schemaStatements` to a
- * `Cloudflare.D1.Database` on deploy, idempotently and beside the application's
- * own migrations. An Action has no delete, so the tables go only with the
- * database.
+ * `AuthSchema`: an Alchemy Action that brings a `Cloudflare.D1.Database` onto
+ * effect-auth-orm's `auth_*` preset on deploy, with effect-orm's SQLite
+ * migrator, beside the application's own migrations. A database an earlier
+ * `@thomasfosterau/effect-auth/sql` deploy created is moved first. An Action
+ * has no delete, so the tables go only with the database.
  *
  * @example
  * ```ts
@@ -17,12 +17,15 @@ import { QueryDatabase } from "@alchemy.run/cloudflare/D1/QueryDatabase";
 import { Action } from "alchemy/Action";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import { SqlClient, type SqlError } from "effect/sql";
-import * as Sql from "@thomasfosterau/effect-auth/sql";
+import * as Preset from "@thomasfosterau/effect-auth-orm/Preset";
+import { Snapshot } from "@thomasfosterau/effect-orm";
+import * as Migrator from "@thomasfosterau/effect-orm-sqlite/Migrator";
 import * as D1Client from "./D1Client.ts";
 
-/** Every table the effect-auth schema creates (`@thomasfosterau/effect-auth/sql`'s list). */
-export const authTableNames: readonly string[] = Sql.authTableNames;
+/** Every table the effect-auth schema creates (effect-auth-orm's preset), sorted. */
+export const authTableNames: readonly string[] = Preset.tableNames;
 
 /** The Action's Alchemy type tag. */
 export const AUTH_SCHEMA_TYPE = "effect-auth::D1AuthSchema";
@@ -31,16 +34,16 @@ export const AUTH_SCHEMA_TYPE = "effect-auth::D1AuthSchema";
 export interface AuthSchemaInput {
   /** The target database's id, so a replaced database is migrated again. */
   readonly databaseId: string;
-  /** `@thomasfosterau/effect-auth/sql`'s DDL, so a schema change is applied. */
-  readonly statements: readonly string[];
+  /** The preset's effect-orm snapshot, as JSON, so a schema change is applied. */
+  readonly schema: string;
 }
 
 /** What a run of the {@link AuthSchema} Action outputs. */
 export interface AuthSchemaAttributes {
   /** The auth tables observed in the database after applying, sorted. */
   readonly tables: readonly string[];
-  /** Number of DDL statements in the applied schema. */
-  readonly statements: number;
+  /** Number of effect-orm migrations recorded for the schema. */
+  readonly migrations: number;
   /** Epoch milliseconds at which the schema was last applied. */
   readonly appliedAt: number;
 }
@@ -79,14 +82,16 @@ export const AuthSchema = (id: string, database: Database) =>
       const db = yield* QueryDatabase(database);
       return (_input: AuthSchemaInput) =>
         Effect.gen(function* () {
-          yield* Sql.migrate;
+          yield* Preset.migrate(Migrator);
           const tables = yield* listAuthTables();
+          const history = yield* Migrator.history(Preset.database);
           const appliedAt = yield* Clock.currentTimeMillis;
-          return {
-            tables,
-            statements: Sql.schemaStatements.length,
-            appliedAt,
-          } satisfies AuthSchemaAttributes;
+          return { tables, migrations: history.length, appliedAt } satisfies AuthSchemaAttributes;
         }).pipe(Effect.provide(D1Client.layer({ db })));
     }),
-  )(id, { databaseId: database.databaseId, statements: Sql.schemaStatements });
+  )(id, {
+    databaseId: database.databaseId,
+    schema: Schema.encodeSync(Schema.fromJsonString(Schema.Unknown))(
+      Snapshot.fromDatabase(Preset.database, Migrator.renderer.dialect),
+    ),
+  });
