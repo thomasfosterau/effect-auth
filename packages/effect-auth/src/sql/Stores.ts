@@ -373,6 +373,7 @@ const joinedRowToSessionWithUser = (
  * `UserStore` reads `auth_users` too.
  *
  * @since 0.16.0
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
  */
 export const makeSessionUserReader: Effect.Effect<
   typeof Auth.SessionStore.SessionUserReader.Service,
@@ -391,7 +392,11 @@ export const makeSessionUserReader: Effect.Effect<
     ),
 }));
 
-/** `Auth.SessionStore.SessionStore` over the `auth_sessions` table; requires `SqlClient`. */
+/**
+ * `Auth.SessionStore.SessionStore` over the `auth_sessions` table; requires `SqlClient`.
+ *
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
+ */
 export const makeSessionStore: Effect.Effect<
   typeof Auth.SessionStore.SessionStore.Service,
   never,
@@ -476,6 +481,7 @@ interface IdleAccountRow {
  * `Auth.AccountActivityStore.AccountActivityStore` over the
  * `auth_account_activity` table, read beside `auth_users`; requires
  * `SqlClient`. `recordSignIn` is one upsert that keeps the later instant.
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
  */
 export const makeAccountActivityStore: Effect.Effect<
   typeof Auth.AccountActivityStore.AccountActivityStore.Service,
@@ -535,7 +541,11 @@ export const makeAccountActivityStore: Effect.Effect<
     ),
 }));
 
-/** `Auth.UserStore.UserStore` over the `auth_users` table; requires `SqlClient`. */
+/**
+ * `Auth.UserStore.UserStore` over the `auth_users` table; requires `SqlClient`.
+ *
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
+ */
 export const makeUserStore: Effect.Effect<
   typeof Auth.UserStore.UserStore.Service,
   never,
@@ -561,6 +571,7 @@ const USER_ATTRIBUTE_WRITE_ATTEMPTS = 16;
  * `delete` removes the user's `auth_user_roles` rows with the user row, in
  * one transaction: the roles are this subpath's own data about the user, and
  * no core store owns them.
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
  */
 export const makeUserServiceStore: Effect.Effect<
   typeof Auth.User.UserServiceStore.Service,
@@ -622,7 +633,11 @@ export const makeUserServiceStore: Effect.Effect<
 // EmailPasswordStore + PasswordResetUserStore (auth_users)
 // ---------------------------------------------------------------------------
 
-/** `Auth.Email.EmailPasswordStore` over the `auth_users` table; requires `SqlClient`. */
+/**
+ * `Auth.Email.EmailPasswordStore` over the `auth_users` table; requires `SqlClient`.
+ *
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
+ */
 export const makeEmailPasswordStore: Effect.Effect<
   typeof Auth.Email.EmailPasswordStore.Service,
   never,
@@ -641,7 +656,11 @@ export const makeEmailPasswordStore: Effect.Effect<
   } satisfies typeof Auth.Email.EmailPasswordStore.Service;
 });
 
-/** `Auth.Password.PasswordResetUserStore` over the `auth_users` table; requires `SqlClient`. */
+/**
+ * `Auth.Password.PasswordResetUserStore` over the `auth_users` table; requires `SqlClient`.
+ *
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
+ */
 export const makePasswordResetUserStore: Effect.Effect<
   typeof Auth.Password.PasswordResetUserStore.Service,
   never,
@@ -688,6 +707,7 @@ interface RolePermissionRow {
  * entities. The table carries no role-to-role edges, so this resolver
  * contributes no role inheritance — author that with `Auth.Rbac.entities` or
  * an application resolver.
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
  */
 export const makeRbacEntityResolver: Effect.Effect<
   typeof Auth.Authorizer.EntityResolver.Service,
@@ -734,6 +754,7 @@ export const makeRbacEntityResolver: Effect.Effect<
  * Policies are read once, where they are needed: pass the result to
  * `Auth.Authorizer.Authorizer.layer({ policies })` at startup, or re-read it behind a
  * `PolicyStore` if tenant edits must apply without a restart.
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
  */
 export const readRbacPolicies: Effect.Effect<
   ReadonlyArray<Auth.Policy.DeclarativePolicy>,
@@ -768,7 +789,11 @@ const rowToRateLimit = (row: RateLimitRow): Auth.RateLimit.RateLimitEntry =>
     ? { key: row.key, count: row.count, resetAt: row.reset_at }
     : { key: row.key, count: row.count, resetAt: row.reset_at, blockedUntil: row.blocked_until };
 
-/** `Auth.RateLimit.RateLimitStore` over the `auth_rate_limits` table; requires `SqlClient`. */
+/**
+ * `Auth.RateLimit.RateLimitStore` over the `auth_rate_limits` table; requires `SqlClient`.
+ *
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
+ */
 export const makeRateLimitStore: Effect.Effect<
   typeof Auth.RateLimit.RateLimitStore.Service,
   never,
@@ -914,7 +939,11 @@ const rowToEmailVerification = (row: EmailVerificationRow): Auth.Email.EmailVeri
   expiresAt: DateTime.makeUnsafe(row.expires_at),
 });
 
-/** `Auth.Email.EmailVerificationStore` over the `auth_email_verifications` table; requires `SqlClient`. */
+/**
+ * `Auth.Email.EmailVerificationStore` over the `auth_email_verifications` table; requires `SqlClient`.
+ *
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
+ */
 export const makeEmailVerificationStore: Effect.Effect<
   typeof Auth.Email.EmailVerificationStore.Service,
   never,
@@ -998,6 +1027,7 @@ const rowToChallenge = (
  * ceremony each challenge was issued for, in
  * `auth_webauthn_challenge_ceremonies`; requires `SqlClient`. A
  * challenge with no ceremony row reads as missing.
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
  */
 export const makeChallengeStore: Effect.Effect<
   typeof Auth.MultiFactor.ChallengeStore.Service,
@@ -1128,6 +1158,7 @@ const optionalFlag = (flag: boolean | undefined): number | null =>
  * `Auth.MultiFactor.CredentialStore` over the `auth_webauthn_credentials`
  * table and each credential's backup flags and AAGUID, in
  * `auth_webauthn_credential_flags`; requires `SqlClient`.
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
  */
 export const makeCredentialStore: Effect.Effect<
   typeof Auth.MultiFactor.CredentialStore.Service,
@@ -1334,6 +1365,7 @@ interface OAuthStateLinkRow {
 /**
  * `Auth.OAuth.OAuthStateStore` over the `auth_oauth_states` table, with a link
  * state's user in `auth_oauth_state_links`; requires `SqlClient`.
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
  */
 export const makeOAuthStateStore: Effect.Effect<
   typeof Auth.OAuth.OAuthStateStore.Service,
@@ -1428,7 +1460,11 @@ const rowToOAuthAccount = (row: OAuthAccountRow): Auth.OAuth.OAuthAccount => ({
   }),
 });
 
-/** `Auth.OAuth.OAuthAccountStore` over the `auth_oauth_accounts` table; requires `SqlClient`. */
+/**
+ * `Auth.OAuth.OAuthAccountStore` over the `auth_oauth_accounts` table; requires `SqlClient`.
+ *
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
+ */
 export const makeOAuthAccountStore: Effect.Effect<
   typeof Auth.OAuth.OAuthAccountStore.Service,
   never,
@@ -1521,7 +1557,11 @@ export const makeOAuthAccountStore: Effect.Effect<
   } satisfies typeof Auth.OAuth.OAuthAccountStore.Service;
 });
 
-/** `Auth.OAuth.OAuthUserStore` over the `auth_users` table; requires `SqlClient`. */
+/**
+ * `Auth.OAuth.OAuthUserStore` over the `auth_users` table; requires `SqlClient`.
+ *
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
+ */
 export const makeOAuthUserStore: Effect.Effect<
   typeof Auth.OAuth.OAuthUserStore.Service,
   never,
@@ -1574,7 +1614,11 @@ const rowToPasswordReset = (row: PasswordResetRow): Auth.Password.PasswordResetT
   expiresAt: DateTime.makeUnsafe(row.expires_at),
 });
 
-/** `Auth.Password.PasswordResetStore` over the `auth_password_resets` table; requires `SqlClient`. */
+/**
+ * `Auth.Password.PasswordResetStore` over the `auth_password_resets` table; requires `SqlClient`.
+ *
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
+ */
 export const makePasswordResetStore: Effect.Effect<
   typeof Auth.Password.PasswordResetStore.Service,
   never,
@@ -1626,7 +1670,11 @@ const rowToMagicLink = (row: MagicLinkRow): Auth.MagicLink.MagicLinkToken => ({
   expiresAt: DateTime.makeUnsafe(row.expires_at),
 });
 
-/** `Auth.MagicLink.MagicLinkStore` over the `auth_magic_links` table; requires `SqlClient`. */
+/**
+ * `Auth.MagicLink.MagicLinkStore` over the `auth_magic_links` table; requires `SqlClient`.
+ *
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
+ */
 export const makeMagicLinkStore: Effect.Effect<
   typeof Auth.MagicLink.MagicLinkStore.Service,
   never,
@@ -1662,7 +1710,11 @@ export const makeMagicLinkStore: Effect.Effect<
   } satisfies typeof Auth.MagicLink.MagicLinkStore.Service;
 });
 
-/** `Auth.MagicLink.MagicLinkUserStore` over the `auth_users` table; requires `SqlClient`. */
+/**
+ * `Auth.MagicLink.MagicLinkUserStore` over the `auth_users` table; requires `SqlClient`.
+ *
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
+ */
 export const makeMagicLinkUserStore: Effect.Effect<
   typeof Auth.MagicLink.MagicLinkUserStore.Service,
   never,
@@ -1713,6 +1765,7 @@ const rowToOtpFailures = (row: EmailOtpFailuresRow): Auth.Types.OtpFailures => (
  * `Auth.Email.EmailOtpStore` over the `auth_email_otps` table, with each
  * pair's failure budget in `auth_email_otp_failures`; requires
  * `SqlClient`.
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
  */
 export const makeEmailOtpStore: Effect.Effect<
   typeof Auth.Email.EmailOtpStore.Service,
@@ -1818,7 +1871,11 @@ export const makeEmailOtpStore: Effect.Effect<
   } satisfies typeof Auth.Email.EmailOtpStore.Service;
 });
 
-/** `Auth.Email.EmailOtpUserStore` over the `auth_users` table; requires `SqlClient`. */
+/**
+ * `Auth.Email.EmailOtpUserStore` over the `auth_users` table; requires `SqlClient`.
+ *
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
+ */
 export const makeEmailOtpUserStore: Effect.Effect<
   typeof Auth.Email.EmailOtpUserStore.Service,
   never,
@@ -1837,6 +1894,7 @@ export const makeEmailOtpUserStore: Effect.Effect<
  * How many expired rows one {@link purgeExpired} run deleted, per table. The
  * companion tables (OAuth link states, WebAuthn ceremonies, second-factor attempt counts,
  * lockout attempt times) lose their orphaned rows in the same run, uncounted.
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
  */
 export interface PurgeExpiredResult {
   /** Rows deleted from `auth_sessions`: past their `expires_at`. */
@@ -1897,6 +1955,7 @@ export interface PurgeExpiredResult {
  *
  * {@link purgeExpiredWith} is the same purge with a cap on the rows each table
  * loses per run, and the two retentions.
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
  */
 export const purgeExpired: Effect.Effect<
   PurgeExpiredResult,
@@ -1904,7 +1963,11 @@ export const purgeExpired: Effect.Effect<
   SqlClient.SqlClient
 > = Effect.suspend(() => purgeExpiredWith());
 
-/** Options for {@link purgeExpiredWith}. */
+/**
+ * Options for {@link purgeExpiredWith}.
+ *
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
+ */
 export interface PurgeExpiredOptions {
   /**
    * The most rows the run deletes from each table. A positive integer;
@@ -1924,9 +1987,17 @@ export interface PurgeExpiredOptions {
   readonly accountLockoutRetention?: Duration.Input;
 }
 
-/** {@link PurgeExpiredOptions.otpFailureRetention}'s default. */
+/**
+ * {@link PurgeExpiredOptions.otpFailureRetention}'s default.
+ *
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
+ */
 export const DEFAULT_OTP_FAILURE_RETENTION: Duration.Duration = Duration.hours(25);
-/** {@link PurgeExpiredOptions.accountLockoutRetention}'s default. */
+/**
+ * {@link PurgeExpiredOptions.accountLockoutRetention}'s default.
+ *
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
+ */
 export const DEFAULT_ACCOUNT_LOCKOUT_RETENTION: Duration.Duration = Duration.days(1);
 
 const retentionMillis = (
@@ -1963,6 +2034,7 @@ const retentionMillis = (
  * // One bounded tick: at most 500 rows from each table.
  * const tick = Sql.purgeExpiredWith({ limit: 500 })
  * ```
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
  */
 export const purgeExpiredWith = (
   options?: PurgeExpiredOptions,
@@ -2208,7 +2280,11 @@ const rowToMultiFactor = (
 /** How many times `useBackupCode` re-reads after losing its compare-and-set to a concurrent change. */
 const backupCodeRetries = 8;
 
-/** `Auth.MultiFactor.MultiFactorStore` over the `auth_multi_factor` table; requires `SqlClient`. */
+/**
+ * `Auth.MultiFactor.MultiFactorStore` over the `auth_multi_factor` table; requires `SqlClient`.
+ *
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
+ */
 export const makeMultiFactorStore: Effect.Effect<
   typeof Auth.MultiFactor.MultiFactorStore.Service,
   never,
@@ -2344,7 +2420,11 @@ const rowToPendingMultiFactor = (
   createdAt: DateTime.makeUnsafe(row.created_at),
 });
 
-/** `Auth.MultiFactor.PendingMultiFactorStore` over the `auth_pending_multi_factor` table; requires `SqlClient`. */
+/**
+ * `Auth.MultiFactor.PendingMultiFactorStore` over the `auth_pending_multi_factor` table; requires `SqlClient`.
+ *
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
+ */
 export const makePendingMultiFactorStore: Effect.Effect<
   typeof Auth.MultiFactor.PendingMultiFactorStore.Service,
   never,
@@ -2484,7 +2564,11 @@ const rowToIdentifier = (
     })),
   );
 
-/** `Auth.Identifier.IdentifierStore` over the `auth_identifiers` table; requires `SqlClient`. */
+/**
+ * `Auth.Identifier.IdentifierStore` over the `auth_identifiers` table; requires `SqlClient`.
+ *
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
+ */
 export const makeIdentifierStore: Effect.Effect<
   typeof Auth.Identifier.IdentifierStore.Service,
   never,
@@ -2594,7 +2678,11 @@ const rowToLockout = (row: AccountLockoutRow): Auth.Plugins.AccountLockoutRecord
     ? { failures: row.failures }
     : { failures: row.failures, lockedUntil: row.locked_until };
 
-/** `Auth.Plugins.AccountLockoutStore` over the `auth_account_lockouts` table; requires `SqlClient`. */
+/**
+ * `Auth.Plugins.AccountLockoutStore` over the `auth_account_lockouts` table; requires `SqlClient`.
+ *
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
+ */
 export const makeAccountLockoutStore: Effect.Effect<
   typeof Auth.Plugins.AccountLockoutStore.Service,
   never,
@@ -2718,7 +2806,11 @@ const rowToApiKey = (row: ApiKeyRow): Effect.Effect<Auth.ApiKey.ApiKey, Auth.Err
     catch: (cause) => new Auth.Errors.AuthError({ message: "api key decode failed", cause }),
   });
 
-/** `Auth.ApiKey.ApiKeyStore` over the `auth_api_keys` table; requires `SqlClient`. */
+/**
+ * `Auth.ApiKey.ApiKeyStore` over the `auth_api_keys` table; requires `SqlClient`.
+ *
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
+ */
 export const makeApiKeyStore: Effect.Effect<
   typeof Auth.ApiKey.ApiKeyStore.Service,
   never,
@@ -2999,6 +3091,7 @@ const rowToOrgRole =
  * parent last, in one transaction, so a retry after an interrupted D1 batch
  * finishes the cascade. `deleteOrganization` also releases the organization's
  * `auth_organization_domains` claims.
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
  */
 export const makeOrganizationStore: Effect.Effect<
   typeof Auth.Organization.OrganizationStore.Service,
@@ -3325,6 +3418,7 @@ const rowToOrganizationDomain =
  * `Auth.Organization.OrganizationDomainStore` over `auth_organization_domains`;
  * requires `SqlClient`. The unique indexes on `(organization_id, domain)` and
  * on `domain` over the verified rows hold the claim rules under concurrency.
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
  */
 export const makeOrganizationDomainStore: Effect.Effect<
   typeof Auth.Organization.OrganizationDomainStore.Service,
@@ -3454,6 +3548,7 @@ const rowToApproval = (
  * unexpired request and then touches the request under the same guard in one
  * transaction, so a concurrent `settle` (one guarded `UPDATE … RETURNING`)
  * and an approval are ordered by the request row's lock on PostgreSQL.
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
  */
 export const makeDualAuthorizationStore: Effect.Effect<
   typeof Auth.DualAuthorization.DualAuthorizationStore.Service,
@@ -3616,7 +3711,11 @@ interface ListedUserRow extends Omit<UserRow, "password_hash"> {
 /** `value` as a `LIKE` pattern matching it as a literal substring (escape `\\`). */
 const likeSubstring = (value: string): string => `%${value.replace(/[\\%_]/g, "\\$&")}%`;
 
-/** `Auth.Admin.AdminUserStore` over the `auth_users` and `auth_identifiers` tables; requires `SqlClient`. */
+/**
+ * `Auth.Admin.AdminUserStore` over the `auth_users` and `auth_identifiers` tables; requires `SqlClient`.
+ *
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
+ */
 export const makeAdminUserStore: Effect.Effect<
   typeof Auth.Admin.AdminUserStore.Service,
   never,
@@ -3672,42 +3771,70 @@ export const makeAdminUserStore: Effect.Effect<
 // Layers
 // ---------------------------------------------------------------------------
 
-/** Provides `Auth.AccountActivityStore.AccountActivityStore` from {@link makeAccountActivityStore}; requires `SqlClient`. */
+/**
+ * Provides `Auth.AccountActivityStore.AccountActivityStore` from {@link makeAccountActivityStore}; requires `SqlClient`.
+ *
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
+ */
 export const AccountActivityStoreLayer: Layer.Layer<
   Auth.AccountActivityStore.AccountActivityStore,
   never,
   SqlClient.SqlClient
 > = Layer.effect(Auth.AccountActivityStore.AccountActivityStore, makeAccountActivityStore);
 
-/** Provides `Auth.SessionStore.SessionUserReader` from {@link makeSessionUserReader}; requires `SqlClient`. */
+/**
+ * Provides `Auth.SessionStore.SessionUserReader` from {@link makeSessionUserReader}; requires `SqlClient`.
+ *
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
+ */
 export const SessionUserReaderLayer: Layer.Layer<
   Auth.SessionStore.SessionUserReader,
   never,
   SqlClient.SqlClient
 > = Layer.effect(Auth.SessionStore.SessionUserReader, makeSessionUserReader);
 
-/** Provides `Auth.SessionStore.SessionStore` from {@link makeSessionStore}; requires `SqlClient`. */
+/**
+ * Provides `Auth.SessionStore.SessionStore` from {@link makeSessionStore}; requires `SqlClient`.
+ *
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
+ */
 export const SessionStoreLayer: Layer.Layer<
   Auth.SessionStore.SessionStore,
   never,
   SqlClient.SqlClient
 > = Layer.effect(Auth.SessionStore.SessionStore, makeSessionStore);
-/** Provides `Auth.UserStore.UserStore` from {@link makeUserStore}; requires `SqlClient`. */
+/**
+ * Provides `Auth.UserStore.UserStore` from {@link makeUserStore}; requires `SqlClient`.
+ *
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
+ */
 export const UserStoreLayer: Layer.Layer<Auth.UserStore.UserStore, never, SqlClient.SqlClient> =
   Layer.effect(Auth.UserStore.UserStore, makeUserStore);
-/** Provides `Auth.User.UserServiceStore` from {@link makeUserServiceStore}; requires `SqlClient`. */
+/**
+ * Provides `Auth.User.UserServiceStore` from {@link makeUserServiceStore}; requires `SqlClient`.
+ *
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
+ */
 export const UserServiceStoreLayer: Layer.Layer<
   Auth.User.UserServiceStore,
   never,
   SqlClient.SqlClient
 > = Layer.effect(Auth.User.UserServiceStore, makeUserServiceStore);
-/** Provides `Auth.Email.EmailPasswordStore` from {@link makeEmailPasswordStore}; requires `SqlClient`. */
+/**
+ * Provides `Auth.Email.EmailPasswordStore` from {@link makeEmailPasswordStore}; requires `SqlClient`.
+ *
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
+ */
 export const EmailPasswordStoreLayer: Layer.Layer<
   Auth.Email.EmailPasswordStore,
   never,
   SqlClient.SqlClient
 > = Layer.effect(Auth.Email.EmailPasswordStore, makeEmailPasswordStore);
-/** Provides `Auth.Password.PasswordResetUserStore` from {@link makePasswordResetUserStore}; requires `SqlClient`. */
+/**
+ * Provides `Auth.Password.PasswordResetUserStore` from {@link makePasswordResetUserStore}; requires `SqlClient`.
+ *
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
+ */
 export const PasswordResetUserStoreLayer: Layer.Layer<
   Auth.Password.PasswordResetUserStore,
   never,
@@ -3719,109 +3846,182 @@ export const PasswordResetUserStoreLayer: Layer.Layer<
  * Deliberately outside {@link layer}: `EntityResolver` is a single slot an
  * application usually fills with a composed resolver (its own entities, the
  * organization bridge, this one), not a storage interface to bundle.
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
  */
 export const RbacEntityResolverLayer: Layer.Layer<
   Auth.Authorizer.EntityResolver,
   never,
   SqlClient.SqlClient
 > = Layer.effect(Auth.Authorizer.EntityResolver, makeRbacEntityResolver);
-/** Provides `Auth.RateLimit.RateLimitStore` from {@link makeRateLimitStore}; requires `SqlClient`. */
+/**
+ * Provides `Auth.RateLimit.RateLimitStore` from {@link makeRateLimitStore}; requires `SqlClient`.
+ *
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
+ */
 export const RateLimitStoreLayer: Layer.Layer<
   Auth.RateLimit.RateLimitStore,
   never,
   SqlClient.SqlClient
 > = Layer.effect(Auth.RateLimit.RateLimitStore, makeRateLimitStore);
-/** Provides `Auth.Email.EmailVerificationStore` from {@link makeEmailVerificationStore}; requires `SqlClient`. */
+/**
+ * Provides `Auth.Email.EmailVerificationStore` from {@link makeEmailVerificationStore}; requires `SqlClient`.
+ *
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
+ */
 export const EmailVerificationStoreLayer: Layer.Layer<
   Auth.Email.EmailVerificationStore,
   never,
   SqlClient.SqlClient
 > = Layer.effect(Auth.Email.EmailVerificationStore, makeEmailVerificationStore);
-/** Provides `Auth.MultiFactor.ChallengeStore` from {@link makeChallengeStore}; requires `SqlClient`. */
+/**
+ * Provides `Auth.MultiFactor.ChallengeStore` from {@link makeChallengeStore}; requires `SqlClient`.
+ *
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
+ */
 export const ChallengeStoreLayer: Layer.Layer<
   Auth.MultiFactor.ChallengeStore,
   never,
   SqlClient.SqlClient
 > = Layer.effect(Auth.MultiFactor.ChallengeStore, makeChallengeStore);
-/** Provides `Auth.MultiFactor.CredentialStore` from {@link makeCredentialStore}; requires `SqlClient`. */
+/**
+ * Provides `Auth.MultiFactor.CredentialStore` from {@link makeCredentialStore}; requires `SqlClient`.
+ *
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
+ */
 export const CredentialStoreLayer: Layer.Layer<
   Auth.MultiFactor.CredentialStore,
   never,
   SqlClient.SqlClient
 > = Layer.effect(Auth.MultiFactor.CredentialStore, makeCredentialStore);
-/** Provides `Auth.OAuth.OAuthStateStore` from {@link makeOAuthStateStore}; requires `SqlClient`. */
+/**
+ * Provides `Auth.OAuth.OAuthStateStore` from {@link makeOAuthStateStore}; requires `SqlClient`.
+ *
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
+ */
 export const OAuthStateStoreLayer: Layer.Layer<
   Auth.OAuth.OAuthStateStore,
   never,
   SqlClient.SqlClient
 > = Layer.effect(Auth.OAuth.OAuthStateStore, makeOAuthStateStore);
-/** Provides `Auth.OAuth.OAuthAccountStore` from {@link makeOAuthAccountStore}; requires `SqlClient`. */
+/**
+ * Provides `Auth.OAuth.OAuthAccountStore` from {@link makeOAuthAccountStore}; requires `SqlClient`.
+ *
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
+ */
 export const OAuthAccountStoreLayer: Layer.Layer<
   Auth.OAuth.OAuthAccountStore,
   never,
   SqlClient.SqlClient
 > = Layer.effect(Auth.OAuth.OAuthAccountStore, makeOAuthAccountStore);
-/** Provides `Auth.OAuth.OAuthUserStore` from {@link makeOAuthUserStore}; requires `SqlClient`. */
+/**
+ * Provides `Auth.OAuth.OAuthUserStore` from {@link makeOAuthUserStore}; requires `SqlClient`.
+ *
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
+ */
 export const OAuthUserStoreLayer: Layer.Layer<
   Auth.OAuth.OAuthUserStore,
   never,
   SqlClient.SqlClient
 > = Layer.effect(Auth.OAuth.OAuthUserStore, makeOAuthUserStore);
-/** Provides `Auth.Password.PasswordResetStore` from {@link makePasswordResetStore}; requires `SqlClient`. */
+/**
+ * Provides `Auth.Password.PasswordResetStore` from {@link makePasswordResetStore}; requires `SqlClient`.
+ *
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
+ */
 export const PasswordResetStoreLayer: Layer.Layer<
   Auth.Password.PasswordResetStore,
   never,
   SqlClient.SqlClient
 > = Layer.effect(Auth.Password.PasswordResetStore, makePasswordResetStore);
-/** Provides `Auth.MagicLink.MagicLinkStore` from {@link makeMagicLinkStore}; requires `SqlClient`. */
+/**
+ * Provides `Auth.MagicLink.MagicLinkStore` from {@link makeMagicLinkStore}; requires `SqlClient`.
+ *
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
+ */
 export const MagicLinkStoreLayer: Layer.Layer<
   Auth.MagicLink.MagicLinkStore,
   never,
   SqlClient.SqlClient
 > = Layer.effect(Auth.MagicLink.MagicLinkStore, makeMagicLinkStore);
-/** Provides `Auth.MagicLink.MagicLinkUserStore` from {@link makeMagicLinkUserStore}; requires `SqlClient`. */
+/**
+ * Provides `Auth.MagicLink.MagicLinkUserStore` from {@link makeMagicLinkUserStore}; requires `SqlClient`.
+ *
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
+ */
 export const MagicLinkUserStoreLayer: Layer.Layer<
   Auth.MagicLink.MagicLinkUserStore,
   never,
   SqlClient.SqlClient
 > = Layer.effect(Auth.MagicLink.MagicLinkUserStore, makeMagicLinkUserStore);
-/** Provides `Auth.Email.EmailOtpStore` from {@link makeEmailOtpStore}; requires `SqlClient`. */
+/**
+ * Provides `Auth.Email.EmailOtpStore` from {@link makeEmailOtpStore}; requires `SqlClient`.
+ *
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
+ */
 export const EmailOtpStoreLayer: Layer.Layer<Auth.Email.EmailOtpStore, never, SqlClient.SqlClient> =
   Layer.effect(Auth.Email.EmailOtpStore, makeEmailOtpStore);
-/** Provides `Auth.Email.EmailOtpUserStore` from {@link makeEmailOtpUserStore}; requires `SqlClient`. */
+/**
+ * Provides `Auth.Email.EmailOtpUserStore` from {@link makeEmailOtpUserStore}; requires `SqlClient`.
+ *
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
+ */
 export const EmailOtpUserStoreLayer: Layer.Layer<
   Auth.Email.EmailOtpUserStore,
   never,
   SqlClient.SqlClient
 > = Layer.effect(Auth.Email.EmailOtpUserStore, makeEmailOtpUserStore);
-/** Provides `Auth.MultiFactor.MultiFactorStore` from {@link makeMultiFactorStore}; requires `SqlClient`. */
+/**
+ * Provides `Auth.MultiFactor.MultiFactorStore` from {@link makeMultiFactorStore}; requires `SqlClient`.
+ *
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
+ */
 export const MultiFactorStoreLayer: Layer.Layer<
   Auth.MultiFactor.MultiFactorStore,
   never,
   SqlClient.SqlClient
 > = Layer.effect(Auth.MultiFactor.MultiFactorStore, makeMultiFactorStore);
-/** Provides `Auth.MultiFactor.PendingMultiFactorStore` from {@link makePendingMultiFactorStore}; requires `SqlClient`. */
+/**
+ * Provides `Auth.MultiFactor.PendingMultiFactorStore` from {@link makePendingMultiFactorStore}; requires `SqlClient`.
+ *
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
+ */
 export const PendingMultiFactorStoreLayer: Layer.Layer<
   Auth.MultiFactor.PendingMultiFactorStore,
   never,
   SqlClient.SqlClient
 > = Layer.effect(Auth.MultiFactor.PendingMultiFactorStore, makePendingMultiFactorStore);
-/** Provides `Auth.Identifier.IdentifierStore` from {@link makeIdentifierStore}; requires `SqlClient`. */
+/**
+ * Provides `Auth.Identifier.IdentifierStore` from {@link makeIdentifierStore}; requires `SqlClient`.
+ *
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
+ */
 export const IdentifierStoreLayer: Layer.Layer<
   Auth.Identifier.IdentifierStore,
   never,
   SqlClient.SqlClient
 > = Layer.effect(Auth.Identifier.IdentifierStore, makeIdentifierStore);
-/** Provides `Auth.Plugins.AccountLockoutStore` from {@link makeAccountLockoutStore}; requires `SqlClient`. */
+/**
+ * Provides `Auth.Plugins.AccountLockoutStore` from {@link makeAccountLockoutStore}; requires `SqlClient`.
+ *
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
+ */
 export const AccountLockoutStoreLayer: Layer.Layer<
   Auth.Plugins.AccountLockoutStore,
   never,
   SqlClient.SqlClient
 > = Layer.effect(Auth.Plugins.AccountLockoutStore, makeAccountLockoutStore);
-/** Provides `Auth.ApiKey.ApiKeyStore` from {@link makeApiKeyStore}; requires `SqlClient`. */
+/**
+ * Provides `Auth.ApiKey.ApiKeyStore` from {@link makeApiKeyStore}; requires `SqlClient`.
+ *
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
+ */
 export const ApiKeyStoreLayer: Layer.Layer<Auth.ApiKey.ApiKeyStore, never, SqlClient.SqlClient> =
   Layer.effect(Auth.ApiKey.ApiKeyStore, makeApiKeyStore);
-/** Provides `Auth.Organization.OrganizationStore` from {@link makeOrganizationStore}; requires `SqlClient`. */
+/**
+ * Provides `Auth.Organization.OrganizationStore` from {@link makeOrganizationStore}; requires `SqlClient`.
+ *
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
+ */
 export const OrganizationStoreLayer: Layer.Layer<
   Auth.Organization.OrganizationStore,
   never,
@@ -3833,6 +4033,7 @@ export const OrganizationStoreLayer: Layer.Layer<
  *
  * Deliberately outside {@link layer}: providing it turns on domain claims and
  * JIT provisioning in `OrganizationService`, which an application opts into.
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
  */
 export const OrganizationDomainStoreLayer: Layer.Layer<
   Auth.Organization.OrganizationDomainStore,
@@ -3896,6 +4097,7 @@ const rowToAuditCheckpoint = (row: AuditCheckpointRow): Auth.AuditLog.AuditCheck
  * nothing else (`docs/OBSERVABILITY.md`). An append whose sequence is taken
  * writes nothing (`ON CONFLICT DO NOTHING … RETURNING`), so of two writers
  * racing for one sequence exactly one lands.
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
  */
 export const makeAuditStore: Effect.Effect<
   typeof Auth.AuditLog.AuditStore.Service,
@@ -3941,7 +4143,11 @@ export const makeAuditStore: Effect.Effect<
   } satisfies typeof Auth.AuditLog.AuditStore.Service;
 });
 
-/** Provides `Auth.AuditLog.AuditStore` from {@link makeAuditStore}; requires `SqlClient`. */
+/**
+ * Provides `Auth.AuditLog.AuditStore` from {@link makeAuditStore}; requires `SqlClient`.
+ *
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
+ */
 export const AuditStoreLayer: Layer.Layer<Auth.AuditLog.AuditStore, never, SqlClient.SqlClient> =
   Layer.effect(Auth.AuditLog.AuditStore, makeAuditStore);
 
@@ -3949,13 +4155,18 @@ export const AuditStoreLayer: Layer.Layer<Auth.AuditLog.AuditStore, never, SqlCl
  * Provides `Auth.DualAuthorization.DualAuthorizationStore` from
  * {@link makeDualAuthorizationStore}; requires `SqlClient`. Outside
  * {@link layer}: an application opts into dual authorization.
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
  */
 export const DualAuthorizationStoreLayer: Layer.Layer<
   Auth.DualAuthorization.DualAuthorizationStore,
   never,
   SqlClient.SqlClient
 > = Layer.effect(Auth.DualAuthorization.DualAuthorizationStore, makeDualAuthorizationStore);
-/** Provides `Auth.Admin.AdminUserStore` from {@link makeAdminUserStore}; requires `SqlClient`. */
+/**
+ * Provides `Auth.Admin.AdminUserStore` from {@link makeAdminUserStore}; requires `SqlClient`.
+ *
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
+ */
 export const AdminUserStoreLayer: Layer.Layer<
   Auth.Admin.AdminUserStore,
   never,
@@ -3980,6 +4191,7 @@ export const AdminUserStoreLayer: Layer.Layer<
  * Authorization is not bundled: wire {@link RbacEntityResolverLayer} and
  * {@link readRbacPolicies} into an `Authorizer` yourself, because
  * `EntityResolver` is one slot an application composes rather than a store.
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
  */
 export const layer: Layer.Layer<
   | Auth.SessionStore.SessionStore

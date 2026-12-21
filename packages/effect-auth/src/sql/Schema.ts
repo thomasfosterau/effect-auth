@@ -13,6 +13,7 @@ import * as Auth from "../index.ts";
 /**
  * The ordered list of DDL statements that create the auth schema. Each entry
  * is a single statement so it can be executed through a prepared statement.
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
  */
 export const schemaStatements: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS auth_users (
@@ -394,6 +395,7 @@ const CREATE_TABLE = /create\s+table\s+if\s+not\s+exists\s+(\w+)/i;
  * it cannot drift from the DDL that is actually applied. A tool that owns the
  * schema's lifecycle (the Alchemy `AuthSchema` resources) reads it to list or
  * drop the tables.
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
  */
 export const authTableNames: readonly string[] = schemaStatements.flatMap((statement) => {
   const name = CREATE_TABLE.exec(statement)?.[1];
@@ -405,6 +407,7 @@ export const authTableNames: readonly string[] = schemaStatements.flatMap((state
  *
  * Run this once during provisioning, or on each cold start — every statement
  * uses `IF NOT EXISTS`, so repeated runs are no-ops.
+ * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
  */
 export const migrate: Effect.Effect<void, Auth.Errors.AuthError, SqlClient.SqlClient> =
   SqlClient.SqlClient.use((sql) =>

@@ -99,9 +99,12 @@ JWTs already issued (`Jwt`) cannot be revoked and expire on their own. Short-liv
 
 ## SQL storage (`/sql`)
 
+> [!WARNING]
+> Deprecated, and removed in a later 0.x minor. Use effect-auth-orm's `auth_*` preset ([`@thomasfosterau/effect-auth-orm/Preset`](https://github.com/thomasfosterau/effect-auth/tree/trunk/packages/orm)): the same stores over effect-orm, for SQLite, D1 and PostgreSQL. Its `migrate`, given a dialect's effect-orm migrator, moves a database `/sql`'s `migrate` created onto its tables on the first run, keeping the rows. The Alchemy packages already build on it. `readScopeWhere` is not deprecated.
+
 Driver-agnostic SQL storage, built on `effect/sql`: one `Layer` that implements the core's store contracts over any `SqlClient`, plus the DDL that creates their tables.
 
-`effect/sql` ships in `effect`, so the subpath adds no dependency. Add a `SqlClient` driver for a [supported dialect](#dialects) at the same version as `effect` (for example `@effect/sql-pg`); the package bundles none. On Alchemy, [`@thomasfosterau/effect-auth-alchemy-cloudflare`](https://github.com/thomasfosterau/effect-auth/tree/trunk/packages/alchemy-cloudflare) (D1) and [`@thomasfosterau/effect-auth-alchemy-postgres`](https://github.com/thomasfosterau/effect-auth/tree/trunk/packages/alchemy-postgres) wire these stores to a database and reconcile the schema on deploy.
+`effect/sql` ships in `effect`, so the subpath adds no dependency. Add a `SqlClient` driver for a [supported dialect](#dialects) at the same version as `effect` (for example `@effect/sql-pg`); the package bundles none. On Alchemy, [`@thomasfosterau/effect-auth-alchemy-cloudflare`](https://github.com/thomasfosterau/effect-auth/tree/trunk/packages/alchemy-cloudflare) (D1) and [`@thomasfosterau/effect-auth-alchemy-postgres`](https://github.com/thomasfosterau/effect-auth/tree/trunk/packages/alchemy-postgres) wire effect-auth-orm's preset, which replaces these stores, to a database and migrate it on deploy.
 
 ### Usage
 
