@@ -13,28 +13,30 @@ Infrastructure-as-Code toolkit — covering both sides of the deploy:
 It is built on [`@alchemy.run/cloudflare`](https://v2.alchemy.run)'s own D1
 services and resources — `Cloudflare.D1.Database`,
 `Cloudflare.D1.QueryDatabase`, `Cloudflare.D1.QueryDatabaseLocal` — never on
-raw workerd types. It contains no queries and no schema of its own:
+raw workerd types. Its stores and schema are
+[`@thomasfosterau/effect-auth-orm`](https://github.com/thomasfosterau/effect-auth/tree/trunk/packages/orm)'s
+`auth_*` preset:
 
-| Module       | What it is                                                                             |
-| ------------ | -------------------------------------------------------------------------------------- |
-| `D1Client`   | A `SqlClient` (from `effect/sql`) over the provider's `QueryDatabaseClient`.           |
-| `Storage`    | `layer(db)` / `migrate(db)` / `purgeExpired(db)` — the client wired to the SQL stores. |
-| `AuthSchema` | The Alchemy Action that applies the schema on deploy.                                  |
+| Module       | What it is                                                                                  |
+| ------------ | ------------------------------------------------------------------------------------------- |
+| `D1Client`   | A `SqlClient` (from `effect/sql`) over the provider's `QueryDatabaseClient`.                |
+| `Storage`    | `layer(db)` / `migrate(db)` / `purgeExpired(db)` — the client wired to the preset's stores. |
+| `AuthSchema` | The Alchemy Action that applies the schema on deploy.                                       |
 
 Postgres (over Hyperdrive or a URL) is the sibling package
 [`@thomasfosterau/effect-auth-alchemy-postgres`](https://github.com/thomasfosterau/effect-auth/tree/trunk/packages/alchemy-postgres),
 whose `AuthSchema` is a resource of its own type, so one stack can declare
 both.
 
-Every store, statement and DDL comes from
-[`@thomasfosterau/effect-auth/sql`](https://github.com/thomasfosterau/effect-auth/blob/trunk/docs/guides/storage.md#sql-storage-sql), the core's SQL subpath, which implements the effect-auth
-storage interfaces against `SqlClient` and is shared with every other SQL
-deployment. D1 is SQLite, so the same tables and the same queries apply.
+The preset declares its tables once in portable SQL and migrates them with
+effect-orm's migrator, so D1, SQLite and Postgres share them. A database an
+earlier release created from the core's `/sql` subpath is moved onto them on
+the next deploy.
 
 ## Install
 
 ```sh
-pnpm add @thomasfosterau/effect-auth-alchemy-cloudflare @thomasfosterau/effect-auth effect alchemy@2.0.0-beta.85 @alchemy.run/cloudflare@2.0.0-beta.85
+pnpm add @thomasfosterau/effect-auth-alchemy-cloudflare @thomasfosterau/effect-auth effect alchemy@2.0.0-beta.87 @alchemy.run/cloudflare@2.0.0-beta.87 @thomasfosterau/effect-orm @thomasfosterau/effect-orm-pg @thomasfosterau/effect-orm-sqlite
 ```
 
 ## Usage
@@ -76,6 +78,7 @@ export default Cloudflare.Worker(
     };
   }).pipe(Effect.provide(Cloudflare.D1.QueryDatabaseBinding)),
 );
+```
 
 ## Guide
 
@@ -84,4 +87,3 @@ The [Alchemy storage guide](https://github.com/thomasfosterau/effect-auth/blob/t
 ## License
 
 MIT
-```

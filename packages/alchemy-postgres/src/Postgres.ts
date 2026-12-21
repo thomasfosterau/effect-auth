@@ -1,6 +1,6 @@
 /**
  * Postgres for effect-auth on Alchemy: a `SqlClient` over a Hyperdrive binding
- * or any Postgres URL, the `@thomasfosterau/effect-auth/sql` stores over it
+ * or any Postgres URL, effect-auth-orm's `auth_*` preset stores over it
  * ({@link layer}), and the {@link database} target `AuthSchemaProvider`
  * reconciles on deploy. On Workers, `@effect/sql-pg` needs `nodejs_compat`.
  *
@@ -24,12 +24,15 @@ import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import type { SqlClient, SqlError } from "effect/sql";
 import * as PgClient from "@effect/sql-pg/PgClient";
-import * as Sql from "@thomasfosterau/effect-auth/sql";
 import type * as Auth from "@thomasfosterau/effect-auth";
+import type { OrmDatabase } from "@thomasfosterau/effect-auth-orm/Database";
+import * as Preset from "@thomasfosterau/effect-auth-orm/Preset";
+import type { UnsupportedDialectError } from "@thomasfosterau/effect-orm/Client";
+import * as Migrator from "@thomasfosterau/effect-orm-pg/Migrator";
 import { postgresDatabase, type PostgresDatabase } from "./AuthSchema.ts";
 
-/** Every effect-auth store `@thomasfosterau/effect-auth/sql` implements. */
-export type AuthStores = Layer.Success<typeof Sql.layer>;
+/** Every effect-auth store the `auth_*` preset implements. */
+export type AuthStores = Preset.Stores;
 
 /**
  * A Cloudflare Hyperdrive binding, typed structurally. effect-auth reads only
@@ -59,36 +62,52 @@ export const clientLayer = (
 ): Layer.Layer<SqlClient.SqlClient, SqlError.SqlError> =>
   PgClient.layer({ ...options, url: urlOf(source) });
 
+const ormLayer = (
+  source: Source,
+  options?: ClientOptions,
+): Layer.Layer<OrmDatabase, SqlError.SqlError | UnsupportedDialectError> =>
+  Preset.clientLayer().pipe(Layer.provide(clientLayer(source, options)));
+
 /**
  * Every effect-auth store, backed by Postgres through a Hyperdrive binding
- * (or a URL).
+ * (or a URL), over effect-auth-orm's `auth_*` tables.
  */
 export const layer = (
   source: Source,
   options?: ClientOptions,
-): Layer.Layer<AuthStores, SqlError.SqlError> =>
-  Sql.layer.pipe(Layer.provide(clientLayer(source, options)));
+): Layer.Layer<AuthStores, SqlError.SqlError | UnsupportedDialectError> =>
+  layerOver(clientLayer(source, options));
+
+/** Every effect-auth store, over any layer that provides a Postgres `SqlClient`. */
+export const layerOver = <E>(
+  client: Layer.Layer<SqlClient.SqlClient, E>,
+): Layer.Layer<AuthStores, E | UnsupportedDialectError> =>
+  Preset.layer().pipe(Layer.provide(Preset.clientLayer()), Layer.provide(client));
 
 /**
- * Apply the effect-auth schema to a Postgres database. The DDL is
- * `@thomasfosterau/effect-auth/sql`'s and every statement is `IF NOT EXISTS`. Inside an Alchemy
- * program, declare `AuthSchema` with a {@link database} target instead.
+ * Bring a Postgres database onto effect-auth-orm's `auth_*` preset with
+ * effect-orm's migrator (`Preset.migrate`), moving the tables an earlier
+ * `Sql.migrate` created on the first run. Inside an Alchemy program, declare
+ * `AuthSchema` with a {@link database} target instead.
  */
 export const migrate = (
   source: Source,
   options?: ClientOptions,
 ): Effect.Effect<void, Auth.Errors.AuthError | SqlError.SqlError> =>
-  Sql.migrate.pipe(Effect.provide(clientLayer(source, options)));
+  Preset.migrate(Migrator).pipe(Effect.provide(clientLayer(source, options)));
 
 /**
- * Delete every expired row through `@thomasfosterau/effect-auth/sql`'s
- * `purgeExpired` (which lists them). Schedule it from a cron trigger.
+ * Delete every expired row (`Preset.purgeExpired`, which lists the tables).
+ * Schedule it from a cron trigger.
  */
 export const purgeExpired = (
   source: Source,
   options?: ClientOptions,
-): Effect.Effect<Sql.PurgeExpiredResult, Auth.Errors.AuthError | SqlError.SqlError> =>
-  Sql.purgeExpired.pipe(Effect.provide(clientLayer(source, options)));
+  purge?: Preset.PurgeExpiredOptions,
+): Effect.Effect<
+  Preset.PurgeExpiredResult,
+  Auth.Errors.AuthError | SqlError.SqlError | UnsupportedDialectError
+> => Preset.purgeExpired(undefined, purge).pipe(Effect.provide(ormLayer(source, options)));
 
 /**
  * A Postgres database for `AuthSchemaProvider` to reconcile, reached by URL.

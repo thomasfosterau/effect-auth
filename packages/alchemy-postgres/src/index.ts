@@ -3,7 +3,7 @@
  * an Alchemy stack. Mount {@link AuthSchema.AuthSchemaProvider} with a {@link Postgres.database}
  * and declare {@link AuthSchema.AuthSchema} to reconcile the tables on deploy; provide
  * {@link Postgres.layer} with a Hyperdrive binding or URL at runtime. The stores are
- * `@thomasfosterau/effect-auth/sql`'s.
+ * effect-auth-orm's `auth_*` preset.
  */
 
 export * as AuthSchema from "./AuthSchema.ts";

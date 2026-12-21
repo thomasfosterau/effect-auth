@@ -22,18 +22,20 @@ const stores = Orm.Layers.layer().pipe(Layer.provide(Orm.Database.layerEffect(Cl
 
 ## Entry points
 
-| Export                                                                                                                                                       | What it is                                                              |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------- |
-| `Layers.layer(schema?)`                                                                                                                                      | The session, user and identifier stores at once                         |
-| `Database.layer`, `Database.layerEffect`                                                                                                                     | The client the stores run on (`OrmDatabase`)                            |
-| `SessionStore`, `UserStore`, `IdentifierStore`, `SingleTableIdentifierStore`                                                                                 | One namespace per store: `make`, `layer`, and batched resolvers         |
-| `EmailPasswordStore`, `UserServiceStore`, `ApiKeyStore`, `RateLimitStore`, `TokenStore`, `DeviceAuthorizationStore`                                          | The stores beyond sign-in                                               |
-| `WebAuthnStores`, `OAuthStores`, `MagicLinkStore`, `EmailOtpStore`, `MultiFactorStore`, `PendingMultiFactorStore`, `AccountLockoutStore`, `SignUpUserStores` | Passkeys, OAuth, passwordless sign-in and second factors                |
-| `OrganizationStores`, `DualAuthorizationStore`, `AuditStore`, `AccountActivityStore`                                                                         | Organizations, dual authorization, the audit chain and account activity |
-| `Pg`, `./Sqlite`                                                                                                                                             | This package's tables, `defineTables(names)` and their `group`          |
-| `Portable`                                                                                                                                                   | The same tables in portable SQL under `auth_*` names, for any dialect   |
-| `FromSql.migrate`, `FromSql.statements(dialect)`                                                                                                             | Moves a database the core `./sql` created onto `Portable.tables`        |
-| `Columns.defineSchema`, `defineApiKeyTable`, `defineTokenTable`, `defineRateLimitTable`, `defineDeviceAuthorizationTable`                                    | The stores over tables you already have                                 |
+| Export                                                                                                                                                       | What it is                                                                                     |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
+| `Layers.layer(schema?)`                                                                                                                                      | The session, user and identifier stores at once                                                |
+| `Database.layer`, `Database.layerEffect`                                                                                                                     | The client the stores run on (`OrmDatabase`)                                                   |
+| `SessionStore`, `UserStore`, `IdentifierStore`, `SingleTableIdentifierStore`                                                                                 | One namespace per store: `make`, `layer`, and batched resolvers                                |
+| `EmailPasswordStore`, `UserServiceStore`, `ApiKeyStore`, `RateLimitStore`, `TokenStore`, `DeviceAuthorizationStore`                                          | The stores beyond sign-in                                                                      |
+| `WebAuthnStores`, `OAuthStores`, `MagicLinkStore`, `EmailOtpStore`, `MultiFactorStore`, `PendingMultiFactorStore`, `AccountLockoutStore`, `SignUpUserStores` | Passkeys, OAuth, passwordless sign-in and second factors                                       |
+| `AdminUserStore`                                                                                                                                             | The admin user listing                                                                         |
+| `OrganizationStores`, `DualAuthorizationStore`, `AuditStore`, `AccountActivityStore`                                                                         | Organizations, dual authorization, the audit chain and account activity                        |
+| `Pg`, `./Sqlite`                                                                                                                                             | This package's tables, `defineTables(names)` and their `group`                                 |
+| `Portable`                                                                                                                                                   | The same tables in portable SQL under `auth_*` names, for any dialect                          |
+| `Preset.layer`, `Preset.migrate(Migrator)`, `Preset.purgeExpired`                                                                                            | Every store over `Portable.tables` at once, the migration onto them, and the expired-row sweep |
+| `FromSql.migrate`, `FromSql.statements(dialect)`                                                                                                             | Moves a database the core `./sql` created onto `Portable.tables`                               |
+| `Columns.defineSchema`, `defineApiKeyTable`, `defineTokenTable`, `defineRateLimitTable`, `defineDeviceAuthorizationTable`                                    | The stores over tables you already have                                                        |
 
 ## Links
 

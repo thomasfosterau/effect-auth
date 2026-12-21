@@ -55,7 +55,8 @@
     "docs": "docgen"
   },
   "dependencies": {
-    "@thomasfosterau/effect-auth": "workspace:^"
+    "@thomasfosterau/effect-auth": "workspace:^",
+    "@thomasfosterau/effect-auth-orm": "workspace:^"
   },
   "devDependencies": {
     "@effect/docgen": "catalog:",
@@ -63,6 +64,8 @@
     "@effect/sql-pglite": "catalog:",
     "@effect/vitest": "catalog:",
     "@electric-sql/pglite": "catalog:",
+    "@thomasfosterau/effect-orm": "catalog:",
+    "@thomasfosterau/effect-orm-pg": "catalog:",
     "@types/node": "catalog:",
     "alchemy": "catalog:",
     "effect": "catalog:",
@@ -70,6 +73,8 @@
   },
   "peerDependencies": {
     "@effect/sql-pg": "catalog:alchemy-peers",
+    "@thomasfosterau/effect-orm": "catalog:alchemy-peers",
+    "@thomasfosterau/effect-orm-pg": "catalog:alchemy-peers",
     "alchemy": "catalog:alchemy-peers",
     "effect": "catalog:alchemy-peers"
   },

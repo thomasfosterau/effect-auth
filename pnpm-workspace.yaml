@@ -85,8 +85,11 @@ catalogs:
     "@alchemy.run/cloudflare": 2.0.0-beta.87
     alchemy: 2.0.0-beta.87
     "@effect/sql-pg": ^4.1.0
-    # The core's floor: alchemy peers on effect ^4.1.4, the core on ^4.2.0.
-    effect: ^4.2.0
+    "@thomasfosterau/effect-orm": ^0.6.0
+    "@thomasfosterau/effect-orm-pg": ^0.6.0
+    "@thomasfosterau/effect-orm-sqlite": ^0.6.0
+    # effect-auth-orm's floor: effect-orm 0.6 peers on effect ^4.2.1 (alchemy on ^4.1.4).
+    effect: ^4.2.1
 
 overrides:
   effect: "catalog:"
@@ -96,6 +99,9 @@ overrides:
   # Keeps vitest's optional coverage peer on the catalog's release, so every
   # importer links one vitest.
   "@vitest/coverage-istanbul": "catalog:"
+  # GHSA-f763-mv98-7rv9 (high): drizzle-orm's optional mysql2 peer, test-only
+  # here. Drop once drizzle-orm requires the fixed release.
+  mysql2: "^3.25.0"
 
 allowBuilds:
   better-sqlite3: true

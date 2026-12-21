@@ -3,7 +3,7 @@
  * D1 through Alchemy. Declare {@link AuthSchema.AuthSchema} against a
  * `Cloudflare.D1.Database` to apply the tables on deploy, and provide {@link
  * Storage.layer} with the bound D1 client at runtime. The stores are
- * `@thomasfosterau/effect-auth/sql`'s.
+ * effect-auth-orm's `auth_*` preset.
  */
 
 export * as AuthSchema from "./AuthSchema.ts";

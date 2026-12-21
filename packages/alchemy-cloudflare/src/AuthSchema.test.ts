@@ -83,7 +83,7 @@ const sortedTableNames = Arr.sort(authTableNames, Order.String);
 const DeployOutput = Schema.UndefinedOr(
   Schema.Struct({
     tables: Schema.Array(Schema.String),
-    statements: Schema.Finite,
+    migrations: Schema.Finite,
     appliedAt: Schema.Finite,
   }),
 );
@@ -298,7 +298,7 @@ describe("AuthSchema action", () => {
       const created = yield* Effect.promise(() => engine.deploy(program()));
       assert(created !== undefined);
       expect(created.tables).toEqual(sortedTableNames);
-      expect(created.statements).toBeGreaterThan(0);
+      expect(created.migrations).toBe(1);
       expect(created.appliedAt).toBeGreaterThan(0);
 
       // Data written between deploys survives the next one; the unchanged

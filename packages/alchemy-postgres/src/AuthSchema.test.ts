@@ -36,6 +36,8 @@ import {
   type PostgresDatabase,
   postgresDatabase,
 } from "./AuthSchema.ts";
+import * as Auth from "@thomasfosterau/effect-auth";
+import * as Sql from "@thomasfosterau/effect-auth/sql";
 import * as Postgres from "./Postgres.ts";
 
 /** `effect` with its requirements erased, its success and error kept. */
@@ -89,7 +91,7 @@ const sortedTableNames = Arr.sort(authTableNames, Order.String);
 const DeployOutput = Schema.UndefinedOr(
   Schema.Struct({
     tables: Schema.Array(Schema.String),
-    statements: Schema.Finite,
+    migrations: Schema.Finite,
     appliedAt: Schema.Finite,
   }),
 );
@@ -260,12 +262,37 @@ describe("AuthSchema resource on Postgres", () => {
         );
         assert(created !== undefined);
         expect(created.tables).toEqual(sortedTableNames);
+        expect(created.migrations).toBe(1);
         yield* Effect.promise(() =>
           engine.deploy(AuthSchema("auth-schema", { dropOnDelete: true })),
         );
         expect(yield* tablesInPostgres(database)).toEqual(sortedTableNames);
         yield* Effect.promise(() => engine.destroy());
         expect(yield* tablesInPostgres(database)).toEqual([]);
+      }),
+    PGLITE_TIMEOUT,
+  );
+
+  it.effect(
+    "moves a database an earlier core `Sql.migrate` deploy created onto the preset",
+    () =>
+      Effect.gen(function* () {
+        const { database, close } = yield* Effect.promise(() => pglite());
+        onTestFinished(close);
+        yield* Sql.migrate.pipe(Effect.provide(database.client));
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`INSERT INTO auth_users (id, name, created_at, updated_at) VALUES ('u1', 'Ada', 1, 1)`;
+        }).pipe(Effect.provide(database.client));
+        const engine = makeEngine({ database });
+        const moved = yield* Effect.promise(() => engine.deploy(AuthSchema("auth-schema", {})));
+        assert(moved !== undefined);
+        expect(moved.tables).toEqual(sortedTableNames);
+        const users = yield* Effect.gen(function* () {
+          const store = yield* Auth.UserStore.UserStore;
+          return yield* store.get("u1");
+        }).pipe(Effect.provide(Postgres.layerOver(database.client)));
+        expect(Option.map(users, (user) => user.name)).toEqual(Option.some("Ada"));
       }),
     PGLITE_TIMEOUT,
   );

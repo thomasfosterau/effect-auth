@@ -10,7 +10,7 @@ import { packageTasks } from "../../vite.tasks.ts";
 //
 // - `build` and `check` (tsc over sources and tests) run as for any package;
 // - `test:unit` runs every test except `AuthSchema.test.ts` (`Storage.test.ts`
-//   needs `@thomasfosterau/effect-auth/sql`, the provider's `QueryDatabase`
+//   needs effect-auth-orm's preset, the provider's `QueryDatabase`
 //   module and alchemy's `RuntimeContext`, none of which loads the engine);
 // - `test:alchemy` runs `AuthSchema.test.ts`. It is not skipped.
 //

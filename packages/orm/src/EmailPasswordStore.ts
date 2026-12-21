@@ -58,7 +58,8 @@ const passwordColumn = (users: UserSchema): Effect.Effect<OrmTable.AnyColumn> =>
       )
     : Effect.succeed(users.columns.passwordHash);
 
-const writePassword = (
+/** Write, or with `Option.none()` clear, a user's password hash. */
+export const writePassword = (
   query: Query,
   users: UserSchema,
   label: string,
