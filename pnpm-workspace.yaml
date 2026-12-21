@@ -99,6 +99,9 @@ overrides:
   # Keeps vitest's optional coverage peer on the catalog's release, so every
   # importer links one vitest.
   "@vitest/coverage-istanbul": "catalog:"
+  # GHSA-f763-mv98-7rv9 (high): drizzle-orm's optional mysql2 peer, test-only
+  # here. Drop once drizzle-orm requires the fixed release.
+  mysql2: "^3.25.0"
 
 allowBuilds:
   better-sqlite3: true
