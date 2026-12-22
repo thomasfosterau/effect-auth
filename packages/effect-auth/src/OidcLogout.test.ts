@@ -3,14 +3,18 @@
  * Logout Tokens leave through the default sender.
  */
 import * as Arr from "effect/Array";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { it } from "@effect/vitest";
 import { describe, expect } from "vite-plus/test";
-import type { OidcLogoutFailure } from "./OidcLogout.ts";
+import { AuthError } from "./Errors.ts";
+import { DeliveryScheduler } from "./DeliveryScheduler.ts";
+import { memoryOidcSessionClientStore, type OidcLogoutFailure } from "./OidcLogout.ts";
 import type { OidcClientMetadata } from "./OidcProvider.ts";
 import * as Fixture from "./testing/OidcProviderFixture.ts";
 import { user } from "./testing/OidcProviderFixture.ts";
@@ -63,8 +67,8 @@ const setup = (status = 204, document: Schema.JsonObject = {}) => {
 const ended = (...sessionIds: ReadonlyArray<string>) =>
   ({ scope: "sessions", sessionIds }) as const;
 
-/** Let the detached deliveries run. */
-const delivered = Effect.sleep("20 millis");
+/** Runs a detached delivery where it is asked for, so it is over when the call answers. */
+const inline = Effect.provideService(DeliveryScheduler, { schedule: (task) => task });
 
 describe("registering logout URIs", () => {
   it.effect("refuses a logout URI that is not https, has a fragment or is not public", () =>
@@ -164,8 +168,125 @@ describe("registering logout URIs", () => {
   );
 });
 
+const outcome = <A, E>(effect: Effect.Effect<A, E>) =>
+  Effect.promise(() => Fixture.outcome(effect));
+
+describe("Front-Channel Logout", () => {
+  const FRAME = "https://rp.test/frontchannel";
+  const frontchannel = { ...LOGOUT, frontchannel: true };
+  const provider = (options: Parameters<typeof Fixture.oidcProvider>[0] = {}) =>
+    Fixture.oidcProvider({ config: { logout: frontchannel }, ...options });
+  const admin = { name: "App", redirectUris: [Fixture.REDIRECT_URI] };
+
+  it.effect("takes only a URI on the origin of a redirect URI, from anyone who registers", () =>
+    Effect.gen(function* () {
+      const service = provider();
+      const refused = [
+        "https://other.test/frontchannel",
+        "https://rp.test:8443/frontchannel",
+        "http://rp.test/frontchannel",
+        `${FRAME}#x`,
+        "javascript:alert(1)",
+        "not a url",
+      ];
+      const dynamic = yield* Effect.forEach(
+        [...refused, FRAME],
+        (frontchannelLogoutUri) =>
+          outcome(
+            service.registerDynamicClient({
+              redirectUris: [Fixture.REDIRECT_URI],
+              tokenEndpointAuthMethod: "none",
+              frontchannelLogoutUri,
+            }),
+          ),
+        { concurrency: 1 },
+      );
+      expect(dynamic).toEqual([
+        ...Arr.replicate("invalid_client_metadata", refused.length),
+        "succeeded",
+      ]);
+      const byAdmin = yield* Effect.forEach(
+        refused,
+        (frontchannelLogoutUri) =>
+          outcome(service.registerClient({ ...admin, frontchannelLogoutUri })),
+        { concurrency: 1 },
+      );
+      expect(byAdmin).toEqual(
+        Arr.replicate(expect.stringContaining("Unacceptable frontchannel logout URI"), 6),
+      );
+    }),
+  );
+
+  it.effect("judges an update by the redirect URIs it leaves, and removes the URI", () =>
+    Effect.gen(function* () {
+      const service = provider();
+      const { client } = yield* service.registerClient({
+        ...admin,
+        frontchannelLogoutUri: FRAME,
+        frontchannelLogoutSessionRequired: true,
+      });
+      const moved = { redirectUris: ["https://moved.test/cb"] };
+      expect(yield* outcome(service.updateClient(client.clientId, moved))).toContain(
+        "Unacceptable frontchannel logout URI",
+      );
+      expect(yield* service.updateClient(client.clientId, { name: "New" })).toMatchObject({
+        frontchannelLogoutUri: FRAME,
+        frontchannelLogoutSessionRequired: true,
+      });
+      const cleared = yield* service.updateClient(client.clientId, {
+        ...moved,
+        frontchannelLogoutUri: Option.none(),
+      });
+      expect(cleared).not.toHaveProperty("frontchannelLogoutUri");
+    }),
+  );
+
+  it.effect("loads no disabled client, and a store that fails loads none", () =>
+    Effect.gen(function* () {
+      const service = provider();
+      const { client } = yield* Effect.promise(() =>
+        Fixture.registerClient(service, { frontchannelLogoutUri: FRAME }),
+      );
+      yield* Fixture.exchange(service, client.clientId, {}, { sessionId: "s1" });
+      const session = { userId: user.id, sessionId: "s1" };
+      expect(yield* service.frontchannelLogouts(session)).toEqual([FRAME]);
+      yield* service.updateClient(client.clientId, { disabled: true });
+      expect(yield* service.frontchannelLogouts(session)).toEqual([]);
+
+      const failing = provider({
+        sessionClients: {
+          ...memoryOidcSessionClientStore(),
+          listBySessionId: () => Effect.fail(new AuthError({ message: "down" })),
+        },
+      });
+      expect(yield* failing.frontchannelLogouts(session)).toEqual([]);
+    }),
+  );
+
+  it.effect("ignores the URI where it is off", () =>
+    Effect.gen(function* () {
+      const service = Fixture.oidcProvider({ config: { logout: LOGOUT } });
+      const { client } = yield* Effect.promise(() =>
+        Fixture.registerClient(service, { frontchannelLogoutUri: "https://other.test/x" }),
+      );
+      expect(client).not.toHaveProperty("frontchannelLogoutUri");
+    }),
+  );
+});
+
+it.effect("session management refuses to start on an issuer without TLS", () =>
+  Effect.gen(function* () {
+    const exit = yield* Effect.exit(
+      Fixture.makeOidcProvider({
+        config: { issuer: "http://idp.test", sessionManagement: true },
+      }),
+    );
+    expect(Exit.isFailure(exit) && Cause.pretty(exit.cause)).toContain("needs an https issuer");
+  }),
+);
+
 describe("delivering Logout Tokens", () => {
-  it.live("posts the token as a form, once per session, and to no disabled client", () =>
+  it.effect("posts the token as a form, once per session, and to no disabled client", () =>
     Effect.gen(function* () {
       const { failures, grant, posted, register, service } = setup();
       const { client } = yield* register({ backchannelLogoutUri: LOGOUT_URI });
@@ -175,34 +296,31 @@ describe("delivering Logout Tokens", () => {
       yield* grant(disabled.clientId, "s1");
       yield* service.updateClient(disabled.clientId, { disabled: true });
 
-      yield* service.sessionsEnded(ended("s1", "unknown"));
-      yield* service.sessionsEnded(ended("s1"));
-      yield* delivered;
+      yield* inline(service.sessionsEnded(ended("s1", "unknown")));
+      yield* inline(service.sessionsEnded(ended("s1")));
       expect(posted.map(({ url }) => url)).toEqual([LOGOUT_URI]);
       const token = new URLSearchParams(posted[0]?.body).get("logout_token") ?? "";
       expect(payloadOf(token)["aud"]).toBe(client.clientId);
 
-      yield* service.sessionsEnded({ scope: "user", userId: user.id });
-      yield* delivered;
+      yield* inline(service.sessionsEnded({ scope: "user", userId: user.id }));
       expect(posted).toHaveLength(2);
       expect(failures).toEqual([]);
     }),
   );
 
-  it.live("reports a client that refuses its token", () =>
+  it.effect("reports a client that refuses its token", () =>
     Effect.gen(function* () {
       const { failures, grant, register, service } = setup(400);
       const { client } = yield* register({ backchannelLogoutUri: LOGOUT_URI });
       yield* grant(client.clientId, "s1");
-      yield* service.sessionsEnded(ended("s1"));
-      yield* delivered;
+      yield* inline(service.sessionsEnded(ended("s1")));
       expect(failures).toMatchObject([
         { clientId: client.clientId, userId: user.id, cause: { _tag: "OidcLogoutDeliveryError" } },
       ]);
     }),
   );
 
-  it.live("tells a client known by its metadata document of a grant the user consented to", () =>
+  it.effect("tells a client known by its metadata document of a grant the user consented to", () =>
     Effect.gen(function* () {
       const { posted, service } = setup(200, {
         client_id: METADATA_ID,
@@ -221,13 +339,11 @@ describe("delivering Logout Tokens", () => {
         sessionId: "s1",
       });
       const consentCode = new URL(asked.redirectTo).searchParams.get("consent_code") ?? "";
-      yield* service.sessionsEnded(ended("s1"));
-      yield* delivered;
+      yield* inline(service.sessionsEnded(ended("s1")));
       expect(posted).toEqual([]);
 
       yield* service.consent(user.id, consentCode, true);
-      yield* service.sessionsEnded(ended("s1"));
-      yield* delivered;
+      yield* inline(service.sessionsEnded(ended("s1")));
       expect(posted).toHaveLength(1);
     }),
   );

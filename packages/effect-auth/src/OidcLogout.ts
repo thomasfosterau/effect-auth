@@ -35,7 +35,8 @@ export interface OidcSessionClient {
 
 /**
  * Which clients to tell when a session ends. Providing it, with an
- * `HttpClient` or an {@link OidcLogoutSender}, turns Back-Channel Logout on.
+ * `HttpClient` or an {@link OidcLogoutSender}, turns Back-Channel Logout on;
+ * `OidcLogoutConfig.frontchannel` needs it too.
  *
  * Not a credential store: deleting a user must leave these records to the
  * sessions' own end, which takes them, or the clients would never be told.
@@ -47,6 +48,10 @@ export class OidcSessionClientStore extends Context.Service<
   {
     /** Write the record, replacing the one with its `sid`. */
     readonly record: (client: OidcSessionClient) => Effect.Effect<void, AuthError>;
+    /** The session's records, left where they are, for Front-Channel Logout. */
+    readonly listBySessionId: (
+      sessionId: string,
+    ) => Effect.Effect<ReadonlyArray<OidcSessionClient>, AuthError>;
     /**
      * Atomically delete and return the session's records. Of two concurrent
      * callers, only one receives each record (`DELETE … RETURNING`).
@@ -69,9 +74,11 @@ export class OidcSessionClientStore extends Context.Service<
 export const memoryOidcSessionClientStore = (): typeof OidcSessionClientStore.Service => {
   const records = MutableHashMap.empty<string, OidcSessionClient>();
   const prune = amortizedPrune(records);
+  const where = (matches: (record: OidcSessionClient) => boolean) =>
+    Arr.filter(Arr.fromIterable(MutableHashMap.values(records)), matches);
   const takeWhere = (matches: (record: OidcSessionClient) => boolean) =>
     Effect.sync(() => {
-      const taken = Arr.filter(Arr.fromIterable(MutableHashMap.values(records)), matches);
+      const taken = where(matches);
       taken.forEach((record) => MutableHashMap.remove(records, record.sid));
       return taken;
     });
@@ -81,6 +88,8 @@ export const memoryOidcSessionClientStore = (): typeof OidcSessionClientStore.Se
         prune((stored) => DateTime.isGreaterThan(now, stored.expiresAt));
         MutableHashMap.set(records, client.sid, client);
       }),
+    listBySessionId: (sessionId) =>
+      Effect.sync(() => where((record) => record.sessionId === sessionId)),
     takeBySessionId: (sessionId) => takeWhere((record) => record.sessionId === sessionId),
     takeByUserId: (userId) => takeWhere((record) => record.userId === userId),
   };
@@ -150,7 +159,8 @@ export interface OidcLogoutConfig {
    * The app's logout page, shown when the user is not sent back to the client.
    * `status=confirm` asks it to have the user confirm, then sign out through
    * the ordinary sign-out (`DELETE /sessions/current`); `status=signed_out`
-   * asks it to say they are signed out. It also gets the client's
+   * asks it to say they are signed out. With `frontchannel` on, it confirms by
+   * posting a form to `/oauth2/end-session/confirm` instead. It also gets the client's
    * `logout_hint` and `ui_locales`. It must refuse to be framed.
    */
   readonly page: string;
@@ -159,6 +169,14 @@ export interface OidcLogoutConfig {
    * as long as a session can live, or a client may not be told.
    */
   readonly sessionLifetime?: Duration.Input;
+  /**
+   * Turn on Front-Channel Logout: as the session ends, the browser loads each
+   * client's `frontchannel_logout_uri` in a hidden iframe. It needs an
+   * {@link OidcSessionClientStore}. Off by default, and unreliable: the client
+   * finds its session only by a third-party cookie, which Safari and Firefox
+   * block and Chrome may. Prefer Back-Channel Logout.
+   */
+  readonly frontchannel?: boolean;
   /**
    * Runs when a client could not be told, after the failure is logged: append
    * it to an audit log, or retry. Never on the sign-out's own path.

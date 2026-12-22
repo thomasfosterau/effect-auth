@@ -189,6 +189,8 @@ const oidcClientKeys = {
   postLogoutRedirectUris: true,
   backchannelLogoutUri: true,
   backchannelLogoutSessionRequired: false,
+  frontchannelLogoutUri: true,
+  frontchannelLogoutSessionRequired: true,
 } satisfies Record<keyof OidcClient, boolean>;
 
 const ssoProviderKeys = {
@@ -399,6 +401,8 @@ describe("the JSON:API resources", () => {
         "redirectUris",
         "postLogoutRedirectUris",
         "backchannelLogoutUri",
+        "frontchannelLogoutUri",
+        "frontchannelLogoutSessionRequired",
         "grantTypes",
         "responseTypes",
         "scope",
@@ -414,6 +418,8 @@ describe("the JSON:API resources", () => {
         "redirectUris",
         "postLogoutRedirectUris",
         "backchannelLogoutUri",
+        "frontchannelLogoutUri",
+        "frontchannelLogoutSessionRequired",
         "grantTypes",
         "responseTypes",
         "scope",

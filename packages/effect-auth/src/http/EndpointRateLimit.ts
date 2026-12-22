@@ -131,6 +131,7 @@ const postRule = (
  * | `POST /sso/oidc/backchannel-logout/{providerId}`               | 600 req | 1 min  | 5 min  |
  * | `GET`, `POST /oauth2/authorize`                                | 120 req | 1 min  | 1 min  |
  * | `GET`, `POST /oauth2/end-session`                              | 60 req  | 1 min  | 1 min  |
+ * | `POST /oauth2/end-session/confirm`                             | 60 req  | 1 min  | 1 min  |
  * | `POST /oauth2/token`                                           | 60 req  | 1 min  | 5 min  |
  * | `POST /oauth2/par`                                             | 60 req  | 1 min  | 5 min  |
  * | `POST /oauth2/revoke`                                          | 60 req  | 1 min  | 5 min  |
@@ -212,6 +213,7 @@ export const defaultEndpointRules: ReadonlyArray<EndpointRateLimitRule> = [
     window: MINUTE_MS,
     blockDuration: MINUTE_MS,
   },
+  postRule("/oauth2/end-session/confirm", 60, MINUTE_MS, MINUTE_MS),
   postRule("/oauth2/token", 60, MINUTE_MS, 5 * MINUTE_MS),
   // RFC 9126 verifies the client's secret and writes a row on each call.
   postRule("/oauth2/par", 60, MINUTE_MS, 5 * MINUTE_MS),

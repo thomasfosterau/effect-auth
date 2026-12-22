@@ -2001,6 +2001,25 @@ export const authGroup = HttpApiGroup.make("auth").add(
     success: HttpApiSchema.NoContent,
     error: [S.NotFoundError],
   }),
+  // What the logout page posts to once the user confirms: ends the session,
+  // has the browser tell the clients (OIDC Front-Channel Logout), and goes on
+  // to the logout page. A form post, so that the browser shows the answer.
+  HttpApiEndpoint.post("oidcEndSessionConfirm", "/oauth2/end-session/confirm", {
+    success: HttpApiSchema.NoContent,
+    error: [
+      S.NotFoundError,
+      S.BadRequestError,
+      S.ForbiddenError,
+      S.TooManyRequestsError,
+      S.InternalError,
+    ],
+  }),
+  // The `check_session_iframe` (OIDC Session Management §3.2): an HTML page. 404
+  // unless the provider is configured with `sessionManagement`.
+  HttpApiEndpoint.get("oidcCheckSession", "/oauth2/check-session", {
+    success: HttpApiSchema.NoContent,
+    error: [S.NotFoundError],
+  }),
   // Consent decision (session-authenticated; posted by the consent page).
   HttpApiEndpoint.post("oidcConsent", "/oauth2/consent", {
     payload: S.OidcConsentPayload,

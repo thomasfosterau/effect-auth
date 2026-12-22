@@ -1,5 +1,5 @@
 /**
- * RP-Initiated Logout and Back-Channel Logout over the pieces `OidcProvider.ts`
+ * RP-Initiated, Back-Channel and Front-Channel Logout over the pieces `OidcProvider.ts`
  * hands it. Internal to that module.
  */
 import * as Arr from "effect/Array";
@@ -37,6 +37,8 @@ interface LogoutClient {
   readonly disabled: boolean;
   readonly postLogoutRedirectUris?: ReadonlyArray<string>;
   readonly backchannelLogoutUri?: string;
+  readonly frontchannelLogoutUri?: string;
+  readonly frontchannelLogoutSessionRequired?: boolean;
 }
 
 /** Posts Logout Tokens through `outbound`, under its URL policy. */
@@ -72,6 +74,28 @@ const refusedLogoutUri = (
   return uri.includes("#") ? Option.some("it must have no fragment") : urlPolicy(uri);
 };
 
+/** The scheme, host and port of an http(s) `uri`; `None` for any other. */
+const webOrigin = (uri: string): Option.Option<string> =>
+  URL.canParse(uri) && /^https?:$/.test(new URL(uri).protocol)
+    ? Option.some(new URL(uri).origin)
+    : Option.none();
+
+/**
+ * Why `uri` cannot be the `frontchannel_logout_uri` of a client with these
+ * redirect URIs (Front-Channel Logout §2), if it can't.
+ */
+export const refusedFrontchannelUri = (
+  uri: string,
+  redirectUris: ReadonlyArray<string>,
+): Option.Option<string> => {
+  const origin = webOrigin(uri);
+  if (Option.isNone(origin)) return Option.some("it must be an https URL");
+  if (uri.includes("#")) return Option.some("it must have no fragment");
+  return Arr.some(redirectUris, (redirect) => Option.contains(webOrigin(redirect), origin.value))
+    ? Option.none()
+    : Option.some("its scheme, host and port must be a redirect URI's");
+};
+
 const sidInput = (clientId: string, sessionId: string) => `sid:${clientId}:${sessionId}`;
 
 export const make = <Client extends LogoutClient>(options: {
@@ -96,6 +120,28 @@ export const make = <Client extends LogoutClient>(options: {
     Option.map(options.outbound, httpSender),
   );
   const backchannel = Option.all({ store: options.store, sender });
+  const frontchannel = Option.filter(options.store, () => config.frontchannel === true);
+
+  /** The store, for a client that wants to hear of a session's end in a way that is on. */
+  const storeFor = (client: LogoutClient) =>
+    Option.filter(
+      options.store,
+      () =>
+        (Option.isSome(backchannel) && client.backchannelLogoutUri !== undefined) ||
+        (Option.isSome(frontchannel) && client.frontchannelLogoutUri !== undefined),
+    );
+
+  /** The URI that tells `record`'s client its session ended, when it has one. */
+  const frontchannelUri = (record: OidcSessionClient) =>
+    Effect.map(getClient(record.clientId), (found) =>
+      Option.gen(function* () {
+        const client = yield* Option.filter(found, (c) => !c.disabled);
+        const uri = yield* Option.fromUndefinedOr(client.frontchannelLogoutUri);
+        return client.frontchannelLogoutSessionRequired === true
+          ? buildRedirect(uri, { iss: issuer, sid: record.sid })
+          : uri;
+      }),
+    );
 
   const page = (status: "confirm" | "signed_out", request: OidcEndSessionRequest) =>
     buildRedirect(config.page, {
@@ -192,15 +238,40 @@ export const make = <Client extends LogoutClient>(options: {
     /** Whether clients are told when a session ends. */
     backchannel: Option.isSome(backchannel),
 
+    /** Whether the browser tells clients when it ends its session. */
+    frontchannel: Option.isSome(frontchannel),
+
+    /**
+     * What the browser loads to tell the clients of `sessionId` it is ending.
+     * Read before the session ends, which takes the records. A failure is
+     * logged: it must not keep the user from signing out.
+     */
+    frontchannelLogouts: (sessionId: string): Effect.Effect<ReadonlyArray<string>> =>
+      Option.match(frontchannel, {
+        onNone: () => Effect.succeed([]),
+        onSome: (store) =>
+          store.listBySessionId(sessionId).pipe(
+            Effect.flatMap(Effect.forEach(frontchannelUri, { concurrency: DELIVERY_CONCURRENCY })),
+            Effect.map(Arr.getSomes),
+            Effect.catch((failure) =>
+              Effect.as(
+                Effect.logWarning("[effect-auth] clients were not told of a logout", failure),
+                [],
+              ),
+            ),
+          ),
+      }),
+
     /** The `sid` a client knows a session by: its own, so clients can't compare theirs. */
     sidFor: (clientId: string, sessionId: string) => options.hash(sidInput(clientId, sessionId)),
 
     /** Remember that `client` got a grant in a session, if it wants to hear of its end. */
     remember: (client: Client, grant: { readonly userId: string; readonly session: OidcSession }) =>
-      Option.isNone(backchannel) || client.backchannelLogoutUri === undefined
-        ? Effect.void
-        : Effect.flatMap(DateTime.now, (now) =>
-            backchannel.value.store.record({
+      Option.match(storeFor(client), {
+        onNone: () => Effect.void,
+        onSome: (store) =>
+          Effect.flatMap(DateTime.now, (now) =>
+            store.record({
               sid: grant.session.sid,
               sessionId: grant.session.id,
               clientId: client.clientId,
@@ -209,6 +280,7 @@ export const make = <Client extends LogoutClient>(options: {
               expiresAt: DateTime.add(now, { milliseconds: options.recordLifetimeMs }),
             }),
           ),
+      }),
 
     /** Why a client may not register `uri` as its `backchannel_logout_uri`. */
     refusedLogoutUri: (uri: string) =>
@@ -244,9 +316,9 @@ export const make = <Client extends LogoutClient>(options: {
 
     /** Take the ended sessions' records now, and tell their clients off the response path. */
     sessionsEnded: (event: SessionsEndedEvent): Effect.Effect<void, AuthError> =>
-      Option.match(backchannel, {
+      Option.match(options.store, {
         onNone: () => Effect.void,
-        onSome: ({ sender: { send }, store }) =>
+        onSome: (store) =>
           Effect.gen(function* () {
             const taken =
               event.scope === "user"
@@ -256,7 +328,8 @@ export const make = <Client extends LogoutClient>(options: {
                       concurrency: 1,
                     }),
                   );
-            if (Arr.isReadonlyArrayEmpty(taken)) return;
+            if (Arr.isReadonlyArrayEmpty(taken) || Option.isNone(sender)) return;
+            const { send } = sender.value;
             yield* runDetached(
               Effect.forEach(taken, (record) => tell(record, send), {
                 concurrency: DELIVERY_CONCURRENCY,

@@ -1357,6 +1357,8 @@ export const OidcClientView = Schema.Struct({
   responseTypes: Schema.optional(Schema.Array(Schema.String)),
   scope: Schema.optional(Schema.String),
   backchannelLogoutUri: Schema.optional(Schema.NullOr(Schema.String)),
+  frontchannelLogoutUri: Schema.optional(Schema.NullOr(Schema.String)),
+  frontchannelLogoutSessionRequired: Schema.optional(Schema.Boolean),
   type: Schema.Literals(["web", "native"]),
   skipConsent: Schema.Boolean,
   disabled: Schema.Boolean,
@@ -1383,6 +1385,8 @@ export const OidcRegisterClientPayload = Schema.Struct({
   redirectUris: RedirectUrisInput,
   postLogoutRedirectUris: Schema.optional(RedirectUrisInput),
   backchannelLogoutUri: Schema.optional(Schema.NullOr(UrlInput)),
+  frontchannelLogoutUri: Schema.optional(Schema.NullOr(UrlInput)),
+  frontchannelLogoutSessionRequired: Schema.optional(Schema.Boolean),
   grantTypes: Schema.optional(Schema.Array(Schema.Literals(OIDC_GRANT_TYPES))),
   responseTypes: Schema.optional(Schema.Array(Schema.Literals(OIDC_RESPONSE_TYPES))),
   scope: Schema.optional(TokenInput),
@@ -1399,6 +1403,8 @@ export const OidcClientUpdatePayload = Schema.Struct({
   postLogoutRedirectUris: Schema.optional(RedirectUrisInput),
   /** `null` removes it. */
   backchannelLogoutUri: Schema.optional(Schema.NullOr(UrlInput)),
+  frontchannelLogoutUri: Schema.optional(Schema.NullOr(UrlInput)),
+  frontchannelLogoutSessionRequired: Schema.optional(Schema.Boolean),
   grantTypes: Schema.optional(Schema.Array(Schema.Literals(OIDC_GRANT_TYPES))),
   responseTypes: Schema.optional(Schema.Array(Schema.Literals(OIDC_RESPONSE_TYPES))),
   scope: Schema.optional(TokenInput),
@@ -1622,6 +1628,9 @@ export const OidcRegistrationPayload = Schema.Struct({
   /** OIDC Back-Channel Logout §2.2. */
   backchannel_logout_uri: Schema.optional(UrlInput),
   backchannel_logout_session_required: Schema.optional(Schema.Boolean),
+  /** OIDC Front-Channel Logout §2. */
+  frontchannel_logout_uri: Schema.optional(UrlInput),
+  frontchannel_logout_session_required: Schema.optional(Schema.Boolean),
 });
 export type OidcRegistrationPayload = typeof OidcRegistrationPayload.Type;
 
@@ -1651,6 +1660,8 @@ export const OidcRegistrationView = Schema.Struct({
   post_logout_redirect_uris: Schema.optional(Schema.Array(Schema.String)),
   backchannel_logout_uri: Schema.optional(Schema.String),
   backchannel_logout_session_required: Schema.optional(Schema.Boolean),
+  frontchannel_logout_uri: Schema.optional(Schema.String),
+  frontchannel_logout_session_required: Schema.optional(Schema.Boolean),
   registration_access_token: Schema.optional(Schema.String),
   registration_client_uri: Schema.optional(Schema.String),
 });

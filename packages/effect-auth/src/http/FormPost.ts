@@ -6,18 +6,11 @@ import * as Arr from "effect/Array";
 import * as R from "effect/Record";
 import { HttpServerResponse } from "effect/http";
 import type { OidcFormPost } from "../OidcResponseTypes.ts";
+import { escapeHtml } from "./Html.ts";
 
 /** The page's one script, which its policy admits by hash. */
 export const SCRIPT = "document.forms[0].submit()";
 const SCRIPT_HASH = "sha256-ePniVEkSivX/c7XWBGafqh8tSpiRrKiqYeqbG7N1TOE=";
-
-const escapeHtml = (text: string): string =>
-  text
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
 
 /** `200` with a page that posts `form` at once, or on a click without scripts. */
 export const formPostResponse = ({
