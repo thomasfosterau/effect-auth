@@ -1399,6 +1399,67 @@ describe("OidcProviderService dynamic client registration", () => {
     expect(ok.client.redirectUris).toEqual(["myapp://callback"]);
   });
 
+  it.effect("applies the web or native redirect rules a client declares", () =>
+    Effect.gen(function* () {
+      const { service } = setup({ allowedRedirectUriSchemes: ["myapp"] });
+      const register = (applicationType: string, redirectUris: readonly string[]) =>
+        service.registerDynamicClient({ ...publicMetadata, applicationType, redirectUris });
+      const refusal = (applicationType: string, redirectUri: string) =>
+        Effect.map(Effect.flip(register(applicationType, [redirectUri])), (err) => {
+          assert.instanceOf(err, OidcRegistrationError);
+          return err.error;
+        });
+
+      // Web: https on a host that is not this device.
+      const web = yield* register("web", ["https://rp.test/cb"]);
+      expect(web.client.applicationType).toBe("web");
+      const webRefused = yield* Effect.forEach(
+        [
+          "http://127.0.0.1:8080/cb",
+          "https://localhost/cb",
+          "https://127.0.0.1/cb",
+          "com.example.app:/cb",
+          "myapp://cb",
+        ],
+        (uri) => refusal("web", uri),
+        { concurrency: 1 },
+      );
+      expect(webRefused).toEqual(webRefused.map(() => "invalid_redirect_uri"));
+
+      // Native: loopback http on any port, claimed https, a reverse-domain scheme.
+      const native = yield* register("native", [
+        "http://127.0.0.1:51004/callback",
+        "http://[::1]/callback",
+        "https://app.example.com/callback",
+        "com.example.app:/oauth2redirect",
+        "com.1example.app:/oauth2redirect",
+        "myapp://callback",
+      ]);
+      expect(native.client.applicationType).toBe("native");
+      const nativeRefused = yield* Effect.forEach(
+        [
+          "http://rp.test/cb",
+          "javascript:alert(1)",
+          "data:text/html,x",
+          "file:///etc/passwd",
+          "otherapp://callback",
+          "com.example.app:/cb#fragment",
+        ],
+        (uri) => refusal("native", uri),
+        { concurrency: 1 },
+      );
+      expect(nativeRefused).toEqual(nativeRefused.map(() => "invalid_redirect_uri"));
+
+      expect(yield* refusal("desktop", "https://rp.test/cb")).toBe("invalid_client_metadata");
+      // Without a declared type, the provider's default rule stands.
+      const untyped = yield* service.registerDynamicClient({
+        ...publicMetadata,
+        redirectUris: ["http://localhost:3000/cb"],
+      });
+      expect(untyped.client.applicationType).toBeUndefined();
+    }),
+  );
+
   it("rejects metadata the provider cannot honour with invalid_client_metadata", async () => {
     const { service } = setup({});
     const cases: ReadonlyArray<Partial<OidcProvider.OidcClientMetadata>> = [

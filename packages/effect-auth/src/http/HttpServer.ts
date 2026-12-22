@@ -1131,6 +1131,7 @@ const encodeOidcRegistration = (
   ...(c.jwks !== undefined && { jwks: c.jwks }),
   ...(c.jwksUri !== undefined && { jwks_uri: c.jwksUri }),
   ...(c.dpopBoundAccessTokens === true && { dpop_bound_access_tokens: true }),
+  ...(c.applicationType !== undefined && { application_type: c.applicationType }),
   registration_client_uri: `${registrationEndpoint}/${c.clientId}`,
 });
 
@@ -1232,6 +1233,7 @@ const registrationMetadata = (payload: S.OidcRegistrationPayload): OidcClientMet
   ...(payload.dpop_bound_access_tokens !== undefined && {
     dpopBoundAccessTokens: payload.dpop_bound_access_tokens,
   }),
+  ...(payload.application_type !== undefined && { applicationType: payload.application_type }),
 });
 
 /**
