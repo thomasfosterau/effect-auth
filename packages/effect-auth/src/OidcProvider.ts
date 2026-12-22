@@ -18,6 +18,7 @@ import * as Exit from "effect/Exit";
 import * as HashMap from "effect/HashMap";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import * as Result from "effect/Result";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
@@ -73,6 +74,8 @@ import * as LogoutFlow from "./OidcLogoutFlow.ts";
 import { buildRedirect } from "./OidcUrls.ts";
 import * as Exchange from "./OidcTokenExchange.ts";
 import type { OidcActClaim, OidcActor, OidcGrantType } from "./OidcTokenExchange.ts";
+import * as Pushed from "./OidcPushedRequest.ts";
+import type { OidcAuthorizationParameters } from "./OidcPushedRequest.ts";
 import type * as Entity from "./Entity.ts";
 import type * as Policy from "./Policy.ts";
 
@@ -83,6 +86,8 @@ export {
   OIDC_TOKEN_EXCHANGE_ACTION,
 } from "./OidcTokenExchange.ts";
 export type { OidcActClaim, OidcActor, OidcGrantType } from "./OidcTokenExchange.ts";
+export { memoryOidcPushedRequestStore, OidcPushedRequestStore } from "./OidcPushedRequest.ts";
+export type { OidcAuthorizationParameters, OidcPushedRequest } from "./OidcPushedRequest.ts";
 
 /** Failure to register a client or process an authorization request. */
 export class OidcProviderError extends Schema.TaggedError<
@@ -96,6 +101,7 @@ export class OidcProviderError extends Schema.TaggedError<
     ErrorCode.OIDC_RESOURCE_UNKNOWN,
     ErrorCode.OIDC_ACCESS_TOKEN_INVALID,
     ErrorCode.OIDC_CONSENT_INVALID,
+    ErrorCode.OIDC_REQUEST_URI_INVALID,
   ]),
   message: Schema.String,
   cause: Schema.optionalKey(Schema.Unknown),
@@ -294,6 +300,10 @@ export interface OidcAuthorizationCode {
   readonly claims?: OidcGrantedClaims;
   /** Set only under `config.logout`: the session it was granted in. */
   readonly session?: LogoutFlow.OidcSession;
+  /** The DPoP key the code is bound to (RFC 9449 §10): dropping it would unbind the code. */
+  readonly dpopJkt?: string;
+  /** On a `pending_consent`: the pushed request its answer spends. */
+  readonly requestUriHash?: string;
   readonly expiresAt: DateTime.Utc;
   readonly createdAt: DateTime.Utc;
 }
@@ -723,42 +733,8 @@ export interface OidcDynamicRegistrationInfo {
   readonly rateLimit: RateLimitConfig;
 }
 
-/** A parsed `/oauth2/authorize` request (snake_case per RFC 6749). */
-export interface OidcAuthorizeRequest {
-  readonly responseType: string;
-  readonly clientId: string;
-  readonly redirectUri: string;
-  /** Space-separated scope list. */
-  readonly scope?: string;
-  readonly state?: string;
-  readonly codeChallenge?: string;
-  readonly codeChallengeMethod?: string;
-  readonly nonce?: string;
-  /**
-   * Space-separated `prompt` values: `none`, `login`, `consent`,
-   * `select_account`, `create`. An unknown one is ignored.
-   */
-  readonly prompt?: string;
-  /** `max_age`: the longest since the user last signed in, in seconds. */
-  readonly maxAge?: number;
-  /**
-   * The `claims` parameter (OIDC Core §5.5), as the JSON text sent. Claims
-   * about the user need the consent, and the client's right to ask, that the
-   * scope covering them needs. An essential `acr` the sign-in does not reach
-   * sends the user to sign in once, then answers
-   * `unmet_authentication_requirements`.
-   */
-  readonly claims?: string;
-  /** An ID token this provider issued to the client, naming the user it expects. */
-  readonly idTokenHint?: string;
-  /** Passed to the login page as `login_hint`. */
-  readonly loginHint?: string;
-  /** Space-separated `acr_values`, passed to the login page. */
-  readonly acrValues?: string;
-  /** Space-separated `ui_locales`, passed to the login page. */
-  readonly uiLocales?: string;
-  /** RFC 8707: the protected resource the tokens are for, one of `config.resources`. */
-  readonly resource?: string;
+/** What the provider reads of an authorization request beside its parameters. */
+interface AuthorizeRequestContext {
   /** A request object (OIDC Core §6.1), refused with `request_not_supported`. */
   readonly request?: string;
   /** A request object by reference (§6.2), refused with `request_uri_not_supported`. */
@@ -781,6 +757,45 @@ export interface OidcAuthorizeRequest {
    * tied to it: its ID tokens carry a `sid`, and the client is told when it ends.
    */
   readonly sessionId?: string;
+}
+
+/** A parsed `/oauth2/authorize` request (snake_case per RFC 6749). */
+export interface OidcAuthorizeRequest extends OidcAuthorizationParameters, AuthorizeRequestContext {
+  readonly clientId: string;
+}
+
+/**
+ * An `/oauth2/authorize` request by the `request_uri` of a pushed one (RFC
+ * 9126 §4). Any parameter beside it must repeat what was pushed.
+ */
+export interface OidcPushedAuthorizeRequest
+  extends Partial<OidcAuthorizationParameters>, AuthorizeRequestContext {
+  readonly clientId: string;
+  readonly requestUri: string;
+}
+
+/** A parsed `POST /oauth2/par` request (RFC 9126 §2.1), its client authenticated as at the token endpoint. */
+export interface OidcPushRequest {
+  readonly parameters: Partial<OidcAuthorizationParameters>;
+  /** Refused: a request object, or another request by reference. */
+  readonly request?: string;
+  readonly requestUri?: string;
+  /** Client credentials from the request body or the Basic Authorization header. */
+  readonly clientId?: string;
+  readonly clientSecret?: string;
+  /** RFC 7523 §2.2 `client_assertion_type`, for `private_key_jwt`. */
+  readonly clientAssertionType?: string;
+  /** RFC 7523 §2.2 `client_assertion`: a JWT signed with one of the client's keys. */
+  readonly clientAssertion?: string;
+  /** The `DPoP` header: a proof whose key the code is bound to (RFC 9449 §10.1). */
+  readonly dpopProof?: string;
+}
+
+/** The answer to a pushed request (RFC 9126 §2.2). */
+export interface OidcPushResult {
+  readonly requestUri: string;
+  /** Seconds the client has to send the browser with it. */
+  readonly expiresIn: number;
 }
 
 /**
@@ -1160,6 +1175,32 @@ export interface OidcProviderConfig {
    * sessions ending. Omitted, the endpoint is a `404`.
    */
   readonly logout?: OidcLogoutConfig;
+  /**
+   * Turn on pushed authorization requests (RFC 9126): a client posts its
+   * request to `POST /oauth2/par` and sends the browser with a `request_uri`
+   * alone. Needs an `OidcPushedRequestStore`. Omitted, the endpoint is a `404`.
+   */
+  readonly par?: OidcParConfig;
+  /**
+   * `"fapi2"` holds every client to the authorization-server rules of the FAPI
+   * 2.0 Security Profile: pushed requests only (`par` is on whether set or
+   * not), `private_key_jwt` with the issuer as `aud`, DPoP-bound tokens, ES256
+   * and EdDSA proofs and assertions, codes for at most 60 seconds (their
+   * default then) and refresh tokens that are not rotated. A configuration
+   * that contradicts it dies at build.
+   */
+  readonly profile?: "default" | "fapi2";
+}
+
+/** How the provider takes pushed authorization requests. */
+export interface OidcParConfig {
+  /** Refuse an authorization request that was not pushed (default `false`; `true` under `"fapi2"`). */
+  readonly required?: boolean;
+  /**
+   * How long the client has to send the browser with a `request_uri` (default
+   * `"60 seconds"`, under 10 minutes). A user it sends to sign in has an hour more.
+   */
+  readonly requestUriLifetime?: Duration.Input;
 }
 
 /** How the provider trusts and caches Client ID Metadata Documents. */
@@ -1289,7 +1330,7 @@ export class OidcProviderService extends Context.Service<
      */
     readonly authorize: (
       user: Types.User,
-      request: OidcAuthorizeRequest,
+      request: OidcAuthorizeRequest | OidcPushedAuthorizeRequest,
     ) => Effect.Effect<
       OidcAuthorizeResult,
       OidcProviderError | AuthError | ImpersonationForbiddenError
@@ -1300,8 +1341,20 @@ export class OidcProviderService extends Context.Service<
      * or, under `prompt=none`, `login_required` for a registered client.
      */
     readonly authorizeAnonymous: (
-      request: OidcAuthorizeRequest,
-    ) => Effect.Effect<OidcAuthorizeResult, AuthError>;
+      request: OidcAuthorizeRequest | OidcPushedAuthorizeRequest,
+    ) => Effect.Effect<OidcAuthorizeResult, OidcProviderError | AuthError>;
+
+    /** Whether `config.par` (or `profile: "fapi2"`) turned pushed requests on. */
+    readonly parEnabled: boolean;
+
+    /**
+     * Take an authorization request from the client itself (RFC 9126), checked
+     * as {@link authorize} would. The `request_uri` answered is spent when the
+     * user's grant (or refusal of consent) is made, not when a page loads.
+     */
+    readonly pushAuthorizationRequest: (
+      request: OidcPushRequest,
+    ) => Effect.Effect<OidcPushResult, OidcTokenError | AuthError>;
 
     /**
      * Resolve a pending consent request. Accepting records the consent and
@@ -1459,6 +1512,9 @@ const authorizationResponse = (
 const isResourceUri = (uri: string): boolean =>
   URL.canParse(uri) && !uri.includes("#") && new URL(uri).protocol !== "";
 
+const invalidRequest = (description: string) =>
+  new OidcTokenError({ error: "invalid_request", description });
+
 const invalidGrant = (description: string) =>
   new OidcTokenError({ error: "invalid_grant", description });
 
@@ -1511,6 +1567,73 @@ const isUserScope = (scope: string): boolean =>
 const MIN_PAIRWISE_SECRET_BYTES = 32;
 
 /** The key of the configured pairwise subjects; a short secret dies at build. */
+/** The `par` in force, and what it needs: on under the FAPI 2.0 profile whether set or not. */
+const pushedRequestsOf = (config: OidcProviderConfig) =>
+  Effect.gen(function* () {
+    const fapi2 = config.profile === "fapi2";
+    if (config.par === undefined && !fapi2) return Option.none();
+    const lifetimeMs = yield* lifetime(
+      "OidcProviderConfig.par.requestUriLifetime",
+      "60 seconds",
+      config.par?.requestUriLifetime,
+    );
+    if (lifetimeMs >= MAX_REQUEST_URI_LIFETIME_MS) {
+      return yield* new OidcProviderConfigError({
+        message: "OidcProviderConfig.par.requestUriLifetime must be under 10 minutes",
+      });
+    }
+    const store = yield* Effect.serviceOption(Pushed.OidcPushedRequestStore);
+    if (Option.isNone(store)) {
+      return yield* new OidcProviderConfigError({
+        message: "Pushed authorization requests need an OidcPushedRequestStore",
+      });
+    }
+    return Option.some({
+      store: store.value,
+      lifetimeMs,
+      required: config.par?.required ?? fapi2,
+    });
+  }).pipe(Effect.orDie);
+
+/** What the profile sets: how clients may sign assertions and DPoP proofs, and a code's default lifetime. */
+const profileRules = (fapi2: boolean) =>
+  fapi2
+    ? {
+        assertionAlgorithms: Pushed.FAPI2_ALGORITHMS,
+        proofAlgorithms: Pushed.FAPI2_ALGORITHMS,
+        defaultCodeLifetime: Pushed.FAPI2_CODE_LIFETIME_MS,
+      }
+    : {
+        assertionAlgorithms: ClientAssertion.CLIENT_ASSERTION_ALGORITHMS,
+        proofAlgorithms: Dpop.DPOP_ALGORITHMS,
+        defaultCodeLifetime: "10 minutes" as const,
+      };
+
+/** Die unless `config` can hold to the profile it names. */
+const checkProfile = (
+  config: OidcProviderConfig,
+  facts: Omit<Pushed.Fapi2Facts, "requirePKCE" | "clientsWithoutKeys">,
+) => {
+  const problems =
+    config.profile === "fapi2"
+      ? Pushed.fapi2Problems({
+          ...facts,
+          requirePKCE: config.requirePKCE ?? true,
+          clientsWithoutKeys: Arr.filter(
+            config.trustedClients ?? [],
+            (client) => client.jwks === undefined,
+          ).map((client) => client.clientId),
+        })
+      : [];
+  return Arr.isReadonlyArrayEmpty(problems)
+    ? Effect.void
+    : Effect.die(
+        new OidcProviderConfigError({
+          message: `OidcProviderConfig.profile "fapi2" does not allow: ${problems.join("; ")}`,
+        }),
+      );
+};
+
 const pairwiseKeyOf = (pairwise: OidcProviderConfig["pairwiseSubjects"]) =>
   Effect.gen(function* () {
     if (pairwise === undefined) return Option.none<Mac.Key>();
@@ -1525,6 +1648,9 @@ const pairwiseKeyOf = (pairwise: OidcProviderConfig["pairwiseSubjects"]) =>
 
 /** How long a user sent to sign in has to come back before they are asked again. */
 const SIGN_IN_LIFETIME_MS = 60 * 60 * 1000;
+
+/** RFC 9126 §2.2 and FAPI 2.0 §5.3.2.2: a `request_uri` lives less than this. */
+const MAX_REQUEST_URI_LIFETIME_MS = 10 * 60 * 1000;
 
 /** The parameters of `request`, as the authorization endpoint takes them. */
 const authorizeParameters = (request: OidcAuthorizeRequest): Record<string, string> =>
@@ -1545,6 +1671,7 @@ const authorizeParameters = (request: OidcAuthorizeRequest): Record<string, stri
     acr_values: request.acrValues,
     ui_locales: request.uiLocales,
     resource: request.resource,
+    dpop_jkt: request.dpopJkt,
   });
 
 /** The scopes a grant needs consent for: its own, and those covering the claims it asked for. */
@@ -1592,6 +1719,7 @@ const unsupportedRequest = (
 ): Option.Option<string> => {
   // Ignoring a request object would drop what it asks for (§6).
   if (request.request !== undefined) return Option.some("request_not_supported");
+  // One of the provider's own never gets here: it is read first.
   if (request.requestUri !== undefined) return Option.some("request_uri_not_supported");
   // A dynamically registered client is held to the response_types it
   // registered for; statically registered clients carry none.
@@ -1672,6 +1800,24 @@ const metadataDocumentRecord = (
   }),
   metadataDocument: true,
 });
+
+/** Refuse a code bound to a DPoP key (RFC 9449 §10) without a proof by it. */
+const requireCodeKey = (record: OidcAuthorizationCode, jkt: Option.Option<string>) =>
+  record.dpopJkt === undefined || Option.contains(jkt, record.dpopJkt)
+    ? Effect.void
+    : Effect.fail(invalidDpopProof("The code is bound to another DPoP key"));
+
+/**
+ * Whether a grant comes with a refresh token: OIDC asks for one with
+ * `offline_access`; a plain OAuth grant (no `openid`) gets one whenever the
+ * client may refresh.
+ */
+const refreshTokenDue = (grant: {
+  readonly scopes: ReadonlyArray<string>;
+  readonly refreshGrantAllowed: boolean;
+}): boolean =>
+  grant.scopes.includes("offline_access") ||
+  (!grant.scopes.includes("openid") && grant.refreshGrantAllowed);
 
 /** The most keys a client may register inline. */
 const MAX_CLIENT_KEYS = 10;
@@ -1981,9 +2127,11 @@ export const make = (
     const resourceScopes = Arr.dedupe(Arr.flatMap(protectedResources, (r) => r.scopes));
     /** Whether `resource` names a configured protected resource. */
     const knownResource = (resource: string) => resources.includes(resource);
+    const fapi2 = config.profile === "fapi2";
+    const { assertionAlgorithms, defaultCodeLifetime, proofAlgorithms } = profileRules(fapi2);
     const codeExpiresIn = yield* lifetime(
       "OidcProviderConfig.codeExpiresIn",
-      "10 minutes",
+      defaultCodeLifetime,
       config.codeExpiresIn,
     );
     const accessTokenExpiresIn = yield* lifetime(
@@ -2097,9 +2245,18 @@ export const make = (
         }),
       ),
     );
-    const authMethodsSupported = OIDC_TOKEN_ENDPOINT_AUTH_METHODS.filter(
-      (method) => method !== "private_key_jwt" || Option.isSome(replayStore),
+    const pushedRequests = yield* pushedRequestsOf(config);
+    yield* checkProfile(config, {
+      codeExpiresIn,
+      parRequired: Option.exists(pushedRequests, ({ required }) => required),
+      replayStore: Option.isSome(replayStore),
+      idTokenAlgorithms: jwt.signingAlgorithms,
+    });
+    const authMethodsSupported = OIDC_TOKEN_ENDPOINT_AUTH_METHODS.filter((method) =>
+      method === "private_key_jwt" ? Option.isSome(replayStore) : !fapi2,
     );
+    const authorizationEndpoint = `${config.issuer}/oauth2/authorize`;
+    const parEndpoint = `${config.issuer}/oauth2/par`;
     const tokenEndpoint = `${config.issuer}/oauth2/token`;
     const revocationEndpoint = `${config.issuer}/oauth2/revoke`;
     const introspectionEndpoint = `${config.issuer}/oauth2/introspect`;
@@ -2241,8 +2398,7 @@ export const make = (
       });
 
     const resumeUrlOf = (request: OidcAuthorizeRequest) =>
-      request.resumeUrl ??
-      buildRedirect(`${config.issuer}/oauth2/authorize`, authorizeParameters(request));
+      request.resumeUrl ?? buildRedirect(authorizationEndpoint, authorizeParameters(request));
 
     /** Send the user to the login page, recording when, so that coming back is recognised once. */
     const sendToSignIn = (request: OidcAuthorizeRequest, prompt: SignIn.SignInPrompt) =>
@@ -2513,6 +2669,8 @@ export const make = (
       readonly audience: Option.Option<string>;
       /** The client may use the `refresh_token` grant. */
       readonly refreshGrantAllowed: boolean;
+      /** Issue no refresh token: the one presented stays in use. */
+      readonly keepRefreshToken?: boolean;
       /** How the user signed in for the original grant. */
       readonly authentication: Option.Option<OidcAuthentication>;
       /** Claims the grant releases beyond its scopes. */
@@ -2565,13 +2723,8 @@ export const make = (
           ...(Option.isSome(grant.jkt) && { jkt: grant.jkt.value }),
         });
 
-        // OIDC asks for a refresh token with `offline_access`; a plain OAuth
-        // grant (no `openid`) gets one whenever the client may refresh.
         let refreshToken = Option.none<string>();
-        if (
-          grant.scopes.includes("offline_access") ||
-          (!grant.scopes.includes("openid") && grant.refreshGrantAllowed)
-        ) {
+        if (grant.keepRefreshToken !== true && refreshTokenDue(grant)) {
           const minted = yield* randomToken();
           refreshToken = Option.some(minted);
           const slidingExpiresAt = DateTime.add(now, { milliseconds: refreshTokenExpiresIn });
@@ -2608,11 +2761,12 @@ export const make = (
     const spendProof = (
       store: typeof OidcJwtReplayStore.Service,
       proof: string,
-      expected: Omit<Dpop.ProofExpectations, "now">,
+      expected: Omit<Dpop.ProofExpectations, "now" | "algorithms">,
     ) =>
       Effect.gen(function* () {
         const checked = yield* Dpop.checkProof(proof, {
           ...expected,
+          algorithms: proofAlgorithms,
           now: yield* Clock.currentTimeMillis,
         });
         if ("failure" in checked) return checked;
@@ -2624,25 +2778,36 @@ export const make = (
       });
 
     /**
-     * The key a token request's DPoP proof binds its tokens to (RFC 9449 §5),
+     * The key a DPoP proof sent to `url` binds the tokens to (RFC 9449 §5),
      * or `None` for a request without one. Without DPoP support a proof is
      * ignored and the tokens are bearer tokens, as §5.1 allows; a client
      * registered for bound tokens then gets none.
      */
-    const tokenRequestKey = (client: OidcClient, proof?: string) =>
+    const tokenRequestKey = (client: OidcClient, proof?: string, url = tokenEndpoint) =>
       Effect.gen(function* () {
         if (proof === undefined || Option.isNone(replayStore)) {
-          if (client.dpopBoundAccessTokens === true) {
+          if (url === tokenEndpoint && (fapi2 || client.dpopBoundAccessTokens === true)) {
             return yield* invalidDpopProof("This client must present a DPoP proof");
           }
           return Option.none<string>();
         }
         const spent = yield* spendProof(replayStore.value, proof, {
           method: "POST",
-          url: tokenEndpoint,
+          url,
         });
         if ("failure" in spent) return yield* invalidDpopProof(spent.failure);
         return Option.some(spent.jkt);
+      });
+
+    /** The DPoP key a pushed request binds its code to: its proof's, which a `dpop_jkt` must name. */
+    const pushedKey = (client: OidcClient, request: OidcPushRequest) =>
+      Effect.gen(function* () {
+        const proved = yield* tokenRequestKey(client, request.dpopProof, parEndpoint);
+        const { dpopJkt } = request.parameters;
+        if (Option.isNone(proved)) return Option.fromUndefinedOr(dpopJkt);
+        return dpopJkt === undefined || dpopJkt === proved.value
+          ? proved
+          : yield* invalidDpopProof("dpop_jkt does not name the DPoP proof's key");
       });
 
     /**
@@ -2821,6 +2986,33 @@ export const make = (
       }
       return Effect.succeed(requested);
     };
+
+    /**
+     * A refresh that leaves the refresh token in use, since FAPI 2.0 §5.3.2.1
+     * forbids rotation: its client is always confidential, so a stolen one
+     * is of no use, and a retried request never costs the grant.
+     */
+    const refreshInPlace = (
+      record: OidcToken,
+      grant: Omit<Parameters<typeof issueTokens>[0], "bindRefreshToken" | "refreshGrantAllowed">,
+    ) =>
+      Effect.gen(function* () {
+        if (DateTime.isGreaterThan(yield* DateTime.now, record.expiresAt)) {
+          return yield* invalidGrant("Refresh token expired");
+        }
+        const issued = yield* issueTokens({
+          ...grant,
+          bindRefreshToken: false,
+          refreshGrantAllowed: true,
+          keepRefreshToken: true,
+        });
+        // Revoked meanwhile: these tokens belong to the family that ended.
+        if (Option.isNone(yield* tokenStore.get(record.tokenHash))) {
+          yield* tokenStore.deleteByFamily(record.familyId ?? record.tokenHash);
+          return yield* invalidGrant("Refresh token revoked");
+        }
+        return issued;
+      });
 
     /** Whether `client`'s registration and the resource let a machine grant hold `scope`. */
     const machineScopeAllowed = (client: OidcClient, resource: Option.Option<string>) => {
@@ -3072,6 +3264,9 @@ export const make = (
           return yield* invalidClient("Invalid client credentials");
         }
         const client = found.value;
+        if (!assertionAlgorithms.some((alg) => alg === header["alg"])) {
+          return yield* invalidClient("client_assertion is signed with an algorithm not allowed");
+        }
         const key = yield* assertionKey(client, header);
         if (
           Option.isNone(key) ||
@@ -3081,7 +3276,10 @@ export const make = (
         }
         const checked = ClientAssertion.checkClaims(claims, {
           clientId,
-          audiences: [config.issuer, tokenEndpoint, revocationEndpoint],
+          audiences: fapi2
+            ? [config.issuer]
+            : [config.issuer, tokenEndpoint, revocationEndpoint, parEndpoint],
+          onlyAudience: fapi2,
           now: yield* Clock.currentTimeMillis,
         });
         if ("failure" in checked) return yield* invalidClient(checked.failure);
@@ -3121,8 +3319,9 @@ export const make = (
           return yield* invalidClient("Unknown client");
         }
         const client = foundClient.value;
-        // A key-holding client never passes as public for want of a secret.
-        if (client.tokenEndpointAuthMethod === "private_key_jwt") {
+        // A key-holding client never passes as public for want of a secret,
+        // and under FAPI 2.0 every client is one.
+        if (fapi2 || client.tokenEndpointAuthMethod === "private_key_jwt") {
           return yield* invalidClient("Invalid client credentials");
         }
         if (client.clientSecretHash !== undefined) {
@@ -3134,6 +3333,225 @@ export const make = (
           }
         }
         return client;
+      });
+
+    // --- Authorization requests -----------------------------------------------
+
+    /** The key a request binds its code to; the parameter means nothing without DPoP. */
+    const codeKey = (request: OidcAuthorizationParameters) =>
+      Option.isSome(replayStore) ? request.dpopJkt : undefined;
+
+    /** Whether `client` may be granted `scopes` for the request's resource. */
+    const scopesAllowed = (
+      client: OidcClient,
+      scopes: ReadonlyArray<string>,
+      resource: Option.Option<string>,
+    ) => {
+      // OIDC applies only with `openid`; a plain OAuth request (an MCP
+      // client asking for a resource's scopes) needs none.
+      if (!grantableScopes(scopes, resource)) return false;
+      if (client.scope === undefined) return true;
+      // Likewise for the scopes it registered for (RFC 7591 §2 `scope`).
+      const registered = parseScopes(client.scope);
+      return Arr.every(scopes, (scope) => registered.includes(scope));
+    };
+
+    /** Whether the request's PKCE and DPoP bindings are well formed and all there. */
+    const bindingsValid = (client: OidcClient, request: OidcAuthorizationParameters) => {
+      const { codeChallenge, codeChallengeMethod, dpopJkt } = request;
+      if (dpopJkt !== undefined && !Pushed.isThumbprint(dpopJkt)) return false;
+      // PKCE: mandatory for public clients, and for everyone unless
+      // `requirePKCE` is turned off.
+      if (codeChallenge === undefined) {
+        return client.type !== "native" && !(config.requirePKCE ?? true);
+      }
+      // Only S256 is supported; `plain` defeats the point of PKCE. An
+      // absent method means `plain` (RFC 7636 §4.3), so it is refused
+      // here rather than failing later at the token endpoint.
+      return codeChallengeMethod === "S256";
+    };
+
+    /** The scopes and claims a request asks for, or the error it is refused with. */
+    const readGrantRequest = (
+      client: OidcClient,
+      request: OidcAuthorizeRequest,
+    ): Result.Result<
+      { readonly scopes: ReadonlyArray<string>; readonly claims: Claims.RequestedClaims },
+      string
+    > => {
+      const unsupported = unsupportedRequest(client, request);
+      if (Option.isSome(unsupported)) return Result.fail(unsupported.value);
+      const resource = Option.fromUndefinedOr(request.resource);
+      // RFC 8707 §2: a resource the server does not know is refused.
+      if (
+        !Arr.isReadonlyArrayEmpty(resources) &&
+        Option.exists(resource, (uri) => !knownResource(uri))
+      ) {
+        return Result.fail("invalid_target");
+      }
+      const scopes = parseScopes(request.scope);
+      if (!scopesAllowed(client, scopes, resource)) return Result.fail("invalid_scope");
+      if (!bindingsValid(client, request)) return Result.fail("invalid_request");
+      const mayAsk = (scope: string) =>
+        allowedScopes.includes(scope) &&
+        (client.scope === undefined || parseScopes(client.scope).includes(scope));
+      const claims =
+        request.claims !== undefined && scopes.includes("openid")
+          ? Claims.parseClaims(request.claims, mayAsk)
+          : Option.some(Claims.noClaims);
+      return Option.match(claims, {
+        onNone: () => Result.fail("invalid_request"),
+        onSome: (asked) => Result.succeed({ scopes, claims: asked }),
+      });
+    };
+
+    /** Whether the browser is back from signing in for a request it presented in time. */
+    const backFromSignIn = (sent: OidcPushedAuthorizeRequest, now: DateTime.Utc) =>
+      sent.interaction === undefined
+        ? Effect.succeed(false)
+        : Effect.map(
+            lookupByToken(secretDigests, codeStore.get)(sent.interaction),
+            Option.exists(
+              (record) =>
+                record.kind === "sign_in" &&
+                record.clientId === sent.clientId &&
+                DateTime.isLessThanOrEqualTo(now, record.expiresAt),
+            ),
+          );
+
+    /** The pushed request `sent` names, unspent and presented in time by its own client. */
+    const pushedRequest = (
+      store: typeof Pushed.OidcPushedRequestStore.Service,
+      sent: OidcPushedAuthorizeRequest,
+    ) =>
+      Effect.gen(function* () {
+        const now = yield* DateTime.now;
+        const found = Option.filter(
+          yield* lookupByToken(secretDigests, store.get)(sent.requestUri),
+          (record) =>
+            record.clientId === sent.clientId &&
+            DateTime.isLessThanOrEqualTo(now, record.expiresAt),
+        );
+        if (
+          Option.isSome(found) &&
+          (DateTime.isLessThanOrEqualTo(now, found.value.presentBy) ||
+            (yield* backFromSignIn(sent, now)))
+        ) {
+          return found.value;
+        }
+        // Never a redirect: nothing trustworthy says where to.
+        return yield* new OidcProviderError({
+          code: ErrorCode.OIDC_REQUEST_URI_INVALID,
+          message: "invalid_request_uri: unknown, already used or expired",
+        });
+      });
+
+    /**
+     * The request `sent` makes, read from the pushed one it names (whose
+     * record `pushed` identifies), and what it is refused with whatever it asks.
+     */
+    const openRequest = (sent: OidcAuthorizeRequest | OidcPushedAuthorizeRequest) =>
+      Effect.gen(function* () {
+        const { clientId, redirectUri, requestUri } = sent;
+        if (
+          Option.isSome(pushedRequests) &&
+          requestUri !== undefined &&
+          requestUri.startsWith(Pushed.REQUEST_URI_PREFIX)
+        ) {
+          const record = yield* pushedRequest(pushedRequests.value.store, { ...sent, requestUri });
+          const request: OidcAuthorizeRequest = {
+            ...record.parameters,
+            clientId,
+            resumeUrl:
+              sent.resumeUrl ??
+              buildRedirect(authorizationEndpoint, {
+                client_id: clientId,
+                request_uri: requestUri,
+              }),
+            ...definedKeys({
+              interaction: sent.interaction,
+              authentication: sent.authentication,
+              sessionId: sent.sessionId,
+            }),
+          };
+          return {
+            request,
+            pushed: Option.some(record.requestUriHash),
+            problem: Option.liftPredicate("invalid_request", () =>
+              Pushed.conflicts(sent, record.parameters),
+            ),
+          };
+        }
+        if (redirectUri === undefined) {
+          return yield* new OidcProviderError({
+            code: ErrorCode.OIDC_REDIRECT_URI_INVALID,
+            message: "redirect_uri is required",
+          });
+        }
+        const request: OidcAuthorizeRequest = {
+          ...sent,
+          redirectUri,
+          responseType: sent.responseType ?? "",
+        };
+        return {
+          request,
+          pushed: Option.none<string>(),
+          problem: Option.liftPredicate("invalid_request", () =>
+            Option.exists(pushedRequests, ({ required }) => required),
+          ),
+        };
+      });
+
+    /** Spend the pushed request an answer is for; `false` when another answer already did. */
+    const spendPushed = (requestUriHash: Option.Option<string>) =>
+      Option.match(Option.all({ requestUriHash, par: pushedRequests }), {
+        onNone: () => Effect.succeed(Option.isNone(requestUriHash)),
+        onSome: ({ par, requestUriHash: hash }) =>
+          Effect.map(par.store.consume(hash), Option.isSome),
+      });
+
+    /** RFC 9126 §2.1: the client's request, checked as the authorization endpoint would. */
+    const pushRequest = (push: OidcPushRequest) =>
+      Effect.gen(function* () {
+        if (Option.isNone(pushedRequests)) {
+          return yield* invalidRequest("Pushed authorization requests are not enabled");
+        }
+        const client = yield* authenticateClient(push);
+        if (push.requestUri !== undefined) {
+          return yield* invalidRequest("A pushed request may not carry a request_uri");
+        }
+        const { redirectUri } = push.parameters;
+        if (redirectUri === undefined || !client.redirectUris.includes(redirectUri)) {
+          return yield* invalidRequest("Missing or unregistered redirect_uri");
+        }
+        const parameters: OidcAuthorizationParameters = {
+          ...push.parameters,
+          redirectUri,
+          responseType: push.parameters.responseType ?? "",
+        };
+        const checked = readGrantRequest(client, {
+          ...parameters,
+          clientId: client.clientId,
+          ...definedKeys({ request: push.request }),
+        });
+        if (Result.isFailure(checked)) return yield* new OidcTokenError({ error: checked.failure });
+        const prompts = SignIn.parsePrompts(parameters.prompt);
+        if (!SignIn.validSignInParameters(prompts, Option.fromUndefinedOr(parameters.maxAge))) {
+          return yield* invalidRequest("Malformed prompt or max_age");
+        }
+        const jkt = yield* pushedKey(client, push);
+        const { lifetimeMs, store } = pushedRequests.value;
+        const requestUri = `${Pushed.REQUEST_URI_PREFIX}${yield* randomToken()}`;
+        const now = yield* DateTime.now;
+        yield* store.create({
+          requestUriHash: yield* hashSecret(requestUri),
+          clientId: client.clientId,
+          parameters: { ...parameters, ...definedKeys({ dpopJkt: Option.getOrUndefined(jkt) }) },
+          presentBy: DateTime.add(now, { milliseconds: lifetimeMs }),
+          expiresAt: DateTime.add(now, { milliseconds: lifetimeMs + SIGN_IN_LIFETIME_MS }),
+          createdAt: now,
+        });
+        return { requestUri, expiresIn: Math.floor(lifetimeMs / 1000) } satisfies OidcPushResult;
       });
 
     // --- RFC 7591 / 7592 -----------------------------------------------------
@@ -3291,10 +3709,7 @@ export const make = (
 
         // RFC 7591 §2: omitted `token_endpoint_auth_method` means client_secret_basic.
         const authMethod = metadata.tokenEndpointAuthMethod ?? "client_secret_basic";
-        if (
-          !isTokenEndpointAuthMethod(authMethod) ||
-          (authMethod === "private_key_jwt" && Option.isNone(replayStore))
-        ) {
+        if (!isTokenEndpointAuthMethod(authMethod) || !authMethodsSupported.includes(authMethod)) {
           return yield* invalidMetadata(`Unsupported token_endpoint_auth_method: ${authMethod}`);
         }
         const keys = authMethod === "private_key_jwt" ? yield* clientKeySource(metadata) : {};
@@ -3510,7 +3925,7 @@ export const make = (
      */
     const authorizationServerMetadata = (): Types.JsonObject => ({
       issuer: config.issuer,
-      authorization_endpoint: `${config.issuer}/oauth2/authorize`,
+      authorization_endpoint: authorizationEndpoint,
       token_endpoint: tokenEndpoint,
       jwks_uri: `${config.issuer}/.well-known/jwks.json`,
       ...(dynamicRegistration.enabled && {
@@ -3530,13 +3945,13 @@ export const make = (
         ),
       }),
       ...(Option.isSome(replayStore) && {
-        token_endpoint_auth_signing_alg_values_supported: [
-          ...ClientAssertion.CLIENT_ASSERTION_ALGORITHMS,
-        ],
-        revocation_endpoint_auth_signing_alg_values_supported: [
-          ...ClientAssertion.CLIENT_ASSERTION_ALGORITHMS,
-        ],
-        dpop_signing_alg_values_supported: [...Dpop.DPOP_ALGORITHMS],
+        token_endpoint_auth_signing_alg_values_supported: [...assertionAlgorithms],
+        revocation_endpoint_auth_signing_alg_values_supported: [...assertionAlgorithms],
+        dpop_signing_alg_values_supported: [...proofAlgorithms],
+      }),
+      ...(Option.isSome(pushedRequests) && {
+        pushed_authorization_request_endpoint: parEndpoint,
+        require_pushed_authorization_requests: pushedRequests.value.required,
       }),
       code_challenge_methods_supported: ["S256"],
       authorization_response_iss_parameter_supported: true,
@@ -3676,6 +4091,12 @@ export const make = (
         input: RegisterOidcClientInput,
         registrarUserId?: string,
       ) {
+        if (fapi2) {
+          return yield* new OidcProviderError({
+            code: ErrorCode.OIDC_CLIENT_STATIC,
+            message: "A FAPI 2.0 client needs a key: configure it in trustedClients with jwks",
+          });
+        }
         yield* checkRedirectUris(input.redirectUris, input.grantTypes);
         yield* checkLogoutInput(
           input.postLogoutRedirectUris ?? [],
@@ -3771,9 +4192,10 @@ export const make = (
       }),
 
       authorize: Effect.fn("OidcProviderService.authorize")(
-        (user: Types.User, request: OidcAuthorizeRequest) =>
+        (user: Types.User, sent: OidcAuthorizeRequest | OidcPushedAuthorizeRequest) =>
           Effect.gen(function* () {
             yield* guardCurrentSession;
+            const { problem, pushed, request } = yield* openRequest(sent);
             // Unknown client / unregistered redirect_uri: NEVER redirect (RFC 6749 §4.1.2.1).
             const foundClient = yield* getClient(request.clientId);
             if (Option.isNone(foundClient) || foundClient.value.disabled) {
@@ -3793,52 +4215,10 @@ export const make = (
             const errorRedirect = (error: string) =>
               authorizationError(config.issuer, request, error);
 
-            const unsupported = unsupportedRequest(client, request);
-            if (Option.isSome(unsupported)) return errorRedirect(unsupported.value);
-
-            // RFC 8707 §2: a resource the server does not know is refused.
-            if (
-              !Arr.isReadonlyArrayEmpty(resources) &&
-              request.resource !== undefined &&
-              !knownResource(request.resource)
-            ) {
-              return errorRedirect("invalid_target");
-            }
-            const scopes = parseScopes(request.scope);
-            // OIDC applies only with `openid`; a plain OAuth request (an MCP
-            // client asking for a resource's scopes) needs none.
-            if (!grantableScopes(scopes, Option.fromUndefinedOr(request.resource))) {
-              return errorRedirect("invalid_scope");
-            }
-            // Likewise for the scopes it registered for (RFC 7591 §2 `scope`).
-            if (client.scope !== undefined) {
-              const registered = parseScopes(client.scope);
-              if (scopes.some((s) => !registered.includes(s))) {
-                return errorRedirect("invalid_scope");
-              }
-            }
-
-            // PKCE: mandatory for public clients, and for everyone unless
-            // `requirePKCE` is turned off.
-            const pkceRequired = client.type === "native" || (config.requirePKCE ?? true);
-            if (request.codeChallenge === undefined) {
-              if (pkceRequired) return errorRedirect("invalid_request");
-            } else if (request.codeChallengeMethod !== "S256") {
-              // Only S256 is supported; `plain` defeats the point of PKCE. An
-              // absent method means `plain` (RFC 7636 §4.3), so it is refused
-              // here rather than failing later at the token endpoint.
-              return errorRedirect("invalid_request");
-            }
-
-            const mayAsk = (scope: string) =>
-              allowedScopes.includes(scope) &&
-              (client.scope === undefined || parseScopes(client.scope).includes(scope));
-            const parsedClaims =
-              request.claims !== undefined && scopes.includes("openid")
-                ? Claims.parseClaims(request.claims, mayAsk)
-                : Option.some(Claims.noClaims);
-            if (Option.isNone(parsedClaims)) return errorRedirect("invalid_request");
-            const claims = parsedClaims.value;
+            if (Option.isSome(problem)) return errorRedirect(problem.value);
+            const checked = readGrantRequest(client, request);
+            if (Result.isFailure(checked)) return errorRedirect(checked.failure);
+            const { claims, scopes } = checked.success;
             const signIn = yield* signInFor(client, user, request, claims);
             if (Option.isSome(signIn)) return signIn.value;
 
@@ -3862,6 +4242,7 @@ export const make = (
               }),
               ...Claims.grantedClaims(claims),
               ...(Option.isSome(session) && { session: session.value }),
+              ...definedKeys({ dpopJkt: codeKey(request) }),
             };
 
             // Consent: skipped for trusted/first-party clients, or when a prior
@@ -3889,7 +4270,10 @@ export const make = (
               if (config.consentPage === undefined) {
                 return errorRedirect("consent_required");
               }
-              const consentCode = yield* issueCode("pending_consent", codeFields);
+              const consentCode = yield* issueCode("pending_consent", {
+                ...codeFields,
+                ...definedKeys({ requestUriHash: Option.getOrUndefined(pushed) }),
+              });
               return {
                 type: "consent",
                 consentCode,
@@ -3905,6 +4289,7 @@ export const make = (
               } satisfies OidcAuthorizeResult;
             }
 
+            if (!(yield* spendPushed(pushed))) return errorRedirect("invalid_request_uri");
             const code = yield* issueGrant(client, codeFields);
             return {
               type: "code",
@@ -3917,16 +4302,20 @@ export const make = (
       ),
 
       authorizeAnonymous: Effect.fn("OidcProviderService.authorizeAnonymous")(function* (
-        request: OidcAuthorizeRequest,
+        sent: OidcAuthorizeRequest | OidcPushedAuthorizeRequest,
       ) {
+        const { problem, pushed, request } = yield* openRequest(sent);
         const prompts = SignIn.parsePrompts(request.prompt);
-        if (prompts.includes("none")) {
+        const refusal = Option.orElse(problem, () =>
+          prompts.includes("none") ? Option.some("login_required") : Option.none(),
+        );
+        if (Option.isSome(refusal)) {
           // No UI may be shown, but only a registered redirect URI is answered.
           const client = yield* getClient(request.clientId).pipe(
             Effect.catchTag("AuthError", () => Effect.succeedNone),
           );
           if (Option.exists(client, (c) => c.redirectUris.includes(request.redirectUri))) {
-            return authorizationError(config.issuer, request, "login_required");
+            return authorizationError(config.issuer, request, refusal.value);
           }
         }
         const page = SignIn.requiredSignIn({
@@ -3936,9 +4325,11 @@ export const make = (
           startedAt: Option.none(),
           now: yield* Clock.currentTimeMillis,
         });
-        // An ordinary request needs no record: any sign-in answers it.
-        return Option.isSome(page)
-          ? yield* sendToSignIn(request, page.value)
+        // An ordinary request needs no record: any sign-in answers it. A pushed
+        // one does, to be read again after its `request_uri` has expired.
+        const recorded = Option.orElse(page, () => Option.as(pushed, "login" as const));
+        return Option.isSome(recorded)
+          ? yield* sendToSignIn(request, recorded.value)
           : ({
               type: "sign_in",
               prompt: "login",
@@ -3972,6 +4363,13 @@ export const make = (
               });
             }
 
+            if (!(yield* spendPushed(Option.fromUndefinedOr(pending.requestUriHash)))) {
+              return yield* new OidcProviderError({
+                code: ErrorCode.OIDC_CONSENT_INVALID,
+                message: "Consent request already answered",
+              });
+            }
+
             if (!accept) {
               return {
                 redirectTo: authorizationResponse(config.issuer, pending.redirectUri, {
@@ -4000,6 +4398,7 @@ export const make = (
               kind: _kind,
               expiresAt: _e,
               createdAt: _c,
+              requestUriHash: _pushed,
               ...fields
             } = pending;
             const client = yield* getClient(pending.clientId);
@@ -4058,6 +4457,7 @@ export const make = (
               return yield* new OidcTokenError({ error: "invalid_grant" });
             }
             const record = foundRecord.value;
+            yield* requireCodeKey(record, jkt);
             // Checked before the spend, so a wrong resource leaves the code.
             const audience = yield* grantAudience(
               Option.fromUndefinedOr(request.resource),
@@ -4204,6 +4604,23 @@ export const make = (
               effectiveScopes = requested;
             }
 
+            const grant = {
+              client,
+              userId,
+              scopes: effectiveScopes,
+              jkt,
+              audience,
+              authentication: Option.fromUndefinedOr(record.authentication),
+              claims: Option.fromUndefinedOr(record.claims),
+              sid: Option.fromUndefinedOr(record.sid),
+            };
+            if (fapi2) {
+              return yield* refreshInPlace(record, {
+                ...grant,
+                familyId: record.familyId ?? record.tokenHash,
+              });
+            }
+
             // Carry the family lineage and absolute lifetime through all rotations.
             const familyId = record.familyId ?? (yield* randomToken());
             const absoluteExpiresAt = record.absoluteExpiresAt ?? record.expiresAt;
@@ -4245,18 +4662,11 @@ export const make = (
             }
 
             const issued = yield* issueTokens({
-              client,
-              userId,
-              scopes: effectiveScopes,
+              ...grant,
               familyId,
               absoluteExpiresAt,
-              jkt,
               bindRefreshToken,
-              audience,
               refreshGrantAllowed: true,
-              authentication: Option.fromUndefinedOr(record.authentication),
-              claims: Option.fromUndefinedOr(record.claims),
-              sid: Option.fromUndefinedOr(record.sid),
             });
             // A concurrent refresh with the same token lost the race and
             // revoked the family; these tokens belong to it too.
@@ -4360,6 +4770,12 @@ export const make = (
               : Option.some(yield* Exchange.actClaim(record.actor, (p) => Effect.succeed(p.id))),
         } satisfies OidcAccessTokenInfo;
       }),
+
+      parEnabled: Option.isSome(pushedRequests),
+
+      pushAuthorizationRequest: Effect.fn("OidcProviderService.pushAuthorizationRequest")(
+        pushRequest,
+      ),
 
       logoutEnabled: Option.isSome(logout),
 

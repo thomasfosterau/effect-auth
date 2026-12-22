@@ -33,6 +33,7 @@ Relative to the auth mount prefix (`/api/auth` above):
 | `GET /.well-known/oauth-authorization-server` | RFC 8414 metadata                                          |
 | `GET /.well-known/openid-configuration`       | OIDC discovery (a superset of the above)                   |
 | `GET /oauth2/authorize`                       | Authorization endpoint (`code`, PKCE `S256`)               |
+| `POST /oauth2/par`                            | RFC 9126 pushed authorization requests, only with `par`    |
 | `POST /oauth2/token`                          | Token endpoint, for the grants listed below                |
 | `POST /oauth2/revoke`                         | RFC 7009 token revocation                                  |
 | `POST /oauth2/introspect`                     | RFC 7662 introspection, for the clients in `introspection` |
@@ -548,7 +549,42 @@ Authorization: DPoP <access token>
 DPoP: <proof>
 ```
 
-A bound token sent as `Bearer` is refused, and so is an unbound one sent as `DPoP`. A public client's refresh token is bound too, and is refused with another key before it is rotated, so whoever holds the token without the key cannot revoke its family; a confidential client's refresh token stays unbound, its client authentication being the binding. Proofs are signed with ES256, RS256 or EdDSA, must be at most five minutes old, and are each accepted once. A client registered with `dpop_bound_access_tokens: true` (or a trusted client with `dpopBoundAccessTokens`) is refused any token without a proof. Discovery lists `dpop_signing_alg_values_supported` only while the store is provided; without it a proof is ignored and the tokens are bearer tokens. The `dpop_jkt` authorization parameter and server-issued proof nonces (RFC 9449 §10 and §8) are not implemented.
+A bound token sent as `Bearer` is refused, and so is an unbound one sent as `DPoP`. A public client's refresh token is bound too, and is refused with another key before it is rotated, so whoever holds the token without the key cannot revoke its family; a confidential client's refresh token stays unbound, its client authentication being the binding. Proofs are signed with ES256, RS256 or EdDSA, must be at most five minutes old, and are each accepted once. A client registered with `dpop_bound_access_tokens: true` (or a trusted client with `dpopBoundAccessTokens`) is refused any token without a proof. Discovery lists `dpop_signing_alg_values_supported` only while the store is provided; without it a proof is ignored and the tokens are bearer tokens. Server-issued proof nonces (RFC 9449 §8) are not implemented.
+
+An authorization code can be bound to the key too, so a stolen code is as useless as a stolen token: the client sends the key's SHA-256 thumbprint as `dpop_jkt` on the authorization request, or the proof itself when it [pushes the request](#pushed-authorization-requests-par). The token endpoint then refuses the code without a proof by that key, and leaves it unspent.
+
+### Pushed authorization requests (PAR)
+
+A client can post its authorization request to the server and send the browser with a reference to it (RFC 9126), so nothing in the URL can be read or changed on the way, and the client is authenticated before the user sees a page. Turn it on with `par`, and provide a store for the requests:
+
+```ts
+const provider = OidcProviderService.layer({
+  issuer: "https://example.com/api/auth",
+  loginPage: "https://example.com/login",
+  par: { required: false, requestUriLifetime: "60 seconds" },
+}).pipe(
+  Layer.provide(Layer.succeed(OidcPushedRequestStore, memoryOidcPushedRequestStore())),
+  // … the other stores
+);
+```
+
+`POST /oauth2/par` takes the authorization parameters and the token endpoint's client authentication, checks both as the authorization endpoint would, and answers `201 { "request_uri", "expires_in" }`. The browser then goes to `/oauth2/authorize?client_id=…&request_uri=…`.
+
+- The `request_uri` is used up when the user's answer is given, not when the page loads, so a reload works and a second code does not. It must be presented within `requestUriLifetime` (under 10 minutes); a user sent to sign in then has an hour to come back.
+- One that is unknown, expired, used or another client's is a `400` naming `invalid_request_uri`, never a redirect. A parameter beside it that differs from what was pushed is `invalid_request`.
+- `required: true` refuses every request that was not pushed.
+
+### The FAPI 2.0 profile
+
+`profile: "fapi2"` holds the whole provider to the authorization-server rules of the FAPI 2.0 Security Profile, for APIs such as banking and health records:
+
+- `par` is on and required, whether you set it or not.
+- Every client is a trusted client with `jwks`, authenticates with `private_key_jwt`, and names the issuer, as a single string, as the assertion's `aud`.
+- Every token is DPoP-bound. Assertions and proofs are signed with ES256 or EdDSA; RS256 is refused.
+- A code lives 60 seconds at most, which becomes the default.
+- A refresh token is not rotated: it works until it expires or is revoked.
+
+A configuration that contradicts it, or that lacks the `OidcJwtReplayStore` or `OidcPushedRequestStore` it needs, dies when the layer is built and names every contradiction. The provider supports `dpop_jkt` under the profile but does not insist on it. mTLS client authentication and mTLS-bound tokens, the profile's alternatives, are not implemented. The profile has not been run through the OpenID Foundation's FAPI conformance suite.
 
 ## 8. Managing a dynamic registration (RFC 7592)
 
@@ -566,4 +602,4 @@ Two deliberate deviations from RFC 7592 §3.1: the read response omits `client_s
 
 Neither a metadata-document client nor introspection stores anything. The provider needs an `OidcClientStore`, `OidcCodeStore`, `OidcConsentStore` and `OidcTokenStore`; the package ships only in-memory ones (`/testing`), so write yours against your database and run the [store conformance suite](./byo-stores.md) on them.
 
-Dynamic registration writes through `OidcClientStore`. Clients created this way carry a few extra optional fields (`registrationAccessTokenHash`, `tokenEndpointAuthMethod`, `grantTypes`, `responseTypes`, `scope`, `dynamicallyRegistered`, `applicationType`, `jwks` or `jwksUri` for a `private_key_jwt` client, and `dpopBoundAccessTokens`), and a token record carries `jkt` when DPoP-bound `audience` when restricted to a resource, and `exchangedFrom` and `actor` when exchanged (a client's own token has no `userId`), and a code `resource`, so a custom store implementation must round-trip them for RFC 7592 and the per-client grant/scope checks to work.
+Dynamic registration writes through `OidcClientStore`. Clients created this way carry a few extra optional fields (`registrationAccessTokenHash`, `tokenEndpointAuthMethod`, `grantTypes`, `responseTypes`, `scope`, `dynamicallyRegistered`, `applicationType`, `jwks` or `jwksUri` for a `private_key_jwt` client, and `dpopBoundAccessTokens`), and a token record carries `jkt` when DPoP-bound `audience` when restricted to a resource, and `exchangedFrom` and `actor` when exchanged (a client's own token has no `userId`), and a code `resource`, `dpopJkt` when bound to a DPoP key and `requestUriHash` while a pushed request awaits consent, so a custom store implementation must round-trip them for RFC 7592 and the per-client grant/scope checks to work.

@@ -70,6 +70,8 @@ export interface AssertionExpectations {
   readonly clientId: string;
   /** Accepted `aud` values: the issuer and the endpoint URLs. */
   readonly audiences: ReadonlyArray<string>;
+  /** Refuse an `aud` that is a list, whatever it holds (FAPI 2.0 §5.3.2.1). */
+  readonly onlyAudience: boolean;
   /** Epoch milliseconds. */
   readonly now: number;
 }
@@ -95,7 +97,11 @@ export const checkClaims = (
     return { failure: "client_assertion iss and sub must be the client_id" };
   }
   const aud = claims["aud"];
-  const audiences = P.isString(aud) ? [aud] : Array.isArray(aud) ? aud : [];
+  const audiences = P.isString(aud)
+    ? [aud]
+    : Array.isArray(aud) && !expected.onlyAudience
+      ? aud
+      : [];
   if (!Arr.some(audiences, (named) => P.isString(named) && expected.audiences.includes(named))) {
     return { failure: "client_assertion aud does not name this server" };
   }

@@ -211,6 +211,7 @@ const catalog: Catalog = {
   [ErrorCode.SSO_DISCOVERY_FAILED]: detailOr(
     "The identity provider's configuration could not be discovered",
   ),
+  [ErrorCode.OIDC_REQUEST_URI_INVALID]: detailOr("The request_uri is invalid"),
   [ErrorCode.OIDC_REDIRECT_URI_INVALID]: detailOr("The redirect URI is not allowed"),
 };
 

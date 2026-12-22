@@ -1387,7 +1387,8 @@ export type OidcRedirectView = typeof OidcRedirectView.Type;
 /**
  * The OIDC authorization request, as the query of a `GET` or the form of a
  * `POST` to `/oauth2/authorize`. `request` and `request_uri` are read only to
- * refuse them (OIDC Core §6).
+ * refuse them (OIDC Core §6), unless `request_uri` names a pushed request (RFC
+ * 9126 §4).
  */
 export const OidcAuthorizeParameters = {
   response_type: Schema.optional(Schema.String),
@@ -1409,9 +1410,31 @@ export const OidcAuthorizeParameters = {
   interaction: Schema.optional(Schema.String),
   // RFC 8707: one protected resource per request.
   resource: Schema.optional(Schema.String),
+  // RFC 9449 §10: the DPoP key the code is bound to.
+  dpop_jkt: Schema.optional(Schema.String),
   request: Schema.optional(Schema.String),
   request_uri: Schema.optional(Schema.String),
 };
+
+/**
+ * RFC 9126 §2.1 pushed authorization request, form-encoded (or JSON): the
+ * authorization parameters with the token endpoint's client authentication.
+ */
+export const OidcPushedPayload = Schema.Struct({
+  ...OidcAuthorizeParameters,
+  client_id: Schema.optional(TokenInput),
+  client_secret: Schema.optional(TokenInput),
+  client_assertion_type: Schema.optional(TokenInput),
+  client_assertion: Schema.optional(TokenInput),
+});
+export type OidcPushedPayload = typeof OidcPushedPayload.Type;
+
+/** RFC 9126 §2.2 answer to a pushed authorization request. */
+export const OidcPushedView = Schema.Struct({
+  request_uri: Schema.String,
+  expires_in: Schema.Finite,
+});
+export type OidcPushedView = typeof OidcPushedView.Type;
 
 /**
  * The end-session request (OIDC RP-Initiated Logout §2), as the query of a

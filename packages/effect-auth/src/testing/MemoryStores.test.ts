@@ -21,7 +21,12 @@ import { MultiFactorService } from "../multifactor/MultiFactor.ts";
 import { ChallengeStore } from "../multifactor/WebAuthn.ts";
 import { OtpSecondFactorService } from "../multifactor/OtpSecondFactor.ts";
 import { GoogleProvider, OAuthService } from "../oauth/index.ts";
-import { mcpProviderPreset, OidcProviderService } from "../OidcProvider.ts";
+import {
+  mcpProviderPreset,
+  memoryOidcPushedRequestStore,
+  OidcProviderService,
+  OidcPushedRequestStore,
+} from "../OidcProvider.ts";
 import { PasswordHasher } from "../password/Password.ts";
 import { testCryptoLayer } from "./TestCrypto.ts";
 import { SessionService } from "../SessionService.ts";
@@ -110,6 +115,9 @@ register(Testing.clientCertificateStoreConformance(), () =>
 );
 register(Testing.oidcTokenStoreConformance(), () => Testing.memoryStores);
 register(Testing.oidcConsentStoreConformance(), () => Testing.memoryStores);
+register(Testing.oidcPushedRequestStoreConformance(), () =>
+  Layer.succeed(OidcPushedRequestStore, memoryOidcPushedRequestStore()),
+);
 register(Testing.oidcSessionClientStoreConformance(), () =>
   Layer.succeed(OidcSessionClientStore, memoryOidcSessionClientStore()),
 );

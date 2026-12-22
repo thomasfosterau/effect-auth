@@ -182,6 +182,9 @@ const oidcProviderServices = <ROut, E, RIn>(
       Layer.succeed(Auth.OidcProvider.OidcJwtReplayStore)(
         Auth.OidcProvider.memoryOidcJwtReplayStore(),
       ),
+      Layer.succeed(Auth.OidcProvider.OidcPushedRequestStore)(
+        Auth.OidcProvider.memoryOidcPushedRequestStore(),
+      ),
     ),
   );
 };

@@ -2647,7 +2647,14 @@ describe("CSRF protection (trusted origins)", () => {
     // cross-site by design and carry their own proof: they reach the router
     // (here `404`, their modules are not configured), never `403`.
     await inSequence(
-      ["/oauth2/token", "/oauth2/revoke", "/oauth2/introspect", "/register", "/sso/saml/acs/acme"],
+      [
+        "/oauth2/token",
+        "/oauth2/revoke",
+        "/oauth2/introspect",
+        "/oauth2/par",
+        "/register",
+        "/sso/saml/acs/acme",
+      ],
       async (path) => {
         expect((await postFrom(path)).status).not.toBe(403);
       },
@@ -6081,6 +6088,7 @@ const LIMITED_ENDPOINTS: ReadonlyArray<readonly [method: string, path: string, m
   ["POST", "/oauth2/token", 60],
   ["POST", "/oauth2/revoke", 60],
   ["POST", "/oauth2/introspect", 600],
+  ["POST", "/oauth2/par", 60],
   ["POST", "/register", 10],
   ["GET", "/register/client-1", 20],
   ["GET", "/oauth2/authorize", 120],
@@ -6450,18 +6458,21 @@ describe("Http.make refuses to start without the IP limit's dependencies", () =>
 
   // RFC 6749 §5.2: every token endpoint answer is no-store, the IP limit's
   // 429 included, so the limit must not run outside the marking.
-  it.each(["/oauth2/token", "/oauth2/revoke", "/oauth2/introspect", "/device/token"])(
-    "marks a rate-limited %s 429 no-store",
-    async (path) => {
-      const handler = ipLimitedHandler({
-        rules: [{ path, methods: ["POST"], maxRequests: 1, window: HOUR }],
-      });
-      await handler(fromAddress("POST", path, "203.0.113.60"));
-      const refused = await handler(fromAddress("POST", path, "203.0.113.60"));
-      expect(refused.status).toBe(429);
-      expect(refused.headers.get("cache-control")).toBe("no-store");
-    },
-  );
+  it.each([
+    "/oauth2/token",
+    "/oauth2/revoke",
+    "/oauth2/introspect",
+    "/oauth2/par",
+    "/device/token",
+  ])("marks a rate-limited %s 429 no-store", async (path) => {
+    const handler = ipLimitedHandler({
+      rules: [{ path, methods: ["POST"], maxRequests: 1, window: HOUR }],
+    });
+    await handler(fromAddress("POST", path, "203.0.113.60"));
+    const refused = await handler(fromAddress("POST", path, "203.0.113.60"));
+    expect(refused.status).toBe(429);
+    expect(refused.headers.get("cache-control")).toBe("no-store");
+  });
 
   it("builds with ipRateLimit: false and neither a RateLimiter nor an address source, and limits nothing", async () => {
     const { handler } = HttpServer.make({ services: makeFixture().services, ipRateLimit: false });

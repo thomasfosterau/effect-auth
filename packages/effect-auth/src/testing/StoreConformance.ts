@@ -63,6 +63,8 @@ import {
   OidcCodeStore,
   type OidcConsent,
   OidcConsentStore,
+  type OidcPushedRequest,
+  OidcPushedRequestStore,
   type OidcToken,
   OidcTokenStore,
 } from "../OidcProvider.ts";
@@ -3993,9 +3995,58 @@ const makeOidcCode = (userId: string): OidcAuthorizationCode => ({
   authentication: { authTime: instant(), amr: ["pwd"], acr: "1" },
   claims: { idToken: ["email"], userinfo: ["name"] },
   session: { id: digest(), sid: digest() },
+  dpopJkt: digest(),
+  requestUriHash: digest(),
   expiresAt: instant(60 * 1000),
   createdAt: instant(),
 });
+
+const makePushedRequest = (): OidcPushedRequest => ({
+  requestUriHash: digest(),
+  clientId: "conformance-client",
+  parameters: {
+    responseType: "code",
+    redirectUri: "https://client.example.com/callback",
+    scope: "openid",
+    codeChallenge: digest(),
+    codeChallengeMethod: "S256",
+    maxAge: 300,
+    dpopJkt: digest(),
+  },
+  presentBy: instant(60 * 1000),
+  expiresAt: instant(61 * 60 * 1000),
+  createdAt: instant(),
+});
+
+/**
+ * The `OidcPushedRequestStore` contract: a pushed request reads back whole
+ * without being spent, `consume` hands it out once and removes it, an unknown
+ * one is `None`, and of concurrent callers exactly one receives it.
+ *
+ * @since 0.20.0
+ * @category suites
+ */
+export const oidcPushedRequestStoreConformance = <E = never, R = never>(
+  options?: ConformanceOptions<E, R>,
+): ConformanceSuite<E, R | OidcPushedRequestStore> =>
+  suite<E, R, OidcPushedRequestStore>(
+    "OidcPushedRequestStore",
+    options,
+    consumeCases<
+      OidcPushedRequestStore,
+      typeof OidcPushedRequestStore.Service,
+      OidcPushedRequest,
+      E,
+      R
+    >(OidcPushedRequestStore, {
+      record: "pushed request",
+      make: makePushedRequest,
+      write: (store, request) => store.create(request),
+      read: (store, request) => store.get(request.requestUriHash),
+      key: (request) => request.requestUriHash,
+      consume: (store, requestUriHash) => store.consume(requestUriHash),
+    }),
+  );
 
 /**
  * The `OidcCodeStore` single-use `consume`: an authorization code (or
