@@ -15,6 +15,7 @@ import { describe, expect } from "vite-plus/test";
 import * as AdminUserStore from "./AdminUserStore.ts";
 import { OrmDatabase } from "./Database.ts";
 import * as EmailPasswordStore from "./EmailPasswordStore.ts";
+import * as FromSql from "./FromSql.ts";
 import * as IdentifierStore from "./IdentifierStore.ts";
 import { queryRunner } from "./internal.ts";
 import * as Portable from "./Portable.ts";
@@ -307,6 +308,21 @@ describe("Preset.migrate and drop", freshDatabase, () => {
         expect((yield* PgMigrator.plan(Preset.database)).statements).toEqual([]);
       }).pipe(Effect.provide(PgliteClient.layer())),
     60_000,
+  );
+
+  it.effect("adds the version columns to a database moved before they existed", () =>
+    Effect.gen(function* () {
+      const client = yield* SqlClient.SqlClient;
+      yield* Sql.migrate;
+      const before = FromSql.statements("sqlite").filter(
+        (statement) => !FromSql.versionStatements.includes(statement),
+      );
+      yield* Effect.forEach(before, (statement) => client.unsafe(statement), { concurrency: 1 });
+      yield* Preset.migrate(SqliteOrm.Migrator);
+      expect(
+        yield* client`SELECT name FROM pragma_table_info('auth_teams') WHERE name = 'version'`,
+      ).toHaveLength(1);
+    }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
   );
 
   it.effect("SQLite: fresh, and moved from a core database", () =>

@@ -62,6 +62,9 @@ const boolean = () => Column.custom("integer", IntBoolean);
 const json = <S extends Column.AnyCodec>(schema: S) =>
   Column.custom("text", Schema.fromJsonString(schema));
 
+/** The optimistic-concurrency token `Aggregates` guards its writes with. */
+const version = () => millis().default(0);
+
 const kit: ColumnKit = {
   text: Column.text,
   integer: Column.integer,
@@ -69,6 +72,7 @@ const kit: ColumnKit = {
   timestamp: instant,
   boolean,
   json,
+  version,
 };
 
 /** The `auth_*` names: the core `./sql`'s, where it has the table. */
@@ -133,6 +137,7 @@ export const defineTables = (names?: Partial<TableNames>) => {
     attributes: json(Auth.Types.JsonObject).nullable(),
     createdAt: instant().named("created_at"),
     updatedAt: instant().named("updated_at"),
+    version: version(),
   });
 
   const identifiers = Table.make(resolved.identifiers, {
@@ -166,6 +171,7 @@ export const defineTables = (names?: Partial<TableNames>) => {
     rateLimitWindowMs: millis().named("rate_limit_window_ms").nullable(),
     createdAt: instant().named("created_at"),
     updatedAt: instant().named("updated_at"),
+    version: version(),
   });
 
   const rateLimits = Table.make(resolved.rateLimits, {

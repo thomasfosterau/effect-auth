@@ -104,36 +104,10 @@ const find = <
 ) => Effect.flatMap(model.Records, (records) => records.find(where));
 
 /**
- * Erase instance `id` and record `<Name>Deleted` in the outbox, in the
- * caller's transaction. Erasing an unknown id does nothing.
+ * Erase every instance `where` matches and record `<Name>Deleted` for each, in
+ * the caller's transaction.
  */
 const erase = Effect.fnUntraced(function* <
-  Name extends string,
-  State extends { readonly id: string },
-  Lookup extends keyof State,
-  Event extends Aggregate.Tagged,
-  Command extends Aggregate.Tagged,
-  Rejection,
->(model: Model<Name, State, Lookup, Event, Command, Rejection>, id: string) {
-  const repository = yield* model.aggregate.Repository;
-  const records = yield* model.Records;
-  const outbox = yield* Outbox;
-  const loaded = yield* repository.load(id);
-  if (Option.isNone(loaded)) return;
-  const { version } = loaded.value;
-  yield* records.erase(id, version);
-  const { name } = model.aggregate;
-  const tag = `${name}Deleted`;
-  yield* outbox.record({
-    aggregate: name,
-    id,
-    version: version + 1n,
-    events: [{ _tag: tag, payload: { _tag: tag } }],
-  });
-});
-
-/** Erase every instance `where` matches, in the caller's transaction. */
-const eraseWhere = <
   Name extends string,
   State extends { readonly id: string },
   Lookup extends keyof State,
@@ -143,11 +117,23 @@ const eraseWhere = <
 >(
   model: Model<Name, State, Lookup, Event, Command, Rejection>,
   where: Records.Where<State, Lookup>,
-) =>
-  Effect.flatMap(
-    find(model, where),
-    Effect.forEach(({ id }) => erase(model, id), { concurrency: 1, discard: true }),
+) {
+  const records = yield* model.Records;
+  const outbox = yield* Outbox;
+  const { name } = model.aggregate;
+  const tag = `${name}Deleted`;
+  yield* Effect.forEach(
+    yield* records.erase(where),
+    ({ id, version }) =>
+      outbox.record({
+        aggregate: name,
+        id,
+        version: version + 1n,
+        events: [{ _tag: tag, payload: { _tag: tag } }],
+      }),
+    { concurrency: 1, discard: true },
   );
+});
 
 const isNotFound = Schema.is(AggregateNotFound);
 const isNotSpendable = Schema.is(ApiKeyNotSpendable);
@@ -187,7 +173,7 @@ export const makeUserServiceStore = Effect.fnUntraced(function* () {
         "user.updateAttributes",
         noneWhenMissing(execute(User, id, ChangeAttributes.makeEffect(update))),
       ),
-    delete: (id) => run("user.delete", transact(erase(User, id))),
+    delete: (id) => run("user.delete", transact(erase(User, { id }))),
   });
 });
 
@@ -214,10 +200,9 @@ export const makeApiKeyStore = Effect.fnUntraced(function* () {
           Effect.catchIf(isNotSpendable, () => Effect.succeedNone),
         ),
       ),
-    delete: (id) => run("apiKey.delete", transact(erase(ApiKey, id))),
+    delete: (id) => run("apiKey.delete", transact(erase(ApiKey, { id }))),
     listByUserId: (userId) => run("apiKey.listByUserId", find(ApiKey, { userId })),
-    deleteByUserId: (userId) =>
-      run("apiKey.deleteByUserId", transact(eraseWhere(ApiKey, { userId }))),
+    deleteByUserId: (userId) => run("apiKey.deleteByUserId", transact(erase(ApiKey, { userId }))),
   });
 });
 
@@ -226,17 +211,17 @@ type OrganizationBackend = Backend<
   "Organization" | "Membership" | "Invitation" | "Team" | "TeamMembership" | "OrganizationRole"
 >;
 
-/** Erase a team with its memberships first, so an interrupted batch leaves a team a retry finishes. */
-const eraseTeam = (id: string) =>
-  Effect.andThen(eraseWhere(TeamMembership, { teamId: id }), erase(Team, id));
+/** Erase teams with their memberships first, so an interrupted batch leaves teams a retry finishes. */
+const eraseTeams = (ids: ReadonlyArray<string>) =>
+  Effect.andThen(erase(TeamMembership, { teamId: ids }), erase(Team, { id: ids }));
 
 const eraseOrganization = Effect.fnUntraced(function* (id: string) {
   const teams = yield* find(Team, { organizationId: id });
-  yield* Effect.forEach(teams, (team) => eraseTeam(team.id), { concurrency: 1, discard: true });
-  yield* eraseWhere(OrganizationRole, { organizationId: id });
-  yield* eraseWhere(Invitation, { organizationId: id });
-  yield* eraseWhere(Membership, { organizationId: id });
-  yield* erase(Organization, id);
+  yield* eraseTeams(Arr.map(teams, (team) => team.id));
+  yield* erase(OrganizationRole, { organizationId: id });
+  yield* erase(Invitation, { organizationId: id });
+  yield* erase(Membership, { organizationId: id });
+  yield* erase(Organization, { id });
 });
 
 /** The teams of `organizationId` that `userId` belongs to. */
@@ -246,15 +231,15 @@ const teamsForMember = Effect.fnUntraced(function* (organizationId: string, user
   return Arr.filter(teams, (team) => Arr.some(joined, ({ teamId }) => teamId === team.id));
 });
 
-/** Define a role, or redefine it under the id it already has. */
+/** Define a role, or redefine it under the id and creation time it already has. */
 const upsertRole = (orgRole: OrgRole) =>
   Effect.gen(function* () {
     const { organizationId, role } = orgRole;
     const held = Arr.head(yield* find(OrganizationRole, { organizationId, role }));
     return yield* Option.match(held, {
       onNone: () => execute(OrganizationRole, orgRole.id, OrganizationRole.create(orgRole)),
-      onSome: ({ id }) =>
-        execute(OrganizationRole, id, OrganizationRole.replace({ ...orgRole, id })),
+      onSome: ({ id, createdAt }) =>
+        execute(OrganizationRole, id, OrganizationRole.replace({ ...orgRole, id, createdAt })),
     });
     // Another writer defined it between the read and the create: redefine that one.
   }).pipe(Effect.retry({ times: 1, while: isDuplicate }));
@@ -288,7 +273,7 @@ export const makeOrganizationStore = Effect.fnUntraced(function* () {
     getMemberById: (id) => run("getMemberById", Effect.map(find(Membership, { id }), Arr.head)),
     updateMember: (member) =>
       run("updateMember", execute(Membership, member.id, ChangeMembership.makeEffect({ member }))),
-    deleteMember: (id) => run("deleteMember", transact(erase(Membership, id))),
+    deleteMember: (id) => run("deleteMember", transact(erase(Membership, { id }))),
     listMembersByOrganization: (organizationId) =>
       run("listMembersByOrganization", find(Membership, { organizationId })),
     listMembersByUser: (userId) => run("listMembersByUser", find(Membership, { userId })),
@@ -311,7 +296,7 @@ export const makeOrganizationStore = Effect.fnUntraced(function* () {
     getTeam: (id) => run("getTeam", Effect.map(find(Team, { id }), Arr.head)),
     updateTeam: (team) =>
       run("updateTeam", noneWhenMissing(execute(Team, team.id, Team.replace(team)))),
-    deleteTeam: (id) => run("deleteTeam", transact(eraseTeam(id))),
+    deleteTeam: (id) => run("deleteTeam", transact(eraseTeams([id]))),
     listTeams: (organizationId) => run("listTeams", find(Team, { organizationId })),
 
     addTeamMember: (teamMember) =>
@@ -322,7 +307,7 @@ export const makeOrganizationStore = Effect.fnUntraced(function* () {
     getTeamMemberById: (id) =>
       run("getTeamMemberById", Effect.map(find(TeamMembership, { id }), Arr.head)),
     removeTeamMember: (teamId, userId) =>
-      run("removeTeamMember", transact(eraseWhere(TeamMembership, { teamId, userId }))),
+      run("removeTeamMember", transact(erase(TeamMembership, { teamId, userId }))),
     listTeamMembers: (teamId) => run("listTeamMembers", find(TeamMembership, { teamId })),
     listTeamsForMember: (organizationId, userId) =>
       run("listTeamsForMember", teamsForMember(organizationId, userId)),
@@ -335,7 +320,7 @@ export const makeOrganizationStore = Effect.fnUntraced(function* () {
     listOrgRoles: (organizationId) =>
       run("listOrgRoles", find(OrganizationRole, { organizationId })),
     deleteOrgRole: (organizationId, role) =>
-      run("deleteOrgRole", transact(eraseWhere(OrganizationRole, { organizationId, role }))),
+      run("deleteOrgRole", transact(erase(OrganizationRole, { organizationId, role }))),
   });
 });
 
@@ -358,7 +343,7 @@ export const makePolicyStore = Effect.fnUntraced(function* () {
     createPolicy: (policy) => run("create", execute(Policy, policy.id, Policy.create(policy))),
     updatePolicy: (policy) =>
       run("update", noneWhenMissing(execute(Policy, policy.id, Policy.replace(policy)))),
-    deletePolicy: (id) => run("delete", transact(erase(Policy, id))),
+    deletePolicy: (id) => run("delete", transact(erase(Policy, { id }))),
 
     getTemplate: (id) => run("getTemplate", Effect.map(find(PolicyTemplate, { id }), Arr.head)),
     listTemplates: run("listTemplates", find(PolicyTemplate, {})),
@@ -373,7 +358,7 @@ export const makePolicyStore = Effect.fnUntraced(function* () {
       run(
         "deleteTemplate",
         transact(
-          Effect.andThen(eraseWhere(TemplateLink, { templateId: id }), erase(PolicyTemplate, id)),
+          Effect.andThen(erase(TemplateLink, { templateId: id }), erase(PolicyTemplate, { id })),
         ),
       ),
 
@@ -382,7 +367,7 @@ export const makePolicyStore = Effect.fnUntraced(function* () {
     getLink: (id) => run("getLink", Effect.map(find(TemplateLink, { id }), Arr.head)),
     createLink: (link) =>
       run("createLink", execute(TemplateLink, link.id, TemplateLink.create(link))),
-    deleteLink: (id) => run("deleteLink", transact(erase(TemplateLink, id))),
+    deleteLink: (id) => run("deleteLink", transact(erase(TemplateLink, { id }))),
   });
 });
 

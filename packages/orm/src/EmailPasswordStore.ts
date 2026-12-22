@@ -80,6 +80,25 @@ export interface CreateUserInput {
   readonly attributes?: Auth.Types.Attributes;
 }
 
+/** The user a sign-up creates: a fresh id, stamped now. */
+export const newUser = (input: CreateUserInput): Effect.Effect<Auth.Types.User> =>
+  Effect.gen(function* () {
+    const random = Option.getOrElse(
+      yield* Effect.serviceOption(SecureRandom.SecureRandom),
+      () => PlatformCrypto.instance,
+    );
+    const id = yield* random.uuidV4();
+    const now = yield* DateTime.now;
+    return {
+      id,
+      attributes: input.attributes ?? {},
+      createdAt: now,
+      updatedAt: now,
+      ...(input.name !== undefined && { name: input.name }),
+      ...(input.image !== undefined && { image: input.image }),
+    };
+  });
+
 /**
  * Insert a new user with a fresh id: every success is a new user, so the
  * result's `created` is always `true`. Promoted attributes go to their own
@@ -93,24 +112,19 @@ export const userCreator = (query: Query, users: UserSchema, label: string) => {
     input: CreateUserInput,
   ): Effect.Effect<Auth.UserStore.CreateUserResult, Auth.Errors.AuthError> =>
     Effect.gen(function* () {
-      const { columns, bag } = yield* splitAttributes(users, keys, input.attributes ?? {}, label);
-      const random = Option.getOrElse(
-        yield* Effect.serviceOption(SecureRandom.SecureRandom),
-        () => PlatformCrypto.instance,
-      );
-      const id = yield* random.uuidV4();
-      const now = yield* DateTime.now;
+      const fresh = yield* newUser(input);
+      const { columns, bag } = yield* splitAttributes(users, keys, fresh.attributes, label);
       const rows = yield* query(label, (db) =>
         db
           .insert(users.table)
           .values({
             ...writeValues(users, {
-              id,
-              name: writeOptional(input.name),
-              image: writeOptional(input.image),
+              id: fresh.id,
+              name: writeOptional(fresh.name),
+              image: writeOptional(fresh.image),
               attributes: bag,
-              createdAt: now,
-              updatedAt: now,
+              createdAt: fresh.createdAt,
+              updatedAt: fresh.updatedAt,
             }),
             ...columns,
           })

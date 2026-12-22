@@ -84,7 +84,7 @@ Layout: every public module is a PascalCase namespace of the root barrel and a P
 - **Events never carry personal data or a secret**: no attribute value, profile field, email or key digest. An outbox outlives an erasure.
 - **An `AuthError` from a record that breaks its schema never quotes it** (no schema issue as `cause`): the record may hold a key's digest.
 - **Each unique constraint is declared on its model** (`unique`) under a logical name; a backend reports violations by that name, and an undeclared one is a defect.
-- **`Records.erase` is the only deletion**, version-guarded and in the caller's transaction, children before the parent.
+- **`Records.erase` is the only deletion**, by lookup (one statement for a cascade) and in the caller's transaction, children before the parent.
 
 ### Root
 

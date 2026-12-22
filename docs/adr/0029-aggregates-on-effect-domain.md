@@ -20,8 +20,8 @@ an organization.
    is one command, decided again from fresh state when another writer got there first. Existing
    store implementations keep working, so adapters move one at a time.
 4. **Deletion is ours.** effect-domain archives and never deletes. An account library must be able to
-   erase a person and a key, so `Records.erase` removes the instance, its history included, guarded
-   by its version, and records `<Name>Deleted`.
+   erase a person and a key, so `Records.erase` removes every instance its lookup matches, in one
+   statement, and records `<Name>Deleted` for each.
 5. **Lookups are ours too.** `Records.find` matches the fields a model lists in `lookups`.
    effect-domain's `Read` needs a rooted type and an implementation per read, which equality
    lookups don't earn.
@@ -31,7 +31,10 @@ an organization.
 
 ## Consequences
 
-- The SQL adapters don't fill the ports yet. effect-auth-orm's `auth_*` preset is next: it needs a
-  version column on each table, and a migration for existing databases.
+- effect-auth-orm fills the ports over its `auth_*` preset (`Aggregates`), whose aggregate tables
+  carry a `version` column that `Preset.migrate` adds. Its `effect_auth_*` tables don't: they are
+  effect-auth-drizzle's too, and a write there would leave the version behind. It has no policy
+  tables, so no `PolicyStore`.
+- Events are recorded only where the application gives an `Outbox`; without one they are discarded.
 - effect-connect's optional peer range on effect-domain excludes 0.2, so npm prints a peer warning
   until effect-connect widens it. The core doesn't load the module that peer is for.

@@ -100,6 +100,10 @@ buffered before it, and `COMMIT` sends the rest as one batch. So:
 - The preset's stores keep each record in one row, so nearly every write is
   a single statement (`ON CONFLICT … DO UPDATE`, `UPDATE … RETURNING`) and
   needs no transaction.
+- Users, API keys and organizations are read, then written by one compare-and-set
+  on the row's `version`, which is atomic by itself; a write that lost is decided
+  again. An `outbox` given to the preset gets no such promise: a write can commit
+  and its event be lost.
 - `SessionStore.createWithinLimit` decides and writes a per-user cap across a
   read, so the D1 layer leaves it out, and `maxSessionsPerUser` is refused at
   build.

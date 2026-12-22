@@ -9,24 +9,27 @@ import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as R from "effect/Record";
 import * as Auth from "@thomasfosterau/effect-auth";
 import { and, asc, count, eq, inArray } from "@thomasfosterau/effect-orm";
 import type * as Expr from "@thomasfosterau/effect-orm/Expr";
 import type * as OrmTable from "@thomasfosterau/effect-orm/Table";
-import { columnOf } from "./Columns.ts";
 import type { CoreTables } from "./CoreTables.ts";
 import { OrmDatabase } from "./Database.ts";
 import {
-  presentKeys,
-  type PresentKeys,
-  type Query,
-  queryRunner,
-  routed,
-  rowsAs,
-  transaction,
-  writeOptional,
-} from "./internal.ts";
+  columnsOf,
+  decode,
+  domainFields,
+  invitationFields,
+  memberFields,
+  nulls,
+  optionalFields,
+  organizationFields,
+  orgRoleFields,
+  teamFields,
+  teamMemberFields,
+  type Values,
+} from "./OrganizationRows.ts";
+import { type Query, queryRunner, routed, rowsAs, transaction } from "./internal.ts";
 
 /** What `OrganizationStore` takes. */
 export interface OrganizationTables {
@@ -44,51 +47,12 @@ export interface OrganizationDomainTables {
   readonly organizationDomains: CoreTables["organizationDomains"];
 }
 
-/** `A` as its row reads: every optional field a nullable column. */
-type Row<A> = {
-  readonly [K in keyof A]-?: undefined extends A[K]
-    ? Option.Option<Exclude<A[K], undefined>>
-    : A[K];
-};
-
-type WriteRow<A> = {
-  readonly [K in keyof A]-?: OrmTable.WriteValue<Row<A>[K]>;
-};
-
-/** `A` as its row writes: every optional field `Option.none()` when absent. */
-const nulls = <A extends object>(
-  value: A,
-  optional: ReadonlyArray<keyof A & string>,
-): WriteRow<A> => {
-  const absent = R.fromEntries(
-    Arr.map(optional, (key) => [key, writeOptional(value[key])] as const),
-  );
-  // SAFETY: `absent` fills every optional key named, with `Option.none()` when it was absent.
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion, effect/casting-awareness -- the spread loses which keys `absent` holds
-  return { ...value, ...absent } as WriteRow<A>;
-};
-
-/** The row's own columns, keyed as the record's fields. */
-const columnsOf = (
-  table: OrmTable.AnyTable,
-  fields: ReadonlyArray<string>,
-): Readonly<Record<string, OrmTable.AnyColumn>> =>
-  R.fromEntries(Arr.map(fields, (field) => [field, columnOf(table, field)] as const));
-
-// oxlint-disable-next-line effect/no-unsafe-dictionary-type -- a row for whichever table, which effect-orm encodes
-type Values = Readonly<Record<string, unknown>>;
-
 const removeWhere = (
   run: Query,
   label: string,
   table: OrmTable.AnyTable,
   where: Expr.Predicate<string>,
 ) => run(label, (db) => db.deleteFrom(table).where(where)).pipe(Effect.asVoid);
-
-const decode =
-  <A extends object>() =>
-  (rows: ReadonlyArray<unknown>): ReadonlyArray<PresentKeys<Row<A>>> =>
-    rowsAs<Row<A>>()(rows).map((row) => presentKeys(row));
 
 /** Reads and deletes over one table, oldest first where they list. */
 const tableQueries = <A extends object>(
@@ -117,59 +81,6 @@ const tableQueries = <A extends object>(
       ).pipe(Effect.map(many)),
   };
 };
-
-const organizationFields = [
-  "id",
-  "name",
-  "slug",
-  "logo",
-  "metadata",
-  "defaultRole",
-  "jitProvisioning",
-  "createdAt",
-] as const;
-const memberFields = [
-  "id",
-  "organizationId",
-  "userId",
-  "role",
-  "status",
-  "previousRole",
-  "createdAt",
-] as const;
-const invitationFields = [
-  "id",
-  "organizationId",
-  "email",
-  "tokenHash",
-  "role",
-  "status",
-  "inviterId",
-  "expiresAt",
-  "createdAt",
-  "sentAt",
-] as const;
-const teamFields = ["id", "organizationId", "name", "createdAt", "updatedAt"] as const;
-const teamMemberFields = ["id", "teamId", "userId", "createdAt"] as const;
-const orgRoleFields = [
-  "id",
-  "organizationId",
-  "role",
-  "permissions",
-  "createdAt",
-  "updatedAt",
-] as const;
-const domainFields = [
-  "id",
-  "organizationId",
-  "domain",
-  "verificationState",
-  "verificationStrategy",
-  "verificationToken",
-  "createdAt",
-  "verifiedAt",
-  "attestedBy",
-] as const;
 
 type Organization = Auth.Organization.Organization;
 type Member = Auth.Organization.Member;
@@ -210,11 +121,11 @@ export const makeOrganizationStore = (
     const orgRoles = tableQueries<OrgRole>(query, read, orgRole, orgRoleFields);
 
     const organizationValues = ({ id: _id, createdAt: _createdAt, ...value }: Organization) =>
-      nulls(value, ["logo", "defaultRole", "jitProvisioning"]);
+      nulls(value, optionalFields.organizations);
     const memberValues = ({ id: _id, createdAt: _createdAt, ...value }: Member) =>
-      nulls(value, ["status", "previousRole"]);
+      nulls(value, optionalFields.organizationMembers);
     const invitationValues = ({ id: _id, createdAt: _createdAt, ...value }: Invitation) =>
-      nulls(value, ["sentAt"]);
+      nulls(value, optionalFields.organizationInvitations);
     const insert = (label: string, table: OrmTable.AnyTable, values: Values) =>
       query(label, (db) => db.insert(table).values(values));
     const update = (
@@ -231,7 +142,7 @@ export const makeOrganizationStore = (
         insert(
           "organization.createOrganization",
           org,
-          nulls(organization, ["logo", "defaultRole", "jitProvisioning"]),
+          nulls(organization, optionalFields.organizations),
         ).pipe(Effect.as(organization)),
       getOrganizationById: (organizationId) =>
         organizations.one("organization.getOrganizationById", eq(org.id, organizationId)),
@@ -279,9 +190,11 @@ export const makeOrganizationStore = (
 
       // The (organization_id, user_id) unique index refuses a second membership.
       createMember: (value) =>
-        insert("organization.createMember", member, nulls(value, ["status", "previousRole"])).pipe(
-          Effect.as(value),
-        ),
+        insert(
+          "organization.createMember",
+          member,
+          nulls(value, optionalFields.organizationMembers),
+        ).pipe(Effect.as(value)),
       getMember: (organizationId, userId) =>
         members.one(
           "organization.getMember",
@@ -329,9 +242,11 @@ export const makeOrganizationStore = (
         ),
 
       createInvitation: (value) =>
-        insert("organization.createInvitation", invitation, nulls(value, ["sentAt"])).pipe(
-          Effect.as(value),
-        ),
+        insert(
+          "organization.createInvitation",
+          invitation,
+          nulls(value, optionalFields.organizationInvitations),
+        ).pipe(Effect.as(value)),
       getInvitation: (invitationId) =>
         invitations.one("organization.getInvitation", eq(invitation.id, invitationId)),
       updateInvitation: (value) =>

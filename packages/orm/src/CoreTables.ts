@@ -29,6 +29,11 @@ export interface ColumnKit {
   readonly boolean: () => Builder;
   /** A JSON value under `schema`. */
   readonly json: (schema: OrmColumn.AnyCodec) => Builder;
+  /**
+   * The version column of each organization table an `Auth.Domain` aggregate is
+   * stored in; without it the tables have none.
+   */
+  readonly version?: () => Builder;
 }
 
 /** The SQL names of the core tables. */
@@ -232,6 +237,10 @@ export const defineCoreTables = (
     lastAttemptAt: named(millis(), "last_attempt_at").nullable(),
   });
 
+  // Left out of the tables' types: the dialects differ in having it, and only
+  // `Aggregates` reads it, by name.
+  const versioned = (): object => (kit.version === undefined ? {} : { version: kit.version() });
+
   const organizations = OrmTable.make(names.organizations, {
     id: text().primaryKey(),
     name: text(),
@@ -241,6 +250,7 @@ export const defineCoreTables = (
     defaultRole: named(text(), "default_role").nullable(),
     jitProvisioning: named(boolean(), "jit_provisioning").nullable(),
     createdAt: named(timestamp(), "created_at"),
+    ...versioned(),
   });
 
   const organizationMembers = OrmTable.make(names.organizationMembers, {
@@ -251,6 +261,7 @@ export const defineCoreTables = (
     status: text().nullable(),
     previousRole: named(text(), "previous_role").nullable(),
     createdAt: named(timestamp(), "created_at"),
+    ...versioned(),
   });
 
   const organizationInvitations = OrmTable.make(names.organizationInvitations, {
@@ -264,6 +275,7 @@ export const defineCoreTables = (
     expiresAt: named(timestamp(), "expires_at"),
     createdAt: named(timestamp(), "created_at"),
     sentAt: named(timestamp(), "sent_at").nullable(),
+    ...versioned(),
   });
 
   const teams = OrmTable.make(names.teams, {
@@ -272,6 +284,7 @@ export const defineCoreTables = (
     name: text(),
     createdAt: named(timestamp(), "created_at"),
     updatedAt: named(timestamp(), "updated_at"),
+    ...versioned(),
   });
 
   const teamMembers = OrmTable.make(names.teamMembers, {
@@ -279,6 +292,7 @@ export const defineCoreTables = (
     teamId: named(text(), "team_id"),
     userId: named(text(), "user_id"),
     createdAt: named(timestamp(), "created_at"),
+    ...versioned(),
   });
 
   const organizationRoles = OrmTable.make(names.organizationRoles, {
@@ -288,6 +302,7 @@ export const defineCoreTables = (
     permissions: json(StringList),
     createdAt: named(timestamp(), "created_at"),
     updatedAt: named(timestamp(), "updated_at"),
+    ...versioned(),
   });
 
   const organizationDomains = OrmTable.make(names.organizationDomains, {

@@ -15,6 +15,8 @@ export * as AccountActivityStore from "./AccountActivityStore.ts";
 export * as AccountLockoutStore from "./AccountLockoutStore.ts";
 /** @since 0.20.0 */
 export * as AdminUserStore from "./AdminUserStore.ts";
+/** @since 0.20.0 */
+export * as Aggregates from "./Aggregates.ts";
 /** @since 0.13.0 */
 export * as ApiKeyStore from "./ApiKeyStore.ts";
 /** @since 0.15.0 */
