@@ -138,7 +138,7 @@ describe("JwtService", () => {
     }),
   );
 
-  it.each(["ES384", "PS256"] as const)(
+  it.each(["ES384", "PS256", "RS256"] as const)(
     "signs with %s, which Node verifies and the service accepts",
     async (algorithm) => {
       const { token, payload } = await Effect.runPromise(
@@ -964,7 +964,7 @@ describe("RemoteJwksVerifier", () => {
   const runRemote = <A, E>(program: Effect.Effect<A, E, JwtKeyStore | TestCryptoServices>) =>
     Effect.provide(program, remoteContext);
 
-  // A third-party issuer signing with RS256, which JwtService never does.
+  // A third-party issuer signing with RS256.
   const rsa = testJwsKeyPair("RS256");
   const rsaJwks = { keys: [{ ...rsa.publicKeyJwk, kid: "rsa-1", alg: "RS256", use: "sig" }] };
   const rsaSigned = (

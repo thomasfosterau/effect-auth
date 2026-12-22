@@ -1,0 +1,33 @@
+# The OpenID Foundation conformance suite, for `vp run test:oidc-conformance`.
+# Images are pinned by digest; move the suite's two together, by hand.
+services:
+  mongodb:
+    image: mongo:8.0@sha256:409c6c0c62512e19f2b24460e17d5114ed147d555ef4b782d72c902cb816c81c
+  nginx:
+    image: registry.gitlab.com/openid/conformance-suite/nginx:release-v5.3.5@sha256:fd5ae05bf2a8f246f600b16a198dd670051bbad44f0b59d903da6e294e02707d
+    ports:
+      - "127.0.0.1:8443:8443"
+    networks:
+      default:
+        aliases:
+          # The suite's browser follows redirects to its own public name.
+          - localhost.emobix.co.uk
+    depends_on:
+      - server
+  server:
+    image: registry.gitlab.com/openid/conformance-suite:release-v5.3.5@sha256:576ad9d6ea4230a6d58623a03c17c74e2ae1438cceec252f8721daa53a705961
+    environment:
+      BASE_URL: https://localhost.emobix.co.uk:8443
+      BASE_MTLS_URL: https://localhost.emobix.co.uk:8444
+      MONGODB_HOST: mongodb
+      # No sign-in to the suite itself.
+      SPRING_PROFILES_ACTIVE: dev
+      OIDC_GOOGLE_CLIENTID: unused
+      OIDC_GOOGLE_SECRET: unused
+      OIDC_GITLAB_CLIENTID: unused
+      OIDC_GITLAB_SECRET: unused
+    extra_hosts:
+      # The provider under test, which the script serves on the host.
+      - "op.test:host-gateway"
+    depends_on:
+      - mongodb

@@ -1,0 +1,364 @@
+/**
+ * Runs the OpenID Foundation conformance suite's Basic and Config OP plans
+ * against the in-memory server fixture, served over TLS from this process.
+ *
+ * Start the suite first: `docker compose -f .github/oidc-conformance/compose.yml
+ * up -d`, then `vp run test:oidc-conformance [-- --serve]` (`--serve` only
+ * serves the provider).
+ */
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { createServer, request as httpsRequest } from "node:https";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import * as Redacted from "effect/Redacted";
+import { makeServerFixture } from "../packages/effect-auth/dist/client/testing/fixture.js";
+
+const PORT = 3000;
+// `op.test` is this host inside the suite's containers (compose.yml).
+const ISSUER = `https://op.test:${PORT}`;
+const SUITE = "https://localhost.emobix.co.uk:8443";
+const ALIAS = "effect-auth";
+const EMAIL = "ada@example.com";
+const PASSWORD = "correct horse battery staple";
+
+const clients = {
+  client: { client_id: "basic", client_secret: "basic-secret-0123456789-0123456789" },
+  client2: { client_id: "second", client_secret: "second-secret-0123456789-0123456789" },
+  client_secret_post: { client_id: "post", client_secret: "post-secret-0123456789-0123456789" },
+};
+
+const { handler } = makeServerFixture({
+  oidcProvider: {
+    issuer: ISSUER,
+    loginPage: `${ISSUER}/login`,
+    // OpenID Connect certification requires RS256, and clients without PKCE.
+    jwtAlgorithm: "RS256",
+    requirePKCE: false,
+    trustedClients: Object.values(clients).map((client) => ({
+      clientId: client.client_id,
+      clientSecret: Redacted.make(client.client_secret),
+      name: client.client_id,
+      redirectUris: [`${SUITE}/test/a/${ALIAS}/callback`],
+      skipConsent: true,
+    })),
+  },
+});
+
+// -----------------------------------------------------------------------------
+// The provider: the fixture's handler and a login page
+// -----------------------------------------------------------------------------
+
+const escapeHtml = (text: string): string =>
+  text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;");
+
+const page = (status: number, body: string): Response =>
+  new Response(`<!doctype html><title>effect-auth</title><body>${body}</body>`, {
+    status,
+    headers: { "content-type": "text/html; charset=utf-8" },
+  });
+
+const jsonApi = (path: string, type: string, attributes: unknown, cookie = ""): Request =>
+  new Request(`${ISSUER}${path}`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/vnd.api+json",
+      "sec-fetch-site": "same-origin",
+      cookie,
+    },
+    body: JSON.stringify({ data: { type, attributes } }),
+  });
+
+const formField = (form: URLSearchParams, name: string): string => form.get(name) ?? "";
+
+const signIn = async (request: Request): Promise<Response> => {
+  const form = new URLSearchParams(await request.text());
+  const next = new URL(formField(form, "redirect_to"), ISSUER);
+  if (next.origin !== ISSUER) return page(400, "Unexpected redirect_to");
+  const credential = {
+    method: "password",
+    email: formField(form, "email"),
+    password: formField(form, "password"),
+  };
+  const answer = await handler(
+    jsonApi("/sessions", "sessions", { credential }, request.headers.get("cookie") ?? ""),
+  );
+  if (!answer.ok) return page(answer.status, "Sign in failed");
+  const headers = new Headers({ location: next.href });
+  for (const value of answer.headers.getSetCookie()) headers.append("set-cookie", value);
+  return new Response(null, { status: 303, headers });
+};
+
+const login = async (request: Request): Promise<Response> => {
+  if (request.method === "POST") return signIn(request);
+  const next = escapeHtml(formField(new URL(request.url).searchParams, "redirect_to"));
+  return page(
+    200,
+    `<h1>Sign in</h1><form method="post" action="/login">
+      <input type="hidden" name="redirect_to" value="${next}">
+      <input name="email"><input name="password" type="password">
+      <button id="sign-in">Sign in</button></form>`,
+  );
+};
+
+/** A refused authorization request becomes a page the suite's browser can read. */
+const authorize = async (request: Request): Promise<Response> => {
+  const answer = await handler(request);
+  return answer.status === 400 ? page(400, escapeHtml(await answer.text())) : answer;
+};
+
+const pages = new Map([
+  ["/login", login],
+  ["/oauth2/authorize", authorize],
+]);
+
+const readBody = async (stream: AsyncIterable<Uint8Array>): Promise<Buffer> => {
+  const chunks: Array<Uint8Array> = [];
+  for await (const chunk of stream) chunks.push(chunk);
+  return Buffer.concat(chunks);
+};
+
+const readHeaders = (incoming: IncomingMessage): Headers => {
+  const headers = new Headers();
+  for (const [name, values] of Object.entries(incoming.headersDistinct)) {
+    headers.set(name, (values ?? []).join(", "));
+  }
+  return headers;
+};
+
+const listener = async (incoming: IncomingMessage, outgoing: ServerResponse): Promise<void> => {
+  const url = new URL(incoming.url ?? "/", ISSUER);
+  const body = await readBody(incoming);
+  const request = new Request(url, {
+    method: incoming.method ?? "GET",
+    headers: readHeaders(incoming),
+    ...(body.length > 0 && { body }),
+  });
+  const answer = await (pages.get(url.pathname) ?? handler)(request);
+  console.log(`op: ${request.method} ${url.pathname} ${answer.status}`);
+  outgoing.setHeaders(answer.headers);
+  outgoing.writeHead(answer.status);
+  outgoing.end(Buffer.from(await answer.arrayBuffer()));
+};
+
+const startProvider = async (): Promise<() => void> => {
+  const user = await handler(
+    jsonApi("/users", "users", { email: EMAIL, password: PASSWORD, name: "Ada Lovelace" }),
+  );
+  if (!user.ok) throw new Error(`could not create the user: ${user.status} ${await user.text()}`);
+
+  const directory = mkdtempSync(join(tmpdir(), "oidc-conformance-"));
+  const [key, cert] = [join(directory, "key.pem"), join(directory, "cert.pem")];
+  execFileSync(
+    "openssl",
+    `req -x509 -nodes -days 2 -newkey rsa:2048 -subj /CN=op.test -addext subjectAltName=DNS:op.test`
+      .split(" ")
+      .concat("-keyout", key, "-out", cert),
+    { stdio: "ignore" },
+  );
+  const server = createServer(
+    { key: readFileSync(key), cert: readFileSync(cert) },
+    (incoming, outgoing) => {
+      listener(incoming, outgoing).catch((error: unknown) => {
+        console.error("op:", error);
+        outgoing.writeHead(500).end();
+      });
+    },
+  );
+  await new Promise<void>((resolve) => server.listen(PORT, () => resolve()));
+  return () => {
+    server.close();
+    server.closeAllConnections();
+  };
+};
+
+// -----------------------------------------------------------------------------
+// The suite, through its REST API
+// -----------------------------------------------------------------------------
+
+interface TestModule {
+  readonly testModule: string;
+  readonly variant?: unknown;
+}
+
+interface Plan {
+  readonly id: string;
+  readonly modules: ReadonlyArray<TestModule>;
+}
+
+interface ModuleInfo {
+  readonly status: string;
+  readonly result: string;
+}
+
+interface LogEntry {
+  readonly src?: string;
+  readonly msg?: string;
+  readonly result?: string;
+}
+
+/** One call to the suite, whose certificate is self-signed and only ever local. */
+const suite = async <A>(method: "GET" | "POST", path: string, body?: unknown): Promise<A> => {
+  const response = await new Promise<IncomingMessage>((resolve, reject) => {
+    httpsRequest(
+      `https://127.0.0.1:8443${path}`,
+      { method, rejectUnauthorized: false, headers: { "content-type": "application/json" } },
+      resolve,
+    )
+      .on("error", reject)
+      .end(body === undefined ? undefined : JSON.stringify(body));
+  });
+  const text = (await readBody(response)).toString("utf8");
+  // The suite answers 200 or 201; anything else is its error page.
+  if (response.statusCode !== 200 && response.statusCode !== 201) {
+    throw new Error(`${method} ${path}: ${response.statusCode} ${text.slice(0, 500)}`);
+  }
+  return JSON.parse(text);
+};
+
+const waitForSuite = async (): Promise<void> => {
+  const deadline = Date.now() + 5 * 60_000;
+  for (;;) {
+    try {
+      await suite("GET", "/api/runner/available");
+      return;
+    } catch (error) {
+      if (Date.now() > deadline) throw new Error("the suite did not start", { cause: error });
+      await sleep(3000);
+    }
+  }
+};
+
+const AUTHORIZE = `${ISSUER}/oauth2/authorize*`;
+const LOGIN = `${ISSUER}/login*`;
+
+const loginTask = (...before: ReadonlyArray<ReadonlyArray<string | number>>) => ({
+  task: "Sign in",
+  optional: true,
+  match: LOGIN,
+  commands: [
+    ...before,
+    ["text", "name", "email", EMAIL],
+    ["text", "name", "password", PASSWORD],
+    ["click", "id", "sign-in"],
+  ],
+});
+
+const completeTask = {
+  task: "Verify complete",
+  match: "*/test/*/callback*",
+  commands: [["wait", "id", "submission_complete", 10]],
+};
+
+const browser = (...tasks: ReadonlyArray<unknown>) => ({
+  browser: [{ match: AUTHORIZE, tasks }],
+});
+
+/** Shows the suite the second sign-in page, which the module asks a reviewer to confirm. */
+const signsInAgain = browser(
+  loginTask(["wait", "xpath", "//*", 10, "Sign in", "update-image-placeholder-optional"]),
+  completeTask,
+);
+
+const refusesRedirectUri = browser(loginTask(), {
+  task: "Expect an error page",
+  match: AUTHORIZE,
+  commands: [["wait", "xpath", "//*", 10, "Unregistered redirect_uri", "update-image-placeholder"]],
+});
+
+const configuration = {
+  alias: ALIAS,
+  description: "effect-auth in-memory fixture",
+  server: { discoveryUrl: `${ISSUER}/.well-known/openid-configuration` },
+  ...clients,
+  ...browser(loginTask(), completeTask),
+  override: {
+    "oidcc-prompt-login": signsInAgain,
+    "oidcc-max-age-1": signsInAgain,
+    "oidcc-ensure-registered-redirect-uri": refusesRedirectUri,
+  },
+};
+
+const PLANS = [
+  // The Config plan fixes its own variants.
+  { name: "oidcc-config-certification-test-plan", variant: {} },
+  {
+    name: "oidcc-basic-certification-test-plan",
+    variant: { server_metadata: "discovery", client_registration: "static_client" },
+  },
+];
+
+const MODULE_TIMEOUT_MS = 4 * 60_000;
+
+const ENDED = new Set(["FINISHED", "INTERRUPTED"]);
+
+/** Waits for a module to end; its result, or its status when it never finished. */
+const resultOf = async (id: string): Promise<string> => {
+  const deadline = Date.now() + MODULE_TIMEOUT_MS;
+  for (;;) {
+    const info = await suite<ModuleInfo>("GET", `/api/info/${id}`);
+    if (ENDED.has(info.status) || Date.now() > deadline) {
+      return info.status === "FINISHED" ? info.result : info.status;
+    }
+    await sleep(500);
+  }
+};
+
+const OBJECTIONS = new Set(["FAILURE", "WARNING"]);
+
+const printObjections = async (id: string): Promise<void> => {
+  const log = await suite<ReadonlyArray<LogEntry>>("GET", `/api/log/${id}`);
+  for (const entry of log.filter(({ result = "" }) => OBJECTIONS.has(result))) {
+    console.log(`            ${entry.result} ${entry.src}: ${entry.msg}`);
+  }
+};
+
+/** Runs one module and returns its result, printing what the suite objected to. */
+const runModule = async (planId: string, module: TestModule): Promise<string> => {
+  const query = new URLSearchParams({
+    test: module.testModule,
+    plan: planId,
+    variant: JSON.stringify(module.variant ?? {}),
+  });
+  const { id } = await suite<{ readonly id: string }>("POST", `/api/runner?${query}`);
+  const result = await resultOf(id);
+  console.log(`${result.padEnd(11)} ${module.testModule}`);
+  if (result !== "PASSED") await printObjections(id);
+  return result;
+};
+
+/** `REVIEW` marks a page a person confirms for certification; `SKIPPED` an optional feature. */
+const ACCEPTED = new Set(["PASSED", "WARNING", "REVIEW", "SKIPPED"]);
+
+/** Runs a plan's modules in turn and returns the ones that failed. */
+const runPlan = async ({ name, variant }: (typeof PLANS)[number]): Promise<Array<string>> => {
+  const query = new URLSearchParams({ planName: name, variant: JSON.stringify(variant) });
+  const plan = await suite<Plan>("POST", `/api/plan?${query}`, configuration);
+  console.log(`\n${name}: ${plan.modules.length} modules`);
+  if (plan.modules.length === 0) return [`${name} (no modules)`];
+  const failed: Array<string> = [];
+  for (const module of plan.modules) {
+    const result = await runModule(plan.id, module);
+    if (!ACCEPTED.has(result)) failed.push(`${module.testModule} (${result})`);
+  }
+  return failed;
+};
+
+const runPlans = async (): Promise<Array<string>> => {
+  const failed: Array<string> = [];
+  for (const plan of PLANS) failed.push(...(await runPlan(plan)));
+  return failed;
+};
+
+const stop = await startProvider();
+if (process.argv.includes("--serve")) {
+  console.log(`serving ${ISSUER}`);
+} else {
+  await waitForSuite();
+  const failed = await runPlans();
+  stop();
+  if (failed.length > 0) throw new Error(`conformance failures:\n${failed.join("\n")}`);
+  console.log("\noidc-conformance: the Basic and Config OP plans pass");
+}

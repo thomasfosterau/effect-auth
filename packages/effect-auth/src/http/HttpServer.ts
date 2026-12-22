@@ -35,6 +35,7 @@ import type {
 import * as Impersonation from "../Impersonation.ts";
 import { CurrentSession } from "../SessionContext.ts";
 import { HttpApiBuilder } from "effect/http-api";
+import * as UrlParams from "effect/http/UrlParams";
 import {
   Etag,
   HttpEffect,
@@ -841,6 +842,52 @@ const presentedAccessToken = (
     },
   });
 };
+
+const FORM_MEDIA_TYPE = "application/x-www-form-urlencoded";
+
+/**
+ * The access token of a userinfo `POST`: the `Authorization` header's, else the
+ * form's `access_token` (RFC 6750 §2.2). A header, even one that carries no
+ * token, wins: a request uses one method only.
+ */
+const postedAccessToken = (request: HttpServerRequest.HttpServerRequest) => {
+  const isForm =
+    request.headers["content-type"]?.toLowerCase().startsWith(FORM_MEDIA_TYPE) === true;
+  if (request.headers["authorization"] !== undefined || !isForm) {
+    return Effect.succeed(presentedAccessToken(request));
+  }
+  return request.urlParamsBody.pipe(
+    Effect.map((form) =>
+      UrlParams.getFirst(form, "access_token").pipe(
+        Option.filter(Str.isNonEmpty),
+        Option.map((token) => ({ token, presentation: { scheme: "Bearer" as const } })),
+      ),
+    ),
+    // A body that can't be read names no token.
+    Effect.catch(() => Effect.succeedNone),
+  );
+};
+
+/** Answer userinfo for the presented access token, or the `401` it gets without one. */
+const answerUserinfo = (
+  presented: ReturnType<typeof presentedAccessToken>,
+  method: "GET" | "POST",
+) =>
+  Effect.gen(function* () {
+    const oidc = yield* resolveOidcProvider;
+    yield* noStore;
+    if (Option.isNone(presented)) {
+      return yield* new S.Unauthorized({ message: "Missing access token" });
+    }
+    const { token, presentation } = presented.value;
+    return yield* oidc.service.userinfo(token, presentation, method).pipe(
+      Effect.catchTags({
+        OidcProviderError: (e) =>
+          Effect.fail(new S.Unauthorized({ message: e.message, code: e.code })),
+        AuthError: (e) => internalServerError(e),
+      }),
+    );
+  });
 
 /** A token or revocation endpoint's failures, as the RFC tier answers them. */
 const answerTokenErrors = <A, R>(effect: Effect.Effect<A, OidcTokenError | AuthError, R>) =>
@@ -5221,6 +5268,8 @@ export const authGroupLayer = (
               uiLocales: query.ui_locales,
               interaction: query.interaction,
               resource: query.resource,
+              request: query.request,
+              requestUri: query.request_uri,
             }),
           };
           if (session === null) {
@@ -5239,6 +5288,16 @@ export const authGroupLayer = (
             })
             .pipe(actingAs(session.resolved.session), oidcCallerFailures);
           return HttpServerResponse.redirect(result.redirectTo, { status: 302 });
+        }),
+      )
+      .handle("oidcAuthorizePost", ({ payload, request }) =>
+        Effect.gen(function* () {
+          yield* resolveOidcProvider;
+          // A cross-site POST carries no `SameSite=Lax` session cookie; the
+          // navigation this answers with does.
+          const [path = ""] = request.url.split("?");
+          const query = UrlParams.toString(UrlParams.fromInput(payload));
+          return HttpServerResponse.redirect(`${path}?${query}`, { status: 303 });
         }),
       )
       .handle("oidcConsent", ({ payload, request }) =>
@@ -5329,23 +5388,11 @@ export const authGroupLayer = (
           });
         }),
       )
-      .handle("oidcUserInfo", ({ request }) =>
-        Effect.gen(function* () {
-          const oidc = yield* resolveOidcProvider;
-          yield* noStore;
-          const presented = presentedAccessToken(request);
-          if (Option.isNone(presented)) {
-            return yield* new S.Unauthorized({ message: "Missing access token" });
-          }
-          const { token, presentation } = presented.value;
-          return yield* oidc.service.userinfo(token, presentation).pipe(
-            Effect.catchTags({
-              OidcProviderError: (e) =>
-                Effect.fail(new S.Unauthorized({ message: e.message, code: e.code })),
-              AuthError: (e) => internalServerError(e),
-            }),
-          );
-        }),
+      .handle("oidcUserInfo", ({ request }) => answerUserinfo(presentedAccessToken(request), "GET"))
+      .handle("oidcUserInfoPost", ({ request }) =>
+        Effect.flatMap(postedAccessToken(request), (presented) =>
+          answerUserinfo(presented, "POST"),
+        ),
       )
       // --- RFC 7591 dynamic client registration -------------------------------
       .handle("oidcDynamicRegister", ({ payload, request }) =>
@@ -6236,7 +6283,9 @@ const referenceResponse = (): Response =>
  * Origin gate leaves alone (paths inside the mount `prefix`). Each carries its
  * own proof and never acts on the session cookie: the token and revocation
  * endpoints and dynamic registration authenticate the client in the request
- * itself, and the
+ * itself, userinfo
+ * takes an access token, the authorization endpoint only redirects a posted
+ * request to its own `GET`, and the
  * SAML ACS, which the IdP's page form-POSTs from the IdP's origin, needs the
  * pre-login cookie (`SameSite=None`) and a signed response. Listing the IdP in
  * `trustedOrigins` instead would open every endpoint to it.
@@ -6249,6 +6298,8 @@ const isOriginExempt = (method: string, path: string): boolean =>
   (path === "/oauth2/token" ||
     path === "/oauth2/revoke" ||
     path === "/oauth2/introspect" ||
+    path === "/oauth2/authorize" ||
+    path === "/oauth2/userinfo" ||
     path === "/register" ||
     /^\/sso\/saml\/acs\/[^/]+$/.test(path));
 

@@ -1931,29 +1931,16 @@ export const authGroup = HttpApiGroup.make("auth").add(
   // login page, or the consent page). Declared NoContent — handlers return
   // raw redirect responses.
   HttpApiEndpoint.get("oidcAuthorize", "/oauth2/authorize", {
-    query: {
-      response_type: Schema.optional(Schema.String),
-      client_id: Schema.optional(Schema.String),
-      redirect_uri: Schema.optional(Schema.String),
-      scope: Schema.optional(Schema.String),
-      state: Schema.optional(Schema.String),
-      code_challenge: Schema.optional(Schema.String),
-      code_challenge_method: Schema.optional(Schema.String),
-      nonce: Schema.optional(Schema.String),
-      prompt: Schema.optional(Schema.String),
-      max_age: Schema.optional(Schema.String),
-      id_token_hint: Schema.optional(Schema.String),
-      claims: Schema.optional(Schema.String),
-      login_hint: Schema.optional(Schema.String),
-      acr_values: Schema.optional(Schema.String),
-      ui_locales: Schema.optional(Schema.String),
-      // Set by the provider itself on the URL that resumes a request after sign-in.
-      interaction: Schema.optional(Schema.String),
-      // RFC 8707: one protected resource per request.
-      resource: Schema.optional(Schema.String),
-    },
+    query: S.OidcAuthorizeParameters,
     success: HttpApiSchema.NoContent,
     error: [S.NotFoundError, S.BadRequestError, S.ForbiddenError, S.InternalError],
+  }),
+  // The same request as a form post (OIDC Core §3.1.2.1): answers `303` to
+  // the GET above, on which the browser sends its `SameSite=Lax` cookies.
+  HttpApiEndpoint.post("oidcAuthorizePost", "/oauth2/authorize", {
+    payload: Schema.Struct(S.OidcAuthorizeParameters).pipe(HttpApiSchema.asFormUrlEncoded()),
+    success: HttpApiSchema.NoContent,
+    error: [S.NotFoundError],
   }),
   // Consent decision (session-authenticated; posted by the consent page).
   HttpApiEndpoint.post("oidcConsent", "/oauth2/consent", {
@@ -1998,6 +1985,12 @@ export const authGroup = HttpApiGroup.make("auth").add(
   }).middleware(S.OAuthTokenSchemaErrors),
   // UserInfo endpoint: bearer access token -> standard claims.
   HttpApiEndpoint.get("oidcUserInfo", "/oauth2/userinfo", {
+    success: S.ClaimsView,
+    error: [S.NotFoundError, S.UnauthorizedError, S.InternalError],
+  }),
+  // The same by POST (OIDC Core §5.3.1), where the token may be the form
+  // parameter `access_token` instead (RFC 6750 §2.2).
+  HttpApiEndpoint.post("oidcUserInfoPost", "/oauth2/userinfo", {
     success: S.ClaimsView,
     error: [S.NotFoundError, S.UnauthorizedError, S.InternalError],
   }),

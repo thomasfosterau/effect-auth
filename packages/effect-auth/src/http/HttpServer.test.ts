@@ -6084,7 +6084,9 @@ const LIMITED_ENDPOINTS: ReadonlyArray<readonly [method: string, path: string, m
   ["POST", "/register", 10],
   ["GET", "/register/client-1", 20],
   ["GET", "/oauth2/authorize", 120],
+  ["POST", "/oauth2/authorize", 120],
   ["GET", "/oauth2/userinfo", 60],
+  ["POST", "/oauth2/userinfo", 60],
   ["GET", "/api-keys/current", 300],
   ["GET", "/scim/v2/Users", 600],
 ];
