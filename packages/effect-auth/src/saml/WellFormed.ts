@@ -1,5 +1,5 @@
 /**
- * A single linear pass over a decoded `SAMLResponse` that refuses anything
+ * A single linear pass over a decoded SAML message that refuses anything
  * that is not plain, shallow, well-formed XML before node-saml parses it.
  * node-saml's `parseDomFromString` lets xmldom carry on after each error, and
  * xmldom's recovery is superlinear, so a malformed 48 KB body costs seconds of
@@ -9,8 +9,11 @@
  * @internal
  */
 import * as Arr from "effect/Array";
+import * as HashMap from "effect/HashMap";
 import * as HashSet from "effect/HashSet";
 import * as Option from "effect/Option";
+import * as R from "effect/Record";
+import * as Result from "effect/Result";
 
 /** The deepest element nesting accepted. A SAML Response nests about a dozen deep. */
 export const MAX_ELEMENT_DEPTH = 64;
@@ -49,7 +52,7 @@ class Malformed {
 }
 
 const malformed = (message: string): never => {
-  throw new Malformed(`SAMLResponse is not well-formed XML: ${message}`);
+  throw new Malformed(`SAML message is not well-formed XML: ${message}`);
 };
 
 /** A cursor over the document; every method advances it, so the pass is linear. */
@@ -123,8 +126,12 @@ class Scanner {
     const value = this.until(quote ?? '"', `attribute "${name}"`);
     if (value.includes("<")) malformed(`"<" in attribute "${name}"`);
     if (hasUnknownReference(value)) malformed(`undefined entity in attribute "${name}"`);
+    this.onAttribute(name, value);
     return name;
   }
+
+  /** Each attribute as it is passed, for a subclass that keeps some. */
+  onAttribute(_name: string, _value: string): void {}
 }
 
 /** The element structure: the open elements and whether the root has closed. */
@@ -200,16 +207,11 @@ class Document extends Scanner {
   }
 }
 
-/**
- * Why `xml` is refused, or none when it is one well-formed element at most
- * {@link MAX_ELEMENT_DEPTH} deep with no document type declaration and only
- * the predefined entities. Runs in time linear in the length of `xml`.
- */
-export const wellFormedProblem = (xml: string): Option.Option<string> => {
-  const document = new Document(xml);
+/** One pass over the whole document, or why it is refused. */
+const scan = (document: Document): Option.Option<string> => {
   try {
     for (;;) {
-      const next = xml.indexOf("<", document.at);
+      const next = document.xml.indexOf("<", document.at);
       document.text(next);
       if (next === -1) break;
       document.at = next + 1;
@@ -222,3 +224,92 @@ export const wellFormedProblem = (xml: string): Option.Option<string> => {
     throw error;
   }
 };
+
+const NAMED_CHARACTERS = HashMap.make(
+  ["&lt;", "<"],
+  ["&gt;", ">"],
+  ["&amp;", "&"],
+  ["&quot;", '"'],
+  ["&apos;", "'"],
+);
+
+/** The character a reference {@link KNOWN_REFERENCE} accepted stands for. */
+const characterOf = (reference: string): string => {
+  const named = HashMap.get(NAMED_CHARACTERS, reference);
+  if (Option.isSome(named)) return named.value;
+  const hexadecimal = reference.startsWith("&#x");
+  const code = Number.parseInt(reference.slice(hexadecimal ? 3 : 2, -1), hexadecimal ? 16 : 10);
+  return code <= 0x10ffff ? String.fromCodePoint(code) : malformed(`no character ${reference}`);
+};
+
+const unescaped = (text: string): string => text.replace(/&[^;]{1,8};/g, characterOf);
+
+const localName = (name: string): string => name.slice(name.indexOf(":") + 1);
+
+/** The root element's own attributes and the text of its children named `child`. */
+class RootReader extends Document {
+  readonly attributesRead: Array<readonly [string, string]> = [];
+  readonly texts: Array<string> = [];
+  readonly child: string;
+  /** Where the text of the open child being read starts. */
+  textFrom: Option.Option<number> = Option.none();
+  constructor(xml: string, child: string) {
+    super(xml);
+    this.child = child;
+  }
+
+  override onAttribute(name: string, value: string): void {
+    if (Arr.isReadonlyArrayEmpty(this.open)) this.attributesRead.push([name, unescaped(value)]);
+  }
+
+  override startTag(): void {
+    const depth = this.open.length;
+    const from = this.at;
+    super.startTag();
+    if (depth !== 1) return;
+    const name = /^[^\s/>]+/.exec(this.xml.slice(from, this.at))?.[0] ?? "";
+    if (localName(name) !== this.child) return;
+    if (this.open.length === depth) this.texts.push("");
+    else this.textFrom = Option.some(this.at);
+  }
+
+  override endTag(): void {
+    const end = this.at - 1;
+    super.endTag();
+    if (this.open.length !== 1 || Option.isNone(this.textFrom)) return;
+    const text = this.xml.slice(this.textFrom.value, end);
+    // A comment or an element inside would let two readers see two values.
+    if (text.includes("<")) malformed(`markup inside "${this.child}"`);
+    this.texts.push(unescaped(text).trim());
+    this.textFrom = Option.none();
+  }
+}
+
+/**
+ * The root element's own attributes, and the text of each of its direct
+ * children whose local name is `child`, in document order. Refuses what
+ * {@link wellFormedProblem} refuses, and markup inside such a child. Unlike a
+ * regular expression over the document, it is not misled by a tag in a
+ * comment before the root.
+ */
+export const readRoot = (
+  xml: string,
+  child: string,
+): Result.Result<
+  { readonly attributes: Readonly<Record<string, string>>; readonly texts: ReadonlyArray<string> },
+  string
+> => {
+  const reader = new RootReader(xml, child);
+  return Option.match(scan(reader), {
+    onNone: () =>
+      Result.succeed({ attributes: R.fromEntries(reader.attributesRead), texts: reader.texts }),
+    onSome: Result.fail,
+  });
+};
+
+/**
+ * Why `xml` is refused, or none when it is one well-formed element at most
+ * {@link MAX_ELEMENT_DEPTH} deep with no document type declaration and only
+ * the predefined entities. Runs in time linear in the length of `xml`.
+ */
+export const wellFormedProblem = (xml: string): Option.Option<string> => scan(new Document(xml));

@@ -293,6 +293,12 @@ export const ssoLayer: Layer.Layer<
       resolveProviderForEmail: () => Effect.succeedNone,
       samlMetadata: () => ssoUnsupported("SAML metadata"),
       handleSamlCallback: () => ssoUnsupported("The SAML callback"),
+      samlLogoutRequest: () => ssoUnsupported("SAML single logout"),
+      oidcBackchannelLogout: () => ssoUnsupported("Back-channel logout"),
+      samlLogout: () =>
+        Effect.fail(
+          unsupported("SsoService.samlLogout (send the browser to WorkOSSessions.logoutUrl)"),
+        ),
       signIn: (selector) =>
         Option.match(connectionOf(selector.providerId), {
           onNone: () =>

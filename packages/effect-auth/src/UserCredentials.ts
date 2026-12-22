@@ -21,6 +21,7 @@ import { OAuthAccountStore } from "./oauth/OAuthAccount.ts";
 import { OidcCodeStore, OidcConsentStore, OidcTokenStore } from "./OidcProvider.ts";
 import { OneTimeTokenStore } from "./OneTimeTokenStore.ts";
 import { PasswordResetStore } from "./password/PasswordResetStore.ts";
+import { SsoSessionStore } from "./SsoSession.ts";
 import { TrustedDeviceStore } from "./TrustedDeviceStore.ts";
 import { perUser, type PerUser } from "./Eviction.ts";
 
@@ -53,6 +54,8 @@ export interface UserCredentialStores {
   readonly emailVerifications?: PerUser;
   /** `AccountManagementStore`'s pending email-change and deletion tokens. */
   readonly accountTokens?: PerUser;
+  /** Which sessions an SSO connection signed in, under the identity provider's name for the user. */
+  readonly ssoSessions?: PerUser;
 }
 
 /**
@@ -78,6 +81,7 @@ export const userCredentialStores: Effect.Effect<UserCredentialStores> = Effect.
       passwordResets: Effect.serviceOption(PasswordResetStore),
       emailVerifications: Effect.serviceOption(EmailVerificationStore),
       accountTokens: Effect.serviceOption(AccountManagementStore),
+      ssoSessions: Effect.serviceOption(SsoSessionStore),
     },
     { concurrency: 1 },
   ),
@@ -98,6 +102,7 @@ export const userCredentialStores: Effect.Effect<UserCredentialStores> = Effect.
       passwordResets: Option.getOrUndefined(found.passwordResets),
       emailVerifications: Option.getOrUndefined(found.emailVerifications),
       accountTokens: Option.getOrUndefined(found.accountTokens),
+      ssoSessions: Option.getOrUndefined(found.ssoSessions),
     }),
 );
 
@@ -126,6 +131,7 @@ export const deleteCredentials = (
       perUser(userId, stores.passwordResets),
       perUser(userId, stores.emailVerifications),
       perUser(userId, stores.accountTokens),
+      perUser(userId, stores.ssoSessions),
     ],
     { concurrency: 1, discard: true },
   );

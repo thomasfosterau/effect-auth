@@ -9,6 +9,7 @@
 import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import type * as Duration from "effect/Duration";
+import type * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import * as MutableHashMap from "effect/MutableHashMap";
@@ -41,6 +42,28 @@ export const defaultSignatureAlgorithms: ReadonlyArray<SamlSignatureAlgorithm> =
 
 /** Default tolerance for clock drift between the IdP and this SP: 3 minutes. */
 export const defaultClockSkewMs = 3 * 60 * 1000;
+
+/**
+ * How old an IdP's `LogoutRequest` may be, by its `IssueInstant` and beside
+ * the clock skew: 5 minutes. It bounds how long a spent request's id is kept.
+ *
+ * @since 0.20.0
+ */
+export const logoutRequestMaxAgeMs = 5 * 60 * 1000;
+
+/**
+ * This SP's own signing key. With one, every message this SP sends
+ * (`AuthnRequest`, `LogoutRequest`, `LogoutResponse`) is signed with
+ * RSA-SHA256 and the metadata carries the certificate.
+ *
+ * @since 0.20.0
+ */
+export interface SamlSpSigning {
+  /** The RSA private key, PEM-encoded. */
+  readonly privateKey: Redacted.Redacted;
+  /** Its certificate, PEM-encoded, for the IdP to verify with. */
+  readonly certificate: string;
+}
 
 /** A SAML Response to verify, together with everything needed to judge it. */
 export interface SamlVerifyInput {
@@ -88,13 +111,17 @@ export interface SamlAssertion {
   readonly nameId: string;
   /** `Subject/NameID/@Format`, when the IdP set one. */
   readonly nameIdFormat?: string;
+  /** `Subject/NameID/@NameQualifier`, which a logout of this user sends back. */
+  readonly nameQualifier?: string;
+  /** `Subject/NameID/@SPNameQualifier`, which a logout of this user sends back. */
+  readonly spNameQualifier?: string;
   /** Email claim, from an email-format NameID or a recognised attribute. */
   readonly email?: string;
   /** Display name, when the IdP sent one. */
   readonly displayName?: string;
   /** All attribute statements, by attribute name. */
   readonly attributes: Readonly<Record<string, string | ReadonlyArray<string>>>;
-  /** `AuthnStatement/@SessionIndex`, needed later for single logout. */
+  /** `AuthnStatement/@SessionIndex`, which single logout names the session by. */
   readonly sessionIndex?: string;
   /**
    * The request this response answers, when the flow was SP-initiated, read
@@ -132,6 +159,8 @@ export interface SamlAuthnRequestInput {
   readonly forceAuthn?: boolean;
   /** `NameIDPolicy/@Format`. Defaults to the emailAddress format. */
   readonly nameIdFormat?: string;
+  /** Sign the request with this key. Unsigned without one. */
+  readonly signing?: SamlSpSigning;
 }
 
 /** A redirect target for the HTTP-Redirect binding. */
@@ -150,6 +179,106 @@ export interface SamlMetadataInput {
   readonly wantAssertionsSigned?: boolean;
   /** `NameIDFormat` to advertise. Defaults to the emailAddress format. */
   readonly nameIdFormat?: string;
+  /** Advertise this key's certificate, and that this SP signs its `AuthnRequest`s. */
+  readonly signing?: SamlSpSigning;
+  /** This SP's single logout endpoint, advertised as its `SingleLogoutService`. */
+  readonly sloUrl?: string;
+}
+
+/**
+ * A SAML message as its binding carried it.
+ *
+ * @since 0.20.0
+ */
+export type SamlLogoutMessage =
+  | {
+      readonly binding: "post";
+      /** The `SAMLRequest` form field exactly as posted (base64). */
+      readonly samlRequest: string;
+      readonly relayState?: string;
+    }
+  | {
+      readonly binding: "redirect";
+      /**
+       * The request's query string exactly as received, still percent-encoded
+       * and without the `?`: the signature covers those bytes.
+       */
+      readonly query: string;
+    };
+
+/**
+ * An IdP's `LogoutRequest` to verify.
+ *
+ * @since 0.20.0
+ */
+export interface SamlLogoutVerifyInput {
+  readonly message: SamlLogoutMessage;
+  /** Pinned IdP signing certificates, PEM-encoded, as for {@link SamlVerifyInput}. */
+  readonly idpCertificates: ReadonlyArray<string>;
+  /** Expected `Issuer`: the IdP's entity id. */
+  readonly idpEntityId: string;
+  /** This SP's entity id. */
+  readonly spEntityId: string;
+  /** This SP's single logout endpoint; the request's `Destination` must equal it. */
+  readonly sloUrl: string;
+  /** Clock-drift tolerance (a number is milliseconds). Default {@link defaultClockSkewMs}. */
+  readonly clockSkew?: Duration.Input;
+  /** Accepted signature/digest strengths. Default {@link defaultSignatureAlgorithms}. */
+  readonly allowedSignatureAlgorithms?: ReadonlyArray<SamlSignatureAlgorithm>;
+}
+
+/**
+ * A verified `LogoutRequest`. Every field but `relayState` on the POST
+ * binding came out of the signed bytes.
+ *
+ * @since 0.20.0
+ */
+export interface SamlLogoutRequest {
+  /** The `LogoutRequest/@ID`: the one-time replay key, and what the response answers. */
+  readonly id: string;
+  readonly issuer: string;
+  /** The `NameID` of the user to log out. */
+  readonly nameId: string;
+  /** The sessions to end. Empty means every session of the user. */
+  readonly sessionIndexes: ReadonlyArray<string>;
+  /** Until when (epoch ms) the verifier accepts this request, clock skew included. */
+  readonly acceptedUntil: number;
+  /** `RelayState` as received, to send back with the response. */
+  readonly relayState?: string;
+}
+
+/**
+ * The `LogoutResponse` that answers an IdP's request, by the HTTP-Redirect
+ * binding.
+ *
+ * @since 0.20.0
+ */
+export interface SamlLogoutResponseInput {
+  /** The IdP's HTTP-Redirect single logout endpoint. */
+  readonly sloUrl: string;
+  readonly spEntityId: string;
+  /** The `LogoutRequest/@ID` it answers. */
+  readonly inResponseTo: string;
+  readonly relayState?: string;
+  readonly signing: SamlSpSigning;
+}
+
+/**
+ * A `LogoutRequest` from this SP, by the HTTP-Redirect binding.
+ *
+ * @since 0.20.0
+ */
+export interface SamlLogoutRequestInput {
+  /** The IdP's HTTP-Redirect single logout endpoint. */
+  readonly sloUrl: string;
+  readonly spEntityId: string;
+  /** The user's `NameID` as the assertion carried it. */
+  readonly nameId: string;
+  readonly nameIdFormat?: string;
+  readonly nameQualifier?: string;
+  readonly spNameQualifier?: string;
+  readonly sessionIndex?: string;
+  readonly signing: SamlSpSigning;
 }
 
 /**
@@ -179,6 +308,11 @@ export interface SamlMetadataInput {
  *    {@link SamlVerifyInput.expectedInResponseTo} when one is given;
  * 6. the algorithms are allow-listed (no SHA-1 by default, never HMAC), and
  *    the assertion is not encrypted.
+ *
+ * It holds a `LogoutRequest` to 1, 4 and 6 (an unsigned one is refused on
+ * either binding), to its `Issuer`, to a `Destination` that equals
+ * {@link SamlLogoutVerifyInput.sloUrl}, and to an `IssueInstant` within
+ * {@link logoutRequestMaxAgeMs} and a `NotOnOrAfter` not passed.
  */
 export class SamlVerifier extends Context.Service<
   SamlVerifier,
@@ -194,6 +328,18 @@ export class SamlVerifier extends Context.Service<
     ) => Effect.Effect<SamlAuthnRequest, SamlError>;
     /** Render this SP's `EntityDescriptor` XML, for the IdP to consume. */
     readonly spMetadataXml: (input: SamlMetadataInput) => Effect.Effect<string, SamlError>;
+    /** Verify an IdP's `LogoutRequest` against the pinned certificates. */
+    readonly verifyLogoutRequest: (
+      input: SamlLogoutVerifyInput,
+    ) => Effect.Effect<SamlLogoutRequest, SamlError>;
+    /** Build the URL that carries a signed, successful `LogoutResponse` to the IdP. */
+    readonly buildLogoutResponse: (
+      input: SamlLogoutResponseInput,
+    ) => Effect.Effect<string, SamlError>;
+    /** Build the URL that carries this SP's signed `LogoutRequest` to the IdP. */
+    readonly buildLogoutRequest: (
+      input: SamlLogoutRequestInput,
+    ) => Effect.Effect<string, SamlError>;
   }
 >()("@effect-auth/SamlVerifier") {}
 
@@ -202,11 +348,14 @@ export type SamlReplayKind =
   /** An `AuthnRequest` id, held until its response comes back. */
   | "authn-request"
   /** An `Assertion` id already consumed, held until the assertion expires. */
-  | "assertion";
+  | "assertion"
+  /** An IdP's `LogoutRequest` id already consumed, held until it is too old to accept. */
+  | "logout-request";
 
 /**
  * The store key of a one-time SAML record: its kind, its scope (the
- * connection for an `AuthnRequest`, the verified `Issuer` for an `Assertion`)
+ * connection for an `AuthnRequest`, the verified `Issuer` for an `Assertion`
+ * or a `LogoutRequest`)
  * and the SAML id. A response that names another kind's or another
  * connection's id then finds nothing, so it cannot spend that record. The
  * scope is length-prefixed, so no choice of scope and id collides with another.
@@ -216,7 +365,7 @@ export const samlReplayKey = (kind: SamlReplayKind, scope: string, samlId: strin
 
 /** A one-time SAML record. */
 export interface SamlReplayRecord {
-  /** The store key, {@link samlReplayKey} of the `AuthnRequest/@ID` or `Assertion/@ID`. */
+  /** The store key, {@link samlReplayKey} of the message's or assertion's `ID`. */
   readonly id: string;
   readonly kind: SamlReplayKind;
   /** The SSO connection the record belongs to. */

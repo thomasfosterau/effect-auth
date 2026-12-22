@@ -60,7 +60,9 @@ import {
   samlReplayKey,
   SamlVerifier,
   type SamlAssertion,
+  type SamlLogoutMessage,
   type SamlSignatureAlgorithm,
+  type SamlSpSigning,
 } from "./Saml.ts";
 import { OAuthAccountStore } from "./oauth/OAuthAccount.ts";
 import {
@@ -73,31 +75,16 @@ import * as OAuth from "./oauth/OAuth.ts";
 import type * as Types from "./Types.ts";
 import { isEmailAddress, normalizeDomain, normalizeEmail } from "./Normalize.ts";
 import { lifetime } from "./Lifetime.ts";
+import { SsoError } from "./SsoError.ts";
+import {
+  idTokenSessionId,
+  ssoLogout,
+  type SamlLogoutResult,
+  type SsoSessionIdentity,
+} from "./SsoLogout.ts";
 
-/** Failure to register, resolve, or complete an SSO sign-in. */
-export class SsoError extends Schema.TaggedError<SsoError, { readonly brand: unique symbol }>()(
-  "SsoError",
-  {
-    code: Schema.Literals([
-      ErrorCode.SSO_PROVIDER_NOT_FOUND,
-      ErrorCode.SSO_SELECTOR_REQUIRED,
-      ErrorCode.SSO_PROTOCOL_MISMATCH,
-      ErrorCode.SSO_NOT_SUPPORTED,
-      ErrorCode.SSO_CONFIGURATION_INVALID,
-      ErrorCode.SSO_DISCOVERY_FAILED,
-      ErrorCode.SSO_STATE_INVALID,
-      ErrorCode.SSO_ASSERTION_INVALID,
-      ErrorCode.SSO_ASSERTION_REPLAYED,
-      ErrorCode.SSO_EMAIL_INVALID,
-      ErrorCode.SSO_EMAIL_NOT_MANAGED,
-      ErrorCode.SSO_EMAIL_IN_USE,
-      ErrorCode.SSO_ACCOUNT_CONFLICT,
-      ErrorCode.SSO_ACCOUNT_UNAVAILABLE,
-    ]),
-    message: Schema.String,
-    cause: Schema.optionalKey(Schema.Unknown),
-  },
-) {}
+export { SsoError } from "./SsoError.ts";
+export type { SamlLogoutResult } from "./SsoLogout.ts";
 
 /**
  * The identity provider could not be reached or answered with a failure
@@ -149,12 +136,16 @@ import {
   SsoProviderStore,
 } from "./SsoProviderStore.ts";
 
-/** Input to {@link SsoService.updateProvider}: the credentials to replace. */
+/** Input to {@link SsoService.updateProvider}: what to replace. */
 export interface UpdateProviderInput {
   /** A new OIDC client secret. */
   readonly clientSecret?: string;
   /** A SAML connection's whole new set of pinned certificates; never empty. */
   readonly idpCertificates?: ReadonlyArray<string>;
+  /** A SAML connection's IdP logout endpoint, given with {@link spSloUrl}. */
+  readonly sloUrl?: string;
+  /** This SP's logout endpoint for a SAML connection, given with {@link sloUrl}. */
+  readonly spSloUrl?: string;
 }
 
 /** Input to {@link SsoService.registerProvider} (OIDC connections). */
@@ -193,6 +184,13 @@ export interface RegisterSamlProviderInput {
   readonly spEntityId: string;
   /** This SP's assertion consumer service URL. */
   readonly acsUrl: string;
+  /**
+   * The IdP's HTTP-Redirect binding single logout endpoint. Turns single
+   * logout on, with {@link spSloUrl}; needs {@link SsoConfig.samlSigning}.
+   */
+  readonly sloUrl?: string;
+  /** This SP's single logout endpoint (over HTTP, `/sso/saml/slo/<connection id>`). */
+  readonly spSloUrl?: string;
   readonly signatureAlgorithms?: ReadonlyArray<SamlSignatureAlgorithm>;
   readonly wantAssertionsSigned?: boolean;
   readonly wantAuthnResponseSigned?: boolean;
@@ -254,7 +252,8 @@ export class SsoService extends Context.Service<
     /**
      * Rotate a connection's credentials: an OIDC `clientSecret`, or a SAML
      * connection's pinned `idpCertificates` (add the new certificate, wait out
-     * the overlap, then drop the old one). A field for the other protocol is
+     * the overlap, then drop the old one), or set its logout endpoints. A
+     * field for the other protocol is
      * refused. Gate this behind an admin check, as registration is.
      */
     readonly updateProvider: (
@@ -340,6 +339,53 @@ export class SsoService extends Context.Service<
      * to the IdP's administrator (or serve from a metadata endpoint).
      */
     readonly samlMetadata: (providerId: string) => Effect.Effect<string, SsoError | AuthError>;
+
+    /**
+     * Answer a SAML IdP's `LogoutRequest`: verify it (an unsigned one is
+     * refused), spend its id, and end the sessions it names here, each
+     * `SessionIndex` it lists or every session of the user from this
+     * connection. A sign-in still waiting for its second factor ends too.
+     * Send the browser to `redirectTo`. A request that names no live session
+     * succeeds, ending nothing.
+     *
+     * Needs an `SsoSessionStore`, {@link SsoConfig.samlSigning} and the
+     * connection's `sloUrl` and `spSloUrl`; fails with `SSO_NOT_SUPPORTED`
+     * without them.
+     *
+     * @since 0.20.0
+     */
+    readonly samlLogoutRequest: (
+      providerId: string,
+      message: SamlLogoutMessage,
+    ) => Effect.Effect<SamlLogoutResult, SsoError | AuthError>;
+
+    /**
+     * Sign `session` out here and, when a SAML connection with a `sloUrl`
+     * signed it in, answer the URL that asks the IdP to end its session too.
+     * `None` when there is nowhere to send the browser. Check that the caller
+     * holds `session` first.
+     *
+     * @since 0.20.0
+     */
+    readonly samlLogout: (
+      session: Pick<Types.Session, "id" | "userId">,
+    ) => Effect.Effect<Option.Option<string>, AuthError>;
+
+    /**
+     * Receive an OpenID Connect Back-Channel Logout 1.0 Logout Token: verify
+     * it against the connection's JWKS, spend its `jti`, and end the session
+     * its `sid` names, or every session of its `sub` from this connection when
+     * it carries no `sid`. Answers the ended sessions' stored ids.
+     *
+     * Needs an `SsoSessionStore`, an `OidcJwtReplayStore` and the connection's
+     * `jwksEndpoint`; fails with `SSO_NOT_SUPPORTED` without them.
+     *
+     * @since 0.20.0
+     */
+    readonly oidcBackchannelLogout: (
+      providerId: string,
+      logoutToken: string,
+    ) => Effect.Effect<ReadonlyArray<string>, SsoError | AuthError>;
   }
 >()("@effect-auth/SsoService") {
   /**
@@ -378,6 +424,21 @@ export interface SsoConfig {
    * verifier would still accept it.
    */
   readonly samlAssertionReplayTtl?: Duration.Input;
+  /**
+   * This SP's signing key, shared by its SAML connections. With one, every
+   * `AuthnRequest` is signed and the metadata says so; single logout needs it.
+   *
+   * @since 0.20.0
+   */
+  readonly samlSigning?: SamlSpSigning;
+  /**
+   * How long the `SsoSessionStore` keeps which IdP session a local one belongs
+   * to. Default `"30 days"`. Past it the IdP can no longer end the session, so
+   * give it at least the longest a session lives, sliding refreshes included.
+   *
+   * @since 0.20.0
+   */
+  readonly ssoSessionLifetime?: Duration.Input;
   /**
    * Accept assertions with no `InResponseTo` (IdP-initiated sign-on). Off by
    * default. An unsolicited response answers no request this SP made, so the
@@ -578,6 +639,97 @@ const emailFromAssertion = (assertion: SamlAssertion): Option.Option<string> => 
   return looksLikeEmail && emailFormat ? Option.some(assertion.nameId) : Option.none();
 };
 
+/** How a verified assertion names its user and session, for a later logout. */
+const assertionIdentity = (assertion: SamlAssertion): SsoSessionIdentity => ({
+  subject: assertion.nameId,
+  ...(assertion.sessionIndex !== undefined && { sid: assertion.sessionIndex }),
+  ...(assertion.nameIdFormat !== undefined && { nameIdFormat: assertion.nameIdFormat }),
+  ...(assertion.nameQualifier !== undefined && { nameQualifier: assertion.nameQualifier }),
+  ...(assertion.spNameQualifier !== undefined && { spNameQualifier: assertion.spNameQualifier }),
+});
+
+/**
+ * How an OIDC sign-in names its user and session. The `sid` counts only from
+ * an ID token `getProfile` has verified, which it does given a JWKS endpoint.
+ */
+const oidcIdentity = (
+  provider: OidcSsoProvider,
+  subject: string,
+  idToken?: string,
+): SsoSessionIdentity => {
+  const sid =
+    provider.jwksEndpoint === undefined || idToken === undefined
+      ? Option.none()
+      : idTokenSessionId(idToken);
+  return { subject, ...(Option.isSome(sid) && { sid: sid.value }) };
+};
+
+/**
+ * Refuses logout endpoints that could not work: one without the other, no
+ * signing key, or a URL the browser must not be sent to.
+ */
+const checkLogoutEndpoints = Effect.fn("SsoService.checkLogoutEndpoints")(function* (
+  input: { readonly sloUrl?: string; readonly spSloUrl?: string },
+  urlPolicy: OutboundHttp.UrlPolicy,
+  signing?: SamlSpSigning,
+) {
+  const { sloUrl, spSloUrl } = input;
+  if (sloUrl === undefined && spSloUrl === undefined) return undefined;
+  const problem =
+    sloUrl === undefined || spSloUrl === undefined
+      ? Option.some("sloUrl and spSloUrl must be given together")
+      : signing === undefined
+        ? Option.some("Single logout needs SsoConfig.samlSigning")
+        : !URL.canParse(sloUrl) || !URL.canParse(spSloUrl)
+          ? Option.some("sloUrl and spSloUrl must be absolute URLs")
+          : urlPolicy(sloUrl);
+  if (Option.isSome(problem)) {
+    return yield* new SsoError({
+      code: ErrorCode.SSO_CONFIGURATION_INVALID,
+      message: problem.value,
+    });
+  }
+  return undefined;
+});
+
+/** `provider` with the credentials and endpoints `input` replaces, refusing the other protocol's. */
+const applyProviderUpdate = Effect.fn("SsoService.applyProviderUpdate")(function* (
+  provider: SsoProvider,
+  input: UpdateProviderInput,
+  urlPolicy: OutboundHttp.UrlPolicy,
+  signing?: SamlSpSigning,
+) {
+  if (provider.protocol === "oidc") {
+    const refused = Arr.findFirst(
+      ["idpCertificates", "sloUrl", "spSloUrl"] as const,
+      (field) => input[field] !== undefined,
+    );
+    if (Option.isSome(refused)) {
+      return yield* new SsoError({
+        code: ErrorCode.SSO_PROTOCOL_MISMATCH,
+        message: `${refused.value} applies only to a SAML connection`,
+      });
+    }
+    return input.clientSecret === undefined
+      ? provider
+      : { ...provider, clientSecret: input.clientSecret };
+  }
+  if (input.clientSecret !== undefined) {
+    return yield* new SsoError({
+      code: ErrorCode.SSO_PROTOCOL_MISMATCH,
+      message: "clientSecret applies only to an OIDC connection",
+    });
+  }
+  if (input.idpCertificates !== undefined) yield* checkPinnedCertificates(input.idpCertificates);
+  yield* checkLogoutEndpoints(input, urlPolicy, signing);
+  return {
+    ...provider,
+    ...(input.idpCertificates !== undefined && { idpCertificates: input.idpCertificates }),
+    ...(input.sloUrl !== undefined && { sloUrl: input.sloUrl }),
+    ...(input.spSloUrl !== undefined && { spSloUrl: input.spSloUrl }),
+  };
+});
+
 export const make = (
   config: SsoConfig = {},
 ): Effect.Effect<
@@ -619,6 +771,18 @@ export const make = (
       config.samlAssertionReplayTtl,
     );
     const allowIdpInitiated = config.allowIdpInitiated ?? false;
+    const { samlSigning } = config;
+    const logout = yield* ssoLogout({
+      urlPolicy,
+      outbound,
+      clockSkewMs: samlClockSkewMs,
+      linkLifetimeMs: yield* lifetime(
+        "SsoConfig.ssoSessionLifetime",
+        "30 days",
+        config.ssoSessionLifetime,
+      ),
+      ...(samlSigning !== undefined && { signing: samlSigning }),
+    });
 
     // The caller's store sees an OIDC client secret only sealed.
     const store = yield* sealedProviderStore(
@@ -947,6 +1111,7 @@ export const make = (
       user: Types.User,
       email: string,
       isNewUser: boolean,
+      identity: SsoSessionIdentity,
     ) =>
       Effect.gen(function* () {
         // Just-in-time membership from a verified email domain. Opt-in per
@@ -959,6 +1124,7 @@ export const make = (
           ),
         );
         const issued = yield* sessionOrChallenge(sessionManager, checkSecondFactor, user, "sso");
+        yield* logout.remember(provider, user.id, identity, issued);
         return { user, ...issued, isNewUser, provider } satisfies SsoSignInResult;
       });
 
@@ -971,6 +1137,7 @@ export const make = (
         /** The OIDC `sub`, which identifies the user at this connection. */
         readonly subject?: string;
       },
+      identity: SsoSessionIdentity,
     ) {
       // One plain addr-spec only: an address with a second `@` reads as two
       // different domains to two parsers, so it is refused before anything
@@ -993,7 +1160,7 @@ export const make = (
       // IdP now asserts for it.
       const linkedUser = yield* subjectUser(provider, subjectLinks, email);
       if (Option.isSome(linkedUser)) {
-        return yield* finishSignIn(provider, linkedUser.value, email, false);
+        return yield* finishSignIn(provider, linkedUser.value, email, false, identity);
       }
 
       const owned = yield* findIdentifierOwner(
@@ -1077,7 +1244,7 @@ export const make = (
       // Provision organization membership on first login when configured.
       if (isNewUser) yield* joinConnectionOrganization(provider, user.id);
 
-      return yield* finishSignIn(provider, user, email, isNewUser);
+      return yield* finishSignIn(provider, user, email, isNewUser, identity);
     });
 
     const resolveProvider = (selector: SsoSignInSelector) =>
@@ -1218,6 +1385,7 @@ export const make = (
             message: ssoUrlRefusal.value,
           });
         }
+        yield* checkLogoutEndpoints(input, urlPolicy, samlSigning);
         if (input.entityId.trim() === "" || input.spEntityId.trim() === "") {
           return yield* new SsoError({
             code: ErrorCode.SSO_CONFIGURATION_INVALID,
@@ -1234,6 +1402,8 @@ export const make = (
           idpCertificates: input.idpCertificates,
           spEntityId: input.spEntityId,
           acsUrl: input.acsUrl,
+          ...(input.sloUrl !== undefined && { sloUrl: input.sloUrl }),
+          ...(input.spSloUrl !== undefined && { spSloUrl: input.spSloUrl }),
           ...(input.signatureAlgorithms !== undefined && {
             signatureAlgorithms: input.signatureAlgorithms,
           }),
@@ -1268,34 +1438,7 @@ export const make = (
             code: ErrorCode.SSO_PROVIDER_NOT_FOUND,
             message: "SSO provider not found",
           });
-        const provider = found.value;
-        let updated: SsoProvider;
-        if (provider.protocol === "oidc") {
-          if (input.idpCertificates !== undefined) {
-            return yield* new SsoError({
-              code: ErrorCode.SSO_PROTOCOL_MISMATCH,
-              message: "idpCertificates applies only to a SAML connection",
-            });
-          }
-          updated =
-            input.clientSecret === undefined
-              ? provider
-              : { ...provider, clientSecret: input.clientSecret };
-        } else {
-          if (input.clientSecret !== undefined) {
-            return yield* new SsoError({
-              code: ErrorCode.SSO_PROTOCOL_MISMATCH,
-              message: "clientSecret applies only to an OIDC connection",
-            });
-          }
-          if (input.idpCertificates !== undefined) {
-            yield* checkPinnedCertificates(input.idpCertificates);
-          }
-          updated =
-            input.idpCertificates === undefined
-              ? provider
-              : { ...provider, idpCertificates: input.idpCertificates };
-        }
+        const updated = yield* applyProviderUpdate(found.value, input, urlPolicy, samlSigning);
         const written = yield* store.update(updated);
         if (Option.isNone(written)) {
           return yield* new SsoError({
@@ -1349,6 +1492,7 @@ export const make = (
               requestId,
               relayState,
               ...(provider.forceAuthn !== undefined && { forceAuthn: provider.forceAuthn }),
+              ...(samlSigning !== undefined && { signing: samlSigning }),
             })
             .pipe(
               Effect.mapError(
@@ -1491,12 +1635,16 @@ export const make = (
           });
         }
 
-        return yield* provisionAndSignIn(provider, {
-          email: profile.email,
-          subject: profile.id,
-          ...(profile.name !== undefined && { name: profile.name }),
-          ...(profile.picture !== undefined && { image: profile.picture }),
-        });
+        return yield* provisionAndSignIn(
+          provider,
+          {
+            email: profile.email,
+            subject: profile.id,
+            ...(profile.name !== undefined && { name: profile.name }),
+            ...(profile.picture !== undefined && { image: profile.picture }),
+          },
+          oidcIdentity(provider, profile.id, tokens.id_token),
+        );
       }),
 
       handleSamlCallback: Effect.fn("SsoService.handleSamlCallback")(function* (
@@ -1605,10 +1753,14 @@ export const make = (
         }
         const email = assertedEmail.value;
 
-        return yield* provisionAndSignIn(provider, {
-          email,
-          ...(assertion.displayName !== undefined && { name: assertion.displayName }),
-        });
+        return yield* provisionAndSignIn(
+          provider,
+          {
+            email,
+            ...(assertion.displayName !== undefined && { name: assertion.displayName }),
+          },
+          assertionIdentity(assertion),
+        );
       }),
 
       samlMetadata: Effect.fn("SsoService.samlMetadata")(function* (providerId: string) {
@@ -1619,6 +1771,8 @@ export const make = (
             spEntityId: provider.spEntityId,
             acsUrl: provider.acsUrl,
             wantAssertionsSigned: provider.wantAssertionsSigned ?? true,
+            ...(samlSigning !== undefined && { signing: samlSigning }),
+            ...(provider.spSloUrl !== undefined && { sloUrl: provider.spSloUrl }),
           })
           .pipe(
             Effect.mapError(
@@ -1630,6 +1784,38 @@ export const make = (
                 }),
             ),
           );
+      }),
+
+      samlLogoutRequest: Effect.fn("SsoService.samlLogoutRequest")(function* (
+        providerId: string,
+        message: SamlLogoutMessage,
+      ) {
+        const provider = yield* requireSamlProvider(providerId);
+        return yield* logout.samlLogoutRequest(provider, yield* requireSaml(), message);
+      }),
+
+      samlLogout: (session: Pick<Types.Session, "id" | "userId">) =>
+        logout.samlLogout(session, store.getById, requireSaml()),
+
+      oidcBackchannelLogout: Effect.fn("SsoService.oidcBackchannelLogout")(function* (
+        providerId: string,
+        logoutToken: string,
+      ) {
+        const found = yield* store.getById(providerId);
+        if (Option.isNone(found)) {
+          return yield* new SsoError({
+            code: ErrorCode.SSO_PROVIDER_NOT_FOUND,
+            message: "SSO provider not found",
+          });
+        }
+        const provider = found.value;
+        if (provider.protocol !== "oidc") {
+          return yield* new SsoError({
+            code: ErrorCode.SSO_PROTOCOL_MISMATCH,
+            message: `SSO provider "${providerId}" is a SAML connection, not an OIDC one`,
+          });
+        }
+        return yield* logout.oidcBackchannelLogout(provider, logoutToken);
       }),
     } satisfies typeof SsoService.Service;
   });

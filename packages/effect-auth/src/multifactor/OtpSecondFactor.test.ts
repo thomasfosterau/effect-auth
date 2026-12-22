@@ -1,6 +1,7 @@
 import { sha256Hex } from "../testing/Sha256.ts";
 import { assert, describe, expect, beforeEach } from "vite-plus/test";
 import { it } from "@effect/vitest";
+import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -15,6 +16,8 @@ import { OtpSecondFactorStore, type OtpSecondFactorRecord } from "./OtpSecondFac
 import * as OtpSecondFactor from "./OtpSecondFactor.ts";
 import { make, SessionService } from "../SessionService.ts";
 import { SessionStore } from "../SessionStore.ts";
+import { memorySsoSessionStore, type SsoSession, SsoSessionStore } from "../SsoSession.ts";
+import { AuthError } from "../Errors.ts";
 import { UserStore } from "../UserStore.ts";
 import type { Session, SessionConfig, User } from "../Types.ts";
 import { memorySessionStore } from "../testing/MemoryStores.ts";
@@ -152,6 +155,20 @@ beforeEach(() => {
 // ---------------------------------------------------------------------------
 // OtpSecondFactorService
 // ---------------------------------------------------------------------------
+
+type Links = typeof SsoSessionStore.Service;
+
+/** The link an SSO sign-in left for the challenge `token`. */
+const linked = (token: string, endedAt?: DateTime.Utc): SsoSession => ({
+  id: `challenge:${sha256Hex(token)}`,
+  providerId: "acme",
+  userId: testUser.id,
+  subject: "ada",
+  sid: "_s1",
+  createdAt: DateTime.makeUnsafe(0),
+  expiresAt: DateTime.makeUnsafe("9999-01-01T00:00:00Z"),
+  ...(endedAt !== undefined && { endedAt }),
+});
 
 describe("OtpSecondFactorService", () => {
   it.effect("begin sends the OTP and returns a pending challenge", () =>
@@ -485,4 +502,61 @@ describe("OtpSecondFactorService", () => {
       ).pipe(Effect.provide(Hooks.Default));
     }),
   );
+
+  describe("after an SSO sign-in", () => {
+    const redeem = Effect.fn(function* (
+      endedAt?: DateTime.Utc,
+      wrap: (store: Links) => Links = (store) => store,
+    ) {
+      const links = MutableHashMap.empty<string, SsoSession>();
+      const sent: Array<string> = [];
+      const testContext = yield* Effect.promise(() => makeTestContext());
+      const result = yield* Effect.gen(function* () {
+        const service = yield* OtpSecondFactor.make({
+          sendOtp: (_user, otp) => Effect.sync(() => void sent.push(otp)),
+        });
+        const challenge = yield* service.begin(testUser);
+        const link = linked(challenge.token, endedAt);
+        MutableHashMap.set(links, link.id, link);
+        return yield* Effect.result(service.verify(challenge.token, recorded(sent)));
+      }).pipe(
+        Effect.provideService(SsoSessionStore, wrap(memorySsoSessionStore(links))),
+        Effect.provide(testContext),
+        Effect.provide(Hooks.Default),
+      );
+      return { links, result };
+    });
+
+    it.effect("moves the challenge's link to the session", () =>
+      Effect.gen(function* () {
+        const { links, result } = yield* redeem();
+        assert(Result.isSuccess(result));
+        expect(Arr.fromIterable(MutableHashMap.values(links))).toEqual([
+          { ...linked(""), id: result.success.session.id },
+        ]);
+      }),
+    );
+
+    it.effect("refuses a challenge whose sign-in the identity provider ended", () =>
+      Effect.gen(function* () {
+        const { links, result } = yield* redeem(DateTime.makeUnsafe(1));
+        assert(Result.isFailure(result));
+        expect(result.failure.message).toMatch(/identity provider ended/);
+        expect(MutableHashMap.size(sessions)).toBe(0);
+        expect(MutableHashMap.size(links)).toBe(0);
+      }),
+    );
+
+    it.effect("ends the session when its link cannot be written", () =>
+      Effect.gen(function* () {
+        const { result } = yield* redeem(undefined, (store) => ({
+          ...store,
+          record: () => Effect.fail(new AuthError({ message: "store down" })),
+        }));
+        assert(Result.isFailure(result));
+        expect(result.failure._tag).toBe("AuthError");
+        expect(MutableHashMap.size(sessions)).toBe(0);
+      }),
+    );
+  });
 });

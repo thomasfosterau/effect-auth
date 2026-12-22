@@ -75,6 +75,7 @@ export {
   pendingMultiFactorStoreConformance,
   phoneOtpStoreConformance,
   sessionStoreConformance,
+  ssoSessionStoreConformance,
   trustedDeviceStoreConformance,
   clientCertificateStoreConformance,
   userServiceStoreConformance,

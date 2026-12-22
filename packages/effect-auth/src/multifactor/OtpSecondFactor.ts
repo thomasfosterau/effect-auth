@@ -35,6 +35,7 @@ import type * as Types from "../Types.ts";
 import { randomBase64UrlToken } from "../RandomToken.ts";
 import { lifetime } from "../Lifetime.ts";
 import { stampAuthentication } from "../Reauthentication.ts";
+import { ssoSessionLinks } from "../SsoSessionLinks.ts";
 
 // ---------------------------------------------------------------------------
 // Error
@@ -233,6 +234,7 @@ export const make = (
     const sessionManager = yield* SessionService;
     const hooks = yield* Hooks;
     const reportFailure = reportAuthenticationFailure(hooks);
+    const ssoLinks = yield* ssoSessionLinks();
     const crypto = yield* SecureRandom.SecureRandom;
 
     const generatePendingToken = (): Effect.Effect<string> => randomBase64UrlToken(crypto);
@@ -329,10 +331,18 @@ export const make = (
           return yield* invalidOtp();
         }
 
+        const ssoLink = yield* ssoLinks.fromChallenge(pendingToken);
+        if (Option.exists(ssoLink, (link) => link.endedAt !== undefined)) {
+          return yield* new OtpSecondFactorError({
+            message: "The identity provider ended this sign-in; start again",
+          });
+        }
+
         const { session, token } = yield* sessionManager.createSession(
           record.userId,
           stampAuthentication(options?.sessionAttributes ?? {}, ["otp-second-factor"]),
         );
+        if (Option.isSome(ssoLink)) yield* ssoLinks.toSession(ssoLink.value, session);
 
         return {
           userId: record.userId,

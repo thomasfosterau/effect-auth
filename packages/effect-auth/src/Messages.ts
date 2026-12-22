@@ -193,6 +193,8 @@ const catalog: Catalog = {
   [ErrorCode.SSO_STATE_INVALID]: "This SSO sign-in has expired or was already used; start again",
   [ErrorCode.SSO_ASSERTION_INVALID]: "The identity provider's response could not be verified",
   [ErrorCode.SSO_ASSERTION_REPLAYED]: "The identity provider's response has already been used",
+  [ErrorCode.SSO_LOGOUT_INVALID]: "The identity provider's logout request could not be verified",
+  [ErrorCode.SSO_LOGOUT_REPLAYED]: "The identity provider's logout request has already been used",
   [ErrorCode.SSO_EMAIL_INVALID]:
     "The identity provider did not supply a valid, verified email address",
   [ErrorCode.SSO_EMAIL_NOT_MANAGED]: "This SSO connection does not manage that email address",

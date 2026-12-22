@@ -38,6 +38,7 @@ export const AuditEvents = {
   passwordChange: { name: "authn_password_change", alias: "auth.passwordReset" },
   signOut: { name: "session_logout", alias: "auth.signOut" },
   sessionEvicted: { name: "session_expired", alias: "auth.sessionEvicted" },
+  ssoLogout: { name: "session_logout", alias: "auth.ssoLogout" },
   impersonationStart: { name: "authz_admin", alias: "auth.impersonationStart" },
   impersonationStop: { name: "authz_admin", alias: "auth.impersonationStop" },
   authorizationDenied: { name: "authz_fail", alias: "authorization.denied" },
@@ -191,6 +192,15 @@ const auditImpls = (record: Recorder): Hooks.PluginImpls => {
         replacedBy: event.replacedBy,
       }),
     ),
+    afterSsoLogout: Hooks.Hooks.tap((event: Hooks.SsoLogoutEvent) =>
+      log("info", AuditEvents.ssoLogout, [event.userId, "single_logout"], {
+        userId: event.userId,
+        ssoProviderId: event.providerId,
+        protocol: event.protocol,
+        initiator: event.initiator,
+        sessionIds: event.sessionIds.join(","),
+      }),
+    ),
     afterWrite: Hooks.Hooks.tap((event: Hooks.WriteEvent) => {
       const fields = {
         principal: Entity.formatRef(event.principal),
@@ -243,6 +253,7 @@ const auditImpls = (record: Recorder): Hooks.PluginImpls => {
  * | `afterResetPassword`                   | `authn_password_change`                         | info    |
  * | `afterSignOut`                         | `session_logout`                                | info    |
  * | `afterSessionEvicted`                  | `session_expired` (`session_limit`)             | info    |
+ * | `afterSsoLogout`                       | `session_logout` (`single_logout`)              | info    |
  * | `afterImpersonationStart` / `Stop`     | `authz_admin` (`impersonation_start` / `_stop`) | warning |
  * | `afterWrite`                           | `auth.write`                                    | info    |
  * | `afterDeliveryFailure`                 | `auth.deliveryFailure`                          | warning |

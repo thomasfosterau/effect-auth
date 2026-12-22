@@ -1711,7 +1711,8 @@ export type SsoProviderCreateDocument = typeof SsoProviderCreateDocument.Type;
 
 /**
  * The body of `PATCH /sso-providers/:id`: the credentials to replace
- * (`clientSecret` for OIDC, `idpCertificates` for SAML).
+ * (`clientSecret` for OIDC, `idpCertificates` for SAML) or a SAML connection's
+ * single logout endpoints.
  */
 export const SsoProviderUpdateDocument = Schema.Struct({
   data: Schema.Struct({
@@ -1901,6 +1902,30 @@ export const authGroup = HttpApiGroup.make("auth").add(
     success: HttpApiSchema.NoContent,
     error: [S.NotFoundError, S.TooManyRequestsError],
   }),
+  // SAML single logout, by the HTTP-Redirect (GET) and HTTP-POST bindings: the
+  // IdP's `LogoutRequest`, through the browser. Answers a 303 to the IdP with
+  // the signed `LogoutResponse`, or to the app's error page. The `SAMLResponse`
+  // that ends a logout started here only sends the browser on.
+  HttpApiEndpoint.get("samlSlo", "/sso/saml/slo/:providerId", {
+    params: { providerId: Schema.String },
+    query: S.SamlSloParameters,
+    success: HttpApiSchema.NoContent,
+    error: [S.NotFoundError, S.TooManyRequestsError],
+  }),
+  HttpApiEndpoint.post("samlSloPost", "/sso/saml/slo/:providerId", {
+    params: { providerId: Schema.String },
+    payload: Schema.Struct(S.SamlSloParameters).pipe(HttpApiSchema.asFormUrlEncoded()),
+    success: HttpApiSchema.NoContent,
+    error: [S.NotFoundError, S.TooManyRequestsError],
+  }),
+  // OpenID Connect Back-Channel Logout 1.0: the IdP's server posts a Logout
+  // Token. 200 once the sessions it names have ended, 400 for anything else.
+  HttpApiEndpoint.post("oidcBackchannelLogout", "/sso/oidc/backchannel-logout/:providerId", {
+    params: { providerId: Schema.String },
+    payload: S.OidcBackchannelLogoutPayload,
+    success: HttpApiSchema.Empty(200),
+    error: [S.NotFoundError, S.OAuthBadRequestError, S.TooManyRequestsError],
+  }).middleware(S.OAuthTokenSchemaErrors),
   // --- Device Bound Session Credentials (W3C DBSC). 404 unless `Http.make`'s
   // --- `deviceBoundSessions` is on. The browser calls them itself, with the
   // --- proof in a header and no body, and reads the status and headers the

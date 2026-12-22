@@ -50,6 +50,7 @@ import { SessionService } from "../SessionService.ts";
 import { randomBase64UrlToken } from "../RandomToken.ts";
 import { lifetime } from "../Lifetime.ts";
 import { evictionStores, revokePendingGrants } from "../Eviction.ts";
+import { ssoSessionLinks } from "../SsoSessionLinks.ts";
 
 /**
  * Two-factor error
@@ -629,6 +630,7 @@ export const make = (
     const reportFailure = reportAuthenticationFailure(hooks);
     const crypto = yield* SecureRandom.SecureRandom;
     const eviction = yield* evictionStores;
+    const ssoLinks = yield* ssoSessionLinks();
     const maxFailedAttempts = config.maxFailedAttempts ?? 5;
 
     /**
@@ -810,10 +812,17 @@ export const make = (
     ) =>
       Effect.gen(function* () {
         yield* consumePending(pendingToken, invalidCode);
+        const ssoLink = yield* ssoLinks.fromChallenge(pendingToken);
+        if (Option.exists(ssoLink, (link) => link.endedAt !== undefined)) {
+          return yield* new MultiFactorError({
+            message: "The identity provider ended this sign-in; start again",
+          });
+        }
         const { session, token } = yield* sessionManager.createSession(
           userId,
           stampAuthentication(options?.sessionAttributes ?? {}, [method]),
         );
+        if (Option.isSome(ssoLink)) yield* ssoLinks.toSession(ssoLink.value, session);
         return { userId, session, token } satisfies MultiFactorVerifyResult;
       });
 

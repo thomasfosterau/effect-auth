@@ -395,6 +395,12 @@ export default defineConfig({
         rules: { "effect/avoid-node-imports": "off" },
       },
       {
+        // `./saml` is Node-only, and `node:zlib` inflates a LogoutRequest
+        // synchronously under a hard output cap.
+        files: ["packages/effect-auth/src/saml/Verifier.ts"],
+        rules: { "effect/avoid-node-imports": "off" },
+      },
+      {
         // Decoders, guards and sinks over untrusted input take `unknown`: that
         // is the convention, since narrowing the parameter would move the
         // parse to every caller. Each file's sites: the policy and

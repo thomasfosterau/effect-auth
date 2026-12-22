@@ -197,8 +197,9 @@ can collide (`Auth.Types.Session` is the record, and no module is called
   alternative second-factor gate), `WebAuthn.ts` (passkeys, merged from
   `WebAuthnService.ts`), `Otp.ts` (RFC 6238/4226 TOTP/HOTP primitives).
 - **Sign-in methods** (root, not yet clustered): `Username.ts`,
-  `MagicLink.ts`, `PhoneOtp.ts`, `Anonymous.ts`, `Sso.ts` (OIDC relying
-  party), `GoogleOneTap.ts`, `DeviceAuthorization.ts` (RFC 8628),
+  `MagicLink.ts`, `PhoneOtp.ts`, `Anonymous.ts`, `Sso.ts` (OIDC and
+  SAML relying party; `SsoLogout.ts`, internal, is its logout half over
+  `SsoSession.ts`'s store), `GoogleOneTap.ts`, `DeviceAuthorization.ts` (RFC 8628),
   `CloudflareAccess.ts` (verifies the identity Cloudflare Access forwards;
   no sign-in or session of its own).
 - **Account lifecycle** (root): `AuthLifecycle.ts` (sign-up/sign-in
