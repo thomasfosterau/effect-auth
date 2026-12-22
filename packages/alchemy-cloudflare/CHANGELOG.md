@@ -1,5 +1,43 @@
 # @thomasfosterau/effect-auth-alchemy-cloudflare
 
+## 0.20.0
+
+### Minor Changes
+
+- 186c9d2: The stores and schema now come from effect-auth-orm's `auth_*` preset instead of the core's deprecated `/sql`. The first deploy of `AuthSchema` moves tables an earlier release created, keeping their rows, and from then on effect-orm's migrator applies changes and records them in `_effect_orm_schema`.
+  
+  Breaking: `AuthSchema`'s `statements` attribute is now `migrations` (the number of recorded migrations); the D1 Action's input carries the preset's effect-orm snapshot (`schema`) instead of the DDL; `@thomasfosterau/effect-orm` and `-pg` (and `-sqlite` for D1) are new peers, and the `effect` peer floor rises to `^4.2.1`, effect-orm's. alchemy-postgres adds `layerOver(client)`, the stores over a `SqlClient` layer you already have, and `purgeExpired` takes the preset's purge options.
+
+### Patch Changes
+
+- 1fb2e2c: The effect-orm peers also accept 0.7.
+- Updated dependencies [5d91095]
+- Updated dependencies [5ff9321]
+- Updated dependencies [03c72e0]
+- Updated dependencies [016adeb]
+- Updated dependencies [5d7c829]
+- Updated dependencies [c03b5bb]
+- Updated dependencies [b1a6dfe]
+- Updated dependencies [de0dbdc]
+- Updated dependencies [4d09aac]
+- Updated dependencies [b1ac458]
+- Updated dependencies [6229697]
+- Updated dependencies [016adeb]
+- Updated dependencies [ed4c9df]
+- Updated dependencies [b2c691d]
+- Updated dependencies [3a7fb45]
+- Updated dependencies [13ba6ac]
+- Updated dependencies [186c9d2]
+- Updated dependencies [1fb2e2c]
+- Updated dependencies [72d1a33]
+- Updated dependencies [deb55fc]
+- Updated dependencies [deb55fc]
+- Updated dependencies [3e114a8]
+- Updated dependencies [b15c341]
+- Updated dependencies [13918e1]
+  - @thomasfosterau/effect-auth@0.20.0
+  - @thomasfosterau/effect-auth-orm@0.20.0
+
 ## 0.19.0
 
 ### Patch Changes

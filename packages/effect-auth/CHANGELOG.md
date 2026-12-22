@@ -1,5 +1,115 @@
 # @thomasfosterau/effect-auth
 
+## 0.20.0
+
+### Minor Changes
+
+- 5d91095: Adds `AuthZen` (`./AuthZen`), the OpenID AuthZEN Authorization API 1.0. `pdpLayer` and `routes` serve the `Authorizer` as a policy decision point: evaluation, evaluations with all three semantics, metadata, and an optional resource search that refuses what it cannot enumerate. `remote` is a policy decided by an external PDP, which fails closed. `AuthorizationModel` gains `callerSuppliable` (entity types and actions) and `callerSuppliableContext`, which name what a caller may assert; the default is nothing.
+  
+  Also adds `Policy.all`, a permit that needs every one of its policies to match. `Authorizer.layer` accepts custom policies with requirements, which become the layer's. `Authorizer` gains `readScope`, and `decideRequest` an optional second argument for caller-supplied attributes; a hand-written `Authorizer` implementation must add `readScope`.
+- 5ff9321: Deprecate the `./sql` stores and schema (`layer`, `migrate`, `schemaStatements`, `purgeExpired`, every `make…Store` and `…StoreLayer`). Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`) instead: its `migrate` moves a database `./sql`'s `migrate` created onto its tables, keeping the rows. `./sql` will be removed in a later 0.x minor; `readScopeWhere` stays.
+- 03c72e0: Add `Auth.Domain` (`./Domain`): users, organizations, memberships, API keys and policies as [effect-domain](https://github.com/thomasfosterau/effect-domain) aggregates. `Domain.layer` provides `UserStore`, `UserServiceStore`, `ApiKeyStore`, `OrganizationStore` and `PolicyStore` over any backend that fills effect-domain's `Transaction`, `Outbox` and `Repository` ports and the new `Domain.Records`, and `Testing.memoryDomain()` is an in-memory one. `Domain.OwnedMaterial` is owned access as a trait other libraries' types can include. The core now depends on `@thomasfosterau/effect-domain`; existing stores are unchanged.
+- 016adeb: Token introspection works over a service binding under the default IP rate limits. `POST /oauth2/introspect` answered `429` to any request with no client address, and limited an authenticated resource server to 600 calls a minute. The default rule now counts only calls refused with `401`, 60 a minute per address, so a caller with the right credentials is never limited.
+  
+  `EndpointRateLimitRule` gains `counts: "refusals"` for this. Use it only where callers hold a high-entropy secret. If you dropped the introspection rule from `defaultEndpointRules` to get past the `429`, you can put it back.
+- c03b5bb: The OIDC provider accepts `application_type` (`web` or `native`) in dynamic client registration and in Client ID Metadata Documents, and applies the matching redirect rules: a web client's redirect URIs are https on a host other than a loopback one, a native client's are loopback http, https or a reverse-domain private-use scheme (RFC 8252 §7). Without it, the existing rule stands.
+- b1a6dfe: The OIDC provider covers what the OpenID Basic and Config OP certification plans ask for, and CI runs both plans.
+  
+  - `POST /oauth2/authorize` takes the authorization request as a form, and answers a `303` to the same request as a `GET`. `POST /oauth2/userinfo` takes the access token in the `Authorization` header or as the form parameter `access_token`.
+  - An authorization request with `request` or `request_uri` is refused with `request_not_supported` or `request_uri_not_supported`, where they were ignored. Discovery says neither is supported.
+  - `JwtConfig.algorithm` accepts `RS256` (`JWT_ALGORITHM=RS256`), which OpenID certification requires of ID tokens. The default stays `ES256`. Call `rotateKey` after changing the algorithm.
+  - Discovery's `id_token_signing_alg_values_supported` names the algorithm the provider signs with, where it always said `ES256` and `EdDSA`.
+  - `./client/testing`'s `makeServerFixture` mounts the OIDC provider with `oidcProvider`.
+  - **Breaking, if you implement `JwtService` yourself:** add `signingAlgorithms`. **Breaking, if you match on `JwtAlgorithm` exhaustively:** handle `RS256`.
+- de0dbdc: The OIDC provider does RP-Initiated Logout and Back-Channel Logout, and CI runs the OpenID conformance suite's plans for both. `OidcProviderConfig.logout` turns them on; the [guide](https://github.com/thomasfosterau/effect-auth/blob/trunk/docs/guides/oidc-logout.md) has the setup.
+  
+  - `GET` and `POST /oauth2/end-session` end the browser's session for a client that proves it with an ID token, and return the user to a registered `post_logout_redirect_uri`. Any other request goes to the app's logout page.
+  - With an `OidcLogout.OidcSessionClientStore`, an `HttpClient` (or an `OidcLogoutSender`) and `Plugins.OidcLogoutPlugin`, each client with a `backchannel_logout_uri` is posted a signed Logout Token when a session it holds a grant from ends. ID tokens then carry `sid`.
+  - Clients register `postLogoutRedirectUris` and `backchannelLogoutUri` as trusted clients, through `/oauth-clients`, by dynamic registration or in a metadata document.
+  - New hook `afterSessionsEnded`: every sign-out, revocation and eviction, with the stored session ids or the user whose sessions all ended.
+  - `DeliveryScheduler.runDetached` runs work off the response path. `Testing.oidcSessionClientStoreConformance` checks an `OidcSessionClientStore`.
+  - An outbound request answered with no body (`204`) reads as an empty body, where it failed.
+  - **Breaking, if you implement `JwtService` yourself:** add `signLogoutToken`. **If you implement `OidcProviderService` yourself:** add `logoutEnabled`, `endSession` and `sessionsEnded`.
+  - **If you implement `OidcCodeStore`, `OidcTokenStore` or `OidcClientStore`:** persist the new optional fields, `session` on a code, `sid` on a token, and `postLogoutRedirectUris`, `backchannelLogoutUri` and `backchannelLogoutSessionRequired` on a client. Without the first two, a refreshed ID token loses its `sid`.
+- 4d09aac: The OIDC provider supports pairwise subjects and the `claims` request parameter.
+  
+  - `OidcProviderConfig.pairwiseSubjects: { secret }` (at least 32 bytes, kept for good: a new one changes every `sub`) gives each client sector its own `sub` for a user, in ID tokens, userinfo and introspection. Off by default. Turning it on changes the `sub` existing clients see. Clients whose redirect URIs span hosts can share a sector with `sector_identifier_uri` (`sectorIdentifierUri`). `verifyAccessToken` still answers your own user id.
+  - `claims` asks for single claims in the ID token or userinfo, limited to the scopes the client may request and covered by consent. A requested `sub` that is not the signed-in user, or an essential `acr` that is not met, asks for one more sign-in and then answers `login_required` or `unmet_authentication_requirements`.
+  - **Breaking, for your own stores:** persist the new optional `claims` (`{ idToken, userinfo }`) on `OidcCodeStore` and `OidcTokenStore` records, and `sectorIdentifierUri` on `OidcClientStore` clients. The code and token conformance suites check `claims`. Records without them keep working.
+  - **Breaking, if you build the provider with `OidcProvider.make`:** it now requires `Mac` too.
+- b1ac458: The OIDC provider takes pushed authorization requests (RFC 9126): `OidcProviderConfig.par` turns on `POST /oauth2/par`, whose `request_uri` stands for the request at `/oauth2/authorize`, and `par.required` refuses any other. It needs the new `OidcPushedRequestStore` (`memoryOidcPushedRequestStore`, and `Testing.oidcPushedRequestStoreConformance` for your own). An authorization code can be bound to a DPoP key (RFC 9449 §10), by the `dpop_jkt` parameter or a proof on the pushed request; a custom `OidcCodeStore` must keep the code's new `dpopJkt` and `requestUriHash`.
+  
+  `profile: "fapi2"` holds the provider to the authorization-server rules of the FAPI 2.0 Security Profile: pushed requests, `private_key_jwt` with the issuer as `aud`, DPoP-bound tokens, ES256 and EdDSA only, 60-second codes and refresh tokens that are not rotated. A configuration that contradicts it dies at build.
+  
+  A client assertion whose `iat` is more than 30 seconds in the future is now refused.
+  
+  Breaking: `OidcProviderService.authorizeAnonymous` can now also fail with `OidcProviderError`, for an unusable `request_uri`.
+- 6229697: The OIDC provider answers the implicit and hybrid response types and `response_mode=form_post`, each off by default. `OidcProviderConfig.legacyResponseTypes` turns on `id_token`, `id_token token`, `code id_token`, `code token` and `code id_token token` for the clients whose `responseTypes` name them, with `nonce` required and `at_hash` and `c_hash` in the ID token. `formPostResponseMode` accepts `form_post` for any response type; after a consent page, the answer's new `formPost` holds what that page must post. Prefer `code` with PKCE: OAuth 2.1 drops the implicit and hybrid types.
+  
+  A `response_mode` the provider does not support is now refused with `invalid_request`; it was ignored. A custom `OidcCodeStore` must keep a pending consent's new `responseType` and `responseMode`, and a custom `OidcPushedRequestStore` the request's `responseMode`.
+  
+  `JwtService.signIdToken` takes an optional second argument, a function that adds claims once the signing algorithm is known.
+- 016adeb: **Breaking for OIDC clients that read `email` or `name` from the ID token:** the provider's ID tokens no longer carry the claims of the `profile` and `email` scopes when an access token is issued too, as OpenID Connect Core §5.4 has it. Clients read them from userinfo, or ask for them in the ID token with the `claims` parameter. Set `idTokenScopeClaims: true` on the provider to keep the old behaviour.
+  
+  `OidcProviderConfig.profileClaims` maps a user to the other `profile` claims (`given_name`, `preferred_username`, `locale` and so on), and may replace `name` and `picture`. The mapped claims are listed in `claims_supported` and can be asked for by name.
+- ed4c9df: The OIDC provider supports Front-Channel Logout and Session Management, both off by default.
+  
+  - `logout.frontchannel` loads each client's `frontchannelLogoutUri` in the user's browser as the session ends. `POST /oauth2/end-session/confirm` does the same for your own sign-out button.
+  - `sessionManagement` adds `session_state` to authorization responses and serves the `check_session_iframe` at `/oauth2/check-session`.
+  - Both rely on third-party cookies, which Safari and Firefox block. Prefer Back-Channel Logout where the client supports it.
+  
+  **Breaking** for a custom `OidcSessionClientStore`: it needs `listBySessionId`, which reads a session's records without taking them. `Testing.oidcSessionClientStoreConformance` checks it. A custom `OidcProviderService` needs `sessionManagementEnabled` and `frontchannelLogouts`.
+- b2c691d: The OIDC provider honours the OIDC Core authentication request parameters. `prompt=login` sends the user to sign in once and then completes, where it used to loop; `max_age`, `id_token_hint`, `prompt=select_account` and `prompt=create` are supported, and `login_hint`, `acr_values` and `ui_locales` reach the login page. ID tokens carry `auth_time` and `amr`, and `acr` through the new `OidcProviderConfig.assurance`.
+  
+  - **Breaking, for your own `OidcCodeStore` and `OidcTokenStore`:** persist the new optional `authentication` (`{ authTime, amr?, acr? }`) on both records, and accept the code kind `sign_in`, whose `userId` names no user (`oidc-sign-in:<digest>`), so its column can't be a foreign key. `oidcCodeStoreConformance` and `oidcTokenStoreConformance` check `authentication`. Records without it keep working; their ID tokens have no `auth_time`.
+  - **Breaking, if you call `OidcProviderService.authorize` yourself:** pass the session's `authentication` (`Reauthentication.authenticationOf(session)`), and handle the new `sign_in` result, a redirect like the others. `authorizeAnonymous` answers a request with nobody signed in.
+  - Your login page must answer `prompt=login` with a new sign-in or a re-authentication, even when the user has a session.
+  - `GET /oauth2/authorize` without a `client_id` or `redirect_uri` answers `400` whether or not the user is signed in, and has a default IP rate limit of 120 requests a minute.
+  - `JwtService` has a new `verifyIdTokenHint`.
+- 3a7fb45: The OIDC provider's token endpoint serves `client_credentials` and token exchange (RFC 8693), for a service acting for itself or for a user whose token it holds. The [guide](https://github.com/thomasfosterau/effect-auth/blob/trunk/docs/guides/mcp-provider.md#tokens-for-services) has the setup.
+  
+  - A client gets either grant only when it is confidential and registered for it: `grantTypes` and `scope` are new on `trustedClients`, `registerClient` / `updateClient` and `/oauth-clients`. A client without `authorization_code` needs no redirect URI. Dynamic registration still offers neither grant.
+  - `client_credentials` issues a token with no user, its `sub` the client's id.
+  - Token exchange trades an access token of this provider for one with one other audience and the same or fewer scopes, where `OidcProviderConfig.tokenExchangePolicy` allows it (without a policy, never). An `actor_token` names who acts for the subject, in the introspection answer's `act`. The new token expires no later than the one it came from, and is refused once that one is revoked.
+  - `Http.ResourceServer`'s middleware also provides `CurrentPrincipal` (`User::"…"`, or `OidcClient::"…"` for a client's own token) and `CurrentCredential` (`"machine"`), so an `Authorizer` behind it decides for the token's holder. `OidcProvider.accessTokenPrincipal` answers the same principal.
+  - **Breaking:** `userId` on `OidcAccessTokenInfo` (so on `CurrentAccessGrant`) and on `OidcIntrospection` is an `Option`, `None` for a client's own token, and both gain `act`, an `Option` too. An `AccessTokenVerifier` of your own must return both. `OidcToken.userId` is optional.
+  - **Breaking, if you verify by introspection:** update resource servers before you register a client for `client_credentials`. An older `layerIntrospection` reads such a token's `sub` as a user id.
+  - **If you implement `OidcTokenStore`:** allow a token without a `userId`, and persist the new optional fields `exchangedFrom` and `actor`. Without `exchangedFrom`, an exchanged token outlives the revocation of the one it came from. **If you implement `OidcClientStore`:** trusted and admin-created clients now use `grantTypes` and `scope`. `Testing`'s conformance suites check all of it.
+- 13ba6ac: effect-auth-orm's `Preset` writes users, API keys and organizations through the core's `Auth.Domain` aggregates (new `Aggregates` module). Their `auth_*` tables gain a `version` column, which `Preset.migrate` adds; a database you move with migration files takes it from `FromSql.statements`, or from `FromSql.versionStatements` alone if it already moved. Pass `outbox` (`Aggregates.sqlOutboxLayer()`, say) to `Preset.layer` to record each write's domain events in its transaction. A write to a user, key or organization record that does not exist now fails with `AuthError` where it used to do nothing. The `effect_auth_*` tables and the stores over them are unchanged.
+  
+  `Domain.Records.find` takes a list for any field, and `Records.erase` deletes by the same lookup in one statement.
+- 72d1a33: Add `PolicyEvaluator`, a seam for deciding declarative policies with another engine, such as Cedar. With one in context, `Authorizer` and `protectedField` ask it about declarative policies and the kernel about custom ones, and a forbid from either denies. Without one, nothing changes.
+- deb55fc: Add `./SharedSignals`, the OpenID Shared Signals Framework. `SsfReceiver` verifies CAEP and RISC events from configured transmitters, pushed to `POST /ssf/events` or polled, and by default ends the sessions of the users they name. `SsfTransmitter` serves `/.well-known/ssf-configuration` and stream management, and `SharedSignalsPlugin` sends `session-revoked` and `credential-change` to receivers with retries. See the [guide](https://github.com/thomasfosterau/effect-auth/blob/trunk/docs/guides/shared-signals.md).
+  
+  - `JwtService` gains `signSecurityEvent`; a hand-written `JwtService` needs it.
+  - `afterSessionsEnded` also names the user whose sessions a `"sessions"` event lists (`userId`).
+- 3e114a8: An SSO identity provider can now sign its users out here: SAML 2.0 Single Logout and OIDC Back-Channel Logout, for the sessions a connection started. Providing an `SsoSession.SsoSessionStore` turns them on; the [guide](https://github.com/thomasfosterau/effect-auth/blob/trunk/docs/guides/saml.md#single-logout) has the setup.
+  
+  - `GET` and `POST /sso/saml/slo/:providerId` take a signed `LogoutRequest`, end the session its `SessionIndex` names (or all of the user's from that connection) and answer a signed `LogoutResponse`. It needs `SsoConfig.samlSigning` and the connection's new `sloUrl` and `spSloUrl`, which the SP metadata then advertises.
+  - `POST /sso/oidc/backchannel-logout/:providerId` takes a Logout Token, by `sid` or `sub`. It needs an `OidcJwtReplayStore`.
+  - `SsoService.samlLogout(session)` ends a session here and answers the URL that signs the user out at the SAML IdP. `Http.make`'s `sso.logoutRedirectTo` is where the browser lands afterwards.
+  - New hook `afterSsoLogout`, which `AuditPlugin` records with the connection's id, and new codes `SSO_LOGOUT_INVALID` and `SSO_LOGOUT_REPLAYED`. `Testing.ssoSessionStoreConformance` checks an `SsoSessionStore`.
+  - Setting `SsoConfig.samlSigning` also signs every `AuthnRequest`.
+  - Provide the `SsoSessionStore` to `MultiFactorService` and `OtpSecondFactorService` too, or a sign-in finished with a second factor can't be ended by the IdP.
+  - **Breaking, if you implement `SamlVerifier` yourself:** add `verifyLogoutRequest`, `buildLogoutRequest` and `buildLogoutResponse`. **If you implement `SsoService` yourself:** add `samlLogoutRequest`, `samlLogout` and `oidcBackchannelLogout`.
+  - **If you implement `SsoProviderStore`:** persist a SAML connection's `sloUrl` and `spSloUrl`. **If you implement `SamlReplayStore`:** accept the new kind `logout-request`.
+- b15c341: `SsoError`, `OidcProviderError` and `JwtError` carry a code per failure (`SSO_STATE_INVALID`, `SSO_ASSERTION_REPLAYED`, `OIDC_CLIENT_NOT_FOUND`, `JWT_EXPIRED`, …) in place of the catch-all `SSO_ERROR`, `OIDC_PROVIDER_ERROR` and `JWT_ERROR`, which stay in `ErrorCode` but are no longer raised. The HTTP tier resolves the SSO and OIDC refusals through `Messages`, passing the error's own text as the `detail` parameter.
+  
+  Breaking: constructing one of these errors now takes a `code`, and a client matching the old codes must match the new ones. A state store that fails during an SSO callback, or a provider store that answers with the wrong record, is an `AuthError` (a logged `500`) instead of an `SsoError`.
+- 13918e1: WebAuthn Level 3 features for passkeys:
+  
+  - `WebAuthnConfig.relatedOrigins` lets other sites use the relying party's passkeys, and `Http.make` lists them at `GET /.well-known/webauthn`.
+  - `WebAuthnConfig.hints` reaches the creation and request options.
+  - `WebAuthnConfig.prf` asks for the PRF extension and records whether a passkey supports it (`prfEnabled`).
+  - The browser client adds `passkeys.upgrade()` (a passkey with no prompt after a password sign-in), `passkeys.syncWithAuthenticator()` and `passkeys.capabilities()`, keeps password managers in step through the Signal API, and uses the browser's own JSON helpers when it has them.
+  - effect-auth-svelte adds `PasskeyUpgrade`.
+  
+  A passkey sign-in naming a credential the server does not hold still answers `401` "Passkey sign-in failed", now with the code `PASSKEY_UNKNOWN`. `WebAuthnService` has a new required member, `relyingParty`, so an implementation of your own must add it. The SQL schemas gain `auth_webauthn_credential_prf` (`./sql`) and a nullable `prf_enabled` column (effect-auth-orm): run `migrate`.
+
+### Patch Changes
+
+- 5d7c829: `JwtService.getJwks` makes the first signing key when there is none yet, where it answered an empty key set until the first token was signed. A verifier that cached that empty set could not verify the first tokens.
+
 ## 0.19.0
 
 No changes in this release.
