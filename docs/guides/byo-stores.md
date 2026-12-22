@@ -407,7 +407,7 @@ Grouped by cluster, in the same order the source is organized. "Namespace" is ho
 | Contract           | Namespace                            | What it holds                                                                                 | Powers                |
 | ------------------ | ------------------------------------ | --------------------------------------------------------------------------------------------- | --------------------- |
 | `OidcClientStore`  | `Auth.OidcProvider.OidcClientStore`  | Registered OIDC clients — static and dynamically registered (RFC 7591)                        | `OidcProviderService` |
-| `OidcCodeStore`    | `Auth.OidcProvider.OidcCodeStore`    | Authorization codes and pending-consent artifacts                                             | `OidcProviderService` |
+| `OidcCodeStore`    | `Auth.OidcProvider.OidcCodeStore`    | Authorization codes, pending consents and requests waiting on a sign-in (which name no user)  | `OidcProviderService` |
 | `OidcTokenStore`   | `Auth.OidcProvider.OidcTokenStore`   | Issued access/refresh tokens and rotation records, per-user, per-family and per-client revoke | `OidcProviderService` |
 | `OidcConsentStore` | `Auth.OidcProvider.OidcConsentStore` | Recorded user consent per client                                                              | `OidcProviderService` |
 

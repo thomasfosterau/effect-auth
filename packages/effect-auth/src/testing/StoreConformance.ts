@@ -3510,6 +3510,7 @@ const makeOidcToken = (userId: string): OidcToken => ({
   clientId: "conformance-client",
   userId,
   scopes: ["openid"],
+  authentication: { authTime: instant(), amr: ["pwd"], acr: "1" },
   expiresAt: instant(60 * 60 * 1000),
   createdAt: instant(),
 });
@@ -3836,6 +3837,7 @@ const makeOidcCode = (userId: string): OidcAuthorizationCode => ({
   redirectUri: "https://client.example.com/callback",
   codeChallenge: digest(),
   codeChallengeMethod: "S256",
+  authentication: { authTime: instant(), amr: ["pwd"], acr: "1" },
   expiresAt: instant(60 * 1000),
   createdAt: instant(),
 });

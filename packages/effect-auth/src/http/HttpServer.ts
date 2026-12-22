@@ -2002,6 +2002,9 @@ export const usersGroupLayer = (
 // Signing in and proving an address
 // -----------------------------------------------------------------------------
 
+/** A `max_age` parameter as seconds; anything but digits is `NaN`, which the provider refuses. */
+const maxAgeSeconds = (value: string): number => (/^\d+$/.test(value) ? Number(value) : Number.NaN);
+
 /**
  * `403` when `session` is an administrator's impersonation, which may not
  * change the account's credentials or identity (`Impersonation`).
@@ -5159,32 +5162,6 @@ export const authGroupLayer = (
               Forbidden: () => Effect.succeed(null),
             }),
           );
-          if (session === null || query.prompt === "login") {
-            // prompt=none: must not show any UI — redirect back to the client with login_required.
-            if (session === null && query.prompt === "none" && query.redirect_uri !== undefined) {
-              const clientId = query.client_id;
-              if (clientId !== undefined) {
-                const client = yield* oidc.service
-                  .getClient(clientId)
-                  .pipe(Effect.catchTag("AuthError", () => Effect.succeedNone));
-                const redirectUri = query.redirect_uri;
-                if (Option.exists(client, (c) => c.redirectUris.includes(redirectUri))) {
-                  const errUrl = new URL(redirectUri);
-                  errUrl.searchParams.set("error", "login_required");
-                  if (query.state !== undefined) errUrl.searchParams.set("state", query.state);
-                  // RFC 9207: every authorization response names its issuer.
-                  errUrl.searchParams.set("iss", oidc.service.issuer);
-                  return HttpServerResponse.redirect(errUrl.toString(), { status: 302 });
-                }
-              }
-            }
-            return HttpServerResponse.redirect(oidc.service.loginRedirect(request.url), {
-              status: 302,
-            });
-          }
-          // A code would hand a client tokens and a consent that outlive the
-          // impersonation.
-          yield* refuseWhileImpersonating(session.resolved.session);
           // Missing client/redirect_uri cannot be answered with a redirect
           // (there is nowhere trustworthy to send the user) -> 400.
           if (query.client_id === undefined || query.redirect_uri === undefined) {
@@ -5192,22 +5169,40 @@ export const authGroupLayer = (
               message: "client_id and redirect_uri are required",
             });
           }
+          const authorizeRequest = {
+            responseType: query.response_type ?? "",
+            clientId: query.client_id,
+            redirectUri: query.redirect_uri,
+            resumeUrl: request.url,
+            ...definedKeys({
+              scope: query.scope,
+              state: query.state,
+              codeChallenge: query.code_challenge,
+              codeChallengeMethod: query.code_challenge_method,
+              nonce: query.nonce,
+              prompt: query.prompt,
+              maxAge: query.max_age === undefined ? undefined : maxAgeSeconds(query.max_age),
+              idTokenHint: query.id_token_hint,
+              loginHint: query.login_hint,
+              acrValues: query.acr_values,
+              uiLocales: query.ui_locales,
+              interaction: query.interaction,
+              resource: query.resource,
+            }),
+          };
+          if (session === null) {
+            const anonymous = yield* oidc.service
+              .authorizeAnonymous(authorizeRequest)
+              .pipe(Effect.catchTag("AuthError", internalServerError));
+            return HttpServerResponse.redirect(anonymous.redirectTo, { status: 302 });
+          }
+          // A code would hand a client tokens and a consent that outlive the
+          // impersonation.
+          yield* refuseWhileImpersonating(session.resolved.session);
           const result = yield* oidc.service
             .authorize(session.resolved.user, {
-              responseType: query.response_type ?? "",
-              clientId: query.client_id,
-              redirectUri: query.redirect_uri,
-              ...(query.scope !== undefined && { scope: query.scope }),
-              ...(query.state !== undefined && { state: query.state }),
-              ...(query.code_challenge !== undefined && {
-                codeChallenge: query.code_challenge,
-              }),
-              ...(query.code_challenge_method !== undefined && {
-                codeChallengeMethod: query.code_challenge_method,
-              }),
-              ...(query.nonce !== undefined && { nonce: query.nonce }),
-              ...(query.prompt !== undefined && { prompt: query.prompt }),
-              ...(query.resource !== undefined && { resource: query.resource }),
+              ...authorizeRequest,
+              authentication: Types.sessionAuthentication(session.resolved.session),
             })
             .pipe(actingAs(session.resolved.session), oidcCallerFailures);
           return HttpServerResponse.redirect(result.redirectTo, { status: 302 });

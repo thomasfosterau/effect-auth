@@ -202,6 +202,9 @@ export interface Jwks {
  */
 export const ACCESS_TOKEN_TYPE = "at+jwt";
 
+/** A clock tolerance no `exp` falls outside: an ID token hint's expiry is not checked. */
+const ANY_AGE = Duration.days(36_500);
+
 /**
  * The claims of an OIDC `id_token` handed to {@link JwtService.signIdToken}.
  * `iat` and `exp` are added by the service.
@@ -256,6 +259,17 @@ export class JwtService extends Context.Service<
      * {@link JwtError} on any mismatch.
      */
     readonly verify: (
+      token: string,
+    ) => Effect.Effect<Types.JsonObject, JwtError | Errors.AuthError>;
+
+    /**
+     * Verify an `id_token` this service signed, handed back as an OIDC
+     * `id_token_hint`, and return its claims: the signature, `typ` and `iss`,
+     * but not `exp`, since a hint is usually an expired token (OIDC Core
+     * §3.1.2.1). Never a credential. A token signed by a key that has left the
+     * JWKS fails with {@link JwtError}.
+     */
+    readonly verifyIdTokenHint: (
       token: string,
     ) => Effect.Effect<Types.JsonObject, JwtError | Errors.AuthError>;
 
@@ -793,6 +807,29 @@ export const makeWithSigner = (
       return { token, expiresAt: DateTime.makeUnsafe(exp * 1000) } satisfies JwtSignResult;
     });
 
+    /** Verify a compact JWS one of this service's own keys signed. */
+    const verifyOwn = (
+      token: string,
+      options: Pick<
+        JoseJwt.VerifyOptions,
+        "typ" | "audience" | "clockTolerance" | "requiredClaims"
+      >,
+    ) =>
+      Effect.gen(function* () {
+        const keys = yield* verifyingKeys();
+        const keySet = yield* keySetFor(keys);
+        const verified = yield* JoseJwt.verifyWithKeySet(Claims, token, {
+          ...options,
+          algorithms: yield* profileAlgorithms(verifyingAlgorithms(keys)),
+          issuer: config.issuer,
+        }).pipe(
+          Effect.mapError(toJwtError),
+          Effect.provideService(JoseJwks.Jwks, keySet),
+          Effect.provideContext(context),
+        );
+        return verified.claims;
+      });
+
     return {
       sign: Effect.fn("JwtService.sign")((user: Types.User, extraClaims?: Types.JsonObject) =>
         Effect.gen(function* () {
@@ -821,27 +858,20 @@ export const makeWithSigner = (
       ),
 
       verify: Effect.fn("JwtService.verify")((token: string) =>
-        Effect.gen(function* () {
-          const keys = yield* verifyingKeys();
-          const keySet = yield* keySetFor(keys);
-          const verified = yield* JoseJwt.verifyWithKeySet(Claims, token, {
-            typ: ACCESS_TOKEN_TYPE,
-            algorithms: yield* profileAlgorithms(verifyingAlgorithms(keys)),
-            issuer: config.issuer,
-            ...(config.audience !== undefined && { audience: config.audience }),
-            clockTolerance: Duration.millis(leewayMs),
-            requiredClaims: ["exp"],
-          }).pipe(
-            Effect.mapError(toJwtError),
-            Effect.provideService(JoseJwks.Jwks, keySet),
-            Effect.provideContext(context),
-          );
-          return verified.claims;
+        verifyOwn(token, {
+          typ: ACCESS_TOKEN_TYPE,
+          ...(config.audience !== undefined && { audience: config.audience }),
+          clockTolerance: Duration.millis(leewayMs),
+          requiredClaims: ["exp"],
         }).pipe(
           Effect.withSpan(Obs.spanNames.tokenVerify, { attributes: { type: "jwt" } }),
           Effect.tap(() => Obs.recordTokenVerification("jwt", "success")),
           Effect.tapError(() => Obs.recordTokenVerification("jwt", "failure")),
         ),
+      ),
+
+      verifyIdTokenHint: Effect.fn("JwtService.verifyIdTokenHint")((token: string) =>
+        verifyOwn(token, { typ: "JWT", clockTolerance: ANY_AGE }),
       ),
 
       getJwks: Effect.map(verifyingKeys(), keySetOf).pipe(Effect.withSpan("JwtService.getJwks")),

@@ -3165,11 +3165,12 @@ describe("HTTP OIDC provider endpoints", () => {
     }),
   );
 
-  it.effect("prompt=login forces re-authentication even when a session exists", () =>
+  it.effect("prompt=login asks a signed-in user to sign in once, then completes", () =>
     Effect.gen(function* () {
       const fx = makeHttpFixture();
       const adminSid = fx.makeSession(fx.seedUser("admin@idp.test", { role: "admin" }));
-      const userSid = fx.makeSession(fx.seedUser("login@idp.test"));
+      const userId = fx.seedUser("login@idp.test");
+      const oldSid = fx.makeSession(userId);
 
       const registered = yield* Effect.promise(() =>
         fx.handler(
@@ -3181,24 +3182,70 @@ describe("HTTP OIDC provider endpoints", () => {
       );
       const { client } = yield* Effect.promise(() => registeredClient(registered));
 
+      const oldRequest = get(
+        "/oauth2/authorize",
+        {
+          response_type: "code",
+          client_id: client.clientId,
+          redirect_uri: "https://rp.test/cb",
+          scope: "openid",
+          prompt: "login",
+          login_hint: "login@idp.test",
+          state: "a b&c",
+          code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+          code_challenge_method: "S256",
+        },
+        { sessionId: oldSid },
+      );
+      const first = yield* Effect.promise(() => fx.handler(oldRequest));
+      expect(first.status).toBe(302);
+      const login = locationOf(first);
+      expect(login.origin + login.pathname).toBe("http://idp.test/login");
+      expect(login.searchParams.get("prompt")).toBe("login");
+      expect(login.searchParams.get("login_hint")).toBe("login@idp.test");
+
+      const resume = new URL(searchParam(login, "redirect_to"), "http://idp.test");
+      const resumed = (sessionId: string) =>
+        Effect.promise(() =>
+          fx.handler(get(resume.pathname, R.fromEntries(resume.searchParams), { sessionId })),
+        );
+      const second = locationOf(yield* resumed(fx.makeSession(userId)));
+      expect(second.origin + second.pathname).toBe("https://rp.test/cb");
+      expect(second.searchParams.get("code")).not.toBeNull();
+      expect(second.searchParams.get("state")).toBe("a b&c");
+
+      // The interaction is spent: the same URL asks for a sign-in again.
+      const replayed = locationOf(yield* resumed(fx.makeSession(userId)));
+      expect(replayed.pathname).toBe("/login");
+    }),
+  );
+
+  it.effect("refuses a max_age that is not whole seconds", () =>
+    Effect.gen(function* () {
+      const fx = makeHttpFixture({
+        trustedClients: [
+          { clientId: "rp", name: "RP", type: "native", redirectUris: ["https://rp.test/cb"] },
+        ],
+      });
+      const sessionId = fx.makeSession(fx.seedUser("age@idp.test"));
       const res = yield* Effect.promise(() =>
         fx.handler(
           get(
             "/oauth2/authorize",
             {
               response_type: "code",
-              client_id: client.clientId,
+              client_id: "rp",
               redirect_uri: "https://rp.test/cb",
               scope: "openid",
-              prompt: "login",
+              max_age: "-1",
+              code_challenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+              code_challenge_method: "S256",
             },
-            { sessionId: userSid },
+            { sessionId },
           ),
         ),
       );
-      expect(res.status).toBe(302);
-      const loc = locationOf(res);
-      expect(loc.origin + loc.pathname).toBe("http://idp.test/login");
+      expect(locationOf(res).searchParams.get("error")).toBe("invalid_request");
     }),
   );
 });
