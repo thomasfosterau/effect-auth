@@ -278,6 +278,30 @@ describe("response modes", () => {
     }),
   );
 
+  it.effect("refuses a request object in the mode only the object names", () =>
+    Effect.gen(function* () {
+      const service = yield* provider();
+      const refuse = (payload: string, more: Partial<OidcProvider.OidcAuthorizeRequest> = {}) =>
+        ask(service, { request: `e30.${payload}.`, ...more });
+      const named = Base64Url.encode(`{"response_mode":"form_post"}`);
+      expect(yield* refuse(named)).toMatchObject({
+        formPost: { fields: { error: "request_not_supported" } },
+      });
+      // The request's own wins, and an object that names none or can't be read gets the default.
+      const inQuery = yield* Effect.forEach(
+        [
+          refuse(named, { responseMode: "query" }),
+          refuse(Base64Url.encode("{}")),
+          refuse(Base64Url.encode("not json")),
+          refuse("%%"),
+        ],
+        Effect.map(({ redirectTo }) => new URL(redirectTo).searchParams.get("error")),
+        { concurrency: 1 },
+      );
+      expect(inQuery).toEqual(Arr.replicate("request_not_supported", 4));
+    }),
+  );
+
   it.effect("form_post works without the legacy types", () =>
     Effect.gen(function* () {
       const service = yield* provider({

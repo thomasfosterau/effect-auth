@@ -7,8 +7,11 @@ import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as R from "effect/Record";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import { Digest } from "effect/crypto";
 import { Base64Url } from "effect/encoding";
+import { definedKeys } from "./DefinedKeys.ts";
 import type { AlgorithmClaims } from "./Jwt.ts";
 import type { OidcAuthorizationParameters } from "./OidcPushedRequest.ts";
 import { buildRedirect } from "./OidcUrls.ts";
@@ -146,6 +149,34 @@ export const modeOf = (support: Support, request: ModeRequest): OidcResponseMode
   Option.getOrElse(requestedMode(support, request), () =>
     support.legacy && asksForTokens(request) ? "fragment" : "query",
   );
+
+const decodeModeClaim = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ response_mode: Schema.String })),
+);
+
+/** The `response_mode` a request object names. */
+const objectMode = (requestObject: string): Option.Option<string> =>
+  Arr.get(requestObject.split("."), 1).pipe(
+    Option.flatMap((payload) => Result.getSuccess(Base64Url.decodeString(payload))),
+    Option.flatMap(decodeModeClaim),
+    Option.map((claims) => claims.response_mode),
+  );
+
+/**
+ * `request`, with the mode its request object names when it names none itself.
+ * The provider refuses such an object unverified and otherwise unread, but the
+ * client hears of the refusal only in the mode it listens in.
+ */
+export const withObjectMode = (
+  request: ModeRequest & { readonly request?: string },
+): ModeRequest => ({
+  responseType: request.responseType,
+  ...definedKeys({
+    responseMode:
+      request.responseMode ??
+      Option.getOrUndefined(Option.flatMap(Option.fromUndefinedOr(request.request), objectMode)),
+  }),
+});
 
 /** Send `params` to `redirectUri` in `mode`. */
 export const deliver = (

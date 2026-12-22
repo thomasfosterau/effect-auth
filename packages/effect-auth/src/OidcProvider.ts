@@ -2570,7 +2570,7 @@ export const make = (
 
     /** How the answer to `request` reaches its client. */
     const targetOf = (request: OidcAuthorizeRequest): ResponseTarget => ({
-      mode: Responses.modeOf(responses, request),
+      mode: Responses.modeOf(responses, Responses.withObjectMode(request)),
       redirectUri: request.redirectUri,
       ...definedKeys({ state: request.state }),
     });
