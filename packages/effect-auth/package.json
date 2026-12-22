@@ -65,6 +65,10 @@
       "types": "./dist/AuthLifecycle.d.ts",
       "import": "./dist/AuthLifecycle.js"
     },
+    "./AuthZen": {
+      "types": "./dist/AuthZen.d.ts",
+      "import": "./dist/AuthZen.js"
+    },
     "./AuthorizationModel": {
       "types": "./dist/AuthorizationModel.d.ts",
       "import": "./dist/AuthorizationModel.js"

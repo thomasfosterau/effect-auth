@@ -235,6 +235,8 @@ export * as Cacheability from "./Cacheability.ts";
 export * as Protected from "./Protected.ts";
 /** The `Authorizer` service: principal context and entity-slice resolution. */
 export * as Authorizer from "./Authorizer.ts";
+/** The OpenID AuthZEN Authorization API 1.0, both as a decision point and as a client of one. */
+export * as AuthZen from "./AuthZen.ts";
 
 // =============================================================================
 // Feature clusters
