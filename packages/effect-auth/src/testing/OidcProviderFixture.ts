@@ -10,7 +10,7 @@ import type { HttpClient } from "effect/http";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import { IdentifierStore, memoryIdentifierStore } from "../Identifier.ts";
-import { JwtKeyStore, JwtService } from "../Jwt.ts";
+import { type JwtAlgorithm, JwtKeyStore, JwtService } from "../Jwt.ts";
 import { generatePKCE } from "../oauth/OAuth.ts";
 import {
   memoryOidcSessionClientStore,
@@ -45,14 +45,17 @@ export const user: Types.User = {
 export type Service = typeof OidcProvider.OidcProviderService.Service;
 
 /**
- * The provider, with an `OidcJwtReplayStore` unless `replayStore` is `false`,
- * dynamic registration on and `config` merged over the defaults.
+ * The provider, with an `OidcJwtReplayStore` unless `replayStore` is `false`
+ * and an `OidcPushedRequestStore` unless `pushedRequests` is, dynamic registration on and `config` merged over the defaults.
  */
 export const oidcProvider = (options: OidcProviderOptions = {}): Service =>
   Effect.runSync(makeOidcProvider(options));
 
 interface OidcProviderOptions {
   readonly replayStore?: boolean;
+  readonly pushedRequests?: boolean;
+  /** The JWS algorithm of the ID tokens; default the `JwtService`'s own. */
+  readonly jwtAlgorithm?: JwtAlgorithm;
   readonly config?: Partial<OidcProvider.OidcProviderConfig>;
   readonly http?: Layer.Layer<HttpClient.HttpClient>;
   /** Default an in-memory one; it does nothing without `config.logout`. */
@@ -71,13 +74,22 @@ export const makeOidcProvider = (options: OidcProviderOptions = {}) => {
       get: (id) => Effect.succeed(Option.liftPredicate(user, () => id === user.id)),
     }),
     Layer.succeed(IdentifierStore, memoryIdentifierStore()),
-    JwtService.layer({ issuer: ISSUER }).pipe(
+    JwtService.layer({
+      issuer: ISSUER,
+      ...(options.jwtAlgorithm !== undefined && { algorithm: options.jwtAlgorithm }),
+    }).pipe(
       Layer.provide(Layer.merge(Layer.succeed(JwtKeyStore, memoryJwtKeyStore()), testCryptoLayer)),
     ),
     testCryptoLayer,
     options.replayStore === false
       ? Layer.empty
       : Layer.succeed(OidcProvider.OidcJwtReplayStore, OidcProvider.memoryOidcJwtReplayStore()),
+    options.pushedRequests === false
+      ? Layer.empty
+      : Layer.succeed(
+          OidcProvider.OidcPushedRequestStore,
+          OidcProvider.memoryOidcPushedRequestStore(),
+        ),
     options.http ?? Layer.empty,
     Layer.succeed(OidcSessionClientStore, options.sessionClients ?? memoryOidcSessionClientStore()),
     options.logoutSender === undefined

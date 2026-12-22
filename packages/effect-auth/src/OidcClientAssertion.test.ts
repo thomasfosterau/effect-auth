@@ -272,6 +272,7 @@ describe("private_key_jwt client authentication (RFC 7523)", () => {
         ["an expired one", signAssertion(key, claimsFor(id, { exp: now - 120 }))],
         ["one living too long", signAssertion(key, claimsFor(id, { exp: now + 3600 }))],
         ["one not yet valid", signAssertion(key, claimsFor(id, { nbf: now + 600 }))],
+        ["one issued in the future", signAssertion(key, claimsFor(id, { iat: now + 61 }))],
         ["no exp", signAssertion(key, R.remove(claimsFor(id), "exp"))],
         ["no jti", signAssertion(key, R.remove(claimsFor(id), "jti"))],
         ["not a JWS", "not.a-jws"],

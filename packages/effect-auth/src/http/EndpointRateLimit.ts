@@ -130,6 +130,7 @@ const postRule = (
  * | `GET`, `POST /oauth2/authorize`                                | 120 req | 1 min  | 1 min  |
  * | `GET`, `POST /oauth2/end-session`                              | 60 req  | 1 min  | 1 min  |
  * | `POST /oauth2/token`                                           | 60 req  | 1 min  | 5 min  |
+ * | `POST /oauth2/par`                                             | 60 req  | 1 min  | 5 min  |
  * | `POST /oauth2/revoke`                                          | 60 req  | 1 min  | 5 min  |
  * | `POST /register` (dynamic client registration)                 | 10 req  | 1 hr   | 1 hr   |
  * | `GET`, `PUT`, `DELETE /register/{clientId}` (RFC 7592)         | 20 req  | 10 min | 30 min |
@@ -201,6 +202,8 @@ export const defaultEndpointRules: ReadonlyArray<EndpointRateLimitRule> = [
     blockDuration: MINUTE_MS,
   },
   postRule("/oauth2/token", 60, MINUTE_MS, 5 * MINUTE_MS),
+  // RFC 9126 verifies the client's secret and writes a row on each call.
+  postRule("/oauth2/par", 60, MINUTE_MS, 5 * MINUTE_MS),
   // RFC 7009 revocation verifies the client's secret on each call.
   postRule("/oauth2/revoke", 60, MINUTE_MS, 5 * MINUTE_MS),
   // RFC 7662 introspection verifies the caller's secret, once per request a

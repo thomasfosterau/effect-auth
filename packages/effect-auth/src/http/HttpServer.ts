@@ -149,11 +149,14 @@ import {
   type OidcClientMetadata,
   type OidcIntrospection,
   type OidcTokenError,
+  type OidcAuthorizeRequest,
+  type OidcPushedAuthorizeRequest,
   type OidcTokenPresentation,
   type OidcRegistrationError,
   type RegisterOidcClientInput,
   type UpdateOidcClientInput,
 } from "../OidcProvider.ts";
+import { isGrantType } from "../OidcTokenExchange.ts";
 import {
   type RegisterProviderInput,
   type RegisterSamlProviderInput,
@@ -922,6 +925,17 @@ const introspectionResourceRequest = (payload: S.OidcIntrospectionPayload) => {
 
 const epochSeconds = (instant: DateTime.Utc) => Math.floor(DateTime.toEpochMillis(instant) / 1000);
 
+/** The RFC 8693 parameters of a token request, as the service takes them. */
+const tokenExchangeParameters = (payload: S.OidcTokenPayload) =>
+  definedKeys({
+    subjectToken: payload.subject_token,
+    subjectTokenType: payload.subject_token_type,
+    actorToken: payload.actor_token,
+    actorTokenType: payload.actor_token_type,
+    requestedTokenType: payload.requested_token_type,
+    audience: payload.audience,
+  });
+
 const introspectionView = (issuer: string, token: OidcIntrospection): S.OidcIntrospectionView => ({
   active: true,
   sub: token.subject,
@@ -933,6 +947,8 @@ const introspectionView = (issuer: string, token: OidcIntrospection): S.OidcIntr
   token_type: token.tokenType,
   ...(Option.isSome(token.audience) && { aud: token.audience.value }),
   ...(Option.isSome(token.jkt) && { cnf: { jkt: token.jkt.value } }),
+  ...(Option.isSome(token.act) && { act: token.act.value }),
+  ...(Option.isNone(token.userId) && { principal_type: "client" }),
 });
 
 /** Resolve the JWT service, or fail with 404. */
@@ -946,6 +962,15 @@ const resolveGoogleOneTap = resolveOptional(GoogleOneTapService, "Google One Tap
 
 /** Resolve the OIDC provider service, or fail with 404. */
 const resolveOidcProvider = resolveOptional(OidcProviderService, "OIDC provider is not enabled");
+
+/** The OIDC provider, or `404` when it is off or takes no pushed requests. */
+const resolveOidcPar = resolveOidcProvider.pipe(
+  Effect.map(({ service }) => service),
+  Effect.filterOrFail(
+    (service) => service.parEnabled,
+    () => new S.NotFound({ message: "Pushed authorization requests are not enabled" }),
+  ),
+);
 
 /** The OIDC provider, or `404` when it is off or serves no logout. */
 const resolveOidcLogout = resolveOidcProvider.pipe(
@@ -1174,6 +1199,8 @@ const oauthClientResource = (c: OidcClient): R.OAuthClient =>
       ...definedKeys({
         postLogoutRedirectUris: c.postLogoutRedirectUris,
         backchannelLogoutUri: c.backchannelLogoutUri,
+        grantTypes: c.grantTypes?.filter(isGrantType),
+        scope: c.scope,
       }),
       clientType: c.type,
       skipConsent: c.skipConsent,
@@ -2095,6 +2122,56 @@ export const usersGroupLayer = (
 
 /** A `max_age` parameter as seconds; anything but digits is `NaN`, which the provider refuses. */
 const maxAgeSeconds = (value: string): number => (/^\d+$/.test(value) ? Number(value) : Number.NaN);
+
+type OidcAuthorizeQuery = Schema.Struct.Type<typeof S.OidcAuthorizeParameters>;
+
+/** The authorization parameters of a query or a pushed form, `redirect_uri` and `response_type` apart. */
+const authorizationParameters = (query: OidcAuthorizeQuery) =>
+  definedKeys({
+    scope: query.scope,
+    state: query.state,
+    codeChallenge: query.code_challenge,
+    codeChallengeMethod: query.code_challenge_method,
+    nonce: query.nonce,
+    prompt: query.prompt,
+    maxAge: query.max_age === undefined ? undefined : maxAgeSeconds(query.max_age),
+    idTokenHint: query.id_token_hint,
+    claims: query.claims,
+    loginHint: query.login_hint,
+    acrValues: query.acr_values,
+    uiLocales: query.ui_locales,
+    resource: query.resource,
+    dpopJkt: query.dpop_jkt,
+  });
+
+/** The authorization request of a query, answered `400` when it could never be answered with a redirect. */
+const readAuthorizeRequest = (
+  query: OidcAuthorizeQuery,
+  resumeUrl: string,
+): Effect.Effect<OidcAuthorizeRequest | OidcPushedAuthorizeRequest, S.BadRequest> => {
+  const { client_id: clientId, redirect_uri: redirectUri, request_uri: requestUri } = query;
+  const responseType = query.response_type;
+  if (clientId !== undefined) {
+    const sent = {
+      ...authorizationParameters(query),
+      clientId,
+      resumeUrl,
+      ...definedKeys({ interaction: query.interaction, request: query.request }),
+    };
+    // RFC 9126 §4: a pushed request carries its own redirect_uri.
+    if (requestUri !== undefined) {
+      return Effect.succeed({
+        ...sent,
+        requestUri,
+        ...definedKeys({ redirectUri, responseType }),
+      });
+    }
+    if (redirectUri !== undefined) {
+      return Effect.succeed({ ...sent, redirectUri, responseType: responseType ?? "" });
+    }
+  }
+  return Effect.fail(new S.BadRequest({ message: "client_id and redirect_uri are required" }));
+};
 
 /**
  * `403` when `session` is an administrator's impersonation, which may not
@@ -3944,6 +4021,8 @@ const oauthClientInput = (
   ...definedKeys({
     postLogoutRedirectUris: a.postLogoutRedirectUris,
     backchannelLogoutUri: a.backchannelLogoutUri ?? undefined,
+    grantTypes: a.grantTypes,
+    scope: a.scope,
   }),
   ...(a.clientType !== undefined && { type: a.clientType }),
   ...(a.skipConsent !== undefined && { skipConsent: a.skipConsent }),
@@ -3960,6 +4039,7 @@ const oauthClientUpdate = (a: S.OidcClientUpdatePayload): UpdateOidcClientInput 
   ...(a.backchannelLogoutUri !== undefined && {
     backchannelLogoutUri: Option.fromNullOr(a.backchannelLogoutUri),
   }),
+  ...definedKeys({ grantTypes: a.grantTypes, scope: a.scope }),
   ...(a.skipConsent !== undefined && { skipConsent: a.skipConsent }),
   ...(a.disabled !== undefined && { disabled: a.disabled }),
   ...(a.metadata !== undefined && { metadata: a.metadata }),
@@ -5284,41 +5364,11 @@ export const authGroupLayer = (
               Forbidden: () => Effect.succeed(null),
             }),
           );
-          // Missing client/redirect_uri cannot be answered with a redirect
-          // (there is nowhere trustworthy to send the user) -> 400.
-          if (query.client_id === undefined || query.redirect_uri === undefined) {
-            return yield* new S.BadRequest({
-              message: "client_id and redirect_uri are required",
-            });
-          }
-          const authorizeRequest = {
-            responseType: query.response_type ?? "",
-            clientId: query.client_id,
-            redirectUri: query.redirect_uri,
-            resumeUrl: request.url,
-            ...definedKeys({
-              scope: query.scope,
-              state: query.state,
-              codeChallenge: query.code_challenge,
-              codeChallengeMethod: query.code_challenge_method,
-              nonce: query.nonce,
-              prompt: query.prompt,
-              maxAge: query.max_age === undefined ? undefined : maxAgeSeconds(query.max_age),
-              idTokenHint: query.id_token_hint,
-              claims: query.claims,
-              loginHint: query.login_hint,
-              acrValues: query.acr_values,
-              uiLocales: query.ui_locales,
-              interaction: query.interaction,
-              resource: query.resource,
-              request: query.request,
-              requestUri: query.request_uri,
-            }),
-          };
+          const authorizeRequest = yield* readAuthorizeRequest(query, request.url);
           if (session === null) {
             const anonymous = yield* oidc.service
               .authorizeAnonymous(authorizeRequest)
-              .pipe(Effect.catchTag("AuthError", internalServerError));
+              .pipe(oidcProviderFailures);
             return HttpServerResponse.redirect(anonymous.redirectTo, { status: 302 });
           }
           // A code would hand a client tokens and a consent that outlive the
@@ -5338,6 +5388,29 @@ export const authGroupLayer = (
         Effect.gen(function* () {
           yield* resolveOidcProvider;
           return redirectToOwnGet(request, payload);
+        }),
+      )
+      .handle("oidcPushAuthorization", ({ payload, request }) =>
+        Effect.gen(function* () {
+          const service = yield* resolveOidcPar;
+          yield* noStore;
+          const client = yield* oidcClientAuthentication(payload, request.headers["authorization"]);
+          const dpop = yield* dpopProofHeader(request);
+          const pushed = yield* service
+            .pushAuthorizationRequest({
+              parameters: {
+                ...authorizationParameters(payload),
+                ...definedKeys({
+                  redirectUri: payload.redirect_uri,
+                  responseType: payload.response_type,
+                }),
+              },
+              ...definedKeys({ request: payload.request, requestUri: payload.request_uri }),
+              ...client,
+              ...dpop,
+            })
+            .pipe(answerTokenErrors);
+          return { request_uri: pushed.requestUri, expires_in: pushed.expiresIn };
         }),
       )
       .handle("oidcEndSession", ({ query, request }) =>
@@ -5420,6 +5493,7 @@ export const authGroupLayer = (
               }),
               ...(payload.scope !== undefined && { scope: payload.scope }),
               ...(payload.resource !== undefined && { resource: payload.resource }),
+              ...tokenExchangeParameters(payload),
               ...client,
               ...dpop,
             })
@@ -5431,6 +5505,7 @@ export const authGroupLayer = (
             ...(result.refreshToken !== undefined && { refresh_token: result.refreshToken }),
             ...(result.idToken !== undefined && { id_token: result.idToken }),
             scope: result.scope,
+            ...definedKeys({ issued_token_type: result.issuedTokenType }),
           };
         }),
       )
@@ -5950,12 +6025,14 @@ const PlatformLayer = Layer.mergeAll(Etag.layer, Path.layer, HttpPlatform.layer)
 
 /**
  * The token endpoints, by path template: RFC 6749 §5.1 / §5.2 and RFC 8628
- * §3.5, and RFC 7009 revocation, whose request carries a token too.
+ * §3.5, RFC 7009 revocation, whose request carries a token too, and RFC 9126
+ * §2.2, whose answer stands for the request.
  */
 const TOKEN_ENDPOINTS: ReadonlyArray<string> = [
   "/oauth2/token",
   "/oauth2/revoke",
   "/oauth2/introspect",
+  "/oauth2/par",
   "/device/token",
 ];
 
@@ -6158,9 +6235,9 @@ export interface AuthWebHandlerOptions<E = never> {
    * must forward its `Origin` or `Sec-Fetch-Site` too. {@link csrf} rolls the
    * Fetch Metadata part out in report-only mode.
    *
-   * Four protocol endpoints skip the check, since cross-site callers post to
+   * Five protocol endpoints skip the check, since cross-site callers post to
    * them by design and each carries its own proof: `POST /oauth2/token`,
-   * `POST /oauth2/revoke`, `POST /register` and the SAML ACS (`POST /sso/saml/acs/:providerId`),
+   * `POST /oauth2/revoke`, `POST /oauth2/par`, `POST /register` and the SAML ACS (`POST /sso/saml/acs/:providerId`),
    * which needs the pre-login cookie `POST /sso-authorizations` sets. Don't
    * list an IdP's origin here: that would trust it on every endpoint.
    *
@@ -6382,6 +6459,7 @@ const isOriginExempt = (method: string, path: string): boolean =>
   (path === "/oauth2/token" ||
     path === "/oauth2/revoke" ||
     path === "/oauth2/introspect" ||
+    path === "/oauth2/par" ||
     path === "/oauth2/authorize" ||
     path === "/oauth2/end-session" ||
     path === "/oauth2/userinfo" ||

@@ -63,6 +63,8 @@ import {
   OidcCodeStore,
   type OidcConsent,
   OidcConsentStore,
+  type OidcPushedRequest,
+  OidcPushedRequestStore,
   type OidcToken,
   OidcTokenStore,
 } from "../OidcProvider.ts";
@@ -3517,8 +3519,41 @@ const makeOidcToken = (userId: string): OidcToken => ({
   authentication: { authTime: instant(), amr: ["pwd"], acr: "1" },
   claims: { idToken: ["email"], userinfo: ["name"] },
   sid: digest(),
+  exchangedFrom: digest(),
+  actor: {
+    principal: { type: "OidcClient", id: "actor" },
+    actor: { principal: { type: "User", id: userId } },
+  },
   expiresAt: instant(60 * 60 * 1000),
   createdAt: instant(),
+});
+
+/** A client's own token names no user, and must not come back naming one. */
+const oidcClientTokenCase = <E, R>() => ({
+  name: "keeps a client's own token without a user",
+  run: (_newUser: () => Effect.Effect<string, E, R>) =>
+    Effect.gen(function* () {
+      const store = yield* OidcTokenStore;
+      const token: OidcToken = {
+        tokenHash: digest(),
+        kind: "access",
+        clientId: "conformance-client",
+        scopes: ["read"],
+        familyId: uuid(),
+        audience: "https://api.test",
+        expiresAt: instant(60 * 60 * 1000),
+        createdAt: instant(),
+      };
+      yield* store.create(token);
+      yield* store.deleteByUserId("");
+      const found = yield* store.get(token.tokenHash);
+      yield* expectEqual("a client's own token", found, token);
+      yield* expectEqual(
+        "its user",
+        Option.exists(found, (stored) => stored.userId !== undefined),
+        false,
+      );
+    }),
 });
 
 /**
@@ -3571,7 +3606,8 @@ const oidcTokenGroupDeleteCase = <E, R>(
  * every access and refresh token issued to that user, and only theirs. Its
  * group deletes, `deleteByFamily` and `deleteByClientId`, likewise. And
  * its single-use `consume`, which refresh rotation spends a token
- * with: handed out once, to exactly one of concurrent callers.
+ * with: handed out once, to exactly one of concurrent callers. A client's own
+ * token, which names no user, is kept as it is.
  *
  * @since 0.5.0
  * @category suites
@@ -3596,6 +3632,7 @@ export const oidcTokenStoreConformance = <E = never, R = never>(
     oidcTokenGroupDeleteCase<E, R>("deleteByClientId", "clientId", (store, clientId) =>
       store.deleteByClientId(clientId),
     ),
+    oidcClientTokenCase<E, R>(),
     ...consumeCases<OidcTokenStore, typeof OidcTokenStore.Service, OidcToken, E, R>(
       OidcTokenStore,
       {
@@ -3958,9 +3995,58 @@ const makeOidcCode = (userId: string): OidcAuthorizationCode => ({
   authentication: { authTime: instant(), amr: ["pwd"], acr: "1" },
   claims: { idToken: ["email"], userinfo: ["name"] },
   session: { id: digest(), sid: digest() },
+  dpopJkt: digest(),
+  requestUriHash: digest(),
   expiresAt: instant(60 * 1000),
   createdAt: instant(),
 });
+
+const makePushedRequest = (): OidcPushedRequest => ({
+  requestUriHash: digest(),
+  clientId: "conformance-client",
+  parameters: {
+    responseType: "code",
+    redirectUri: "https://client.example.com/callback",
+    scope: "openid",
+    codeChallenge: digest(),
+    codeChallengeMethod: "S256",
+    maxAge: 300,
+    dpopJkt: digest(),
+  },
+  presentBy: instant(60 * 1000),
+  expiresAt: instant(61 * 60 * 1000),
+  createdAt: instant(),
+});
+
+/**
+ * The `OidcPushedRequestStore` contract: a pushed request reads back whole
+ * without being spent, `consume` hands it out once and removes it, an unknown
+ * one is `None`, and of concurrent callers exactly one receives it.
+ *
+ * @since 0.20.0
+ * @category suites
+ */
+export const oidcPushedRequestStoreConformance = <E = never, R = never>(
+  options?: ConformanceOptions<E, R>,
+): ConformanceSuite<E, R | OidcPushedRequestStore> =>
+  suite<E, R, OidcPushedRequestStore>(
+    "OidcPushedRequestStore",
+    options,
+    consumeCases<
+      OidcPushedRequestStore,
+      typeof OidcPushedRequestStore.Service,
+      OidcPushedRequest,
+      E,
+      R
+    >(OidcPushedRequestStore, {
+      record: "pushed request",
+      make: makePushedRequest,
+      write: (store, request) => store.create(request),
+      read: (store, request) => store.get(request.requestUriHash),
+      key: (request) => request.requestUriHash,
+      consume: (store, requestUriHash) => store.consume(requestUriHash),
+    }),
+  );
 
 /**
  * The `OidcCodeStore` single-use `consume`: an authorization code (or

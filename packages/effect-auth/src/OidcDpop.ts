@@ -38,6 +38,8 @@ export interface ProofExpectations {
   readonly now: number;
   /** The access token the proof presents, whose hash `ath` must carry (§4.2). */
   readonly accessToken?: string;
+  /** Narrows {@link DPOP_ALGORITHMS}, as FAPI 2.0 does. */
+  readonly algorithms?: ReadonlyArray<string>;
 }
 
 /** A checked proof: the key it binds to and the `jti` to spend. */
@@ -101,7 +103,11 @@ export const checkProof = (
     const { header, claims } = read.value;
     const alg = header["alg"];
     const jwk = header["jwk"];
-    if (header["typ"] !== "dpop+jwt" || !isAlgorithm(alg)) {
+    if (
+      header["typ"] !== "dpop+jwt" ||
+      !isAlgorithm(alg) ||
+      !(expected.algorithms ?? DPOP_ALGORITHMS).some((allowed) => allowed === alg)
+    ) {
       return { failure: "DPoP proof must be a dpop+jwt signed with an allowed algorithm" };
     }
     if (!P.isObject(jwk) || Array.isArray(jwk) || jwk["d"] !== undefined) {

@@ -191,7 +191,9 @@ describe("pairwise subjects", () => {
         clientId: "rs",
         clientSecret: "rs-secret",
       });
-      expect(introspected).toMatchObject(Option.some({ userId: user.id, subject: sub }));
+      expect(introspected).toMatchObject(
+        Option.some({ userId: Option.some(user.id), subject: sub }),
+      );
 
       const otherHost = yield* register(service, {
         redirectUris: [Fixture.REDIRECT_URI, "https://other.test/cb"],

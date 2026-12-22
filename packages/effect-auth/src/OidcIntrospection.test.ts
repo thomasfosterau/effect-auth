@@ -49,7 +49,7 @@ describe("token introspection (RFC 7662)", () => {
       const active = yield* service.introspect({ token: tokens.accessToken, ...asResourceServer });
       assert(Option.isSome(active));
       expect(active.value).toMatchObject({
-        userId: user.id,
+        userId: Option.some(user.id),
         clientId: client.clientId,
         tokenType: "Bearer",
       });

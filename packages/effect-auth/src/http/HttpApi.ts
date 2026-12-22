@@ -1538,7 +1538,11 @@ export const apiKeysGroup = Group.make(
   Endpoint.delete(R.ApiKey, { errors: apiKeyErrors }),
 );
 
-const oauthClientBounds = { name: S.NameInput, metadata: S.AttributesInput };
+const oauthClientBounds = {
+  name: S.NameInput,
+  metadata: S.AttributesInput,
+  scope: S.TokenInput,
+};
 
 /**
  * The body of `POST /passkeys`: the credential `navigator.credentials.create()`
@@ -1942,6 +1946,15 @@ export const authGroup = HttpApiGroup.make("auth").add(
     success: HttpApiSchema.NoContent,
     error: [S.NotFoundError],
   }),
+  // Pushed authorization request endpoint (RFC 9126): the client posts the
+  // request, as JSON or a form, and gets the `request_uri` for the GET above.
+  // Refusals are RFC 6749 §5.2 error responses. 404 unless the provider is
+  // configured with `par` or the `"fapi2"` profile.
+  HttpApiEndpoint.post("oidcPushAuthorization", "/oauth2/par", {
+    payload: [S.OidcPushedPayload, S.OidcPushedPayload.pipe(HttpApiSchema.asFormUrlEncoded())],
+    success: S.OidcPushedView.pipe(HttpApiSchema.status(201)),
+    error: [S.NotFoundError, S.OAuthInvalidClientError, S.OAuthBadRequestError, S.InternalError],
+  }).middleware(S.OAuthTokenSchemaErrors),
   // End-session endpoint (OIDC RP-Initiated Logout): answers 302, to the
   // client's post-logout URI or the logout page. 404 unless the provider is
   // configured with `logout`.

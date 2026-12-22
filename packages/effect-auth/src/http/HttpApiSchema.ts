@@ -6,6 +6,7 @@ import * as SchemaGetter from "effect/SchemaGetter";
 import { HttpApiMiddleware, HttpApiSchema } from "effect/http-api";
 import { Forbidden, Unauthorized } from "../Guard.ts";
 import * as Identifier from "../Identifier.ts";
+import { OIDC_GRANT_TYPES, type OidcActClaim as ActClaim } from "../OidcTokenExchange.ts";
 import * as Types from "../Types.ts";
 
 /**
@@ -1318,6 +1319,8 @@ export const OidcClientView = Schema.Struct({
   name: Schema.String,
   redirectUris: Schema.Array(Schema.String),
   postLogoutRedirectUris: Schema.optional(Schema.Array(Schema.String)),
+  grantTypes: Schema.optional(Schema.Array(Schema.String)),
+  scope: Schema.optional(Schema.String),
   backchannelLogoutUri: Schema.optional(Schema.NullOr(Schema.String)),
   type: Schema.Literals(["web", "native"]),
   skipConsent: Schema.Boolean,
@@ -1345,6 +1348,8 @@ export const OidcRegisterClientPayload = Schema.Struct({
   redirectUris: RedirectUrisInput,
   postLogoutRedirectUris: Schema.optional(RedirectUrisInput),
   backchannelLogoutUri: Schema.optional(Schema.NullOr(UrlInput)),
+  grantTypes: Schema.optional(Schema.Array(Schema.Literals(OIDC_GRANT_TYPES))),
+  scope: Schema.optional(TokenInput),
   type: Schema.optional(Schema.Literals(["web", "native"])),
   skipConsent: Schema.optional(Schema.Boolean),
   metadata: Schema.optional(AttributesInput),
@@ -1358,6 +1363,8 @@ export const OidcClientUpdatePayload = Schema.Struct({
   postLogoutRedirectUris: Schema.optional(RedirectUrisInput),
   /** `null` removes it. */
   backchannelLogoutUri: Schema.optional(Schema.NullOr(UrlInput)),
+  grantTypes: Schema.optional(Schema.Array(Schema.Literals(OIDC_GRANT_TYPES))),
+  scope: Schema.optional(TokenInput),
   skipConsent: Schema.optional(Schema.Boolean),
   disabled: Schema.optional(Schema.Boolean),
   metadata: Schema.optional(AttributesInput),
@@ -1380,7 +1387,8 @@ export type OidcRedirectView = typeof OidcRedirectView.Type;
 /**
  * The OIDC authorization request, as the query of a `GET` or the form of a
  * `POST` to `/oauth2/authorize`. `request` and `request_uri` are read only to
- * refuse them (OIDC Core §6).
+ * refuse them (OIDC Core §6), unless `request_uri` names a pushed request (RFC
+ * 9126 §4).
  */
 export const OidcAuthorizeParameters = {
   response_type: Schema.optional(Schema.String),
@@ -1402,9 +1410,31 @@ export const OidcAuthorizeParameters = {
   interaction: Schema.optional(Schema.String),
   // RFC 8707: one protected resource per request.
   resource: Schema.optional(Schema.String),
+  // RFC 9449 §10: the DPoP key the code is bound to.
+  dpop_jkt: Schema.optional(Schema.String),
   request: Schema.optional(Schema.String),
   request_uri: Schema.optional(Schema.String),
 };
+
+/**
+ * RFC 9126 §2.1 pushed authorization request, form-encoded (or JSON): the
+ * authorization parameters with the token endpoint's client authentication.
+ */
+export const OidcPushedPayload = Schema.Struct({
+  ...OidcAuthorizeParameters,
+  client_id: Schema.optional(TokenInput),
+  client_secret: Schema.optional(TokenInput),
+  client_assertion_type: Schema.optional(TokenInput),
+  client_assertion: Schema.optional(TokenInput),
+});
+export type OidcPushedPayload = typeof OidcPushedPayload.Type;
+
+/** RFC 9126 §2.2 answer to a pushed authorization request. */
+export const OidcPushedView = Schema.Struct({
+  request_uri: Schema.String,
+  expires_in: Schema.Finite,
+});
+export type OidcPushedView = typeof OidcPushedView.Type;
 
 /**
  * The end-session request (OIDC RP-Initiated Logout §2), as the query of a
@@ -1437,6 +1467,13 @@ export const OidcTokenPayload = Schema.Struct({
   scope: Schema.optional(TokenInput),
   /** RFC 8707: the protected resource the access token is for. */
   resource: Schema.optional(UrlInput),
+  /** RFC 8693 token exchange. */
+  subject_token: Schema.optional(TokenInput),
+  subject_token_type: Schema.optional(TokenInput),
+  actor_token: Schema.optional(TokenInput),
+  actor_token_type: Schema.optional(TokenInput),
+  requested_token_type: Schema.optional(TokenInput),
+  audience: Schema.optional(UrlInput),
 });
 export type OidcTokenPayload = typeof OidcTokenPayload.Type;
 
@@ -1471,6 +1508,13 @@ export const OidcIntrospectionPayload = Schema.Struct({
 });
 export type OidcIntrospectionPayload = typeof OidcIntrospectionPayload.Type;
 
+/** The RFC 8693 §4.1 `act` claim: who acts for the subject, and in `act` who acted before. */
+export const OidcActClaim: Schema.Codec<ActClaim> = Schema.Struct({
+  sub: Schema.String,
+  act: Schema.optionalKey(Schema.suspend((): Schema.Codec<ActClaim> => OidcActClaim)),
+}).annotate({ identifier: "OidcActClaim" });
+export type OidcActClaim = typeof OidcActClaim.Type;
+
 /** RFC 7662 §2.2 introspection response: `active` alone for an inactive token. */
 export const OidcIntrospectionView = Schema.Struct({
   active: Schema.Boolean,
@@ -1483,6 +1527,9 @@ export const OidcIntrospectionView = Schema.Struct({
   iat: Schema.optional(Schema.Finite),
   token_type: Schema.optional(Schema.String),
   cnf: Schema.optional(Schema.Struct({ jkt: Schema.String })),
+  act: Schema.optional(OidcActClaim),
+  /** Extension: `client` on a client's own token, whose `sub` is its `client_id`. */
+  principal_type: Schema.optional(Schema.Literals(["user", "client"])),
 });
 export type OidcIntrospectionView = typeof OidcIntrospectionView.Type;
 
@@ -1494,6 +1541,8 @@ export const OidcTokenView = Schema.Struct({
   refresh_token: Schema.optional(Schema.String),
   id_token: Schema.optional(Schema.String),
   scope: Schema.String,
+  /** RFC 8693 §2.2.1, in answer to a token exchange. */
+  issued_token_type: Schema.optional(Schema.String),
 });
 export type OidcTokenView = typeof OidcTokenView.Type;
 

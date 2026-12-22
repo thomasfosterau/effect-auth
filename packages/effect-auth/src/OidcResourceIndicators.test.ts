@@ -1,6 +1,7 @@
 import { assert, describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Exit from "effect/Exit";
 import {
   exchange,
@@ -66,7 +67,11 @@ describe("resource indicators (RFC 8707)", () => {
       const { client } = yield* Effect.promise(() => registerClient(service));
       const tokens = yield* exchange(service, client.clientId, {}, { resource: MCP });
       const accepted = yield* service.verifyAccessToken(tokens.accessToken, resourceRequest(MCP));
-      expect(accepted).toMatchObject({ userId: user.id, clientId: client.clientId, audience: MCP });
+      expect(accepted).toMatchObject({
+        userId: Option.some(user.id),
+        clientId: client.clientId,
+        audience: MCP,
+      });
       expect(
         yield* Effect.promise(() =>
           outcome(service.verifyAccessToken(tokens.accessToken, resourceRequest(OTHER))),
