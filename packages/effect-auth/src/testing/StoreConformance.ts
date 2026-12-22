@@ -3686,6 +3686,18 @@ const sidsOf = (clients: ReadonlyArray<OidcSessionClient>) =>
     Order.String,
   );
 
+/** Two records of one of a new user's sessions, and one of another. */
+const recordedSessions = <E, R>(newUser: () => Effect.Effect<string, E, R>) =>
+  Effect.gen(function* () {
+    const store = yield* OidcSessionClientStore;
+    const userId = yield* newUser();
+    const first = makeSessionClient(userId);
+    const second = makeSessionClient(userId, first.sessionId);
+    const other = makeSessionClient(userId);
+    yield* Effect.forEach([first, second, other], store.record, { concurrency: 1 });
+    return { first, other, second, store };
+  });
+
 /**
  * The `OidcSessionClientStore` takes: a session's or a user's records come
  * back whole and once, to exactly one of concurrent callers, and no other
@@ -3700,15 +3712,23 @@ export const oidcSessionClientStoreConformance = <E = never, R = never>(
 ): ConformanceSuite<E, R | OidcSessionClientStore> =>
   suite<E, R, OidcSessionClientStore>("OidcSessionClientStore", options, [
     {
+      name: "listBySessionId returns the session's records and leaves them to be taken",
+      run: (newUser) =>
+        Effect.gen(function* () {
+          const { first, second, store } = yield* recordedSessions(newUser);
+
+          const listed = yield* store.listBySessionId(first.sessionId);
+          yield* expectEqual("the session's records", sidsOf(listed), sidsOf([first, second]));
+          const taken = yield* store.takeBySessionId(first.sessionId);
+          yield* expectEqual("the records after the list", sidsOf(taken), sidsOf(listed));
+          yield* expectEqual("a taken session", yield* store.listBySessionId(first.sessionId), []);
+        }),
+    },
+    {
       name: "takeBySessionId returns the session's records whole, once, and leaves the others",
       run: (newUser) =>
         Effect.gen(function* () {
-          const store = yield* OidcSessionClientStore;
-          const userId = yield* newUser();
-          const first = makeSessionClient(userId);
-          const second = makeSessionClient(userId, first.sessionId);
-          const other = makeSessionClient(userId);
-          yield* Effect.forEach([first, second, other], store.record, { concurrency: 1 });
+          const { first, other, second, store } = yield* recordedSessions(newUser);
 
           const taken = yield* store.takeBySessionId(first.sessionId);
           yield* expectEqual("the session's records", sidsOf(taken), sidsOf([first, second]));

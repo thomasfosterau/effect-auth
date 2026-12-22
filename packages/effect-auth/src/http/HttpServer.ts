@@ -21,6 +21,7 @@ import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Str from "effect/String";
+import { SecureRandom } from "effect/crypto";
 import { Base64, Base64Url } from "effect/encoding";
 import { resolveMessage } from "../Messages.ts";
 import type {
@@ -159,7 +160,9 @@ import {
 } from "../OidcProvider.ts";
 import { parseResponseType } from "../OidcResponseTypes.ts";
 import { isGrantType } from "../OidcTokenExchange.ts";
+import { checkSessionResponse } from "./CheckSession.ts";
 import { formPostResponse } from "./FormPost.ts";
+import { frontchannelLogoutResponse } from "./FrontchannelLogout.ts";
 import {
   type RegisterProviderInput,
   type RegisterSamlProviderInput,
@@ -556,6 +559,26 @@ const clearSsoStateCookie = (
     "",
     ssoStateCookieOptions(cfg, 0),
   ).pipe(Effect.orDie);
+
+/**
+ * Name of the cookie that stands for the browser's state at the OIDC provider
+ * (Session Management §3.2, `<name>_browser_state`).
+ */
+const browserStateCookieName = (cfg: ResolvedCookieConfig): string => `${cfg.name}_browser_state`;
+
+/**
+ * Options for the browser-state cookie: the `check_session_iframe`'s script
+ * reads it, inside another site's page, so it is neither `HttpOnly` nor
+ * `SameSite`. It proves nothing; its value only changes when the session does.
+ */
+const browserStateCookieOptions = (cfg: ResolvedCookieConfig) =>
+  ({
+    httpOnly: false,
+    sameSite: "none",
+    secure: true,
+    path: cfg.path,
+    maxAge: 365 * 24 * 60 * 60,
+  }) as const;
 
 /** The channels whose one-time codes can be bound to their requester. */
 type OtpAttemptChannel = "email" | "phone";
@@ -1202,6 +1225,8 @@ const oauthClientResource = (c: OidcClient): R.OAuthClient =>
       ...definedKeys({
         postLogoutRedirectUris: c.postLogoutRedirectUris,
         backchannelLogoutUri: c.backchannelLogoutUri,
+        frontchannelLogoutUri: c.frontchannelLogoutUri,
+        frontchannelLogoutSessionRequired: c.frontchannelLogoutSessionRequired,
         grantTypes: c.grantTypes?.filter(isGrantType),
         responseTypes:
           c.responseTypes === undefined
@@ -1246,6 +1271,8 @@ const encodeOidcRegistration = (
     post_logout_redirect_uris: c.postLogoutRedirectUris,
     backchannel_logout_uri: c.backchannelLogoutUri,
     backchannel_logout_session_required: c.backchannelLogoutSessionRequired,
+    frontchannel_logout_uri: c.frontchannelLogoutUri,
+    frontchannel_logout_session_required: c.frontchannelLogoutSessionRequired,
   }),
   registration_client_uri: `${registrationEndpoint}/${c.clientId}`,
 });
@@ -1356,6 +1383,8 @@ const registrationMetadata = (payload: S.OidcRegistrationPayload): OidcClientMet
     postLogoutRedirectUris: payload.post_logout_redirect_uris,
     backchannelLogoutUri: payload.backchannel_logout_uri,
     backchannelLogoutSessionRequired: payload.backchannel_logout_session_required,
+    frontchannelLogoutUri: payload.frontchannel_logout_uri,
+    frontchannelLogoutSessionRequired: payload.frontchannel_logout_session_required,
   }),
 });
 
@@ -1806,6 +1835,35 @@ const CURRENT = "current";
 /** The id that names the signed-in user. */
 const ME = "me";
 
+/** A new state for the browser at the OIDC provider; `None` without `sessionManagement`. */
+const newBrowserState = Effect.map(Effect.serviceOption(OidcProviderService), (provider) =>
+  Option.map(
+    Option.filter(provider, (service) => service.sessionManagementEnabled),
+    () => SecureRandom.uuidV4Unsafe(),
+  ),
+);
+
+/** Give the browser a new state at the OIDC provider, and answer it. */
+const renewBrowserState = (cfg: ResolvedCookieConfig) =>
+  Effect.tap(
+    newBrowserState,
+    Option.match({
+      onNone: () => Effect.void,
+      onSome: (state) =>
+        setResponseCookie(browserStateCookieName(cfg), state, browserStateCookieOptions(cfg)),
+    }),
+  );
+
+/** The browser's state at the OIDC provider, given it now if it has none. */
+const browserState = (request: HttpServerRequest.HttpServerRequest, cfg: ResolvedCookieConfig) =>
+  Option.match(
+    Option.filter(
+      Option.fromUndefinedOr(request.cookies[browserStateCookieName(cfg)]),
+      Str.isNonEmpty,
+    ),
+    { onNone: () => renewBrowserState(cfg), onSome: Effect.succeedSome },
+  ).pipe(Effect.map((state) => definedKeys({ browserState: Option.getOrUndefined(state) })));
+
 /**
  * Clear the session cookies the way signing out always has: the session
  * cookie, the session-data cache cookie, and (multi-session) the signed-out
@@ -1818,6 +1876,7 @@ const clearSessionCookies = (
 ): Effect.Effect<void, never, HttpServerRequest.HttpServerRequest> =>
   Effect.gen(function* () {
     yield* setResponseCookie(cfg.name, "", clearCookieOptions(cfg));
+    yield* renewBrowserState(cfg);
     if (Option.isSome(cfg.cache)) {
       yield* setResponseCookie(dataCookieName(cfg), "", clearCookieOptions(cfg));
     }
@@ -1841,6 +1900,50 @@ const digestToken = (token: string): Effect.Effect<string> =>
  */
 const sessionIds = (token: string): Effect.Effect<ReadonlyArray<string>> =>
   PlatformCrypto.provide(allTokenDigests(token));
+
+/** The browser's session, or `None` for a caller with none, or with a machine's. */
+const optionalSession = (request: HttpServerRequest.HttpServerRequest, cfg: ResolvedCookieConfig) =>
+  resolveSession(request, cfg).pipe(
+    Effect.asSome,
+    Effect.catchTags({
+      Unauthorized: () => Effect.succeedNone,
+      Forbidden: () => Effect.succeedNone,
+    }),
+  );
+
+/**
+ * End the browser's session, when there is one, for an OIDC logout, and answer
+ * what the browser must load to tell the clients of it (Front-Channel Logout).
+ */
+const endProviderSession = (
+  provider: OidcProviderService["Service"],
+  request: HttpServerRequest.HttpServerRequest,
+  cfg: ResolvedCookieConfig,
+  session: Effect.Success<ReturnType<typeof optionalSession>>,
+) =>
+  Effect.gen(function* () {
+    if (Option.isNone(session)) return [];
+    const { resolved, token } = session.value;
+    // Read first: ending the session takes the records.
+    const uris = yield* provider.frontchannelLogouts({
+      userId: resolved.user.id,
+      sessionId: resolved.session.id,
+    });
+    // Unlike the app's own sign-out, a failure is reported: the client must
+    // not be told of a logout that did not happen.
+    yield* (yield* SessionService)
+      .invalidateSession(token)
+      .pipe(Effect.catchTags({ AuthError: internalServerError, ...hookFailures }));
+    yield* clearSiteDataOnSignOut(cfg);
+    yield* clearSessionCookies(request, cfg, token);
+    return uris;
+  });
+
+/** Where an OIDC logout goes on: through the page that loads `uris`, when there are any. */
+const afterProviderSession = (uris: ReadonlyArray<string>, redirectTo: string, status: 302 | 303) =>
+  Arr.isReadonlyArrayNonEmpty(uris)
+    ? frontchannelLogoutResponse(uris, redirectTo)
+    : HttpServerResponse.redirect(redirectTo, { status });
 
 /**
  * Layer implementing the `sessions` group: list, read and revoke the
@@ -3398,6 +3501,7 @@ export const deviceSessionsGroupLayer = (
             active.token,
             sessionCookieOptions(cfg, active.session.expiresAt),
           );
+          yield* renewBrowserState(cfg);
           // The cached session data describes the previous account.
           return yield* Option.isNone(cfg.cache)
             ? Effect.void
@@ -4035,6 +4139,8 @@ const oauthClientInput = (
   ...definedKeys({
     postLogoutRedirectUris: a.postLogoutRedirectUris,
     backchannelLogoutUri: a.backchannelLogoutUri ?? undefined,
+    frontchannelLogoutUri: a.frontchannelLogoutUri ?? undefined,
+    frontchannelLogoutSessionRequired: a.frontchannelLogoutSessionRequired,
     grantTypes: a.grantTypes,
     responseTypes: a.responseTypes,
     scope: a.scope,
@@ -4054,7 +4160,11 @@ const oauthClientUpdate = (a: S.OidcClientUpdatePayload): UpdateOidcClientInput 
   ...(a.backchannelLogoutUri !== undefined && {
     backchannelLogoutUri: Option.fromNullOr(a.backchannelLogoutUri),
   }),
+  ...(a.frontchannelLogoutUri !== undefined && {
+    frontchannelLogoutUri: Option.fromNullOr(a.frontchannelLogoutUri),
+  }),
   ...definedKeys({
+    frontchannelLogoutSessionRequired: a.frontchannelLogoutSessionRequired,
     grantTypes: a.grantTypes,
     responseTypes: a.responseTypes,
     scope: a.scope,
@@ -5383,7 +5493,10 @@ export const authGroupLayer = (
               Forbidden: () => Effect.succeed(null),
             }),
           );
-          const authorizeRequest = yield* readAuthorizeRequest(query, request.url);
+          const authorizeRequest = {
+            ...(yield* readAuthorizeRequest(query, request.url)),
+            ...(yield* browserState(request, cfg)),
+          };
           if (session === null) {
             const anonymous = yield* oidc.service
               .authorizeAnonymous(authorizeRequest)
@@ -5435,14 +5548,8 @@ export const authGroupLayer = (
       .handle("oidcEndSession", ({ query, request }) =>
         Effect.gen(function* () {
           const service = yield* resolveOidcLogout;
-          const session = yield* resolveSession(request, cfg).pipe(
-            Effect.asSome,
-            Effect.catchTags({
-              Unauthorized: () => Effect.succeedNone,
-              Forbidden: () => Effect.succeedNone,
-            }),
-          );
-          const { endSession, redirectTo } = yield* service
+          const session = yield* optionalSession(request, cfg);
+          const { endSession: ends, redirectTo } = yield* service
             .endSession(
               definedKeys({
                 idTokenHint: query.id_token_hint,
@@ -5458,16 +5565,13 @@ export const authGroupLayer = (
               })),
             )
             .pipe(Effect.catchTag("AuthError", internalServerError));
-          if (endSession && Option.isSome(session)) {
-            // Unlike the app's own sign-out, a failure is reported: the client
-            // must not be told of a logout that did not happen.
-            yield* (yield* SessionService)
-              .invalidateSession(session.value.token)
-              .pipe(Effect.catchTags({ AuthError: internalServerError, ...hookFailures }));
-            yield* clearSiteDataOnSignOut(cfg);
-            yield* clearSessionCookies(request, cfg, session.value.token);
-          }
-          return HttpServerResponse.redirect(redirectTo, { status: 302 });
+          const uris = yield* endProviderSession(
+            service,
+            request,
+            cfg,
+            Option.filter(session, () => ends),
+          );
+          return afterProviderSession(uris, redirectTo, 302);
         }),
       )
       .handle("oidcEndSessionPost", ({ payload, request }) =>
@@ -5475,6 +5579,26 @@ export const authGroupLayer = (
           yield* resolveOidcLogout;
           return redirectToOwnGet(request, payload);
         }),
+      )
+      .handle("oidcEndSessionConfirm", ({ request }) =>
+        Effect.gen(function* () {
+          const service = yield* resolveOidcLogout;
+          const session = yield* optionalSession(request, cfg);
+          const { redirectTo } = yield* service
+            .endSession({}, Option.none())
+            .pipe(Effect.catchTag("AuthError", internalServerError));
+          const uris = yield* endProviderSession(service, request, cfg, session);
+          return afterProviderSession(uris, redirectTo, 303);
+        }),
+      )
+      .handle("oidcCheckSession", () =>
+        resolveOidcProvider.pipe(
+          Effect.filterOrFail(
+            ({ service }) => service.sessionManagementEnabled,
+            () => new S.NotFound({ message: "OIDC session management is not enabled" }),
+          ),
+          Effect.as(checkSessionResponse(browserStateCookieName(cfg))),
+        ),
       )
       .handle("oidcConsent", ({ payload, request }) =>
         Effect.gen(function* () {
@@ -5484,8 +5608,9 @@ export const authGroupLayer = (
           const resolved = yield* requireSession(request, cfg);
           // A consent and the tokens behind it would outlive the impersonation.
           yield* refuseWhileImpersonating(resolved.session);
+          const state = yield* browserState(request, cfg);
           const result = yield* oidc.service
-            .consent(resolved.user.id, payload.consentCode, payload.accept)
+            .consent(resolved.user.id, payload.consentCode, payload.accept, state.browserState)
             .pipe(actingAs(resolved.session), oidcCallerFailures);
           return { redirectTo: result.redirectTo, ...definedKeys({ formPost: result.formPost }) };
         }),
@@ -5900,6 +6025,16 @@ const decorateSessionResponse = (
         ? sessionOnlyCookieOptions(cfg)
         : sessionCookieOptions(cfg, session.expiresAt);
     let response = yield* HttpServerResponse.setCookie(json, cfg.name, token, cookieOpts);
+    // Set here, not through `renewBrowserState`: this may itself run as the response leaves.
+    const state = yield* newBrowserState;
+    if (Option.isSome(state)) {
+      response = yield* HttpServerResponse.setCookie(
+        response,
+        browserStateCookieName(cfg),
+        state.value,
+        browserStateCookieOptions(cfg),
+      );
+    }
     // Multi-session: append the new session to the device's session list (the
     // primary cookie remains the active session), capped to `maximumSessions`.
     if (Option.isSome(cfg.multiSession)) {

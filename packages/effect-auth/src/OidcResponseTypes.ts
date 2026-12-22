@@ -196,6 +196,20 @@ export const deliver = (
   return { redirectTo: `${redirectUri}#${fragment}` };
 };
 
+/** `delivery` with one more parameter, wherever it carries the others. */
+export const withParameter = (delivery: Delivery, name: string, value: string): Delivery => {
+  const { formPost, redirectTo } = delivery;
+  if (formPost !== undefined) {
+    return { redirectTo, formPost: { ...formPost, fields: { ...formPost.fields, [name]: value } } };
+  }
+  // A redirect URI has no fragment, so one here is the response's own.
+  return {
+    redirectTo: redirectTo.includes("#")
+      ? `${redirectTo}&${encodeURIComponent(name)}=${encodeURIComponent(value)}`
+      : buildRedirect(redirectTo, { [name]: value }),
+  };
+};
+
 /** The hash in a JWS algorithm; for EdDSA, the SHA-512 that Ed25519 uses. */
 const hashOf = (algorithm: string) => {
   if (algorithm.endsWith("256")) return Digest.sha256;

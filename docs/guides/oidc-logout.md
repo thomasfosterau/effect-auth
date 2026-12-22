@@ -51,10 +51,10 @@ To reach clients on a private network, or to queue and retry, provide an `Auth.O
 
 The provider redirects to `logout.page` when it can't send the user back to the client:
 
-| `status`     | Meaning                                                                                                      |
-| ------------ | ------------------------------------------------------------------------------------------------------------ |
-| `confirm`    | The request did not prove which session it is for. Ask the user, then sign out (`DELETE /sessions/current`). |
-| `signed_out` | The session has ended, or there was none. Say so.                                                            |
+| `status`     | Meaning                                                                                                                                                                       |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `confirm`    | The request did not prove which session it is for. Ask the user, then sign out (`DELETE /sessions/current`, or [the form](#front-channel-logout) under Front-Channel Logout). |
+| `signed_out` | The session has ended, or there was none. Say so.                                                                                                                             |
 
 It also gets the client's `logout_hint` and `ui_locales`. Refuse to let it be framed.
 
@@ -65,3 +65,36 @@ Any site can send a browser to the end-session endpoint, so only an ID token iss
 A form post with `logout_token`: a JWT with `typ: logout+jwt`, valid for two minutes, whose `sub` and `sid` are those of the client's ID tokens. `sid` differs from client to client, so two of them can't tell that their users share a session.
 
 A client is told once and nothing is retried. Signing out never waits for a client or fails because of one: a client that is down is logged and handed to `onDeliveryFailure`.
+
+## Through the browser instead
+
+Two older specifications tell clients through the user's browser. Both are off by default, and both need the browser to send or read cookies inside another site's iframe. Safari and Firefox block those, and Chrome may, so a client can miss a logout and nobody finds out. Use Back-Channel Logout where the client supports it, and turn these on only for clients that don't.
+
+### Front-Channel Logout
+
+[Front-Channel Logout](https://openid.net/specs/openid-connect-frontchannel-1_0.html) loads each client's `frontchannel_logout_uri` in a hidden iframe as the session ends:
+
+```ts
+logout: { page: "https://id.example.com/logout", frontchannel: true },
+```
+
+It needs an `OidcSessionClientStore`, but no `HttpClient`. A client registers `frontchannelLogoutUri`, on the origin of one of its redirect URIs, and `frontchannelLogoutSessionRequired` to be sent `iss` and `sid`.
+
+Only a page in the browser can load the iframes, so a session revoked elsewhere, or ended with `DELETE /sessions/current`, tells no client this way. Make your own sign-out button, and the logout page's, a form:
+
+```html
+<form method="post" action="/oauth2/end-session/confirm">
+  <button>Sign out</button>
+</form>
+```
+
+It ends the session, loads the clients, and goes on to the logout page. Put your API's prefix before the path if it has one.
+
+### Session Management
+
+[Session Management](https://openid.net/specs/openid-connect-session-1_0.html) lets a client ask, as often as it likes, whether the user is still signed in. `sessionManagement: true` in the provider's config, which needs an `https` issuer, adds:
+
+- `session_state` to every authorization response;
+- `check_session_iframe` to discovery: `/oauth2/check-session`, which the client frames and posts `<client_id> <session_state>` to. It answers `unchanged`, `changed`, or `error` when it can't tell, as when the browser withholds the cookie.
+
+The state is a random cookie of its own, `<session cookie>_browser_state`, which scripts can read and which says nothing about the session. Signing in, signing out or switching account in this browser changes it. A session that expires or is revoked from elsewhere doesn't.

@@ -53,6 +53,8 @@ const MetadataDocument = Schema.Struct({
   application_type: Schema.optional(Schema.String),
   post_logout_redirect_uris: Schema.optional(Schema.Array(Schema.String)),
   backchannel_logout_uri: Schema.optional(Schema.String),
+  frontchannel_logout_uri: Schema.optional(Schema.String),
+  frontchannel_logout_session_required: Schema.optional(Schema.Boolean),
   client_secret: Schema.optional(Schema.Unknown),
   client_secret_expires_at: Schema.optional(Schema.Unknown),
 });
@@ -73,6 +75,8 @@ export interface FetchedDocument {
   readonly applicationType?: string;
   readonly postLogoutRedirectUris?: readonly string[];
   readonly backchannelLogoutUri?: string;
+  readonly frontchannelLogoutUri?: string;
+  readonly frontchannelLogoutSessionRequired?: boolean;
   /** `logo_uri` and `client_uri`, when they are https URLs, for the consent page. */
   readonly display: Types.JsonObject;
   readonly maxAge: Duration.Duration;
@@ -197,6 +201,8 @@ export const fetchDocument = (
         applicationType: document.application_type,
         postLogoutRedirectUris: document.post_logout_redirect_uris,
         backchannelLogoutUri: document.backchannel_logout_uri,
+        frontchannelLogoutUri: document.frontchannel_logout_uri,
+        frontchannelLogoutSessionRequired: document.frontchannel_logout_session_required,
       }),
       display: displayFields(document),
       maxAge: cacheLifetime(Option.fromUndefinedOr(response.headers["cache-control"]), options),

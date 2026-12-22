@@ -1,7 +1,7 @@
 /**
  * Runs the OpenID Foundation conformance suite's Config, Basic, Implicit,
- * Hybrid, Form Post, RP-Initiated Logout and Back-Channel Logout OP plans
- * against the in-memory server fixture, served over TLS from this process.
+ * Hybrid, Form Post, RP-Initiated, Back-Channel and Front-Channel Logout and
+ * Session Management OP plans, in the suite's own browser (HtmlUnit), against the in-memory server fixture, served over TLS from this process.
  *
  * Start the suite first: `docker compose -f .github/oidc-conformance/compose.yml
  * up -d`, then `vp run test:oidc-conformance [-- --serve]` (`--serve` only
@@ -43,6 +43,12 @@ const clients = {
 const backchannelClient = {
   client_id: "backchannel",
   client_secret: "backchannel-secret-0123456789-0123456789",
+};
+
+/** The one client the browser loads as a session ends, for the same reason. */
+const frontchannelClient = {
+  client_id: "frontchannel",
+  client_secret: "frontchannel-secret-0123456789-0123456789",
 };
 
 const trustedClient = (client: typeof backchannelClient) => ({
@@ -114,13 +120,19 @@ const { handler } = makeServerFixture({
     requirePKCE: false,
     legacyResponseTypes: true,
     formPostResponseMode: true,
-    logout: { page: `${ISSUER}/logout` },
+    logout: { page: `${ISSUER}/logout`, frontchannel: true },
+    sessionManagement: true,
     logoutSender: { send: sendLogoutToken },
     trustedClients: [
       ...Object.values(clients).map(trustedClient),
       {
         ...trustedClient(backchannelClient),
         backchannelLogoutUri: `${CLIENT_URL}/backchannel_logout`,
+      },
+      {
+        ...trustedClient(frontchannelClient),
+        frontchannelLogoutUri: `${CLIENT_URL}/frontchannel_logout`,
+        frontchannelLogoutSessionRequired: true,
       },
     ],
   },
@@ -458,6 +470,12 @@ const PLANS: ReadonlyArray<PlanRequest> = [
     variant: STATIC_CLIENT,
     client: backchannelClient,
   },
+  {
+    name: "oidcc-frontchannel-rp-initiated-logout-certification-test-plan",
+    variant: STATIC_CLIENT,
+    client: frontchannelClient,
+  },
+  { name: "oidcc-session-management-certification-test-plan", variant: STATIC_CLIENT },
 ];
 
 const MODULE_TIMEOUT_MS = 4 * 60_000;

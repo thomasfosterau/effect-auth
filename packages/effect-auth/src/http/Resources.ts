@@ -682,6 +682,14 @@ export const OAuthClient = Resource.make("oauth-clients", {
       resource: "optional",
       create: "optional",
     }),
+    frontchannelLogoutUri: Resource.attribute(Schema.NullOr(Schema.String), {
+      resource: "optional",
+      create: "optional",
+    }),
+    frontchannelLogoutSessionRequired: Resource.attribute(Schema.Boolean, {
+      resource: "optional",
+      create: "optional",
+    }),
     grantTypes: Resource.attribute(Schema.Array(Schema.Literals(OIDC_GRANT_TYPES)), {
       resource: "optional",
       create: "optional",

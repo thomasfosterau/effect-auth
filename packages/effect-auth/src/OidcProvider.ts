@@ -72,6 +72,7 @@ import {
   OidcSessionClientStore,
 } from "./OidcLogout.ts";
 import * as LogoutFlow from "./OidcLogoutFlow.ts";
+import * as SessionState from "./OidcSessionState.ts";
 import { buildRedirect } from "./OidcUrls.ts";
 import * as Exchange from "./OidcTokenExchange.ts";
 import type { OidcActClaim, OidcActor, OidcGrantType } from "./OidcTokenExchange.ts";
@@ -214,6 +215,10 @@ export interface OidcClient {
    * there; this only answers the client's registration back to it.
    */
   readonly backchannelLogoutSessionRequired?: boolean;
+  /** What the user's browser loads in an iframe as its session ends (Front-Channel Logout). */
+  readonly frontchannelLogoutUri?: string;
+  /** Whether that request carries `iss` and `sid`. */
+  readonly frontchannelLogoutSessionRequired?: boolean;
   /**
    * RFC 7591 `grant_types` the client registered for. The token endpoint
    * refuses any other grant with `unauthorized_client`; when absent, the client
@@ -490,6 +495,13 @@ export interface RegisterOidcClientInput {
   readonly postLogoutRedirectUris?: readonly string[];
   /** An https URL told when a session ends (Back-Channel Logout). */
   readonly backchannelLogoutUri?: string;
+  /**
+   * What the user's browser loads in an iframe as its session ends
+   * (Front-Channel Logout), on the origin of one of the redirect URIs.
+   */
+  readonly frontchannelLogoutUri?: string;
+  /** Have that request carry `iss` and `sid`. Default `false`. */
+  readonly frontchannelLogoutSessionRequired?: boolean;
   /** Default `"web"` (confidential — a secret is generated). */
   readonly type?: "web" | "native";
   /** Default `false`. */
@@ -524,6 +536,9 @@ export interface UpdateOidcClientInput {
   readonly postLogoutRedirectUris?: readonly string[];
   /** `None` removes it. */
   readonly backchannelLogoutUri?: Option.Option<string>;
+  /** `None` removes it. */
+  readonly frontchannelLogoutUri?: Option.Option<string>;
+  readonly frontchannelLogoutSessionRequired?: boolean;
   readonly skipConsent?: boolean;
   readonly disabled?: boolean;
   readonly metadata?: Types.JsonObject;
@@ -622,6 +637,10 @@ export interface OidcClientMetadata {
   readonly backchannelLogoutUri?: string;
   /** `backchannel_logout_session_required`. Every Logout Token carries `sid`. */
   readonly backchannelLogoutSessionRequired?: boolean;
+  /** `frontchannel_logout_uri`, on a redirect URI's origin. Ignored where Front-Channel Logout is off. */
+  readonly frontchannelLogoutUri?: string;
+  /** `frontchannel_logout_session_required`. */
+  readonly frontchannelLogoutSessionRequired?: boolean;
 }
 
 /** {@link OidcClientMetadata} after validation, with every RFC default applied. */
@@ -648,6 +667,10 @@ export interface NormalizedOidcClientMetadata {
   readonly backchannelLogoutUri?: string;
   /** Set only when the client asked for it, beside a `backchannelLogoutUri`. */
   readonly backchannelLogoutSessionRequired?: true;
+  /** Kept only where Front-Channel Logout is on. */
+  readonly frontchannelLogoutUri?: string;
+  /** Set only when the client asked for it, beside a `frontchannelLogoutUri`. */
+  readonly frontchannelLogoutSessionRequired?: true;
 }
 
 /**
@@ -786,6 +809,11 @@ interface AuthorizeRequestContext {
    * tied to it: its ID tokens carry a `sid`, and the client is told when it ends.
    */
   readonly sessionId?: string;
+  /**
+   * Under `config.sessionManagement`, the value of the browser's state cookie,
+   * which the response's `session_state` binds. Without it there is none.
+   */
+  readonly browserState?: string;
 }
 
 /** A parsed `/oauth2/authorize` request (snake_case per RFC 6749). */
@@ -979,6 +1007,10 @@ export interface TrustedOidcClient {
   readonly postLogoutRedirectUris?: readonly string[];
   /** An https URL told when a session ends; trusted, but posted to under the sender's policy. */
   readonly backchannelLogoutUri?: string;
+  /** What the user's browser loads in an iframe as its session ends (Front-Channel Logout). */
+  readonly frontchannelLogoutUri?: string;
+  /** Have that request carry `iss` and `sid`. */
+  readonly frontchannelLogoutSessionRequired?: boolean;
   /**
    * Require a DPoP proof on this client's token requests (RFC 9449 §5.2).
    * Needs an {@link OidcJwtReplayStore}.
@@ -1217,6 +1249,15 @@ export interface OidcProviderConfig {
    */
   readonly logout?: OidcLogoutConfig;
   /**
+   * Turn on OpenID Connect Session Management: authorization responses carry
+   * a `session_state`, and a client polls `/oauth2/check-session` in a hidden
+   * iframe to hear that the user signed out or changed. Off by default, and
+   * unreliable: the iframe reads the provider's cookie as a third party, which
+   * Safari and Firefox block and Chrome may. Prefer Back-Channel Logout.
+   * Needs an `https` issuer, since browsers send such a cookie only over TLS.
+   */
+  readonly sessionManagement?: boolean;
+  /**
    * Turn on pushed authorization requests (RFC 9126): a client posts its
    * request to `POST /oauth2/par` and sends the browser with a `request_uri`
    * alone. Needs an `OidcPushedRequestStore`. Omitted, the endpoint is a `404`.
@@ -1416,13 +1457,16 @@ export class OidcProviderService extends Context.Service<
     /**
      * Resolve a pending consent request. Accepting records the consent and
      * issues what the request's response type names; denying answers
-     * `error=access_denied`. A `formPost` is for the consent page to post. The `userId` must match the pending request. An
-     * impersonation session in context is refused, as in {@link authorize}.
+     * `error=access_denied`. A `formPost` is for the consent page to post. The
+     * `userId` must match the pending request. An impersonation session in
+     * context is refused, as in {@link authorize}. `browserState` is as in an
+     * authorization request.
      */
     readonly consent: (
       userId: string,
       consentCode: string,
       accept: boolean,
+      browserState?: string,
     ) => Effect.Effect<
       { readonly redirectTo: string; readonly formPost?: OidcFormPost },
       OidcProviderError | AuthError | ImpersonationForbiddenError
@@ -1495,6 +1539,9 @@ export class OidcProviderService extends Context.Service<
     /** Whether `config.logout` turned the end-session endpoint on. */
     readonly logoutEnabled: boolean;
 
+    /** Whether `config.sessionManagement` turned session management on. */
+    readonly sessionManagementEnabled: boolean;
+
     /**
      * Judge a request to the end-session endpoint (RP-Initiated Logout §2) by
      * the browser's current session. Only an ID token issued for that very
@@ -1507,6 +1554,16 @@ export class OidcProviderService extends Context.Service<
       request: OidcEndSessionRequest,
       current: Option.Option<OidcCurrentSession>,
     ) => Effect.Effect<OidcEndSessionResult, AuthError>;
+
+    /**
+     * The `frontchannel_logout_uri` of each client holding a grant from the
+     * session, for the browser to load as it ends (Front-Channel Logout §3):
+     * empty unless `config.logout.frontchannel`. Read it before ending the
+     * session. A failure is logged and answers none.
+     */
+    readonly frontchannelLogouts: (
+      current: OidcCurrentSession,
+    ) => Effect.Effect<ReadonlyArray<string>>;
 
     /**
      * Tell the clients holding a grant from the ended sessions (Back-Channel
@@ -1893,6 +1950,8 @@ const metadataDocumentRecord = (
     applicationType: normalized.applicationType,
     postLogoutRedirectUris: normalized.postLogoutRedirectUris,
     backchannelLogoutUri: normalized.backchannelLogoutUri,
+    frontchannelLogoutUri: normalized.frontchannelLogoutUri,
+    frontchannelLogoutSessionRequired: normalized.frontchannelLogoutSessionRequired,
   }),
   metadataDocument: true,
 });
@@ -2150,7 +2209,11 @@ export const mcpProviderPreset = (config: OidcProviderConfig): OidcProviderConfi
 /** The logout members of a client's registration. */
 type LogoutMembers = Pick<
   NormalizedOidcClientMetadata,
-  "postLogoutRedirectUris" | "backchannelLogoutUri" | "backchannelLogoutSessionRequired"
+  | "postLogoutRedirectUris"
+  | "backchannelLogoutUri"
+  | "backchannelLogoutSessionRequired"
+  | "frontchannelLogoutUri"
+  | "frontchannelLogoutSessionRequired"
 >;
 
 /** The logout members among `from`'s. */
@@ -2159,7 +2222,33 @@ const logoutMembers = (from: LogoutMembers): LogoutMembers =>
     postLogoutRedirectUris: from.postLogoutRedirectUris,
     backchannelLogoutUri: from.backchannelLogoutUri,
     backchannelLogoutSessionRequired: from.backchannelLogoutSessionRequired,
+    frontchannelLogoutUri: from.frontchannelLogoutUri,
+    frontchannelLogoutSessionRequired: from.frontchannelLogoutSessionRequired,
   });
+
+/** Browsers send the state cookie to a client's iframe only over TLS. */
+const checkSessionManagement = ({ issuer, sessionManagement }: OidcProviderConfig) =>
+  sessionManagement === true && !issuer.startsWith("https://")
+    ? Effect.die(
+        new OidcProviderConfigError({
+          message: "OidcProviderConfig.sessionManagement needs an https issuer",
+        }),
+      )
+    : Effect.void;
+
+/** The clients' records, without which Front-Channel Logout has nobody to tell. */
+const logoutStore = (config: OidcLogoutConfig) =>
+  Effect.serviceOption(OidcSessionClientStore).pipe(
+    Effect.tap((store) =>
+      config.frontchannel === true && Option.isNone(store)
+        ? Effect.die(
+            new OidcProviderConfigError({
+              message: "OidcProviderConfig.logout.frontchannel needs an OidcSessionClientStore",
+            }),
+          )
+        : Effect.void,
+    ),
+  );
 
 const invalidMetadata = (description: string) =>
   new OidcRegistrationError({ error: "invalid_client_metadata", description });
@@ -2306,6 +2395,8 @@ export const make = (
                 ...definedKeys({
                   postLogoutRedirectUris: c.postLogoutRedirectUris,
                   backchannelLogoutUri: c.backchannelLogoutUri,
+                  frontchannelLogoutUri: c.frontchannelLogoutUri,
+                  frontchannelLogoutSessionRequired: c.frontchannelLogoutSessionRequired,
                   grantTypes: c.grantTypes,
                   scope: c.scope,
                   responseTypes: c.responseTypes,
@@ -2534,6 +2625,7 @@ export const make = (
           ),
       });
 
+    yield* checkSessionManagement(config);
     const logout = yield* Option.match(Option.fromUndefinedOr(config.logout), {
       onNone: () => Effect.succeedNone,
       onSome: (logoutConfig) =>
@@ -2547,7 +2639,7 @@ export const make = (
             ),
             issuer: config.issuer,
             jwt,
-            store: yield* Effect.serviceOption(OidcSessionClientStore),
+            store: yield* logoutStore(logoutConfig),
             outbound,
             customSender: yield* Effect.serviceOption(OidcLogoutSender),
             getClient,
@@ -2567,6 +2659,44 @@ export const make = (
         onSome: ({ id, logout: flow }) =>
           Effect.asSome(Effect.map(flow.sidFor(client.clientId, id), (sid) => ({ id, sid }))),
       });
+
+    /**
+     * `answer`, an authorization response to the client, with the
+     * `session_state` of the browser it goes through (Session Management §2).
+     */
+    const withSessionState = <A extends Responses.Delivery>(
+      answer: A,
+      clientId: string,
+      browserState: Option.Option<string>,
+    ) =>
+      Option.match(
+        Option.all({
+          state: Option.filter(browserState, () => config.sessionManagement === true),
+          origin: SessionState.originOf(answer.redirectTo),
+        }),
+        {
+          onNone: () => Effect.succeed(answer),
+          onSome: ({ origin, state }) =>
+            Effect.gen(function* () {
+              const value = yield* SessionState.sessionState(digest, {
+                clientId,
+                origin,
+                browserState: state,
+                salt: yield* randomToken(),
+              });
+              return { ...answer, ...Responses.withParameter(answer, "session_state", value) };
+            }),
+        },
+      );
+
+    /** As {@link withSessionState}, for a result that may instead be a page of the app's. */
+    const answerWithSessionState = (
+      sent: OidcAuthorizeRequest | OidcPushedAuthorizeRequest,
+      result: OidcAuthorizeResult,
+    ): Effect.Effect<OidcAuthorizeResult> =>
+      result.type === "code" || result.type === "error"
+        ? withSessionState(result, sent.clientId, Option.fromUndefinedOr(sent.browserState))
+        : Effect.succeed(result);
 
     /** How the answer to `request` reaches its client. */
     const targetOf = (request: OidcAuthorizeRequest): ResponseTarget => ({
@@ -3851,20 +3981,17 @@ export const make = (
     const refusedLogoutUri = (uri: string) =>
       Option.flatMap(logout, (flow) => flow.refusedLogoutUri(uri));
 
-    /** The logout members a client registers; those the provider has turned off are ignored. */
-    const checkedLogout = (
+    /** The `backchannel_` members a client registers, unless they are off here. */
+    const checkedBackchannel = (
       metadata: OidcClientMetadata,
     ): Effect.Effect<LogoutMembers, OidcRegistrationError> => {
-      if (Option.isNone(logout)) return Effect.succeed({});
-      const { backchannelLogoutUri, postLogoutRedirectUris } = metadata;
-      const redirects = definedKeys({ postLogoutRedirectUris });
-      if (backchannelLogoutUri === undefined || !logout.value.backchannel) {
-        return Effect.succeed(redirects);
+      const { backchannelLogoutUri } = metadata;
+      if (backchannelLogoutUri === undefined || !Option.exists(logout, (l) => l.backchannel)) {
+        return Effect.succeed({});
       }
       return Option.match(refusedLogoutUri(backchannelLogoutUri), {
         onNone: () =>
           Effect.succeed({
-            ...redirects,
             backchannelLogoutUri,
             ...(metadata.backchannelLogoutSessionRequired === true && {
               backchannelLogoutSessionRequired: true,
@@ -3875,20 +4002,74 @@ export const make = (
       });
     };
 
+    /** The `frontchannel_` members a client registers, unless they are off here. */
+    const checkedFrontchannel = (
+      metadata: OidcClientMetadata,
+    ): Effect.Effect<LogoutMembers, OidcRegistrationError> => {
+      const { frontchannelLogoutUri } = metadata;
+      if (frontchannelLogoutUri === undefined || !Option.exists(logout, (l) => l.frontchannel)) {
+        return Effect.succeed({});
+      }
+      return Option.match(
+        LogoutFlow.refusedFrontchannelUri(frontchannelLogoutUri, metadata.redirectUris),
+        {
+          onNone: () =>
+            Effect.succeed({
+              frontchannelLogoutUri,
+              ...(metadata.frontchannelLogoutSessionRequired === true && {
+                frontchannelLogoutSessionRequired: true,
+              }),
+            }),
+          onSome: (reason) =>
+            Effect.fail(invalidMetadata(`Unacceptable frontchannel_logout_uri: ${reason}`)),
+        },
+      );
+    };
+
+    /** The logout members a client registers; those the provider has turned off are ignored. */
+    const checkedLogout = (metadata: OidcClientMetadata) =>
+      Option.isNone(logout)
+        ? Effect.succeed({})
+        : Effect.zipWith(
+            checkedBackchannel(metadata),
+            checkedFrontchannel(metadata),
+            (backchannel, frontchannel) => ({
+              ...definedKeys({ postLogoutRedirectUris: metadata.postLogoutRedirectUris }),
+              ...backchannel,
+              ...frontchannel,
+            }),
+          );
+
     /** {@link checkedLogout} for an administrator's input. */
     const checkLogoutInput = (
       postLogoutRedirectUris: ReadonlyArray<string>,
       backchannelLogoutUri: Option.Option<string>,
+      frontchannel: {
+        readonly uri: Option.Option<string>;
+        readonly redirectUris: ReadonlyArray<string>;
+      },
     ) =>
       Effect.gen(function* () {
         if (!Arr.isReadonlyArrayEmpty(postLogoutRedirectUris)) {
           yield* checkRedirectUris(postLogoutRedirectUris);
         }
-        const refusal = Option.flatMap(backchannelLogoutUri, refusedLogoutUri);
+        const refusal = Option.orElse(
+          Option.map(
+            Option.flatMap(backchannelLogoutUri, refusedLogoutUri),
+            (reason) => `Unacceptable backchannel logout URI: ${reason}`,
+          ),
+          () =>
+            Option.map(
+              Option.flatMap(frontchannel.uri, (uri) =>
+                LogoutFlow.refusedFrontchannelUri(uri, frontchannel.redirectUris),
+              ),
+              (reason) => `Unacceptable frontchannel logout URI: ${reason}`,
+            ),
+        );
         if (Option.isSome(refusal)) {
           return yield* new OidcProviderError({
             code: ErrorCode.OIDC_REDIRECT_URI_INVALID,
-            message: `Unacceptable backchannel logout URI: ${refusal.value}`,
+            message: refusal.value,
           });
         }
         return yield* Effect.void;
@@ -4034,6 +4215,8 @@ export const make = (
             applicationType: document.applicationType,
             postLogoutRedirectUris: document.postLogoutRedirectUris,
             backchannelLogoutUri: document.backchannelLogoutUri,
+            frontchannelLogoutUri: document.frontchannelLogoutUri,
+            frontchannelLogoutSessionRequired: document.frontchannelLogoutSessionRequired,
           }),
         });
         const client = metadataDocumentRecord(document, normalized, yield* DateTime.now);
@@ -4281,6 +4464,8 @@ export const make = (
           postLogoutRedirectUris: _postLogoutRedirectUris,
           backchannelLogoutUri: _backchannelLogoutUri,
           backchannelLogoutSessionRequired: _backchannelLogoutSessionRequired,
+          frontchannelLogoutUri: _frontchannelLogoutUri,
+          frontchannelLogoutSessionRequired: _frontchannelLogoutSessionRequired,
           ...kept
         } = existing;
         return yield* clientStore.update({
@@ -4328,6 +4513,10 @@ export const make = (
         yield* checkLogoutInput(
           input.postLogoutRedirectUris ?? [],
           Option.fromUndefinedOr(input.backchannelLogoutUri),
+          {
+            uri: Option.fromUndefinedOr(input.frontchannelLogoutUri),
+            redirectUris: input.redirectUris,
+          },
         );
         const type = input.type ?? "web";
         const clientSecret = type === "web" ? yield* randomToken() : undefined;
@@ -4346,6 +4535,8 @@ export const make = (
           ...definedKeys({
             postLogoutRedirectUris: input.postLogoutRedirectUris,
             backchannelLogoutUri: input.backchannelLogoutUri,
+            frontchannelLogoutUri: input.frontchannelLogoutUri,
+            frontchannelLogoutSessionRequired: input.frontchannelLogoutSessionRequired,
             grantTypes: input.grantTypes,
             scope: input.scope,
             responseTypes: input.responseTypes,
@@ -4384,25 +4575,29 @@ export const make = (
         if (input.redirectUris !== undefined) {
           yield* checkRedirectUris(input.redirectUris, input.grantTypes ?? existing.grantTypes);
         }
+        const { backchannelLogoutUri, frontchannelLogoutUri, ...kept } = existing;
+        const logoutUri =
+          input.backchannelLogoutUri ?? Option.fromUndefinedOr(backchannelLogoutUri);
+        const iframeUri =
+          input.frontchannelLogoutUri ?? Option.fromUndefinedOr(frontchannelLogoutUri);
         yield* checkLogoutInput(
           input.postLogoutRedirectUris ?? [],
           input.backchannelLogoutUri ?? Option.none(),
+          // Judged by the redirect URIs it will stand beside, whichever of the two changes.
+          { uri: iframeUri, redirectUris: input.redirectUris ?? existing.redirectUris },
         );
-        const { backchannelLogoutUri, ...kept } = existing;
-        const logoutUri =
-          input.backchannelLogoutUri ?? Option.fromUndefinedOr(backchannelLogoutUri);
         return yield* clientStore.update({
           ...kept,
-          ...(Option.isSome(logoutUri) && { backchannelLogoutUri: logoutUri.value }),
-          ...(input.postLogoutRedirectUris !== undefined && {
-            postLogoutRedirectUris: input.postLogoutRedirectUris,
-          }),
-          ...(input.name !== undefined && { name: input.name }),
-          ...(input.redirectUris !== undefined && { redirectUris: input.redirectUris }),
-          ...(input.skipConsent !== undefined && { skipConsent: input.skipConsent }),
-          ...(input.disabled !== undefined && { disabled: input.disabled }),
-          ...(input.metadata !== undefined && { metadata: input.metadata }),
           ...definedKeys({
+            backchannelLogoutUri: Option.getOrUndefined(logoutUri),
+            frontchannelLogoutUri: Option.getOrUndefined(iframeUri),
+            frontchannelLogoutSessionRequired: input.frontchannelLogoutSessionRequired,
+            postLogoutRedirectUris: input.postLogoutRedirectUris,
+            name: input.name,
+            redirectUris: input.redirectUris,
+            skipConsent: input.skipConsent,
+            disabled: input.disabled,
+            metadata: input.metadata,
             grantTypes: input.grantTypes,
             scope: input.scope,
             responseTypes: input.responseTypes,
@@ -4525,7 +4720,10 @@ export const make = (
 
             if (!(yield* spendPushed(pushed))) return errorRedirect("invalid_request_uri");
             return yield* answerGrant(client, type, codeFields, target);
-          }).pipe(Effect.withSpan(Obs.spanNames.oidcAuthorize)),
+          }).pipe(
+            Effect.flatMap((result) => answerWithSessionState(sent, result)),
+            Effect.withSpan(Obs.spanNames.oidcAuthorize),
+          ),
       ),
 
       authorizeAnonymous: Effect.fn("OidcProviderService.authorizeAnonymous")(function* (
@@ -4542,7 +4740,7 @@ export const make = (
             Effect.catchTag("AuthError", () => Effect.succeedNone),
           );
           if (Option.exists(client, (c) => c.redirectUris.includes(request.redirectUri))) {
-            return refuseTo(targetOf(request), refusal.value);
+            return yield* answerWithSessionState(sent, refuseTo(targetOf(request), refusal.value));
           }
         }
         const page = SignIn.requiredSignIn({
@@ -4565,7 +4763,7 @@ export const make = (
       }),
 
       consent: Effect.fn("OidcProviderService.consent")(
-        (userId: string, consentCode: string, accept: boolean) =>
+        (userId: string, consentCode: string, accept: boolean, browserState?: string) =>
           Effect.gen(function* () {
             yield* guardCurrentSession;
             const foundPending = yield* lookupByToken(secretDigests, codeStore.get)(consentCode);
@@ -4602,7 +4800,9 @@ export const make = (
               redirectUri: pending.redirectUri,
               ...definedKeys({ state: pending.state }),
             };
-            if (!accept) return refuseTo(target, "access_denied");
+            const answer = <A extends Responses.Delivery>(response: A) =>
+              withSessionState(response, pending.clientId, Option.fromUndefinedOr(browserState));
+            if (!accept) return yield* answer(refuseTo(target, "access_denied"));
 
             const now = yield* DateTime.now;
             const existing = yield* consentStore.get(userId, pending.clientId);
@@ -4632,10 +4832,11 @@ export const make = (
               yield* getClient(pending.clientId),
               ({ disabled }) => !disabled,
             );
-            return yield* Option.match(client, {
+            const response = yield* Option.match(client, {
               onNone: () => Effect.succeed(refuseTo(target, "unauthorized_client")),
               onSome: (found) => answerGrant(found, responseType, fields, target),
             });
+            return yield* answer(response);
           }).pipe(Effect.withSpan(Obs.spanNames.oidcConsent)),
       ),
 
@@ -5011,6 +5212,16 @@ export const make = (
           }),
       ),
 
+      sessionManagementEnabled: config.sessionManagement === true,
+
+      frontchannelLogouts: Effect.fn("OidcProviderService.frontchannelLogouts")(
+        ({ sessionId }: OidcCurrentSession) =>
+          Option.match(logout, {
+            onNone: () => Effect.succeed([]),
+            onSome: (flow) => flow.frontchannelLogouts(sessionId),
+          }),
+      ),
+
       sessionsEnded: Effect.fn("OidcProviderService.sessionsEnded")((event: SessionsEndedEvent) =>
         Option.match(logout, {
           onNone: () => Effect.void,
@@ -5026,6 +5237,13 @@ export const make = (
             backchannel_logout_supported: true,
             backchannel_logout_session_supported: true,
           }),
+          ...(logout.value.frontchannel && {
+            frontchannel_logout_supported: true,
+            frontchannel_logout_session_supported: true,
+          }),
+        }),
+        ...(config.sessionManagement === true && {
+          check_session_iframe: `${config.issuer}/oauth2/check-session`,
         }),
         userinfo_endpoint: userinfoEndpoint,
         subject_types_supported: [Option.isSome(pairwiseKey) ? "pairwise" : "public"],
