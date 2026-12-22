@@ -1,4 +1,4 @@
-import { assert, describe, it, expect } from "vite-plus/test";
+import { afterEach, assert, describe, it, expect, vi } from "vite-plus/test";
 import * as Option from "effect/Option";
 import { fireEvent, render, screen, waitFor } from "@testing-library/svelte";
 import {
@@ -11,6 +11,7 @@ import EmailOtpForm from "./EmailOtpForm.svelte";
 import MagicLinkForm from "./MagicLinkForm.svelte";
 import PasskeyRegistrationForm from "./PasskeyRegistrationForm.svelte";
 import PasskeySignInForm from "./PasskeySignInForm.svelte";
+import PasskeyUpgrade from "./PasskeyUpgrade.svelte";
 import PasswordResetConfirmForm from "./PasswordResetConfirmForm.svelte";
 import PasswordResetRequestForm from "./PasswordResetRequestForm.svelte";
 import ReauthenticateForm from "./ReauthenticateForm.svelte";
@@ -808,5 +809,128 @@ describe("PasskeyRegistrationForm", () => {
     expect(screen.queryByRole("textbox")).toBeNull();
     await fireEvent.submit(formOf(container));
     expect((await screen.findByRole("alert")).textContent).toBe("Confirm it's you");
+  });
+});
+
+const renderUpgrade = (passkeys: ClientStub["passkeys"]) => {
+  const seen: PasskeyView[] = [];
+  const errors: Error[] = [];
+  const dismissals: true[] = [];
+  const view = render(PasskeyUpgrade, {
+    props: {
+      onSuccess: (added: PasskeyView) => seen.push(added),
+      onDismiss: () => dismissals.push(true),
+      onError: (error: Error) => errors.push(error),
+    },
+    context: withClient(stub({ passkeys: passkeys ?? {} })),
+  });
+  return { ...view, seen, errors, dismissals };
+};
+
+describe("PasskeyUpgrade", () => {
+  const passkey: PasskeyView = { id: "pk-1", userId: "user-1", createdAt: now };
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("reports a passkey added without a prompt, and shows nothing", async () => {
+    vi.stubGlobal("PublicKeyCredential", () => {});
+    const { container, seen } = renderUpgrade({
+      upgrade: () => Promise.resolve(Option.some(passkey)),
+    });
+    await waitFor(() => expect(seen).toEqual([passkey]));
+    expect(container.querySelector("form")).toBeNull();
+  });
+
+  it("offers a button when the browser added none, and registers on it", async () => {
+    vi.stubGlobal("PublicKeyCredential", () => {});
+    const { container, seen, dismissals } = renderUpgrade({
+      upgrade: () => Promise.resolve(Option.none()),
+      list: () => Promise.resolve([]),
+      register: () => Promise.resolve(passkey),
+    });
+    await screen.findByRole("button", { name: "Add a passkey" });
+    await fireEvent.submit(formOf(container));
+    await waitFor(() => expect(seen).toEqual([passkey]));
+    expect(container.querySelector("form")).toBeNull();
+    expect(dismissals).toEqual([]);
+  });
+
+  it("goes away when the user declines", async () => {
+    vi.stubGlobal("PublicKeyCredential", () => {});
+    const { container, dismissals } = renderUpgrade({
+      upgrade: () => Promise.resolve(Option.none()),
+      list: () => Promise.resolve([]),
+    });
+    await fireEvent.click(await screen.findByRole("button", { name: "Not now" }));
+    expect(container.querySelector("form")).toBeNull();
+    expect(dismissals).toEqual([true]);
+  });
+
+  it("offers nothing to someone who already holds a passkey", async () => {
+    vi.stubGlobal("PublicKeyCredential", () => {});
+    const { container, dismissals } = renderUpgrade({
+      upgrade: () => Promise.resolve(Option.none()),
+      list: () => Promise.resolve([passkey]),
+    });
+    await waitFor(() => expect(dismissals).toEqual([true]));
+    expect(container.querySelector("form")).toBeNull();
+  });
+
+  it("offers nothing in a browser without WebAuthn", async () => {
+    vi.stubGlobal("PublicKeyCredential", undefined);
+    const { container, dismissals } = renderUpgrade({
+      upgrade: () => Promise.resolve(Option.none()),
+    });
+    await waitFor(() => expect(dismissals).toEqual([true]));
+    expect(container.querySelector("form")).toBeNull();
+  });
+
+  it("reports a refusal, and abandons the request on unmount", async () => {
+    const refusal = new Error("Confirm it's you");
+    const refused = renderUpgrade({ upgrade: () => Promise.reject(refusal) });
+    await waitFor(() => expect(refused.errors).toEqual([refusal]));
+
+    const signals: AbortSignal[] = [];
+    const abandoned = renderUpgrade({
+      upgrade: (options) => {
+        if (options?.signal !== undefined) signals.push(options.signal);
+        return new Promise(() => {});
+      },
+    });
+    abandoned.unmount();
+    expect(signals.map((signal) => signal.aborted)).toEqual([true]);
+  });
+
+  it("reports nothing that arrives after it is unmounted", async () => {
+    vi.stubGlobal("PublicKeyCredential", () => {});
+    const upgraded = deferred<Option.Option<PasskeyView>>();
+    const listed = deferred<ReadonlyArray<PasskeyView>>();
+    const listing: true[] = [];
+    const views = [
+      renderUpgrade({ upgrade: () => upgraded.promise }),
+      renderUpgrade({
+        upgrade: () => Promise.resolve(Option.none()),
+        list: () => {
+          listing.push(true);
+          return listed.promise;
+        },
+      }),
+      renderUpgrade({
+        upgrade: async () => {
+          await upgraded.promise;
+          throw new DOMException("aborted", "AbortError");
+        },
+      }),
+    ];
+    await waitFor(() => expect(listing).toEqual([true]));
+    views.forEach((view) => view.unmount());
+    upgraded.resolve(Option.some(passkey));
+    listed.resolve([]);
+    await new Promise((resolve) => {
+      setTimeout(resolve, 0);
+    });
+    expect(views.flatMap((view) => [view.seen, view.errors, view.dismissals].flat())).toEqual([]);
   });
 });

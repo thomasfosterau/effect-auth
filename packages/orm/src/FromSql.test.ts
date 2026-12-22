@@ -82,6 +82,7 @@ const seed = Effect.gen(function* () {
     backupState: false,
     aaguid: "00000000-0000-0000-0000-000000000000",
     attestation: { format: "none", trust: "none" },
+    prfEnabled: true,
   });
   yield* (yield* Auth.OAuth.OAuthStateStore).create({
     state: "state",
@@ -131,6 +132,7 @@ const moveAndRead = Effect.fn("moveAndRead")(function* () {
       c.backupEligible,
       c.backupState,
       c.attestation,
+      c.prfEnabled,
     ]),
     linkUserId: Option.map(read.state, (s) => s.linkUserId),
     attempts: read.attempts,
@@ -142,7 +144,7 @@ const moved = {
   verification: Option.some("a@example.com"),
   reset: Option.some("u1"),
   challenge: Option.some(["registration", challenge]),
-  credential: Option.some([publicKey, 7, true, false, { format: "none", trust: "none" }]),
+  credential: Option.some([publicKey, 7, true, false, { format: "none", trust: "none" }, true]),
   linkUserId: Option.some("u1"),
   attempts: 3,
   lockoutFailures: Option.some(1),

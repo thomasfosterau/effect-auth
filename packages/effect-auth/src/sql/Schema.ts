@@ -225,6 +225,12 @@ export const schemaStatements: readonly string[] = [
     format TEXT NOT NULL,
     trust TEXT NOT NULL
   )`,
+  // Whether each passkey supports PRF, for the ones registered under
+  // `WebAuthnConfig.prf`; a credential with no row here reads without it.
+  `CREATE TABLE IF NOT EXISTS auth_webauthn_credential_prf (
+    credential_id TEXT PRIMARY KEY,
+    prf_enabled INTEGER NOT NULL
+  )`,
   // The latest attempt per lockout key, so `purgeExpired` can drop a failure
   // counter nobody has touched for a while; a table of its own because the DDL
   // is append-only.

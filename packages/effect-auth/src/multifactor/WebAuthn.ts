@@ -134,6 +134,14 @@ export interface WebAuthnCredential {
    * it was recorded.
    */
   readonly attestation?: CredentialAttestation;
+  /**
+   * Whether the credential can evaluate the PRF extension, as its registration
+   * reported under {@link WebAuthnConfig.prf}. The client's claim, not a
+   * verified fact. Absent on a credential registered without `prf`.
+   *
+   * @since 0.20.0
+   */
+  readonly prfEnabled?: boolean;
 }
 
 /**
@@ -169,6 +177,14 @@ export interface CredentialAttestation {
 export type AttestationConveyancePreference = "none" | "indirect" | "direct" | "enterprise";
 
 /**
+ * The kind of authenticator a browser should put first in its prompt
+ * (WebAuthn Level 3 §5.8.7): see {@link WebAuthnConfig.hints}.
+ *
+ * @since 0.20.0
+ */
+export type PublicKeyCredentialHint = "security-key" | "client-device" | "hybrid";
+
+/**
  * `WebAuthnService.layer` (or `make`) was configured with settings it cannot
  * honour, such as an attestation conveyance other than `"none"` without
  * {@link WebAuthnConfig.attestationTrust}; the layer build dies with this
@@ -191,6 +207,39 @@ export interface WebAuthnConfig {
   relyingPartyName: string;
   /** Expected origin(s) for WebAuthn requests */
   expectedOrigin: string | readonly string[];
+  /**
+   * Other sites' origins that may use this relying party's passkeys, such as
+   * `["https://example.com.au"]` for the RP ID `example.com` (WebAuthn Level 3
+   * §5.11). A ceremony run on one verifies as on `expectedOrigin`, and
+   * `Http.make` lists them at `/.well-known/webauthn`, which browsers read
+   * from `https://<relyingPartyId>/.well-known/webauthn`: serve it there when
+   * the handler is mounted under a prefix or on another host. Each must be an
+   * `https` origin with no path (`http` only for `localhost`), else the layer
+   * build dies with {@link WebAuthnConfigError}. Browsers may read only the
+   * first five distinct registrable names.
+   *
+   * @since 0.20.0
+   */
+  readonly relatedOrigins?: ReadonlyArray<string>;
+  /**
+   * The kinds of authenticator the browser should offer first, most preferred
+   * first, in both ceremonies: `["security-key"]` for a workforce issued with
+   * them. Advice to the browser, never enforced; `authenticatorPolicy`
+   * restricts which authenticators are accepted.
+   *
+   * @since 0.20.0
+   */
+  readonly hints?: ReadonlyArray<PublicKeyCredentialHint>;
+  /**
+   * Ask for the PRF extension at registration (default `false`), so an
+   * application can derive client-side keys from a passkey, and accept its
+   * `hmac-secret` outputs in both ceremonies. Only whether the passkey
+   * supports it is recorded ({@link WebAuthnCredential.prfEnabled}); its
+   * secrets stay in the browser.
+   *
+   * @since 0.20.0
+   */
+  readonly prf?: boolean;
   /** Challenge lifetime (a number is milliseconds; default `"5 minutes"`) */
   challengeExpiresIn?: Duration.Input;
   /**
@@ -349,11 +398,16 @@ export interface AttestationTrust {
 }
 
 /**
- * The extension outputs a registration may carry: `credProtect`, which the
- * service asks for. Every other output, and any output on an assertion (the
- * service asks for none), is refused.
+ * The authenticator extension outputs each ceremony may carry: `credProtect`
+ * at registration, and under `prf` the CTAP extensions that back it. Every
+ * other output is refused.
  */
-const REGISTRATION_EXTENSIONS: ReadonlyArray<string> = ["credProtect"];
+const allowedExtensionOutputs = (
+  prf: boolean,
+): Record<WebAuthnCeremony, ReadonlyArray<string>> => ({
+  registration: ["credProtect", ...(prf ? ["hmac-secret", "hmac-secret-mc"] : [])],
+  authentication: prf ? ["hmac-secret"] : [],
+});
 
 const AAGUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -396,6 +450,17 @@ export const WEBAUTHN_DEFAULTS = {
 export interface CredentialProtectionExtension {
   readonly credentialProtectionPolicy: "userVerificationRequired";
   readonly enforceCredentialProtectionPolicy: false;
+}
+
+/**
+ * The registration extension inputs, as `navigator.credentials.create()` takes
+ * them: `credProtect` under `userVerification: "required"`, and `prf` (with
+ * nothing to evaluate) under {@link WebAuthnConfig.prf}.
+ *
+ * @since 0.20.0
+ */
+export interface RegistrationExtensions extends Partial<CredentialProtectionExtension> {
+  readonly prf?: Readonly<Record<string, never>>;
 }
 
 /** A `PublicKeyCredentialParameters` entry advertised to the authenticator. */
@@ -442,11 +507,10 @@ export interface RegistrationChallenge {
   readonly user: { readonly id: string; readonly name: string; readonly displayName: string };
   /** How long the ceremony may take, in milliseconds: until the challenge expires. */
   readonly timeout: number;
-  /**
-   * Registration extensions: `credProtect` when `userVerification` is
-   * `"required"`, else absent.
-   */
-  readonly extensions?: CredentialProtectionExtension;
+  /** The extensions to ask for, else absent: see {@link RegistrationExtensions}. */
+  readonly extensions?: RegistrationExtensions;
+  /** {@link WebAuthnConfig.hints}, when configured. */
+  readonly hints?: ReadonlyArray<PublicKeyCredentialHint>;
 }
 
 /**
@@ -467,6 +531,8 @@ export interface AuthenticationChallenge {
    * usernameless one, which any discoverable credential may answer.
    */
   readonly allowCredentials: readonly PublicKeyCredentialDescriptor[];
+  /** {@link WebAuthnConfig.hints}, when configured. */
+  readonly hints?: ReadonlyArray<PublicKeyCredentialHint>;
 }
 
 /**
@@ -491,6 +557,25 @@ export interface RegistrationResponse {
   attestationObject: Uint8Array;
   /** Client data JSON from client */
   clientDataJSON: Uint8Array;
+  /**
+   * `"conditional"` when the browser created the passkey without a prompt
+   * (`mediation: "conditional"` on `create`). Such a registration reports
+   * neither user presence nor user verification, so neither is required
+   * (WebAuthn Level 3 §7.1); every sign-in with the passkey still requires
+   * them. The caller passes `userVerification: "preferred"` to such a
+   * `create`, which otherwise may fail with a `ConstraintError`.
+   *
+   * @since 0.20.0
+   */
+  readonly mediation?: "conditional";
+  /**
+   * `prf.enabled` from the client's extension results: whether the passkey
+   * supports PRF. `true` without {@link WebAuthnConfig.prf} is refused as an
+   * unrequested output.
+   *
+   * @since 0.20.0
+   */
+  readonly prfEnabled?: boolean;
 }
 
 /**
@@ -778,6 +863,44 @@ const CREDENTIAL_PROTECTION: CredentialProtectionExtension = {
   enforceCredentialProtectionPolicy: false,
 };
 
+/** Whether `origin` is one a browser accepts as a related origin: `https`, or `localhost`. */
+const isRelatedOrigin = (origin: string): boolean =>
+  Result.match(
+    Result.try(() => new URL(origin)),
+    {
+      onFailure: () => false,
+      onSuccess: (url) =>
+        url.origin === origin && (url.protocol === "https:" || url.hostname === "localhost"),
+    },
+  );
+
+/** The configured related origins, dying with {@link WebAuthnConfigError} on a malformed one. */
+const checkedRelatedOrigins = (config: WebAuthnConfig): Effect.Effect<ReadonlyArray<string>> => {
+  const origins = config.relatedOrigins ?? [];
+  const malformed = Arr.filter(origins, (origin) => !isRelatedOrigin(origin));
+  return Arr.isReadonlyArrayNonEmpty(malformed)
+    ? Effect.die(
+        new WebAuthnConfigError({
+          message: `WebAuthn relatedOrigins must be https origins without a path: ${malformed.join(", ")}`,
+        }),
+      )
+    : Effect.succeed(origins);
+};
+
+/** The extension inputs a registration asks for, absent when there are none. */
+const registrationExtensions = (
+  userVerification: "required" | "preferred" | "discouraged",
+  prf: boolean,
+): { readonly extensions?: RegistrationExtensions } =>
+  userVerification === "required" || prf
+    ? {
+        extensions: {
+          ...(userVerification === "required" && CREDENTIAL_PROTECTION),
+          ...(prf && { prf: {} }),
+        },
+      }
+    : {};
+
 const passkeyLimit = (limit: number) =>
   new Errors.PasskeyLimitError({
     message: `You can hold at most ${limit} passkeys; remove one to add another`,
@@ -972,6 +1095,9 @@ export const make = (
         }),
       );
     }
+    const relatedOrigins = yield* checkedRelatedOrigins(config);
+    const prf = config.prf ?? false;
+    const extensionOutputs = allowedExtensionOutputs(prf);
     const challengeStore = yield* ChallengeStore;
     const credentialStore = yield* CredentialStore;
     const requireVerifiedAccount = yield* verifiedAccountGate;
@@ -1052,7 +1178,7 @@ export const make = (
             Effect.andThen(Obs.recordWebAuthnCounterRegression),
           );
 
-    const origins: readonly string[] = Arr.ensure(config.expectedOrigin);
+    const origins = Arr.appendAll(Arr.ensure(config.expectedOrigin), relatedOrigins);
 
     /**
      * The stored challenge, once it is known to be live and issued for
@@ -1180,7 +1306,7 @@ export const make = (
       if (!compareUint8Arrays(clientData.challenge, challenge)) {
         return yield* verificationError("Challenge mismatch");
       }
-      if (!origins.includes(clientData.origin)) {
+      if (!Arr.contains(origins, clientData.origin)) {
         return yield* verificationError(`Invalid origin: ${clientData.origin}`);
       }
       // A ceremony run inside a cross-origin iframe is never expected here.
@@ -1231,14 +1357,52 @@ export const make = (
       return undefined;
     });
 
+    /**
+     * The UP and UV checks. A conditional registration shows no prompt, so its
+     * authenticator reports neither.
+     */
+    const verifyUserFlags = (
+      authenticatorData: AuthenticatorData,
+      conditional: boolean,
+    ): Effect.Effect<void, Errors.WebAuthnVerificationError> => {
+      if (conditional) return Effect.void;
+      if (!authenticatorData.userPresent) {
+        return Effect.fail(verificationError("User not present"));
+      }
+      return userVerification === "required" && !authenticatorData.userVerified
+        ? Effect.fail(verificationError("User verification is required"))
+        : Effect.void;
+    };
+
+    /**
+     * Whether a new credential supports PRF, when the service asks for it: as
+     * the client reported, or as the authenticator did (`hmac-secret`).
+     */
+    const registeredPrf = (
+      authenticatorData: AuthenticatorData,
+      reported: boolean,
+    ): Effect.Effect<{ readonly prfEnabled?: boolean }, Errors.WebAuthnVerificationError> => {
+      if (prf) {
+        const supported = Option.exists(
+          authenticatorData.extensions,
+          (outputs) => outputs.get("hmac-secret") === true,
+        );
+        return Effect.succeed({ prfEnabled: reported || supported });
+      }
+      return reported
+        ? Effect.fail(verificationError("Unrequested client extension output: prf"))
+        : Effect.succeed({});
+    };
+
     /** RP ID hash and flag checks shared by both ceremonies (§7.1 steps 14-18, §7.2 steps 15-19). */
     const verifyAuthenticatorData = Effect.fnUntraced(function* (
       authenticatorData: AuthenticatorData,
       ceremony: WebAuthnCeremony,
+      conditional = false,
     ) {
       // Only the extension outputs the service asked for (§7.1 step 22,
-      // §7.2 step 18): none on an assertion.
-      const allowedExtensions = ceremony === "registration" ? REGISTRATION_EXTENSIONS : [];
+      // §7.2 step 18).
+      const allowedExtensions = extensionOutputs[ceremony];
       const unrequested = Option.match(authenticatorData.extensions, {
         onNone: () => [],
         onSome: (outputs) =>
@@ -1252,12 +1416,7 @@ export const make = (
       if (!authenticatorData.verifyRelyingPartyIdHash(relyingPartyIdHash)) {
         return yield* verificationError("Invalid relying party ID hash");
       }
-      if (!authenticatorData.userPresent) {
-        return yield* verificationError("User not present");
-      }
-      if (userVerification === "required" && !authenticatorData.userVerified) {
-        return yield* verificationError("User verification is required");
-      }
+      yield* verifyUserFlags(authenticatorData, conditional);
       // A credential that cannot be backed up cannot be backed up now.
       if (!authenticatorData.backupEligible && authenticatorData.backupState) {
         return yield* verificationError(
@@ -1311,7 +1470,15 @@ export const make = (
       };
     });
 
+    const hints = definedKeys({ hints: config.hints });
+
     return {
+      relyingParty: {
+        id: config.relyingPartyId,
+        name: config.relyingPartyName,
+        relatedOrigins,
+      },
+
       generateRegistrationChallenge: Effect.fn("WebAuthnService.generateRegistrationChallenge")(
         function* (user: WebAuthnUser) {
           yield* guardCurrentSession;
@@ -1356,7 +1523,8 @@ export const make = (
               displayName: user.displayName,
             },
             timeout: challengeExpiresIn,
-            ...(userVerification === "required" && { extensions: CREDENTIAL_PROTECTION }),
+            ...registrationExtensions(userVerification, prf),
+            ...hints,
           };
         },
       ),
@@ -1383,7 +1551,12 @@ export const make = (
             ).pipe(Effect.mapError(parseFailure("Failed to parse attestation object")));
             const authenticatorData = attestationObject.authenticatorData;
 
-            const flags = yield* verifyAuthenticatorData(authenticatorData, "registration");
+            const flags = yield* verifyAuthenticatorData(
+              authenticatorData,
+              "registration",
+              response.mediation === "conditional",
+            );
+            const prfRecord = yield* registeredPrf(authenticatorData, response.prfEnabled === true);
             const attested = yield* attestedCredential(authenticatorData, response.credentialId);
             const attestationRecord = yield* attestationJudge.judge(
               attestationObject,
@@ -1414,6 +1587,7 @@ export const make = (
               backupState: flags.backupState,
               aaguid: attested.aaguid,
               attestation: attestationRecord,
+              ...prfRecord,
               ...Option.match(
                 Option.flatMap(Option.fromNullishOr(config.aaguidName), (name) =>
                   name(attested.aaguid),
@@ -1456,6 +1630,7 @@ export const make = (
             userVerification,
             timeout: challengeExpiresIn,
             allowCredentials: userId === undefined ? [] : yield* descriptorsOf(userId),
+            ...hints,
           };
         },
       ),
@@ -1614,6 +1789,18 @@ export const make = (
 export class WebAuthnService extends Context.Service<
   WebAuthnService,
   {
+    /**
+     * The relying party this service verifies for, and the other origins that
+     * may use its passkeys ({@link WebAuthnConfig.relatedOrigins}).
+     *
+     * @since 0.20.0
+     */
+    readonly relyingParty: {
+      readonly id: string;
+      readonly name: string;
+      readonly relatedOrigins: ReadonlyArray<string>;
+    };
+
     /** Generate a challenge for registration */
     generateRegistrationChallenge: (
       user: WebAuthnUser,

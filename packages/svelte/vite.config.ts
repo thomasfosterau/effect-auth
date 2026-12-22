@@ -14,8 +14,8 @@ export default defineConfig({
   // `@testing-library/svelte` calls) is unavailable there.
   resolve: { conditions: ["browser"] },
   test: {
-    // Measured lines / branches / functions / statements: 99.19 / 93 / 97.87 / 98.46.
-    coverage: packageCoverage({ lines: 99, branches: 93, functions: 97, statements: 98 }),
+    // Measured lines / branches / functions / statements: 99.51 / 94.91 / 98.68 / 98.8.
+    coverage: packageCoverage({ lines: 99, branches: 94, functions: 97, statements: 98 }),
     globals: true,
     environment: "jsdom",
     // Scoped to the sources: `svelte-package` copies everything under `src/`

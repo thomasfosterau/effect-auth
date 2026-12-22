@@ -434,6 +434,7 @@ const storeContract = (engine: StoreEngine): void => {
           "auth_webauthn_challenges",
           "auth_webauthn_credential_attestations",
           "auth_webauthn_credential_flags",
+          "auth_webauthn_credential_prf",
           "auth_webauthn_credentials",
         ]);
         expect(schemaStatements.length).toBeGreaterThan(0);

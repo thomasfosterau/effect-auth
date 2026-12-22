@@ -33,6 +33,7 @@ export { default as EmailOtpForm } from "./forms/EmailOtpForm.svelte";
 export { default as ReauthenticateForm } from "./forms/ReauthenticateForm.svelte";
 export { default as PasskeySignInForm } from "./forms/PasskeySignInForm.svelte";
 export { default as PasskeyRegistrationForm } from "./forms/PasskeyRegistrationForm.svelte";
+export { default as PasskeyUpgrade } from "./forms/PasskeyUpgrade.svelte";
 
 export type {
   AuthFormBaseProps,
@@ -53,6 +54,8 @@ export type {
   PasskeyRegistrationLabels,
   PasskeySignInFormProps,
   PasskeySignInLabels,
+  PasskeyUpgradeLabels,
+  PasskeyUpgradeProps,
   PasswordResetConfirmFormProps,
   PasswordResetConfirmLabels,
   PasswordResetRequestFormProps,

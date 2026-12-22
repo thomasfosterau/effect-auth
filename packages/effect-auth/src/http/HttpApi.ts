@@ -1564,6 +1564,16 @@ export const PasskeyCreateDocument = Schema.Struct({
 });
 export type PasskeyCreateDocument = typeof PasskeyCreateDocument.Type;
 
+/**
+ * The `meta` of `GET /passkeys`: what the browser's Signal API needs beside
+ * the passkeys' ids to bring a password manager up to date. `user` is the user
+ * a registration would name, its `id` the base64url user handle.
+ */
+const PasskeysMeta = Schema.Struct({
+  relyingPartyId: Schema.String,
+  user: Schema.Struct({ id: Schema.String, name: Schema.String, displayName: Schema.String }),
+});
+
 /** The errors of the passkey routes. */
 const passkeyErrors = [
   E.BadRequest,
@@ -1597,7 +1607,8 @@ export const passkeyRegistrationsGroup = Group.make(
 /**
  * `passkeys`: the signed-in user's passkeys.
  *
- * - `GET /passkeys`: the list.
+ * - `GET /passkeys`: the list, with the relying party id and the user's
+ *   handle and names in `meta`, as the browser's Signal API takes them.
  * - `POST /passkeys`: completes a registration with the new credential;
  *   `201`. A response that does not verify, or a registration that is
  *   unknown, expired or another user's, `400`; a user at the passkey limit,
@@ -1611,6 +1622,7 @@ export const passkeyRegistrationsGroup = Group.make(
 export const passkeysGroup = Group.make(
   R.Passkey,
   Endpoint.list(R.Passkey, {
+    meta: PasskeysMeta,
     errors: [E.Unauthorized, E.Forbidden, E.NotFound, E.InternalServerError],
   }),
   Endpoint.create(R.Passkey, { payload: PasskeyCreateDocument, errors: passkeyErrors }),
@@ -2058,6 +2070,12 @@ export const authGroup = HttpApiGroup.make("auth").add(
   HttpApiEndpoint.get("oidcJwks", "/.well-known/jwks.json", {
     success: S.JwksView,
     error: [S.NotFoundError, S.InternalError],
+  }),
+  // WebAuthn Level 3 §5.11 related origins, which a browser fetches from the
+  // RP ID's own host; `404` unless `WebAuthnConfig.relatedOrigins` lists any.
+  HttpApiEndpoint.get("webAuthnRelatedOrigins", "/.well-known/webauthn", {
+    success: S.RelatedOriginsView,
+    error: [S.NotFoundError],
   }),
 );
 

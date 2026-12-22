@@ -117,6 +117,12 @@ Both send forms take an optional `captchaToken` getter, read when the form submi
 <PasskeyRegistrationForm onSuccess={(passkey) => passkeys.push(passkey)} />
 ```
 
+`PasskeyUpgrade` goes on the page after a password sign-in. On mount it asks the browser to add a passkey without a prompt; where that adds none and the account holds no passkey, it shows an "Add a passkey" button and a "Not now" one. `onSuccess` gets the new passkey, and `onDismiss` fires when none is added: declined, or nothing to offer.
+
+```svelte
+<PasskeyUpgrade onSuccess={() => goto("/app")} onDismiss={() => goto("/app")} />
+```
+
 ### Styling
 
 Nothing ships any CSS. The markup is semantic (`<form>`, `<label for>`, inputs with the right `type` and `autocomplete`, `role="alert"` errors, `aria-invalid` on failed fields, `aria-busy` on the form while pending) and every element carries a stable `ea-*` class for a stylesheet to grab:

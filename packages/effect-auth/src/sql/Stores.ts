@@ -1115,6 +1115,7 @@ interface CredentialRow {
   readonly aaguid: string | null;
   readonly attestation_format: string | null;
   readonly attestation_trust: string | null;
+  readonly prf_enabled: number | null;
 }
 
 const decodeTrustLevel = Schema.decodeUnknownSync(
@@ -1146,6 +1147,7 @@ const rowToCredential = (
         backupState: row.backup_state != null ? row.backup_state !== 0 : undefined,
         aaguid: row.aaguid ?? undefined,
         attestation: rowAttestation(row),
+        prfEnabled: row.prf_enabled != null ? row.prf_enabled !== 0 : undefined,
       }),
     }),
     catch: (cause) => new Auth.Errors.AuthError({ message: "credential decode failed", cause }),
@@ -1170,10 +1172,11 @@ export const makeCredentialStore: Effect.Effect<
     firstRow(
       label,
       sql<CredentialRow>`SELECT c.*, f.backup_eligible, f.backup_state, f.aaguid,
-          a.format AS attestation_format, a.trust AS attestation_trust
+          a.format AS attestation_format, a.trust AS attestation_trust, p.prf_enabled
         FROM auth_webauthn_credentials c
         LEFT JOIN auth_webauthn_credential_flags f ON f.credential_id = c.id
         LEFT JOIN auth_webauthn_credential_attestations a ON a.credential_id = c.id
+        LEFT JOIN auth_webauthn_credential_prf p ON p.credential_id = c.id
         WHERE c.id = ${credentialId}`,
     ).pipe(Effect.flatMap(decodeRow(rowToCredential)));
   // Upserts: a row left by a delete interrupted between its statements is
@@ -1193,6 +1196,18 @@ export const makeCredentialStore: Effect.Effect<
                   format = excluded.format,
                   trust = excluded.trust`,
         );
+  const writePrf = (label: string, credential: Auth.MultiFactor.WebAuthnCredential) =>
+    credential.prfEnabled === undefined
+      ? asVoid(
+          label,
+          sql`DELETE FROM auth_webauthn_credential_prf WHERE credential_id = ${credential.id}`,
+        )
+      : asVoid(
+          label,
+          sql`INSERT INTO auth_webauthn_credential_prf (credential_id, prf_enabled)
+                VALUES (${credential.id}, ${credential.prfEnabled ? 1 : 0})
+                ON CONFLICT (credential_id) DO UPDATE SET prf_enabled = excluded.prf_enabled`,
+        );
   const writeFlags = (label: string, credential: Auth.MultiFactor.WebAuthnCredential) =>
     asVoid(
       label,
@@ -1202,7 +1217,10 @@ export const makeCredentialStore: Effect.Effect<
               backup_eligible = excluded.backup_eligible,
               backup_state = excluded.backup_state,
               aaguid = excluded.aaguid`,
-    ).pipe(Effect.andThen(writeAttestation(label, credential)));
+    ).pipe(
+      Effect.andThen(writeAttestation(label, credential)),
+      Effect.andThen(writePrf(label, credential)),
+    );
 
   return {
     // The credential row goes first: a create interrupted between the
@@ -1290,16 +1308,21 @@ export const makeCredentialStore: Effect.Effect<
             "credential.delete",
             sql`DELETE FROM auth_webauthn_credential_attestations WHERE credential_id = ${credentialId}`,
           );
+          yield* asVoid(
+            "credential.delete",
+            sql`DELETE FROM auth_webauthn_credential_prf WHERE credential_id = ${credentialId}`,
+          );
         }),
       ),
     listByUserId: (userId) =>
       allRows(
         "credential.listByUserId",
         sql<CredentialRow>`SELECT c.*, f.backup_eligible, f.backup_state, f.aaguid,
-            a.format AS attestation_format, a.trust AS attestation_trust
+            a.format AS attestation_format, a.trust AS attestation_trust, p.prf_enabled
           FROM auth_webauthn_credentials c
           LEFT JOIN auth_webauthn_credential_flags f ON f.credential_id = c.id
           LEFT JOIN auth_webauthn_credential_attestations a ON a.credential_id = c.id
+          LEFT JOIN auth_webauthn_credential_prf p ON p.credential_id = c.id
           WHERE c.user_id = ${userId}`,
       ).pipe(
         Effect.flatMap((rows) =>
@@ -1321,6 +1344,11 @@ export const makeCredentialStore: Effect.Effect<
           yield* asVoid(
             "credential.deleteByUserId",
             sql`DELETE FROM auth_webauthn_credential_attestations
+                  WHERE credential_id IN (SELECT id FROM auth_webauthn_credentials WHERE user_id = ${userId})`,
+          );
+          yield* asVoid(
+            "credential.deleteByUserId",
+            sql`DELETE FROM auth_webauthn_credential_prf
                   WHERE credential_id IN (SELECT id FROM auth_webauthn_credentials WHERE user_id = ${userId})`,
           );
           yield* asVoid(

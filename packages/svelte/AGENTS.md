@@ -1,6 +1,6 @@
 # @thomasfosterau/effect-auth-svelte
 
-Svelte 5 bindings over the core's browser client: `atomStore` (any `effect/reactivity` Atom as a readable store), `sessionStore` / `listSessionsStore` over the session Atoms of `@thomasfosterau/effect-auth/client/atoms`, `setAuthClient` / `getAuthClient` context, and six unstyled rune-based form components.
+Svelte 5 bindings over the core's browser client: `atomStore` (any `effect/reactivity` Atom as a readable store), `sessionStore` / `listSessionsStore` over the session Atoms of `@thomasfosterau/effect-auth/client/atoms`, `setAuthClient` / `getAuthClient` context, and unstyled rune-based form components.
 
 ## Boundary
 
@@ -11,7 +11,7 @@ Archetype **Framework binding** (`.fallowrc.json` zone `bindings`, which may imp
 - **Thin over the Atoms**: the stores are `atomStore` over `SessionAtoms.state` and `.sessionsState`; no fetching, caching or state of their own. The registry is the caller's (one per page, shared with its other Atoms); the binding never creates one.
 - **The stores implement Svelte's readable-store contract directly** (`subscribe(run)` calls `run` immediately, via `registry.subscribe(atom, run, { immediate: true })`, and returns the unsubscribe), so `$store` works without importing `svelte/store`. Subscribing mounts the Atom; unsubscribing unmounts it.
 - **`atomStore` is the Svelte↔Atom binding**, kept minimal so it can move to a shared Svelte Atom binding (effect-svelte) later without changing the session stores' contract.
-- **Forms never navigate**: they report through `onSuccess` / `onError`; `SignInForm` and `EmailOtpForm` call `onSuccess` only for an answer that carries a session and hand a second-factor challenge to `onSecondFactor` (`routeSignInResult`); `EmailOtpForm` reports only the session-yielding step and marks its `<form>` `data-step="request" | "verify"`. They call the client only; the session Atoms observe those calls.
+- **Forms never navigate**: they report through `onSuccess` / `onError`; `SignInForm` and `EmailOtpForm` call `onSuccess` only for an answer that carries a session and hand a second-factor challenge to `onSecondFactor` (`routeSignInResult`); `EmailOtpForm` reports only the session-yielding step and marks its `<form>` `data-step="request" | "verify"`. `PasskeyUpgrade` acts on mount, renders its `<form>` only when the silent upgrade added nothing and the account holds no passkey, and answers exactly one of `onSuccess`, `onDismiss` or, for the silent attempt, `onError`. They call the client only; the session Atoms observe those calls.
 - **Every bundled `<form>` is `method="post"`**, so a native submit (before hydration, or after a script error) never puts a password or code in the URL.
 - **No CSS ships.** Semantic markup with stable `ea-*` classes (including `ea-restart`); `class` appends, `classes` replaces defaults. Class names and default labels are public API; server messages render verbatim.
 - `getAuthClient()` throws a pointed error when nothing above called `setAuthClient`; a form's `client` prop overrides context.
