@@ -12,10 +12,20 @@ Releases use [Changesets](https://github.com/changesets/changesets) and npm trus
 ## One-time setup
 
 1. **Settings → Actions → General**: allow GitHub Actions to create pull requests.
-2. **Settings → Environments**: create `release`, limited to `trunk`, with the owner as a required reviewer. Merging a PR is not enough on its own: any credential that can merge a PR could otherwise publish, so approving the publish job is the human step between `trunk` and npm.
+2. Deploy [`alchemy.run.ts`](../alchemy.run.ts) ([below](#repository-settings)): the `release` environment, the tag ruleset, immutable releases, private vulnerability reporting and secret scanning. The `release` environment is limited to `trunk`, with the owner as a required reviewer: merging a PR is not enough on its own: any credential that can merge a PR could otherwise publish, so approving the publish job is the human step between `trunk` and npm.
 3. On npm, give each package a trusted publisher: GitHub Actions, `thomasfosterau/effect-auth`, `release.yml`, environment `release`. The published packages are on npm with one. For a package not yet on npm, follow **First publish / new package** below, including the required **Allowed actions** setting and deadline.
-4. Protect `trunk`: pull requests and passing CI required.
-5. **Settings → Rules**: a tag ruleset over `@thomasfosterau/*` that blocks updates and deletions, and **Settings → General → Releases**: immutable releases, so a published version's tag and notes can't be moved afterwards.
+4. **Settings → Rules**: protect `trunk` (pull requests and passing CI required). This one is set by hand.
+
+### Repository settings
+
+`alchemy.run.ts` declares the settings above that publishing relies on; the tag ruleset stops `@thomasfosterau/*` tags being moved or deleted, and immutable releases fix a published version's notes and assets. The owner runs it, never CI or an agent:
+
+```sh
+vp run github:plan     # what differs from the live settings
+vp run github:deploy   # applies it
+```
+
+Both need a `GITHUB_TOKEN` with admin access to this repository, and `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` for the state store, from the environment or an untracked `.env`. A later plan shows any setting changed by hand.
 
 ## First publish / new package
 
@@ -50,7 +60,7 @@ Each version carries three independent proofs:
     '@thomasfosterau/effect-auth@<version>'
   ```
 
-- **The SBOM**: `gh release download '@thomasfosterau/effect-auth@<version>' --pattern '*.cdx.json'`. Its `metadata.component.hashes` is the SHA-512 of the published tarball, the hex form of npm's `dist.integrity`. With immutable releases on (setup step 5), `gh release verify-asset '@thomasfosterau/effect-auth@<version>' <file>` checks the asset against GitHub's release attestation.
+- **The SBOM**: `gh release download '@thomasfosterau/effect-auth@<version>' --pattern '*.cdx.json'`. Its `metadata.component.hashes` is the SHA-512 of the published tarball, the hex form of npm's `dist.integrity`. With immutable releases on (setup step 2), `gh release verify-asset '@thomasfosterau/effect-auth@<version>' <file>` checks the asset against GitHub's release attestation.
 
 ## Recovery
 

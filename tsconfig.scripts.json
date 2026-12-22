@@ -8,5 +8,5 @@
     "sourceMap": false,
     "noUncheckedIndexedAccess": true
   },
-  "include": ["scripts/**/*.ts"]
+  "include": ["alchemy.run.ts", "scripts/**/*.ts"]
 }
