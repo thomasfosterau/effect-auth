@@ -1452,6 +1452,8 @@ export const OidcRegistrationPayload = Schema.Struct({
   dpop_bound_access_tokens: Schema.optional(Schema.Boolean),
   /** OIDC Dynamic Client Registration §2: `web` or `native`. */
   application_type: Schema.optional(TokenInput),
+  /** OIDC Core §8.1: the sector of the client's pairwise subjects. */
+  sector_identifier_uri: Schema.optional(UrlInput),
 });
 export type OidcRegistrationPayload = typeof OidcRegistrationPayload.Type;
 
@@ -1477,6 +1479,7 @@ export const OidcRegistrationView = Schema.Struct({
   jwks_uri: Schema.optional(Schema.String),
   dpop_bound_access_tokens: Schema.optional(Schema.Boolean),
   application_type: Schema.optional(Schema.String),
+  sector_identifier_uri: Schema.optional(Schema.String),
   registration_access_token: Schema.optional(Schema.String),
   registration_client_uri: Schema.optional(Schema.String),
 });

@@ -184,6 +184,7 @@ const oidcClientKeys = {
   dpopBoundAccessTokens: false,
   metadataDocument: false,
   applicationType: false,
+  sectorIdentifierUri: false,
 } satisfies Record<keyof OidcClient, boolean>;
 
 const ssoProviderKeys = {

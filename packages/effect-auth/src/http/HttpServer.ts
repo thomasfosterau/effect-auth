@@ -877,7 +877,7 @@ const epochSeconds = (instant: DateTime.Utc) => Math.floor(DateTime.toEpochMilli
 
 const introspectionView = (issuer: string, token: OidcIntrospection): S.OidcIntrospectionView => ({
   active: true,
-  sub: token.userId,
+  sub: token.subject,
   client_id: token.clientId,
   scope: token.scopes.join(" "),
   iss: issuer,
@@ -1133,6 +1133,7 @@ const encodeOidcRegistration = (
   ...(c.jwksUri !== undefined && { jwks_uri: c.jwksUri }),
   ...(c.dpopBoundAccessTokens === true && { dpop_bound_access_tokens: true }),
   ...(c.applicationType !== undefined && { application_type: c.applicationType }),
+  ...(c.sectorIdentifierUri !== undefined && { sector_identifier_uri: c.sectorIdentifierUri }),
   registration_client_uri: `${registrationEndpoint}/${c.clientId}`,
 });
 
@@ -1235,6 +1236,9 @@ const registrationMetadata = (payload: S.OidcRegistrationPayload): OidcClientMet
     dpopBoundAccessTokens: payload.dpop_bound_access_tokens,
   }),
   ...(payload.application_type !== undefined && { applicationType: payload.application_type }),
+  ...(payload.sector_identifier_uri !== undefined && {
+    sectorIdentifierUri: payload.sector_identifier_uri,
+  }),
 });
 
 /**
@@ -5183,6 +5187,7 @@ export const authGroupLayer = (
               prompt: query.prompt,
               maxAge: query.max_age === undefined ? undefined : maxAgeSeconds(query.max_age),
               idTokenHint: query.id_token_hint,
+              claims: query.claims,
               loginHint: query.login_hint,
               acrValues: query.acr_values,
               uiLocales: query.ui_locales,
