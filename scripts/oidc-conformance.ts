@@ -43,7 +43,8 @@ const PROFILE = {
   picture: "https://example.com/ada.png",
   website: "https://example.com",
   gender: "female",
-  birthdate: "1815-12-10",
+  // The suite refuses a birthdate in 1815.
+  birthdate: "1985-12-10",
   zoneinfo: "Europe/London",
   locale: "en-GB",
 };
