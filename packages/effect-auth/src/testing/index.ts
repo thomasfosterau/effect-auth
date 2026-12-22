@@ -118,3 +118,4 @@ export {
   defaultSessionConfig,
   sessionServiceLayer,
 } from "./ServiceLayers.ts";
+export { memoryDomain } from "./MemoryDomain.ts";
