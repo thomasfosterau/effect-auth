@@ -43,7 +43,7 @@ catalog:
   "@alchemy.run/cloudflare": 2.0.0-beta.87
   "@alchemy.run/github": 2.0.0-beta.87
   # alchemy.run.ts's security settings.
-  "@thomasfosterau/alchemy-github": ^0.1.0
+  "@thomasfosterau/alchemy-github": ^0.1.1
   alchemy: 2.0.0-beta.87
   # The release the backend package is tested against; its peer floor is `catalogs.better-auth-peers`.
   better-auth: 1.7.28
