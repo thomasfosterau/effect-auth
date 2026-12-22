@@ -27,6 +27,7 @@ import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Arr from "effect/Array";
+import { RateLimiter as PersistenceRateLimiter } from "effect/persistence";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as Schema from "effect/Schema";
@@ -120,6 +121,7 @@ import {
   SignUpAttributesConfigError,
 } from "../Errors.ts";
 import { IPRateLimitPlugin } from "../plugins/IPRateLimit.ts";
+import { rateLimiterPersistenceLayer } from "../RateLimitPersistence.ts";
 import { NormalizeEmailPlugin } from "../plugins/NormalizeEmail.ts";
 import { AuthApi } from "./HttpApi.ts";
 import {
@@ -6094,7 +6096,6 @@ const LIMITED_ENDPOINTS: ReadonlyArray<readonly [method: string, path: string, m
   ["POST", "/sso/oidc/backchannel-logout/acme", 600],
   ["POST", "/oauth2/token", 60],
   ["POST", "/oauth2/revoke", 60],
-  ["POST", "/oauth2/introspect", 600],
   ["POST", "/oauth2/par", 60],
   ["POST", "/register", 10],
   ["GET", "/register/client-1", 20],
@@ -6348,6 +6349,60 @@ describe("the IP limit holds for every spelling of a limited path", () => {
       const res = await handler(new Request(`http://test${path}`, { headers: evil }));
       expect(res.status).toBe(404);
     });
+  });
+});
+
+const readSession = (ip: string): Request => fromAddress("GET", "/sessions/current", ip);
+
+// An anonymous read of the session answers `401`.
+const refusalsHandler = (rateLimiter: Layer.Layer<RateLimiter>) =>
+  HttpServer.make({
+    services: Layer.merge(makeFixture().services, rateLimiter),
+    trustedProxy: ClientIP.cloudflare,
+    ipRateLimit: {
+      rules: [
+        {
+          path: "/sessions/{id}",
+          maxRequests: 2,
+          window: "1 minute",
+          blockDuration: "1 hour",
+          counts: "refusals",
+        },
+      ],
+    },
+  }).handler;
+
+const statusesOf = async (handler: Handler, requests: ReadonlyArray<Request>) => {
+  const statuses: Array<number> = [];
+  await inSequence(requests, async (request) => {
+    statuses.push((await handler(request)).status);
+  });
+  return statuses;
+};
+
+describe("an IP limit rule that counts refusals", () => {
+  const persistence = rateLimiterPersistenceLayer.pipe(
+    Layer.provide(PersistenceRateLimiter.layer),
+    Layer.provide(PersistenceRateLimiter.layerStoreMemory),
+  );
+
+  it.each([
+    ["the core", memoryRateLimiterLayer()],
+    ["a persistence", persistence],
+  ])("blocks an address after its refusals, over %s limiter", async (_name, rateLimiter) => {
+    const handler = refusalsHandler(rateLimiter);
+    const guesses = Arr.makeBy(3, () => readSession("203.0.113.50"));
+    expect(await statusesOf(handler, guesses)).toEqual([401, 401, 429]);
+    const blocked = await handler(readSession("203.0.113.50"));
+    // The hour's block, not what is left of the minute's window.
+    expect(Number(blocked.headers.get("retry-after"))).toBeGreaterThan(60);
+    expect(await statusesOf(handler, [readSession("203.0.113.51")])).toEqual([401]);
+  });
+
+  it("serves a request with no client address, uncounted", async () => {
+    const handler = refusalsHandler(memoryRateLimiterLayer());
+    const guesses = Arr.makeBy(3, () => new Request("http://test/sessions/current"));
+    expect(await statusesOf(handler, guesses)).toEqual([401, 401, 401]);
   });
 });
 

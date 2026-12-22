@@ -125,6 +125,20 @@ describe("the implicit and hybrid response types", () => {
       }),
   );
 
+  it.effect("only an ID token issued alone carries the scopes' claims", () =>
+    Effect.gen(function* () {
+      const service = yield* provider();
+      const nameFor = (responseType: string) =>
+        Effect.map(
+          ask(service, { responseType, scope: "openid profile" }),
+          (answer) => claimsOf(fragmentOf(answer)["id_token"])["name"],
+        );
+      expect(yield* nameFor("id_token")).toBe(user.name);
+      expect(yield* nameFor("id_token token")).toBeUndefined();
+      expect(yield* nameFor("code id_token")).toBeUndefined();
+    }),
+  );
+
   it.effect("code token hands over a working access token and no ID token", () =>
     Effect.gen(function* () {
       const service = yield* provider();

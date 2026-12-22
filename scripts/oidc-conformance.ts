@@ -33,6 +33,22 @@ const CLIENT_URL = `${SUITE}/test/a/${ALIAS}`;
 const EMAIL = "ada@example.com";
 const PASSWORD = "correct horse battery staple";
 
+const PROFILE = {
+  family_name: "Lovelace",
+  given_name: "Ada",
+  middle_name: "King",
+  nickname: "Ada",
+  preferred_username: "ada",
+  profile: "https://example.com/ada",
+  picture: "https://example.com/ada.png",
+  website: "https://example.com",
+  gender: "female",
+  // The suite refuses a birthdate in 1815.
+  birthdate: "1985-12-10",
+  zoneinfo: "Europe/London",
+  locale: "en-GB",
+};
+
 const clients = {
   client: { client_id: "basic", client_secret: "basic-secret-0123456789-0123456789" },
   client2: { client_id: "second", client_secret: "second-secret-0123456789-0123456789" },
@@ -123,6 +139,10 @@ const { handler } = makeServerFixture({
     logout: { page: `${ISSUER}/logout`, frontchannel: true },
     sessionManagement: true,
     logoutSender: { send: sendLogoutToken },
+    // The suite asks for `acr_values=1 2` and for every `profile` claim, and
+    // warns when one is missing.
+    assurance: () => ({ amr: ["pwd"], acr: "1" }),
+    profileClaims: () => PROFILE,
     trustedClients: [
       ...Object.values(clients).map(trustedClient),
       {
@@ -534,8 +554,11 @@ const runModule = async (planId: string, module: TestModule): Promise<string> =>
   return result;
 };
 
-/** `REVIEW` marks a page a person confirms for certification; `SKIPPED` an optional feature. */
-const ACCEPTED = new Set(["PASSED", "WARNING", "REVIEW", "SKIPPED"]);
+/**
+ * `REVIEW` marks a page a person confirms for certification; `SKIPPED` an
+ * optional feature. A `WARNING` fails the run: no module has one to accept.
+ */
+const ACCEPTED = new Set(["PASSED", "REVIEW", "SKIPPED"]);
 
 /** Runs a plan's modules in turn and returns the ones that failed. */
 const runPlan = async ({ name, variant, client }: PlanRequest): Promise<Array<string>> => {

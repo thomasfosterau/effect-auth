@@ -9,7 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
-import type { AuthError } from "../Errors.ts";
+import type { AuthError, RateLimitError } from "../Errors.ts";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { ClientIP, DEFAULT_IPV6_RATE_LIMIT_PREFIX, rateLimitAddressKey } from "../ClientIP.ts";
 import { RateLimiter } from "../RateLimit.ts";
@@ -52,6 +52,16 @@ export interface EndpointRateLimitRule {
   readonly window: Duration.Input;
   /** How long a caller past the limit is refused (a number is milliseconds). */
   readonly blockDuration?: Duration.Input;
+  /**
+   * What counts towards `maxRequests`. `"requests"` (default): every request,
+   * before the endpoint runs, and one with no client address is refused.
+   * `"refusals"`: only the requests the endpoint answers `401`, so a caller
+   * that authenticates is never limited, and one with no client address (over
+   * a Cloudflare service binding, say) is served uncounted. Concurrent guesses
+   * can pass before the first is counted, so use it only where callers hold a
+   * high-entropy secret, never a password or a code.
+   */
+  readonly counts?: "requests" | "refusals";
 }
 
 /**
@@ -135,6 +145,7 @@ const postRule = (
  * | `POST /oauth2/token`                                           | 60 req  | 1 min  | 5 min  |
  * | `POST /oauth2/par`                                             | 60 req  | 1 min  | 5 min  |
  * | `POST /oauth2/revoke`                                          | 60 req  | 1 min  | 5 min  |
+ * | `POST /oauth2/introspect` (only calls refused with `401`)      | 60 req  | 1 min  | 5 min  |
  * | `POST /register` (dynamic client registration)                 | 10 req  | 1 hr   | 1 hr   |
  * | `GET`, `PUT`, `DELETE /register/{clientId}` (RFC 7592)         | 20 req  | 10 min | 30 min |
  * | `GET`, `POST /oauth2/userinfo`                                 | 60 req  | 1 min  | 5 min  |
@@ -220,9 +231,9 @@ export const defaultEndpointRules: ReadonlyArray<EndpointRateLimitRule> = [
   postRule("/oauth2/par", 60, MINUTE_MS, 5 * MINUTE_MS),
   // RFC 7009 revocation verifies the client's secret on each call.
   postRule("/oauth2/revoke", 60, MINUTE_MS, 5 * MINUTE_MS),
-  // RFC 7662 introspection verifies the caller's secret, once per request a
-  // protected resource answers.
-  postRule("/oauth2/introspect", 600, MINUTE_MS, 5 * MINUTE_MS),
+  // RFC 7662 introspection runs once per request a protected resource answers,
+  // often over a service binding, so only wrong client credentials count.
+  { ...postRule("/oauth2/introspect", 60, MINUTE_MS, 5 * MINUTE_MS), counts: "refusals" },
   // RFC 7591 dynamic client registration is open to anonymous callers.
   postRule("/register", 10, HOUR_MS, HOUR_MS),
   // RFC 7592 management verifies the registration access token on each call.
@@ -307,47 +318,66 @@ const noRateLimiterResponse = (): Effect.Effect<HttpServerResponse.HttpServerRes
     "[effect-auth] ipRateLimit is configured with no RateLimiter in services; the request is refused",
   ).pipe(Effect.as(HttpServerResponse.jsonUnsafe({ message: NO_RATE_LIMITER }, { status: 429 })));
 
+type Refusal = Option.Option<HttpServerResponse.HttpServerResponse>;
+
+/** One limiter call's outcome as the answer it forces, or `None` to go on. */
+const refusalOf =
+  (failOpen: boolean) =>
+  (call: Effect.Effect<unknown, RateLimitError | AuthError>): Effect.Effect<Refusal> =>
+    call.pipe(
+      Effect.as(Option.none()),
+      Effect.catchTags({
+        RateLimitError: (e) => Effect.succeedSome(tooManyRequests(e.retryAfter)),
+        AuthError: (e) =>
+          Effect.as(
+            limiterStoreFault(e, failOpen),
+            failOpen ? Option.none() : Option.some(limiterStoreFaultResponse()),
+          ),
+      }),
+    );
+
 /**
- * Count one request under `rule` for the caller's address, and answer the
- * refusal, or `None` when the request may proceed. The startup check
+ * Serve `endpoint` under `rule` for the caller's address. The startup check
  * refuses the limit without a `RateLimiter`, so that refusal is a backstop:
- * the limit never runs as a silent no-op. With no address there is no
- * key: the request is refused rather than skipped or counted under a
- * bucket that other callers share.
+ * the limit never runs as a silent no-op. With no address there is no key: the
+ * request is refused rather than counted under a bucket that other callers
+ * share, unless the rule counts only refusals.
  */
-const consumeEndpointLimit = (
+const serveLimited = <E, R>(
   rule: EndpointRateLimitRule,
   failOpen: boolean,
   ipv6PrefixLength: number,
-): Effect.Effect<Option.Option<HttpServerResponse.HttpServerResponse>> =>
+  endpoint: Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>,
+) =>
   Effect.gen(function* () {
     const limiter = yield* Effect.serviceOption(RateLimiter);
-    if (Option.isNone(limiter)) return Option.some(yield* noRateLimiterResponse());
+    if (Option.isNone(limiter)) return yield* noRateLimiterResponse();
+    const refusalsOnly = rule.counts === "refusals";
     const clientIp = yield* Effect.serviceOption(ClientIP);
     const ip = Option.flatMap(clientIp, (resolved) => resolved.ip);
     if (Option.isNone(ip)) {
-      return Option.some(
-        HttpServerResponse.jsonUnsafe({ message: NO_CLIENT_ADDRESS }, { status: 429 }),
-      );
+      return refusalsOnly
+        ? yield* endpoint
+        : HttpServerResponse.jsonUnsafe({ message: NO_CLIENT_ADDRESS }, { status: 429 });
     }
-    const denied = yield* limiter.value
-      .consumeToken(`ip:${ruleKey(rule)}:${rateLimitAddressKey(ip.value, ipv6PrefixLength)}`, {
-        maxRequests: rule.maxRequests,
-        window: rule.window,
-        ...(rule.blockDuration !== undefined && { blockDuration: rule.blockDuration }),
-      })
-      .pipe(
-        Effect.as("allowed" as const),
-        Effect.catchTags({
-          RateLimitError: (e) => Effect.succeed(e),
-          AuthError: (e) => Effect.as(limiterStoreFault(e, failOpen), "store-fault" as const),
-        }),
-      );
-    if (denied === "allowed") return Option.none();
-    if (denied === "store-fault") {
-      return failOpen ? Option.none() : Option.some(limiterStoreFaultResponse());
-    }
-    return Option.some(tooManyRequests(denied.retryAfter));
+    const key = `ip:${ruleKey(rule)}:${rateLimitAddressKey(ip.value, ipv6PrefixLength)}`;
+    const config = {
+      maxRequests: rule.maxRequests,
+      window: rule.window,
+      ...(rule.blockDuration !== undefined && { blockDuration: rule.blockDuration }),
+    };
+    const count = limiter.value.consumeToken(key, config);
+    // A persistence limiter answers `false` for a spent window; counting once
+    // more there opens the block.
+    const peek = Effect.flatMap(limiter.value.checkLimit(key, config), (allowed) =>
+      allowed ? Effect.void : count,
+    );
+    const refused = yield* refusalOf(failOpen)(refusalsOnly ? peek : count);
+    if (Option.isSome(refused)) return refused.value;
+    const answer = yield* endpoint;
+    // The endpoint's own `401` stands, whatever the count comes to.
+    if (refusalsOnly && answer.status === 401) yield* refusalOf(failOpen)(count);
+    return answer;
   });
 
 /**
@@ -383,10 +413,9 @@ export const endpointRateLimit = (
       const request = yield* HttpServerRequest.HttpServerRequest;
       const method = route.method === "*" ? request.method.toUpperCase() : route.method;
       const rule = findEndpointRule(rules, openApiTemplate(route.path), method);
-      const refused = Option.isNone(rule)
-        ? Option.none()
-        : yield* consumeEndpointLimit(rule.value, failOpen, ipv6PrefixLength);
-      return Option.isSome(refused) ? refused.value : yield* effect;
+      return yield* Option.isNone(rule)
+        ? effect
+        : serveLimited(rule.value, failOpen, ipv6PrefixLength, effect);
     }),
   ).layer;
 
