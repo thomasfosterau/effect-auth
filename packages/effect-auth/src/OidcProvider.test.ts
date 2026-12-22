@@ -2234,8 +2234,8 @@ describe("HTTP OIDC provider endpoints", () => {
           ),
         );
         expect(claims["sub"]).toBe(userId);
-        expect(claims["email"]).toBe("alice@idp.test");
-        expect(claims["email_verified"]).toBe(true);
+        // The access token reads the scopes' claims from userinfo.
+        expect(claims["email"]).toBeUndefined();
 
         // 5. UserInfo with the bearer access token.
         const userinfo = yield* Effect.promise(() =>
@@ -3743,11 +3743,8 @@ describe("HTTP dynamic client registration (RFC 7591 / 7592)", () => {
     }).pipe(
       Layer.provide(FetchHttpClient.layer),
       Layer.provide(
-        Layer.succeed(FetchHttpClient.Fetch, (input, init) => {
-          const request = new Request(input, init);
-          request.headers.set("cf-connecting-ip", FIXTURE_CLIENT_HEADERS["cf-connecting-ip"]);
-          return fx.handler(request);
-        }),
+        // A service binding sets no client address.
+        Layer.succeed(FetchHttpClient.Fetch, (input, init) => fx.handler(new Request(input, init))),
       ),
     );
     const verify = (resource: string) =>
@@ -3773,6 +3770,49 @@ describe("HTTP dynamic client registration (RFC 7591 / 7592)", () => {
     expect(
       await jsonBody(await introspect({ token: tokens.access_token, ...caller }), Answer),
     ).toEqual({ active: false });
+  });
+
+  it("limits only the introspection calls with wrong credentials, by address", async () => {
+    const rs = { clientId: "mcp-rs", secret: "mcp-resource-server-secret-0123" };
+    const fx = makeHttpFixture({
+      trustedClients: [
+        {
+          clientId: rs.clientId,
+          clientSecret: Redacted.make(rs.secret),
+          name: "MCP",
+          redirectUris: ["https://mcp.test/unused"],
+        },
+      ],
+      introspection: { clients: [rs.clientId] },
+    });
+    // The default rules.
+    const { handler } = HttpServer.make({
+      services: fx.servicesWithRateLimiter,
+      trustedProxy: ClientIP.cloudflare,
+    });
+    const statuses = async (count: number, secret: string, headers: Record<string, string> = {}) =>
+      Arr.dedupe(
+        await Promise.all(
+          Arr.makeBy(count, async () => {
+            const request = new Request("http://idp.test/oauth2/introspect", {
+              method: "POST",
+              headers: { "content-type": "application/x-www-form-urlencoded", ...headers },
+              body: new URLSearchParams({
+                token: "unknown",
+                client_id: rs.clientId,
+                client_secret: secret,
+              }).toString(),
+            });
+            return (await handler(request)).status;
+          }),
+        ),
+      );
+    const address = { "cf-connecting-ip": "203.0.113.60" };
+    expect(await statuses(70, rs.secret, address)).toEqual([200]);
+    expect(await statuses(60, "wrong", address)).toEqual([401]);
+    expect(await statuses(1, "wrong", address)).toEqual([429]);
+    // Over a service binding there is no address to count by.
+    expect(await statuses(70, rs.secret)).toEqual([200]);
   });
 
   it.effect("registers an MCP client and runs authorization_code + PKCE S256 to a token", () =>

@@ -425,11 +425,6 @@ const { handler } = Http.make({
   services: Layer.provideMerge(OidcLive, authServices),
   prefix: "/api/auth",
   trustedProxy: ClientIP.cloudflare,
-  // A request over a service binding has no client address to count by, and
-  // introspection already needs the MCP Worker's secret.
-  ipRateLimit: {
-    rules: Http.defaultEndpointRules.filter((rule) => rule.path !== "/oauth2/introspect"),
-  },
 });
 
 export default { fetch: (request: Request) => handler(request) };
@@ -505,7 +500,7 @@ const { handler } = HttpRouter.toWebHandler(
 export default { fetch: (request: Request) => handler(request) };
 ```
 
-The default IP rate limits cover introspection, and refuse with `429` a request whose client address is unknown, which is why the example drops that one rule.
+The default IP rate limits count only the introspection calls refused for wrong client credentials, by address. An authenticated caller is never limited, nor is one over a service binding, which has no client address.
 
 A request without a token now gets a `401` whose `WWW-Authenticate` names the metadata document, and the client takes it from there. In a single Worker, drop `introspection` and the MCP client, and use `AccessTokenVerifier.layerFromProvider`.
 
@@ -573,6 +568,21 @@ const provider = OidcProviderService.layer({
 - The `request_uri` is used up when the user's answer is given, not when the page loads, so a reload works and a second code does not. It must be presented within `requestUriLifetime` (under 10 minutes); a user sent to sign in then has an hour to come back.
 - One that is unknown, expired, used or another client's is a `400` naming `invalid_request_uri`, never a redirect. A parameter beside it that differs from what was pushed is `invalid_request`.
 - `required: true` refuses every request that was not pushed.
+
+### Claims about the user
+
+A client reads the claims of the `profile` and `email` scopes from `/oauth2/userinfo`. The ID token carries them only when the client asks with the `claims` parameter (`claims={"id_token":{"email":null}}`), or for `response_type=id_token`, which issues no access token to read them with. Set `idTokenScopeClaims: true` for clients that expect them in every ID token.
+
+`name` and `picture` come from the user's `name` and `image`. Map your own attributes to the other `profile` claims:
+
+```ts
+OidcProviderService.layer({
+  ...config,
+  profileClaims: (user) => ({
+    ...(typeof user.attributes.locale === "string" && { locale: user.attributes.locale }),
+  }),
+});
+```
 
 ### Implicit and hybrid response types
 

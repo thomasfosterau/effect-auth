@@ -1155,6 +1155,20 @@ export interface OidcProviderConfig {
     readonly acr?: string;
   };
   /**
+   * The user's `profile` claims beyond `name` and `picture`, which default to
+   * the user's `name` and `image` and which it may replace. The client gets
+   * them from userinfo with the `profile` scope, or one by one through the
+   * `claims` parameter. Leave out what the user has no value for.
+   */
+  readonly profileClaims?: (user: Types.User) => OidcProfileClaims;
+  /**
+   * Put the claims of the `profile` and `email` scopes in every ID token.
+   * Default `false`: as OIDC Core §5.4 has it, a client that also gets an
+   * access token reads them from userinfo, or asks for them in the ID token
+   * with the `claims` parameter. `response_type=id_token` always carries them.
+   */
+  readonly idTokenScopeClaims?: boolean;
+  /**
    * Consent page URL. Authorization requests that need consent redirect here
    * with `consent_code`, `client_id`, `client_name`, `redirect_uri`, `scope`,
    * `state` when given, and `dynamic_client=true` for a dynamically
@@ -1881,6 +1895,9 @@ const readResponseType = (
         : Result.succeed(type),
   );
 };
+
+/** The `profile` scope's claims {@link OidcProviderConfig.profileClaims} may answer (OIDC Core §5.1). */
+export type OidcProfileClaims = Claims.ProfileClaims;
 
 /** A claim value released by the userinfo endpoint and the id_token profile claims. */
 type OidcClaimValue = string | number | boolean;
@@ -2830,12 +2847,7 @@ export const make = (
             : Option.none();
         return {
           sub: yield* subjectFor(client, user.id),
-          ...(user.name !== undefined && releases("name", "profile") && { name: user.name }),
-          ...(user.image !== undefined &&
-            releases("picture", "profile") && { picture: user.image }),
-          ...(releases("updated_at", "profile") && {
-            updated_at: Math.floor(DateTime.toEpochMillis(user.updatedAt) / 1000),
-          }),
+          ...Claims.profileClaimsOf(user, config.profileClaims?.(user) ?? {}, releases),
           ...(Option.isSome(email) && {
             ...(releases("email", "email") && { email: email.value.value }),
             ...(releases("email_verified", "email") && { email_verified: email.value.verified }),
@@ -2857,16 +2869,19 @@ export const make = (
         readonly authentication: Option.Option<OidcAuthentication>;
         readonly claims: Option.Option<OidcGrantedClaims>;
         readonly sid: Option.Option<string>;
+        /** No access token is issued to read the scopes' claims with (OIDC Core §5.4). */
+        readonly alone?: boolean;
       },
       algorithmClaims?: AlgorithmClaims,
     ) =>
       Effect.gen(function* () {
+        const carriesScopes = config.idTokenScopeClaims === true || grant.alone === true;
         const idTokenClaims = {
           sub: yield* subjectFor(grant.client, user.id),
           ...(yield* claimsFor(
             grant.client,
             user,
-            grant.scopes,
+            carriesScopes ? grant.scopes : [],
             Option.match(grant.claims, { onNone: () => [], onSome: (c) => c.idToken }),
           )),
           iss: config.issuer,
@@ -3338,6 +3353,7 @@ export const make = (
                   authentication: Option.fromUndefinedOr(fields.authentication),
                   claims: Option.fromUndefinedOr(fields.claims),
                   sid: Option.map(Option.fromUndefinedOr(session), ({ sid }) => sid),
+                  alone: !issues.code && !issues.accessToken,
                 },
                 Responses.bindingClaims(digest, { code, accessToken }),
               ),
@@ -5259,6 +5275,7 @@ export const make = (
           "name",
           "picture",
           "updated_at",
+          ...(config.profileClaims === undefined ? [] : Claims.MAPPED_PROFILE_CLAIMS),
           "auth_time",
           "amr",
           "acr",

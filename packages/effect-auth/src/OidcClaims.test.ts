@@ -17,6 +17,7 @@ import * as Fixture from "./testing/OidcProviderFixture.ts";
 import { user } from "./testing/OidcProviderFixture.ts";
 
 const PAIRWISE = { pairwiseSubjects: { secret: Redacted.make("p".repeat(32)) } };
+const PROFILE_SCOPE = { scope: "openid profile" };
 const encode = Schema.encodeSync(Schema.fromJsonString(Schema.Json));
 
 const claimsOf = (idToken = "") =>
@@ -66,6 +67,42 @@ describe("the claims parameter", () => {
       });
       expect(claimsOf(inUserinfo.idToken)).not.toHaveProperty("name");
       expect(yield* service.userinfo(inUserinfo.accessToken)).toEqual({ sub: "u1", name: "Ada" });
+    }),
+  );
+
+  it.effect("is how an ID token gets a scope's claims, unless idTokenScopeClaims is on", () =>
+    Effect.gen(function* () {
+      const standard = Fixture.oidcProvider();
+      const tokens = yield* grant(standard, yield* register(standard), PROFILE_SCOPE);
+      expect(claimsOf(tokens.idToken)).not.toHaveProperty("name");
+      expect(yield* standard.userinfo(tokens.accessToken)).toMatchObject({ name: "Ada" });
+      const inclusive = Fixture.oidcProvider({ config: { idTokenScopeClaims: true } });
+      const { idToken } = yield* grant(inclusive, yield* register(inclusive), PROFILE_SCOPE);
+      expect(claimsOf(idToken)).toMatchObject({ name: "Ada", updated_at: 0 });
+    }),
+  );
+
+  it.effect("releases mapped profile claims by scope or by name, and nothing else mapped", () =>
+    Effect.gen(function* () {
+      const mapped = { name: "Ada Lovelace", given_name: "Ada", locale: "en-GB" };
+      const service = Fixture.oidcProvider({
+        // A mapping that spreads more than it should.
+        config: { profileClaims: () => ({ ...mapped, sub: "someone-else", email: "x@y.test" }) },
+      });
+      expect(service.getMetadata().claims_supported).toContain("given_name");
+      const clientId = yield* register(service);
+      const byScope = yield* grant(service, clientId, PROFILE_SCOPE);
+      expect(yield* service.userinfo(byScope.accessToken)).toEqual({
+        ...mapped,
+        sub: user.id,
+        updated_at: 0,
+      });
+      const byName = yield* grant(service, clientId, {
+        claims: encode({ id_token: { given_name: null } }),
+      });
+      const claims = claimsOf(byName.idToken);
+      expect(claims).toMatchObject({ sub: user.id, given_name: "Ada" });
+      expect(claims).not.toHaveProperty("locale");
     }),
   );
 

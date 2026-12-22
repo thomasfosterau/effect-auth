@@ -3,6 +3,7 @@
  * client sees (§8). Internal to `OidcProvider.ts`.
  */
 import * as Arr from "effect/Array";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as R from "effect/Record";
@@ -10,7 +11,9 @@ import * as Schema from "effect/Schema";
 import { Base64Url } from "effect/encoding";
 import type { Mac } from "effect/crypto";
 import { hmacWith } from "./Cipher.ts";
+import { definedKeys } from "./DefinedKeys.ts";
 import * as OutboundHttp from "./OutboundHttp.ts";
+import type * as Types from "./Types.ts";
 
 const ClaimRequest = Schema.NullOr(
   Schema.Struct({
@@ -31,11 +34,44 @@ const decodeClaims = Schema.decodeOption(
   ),
 );
 
+/** The `profile` claims an application may map (OIDC Core §5.4); `updated_at` is the user's own. */
+export interface ProfileClaims {
+  readonly name?: string;
+  readonly family_name?: string;
+  readonly given_name?: string;
+  readonly middle_name?: string;
+  readonly nickname?: string;
+  readonly preferred_username?: string;
+  readonly profile?: string;
+  readonly picture?: string;
+  readonly website?: string;
+  readonly gender?: string;
+  readonly birthdate?: string;
+  readonly zoneinfo?: string;
+  readonly locale?: string;
+}
+
+/** The {@link ProfileClaims} no `User` field holds. */
+export const MAPPED_PROFILE_CLAIMS = [
+  "family_name",
+  "given_name",
+  "middle_name",
+  "nickname",
+  "preferred_username",
+  "profile",
+  "website",
+  "gender",
+  "birthdate",
+  "zoneinfo",
+  "locale",
+] as const satisfies ReadonlyArray<keyof ProfileClaims>;
+
 /** The scope whose consent covers each claim about the user. */
 const CLAIM_SCOPES: R.ReadonlyRecord<string, string> = {
-  name: "profile",
-  picture: "profile",
-  updated_at: "profile",
+  ...R.fromIterableWith(["name", "picture", "updated_at", ...MAPPED_PROFILE_CLAIMS], (claim) => [
+    claim,
+    "profile",
+  ]),
   email: "email",
   email_verified: "email",
 };
@@ -162,3 +198,33 @@ export const releasedBy =
   (scopes: ReadonlyArray<string>, requested: ReadonlyArray<string>) =>
   (claim: string, scope: string): boolean =>
     scopes.includes(scope) || requested.includes(claim);
+
+/** The `profile` claims among `claims` that `releases` lets out. */
+const releaseProfile = (
+  claims: R.ReadonlyRecord<string, string | number>,
+  releases: ReturnType<typeof releasedBy>,
+): Record<string, string | number> =>
+  R.filter(
+    claims,
+    (_, claim) =>
+      Option.contains(R.get(CLAIM_SCOPES, claim), "profile") && releases(claim, "profile"),
+  );
+
+/**
+ * The user's released `profile` claims: their own fields under what the
+ * application maps. A mapped key that is no `profile` claim is dropped, so a
+ * mapping never sets `sub` or `email`.
+ */
+export const profileClaimsOf = (
+  user: Types.User,
+  mapped: ProfileClaims,
+  releases: ReturnType<typeof releasedBy>,
+): Record<string, string | number> =>
+  releaseProfile(
+    {
+      ...definedKeys({ name: user.name, picture: user.image }),
+      ...definedKeys({ ...mapped }),
+      updated_at: Math.floor(DateTime.toEpochMillis(user.updatedAt) / 1000),
+    },
+    releases,
+  );
