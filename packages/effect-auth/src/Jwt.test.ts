@@ -887,6 +887,17 @@ describe("JwtService — rotation", () => {
     ),
   );
 
+  it.effect("publishes the first key before it signs anything", () =>
+    run(
+      Effect.gen(function* () {
+        const service = yield* Jwt.make(config);
+        const published = (yield* service.getJwks).keys.map((key) => key.kid);
+        const { token } = yield* service.sign(user);
+        expect(published).toEqual([jweHeader(token)["kid"]]);
+      }),
+    ),
+  );
+
   it.effect("creates a first key when there is none to retire", () =>
     Effect.gen(function* () {
       const pair = yield* run(

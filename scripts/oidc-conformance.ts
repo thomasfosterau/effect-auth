@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import * as Redacted from "effect/Redacted";
 import { makeServerFixture } from "../packages/effect-auth/dist/client/testing/fixture.js";
+import { Hooks } from "../packages/effect-auth/dist/Hooks.js";
 
 const PORT = 3000;
 // `op.test` is this host inside the suite's containers (compose.yml).
@@ -31,6 +32,8 @@ const clients = {
 };
 
 const { handler } = makeServerFixture({
+  // Every module signs the one user in again, faster than the sign-in throttle allows.
+  hooks: Hooks.Unthrottled,
   oidcProvider: {
     issuer: ISSUER,
     loginPage: `${ISSUER}/login`,
@@ -278,6 +281,7 @@ const configuration = {
     "oidcc-prompt-login": signsInAgain,
     "oidcc-max-age-1": signsInAgain,
     "oidcc-ensure-registered-redirect-uri": refusesRedirectUri,
+    "oidcc-ensure-request-object-with-redirect-uri": refusesRedirectUri,
   },
 };
 

@@ -290,7 +290,9 @@ export class JwtService extends Context.Service<
      * The JWKS document containing every public key that still verifies
      * (with `kid`, `alg`, and `use: "sig"`) and no private material: the
      * active key and each retired key until the tokens it signed have
-     * expired. Serve this at `/.well-known/jwks.json`.
+     * expired. With no active key yet, one is made first, so a verifier that
+     * caches the set knows the first token's key. Serve this at
+     * `/.well-known/jwks.json`.
      */
     readonly getJwks: Effect.Effect<Jwks, Errors.AuthError>;
 
@@ -685,6 +687,16 @@ export const keyStoreSigner = (
     });
   });
 
+/** A {@link Signer.SignerError} as an infrastructure fault. */
+const asAuthError = <A, R>(
+  self: Effect.Effect<A, Signer.SignerError | Errors.AuthError, R>,
+): Effect.Effect<A, Errors.AuthError, R> =>
+  Effect.mapError(self, (error) =>
+    P.isTagged(error, "SignerError")
+      ? new Errors.AuthError({ message: error.message, cause: error })
+      : error,
+  );
+
 /** A {@link Signer.SignerError} as the {@link JwtError} the service has always failed with. */
 const asJwtError = <A, R>(
   self: Effect.Effect<A, Signer.SignerError | Errors.AuthError, R>,
@@ -760,11 +772,7 @@ export const makeWithSigner = (
     const verifyingKeys = Effect.fn("JwtService.verifyingKeys")(function* () {
       const now = yield* DateTime.now;
       return Arr.filter(
-        yield* Effect.mapError(signer.keys, (error) =>
-          P.isTagged(error, "SignerError")
-            ? new Errors.AuthError({ message: error.message, cause: error })
-            : error,
-        ),
+        yield* asAuthError(signer.keys),
         (key) =>
           key.retiredAt === undefined ||
           DateTime.isLessThanOrEqualTo(
@@ -891,7 +899,13 @@ export const makeWithSigner = (
         verifyOwn(token, { typ: "JWT", clockTolerance: ANY_AGE }),
       ),
 
-      getJwks: Effect.map(verifyingKeys(), keySetOf).pipe(Effect.withSpan("JwtService.getJwks")),
+      getJwks: Effect.gen(function* () {
+        const keys = yield* verifyingKeys();
+        if (Arr.some(keys, (key) => key.retiredAt === undefined)) return keySetOf(keys);
+        // Publish the key before its first signature: a verifier may cache this answer.
+        yield* asAuthError(signer.activeKey);
+        return keySetOf(yield* verifyingKeys());
+      }).pipe(Effect.withSpan("JwtService.getJwks")),
 
       rotateKey: asJwtError(signer.rotate).pipe(Effect.withSpan("JwtService.rotateKey")),
     };
