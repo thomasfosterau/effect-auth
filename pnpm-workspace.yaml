@@ -30,9 +30,9 @@ catalog:
   # The core's aggregates and their ports (ADR-0029).
   "@thomasfosterau/effect-domain": ^0.2.0
   "@thomasfosterau/effect-jsonapi": ^0.32.0
-  "@thomasfosterau/effect-orm": ^0.6.0
-  "@thomasfosterau/effect-orm-pg": ^0.6.0
-  "@thomasfosterau/effect-orm-sqlite": ^0.6.0
+  "@thomasfosterau/effect-orm": ^0.7.0
+  "@thomasfosterau/effect-orm-pg": ^0.7.0
+  "@thomasfosterau/effect-orm-sqlite": ^0.7.0
   "@types/node": ^26.6.11
   "@types/pg": ^8.15.0
   "@types/semver": ^7.8.0
@@ -77,9 +77,9 @@ catalogs:
     better-auth: ^1.7.28
   orm-peers:
     # effect-orm 0.6 peers on effect ^4.2.1, a patch above the core's floor.
-    "@thomasfosterau/effect-orm": ^0.6.0
-    "@thomasfosterau/effect-orm-pg": ^0.6.0
-    "@thomasfosterau/effect-orm-sqlite": ^0.6.0
+    "@thomasfosterau/effect-orm": ^0.6.0 || ^0.7.0
+    "@thomasfosterau/effect-orm-pg": ^0.6.0 || ^0.7.0
+    "@thomasfosterau/effect-orm-sqlite": ^0.6.0 || ^0.7.0
     effect: ^4.2.1
   cedar-peers:
     # 4.10 is the first release whose JSON policies take `has` with a path (`attr: ["a", "b"]`).
@@ -91,9 +91,9 @@ catalogs:
     "@alchemy.run/cloudflare": 2.0.0-beta.87
     alchemy: 2.0.0-beta.87
     "@effect/sql-pg": ^4.1.0
-    "@thomasfosterau/effect-orm": ^0.6.0
-    "@thomasfosterau/effect-orm-pg": ^0.6.0
-    "@thomasfosterau/effect-orm-sqlite": ^0.6.0
+    "@thomasfosterau/effect-orm": ^0.6.0 || ^0.7.0
+    "@thomasfosterau/effect-orm-pg": ^0.6.0 || ^0.7.0
+    "@thomasfosterau/effect-orm-sqlite": ^0.6.0 || ^0.7.0
     # effect-auth-orm's floor: effect-orm 0.6 peers on effect ^4.2.1 (alchemy on ^4.1.4).
     effect: ^4.2.1
 

@@ -9,7 +9,7 @@ The detail of the two Alchemy packages: [`@thomasfosterau/effect-auth-alchemy-cl
 `alchemy` and `@alchemy.run/cloudflare` (both exactly the release the
 effect-auth applications pin), `@thomasfosterau/effect-orm`,
 `@thomasfosterau/effect-orm-pg` and `@thomasfosterau/effect-orm-sqlite`
-(`^0.6.0`) and `effect` (`^4.2.1`, effect-orm's floor) are required peer
+(`^0.6.0 || ^0.7.0`) and `effect` (`^4.2.1`, effect-orm's floor) are required peer
 dependencies. Every `@alchemy.run/*` provider peers on `alchemy` at its
 own exact version, and beta.85 is the first alchemy on Effect 4.1's
 `effect/crypto` modules (beta.84 and earlier import `effect/Crypto`, which 4.1
@@ -194,7 +194,7 @@ bound client instead.
 
 `alchemy` (exactly the release the effect-auth applications pin),
 `@effect/sql-pg` (`^4.1.0`), `@thomasfosterau/effect-orm` and
-`@thomasfosterau/effect-orm-pg` (`^0.6.0`) and `effect` (`^4.2.1`,
+`@thomasfosterau/effect-orm-pg` (`^0.6.0 || ^0.7.0`) and `effect` (`^4.2.1`,
 effect-orm's floor) are required peer dependencies.
 `@thomasfosterau/effect-auth` and `@thomasfosterau/effect-auth-orm` come along
 as dependencies: the stores are effect-auth-orm's `auth_*` preset.
