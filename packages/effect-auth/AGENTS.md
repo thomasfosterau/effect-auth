@@ -4,7 +4,7 @@ The headless core: sessions, users and identifiers, every sign-in method, multi-
 
 ## Boundary
 
-Archetype **Core** (`.fallowrc.json` zone `core`, which may import only `ladder`). Peer: `effect` (`catalog:peers`); optional peers `@thomasfosterau/effect-jsonapi` (only `./http`, and `./client/testing` through it) and `@node-saml/node-saml` (only `./saml`, at `^5.1.0`); one dependency, `@thomasfosterau/effect-connect` (the email and SMS contracts `Delivery.ts` bridges to, [ADR-0025](../../docs/adr/0025-delivery-through-effect-connect.md)). Never a dependency on legation in any field ([docs/BOUNDARY.md](../../docs/BOUNDARY.md)); effect-jsonapi is allowed. Every other package in the workspace builds on this one, so a breaking export change here reaches all eight. A module that needs only `effect` (or a dependency the core already has) belongs here as a subpath, not in a new package ([ADR-0022](../../docs/adr/0022-package-boundaries.md)).
+Archetype **Core** (`.fallowrc.json` zone `core`, which may import only `ladder`). Peer: `effect` (`catalog:peers`); optional peers `@thomasfosterau/effect-jsonapi` (only `./http`, and `./client/testing` through it) and `@node-saml/node-saml` (only `./saml`, at `^5.1.0`); two dependencies, `@thomasfosterau/effect-connect` (the email and SMS contracts `Delivery.ts` bridges to, [ADR-0025](../../docs/adr/0025-delivery-through-effect-connect.md)) and `@thomasfosterau/effect-domain` (the aggregates in `domain/`, [ADR-0029](../../docs/adr/0029-aggregates-on-effect-domain.md)). Never a dependency on legation in any field ([docs/BOUNDARY.md](../../docs/BOUNDARY.md)); effect-jsonapi is allowed. Every other package in the workspace builds on this one, so a breaking export change here reaches all eight. A module that needs only `effect` (or a dependency the core already has) belongs here as a subpath, not in a new package ([ADR-0022](../../docs/adr/0022-package-boundaries.md)).
 
 Layout: every public module is a PascalCase namespace of the root barrel and a PascalCase subpath of its own (`Auth.SessionService` and `./SessionService`; `Auth.Policy` and `./Policy`), and the root re-exports nothing flat. The modules are the spine (`SessionService`, `SessionStore`, `UserStore`, `Identifier`, `TrustedDevice`, `SessionContext`, `SessionResolution`, `SessionCookies`), the authorization kernel (`Entity`, `Condition`, `Policy`, `AuthorizationModel`, `PolicyStore`, `PolicyEvaluator`, `Authorizer`, `Rbac`, `Permission`, `AuthZen`, `System`, `Guard`, `OwnedAccess`, `ReferenceAccess`, `Cacheability`, `Protected`, `OrganizationEntities`, `Ladder`, `LadderSchema`) and the unclustered features (`Organization`, `Admin`, `ApiKey`, `Jwt`, `OidcProvider`, `Sso`, `CloudflareAccess`, `Saml`, `Scim`, `Delivery`, `KeyValueStores`, `RateLimit`, …). Lowercase cluster directories each have an `index.ts` barrel; the ones that gate an optional peer or a runtime keep a lowercase subpath and no root namespace:
 
@@ -17,6 +17,7 @@ Layout: every public module is a PascalCase namespace of the root barrel and a P
 | `./MultiFactor`    | `multifactor/`              | `Auth.MultiFactor`                |
 | `./OAuth`          | `oauth/`                    | `Auth.OAuth`                      |
 | `./Plugins`        | `plugins/`                  | `Auth.Plugins`                    |
+| `./Domain`         | `domain/`                   | `Auth.Domain`                     |
 | `./http`           | `http/`                     | — (subpath only)                  |
 | `./client`         | `client/index.ts`           | — (subpath only)                  |
 | `./client/atoms`   | `client/SessionAtoms.ts`    | — (subpath only)                  |
@@ -76,6 +77,14 @@ Layout: every public module is a PascalCase namespace of the root barrel and a P
 - **The request-only placeholder certificate** (`REQUEST_ONLY_IDP_CERT`) is used only to build an `AuthnRequest`; `verify` always builds its own instance from the pinned certificates.
 - **Replay is the `SsoService`'s job** (`SamlReplayStore`, spent once per `AuthnRequest` and per `Assertion`, each keyed by `samlReplayKey` (an `AuthnRequest` by its connection, an `Assertion` by its verified issuer) so a response naming another kind's or connection's id finds and deletes nothing, the assertion's record kept until `NotOnOrAfter` plus `samlClockSkew`, as long as the verifier accepts it); `./saml` is stateless.
 - Every failure is a `SamlError`. `saml/Verifier.test.ts` reproduces each attack shape against hand-built signed fixtures; a new check gets a fixture.
+
+### `./Domain`
+
+- **A store write is one command** through `Aggregate.execute`, retried on `VersionConflict`; a rule about stored state goes in the aggregate's handler, never in `Stores.ts`.
+- **Events never carry personal data or a secret**: no attribute value, profile field, email or key digest. An outbox outlives an erasure.
+- **An `AuthError` from a record that breaks its schema never quotes it** (no schema issue as `cause`): the record may hold a key's digest.
+- **Each unique constraint is declared on its model** (`unique`) under a logical name; a backend reports violations by that name, and an undeclared one is a defect.
+- **`Records.erase` is the only deletion**, version-guarded and in the caller's transaction, children before the parent.
 
 ### Root
 

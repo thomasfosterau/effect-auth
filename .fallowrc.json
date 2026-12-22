@@ -3,6 +3,7 @@
   "entry": [
     "packages/effect-auth/src/index.ts",
     "packages/effect-auth/src/Ladder.ts",
+    "packages/effect-auth/src/domain/index.ts",
     "packages/effect-auth/src/email/index.ts",
     "packages/effect-auth/src/http/index.ts",
     "packages/effect-auth/src/oauth/index.ts",

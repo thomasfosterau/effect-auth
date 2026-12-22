@@ -125,6 +125,10 @@
       "types": "./dist/DeviceBoundSession.d.ts",
       "import": "./dist/DeviceBoundSession.js"
     },
+    "./Domain": {
+      "types": "./dist/domain/index.d.ts",
+      "import": "./dist/domain/index.js"
+    },
     "./DualAuthorization": {
       "types": "./dist/DualAuthorization.d.ts",
       "import": "./dist/DualAuthorization.js"
@@ -425,7 +429,8 @@
     "docs": "PATH=\"$(cd ../../scripts/bin && pwd):$PATH\" docgen"
   },
   "dependencies": {
-    "@thomasfosterau/effect-connect": "catalog:"
+    "@thomasfosterau/effect-connect": "catalog:",
+    "@thomasfosterau/effect-domain": "catalog:"
   },
   "devDependencies": {
     "@effect/sql-pglite": "catalog:",

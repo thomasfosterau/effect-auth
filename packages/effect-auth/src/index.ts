@@ -135,6 +135,11 @@ export * as AuditLog from "./AuditLog.ts";
 export * as Admin from "./Admin.ts";
 /** Organizations: members, invitations, teams, roles and domains. */
 export * as Organization from "./Organization.ts";
+/**
+ * Users, organizations, memberships, API keys and policies as effect-domain
+ * aggregates, and the store contracts over them.
+ */
+export * as Domain from "./domain/index.ts";
 /** Verification-gated email change and self-service account deletion. */
 export * as AccountManagement from "./AccountManagement.ts";
 /** The account-deletion seam that `UserService.deleteUser` delegates to. */

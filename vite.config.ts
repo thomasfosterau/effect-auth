@@ -226,11 +226,12 @@ export default defineConfig({
         // Published wire contract: these schemas name JSON fields fixed by
         // the HTTP API (JSON:API attributes, SCIM 2.0, OAuth registration),
         // the captcha vendors' answers (`success`), WorkOS's API
-        // (`email_verified`) and stored records (`verified`), and the tests
+        // (`email_verified`) and stored records (`verified`, `enabled`), and the tests
         // decode those same bodies.
         files: [
           "packages/effect-auth/src/http/HttpApiSchema.ts",
           "packages/effect-auth/src/http/HttpApi.ts",
+          "packages/effect-auth/src/domain/ApiKey.ts",
           "packages/effect-auth/src/Identifier.ts",
           "packages/effect-auth/src/AuthZen.ts",
           "packages/effect-auth/src/KeyValueStores.ts",
