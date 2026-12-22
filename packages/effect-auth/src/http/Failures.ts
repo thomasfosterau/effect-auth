@@ -43,7 +43,7 @@ export const oidcProviderFailures = <A, R>(
 ): Effect.Effect<A, S.BadRequest | S.InternalServerError, R> =>
   effect.pipe(
     Effect.catchTags({
-      OidcProviderError: (e) => Effect.fail(new S.BadRequest({ message: e.message, code: e.code })),
+      OidcProviderError: (e) => detailedBadRequestFor(e),
       AuthError: (e) => internalServerError(e),
     }),
   );
@@ -58,7 +58,7 @@ export const oidcCallerFailures = <A, R>(
   effect.pipe(
     Effect.catchTags({
       ImpersonationForbiddenError: (e) => forbiddenFor(e),
-      OidcProviderError: (e) => Effect.fail(new S.BadRequest({ message: e.message, code: e.code })),
+      OidcProviderError: (e) => detailedBadRequestFor(e),
       AuthError: (e) => internalServerError(e),
     }),
   );
@@ -72,6 +72,15 @@ export const forbiddenFor = (e: { readonly code: string; readonly message: strin
 /** Fail with `400`, the message resolved through the message catalogue. */
 export const badRequestFor = (e: { readonly code: string; readonly message: string }) =>
   resolveMessage(e.code, e.message).pipe(
+    Effect.flatMap((message) => Effect.fail(new S.BadRequest({ message, code: e.code }))),
+  );
+
+/**
+ * {@link badRequestFor} for an error whose own message may name what was wrong
+ * (a refused redirect URI, an endpoint): the catalogue gets it as `detail`.
+ */
+export const detailedBadRequestFor = (e: { readonly code: string; readonly message: string }) =>
+  resolveMessage(e.code, e.message, { detail: e.message }).pipe(
     Effect.flatMap((message) => Effect.fail(new S.BadRequest({ message, code: e.code }))),
   );
 

@@ -1032,6 +1032,7 @@ describe("SsoService — SAML", () => {
       expect(outcome.ok.isNewUser).toBe(true);
       assert.instanceOf(outcome.err, SsoError);
       expect(outcome.err.message).toMatch(/already been used/);
+      expect(outcome.err.code).toBe("SSO_ASSERTION_REPLAYED");
     }),
   );
 
@@ -1111,6 +1112,7 @@ describe("SsoService — SAML", () => {
 
       assert.instanceOf(outcome.probe, SsoError);
       expect(outcome.probe.message).toMatch(/unknown, expired, or already-used/);
+      expect(outcome.probe.code).toBe("SSO_STATE_INVALID");
       assert.instanceOf(outcome.replayed, SsoError);
       expect(outcome.replayed.message).toMatch(/already been used/);
     }),
@@ -1197,6 +1199,7 @@ describe("SsoService — SAML", () => {
       }).pipe(Effect.provide(fx.layer));
       assert.instanceOf(err, SsoError);
       expect(err.message).toMatch(/does not match this connection/);
+      expect(err.code).toBe("SSO_ASSERTION_INVALID");
     }),
   );
 
@@ -1221,6 +1224,7 @@ describe("SsoService — SAML", () => {
       }).pipe(Effect.provide(fx.layer));
       assert.instanceOf(err, SsoError);
       expect(err.message).toMatch(/RelayState/);
+      expect(err.code).toBe("SSO_STATE_INVALID");
     }),
   );
 
@@ -1243,6 +1247,7 @@ describe("SsoService — SAML", () => {
       ).pipe(Effect.provide(fx.layer));
       assert.instanceOf(err, SsoError);
       expect(err.message).toMatch(/IdP-initiated/);
+      expect(err.code).toBe("SSO_ASSERTION_INVALID");
 
       const ok = yield* permissive
         .handleSamlCallback(providerId, samlResponse({ id: "_u2" }))
@@ -1282,6 +1287,7 @@ describe("SsoService — SAML", () => {
       const none = yield* Effect.flip(answer("_b1", () => Option.none()));
       assert.instanceOf(none, SsoError);
       expect(none.message).toMatch(/did not start/);
+      expect(none.code).toBe("SSO_STATE_INVALID");
       const other = yield* Effect.flip(answer("_b2", () => Option.some("another-state")));
       assert.instanceOf(other, SsoError);
       expect(other.message).toMatch(/did not start/);
@@ -1316,8 +1322,10 @@ describe("SsoService — SAML", () => {
 
       assert.instanceOf(errors.wrongProtocol, SsoError);
       expect(errors.wrongProtocol.message).toMatch(/is an OIDC connection/);
+      expect(errors.wrongProtocol.code).toBe("SSO_PROTOCOL_MISMATCH");
       assert.instanceOf(errors.unknown, SsoError);
       expect(errors.unknown.message).toMatch(/not found/);
+      expect(errors.unknown.code).toBe("SSO_PROVIDER_NOT_FOUND");
     }),
   );
 
@@ -1336,6 +1344,7 @@ describe("SsoService — SAML", () => {
       }).pipe(Effect.provide(layer));
       assert.instanceOf(err, SsoError);
       expect(err.message).toMatch(/SAML support is not installed/);
+      expect(err.code).toBe("SSO_NOT_SUPPORTED");
     }),
   );
 
@@ -1358,6 +1367,7 @@ describe("SsoService — SAML", () => {
 
       assert.instanceOf(errors.noCerts, SsoError);
       expect(errors.noCerts.message).toMatch(/idpCertificates must not be empty/);
+      expect(errors.noCerts.code).toBe("SSO_CONFIGURATION_INVALID");
       assert.instanceOf(errors.badUrl, SsoError);
       expect(errors.badUrl.message).toMatch(/acsUrl must be an absolute URL/);
       expect(MutableHashMap.size(fx.providers)).toBe(0);
@@ -2225,6 +2235,24 @@ const started = async () => {
 };
 
 describe("SSO callback state is single-use", () => {
+  it.effect("reports a state store that failed as a fault, not as a bad state", () =>
+    Effect.gen(function* () {
+      const stores = makeStores();
+      const down = new AuthError({ message: "state store is down" });
+      const refused = yield* Effect.gen(function* () {
+        const sso = yield* Sso.make();
+        return yield* Effect.flip(sso.handleCallback("state", "code"));
+      }).pipe(
+        Effect.provideService(OAuthStateStore, {
+          create: () => Effect.fail(down),
+          consume: () => Effect.fail(down),
+        }),
+        Effect.provide(Layer.merge(stores.layer, globalFetchHttpClient)),
+      );
+      expect(refused).toBeInstanceOf(AuthError);
+    }),
+  );
+
   it("refuses a callback replayed after it signed the user in", async () => {
     const callback = await started();
     const first = await withFetch(ACME_IDP_ROUTES, () => Effect.runPromise(callback("code-1")));
@@ -2251,7 +2279,7 @@ describe("SSO callback state is single-use", () => {
     );
     expect(replay).toBeInstanceOf(SsoError);
     expect(replay.message).toMatch(/already used/);
-    expect(replay.code).toBe("SSO_ERROR");
+    expect(replay.code).toBe("SSO_STATE_INVALID");
   });
 
   it("admits only one of two concurrent callbacks carrying the same state", async () => {
@@ -2295,7 +2323,7 @@ describe("SSO callback state is single-use", () => {
       expect(replay.status).toBe(400);
       expect(replay.headers.get("set-cookie")).toBeNull();
       const body = yield* Effect.promise(() => replay.json());
-      expect(body).toMatchObject({ code: "SSO_ERROR" });
+      expect(body).toMatchObject({ code: "SSO_STATE_INVALID" });
     }),
   );
 
@@ -2503,6 +2531,7 @@ describe("SSO connection secrets and lifecycle", () => {
         })
         .pipe(Effect.flip, Effect.provide(stores.layer));
       expect(refused.message).toMatch(/^IdP URL must be https/);
+      expect(refused.code).toBe("SSO_CONFIGURATION_INVALID");
 
       // A record written around registration is held to it at sign-in.
       const { provider } = yield* Effect.promise(() => registerWith(stores));
@@ -2546,6 +2575,7 @@ describe("SSO connection secrets and lifecycle", () => {
         ),
     );
     expect(refused.message).toMatch(/names another issuer/);
+    expect(refused.code).toBe("SSO_DISCOVERY_FAILED");
     expect(MutableHashMap.size(stores.providers)).toBe(0);
   });
 });
@@ -2563,6 +2593,7 @@ describe("SSO signs in only managed users", () => {
         );
 
         expect(failureOf(result).message).toMatch(/does not manage/);
+        expect(failureOf(result).code).toBe("SSO_EMAIL_NOT_MANAGED");
         // The victim's unverified address was not proved: password and sessions stand.
         expect(MutableHashMap.get(stores.passwordHashes, "victim")).toEqual(
           Option.some("their-hash"),
@@ -2716,6 +2747,7 @@ describe("SSO signs in only managed users", () => {
         signInAs(makeStores(), { email: "worker@acme.test" }),
       );
       expect(failureOf(missing).message).toMatch(/verified email/);
+      expect(failureOf(missing).code).toBe("SSO_EMAIL_INVALID");
 
       const optedOut = yield* Effect.promise(() =>
         signInAs(
@@ -2764,6 +2796,7 @@ describe("SSO signs in only managed users", () => {
     );
 
     expect(failureOf(result).message).toMatch(/invalid email/);
+    expect(failureOf(result).code).toBe("SSO_EMAIL_INVALID");
     expect(MutableHashMap.size(stores.users)).toBe(0);
     expect(stores.members).toEqual([]);
   });
@@ -2988,6 +3021,7 @@ describe("OIDC SSO checks a returned id_token and identifies by subject", () => 
       // The IdP gave worker@acme.test to someone new.
       const reassigned = yield* Effect.promise(() => fx.signIn({ ...WORKER, sub: "idp-sub-2" }));
       expect(failureOf(reassigned).message).toMatch(/linked to another identity/);
+      expect(failureOf(reassigned).code).toBe("SSO_ACCOUNT_CONFLICT");
       expect(MutableHashMap.size(fx.links)).toBe(1);
     }),
   );

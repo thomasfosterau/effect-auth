@@ -223,6 +223,7 @@ describe("JwtService", () => {
       assert(Result.isFailure(result));
       expect(result.failure._tag).toBe("JwtError");
       expect(result.failure.message).toContain("signature");
+      expect(result.failure.code).toBe("JWT_INVALID");
     }),
   );
 
@@ -253,6 +254,7 @@ describe("JwtService", () => {
       assert(Result.isFailure(result));
       expect(result.failure._tag).toBe("JwtError");
       expect(result.failure.message).toContain("expired");
+      expect(result.failure.code).toBe("JWT_EXPIRED");
     }),
   );
 
@@ -825,6 +827,7 @@ describe("JwtService — stored private keys", () => {
       );
       assert(Result.isFailure(result));
       expect(result.failure.message).toBe("Failed to decrypt the private key");
+      expect(result.failure.code).toBe("JWT_KEY_UNAVAILABLE");
     }),
   );
 

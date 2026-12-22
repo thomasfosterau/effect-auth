@@ -162,6 +162,7 @@ describe("JwtService over a Signer", () => {
       );
       expect(refused.sign).toBeInstanceOf(Jwt.JwtError);
       expect(refused.sign.message).toBe("Key disabled");
+      expect(refused.sign.code).toBe("JWT_SIGNER_FAILED");
       expect(refused.rotate.message).toBe("Rotate keys in the KMS");
       const fault = yield* Effect.promise(() =>
         failuresOver(new Errors.AuthError({ message: "KMS unreachable" })),
