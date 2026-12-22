@@ -3755,7 +3755,10 @@ describe("HTTP dynamic client registration (RFC 7591 / 7592)", () => {
         Effect.flatMap(ResourceServer.AccessTokenVerifier, (v) =>
           v.verify(tokens.access_token, { resource, method: "POST", url: resource }),
         ).pipe(
-          Effect.match({ onSuccess: (accepted) => accepted.userId, onFailure: (e) => e._tag }),
+          Effect.match({
+            onSuccess: (accepted) => Option.getOrElse(accepted.userId, () => "no user"),
+            onFailure: (e) => e._tag,
+          }),
           Effect.provide(verifier),
         ),
       );
@@ -4129,7 +4132,12 @@ describe("HTTP dynamic client registration (RFC 7591 / 7592)", () => {
     expect(baseDoc["jwks_uri"]).toBe(`${ISSUER}/.well-known/jwks.json`);
     expect(baseDoc["code_challenge_methods_supported"]).toEqual(["S256"]);
     expect(baseDoc["authorization_response_iss_parameter_supported"]).toBe(true);
-    expect(baseDoc["grant_types_supported"]).toEqual(["authorization_code", "refresh_token"]);
+    expect(baseDoc["grant_types_supported"]).toEqual([
+      "authorization_code",
+      "refresh_token",
+      "client_credentials",
+      "urn:ietf:params:oauth:grant-type:token-exchange",
+    ]);
     expect(baseDoc["response_types_supported"]).toEqual(["code"]);
     expect(baseDoc["token_endpoint_auth_methods_supported"]).toEqual([
       "client_secret_basic",

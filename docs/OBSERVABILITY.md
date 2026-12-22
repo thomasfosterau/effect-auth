@@ -53,7 +53,7 @@ session IDs, or tokens.
 | `algorithm`    | `"pbkdf2-sha256"`, `"scrypt"`                          | password.hash, password.verify |
 | `type`         | `"jwt"`, `"totp"`, `"backup-code"`                     | token.verify, 2fa.verify       |
 | `auth.outcome` | `"skipped"`, `"resolved"`, `"anonymous"`, `"degraded"` | resolve-session                |
-| `grant`        | `"authorization_code"`, `"refresh_token"`              | oidc.token                     |
+| `grant`        | `"authorization_code"`, `"client_credentials"`, …      | oidc.token                     |
 
 ---
 
@@ -96,7 +96,7 @@ Effect pipelines as the spans.
 | `outcome` (resolution) | `"skipped"` \| `"resolved"` \| `"anonymous"` \| `"degraded"`                                  |
 | `method`               | `"email-password"`, `"oauth"`, …                                                              |
 | `type`                 | `"jwt"`, `"totp"`, `"backup-code"`                                                            |
-| `grant`                | `"authorization_code"`, `"refresh_token"`                                                     |
+| `grant`                | `"authorization_code"`, `"refresh_token"`, `"client_credentials"`, token exchange's URN       |
 | `operation`            | First segment of the rate-limit key (e.g. `"login"`, `"signup"`)                              |
 | `purpose`              | The delivery purpose (e.g. `"email-verification"`, `"password-reset"`, `"email-otp:sign-in"`) |
 

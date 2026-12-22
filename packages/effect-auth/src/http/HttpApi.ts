@@ -1538,7 +1538,11 @@ export const apiKeysGroup = Group.make(
   Endpoint.delete(R.ApiKey, { errors: apiKeyErrors }),
 );
 
-const oauthClientBounds = { name: S.NameInput, metadata: S.AttributesInput };
+const oauthClientBounds = {
+  name: S.NameInput,
+  metadata: S.AttributesInput,
+  scope: S.TokenInput,
+};
 
 /**
  * The body of `POST /passkeys`: the credential `navigator.credentials.create()`

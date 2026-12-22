@@ -154,6 +154,7 @@ import {
   type RegisterOidcClientInput,
   type UpdateOidcClientInput,
 } from "../OidcProvider.ts";
+import { isGrantType } from "../OidcTokenExchange.ts";
 import {
   type RegisterProviderInput,
   type RegisterSamlProviderInput,
@@ -922,6 +923,17 @@ const introspectionResourceRequest = (payload: S.OidcIntrospectionPayload) => {
 
 const epochSeconds = (instant: DateTime.Utc) => Math.floor(DateTime.toEpochMillis(instant) / 1000);
 
+/** The RFC 8693 parameters of a token request, as the service takes them. */
+const tokenExchangeParameters = (payload: S.OidcTokenPayload) =>
+  definedKeys({
+    subjectToken: payload.subject_token,
+    subjectTokenType: payload.subject_token_type,
+    actorToken: payload.actor_token,
+    actorTokenType: payload.actor_token_type,
+    requestedTokenType: payload.requested_token_type,
+    audience: payload.audience,
+  });
+
 const introspectionView = (issuer: string, token: OidcIntrospection): S.OidcIntrospectionView => ({
   active: true,
   sub: token.subject,
@@ -933,6 +945,8 @@ const introspectionView = (issuer: string, token: OidcIntrospection): S.OidcIntr
   token_type: token.tokenType,
   ...(Option.isSome(token.audience) && { aud: token.audience.value }),
   ...(Option.isSome(token.jkt) && { cnf: { jkt: token.jkt.value } }),
+  ...(Option.isSome(token.act) && { act: token.act.value }),
+  ...(Option.isNone(token.userId) && { principal_type: "client" }),
 });
 
 /** Resolve the JWT service, or fail with 404. */
@@ -1174,6 +1188,8 @@ const oauthClientResource = (c: OidcClient): R.OAuthClient =>
       ...definedKeys({
         postLogoutRedirectUris: c.postLogoutRedirectUris,
         backchannelLogoutUri: c.backchannelLogoutUri,
+        grantTypes: c.grantTypes?.filter(isGrantType),
+        scope: c.scope,
       }),
       clientType: c.type,
       skipConsent: c.skipConsent,
@@ -3944,6 +3960,8 @@ const oauthClientInput = (
   ...definedKeys({
     postLogoutRedirectUris: a.postLogoutRedirectUris,
     backchannelLogoutUri: a.backchannelLogoutUri ?? undefined,
+    grantTypes: a.grantTypes,
+    scope: a.scope,
   }),
   ...(a.clientType !== undefined && { type: a.clientType }),
   ...(a.skipConsent !== undefined && { skipConsent: a.skipConsent }),
@@ -3960,6 +3978,7 @@ const oauthClientUpdate = (a: S.OidcClientUpdatePayload): UpdateOidcClientInput 
   ...(a.backchannelLogoutUri !== undefined && {
     backchannelLogoutUri: Option.fromNullOr(a.backchannelLogoutUri),
   }),
+  ...definedKeys({ grantTypes: a.grantTypes, scope: a.scope }),
   ...(a.skipConsent !== undefined && { skipConsent: a.skipConsent }),
   ...(a.disabled !== undefined && { disabled: a.disabled }),
   ...(a.metadata !== undefined && { metadata: a.metadata }),
@@ -5420,6 +5439,7 @@ export const authGroupLayer = (
               }),
               ...(payload.scope !== undefined && { scope: payload.scope }),
               ...(payload.resource !== undefined && { resource: payload.resource }),
+              ...tokenExchangeParameters(payload),
               ...client,
               ...dpop,
             })
@@ -5431,6 +5451,7 @@ export const authGroupLayer = (
             ...(result.refreshToken !== undefined && { refresh_token: result.refreshToken }),
             ...(result.idToken !== undefined && { id_token: result.idToken }),
             scope: result.scope,
+            ...definedKeys({ issued_token_type: result.issuedTokenType }),
           };
         }),
       )

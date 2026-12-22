@@ -71,6 +71,18 @@ import {
 } from "./OidcLogout.ts";
 import * as LogoutFlow from "./OidcLogoutFlow.ts";
 import { buildRedirect } from "./OidcUrls.ts";
+import * as Exchange from "./OidcTokenExchange.ts";
+import type { OidcActClaim, OidcActor, OidcGrantType } from "./OidcTokenExchange.ts";
+import type * as Entity from "./Entity.ts";
+import type * as Policy from "./Policy.ts";
+
+export {
+  OIDC_CLIENT_ENTITY,
+  OIDC_GRANT_TYPES,
+  OIDC_RESOURCE_ENTITY,
+  OIDC_TOKEN_EXCHANGE_ACTION,
+} from "./OidcTokenExchange.ts";
+export type { OidcActClaim, OidcActor, OidcGrantType } from "./OidcTokenExchange.ts";
 
 /** Failure to register a client or process an authorization request. */
 export class OidcProviderError extends Schema.TaggedError<
@@ -192,16 +204,18 @@ export interface OidcClient {
    */
   readonly backchannelLogoutSessionRequired?: boolean;
   /**
-   * RFC 7591 `grant_types` the client registered for. When present the token
-   * endpoint refuses any other grant with `unauthorized_client`; when absent
-   * (statically/admin-registered clients) every supported grant is allowed.
+   * RFC 7591 `grant_types` the client registered for. The token endpoint
+   * refuses any other grant with `unauthorized_client`; when absent, the client
+   * may use `authorization_code` and `refresh_token`. `client_credentials` and
+   * token exchange are only for a client that names them.
    */
   readonly grantTypes?: readonly string[];
   /** RFC 7591 `response_types` the client registered for. */
   readonly responseTypes?: readonly string[];
   /**
    * Space-separated scopes the client registered for. When present the
-   * authorization endpoint rejects requests for anything outside this set.
+   * authorization endpoint, `client_credentials` and token exchange refuse
+   * anything outside this set.
    */
   readonly scope?: string;
   /** `true` when the client was created via RFC 7591 dynamic registration. */
@@ -330,7 +344,12 @@ export interface OidcToken {
   readonly tokenHash: string;
   readonly kind: "access" | "refresh" | "rotated";
   readonly clientId: string;
-  readonly userId: string;
+  /**
+   * The user the token acts for. Absent on a client's own token
+   * (`client_credentials`, and one exchanged from it): a store must keep the
+   * absence, never an empty string.
+   */
+  readonly userId?: string;
   readonly scopes: readonly string[];
   readonly expiresAt: DateTime.Utc;
   readonly createdAt: DateTime.Utc;
@@ -361,6 +380,14 @@ export interface OidcToken {
   readonly claims?: OidcGrantedClaims;
   /** On a refresh token, under `config.logout`: the `sid` of its ID tokens. */
   readonly sid?: string;
+  /**
+   * The `tokenHash` of the token this one was exchanged for (RFC 8693). It is
+   * accepted only while that token is, so a store that dropped this would let
+   * an exchanged token outlive its subject token's revocation.
+   */
+  readonly exchangedFrom?: string;
+  /** Who acts for the token's subject: set by an exchange with an `actor_token`. */
+  readonly actor?: OidcActor;
 }
 
 /** Store for issued access and refresh tokens. */
@@ -445,6 +472,13 @@ export interface RegisterOidcClientInput {
   /** Default `false`. */
   readonly skipConsent?: boolean;
   readonly metadata?: Types.JsonObject;
+  /**
+   * The grants the client may use (default `authorization_code` and
+   * `refresh_token`). One without `authorization_code` needs no redirect URI.
+   */
+  readonly grantTypes?: ReadonlyArray<OidcGrantType>;
+  /** Space-separated scopes the client is held to; default any it may be granted. */
+  readonly scope?: string;
 }
 
 /** Result of registering a client: the plaintext secret is shown exactly once. */
@@ -465,6 +499,8 @@ export interface UpdateOidcClientInput {
   readonly skipConsent?: boolean;
   readonly disabled?: boolean;
   readonly metadata?: Types.JsonObject;
+  readonly grantTypes?: ReadonlyArray<OidcGrantType>;
+  readonly scope?: string;
 }
 
 // -----------------------------------------------------------------------------
@@ -789,6 +825,15 @@ export interface OidcTokenRequest {
   readonly dpopProof?: string;
   /** RFC 8707: the protected resource the access token is for. */
   readonly resource?: string;
+  /** RFC 8693: the access token to exchange, and its type. */
+  readonly subjectToken?: string;
+  readonly subjectTokenType?: string;
+  /** RFC 8693: an access token of the calling client's, naming who will act for the subject. */
+  readonly actorToken?: string;
+  readonly actorTokenType?: string;
+  readonly requestedTokenType?: string;
+  /** RFC 8693: another name for `resource`; given both, they must agree. */
+  readonly audience?: string;
 }
 
 /**
@@ -819,8 +864,12 @@ export interface OidcIntrospectionRequest extends OidcRevocationRequest {
 
 /** What an active access token is, as introspection reports it (RFC 7662 §2.2). */
 export interface OidcIntrospection {
-  readonly userId: string;
-  /** The `sub` the token's client sees: `userId`, or its pairwise subject. */
+  /** The user the token acts for; `None` for a client's own token. */
+  readonly userId: Option.Option<string>;
+  /**
+   * The `sub` the token's client sees: `userId` or its pairwise subject, and
+   * for a client's own token its `clientId`.
+   */
   readonly subject: string;
   readonly clientId: string;
   readonly scopes: readonly string[];
@@ -831,6 +880,8 @@ export interface OidcIntrospection {
   readonly tokenType: "Bearer" | "DPoP";
   /** The thumbprint of the key a DPoP-bound token is bound to (RFC 9449 §6.2). */
   readonly jkt: Option.Option<string>;
+  /** Who acts for the subject, each `sub` as the token's client sees it. */
+  readonly act: Option.Option<OidcActClaim>;
 }
 
 /** Who may call the introspection endpoint (RFC 7662 §2.1). */
@@ -852,6 +903,8 @@ export interface OidcTokenResult {
   readonly refreshToken?: string;
   readonly idToken?: string;
   readonly scope: string;
+  /** RFC 8693 §2.2.1: the type of `accessToken`, in answer to an exchange. */
+  readonly issuedTokenType?: string;
 }
 
 /** A statically configured, implicitly trusted client (consent skipped). */
@@ -880,6 +933,13 @@ export interface TrustedOidcClient {
    * Needs an {@link OidcJwtReplayStore}.
    */
   readonly dpopBoundAccessTokens?: boolean;
+  /**
+   * The grants the client may use (default `authorization_code` and
+   * `refresh_token`): name `client_credentials` or token exchange to allow it.
+   */
+  readonly grantTypes?: ReadonlyArray<OidcGrantType>;
+  /** Space-separated scopes the client is held to; default any it may be granted. */
+  readonly scope?: string;
 }
 
 /**
@@ -894,13 +954,32 @@ export interface OidcTokenPresentation {
 
 /** What a protected resource learns of an access token it accepted. */
 export interface OidcAccessTokenInfo {
-  readonly userId: string;
+  /**
+   * The user the token acts for; `None` for a client's own token
+   * (`client_credentials`). {@link accessTokenPrincipal} answers either.
+   */
+  readonly userId: Option.Option<string>;
   readonly clientId: string;
   readonly scopes: readonly string[];
   /** The resource the token is for (RFC 8707). */
   readonly audience: string;
   readonly expiresAt: DateTime.Utc;
+  /** Who acts for the token's subject (RFC 8693 §4.1), after an exchange that named an actor. */
+  readonly act: Option.Option<OidcActClaim>;
 }
+
+/**
+ * Who an accepted access token acts for: `User::"<user id>"`, or for a client's
+ * own token `OidcClient::"<client id>"`. Its credential class is `"machine"`
+ * either way.
+ */
+export const accessTokenPrincipal = (
+  info: Pick<OidcAccessTokenInfo, "userId" | "clientId">,
+): Entity.EntityRef =>
+  Exchange.principalOf({
+    clientId: info.clientId,
+    ...definedKeys({ userId: Option.getOrUndefined(info.userId) }),
+  });
 
 /** The request a protected resource is answering, for {@link OidcProviderService}'s `verifyAccessToken`. */
 export interface OidcResourceRequest {
@@ -1014,6 +1093,16 @@ export interface OidcProviderConfig {
    * not the root secret, which is meant to be rotated.
    */
   readonly pairwiseSubjects?: { readonly secret: Redacted.Redacted };
+  /**
+   * Decides each RFC 8693 token exchange; without it every one is refused. The
+   * principal is the calling client (`OidcClient::"<client id>"`), the action
+   * `oauth:token-exchange` and the resource the audience asked for
+   * (`OidcResource::"<uri>"`). The context holds `scopes`, `subject` (the user
+   * or client the token acts for), `subjectClient` (whom it was issued to),
+   * and, when there is one, `subjectAudience` and `actor`. Combine several
+   * rules with `Policy.all`.
+   */
+  readonly tokenExchangePolicy?: Policy.Policy;
   /** Authorization code lifetime (a number is milliseconds; default `"10 minutes"`). */
   readonly codeExpiresIn?: Duration.Input;
   /** Access token lifetime (a number is milliseconds; default `"1 hour"`). */
@@ -1234,6 +1323,12 @@ export class OidcProviderService extends Context.Service<
      * `refresh_token` (rotating) grants. Client authentication accepts a
      * secret for confidential clients; public clients must present a PKCE
      * verifier instead.
+     *
+     * A confidential client registered for it also gets `client_credentials`
+     * (a token of its own) and token exchange (RFC 8693): a narrower token for
+     * one of `config.resources`, traded for an access token of this provider
+     * where `config.tokenExchangePolicy` allows. An exchanged token expires no
+     * later than the one it came from and is refused once that one is revoked.
      */
     readonly token: (
       request: OidcTokenRequest,
@@ -1364,6 +1459,9 @@ const authorizationResponse = (
 const isResourceUri = (uri: string): boolean =>
   URL.canParse(uri) && !uri.includes("#") && new URL(uri).protocol !== "";
 
+const invalidGrant = (description: string) =>
+  new OidcTokenError({ error: "invalid_grant", description });
+
 const invalidTarget = (description: string) =>
   new OidcTokenError({ error: "invalid_target", description });
 
@@ -1373,9 +1471,16 @@ const invalidToken = () =>
     message: "Invalid or expired access token",
   });
 
+const isUnexpiredAccess = (record: OidcToken, now: DateTime.Utc): boolean =>
+  record.kind === "access" && DateTime.isLessThanOrEqualTo(now, record.expiresAt);
+
 /** An active token as introspection reports it. */
-const introspection = (record: OidcToken, subject: string): OidcIntrospection => ({
-  userId: record.userId,
+const introspection = (
+  record: OidcToken,
+  subject: string,
+  act: Option.Option<OidcActClaim>,
+): OidcIntrospection => ({
+  userId: Option.fromUndefinedOr(record.userId),
   subject,
   clientId: record.clientId,
   scopes: record.scopes,
@@ -1384,12 +1489,23 @@ const introspection = (record: OidcToken, subject: string): OidcIntrospection =>
   issuedAt: record.createdAt,
   tokenType: record.jkt === undefined ? "Bearer" : "DPoP",
   jkt: Option.fromUndefinedOr(record.jkt),
+  act,
 });
+
+const exchangeError = (refusal: Exchange.Refusal) => new OidcTokenError(refusal);
+
+/** Whether `client` may use `grantType`: one it registered for, else a code or a refresh. */
+const mayUseGrant = (client: OidcClient, grantType: string): boolean =>
+  client.grantTypes?.includes(grantType) ?? !Exchange.isMachineGrant(grantType);
 
 const parseScopes = (scope = ""): readonly string[] => scope.split(" ").filter(Str.isNonEmpty);
 
 /** Scopes clients may request when `allowedScopes` isn't configured. */
 export const DEFAULT_OIDC_SCOPES = ["openid", "profile", "email", "offline_access"] as const;
+
+/** Whether a scope is about a user or their grant, which a client's own token has none of. */
+const isUserScope = (scope: string): boolean =>
+  DEFAULT_OIDC_SCOPES.some((userScope) => userScope === scope);
 
 /** The shortest pairwise secret, in bytes. */
 const MIN_PAIRWISE_SECRET_BYTES = 32;
@@ -1588,9 +1704,15 @@ const isAllowedRedirectUri = (uri: string): boolean => {
   return false;
 };
 
-/** A client's redirect URIs: at least one, each passing {@link isAllowedRedirectUri}. */
-const checkRedirectUris = (uris: readonly string[]): Effect.Effect<void, OidcProviderError> => {
-  if (Arr.isReadonlyArrayEmpty(uris)) {
+/**
+ * A client's redirect URIs: each passing {@link isAllowedRedirectUri}, and at
+ * least one unless its `grantTypes` leave the authorization code out.
+ */
+const checkRedirectUris = (
+  uris: readonly string[],
+  grantTypes: ReadonlyArray<string> = ["authorization_code"],
+): Effect.Effect<void, OidcProviderError> => {
+  if (Arr.isReadonlyArrayEmpty(uris) && grantTypes.includes("authorization_code")) {
     return Effect.fail(
       new OidcProviderError({
         code: ErrorCode.OIDC_REDIRECT_URI_INVALID,
@@ -1940,6 +2062,8 @@ export const make = (
                 ...definedKeys({
                   postLogoutRedirectUris: c.postLogoutRedirectUris,
                   backchannelLogoutUri: c.backchannelLogoutUri,
+                  grantTypes: c.grantTypes,
+                  scope: c.scope,
                 }),
               } satisfies OidcClient,
             ] as const;
@@ -2057,7 +2181,7 @@ export const make = (
           tokenHash: yield* revokedFamilyKey(familyId),
           kind: "rotated",
           clientId: from.clientId,
-          userId: from.userId,
+          ...definedKeys({ userId: from.userId }),
           scopes: [],
           expiresAt: from.absoluteExpiresAt ?? from.expiresAt,
           createdAt: yield* DateTime.now,
@@ -2555,6 +2679,66 @@ export const make = (
           : Option.some("DPoP proof is signed by another key than the token is bound to");
       });
 
+    /** The record of an access token that has not expired. */
+    const unexpiredAccessToken = (accessToken: string) =>
+      Effect.zipWith(
+        lookupByToken(secretDigests, tokenStore.get)(accessToken),
+        DateTime.now,
+        (found, now) => Option.filter(found, (record) => isUnexpiredAccess(record, now)),
+      );
+
+    /**
+     * The tokens an exchanged token descends from, nearest first, or `None`
+     * once one is gone (revoked with its family, its user or its client) or
+     * its client is disabled. A token never exchanged has none.
+     */
+    const exchangeLineage = (
+      record: OidcToken,
+    ): Effect.Effect<Option.Option<ReadonlyArray<OidcToken>>, AuthError> =>
+      Effect.gen(function* () {
+        if (record.exchangedFrom === undefined) return Option.some([]);
+        const parent = yield* tokenStore.get(record.exchangedFrom);
+        if (Option.isNone(parent) || !isUnexpiredAccess(parent.value, yield* DateTime.now)) {
+          return Option.none();
+        }
+        if (Option.isNone(yield* activeClient(parent.value.clientId))) return Option.none();
+        return Option.map(yield* exchangeLineage(parent.value), (rest) => [parent.value, ...rest]);
+      });
+
+    /**
+     * Whom a token acts for while it may still be used: its client, active, and
+     * its user, in good standing, or no user for a client's own token.
+     */
+    const activeHolder = (record: OidcToken) =>
+      Effect.gen(function* () {
+        const client = yield* activeClient(record.clientId);
+        if (Option.isNone(client)) return Option.none();
+        const lineage = yield* exchangeLineage(record);
+        if (Option.isNone(lineage)) return Option.none();
+        const holder = { client: client.value, exchanges: lineage.value.length };
+        if (record.userId === undefined) {
+          return Option.some({ ...holder, user: Option.none<Types.User>() });
+        }
+        const user = yield* activeUser(record.userId);
+        return Option.map(user, (found) => ({ ...holder, user: Option.some(found) }));
+      });
+
+    /** The `sub` `client` sees for a token's principal: a client is its own id. */
+    const principalSubject = (client: OidcClient) => (principal: Entity.EntityRef) =>
+      principal.type === Exchange.OIDC_CLIENT_ENTITY
+        ? Effect.succeed(principal.id)
+        : subjectFor(client, principal.id);
+
+    const introspected = (client: OidcClient, record: OidcToken) =>
+      Effect.gen(function* () {
+        const subjectOf = principalSubject(client);
+        const act = yield* Option.match(Option.fromUndefinedOr(record.actor), {
+          onNone: () => Effect.succeedNone,
+          onSome: (actor) => Effect.asSome(Exchange.actClaim(actor, subjectOf)),
+        });
+        return introspection(record, yield* subjectOf(Exchange.principalOf(record)), act);
+      });
+
     /**
      * The record and user of an access token presented for `audience` (`None`:
      * userinfo, which takes only tokens restricted to no resource), or why it
@@ -2568,14 +2752,8 @@ export const make = (
       request: { readonly method: string; readonly url: string },
     ) =>
       Effect.gen(function* () {
-        const found = yield* lookupByToken(secretDigests, tokenStore.get)(accessToken);
-        if (
-          Option.isNone(found) ||
-          found.value.kind !== "access" ||
-          DateTime.isGreaterThan(yield* DateTime.now, found.value.expiresAt)
-        ) {
-          return yield* invalidToken();
-        }
+        const found = yield* unexpiredAccessToken(accessToken);
+        if (Option.isNone(found)) return yield* invalidToken();
         const record = found.value;
         if (record.audience !== Option.getOrUndefined(audience)) {
           return yield* new OidcProviderError({
@@ -2590,29 +2768,19 @@ export const make = (
             message: refusal.value,
           });
         }
-        const client = yield* activeClient(record.clientId);
-        const user = Option.isSome(client) ? yield* activeUser(record.userId) : Option.none();
-        if (Option.isNone(client) || Option.isNone(user)) return yield* invalidToken();
-        return { record, client: client.value, user: user.value };
+        const holder = yield* activeHolder(record);
+        if (Option.isNone(holder)) return yield* invalidToken();
+        return { record, ...holder.value };
       });
 
     /** RFC 7662 without a resource: the token's own state, its binding reported, not checked. */
     const introspectToken = (accessToken: string) =>
       Effect.gen(function* () {
-        const found = yield* lookupByToken(secretDigests, tokenStore.get)(accessToken);
-        if (
-          Option.isNone(found) ||
-          found.value.kind !== "access" ||
-          DateTime.isGreaterThan(yield* DateTime.now, found.value.expiresAt)
-        ) {
-          return Option.none<OidcIntrospection>();
-        }
-        const record = found.value;
-        const client = yield* activeClient(record.clientId);
-        if (Option.isNone(client) || Option.isNone(yield* activeUser(record.userId))) {
-          return Option.none<OidcIntrospection>();
-        }
-        return Option.some(introspection(record, yield* subjectFor(client.value, record.userId)));
+        const found = yield* unexpiredAccessToken(accessToken);
+        if (Option.isNone(found)) return Option.none<OidcIntrospection>();
+        const holder = yield* activeHolder(found.value);
+        if (Option.isNone(holder)) return Option.none<OidcIntrospection>();
+        return Option.some(yield* introspected(holder.value.client, found.value));
       });
 
     /** The resource's own check, over the wire: any refusal is an inactive token. */
@@ -2631,11 +2799,7 @@ export const make = (
             }),
           )
       ).pipe(
-        Effect.flatMap(({ client, record }) =>
-          Effect.map(subjectFor(client, record.userId), (subject) =>
-            Option.some(introspection(record, subject)),
-          ),
-        ),
+        Effect.flatMap(({ client, record }) => Effect.asSome(introspected(client, record))),
         Effect.catchTag("OidcProviderError", () => Effect.succeedNone),
       );
 
@@ -2656,6 +2820,205 @@ export const make = (
         return Effect.fail(invalidTarget("The grant is for another resource"));
       }
       return Effect.succeed(requested);
+    };
+
+    /** Whether `client`'s registration and the resource let a machine grant hold `scope`. */
+    const machineScopeAllowed = (client: OidcClient, resource: Option.Option<string>) => {
+      const registered = Option.map(Option.fromUndefinedOr(client.scope), parseScopes);
+      return (scope: string) =>
+        grantableScopes([scope], resource) &&
+        Option.getOrElse(
+          Option.map(registered, (scopes) => scopes.includes(scope)),
+          () => true,
+        );
+    };
+
+    /** Store an access token with no refresh or ID token beside it, and answer it. */
+    const issueAccessToken = (
+      jkt: Option.Option<string>,
+      token: Omit<OidcToken, "tokenHash" | "kind" | "createdAt" | "jkt">,
+    ) =>
+      Effect.gen(function* () {
+        const accessToken = yield* randomToken();
+        const now = yield* DateTime.now;
+        yield* tokenStore.create({
+          ...token,
+          tokenHash: yield* hashSecret(accessToken),
+          kind: "access",
+          createdAt: now,
+          ...definedKeys({ jkt: Option.getOrUndefined(jkt) }),
+        });
+        return {
+          accessToken,
+          tokenType: Option.isSome(jkt) ? "DPoP" : "Bearer",
+          expiresIn: Math.floor(Duration.toSeconds(DateTime.distance(now, token.expiresAt))),
+          scope: token.scopes.join(" "),
+        } satisfies OidcTokenResult;
+      });
+
+    /**
+     * The `client_credentials` grant (OAuth 2.1 §4.2): a token that acts for
+     * the client itself. Scopes about a user mean nothing on it, so they are
+     * refused when asked for and left out of the client's default.
+     */
+    const clientCredentials = (
+      client: OidcClient,
+      request: OidcTokenRequest,
+      jkt: Option.Option<string>,
+    ) =>
+      Effect.gen(function* () {
+        const audience = yield* grantAudience(
+          Option.fromUndefinedOr(request.resource),
+          Option.none(),
+        );
+        if (Option.isNone(audience) && Arr.isReadonlyArrayNonEmpty(resources)) {
+          return yield* invalidTarget("Missing resource");
+        }
+        const allowed = machineScopeAllowed(client, audience);
+        const grantable = (scope: string) => !isUserScope(scope) && allowed(scope);
+        const scopes =
+          request.scope === undefined
+            ? Arr.filter(parseScopes(client.scope), grantable)
+            : parseScopes(request.scope);
+        if (!Arr.every(scopes, grantable)) {
+          return yield* new OidcTokenError({
+            error: "invalid_scope",
+            description: "The client may not be granted a requested scope",
+          });
+        }
+        return yield* issueAccessToken(jkt, {
+          clientId: client.clientId,
+          scopes,
+          familyId: yield* randomToken(),
+          expiresAt: DateTime.add(yield* DateTime.now, { milliseconds: accessTokenExpiresIn }),
+          ...definedKeys({ audience: Option.getOrUndefined(audience) }),
+        });
+      });
+
+    /** A token presented to be exchanged, or as the actor: one of ours and still active. */
+    const exchangeable = (token: string, role: "subject" | "actor") =>
+      Effect.gen(function* () {
+        const record = yield* unexpiredAccessToken(token);
+        const holder = yield* Option.match(record, {
+          onNone: () => Effect.succeedNone,
+          onSome: activeHolder,
+        });
+        const active = Option.all({ record, holder });
+        if (Option.isNone(active)) {
+          return yield* invalidGrant(`The ${role} token is invalid or expired`);
+        }
+        return active.value;
+      });
+
+    /**
+     * Who the exchanged token says is acting. The actor token must have been
+     * issued to the caller, so no client names an actor on the strength of a
+     * token somebody presented to it.
+     */
+    const exchangeActor = (client: OidcClient, request: OidcTokenRequest) =>
+      Effect.gen(function* () {
+        if (request.actorToken === undefined) return Option.none<Entity.EntityRef>();
+        const { record } = yield* exchangeable(request.actorToken, "actor");
+        return record.clientId === client.clientId
+          ? Option.some(Exchange.principalOf(record))
+          : yield* invalidGrant("The actor token was issued to another client");
+      });
+
+    /**
+     * The scopes an exchange grants: those asked for, which the subject token
+     * must hold, else every one of its scopes the target and the caller allow.
+     */
+    const exchangeScopes = (
+      client: OidcClient,
+      request: OidcTokenRequest,
+      held: ReadonlyArray<string>,
+      target: string,
+    ) =>
+      Effect.gen(function* () {
+        const allowed = machineScopeAllowed(client, Option.some(target));
+        if (request.scope === undefined) return Arr.filter(held, allowed);
+        const requested = parseScopes(request.scope);
+        if (!Arr.every(requested, (scope) => held.includes(scope))) {
+          return yield* invalidGrant("The subject token does not hold a requested scope");
+        }
+        return Arr.every(requested, allowed)
+          ? requested
+          : yield* new OidcTokenError({
+              error: "invalid_scope",
+              description: "A requested scope is not one of the audience's",
+            });
+      });
+
+    /** Token exchange (RFC 8693): a narrower token for one resource, for an access token held. */
+    const exchangeToken = (
+      client: OidcClient,
+      request: OidcTokenRequest,
+      jkt: Option.Option<string>,
+    ) =>
+      Effect.gen(function* () {
+        const { subjectToken, target } = yield* Effect.fromResult(
+          Exchange.readExchange(request),
+        ).pipe(Effect.mapError(exchangeError));
+        if (!knownResource(target)) return yield* invalidTarget("Unknown resource");
+        const { holder, record } = yield* exchangeable(subjectToken, "subject");
+        if (holder.exchanges >= Exchange.MAX_EXCHANGE_DEPTH) {
+          return yield* invalidGrant("The subject token was exchanged too many times");
+        }
+        const actor = yield* exchangeActor(client, request);
+        const scopes = yield* exchangeScopes(client, request, record.scopes, target);
+        const allowed = yield* Exchange.mayExchange(
+          Option.fromUndefinedOr(config.tokenExchangePolicy),
+          { clientId: client.clientId, target, scopes, subject: record, actor },
+        );
+        if (!allowed) {
+          yield* Effect.logWarning("Token exchange refused by policy").pipe(
+            Effect.annotateLogs({ clientId: client.clientId, target }),
+          );
+          return yield* invalidTarget("The client may not exchange this token for the audience");
+        }
+        const now = yield* DateTime.now;
+        const issued = yield* issueAccessToken(jkt, {
+          clientId: client.clientId,
+          scopes,
+          audience: target,
+          exchangedFrom: record.tokenHash,
+          // Never past the subject token, or exchanging would extend a grant.
+          expiresAt: DateTime.min(
+            record.expiresAt,
+            DateTime.add(now, { milliseconds: accessTokenExpiresIn }),
+          ),
+          ...definedKeys({
+            userId: record.userId,
+            familyId: record.familyId,
+            actor: Option.match(actor, {
+              onNone: () => record.actor,
+              onSome: (principal) => ({ principal, ...definedKeys({ actor: record.actor }) }),
+            }),
+          }),
+        });
+        return { ...issued, issuedTokenType: Exchange.ACCESS_TOKEN_TYPE };
+      });
+
+    /** The grants only a confidential client registered for them may use. */
+    const machineGrant = (
+      client: OidcClient,
+      request: OidcTokenRequest,
+      jkt: Option.Option<string>,
+    ): Effect.Effect<OidcTokenResult, OidcTokenError | AuthError> => {
+      if (!Exchange.isMachineGrant(request.grantType)) {
+        return Effect.fail(new OidcTokenError({ error: "unsupported_grant_type" }));
+      }
+      if (!isConfidential(client)) {
+        return Effect.fail(
+          new OidcTokenError({
+            error: "unauthorized_client",
+            description: "Only a confidential client may use this grant",
+          }),
+        );
+      }
+      return request.grantType === "client_credentials"
+        ? clientCredentials(client, request, jkt)
+        : exchangeToken(client, request, jkt);
     };
 
     /** The client's key for an assertion's header, from its `jwks` or its `jwks_uri`. */
@@ -3156,7 +3519,7 @@ export const make = (
       scopes_supported: [...supportedScopes],
       response_types_supported: ["code"],
       response_modes_supported: ["query"],
-      grant_types_supported: ["authorization_code", "refresh_token"],
+      grant_types_supported: [...Exchange.OIDC_GRANT_TYPES],
       token_endpoint_auth_methods_supported: [...authMethodsSupported],
       revocation_endpoint: revocationEndpoint,
       revocation_endpoint_auth_methods_supported: [...authMethodsSupported],
@@ -3313,7 +3676,7 @@ export const make = (
         input: RegisterOidcClientInput,
         registrarUserId?: string,
       ) {
-        yield* checkRedirectUris(input.redirectUris);
+        yield* checkRedirectUris(input.redirectUris, input.grantTypes);
         yield* checkLogoutInput(
           input.postLogoutRedirectUris ?? [],
           Option.fromUndefinedOr(input.backchannelLogoutUri),
@@ -3335,6 +3698,8 @@ export const make = (
           ...definedKeys({
             postLogoutRedirectUris: input.postLogoutRedirectUris,
             backchannelLogoutUri: input.backchannelLogoutUri,
+            grantTypes: input.grantTypes,
+            scope: input.scope,
           }),
           createdAt: now,
           updatedAt: now,
@@ -3368,7 +3733,7 @@ export const make = (
         }
         const existing = foundExisting.value;
         if (input.redirectUris !== undefined) {
-          yield* checkRedirectUris(input.redirectUris);
+          yield* checkRedirectUris(input.redirectUris, input.grantTypes ?? existing.grantTypes);
         }
         yield* checkLogoutInput(
           input.postLogoutRedirectUris ?? [],
@@ -3388,6 +3753,7 @@ export const make = (
           ...(input.skipConsent !== undefined && { skipConsent: input.skipConsent }),
           ...(input.disabled !== undefined && { disabled: input.disabled }),
           ...(input.metadata !== undefined && { metadata: input.metadata }),
+          ...definedKeys({ grantTypes: input.grantTypes, scope: input.scope }),
           updatedAt: yield* DateTime.now,
         });
       }),
@@ -3655,9 +4021,7 @@ export const make = (
           const client = yield* authenticateClient(request);
 
           // RFC 6749 §5.2: a client may only use the grants it registered for.
-          // `grantTypes` is set by dynamic registration only — statically and
-          // admin-registered clients keep access to every supported grant.
-          if (client.grantTypes !== undefined && !client.grantTypes.includes(request.grantType)) {
+          if (!mayUseGrant(client, request.grantType)) {
             return yield* new OidcTokenError({
               error: "unauthorized_client",
               description: `The client is not registered for the ${request.grantType} grant`,
@@ -3806,7 +4170,12 @@ export const make = (
               return yield* new OidcTokenError({ error: "invalid_grant" });
             }
             const record = foundRecord.value;
-            if (record.kind !== "refresh" || record.clientId !== client.clientId) {
+            const { userId } = record;
+            if (
+              record.kind !== "refresh" ||
+              record.clientId !== client.clientId ||
+              userId === undefined
+            ) {
               return yield* new OidcTokenError({ error: "invalid_grant" });
             }
             // RFC 9449 §5: a bound refresh token is used only with its key.
@@ -3847,7 +4216,7 @@ export const make = (
               tokenHash: yield* rotationRecordKey(record.tokenHash),
               kind: "rotated",
               clientId: record.clientId,
-              userId: record.userId,
+              userId,
               scopes: [],
               expiresAt: absoluteExpiresAt,
               createdAt: yield* DateTime.now,
@@ -3877,7 +4246,7 @@ export const make = (
 
             const issued = yield* issueTokens({
               client,
-              userId: record.userId,
+              userId,
               scopes: effectiveScopes,
               familyId,
               absoluteExpiresAt,
@@ -3898,7 +4267,7 @@ export const make = (
             return issued;
           }
 
-          return yield* new OidcTokenError({ error: "unsupported_grant_type" });
+          return yield* machineGrant(client, request, jkt);
         }).pipe(
           Effect.withSpan(Obs.spanNames.oidcToken, { attributes: { grant: request.grantType } }),
           Effect.tap(() => Obs.recordOidcTokenRequest(request.grantType, "success")),
@@ -3923,7 +4292,9 @@ export const make = (
         }
         const record = found.value;
         // The marker `revokeFamily` writes also refuses a rotation in flight.
-        yield* record.familyId === undefined
+        // An exchanged token shares the user's family, which is not its
+        // holder's to end: it goes alone, and what was exchanged from it with it.
+        yield* record.familyId === undefined || record.exchangedFrom !== undefined
           ? tokenStore.delete(tokenHash)
           : revokeFamily(record.familyId, record);
       }),
@@ -3954,8 +4325,10 @@ export const make = (
               { method, url: userinfoEndpoint },
             );
             // OIDC Core §5.3: userinfo answers only a token granted `openid`.
-            if (!record.scopes.includes("openid")) return yield* invalidToken();
-            return yield* claimsFor(client, user, record.scopes, record.claims?.userinfo);
+            if (!record.scopes.includes("openid") || Option.isNone(user)) {
+              return yield* invalidToken();
+            }
+            return yield* claimsFor(client, user.value, record.scopes, record.claims?.userinfo);
           }).pipe(Effect.withSpan(Obs.spanNames.oidcUserinfo)),
       ),
 
@@ -3976,11 +4349,15 @@ export const make = (
           request,
         );
         return {
-          userId: record.userId,
+          userId: Option.fromUndefinedOr(record.userId),
           clientId: record.clientId,
           scopes: record.scopes,
           audience: request.resource,
           expiresAt: record.expiresAt,
+          act:
+            record.actor === undefined
+              ? Option.none()
+              : Option.some(yield* Exchange.actClaim(record.actor, (p) => Effect.succeed(p.id))),
         } satisfies OidcAccessTokenInfo;
       }),
 

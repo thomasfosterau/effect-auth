@@ -21,7 +21,9 @@ import {
   HttpServerResponse,
 } from "effect/http";
 import { AuthError } from "../Errors.ts";
+import * as Authorizer from "../Authorizer.ts";
 import {
+  accessTokenPrincipal,
   type OidcAccessTokenInfo,
   OidcProviderService,
   type OidcResourceRequest,
@@ -178,11 +180,12 @@ const introspect = (
       return yield* new InvalidAccessToken({ message: "Invalid or expired access token" });
     }
     return {
-      userId: sub,
+      userId: answer.principal_type === "client" ? Option.none() : Option.some(sub),
       clientId,
       scopes: (answer.scope ?? "").split(" ").filter(Str.isNonEmpty),
       audience: aud,
       expiresAt: DateTime.makeUnsafe(exp * 1000),
+      act: Option.fromUndefinedOr(answer.act),
     };
   });
 
@@ -403,14 +406,18 @@ export const requireScopes = (
 /**
  * Router middleware for the routes it is provided to: authenticates each
  * request with {@link authenticate}, answers a refusal with its challenge and
- * provides {@link CurrentAccessGrant} to the route. Every answer is
+ * provides {@link CurrentAccessGrant} to the route, with the token's principal
+ * (`accessTokenPrincipal`) as `CurrentPrincipal` and `"machine"` as
+ * `CurrentCredential`, so the route can ask an `Authorizer`. Every answer is
  * `no-store`, since it depends on the token.
  */
 export const middleware = (
   config: ResourceServerConfig,
   options: { readonly scopes?: ReadonlyArray<string> } = {},
 ) =>
-  HttpRouter.middleware<{ provides: CurrentAccessGrant }>()(
+  HttpRouter.middleware<{
+    provides: CurrentAccessGrant | Authorizer.CurrentPrincipal | Authorizer.CurrentCredential;
+  }>()(
     Effect.gen(function* () {
       yield* validateConfig(config).pipe(Effect.orDie);
       const verifier = yield* AccessTokenVerifier;
@@ -438,6 +445,8 @@ export const middleware = (
           if ("response" in outcome) return outcome.response;
           return yield* httpEffect.pipe(
             Effect.provideService(CurrentAccessGrant, outcome.grant),
+            Authorizer.CurrentPrincipal.provide(accessTokenPrincipal(outcome.grant)),
+            Authorizer.CurrentCredential.provide("machine"),
             Effect.map(withNoStore),
           );
         });

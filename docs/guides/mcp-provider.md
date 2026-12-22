@@ -33,7 +33,7 @@ Relative to the auth mount prefix (`/api/auth` above):
 | `GET /.well-known/oauth-authorization-server` | RFC 8414 metadata                                          |
 | `GET /.well-known/openid-configuration`       | OIDC discovery (a superset of the above)                   |
 | `GET /oauth2/authorize`                       | Authorization endpoint (`code`, PKCE `S256`)               |
-| `POST /oauth2/token`                          | Token endpoint (`authorization_code`, `refresh_token`)     |
+| `POST /oauth2/token`                          | Token endpoint, for the grants listed below                |
 | `POST /oauth2/revoke`                         | RFC 7009 token revocation                                  |
 | `POST /oauth2/introspect`                     | RFC 7662 introspection, for the clients in `introspection` |
 | `GET /oauth2/userinfo`                        | Standard claims for an `openid` access token               |
@@ -51,7 +51,12 @@ The metadata document advertises exactly what is turned on:
   "jwks_uri": "https://example.com/api/auth/.well-known/jwks.json",
   "scopes_supported": ["openid", "profile", "email", "offline_access", "site:read", "site:write"],
   "response_types_supported": ["code"],
-  "grant_types_supported": ["authorization_code", "refresh_token"],
+  "grant_types_supported": [
+    "authorization_code",
+    "refresh_token",
+    "client_credentials",
+    "urn:ietf:params:oauth:grant-type:token-exchange"
+  ],
   "token_endpoint_auth_methods_supported": ["client_secret_basic", "client_secret_post", "none"],
   "revocation_endpoint": "https://example.com/api/auth/oauth2/revoke",
   "revocation_endpoint_auth_methods_supported": [
@@ -65,7 +70,7 @@ The metadata document advertises exactly what is turned on:
 }
 ```
 
-With dynamic registration on, `registration_endpoint` is listed too. Client administration (`/oauth-clients`) is admin-gated JSON:API, not RFC 7591, so it is never advertised.
+With dynamic registration on, `registration_endpoint` is listed too. `client_credentials` and token exchange are listed always and given only to a client you register for them ([§5](#tokens-for-services)). Client administration (`/oauth-clients`) is admin-gated JSON:API, not RFC 7591, so it is never advertised.
 
 ## 3. How a client identifies itself
 
@@ -291,7 +296,7 @@ The answer is `200` with an empty body. Revoking either token ends its whole gra
 `@thomasfosterau/effect-auth/http` exports `ResourceServer`, the protected-resource side for an HTTP API or an MCP server:
 
 - `metadataRoutes(config)` serves the Protected Resource Metadata (RFC 9728) at `/.well-known/oauth-protected-resource/mcp` (the resource's path inserted) and at the bare `/.well-known/oauth-protected-resource`, which MCP clients try second.
-- `middleware(config, { scopes })` authenticates each request to the routes it is provided to. It reads the token from `Authorization: Bearer` (or `DPoP`) only, never a query parameter, checks it for `config.resource` through the `AccessTokenVerifier`, holds it to `scopes`, and provides `CurrentAccessGrant` (`{ userId, clientId, scopes, audience, expiresAt }`). A refusal is a `401` with `WWW-Authenticate: Bearer resource_metadata="…"` (plus `error="invalid_token"` when a token was sent), or a `403` `error="insufficient_scope", scope="…"` naming every scope needed. A verifier fault is a logged `500`, never a challenge.
+- `middleware(config, { scopes })` authenticates each request to the routes it is provided to. It reads the token from `Authorization: Bearer` (or `DPoP`) only, never a query parameter, checks it for `config.resource` through the `AccessTokenVerifier`, holds it to `scopes`, and provides `CurrentAccessGrant` (`{ userId, clientId, scopes, audience, expiresAt, act }`, where `userId` and `act` are `Option`s). It provides `CurrentPrincipal` and `CurrentCredential` (`"machine"`) too, so an `Authorizer` inside the route decides for the token's holder: `User::"<user id>"`, or `OidcClient::"<client id>"` for a [client's own token](#tokens-for-services). A refusal is a `401` with `WWW-Authenticate: Bearer resource_metadata="…"` (plus `error="invalid_token"` when a token was sent), or a `403` `error="insufficient_scope", scope="…"` naming every scope needed. A verifier fault is a logged `500`, never a challenge.
 - `requireScopes(config, scopes)` checks the current grant inside a route, such as before one tool runs, and `hasScopes` / `effectiveScopes` follow `scopeImplications` (`{ "site:write": ["site:read"] }`), for filtering the tool list.
 - `AccessTokenVerifier.layerFromProvider` verifies with the `OidcProviderService` in the same process. A resource server in another Worker uses `AccessTokenVerifier.layerIntrospection` instead ([§6](#6-worked-example-two-workers)).
 
@@ -301,9 +306,84 @@ Every answer from a route behind the middleware is `Cache-Control: no-store`, si
 
 ### Verifying in another Worker: introspection (RFC 7662)
 
-Access tokens are opaque and live in the token store, so a protected resource that cannot reach the store asks the provider. `POST /oauth2/introspect` answers a client listed in `introspection.clients` (and no other) with `{ "active": true, "sub", "client_id", "scope", "aud", "exp", "iat", "token_type", "cnf" }`, or `{ "active": false }` for a token that is unknown, expired, revoked, a refresh token, or whose client or user is no longer active. The discovery documents list it as `introspection_endpoint`. Every answer is read from the store, so a token revoked at `/oauth2/revoke`, by a refresh-token replay or by a ban is inactive on the very next call: there is no cache to wait out.
+Access tokens are opaque and live in the token store, so a protected resource that cannot reach the store asks the provider. `POST /oauth2/introspect` answers a client listed in `introspection.clients` (and no other) with `{ "active": true, "sub", "client_id", "scope", "aud", "exp", "iat", "token_type", "cnf", "act" }`, or `{ "active": false }` for a token that is unknown, expired, revoked, a refresh token, or whose client or user is no longer active. The discovery documents list it as `introspection_endpoint`. Every answer is read from the store, so a token revoked at `/oauth2/revoke`, by a refresh-token replay or by a ban is inactive on the very next call: there is no cache to wait out.
 
 `layerIntrospection` sends the extension parameters `resource`, `resource_method`, `resource_url`, `presentation_scheme` and `dpop_proof`, so the provider runs the same check `verifyAccessToken` would, DPoP proof and replay store included, and it refuses an answer for another resource. The MCP Worker holds no database credentials and no replay store of its own.
+
+### Tokens for services
+
+Two more grants issue access tokens without a browser. Both need a confidential client registered for the grant by name; a default client has neither, and dynamic registration and metadata documents cannot ask for them.
+
+```ts
+import * as Redacted from "effect/Redacted";
+import * as Condition from "@thomasfosterau/effect-auth/Condition";
+import * as Entity from "@thomasfosterau/effect-auth/Entity";
+import {
+  OIDC_CLIENT_ENTITY,
+  OIDC_RESOURCE_ENTITY,
+  OidcProviderService,
+} from "@thomasfosterau/effect-auth/OidcProvider";
+import * as Policy from "@thomasfosterau/effect-auth/Policy";
+
+const oidc = OidcProviderService.layer({
+  // …as in §1
+  resources: [
+    { uri: "https://example.com/mcp", scopes: ["site:read", "site:write"] },
+    { uri: "https://api.example.com", scopes: [] },
+  ],
+  // A scope both services read, so neither resource's own.
+  allowedScopes: ["openid", "profile", "email", "offline_access", "pages:read"],
+  trustedClients: [
+    {
+      clientId: "nightly-job",
+      clientSecret: Redacted.make(env.NIGHTLY_JOB_SECRET),
+      name: "Nightly job",
+      redirectUris: [],
+      grantTypes: ["client_credentials"],
+      scope: "pages:read",
+    },
+    {
+      clientId: "mcp-worker",
+      clientSecret: Redacted.make(env.MCP_WORKER_SECRET),
+      name: "MCP Worker",
+      redirectUris: [],
+      grantTypes: ["client_credentials", "urn:ietf:params:oauth:grant-type:token-exchange"],
+    },
+  ],
+  // The MCP Worker may call the API for the user whose token it was sent.
+  tokenExchangePolicy: Policy.permit({
+    id: "mcp-worker-calls-the-api",
+    principal: Policy.eq(Entity.ref(OIDC_CLIENT_ENTITY, "mcp-worker")),
+    resource: Policy.eq(Entity.ref(OIDC_RESOURCE_ENTITY, "https://api.example.com")),
+    when: Condition.eq(
+      Condition.attr("context", "subjectAudience"),
+      Condition.lit("https://example.com/mcp"),
+    ),
+  }),
+});
+```
+
+**`client_credentials`** is for a service acting for itself. The client sends `grant_type=client_credentials`, a `resource` and optionally a `scope`, and gets an access token alone. It has no user: its `sub` is the client's id, a resource server sees `userId` as `None`, and the scopes about a user (`openid`, `profile`, `email`, `offline_access`) are refused. Without a `scope` the token holds what the client is registered for.
+
+**Token exchange** (RFC 8693) is for a service that must call another one for the user, or client, whose token it was sent. Forwarding that token would fail, since it names another audience.
+
+```http
+POST /api/auth/oauth2/token
+Authorization: Basic <the MCP Worker's credentials>
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=urn:ietf:params:oauth:grant-type:token-exchange
+&subject_token=<the access token the MCP Worker was sent>
+&subject_token_type=urn:ietf:params:oauth:token-type:access_token
+&resource=https://api.example.com
+&scope=pages:read
+```
+
+- **Nothing is exchanged without `tokenExchangePolicy`**. It decides for the calling client (`OidcClient`) on the audience (`OidcResource`), with `subject`, `subjectClient`, `subjectAudience`, `scopes` and `actor` in the context. A refusal is `invalid_target`.
+- **The new token holds no scope the subject token lacks.** Asking for more is `invalid_grant`; asking for none gives those of its scopes the audience takes. So a scope both services need must be one of `allowedScopes`, not one resource's own.
+- **It ends with the token it came from**: it expires no later, and is refused once that one is revoked, or its user is banned, or its client disabled.
+- An `actor_token`, an access token issued to the calling client, records who is acting: introspection answers `"act": { "sub": "mcp-worker" }`, and a later exchange with another actor nests the first inside. Without one the token acts for the user with no trace of the service but its `client_id`.
+- Only this provider's access tokens can be exchanged, for one audience at a time (`audience` is another name for `resource`), at most eight times over. A DPoP-bound token can be exchanged without its key, so a policy that permits a client trusts it with the tokens it is sent.
 
 ## 6. Worked example: two Workers
 
@@ -361,6 +441,7 @@ export default { fetch: (request: Request) => handler(request) };
 import { env } from "cloudflare:workers";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as McpProtocol from "effect/ai/McpProtocol";
@@ -380,7 +461,7 @@ const resource: ResourceServer.ResourceServerConfig = {
 };
 
 const WhoAmI = Tool.make("whoami", {
-  description: "The signed-in user's id",
+  description: "The id of the user, or of a client acting for itself",
   success: Schema.String,
   dependencies: [ResourceServer.CurrentAccessGrant],
 });
@@ -388,7 +469,10 @@ const tools = Toolkit.make(WhoAmI);
 const Tools = McpServer.toolkit(tools).pipe(
   Layer.provide(
     tools.toLayer({
-      whoami: () => Effect.map(ResourceServer.CurrentAccessGrant, (grant) => grant.userId),
+      whoami: () =>
+        Effect.map(ResourceServer.CurrentAccessGrant, (grant) =>
+          Option.getOrElse(grant.userId, () => grant.clientId),
+        ),
     }),
   ),
 );
@@ -482,4 +566,4 @@ Two deliberate deviations from RFC 7592 §3.1: the read response omits `client_s
 
 Neither a metadata-document client nor introspection stores anything. The provider needs an `OidcClientStore`, `OidcCodeStore`, `OidcConsentStore` and `OidcTokenStore`; the package ships only in-memory ones (`/testing`), so write yours against your database and run the [store conformance suite](./byo-stores.md) on them.
 
-Dynamic registration writes through `OidcClientStore`. Clients created this way carry a few extra optional fields (`registrationAccessTokenHash`, `tokenEndpointAuthMethod`, `grantTypes`, `responseTypes`, `scope`, `dynamicallyRegistered`, `applicationType`, `jwks` or `jwksUri` for a `private_key_jwt` client, and `dpopBoundAccessTokens`), and a token record carries `jkt` when DPoP-bound and `audience` when restricted to a resource, and a code `resource`, so a custom store implementation must round-trip them for RFC 7592 and the per-client grant/scope checks to work.
+Dynamic registration writes through `OidcClientStore`. Clients created this way carry a few extra optional fields (`registrationAccessTokenHash`, `tokenEndpointAuthMethod`, `grantTypes`, `responseTypes`, `scope`, `dynamicallyRegistered`, `applicationType`, `jwks` or `jwksUri` for a `private_key_jwt` client, and `dpopBoundAccessTokens`), and a token record carries `jkt` when DPoP-bound `audience` when restricted to a resource, and `exchangedFrom` and `actor` when exchanged (a client's own token has no `userId`), and a code `resource`, so a custom store implementation must round-trip them for RFC 7592 and the per-client grant/scope checks to work.

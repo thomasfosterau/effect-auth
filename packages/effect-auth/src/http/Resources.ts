@@ -10,6 +10,7 @@
 import * as Schema from "effect/Schema";
 import { Relationship, Resource } from "@thomasfosterau/effect-jsonapi";
 import { Attributes } from "../Types.ts";
+import { OIDC_GRANT_TYPES } from "../OidcTokenExchange.ts";
 import {
   ApiKeyRateLimit,
   PasskeyAttestation,
@@ -657,9 +658,10 @@ export type ApiKey = typeof ApiKey.Type;
 /**
  * A client of this server's OIDC provider (`oauth-clients`):
  * `OidcProvider.OidcClient`, its `clientId` as the id. The secret's hash, the
- * RFC 7591 registration metadata and the registrar are never on the wire; a
- * confidential client's secret is shown once, in the `meta` of the answer to
- * `POST /oauth-clients`. `type` is fixed at creation, and `disabled` is set
+ * rest of the RFC 7591 registration metadata and the registrar are never on
+ * the wire; a confidential client's secret is shown once, in the `meta` of the
+ * answer to `POST /oauth-clients`. `grantTypes` and `scope` are absent on a
+ * client held to neither. `type` is fixed at creation, and `disabled` is set
  * only by an update.
  *
  * @since 0.3.0
@@ -679,6 +681,11 @@ export const OAuthClient = Resource.make("oauth-clients", {
       resource: "optional",
       create: "optional",
     }),
+    grantTypes: Resource.attribute(Schema.Array(Schema.Literals(OIDC_GRANT_TYPES)), {
+      resource: "optional",
+      create: "optional",
+    }),
+    scope: Resource.attribute(Schema.String, { resource: "optional", create: "optional" }),
     clientType: Resource.attribute(Schema.Literals(["web", "native"]), {
       create: "optional",
       update: false,

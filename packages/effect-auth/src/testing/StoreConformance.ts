@@ -3517,8 +3517,41 @@ const makeOidcToken = (userId: string): OidcToken => ({
   authentication: { authTime: instant(), amr: ["pwd"], acr: "1" },
   claims: { idToken: ["email"], userinfo: ["name"] },
   sid: digest(),
+  exchangedFrom: digest(),
+  actor: {
+    principal: { type: "OidcClient", id: "actor" },
+    actor: { principal: { type: "User", id: userId } },
+  },
   expiresAt: instant(60 * 60 * 1000),
   createdAt: instant(),
+});
+
+/** A client's own token names no user, and must not come back naming one. */
+const oidcClientTokenCase = <E, R>() => ({
+  name: "keeps a client's own token without a user",
+  run: (_newUser: () => Effect.Effect<string, E, R>) =>
+    Effect.gen(function* () {
+      const store = yield* OidcTokenStore;
+      const token: OidcToken = {
+        tokenHash: digest(),
+        kind: "access",
+        clientId: "conformance-client",
+        scopes: ["read"],
+        familyId: uuid(),
+        audience: "https://api.test",
+        expiresAt: instant(60 * 60 * 1000),
+        createdAt: instant(),
+      };
+      yield* store.create(token);
+      yield* store.deleteByUserId("");
+      const found = yield* store.get(token.tokenHash);
+      yield* expectEqual("a client's own token", found, token);
+      yield* expectEqual(
+        "its user",
+        Option.exists(found, (stored) => stored.userId !== undefined),
+        false,
+      );
+    }),
 });
 
 /**
@@ -3571,7 +3604,8 @@ const oidcTokenGroupDeleteCase = <E, R>(
  * every access and refresh token issued to that user, and only theirs. Its
  * group deletes, `deleteByFamily` and `deleteByClientId`, likewise. And
  * its single-use `consume`, which refresh rotation spends a token
- * with: handed out once, to exactly one of concurrent callers.
+ * with: handed out once, to exactly one of concurrent callers. A client's own
+ * token, which names no user, is kept as it is.
  *
  * @since 0.5.0
  * @category suites
@@ -3596,6 +3630,7 @@ export const oidcTokenStoreConformance = <E = never, R = never>(
     oidcTokenGroupDeleteCase<E, R>("deleteByClientId", "clientId", (store, clientId) =>
       store.deleteByClientId(clientId),
     ),
+    oidcClientTokenCase<E, R>(),
     ...consumeCases<OidcTokenStore, typeof OidcTokenStore.Service, OidcToken, E, R>(
       OidcTokenStore,
       {

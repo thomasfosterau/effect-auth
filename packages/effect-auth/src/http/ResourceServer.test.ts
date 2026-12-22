@@ -4,10 +4,15 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 import { HttpRouter, HttpServerResponse } from "effect/http";
+import { CurrentCredential, CurrentPrincipal } from "../Authorizer.ts";
+import * as Entity from "../Entity.ts";
 import { OidcProviderService } from "../OidcProvider.ts";
 import {
   exchange,
+  makeOidcProvider,
   oidcProvider,
   registerClient,
   type Service,
@@ -28,9 +33,15 @@ const config: ResourceServer.ResourceServerConfig = {
 const route = HttpRouter.add(
   "POST",
   "/mcp",
-  Effect.map(ResourceServer.CurrentAccessGrant, (grant) =>
-    HttpServerResponse.jsonUnsafe({ userId: grant.userId, scopes: grant.scopes }),
-  ),
+  Effect.gen(function* () {
+    const grant = yield* ResourceServer.CurrentAccessGrant;
+    return HttpServerResponse.jsonUnsafe({
+      userId: Option.getOrUndefined(grant.userId),
+      scopes: grant.scopes,
+      principal: Entity.formatRef(yield* CurrentPrincipal),
+      credentialClass: yield* CurrentCredential,
+    });
+  }),
 );
 
 const app = (
@@ -57,7 +68,8 @@ const post = (headers: Record<string, string> = {}, url = MCP) =>
   new Request(url, { method: "POST", headers });
 
 const grantWith = (scopes: ReadonlyArray<string>) => ({
-  userId: "user-1",
+  userId: Option.some("user-1"),
+  act: Option.none(),
   clientId: "client-1",
   scopes,
   audience: MCP,
@@ -131,6 +143,8 @@ describe("ResourceServer", () => {
       expect(yield* Effect.promise(() => response.json())).toEqual({
         userId: "user-1",
         scopes: ["site:write"],
+        principal: 'User::"user-1"',
+        credentialClass: "machine",
       });
       expect(response.headers.get("cache-control")).toContain("no-store");
     }),
@@ -172,6 +186,42 @@ describe("ResourceServer", () => {
       const other = yield* call(layer, post({ authorization: `Bearer ${theirs.accessToken}` }));
       expect(other.status).toBe(401);
       expect(challengeOf(other)).toContain('error="invalid_token"');
+    }),
+  );
+
+  it.live("gives a client's own token a machine principal and no user", () =>
+    Effect.gen(function* () {
+      const service = yield* makeOidcProvider({
+        config: {
+          resources: [{ uri: MCP, scopes: ["site:read"] }],
+          trustedClients: [
+            {
+              clientId: "nightly-job",
+              clientSecret: Redacted.make("nightly-secret"),
+              name: "Nightly job",
+              redirectUris: [],
+              grantTypes: ["client_credentials"],
+            },
+          ],
+        },
+      });
+      const token = yield* service.token({
+        grantType: "client_credentials",
+        clientId: "nightly-job",
+        clientSecret: "nightly-secret",
+        resource: MCP,
+        scope: "site:read",
+      });
+      const response = yield* call(
+        app(providerVerifier(service), { scopes: ["site:read"] }),
+        post({ authorization: `Bearer ${token.accessToken}` }),
+      );
+      expect(response.status).toBe(200);
+      expect(yield* Effect.promise(() => response.json())).toEqual({
+        scopes: ["site:read"],
+        principal: 'OidcClient::"nightly-job"',
+        credentialClass: "machine",
+      });
     }),
   );
 
