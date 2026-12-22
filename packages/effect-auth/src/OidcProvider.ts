@@ -1301,8 +1301,13 @@ const isLoopbackRedirectHost = (hostname: string): boolean =>
  * labels separated by `.`, so `javascript`, `data` and `file` never qualify.
  */
 const isReverseDomainScheme = (scheme: string): boolean => {
-  const labels = scheme.split(".");
-  return labels.length >= 2 && labels.every((label) => /^[a-z][a-z0-9+-]*$/.test(label));
+  const [first = "", ...rest] = scheme.split(".");
+  return (
+    Arr.isReadonlyArrayNonEmpty(rest) &&
+    /^[a-z][a-z0-9-]*$/.test(first) &&
+    // A domain label may start with a digit (`com.1example.app`).
+    rest.every((label) => /^[a-z0-9][a-z0-9-]*$/.test(label))
+  );
 };
 
 /**

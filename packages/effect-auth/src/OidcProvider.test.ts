@@ -1432,6 +1432,7 @@ describe("OidcProviderService dynamic client registration", () => {
         "http://[::1]/callback",
         "https://app.example.com/callback",
         "com.example.app:/oauth2redirect",
+        "com.1example.app:/oauth2redirect",
         "myapp://callback",
       ]);
       expect(native.client.applicationType).toBe("native");
