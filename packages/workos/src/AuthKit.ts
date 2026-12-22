@@ -61,8 +61,14 @@ export const authorizeTarget = (
   return Option.none();
 };
 
-const asSso = (cause: unknown) =>
-  Effect.fail(new Auth.Sso.SsoError({ message: "WorkOS SSO sign-in failed", cause }));
+const asSsoState = (cause: unknown) =>
+  Effect.fail(
+    new Auth.Sso.SsoError({
+      code: Auth.Errors.ErrorCode.SSO_STATE_INVALID,
+      message: "SSO state not found or expired",
+      cause,
+    }),
+  );
 
 /** The `authorizeTarget` provider for a connection or organization id. */
 const connectionOf = (providerId?: string) =>
@@ -227,7 +233,12 @@ export const oauthLayer: Layer.Layer<
 );
 
 const ssoUnsupported = (what: string) =>
-  Effect.fail(new Auth.Sso.SsoError({ message: `${what} is managed in the WorkOS dashboard` }));
+  Effect.fail(
+    new Auth.Sso.SsoError({
+      code: Auth.Errors.ErrorCode.SSO_NOT_SUPPORTED,
+      message: `${what} is managed in the WorkOS dashboard`,
+    }),
+  );
 
 const toSso = <A, R>(
   effect: Effect.Effect<
@@ -239,11 +250,13 @@ const toSso = <A, R>(
     | Auth.Errors.OAuthStateExpiredError,
     R
   >,
-): Effect.Effect<A, Auth.Hooks.HookError | Auth.Sso.SsoError, R> =>
+): Effect.Effect<A, Auth.Hooks.HookError | Auth.Sso.SsoError | Auth.Sso.SsoUpstreamError, R> =>
   Effect.catchTags(effect, {
-    OAuthProviderError: asSso,
-    OAuthStateNotFoundError: asSso,
-    OAuthStateExpiredError: asSso,
+    // WorkOS failed, not the caller.
+    OAuthProviderError: (cause) =>
+      Effect.fail(new Auth.Sso.SsoUpstreamError({ message: "WorkOS SSO sign-in failed", cause })),
+    OAuthStateNotFoundError: asSsoState,
+    OAuthStateExpiredError: asSsoState,
   });
 
 /**
@@ -285,12 +298,19 @@ export const ssoLayer: Layer.Layer<
           onNone: () =>
             Effect.fail(
               new Auth.Sso.SsoError({
+                code: Auth.Errors.ErrorCode.SSO_SELECTOR_REQUIRED,
                 message: "WorkOS SSO needs a connection or organization id (conn_… or org_…)",
               }),
             ),
           onSome: (target) =>
             Effect.catchTag(flow.begin(target), "OAuthProviderError", (cause) =>
-              Effect.fail(new Auth.Sso.SsoError({ message: cause.message, cause })),
+              Effect.fail(
+                new Auth.Sso.SsoError({
+                  code: Auth.Errors.ErrorCode.SSO_CONFIGURATION_INVALID,
+                  message: cause.message,
+                  cause,
+                }),
+              ),
             ),
         }),
       handleCallback: (state, code) =>

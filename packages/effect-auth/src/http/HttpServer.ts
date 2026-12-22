@@ -201,6 +201,7 @@ import {
 } from "./ServicesBuild.ts";
 import {
   oidcProviderFailures,
+  detailedBadRequestFor,
   oidcCallerFailures,
   forbiddenFor,
   badRequestFor,
@@ -4610,7 +4611,7 @@ const asSsoRequest = <A, R>(
   self: Effect.Effect<A, SsoError | AuthError, R>,
 ): Effect.Effect<A, S.BadRequest | S.InternalServerError, R> =>
   Effect.catchTags(self, {
-    SsoError: (e) => Effect.fail(new S.BadRequest({ message: e.message, code: e.code })),
+    SsoError: detailedBadRequestFor,
     AuthError: (e) => internalServerError(e),
   });
 
@@ -5061,11 +5062,12 @@ export const authGroupLayer = (
           if (!(yield* ssoStateMatches(readSsoStateCookie(request, cfg), payload.state))) {
             return yield* new S.BadRequest({
               message: "SSO sign-in was not started in this browser",
+              code: ErrorCode.SSO_STATE_INVALID,
             });
           }
           const result = yield* sso.service.handleCallback(payload.state, payload.code).pipe(
             Effect.catchTags({
-              SsoError: (e) => Effect.fail(new S.BadRequest({ message: e.message, code: e.code })),
+              SsoError: detailedBadRequestFor,
               // The IdP failed, not the caller: logged, and answered generically.
               SsoUpstreamError: (e) => internalServerError(e),
               AuthError: (e) => internalServerError(e),
@@ -5134,7 +5136,7 @@ export const authGroupLayer = (
           const sso = yield* resolveSso;
           return yield* sso.service.samlMetadata(params.providerId).pipe(
             Effect.catchTags({
-              SsoError: (e) => Effect.fail(new S.BadRequest({ message: e.message, code: e.code })),
+              SsoError: detailedBadRequestFor,
               AuthError: (e) => internalServerError(e),
             }),
           );

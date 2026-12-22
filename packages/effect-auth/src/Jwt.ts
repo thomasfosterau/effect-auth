@@ -47,14 +47,17 @@ import * as Lifetime from "./Lifetime.ts";
 export class JwtError extends Schema.TaggedError<JwtError, { readonly brand: unique symbol }>()(
   "JwtError",
   {
+    code: Schema.Literals([
+      Errors.ErrorCode.JWT_INVALID,
+      Errors.ErrorCode.JWT_EXPIRED,
+      Errors.ErrorCode.JWT_ALGORITHM_NOT_ALLOWED,
+      Errors.ErrorCode.JWT_KEY_UNAVAILABLE,
+      Errors.ErrorCode.JWT_SIGNER_FAILED,
+    ]),
     message: Schema.String,
     cause: Schema.optionalKey(Schema.Unknown),
   },
-) {
-  get code(): typeof Errors.ErrorCode.JWT_ERROR {
-    return Errors.ErrorCode.JWT_ERROR;
-  }
-}
+) {}
 
 /**
  * The algorithms {@link JwtService} signs and verifies with. Each stored key
@@ -378,9 +381,16 @@ const reasonMessage = (reason: JoseError.JoseErrorReason): string =>
     Match.orElse((other) => other.message),
   );
 
+/** Whether verification failed only because the token's `exp` has passed. */
+const isExpiry = (error: JoseJwt.JwtError): boolean =>
+  JoseError.isJoseError(error) &&
+  P.isTagged(error.reason, "ClaimValidationFailed") &&
+  error.reason.claim === "exp";
+
 /** A JOSE or claims-schema failure as a {@link JwtError}. */
 const toJwtError = (error: JoseJwt.JwtError): JwtError =>
   new JwtError({
+    code: isExpiry(error) ? Errors.ErrorCode.JWT_EXPIRED : Errors.ErrorCode.JWT_INVALID,
     message: JoseError.isJoseError(error) ? reasonMessage(error.reason) : "Malformed JWT payload",
     cause: error,
   });
@@ -397,7 +407,12 @@ export const generateKeyPair = (
     const id = yield* SecureRandom.SecureRandom.use((random) => random.uuidV4());
     const pair = yield* Jwk.generateKeyPair({ algorithm, kid: id }).pipe(
       Effect.mapError(
-        (cause) => new JwtError({ message: `Failed to generate ${algorithm} key pair`, cause }),
+        (cause) =>
+          new JwtError({
+            code: Errors.ErrorCode.JWT_KEY_UNAVAILABLE,
+            message: `Failed to generate ${algorithm} key pair`,
+            cause,
+          }),
       ),
     );
     return {
@@ -435,10 +450,18 @@ const jweKey = (bytes: Uint8Array): Effect.Effect<Jwk.SecretKey<"dir">> =>
 const isCompactJwe = (stored: string): boolean => stored.split(".").length === 5;
 
 const encryptionFailed = (cause: unknown) =>
-  new JwtError({ message: "Failed to encrypt the private key", cause });
+  new JwtError({
+    code: Errors.ErrorCode.JWT_KEY_UNAVAILABLE,
+    message: "Failed to encrypt the private key",
+    cause,
+  });
 
 const decryptionFailed = (cause: unknown) =>
-  new JwtError({ message: "Failed to decrypt the private key", cause });
+  new JwtError({
+    code: Errors.ErrorCode.JWT_KEY_UNAVAILABLE,
+    message: "Failed to decrypt the private key",
+    cause,
+  });
 
 /** The {@link Signer.SignerKey} a stored key pair is. */
 const signerKeyOf = (pair: JwtKeyPair): Signer.SignerKey => ({
@@ -527,7 +550,10 @@ export const keyStoreSigner = (
           );
           // The protected header is authenticated: a JWE moved to another key id is refused.
           if (opened.protectedHeader.kid !== pair.id) {
-            return yield* new JwtError({ message: "The private key belongs to another key id" });
+            return yield* new JwtError({
+              code: Errors.ErrorCode.JWT_KEY_UNAVAILABLE,
+              message: "The private key belongs to another key id",
+            });
           }
           return decoder.decode(opened.plaintext);
         }
@@ -559,7 +585,10 @@ export const keyStoreSigner = (
           Effect.gen(function* () {
             const pair = Arr.findFirst(yield* store.list, (stored) => stored.id === keyId);
             if (Option.isNone(pair)) {
-              return yield* new JwtError({ message: "Unknown signing key" });
+              return yield* new JwtError({
+                code: Errors.ErrorCode.JWT_KEY_UNAVAILABLE,
+                message: "Unknown signing key",
+              });
             }
             const imported = yield* importSigningKey(pair.value);
             MutableHashMap.set(signingKeys, keyId, imported);
@@ -607,11 +636,16 @@ export const keyStoreSigner = (
       sign: (keyId, data) =>
         Effect.gen(function* () {
           const signingKey = yield* signingKeyOf(keyId);
-          return yield* signature
-            .sign(signingKey.key, data)
-            .pipe(
-              Effect.mapError((cause) => new JwtError({ message: "Failed to sign token", cause })),
-            );
+          return yield* signature.sign(signingKey.key, data).pipe(
+            Effect.mapError(
+              (cause) =>
+                new JwtError({
+                  code: Errors.ErrorCode.JWT_SIGNER_FAILED,
+                  message: "Failed to sign token",
+                  cause,
+                }),
+            ),
+          );
         }).pipe(asSignerError),
       rotate: Effect.gen(function* () {
         const previous = yield* store.getActive;
@@ -630,7 +664,14 @@ const asJwtError = <A, R>(
 ): Effect.Effect<A, JwtError | Errors.AuthError, R> =>
   Effect.mapError(self, (error) =>
     P.isTagged(error, "SignerError")
-      ? new JwtError({ message: error.message, cause: error })
+      ? // The key-store signer's own failure keeps its code.
+        error.cause instanceof JwtError
+        ? error.cause
+        : new JwtError({
+            code: Errors.ErrorCode.JWT_SIGNER_FAILED,
+            message: error.message,
+            cause: error,
+          })
       : error,
   );
 
@@ -679,6 +720,7 @@ export const makeWithSigner = (
         ? Effect.succeed(allowed)
         : Effect.fail(
             new JwtError({
+              code: Errors.ErrorCode.JWT_ALGORITHM_NOT_ALLOWED,
               message: `No verifying key's algorithm is allowed by the ${profile} crypto profile`,
             }),
           );
@@ -738,15 +780,16 @@ export const makeWithSigner = (
       payload: Types.JsonObject,
       exp: number,
     ) {
-      const token = yield* Effect.flatMap(signer.activeKey, (key) =>
+      const token = yield* Effect.flatMap(asJwtError(signer.activeKey), (key) =>
         CryptoProfile.allowsJwsAlgorithm(profile, key.algorithm)
-          ? Signer.signCompact(signer, key, payload, typ)
+          ? asJwtError(Signer.signCompact(signer, key, payload, typ))
           : Effect.fail(
-              new Signer.SignerError({
+              new JwtError({
+                code: Errors.ErrorCode.JWT_ALGORITHM_NOT_ALLOWED,
                 message: `The signing key is ${key.algorithm}, which the ${profile} crypto profile does not allow`,
               }),
             ),
-      ).pipe(asJwtError);
+      );
       return { token, expiresAt: DateTime.makeUnsafe(exp * 1000) } satisfies JwtSignResult;
     });
 

@@ -64,13 +64,17 @@ export class OidcProviderError extends Schema.TaggedError<
   OidcProviderError,
   { readonly brand: unique symbol }
 >()("OidcProviderError", {
+  code: Schema.Literals([
+    ErrorCode.OIDC_CLIENT_NOT_FOUND,
+    ErrorCode.OIDC_CLIENT_STATIC,
+    ErrorCode.OIDC_REDIRECT_URI_INVALID,
+    ErrorCode.OIDC_RESOURCE_UNKNOWN,
+    ErrorCode.OIDC_ACCESS_TOKEN_INVALID,
+    ErrorCode.OIDC_CONSENT_INVALID,
+  ]),
   message: Schema.String,
   cause: Schema.optionalKey(Schema.Unknown),
-}) {
-  get code(): typeof ErrorCode.OIDC_PROVIDER_ERROR {
-    return ErrorCode.OIDC_PROVIDER_ERROR;
-  }
-}
+}) {}
 
 /**
  * Token endpoint failure carrying an RFC 6749 error code
@@ -1115,7 +1119,11 @@ const isResourceUri = (uri: string): boolean =>
 const invalidTarget = (description: string) =>
   new OidcTokenError({ error: "invalid_target", description });
 
-const invalidToken = () => new OidcProviderError({ message: "Invalid or expired access token" });
+const invalidToken = () =>
+  new OidcProviderError({
+    code: ErrorCode.OIDC_ACCESS_TOKEN_INVALID,
+    message: "Invalid or expired access token",
+  });
 
 /** An active token as introspection reports it. */
 const introspection = (record: OidcToken): OidcIntrospection => ({
@@ -1234,12 +1242,18 @@ const isAllowedRedirectUri = (uri: string): boolean => {
 /** A client's redirect URIs: at least one, each passing {@link isAllowedRedirectUri}. */
 const checkRedirectUris = (uris: readonly string[]): Effect.Effect<void, OidcProviderError> => {
   if (Arr.isReadonlyArrayEmpty(uris)) {
-    return Effect.fail(new OidcProviderError({ message: "At least one redirect URI is required" }));
+    return Effect.fail(
+      new OidcProviderError({
+        code: ErrorCode.OIDC_REDIRECT_URI_INVALID,
+        message: "At least one redirect URI is required",
+      }),
+    );
   }
   const badUri = Arr.findFirst(uris, (uri) => !isAllowedRedirectUri(uri));
   return Option.isSome(badUri)
     ? Effect.fail(
         new OidcProviderError({
+          code: ErrorCode.OIDC_REDIRECT_URI_INVALID,
           message: `Redirect URI must be https or loopback http, without a fragment: ${badUri.value}`,
         }),
       )
@@ -1850,12 +1864,16 @@ export const make = (
         const record = found.value;
         if (record.audience !== Option.getOrUndefined(audience)) {
           return yield* new OidcProviderError({
+            code: ErrorCode.OIDC_ACCESS_TOKEN_INVALID,
             message: "The access token is for another resource",
           });
         }
         const refusal = yield* presentationFailure(record, accessToken, presentation, request);
         if (Option.isSome(refusal)) {
-          return yield* new OidcProviderError({ message: refusal.value });
+          return yield* new OidcProviderError({
+            code: ErrorCode.OIDC_ACCESS_TOKEN_INVALID,
+            message: refusal.value,
+          });
         }
         const user = (yield* clientActive(record.clientId))
           ? yield* activeUser(record.userId)
@@ -1889,7 +1907,12 @@ export const make = (
             request.presentation ?? { scheme: "Bearer" },
             request,
           )
-        : Effect.fail(new OidcProviderError({ message: "Unknown resource" }))
+        : Effect.fail(
+            new OidcProviderError({
+              code: ErrorCode.OIDC_RESOURCE_UNKNOWN,
+              message: "Unknown resource",
+            }),
+          )
       ).pipe(
         Effect.map(({ record }) => Option.some(introspection(record))),
         Effect.catchTag("OidcProviderError", () => Effect.succeedNone),
@@ -2517,12 +2540,16 @@ export const make = (
       ) {
         if (HashMap.has(trustedClients, clientId)) {
           return yield* new OidcProviderError({
+            code: ErrorCode.OIDC_CLIENT_STATIC,
             message: "Trusted clients are configured statically and cannot be updated",
           });
         }
         const foundExisting = yield* clientStore.getByClientId(clientId);
         if (Option.isNone(foundExisting)) {
-          return yield* new OidcProviderError({ message: "Client not found" });
+          return yield* new OidcProviderError({
+            code: ErrorCode.OIDC_CLIENT_NOT_FOUND,
+            message: "Client not found",
+          });
         }
         const existing = foundExisting.value;
         if (input.redirectUris !== undefined) {
@@ -2541,7 +2568,10 @@ export const make = (
 
       deleteClient: Effect.fn("OidcProviderService.deleteClient")(function* (clientId: string) {
         if (Option.isNone(yield* clientStore.getByClientId(clientId))) {
-          return yield* new OidcProviderError({ message: "Client not found" });
+          return yield* new OidcProviderError({
+            code: ErrorCode.OIDC_CLIENT_NOT_FOUND,
+            message: "Client not found",
+          });
         }
         yield* clientStore.delete(clientId);
         // A deleted client's tokens grant nothing; delete them with it.
@@ -2555,11 +2585,17 @@ export const make = (
             // Unknown client / unregistered redirect_uri: NEVER redirect (RFC 6749 §4.1.2.1).
             const foundClient = yield* getClient(request.clientId);
             if (Option.isNone(foundClient) || foundClient.value.disabled) {
-              return yield* new OidcProviderError({ message: "Unknown client" });
+              return yield* new OidcProviderError({
+                code: ErrorCode.OIDC_CLIENT_NOT_FOUND,
+                message: "Unknown client",
+              });
             }
             const client = foundClient.value;
             if (!client.redirectUris.includes(request.redirectUri)) {
-              return yield* new OidcProviderError({ message: "Unregistered redirect_uri" });
+              return yield* new OidcProviderError({
+                code: ErrorCode.OIDC_REDIRECT_URI_INVALID,
+                message: "Unregistered redirect_uri",
+              });
             }
 
             const errorRedirect = (error: string): OidcAuthorizeResult => ({
@@ -2695,6 +2731,7 @@ export const make = (
               DateTime.isGreaterThan(yield* DateTime.now, foundPending.value.expiresAt)
             ) {
               return yield* new OidcProviderError({
+                code: ErrorCode.OIDC_CONSENT_INVALID,
                 message: "Consent request not found or expired",
               });
             }
@@ -2703,6 +2740,7 @@ export const make = (
             // answers to one request, only one proceeds.
             if (Option.isNone(yield* codeStore.consume(pending.codeHash))) {
               return yield* new OidcProviderError({
+                code: ErrorCode.OIDC_CONSENT_INVALID,
                 message: "Consent request not found or expired",
               });
             }
@@ -3051,7 +3089,10 @@ export const make = (
         request: OidcResourceRequest,
       ) {
         if (!knownResource(request.resource)) {
-          return yield* new OidcProviderError({ message: "Unknown resource" });
+          return yield* new OidcProviderError({
+            code: ErrorCode.OIDC_RESOURCE_UNKNOWN,
+            message: "Unknown resource",
+          });
         }
         const { record } = yield* acceptAccessToken(
           accessToken,

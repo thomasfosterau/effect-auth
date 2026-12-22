@@ -104,6 +104,14 @@ const param = (key: string, fallback: number, params?: MessageParams): string | 
   return P.isString(value) || P.isNumber(value) ? value : fallback;
 };
 
+/** The error's own text, passed as the `detail` parameter, or `fallback` without one. */
+const detailOr =
+  (fallback: string): Resolver =>
+  (params) => {
+    const detail = params?.["detail"];
+    return P.isString(detail) ? detail : fallback;
+  };
+
 /** Each code's English message, or the resolver that builds it from params. */
 interface Catalog {
   readonly [code: string]: string | Resolver;
@@ -177,6 +185,33 @@ const catalog: Catalog = {
   [ErrorCode.ONE_TAP_NONCE_EXPIRED]: "The nonce has expired",
   [ErrorCode.ONE_TAP_ACCOUNT_UNAVAILABLE]: "This account is unavailable",
   [ErrorCode.ONE_TAP_EMAIL_IN_USE]: "A user with this email already exists",
+
+  [ErrorCode.SSO_PROVIDER_NOT_FOUND]: "No SSO connection was found",
+  [ErrorCode.SSO_SELECTOR_REQUIRED]: "An email address, domain or SSO connection is required",
+  [ErrorCode.SSO_PROTOCOL_MISMATCH]: "This does not apply to the SSO connection's protocol",
+  [ErrorCode.SSO_NOT_SUPPORTED]: "This SSO operation is not supported here",
+  [ErrorCode.SSO_STATE_INVALID]: "This SSO sign-in has expired or was already used; start again",
+  [ErrorCode.SSO_ASSERTION_INVALID]: "The identity provider's response could not be verified",
+  [ErrorCode.SSO_ASSERTION_REPLAYED]: "The identity provider's response has already been used",
+  [ErrorCode.SSO_EMAIL_INVALID]:
+    "The identity provider did not supply a valid, verified email address",
+  [ErrorCode.SSO_EMAIL_NOT_MANAGED]: "This SSO connection does not manage that email address",
+  [ErrorCode.SSO_EMAIL_IN_USE]: "A user with this email already exists",
+  [ErrorCode.SSO_ACCOUNT_CONFLICT]:
+    "This account is linked to another identity at this SSO connection",
+  [ErrorCode.SSO_ACCOUNT_UNAVAILABLE]: "This account is unavailable",
+  [ErrorCode.OIDC_CLIENT_NOT_FOUND]: "Unknown client",
+  [ErrorCode.OIDC_CLIENT_STATIC]: "This client is configured statically and cannot be changed",
+  [ErrorCode.OIDC_RESOURCE_UNKNOWN]: "Unknown resource",
+  [ErrorCode.OIDC_ACCESS_TOKEN_INVALID]: "The access token is invalid or has expired",
+  [ErrorCode.OIDC_CONSENT_INVALID]: "The consent request was not found or has expired",
+
+  // An administrator reads these, so they keep what exactly was wrong.
+  [ErrorCode.SSO_CONFIGURATION_INVALID]: detailOr("The SSO connection's configuration is invalid"),
+  [ErrorCode.SSO_DISCOVERY_FAILED]: detailOr(
+    "The identity provider's configuration could not be discovered",
+  ),
+  [ErrorCode.OIDC_REDIRECT_URI_INVALID]: detailOr("The redirect URI is not allowed"),
 };
 
 function defaultResolve(code: string, _locale?: string, params?: MessageParams): string {

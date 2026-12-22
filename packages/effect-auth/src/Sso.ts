@@ -78,14 +78,26 @@ import { lifetime } from "./Lifetime.ts";
 export class SsoError extends Schema.TaggedError<SsoError, { readonly brand: unique symbol }>()(
   "SsoError",
   {
+    code: Schema.Literals([
+      ErrorCode.SSO_PROVIDER_NOT_FOUND,
+      ErrorCode.SSO_SELECTOR_REQUIRED,
+      ErrorCode.SSO_PROTOCOL_MISMATCH,
+      ErrorCode.SSO_NOT_SUPPORTED,
+      ErrorCode.SSO_CONFIGURATION_INVALID,
+      ErrorCode.SSO_DISCOVERY_FAILED,
+      ErrorCode.SSO_STATE_INVALID,
+      ErrorCode.SSO_ASSERTION_INVALID,
+      ErrorCode.SSO_ASSERTION_REPLAYED,
+      ErrorCode.SSO_EMAIL_INVALID,
+      ErrorCode.SSO_EMAIL_NOT_MANAGED,
+      ErrorCode.SSO_EMAIL_IN_USE,
+      ErrorCode.SSO_ACCOUNT_CONFLICT,
+      ErrorCode.SSO_ACCOUNT_UNAVAILABLE,
+    ]),
     message: Schema.String,
     cause: Schema.optionalKey(Schema.Unknown),
   },
-) {
-  get code(): typeof ErrorCode.SSO_ERROR {
-    return ErrorCode.SSO_ERROR;
-  }
-}
+) {}
 
 /**
  * The identity provider could not be reached or answered with a failure
@@ -474,6 +486,7 @@ const refuseRelinked = (
     held.some((link) => link.provider === stateProviderName(provider.id))
       ? Effect.fail(
           new SsoError({
+            code: ErrorCode.SSO_ACCOUNT_CONFLICT,
             message: "This account is linked to another identity at this SSO connection",
           }),
         )
@@ -516,13 +529,17 @@ const checkPinnedCertificates = Effect.fn("SsoService.checkPinnedCertificates")(
 ) {
   if (Arr.isReadonlyArrayEmpty(idpCertificates)) {
     return yield* new SsoError({
+      code: ErrorCode.SSO_CONFIGURATION_INVALID,
       message:
         "idpCertificates must not be empty: the IdP's signing certificate is the only trust anchor for a SAML connection",
     });
   }
   const { refusals } = assessPinnedCertificates(idpCertificates, yield* Clock.currentTimeMillis);
   return Arr.isReadonlyArrayNonEmpty(refusals)
-    ? yield* new SsoError({ message: refusals.join("; ") })
+    ? yield* new SsoError({
+        code: ErrorCode.SSO_CONFIGURATION_INVALID,
+        message: refusals.join("; "),
+      })
     : undefined;
 });
 
@@ -653,6 +670,7 @@ export const make = (
       const verifier = yield* Effect.serviceOption(SamlVerifier);
       if (Option.isNone(verifier)) {
         return yield* new SsoError({
+          code: ErrorCode.SSO_NOT_SUPPORTED,
           message:
             "SAML support is not installed: provide the SamlVerifier layer from @thomasfosterau/effect-auth/saml",
         });
@@ -660,6 +678,7 @@ export const make = (
       const replay = yield* Effect.serviceOption(SamlReplayStore);
       if (Option.isNone(replay)) {
         return yield* new SsoError({
+          code: ErrorCode.SSO_NOT_SUPPORTED,
           message: "SAML support is not installed: provide a SamlReplayStore layer",
         });
       }
@@ -686,23 +705,29 @@ export const make = (
         );
         if (Option.isNone(foundPending) || foundPending.value.kind !== "authn-request") {
           return yield* new SsoError({
+            code: ErrorCode.SSO_STATE_INVALID,
             message: "SAML response answers an unknown, expired, or already-used request",
           });
         }
         const pending = foundPending.value;
         if (pending.providerId !== providerId) {
           return yield* new SsoError({
+            code: ErrorCode.SSO_STATE_INVALID,
             message: "SAML response answers a request issued for a different connection",
           });
         }
         if (pending.relayState !== undefined && pending.relayState !== relayState) {
-          return yield* new SsoError({ message: "SAML RelayState does not match the request" });
+          return yield* new SsoError({
+            code: ErrorCode.SSO_STATE_INVALID,
+            message: "SAML RelayState does not match the request",
+          });
         }
         if (
           options !== undefined &&
           !(yield* browserHolds(digestToken, options.browserState, pending.relayState))
         ) {
           return yield* new SsoError({
+            code: ErrorCode.SSO_STATE_INVALID,
             message: "SAML response answers a sign-in this browser did not start",
           });
         }
@@ -714,11 +739,15 @@ export const make = (
       Effect.gen(function* () {
         const foundProvider = yield* store.getById(providerId);
         if (Option.isNone(foundProvider)) {
-          return yield* new SsoError({ message: "SSO provider not found" });
+          return yield* new SsoError({
+            code: ErrorCode.SSO_PROVIDER_NOT_FOUND,
+            message: "SSO provider not found",
+          });
         }
         const provider = foundProvider.value;
         if (provider.protocol !== "saml") {
           return yield* new SsoError({
+            code: ErrorCode.SSO_PROTOCOL_MISMATCH,
             message: `SSO provider "${providerId}" is an OIDC connection, not a SAML one`,
           });
         }
@@ -898,10 +927,14 @@ export const make = (
         if (Option.isNone(linked)) return Option.none<Types.User>();
         const found = yield* users.get(linked.value.userId);
         if (Option.isNone(found)) {
-          return yield* new SsoError({ message: "Account is unavailable" });
+          return yield* new SsoError({
+            code: ErrorCode.SSO_ACCOUNT_UNAVAILABLE,
+            message: "Account is unavailable",
+          });
         }
         if (!(yield* managesAddress(provider, email, found))) {
           return yield* new SsoError({
+            code: ErrorCode.SSO_EMAIL_NOT_MANAGED,
             message: "This SSO connection does not manage that email address",
           });
         }
@@ -943,7 +976,10 @@ export const make = (
       // different domains to two parsers, so it is refused before anything
       // is looked up, created or proved.
       if (!isEmailAddress(profile.email)) {
-        return yield* new SsoError({ message: "The identity provider asserted an invalid email" });
+        return yield* new SsoError({
+          code: ErrorCode.SSO_EMAIL_INVALID,
+          message: "The identity provider asserted an invalid email",
+        });
       }
       const email = normalizeEmail(profile.email);
       const subjectLinks = Option.flatMap(accounts, (linkStore) =>
@@ -965,7 +1001,11 @@ export const make = (
         users.get,
         "email",
         email,
-        () => new SsoError({ message: "Account is unavailable" }),
+        () =>
+          new SsoError({
+            code: ErrorCode.SSO_ACCOUNT_UNAVAILABLE,
+            message: "Account is unavailable",
+          }),
       );
       if (
         !(yield* managesAddress(
@@ -975,6 +1015,7 @@ export const make = (
         ))
       ) {
         return yield* new SsoError({
+          code: ErrorCode.SSO_EMAIL_NOT_MANAGED,
           message: "This SSO connection does not manage that email address",
         });
       }
@@ -1005,7 +1046,12 @@ export const make = (
             }),
         ).pipe(
           Effect.catchTag("IdentifierTakenError", () =>
-            Effect.fail(new SsoError({ message: "This email is already in use" })),
+            Effect.fail(
+              new SsoError({
+                code: ErrorCode.SSO_EMAIL_IN_USE,
+                message: "This email is already in use",
+              }),
+            ),
           ),
         );
         user = created.user;
@@ -1039,7 +1085,10 @@ export const make = (
         if (selector.providerId !== undefined) {
           const foundP = yield* store.getById(selector.providerId);
           if (Option.isNone(foundP)) {
-            return yield* new SsoError({ message: "SSO provider not found" });
+            return yield* new SsoError({
+              code: ErrorCode.SSO_PROVIDER_NOT_FOUND,
+              message: "SSO provider not found",
+            });
           }
           const p = foundP.value;
           return p;
@@ -1051,11 +1100,17 @@ export const make = (
               ? emailDomain(selector.email)
               : "";
         if (domain === "") {
-          return yield* new SsoError({ message: "An email, domain, or providerId is required" });
+          return yield* new SsoError({
+            code: ErrorCode.SSO_SELECTOR_REQUIRED,
+            message: "An email, domain, or providerId is required",
+          });
         }
         const foundP = yield* store.getByDomain(domain);
         if (Option.isNone(foundP)) {
-          return yield* new SsoError({ message: `No SSO provider for domain "${domain}"` });
+          return yield* new SsoError({
+            code: ErrorCode.SSO_PROVIDER_NOT_FOUND,
+            message: `No SSO provider for domain "${domain}"`,
+          });
         }
         const p = foundP.value;
         return p;
@@ -1065,7 +1120,10 @@ export const make = (
     const discover = (issuer: string) =>
       discoverOAuthEndpoints(issuer).pipe(
         OutboundHttp.provide(outbound),
-        Effect.mapError((e) => new SsoError({ message: e.message, cause: e })),
+        Effect.mapError(
+          (e) =>
+            new SsoError({ code: ErrorCode.SSO_DISCOVERY_FAILED, message: e.message, cause: e }),
+        ),
       );
 
     return {
@@ -1080,6 +1138,7 @@ export const make = (
         const tokenEndpoint = input.tokenEndpoint ?? discovered?.tokenEndpoint;
         if (authorizationEndpoint === undefined || tokenEndpoint === undefined) {
           return yield* new SsoError({
+            code: ErrorCode.SSO_CONFIGURATION_INVALID,
             message:
               "authorizationEndpoint and tokenEndpoint are required (set `discover: true` or pass them explicitly)",
           });
@@ -1096,7 +1155,10 @@ export const make = (
           urlPolicy,
         );
         if (Option.isSome(refusal)) {
-          return yield* new SsoError({ message: refusal.value });
+          return yield* new SsoError({
+            code: ErrorCode.SSO_CONFIGURATION_INVALID,
+            message: refusal.value,
+          });
         }
 
         const provider: OidcSsoProvider = {
@@ -1122,7 +1184,7 @@ export const make = (
         // hands back to the arm we asked it to persist.
         const created = yield* store.create(provider);
         if (created.protocol !== "oidc") {
-          return yield* new SsoError({
+          return yield* new AuthError({
             message: "SSO provider store returned a record for the wrong protocol",
           });
         }
@@ -1142,16 +1204,25 @@ export const make = (
           ([, value]) => !URL.canParse(value),
         );
         if (Option.isSome(invalidUrl)) {
-          return yield* new SsoError({ message: `${invalidUrl.value[0]} must be an absolute URL` });
+          return yield* new SsoError({
+            code: ErrorCode.SSO_CONFIGURATION_INVALID,
+            message: `${invalidUrl.value[0]} must be an absolute URL`,
+          });
         }
         // The browser is sent to the IdP's SSO endpoint, so it is held to the
         // same policy as the endpoints this service fetches.
         const ssoUrlRefusal = urlPolicy(input.ssoUrl);
         if (Option.isSome(ssoUrlRefusal)) {
-          return yield* new SsoError({ message: ssoUrlRefusal.value });
+          return yield* new SsoError({
+            code: ErrorCode.SSO_CONFIGURATION_INVALID,
+            message: ssoUrlRefusal.value,
+          });
         }
         if (input.entityId.trim() === "" || input.spEntityId.trim() === "") {
-          return yield* new SsoError({ message: "entityId and spEntityId are required" });
+          return yield* new SsoError({
+            code: ErrorCode.SSO_CONFIGURATION_INVALID,
+            message: "entityId and spEntityId are required",
+          });
         }
 
         const provider: SamlSsoProvider = {
@@ -1179,7 +1250,7 @@ export const make = (
         };
         const created = yield* store.create(provider);
         if (created.protocol !== "saml") {
-          return yield* new SsoError({
+          return yield* new AuthError({
             message: "SSO provider store returned a record for the wrong protocol",
           });
         }
@@ -1192,12 +1263,17 @@ export const make = (
         input: UpdateProviderInput,
       ) {
         const found = yield* store.getById(providerId);
-        if (Option.isNone(found)) return yield* new SsoError({ message: "SSO provider not found" });
+        if (Option.isNone(found))
+          return yield* new SsoError({
+            code: ErrorCode.SSO_PROVIDER_NOT_FOUND,
+            message: "SSO provider not found",
+          });
         const provider = found.value;
         let updated: SsoProvider;
         if (provider.protocol === "oidc") {
           if (input.idpCertificates !== undefined) {
             return yield* new SsoError({
+              code: ErrorCode.SSO_PROTOCOL_MISMATCH,
               message: "idpCertificates applies only to a SAML connection",
             });
           }
@@ -1208,6 +1284,7 @@ export const make = (
         } else {
           if (input.clientSecret !== undefined) {
             return yield* new SsoError({
+              code: ErrorCode.SSO_PROTOCOL_MISMATCH,
               message: "clientSecret applies only to an OIDC connection",
             });
           }
@@ -1221,7 +1298,10 @@ export const make = (
         }
         const written = yield* store.update(updated);
         if (Option.isNone(written)) {
-          return yield* new SsoError({ message: "SSO provider not found" });
+          return yield* new SsoError({
+            code: ErrorCode.SSO_PROVIDER_NOT_FOUND,
+            message: "SSO provider not found",
+          });
         }
         yield* logCertificateWarnings(written.value);
         return written.value;
@@ -1229,7 +1309,11 @@ export const make = (
 
       deleteProvider: Effect.fn("SsoService.deleteProvider")(function* (providerId: string) {
         const found = yield* store.getById(providerId);
-        if (Option.isNone(found)) return yield* new SsoError({ message: "SSO provider not found" });
+        if (Option.isNone(found))
+          return yield* new SsoError({
+            code: ErrorCode.SSO_PROVIDER_NOT_FOUND,
+            message: "SSO provider not found",
+          });
         return yield* store.delete(providerId);
       }),
 
@@ -1247,7 +1331,10 @@ export const make = (
           provider.protocol === "saml" ? provider.ssoUrl : provider.authorizationEndpoint,
         );
         if (Option.isSome(redirectRefusal)) {
-          return yield* new SsoError({ message: redirectRefusal.value });
+          return yield* new SsoError({
+            code: ErrorCode.SSO_CONFIGURATION_INVALID,
+            message: redirectRefusal.value,
+          });
         }
 
         if (provider.protocol === "saml") {
@@ -1263,7 +1350,16 @@ export const make = (
               relayState,
               ...(provider.forceAuthn !== undefined && { forceAuthn: provider.forceAuthn }),
             })
-            .pipe(Effect.mapError((e) => new SsoError({ message: e.message, cause: e })));
+            .pipe(
+              Effect.mapError(
+                (e) =>
+                  new SsoError({
+                    code: ErrorCode.SSO_CONFIGURATION_INVALID,
+                    message: e.message,
+                    cause: e,
+                  }),
+              ),
+            );
 
           // Record the request id *before* redirecting: the response can only
           // be accepted if it answers a request we know we made, and spending
@@ -1278,7 +1374,7 @@ export const make = (
             expiresAt: DateTime.add(now, { milliseconds: samlRequestTtl }),
           });
           if (Option.isNone(created)) {
-            return yield* new SsoError({ message: "Failed to record the SAML request id" });
+            return yield* new AuthError({ message: "Failed to record the SAML request id" });
           }
           return { url: request.url, state: relayState };
         }
@@ -1294,7 +1390,14 @@ export const make = (
           Effect.provideService(Digest.Digest, digest),
           Effect.provideService(Mac.Mac, mac),
           Effect.provideService(RootSecret.RootSecret, rootSecret),
-          Effect.mapError((e) => new SsoError({ message: e.message, cause: e })),
+          Effect.mapError(
+            (e) =>
+              new SsoError({
+                code: ErrorCode.SSO_CONFIGURATION_INVALID,
+                message: e.message,
+                cause: e,
+              }),
+          ),
         );
         return { url: result.url, state: result.state };
       }),
@@ -1309,33 +1412,47 @@ export const make = (
         // get-and-delete, so a replayed or concurrent callback carrying the
         // same state is refused, and a failed exchange leaves nothing to retry.
         const foundStateEntry = yield* stateStore.consume(state).pipe(
-          Effect.tapError((cause) =>
-            Effect.logError("SSO state store failed while spending a callback state", cause),
+          Effect.mapError(
+            (cause) =>
+              new AuthError({
+                message: "SSO state store failed while spending a callback state",
+                cause,
+              }),
           ),
-          Effect.mapError(() => new SsoError({ message: "SSO state not found or expired" })),
         );
         if (Option.isNone(foundStateEntry)) {
           return yield* new SsoError({
+            code: ErrorCode.SSO_STATE_INVALID,
             message: "SSO state not found, expired or already used",
           });
         }
         const stateEntry = foundStateEntry.value;
         if (DateTime.isGreaterThan(yield* DateTime.now, stateEntry.expiresAt)) {
-          return yield* new SsoError({ message: "SSO state expired" });
+          return yield* new SsoError({
+            code: ErrorCode.SSO_STATE_INVALID,
+            message: "SSO state expired",
+          });
         }
 
         const stateProviderId = idFromStateProvider(stateEntry.provider);
         if (Option.isNone(stateProviderId)) {
-          return yield* new SsoError({ message: "State does not belong to an SSO sign-in" });
+          return yield* new SsoError({
+            code: ErrorCode.SSO_STATE_INVALID,
+            message: "State does not belong to an SSO sign-in",
+          });
         }
         const providerId = stateProviderId.value;
         const foundProvider = yield* store.getById(providerId);
         if (Option.isNone(foundProvider)) {
-          return yield* new SsoError({ message: "SSO provider no longer exists" });
+          return yield* new SsoError({
+            code: ErrorCode.SSO_PROVIDER_NOT_FOUND,
+            message: "SSO provider no longer exists",
+          });
         }
         const provider = foundProvider.value;
         if (provider.protocol !== "oidc") {
           return yield* new SsoError({
+            code: ErrorCode.SSO_PROTOCOL_MISMATCH,
             message: "SSO state belongs to a SAML connection; use handleSamlCallback",
           });
         }
@@ -1369,6 +1486,7 @@ export const make = (
           (provider.requireEmailVerified === false && profile.email_verified !== false);
         if (profile.email === undefined || !verified) {
           return yield* new SsoError({
+            code: ErrorCode.SSO_EMAIL_INVALID,
             message: "SSO provider did not return a verified email address",
           });
         }
@@ -1413,12 +1531,22 @@ export const make = (
               wantAuthnResponseSigned: provider.wantAuthnResponseSigned,
             }),
           })
-          .pipe(Effect.mapError((e) => new SsoError({ message: e.message, cause: e })));
+          .pipe(
+            Effect.mapError(
+              (e) =>
+                new SsoError({
+                  code: ErrorCode.SSO_ASSERTION_INVALID,
+                  message: e.message,
+                  cause: e,
+                }),
+            ),
+          );
 
         // Defence in depth: the verifier already pins the issuer, but this
         // service is the one that knows which connection was addressed.
         if (assertion.issuer !== provider.entityId) {
           return yield* new SsoError({
+            code: ErrorCode.SSO_ASSERTION_INVALID,
             message: `SAML assertion issuer "${assertion.issuer}" does not match this connection`,
           });
         }
@@ -1429,6 +1557,7 @@ export const make = (
         if (assertion.inResponseTo === undefined) {
           if (!allowIdpInitiated) {
             return yield* new SsoError({
+              code: ErrorCode.SSO_ASSERTION_INVALID,
               message: "SAML response has no InResponseTo (IdP-initiated sign-on is not enabled)",
             });
           }
@@ -1461,12 +1590,16 @@ export const make = (
               : DateTime.makeUnsafe(assertion.notOnOrAfter + samlClockSkewMs),
         });
         if (Option.isNone(seen)) {
-          return yield* new SsoError({ message: "SAML assertion has already been used" });
+          return yield* new SsoError({
+            code: ErrorCode.SSO_ASSERTION_REPLAYED,
+            message: "SAML assertion has already been used",
+          });
         }
 
         const assertedEmail = emailFromAssertion(assertion);
         if (Option.isNone(assertedEmail)) {
           return yield* new SsoError({
+            code: ErrorCode.SSO_EMAIL_INVALID,
             message: "SAML assertion did not carry an email address",
           });
         }
@@ -1487,7 +1620,16 @@ export const make = (
             acsUrl: provider.acsUrl,
             wantAssertionsSigned: provider.wantAssertionsSigned ?? true,
           })
-          .pipe(Effect.mapError((e) => new SsoError({ message: e.message, cause: e })));
+          .pipe(
+            Effect.mapError(
+              (e) =>
+                new SsoError({
+                  code: ErrorCode.SSO_CONFIGURATION_INVALID,
+                  message: e.message,
+                  cause: e,
+                }),
+            ),
+          );
       }),
     } satisfies typeof SsoService.Service;
   });
