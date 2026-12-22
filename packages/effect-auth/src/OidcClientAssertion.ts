@@ -22,7 +22,7 @@ type ClientAssertionAlgorithm = (typeof CLIENT_ASSERTION_ALGORITHMS)[number];
 /** The longest an assertion may live from now, so a spent `jti` is kept that long only. */
 const CLIENT_ASSERTION_MAX_LIFETIME_MS = 5 * 60_000;
 
-/** Clock skew tolerated on `exp` and `nbf`. */
+/** Clock skew tolerated on `exp`, `nbf` and `iat`. */
 const CLIENT_ASSERTION_CLOCK_SKEW_MS = 30_000;
 
 const decodeText = Schema.decodeUnknownOption(Schema.StringFromBase64Url);
@@ -86,7 +86,7 @@ export interface CheckedAssertion {
 /**
  * Check an assertion's claims (RFC 7523 §3): `iss` and `sub` are the client,
  * `aud` names this server, `exp` is present, not passed and at most
- * {@link CLIENT_ASSERTION_MAX_LIFETIME_MS} away, `nbf` (if any) has come, and
+ * {@link CLIENT_ASSERTION_MAX_LIFETIME_MS} away, `nbf` and `iat` (if any) have come, and
  * `jti` is present. Answers the reason it fails, or the claims to spend.
  */
 export const checkClaims = (
@@ -117,10 +117,12 @@ export const checkClaims = (
   ) {
     return { failure: "client_assertion lives too long" };
   }
-  const nbf = claims["nbf"];
+  const begins = Arr.filter([claims["nbf"], claims["iat"]], P.isNotUndefined);
   if (
-    nbf !== undefined &&
-    (!P.isNumber(nbf) || nbf * 1000 > expected.now + CLIENT_ASSERTION_CLOCK_SKEW_MS)
+    Arr.some(
+      begins,
+      (at) => !P.isNumber(at) || at * 1000 > expected.now + CLIENT_ASSERTION_CLOCK_SKEW_MS,
+    )
   ) {
     return { failure: "client_assertion is not yet valid" };
   }

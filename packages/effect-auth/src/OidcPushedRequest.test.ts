@@ -560,6 +560,18 @@ describe('profile: "fapi2"', () => {
       problem: "clients without jwks (only private_key_jwt is allowed): rp",
       config: { trustedClients: [{ ...rp, clientSecret: Redacted.make(SECRET) }] },
     },
+    {
+      problem: "an http redirect URI",
+      config: {
+        trustedClients: [
+          {
+            ...rp,
+            jwks: { keys: [key.jwk] },
+            redirectUris: ["http://127.0.0.1:8080/cb", "http://127.0.0.1.evil.test/cb"],
+          },
+        ],
+      },
+    },
     { problem: "no OidcJwtReplayStore", replayStore: false },
     { problem: "codeExpiresIn over 60 seconds", config: { codeExpiresIn: "2 minutes" } },
     { problem: "requirePKCE: false", config: { requirePKCE: false } },

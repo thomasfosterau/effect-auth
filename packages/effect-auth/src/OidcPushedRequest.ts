@@ -166,6 +166,8 @@ export interface Fapi2Facts {
   readonly idTokenAlgorithms: ReadonlyArray<string>;
   /** The trusted clients with no `jwks`: public ones, and those with a secret. */
   readonly clientsWithoutKeys: ReadonlyArray<string>;
+  /** A trusted client has an `http` redirect URI that is no native app's loopback one (RFC 8252 §7.3). */
+  readonly plainHttpRedirect: boolean;
 }
 
 /** Everything that keeps a configuration from FAPI 2.0 Security Profile §5.3.2 and §5.4. */
@@ -174,6 +176,10 @@ export const fapi2Problems = (facts: Fapi2Facts): ReadonlyArray<string> =>
     Option.liftPredicate(
       `clients without jwks (only private_key_jwt is allowed): ${facts.clientsWithoutKeys.join(", ")}`,
       () => Arr.isReadonlyArrayNonEmpty(facts.clientsWithoutKeys),
+    ),
+    Option.liftPredicate(
+      "an http redirect URI that is not a loopback address",
+      () => facts.plainHttpRedirect,
     ),
     Option.liftPredicate(
       "no OidcJwtReplayStore, which DPoP and private_key_jwt need",

@@ -1612,17 +1612,23 @@ const profileRules = (fapi2: boolean) =>
 /** Die unless `config` can hold to the profile it names. */
 const checkProfile = (
   config: OidcProviderConfig,
-  facts: Omit<Pushed.Fapi2Facts, "requirePKCE" | "clientsWithoutKeys">,
+  facts: Omit<Pushed.Fapi2Facts, "requirePKCE" | "clientsWithoutKeys" | "plainHttpRedirect">,
 ) => {
+  const clients = config.trustedClients ?? [];
   const problems =
     config.profile === "fapi2"
       ? Pushed.fapi2Problems({
           ...facts,
           requirePKCE: config.requirePKCE ?? true,
-          clientsWithoutKeys: Arr.filter(
-            config.trustedClients ?? [],
-            (client) => client.jwks === undefined,
-          ).map((client) => client.clientId),
+          clientsWithoutKeys: Arr.filter(clients, (client) => client.jwks === undefined).map(
+            (client) => client.clientId,
+          ),
+          plainHttpRedirect: Arr.some(clients, (client) =>
+            Arr.some(
+              client.redirectUris,
+              (uri) => /^http:/i.test(uri) && !isAllowedRedirectUri(uri),
+            ),
+          ),
         })
       : [];
   return Arr.isReadonlyArrayEmpty(problems)

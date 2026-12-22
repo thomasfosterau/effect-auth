@@ -6,4 +6,6 @@ The OIDC provider takes pushed authorization requests (RFC 9126): `OidcProviderC
 
 `profile: "fapi2"` holds the provider to the authorization-server rules of the FAPI 2.0 Security Profile: pushed requests, `private_key_jwt` with the issuer as `aud`, DPoP-bound tokens, ES256 and EdDSA only, 60-second codes and refresh tokens that are not rotated. A configuration that contradicts it dies at build.
 
+A client assertion whose `iat` is more than 30 seconds in the future is now refused.
+
 Breaking: `OidcProviderService.authorizeAnonymous` can now also fail with `OidcProviderError`, for an unusable `request_uri`.

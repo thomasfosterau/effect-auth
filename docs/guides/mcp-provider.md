@@ -581,6 +581,7 @@ const provider = OidcProviderService.layer({
 - `par` is on and required, whether you set it or not.
 - Every client is a trusted client with `jwks`, authenticates with `private_key_jwt`, and names the issuer, as a single string, as the assertion's `aud`.
 - Every token is DPoP-bound. Assertions and proofs are signed with ES256 or EdDSA; RS256 is refused.
+- No `http` redirect URI, except a native app's loopback address.
 - A code lives 60 seconds at most, which becomes the default.
 - A refresh token is not rotated: it works until it expires or is revoked.
 
