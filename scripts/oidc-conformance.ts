@@ -37,6 +37,21 @@ const clients = {
   client_secret_post: { client_id: "post", client_secret: "post-secret-0123456789-0123456789" },
 };
 
+/** The one client told of a logout: every other plan fails a module that gets a Logout Token. */
+const backchannelClient = {
+  client_id: "backchannel",
+  client_secret: "backchannel-secret-0123456789-0123456789",
+};
+
+const trustedClient = (client: typeof backchannelClient) => ({
+  clientId: client.client_id,
+  clientSecret: Redacted.make(client.client_secret),
+  name: client.client_id,
+  redirectUris: [`${CLIENT_URL}/callback`],
+  postLogoutRedirectUris: [`${CLIENT_URL}/post_logout_redirect`],
+  skipConsent: true,
+});
+
 const readBody = async (stream: AsyncIterable<Uint8Array>): Promise<Buffer> => {
   const chunks: Array<Uint8Array> = [];
   for await (const chunk of stream) chunks.push(chunk);
@@ -96,15 +111,13 @@ const { handler } = makeServerFixture({
     requirePKCE: false,
     logout: { page: `${ISSUER}/logout` },
     logoutSender: { send: sendLogoutToken },
-    trustedClients: Object.values(clients).map((client) => ({
-      clientId: client.client_id,
-      clientSecret: Redacted.make(client.client_secret),
-      name: client.client_id,
-      redirectUris: [`${CLIENT_URL}/callback`],
-      postLogoutRedirectUris: [`${CLIENT_URL}/post_logout_redirect`],
-      backchannelLogoutUri: `${CLIENT_URL}/backchannel_logout`,
-      skipConsent: true,
-    })),
+    trustedClients: [
+      ...Object.values(clients).map(trustedClient),
+      {
+        ...trustedClient(backchannelClient),
+        backchannelLogoutUri: `${CLIENT_URL}/backchannel_logout`,
+      },
+    ],
   },
 });
 
@@ -411,7 +424,13 @@ const configuration = {
 
 const STATIC_CLIENT = { client_registration: "static_client", response_type: "code" };
 
-const PLANS = [
+interface PlanRequest {
+  readonly name: string;
+  readonly variant: Record<string, string>;
+  readonly client?: typeof backchannelClient;
+}
+
+const PLANS: ReadonlyArray<PlanRequest> = [
   // The Config plan fixes its own variants.
   { name: "oidcc-config-certification-test-plan", variant: {} },
   {
@@ -422,6 +441,7 @@ const PLANS = [
   {
     name: "oidcc-backchannel-rp-initiated-logout-certification-test-plan",
     variant: STATIC_CLIENT,
+    client: backchannelClient,
   },
 ];
 
@@ -472,9 +492,12 @@ const runModule = async (planId: string, module: TestModule): Promise<string> =>
 const ACCEPTED = new Set(["PASSED", "WARNING", "REVIEW", "SKIPPED"]);
 
 /** Runs a plan's modules in turn and returns the ones that failed. */
-const runPlan = async ({ name, variant }: (typeof PLANS)[number]): Promise<Array<string>> => {
+const runPlan = async ({ name, variant, client }: PlanRequest): Promise<Array<string>> => {
   const query = new URLSearchParams({ planName: name, variant: JSON.stringify(variant) });
-  const plan = await suite<Plan>("POST", `/api/plan?${query}`, configuration);
+  const plan = await suite<Plan>("POST", `/api/plan?${query}`, {
+    ...configuration,
+    ...(client && { client }),
+  });
   console.log(`\n${name}: ${plan.modules.length} modules`);
   if (plan.modules.length === 0) return [`${name} (no modules)`];
   const failed: Array<string> = [];
