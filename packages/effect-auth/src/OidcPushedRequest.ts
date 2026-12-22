@@ -14,6 +14,11 @@ import type { AuthError } from "./Errors.ts";
 /** What a client asks of the authorization endpoint, in the URL or pushed beforehand. */
 export interface OidcAuthorizationParameters {
   readonly responseType: string;
+  /**
+   * `response_mode`: `query`, `fragment` or `form_post`. Omitted, the response
+   * type's default: the query for `code`, the fragment for the others.
+   */
+  readonly responseMode?: string;
   readonly redirectUri: string;
   /** Space-separated scope list. */
   readonly scope?: string;
@@ -121,6 +126,7 @@ export const REQUEST_URI_PREFIX = "urn:ietf:params:oauth:request_uri:";
 
 const PARAMETERS = [
   "responseType",
+  "responseMode",
   "redirectUri",
   "scope",
   "state",
@@ -160,6 +166,8 @@ export const FAPI2_CODE_LIFETIME_MS = 60_000;
 export interface Fapi2Facts {
   readonly codeExpiresIn: number;
   readonly requirePKCE: boolean;
+  /** The implicit and hybrid response types are on. */
+  readonly legacyResponseTypes: boolean;
   readonly parRequired: boolean;
   /** An `OidcJwtReplayStore` is provided, so DPoP and `private_key_jwt` work. */
   readonly replayStore: boolean;
@@ -190,6 +198,7 @@ export const fapi2Problems = (facts: Fapi2Facts): ReadonlyArray<string> =>
       () => facts.codeExpiresIn > FAPI2_CODE_LIFETIME_MS,
     ),
     Option.liftPredicate("requirePKCE: false", () => !facts.requirePKCE),
+    Option.liftPredicate("legacyResponseTypes: true", () => facts.legacyResponseTypes),
     Option.liftPredicate("par.required: false", () => !facts.parRequired),
     Option.liftPredicate(
       "a JwtService that signs with none of PS256, ES256 and EdDSA",

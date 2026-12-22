@@ -6,6 +6,7 @@ import * as SchemaGetter from "effect/SchemaGetter";
 import { HttpApiMiddleware, HttpApiSchema } from "effect/http-api";
 import { Forbidden, Unauthorized } from "../Guard.ts";
 import * as Identifier from "../Identifier.ts";
+import { OIDC_RESPONSE_TYPES } from "../OidcResponseTypes.ts";
 import { OIDC_GRANT_TYPES, type OidcActClaim as ActClaim } from "../OidcTokenExchange.ts";
 import * as Types from "../Types.ts";
 
@@ -1353,6 +1354,7 @@ export const OidcClientView = Schema.Struct({
   redirectUris: Schema.Array(Schema.String),
   postLogoutRedirectUris: Schema.optional(Schema.Array(Schema.String)),
   grantTypes: Schema.optional(Schema.Array(Schema.String)),
+  responseTypes: Schema.optional(Schema.Array(Schema.String)),
   scope: Schema.optional(Schema.String),
   backchannelLogoutUri: Schema.optional(Schema.NullOr(Schema.String)),
   type: Schema.Literals(["web", "native"]),
@@ -1382,6 +1384,7 @@ export const OidcRegisterClientPayload = Schema.Struct({
   postLogoutRedirectUris: Schema.optional(RedirectUrisInput),
   backchannelLogoutUri: Schema.optional(Schema.NullOr(UrlInput)),
   grantTypes: Schema.optional(Schema.Array(Schema.Literals(OIDC_GRANT_TYPES))),
+  responseTypes: Schema.optional(Schema.Array(Schema.Literals(OIDC_RESPONSE_TYPES))),
   scope: Schema.optional(TokenInput),
   type: Schema.optional(Schema.Literals(["web", "native"])),
   skipConsent: Schema.optional(Schema.Boolean),
@@ -1397,6 +1400,7 @@ export const OidcClientUpdatePayload = Schema.Struct({
   /** `null` removes it. */
   backchannelLogoutUri: Schema.optional(Schema.NullOr(UrlInput)),
   grantTypes: Schema.optional(Schema.Array(Schema.Literals(OIDC_GRANT_TYPES))),
+  responseTypes: Schema.optional(Schema.Array(Schema.Literals(OIDC_RESPONSE_TYPES))),
   scope: Schema.optional(TokenInput),
   skipConsent: Schema.optional(Schema.Boolean),
   disabled: Schema.optional(Schema.Boolean),
@@ -1411,9 +1415,16 @@ export const OidcConsentPayload = Schema.Struct({
 });
 export type OidcConsentPayload = typeof OidcConsentPayload.Type;
 
-/** Where to send the user after a consent decision. */
+/**
+ * Where to send the user after a consent decision: to `redirectTo`, or, when
+ * the client asked for `response_mode=form_post`, by posting `formPost.fields`
+ * as a form to `formPost.action`.
+ */
 export const OidcRedirectView = Schema.Struct({
   redirectTo: Schema.String,
+  formPost: Schema.optional(
+    Schema.Struct({ action: Schema.String, fields: Schema.Record(Schema.String, Schema.String) }),
+  ),
 });
 export type OidcRedirectView = typeof OidcRedirectView.Type;
 
@@ -1425,6 +1436,7 @@ export type OidcRedirectView = typeof OidcRedirectView.Type;
  */
 export const OidcAuthorizeParameters = {
   response_type: Schema.optional(Schema.String),
+  response_mode: Schema.optional(Schema.String),
   client_id: Schema.optional(Schema.String),
   redirect_uri: Schema.optional(Schema.String),
   scope: Schema.optional(Schema.String),

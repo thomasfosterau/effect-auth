@@ -1,6 +1,7 @@
 /**
- * Runs the OpenID Foundation conformance suite's Config, Basic, RP-Initiated
- * Logout and Back-Channel Logout OP plans against the in-memory server fixture, served over TLS from this process.
+ * Runs the OpenID Foundation conformance suite's Config, Basic, Implicit,
+ * Hybrid, Form Post, RP-Initiated Logout and Back-Channel Logout OP plans
+ * against the in-memory server fixture, served over TLS from this process.
  *
  * Start the suite first: `docker compose -f .github/oidc-conformance/compose.yml
  * up -d`, then `vp run test:oidc-conformance [-- --serve]` (`--serve` only
@@ -17,6 +18,7 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { makeServerFixture } from "../packages/effect-auth/dist/client/testing/fixture.js";
 import { Hooks } from "../packages/effect-auth/dist/Hooks.js";
+import { OIDC_RESPONSE_TYPES } from "../packages/effect-auth/dist/OidcProvider.js";
 import {
   OidcLogoutDeliveryError,
   type OidcLogoutNotice,
@@ -49,6 +51,7 @@ const trustedClient = (client: typeof backchannelClient) => ({
   name: client.client_id,
   redirectUris: [`${CLIENT_URL}/callback`],
   postLogoutRedirectUris: [`${CLIENT_URL}/post_logout_redirect`],
+  responseTypes: OIDC_RESPONSE_TYPES,
   skipConsent: true,
 });
 
@@ -109,6 +112,8 @@ const { handler } = makeServerFixture({
     // OpenID Connect certification requires RS256, and clients without PKCE.
     jwtAlgorithm: "RS256",
     requirePKCE: false,
+    legacyResponseTypes: true,
+    formPostResponseMode: true,
     logout: { page: `${ISSUER}/logout` },
     logoutSender: { send: sendLogoutToken },
     trustedClients: [
@@ -430,13 +435,23 @@ interface PlanRequest {
   readonly client?: typeof backchannelClient;
 }
 
+/** The plans that sign in with every response type of their profile. */
+const SIGN_IN_PLANS = [
+  "oidcc-basic-certification-test-plan",
+  "oidcc-implicit-certification-test-plan",
+  "oidcc-hybrid-certification-test-plan",
+  "oidcc-formpost-basic-certification-test-plan",
+  "oidcc-formpost-implicit-certification-test-plan",
+  "oidcc-formpost-hybrid-certification-test-plan",
+];
+
 const PLANS: ReadonlyArray<PlanRequest> = [
   // The Config plan fixes its own variants.
   { name: "oidcc-config-certification-test-plan", variant: {} },
-  {
-    name: "oidcc-basic-certification-test-plan",
+  ...SIGN_IN_PLANS.map((name) => ({
+    name,
     variant: { server_metadata: "discovery", client_registration: "static_client" },
-  },
+  })),
   { name: "oidcc-rp-initiated-logout-certification-test-plan", variant: STATIC_CLIENT },
   {
     name: "oidcc-backchannel-rp-initiated-logout-certification-test-plan",
@@ -522,5 +537,5 @@ if (process.argv.includes("--serve")) {
   const failed = await runPlans();
   stop();
   if (failed.length > 0) throw new Error(`conformance failures:\n${failed.join("\n")}`);
-  console.log("\noidc-conformance: the Config, Basic and logout OP plans pass");
+  console.log("\noidc-conformance: every OP plan passes");
 }
