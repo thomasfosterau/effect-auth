@@ -436,3 +436,7 @@ principal, action and resource; pass `onEvent` to keep the trail somewhere durab
 `DualAuthorizationStore`: `Testing.memoryDualAuthorizationStore` in memory, and `./sql`'s
 `DualAuthorizationStoreLayer`, which `Sql.layer` leaves out. Held requests are records: nothing
 purges them.
+
+## Cedar
+
+To export policies to [Cedar](https://www.cedarpolicy.com), import them, or decide with cedar-wasm in place of the kernel, see the [Cedar guide](cedar.md).

@@ -262,6 +262,15 @@ export default defineConfig({
         rules: { "effect/no-shape-in-symbol-names": "off" },
       },
       {
+        // Cedar's JSON schema format names an entity type's record `shape`,
+        // and its policy format spells an annotation without a value `null`.
+        files: ["packages/cedar/src/**/*.ts"],
+        rules: {
+          "effect/no-shape-in-symbol-names": "off",
+          "effect/prefer-option-over-null": "off",
+        },
+      },
+      {
         // drizzle-orm types its Effect drivers' error channel as `unknown`
         // (`DrizzleResult`); `run` maps it to `AuthError` at the boundary.
         files: ["packages/drizzle/src/internal.ts"],
@@ -407,6 +416,16 @@ export default defineConfig({
         },
       },
       {
+        // Cedar JSON and cedar-wasm's answers are untrusted input: the readers
+        // take `unknown` and narrow it, so an unsupported construct is named
+        // rather than failing a whole schema decode.
+        files: ["packages/cedar/src/**/*.ts"],
+        rules: {
+          "effect/no-unknown-parameters": "off",
+          "effect/no-unknown-returns": "off",
+        },
+      },
+      {
         // The conformance suite's record comparison maps any stored value to
         // a comparable one, so it answers `unknown` too, as above.
         files: ["packages/effect-auth/src/testing/StoreConformance.ts"],
@@ -539,6 +558,7 @@ export default defineConfig({
           "@thomasfosterau/effect-auth-alchemy-postgres#check",
           "@thomasfosterau/effect-auth-argon2#check",
           "@thomasfosterau/effect-auth-better-auth#check",
+          "@thomasfosterau/effect-auth-cedar#check",
           "@thomasfosterau/effect-auth-drizzle#check",
           "@thomasfosterau/effect-auth-orm#check",
           "@thomasfosterau/effect-auth-svelte#check",
@@ -555,6 +575,7 @@ export default defineConfig({
           "@thomasfosterau/effect-auth-alchemy-postgres#docs",
           "@thomasfosterau/effect-auth-argon2#docs",
           "@thomasfosterau/effect-auth-better-auth#docs",
+          "@thomasfosterau/effect-auth-cedar#docs",
           "@thomasfosterau/effect-auth-drizzle#docs",
           "@thomasfosterau/effect-auth-orm#docs",
           "@thomasfosterau/effect-auth-svelte#docs",
@@ -618,6 +639,7 @@ export default defineConfig({
           "@thomasfosterau/effect-auth-alchemy-postgres#build",
           "@thomasfosterau/effect-auth-argon2#build",
           "@thomasfosterau/effect-auth-better-auth#build",
+          "@thomasfosterau/effect-auth-cedar#build",
           "@thomasfosterau/effect-auth-drizzle#build",
           "@thomasfosterau/effect-auth-orm#build",
           "@thomasfosterau/effect-auth-svelte#build",

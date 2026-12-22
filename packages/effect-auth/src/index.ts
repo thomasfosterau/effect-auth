@@ -177,6 +177,8 @@ export * as AuthorizationModel from "./AuthorizationModel.ts";
 export * as System from "./System.ts";
 /** The policy store. */
 export * as PolicyStore from "./PolicyStore.ts";
+/** The seam for deciding declarative policies with another engine (Cedar). */
+export * as PolicyEvaluator from "./PolicyEvaluator.ts";
 /** The organization to entity-graph bridge. */
 export * as OrganizationEntities from "./OrganizationEntities.ts";
 /**

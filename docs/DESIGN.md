@@ -562,8 +562,8 @@ policies-as-data.
 **Decision (applied; owner decisions 2026-08-30, recorded in
 `better-auth-parity.md` §2.5).** Authorization is a first-class pillar built
 around the `Policy` **value** — Effect-native-first; Cedar contributes
-semantics adopted on merit and, at most, an interop serialization (door-open
-`packages/cedar`). The load-bearing choices:
+semantics adopted on merit and, at most, an interop serialization
+(`packages/cedar`). The load-bearing choices:
 
 - **Two policy kinds, difference visible in types.** `DeclarativePolicy` is
   pure data (permit/forbid + PARC scopes `any/eq/in/is` + a serializable

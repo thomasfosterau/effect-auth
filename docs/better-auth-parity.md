@@ -151,7 +151,7 @@ Settled decisions (design review, 2026-08-30):
    serializes to an Effect Schema-validated document format owned by this library
    (validated on write, versioned). The TS eDSL and stored documents are two
    authorings of the same subset. **Cedar text/JSON are import/export formats** in
-   the door-open `packages/cedar` adapter (which can also swap in cedar-wasm as an
+   the `packages/cedar` adapter (which can also swap in cedar-wasm as an
    evaluator) — never the source of truth.
 5. **Templates in v1.** The `PolicyStore` contract models Cedar-style templates
    (`?principal`/`?resource` slots) and template-linked policies from the start —

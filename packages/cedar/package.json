@@ -1,0 +1,77 @@
+{
+  "name": "@thomasfosterau/effect-auth-cedar",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Cedar import, export and evaluation for effect-auth's declarative policies.",
+  "keywords": [
+    "auth",
+    "authorization",
+    "cedar",
+    "effect",
+    "effect-auth",
+    "policy"
+  ],
+  "homepage": "https://github.com/thomasfosterau/effect-auth#readme",
+  "bugs": {
+    "url": "https://github.com/thomasfosterau/effect-auth/issues"
+  },
+  "license": "MIT",
+  "author": "Thomas Foster <me@thomasfoster.au>",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/thomasfosterau/effect-auth.git",
+    "directory": "packages/cedar"
+  },
+  "files": [
+    "dist",
+    "CHANGELOG.md"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./Cedar": {
+      "types": "./dist/Cedar.d.ts",
+      "import": "./dist/Cedar.js"
+    },
+    "./CedarEvaluator": {
+      "types": "./dist/CedarEvaluator.d.ts",
+      "import": "./dist/CedarEvaluator.js"
+    },
+    "./CedarSchema": {
+      "types": "./dist/CedarSchema.d.ts",
+      "import": "./dist/CedarSchema.js"
+    },
+    "./CedarText": {
+      "types": "./dist/CedarText.d.ts",
+      "import": "./dist/CedarText.js"
+    }
+  },
+  "scripts": {
+    "docs": "docgen"
+  },
+  "dependencies": {
+    "@thomasfosterau/effect-auth": "workspace:^"
+  },
+  "devDependencies": {
+    "@cedar-policy/cedar-wasm": "catalog:",
+    "@effect/docgen": "catalog:",
+    "@effect/vitest": "catalog:",
+    "@types/node": "catalog:",
+    "effect": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:"
+  },
+  "peerDependencies": {
+    "@cedar-policy/cedar-wasm": "catalog:cedar-peers",
+    "effect": "catalog:peers"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

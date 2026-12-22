@@ -24,6 +24,7 @@ import * as Condition from "./Condition.ts";
 import * as Entity from "./Entity.ts";
 import * as AuthorizationModel from "./AuthorizationModel.ts";
 import * as Policy from "./Policy.ts";
+import * as PolicyEvaluator from "./PolicyEvaluator.ts";
 import * as PolicyStore from "./PolicyStore.ts";
 import * as ReadScope from "./ReadScope.ts";
 import { definedKeys } from "./DefinedKeys.ts";
@@ -501,7 +502,9 @@ export class Authorizer extends Context.Service<
   /**
    * Construct a Layer providing this service. Requires an `EntityResolver`
    * when one is in context; without one, decisions run over the model's
-   * action entities alone (pure-context/ownerless policies still work).
+   * action entities alone (pure-context/ownerless policies still work). A
+   * `PolicyEvaluator` in context decides the declarative policies in place of
+   * the kernel.
    */
   static readonly layer = <E = unknown, R = never>(config: AuthorizerConfig<E, R>) =>
     Layer.effect(Authorizer, make(config));
@@ -514,6 +517,7 @@ const make = <E = unknown, R = never>(
     const services = yield* Effect.context<R>();
     const resolver = yield* Effect.serviceOption(EntityResolver);
     const store = yield* Effect.serviceOption(PolicyStore.PolicyStore);
+    const evaluator = yield* Effect.serviceOption(PolicyEvaluator.PolicyEvaluator);
     const useStore = (config.useStore ?? true) && Option.isSome(store);
     const modelEntities =
       config.model !== undefined ? AuthorizationModel.actionEntities(config.model) : [];
@@ -563,7 +567,7 @@ const make = <E = unknown, R = never>(
       const slice = yield* sliceFor(policies, request, options);
       // The layer's services sit beneath the call's own, so a custom policy
       // still sees the current request's context.
-      const decision = yield* Policy.decide(policies, request, slice).pipe(
+      const decision = yield* PolicyEvaluator.decide(evaluator, policies, request, slice).pipe(
         Effect.updateContext((current: Context.Context<never>) => Context.merge(services, current)),
       );
       yield* auditSystemDecision(request, decision);
