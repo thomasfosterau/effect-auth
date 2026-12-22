@@ -151,6 +151,7 @@ export * as DualAuthorization from "./DualAuthorization.ts";
 /** The lifecycle callbacks around sign-up, sign-in and sign-out. */
 export * as AuthLifecycle from "./AuthLifecycle.ts";
 /** An OIDC provider with PKCE, consent and dynamic client registration. */
+export * as OidcLogout from "./OidcLogout.ts";
 export * as OidcProvider from "./OidcProvider.ts";
 /** General single-use, expiring tokens. */
 export * as OneTimeToken from "./OneTimeToken.ts";

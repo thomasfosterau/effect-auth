@@ -549,6 +549,16 @@ export interface SessionEvictionEvent {
 }
 
 /**
+ * Named arguments for the `afterSessionsEnded` hook: the sessions
+ * `SessionService` ended, by their stored ids, or every session of a user.
+ *
+ * @since 0.20.0
+ */
+export type SessionsEndedEvent =
+  | { readonly scope: "sessions"; readonly sessionIds: ReadonlyArray<string> }
+  | { readonly scope: "user"; readonly userId: string };
+
+/**
  * Named arguments for the `afterImpersonationStart` and
  * `afterImpersonationStop` hooks: an administrator began or ended acting as
  * a user (`AdminService.impersonateUser` / `stopImpersonating`). The session
@@ -838,6 +848,7 @@ const makeNoopHooks = (): typeof Hooks.Service => ({
   afterImpersonationStart: identity,
   afterImpersonationStop: identity,
   afterSessionEvicted: identity,
+  afterSessionsEnded: identity,
   afterMultiFactorChange: identity,
   afterSecondFactorFailure: identity,
 });
@@ -1001,6 +1012,17 @@ export class Hooks extends Context.Service<
      * @since 0.13.0
      */
     readonly afterSessionEvicted: Tap<SessionEvictionEvent>;
+    /**
+     * `SessionService` ended sessions before they expired: a sign-out, a
+     * revocation (one, the others or all of a user's) or an eviction. Fired
+     * after the delete, through {@link notifyAfter}, so its failure is logged
+     * and never fails the operation, and beside `afterSignOut` and
+     * `afterSessionEvicted` where those fire too. A session that expires, or
+     * is found expired, does not fire it.
+     *
+     * @since 0.20.0
+     */
+    readonly afterSessionsEnded: Tap<SessionsEndedEvent>;
     /**
      * A second factor was added, removed or regenerated; see
      * {@link MultiFactorChangeEvent}. `SecurityNoticePlugin` tells the user.
@@ -1302,6 +1324,12 @@ const wrapHooks = (
       inner.afterSessionEvicted,
       isolateTaps,
       impls.afterSessionEvicted,
+    ),
+    afterSessionsEnded: wrapHook(
+      "afterSessionsEnded",
+      inner.afterSessionsEnded,
+      isolateTaps,
+      impls.afterSessionsEnded,
     ),
     afterMultiFactorChange: wrapHook(
       "afterMultiFactorChange",

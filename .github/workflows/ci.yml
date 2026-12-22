@@ -84,7 +84,7 @@ jobs:
           run-install: true
       - name: Start the OpenID conformance suite
         run: docker compose -f .github/oidc-conformance/compose.yml up -d
-      - name: Run the Basic and Config OP plans
+      - name: Run the certification plans
         run: vp run test:oidc-conformance
       - name: Suite log
         if: failure()

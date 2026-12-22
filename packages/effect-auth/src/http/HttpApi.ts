@@ -1942,6 +1942,27 @@ export const authGroup = HttpApiGroup.make("auth").add(
     success: HttpApiSchema.NoContent,
     error: [S.NotFoundError],
   }),
+  // End-session endpoint (OIDC RP-Initiated Logout): answers 302, to the
+  // client's post-logout URI or the logout page. 404 unless the provider is
+  // configured with `logout`.
+  HttpApiEndpoint.get("oidcEndSession", "/oauth2/end-session", {
+    query: S.OidcEndSessionParameters,
+    success: HttpApiSchema.NoContent,
+    error: [
+      S.NotFoundError,
+      S.BadRequestError,
+      S.ForbiddenError,
+      S.TooManyRequestsError,
+      S.InternalError,
+    ],
+  }),
+  // The same request as a form post: `303` to the GET, as at the
+  // authorization endpoint.
+  HttpApiEndpoint.post("oidcEndSessionPost", "/oauth2/end-session", {
+    payload: Schema.Struct(S.OidcEndSessionParameters).pipe(HttpApiSchema.asFormUrlEncoded()),
+    success: HttpApiSchema.NoContent,
+    error: [S.NotFoundError],
+  }),
   // Consent decision (session-authenticated; posted by the consent page).
   HttpApiEndpoint.post("oidcConsent", "/oauth2/consent", {
     payload: S.OidcConsentPayload,

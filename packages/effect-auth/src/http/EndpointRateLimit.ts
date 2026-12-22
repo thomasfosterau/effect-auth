@@ -128,6 +128,7 @@ const postRule = (
  * | `POST /sso-authorizations` (SSO sign-in)                       | 20 req  | 10 min | 30 min |
  * | `POST /sso/callback`, `POST /sso/saml/acs/{providerId}`        | 20 req  | 10 min | 30 min |
  * | `GET`, `POST /oauth2/authorize`                                | 120 req | 1 min  | 1 min  |
+ * | `GET`, `POST /oauth2/end-session`                              | 60 req  | 1 min  | 1 min  |
  * | `POST /oauth2/token`                                           | 60 req  | 1 min  | 5 min  |
  * | `POST /oauth2/revoke`                                          | 60 req  | 1 min  | 5 min  |
  * | `POST /register` (dynamic client registration)                 | 10 req  | 1 hr   | 1 hr   |
@@ -188,6 +189,14 @@ export const defaultEndpointRules: ReadonlyArray<EndpointRateLimitRule> = [
     path: "/oauth2/authorize",
     methods: ["GET", "POST"],
     maxRequests: 120,
+    window: MINUTE_MS,
+    blockDuration: MINUTE_MS,
+  },
+  // Verifies the signature of a hint anyone may send.
+  {
+    path: "/oauth2/end-session",
+    methods: ["GET", "POST"],
+    maxRequests: 60,
     window: MINUTE_MS,
     blockDuration: MINUTE_MS,
   },

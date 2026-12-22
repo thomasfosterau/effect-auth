@@ -9,7 +9,7 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as DateTime from "effect/DateTime";
 import * as TestClock from "effect/testing/TestClock";
-import { Hooks, makePlugin, type SessionEvictionEvent } from "./Hooks.ts";
+import { Hooks, makePlugin, type SessionEvictionEvent, type SessionsEndedEvent } from "./Hooks.ts";
 import { SessionService } from "./SessionService.ts";
 import { planSessionLimit, SessionStore } from "./SessionStore.ts";
 import { memorySessionStore, memoryUserStore, memoryUserTable } from "./testing/MemoryStores.ts";
@@ -26,12 +26,16 @@ const capped = (
   limit: Types.SessionLimitConfig,
   evictions: Array<SessionEvictionEvent> = [],
   store: typeof SessionStore.Service = memorySessionStore(),
+  ended: Array<SessionsEndedEvent> = [],
 ) => {
   const table = memoryUserTable();
   MutableHashMap.set(table.users, ada.id, ada);
   const recorder = makePlugin({
     afterSessionEvicted: Hooks.tap((event: SessionEvictionEvent) =>
       Effect.sync(() => void evictions.push(event)),
+    ),
+    afterSessionsEnded: Hooks.tap((event: SessionsEndedEvent) =>
+      Effect.sync(() => void ended.push(event)),
     ),
   }).pipe(Layer.provide(Hooks.Unthrottled));
   return SessionService.layer({ ...defaultSessionConfig, maxSessionsPerUser: limit }).pipe(
@@ -199,5 +203,40 @@ describe("planSessionLimit", () => {
     expect(planSessionLimit(sessions, { ...limit, counts: (s) => s.id === "b" })).toEqual(
       Option.some([]),
     );
+  });
+});
+
+describe("afterSessionsEnded", () => {
+  it.effect("reports each way the service ends a session, but not one that expires", () => {
+    const ended: Array<SessionsEndedEvent> = [];
+    return Effect.gen(function* () {
+      const sessions = yield* SessionService;
+      const evicted = yield* signIn();
+      yield* TestClock.adjust("1 second");
+      const other = yield* signIn();
+      const kept = yield* signIn();
+      yield* sessions.revokeOtherSessions(ada.id, kept.session.id);
+      yield* sessions.revokeSessionById(ada.id, "unknown");
+      yield* sessions.revokeSessionById(ada.id, kept.session.id);
+      const signedOut = yield* signIn();
+      yield* sessions.invalidateSession(signedOut.token);
+      expect(ended).toEqual(
+        [evicted, other, kept, signedOut].map(({ session }) => ({
+          scope: "sessions",
+          sessionIds: [session.id],
+        })),
+      );
+
+      ended.length = 0;
+      yield* sessions.invalidateUserSessions(ada.id);
+      expect(ended).toEqual([{ scope: "user", userId: ada.id }]);
+
+      const expiring = yield* signIn();
+      yield* TestClock.adjust("60 days");
+      expect((yield* Effect.flip(sessions.validateSession(expiring.token)))._tag).toBe(
+        "SessionExpiredError",
+      );
+      expect(ended).toHaveLength(1);
+    }).pipe(Effect.provide(capped({ max: 2 }, [], memorySessionStore(), ended)));
   });
 });

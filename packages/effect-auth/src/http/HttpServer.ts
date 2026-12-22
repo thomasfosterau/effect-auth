@@ -947,6 +947,29 @@ const resolveGoogleOneTap = resolveOptional(GoogleOneTapService, "Google One Tap
 /** Resolve the OIDC provider service, or fail with 404. */
 const resolveOidcProvider = resolveOptional(OidcProviderService, "OIDC provider is not enabled");
 
+/** The OIDC provider, or `404` when it is off or serves no logout. */
+const resolveOidcLogout = resolveOidcProvider.pipe(
+  Effect.map(({ service }) => service),
+  Effect.filterOrFail(
+    (service) => service.logoutEnabled,
+    () => new S.NotFound({ message: "OIDC logout is not enabled" }),
+  ),
+);
+
+/**
+ * A form posted to an endpoint that reads the session: `303` to the same
+ * request as a `GET`. A cross-site `POST` carries no `SameSite=Lax` session
+ * cookie; the navigation this answers with does.
+ */
+const redirectToOwnGet = (
+  request: HttpServerRequest.HttpServerRequest,
+  payload: UrlParams.CoercibleRecord,
+) => {
+  const [path = ""] = request.url.split("?");
+  const query = UrlParams.toString(UrlParams.fromInput(payload));
+  return HttpServerResponse.redirect(`${path}?${query}`, { status: 303 });
+};
+
 // --- Encoders for the organization / API-key domain types --------------------
 
 // The stored record leaves the newer fields optional (rows written before they
@@ -1148,6 +1171,10 @@ const oauthClientResource = (c: OidcClient): R.OAuthClient =>
     attributes: {
       name: c.name,
       redirectUris: c.redirectUris,
+      ...definedKeys({
+        postLogoutRedirectUris: c.postLogoutRedirectUris,
+        backchannelLogoutUri: c.backchannelLogoutUri,
+      }),
       clientType: c.type,
       skipConsent: c.skipConsent,
       disabled: c.disabled,
@@ -1181,6 +1208,11 @@ const encodeOidcRegistration = (
   ...(c.dpopBoundAccessTokens === true && { dpop_bound_access_tokens: true }),
   ...(c.applicationType !== undefined && { application_type: c.applicationType }),
   ...(c.sectorIdentifierUri !== undefined && { sector_identifier_uri: c.sectorIdentifierUri }),
+  ...definedKeys({
+    post_logout_redirect_uris: c.postLogoutRedirectUris,
+    backchannel_logout_uri: c.backchannelLogoutUri,
+    backchannel_logout_session_required: c.backchannelLogoutSessionRequired,
+  }),
   registration_client_uri: `${registrationEndpoint}/${c.clientId}`,
 });
 
@@ -1285,6 +1317,11 @@ const registrationMetadata = (payload: S.OidcRegistrationPayload): OidcClientMet
   ...(payload.application_type !== undefined && { applicationType: payload.application_type }),
   ...(payload.sector_identifier_uri !== undefined && {
     sectorIdentifierUri: payload.sector_identifier_uri,
+  }),
+  ...definedKeys({
+    postLogoutRedirectUris: payload.post_logout_redirect_uris,
+    backchannelLogoutUri: payload.backchannel_logout_uri,
+    backchannelLogoutSessionRequired: payload.backchannel_logout_session_required,
   }),
 });
 
@@ -3899,15 +3936,15 @@ const apiKeyUpdate = (a: S.ApiKeyUpdatePayload): ApiKeyUpdate => ({
 });
 
 /** The attributes of `POST /oauth-clients`, as the provider's registration input. */
-const oauthClientInput = (a: {
-  readonly name: string;
-  readonly redirectUris: ReadonlyArray<string>;
-  readonly clientType?: "web" | "native";
-  readonly skipConsent?: boolean;
-  readonly metadata?: Types.Attributes;
-}): RegisterOidcClientInput => ({
+const oauthClientInput = (
+  a: (typeof R.OAuthClient.createPayload.Type)["data"]["attributes"],
+): RegisterOidcClientInput => ({
   name: a.name,
   redirectUris: a.redirectUris,
+  ...definedKeys({
+    postLogoutRedirectUris: a.postLogoutRedirectUris,
+    backchannelLogoutUri: a.backchannelLogoutUri ?? undefined,
+  }),
   ...(a.clientType !== undefined && { type: a.clientType }),
   ...(a.skipConsent !== undefined && { skipConsent: a.skipConsent }),
   ...(a.metadata !== undefined && { metadata: a.metadata }),
@@ -3917,6 +3954,12 @@ const oauthClientInput = (a: {
 const oauthClientUpdate = (a: S.OidcClientUpdatePayload): UpdateOidcClientInput => ({
   ...(a.name !== undefined && { name: a.name }),
   ...(a.redirectUris !== undefined && { redirectUris: a.redirectUris }),
+  ...(a.postLogoutRedirectUris !== undefined && {
+    postLogoutRedirectUris: a.postLogoutRedirectUris,
+  }),
+  ...(a.backchannelLogoutUri !== undefined && {
+    backchannelLogoutUri: Option.fromNullOr(a.backchannelLogoutUri),
+  }),
   ...(a.skipConsent !== undefined && { skipConsent: a.skipConsent }),
   ...(a.disabled !== undefined && { disabled: a.disabled }),
   ...(a.metadata !== undefined && { metadata: a.metadata }),
@@ -5285,6 +5328,7 @@ export const authGroupLayer = (
             .authorize(session.resolved.user, {
               ...authorizeRequest,
               authentication: Types.sessionAuthentication(session.resolved.session),
+              sessionId: session.resolved.session.id,
             })
             .pipe(actingAs(session.resolved.session), oidcCallerFailures);
           return HttpServerResponse.redirect(result.redirectTo, { status: 302 });
@@ -5293,11 +5337,51 @@ export const authGroupLayer = (
       .handle("oidcAuthorizePost", ({ payload, request }) =>
         Effect.gen(function* () {
           yield* resolveOidcProvider;
-          // A cross-site POST carries no `SameSite=Lax` session cookie; the
-          // navigation this answers with does.
-          const [path = ""] = request.url.split("?");
-          const query = UrlParams.toString(UrlParams.fromInput(payload));
-          return HttpServerResponse.redirect(`${path}?${query}`, { status: 303 });
+          return redirectToOwnGet(request, payload);
+        }),
+      )
+      .handle("oidcEndSession", ({ query, request }) =>
+        Effect.gen(function* () {
+          const service = yield* resolveOidcLogout;
+          const session = yield* resolveSession(request, cfg).pipe(
+            Effect.asSome,
+            Effect.catchTags({
+              Unauthorized: () => Effect.succeedNone,
+              Forbidden: () => Effect.succeedNone,
+            }),
+          );
+          const { endSession, redirectTo } = yield* service
+            .endSession(
+              definedKeys({
+                idTokenHint: query.id_token_hint,
+                logoutHint: query.logout_hint,
+                clientId: query.client_id,
+                postLogoutRedirectUri: query.post_logout_redirect_uri,
+                state: query.state,
+                uiLocales: query.ui_locales,
+              }),
+              Option.map(session, ({ resolved }) => ({
+                userId: resolved.user.id,
+                sessionId: resolved.session.id,
+              })),
+            )
+            .pipe(Effect.catchTag("AuthError", internalServerError));
+          if (endSession && Option.isSome(session)) {
+            // Unlike the app's own sign-out, a failure is reported: the client
+            // must not be told of a logout that did not happen.
+            yield* (yield* SessionService)
+              .invalidateSession(session.value.token)
+              .pipe(Effect.catchTags({ AuthError: internalServerError, ...hookFailures }));
+            yield* clearSiteDataOnSignOut(cfg);
+            yield* clearSessionCookies(request, cfg, session.value.token);
+          }
+          return HttpServerResponse.redirect(redirectTo, { status: 302 });
+        }),
+      )
+      .handle("oidcEndSessionPost", ({ payload, request }) =>
+        Effect.gen(function* () {
+          yield* resolveOidcLogout;
+          return redirectToOwnGet(request, payload);
         }),
       )
       .handle("oidcConsent", ({ payload, request }) =>
@@ -6284,8 +6368,8 @@ const referenceResponse = (): Response =>
  * own proof and never acts on the session cookie: the token and revocation
  * endpoints and dynamic registration authenticate the client in the request
  * itself, userinfo
- * takes an access token, the authorization endpoint only redirects a posted
- * request to its own `GET`, and the
+ * takes an access token, the authorization and end-session endpoints only
+ * redirect a posted request to their own `GET`, and the
  * SAML ACS, which the IdP's page form-POSTs from the IdP's origin, needs the
  * pre-login cookie (`SameSite=None`) and a signed response. Listing the IdP in
  * `trustedOrigins` instead would open every endpoint to it.
@@ -6299,6 +6383,7 @@ const isOriginExempt = (method: string, path: string): boolean =>
     path === "/oauth2/revoke" ||
     path === "/oauth2/introspect" ||
     path === "/oauth2/authorize" ||
+    path === "/oauth2/end-session" ||
     path === "/oauth2/userinfo" ||
     path === "/register" ||
     /^\/sso\/saml\/acs\/[^/]+$/.test(path));

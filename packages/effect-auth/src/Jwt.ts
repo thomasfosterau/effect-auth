@@ -221,6 +221,27 @@ export interface IdTokenClaims {
 }
 
 /**
+ * What an OIDC Logout Token names (OIDC Back-Channel Logout §2.4), handed to
+ * {@link JwtService.signLogoutToken}, which adds the rest.
+ *
+ * @since 0.20.0
+ */
+export interface LogoutTokenClaims {
+  readonly iss: string;
+  readonly sub: string;
+  readonly aud: string;
+  readonly sid: string;
+  /** Unique to the token, so the client can refuse a replay. */
+  readonly jti: string;
+}
+
+/** The `events` member that makes a JWT a Logout Token. */
+export const BACKCHANNEL_LOGOUT_EVENT = "http://schemas.openid.net/event/backchannel-logout";
+
+/** How long a Logout Token is valid, in seconds: §2.4 recommends at most two minutes. */
+const LOGOUT_TOKEN_SECONDS = 120;
+
+/**
  * JWT service
  */
 export class JwtService extends Context.Service<
@@ -262,6 +283,18 @@ export class JwtService extends Context.Service<
      */
     readonly signIdToken: (
       claims: IdTokenClaims,
+    ) => Effect.Effect<JwtSignResult, JwtError | Errors.AuthError>;
+
+    /**
+     * Sign an OIDC Logout Token (Back-Channel Logout §2.4) with the same
+     * keys. The header is `{ alg, kid, typ: "logout+jwt" }`, so neither
+     * {@link verify} nor an ID token check accepts it, and it expires after two
+     * minutes.
+     *
+     * @since 0.20.0
+     */
+    readonly signLogoutToken: (
+      claims: LogoutTokenClaims,
     ) => Effect.Effect<JwtSignResult, JwtError | Errors.AuthError>;
 
     /**
@@ -879,6 +912,15 @@ export const makeWithSigner = (
         Effect.gen(function* () {
           const times = lifetime(yield* Clock.currentTimeMillis);
           return yield* signToken("JWT", { ...claims, ...times }, times.exp);
+        }),
+      ),
+
+      signLogoutToken: Effect.fn("JwtService.signLogoutToken")((claims: LogoutTokenClaims) =>
+        Effect.gen(function* () {
+          const iat = Math.floor((yield* Clock.currentTimeMillis) / 1000);
+          const exp = iat + LOGOUT_TOKEN_SECONDS;
+          const events = { [BACKCHANNEL_LOGOUT_EVENT]: {} };
+          return yield* signToken("logout+jwt", { ...claims, events, iat, exp }, exp);
         }),
       ),
 

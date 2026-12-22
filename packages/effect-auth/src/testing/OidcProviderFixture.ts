@@ -12,6 +12,11 @@ import * as P from "effect/Predicate";
 import { IdentifierStore, memoryIdentifierStore } from "../Identifier.ts";
 import { JwtKeyStore, JwtService } from "../Jwt.ts";
 import { generatePKCE } from "../oauth/OAuth.ts";
+import {
+  memoryOidcSessionClientStore,
+  OidcLogoutSender,
+  OidcSessionClientStore,
+} from "../OidcLogout.ts";
 import * as OidcProvider from "../OidcProvider.ts";
 import {
   memoryJwtKeyStore,
@@ -50,6 +55,9 @@ interface OidcProviderOptions {
   readonly replayStore?: boolean;
   readonly config?: Partial<OidcProvider.OidcProviderConfig>;
   readonly http?: Layer.Layer<HttpClient.HttpClient>;
+  /** Default an in-memory one; it does nothing without `config.logout`. */
+  readonly sessionClients?: typeof OidcSessionClientStore.Service;
+  readonly logoutSender?: typeof OidcLogoutSender.Service;
 }
 
 /** {@link oidcProvider} as an effect, for a configuration that hashes secrets when built. */
@@ -71,6 +79,10 @@ export const makeOidcProvider = (options: OidcProviderOptions = {}) => {
       ? Layer.empty
       : Layer.succeed(OidcProvider.OidcJwtReplayStore, OidcProvider.memoryOidcJwtReplayStore()),
     options.http ?? Layer.empty,
+    Layer.succeed(OidcSessionClientStore, options.sessionClients ?? memoryOidcSessionClientStore()),
+    options.logoutSender === undefined
+      ? Layer.empty
+      : Layer.succeed(OidcLogoutSender, options.logoutSender),
   );
   return OidcProvider.make({
     issuer: ISSUER,
