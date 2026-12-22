@@ -59,6 +59,7 @@ import { SessionStore } from "./SessionStore.ts";
 import { TrustedDeviceStore } from "./TrustedDevice.ts";
 import { AccountActivityStore } from "./AccountActivityStore.ts";
 import { memorySsoSessionStore, SsoSessionStore } from "./SsoSession.ts";
+import { SsfStreamStore } from "./sharedsignals/StreamStore.ts";
 import type * as Types from "./Types.ts";
 import { UserService, UserServiceStore } from "./User.ts";
 import { inlineDeliveryScheduler } from "./testing/Delivery.ts";
@@ -199,6 +200,7 @@ const stores = Layer.mergeAll(
     Testing.memoryAccountActivityStore(Testing.memoryUserTable()),
   ),
   Layer.succeed(SsoSessionStore, memorySsoSessionStore()),
+  SsfStreamStore.layerMemory,
   Layer.effect(OrganizationStore, Effect.sync(memoryOrganizations)),
   Layer.succeed(AdminUserStore, {
     listUsers: notUsed,
@@ -380,6 +382,12 @@ const seed = (user: Types.User, email: string, outbox: Outbox) =>
       createdAt: DateTime.makeUnsafe(at),
       expiresAt: DateTime.makeUnsafe(at + 60_000),
     });
+    yield* (yield* SsfStreamStore).putSubject({
+      streamId: "stream-1",
+      userId: user.id,
+      subject: { format: "email", email },
+      included: true,
+    });
     const deviceHash = `device-${user.id}`;
     yield* (yield* TrustedDeviceStore).upsert({
       tokenHash: deviceHash,
@@ -510,6 +518,7 @@ const inventory = (seeded: Seeded) =>
       trustedDevices: count(yield* (yield* TrustedDeviceStore).getByTokenHash(seeded.deviceHash)),
       accountActivity: count(yield* (yield* AccountActivityStore).lastSignIn(id)),
       ssoSessions: (yield* (yield* SsoSessionStore).find("sso-1", { subject: id })).length,
+      ssfSubjects: count(yield* (yield* SsfStreamStore).getSubject("stream-1", id)),
       oidcTokens: count(yield* (yield* OidcTokenStore).get(seeded.oidcTokenHash)),
       oidcConsents: count(yield* (yield* OidcConsentStore).get(id, "client")),
       oidcCodes: count(yield* (yield* OidcCodeStore).get(seeded.oidcCodeHash)),
@@ -544,6 +553,7 @@ const held = {
   trustedDevices: 1,
   accountActivity: 1,
   ssoSessions: 1,
+  ssfSubjects: 1,
   oidcTokens: 1,
   oidcConsents: 1,
   oidcCodes: 1,
@@ -572,6 +582,7 @@ const nothing = {
   trustedDevices: 0,
   accountActivity: 0,
   ssoSessions: 0,
+  ssfSubjects: 0,
   oidcTokens: 0,
   oidcConsents: 0,
   oidcCodes: 0,

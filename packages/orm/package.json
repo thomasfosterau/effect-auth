@@ -140,6 +140,10 @@
       "types": "./dist/SessionStore.d.ts",
       "import": "./dist/SessionStore.js"
     },
+    "./SharedSignalsStores": {
+      "types": "./dist/SharedSignalsStores.d.ts",
+      "import": "./dist/SharedSignalsStores.js"
+    },
     "./SignUpUserStores": {
       "types": "./dist/SignUpUserStores.d.ts",
       "import": "./dist/SignUpUserStores.js"

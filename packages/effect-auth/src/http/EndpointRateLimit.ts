@@ -140,6 +140,7 @@ const postRule = (
  * | `GET`, `POST /oauth2/userinfo`                                 | 60 req  | 1 min  | 5 min  |
  * | `GET /api-keys/current` (API-key resolution)                   | 300 req | 1 min  | 5 min  |
  * | every `/scim/v2/…` route (SCIM provisioning)                   | 600 req | 1 min  | 5 min  |
+ * | every `/ssf/…` route (Shared Signals)                          | 600 req | 1 min  | 5 min  |
  *
  * Endpoints named on one row share one bucket.
  */
@@ -255,6 +256,14 @@ export const defaultEndpointRules: ReadonlyArray<EndpointRateLimitRule> = [
   // in bursts from a few addresses, so the window is short and generous.
   {
     path: /^\/scim\/v2\//,
+    maxRequests: 600,
+    window: MINUTE_MS,
+    blockDuration: 5 * MINUTE_MS,
+  },
+  // Shared Signals: every route verifies a receiver's token or a SET's
+  // signature. A transmitter sends its events in bursts from a few addresses.
+  {
+    path: /^\/ssf\//,
     maxRequests: 600,
     window: MINUTE_MS,
     blockDuration: 5 * MINUTE_MS,

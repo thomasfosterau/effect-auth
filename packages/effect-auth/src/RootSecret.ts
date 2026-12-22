@@ -36,7 +36,8 @@ export type Purpose =
   | "sso-client-secret"
   | "client-network"
   | "audit-checkpoint"
-  | "device-bound-session";
+  | "device-bound-session"
+  | "ssf-authorization-header";
 
 const PURPOSES: ReadonlyArray<Purpose> = [
   "otp-pepper",
@@ -49,6 +50,7 @@ const PURPOSES: ReadonlyArray<Purpose> = [
   "client-network",
   "audit-checkpoint",
   "device-bound-session",
+  "ssf-authorization-header",
 ];
 
 /** The shortest root secret accepted, in UTF-8 bytes: 256 bits of hex or base64 text. */

@@ -32,6 +32,7 @@ const entryPoints = {
   "./Email": () => import("./email/index.ts"),
   "./http": () => import("./http/index.ts"),
   "./OAuth": () => import("./oauth/index.ts"),
+  "./SharedSignals": () => import("./sharedsignals/index.ts"),
   "./Password": () => import("./password/index.ts"),
   "./Plugins": () => import("./plugins/index.ts"),
   "./MultiFactor": () => import("./multifactor/index.ts"),

@@ -8,6 +8,8 @@ import { Forbidden, Unauthorized } from "../Guard.ts";
 import * as Identifier from "../Identifier.ts";
 import { OIDC_RESPONSE_TYPES } from "../OidcResponseTypes.ts";
 import { OIDC_GRANT_TYPES, type OidcActClaim as ActClaim } from "../OidcTokenExchange.ts";
+import { SubjectIdentifier } from "../sharedsignals/SecurityEvent.ts";
+import { SsfStreamInput } from "../sharedsignals/StreamConfiguration.ts";
 import * as Types from "../Types.ts";
 
 /**
@@ -2029,6 +2031,60 @@ export class OAuthTokenSchemaErrors extends HttpApiMiddleware.Service<OAuthToken
       ),
   );
 }
+
+// -----------------------------------------------------------------------------
+// Shared Signals Framework
+// -----------------------------------------------------------------------------
+
+/** A pushed Security Event Token: a compact JWS (RFC 8935 §2.1). */
+export const SecurityEventTokenPayload = Schema.String.pipe(
+  HttpApiSchema.asText({ contentType: "application/secevent+jwt" }),
+);
+export type SecurityEventTokenPayload = typeof SecurityEventTokenPayload.Type;
+
+/** 400 for a pushed Security Event Token that was refused (RFC 8935 §2.3). */
+export class SsfDeliveryError extends Schema.Error<
+  SsfDeliveryError,
+  { readonly brand: unique symbol }
+>("SsfDeliveryError")({
+  /** An RFC 8935 §2.4 error code, or SSF's `invalid_state`. */
+  err: Schema.String,
+  description: Schema.String,
+}) {}
+
+/** {@link SsfDeliveryError} with HTTP status 400. */
+export const SsfDeliveryRefusal = SsfDeliveryError.pipe(HttpApiSchema.status(400));
+
+/** The body that adds a subject to a stream, or removes one (SSF 1.0 §8.1.3). */
+export const SsfSubjectPayload = Schema.Struct({
+  stream_id: TokenInput,
+  subject: SubjectIdentifier,
+  /** Accepted and not acted on: the transmitter resolves subjects itself. */
+  verified: Schema.optionalKey(Schema.Boolean),
+});
+export type SsfSubjectPayload = typeof SsfSubjectPayload.Type;
+
+/** The body that asks for a verification event (SSF 1.0 §8.1.4). */
+export const SsfVerificationPayload = Schema.Struct({
+  stream_id: TokenInput,
+  state: Schema.optionalKey(TokenInput),
+});
+export type SsfVerificationPayload = typeof SsfVerificationPayload.Type;
+
+/** The body that sets a stream's status (SSF 1.0 §8.1.2). */
+export const SsfStatusPayload = Schema.Struct({
+  stream_id: TokenInput,
+  status: Schema.Literals(["enabled", "paused", "disabled"]),
+  reason: Schema.optionalKey(NameInput),
+});
+export type SsfStatusPayload = typeof SsfStatusPayload.Type;
+
+/** The body that updates or replaces a stream (SSF 1.0 §8.1.1). */
+export const SsfStreamUpdatePayload = Schema.Struct({
+  stream_id: TokenInput,
+  ...SsfStreamInput.fields,
+});
+export type SsfStreamUpdatePayload = typeof SsfStreamUpdatePayload.Type;
 
 /** The SCIM error bodies, each carrying its status and the SCIM media type. */
 export const ScimBadRequestError = ScimBadRequest.pipe(HttpApiSchema.status(400), asScimJson);

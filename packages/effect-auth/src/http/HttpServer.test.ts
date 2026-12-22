@@ -6107,6 +6107,7 @@ const LIMITED_ENDPOINTS: ReadonlyArray<readonly [method: string, path: string, m
   ["POST", "/oauth2/userinfo", 60],
   ["GET", "/api-keys/current", 300],
   ["GET", "/scim/v2/Users", 600],
+  ["POST", "/ssf/events", 600],
 ];
 
 /**

@@ -555,7 +555,15 @@ export interface SessionEvictionEvent {
  * @since 0.20.0
  */
 export type SessionsEndedEvent =
-  | { readonly scope: "sessions"; readonly sessionIds: ReadonlyArray<string> }
+  | {
+      readonly scope: "sessions";
+      readonly sessionIds: ReadonlyArray<string>;
+      /**
+       * Whose sessions they were. Absent when a sign-out's token named no
+       * stored session, or the session could not be read.
+       */
+      readonly userId?: string;
+    }
   | { readonly scope: "user"; readonly userId: string };
 
 /**

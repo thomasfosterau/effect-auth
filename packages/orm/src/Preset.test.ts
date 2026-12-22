@@ -9,6 +9,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as Auth from "@thomasfosterau/effect-auth";
 import * as Sql from "@thomasfosterau/effect-auth/sql";
 import * as PgMigrator from "@thomasfosterau/effect-orm-pg/Migrator";
+import * as Catalog from "@thomasfosterau/effect-orm-pg/Catalog";
 import * as SqliteOrm from "@thomasfosterau/effect-orm-sqlite";
 import * as SqliteClient from "@thomasfosterau/effect-orm-sqlite/Client";
 import { describe, expect } from "vite-plus/test";
@@ -194,6 +195,14 @@ const seed = Effect.fn("seed")(function* () {
           { key: "l-recent", failures: 1, lastAttemptAt: now - 1 },
           { key: "l-unstamped", failures: 1 },
         ]),
+        db.insert(t.ssfReceivedSets).values(
+          ["j-old", "j-new"].map((jti, i) => ({
+            issuer: "https://idp.example",
+            jti,
+            digest: "digest",
+            expiresAt: expiry(i),
+          })),
+        ),
       ],
       { concurrency: 1 },
     ),
@@ -212,6 +221,7 @@ const swept: Preset.PurgeExpiredResult = {
   emailOtpFailures: 1,
   rateLimits: 1,
   accountLockouts: 2,
+  ssfReceivedSets: 1,
 };
 const nothing: Preset.PurgeExpiredResult = {
   sessions: 0,
@@ -225,6 +235,7 @@ const nothing: Preset.PurgeExpiredResult = {
   emailOtpFailures: 0,
   rateLimits: 0,
   accountLockouts: 0,
+  ssfReceivedSets: 0,
 };
 
 // Integration level: the sweep over the `auth_*` tables, on each engine.
@@ -323,6 +334,24 @@ describe("Preset.migrate and drop", freshDatabase, () => {
         yield* client`SELECT name FROM pragma_table_info('auth_teams') WHERE name = 'version'`,
       ).toHaveLength(1);
     }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect(
+    "PostgreSQL: adds the tables a database moved by an earlier release lacks",
+    () =>
+      Effect.gen(function* () {
+        const client = yield* SqlClient.SqlClient;
+        yield* Sql.migrate;
+        yield* FromSql.migrate;
+        const ssf = Preset.tableNames.filter((name) => name.startsWith("auth_ssf_"));
+        expect(ssf).toHaveLength(4);
+        yield* Effect.forEach(ssf, (name) => client`DROP TABLE ${client(name)}`, {
+          concurrency: 1,
+        });
+        yield* Preset.migrate(PgMigrator);
+        expect((yield* Catalog.verify(Preset.database)).differences).toEqual([]);
+      }).pipe(Effect.provide(PgliteClient.layer())),
+    60_000,
   );
 
   it.effect("SQLite: fresh, and moved from a core database", () =>

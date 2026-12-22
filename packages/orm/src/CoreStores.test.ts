@@ -25,6 +25,7 @@ import * as MultiFactorStore from "./MultiFactorStore.ts";
 import * as OAuthStores from "./OAuthStores.ts";
 import * as OrganizationStores from "./OrganizationStores.ts";
 import * as PendingMultiFactorStore from "./PendingMultiFactorStore.ts";
+import * as SharedSignalsStores from "./SharedSignalsStores.ts";
 import * as WebAuthnStores from "./WebAuthnStores.ts";
 import { conformance } from "@thomasfosterau/effect-auth-adapter-testing/Conformance";
 import { writeOptional } from "./internal.ts";
@@ -43,6 +44,8 @@ engines.forEach(({ label, tables, database }) => {
       MultiFactorStore.layer(tables),
       AuditStore.layer(tables),
       DualAuthorizationStore.layer(tables),
+      SharedSignalsStores.streamLayer(tables),
+      SharedSignalsStores.replayLayer(tables),
       OrganizationStores.organizationLayer(tables),
       OrganizationStores.organizationDomainLayer(tables),
       WebAuthnStores.challengeLayer(tables),
@@ -99,6 +102,12 @@ engines.forEach(({ label, tables, database }) => {
     `${label}: DualAuthorizationStore`,
     Testing.dualAuthorizationStoreConformance(),
     (effect) => stores.runPromise(effect),
+  );
+  conformance(`${label}: SsfStreamStore`, Testing.ssfStreamStoreConformance(), (effect) =>
+    stores.runPromise(effect),
+  );
+  conformance(`${label}: SsfReplayStore`, Testing.ssfReplayStoreConformance(), (effect) =>
+    stores.runPromise(effect),
   );
   conformance(`${label}: AuditStore`, Testing.auditStoreConformance(), (effect) =>
     stores.runPromise(effect),

@@ -312,6 +312,18 @@ export class JwtService extends Context.Service<
     ) => Effect.Effect<JwtSignResult, JwtError | Errors.AuthError>;
 
     /**
+     * Sign a Security Event Token (RFC 8417) with the same keys. The header
+     * is `{ alg, kid, typ: "secevent+jwt" }`, so {@link verify} refuses the
+     * result; the payload is exactly `claims`, with no `exp`, which the Shared
+     * Signals Framework forbids.
+     *
+     * @since 0.20.0
+     */
+    readonly signSecurityEvent: (
+      claims: Types.JsonObject,
+    ) => Effect.Effect<string, JwtError | Errors.AuthError>;
+
+    /**
      * Verify a compact access JWS and return its decoded payload. Requires
      * the `typ` header {@link ACCESS_TOKEN_TYPE}, validates the signature
      * against the stored key whose `kid` matches the header, then checks
@@ -856,27 +868,38 @@ export const makeWithSigner = (
       return keySet;
     });
 
-    /** Sign `payload`, which expires at `exp` (seconds), under the active key with header type `typ`. */
-    const signToken = Effect.fn(Obs.spanNames.tokenSign)(function* (
+    /** Sign `payload` under the active key with header type `typ`. */
+    const signPayload = Effect.fn(Obs.spanNames.tokenSign)(
+      (
+        typ: string,
+        payload: Types.JsonObject,
+        algorithmClaims: AlgorithmClaims = noAlgorithmClaims,
+      ) =>
+        Effect.flatMap(asJwtError(signer.activeKey), (key) =>
+          CryptoProfile.allowsJwsAlgorithm(profile, key.algorithm)
+            ? Effect.flatMap(algorithmClaims(key.algorithm), (more) =>
+                asJwtError(Signer.signCompact(signer, key, { ...payload, ...more }, typ)),
+              )
+            : Effect.fail(
+                new JwtError({
+                  code: Errors.ErrorCode.JWT_ALGORITHM_NOT_ALLOWED,
+                  message: `The signing key is ${key.algorithm}, which the ${profile} crypto profile does not allow`,
+                }),
+              ),
+        ),
+    );
+
+    /** {@link signPayload} for a token that expires at `exp` (seconds). */
+    const signToken = (
       typ: string,
       payload: Types.JsonObject,
       exp: number,
-      algorithmClaims: AlgorithmClaims = noAlgorithmClaims,
-    ) {
-      const token = yield* Effect.flatMap(asJwtError(signer.activeKey), (key) =>
-        CryptoProfile.allowsJwsAlgorithm(profile, key.algorithm)
-          ? Effect.flatMap(algorithmClaims(key.algorithm), (more) =>
-              asJwtError(Signer.signCompact(signer, key, { ...payload, ...more }, typ)),
-            )
-          : Effect.fail(
-              new JwtError({
-                code: Errors.ErrorCode.JWT_ALGORITHM_NOT_ALLOWED,
-                message: `The signing key is ${key.algorithm}, which the ${profile} crypto profile does not allow`,
-              }),
-            ),
-      );
-      return { token, expiresAt: DateTime.makeUnsafe(exp * 1000) } satisfies JwtSignResult;
-    });
+      algorithmClaims?: AlgorithmClaims,
+    ) =>
+      Effect.map(signPayload(typ, payload, algorithmClaims), (token): JwtSignResult => ({
+        token,
+        expiresAt: DateTime.makeUnsafe(exp * 1000),
+      }));
 
     /** Verify a compact JWS one of this service's own keys signed. */
     const verifyOwn = (
@@ -940,6 +963,9 @@ export const makeWithSigner = (
           const events = { [BACKCHANNEL_LOGOUT_EVENT]: {} };
           return yield* signToken("logout+jwt", { ...claims, events, iat, exp }, exp);
         }),
+      ),
+      signSecurityEvent: Effect.fn("JwtService.signSecurityEvent")((claims: Types.JsonObject) =>
+        signPayload("secevent+jwt", claims),
       ),
 
       verify: Effect.fn("JwtService.verify")((token: string) =>
