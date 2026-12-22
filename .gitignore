@@ -108,3 +108,6 @@ site/
 
 # Vitest 5's attachment / cache directory (added by `vp migrate`).
 .vitest/
+
+# Alchemy's local cache (alchemy.run.ts).
+.alchemy/
