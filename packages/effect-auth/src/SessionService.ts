@@ -222,6 +222,12 @@ export const make = (
 
     const generateSessionId = (): Effect.Effect<string> => randomBase64UrlToken(crypto);
 
+    /** Report sessions ended before their expiry to `afterSessionsEnded`. */
+    const sessionsEnded = (sessionIds: ReadonlyArray<string>): Effect.Effect<void> =>
+      Arr.isReadonlyArrayEmpty(sessionIds)
+        ? Effect.void
+        : notifyAfter(hooks.afterSessionsEnded, { scope: "sessions", sessionIds });
+
     /**
      * Store `session`, holding its user to `maxSessionsPerUser`: in one store
      * step, so concurrent sign-ins cannot both slip under the cap. Each
@@ -248,7 +254,7 @@ export const make = (
             message: "You are signed in on too many devices; sign out of one to continue",
           });
         }
-        return yield* Effect.forEach(
+        yield* Effect.forEach(
           outcome.value,
           (evicted) =>
             notifyAfter(hooks.afterSessionEvicted, {
@@ -259,6 +265,7 @@ export const make = (
             }),
           { concurrency: 1, discard: true },
         );
+        return yield* sessionsEnded(Arr.map(outcome.value, (evicted) => evicted.id));
       });
     };
 
@@ -508,6 +515,8 @@ export const make = (
           );
           yield* hooks.beforeSignOut({ sessionId: storedId });
           yield* sessionStore.delete(storedId);
+          // First: a failing `afterSignOut` must not hide that the session ended.
+          yield* sessionsEnded([storedId]);
           yield* hooks.afterSignOut({ sessionId: storedId });
         }).pipe(
           Effect.withSpan(Obs.spanNames.signOut),
@@ -516,7 +525,10 @@ export const make = (
       ),
 
       invalidateUserSessions: Effect.fn("SessionService.invalidateUserSessions")((userId: string) =>
-        sessionStore.deleteByUserId(userId),
+        Effect.andThen(
+          sessionStore.deleteByUserId(userId),
+          notifyAfter(hooks.afterSessionsEnded, { scope: "user", userId }),
+        ),
       ),
 
       listSessions: Effect.fn("SessionService.listSessions")(function* (userId: string) {
@@ -531,7 +543,10 @@ export const make = (
       ) {
         const sessions = yield* sessionStore.listByUserId(userId);
         const held = sessions.some((session) => session.id === storedSessionId);
-        if (held) yield* sessionStore.delete(storedSessionId);
+        if (held) {
+          yield* sessionStore.delete(storedSessionId);
+          yield* sessionsEnded([storedSessionId]);
+        }
         return held;
       }),
 
@@ -540,9 +555,10 @@ export const make = (
         keepSessionId: string,
       ) {
         const sessions = yield* sessionStore.listByUserId(userId);
+        const others = sessions.filter((session) => session.id !== keepSessionId);
         yield* Effect.forEach(
-          sessions.filter((session) => session.id !== keepSessionId),
-          (session) => sessionStore.delete(session.id),
+          others,
+          (session) => Effect.andThen(sessionStore.delete(session.id), sessionsEnded([session.id])),
           { concurrency: 1, discard: true },
         );
       }),

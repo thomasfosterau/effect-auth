@@ -5,6 +5,7 @@ export * from "./Confusables.ts";
 export * from "./IPRateLimit.ts";
 export * from "./LastLoginMethod.ts";
 export * from "./NormalizeEmail.ts";
+export * from "./OidcLogout.ts";
 export * from "./RateLimit.ts";
 export * from "./SecurityNotice.ts";
 export * from "./SessionGeoBinding.ts";

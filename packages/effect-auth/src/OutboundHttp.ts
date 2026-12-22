@@ -28,6 +28,7 @@ import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as P from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import {
@@ -148,6 +149,11 @@ const readCapped = (
     return Effect.fail(tooLarge(maxBodyBytes));
   }
   return response.stream.pipe(
+    // A bodiless answer (a 202 or 204) is an empty body, not a failed read.
+    Stream.catchIf(
+      (error) => P.isTagged(error.reason, "EmptyBodyError"),
+      () => Stream.empty,
+    ),
     Stream.mapError(
       (cause) =>
         new OutboundHttpError({

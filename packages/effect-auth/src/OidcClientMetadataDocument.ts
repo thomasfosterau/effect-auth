@@ -51,6 +51,8 @@ const MetadataDocument = Schema.Struct({
   jwks: Schema.optional(Schema.Record(Schema.String, Schema.Json)),
   jwks_uri: Schema.optional(Schema.String),
   application_type: Schema.optional(Schema.String),
+  post_logout_redirect_uris: Schema.optional(Schema.Array(Schema.String)),
+  backchannel_logout_uri: Schema.optional(Schema.String),
   client_secret: Schema.optional(Schema.Unknown),
   client_secret_expires_at: Schema.optional(Schema.Unknown),
 });
@@ -69,6 +71,8 @@ export interface FetchedDocument {
   readonly jwksUri?: string;
   /** OIDC Dynamic Client Registration §2 `application_type`, unchecked. */
   readonly applicationType?: string;
+  readonly postLogoutRedirectUris?: readonly string[];
+  readonly backchannelLogoutUri?: string;
   /** `logo_uri` and `client_uri`, when they are https URLs, for the consent page. */
   readonly display: Types.JsonObject;
   readonly maxAge: Duration.Duration;
@@ -191,6 +195,8 @@ export const fetchDocument = (
         jwks: document.jwks,
         jwksUri: document.jwks_uri,
         applicationType: document.application_type,
+        postLogoutRedirectUris: document.post_logout_redirect_uris,
+        backchannelLogoutUri: document.backchannel_logout_uri,
       }),
       display: displayFields(document),
       maxAge: cacheLifetime(Option.fromUndefinedOr(response.headers["cache-control"]), options),

@@ -21,7 +21,6 @@ import * as Redacted from "effect/Redacted";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
-import * as R from "effect/Record";
 import * as Str from "effect/String";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as MutableHashSet from "effect/MutableHashSet";
@@ -61,6 +60,17 @@ import { definedKeys } from "./DefinedKeys.ts";
 import * as SignIn from "./OidcSignIn.ts";
 import * as Claims from "./OidcClaims.ts";
 import { hmacKey } from "./Cipher.ts";
+import type { SessionsEndedEvent } from "./Hooks.ts";
+import {
+  type OidcCurrentSession,
+  type OidcEndSessionRequest,
+  type OidcEndSessionResult,
+  type OidcLogoutConfig,
+  OidcLogoutSender,
+  OidcSessionClientStore,
+} from "./OidcLogout.ts";
+import * as LogoutFlow from "./OidcLogoutFlow.ts";
+import { buildRedirect } from "./OidcUrls.ts";
 
 /** Failure to register a client or process an authorization request. */
 export class OidcProviderError extends Schema.TaggedError<
@@ -172,6 +182,15 @@ export interface OidcClient {
    * redirect URIs when the client registers.
    */
   readonly sectorIdentifierUri?: string;
+  /** Exact-match URIs the user may be sent to after a logout the client asked for. */
+  readonly postLogoutRedirectUris?: readonly string[];
+  /** Where the client is told, with a signed Logout Token, that a session ended. */
+  readonly backchannelLogoutUri?: string;
+  /**
+   * Whether the client asked for `sid` in every Logout Token. It is always
+   * there; this only answers the client's registration back to it.
+   */
+  readonly backchannelLogoutSessionRequired?: boolean;
   /**
    * RFC 7591 `grant_types` the client registered for. When present the token
    * endpoint refuses any other grant with `unauthorized_client`; when absent
@@ -259,6 +278,8 @@ export interface OidcAuthorizationCode {
   readonly authentication?: OidcAuthentication;
   /** Set only when the request's `claims` parameter asked for some. */
   readonly claims?: OidcGrantedClaims;
+  /** Set only under `config.logout`: the session it was granted in. */
+  readonly session?: LogoutFlow.OidcSession;
   readonly expiresAt: DateTime.Utc;
   readonly createdAt: DateTime.Utc;
 }
@@ -338,6 +359,8 @@ export interface OidcToken {
   readonly authentication?: OidcAuthentication;
   /** Claims the grant releases beyond its scopes. */
   readonly claims?: OidcGrantedClaims;
+  /** On a refresh token, under `config.logout`: the `sid` of its ID tokens. */
+  readonly sid?: string;
 }
 
 /** Store for issued access and refresh tokens. */
@@ -413,6 +436,10 @@ export class OidcConsentStore extends Context.Service<
 export interface RegisterOidcClientInput {
   readonly name: string;
   readonly redirectUris: readonly string[];
+  /** Where the user may be sent after a logout; held to the redirect URIs' rule. */
+  readonly postLogoutRedirectUris?: readonly string[];
+  /** An https URL told when a session ends (Back-Channel Logout). */
+  readonly backchannelLogoutUri?: string;
   /** Default `"web"` (confidential — a secret is generated). */
   readonly type?: "web" | "native";
   /** Default `false`. */
@@ -431,6 +458,10 @@ export interface RegisteredOidcClient {
 export interface UpdateOidcClientInput {
   readonly name?: string;
   readonly redirectUris?: readonly string[];
+  /** Replaces the whole list; empty removes it. */
+  readonly postLogoutRedirectUris?: readonly string[];
+  /** `None` removes it. */
+  readonly backchannelLogoutUri?: Option.Option<string>;
   readonly skipConsent?: boolean;
   readonly disabled?: boolean;
   readonly metadata?: Types.JsonObject;
@@ -510,6 +541,12 @@ export interface OidcClientMetadata {
    * serving a JSON array that lists every redirect URI. Ignored otherwise.
    */
   readonly sectorIdentifierUri?: string;
+  /** `post_logout_redirect_uris`, held to the redirect URIs' rules. */
+  readonly postLogoutRedirectUris?: readonly string[];
+  /** `backchannel_logout_uri`: https. Ignored where Back-Channel Logout is off. */
+  readonly backchannelLogoutUri?: string;
+  /** `backchannel_logout_session_required`. Every Logout Token carries `sid`. */
+  readonly backchannelLogoutSessionRequired?: boolean;
 }
 
 /** {@link OidcClientMetadata} after validation, with every RFC default applied. */
@@ -530,6 +567,12 @@ export interface NormalizedOidcClientMetadata {
   readonly applicationType?: OidcApplicationType;
   /** Kept only under `subjectType: "pairwise"`. */
   readonly sectorIdentifierUri?: string;
+  /** Kept only under `config.logout`. */
+  readonly postLogoutRedirectUris?: readonly string[];
+  /** Kept only where Back-Channel Logout is on. */
+  readonly backchannelLogoutUri?: string;
+  /** Set only when the client asked for it, beside a `backchannelLogoutUri`. */
+  readonly backchannelLogoutSessionRequired?: true;
 }
 
 /**
@@ -697,6 +740,11 @@ export interface OidcAuthorizeRequest {
    * and the ID token has no `auth_time`.
    */
   readonly authentication?: Types.SessionAuthentication;
+  /**
+   * The user's session, by its stored id. Under `config.logout` the grant is
+   * tied to it: its ID tokens carry a `sid`, and the client is told when it ends.
+   */
+  readonly sessionId?: string;
 }
 
 /**
@@ -823,6 +871,10 @@ export interface TrustedOidcClient {
   readonly jwks?: Types.JsonObject;
   /** The sector of the client's pairwise subjects, by this URL's host; trusted, not fetched. */
   readonly sectorIdentifierUri?: string;
+  /** Exact-match URIs the user may be sent to after a logout the client asked for. */
+  readonly postLogoutRedirectUris?: readonly string[];
+  /** An https URL told when a session ends; trusted, but posted to under the sender's policy. */
+  readonly backchannelLogoutUri?: string;
   /**
    * Require a DPoP proof on this client's token requests (RFC 9449 §5.2).
    * Needs an {@link OidcJwtReplayStore}.
@@ -1011,6 +1063,14 @@ export interface OidcProviderConfig {
    * Off unless set; needs an `HttpClient` in context.
    */
   readonly clientIdMetadataDocuments?: OidcClientIdMetadataDocumentConfig;
+  /**
+   * Turn on logout: the end-session endpoint (`/oauth2/end-session`,
+   * RP-Initiated Logout) and, with an `OidcSessionClientStore` and an
+   * `HttpClient` or `OidcLogoutSender` in context, Back-Channel Logout, which
+   * also needs `Plugins.OidcLogoutPlugin` among the app's hooks to hear of
+   * sessions ending. Omitted, the endpoint is a `404`.
+   */
+  readonly logout?: OidcLogoutConfig;
 }
 
 /** How the provider trusts and caches Client ID Metadata Documents. */
@@ -1049,6 +1109,8 @@ export interface OidcProtectedResource {
 
 /**
  * Acts as an OpenID Connect identity provider: client registration (including RFC 7591 dynamic registration), the authorization-code flow with PKCE and consent, the token and userinfo endpoints, and discovery metadata.
+ *
+ * Under `logout`, an `OidcSessionClientStore` turns on Back-Channel Logout.
  *
  * Requires `OidcClientStore`, `OidcCodeStore`, `OidcConsentStore`, `OidcTokenStore`, `JwtService`, `UserStore` and `IdentifierStore`. An `OidcJwtReplayStore` turns on `private_key_jwt` client authentication, and an `HttpClient` lets such a client register a `jwks_uri`.
  */
@@ -1225,6 +1287,30 @@ export class OidcProviderService extends Context.Service<
       request: OidcResourceRequest,
     ) => Effect.Effect<OidcAccessTokenInfo, OidcProviderError | AuthError>;
 
+    /** Whether `config.logout` turned the end-session endpoint on. */
+    readonly logoutEnabled: boolean;
+
+    /**
+     * Judge a request to the end-session endpoint (RP-Initiated Logout §2) by
+     * the browser's current session. Only an ID token issued for that very
+     * session ends it unasked, and only with an ID token of its own does a
+     * client get the user back, at a URI it registered. Any other request goes
+     * to the logout page. The caller ends the session when told to, then
+     * redirects.
+     */
+    readonly endSession: (
+      request: OidcEndSessionRequest,
+      current: Option.Option<OidcCurrentSession>,
+    ) => Effect.Effect<OidcEndSessionResult, AuthError>;
+
+    /**
+     * Tell the clients holding a grant from the ended sessions (Back-Channel
+     * Logout §2.5), each once. Answers as soon as their records are taken; the
+     * Logout Tokens go out through the `DeliveryScheduler`, and a client that
+     * is slow or fails is logged. `Plugins.OidcLogoutPlugin` calls it.
+     */
+    readonly sessionsEnded: (event: SessionsEndedEvent) => Effect.Effect<void, AuthError>;
+
     /**
      * The issuer identifier, sent as `iss` on every authorization response
      * (RFC 9207) so a client with several authorization servers can tell
@@ -1263,15 +1349,6 @@ export class OidcProviderService extends Context.Service<
 
 /** SHA-256 hex digest used for every OIDC secret at rest (tokens, codes, secrets). */
 export const hashOidcSecret = hashToken;
-
-/** Append query parameters to a URL that may already carry a query string. */
-const buildRedirect = (base: string, params: Record<string, string>): string => {
-  const url = new URL(base);
-  R.toEntries(params).forEach(([key, value]) => {
-    url.searchParams.set(key, value);
-  });
-  return url.toString();
-};
 
 /**
  * An authorization response to the client's redirect URI, success or error,
@@ -1360,6 +1437,9 @@ const consentScopesOf = (grant: Pick<OidcAuthorizationCode, "scopes" | "claims">
     ...grant.scopes,
     ...Claims.scopesOfClaims([...(grant.claims?.idToken ?? []), ...(grant.claims?.userinfo ?? [])]),
   ]);
+
+/** What a code is issued with; the provider adds the rest. */
+type CodeFields = Omit<OidcAuthorizationCode, "codeHash" | "kind" | "expiresAt" | "createdAt">;
 
 /** The sign-in's ID token claims. */
 const authenticationClaims = ({ acr, amr, authTime }: OidcAuthentication) => ({
@@ -1471,6 +1551,8 @@ const metadataDocumentRecord = (
     jwks: normalized.jwks,
     jwksUri: normalized.jwksUri,
     applicationType: normalized.applicationType,
+    postLogoutRedirectUris: normalized.postLogoutRedirectUris,
+    backchannelLogoutUri: normalized.backchannelLogoutUri,
   }),
   metadataDocument: true,
 });
@@ -1619,17 +1701,21 @@ const checkRegisteredRedirectUris = (
       return yield* invalidMetadata(`Unsupported application_type: ${declared}`);
     }
     const applicationType = Option.fromUndefinedOr(declared);
-    const badUri = Arr.findFirst(metadata.redirectUris, (uri) =>
+    const refused = (uri: string) =>
       Option.match(applicationType, {
         onNone: () => !isAllowedDynamicRedirectUri(uri, extraSchemes),
         onSome: (type) => !isAllowedTypedRedirectUri(uri, type, extraSchemes),
-      }),
-    );
+      });
+    const badUri = Arr.findFirst(metadata.redirectUris, refused);
     if (Option.isSome(badUri)) {
       return yield* new OidcRegistrationError({
         error: "invalid_redirect_uri",
         description: `${redirectRuleText(applicationType)}, without a fragment: ${badUri.value}`,
       });
+    }
+    const badLogoutUri = Arr.findFirst(metadata.postLogoutRedirectUris ?? [], refused);
+    if (Option.isSome(badLogoutUri)) {
+      return yield* invalidMetadata(`Unacceptable post_logout_redirect_uri: ${badLogoutUri.value}`);
     }
     return applicationType;
   });
@@ -1696,6 +1782,20 @@ export const mcpProviderPreset = (config: OidcProviderConfig): OidcProviderConfi
     ...config.dynamicRegistration,
   },
 });
+
+/** The logout members of a client's registration. */
+type LogoutMembers = Pick<
+  NormalizedOidcClientMetadata,
+  "postLogoutRedirectUris" | "backchannelLogoutUri" | "backchannelLogoutSessionRequired"
+>;
+
+/** The logout members among `from`'s. */
+const logoutMembers = (from: LogoutMembers): LogoutMembers =>
+  definedKeys({
+    postLogoutRedirectUris: from.postLogoutRedirectUris,
+    backchannelLogoutUri: from.backchannelLogoutUri,
+    backchannelLogoutSessionRequired: from.backchannelLogoutSessionRequired,
+  });
 
 const invalidMetadata = (description: string) =>
   new OidcRegistrationError({ error: "invalid_client_metadata", description });
@@ -1837,6 +1937,10 @@ export const make = (
                 ...(c.sectorIdentifierUri !== undefined && {
                   sectorIdentifierUri: c.sectorIdentifierUri,
                 }),
+                ...definedKeys({
+                  postLogoutRedirectUris: c.postLogoutRedirectUris,
+                  backchannelLogoutUri: c.backchannelLogoutUri,
+                }),
               } satisfies OidcClient,
             ] as const;
           }),
@@ -1906,10 +2010,7 @@ export const make = (
       });
 
     /** Create + persist an authorization-code (or pending-consent) record. */
-    const issueCode = (
-      kind: OidcAuthorizationCode["kind"],
-      base: Omit<OidcAuthorizationCode, "codeHash" | "kind" | "expiresAt" | "createdAt">,
-    ) =>
+    const issueCode = (kind: OidcAuthorizationCode["kind"], base: CodeFields) =>
       Effect.gen(function* () {
         const value = yield* randomToken();
         const now = yield* DateTime.now;
@@ -2055,6 +2156,50 @@ export const make = (
           ),
       });
 
+    const logout = yield* Option.match(Option.fromUndefinedOr(config.logout), {
+      onNone: () => Effect.succeedNone,
+      onSome: (logoutConfig) =>
+        Effect.gen(function* () {
+          const flow = LogoutFlow.make<OidcClient>({
+            config: logoutConfig,
+            recordLifetimeMs: yield* lifetime(
+              "OidcProviderConfig.logout.sessionLifetime",
+              "30 days",
+              logoutConfig.sessionLifetime,
+            ),
+            issuer: config.issuer,
+            jwt,
+            store: yield* Effect.serviceOption(OidcSessionClientStore),
+            outbound,
+            customSender: yield* Effect.serviceOption(OidcLogoutSender),
+            getClient,
+            subjectFor,
+            hash: hashSecret,
+            digests: secretDigests,
+            randomToken,
+          });
+          return Option.some(flow);
+        }),
+    });
+
+    /** The session a grant is made in, as `client` will know it. */
+    const grantSession = (client: OidcClient, sessionId: Option.Option<string>) =>
+      Option.match(Option.all({ logout, id: sessionId }), {
+        onNone: () => Effect.succeedNone,
+        onSome: ({ id, logout: flow }) =>
+          Effect.asSome(Effect.map(flow.sidFor(client.clientId, id), (sid) => ({ id, sid }))),
+      });
+
+    /** Issue a code, remembering `client` for the end of the session it is granted in. */
+    const issueGrant = (client: OidcClient, fields: CodeFields) =>
+      Effect.gen(function* () {
+        const { session, userId } = fields;
+        if (session !== undefined && Option.isSome(logout)) {
+          yield* logout.value.remember(client, { userId, session });
+        }
+        return yield* issueCode("authorization_code", fields);
+      });
+
     /**
      * Whether `id_token_hint` names `subject`. `None` for a hint this provider
      * cannot vouch for: not signed by a key it still holds, or issued to
@@ -2198,6 +2343,7 @@ export const make = (
         readonly nonce?: string;
         readonly authentication: Option.Option<OidcAuthentication>;
         readonly claims: Option.Option<OidcGrantedClaims>;
+        readonly sid: Option.Option<string>;
       },
     ) =>
       Effect.gen(function* () {
@@ -2216,6 +2362,7 @@ export const make = (
             onNone: () => ({}),
             onSome: authenticationClaims,
           }),
+          ...(Option.isSome(grant.sid) && { sid: grant.sid.value }),
         });
         return signed.token;
       }).pipe(
@@ -2246,6 +2393,8 @@ export const make = (
       readonly authentication: Option.Option<OidcAuthentication>;
       /** Claims the grant releases beyond its scopes. */
       readonly claims: Option.Option<OidcGrantedClaims>;
+      /** The session the grant was made in, as the client knows it. */
+      readonly sid: Option.Option<string>;
     }) =>
       Effect.gen(function* () {
         const now = yield* DateTime.now;
@@ -2314,6 +2463,7 @@ export const make = (
             ...(Option.isSome(grant.authentication) && {
               authentication: grant.authentication.value,
             }),
+            ...definedKeys({ sid: Option.getOrUndefined(grant.sid) }),
           });
         }
 
@@ -2715,6 +2865,53 @@ export const make = (
         return { sectorIdentifierUri };
       });
 
+    /** Why `uri` cannot be a `backchannel_logout_uri` here. */
+    const refusedLogoutUri = (uri: string) =>
+      Option.flatMap(logout, (flow) => flow.refusedLogoutUri(uri));
+
+    /** The logout members a client registers; those the provider has turned off are ignored. */
+    const checkedLogout = (
+      metadata: OidcClientMetadata,
+    ): Effect.Effect<LogoutMembers, OidcRegistrationError> => {
+      if (Option.isNone(logout)) return Effect.succeed({});
+      const { backchannelLogoutUri, postLogoutRedirectUris } = metadata;
+      const redirects = definedKeys({ postLogoutRedirectUris });
+      if (backchannelLogoutUri === undefined || !logout.value.backchannel) {
+        return Effect.succeed(redirects);
+      }
+      return Option.match(refusedLogoutUri(backchannelLogoutUri), {
+        onNone: () =>
+          Effect.succeed({
+            ...redirects,
+            backchannelLogoutUri,
+            ...(metadata.backchannelLogoutSessionRequired === true && {
+              backchannelLogoutSessionRequired: true,
+            }),
+          }),
+        onSome: (reason) =>
+          Effect.fail(invalidMetadata(`Unacceptable backchannel_logout_uri: ${reason}`)),
+      });
+    };
+
+    /** {@link checkedLogout} for an administrator's input. */
+    const checkLogoutInput = (
+      postLogoutRedirectUris: ReadonlyArray<string>,
+      backchannelLogoutUri: Option.Option<string>,
+    ) =>
+      Effect.gen(function* () {
+        if (!Arr.isReadonlyArrayEmpty(postLogoutRedirectUris)) {
+          yield* checkRedirectUris(postLogoutRedirectUris);
+        }
+        const refusal = Option.flatMap(backchannelLogoutUri, refusedLogoutUri);
+        if (Option.isSome(refusal)) {
+          return yield* new OidcProviderError({
+            code: ErrorCode.OIDC_REDIRECT_URI_INVALID,
+            message: `Unacceptable backchannel logout URI: ${refusal.value}`,
+          });
+        }
+        return yield* Effect.void;
+      });
+
     /**
      * Validate RFC 7591 metadata and fill in the spec defaults. Anything the
      * provider cannot honour is rejected rather than silently narrowed, so a
@@ -2742,6 +2939,7 @@ export const make = (
           return yield* invalidMetadata("dpop_bound_access_tokens is not supported");
         }
         const sector = yield* checkedSector(metadata);
+        const logoutUris = yield* checkedLogout(metadata);
 
         const grantTypes = metadata.grantTypes ?? ["authorization_code"];
         const badGrant = Arr.findFirst(
@@ -2798,6 +2996,7 @@ export const make = (
           scope: scopes.join(" "),
           ...keys,
           ...sector,
+          ...logoutUris,
           ...(metadata.dpopBoundAccessTokens === true && { dpopBoundAccessTokens: true }),
           ...(Option.isSome(applicationType) && { applicationType: applicationType.value }),
         } satisfies NormalizedOidcClientMetadata;
@@ -2831,6 +3030,8 @@ export const make = (
             jwks: document.jwks,
             jwksUri: document.jwksUri,
             applicationType: document.applicationType,
+            postLogoutRedirectUris: document.postLogoutRedirectUris,
+            backchannelLogoutUri: document.backchannelLogoutUri,
           }),
         });
         const client = metadataDocumentRecord(document, normalized, yield* DateTime.now);
@@ -3026,6 +3227,7 @@ export const make = (
               ...(normalized.applicationType !== undefined && {
                 applicationType: normalized.applicationType,
               }),
+              ...logoutMembers(normalized),
               dynamicallyRegistered: true,
             });
             return {
@@ -3071,10 +3273,14 @@ export const make = (
           dpopBoundAccessTokens: _dpopBoundAccessTokens,
           applicationType: _applicationType,
           sectorIdentifierUri: _sectorIdentifierUri,
+          postLogoutRedirectUris: _postLogoutRedirectUris,
+          backchannelLogoutUri: _backchannelLogoutUri,
+          backchannelLogoutSessionRequired: _backchannelLogoutSessionRequired,
           ...kept
         } = existing;
         return yield* clientStore.update({
           ...kept,
+          ...logoutMembers(normalized),
           ...(normalized.applicationType !== undefined && {
             applicationType: normalized.applicationType,
           }),
@@ -3108,6 +3314,10 @@ export const make = (
         registrarUserId?: string,
       ) {
         yield* checkRedirectUris(input.redirectUris);
+        yield* checkLogoutInput(
+          input.postLogoutRedirectUris ?? [],
+          Option.fromUndefinedOr(input.backchannelLogoutUri),
+        );
         const type = input.type ?? "web";
         const clientSecret = type === "web" ? yield* randomToken() : undefined;
         const clientId = yield* randomClientId();
@@ -3122,6 +3332,10 @@ export const make = (
           disabled: false,
           metadata: input.metadata ?? {},
           ...(registrarUserId !== undefined && { userId: registrarUserId }),
+          ...definedKeys({
+            postLogoutRedirectUris: input.postLogoutRedirectUris,
+            backchannelLogoutUri: input.backchannelLogoutUri,
+          }),
           createdAt: now,
           updatedAt: now,
         });
@@ -3156,8 +3370,19 @@ export const make = (
         if (input.redirectUris !== undefined) {
           yield* checkRedirectUris(input.redirectUris);
         }
+        yield* checkLogoutInput(
+          input.postLogoutRedirectUris ?? [],
+          input.backchannelLogoutUri ?? Option.none(),
+        );
+        const { backchannelLogoutUri, ...kept } = existing;
+        const logoutUri =
+          input.backchannelLogoutUri ?? Option.fromUndefinedOr(backchannelLogoutUri);
         return yield* clientStore.update({
-          ...existing,
+          ...kept,
+          ...(Option.isSome(logoutUri) && { backchannelLogoutUri: logoutUri.value }),
+          ...(input.postLogoutRedirectUris !== undefined && {
+            postLogoutRedirectUris: input.postLogoutRedirectUris,
+          }),
           ...(input.name !== undefined && { name: input.name }),
           ...(input.redirectUris !== undefined && { redirectUris: input.redirectUris }),
           ...(input.skipConsent !== undefined && { skipConsent: input.skipConsent }),
@@ -3252,6 +3477,7 @@ export const make = (
             if (Option.isSome(signIn)) return signIn.value;
 
             const prompts = SignIn.parsePrompts(request.prompt);
+            const session = yield* grantSession(client, Option.fromUndefinedOr(request.sessionId));
             const codeFields = {
               clientId: client.clientId,
               userId: user.id,
@@ -3269,6 +3495,7 @@ export const make = (
                 authentication: reportedAuthentication(request.authentication),
               }),
               ...Claims.grantedClaims(claims),
+              ...(Option.isSome(session) && { session: session.value }),
             };
 
             // Consent: skipped for trusted/first-party clients, or when a prior
@@ -3312,7 +3539,7 @@ export const make = (
               } satisfies OidcAuthorizeResult;
             }
 
-            const code = yield* issueCode("authorization_code", codeFields);
+            const code = yield* issueGrant(client, codeFields);
             return {
               type: "code",
               redirectTo: authorizationResponse(config.issuer, request.redirectUri, {
@@ -3409,7 +3636,11 @@ export const make = (
               createdAt: _c,
               ...fields
             } = pending;
-            const code = yield* issueCode("authorization_code", fields);
+            const client = yield* getClient(pending.clientId);
+            const code = yield* Option.match(client, {
+              onNone: () => issueCode("authorization_code", fields),
+              onSome: (found) => issueGrant(found, fields),
+            });
             return {
               redirectTo: authorizationResponse(config.issuer, pending.redirectUri, {
                 code,
@@ -3545,6 +3776,7 @@ export const make = (
               refreshGrantAllowed: refreshGrantAllowed(client),
               authentication: Option.fromUndefinedOr(record.authentication),
               claims: Option.fromUndefinedOr(record.claims),
+              sid: Option.fromUndefinedOr(record.session?.sid),
             });
             // A replay of this code arrived meanwhile and revoked the family;
             // these tokens belong to it too.
@@ -3655,6 +3887,7 @@ export const make = (
               refreshGrantAllowed: true,
               authentication: Option.fromUndefinedOr(record.authentication),
               claims: Option.fromUndefinedOr(record.claims),
+              sid: Option.fromUndefinedOr(record.sid),
             });
             // A concurrent refresh with the same token lost the race and
             // revoked the family; these tokens belong to it too.
@@ -3751,8 +3984,32 @@ export const make = (
         } satisfies OidcAccessTokenInfo;
       }),
 
+      logoutEnabled: Option.isSome(logout),
+
+      endSession: Effect.fn("OidcProviderService.endSession")(
+        (request: OidcEndSessionRequest, current: Option.Option<OidcCurrentSession>) =>
+          Option.match(logout, {
+            onNone: () => Effect.die(new OidcProviderConfigError({ message: "logout is off" })),
+            onSome: (flow) => flow.endSession(request, current),
+          }),
+      ),
+
+      sessionsEnded: Effect.fn("OidcProviderService.sessionsEnded")((event: SessionsEndedEvent) =>
+        Option.match(logout, {
+          onNone: () => Effect.void,
+          onSome: (flow) => flow.sessionsEnded(event),
+        }),
+      ),
+
       getMetadata: () => ({
         ...authorizationServerMetadata(),
+        ...(Option.isSome(logout) && {
+          end_session_endpoint: `${config.issuer}/oauth2/end-session`,
+          ...(logout.value.backchannel && {
+            backchannel_logout_supported: true,
+            backchannel_logout_session_supported: true,
+          }),
+        }),
         userinfo_endpoint: userinfoEndpoint,
         subject_types_supported: [Option.isSome(pairwiseKey) ? "pairwise" : "public"],
         claims_parameter_supported: true,

@@ -66,6 +66,7 @@ import {
   type OidcToken,
   OidcTokenStore,
 } from "../OidcProvider.ts";
+import { type OidcSessionClient, OidcSessionClientStore } from "../OidcLogout.ts";
 import { type PasswordResetToken, PasswordResetStore } from "../password/PasswordReset.ts";
 import {
   type Invitation,
@@ -3515,6 +3516,7 @@ const makeOidcToken = (userId: string): OidcToken => ({
   scopes: ["openid"],
   authentication: { authTime: instant(), amr: ["pwd"], acr: "1" },
   claims: { idToken: ["email"], userinfo: ["name"] },
+  sid: digest(),
   expiresAt: instant(60 * 60 * 1000),
   createdAt: instant(),
 });
@@ -3630,6 +3632,118 @@ export const oidcConsentStoreConformance = <E = never, R = never>(
     read: (store, consent) => store.get(consent.userId, consent.clientId),
     purge: (store, userId) => store.deleteByUserId(userId),
   });
+
+const makeSessionClient = (userId: string, sessionId = digest()): OidcSessionClient => ({
+  sid: digest(),
+  sessionId,
+  clientId: uuid(),
+  userId,
+  createdAt: instant(),
+  expiresAt: instant(60 * 60 * 1000),
+});
+
+/** The `sid`s of `clients`, in an order two reads can be compared by. */
+const sidsOf = (clients: ReadonlyArray<OidcSessionClient>) =>
+  Arr.sort(
+    clients.map(({ sid }) => sid),
+    Order.String,
+  );
+
+/**
+ * The `OidcSessionClientStore` takes: a session's or a user's records come
+ * back whole and once, to exactly one of concurrent callers, and no other
+ * session's go with them. A client's second grant in a session replaces its
+ * record.
+ *
+ * @since 0.20.0
+ * @category suites
+ */
+export const oidcSessionClientStoreConformance = <E = never, R = never>(
+  options?: ConformanceOptions<E, R>,
+): ConformanceSuite<E, R | OidcSessionClientStore> =>
+  suite<E, R, OidcSessionClientStore>("OidcSessionClientStore", options, [
+    {
+      name: "takeBySessionId returns the session's records whole, once, and leaves the others",
+      run: (newUser) =>
+        Effect.gen(function* () {
+          const store = yield* OidcSessionClientStore;
+          const userId = yield* newUser();
+          const first = makeSessionClient(userId);
+          const second = makeSessionClient(userId, first.sessionId);
+          const other = makeSessionClient(userId);
+          yield* Effect.forEach([first, second, other], store.record, { concurrency: 1 });
+
+          const taken = yield* store.takeBySessionId(first.sessionId);
+          yield* expectEqual("the session's records", sidsOf(taken), sidsOf([first, second]));
+          yield* expectEqual(
+            "a record, as written",
+            taken.filter(({ sid }) => sid === first.sid),
+            [first],
+          );
+          yield* expectEqual("a second take", yield* store.takeBySessionId(first.sessionId), []);
+          yield* expectEqual(
+            "the other session's records",
+            yield* store.takeBySessionId(other.sessionId),
+            [other],
+          );
+        }),
+    },
+    {
+      name: "takeByUserId returns every session's records of that user only",
+      run: (newUser) =>
+        Effect.gen(function* () {
+          const store = yield* OidcSessionClientStore;
+          const userId = yield* newUser();
+          const mine = [makeSessionClient(userId), makeSessionClient(userId)];
+          const theirs = makeSessionClient(yield* newUser());
+          yield* Effect.forEach([...mine, theirs], store.record, { concurrency: 1 });
+
+          yield* expectEqual(
+            "the user's records",
+            sidsOf(yield* store.takeByUserId(userId)),
+            sidsOf(mine),
+          );
+          yield* expectEqual("a second take", yield* store.takeByUserId(userId), []);
+          yield* expectEqual(
+            "another user's records",
+            yield* store.takeBySessionId(theirs.sessionId),
+            [theirs],
+          );
+        }),
+    },
+    {
+      name: "record replaces the record with its sid",
+      run: (newUser) =>
+        Effect.gen(function* () {
+          const store = yield* OidcSessionClientStore;
+          const client = makeSessionClient(yield* newUser());
+          const again = { ...client, expiresAt: instant(2 * 60 * 60 * 1000) };
+          yield* store.record(client);
+          yield* store.record(again);
+          yield* expectEqual("the records", yield* store.takeBySessionId(client.sessionId), [
+            again,
+          ]);
+        }),
+    },
+    {
+      name: "of concurrent takes, one gets the record",
+      run: (newUser) =>
+        Effect.gen(function* () {
+          const store = yield* OidcSessionClientStore;
+          const client = makeSessionClient(yield* newUser());
+          yield* store.record(client);
+          const taken = yield* Effect.all(
+            [
+              store.takeBySessionId(client.sessionId),
+              store.takeByUserId(client.userId),
+              store.takeBySessionId(client.sessionId),
+            ],
+            { concurrency: "unbounded" },
+          );
+          yield* expectEqual("the records handed out", taken.flat(), [client]);
+        }),
+    },
+  ]);
 
 /** A pending token of the email-verification / password-reset shape. */
 const makeUserToken = (userId: string) => ({
@@ -3843,6 +3957,7 @@ const makeOidcCode = (userId: string): OidcAuthorizationCode => ({
   codeChallengeMethod: "S256",
   authentication: { authTime: instant(), amr: ["pwd"], acr: "1" },
   claims: { idToken: ["email"], userinfo: ["name"] },
+  session: { id: digest(), sid: digest() },
   expiresAt: instant(60 * 1000),
   createdAt: instant(),
 });

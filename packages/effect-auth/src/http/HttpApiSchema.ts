@@ -1317,6 +1317,8 @@ export const OidcClientView = Schema.Struct({
   clientId: Schema.String,
   name: Schema.String,
   redirectUris: Schema.Array(Schema.String),
+  postLogoutRedirectUris: Schema.optional(Schema.Array(Schema.String)),
+  backchannelLogoutUri: Schema.optional(Schema.NullOr(Schema.String)),
   type: Schema.Literals(["web", "native"]),
   skipConsent: Schema.Boolean,
   disabled: Schema.Boolean,
@@ -1341,6 +1343,8 @@ export type OidcClientListView = typeof OidcClientListView.Type;
 export const OidcRegisterClientPayload = Schema.Struct({
   name: NameInput,
   redirectUris: RedirectUrisInput,
+  postLogoutRedirectUris: Schema.optional(RedirectUrisInput),
+  backchannelLogoutUri: Schema.optional(Schema.NullOr(UrlInput)),
   type: Schema.optional(Schema.Literals(["web", "native"])),
   skipConsent: Schema.optional(Schema.Boolean),
   metadata: Schema.optional(AttributesInput),
@@ -1351,6 +1355,9 @@ export type OidcRegisterClientPayload = typeof OidcRegisterClientPayload.Type;
 export const OidcClientUpdatePayload = Schema.Struct({
   name: Schema.optional(NameInput),
   redirectUris: Schema.optional(RedirectUrisInput),
+  postLogoutRedirectUris: Schema.optional(RedirectUrisInput),
+  /** `null` removes it. */
+  backchannelLogoutUri: Schema.optional(Schema.NullOr(UrlInput)),
   skipConsent: Schema.optional(Schema.Boolean),
   disabled: Schema.optional(Schema.Boolean),
   metadata: Schema.optional(AttributesInput),
@@ -1397,6 +1404,19 @@ export const OidcAuthorizeParameters = {
   resource: Schema.optional(Schema.String),
   request: Schema.optional(Schema.String),
   request_uri: Schema.optional(Schema.String),
+};
+
+/**
+ * The end-session request (OIDC RP-Initiated Logout §2), as the query of a
+ * `GET` or the form of a `POST` to `/oauth2/end-session`.
+ */
+export const OidcEndSessionParameters = {
+  id_token_hint: Schema.optional(Schema.String),
+  logout_hint: Schema.optional(Schema.String),
+  client_id: Schema.optional(Schema.String),
+  post_logout_redirect_uri: Schema.optional(Schema.String),
+  state: Schema.optional(Schema.String),
+  ui_locales: Schema.optional(Schema.String),
 };
 
 /**
@@ -1503,6 +1523,11 @@ export const OidcRegistrationPayload = Schema.Struct({
   application_type: Schema.optional(TokenInput),
   /** OIDC Core §8.1: the sector of the client's pairwise subjects. */
   sector_identifier_uri: Schema.optional(UrlInput),
+  /** OIDC RP-Initiated Logout §3.1. */
+  post_logout_redirect_uris: Schema.optional(RedirectUrisInput),
+  /** OIDC Back-Channel Logout §2.2. */
+  backchannel_logout_uri: Schema.optional(UrlInput),
+  backchannel_logout_session_required: Schema.optional(Schema.Boolean),
 });
 export type OidcRegistrationPayload = typeof OidcRegistrationPayload.Type;
 
@@ -1529,6 +1554,9 @@ export const OidcRegistrationView = Schema.Struct({
   dpop_bound_access_tokens: Schema.optional(Schema.Boolean),
   application_type: Schema.optional(Schema.String),
   sector_identifier_uri: Schema.optional(Schema.String),
+  post_logout_redirect_uris: Schema.optional(Schema.Array(Schema.String)),
+  backchannel_logout_uri: Schema.optional(Schema.String),
+  backchannel_logout_session_required: Schema.optional(Schema.Boolean),
   registration_access_token: Schema.optional(Schema.String),
   registration_client_uri: Schema.optional(Schema.String),
 });

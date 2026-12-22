@@ -670,6 +670,15 @@ export const OAuthClient = Resource.make("oauth-clients", {
   attributes: {
     name: Schema.String,
     redirectUris: Schema.Array(Schema.String),
+    postLogoutRedirectUris: Resource.attribute(Schema.Array(Schema.String), {
+      resource: "optional",
+      create: "optional",
+    }),
+    // `null` in an update removes it; the resource leaves it out.
+    backchannelLogoutUri: Resource.attribute(Schema.NullOr(Schema.String), {
+      resource: "optional",
+      create: "optional",
+    }),
     clientType: Resource.attribute(Schema.Literals(["web", "native"]), {
       create: "optional",
       update: false,

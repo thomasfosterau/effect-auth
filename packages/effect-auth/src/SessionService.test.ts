@@ -1001,8 +1001,9 @@ describe("session input hooks", () => {
         hooks,
       );
 
-      // before/afterCreateSession, before/afterValidateSession, before/afterSignOut.
-      expect(observed.length).toBe(6);
+      // before/afterCreateSession, before/afterValidateSession, beforeSignOut,
+      // afterSessionsEnded, afterSignOut.
+      expect(observed.length).toBe(7);
       expect(observed.filter((value) => value.includes(token))).toEqual([]);
       expect(observed.some((value) => value.includes(sha256Hex(token)))).toBe(true);
     }),

@@ -213,6 +213,10 @@
       "types": "./dist/Observability.d.ts",
       "import": "./dist/Observability.js"
     },
+    "./OidcLogout": {
+      "types": "./dist/OidcLogout.d.ts",
+      "import": "./dist/OidcLogout.js"
+    },
     "./OidcProvider": {
       "types": "./dist/OidcProvider.d.ts",
       "import": "./dist/OidcProvider.js"

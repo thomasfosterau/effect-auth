@@ -1,8 +1,9 @@
 # The OpenID Foundation conformance suite, for `vp run test:oidc-conformance`.
-# Images are pinned by digest; move the suite's two together, by hand.
+# Images are pinned by digest; move them together, by hand: the suite needs the
+# MongoDB its own compose files name.
 services:
   mongodb:
-    image: mongo:8.0@sha256:409c6c0c62512e19f2b24460e17d5114ed147d555ef4b782d72c902cb816c81c
+    image: mongo:6.0.13@sha256:b415b12f638e2685d06c58ab7fb5943577c50fadec6d9340ef67d21aeac72070
   nginx:
     image: registry.gitlab.com/openid/conformance-suite/nginx:release-v5.3.5@sha256:fd5ae05bf2a8f246f600b16a198dd670051bbad44f0b59d903da6e294e02707d
     ports:

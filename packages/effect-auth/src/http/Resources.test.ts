@@ -186,6 +186,9 @@ const oidcClientKeys = {
   metadataDocument: false,
   applicationType: false,
   sectorIdentifierUri: false,
+  postLogoutRedirectUris: true,
+  backchannelLogoutUri: true,
+  backchannelLogoutSessionRequired: false,
 } satisfies Record<keyof OidcClient, boolean>;
 
 const ssoProviderKeys = {
@@ -389,10 +392,27 @@ describe("the JSON:API resources", () => {
       ]),
     );
     expect(sorted(R.keys(Resources.OAuthClient.createInput.fields))).toStrictEqual(
-      sorted(["name", "redirectUris", "clientType", "skipConsent", "metadata"]),
+      sorted([
+        "name",
+        "redirectUris",
+        "postLogoutRedirectUris",
+        "backchannelLogoutUri",
+        "clientType",
+        "skipConsent",
+        "metadata",
+      ]),
     );
     expect(sorted(R.keys(Resources.OAuthClient.updateInput.fields))).toStrictEqual(
-      sorted(["id", "name", "redirectUris", "skipConsent", "disabled", "metadata"]),
+      sorted([
+        "id",
+        "name",
+        "redirectUris",
+        "postLogoutRedirectUris",
+        "backchannelLogoutUri",
+        "skipConsent",
+        "disabled",
+        "metadata",
+      ]),
     );
   });
 

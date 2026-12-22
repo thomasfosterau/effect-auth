@@ -31,6 +31,7 @@ import type * as Types from "../Types.ts";
 import { UserStore } from "../UserStore.ts";
 import { UserServiceStore } from "../User.ts";
 import { EmailOtpStore } from "../email/EmailOtp.ts";
+import { memoryOidcSessionClientStore, OidcSessionClientStore } from "../OidcLogout.ts";
 import { GoogleOneTapNonceStoreKV, purgeExpiredKV } from "../KeyValueStores.ts";
 import { KeyValueStore } from "effect/persistence";
 import { MagicLinkStore } from "../MagicLink.ts";
@@ -109,6 +110,9 @@ register(Testing.clientCertificateStoreConformance(), () =>
 );
 register(Testing.oidcTokenStoreConformance(), () => Testing.memoryStores);
 register(Testing.oidcConsentStoreConformance(), () => Testing.memoryStores);
+register(Testing.oidcSessionClientStoreConformance(), () =>
+  Layer.succeed(OidcSessionClientStore, memoryOidcSessionClientStore()),
+);
 register(Testing.emailVerificationStoreConformance(), () => Testing.memoryStores);
 register(Testing.passwordResetStoreConformance(), () => Testing.memoryStores);
 register(Testing.accountManagementStoreConformance(), () => Testing.memoryStores);

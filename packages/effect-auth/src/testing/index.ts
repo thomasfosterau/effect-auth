@@ -63,6 +63,7 @@ export {
   oauthAccountStoreConformance,
   oidcCodeStoreConformance,
   oidcConsentStoreConformance,
+  oidcSessionClientStoreConformance,
   oidcTokenStoreConformance,
   oneTimeTokenStoreConformance,
   tokenBucketStoreConformance,

@@ -221,6 +221,27 @@ export interface IdTokenClaims {
 }
 
 /**
+ * What an OIDC Logout Token names (OIDC Back-Channel Logout §2.4), handed to
+ * {@link JwtService.signLogoutToken}, which adds the rest.
+ *
+ * @since 0.20.0
+ */
+export interface LogoutTokenClaims {
+  readonly iss: string;
+  readonly sub: string;
+  readonly aud: string;
+  readonly sid: string;
+  /** Unique to the token, so the client can refuse a replay. */
+  readonly jti: string;
+}
+
+/** The `events` member that makes a JWT a Logout Token. */
+export const BACKCHANNEL_LOGOUT_EVENT = "http://schemas.openid.net/event/backchannel-logout";
+
+/** How long a Logout Token is valid, in seconds: §2.4 recommends at most two minutes. */
+const LOGOUT_TOKEN_SECONDS = 120;
+
+/**
  * JWT service
  */
 export class JwtService extends Context.Service<
@@ -265,6 +286,18 @@ export class JwtService extends Context.Service<
     ) => Effect.Effect<JwtSignResult, JwtError | Errors.AuthError>;
 
     /**
+     * Sign an OIDC Logout Token (Back-Channel Logout §2.4) with the same
+     * keys. The header is `{ alg, kid, typ: "logout+jwt" }`, so neither
+     * {@link verify} nor an ID token check accepts it, and it expires after two
+     * minutes.
+     *
+     * @since 0.20.0
+     */
+    readonly signLogoutToken: (
+      claims: LogoutTokenClaims,
+    ) => Effect.Effect<JwtSignResult, JwtError | Errors.AuthError>;
+
+    /**
      * Verify a compact access JWS and return its decoded payload. Requires
      * the `typ` header {@link ACCESS_TOKEN_TYPE}, validates the signature
      * against the stored key whose `kid` matches the header, then checks
@@ -290,7 +323,9 @@ export class JwtService extends Context.Service<
      * The JWKS document containing every public key that still verifies
      * (with `kid`, `alg`, and `use: "sig"`) and no private material: the
      * active key and each retired key until the tokens it signed have
-     * expired. Serve this at `/.well-known/jwks.json`.
+     * expired. With no active key yet, one is made first, so a verifier that
+     * caches the set knows the first token's key. Serve this at
+     * `/.well-known/jwks.json`.
      */
     readonly getJwks: Effect.Effect<Jwks, Errors.AuthError>;
 
@@ -685,6 +720,16 @@ export const keyStoreSigner = (
     });
   });
 
+/** A {@link Signer.SignerError} as an infrastructure fault. */
+const asAuthError = <A, R>(
+  self: Effect.Effect<A, Signer.SignerError | Errors.AuthError, R>,
+): Effect.Effect<A, Errors.AuthError, R> =>
+  Effect.mapError(self, (error) =>
+    P.isTagged(error, "SignerError")
+      ? new Errors.AuthError({ message: error.message, cause: error })
+      : error,
+  );
+
 /** A {@link Signer.SignerError} as the {@link JwtError} the service has always failed with. */
 const asJwtError = <A, R>(
   self: Effect.Effect<A, Signer.SignerError | Errors.AuthError, R>,
@@ -760,11 +805,7 @@ export const makeWithSigner = (
     const verifyingKeys = Effect.fn("JwtService.verifyingKeys")(function* () {
       const now = yield* DateTime.now;
       return Arr.filter(
-        yield* Effect.mapError(signer.keys, (error) =>
-          P.isTagged(error, "SignerError")
-            ? new Errors.AuthError({ message: error.message, cause: error })
-            : error,
-        ),
+        yield* asAuthError(signer.keys),
         (key) =>
           key.retiredAt === undefined ||
           DateTime.isLessThanOrEqualTo(
@@ -874,6 +915,15 @@ export const makeWithSigner = (
         }),
       ),
 
+      signLogoutToken: Effect.fn("JwtService.signLogoutToken")((claims: LogoutTokenClaims) =>
+        Effect.gen(function* () {
+          const iat = Math.floor((yield* Clock.currentTimeMillis) / 1000);
+          const exp = iat + LOGOUT_TOKEN_SECONDS;
+          const events = { [BACKCHANNEL_LOGOUT_EVENT]: {} };
+          return yield* signToken("logout+jwt", { ...claims, events, iat, exp }, exp);
+        }),
+      ),
+
       verify: Effect.fn("JwtService.verify")((token: string) =>
         verifyOwn(token, {
           typ: ACCESS_TOKEN_TYPE,
@@ -891,7 +941,13 @@ export const makeWithSigner = (
         verifyOwn(token, { typ: "JWT", clockTolerance: ANY_AGE }),
       ),
 
-      getJwks: Effect.map(verifyingKeys(), keySetOf).pipe(Effect.withSpan("JwtService.getJwks")),
+      getJwks: Effect.gen(function* () {
+        const keys = yield* verifyingKeys();
+        if (Arr.some(keys, (key) => key.retiredAt === undefined)) return keySetOf(keys);
+        // Publish the key before its first signature: a verifier may cache this answer.
+        yield* asAuthError(signer.activeKey);
+        return keySetOf(yield* verifyingKeys());
+      }).pipe(Effect.withSpan("JwtService.getJwks")),
 
       rotateKey: asJwtError(signer.rotate).pipe(Effect.withSpan("JwtService.rotateKey")),
     };

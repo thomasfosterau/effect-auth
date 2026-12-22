@@ -145,24 +145,32 @@ export interface ServerFixtureOptions {
   };
   /**
    * Mount the OIDC provider with this config, over in-memory stores and a
-   * `JwtService` signing with `jwtAlgorithm` (default its own default).
+   * `JwtService` signing with `jwtAlgorithm` (default its own default). With
+   * `logout` and a `logoutSender`, clients are told when a session ends.
    */
   readonly oidcProvider?: Auth.OidcProvider.OidcProviderConfig & {
     readonly jwtAlgorithm?: Auth.Jwt.JwtAlgorithm;
+    readonly logoutSender?: typeof Auth.OidcLogout.OidcLogoutSender.Service;
   };
 }
 
-/** The OIDC provider over `core`, when `options.oidcProvider` asks for it. */
+/** The OIDC provider over `stores`, when `options.oidcProvider` asks for it. */
 const oidcProviderServices = <ROut, E, RIn>(
   options: ServerFixtureOptions,
-  core: Layer.Layer<ROut, E, RIn>,
+  stores: Layer.Layer<ROut, E, RIn>,
 ) => {
   if (options.oidcProvider === undefined) return Layer.empty;
-  const { jwtAlgorithm, ...config } = options.oidcProvider;
+  const { jwtAlgorithm, logoutSender, ...config } = options.oidcProvider;
   return Layer.provideMerge(
     Auth.OidcProvider.OidcProviderService.layer(config),
     Layer.mergeAll(
-      core,
+      stores,
+      logoutSender === undefined
+        ? Layer.empty
+        : Layer.succeed(Auth.OidcLogout.OidcLogoutSender)(logoutSender),
+      Layer.succeed(Auth.OidcLogout.OidcSessionClientStore)(
+        Auth.OidcLogout.memoryOidcSessionClientStore(),
+      ),
       Auth.Jwt.JwtService.layer({
         issuer: config.issuer,
         ...(jwtAlgorithm !== undefined && { algorithm: jwtAlgorithm }),
@@ -176,6 +184,19 @@ const oidcProviderServices = <ROut, E, RIn>(
       ),
     ),
   );
+};
+
+/** The fixture's hooks, which tell `provider` of ended sessions when it does logout. */
+const hooksLayer = (
+  options: ServerFixtureOptions,
+  provider:
+    | Layer.Layer<never>
+    | Layer.Layer<Auth.OidcProvider.OidcProviderService, never, Auth.RootSecret.RootSecret>,
+) => {
+  const hooks = options.hooks ?? Auth.Hooks.Hooks.Default;
+  return options.oidcProvider?.logout === undefined
+    ? hooks
+    : Auth.Plugins.OidcLogoutPlugin.pipe(Layer.provide([hooks, provider]));
 };
 
 /** The replay store `sessionDpop` and `deviceBoundSessions` need, when the fixture is asked for either. */
@@ -327,7 +348,7 @@ export const makeServerFixture = (options: ServerFixtureOptions = {}) => {
       Effect.sync(() => void MutableHashMap.set(passwordHashes, userId, hash)),
   };
 
-  const storeLayer = Layer.mergeAll(
+  const stores = Layer.mergeAll(
     Layer.succeed(Auth.SessionStore.SessionStore)(sessionStore),
     Layer.succeed(Auth.UserStore.UserStore)(userStore),
     Layer.succeed(Auth.Identifier.IdentifierStore)(identifierStore),
@@ -337,8 +358,10 @@ export const makeServerFixture = (options: ServerFixtureOptions = {}) => {
     Layer.succeed(Auth.Password.PasswordResetStore)(passwordResetStore),
     Layer.succeed(Auth.Password.PasswordResetUserStore)(passwordResetUserStore),
     Layer.succeed(Auth.User.UserServiceStore)(userServiceStore),
-    options.hooks ?? Auth.Hooks.Hooks.Default,
   );
+  // Built before `SessionService`, whose hooks tell the provider of ended sessions.
+  const oidcProviderLayer = oidcProviderServices(options, stores);
+  const storeLayer = Layer.merge(stores, hooksLayer(options, oidcProviderLayer));
 
   const sessionServiceLayer = Auth.SessionService.SessionService.layer({
     sessionExpiresIn: { activePeriod: HOUR, idlePeriod: HOUR },
@@ -713,7 +736,7 @@ export const makeServerFixture = (options: ServerFixtureOptions = {}) => {
     options.apiKeys === true ? apiKeyLayer : Layer.empty,
     options.passkeys === undefined || options.passkeys === false ? Layer.empty : passkeyLayer,
     clientCertificateLayer,
-    oidcProviderServices(options, core),
+    oidcProviderLayer,
     options.layer ?? Layer.empty,
     keyBindingLayer(options),
     options.deviceBoundSessions === undefined

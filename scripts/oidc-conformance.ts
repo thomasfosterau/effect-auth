@@ -1,6 +1,6 @@
 /**
- * Runs the OpenID Foundation conformance suite's Basic and Config OP plans
- * against the in-memory server fixture, served over TLS from this process.
+ * Runs the OpenID Foundation conformance suite's Config, Basic, RP-Initiated
+ * Logout and Back-Channel Logout OP plans against the in-memory server fixture, served over TLS from this process.
  *
  * Start the suite first: `docker compose -f .github/oidc-conformance/compose.yml
  * up -d`, then `vp run test:oidc-conformance [-- --serve]` (`--serve` only
@@ -13,14 +13,21 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import { makeServerFixture } from "../packages/effect-auth/dist/client/testing/fixture.js";
+import { Hooks } from "../packages/effect-auth/dist/Hooks.js";
+import {
+  OidcLogoutDeliveryError,
+  type OidcLogoutNotice,
+} from "../packages/effect-auth/dist/OidcLogout.js";
 
 const PORT = 3000;
 // `op.test` is this host inside the suite's containers (compose.yml).
 const ISSUER = `https://op.test:${PORT}`;
 const SUITE = "https://localhost.emobix.co.uk:8443";
 const ALIAS = "effect-auth";
+const CLIENT_URL = `${SUITE}/test/a/${ALIAS}`;
 const EMAIL = "ada@example.com";
 const PASSWORD = "correct horse battery staple";
 
@@ -30,25 +37,92 @@ const clients = {
   client_secret_post: { client_id: "post", client_secret: "post-secret-0123456789-0123456789" },
 };
 
+/** The one client told of a logout: every other plan fails a module that gets a Logout Token. */
+const backchannelClient = {
+  client_id: "backchannel",
+  client_secret: "backchannel-secret-0123456789-0123456789",
+};
+
+const trustedClient = (client: typeof backchannelClient) => ({
+  clientId: client.client_id,
+  clientSecret: Redacted.make(client.client_secret),
+  name: client.client_id,
+  redirectUris: [`${CLIENT_URL}/callback`],
+  postLogoutRedirectUris: [`${CLIENT_URL}/post_logout_redirect`],
+  skipConsent: true,
+});
+
+const readBody = async (stream: AsyncIterable<Uint8Array>): Promise<Buffer> => {
+  const chunks: Array<Uint8Array> = [];
+  for await (const chunk of stream) chunks.push(chunk);
+  return Buffer.concat(chunks);
+};
+
+interface SuiteAnswer {
+  readonly status: number;
+  readonly text: string;
+}
+
+/** One request to the suite, whose certificate is self-signed and only ever local. */
+const callSuite = async (
+  method: "GET" | "POST",
+  path: string,
+  contentType: string,
+  body?: string,
+): Promise<SuiteAnswer> => {
+  const response = await new Promise<IncomingMessage>((resolve, reject) => {
+    httpsRequest(
+      `https://127.0.0.1:8443${path}`,
+      { method, rejectUnauthorized: false, headers: { "content-type": contentType } },
+      resolve,
+    )
+      .on("error", reject)
+      .end(body);
+  });
+  return {
+    status: response.statusCode ?? 0,
+    text: (await readBody(response)).toString("utf8"),
+  };
+};
+
+/** Posts a Logout Token to the suite, which plays the client. */
+const sendLogoutToken = ({ uri, logoutToken }: OidcLogoutNotice) => {
+  const { pathname } = new URL(uri);
+  return Effect.tryPromise({
+    try: () =>
+      callSuite(
+        "POST",
+        pathname,
+        "application/x-www-form-urlencoded",
+        new URLSearchParams({ logout_token: logoutToken }).toString(),
+      ),
+    catch: (cause) => new OidcLogoutDeliveryError({ message: "The suite is unreachable", cause }),
+  }).pipe(Effect.map(({ status }) => console.log(`op: Logout Token to ${pathname} ${status}`)));
+};
+
 const { handler } = makeServerFixture({
+  // Every module signs the one user in again, faster than the sign-in throttle allows.
+  hooks: Hooks.Unthrottled,
   oidcProvider: {
     issuer: ISSUER,
     loginPage: `${ISSUER}/login`,
     // OpenID Connect certification requires RS256, and clients without PKCE.
     jwtAlgorithm: "RS256",
     requirePKCE: false,
-    trustedClients: Object.values(clients).map((client) => ({
-      clientId: client.client_id,
-      clientSecret: Redacted.make(client.client_secret),
-      name: client.client_id,
-      redirectUris: [`${SUITE}/test/a/${ALIAS}/callback`],
-      skipConsent: true,
-    })),
+    logout: { page: `${ISSUER}/logout` },
+    logoutSender: { send: sendLogoutToken },
+    trustedClients: [
+      ...Object.values(clients).map(trustedClient),
+      {
+        ...trustedClient(backchannelClient),
+        backchannelLogoutUri: `${CLIENT_URL}/backchannel_logout`,
+      },
+    ],
   },
 });
 
 // -----------------------------------------------------------------------------
-// The provider: the fixture's handler and a login page
+// The provider: the fixture's handler, and its login and logout pages
 // -----------------------------------------------------------------------------
 
 const escapeHtml = (text: string): string =>
@@ -109,16 +183,42 @@ const authorize = async (request: Request): Promise<Response> => {
   return answer.status === 400 ? page(400, escapeHtml(await answer.text())) : answer;
 };
 
+/** Signs the browser out, as the app's own sign-out button does. */
+const signOut = async (request: Request): Promise<Response> => {
+  const answer = await handler(
+    new Request(`${ISSUER}/sessions/current`, {
+      method: "DELETE",
+      headers: {
+        "sec-fetch-site": "same-origin",
+        cookie: request.headers.get("cookie") ?? "",
+      },
+    }),
+  );
+  if (!answer.ok) return page(answer.status, "Sign out failed");
+  const headers = new Headers({ location: `${ISSUER}/logout?status=signed_out` });
+  for (const value of answer.headers.getSetCookie()) headers.append("set-cookie", value);
+  return new Response(null, { status: 303, headers });
+};
+
+const CONFIRM = "Do you want to sign out?";
+const SIGNED_OUT = "You are signed out";
+
+const logout = async (request: Request): Promise<Response> => {
+  if (request.method === "POST") return signOut(request);
+  return new URL(request.url).searchParams.get("status") === "confirm"
+    ? page(
+        200,
+        `<h1>${CONFIRM}</h1><form method="post" action="/logout">
+          <button id="sign-out">Sign out</button></form>`,
+      )
+    : page(200, `<h1>${SIGNED_OUT}</h1>`);
+};
+
 const pages = new Map([
   ["/login", login],
+  ["/logout", logout],
   ["/oauth2/authorize", authorize],
 ]);
-
-const readBody = async (stream: AsyncIterable<Uint8Array>): Promise<Buffer> => {
-  const chunks: Array<Uint8Array> = [];
-  for await (const chunk of stream) chunks.push(chunk);
-  return Buffer.concat(chunks);
-};
 
 const readHeaders = (incoming: IncomingMessage): Headers => {
   const headers = new Headers();
@@ -199,21 +299,17 @@ interface LogEntry {
   readonly result?: string;
 }
 
-/** One call to the suite, whose certificate is self-signed and only ever local. */
+/** One call to the suite's API. */
 const suite = async <A>(method: "GET" | "POST", path: string, body?: unknown): Promise<A> => {
-  const response = await new Promise<IncomingMessage>((resolve, reject) => {
-    httpsRequest(
-      `https://127.0.0.1:8443${path}`,
-      { method, rejectUnauthorized: false, headers: { "content-type": "application/json" } },
-      resolve,
-    )
-      .on("error", reject)
-      .end(body === undefined ? undefined : JSON.stringify(body));
-  });
-  const text = (await readBody(response)).toString("utf8");
+  const { status, text } = await callSuite(
+    method,
+    path,
+    "application/json",
+    body === undefined ? undefined : JSON.stringify(body),
+  );
   // The suite answers 200 or 201; anything else is its error page.
-  if (response.statusCode !== 200 && response.statusCode !== 201) {
-    throw new Error(`${method} ${path}: ${response.statusCode} ${text.slice(0, 500)}`);
+  if (status !== 200 && status !== 201) {
+    throw new Error(`${method} ${path}: ${status} ${text.slice(0, 500)}`);
   }
   return JSON.parse(text);
 };
@@ -233,6 +329,8 @@ const waitForSuite = async (): Promise<void> => {
 
 const AUTHORIZE = `${ISSUER}/oauth2/authorize*`;
 const LOGIN = `${ISSUER}/login*`;
+const END_SESSION = `${ISSUER}/oauth2/end-session*`;
+const LOGOUT = `${ISSUER}/logout*`;
 
 const loginTask = (...before: ReadonlyArray<ReadonlyArray<string | number>>) => ({
   task: "Sign in",
@@ -253,7 +351,41 @@ const completeTask = {
 };
 
 const browser = (...tasks: ReadonlyArray<unknown>) => ({
-  browser: [{ match: AUTHORIZE, tasks }],
+  browser: [
+    { match: AUTHORIZE, tasks },
+    // A logout the client may ask for goes straight back to it.
+    {
+      match: END_SESSION,
+      tasks: [{ task: "Verify logged out", match: "*/test/*/post_logout_redirect*" }],
+    },
+  ],
+});
+
+/** Signs in, asks for the logout, and shows the suite the logout page saying `text`. */
+const logsOut = (text: string, ...before: ReadonlyArray<unknown>) => ({
+  browser: [
+    { match: AUTHORIZE, tasks: [loginTask(), completeTask] },
+    {
+      match: END_SESSION,
+      tasks: [
+        ...before,
+        {
+          task: `Expect "${text}"`,
+          match: LOGOUT,
+          commands: [["wait", "xpath", "//*", 10, text, "update-image-placeholder"]],
+        },
+      ],
+    },
+  ],
+});
+
+/** A request the provider can't prove: the user is asked, and the client never called. */
+const asksTheUser = logsOut(CONFIRM);
+
+const confirmsAndSignsOut = logsOut(SIGNED_OUT, {
+  task: "Confirm",
+  match: `${LOGOUT}status=confirm*`,
+  commands: [["click", "id", "sign-out"]],
 });
 
 /** Shows the suite the second sign-in page, which the module asks a reviewer to confirm. */
@@ -278,15 +410,38 @@ const configuration = {
     "oidcc-prompt-login": signsInAgain,
     "oidcc-max-age-1": signsInAgain,
     "oidcc-ensure-registered-redirect-uri": refusesRedirectUri,
+    "oidcc-ensure-request-object-with-redirect-uri": refusesRedirectUri,
+    "oidcc-rp-initiated-logout-bad-post-logout-redirect-uri": asksTheUser,
+    "oidcc-rp-initiated-logout-query-added-to-post-logout-redirect-uri": asksTheUser,
+    "oidcc-rp-initiated-logout-no-id-token-hint": asksTheUser,
+    "oidcc-rp-initiated-logout-modified-id-token-hint": asksTheUser,
+    "oidcc-rp-initiated-logout-bad-id-token-hint": asksTheUser,
+    "oidcc-rp-initiated-logout-no-params": confirmsAndSignsOut,
+    "oidcc-rp-initiated-logout-only-state": confirmsAndSignsOut,
+    "oidcc-rp-initiated-logout-no-post-logout-redirect-uri": logsOut(SIGNED_OUT),
   },
 };
 
-const PLANS = [
+const STATIC_CLIENT = { client_registration: "static_client", response_type: "code" };
+
+interface PlanRequest {
+  readonly name: string;
+  readonly variant: Record<string, string>;
+  readonly client?: typeof backchannelClient;
+}
+
+const PLANS: ReadonlyArray<PlanRequest> = [
   // The Config plan fixes its own variants.
   { name: "oidcc-config-certification-test-plan", variant: {} },
   {
     name: "oidcc-basic-certification-test-plan",
     variant: { server_metadata: "discovery", client_registration: "static_client" },
+  },
+  { name: "oidcc-rp-initiated-logout-certification-test-plan", variant: STATIC_CLIENT },
+  {
+    name: "oidcc-backchannel-rp-initiated-logout-certification-test-plan",
+    variant: STATIC_CLIENT,
+    client: backchannelClient,
   },
 ];
 
@@ -308,11 +463,15 @@ const resultOf = async (id: string): Promise<string> => {
 
 const OBJECTIONS = new Set(["FAILURE", "WARNING"]);
 
+const printEntry = ({ result = "", src, msg }: LogEntry): void =>
+  console.log(`            ${result} ${src}: ${msg}`);
+
+/** What the suite objected to, and where the module had got to when it ended. */
 const printObjections = async (id: string): Promise<void> => {
   const log = await suite<ReadonlyArray<LogEntry>>("GET", `/api/log/${id}`);
-  for (const entry of log.filter(({ result = "" }) => OBJECTIONS.has(result))) {
-    console.log(`            ${entry.result} ${entry.src}: ${entry.msg}`);
-  }
+  log.filter(({ result = "" }) => OBJECTIONS.has(result)).forEach(printEntry);
+  console.log("            last entries:");
+  log.slice(-4).forEach(printEntry);
 };
 
 /** Runs one module and returns its result, printing what the suite objected to. */
@@ -333,9 +492,12 @@ const runModule = async (planId: string, module: TestModule): Promise<string> =>
 const ACCEPTED = new Set(["PASSED", "WARNING", "REVIEW", "SKIPPED"]);
 
 /** Runs a plan's modules in turn and returns the ones that failed. */
-const runPlan = async ({ name, variant }: (typeof PLANS)[number]): Promise<Array<string>> => {
+const runPlan = async ({ name, variant, client }: PlanRequest): Promise<Array<string>> => {
   const query = new URLSearchParams({ planName: name, variant: JSON.stringify(variant) });
-  const plan = await suite<Plan>("POST", `/api/plan?${query}`, configuration);
+  const plan = await suite<Plan>("POST", `/api/plan?${query}`, {
+    ...configuration,
+    ...(client && { client }),
+  });
   console.log(`\n${name}: ${plan.modules.length} modules`);
   if (plan.modules.length === 0) return [`${name} (no modules)`];
   const failed: Array<string> = [];
@@ -360,5 +522,5 @@ if (process.argv.includes("--serve")) {
   const failed = await runPlans();
   stop();
   if (failed.length > 0) throw new Error(`conformance failures:\n${failed.join("\n")}`);
-  console.log("\noidc-conformance: the Basic and Config OP plans pass");
+  console.log("\noidc-conformance: the Config, Basic and logout OP plans pass");
 }

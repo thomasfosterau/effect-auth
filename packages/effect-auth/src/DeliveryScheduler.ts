@@ -124,6 +124,21 @@ export class DeliveryScheduler extends Context.Service<
 }
 
 /**
+ * Run `task` off the response path: on the calling fiber's
+ * {@link DeliveryScheduler}, else on a detached fiber.
+ *
+ * @since 0.20.0
+ */
+export const runDetached = (task: Effect.Effect<void>): Effect.Effect<void> =>
+  Effect.flatMap(
+    Effect.serviceOption(DeliveryScheduler),
+    Option.match({
+      onNone: () => forkDetachSchedule(task),
+      onSome: (scheduler) => scheduler.schedule(task),
+    }),
+  );
+
+/**
  * A send run off the response path: the flow carries on without waiting, and
  * the send's outcome never reaches the caller.
  */
@@ -166,10 +181,6 @@ export const makeDetachedSend: Effect.Effect<DetachedSend> = Effect.map(
         ),
         Effect.ignore,
       );
-    return (purpose, send) =>
-      Effect.flatMap(Effect.serviceOption(DeliveryScheduler), (scheduler) => {
-        const task = observed(purpose, send);
-        return Option.isSome(scheduler) ? scheduler.value.schedule(task) : forkDetachSchedule(task);
-      });
+    return (purpose, send) => runDetached(observed(purpose, send));
   },
 );
