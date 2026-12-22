@@ -1,5 +1,44 @@
 # @thomasfosterau/effect-auth-svelte
 
+## 0.20.0
+
+### Minor Changes
+
+- 13918e1: WebAuthn Level 3 features for passkeys:
+  
+  - `WebAuthnConfig.relatedOrigins` lets other sites use the relying party's passkeys, and `Http.make` lists them at `GET /.well-known/webauthn`.
+  - `WebAuthnConfig.hints` reaches the creation and request options.
+  - `WebAuthnConfig.prf` asks for the PRF extension and records whether a passkey supports it (`prfEnabled`).
+  - The browser client adds `passkeys.upgrade()` (a passkey with no prompt after a password sign-in), `passkeys.syncWithAuthenticator()` and `passkeys.capabilities()`, keeps password managers in step through the Signal API, and uses the browser's own JSON helpers when it has them.
+  - effect-auth-svelte adds `PasskeyUpgrade`.
+  
+  A passkey sign-in naming a credential the server does not hold still answers `401` "Passkey sign-in failed", now with the code `PASSKEY_UNKNOWN`. `WebAuthnService` has a new required member, `relyingParty`, so an implementation of your own must add it. The SQL schemas gain `auth_webauthn_credential_prf` (`./sql`) and a nullable `prf_enabled` column (effect-auth-orm): run `migrate`.
+
+### Patch Changes
+
+- Updated dependencies [5d91095]
+- Updated dependencies [5ff9321]
+- Updated dependencies [03c72e0]
+- Updated dependencies [016adeb]
+- Updated dependencies [5d7c829]
+- Updated dependencies [c03b5bb]
+- Updated dependencies [b1a6dfe]
+- Updated dependencies [de0dbdc]
+- Updated dependencies [4d09aac]
+- Updated dependencies [b1ac458]
+- Updated dependencies [6229697]
+- Updated dependencies [016adeb]
+- Updated dependencies [ed4c9df]
+- Updated dependencies [b2c691d]
+- Updated dependencies [3a7fb45]
+- Updated dependencies [13ba6ac]
+- Updated dependencies [72d1a33]
+- Updated dependencies [deb55fc]
+- Updated dependencies [3e114a8]
+- Updated dependencies [b15c341]
+- Updated dependencies [13918e1]
+  - @thomasfosterau/effect-auth@0.20.0
+
 ## 0.19.0
 
 ### Patch Changes
