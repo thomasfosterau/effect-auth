@@ -348,6 +348,8 @@ const AUTHORIZE = `${ISSUER}/oauth2/authorize*`;
 const LOGIN = `${ISSUER}/login*`;
 const END_SESSION = `${ISSUER}/oauth2/end-session*`;
 const LOGOUT = `${ISSUER}/logout*`;
+/** The suite's own page that frames `check_session_iframe`, before and after the logout. */
+const SESSION_VERIFY = "*session_verify*";
 
 const loginTask = (...before: ReadonlyArray<ReadonlyArray<string | number>>) => ({
   task: "Sign in",
@@ -374,6 +376,17 @@ const browser = (...tasks: ReadonlyArray<unknown>) => ({
     {
       match: END_SESSION,
       tasks: [{ task: "Verify logged out", match: "*/test/*/post_logout_redirect*" }],
+    },
+    // The browser closes once its tasks end, so it has to wait for the iframe's answer.
+    {
+      match: SESSION_VERIFY,
+      tasks: [
+        {
+          task: "Wait for the iframe's answer",
+          match: SESSION_VERIFY,
+          commands: [["wait", "contains", "session_result", 20]],
+        },
+      ],
     },
   ],
 });
