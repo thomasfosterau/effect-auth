@@ -113,6 +113,7 @@ export * as Signer from "./Signer.ts";
 export * as CryptoProfile from "./CryptoProfile.ts";
 /** Enterprise SSO: an OIDC and SAML 2.0 relying party. */
 export * as Sso from "./Sso.ts";
+export * as SsoSession from "./SsoSession.ts";
 /** SCIM 2.0 provisioning. */
 export * as Scim from "./Scim.ts";
 /** The SAML 2.0 contracts that `@thomasfosterau/effect-auth/saml` implements. */

@@ -155,6 +155,37 @@ describe("AuditPlugin under the OWASP Logging Vocabulary", () => {
       }),
   );
 
+  it.effect("logs a single logout, naming the connection", () =>
+    Effect.gen(function* () {
+      const records = yield* Effect.promise(() =>
+        captureLogs(
+          Effect.gen(function* () {
+            const hooks = yield* Hooks;
+            yield* hooks.afterSsoLogout({
+              providerId: "acme",
+              protocol: "saml",
+              userId: "u-1",
+              sessionIds: ["digest-1", "digest-2"],
+              initiator: "identity-provider",
+            });
+          }),
+        ),
+      );
+      expect(records).toEqual([
+        [
+          "session_logout",
+          expect.objectContaining({
+            event: "session_logout:u-1,single_logout",
+            alias: "auth.ssoLogout",
+            ssoProviderId: "acme",
+            initiator: "identity-provider",
+            sessionIds: "digest-1,digest-2",
+          }),
+        ],
+      ]);
+    }),
+  );
+
   it.effect("logs a lock as authn_login_lock and an unknown handle with no user", () =>
     Effect.gen(function* () {
       const records = yield* Effect.promise(() =>

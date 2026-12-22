@@ -83,6 +83,7 @@ import {
 } from "../Organization.ts";
 import { RateLimitStore, type TokenBucketConfig } from "../RateLimit.ts";
 import { type SessionLimit, SessionStore } from "../SessionStore.ts";
+import { type SsoSession, SsoSessionStore } from "../SsoSession.ts";
 import { type TrustedDeviceRecord, TrustedDeviceStore } from "../TrustedDevice.ts";
 import { AccountActivityStore, type IdleAccount } from "../AccountActivityStore.ts";
 import {
@@ -4854,6 +4855,140 @@ export const dualAuthorizationStoreConformance = <E = never, R = never>(
             Arr.filter(ids, (id) => id === older.id || id === newer.id || id === settledOne.id),
             [older.id, newer.id],
           );
+        }),
+    },
+  ]);
+
+// ---------------------------------------------------------------------------
+// SsoSessionStore
+// ---------------------------------------------------------------------------
+
+/** A record live for an hour (or, with a negative `lifetimeMs`, expired) by the clock the store reads. */
+const makeSsoSession = (
+  userId: string,
+  overrides: Partial<SsoSession> = {},
+  lifetimeMs = 3600_000,
+) =>
+  Effect.map(DateTime.now, (now): SsoSession => ({
+    id: digest(),
+    providerId: uuid(),
+    userId,
+    subject: uuid(),
+    sid: uuid(),
+    nameIdFormat: "urn:oasis:names:tc:SAML:2.0:nameid-format:persistent",
+    nameQualifier: "https://idp.example",
+    spNameQualifier: "https://app.example",
+    createdAt: now,
+    expiresAt: DateTime.add(now, { milliseconds: lifetimeMs }),
+    ...overrides,
+  }));
+
+/**
+ * The `SsoSessionStore` contract: `find` matches every field of the query
+ * exactly, within one connection, and never an expired record or for an empty
+ * query; `record` replaces by id; `take` returns a record whole and once;
+ * `deleteByUserId` removes one user's records only.
+ *
+ * @since 0.20.0
+ * @category suites
+ */
+export const ssoSessionStoreConformance = <E = never, R = never>(
+  options?: ConformanceOptions<E, R>,
+): ConformanceSuite<E, R | SsoSessionStore> =>
+  suite<E, R, SsoSessionStore>("SsoSessionStore", options, [
+    {
+      name: "find matches every field given, exactly, within the connection",
+      run: (newUser) =>
+        Effect.gen(function* () {
+          const store = yield* SsoSessionStore;
+          const userId = yield* newUser();
+          const link = yield* makeSsoSession(userId);
+          const { providerId, sid = "", subject } = link;
+          const sibling = yield* makeSsoSession(userId, { providerId, subject });
+          const elsewhere = yield* makeSsoSession(userId, { subject, sid });
+          yield* Effect.forEach([link, sibling, elsewhere], store.record, { concurrency: 1 });
+
+          yield* expectEqual("by sid", yield* store.find(providerId, { sid }), [link]);
+          yield* expectEqual("by both", yield* store.find(providerId, { subject, sid }), [link]);
+          yield* expectEqual(
+            "by subject",
+            Arr.sort(
+              (yield* store.find(providerId, { subject })).map(({ id }) => id),
+              Order.String,
+            ),
+            Arr.sort([link.id, sibling.id], Order.String),
+          );
+          yield* expectEqual(
+            "a subject with another session's sid",
+            yield* store.find(providerId, { subject: uuid(), sid }),
+            [],
+          );
+          yield* expectEqual(
+            "another letter case",
+            yield* store.find(providerId, { subject: subject.toUpperCase() }),
+            [],
+          );
+          yield* expectEqual("an empty query", yield* store.find(providerId, {}), []);
+        }),
+    },
+    {
+      name: "record replaces the record with its id",
+      run: (newUser) =>
+        Effect.gen(function* () {
+          const store = yield* SsoSessionStore;
+          const link = yield* makeSsoSession(yield* newUser());
+          const ended = { ...link, endedAt: link.createdAt };
+          yield* store.record(link);
+          yield* store.record(ended);
+          yield* expectEqual(
+            "the records",
+            yield* store.find(link.providerId, { subject: link.subject }),
+            [ended],
+          );
+        }),
+    },
+    {
+      name: "take returns the record whole, to one of concurrent callers",
+      run: (newUser) =>
+        Effect.gen(function* () {
+          const store = yield* SsoSessionStore;
+          const link = yield* makeSsoSession(yield* newUser());
+          yield* store.record(link);
+          const taken = yield* Effect.all([store.take(link.id), store.take(link.id)], {
+            concurrency: "unbounded",
+          });
+          yield* expectEqual("the takes", Arr.getSomes(taken), [link]);
+          yield* expectEqual("a later take", yield* store.take(link.id), null);
+        }),
+    },
+    {
+      name: "an expired record is neither found nor taken",
+      run: (newUser) =>
+        Effect.gen(function* () {
+          const store = yield* SsoSessionStore;
+          const link = yield* makeSsoSession(yield* newUser(), {}, -3600_000);
+          yield* store.record(link);
+          yield* expectEqual(
+            "find",
+            yield* store.find(link.providerId, { subject: link.subject }),
+            [],
+          );
+          yield* expectEqual("take", yield* store.take(link.id), null);
+        }),
+    },
+    {
+      name: "deleteByUserId removes that user's records only",
+      run: (newUser) =>
+        Effect.gen(function* () {
+          const store = yield* SsoSessionStore;
+          const gone = yield* makeSsoSession(yield* newUser());
+          const kept = yield* makeSsoSession(yield* newUser());
+          yield* store.record(gone);
+          yield* store.record(kept);
+          yield* store.deleteByUserId(gone.userId);
+          yield* store.deleteByUserId(uuid());
+          yield* expectEqual("deleted", yield* store.take(gone.id), null);
+          yield* expectEqual("kept", yield* store.take(kept.id), kept);
         }),
     },
   ]);

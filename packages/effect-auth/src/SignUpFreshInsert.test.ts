@@ -259,6 +259,9 @@ const stubSamlVerifier = (requests: SamlAuthnRequestInput[]): typeof SamlVerifie
       } satisfies SamlAssertion;
     }),
   spMetadataXml: () => Effect.succeed("<EntityDescriptor/>"),
+  verifyLogoutRequest: () => Effect.die("not stubbed"),
+  buildLogoutResponse: () => Effect.die("not stubbed"),
+  buildLogoutRequest: () => Effect.die("not stubbed"),
 });
 
 const oauthUserStore = (world: World): typeof OAuthUserStore.Service => ({

@@ -365,6 +365,10 @@
       "types": "./dist/Sso.d.ts",
       "import": "./dist/Sso.js"
     },
+    "./SsoSession": {
+      "types": "./dist/SsoSession.d.ts",
+      "import": "./dist/SsoSession.js"
+    },
     "./System": {
       "types": "./dist/System.d.ts",
       "import": "./dist/System.js"

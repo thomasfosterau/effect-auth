@@ -166,6 +166,7 @@ import {
   type SsoProvider,
   type SsoSignInSelector,
 } from "../Sso.ts";
+import type { SamlLogoutMessage } from "../Saml.ts";
 import type * as Errors from "../Errors.ts";
 import { decodeMillis, lifetimeOrThrow } from "../Lifetime.ts";
 import { SessionConfigError } from "../Errors.ts";
@@ -1124,6 +1125,8 @@ const samlConnection = <Algorithm extends string>(p: {
   readonly idpCertificates: ReadonlyArray<string>;
   readonly spEntityId: string;
   readonly acsUrl: string;
+  readonly sloUrl?: string;
+  readonly spSloUrl?: string;
   readonly signatureAlgorithms?: ReadonlyArray<Algorithm>;
   readonly wantAssertionsSigned?: boolean;
   readonly wantAuthnResponseSigned?: boolean;
@@ -1136,6 +1139,8 @@ const samlConnection = <Algorithm extends string>(p: {
   idpCertificates: p.idpCertificates,
   spEntityId: p.spEntityId,
   acsUrl: p.acsUrl,
+  ...(p.sloUrl !== undefined && { sloUrl: p.sloUrl }),
+  ...(p.spSloUrl !== undefined && { spSloUrl: p.spSloUrl }),
   ...(p.signatureAlgorithms !== undefined && { signatureAlgorithms: p.signatureAlgorithms }),
   ...(p.wantAssertionsSigned !== undefined && { wantAssertionsSigned: p.wantAssertionsSigned }),
   ...(p.wantAuthnResponseSigned !== undefined && {
@@ -4863,12 +4868,8 @@ export const ssoProvidersGroupLayer = (
         Effect.gen(function* () {
           yield* requireAdminCaller(request, cfg);
           const sso = yield* resolveSso;
-          const { clientSecret, idpCertificates } = payload.data.attributes;
           const provider = yield* asSsoRequest(
-            sso.service.updateProvider(params.id, {
-              ...(clientSecret !== undefined && { clientSecret }),
-              ...(idpCertificates !== undefined && { idpCertificates }),
-            }),
+            sso.service.updateProvider(params.id, definedKeys(payload.data.attributes)),
           );
           return Handlers.data(ssoProviderResource(provider, yield* Clock.currentTimeMillis));
         }).pipe(JsonApiErrors.mapHttpErrors),
@@ -5114,8 +5115,9 @@ const scopeList = (scope?: string): ReadonlyArray<string> =>
   scope === undefined ? [] : Arr.filter(Str.split(scope, " "), Str.isNonEmpty);
 
 /**
- * Where the SAML assertion consumer service sends the browser once it has
- * judged the IdP's response. The ACS is a top-level form POST, so it answers
+ * Where the SAML assertion consumer service and single logout endpoint send
+ * the browser once they have judged the IdP's message. Both are top-level
+ * navigations, so they answer
  * with a `303` redirect, never a body.
  */
 export interface SsoRedirectConfig {
@@ -5136,6 +5138,13 @@ export interface SsoRedirectConfig {
    * (the client's second-factor continuation). Default {@link redirectTo}.
    */
   readonly secondFactorRedirectTo?: string;
+  /**
+   * Where the browser goes once the IdP has answered a logout this
+   * application started (`SsoService.samlLogout`). Default {@link redirectTo}.
+   *
+   * @since 0.20.0
+   */
+  readonly logoutRedirectTo?: string;
 }
 
 /** `target` with a second-factor challenge in its fragment, replacing any fragment it had. */
@@ -5144,6 +5153,12 @@ const withSecondFactorFragment = (target: string, challenge: SecondFactorChallen
     second_factor: challenge.token,
     expires_at: String(DateTime.toEpochMillis(challenge.expiresAt)),
   }).toString()}`;
+
+/** A request URL's query string exactly as received, without the `?`. */
+const rawQuery = (url: string): string => {
+  const start = url.indexOf("?");
+  return start === -1 ? "" : (url.slice(start + 1).split("#")[0] ?? "");
+};
 
 /** `target` with `error` set in its query; a root-relative target stays root-relative. */
 const withErrorParam = (target: string, error: string): string => {
@@ -5173,13 +5188,55 @@ export const authGroupLayer = (
       ? setResponseHeader("cache-control", publicDocumentCacheControl)
       : Effect.void;
 
+  const ssoLogoutRedirectTo = ssoRedirect?.logoutRedirectTo ?? ssoRedirectTo;
+
+  const ssoErrorRedirect = (error: string) =>
+    HttpServerResponse.redirect(withErrorParam(ssoErrorRedirectTo, error), { status: 303 });
+
   const refused = (error: string) => (cause: Cause.YieldableError) =>
-    Effect.logWarning("[effect-auth] SAML response refused", cause).pipe(
-      Effect.as(
-        HttpServerResponse.redirect(withErrorParam(ssoErrorRedirectTo, error), {
-          status: 303,
-        }),
-      ),
+    Effect.logWarning("[effect-auth] SAML message refused", cause).pipe(
+      Effect.as(ssoErrorRedirect(error)),
+    );
+
+  /** Answer an IdP's `LogoutRequest`, clearing the cookies of a browser whose own session it ended. */
+  const answerSamlLogout = (
+    request: HttpServerRequest.HttpServerRequest,
+    providerId: string,
+    message: SamlLogoutMessage,
+  ) =>
+    Effect.gen(function* () {
+      const sso = yield* resolveSso;
+      const { endedSessions, redirectTo } = yield* sso.service.samlLogoutRequest(
+        providerId,
+        message,
+      );
+      const token = sessionIdFromRequest(request, cfg);
+      if (
+        Option.isSome(token) &&
+        Arr.isReadonlyArrayNonEmpty(Arr.intersection(yield* sessionIds(token.value), endedSessions))
+      ) {
+        yield* clearSiteDataOnSignOut(cfg);
+        yield* clearSessionCookies(request, cfg, token.value);
+      }
+      return HttpServerResponse.redirect(redirectTo, { status: 303 });
+    }).pipe(
+      Effect.catchTags({
+        SsoError: refused("access_denied"),
+        AuthError: (e) =>
+          Effect.logError("[effect-auth] internal error", e).pipe(
+            Effect.as(ssoErrorRedirect("server_error")),
+          ),
+      }),
+      Effect.tap(() => noStore),
+    );
+
+  /** The IdP's answer to a logout started here, or neither message: the browser only moves on. */
+  const afterSamlLogout = (samlResponse?: string) =>
+    Effect.as(
+      resolveSso,
+      samlResponse === undefined
+        ? ssoErrorRedirect("access_denied")
+        : HttpServerResponse.redirect(ssoLogoutRedirectTo, { status: 303 }),
     );
 
   return HttpApiBuilder.group(AuthApi, "auth", (handlers) =>
@@ -5321,17 +5378,47 @@ export const authGroupLayer = (
                 RateLimitError: refused("temporarily_unavailable"),
                 AuthError: (e) =>
                   Effect.logError("[effect-auth] internal error", e).pipe(
-                    Effect.as(
-                      HttpServerResponse.redirect(
-                        withErrorParam(ssoErrorRedirectTo, "server_error"),
-                        {
-                          status: 303,
-                        },
-                      ),
-                    ),
+                    Effect.as(ssoErrorRedirect("server_error")),
                   ),
               }),
             );
+        }),
+      )
+      .handle("samlSlo", ({ params, query, request }) =>
+        query.SAMLRequest === undefined
+          ? afterSamlLogout(query.SAMLResponse)
+          : answerSamlLogout(request, params.providerId, {
+              binding: "redirect",
+              query: rawQuery(request.url),
+            }),
+      )
+      .handle("samlSloPost", ({ params, payload, request }) =>
+        payload.SAMLRequest === undefined
+          ? afterSamlLogout(payload.SAMLResponse)
+          : answerSamlLogout(request, params.providerId, {
+              binding: "post",
+              samlRequest: payload.SAMLRequest,
+              ...(payload.RelayState !== undefined && { relayState: payload.RelayState }),
+            }),
+      )
+      // Section 2.8 of Back-Channel Logout fixes the answers: 200, or 400 for
+      // a refused token and a failed logout alike.
+      .handle("oidcBackchannelLogout", ({ params, payload }) =>
+        Effect.gen(function* () {
+          const sso = yield* resolveSso;
+          yield* noStore;
+          yield* sso.service.oidcBackchannelLogout(params.providerId, payload.logout_token).pipe(
+            Effect.catchTags({
+              SsoError: (e) =>
+                Effect.logWarning("[effect-auth] Logout Token refused", e).pipe(
+                  Effect.andThen(oauthError("invalid_request", "The logout token was refused")),
+                ),
+              AuthError: (e) =>
+                Effect.logError("[effect-auth] internal error", e).pipe(
+                  Effect.andThen(oauthError("server_error")),
+                ),
+            }),
+          );
         }),
       )
       .handle("deviceBoundSessionRegistration", ({ request }) =>
@@ -6025,8 +6112,8 @@ const PlatformLayer = Layer.mergeAll(Etag.layer, Path.layer, HttpPlatform.layer)
 
 /**
  * The token endpoints, by path template: RFC 6749 §5.1 / §5.2 and RFC 8628
- * §3.5, RFC 7009 revocation, whose request carries a token too, and RFC 9126
- * §2.2, whose answer stands for the request.
+ * §3.5, RFC 7009 revocation and OIDC back-channel logout, whose requests carry
+ * a token too, and RFC 9126 §2.2, whose answer stands for the request.
  */
 const TOKEN_ENDPOINTS: ReadonlyArray<string> = [
   "/oauth2/token",
@@ -6034,6 +6121,7 @@ const TOKEN_ENDPOINTS: ReadonlyArray<string> = [
   "/oauth2/introspect",
   "/oauth2/par",
   "/device/token",
+  "/sso/oidc/backchannel-logout/{providerId}",
 ];
 
 /**
@@ -6235,9 +6323,11 @@ export interface AuthWebHandlerOptions<E = never> {
    * must forward its `Origin` or `Sec-Fetch-Site` too. {@link csrf} rolls the
    * Fetch Metadata part out in report-only mode.
    *
-   * Five protocol endpoints skip the check, since cross-site callers post to
+   * These protocol endpoints skip the check, since cross-site callers post to
    * them by design and each carries its own proof: `POST /oauth2/token`,
-   * `POST /oauth2/revoke`, `POST /oauth2/par`, `POST /register` and the SAML ACS (`POST /sso/saml/acs/:providerId`),
+   * `POST /oauth2/revoke`, `POST /oauth2/par`, `POST /register`, the SAML ACS
+   * (`POST /sso/saml/acs/:providerId`), its single logout twin
+   * (`/sso/saml/slo/:providerId`) and `POST /sso/oidc/backchannel-logout/:providerId`,
    * which needs the pre-login cookie `POST /sso-authorizations` sets. Don't
    * list an IdP's origin here: that would trust it on every endpoint.
    *
@@ -6448,7 +6538,9 @@ const referenceResponse = (): Response =>
  * takes an access token, the authorization and end-session endpoints only
  * redirect a posted request to their own `GET`, and the
  * SAML ACS, which the IdP's page form-POSTs from the IdP's origin, needs the
- * pre-login cookie (`SameSite=None`) and a signed response. Listing the IdP in
+ * pre-login cookie (`SameSite=None`) and a signed response. The SAML single
+ * logout and OIDC back-channel logout endpoints need a message the IdP signed.
+ * Listing the IdP in
  * `trustedOrigins` instead would open every endpoint to it.
  *
  * Only these exact spellings are exempt: another spelling the router also
@@ -6464,7 +6556,7 @@ const isOriginExempt = (method: string, path: string): boolean =>
     path === "/oauth2/end-session" ||
     path === "/oauth2/userinfo" ||
     path === "/register" ||
-    /^\/sso\/saml\/acs\/[^/]+$/.test(path));
+    /^\/sso\/(saml\/(acs|slo)|oidc\/backchannel-logout)\/[^/]+$/.test(path));
 
 /**
  * The CSRF gate's verdict for one request: whether to refuse it, and what

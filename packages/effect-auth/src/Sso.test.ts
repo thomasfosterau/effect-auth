@@ -913,6 +913,10 @@ const stubSamlVerifier = (requests: SamlAuthnRequestInput[]): typeof SamlVerifie
       } satisfies SamlAssertion;
     }),
   spMetadataXml: (input) => Effect.succeed(`<EntityDescriptor entityID="${input.spEntityId}"/>`),
+  // Single logout runs over the real verifier in `SsoLogout.test.ts`.
+  verifyLogoutRequest: () => Effect.die("not stubbed"),
+  buildLogoutResponse: () => Effect.die("not stubbed"),
+  buildLogoutRequest: () => Effect.die("not stubbed"),
 });
 
 const makeSamlFixture = () => {

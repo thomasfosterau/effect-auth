@@ -75,6 +75,10 @@ export interface SamlSsoProvider {
   readonly entityId: string;
   /** The IdP's HTTP-Redirect binding single sign-on endpoint. */
   readonly ssoUrl: string;
+  /** The IdP's HTTP-Redirect binding single logout endpoint. Set with {@link spSloUrl}. */
+  readonly sloUrl?: string;
+  /** This SP's single logout endpoint, checked against a `LogoutRequest`'s `Destination`. */
+  readonly spSloUrl?: string;
   /** Pinned IdP signing certificates, PEM-encoded. At least one; more allow rotation. */
   readonly idpCertificates: ReadonlyArray<string>;
   /** This SP's entity id, asserted in `AudienceRestriction`. */

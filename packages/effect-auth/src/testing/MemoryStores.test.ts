@@ -31,6 +31,7 @@ import { PasswordHasher } from "../password/Password.ts";
 import { testCryptoLayer } from "./TestCrypto.ts";
 import { SessionService } from "../SessionService.ts";
 import { SessionStore } from "../SessionStore.ts";
+import { memorySsoSessionStore, SsoSessionStore } from "../SsoSession.ts";
 import { TrustedDeviceService } from "../TrustedDevice.ts";
 import type * as Types from "../Types.ts";
 import { UserStore } from "../UserStore.ts";
@@ -120,6 +121,9 @@ register(Testing.oidcPushedRequestStoreConformance(), () =>
 );
 register(Testing.oidcSessionClientStoreConformance(), () =>
   Layer.succeed(OidcSessionClientStore, memoryOidcSessionClientStore()),
+);
+register(Testing.ssoSessionStoreConformance(), () =>
+  Layer.succeed(SsoSessionStore, memorySsoSessionStore()),
 );
 register(Testing.emailVerificationStoreConformance(), () => Testing.memoryStores);
 register(Testing.passwordResetStoreConformance(), () => Testing.memoryStores);

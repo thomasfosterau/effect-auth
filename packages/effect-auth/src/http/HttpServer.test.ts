@@ -2643,8 +2643,8 @@ describe("CSRF protection (trusted origins)", () => {
     const postFrom = (path: string) =>
       handler(new Request(`http://test${path}`, { method: "POST", headers: evil }));
 
-    // The token endpoint, dynamic registration and the SAML ACS are posted to
-    // cross-site by design and carry their own proof: they reach the router
+    // The token endpoint, dynamic registration, the SAML ACS and SLO endpoints
+    // and back-channel logout are posted to cross-site by design and carry their own proof: they reach the router
     // (here `404`, their modules are not configured), never `403`.
     await inSequence(
       [
@@ -2654,6 +2654,8 @@ describe("CSRF protection (trusted origins)", () => {
         "/oauth2/par",
         "/register",
         "/sso/saml/acs/acme",
+        "/sso/saml/slo/acme",
+        "/sso/oidc/backchannel-logout/acme",
       ],
       async (path) => {
         expect((await postFrom(path)).status).not.toBe(403);
@@ -2669,6 +2671,8 @@ describe("CSRF protection (trusted origins)", () => {
         "/register/client-1",
         "/sso/saml/acs/acme/",
         "/sso/saml/acs",
+        "/sso/saml/slo/acme/",
+        "/sso/oidc/backchannel-logout",
         "/sso/callback",
         "/sso-authorizations",
       ],
@@ -6085,6 +6089,9 @@ const LIMITED_ENDPOINTS: ReadonlyArray<readonly [method: string, path: string, m
   ["POST", "/sso-authorizations", 20],
   ["POST", "/sso/callback", 20],
   ["POST", "/sso/saml/acs/acme", 20],
+  ["GET", "/sso/saml/slo/acme", 60],
+  ["POST", "/sso/saml/slo/acme", 60],
+  ["POST", "/sso/oidc/backchannel-logout/acme", 600],
   ["POST", "/oauth2/token", 60],
   ["POST", "/oauth2/revoke", 60],
   ["POST", "/oauth2/introspect", 600],

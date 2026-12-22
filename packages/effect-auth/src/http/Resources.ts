@@ -765,6 +765,8 @@ export const SsoProvider = Resource.make("sso-providers", {
     }),
     spEntityId: protocolString,
     acsUrl: protocolString,
+    sloUrl: protocolString,
+    spSloUrl: protocolString,
     signatureAlgorithms: protocolStrings,
     wantAssertionsSigned: protocolFlag,
     wantAuthnResponseSigned: protocolFlag,

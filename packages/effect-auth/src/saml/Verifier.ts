@@ -13,7 +13,10 @@ import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as R from "effect/Record";
 import * as Str from "effect/String";
+import * as Redacted from "effect/Redacted";
+import * as Result from "effect/Result";
 import { Base64 } from "effect/encoding";
+import { inflateRawSync } from "node:zlib";
 import { SAML, ValidateInResponseTo, generateServiceProviderMetadata } from "@node-saml/node-saml";
 import type { Profile } from "@node-saml/node-saml";
 import {
@@ -21,18 +24,28 @@ import {
   SamlVerifier,
   defaultClockSkewMs,
   defaultSignatureAlgorithms,
+  logoutRequestMaxAgeMs,
   type SamlAssertion,
   type SamlAuthnRequest,
   type SamlAuthnRequestInput,
+  type SamlLogoutMessage,
+  type SamlLogoutRequest,
+  type SamlLogoutRequestInput,
+  type SamlLogoutResponseInput,
+  type SamlLogoutVerifyInput,
   type SamlMetadataInput,
   type SamlSignatureAlgorithm,
+  type SamlSpSigning,
   type SamlVerifyInput,
 } from "../Saml.ts";
-import { wellFormedProblem } from "./WellFormed.ts";
+import { readRoot, wellFormedProblem } from "./WellFormed.ts";
 import { decodeMillis } from "../Lifetime.ts";
 
 /** The emailAddress NameID format, the sensible default for a B2B SP. */
 export const EMAIL_NAMEID_FORMAT = "urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress";
+
+/** What an absent `NameID/@Format` means (SAML 2.0 core, section 8.3). */
+const UNSPECIFIED_NAMEID_FORMAT = "urn:oasis:names:tc:SAML:1.1:nameid-format:unspecified";
 
 /**
  * node-saml requires an `idpCert` on every `SAML` instance, including one built
@@ -63,14 +76,15 @@ const messageOf = (cause: unknown): string => (P.isError(cause) ? cause.message 
 // package's dependency surface to node-saml alone.
 
 /**
- * The XML text of a base64 `SAMLResponse`. IdPs may line-wrap the base64, so
+ * The XML text of a base64 form field. IdPs may line-wrap the base64, so
  * whitespace is dropped before decoding.
  */
-const decodeSamlResponse = (samlResponse: string): Effect.Effect<string, SamlError> =>
-  Effect.fromResult(Base64.decodeString(samlResponse.replace(/\s+/gu, ""))).pipe(
-    Effect.mapError(
-      (cause) => new SamlError({ message: "SAMLResponse is not valid base64", cause }),
-    ),
+const decodeFormField = (
+  field: "SAMLResponse" | "SAMLRequest",
+  value: string,
+): Effect.Effect<string, SamlError> =>
+  Effect.fromResult(Base64.decodeString(value.replace(/\s+/gu, ""))).pipe(
+    Effect.mapError((cause) => new SamlError({ message: `${field} is not valid base64`, cause })),
   );
 
 /** Elements whose presence means "encrypted", which this version does not support. */
@@ -95,6 +109,24 @@ const strengthOf = (uri: string): number | null => {
 
 const namedStrength: Record<SamlSignatureAlgorithm, number> = { sha1: 1, sha256: 256, sha512: 512 };
 
+/** Why `uri` is unacceptable as a `what`, or none when it is fine. */
+const algorithmProblem = (
+  what: string,
+  uri: string,
+  allowed: ReadonlyArray<SamlSignatureAlgorithm>,
+): Option.Option<string> => {
+  if (/hmac/i.test(uri)) {
+    return Option.some(`Refusing HMAC ${what} "${uri}": SAML signatures must be asymmetric`);
+  }
+  const strength = strengthOf(uri);
+  if (strength === null) {
+    return Option.some(`Unrecognised ${what} algorithm "${uri}"`);
+  }
+  return strength < Math.min(...allowed.map((name) => namedStrength[name]))
+    ? Option.some(`${what} "${uri}" is weaker than the configured minimum (${allowed.join(", ")})`)
+    : Option.none();
+};
+
 /**
  * Reject weak or unacceptable signature/digest methods.
  *
@@ -109,29 +141,12 @@ const checkAlgorithms = (
   xml: string,
   allowed: ReadonlyArray<SamlSignatureAlgorithm>,
 ): Effect.Effect<void, SamlError> => {
-  const floor = Math.min(...allowed.map((name) => namedStrength[name]));
-  /** Why `uri` is unacceptable as a `localName`, or none when it is fine. */
-  const problemOf = (localName: string, uri: string): Option.Option<string> => {
-    if (/hmac/i.test(uri)) {
-      return Option.some(`Refusing HMAC ${localName} "${uri}": SAML signatures must be asymmetric`);
-    }
-    const strength = strengthOf(uri);
-    if (strength === null) {
-      return Option.some(`Unrecognised ${localName} algorithm "${uri}"`);
-    }
-    if (strength < floor) {
-      return Option.some(
-        `${localName} "${uri}" is weaker than the configured minimum (${allowed.join(", ")})`,
-      );
-    }
-    return Option.none();
-  };
   // The first offending method, in document order, signature methods first.
   const methods = Arr.flatMap(["SignatureMethod", "DigestMethod"], (localName) =>
     Arr.map(algorithmsOf(xml, localName), (uri) => ({ localName, uri })),
   );
   return Option.match(
-    Arr.findFirst(methods, ({ localName, uri }) => problemOf(localName, uri)),
+    Arr.findFirst(methods, ({ localName, uri }) => algorithmProblem(localName, uri, allowed)),
     { onNone: () => Effect.void, onSome: (message) => fail(message) },
   );
 };
@@ -401,7 +416,7 @@ const documentInResponseTo = (xml: string): ReadonlyArray<string> =>
 /** Decode the response and run every check that needs no parser, before node-saml sees it. */
 const preflight = (input: SamlVerifyInput): Effect.Effect<string, SamlError> =>
   Effect.gen(function* () {
-    const xml = yield* decodeSamlResponse(input.samlResponse);
+    const xml = yield* decodeFormField("SAMLResponse", input.samlResponse);
     if (!xml.includes("<")) {
       return yield* fail("SAMLResponse did not decode to XML");
     }
@@ -420,20 +435,28 @@ const preflight = (input: SamlVerifyInput): Effect.Effect<string, SamlError> =>
     return xml;
   });
 
+const noCertificate = fail("No IdP certificate configured: there is nothing to verify against");
+
+const readClockSkew = (
+  input: Pick<SamlVerifyInput, "clockSkew">,
+): Effect.Effect<number, SamlError> =>
+  decodeMillis(input.clockSkew ?? defaultClockSkewMs).pipe(
+    Option.filter((ms) => ms >= 0),
+    Option.match({
+      onNone: () =>
+        fail(
+          "clockSkew must be a finite duration, 0 or more (node-saml reads -1 as 'skip checks')",
+        ),
+      onSome: Effect.succeed,
+    }),
+  );
+
 const verify = (input: SamlVerifyInput): Effect.Effect<SamlAssertion, SamlError> =>
   Effect.gen(function* () {
     if (Arr.isReadonlyArrayEmpty(input.idpCertificates)) {
-      return yield* fail("No IdP certificate configured: there is nothing to verify against");
+      return yield* noCertificate;
     }
-    const skew = decodeMillis(input.clockSkew ?? defaultClockSkewMs).pipe(
-      Option.filter((ms) => ms >= 0),
-    );
-    if (Option.isNone(skew)) {
-      return yield* fail(
-        "clockSkew must be a finite duration, 0 or more (node-saml reads -1 as 'skip checks')",
-      );
-    }
-    const clockSkewMs = skew.value;
+    const clockSkewMs = yield* readClockSkew(input);
 
     const xml = yield* preflight(input);
 
@@ -550,6 +573,8 @@ const verify = (input: SamlVerifyInput): Effect.Effect<SamlAssertion, SamlError>
       issuer: profile.issuer,
       nameId: profile.nameID,
       ...(profile.nameIDFormat !== undefined && { nameIdFormat: profile.nameIDFormat }),
+      ...(profile.nameQualifier !== undefined && { nameQualifier: profile.nameQualifier }),
+      ...(profile.spNameQualifier !== undefined && { spNameQualifier: profile.spNameQualifier }),
       ...(Option.isSome(email) && { email: email.value }),
       ...(displayName !== undefined && { displayName }),
       attributes,
@@ -559,6 +584,12 @@ const verify = (input: SamlVerifyInput): Effect.Effect<SamlAssertion, SamlError>
       ...(input.relayState !== undefined && { relayState: input.relayState }),
     } satisfies SamlAssertion;
   });
+
+/** node-saml's options for signing what it sends: RSA-SHA256. */
+const signingOptions = (signing: SamlSpSigning) => ({
+  privateKey: Redacted.value(signing.privateKey),
+  signatureAlgorithm: "sha256" as const,
+});
 
 const buildAuthnRequest = (
   input: SamlAuthnRequestInput,
@@ -579,6 +610,7 @@ const buildAuthnRequest = (
         // The caller minted this id and has already persisted it; node-saml
         // must stamp that exact value so the response can be matched to it.
         generateUniqueId: () => input.requestId,
+        ...(input.signing !== undefined && signingOptions(input.signing)),
       });
       const url = await saml.getAuthorizeUrlAsync(input.relayState ?? "", undefined, {});
       return { url, requestId: input.requestId };
@@ -595,9 +627,263 @@ const spMetadataXml = (input: SamlMetadataInput): Effect.Effect<string, SamlErro
         callbackUrl: input.acsUrl,
         identifierFormat: input.nameIdFormat ?? EMAIL_NAMEID_FORMAT,
         wantAssertionsSigned: input.wantAssertionsSigned ?? true,
+        ...(input.signing !== undefined && {
+          ...signingOptions(input.signing),
+          publicCerts: input.signing.certificate,
+        }),
+        ...(input.sloUrl !== undefined && { logoutCallbackUrl: input.sloUrl }),
       }),
     catch: (cause) =>
       new SamlError({ message: `Failed to render SP metadata: ${messageOf(cause)}`, cause }),
+  });
+
+// -----------------------------------------------------------------------------
+// Single logout
+// -----------------------------------------------------------------------------
+
+const notDeflated = (cause: unknown): SamlError =>
+  new SamlError({ message: "SAMLRequest is not valid deflated base64", cause });
+
+/** The most XML a `SAMLRequest` may inflate to. */
+const MAX_INFLATED_BYTES = 256 * 1024;
+
+/** The query parameters the HTTP-Redirect signature covers, in the order it covers them. */
+const SIGNED_PARAMETERS = ["SAMLRequest", "RelayState", "SigAlg"] as const;
+
+/** A `LogoutRequest` taken off its binding: its XML, and how node-saml verifies its signature. */
+interface UnpackedLogoutRequest {
+  readonly xml: string;
+  readonly relayState: Option.Option<string>;
+  readonly validate: (saml: SAML) => Promise<{ readonly profile: Profile | null }>;
+}
+
+/**
+ * The raw `name=value` token of each SAML parameter in a query string. One
+ * that appears twice is refused: the signature covers one of them, and
+ * nothing says which. Other parameters are not signed, so they are ignored.
+ */
+const samlParameters = (
+  query: string,
+): Effect.Effect<(name: string) => Option.Option<string>, SamlError> => {
+  const tokens = query.split("&");
+  const named = (name: string) => Arr.filter(tokens, (token) => token.split("=", 1)[0] === name);
+  const repeated = Arr.findFirst(
+    [...SIGNED_PARAMETERS, "Signature"],
+    (name) => named(name).length > 1,
+  );
+  return Option.isSome(repeated)
+    ? fail(`SAML logout query has more than one ${repeated.value}`)
+    : Effect.succeed((name: string) => Arr.head(named(name)));
+};
+
+/** A raw query token's value, percent-decoded. */
+const tokenValue = (token: string): string =>
+  Option.getOrElse(Arr.head(Arr.fromIterable(new URLSearchParams(token).values())), () => "");
+
+/**
+ * The HTTP-Redirect binding. node-saml accepts a message with no `Signature`,
+ * inflates without a limit and (before 5.2) finds the signed parameters by
+ * searching the query, so it is handed a query rebuilt from the exact tokens,
+ * once all of them are known to be there.
+ */
+const unpackRedirect = (
+  query: string,
+  allowed: ReadonlyArray<SamlSignatureAlgorithm>,
+): Effect.Effect<UnpackedLogoutRequest, SamlError> =>
+  Effect.gen(function* () {
+    const parameter = yield* samlParameters(query);
+    const required = Option.all({
+      request: parameter("SAMLRequest"),
+      algorithm: parameter("SigAlg"),
+      signature: parameter("Signature"),
+    });
+    if (Option.isNone(required)) {
+      return yield* fail("SAML LogoutRequest is not signed");
+    }
+    const { algorithm, request, signature } = required.value;
+    const problem = algorithmProblem("SigAlg", tokenValue(algorithm), allowed);
+    if (Option.isSome(problem)) return yield* fail(problem.value);
+
+    const relayToken = parameter("RelayState");
+    const xml = yield* Effect.fromResult(Base64.decode(tokenValue(request))).pipe(
+      Effect.mapError(notDeflated),
+      Effect.flatMap((deflated) =>
+        Effect.try({
+          try: () =>
+            inflateRawSync(deflated, { maxOutputLength: MAX_INFLATED_BYTES }).toString("utf8"),
+          catch: notDeflated,
+        }),
+      ),
+    );
+    const relayState = Option.map(relayToken, tokenValue);
+    return {
+      xml,
+      relayState,
+      validate: (saml) =>
+        saml.validateRedirectAsync(
+          {
+            SAMLRequest: tokenValue(request),
+            SigAlg: tokenValue(algorithm),
+            Signature: tokenValue(signature),
+            ...(Option.isSome(relayState) && { RelayState: relayState.value }),
+          },
+          [request, ...Option.toArray(relayToken), algorithm, signature].join("&"),
+        ),
+    };
+  });
+
+const unpackLogoutRequest = (
+  message: SamlLogoutMessage,
+  allowed: ReadonlyArray<SamlSignatureAlgorithm>,
+): Effect.Effect<UnpackedLogoutRequest, SamlError> =>
+  message.binding === "redirect"
+    ? unpackRedirect(message.query, allowed)
+    : Effect.map(decodeFormField("SAMLRequest", message.samlRequest), (xml) => ({
+        xml,
+        relayState: Option.fromUndefinedOr(message.relayState),
+        validate: (saml) => saml.validatePostRequestAsync({ SAMLRequest: message.samlRequest }),
+      }));
+
+/**
+ * What node-saml leaves to its caller, read from the root element: the
+ * request was sent here, recently. Answers until when it is accepted, so a
+ * spent request's id need be kept no longer.
+ */
+const checkLogoutRoot = (
+  attributes: Readonly<Record<string, string>>,
+  sloUrl: string,
+  clockSkewMs: number,
+): Effect.Effect<number, SamlError> =>
+  Effect.gen(function* () {
+    if (attributes["Destination"] !== sloUrl) {
+      return yield* fail(
+        `SAML LogoutRequest Destination "${attributes["Destination"] ?? ""}" is not this SP's single logout URL`,
+      );
+    }
+    const issued = yield* parseInstant(attributes["IssueInstant"], "LogoutRequest IssueInstant");
+    if (Option.isNone(issued)) return yield* fail("SAML LogoutRequest has no IssueInstant");
+    const now = yield* Clock.currentTimeMillis;
+    if (issued.value > now + clockSkewMs) {
+      return yield* fail("SAML LogoutRequest was issued in the future");
+    }
+    const notOnOrAfter = yield* parseInstant(
+      attributes["NotOnOrAfter"],
+      "LogoutRequest NotOnOrAfter",
+    );
+    const acceptedUntil =
+      Math.min(
+        issued.value + logoutRequestMaxAgeMs,
+        Option.getOrElse(notOnOrAfter, () => Infinity),
+      ) + clockSkewMs;
+    return now >= acceptedUntil ? yield* fail("SAML LogoutRequest has expired") : acceptedUntil;
+  });
+
+const verifyLogoutRequest = (
+  input: SamlLogoutVerifyInput,
+): Effect.Effect<SamlLogoutRequest, SamlError> =>
+  Effect.gen(function* () {
+    if (Arr.isReadonlyArrayEmpty(input.idpCertificates)) return yield* noCertificate;
+    const clockSkewMs = yield* readClockSkew(input);
+    const allowed = input.allowedSignatureAlgorithms ?? defaultSignatureAlgorithms;
+    const { relayState, validate, xml } = yield* unpackLogoutRequest(input.message, allowed);
+
+    // Before node-saml, whose parser must see nothing malformed.
+    const root = readRoot(xml, "SessionIndex");
+    if (Result.isFailure(root)) return yield* fail(root.failure);
+    if (ENCRYPTED_ELEMENT.test(xml)) {
+      return yield* fail("Encrypted SAML logout requests are not supported");
+    }
+    yield* checkAlgorithms(xml, allowed);
+
+    const saml = yield* Effect.try({
+      try: () =>
+        new SAML({
+          idpCert: [...input.idpCertificates],
+          idpIssuer: input.idpEntityId,
+          issuer: input.spEntityId,
+          callbackUrl: input.sloUrl,
+          acceptedClockSkewMs: clockSkewMs,
+        }),
+      catch: (cause) =>
+        new SamlError({ message: `Invalid SAML configuration: ${messageOf(cause)}`, cause }),
+    });
+    const { profile } = yield* Effect.tryPromise({
+      try: () => validate(saml),
+      catch: (cause) =>
+        new SamlError({ message: `SAML LogoutRequest rejected: ${messageOf(cause)}`, cause }),
+    });
+    if (profile?.ID === undefined || profile.issuer !== input.idpEntityId) {
+      return yield* fail("SAML LogoutRequest is not this connection's IdP's");
+    }
+    const acceptedUntil = yield* checkLogoutRoot(
+      root.success.attributes,
+      input.sloUrl,
+      clockSkewMs,
+    );
+
+    // The signature covers the whole root element, so its direct children are
+    // signed. node-saml reports only the first `SessionIndex`; one that is
+    // empty must not widen the logout to every session.
+    const sessionIndexes = root.success.texts;
+    if (sessionIndexes.includes("") || root.success.attributes["ID"] !== profile.ID) {
+      return yield* fail("SAML LogoutRequest names an empty SessionIndex or another ID");
+    }
+    return {
+      id: profile.ID,
+      issuer: profile.issuer,
+      nameId: profile.nameID,
+      sessionIndexes,
+      acceptedUntil,
+      ...(Option.isSome(relayState) && { relayState: relayState.value }),
+    } satisfies SamlLogoutRequest;
+  });
+
+/** node-saml, set to send this SP's signed logout messages to `sloUrl`. */
+const logoutSender = (input: {
+  readonly sloUrl: string;
+  readonly spEntityId: string;
+  readonly signing: SamlSpSigning;
+}): SAML =>
+  new SAML({
+    idpCert: REQUEST_ONLY_IDP_CERT,
+    issuer: input.spEntityId,
+    callbackUrl: input.sloUrl,
+    entryPoint: input.sloUrl,
+    logoutUrl: input.sloUrl,
+    ...signingOptions(input.signing),
+  });
+
+const buildLogoutResponse = (input: SamlLogoutResponseInput): Effect.Effect<string, SamlError> =>
+  Effect.tryPromise({
+    try: () =>
+      logoutSender(input).getLogoutResponseUrlAsync(
+        // Of the request, node-saml reads only the ID the response answers.
+        { ID: input.inResponseTo, issuer: "", nameID: "", nameIDFormat: "" },
+        input.relayState ?? "",
+        {},
+        true,
+      ),
+    catch: (cause) =>
+      new SamlError({ message: `Failed to build LogoutResponse: ${messageOf(cause)}`, cause }),
+  });
+
+const buildLogoutRequest = (input: SamlLogoutRequestInput): Effect.Effect<string, SamlError> =>
+  Effect.tryPromise({
+    try: () =>
+      logoutSender(input).getLogoutUrlAsync(
+        {
+          issuer: "",
+          nameID: input.nameId,
+          nameIDFormat: input.nameIdFormat ?? UNSPECIFIED_NAMEID_FORMAT,
+          ...(input.nameQualifier !== undefined && { nameQualifier: input.nameQualifier }),
+          ...(input.spNameQualifier !== undefined && { spNameQualifier: input.spNameQualifier }),
+          ...(input.sessionIndex !== undefined && { sessionIndex: input.sessionIndex }),
+        },
+        "",
+        {},
+      ),
+    catch: (cause) =>
+      new SamlError({ message: `Failed to build LogoutRequest: ${messageOf(cause)}`, cause }),
   });
 
 /**
@@ -608,6 +894,9 @@ export const verifier: typeof SamlVerifier.Service = {
   verify,
   buildAuthnRequest,
   spMetadataXml,
+  verifyLogoutRequest,
+  buildLogoutResponse,
+  buildLogoutRequest,
 };
 
 /**

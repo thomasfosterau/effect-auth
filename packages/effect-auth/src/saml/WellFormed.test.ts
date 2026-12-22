@@ -2,8 +2,9 @@ import { describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
 import * as Arbitrary from "effect/Arbitrary";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import { MAX_ELEMENT_DEPTH, wellFormedProblem } from "./WellFormed.ts";
+import { MAX_ELEMENT_DEPTH, readRoot, wellFormedProblem } from "./WellFormed.ts";
 
 const wellFormedDocument = Arbitrary.map(
   Arbitrary.all({
@@ -85,5 +86,25 @@ describe("wellFormedProblem", () => {
 
   it.prop("refuses generated documents beyond the depth cap", [excessiveDocument], ([xml]) => {
     expect(Option.isSome(wellFormedProblem(xml))).toBe(true);
+  });
+});
+
+const expectUnread = (xml: string, reason: RegExp) =>
+  expect(Result.getFailure(readRoot(xml, "I"))).toEqual(Option.some(expect.stringMatching(reason)));
+
+describe("readRoot", () => {
+  it("reads the root's own attributes and its direct children's text", () => {
+    const xml = `<?xml version="1.0"?><!-- <p:R ID="decoy"><p:I>decoy</p:I></p:R> --><p:R ID="_1" B='&lt;&#65;&#x42;'><p:I> a &amp; b </p:I><x C="inner"><p:I>nested</p:I></x><I/></p:R>`;
+    expect(readRoot(xml, "I")).toEqual(
+      Result.succeed({ attributes: { ID: "_1", B: "<AB" }, texts: ["a & b", ""] }),
+    );
+  });
+
+  it("refuses markup two readers could read differently", () => {
+    expectUnread("<R><I>a<!-- -->b</I></R>", /markup inside "I"/);
+    expectUnread("<R><I><![CDATA[a]]></I></R>", /markup inside "I"/);
+    expectUnread("<R><I><b/></I></R>", /markup inside "I"/);
+    expectUnread("<R><I>&#x110000;</I></R>", /not well-formed/);
+    expectUnread("<R><I></R>", /does not match/);
   });
 });

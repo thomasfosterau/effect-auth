@@ -559,6 +559,23 @@ export type SessionsEndedEvent =
   | { readonly scope: "user"; readonly userId: string };
 
 /**
+ * Named arguments for the `afterSsoLogout` hook: a single logout ended a
+ * user's sessions from one SSO connection.
+ *
+ * @since 0.20.0
+ */
+export interface SsoLogoutEvent {
+  /** The SSO connection. */
+  readonly providerId: string;
+  readonly protocol: "oidc" | "saml";
+  readonly userId: string;
+  /** The ended sessions' stored ids; empty when only a sign-in awaiting its second factor ended. */
+  readonly sessionIds: ReadonlyArray<string>;
+  /** Who asked for the logout. */
+  readonly initiator: "identity-provider" | "application";
+}
+
+/**
  * Named arguments for the `afterImpersonationStart` and
  * `afterImpersonationStop` hooks: an administrator began or ended acting as
  * a user (`AdminService.impersonateUser` / `stopImpersonating`). The session
@@ -849,6 +866,7 @@ const makeNoopHooks = (): typeof Hooks.Service => ({
   afterImpersonationStop: identity,
   afterSessionEvicted: identity,
   afterSessionsEnded: identity,
+  afterSsoLogout: identity,
   afterMultiFactorChange: identity,
   afterSecondFactorFailure: identity,
 });
@@ -1023,6 +1041,15 @@ export class Hooks extends Context.Service<
      * @since 0.20.0
      */
     readonly afterSessionsEnded: Tap<SessionsEndedEvent>;
+    /**
+     * A single logout ended a user's sessions from an SSO connection; see
+     * {@link SsoLogoutEvent}. Fired through {@link notifyAfter} beside
+     * `afterSessionsEnded`, so its failure is logged and never fails the
+     * logout. `AuditPlugin` logs it.
+     *
+     * @since 0.20.0
+     */
+    readonly afterSsoLogout: Tap<SsoLogoutEvent>;
     /**
      * A second factor was added, removed or regenerated; see
      * {@link MultiFactorChangeEvent}. `SecurityNoticePlugin` tells the user.
@@ -1330,6 +1357,12 @@ const wrapHooks = (
       inner.afterSessionsEnded,
       isolateTaps,
       impls.afterSessionsEnded,
+    ),
+    afterSsoLogout: wrapHook(
+      "afterSsoLogout",
+      inner.afterSsoLogout,
+      isolateTaps,
+      impls.afterSsoLogout,
     ),
     afterMultiFactorChange: wrapHook(
       "afterMultiFactorChange",

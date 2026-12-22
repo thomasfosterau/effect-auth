@@ -221,6 +221,8 @@ const ssoProviderKeys = {
   wantAssertionsSigned: true,
   wantAuthnResponseSigned: true,
   forceAuthn: true,
+  sloUrl: true,
+  spSloUrl: true,
 } satisfies Record<keyof OidcSsoProvider | keyof SamlSsoProvider, boolean>;
 
 /** The fields of a key set the resource carries. */

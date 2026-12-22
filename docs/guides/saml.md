@@ -2,8 +2,6 @@
 
 SAML 2.0 service-provider support, as an Effect `Layer`.
 
-SAML 2.0 service-provider support, as an Effect `Layer`.
-
 The root of the core declares the `SamlVerifier` contract but implements none
 of it: XML canonicalisation, XML-DSig verification and DEFLATE need a
 dependency the rest of the core does not carry. This subpath is the
@@ -152,6 +150,78 @@ whose self-signed certificate has expired keeps working. Rotate before
 `notAfter` by pinning the new certificate beside the old one, then dropping the
 old one once the IdP has switched.
 
+## Single logout
+
+With single logout on, an IdP that signs a user out ends the sessions it started
+here too. It needs three things:
+
+- an `SsoSessionStore` in context, which remembers the IdP session behind each
+  local one. `memorySsoSessionStore` is single-process; behind more than one
+  instance, implement the tag over shared storage. Give it to the second-factor
+  services (`MultiFactorService`, `OtpSecondFactorService`) as well as to
+  `SsoService`, or a sign-in finished with a second factor can't be ended;
+- `SsoConfig.samlSigning`, this application's own key. SAML's front-channel
+  logout messages must be signed. Once it is set, every `AuthnRequest` is signed
+  as well, and the metadata says so;
+- on the connection, `sloUrl` (the IdP's HTTP-Redirect logout endpoint) and
+  `spSloUrl` (this application's).
+
+```ts
+import { Layer, Redacted } from "effect";
+import { memorySsoSessionStore, SsoSessionStore } from "@thomasfosterau/effect-auth/SsoSession";
+import { SsoService } from "@thomasfosterau/effect-auth/Sso";
+
+const ssoSessions = Layer.succeed(SsoSessionStore)(memorySsoSessionStore());
+
+const ssoWithLogout = (privateKeyPem: string, certificatePem: string) =>
+  SsoService.layer({
+    samlSigning: { privateKey: Redacted.make(privateKeyPem), certificate: certificatePem },
+  }).pipe(Layer.provideMerge(ssoSessions));
+
+export { ssoWithLogout };
+```
+
+`certificate` must be an X.509 `CERTIFICATE` in PEM, since the metadata
+publishes it. A self-signed one is fine.
+
+`/http` serves the endpoint at `/sso/saml/slo/:providerId`. The connection's id
+is assigned when it is registered, so set the two URLs afterwards, with
+`updateProvider` or `PATCH /sso-providers/:id`. The metadata then advertises a
+`SingleLogoutService` with the HTTP-POST binding; the endpoint answers the
+HTTP-Redirect binding too.
+
+A `LogoutRequest` that names a `SessionIndex` ends exactly that session. One that
+names none ends every session the connection started for that user. A sign-in
+still waiting for its second factor is ended as well. The browser goes back to
+the IdP with a signed `LogoutResponse`. One request is refused, ending nothing,
+unless all of these hold:
+
+| Check                                                                                      | Enforced by       |
+| ------------------------------------------------------------------------------------------ | ----------------- |
+| Signed by a **pinned** certificate, over the whole message, with an allow-listed algorithm | `/saml`           |
+| `Issuer` is the connection's IdP                                                           | `/saml`           |
+| `Destination` present and equal to `spSloUrl`                                              | `/saml`           |
+| Issued within the last few minutes, and `NotOnOrAfter` not passed                          | `/saml`           |
+| Its id not spent before (`SamlReplayStore`)                                                | core `SsoService` |
+
+To start the logout here instead, call `SsoService.samlLogout(session)`. It ends
+the local session first, then answers the IdP URL to send the browser to, or
+`None` when there is nowhere to go. The IdP sends the browser back to the same
+endpoint, which redirects to `sso.logoutRedirectTo` (default `sso.redirectTo`).
+
+Each logout fires the `afterSsoLogout` hook, and `AuditPlugin` records it as
+`session_logout` with the connection's id. A session is remembered for
+`SsoConfig.ssoSessionLifetime` (30 days); raise it if your sessions can live
+longer. Out of scope: the artifact and SOAP bindings, and passing the logout on
+to other applications.
+
+OIDC connections have the same thing as
+[Back-Channel Logout](https://openid.net/specs/openid-connect-backchannel-1_0.html):
+register `/sso/oidc/backchannel-logout/:providerId` with the IdP, and provide an
+`SsoSessionStore` and an `OidcJwtReplayStore`. The connection needs a
+`jwksEndpoint`. A Logout Token with a `sid` ends that session; one with only a
+`sub` ends every session the connection started for that user.
+
 ## Encrypted assertions
 
 Not supported in this version. Configure the IdP for **signed, unencrypted**
@@ -168,7 +238,7 @@ data read from bytes the signature did not cover.
 ## API
 
 - `layer: Layer<SamlVerifier>` — core's `SamlVerifier`, for the layer stack that builds `SsoService` (together with a `SamlReplayStore`).
-- `verifier` — the same implementation as a plain object (`verify`, `buildAuthnRequest`, `spMetadataXml`), for a call site with no Effect context, such as a metadata script.
+- `verifier` — the same implementation as a plain object (`verify`, `buildAuthnRequest`, `spMetadataXml`, `verifyLogoutRequest`, `buildLogoutRequest`, `buildLogoutResponse`), for a call site with no Effect context, such as a metadata script.
 - `EMAIL_NAMEID_FORMAT` — the `emailAddress` NameID format, the default for `AuthnRequest`s and SP metadata.
 
 Every failure is core's `SamlError`. The input and output types (`SamlVerifyInput`, `SamlAssertion`, `SamlAuthnRequestInput`, `SamlMetadataInput`, `SamlSignatureAlgorithm`) and the defaults `defaultSignatureAlgorithms` (SHA-256, SHA-512) and `defaultClockSkewMs` (3 minutes) are exported by `@thomasfosterau/effect-auth`.

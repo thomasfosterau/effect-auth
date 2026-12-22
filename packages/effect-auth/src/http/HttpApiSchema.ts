@@ -802,6 +802,8 @@ export const SamlSsoProviderView = Schema.Struct({
   certificateWarnings: Schema.optional(Schema.Array(SamlCertificateWarningView)),
   spEntityId: Schema.String,
   acsUrl: Schema.String,
+  sloUrl: Schema.optional(Schema.String),
+  spSloUrl: Schema.optional(Schema.String),
   signatureAlgorithms: Schema.optional(Schema.Array(Schema.String)),
   wantAssertionsSigned: Schema.optional(Schema.Boolean),
   wantAuthnResponseSigned: Schema.optional(Schema.Boolean),
@@ -852,6 +854,10 @@ export const SsoRegisterSamlAttributes = Schema.Struct({
   idpCertificates: Schema.Array(Schema.String),
   spEntityId: UrlInput,
   acsUrl: UrlInput,
+  /** The IdP's HTTP-Redirect single logout endpoint; given with `spSloUrl`. */
+  sloUrl: Schema.optional(UrlInput),
+  /** This server's single logout endpoint, `<prefix>/sso/saml/slo/<connection id>`. */
+  spSloUrl: Schema.optional(UrlInput),
   signatureAlgorithms: Schema.optional(Schema.Array(Schema.Literals(["sha1", "sha256", "sha512"]))),
   wantAssertionsSigned: Schema.optional(Schema.Boolean),
   wantAuthnResponseSigned: Schema.optional(Schema.Boolean),
@@ -895,12 +901,15 @@ export type SsoRegisterAttributes = typeof SsoRegisterAttributes.Type;
 /**
  * The attributes of a `PATCH /sso-providers/:id` (admin-gated): the
  * credentials to replace. `clientSecret` is an OIDC connection's,
- * `idpCertificates` a SAML connection's whole new pinned set (never empty);
- * the other protocol's field is refused.
+ * `idpCertificates` a SAML connection's whole new pinned set (never empty),
+ * `sloUrl` and `spSloUrl` its single logout endpoints, given together; the
+ * other protocol's field is refused.
  */
 export const SsoUpdateAttributes = Schema.Struct({
   clientSecret: Schema.optional(TokenInput),
   idpCertificates: Schema.optional(Schema.Array(Schema.String)),
+  sloUrl: Schema.optional(UrlInput),
+  spSloUrl: Schema.optional(UrlInput),
 });
 export type SsoUpdateAttributes = typeof SsoUpdateAttributes.Type;
 
@@ -938,6 +947,30 @@ export const SamlAcsPayload = Schema.Struct({
   RelayState: Schema.optional(TokenInput),
 }).pipe(HttpApiSchema.asFormUrlEncoded());
 export type SamlAcsPayload = typeof SamlAcsPayload.Type;
+
+/**
+ * A SAML single logout message, by the HTTP-Redirect binding (a query) or the
+ * HTTP-POST one (a form): the IdP's `SAMLRequest`, or the `SAMLResponse` that
+ * answers a logout this server started. `SigAlg` and `Signature` sign the
+ * HTTP-Redirect binding's raw query, which the endpoint reads itself.
+ *
+ * @since 0.20.0
+ */
+export const SamlSloParameters = {
+  SAMLRequest: Schema.optional(Schema.String),
+  SAMLResponse: Schema.optional(Schema.String),
+  RelayState: Schema.optional(TokenInput),
+} as const;
+
+/**
+ * The body of an OpenID Connect Back-Channel Logout 1.0 request.
+ *
+ * @since 0.20.0
+ */
+export const OidcBackchannelLogoutPayload = Schema.Struct({
+  logout_token: Schema.String,
+}).pipe(HttpApiSchema.asFormUrlEncoded());
+export type OidcBackchannelLogoutPayload = typeof OidcBackchannelLogoutPayload.Type;
 
 /**
  * SP metadata is XML, not JSON: an `EntityDescriptor` document served as

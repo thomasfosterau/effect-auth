@@ -127,6 +127,8 @@ const postRule = (
  * | `POST /device-authorizations/decisions` (approve, deny)        | 20 req  | 10 min | 30 min |
  * | `POST /sso-authorizations` (SSO sign-in)                       | 20 req  | 10 min | 30 min |
  * | `POST /sso/callback`, `POST /sso/saml/acs/{providerId}`        | 20 req  | 10 min | 30 min |
+ * | `GET`, `POST /sso/saml/slo/{providerId}`                       | 60 req  | 1 min  | 1 min  |
+ * | `POST /sso/oidc/backchannel-logout/{providerId}`               | 600 req | 1 min  | 5 min  |
  * | `GET`, `POST /oauth2/authorize`                                | 120 req | 1 min  | 1 min  |
  * | `GET`, `POST /oauth2/end-session`                              | 60 req  | 1 min  | 1 min  |
  * | `POST /oauth2/token`                                           | 60 req  | 1 min  | 5 min  |
@@ -185,6 +187,15 @@ export const defaultEndpointRules: ReadonlyArray<EndpointRateLimitRule> = [
     window: 10 * MINUTE_MS,
     blockDuration: 30 * MINUTE_MS,
   },
+  {
+    path: "/sso/saml/slo/{providerId}",
+    methods: ["GET", "POST"],
+    maxRequests: 60,
+    window: MINUTE_MS,
+    blockDuration: MINUTE_MS,
+  },
+  // One identity provider's address logs every one of its users out.
+  postRule("/sso/oidc/backchannel-logout/{providerId}", 600, MINUTE_MS, 5 * MINUTE_MS),
   // Writes a row for a request that asks for a new sign-in.
   {
     path: "/oauth2/authorize",
