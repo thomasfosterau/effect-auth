@@ -308,11 +308,15 @@ const resultOf = async (id: string): Promise<string> => {
 
 const OBJECTIONS = new Set(["FAILURE", "WARNING"]);
 
+const printEntry = ({ result = "", src, msg }: LogEntry): void =>
+  console.log(`            ${result} ${src}: ${msg}`);
+
+/** What the suite objected to, and where the module had got to when it ended. */
 const printObjections = async (id: string): Promise<void> => {
   const log = await suite<ReadonlyArray<LogEntry>>("GET", `/api/log/${id}`);
-  for (const entry of log.filter(({ result = "" }) => OBJECTIONS.has(result))) {
-    console.log(`            ${entry.result} ${entry.src}: ${entry.msg}`);
-  }
+  log.filter(({ result = "" }) => OBJECTIONS.has(result)).forEach(printEntry);
+  console.log("            last entries:");
+  log.slice(-4).forEach(printEntry);
 };
 
 /** Runs one module and returns its result, printing what the suite objected to. */
