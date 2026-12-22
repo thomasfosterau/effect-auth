@@ -127,6 +127,7 @@ const postRule = (
  * | `POST /device-authorizations/decisions` (approve, deny)        | 20 req  | 10 min | 30 min |
  * | `POST /sso-authorizations` (SSO sign-in)                       | 20 req  | 10 min | 30 min |
  * | `POST /sso/callback`, `POST /sso/saml/acs/{providerId}`        | 20 req  | 10 min | 30 min |
+ * | `GET /oauth2/authorize`                                        | 120 req | 1 min  | 1 min  |
  * | `POST /oauth2/token`                                           | 60 req  | 1 min  | 5 min  |
  * | `POST /oauth2/revoke`                                          | 60 req  | 1 min  | 5 min  |
  * | `POST /register` (dynamic client registration)                 | 10 req  | 1 hr   | 1 hr   |
@@ -181,6 +182,14 @@ export const defaultEndpointRules: ReadonlyArray<EndpointRateLimitRule> = [
     maxRequests: 20,
     window: 10 * MINUTE_MS,
     blockDuration: 30 * MINUTE_MS,
+  },
+  // Writes a row for a request that asks for a new sign-in.
+  {
+    path: "/oauth2/authorize",
+    methods: ["GET"],
+    maxRequests: 120,
+    window: MINUTE_MS,
+    blockDuration: MINUTE_MS,
   },
   postRule("/oauth2/token", 60, MINUTE_MS, 5 * MINUTE_MS),
   // RFC 7009 revocation verifies the client's secret on each call.

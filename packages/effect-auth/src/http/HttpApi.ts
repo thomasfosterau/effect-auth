@@ -1929,6 +1929,13 @@ export const authGroup = HttpApiGroup.make("auth").add(
       code_challenge_method: Schema.optional(Schema.String),
       nonce: Schema.optional(Schema.String),
       prompt: Schema.optional(Schema.String),
+      max_age: Schema.optional(Schema.String),
+      id_token_hint: Schema.optional(Schema.String),
+      login_hint: Schema.optional(Schema.String),
+      acr_values: Schema.optional(Schema.String),
+      ui_locales: Schema.optional(Schema.String),
+      // Set by the provider itself on the URL that resumes a request after sign-in.
+      interaction: Schema.optional(Schema.String),
       // RFC 8707: one protected resource per request.
       resource: Schema.optional(Schema.String),
     },

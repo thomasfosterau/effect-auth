@@ -58,6 +58,7 @@ import * as Dpop from "./OidcDpop.ts";
 import * as OutboundHttp from "./OutboundHttp.ts";
 import * as MetadataDocument from "./OidcClientMetadataDocument.ts";
 import { definedKeys } from "./DefinedKeys.ts";
+import * as SignIn from "./OidcSignIn.ts";
 
 /** Failure to register a client or process an authorization request. */
 export class OidcProviderError extends Schema.TaggedError<
@@ -191,16 +192,34 @@ export class OidcClientStore extends Context.Service<
 >()("@effect-auth/OidcClientStore") {}
 
 /**
- * A short-lived authorization artifact: either an issued authorization code
- * (`kind: "authorization_code"`) or a pending consent request
- * (`kind: "pending_consent"`), keyed by the sha256 hex digest of the
- * user-visible value.
+ * How the user signed in, as the ID token reports it. A code and its refresh
+ * tokens carry it, so a refreshed ID token names the original sign-in (OIDC
+ * Core §12.2).
+ */
+export interface OidcAuthentication {
+  /** `auth_time`: when the user last proved who they are. */
+  readonly authTime: DateTime.Utc;
+  /** `amr` (RFC 8176). */
+  readonly amr?: ReadonlyArray<string>;
+  /** `acr`. */
+  readonly acr?: string;
+}
+
+/**
+ * A short-lived authorization artifact, keyed by the sha256 hex digest of the
+ * user-visible value: an issued authorization code (`authorization_code`), a
+ * pending consent request (`pending_consent`), or a request that sent the
+ * user to sign in and has not come back (`sign_in`).
  */
 export interface OidcAuthorizationCode {
   /** sha256 hex digest of the code — never the plaintext. */
   readonly codeHash: string;
-  readonly kind: "authorization_code" | "pending_consent";
+  readonly kind: "authorization_code" | "pending_consent" | "sign_in";
   readonly clientId: string;
+  /**
+   * The user it was issued to. A `sign_in` record names nobody, since the user
+   * is not known yet: it holds `oidc-sign-in:<codeHash>`.
+   */
   readonly userId: string;
   readonly scopes: readonly string[];
   readonly redirectUri: string;
@@ -210,6 +229,8 @@ export interface OidcAuthorizationCode {
   readonly nonce?: string;
   /** The RFC 8707 `resource` the authorization request named. */
   readonly resource?: string;
+  /** How the user signed in. Absent on a code issued before it was recorded. */
+  readonly authentication?: OidcAuthentication;
   readonly expiresAt: DateTime.Utc;
   readonly createdAt: DateTime.Utc;
 }
@@ -285,6 +306,8 @@ export interface OidcToken {
    * `verifyAccessToken`), never at userinfo.
    */
   readonly audience?: string;
+  /** On a refresh token: how the user signed in, for the next ID token. */
+  readonly authentication?: OidcAuthentication;
 }
 
 /** Store for issued access and refresh tokens. */
@@ -574,10 +597,36 @@ export interface OidcAuthorizeRequest {
   readonly codeChallenge?: string;
   readonly codeChallengeMethod?: string;
   readonly nonce?: string;
-  /** `"consent"` forces the consent screen even when previously granted. */
+  /**
+   * Space-separated `prompt` values: `none`, `login`, `consent`,
+   * `select_account`, `create`. An unknown one is ignored.
+   */
   readonly prompt?: string;
+  /** `max_age`: the longest since the user last signed in, in seconds. */
+  readonly maxAge?: number;
+  /** An ID token this provider issued to the client, naming the user it expects. */
+  readonly idTokenHint?: string;
+  /** Passed to the login page as `login_hint`. */
+  readonly loginHint?: string;
+  /** Space-separated `acr_values`, passed to the login page. */
+  readonly acrValues?: string;
+  /** Space-separated `ui_locales`, passed to the login page. */
+  readonly uiLocales?: string;
   /** RFC 8707: the protected resource the tokens are for, one of `config.resources`. */
   readonly resource?: string;
+  /**
+   * The URL that resumes this request after sign-in. Default: the
+   * authorization endpoint with this request's parameters.
+   */
+  readonly resumeUrl?: string;
+  /** The `interaction` parameter of a resumed request, from its `resumeUrl`. */
+  readonly interaction?: string;
+  /**
+   * The session's last proof of identity (`Reauthentication.authenticationOf`).
+   * Without it `prompt=login` and `max_age` always send the user to sign in,
+   * and the ID token has no `auth_time`.
+   */
+  readonly authentication?: Types.SessionAuthentication;
 }
 
 /**
@@ -587,12 +636,19 @@ export interface OidcAuthorizeRequest {
  * - `code`: success — `redirect_uri?code=...&state=...`
  * - `consent`: user consent required — the configured consent page, with a
  *   `consent_code` to post back to the consent endpoint
+ * - `sign_in`: the user must sign in, choose an account or register first
+ *   (`prompt`): the login page, with the URL that resumes the request
  * - `error`: a spec-level error redirected to the client per RFC 6749 —
  *   `redirect_uri?error=...&state=...`
  */
 export type OidcAuthorizeResult =
   | { readonly type: "code"; readonly redirectTo: string }
   | { readonly type: "consent"; readonly redirectTo: string; readonly consentCode: string }
+  | {
+      readonly type: "sign_in";
+      readonly redirectTo: string;
+      readonly prompt: "login" | "select_account" | "create";
+    }
   | { readonly type: "error"; readonly redirectTo: string; readonly error: string };
 
 /** A parsed `POST /oauth2/token` request (snake_case per RFC 6749). */
@@ -785,8 +841,26 @@ export interface OidcProviderConfig {
    * claim and to derive the discovery document endpoints.
    */
   readonly issuer: string;
-  /** Where to redirect unauthenticated authorization requests. */
+  /**
+   * Where to redirect a request whose user must sign in. It gets the URL to
+   * return to as `redirect_to`, and, when the client sent them, `login_hint`,
+   * `acr_values` and `ui_locales`. A `prompt` parameter says what the client
+   * asked for: `login` (ask for credentials even with a session),
+   * `select_account` or `create` (show registration). The page must answer
+   * `login` with a new sign-in or a re-authentication: returning on the old
+   * session sends the user back.
+   */
   readonly loginPage: string;
+  /**
+   * The ID token's `amr` (RFC 8176) and `acr` for a session signed in with
+   * `methods` (`Reauthentication.ProofMethod`). The default maps passwords to
+   * `pwd`, passkeys to `pop`, client certificates to `sc`, codes to `otp` and
+   * a second factor to `mfa` as well, and sets no `acr`.
+   */
+  readonly assurance?: (methods: ReadonlyArray<string>) => {
+    readonly amr: ReadonlyArray<string>;
+    readonly acr?: string;
+  };
   /**
    * Consent page URL. Authorization requests that need consent redirect here
    * with `consent_code`, `client_id`, `client_name`, `redirect_uri`, `scope`,
@@ -965,7 +1039,12 @@ export class OidcProviderService extends Context.Service<
      * Process an authorization request for an authenticated user. Fails with
      * {@link OidcProviderError} only for errors that must NOT redirect back to
      * the client (unknown client, unregistered `redirect_uri`); every other
-     * outcome is a redirect (code, consent page, or spec error).
+     * outcome is a redirect (code, consent page, login page, or spec error).
+     *
+     * `prompt`, `max_age` and `id_token_hint` are judged against
+     * `request.authentication`. A request that needs a new sign-in goes to the
+     * login page once: the resumed request carries a single-use `interaction`,
+     * and a proof made since it was issued satisfies the request.
      *
      * An impersonation session in context (`Impersonation.guardCurrentSession`)
      * is refused with `ImpersonationForbiddenError`: a code would hand a client
@@ -978,6 +1057,14 @@ export class OidcProviderService extends Context.Service<
       OidcAuthorizeResult,
       OidcProviderError | AuthError | ImpersonationForbiddenError
     >;
+
+    /**
+     * Answer an authorization request with nobody signed in: the login page,
+     * or, under `prompt=none`, `login_required` for a registered client.
+     */
+    readonly authorizeAnonymous: (
+      request: OidcAuthorizeRequest,
+    ) => Effect.Effect<OidcAuthorizeResult, AuthError>;
 
     /**
      * Resolve a pending consent request. Accepting records the consent and
@@ -1133,6 +1220,57 @@ const parseScopes = (scope = ""): readonly string[] => scope.split(" ").filter(S
 
 /** Scopes clients may request when `allowedScopes` isn't configured. */
 export const DEFAULT_OIDC_SCOPES = ["openid", "profile", "email", "offline_access"] as const;
+
+/** How long a user sent to sign in has to come back before they are asked again. */
+const SIGN_IN_LIFETIME_MS = 60 * 60 * 1000;
+
+/** The parameters of `request`, as the authorization endpoint takes them. */
+const authorizeParameters = (request: OidcAuthorizeRequest): Record<string, string> =>
+  definedKeys({
+    response_type: request.responseType,
+    client_id: request.clientId,
+    redirect_uri: request.redirectUri,
+    scope: request.scope,
+    state: request.state,
+    code_challenge: request.codeChallenge,
+    code_challenge_method: request.codeChallengeMethod,
+    nonce: request.nonce,
+    prompt: request.prompt,
+    max_age: request.maxAge?.toString(),
+    id_token_hint: request.idTokenHint,
+    login_hint: request.loginHint,
+    acr_values: request.acrValues,
+    ui_locales: request.uiLocales,
+    resource: request.resource,
+  });
+
+/** The sign-in's ID token claims. */
+const authenticationClaims = ({ acr, amr, authTime }: OidcAuthentication) => ({
+  auth_time: Math.floor(DateTime.toEpochMillis(authTime) / 1000),
+  ...(amr !== undefined && { amr }),
+  ...(acr !== undefined && { acr }),
+});
+
+/** `url`, absolute or an absolute path, with `interaction` set. */
+const withInteraction = (url: string, base: string, interaction: string): string => {
+  const resumed = new URL(url, base);
+  resumed.searchParams.set("interaction", interaction);
+  return URL.canParse(url) ? resumed.toString() : `${resumed.pathname}${resumed.search}`;
+};
+
+/** An authorization error sent back to the client. */
+const authorizationError = (
+  issuer: string,
+  request: OidcAuthorizeRequest,
+  error: string,
+): OidcAuthorizeResult => ({
+  type: "error",
+  error,
+  redirectTo: authorizationResponse(issuer, request.redirectUri, {
+    error,
+    ...(request.state !== undefined && { state: request.state }),
+  }),
+});
 
 /** A claim value released by the userinfo endpoint and the id_token profile claims. */
 type OidcClaimValue = string | number | boolean;
@@ -1546,10 +1684,6 @@ export const make = (
       });
 
     /**
-     * Build the standard claims for a user, filtered by granted scopes. Email
-     * claims resolve the user's email identifier; omitted when none exists.
-     */
-    /**
      * The user a token is for, or `None` when they are gone or no longer in
      * good standing (banned, SCIM-deactivated). A user refused for their
      * standing has every OIDC token revoked, so a lapsed ban restores none.
@@ -1612,6 +1746,130 @@ export const make = (
         Option.exists((client) => !client.disabled),
       );
 
+    /** The `sign_in` record of a request coming back: when it first asked, spent here. */
+    const spendInteraction = (request: OidcAuthorizeRequest) =>
+      Effect.gen(function* () {
+        if (request.interaction === undefined) return Option.none<number>();
+        const found = yield* lookupByToken(secretDigests, codeStore.get)(request.interaction);
+        // Another kind's value is left alone: a code is spent at the token endpoint only.
+        if (Option.isNone(found) || found.value.kind !== "sign_in") return Option.none<number>();
+        const spent = yield* codeStore.consume(found.value.codeHash);
+        const now = yield* DateTime.now;
+        return Option.filter(
+          spent,
+          (record) =>
+            record.clientId === request.clientId &&
+            record.redirectUri === request.redirectUri &&
+            DateTime.isLessThanOrEqualTo(now, record.expiresAt),
+        ).pipe(Option.map((record) => DateTime.toEpochMillis(record.createdAt)));
+      });
+
+    /** The login page for `request`, returning to it with `interaction` when given. */
+    const loginPageFor = (request: OidcAuthorizeRequest, extra: Record<string, string>) =>
+      buildRedirect(config.loginPage, {
+        ...definedKeys({
+          login_hint: request.loginHint,
+          acr_values: request.acrValues,
+          ui_locales: request.uiLocales,
+        }),
+        ...extra,
+      });
+
+    const resumeUrlOf = (request: OidcAuthorizeRequest) =>
+      request.resumeUrl ??
+      buildRedirect(`${config.issuer}/oauth2/authorize`, authorizeParameters(request));
+
+    /** Send the user to the login page, recording when, so that coming back is recognised once. */
+    const sendToSignIn = (request: OidcAuthorizeRequest, prompt: SignIn.SignInPrompt) =>
+      Effect.gen(function* () {
+        const interaction = yield* randomToken();
+        const now = yield* DateTime.now;
+        const codeHash = yield* hashSecret(interaction);
+        yield* codeStore.create({
+          codeHash,
+          kind: "sign_in",
+          clientId: request.clientId,
+          userId: `oidc-sign-in:${codeHash}`,
+          scopes: [],
+          redirectUri: request.redirectUri,
+          expiresAt: DateTime.add(now, { milliseconds: SIGN_IN_LIFETIME_MS }),
+          createdAt: now,
+        });
+        return {
+          type: "sign_in",
+          prompt,
+          redirectTo: loginPageFor(request, {
+            prompt,
+            redirect_to: withInteraction(resumeUrlOf(request), config.issuer, interaction),
+          }),
+        } satisfies OidcAuthorizeResult;
+      });
+
+    /**
+     * Whether `id_token_hint` names `user`. `None` for a hint this provider
+     * cannot vouch for: not signed by a key it still holds, or issued to
+     * another client.
+     */
+    const hintMatches = (hint: string, clientId: string, user: Types.User) =>
+      jwt.verifyIdTokenHint(hint).pipe(
+        Effect.map((claims) =>
+          claims["aud"] === clientId ? Option.some(claims["sub"] === user.id) : Option.none(),
+        ),
+        Effect.catchTag("JwtError", () => Effect.succeed(Option.none<boolean>())),
+      );
+
+    /**
+     * What keeps `user`'s session from answering `request` (OIDC Core
+     * §3.1.2.1): the login page, an error for the client, or `None`.
+     */
+    const signInFor = (user: Types.User, request: OidcAuthorizeRequest) =>
+      Effect.gen(function* () {
+        const prompts = SignIn.parsePrompts(request.prompt);
+        if (!SignIn.validSignInParameters(prompts, Option.fromUndefinedOr(request.maxAge))) {
+          return Option.some(authorizationError(config.issuer, request, "invalid_request"));
+        }
+        const silent = prompts.includes("none");
+        const loginRequired = Option.some(
+          authorizationError(config.issuer, request, "login_required"),
+        );
+        const startedAt = yield* spendInteraction(request);
+        const page = SignIn.requiredSignIn({
+          prompts,
+          maxAge: Option.fromUndefinedOr(request.maxAge),
+          authentication: Option.fromUndefinedOr(request.authentication),
+          startedAt,
+          now: yield* Clock.currentTimeMillis,
+        });
+        if (Option.isSome(page)) {
+          return silent ? loginRequired : Option.some(yield* sendToSignIn(request, page.value));
+        }
+        if (request.idTokenHint === undefined) return Option.none<OidcAuthorizeResult>();
+        const matches = yield* hintMatches(request.idTokenHint, request.clientId, user);
+        // Only `prompt=none` promises the client this very user, so only it
+        // refuses a hint that proves nothing.
+        if (Option.getOrElse(matches, () => !silent)) return Option.none<OidcAuthorizeResult>();
+        // Back from signing in as someone else again: the client decides.
+        if (silent || Option.isSome(startedAt)) return loginRequired;
+        return Option.some(yield* sendToSignIn(request, "login"));
+      });
+
+    const assurance: NonNullable<OidcProviderConfig["assurance"]> =
+      config.assurance ?? SignIn.defaultAssurance;
+
+    /** The ID token's view of the session's last proof. */
+    const reportedAuthentication = (proof: Types.SessionAuthentication): OidcAuthentication => {
+      const { acr, amr } = assurance(proof.methods);
+      return {
+        authTime: DateTime.makeUnsafe(proof.at),
+        ...(!Arr.isReadonlyArrayEmpty(amr) && { amr }),
+        ...(acr !== undefined && { acr }),
+      };
+    };
+
+    /**
+     * Build the standard claims for a user, filtered by granted scopes. Email
+     * claims resolve the user's email identifier; omitted when none exists.
+     */
     const claimsFor = (
       user: Types.User,
       scopes: readonly string[],
@@ -1638,6 +1896,35 @@ export const make = (
     const refreshGrantAllowed = (client: OidcClient) =>
       client.grantTypes === undefined || client.grantTypes.includes("refresh_token");
 
+    /** Sign the id_token for a grant to `user`. */
+    const mintIdToken = (
+      user: Types.User,
+      grant: {
+        readonly clientId: string;
+        readonly scopes: readonly string[];
+        readonly nonce?: string;
+        readonly authentication: Option.Option<OidcAuthentication>;
+      },
+    ) =>
+      Effect.gen(function* () {
+        const signed = yield* jwt.signIdToken({
+          ...(yield* claimsFor(user, grant.scopes)),
+          iss: config.issuer,
+          sub: user.id,
+          aud: grant.clientId,
+          ...(grant.nonce !== undefined && { nonce: grant.nonce }),
+          ...Option.match(grant.authentication, {
+            onNone: () => ({}),
+            onSome: authenticationClaims,
+          }),
+        });
+        return signed.token;
+      }).pipe(
+        Effect.catchTag("JwtError", (e) =>
+          Effect.fail(new OidcTokenError({ error: "server_error", description: e.message })),
+        ),
+      );
+
     /** Mint access (+ refresh) tokens and the id_token for a grant. */
     const issueTokens = (grant: {
       readonly clientId: string;
@@ -1656,6 +1943,8 @@ export const make = (
       readonly audience: Option.Option<string>;
       /** The client may use the `refresh_token` grant. */
       readonly refreshGrantAllowed: boolean;
+      /** How the user signed in for the original grant. */
+      readonly authentication: Option.Option<OidcAuthentication>;
     }) =>
       Effect.gen(function* () {
         const now = yield* DateTime.now;
@@ -1679,23 +1968,9 @@ export const make = (
 
         // Mint the id_token FIRST — a signing failure here must not leave
         // orphaned access/refresh tokens that can never be revoked.
-        let idToken = Option.none<string>();
-        if (grant.scopes.includes("openid")) {
-          const signed = yield* jwt
-            .signIdToken({
-              ...(yield* claimsFor(user, grant.scopes)),
-              iss: config.issuer,
-              sub: user.id,
-              aud: grant.clientId,
-              ...(grant.nonce !== undefined && { nonce: grant.nonce }),
-            })
-            .pipe(
-              Effect.catchTag("JwtError", (e) =>
-                Effect.fail(new OidcTokenError({ error: "server_error", description: e.message })),
-              ),
-            );
-          idToken = Option.some(signed.token);
-        }
+        const idToken = grant.scopes.includes("openid")
+          ? Option.some(yield* mintIdToken(user, grant))
+          : Option.none<string>();
 
         const accessToken = yield* randomToken();
         yield* tokenStore.create({
@@ -1735,6 +2010,9 @@ export const make = (
             absoluteExpiresAt,
             ...(grant.bindRefreshToken && Option.isSome(grant.jkt) && { jkt: grant.jkt.value }),
             ...(Option.isSome(grant.audience) && { audience: grant.audience.value }),
+            ...(Option.isSome(grant.authentication) && {
+              authentication: grant.authentication.value,
+            }),
           });
         }
 
@@ -2562,14 +2840,8 @@ export const make = (
               return yield* new OidcProviderError({ message: "Unregistered redirect_uri" });
             }
 
-            const errorRedirect = (error: string): OidcAuthorizeResult => ({
-              type: "error",
-              error,
-              redirectTo: authorizationResponse(config.issuer, request.redirectUri, {
-                error,
-                ...(request.state !== undefined && { state: request.state }),
-              }),
-            });
+            const errorRedirect = (error: string) =>
+              authorizationError(config.issuer, request, error);
 
             if (request.responseType !== "code") {
               return errorRedirect("unsupported_response_type");
@@ -2617,6 +2889,10 @@ export const make = (
               return errorRedirect("invalid_request");
             }
 
+            const signIn = yield* signInFor(user, request);
+            if (Option.isSome(signIn)) return signIn.value;
+
+            const prompts = SignIn.parsePrompts(request.prompt);
             const codeFields = {
               clientId: client.clientId,
               userId: user.id,
@@ -2630,12 +2906,15 @@ export const make = (
               ...(request.nonce !== undefined && { nonce: request.nonce }),
               ...(!Arr.isReadonlyArrayEmpty(resources) &&
                 request.resource !== undefined && { resource: request.resource }),
+              ...(request.authentication !== undefined && {
+                authentication: reportedAuthentication(request.authentication),
+              }),
             };
 
             // Consent: skipped for trusted/first-party clients, or when a prior
             // consent already covers every requested scope (unless prompt=consent).
             let consentNeeded = !client.skipConsent;
-            if (consentNeeded && request.prompt !== "consent") {
+            if (consentNeeded && !prompts.includes("consent")) {
               const existing = yield* consentStore.get(user.id, client.clientId);
               if (
                 Option.exists(existing, (consent) =>
@@ -2648,7 +2927,7 @@ export const make = (
 
             // prompt=none: no UI may be shown — return immediately with an error
             // if interaction is needed (RFC 6749 / OIDC Core §3.1.2.1).
-            if (request.prompt === "none" && consentNeeded) {
+            if (prompts.includes("none") && consentNeeded) {
               return errorRedirect("interaction_required");
             }
 
@@ -2682,6 +2961,36 @@ export const make = (
             } satisfies OidcAuthorizeResult;
           }).pipe(Effect.withSpan(Obs.spanNames.oidcAuthorize)),
       ),
+
+      authorizeAnonymous: Effect.fn("OidcProviderService.authorizeAnonymous")(function* (
+        request: OidcAuthorizeRequest,
+      ) {
+        const prompts = SignIn.parsePrompts(request.prompt);
+        if (prompts.includes("none")) {
+          // No UI may be shown, but only a registered redirect URI is answered.
+          const client = yield* getClient(request.clientId).pipe(
+            Effect.catchTag("AuthError", () => Effect.succeedNone),
+          );
+          if (Option.exists(client, (c) => c.redirectUris.includes(request.redirectUri))) {
+            return authorizationError(config.issuer, request, "login_required");
+          }
+        }
+        const page = SignIn.requiredSignIn({
+          prompts,
+          maxAge: Option.fromUndefinedOr(request.maxAge),
+          authentication: Option.none(),
+          startedAt: Option.none(),
+          now: yield* Clock.currentTimeMillis,
+        });
+        // An ordinary request needs no record: any sign-in answers it.
+        return Option.isSome(page)
+          ? yield* sendToSignIn(request, page.value)
+          : ({
+              type: "sign_in",
+              prompt: "login",
+              redirectTo: loginPageFor(request, { redirect_to: resumeUrlOf(request) }),
+            } satisfies OidcAuthorizeResult);
+      }),
 
       consent: Effect.fn("OidcProviderService.consent")(
         (userId: string, consentCode: string, accept: boolean) =>
@@ -2871,6 +3180,7 @@ export const make = (
               bindRefreshToken,
               audience,
               refreshGrantAllowed: refreshGrantAllowed(client),
+              authentication: Option.fromUndefinedOr(record.authentication),
             });
             // A replay of this code arrived meanwhile and revoked the family;
             // these tokens belong to it too.
@@ -2979,6 +3289,7 @@ export const make = (
               bindRefreshToken,
               audience,
               refreshGrantAllowed: true,
+              authentication: Option.fromUndefinedOr(record.authentication),
             });
             // A concurrent refresh with the same token lost the race and
             // revoked the family; these tokens belong to it too.
@@ -3073,7 +3384,18 @@ export const make = (
         userinfo_endpoint: userinfoEndpoint,
         subject_types_supported: ["public"],
         id_token_signing_alg_values_supported: ["ES256", "EdDSA"],
-        claims_supported: ["sub", "email", "email_verified", "name", "picture", "updated_at"],
+        claims_supported: [
+          "sub",
+          "email",
+          "email_verified",
+          "name",
+          "picture",
+          "updated_at",
+          "auth_time",
+          "amr",
+          "acr",
+        ],
+        prompt_values_supported: SignIn.OIDC_PROMPTS,
       }),
 
       issuer: config.issuer,
