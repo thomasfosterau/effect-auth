@@ -1931,6 +1931,7 @@ export const authGroup = HttpApiGroup.make("auth").add(
       prompt: Schema.optional(Schema.String),
       max_age: Schema.optional(Schema.String),
       id_token_hint: Schema.optional(Schema.String),
+      claims: Schema.optional(Schema.String),
       login_hint: Schema.optional(Schema.String),
       acr_values: Schema.optional(Schema.String),
       ui_locales: Schema.optional(Schema.String),

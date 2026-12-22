@@ -26,7 +26,7 @@ import * as Str from "effect/String";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as MutableHashSet from "effect/MutableHashSet";
 import { HttpClient } from "effect/http";
-import { Digest, SecureRandom } from "effect/crypto";
+import { Digest, Mac, SecureRandom } from "effect/crypto";
 import { Base64Url, Hex } from "effect/encoding";
 import { AuthError, ErrorCode, type ImpersonationForbiddenError } from "./Errors.ts";
 import { guardCurrentSession } from "./Impersonation.ts";
@@ -59,6 +59,8 @@ import * as OutboundHttp from "./OutboundHttp.ts";
 import * as MetadataDocument from "./OidcClientMetadataDocument.ts";
 import { definedKeys } from "./DefinedKeys.ts";
 import * as SignIn from "./OidcSignIn.ts";
+import * as Claims from "./OidcClaims.ts";
+import { hmacKey } from "./Cipher.ts";
 
 /** Failure to register a client or process an authorization request. */
 export class OidcProviderError extends Schema.TaggedError<
@@ -165,6 +167,12 @@ export interface OidcClient {
    */
   readonly applicationType?: OidcApplicationType;
   /**
+   * OIDC Dynamic Client Registration §2 `sector_identifier_uri`: its host is
+   * the sector the client's pairwise subjects belong to. Checked against the
+   * redirect URIs when the client registers.
+   */
+  readonly sectorIdentifierUri?: string;
+  /**
    * RFC 7591 `grant_types` the client registered for. When present the token
    * endpoint refuses any other grant with `unauthorized_client`; when absent
    * (statically/admin-registered clients) every supported grant is allowed.
@@ -215,6 +223,15 @@ export interface OidcAuthentication {
 }
 
 /**
+ * Claims about the user a grant releases beyond its scopes, from the `claims`
+ * request parameter (OIDC Core §5.5).
+ */
+export interface OidcGrantedClaims {
+  readonly userinfo: ReadonlyArray<string>;
+  readonly idToken: ReadonlyArray<string>;
+}
+
+/**
  * A short-lived authorization artifact, keyed by the sha256 hex digest of the
  * user-visible value: an issued authorization code (`authorization_code`), a
  * pending consent request (`pending_consent`), or a request that sent the
@@ -240,6 +257,8 @@ export interface OidcAuthorizationCode {
   readonly resource?: string;
   /** How the user signed in. Absent on a code issued before it was recorded. */
   readonly authentication?: OidcAuthentication;
+  /** Set only when the request's `claims` parameter asked for some. */
+  readonly claims?: OidcGrantedClaims;
   readonly expiresAt: DateTime.Utc;
   readonly createdAt: DateTime.Utc;
 }
@@ -317,6 +336,8 @@ export interface OidcToken {
   readonly audience?: string;
   /** On a refresh token: how the user signed in, for the next ID token. */
   readonly authentication?: OidcAuthentication;
+  /** Claims the grant releases beyond its scopes. */
+  readonly claims?: OidcGrantedClaims;
 }
 
 /** Store for issued access and refresh tokens. */
@@ -484,6 +505,11 @@ export interface OidcClientMetadata {
    * default rule applies.
    */
   readonly applicationType?: string;
+  /**
+   * `sector_identifier_uri`, under `subjectType: "pairwise"`: an https URL
+   * serving a JSON array that lists every redirect URI. Ignored otherwise.
+   */
+  readonly sectorIdentifierUri?: string;
 }
 
 /** {@link OidcClientMetadata} after validation, with every RFC default applied. */
@@ -502,6 +528,8 @@ export interface NormalizedOidcClientMetadata {
   readonly dpopBoundAccessTokens?: true;
   /** Set only when the client declared one. */
   readonly applicationType?: OidcApplicationType;
+  /** Kept only under `subjectType: "pairwise"`. */
+  readonly sectorIdentifierUri?: string;
 }
 
 /**
@@ -634,6 +662,14 @@ export interface OidcAuthorizeRequest {
   readonly prompt?: string;
   /** `max_age`: the longest since the user last signed in, in seconds. */
   readonly maxAge?: number;
+  /**
+   * The `claims` parameter (OIDC Core §5.5), as the JSON text sent. Claims
+   * about the user need the consent, and the client's right to ask, that the
+   * scope covering them needs. An essential `acr` the sign-in does not reach
+   * sends the user to sign in once, then answers
+   * `unmet_authentication_requirements`.
+   */
+  readonly claims?: string;
   /** An ID token this provider issued to the client, naming the user it expects. */
   readonly idTokenHint?: string;
   /** Passed to the login page as `login_hint`. */
@@ -732,6 +768,8 @@ export interface OidcIntrospectionRequest extends OidcRevocationRequest {
 /** What an active access token is, as introspection reports it (RFC 7662 §2.2). */
 export interface OidcIntrospection {
   readonly userId: string;
+  /** The `sub` the token's client sees: `userId`, or its pairwise subject. */
+  readonly subject: string;
   readonly clientId: string;
   readonly scopes: readonly string[];
   /** The resource the token is for (RFC 8707); `None` for a userinfo token. */
@@ -779,6 +817,8 @@ export interface TrustedOidcClient {
    * {@link OidcJwtReplayStore}; give no `clientSecret` beside it.
    */
   readonly jwks?: Types.JsonObject;
+  /** The sector of the client's pairwise subjects, by this URL's host; trusted, not fetched. */
+  readonly sectorIdentifierUri?: string;
   /**
    * Require a DPoP proof on this client's token requests (RFC 9449 §5.2).
    * Needs an {@link OidcJwtReplayStore}.
@@ -906,6 +946,18 @@ export interface OidcProviderConfig {
    * `error=consent_required` redirect.
    */
   readonly consentPage?: string;
+  /**
+   * Give each client its own `sub` for a user (OIDC Core §8.1), so clients
+   * can't match users between them: in ID tokens, userinfo and introspection.
+   * Clients on one https redirect host, or one `sector_identifier_uri` host,
+   * share it. Omitted, `sub` is the user id. `verifyAccessToken` answers the
+   * user id either way.
+   *
+   * Turning this on, off, or changing `secret` changes every `sub`, which
+   * clients see as new users. So the secret (at least 32 bytes) is its own,
+   * not the root secret, which is meant to be rotated.
+   */
+  readonly pairwiseSubjects?: { readonly secret: Redacted.Redacted };
   /** Authorization code lifetime (a number is milliseconds; default `"10 minutes"`). */
   readonly codeExpiresIn?: Duration.Input;
   /** Access token lifetime (a number is milliseconds; default `"1 hour"`). */
@@ -1239,8 +1291,9 @@ const invalidToken = () =>
   });
 
 /** An active token as introspection reports it. */
-const introspection = (record: OidcToken): OidcIntrospection => ({
+const introspection = (record: OidcToken, subject: string): OidcIntrospection => ({
   userId: record.userId,
+  subject,
   clientId: record.clientId,
   scopes: record.scopes,
   audience: Option.fromUndefinedOr(record.audience),
@@ -1254,6 +1307,22 @@ const parseScopes = (scope = ""): readonly string[] => scope.split(" ").filter(S
 
 /** Scopes clients may request when `allowedScopes` isn't configured. */
 export const DEFAULT_OIDC_SCOPES = ["openid", "profile", "email", "offline_access"] as const;
+
+/** The shortest pairwise secret, in bytes. */
+const MIN_PAIRWISE_SECRET_BYTES = 32;
+
+/** The key of the configured pairwise subjects; a short secret dies at build. */
+const pairwiseKeyOf = (pairwise: OidcProviderConfig["pairwiseSubjects"]) =>
+  Effect.gen(function* () {
+    if (pairwise === undefined) return Option.none<Mac.Key>();
+    const secret = new TextEncoder().encode(Redacted.value(pairwise.secret));
+    if (secret.length < MIN_PAIRWISE_SECRET_BYTES) {
+      return yield* new OidcProviderConfigError({
+        message: `pairwiseSubjects.secret must be at least ${MIN_PAIRWISE_SECRET_BYTES} bytes`,
+      });
+    }
+    return Option.some(yield* hmacKey("sha384", secret));
+  }).pipe(Effect.orDie);
 
 /** How long a user sent to sign in has to come back before they are asked again. */
 const SIGN_IN_LIFETIME_MS = 60 * 60 * 1000;
@@ -1270,6 +1339,7 @@ const authorizeParameters = (request: OidcAuthorizeRequest): Record<string, stri
     code_challenge_method: request.codeChallengeMethod,
     nonce: request.nonce,
     prompt: request.prompt,
+    claims: request.claims,
     max_age: request.maxAge?.toString(),
     id_token_hint: request.idTokenHint,
     login_hint: request.loginHint,
@@ -1277,6 +1347,13 @@ const authorizeParameters = (request: OidcAuthorizeRequest): Record<string, stri
     ui_locales: request.uiLocales,
     resource: request.resource,
   });
+
+/** The scopes a grant needs consent for: its own, and those covering the claims it asked for. */
+const consentScopesOf = (grant: Pick<OidcAuthorizationCode, "scopes" | "claims">) =>
+  Arr.dedupe([
+    ...grant.scopes,
+    ...Claims.scopesOfClaims([...(grant.claims?.idToken ?? []), ...(grant.claims?.userinfo ?? [])]),
+  ]);
 
 /** The sign-in's ID token claims. */
 const authenticationClaims = ({ acr, amr, authTime }: OidcAuthentication) => ({
@@ -1619,6 +1696,7 @@ export const make = (
   | JwtService
   | SecureRandom.SecureRandom
   | Digest.Digest
+  | Mac.Mac
 > =>
   Effect.gen(function* () {
     const hashSecret = yield* tokenHasher;
@@ -1734,6 +1812,9 @@ export const make = (
                   tokenEndpointAuthMethod: "private_key_jwt" as const,
                 }),
                 ...(c.dpopBoundAccessTokens === true && { dpopBoundAccessTokens: true }),
+                ...(c.sectorIdentifierUri !== undefined && {
+                  sectorIdentifierUri: c.sectorIdentifierUri,
+                }),
               } satisfies OidcClient,
             ] as const;
           }),
@@ -1750,6 +1831,8 @@ export const make = (
     const jwt = yield* JwtService;
     const crypto = yield* SecureRandom.SecureRandom;
     const digest = yield* Digest.Digest;
+    const mac = yield* Mac.Mac;
+    const pairwiseKey = yield* pairwiseKeyOf(config.pairwiseSubjects);
     const replayStore = yield* Effect.serviceOption(OidcJwtReplayStore);
     // `jwks_uri` needs a client to fetch it; without one only inline `jwks` registers.
     const outbound = yield* Effect.serviceOption(HttpClient.HttpClient).pipe(
@@ -1874,11 +1957,11 @@ export const make = (
         }
       });
 
-    /** Whether `clientId` names a client that may still use its tokens. */
-    const clientActive = (clientId: string) =>
+    /** The client `clientId` names, if it may still use its tokens. */
+    const activeClient = (clientId: string) =>
       Effect.map(
         getClient(clientId),
-        Option.exists((client) => !client.disabled),
+        Option.filter((client) => !client.disabled),
       );
 
     /** The `sign_in` record of a request coming back: when it first asked, spent here. */
@@ -1940,33 +2023,65 @@ export const make = (
         } satisfies OidcAuthorizeResult;
       });
 
+    /** The `sub` `client` sees for a user. */
+    const subjectFor = (client: OidcClient, userId: string): Effect.Effect<string, AuthError> =>
+      Option.match(pairwiseKey, {
+        onNone: () => Effect.succeed(userId),
+        onSome: (key) =>
+          Claims.pairwiseSubject(key, Claims.sectorOf(client), userId).pipe(
+            Effect.provideService(Mac.Mac, mac),
+          ),
+      });
+
     /**
-     * Whether `id_token_hint` names `user`. `None` for a hint this provider
+     * Whether `id_token_hint` names `subject`. `None` for a hint this provider
      * cannot vouch for: not signed by a key it still holds, or issued to
      * another client.
      */
-    const hintMatches = (hint: string, clientId: string, user: Types.User) =>
+    const hintMatches = (hint: string, clientId: string, subject: string) =>
       jwt.verifyIdTokenHint(hint).pipe(
         Effect.map((claims) =>
-          claims["aud"] === clientId ? Option.some(claims["sub"] === user.id) : Option.none(),
+          claims["aud"] === clientId ? Option.some(claims["sub"] === subject) : Option.none(),
         ),
         Effect.catchTag("JwtError", () => Effect.succeed(Option.none<boolean>())),
       );
+
+    /** Whether `user` is the one the client named by `id_token_hint` or a `sub` claim. */
+    const isExpectedUser = (
+      client: OidcClient,
+      user: Types.User,
+      request: OidcAuthorizeRequest,
+      claims: Claims.RequestedClaims,
+      silent: boolean,
+    ) =>
+      Effect.gen(function* () {
+        const subject = yield* subjectFor(client, user.id);
+        if (Option.exists(claims.subject, (expected) => expected !== subject)) return false;
+        if (request.idTokenHint === undefined) return true;
+        // Only `prompt=none` promises the client this very user, so only it
+        // refuses a hint that proves nothing.
+        const matches = yield* hintMatches(request.idTokenHint, client.clientId, subject);
+        return Option.getOrElse(matches, () => !silent);
+      });
 
     /**
      * What keeps `user`'s session from answering `request` (OIDC Core
      * §3.1.2.1): the login page, an error for the client, or `None`.
      */
-    const signInFor = (user: Types.User, request: OidcAuthorizeRequest) =>
+    const signInFor = (
+      client: OidcClient,
+      user: Types.User,
+      request: OidcAuthorizeRequest,
+      claims: Claims.RequestedClaims,
+    ) =>
       Effect.gen(function* () {
         const prompts = SignIn.parsePrompts(request.prompt);
+        const refuse = (error: string) =>
+          Option.some(authorizationError(config.issuer, request, error));
         if (!SignIn.validSignInParameters(prompts, Option.fromUndefinedOr(request.maxAge))) {
-          return Option.some(authorizationError(config.issuer, request, "invalid_request"));
+          return refuse("invalid_request");
         }
         const silent = prompts.includes("none");
-        const loginRequired = Option.some(
-          authorizationError(config.issuer, request, "login_required"),
-        );
         const startedAt = yield* spendInteraction(request);
         const page = SignIn.requiredSignIn({
           prompts,
@@ -1976,16 +2091,32 @@ export const make = (
           now: yield* Clock.currentTimeMillis,
         });
         if (Option.isSome(page)) {
-          return silent ? loginRequired : Option.some(yield* sendToSignIn(request, page.value));
+          return silent
+            ? refuse("login_required")
+            : Option.some(yield* sendToSignIn(request, page.value));
         }
-        if (request.idTokenHint === undefined) return Option.none<OidcAuthorizeResult>();
-        const matches = yield* hintMatches(request.idTokenHint, request.clientId, user);
-        // Only `prompt=none` promises the client this very user, so only it
-        // refuses a hint that proves nothing.
-        if (Option.getOrElse(matches, () => !silent)) return Option.none<OidcAuthorizeResult>();
-        // Back from signing in as someone else again: the client decides.
-        if (silent || Option.isSome(startedAt)) return loginRequired;
-        return Option.some(yield* sendToSignIn(request, "login"));
+        // Back from signing in and still not what was asked: the client decides.
+        const final = silent || Option.isSome(startedAt);
+        if (!(yield* isExpectedUser(client, user, request, claims, silent))) {
+          return final
+            ? refuse("login_required")
+            : Option.some(yield* sendToSignIn(request, "login"));
+        }
+        const { essentialAcr } = claims;
+        const acr = Option.fromUndefinedOr(request.authentication).pipe(
+          Option.flatMapNullishOr((proof) => assurance(proof.methods).acr),
+        );
+        if (
+          Arr.isReadonlyArrayEmpty(essentialAcr) ||
+          Option.exists(acr, (reached) => essentialAcr.includes(reached))
+        ) {
+          return Option.none<OidcAuthorizeResult>();
+        }
+        return final
+          ? refuse("unmet_authentication_requirements")
+          : Option.some(
+              yield* sendToSignIn({ ...request, acrValues: essentialAcr.join(" ") }, "login"),
+            );
       });
 
     const assurance: NonNullable<OidcProviderConfig["assurance"]> =
@@ -2006,23 +2137,28 @@ export const make = (
      * claims resolve the user's email identifier; omitted when none exists.
      */
     const claimsFor = (
+      client: OidcClient,
       user: Types.User,
       scopes: readonly string[],
+      requested: ReadonlyArray<string> = [],
     ): Effect.Effect<Record<string, OidcClaimValue>, AuthError> =>
       Effect.gen(function* () {
-        const email = scopes.includes("email")
-          ? anyEmail(yield* identifierStore.listByUser(user.id))
-          : Option.none();
+        const releases = Claims.releasedBy(scopes, requested);
+        const email =
+          releases("email", "email") || releases("email_verified", "email")
+            ? anyEmail(yield* identifierStore.listByUser(user.id))
+            : Option.none();
         return {
-          sub: user.id,
-          ...(scopes.includes("profile") && {
-            ...(user.name !== undefined && { name: user.name }),
-            ...(user.image !== undefined && { picture: user.image }),
+          sub: yield* subjectFor(client, user.id),
+          ...(user.name !== undefined && releases("name", "profile") && { name: user.name }),
+          ...(user.image !== undefined &&
+            releases("picture", "profile") && { picture: user.image }),
+          ...(releases("updated_at", "profile") && {
             updated_at: Math.floor(DateTime.toEpochMillis(user.updatedAt) / 1000),
           }),
           ...(Option.isSome(email) && {
-            email: email.value.value,
-            email_verified: email.value.verified,
+            ...(releases("email", "email") && { email: email.value.value }),
+            ...(releases("email_verified", "email") && { email_verified: email.value.verified }),
           }),
         };
       });
@@ -2035,18 +2171,24 @@ export const make = (
     const mintIdToken = (
       user: Types.User,
       grant: {
-        readonly clientId: string;
+        readonly client: OidcClient;
         readonly scopes: readonly string[];
         readonly nonce?: string;
         readonly authentication: Option.Option<OidcAuthentication>;
+        readonly claims: Option.Option<OidcGrantedClaims>;
       },
     ) =>
       Effect.gen(function* () {
         const signed = yield* jwt.signIdToken({
-          ...(yield* claimsFor(user, grant.scopes)),
+          sub: yield* subjectFor(grant.client, user.id),
+          ...(yield* claimsFor(
+            grant.client,
+            user,
+            grant.scopes,
+            Option.match(grant.claims, { onNone: () => [], onSome: (c) => c.idToken }),
+          )),
           iss: config.issuer,
-          sub: user.id,
-          aud: grant.clientId,
+          aud: grant.client.clientId,
           ...(grant.nonce !== undefined && { nonce: grant.nonce }),
           ...Option.match(grant.authentication, {
             onNone: () => ({}),
@@ -2062,7 +2204,7 @@ export const make = (
 
     /** Mint access (+ refresh) tokens and the id_token for a grant. */
     const issueTokens = (grant: {
-      readonly clientId: string;
+      readonly client: OidcClient;
       readonly userId: string;
       readonly scopes: readonly string[];
       readonly nonce?: string;
@@ -2080,6 +2222,8 @@ export const make = (
       readonly refreshGrantAllowed: boolean;
       /** How the user signed in for the original grant. */
       readonly authentication: Option.Option<OidcAuthentication>;
+      /** Claims the grant releases beyond its scopes. */
+      readonly claims: Option.Option<OidcGrantedClaims>;
     }) =>
       Effect.gen(function* () {
         const now = yield* DateTime.now;
@@ -2107,18 +2251,23 @@ export const make = (
           ? Option.some(yield* mintIdToken(user, grant))
           : Option.none<string>();
 
-        const accessToken = yield* randomToken();
-        yield* tokenStore.create({
-          tokenHash: yield* hashSecret(accessToken),
-          kind: "access",
-          clientId: grant.clientId,
+        // What the access and refresh token records share.
+        const granted = {
+          clientId: grant.client.clientId,
           userId: grant.userId,
           scopes: grant.scopes,
-          expiresAt: DateTime.add(now, { milliseconds: accessTokenExpiresIn }),
           createdAt: now,
           familyId,
-          ...(Option.isSome(grant.jkt) && { jkt: grant.jkt.value }),
           ...(Option.isSome(grant.audience) && { audience: grant.audience.value }),
+          ...(Option.isSome(grant.claims) && { claims: grant.claims.value }),
+        };
+        const accessToken = yield* randomToken();
+        yield* tokenStore.create({
+          ...granted,
+          tokenHash: yield* hashSecret(accessToken),
+          kind: "access",
+          expiresAt: DateTime.add(now, { milliseconds: accessTokenExpiresIn }),
+          ...(Option.isSome(grant.jkt) && { jkt: grant.jkt.value }),
         });
 
         // OIDC asks for a refresh token with `offline_access`; a plain OAuth
@@ -2133,18 +2282,13 @@ export const make = (
           const slidingExpiresAt = DateTime.add(now, { milliseconds: refreshTokenExpiresIn });
           const absoluteExpiresAt = grant.absoluteExpiresAt ?? slidingExpiresAt;
           yield* tokenStore.create({
+            ...granted,
             tokenHash: yield* hashSecret(minted),
             kind: "refresh",
-            clientId: grant.clientId,
-            userId: grant.userId,
-            scopes: grant.scopes,
             // Sliding window capped at the absolute lifetime.
             expiresAt: DateTime.min(slidingExpiresAt, absoluteExpiresAt),
-            createdAt: now,
-            familyId,
             absoluteExpiresAt,
             ...(grant.bindRefreshToken && Option.isSome(grant.jkt) && { jkt: grant.jkt.value }),
-            ...(Option.isSome(grant.audience) && { audience: grant.audience.value }),
             ...(Option.isSome(grant.authentication) && {
               authentication: grant.authentication.value,
             }),
@@ -2274,11 +2418,10 @@ export const make = (
             message: refusal.value,
           });
         }
-        const user = (yield* clientActive(record.clientId))
-          ? yield* activeUser(record.userId)
-          : Option.none();
-        if (Option.isNone(user)) return yield* invalidToken();
-        return { record, user: user.value };
+        const client = yield* activeClient(record.clientId);
+        const user = Option.isSome(client) ? yield* activeUser(record.userId) : Option.none();
+        if (Option.isNone(client) || Option.isNone(user)) return yield* invalidToken();
+        return { record, client: client.value, user: user.value };
       });
 
     /** RFC 7662 without a resource: the token's own state, its binding reported, not checked. */
@@ -2288,13 +2431,16 @@ export const make = (
         if (
           Option.isNone(found) ||
           found.value.kind !== "access" ||
-          DateTime.isGreaterThan(yield* DateTime.now, found.value.expiresAt) ||
-          !(yield* clientActive(found.value.clientId)) ||
-          Option.isNone(yield* activeUser(found.value.userId))
+          DateTime.isGreaterThan(yield* DateTime.now, found.value.expiresAt)
         ) {
           return Option.none<OidcIntrospection>();
         }
-        return Option.some(introspection(found.value));
+        const record = found.value;
+        const client = yield* activeClient(record.clientId);
+        if (Option.isNone(client) || Option.isNone(yield* activeUser(record.userId))) {
+          return Option.none<OidcIntrospection>();
+        }
+        return Option.some(introspection(record, yield* subjectFor(client.value, record.userId)));
       });
 
     /** The resource's own check, over the wire: any refusal is an inactive token. */
@@ -2313,7 +2459,11 @@ export const make = (
             }),
           )
       ).pipe(
-        Effect.map(({ record }) => Option.some(introspection(record))),
+        Effect.flatMap(({ client, record }) =>
+          Effect.map(subjectFor(client, record.userId), (subject) =>
+            Option.some(introspection(record, subject)),
+          ),
+        ),
         Effect.catchTag("OidcProviderError", () => Effect.succeedNone),
       );
 
@@ -2519,6 +2669,31 @@ export const make = (
     };
 
     /**
+     * The `sector_identifier_uri` a client may use: one whose document lists
+     * every redirect URI it registers (OIDC Core §8.1), so that no client joins
+     * another's sector on its own word.
+     */
+    const checkedSector = (
+      metadata: OidcClientMetadata,
+    ): Effect.Effect<Pick<OidcClient, "sectorIdentifierUri">, OidcRegistrationError> =>
+      Effect.gen(function* () {
+        const { redirectUris, sectorIdentifierUri } = metadata;
+        if (sectorIdentifierUri === undefined || Option.isNone(pairwiseKey)) return {};
+        if (Option.isNone(outbound)) {
+          return yield* invalidMetadata("sector_identifier_uri is not supported");
+        }
+        const refusal = outbound.value.urlPolicy(sectorIdentifierUri);
+        if (Option.isSome(refusal)) {
+          return yield* invalidMetadata(`Unacceptable sector_identifier_uri: ${refusal.value}`);
+        }
+        const listed = yield* Claims.fetchSectorRedirectUris(outbound.value, sectorIdentifierUri);
+        if (!Option.exists(listed, (uris) => redirectUris.every((uri) => uris.includes(uri)))) {
+          return yield* invalidMetadata("sector_identifier_uri must list every redirect URI");
+        }
+        return { sectorIdentifierUri };
+      });
+
+    /**
      * Validate RFC 7591 metadata and fill in the spec defaults. Anything the
      * provider cannot honour is rejected rather than silently narrowed, so a
      * client never believes it registered for a grant it will not receive.
@@ -2544,6 +2719,7 @@ export const make = (
         if (metadata.dpopBoundAccessTokens === true && Option.isNone(replayStore)) {
           return yield* invalidMetadata("dpop_bound_access_tokens is not supported");
         }
+        const sector = yield* checkedSector(metadata);
 
         const grantTypes = metadata.grantTypes ?? ["authorization_code"];
         const badGrant = Arr.findFirst(
@@ -2599,6 +2775,7 @@ export const make = (
           clientName: metadata.clientName ?? "Dynamic Client",
           scope: scopes.join(" "),
           ...keys,
+          ...sector,
           ...(metadata.dpopBoundAccessTokens === true && { dpopBoundAccessTokens: true }),
           ...(Option.isSome(applicationType) && { applicationType: applicationType.value }),
         } satisfies NormalizedOidcClientMetadata;
@@ -2820,6 +2997,9 @@ export const make = (
               scope: normalized.scope,
               ...(normalized.jwks !== undefined && { jwks: normalized.jwks }),
               ...(normalized.jwksUri !== undefined && { jwksUri: normalized.jwksUri }),
+              ...(normalized.sectorIdentifierUri !== undefined && {
+                sectorIdentifierUri: normalized.sectorIdentifierUri,
+              }),
               ...(normalized.dpopBoundAccessTokens === true && { dpopBoundAccessTokens: true }),
               ...(normalized.applicationType !== undefined && {
                 applicationType: normalized.applicationType,
@@ -2868,6 +3048,7 @@ export const make = (
           jwksUri: _jwksUri,
           dpopBoundAccessTokens: _dpopBoundAccessTokens,
           applicationType: _applicationType,
+          sectorIdentifierUri: _sectorIdentifierUri,
           ...kept
         } = existing;
         return yield* clientStore.update({
@@ -2877,6 +3058,9 @@ export const make = (
           }),
           ...(normalized.jwks !== undefined && { jwks: normalized.jwks }),
           ...(normalized.jwksUri !== undefined && { jwksUri: normalized.jwksUri }),
+          ...(normalized.sectorIdentifierUri !== undefined && {
+            sectorIdentifierUri: normalized.sectorIdentifierUri,
+          }),
           ...(normalized.dpopBoundAccessTokens === true && { dpopBoundAccessTokens: true }),
           name: normalized.clientName,
           redirectUris: normalized.redirectUris,
@@ -3042,7 +3226,16 @@ export const make = (
               return errorRedirect("invalid_request");
             }
 
-            const signIn = yield* signInFor(user, request);
+            const mayAsk = (scope: string) =>
+              allowedScopes.includes(scope) &&
+              (client.scope === undefined || parseScopes(client.scope).includes(scope));
+            const parsedClaims =
+              request.claims !== undefined && scopes.includes("openid")
+                ? Claims.parseClaims(request.claims, mayAsk)
+                : Option.some(Claims.noClaims);
+            if (Option.isNone(parsedClaims)) return errorRedirect("invalid_request");
+            const claims = parsedClaims.value;
+            const signIn = yield* signInFor(client, user, request, claims);
             if (Option.isSome(signIn)) return signIn.value;
 
             const prompts = SignIn.parsePrompts(request.prompt);
@@ -3062,16 +3255,18 @@ export const make = (
               ...(request.authentication !== undefined && {
                 authentication: reportedAuthentication(request.authentication),
               }),
+              ...Claims.grantedClaims(claims),
             };
 
             // Consent: skipped for trusted/first-party clients, or when a prior
             // consent already covers every requested scope (unless prompt=consent).
+            const consentScopes = consentScopesOf(codeFields);
             let consentNeeded = !client.skipConsent;
             if (consentNeeded && !prompts.includes("consent")) {
               const existing = yield* consentStore.get(user.id, client.clientId);
               if (
                 Option.exists(existing, (consent) =>
-                  scopes.every((s) => consent.scopes.includes(s)),
+                  consentScopes.every((s) => consent.scopes.includes(s)),
                 )
               ) {
                 consentNeeded = false;
@@ -3098,7 +3293,7 @@ export const make = (
                   client_name: client.name,
                   redirect_uri: request.redirectUri,
                   ...clientDisplay(client, request.redirectUri),
-                  scope: scopes.join(" "),
+                  scope: consentScopes.join(" "),
                   ...(request.state !== undefined && { state: request.state }),
                 }),
               } satisfies OidcAuthorizeResult;
@@ -3188,7 +3383,7 @@ export const make = (
               // Accumulate scopes across grants so consent is asked once per scope.
               scopes: Arr.dedupe([
                 ...Option.match(existing, { onNone: () => [], onSome: (c) => c.scopes }),
-                ...pending.scopes,
+                ...consentScopesOf(pending),
               ]),
               createdAt: Option.match(existing, { onNone: () => now, onSome: (c) => c.createdAt }),
               updatedAt: now,
@@ -3326,7 +3521,7 @@ export const make = (
               });
             }
             const issued = yield* issueTokens({
-              clientId: client.clientId,
+              client,
               userId: record.userId,
               scopes: record.scopes,
               familyId,
@@ -3336,6 +3531,7 @@ export const make = (
               audience,
               refreshGrantAllowed: refreshGrantAllowed(client),
               authentication: Option.fromUndefinedOr(record.authentication),
+              claims: Option.fromUndefinedOr(record.claims),
             });
             // A replay of this code arrived meanwhile and revoked the family;
             // these tokens belong to it too.
@@ -3435,7 +3631,7 @@ export const make = (
             }
 
             const issued = yield* issueTokens({
-              clientId: client.clientId,
+              client,
               userId: record.userId,
               scopes: effectiveScopes,
               familyId,
@@ -3445,6 +3641,7 @@ export const make = (
               audience,
               refreshGrantAllowed: true,
               authentication: Option.fromUndefinedOr(record.authentication),
+              claims: Option.fromUndefinedOr(record.claims),
             });
             // A concurrent refresh with the same token lost the race and
             // revoked the family; these tokens belong to it too.
@@ -3500,7 +3697,7 @@ export const make = (
       userinfo: Effect.fn("OidcProviderService.userinfo")(
         (accessToken: string, presentation: OidcTokenPresentation = { scheme: "Bearer" }) =>
           Effect.gen(function* () {
-            const { record, user } = yield* acceptAccessToken(
+            const { client, record, user } = yield* acceptAccessToken(
               accessToken,
               Option.none(),
               presentation,
@@ -3508,7 +3705,7 @@ export const make = (
             );
             // OIDC Core §5.3: userinfo answers only a token granted `openid`.
             if (!record.scopes.includes("openid")) return yield* invalidToken();
-            return yield* claimsFor(user, record.scopes);
+            return yield* claimsFor(client, user, record.scopes, record.claims?.userinfo);
           }).pipe(Effect.withSpan(Obs.spanNames.oidcUserinfo)),
       ),
 
@@ -3540,7 +3737,8 @@ export const make = (
       getMetadata: () => ({
         ...authorizationServerMetadata(),
         userinfo_endpoint: userinfoEndpoint,
-        subject_types_supported: ["public"],
+        subject_types_supported: [Option.isSome(pairwiseKey) ? "pairwise" : "public"],
+        claims_parameter_supported: true,
         id_token_signing_alg_values_supported: ["ES256", "EdDSA"],
         claims_supported: [
           "sub",
