@@ -289,6 +289,88 @@ equality with one of the values. `readScopeWhere` in `./sql` renders it for Post
 `JSON_OVERLAPS`). An array column holds a JSON array. A containment between two row values, or
 equality on an array column, does not compile: `compile` answers `Inexact` rather than guess.
 
+### Decisions across services (AuthZEN)
+
+`Auth.AuthZen` speaks the OpenID [AuthZEN Authorization API 1.0](https://openid.net/specs/authorization-api-1_0-final.html) both ways: other services can ask your `Authorizer`, and your policies can ask somebody else's decision point.
+
+**Serve decisions.** `pdpLayer` is the policy decision point (PDP) over the `Authorizer` in context, and `routes` mounts its endpoints on an `HttpRouter`:
+
+```typescript
+import { Layer, Schema } from "effect";
+import * as Auth from "@thomasfosterau/effect-auth";
+
+const { AuthZen, Authorizer, AuthorizationModel, Condition, Policy } = Auth;
+
+const model = AuthorizationModel.make({
+  entities: {
+    User: { attributes: Schema.Struct({ role: Schema.String }) },
+    Todo: {
+      attributes: Schema.Struct({ ownerId: Schema.String }),
+      callerSuppliable: ["ownerId"], // the calling service holds the todos
+    },
+  },
+  actions: { "todo:read": { appliesTo: { principal: ["User"], resource: ["Todo"] } } },
+  callerSuppliableContext: ["region"],
+});
+
+const AuthorizerLive = Authorizer.Authorizer.layer({
+  model,
+  policies: [
+    Policy.action("todo:read", {
+      when: Condition.eq(Condition.attr("context", "region"), Condition.lit("au")),
+    }),
+  ],
+});
+
+const Pdp = AuthZen.routes({
+  // `Authorization: Bearer <API key>`; the caller is `ApiKey::"<key id>"`.
+  authenticate: AuthZen.apiKeyCaller({ permissions: { authzen: ["evaluate"] } }),
+}).pipe(
+  Layer.provide(
+    AuthZen.pdpLayer({
+      policyDecisionPoint: "https://pdp.example.com",
+      callerPolicy: Policy.permit({ id: "any-key", principal: Policy.isType("ApiKey") }),
+      model,
+    }),
+  ),
+  Layer.provide(AuthorizerLive),
+); // needs an ApiKeyService and an HttpRouter
+```
+
+- An AuthZEN `type` and `id` become `Entity.ref(type, id)`, and an action's `name` becomes `Action::"<name>"`.
+- A request's `properties` and `context` are assertions by the caller, so only what the model lists in `callerSuppliable` and `callerSuppliableContext` is accepted. Anything else is a `400`, so a service cannot state a user's role. An attribute your `EntityResolver` answers always wins over a supplied one.
+- A denial is `200` with `decision: false`. The response's `context` names the policies that determined it. An error status means nothing was decided.
+- `POST /access/v1/evaluations` takes a batch, with all three `evaluations_semantic` values.
+- `search: [{ binding, idAttribute }]` turns on `POST /access/v1/search/resource`. It answers only when the policies confine the subject to named ids (`principal.docs` contains `resource.id`), and refuses with `501` otherwise: list those with a [read scope](#owned-and-reference-material) in the service that holds the rows.
+
+**Ask another PDP.** `remote` is a permit that matches when the PDP says yes. It adds an `HttpClient` requirement to `Authorizer.layer`:
+
+```typescript
+import { Layer, Redacted } from "effect";
+import { FetchHttpClient } from "effect/http";
+import * as Auth from "@thomasfosterau/effect-auth";
+
+const { AuthZen, Authorizer, Policy } = Auth;
+
+const AuthorizerLive = Authorizer.Authorizer.layer({
+  policies: [
+    // Both must agree. Listed on its own, `remote` would be one more way to be allowed.
+    Policy.all({
+      id: "editor-and-pdp",
+      policies: [
+        Policy.role("editor"),
+        AuthZen.remote({
+          metadataUrl: "https://pdp.example.com/.well-known/authzen-configuration",
+          token: Redacted.make("…"),
+        }),
+      ],
+    }),
+  ],
+}).pipe(Layer.provide(FetchHttpClient.layer));
+```
+
+An unreachable PDP, an error status or a malformed answer is an error in the decision trace and grants nothing. By default only types, ids and the request context are sent; `toRequest` builds a fuller request.
+
 ### Dual authorization
 
 Some actions need a second person: a transfer over a limit, a change to who can read classified

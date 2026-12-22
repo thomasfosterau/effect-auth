@@ -470,3 +470,34 @@ describe("declarative policies are data", () => {
     }),
   );
 });
+
+describe("Policy.all", () => {
+  const request = Policy.request({
+    principal: Entity.ref("User", "ada"),
+    action: Entity.ref("Action", "read"),
+    resource: Entity.ref("Doc", "1"),
+  });
+  const yes = Policy.permit({ id: "yes" });
+  const no = Policy.permit({ id: "no", resource: Policy.isType("Other") });
+  const erring = Policy.custom({ id: "erring", predicate: () => Effect.fail("down") });
+  const resultOf = (policies: Arr.NonEmptyReadonlyArray<Policy.Policy<string>>) =>
+    Effect.map(
+      Policy.decide([Policy.all({ id: "all", policies })], request),
+      ({ outcomes }) => outcomes[0]?.result,
+    );
+
+  it.effect("matches only when every policy does", () =>
+    Effect.gen(function* () {
+      expect(yield* resultOf([yes, yes])).toBe("matched");
+      expect(yield* resultOf([yes, no])).toBe("not-matched");
+    }),
+  );
+
+  it.effect("is an error when one errs or is a forbid, in any order", () =>
+    Effect.gen(function* () {
+      expect(yield* resultOf([no, erring])).toBe("error");
+      expect(yield* resultOf([erring, yes])).toBe("error");
+      expect(yield* resultOf([yes, Policy.forbid({ id: "forbid" })])).toBe("error");
+    }),
+  );
+});

@@ -232,6 +232,7 @@ export default defineConfig({
           "packages/effect-auth/src/http/HttpApiSchema.ts",
           "packages/effect-auth/src/http/HttpApi.ts",
           "packages/effect-auth/src/Identifier.ts",
+          "packages/effect-auth/src/AuthZen.ts",
           "packages/effect-auth/src/KeyValueStores.ts",
           "packages/effect-auth/src/plugins/Captcha.ts",
           "packages/sveltekit/src/Actions.ts",

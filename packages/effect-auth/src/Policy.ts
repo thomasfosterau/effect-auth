@@ -147,6 +147,13 @@ export interface CustomPolicy<E = never, R = never> {
     request: PolicyRequest,
     slice: Entity.EntitySlice,
   ) => Effect.Effect<boolean, E, R>;
+  /**
+   * The declarative policies the predicate evaluates ({@link all}'s), so the
+   * `Authorizer` validates them and resolves the entities they name.
+   *
+   * @since 0.20.0
+   */
+  readonly declarative?: ReadonlyArray<DeclarativePolicy>;
 }
 
 /** A policy value: declarative data, or an opaque custom predicate. */
@@ -486,41 +493,117 @@ const decideWellFormed = <E, R>(
   req: PolicyRequest,
   slice: Entity.EntitySlice,
 ): Effect.Effect<Decision, never, R> =>
-  Effect.forEach(
-    policies,
-    (policy): Effect.Effect<PolicyOutcome, never, R> => {
-      if (P.isTagged(policy, "DeclarativePolicy")) {
-        return Effect.succeed(evaluateDeclarative(slice, req, policy));
-      }
-      // A custom permit cannot name a system principal in a way the kernel can
-      // see, so it never reaches one; its predicate is not run for it.
-      if (policy.effect === "permit" && permitBarredFromSystem(req.principal)) {
-        return Effect.succeed<PolicyOutcome>({
-          policyId: policy.id,
-          effect: policy.effect,
-          result: "not-matched",
-        });
-      }
-      // An erroring predicate is an outcome of its own, which
-      // `combineOutcomes` reads as fail-closed.
-      return policy.predicate(req, slice).pipe(
-        Effect.match({
-          onSuccess: (matched): PolicyOutcome => ({
-            policyId: policy.id,
-            effect: policy.effect,
-            result: matched ? "matched" : "not-matched",
-          }),
-          onFailure: (error): PolicyOutcome => ({
-            policyId: policy.id,
-            effect: policy.effect,
-            result: "error",
-            error: String(error),
-          }),
-        }),
+  Effect.map(evaluateEach(policies, req, slice), combineOutcomes);
+
+const evaluateEach = <E, R>(
+  policies: ReadonlyArray<Policy<E, R>>,
+  req: PolicyRequest,
+  slice: Entity.EntitySlice,
+): Effect.Effect<ReadonlyArray<PolicyOutcome>, never, R> =>
+  Effect.forEach(policies, (policy) => evaluatePolicy(policy, req, slice), { concurrency: 1 });
+
+const evaluatePolicy = <E, R>(
+  policy: Policy<E, R>,
+  req: PolicyRequest,
+  slice: Entity.EntitySlice,
+): Effect.Effect<PolicyOutcome, never, R> => {
+  if (P.isTagged(policy, "DeclarativePolicy")) {
+    return Effect.succeed(evaluateDeclarative(slice, req, policy));
+  }
+  // A custom permit cannot name a system principal in a way the kernel can
+  // see, so it never reaches one; its predicate is not run for it.
+  if (policy.effect === "permit" && permitBarredFromSystem(req.principal)) {
+    return Effect.succeed<PolicyOutcome>({
+      policyId: policy.id,
+      effect: policy.effect,
+      result: "not-matched",
+    });
+  }
+  // An erroring predicate is an outcome of its own, which
+  // `combineOutcomes` reads as fail-closed.
+  return policy.predicate(req, slice).pipe(
+    Effect.match({
+      onSuccess: (matched): PolicyOutcome => ({
+        policyId: policy.id,
+        effect: policy.effect,
+        result: matched ? "matched" : "not-matched",
+      }),
+      onFailure: (error): PolicyOutcome => ({
+        policyId: policy.id,
+        effect: policy.effect,
+        result: "error",
+        error: String(error),
+      }),
+    }),
+  );
+};
+
+/**
+ * Raised inside {@link all} when one of its policies errored or is not a
+ * permit; the decision records it as the combined policy's error.
+ *
+ * @since 0.20.0
+ * @category errors
+ */
+export class CombinedPolicyError extends Schema.TaggedError<
+  CombinedPolicyError,
+  { readonly brand: unique symbol }
+>()("CombinedPolicyError", { message: Schema.String }) {}
+
+/**
+ * The conjunction of permits: one permit that matches only when every policy
+ * in `policies` does. Policies in a set are alternatives, any of which can
+ * grant; `all` is for a grant that needs several at once, such as a local rule
+ * and an external decision (`AuthZen.remote`). A policy that errors makes the
+ * whole an error, which grants nothing, and so does a forbid among them:
+ * forbids belong in the policy set, where they already override.
+ *
+ * @since 0.20.0
+ * @category constructors
+ */
+export const all = <E = never, R = never>(options: {
+  readonly id: string;
+  readonly description?: string;
+  readonly policies: Arr.NonEmptyReadonlyArray<Policy<E, R>>;
+}): CustomPolicy<CombinedPolicyError, R> => ({
+  _tag: "CustomPolicy",
+  id: options.id,
+  effect: "permit",
+  ...definedKeys({ description: options.description }),
+  declarative: declarativePolicies(options.policies),
+  predicate: (req, slice) =>
+    Effect.flatMap(evaluateEach(options.policies, req, slice), (outcomes) => {
+      const failed = outcomes.filter(
+        (outcome) => outcome.effect === "forbid" || outcome.result === "error",
       );
-    },
-    { concurrency: 1 },
-  ).pipe(Effect.map(combineOutcomes));
+      return Arr.isReadonlyArrayNonEmpty(failed)
+        ? Effect.fail(
+            new CombinedPolicyError({
+              message: Arr.join(
+                Arr.map(
+                  failed,
+                  (outcome) =>
+                    `policy ${outcome.policyId}: ${outcome.error ?? "a forbid cannot be combined"}`,
+                ),
+                "; ",
+              ),
+            }),
+          )
+        : Effect.succeed(outcomes.every((outcome) => outcome.result === "matched"));
+    }),
+});
+
+/**
+ * Every declarative policy in a set, those combined by {@link all} included.
+ *
+ * @internal
+ */
+export const declarativePolicies = <E, R>(
+  policies: ReadonlyArray<Policy<E, R>>,
+): ReadonlyArray<DeclarativePolicy> =>
+  Arr.flatMap(policies, (policy) =>
+    P.isTagged(policy, "DeclarativePolicy") ? [policy] : (policy.declarative ?? []),
+  );
 
 /** Decide and return only whether the request is allowed. */
 export const check = <E, R>(

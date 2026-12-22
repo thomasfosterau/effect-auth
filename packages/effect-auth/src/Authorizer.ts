@@ -25,6 +25,7 @@ import * as Entity from "./Entity.ts";
 import * as AuthorizationModel from "./AuthorizationModel.ts";
 import * as Policy from "./Policy.ts";
 import * as PolicyStore from "./PolicyStore.ts";
+import * as ReadScope from "./ReadScope.ts";
 import { definedKeys } from "./DefinedKeys.ts";
 import type { SessionAuthentication } from "./Types.ts";
 
@@ -240,17 +241,14 @@ export const requestRefs = <E, R>(
     request.principal,
     request.action,
     request.resource,
-    ...Arr.flatMap(policies, (policy) => {
-      if (!P.isTagged(policy, "DeclarativePolicy")) return [];
-      return [
-        ...Arr.filterMap([policy.principal, policy.action, policy.resource], (scope) =>
-          P.isTagged(scope, "eq") || P.isTagged(scope, "in")
-            ? Result.succeed(scope.ref)
-            : Result.failVoid,
-        ),
-        ...(policy.when !== undefined ? conditionRefs(policy.when) : []),
-      ];
-    }),
+    ...Arr.flatMap(Policy.declarativePolicies(policies), (policy) => [
+      ...Arr.filterMap([policy.principal, policy.action, policy.resource], (scope) =>
+        P.isTagged(scope, "eq") || P.isTagged(scope, "in")
+          ? Result.succeed(scope.ref)
+          : Result.failVoid,
+      ),
+      ...(policy.when !== undefined ? conditionRefs(policy.when) : []),
+    ]),
   ];
   const seen = MutableHashSet.empty<string>();
   return refs.filter((ref) => {
@@ -375,9 +373,12 @@ export const auditSystemDecision = (
 /**
  * Configuration for {@link Authorizer.layer}.
  */
-export interface AuthorizerConfig<E = unknown> {
-  /** The static policy set every decision is made against. */
-  readonly policies: ReadonlyArray<Policy.Policy<E>>;
+export interface AuthorizerConfig<E = unknown, R = never> {
+  /**
+   * The static policy set every decision is made against. What a custom policy
+   * requires (`R`) becomes a requirement of the layer.
+   */
+  readonly policies: ReadonlyArray<Policy.Policy<E, R>>;
   /**
    * Optional declared model. When present: declarative policies are
    * validated at layer construction (a layer build failure beats a policy
@@ -423,6 +424,34 @@ export class PolicyValidationError extends Schema.TaggedError<
   message: Schema.String,
 }) {}
 
+/** What a decision may take besides the request. */
+export interface DecideOptions {
+  /**
+   * Attributes the caller asserts about the request's entities, beneath what
+   * the `EntityResolver` answers: a resolved attribute always wins, and the
+   * parents given here are ignored, so an assertion never adds an entity to a
+   * role or group. Pass only attributes the caller is trusted to state.
+   */
+  readonly supplied?: ReadonlyArray<Entity.Entity>;
+}
+
+/** `resolved` with each supplied entity's attributes beneath the resolved ones. */
+const withSupplied = (
+  resolved: ReadonlyArray<Entity.Entity>,
+  supplied: ReadonlyArray<Entity.Entity> = [],
+): Entity.EntitySlice =>
+  Arr.reduce(supplied, Entity.slice(resolved), (slice, { ref, attributes }) => {
+    const known = Entity.getEntity(slice, ref);
+    const merged = Entity.entity(ref, {
+      attributes: {
+        ...attributes,
+        ...Option.match(known, { onNone: () => ({}), onSome: (found) => found.attributes }),
+      },
+      parents: Option.match(known, { onNone: () => [], onSome: (found) => found.parents }),
+    });
+    return { entities: HashMap.set(slice.entities, Entity.refKey(ref), merged) };
+  });
+
 /**
  * The authorization service: decides, checks and enforces requests against the configured policies (plus a `PolicyStore`'s, when one is in context).
  *
@@ -434,7 +463,22 @@ export class Authorizer extends Context.Service<
     /** Decide a fully explicit request. Never fails: errors land in the trace. */
     readonly decideRequest: (
       request: Policy.PolicyRequest,
+      options?: DecideOptions,
     ) => Effect.Effect<Policy.Decision, Errors.AuthError>;
+
+    /**
+     * Compile the effective policies, stored ones included, into the scope of
+     * resources `request.principal` may perform `request.action` on
+     * (`ReadScope.compile`). `Inexact` when a custom policy is configured,
+     * since its predicate cannot be compiled.
+     *
+     * @since 0.20.0
+     */
+    readonly readScope: (
+      binding: ReadScope.Binding,
+      request: Omit<ReadScope.ScopeRequest, "slice">,
+      options?: DecideOptions,
+    ) => Effect.Effect<ReadScope.Compiled, Errors.AuthError>;
 
     /**
      * Decide for the {@link CurrentPrincipal}, failing with
@@ -459,14 +503,15 @@ export class Authorizer extends Context.Service<
    * when one is in context; without one, decisions run over the model's
    * action entities alone (pure-context/ownerless policies still work).
    */
-  static readonly layer = <E = unknown>(config: AuthorizerConfig<E>) =>
+  static readonly layer = <E = unknown, R = never>(config: AuthorizerConfig<E, R>) =>
     Layer.effect(Authorizer, make(config));
 }
 
-const make = <E = unknown>(
-  config: AuthorizerConfig<E>,
-): Effect.Effect<typeof Authorizer.Service, PolicyValidationError> =>
+const make = <E = unknown, R = never>(
+  config: AuthorizerConfig<E, R>,
+): Effect.Effect<typeof Authorizer.Service, PolicyValidationError, R> =>
   Effect.gen(function* () {
+    const services = yield* Effect.context<R>();
     const resolver = yield* Effect.serviceOption(EntityResolver);
     const store = yield* Effect.serviceOption(PolicyStore.PolicyStore);
     const useStore = (config.useStore ?? true) && Option.isSome(store);
@@ -474,9 +519,7 @@ const make = <E = unknown>(
       config.model !== undefined ? AuthorizationModel.actionEntities(config.model) : [];
 
     if (config.model !== undefined) {
-      const declarative = config.policies.filter((policy): policy is Policy.DeclarativePolicy =>
-        P.isTagged(policy, "DeclarativePolicy"),
-      );
+      const declarative = Policy.declarativePolicies(config.policies);
       const issues = AuthorizationModel.validatePolicies(config.model, declarative);
       if (Arr.isReadonlyArrayNonEmpty(issues)) {
         return yield* new PolicyValidationError({
@@ -489,7 +532,7 @@ const make = <E = unknown>(
 
     // Stored policies (template links included) are fetched per decision so
     // edits apply immediately; static policies are appended after them.
-    const allPolicies = (): Effect.Effect<ReadonlyArray<Policy.Policy<E>>, Errors.AuthError> =>
+    const allPolicies = (): Effect.Effect<ReadonlyArray<Policy.Policy<E, R>>, Errors.AuthError> =>
       useStore && Option.isSome(store)
         ? Effect.map(PolicyStore.effectivePolicies(store.value), (stored) => [
             ...stored,
@@ -498,21 +541,31 @@ const make = <E = unknown>(
         : Effect.succeed(config.policies);
 
     const sliceFor = (
-      policies: ReadonlyArray<Policy.Policy<E>>,
+      policies: ReadonlyArray<Policy.Policy<E, R>>,
       request: Policy.PolicyRequest,
+      options?: DecideOptions,
     ): Effect.Effect<Entity.EntitySlice, Errors.AuthError> =>
       Option.isSome(resolver)
         ? resolver.value
             .resolve(requestRefs(policies, request))
-            .pipe(Effect.map((resolved) => Entity.slice([...modelEntities, ...resolved])))
-        : Effect.succeed(Entity.slice(modelEntities));
+            .pipe(
+              Effect.map((resolved) =>
+                withSupplied([...modelEntities, ...resolved], options?.supplied),
+              ),
+            )
+        : Effect.succeed(withSupplied(modelEntities, options?.supplied));
 
     const decideRequest = Effect.fn("Authorizer.decideRequest")(function* (
       request: Policy.PolicyRequest,
+      options?: DecideOptions,
     ) {
       const policies = yield* allPolicies();
-      const slice = yield* sliceFor(policies, request);
-      const decision = yield* Policy.decide(policies, request, slice);
+      const slice = yield* sliceFor(policies, request, options);
+      // The layer's services sit beneath the call's own, so a custom policy
+      // still sees the current request's context.
+      const decision = yield* Policy.decide(policies, request, slice).pipe(
+        Effect.updateContext((current: Context.Context<never>) => Context.merge(services, current)),
+      );
       yield* auditSystemDecision(request, decision);
       if (config.onDecision !== undefined) yield* config.onDecision(request, decision);
       return decision;
@@ -520,6 +573,32 @@ const make = <E = unknown>(
 
     return {
       decideRequest,
+
+      readScope: Effect.fn("Authorizer.readScope")(function* (
+        binding: ReadScope.Binding,
+        request: Omit<ReadScope.ScopeRequest, "slice">,
+        options?: DecideOptions,
+      ) {
+        const policies = yield* allPolicies();
+        const custom = policies.filter((policy) => P.isTagged(policy, "CustomPolicy"));
+        if (Arr.isReadonlyArrayNonEmpty(custom)) {
+          return {
+            _tag: "Inexact" as const,
+            reasons: Arr.map(custom, ({ id }) => `policy ${id}: a custom policy`),
+          };
+        }
+        // The resource is unbound: the principal stands in for it, so only the
+        // principal's side and what the policies name is resolved.
+        const slice = yield* sliceFor(
+          policies,
+          Policy.request({ ...request, resource: request.principal }),
+          options,
+        );
+        return ReadScope.compile(Policy.declarativePolicies(policies), binding, {
+          ...request,
+          slice,
+        });
+      }),
 
       authorize: Effect.fn("Authorizer.authorize")(function* (input: AuthorizeInput) {
         const request = yield* requestForCurrent(input);

@@ -33,6 +33,16 @@ export interface EntityTypeDecl {
   readonly attributes?: Schema.Struct<Schema.Struct.Fields>;
   /** Entity types this type's entities may be `in` (parent types). */
   readonly memberOf?: ReadonlyArray<string>;
+  /**
+   * The attributes a caller outside this process may supply for an entity of
+   * this type, as an AuthZEN request's `properties` (`AuthZen`). Default none:
+   * a request that sets any other attribute is refused, so a caller cannot
+   * assert its own role. Name only what the caller is the authority on, such
+   * as the owner of a record it holds.
+   *
+   * @since 0.20.0
+   */
+  readonly callerSuppliable?: ReadonlyArray<string>;
 }
 
 /** Declaration of one action (an `Action::"<id>"` entity). */
@@ -44,6 +54,13 @@ export interface ActionDecl {
   };
   /** Action-group actions this action is `in` (e.g. `"doc:all"`). */
   readonly memberOf?: ReadonlyArray<string>;
+  /**
+   * The attributes a caller outside this process may supply for this action,
+   * as {@link EntityTypeDecl.callerSuppliable} does for an entity type.
+   *
+   * @since 0.20.0
+   */
+  readonly callerSuppliable?: ReadonlyArray<string>;
 }
 
 /**
@@ -53,6 +70,13 @@ export interface ActionDecl {
 export interface Model {
   readonly entities: Readonly<Record<string, EntityTypeDecl>>;
   readonly actions: Readonly<Record<string, ActionDecl>>;
+  /**
+   * The request context keys a caller outside this process may supply
+   * (`AuthZen`). Default none.
+   *
+   * @since 0.20.0
+   */
+  readonly callerSuppliableContext?: ReadonlyArray<string>;
 }
 
 /** Declare a model (identity constructor; exists for inference + symmetry). */
