@@ -116,6 +116,8 @@ export * as Sso from "./Sso.ts";
 export * as SsoSession from "./SsoSession.ts";
 /** SCIM 2.0 provisioning. */
 export * as Scim from "./Scim.ts";
+/** Shared Signals: CAEP and RISC security events, received and sent. */
+export * as SharedSignals from "./sharedsignals/index.ts";
 /** The SAML 2.0 contracts that `@thomasfosterau/effect-auth/saml` implements. */
 export * as Saml from "./Saml.ts";
 /** Google One Tap sign-in. */

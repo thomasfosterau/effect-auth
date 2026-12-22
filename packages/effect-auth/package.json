@@ -357,6 +357,10 @@
       "types": "./dist/AccountHygiene.d.ts",
       "import": "./dist/AccountHygiene.js"
     },
+    "./SharedSignals": {
+      "types": "./dist/sharedsignals/index.d.ts",
+      "import": "./dist/sharedsignals/index.js"
+    },
     "./Signer": {
       "types": "./dist/Signer.d.ts",
       "import": "./dist/Signer.js"

@@ -22,6 +22,7 @@ import { OidcCodeStore, OidcConsentStore, OidcTokenStore } from "./OidcProvider.
 import { OneTimeTokenStore } from "./OneTimeTokenStore.ts";
 import { PasswordResetStore } from "./password/PasswordResetStore.ts";
 import { SsoSessionStore } from "./SsoSession.ts";
+import { SsfStreamStore } from "./sharedsignals/StreamStore.ts";
 import { TrustedDeviceStore } from "./TrustedDeviceStore.ts";
 import { perUser, type PerUser } from "./Eviction.ts";
 
@@ -56,6 +57,8 @@ export interface UserCredentialStores {
   readonly accountTokens?: PerUser;
   /** Which sessions an SSO connection signed in, under the identity provider's name for the user. */
   readonly ssoSessions?: PerUser;
+  /** The user's place in the Shared Signals receivers' streams. */
+  readonly ssfSubjects?: PerUser;
 }
 
 /**
@@ -82,6 +85,7 @@ export const userCredentialStores: Effect.Effect<UserCredentialStores> = Effect.
       emailVerifications: Effect.serviceOption(EmailVerificationStore),
       accountTokens: Effect.serviceOption(AccountManagementStore),
       ssoSessions: Effect.serviceOption(SsoSessionStore),
+      ssfSubjects: Effect.serviceOption(SsfStreamStore),
     },
     { concurrency: 1 },
   ),
@@ -103,6 +107,7 @@ export const userCredentialStores: Effect.Effect<UserCredentialStores> = Effect.
       emailVerifications: Option.getOrUndefined(found.emailVerifications),
       accountTokens: Option.getOrUndefined(found.accountTokens),
       ssoSessions: Option.getOrUndefined(found.ssoSessions),
+      ssfSubjects: Option.getOrUndefined(found.ssfSubjects),
     }),
 );
 
@@ -132,6 +137,7 @@ export const deleteCredentials = (
       perUser(userId, stores.emailVerifications),
       perUser(userId, stores.accountTokens),
       perUser(userId, stores.ssoSessions),
+      perUser(userId, stores.ssfSubjects),
     ],
     { concurrency: 1, discard: true },
   );

@@ -2,7 +2,7 @@
  * The `effect_auth_*` tables beyond the sign-in, API-key, rate-limit, token
  * and device-authorization ones: passkeys, OAuth, magic links, one-time
  * codes, second factors, lockouts, RBAC, organizations, dual authorization,
- * the audit chain and account activity. Declared once over a dialect's column
+ * the audit chain, account activity and Shared Signals. Declared once over a dialect's column
  * kit, which `Pg` and `Sqlite` hand over.
  *
  * @internal
@@ -15,6 +15,8 @@ import * as Constraint from "@thomasfosterau/effect-orm/Constraint";
 import * as Index from "@thomasfosterau/effect-orm/TableIndex";
 import { eq } from "@thomasfosterau/effect-orm";
 import * as Entity from "@thomasfosterau/effect-auth/Entity";
+import { SubjectIdentifier } from "@thomasfosterau/effect-auth/SharedSignals";
+import { JsonObject } from "@thomasfosterau/effect-auth/Types";
 
 type Builder = OrmColumn.AnyColumnBuilder;
 
@@ -62,6 +64,10 @@ export interface CoreTableNames {
   readonly dualAuthorizations: string;
   readonly dualAuthorizationApprovals: string;
   readonly accountActivity: string;
+  readonly ssfStreams: string;
+  readonly ssfStreamSubjects: string;
+  readonly ssfPendingSets: string;
+  readonly ssfReceivedSets: string;
 }
 
 /** The `effect_auth_*` names. */
@@ -90,6 +96,10 @@ export const defaultCoreTableNames: CoreTableNames = {
   dualAuthorizations: "effect_auth_dual_authorizations",
   dualAuthorizationApprovals: "effect_auth_dual_authorization_approvals",
   accountActivity: "effect_auth_account_activity",
+  ssfStreams: "effect_auth_ssf_streams",
+  ssfStreamSubjects: "effect_auth_ssf_stream_subjects",
+  ssfPendingSets: "effect_auth_ssf_pending_sets",
+  ssfReceivedSets: "effect_auth_ssf_received_sets",
 };
 
 const StringList = Schema.Array(Schema.String);
@@ -371,6 +381,47 @@ export const defineCoreTables = (
     lastSignInAt: named(timestamp(), "last_sign_in_at"),
   });
 
+  const ssfStreams = OrmTable.make(names.ssfStreams, {
+    id: text().primaryKey(),
+    receiverId: named(text(), "receiver_id"),
+    audience: text(),
+    status: text(),
+    statusReason: named(text(), "status_reason").nullable(),
+    eventsRequested: named(json(StringList), "events_requested").nullable(),
+    endpointUrl: named(text(), "endpoint_url"),
+    authorizationHeader: named(text(), "authorization_header").nullable(),
+    description: text().nullable(),
+    verifiedAt: named(timestamp(), "verified_at").nullable(),
+    createdAt: named(timestamp(), "created_at"),
+    updatedAt: named(timestamp(), "updated_at"),
+  });
+
+  const ssfStreamSubjects = OrmTable.make(
+    names.ssfStreamSubjects,
+    {
+      streamId: named(text(), "stream_id"),
+      userId: named(text(), "user_id"),
+      subject: json(SubjectIdentifier),
+      included: boolean(),
+    },
+    (t) => [Constraint.primaryKey({ columns: [t.streamId, t.userId] })],
+  );
+
+  const ssfPendingSets = OrmTable.make(names.ssfPendingSets, {
+    id: text().primaryKey(),
+    streamId: named(text(), "stream_id"),
+    claims: json(JsonObject),
+    attempts: integer(),
+    nextAttemptAt: named(timestamp(), "next_attempt_at"),
+    createdAt: named(timestamp(), "created_at"),
+  });
+
+  const ssfReceivedSets = OrmTable.make(
+    names.ssfReceivedSets,
+    { issuer: text(), jti: text(), digest: text(), expiresAt: named(timestamp(), "expires_at") },
+    (t) => [Constraint.primaryKey({ columns: [t.issuer, t.jti] })],
+  );
+
   const tables = {
     userRoles,
     rolePermissions,
@@ -396,6 +447,10 @@ export const defineCoreTables = (
     dualAuthorizations,
     dualAuthorizationApprovals,
     accountActivity,
+    ssfStreams,
+    ssfStreamSubjects,
+    ssfPendingSets,
+    ssfReceivedSets,
   };
 
   /**
@@ -465,6 +520,12 @@ export const defineCoreTables = (
       dualAuthorizations.status,
       dualAuthorizations.expiresAt,
     ]),
+    index(ssfStreams, "receiver_id_idx", [ssfStreams.receiverId]),
+    index(ssfStreamSubjects, "user_id_idx", [ssfStreamSubjects.userId]),
+    index(ssfPendingSets, "stream_id_idx", [ssfPendingSets.streamId]),
+    index(ssfPendingSets, "next_attempt_at_idx", [ssfPendingSets.nextAttemptAt]),
+    index(ssfPendingSets, "created_at_idx", [ssfPendingSets.createdAt]),
+    index(ssfReceivedSets, "expires_at_idx", [ssfReceivedSets.expiresAt]),
   ];
 
   return { tables, indexes };

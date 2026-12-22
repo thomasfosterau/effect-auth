@@ -24,6 +24,7 @@ import { type OAuthAccount, OAuthAccountStore } from "../oauth/OAuthAccount.ts";
 import { type OneTimeTokenRecord, OneTimeTokenStore } from "../OneTimeToken.ts";
 import { PhoneOtpStore } from "../PhoneOtp.ts";
 import { SessionStore } from "../SessionStore.ts";
+import { SsfReplayStore, SsfStreamStore } from "../sharedsignals/StreamStore.ts";
 import type * as Types from "../Types.ts";
 import { UserStore } from "../UserStore.ts";
 import * as Testing from "./index.ts";
@@ -88,6 +89,8 @@ register(Testing.auditStoreConformance(), () =>
 register(Testing.deviceAuthorizationStoreConformance(), () =>
   Layer.succeed(DeviceAuthorizationStore, Testing.memoryDeviceAuthorizationStore()),
 );
+register(Testing.ssfStreamStoreConformance(), () => SsfStreamStore.layerMemory);
+register(Testing.ssfReplayStoreConformance(), () => SsfReplayStore.layerMemory);
 register(Testing.dualAuthorizationStoreConformance(), () =>
   Layer.succeed(DualAuthorizationStore, Testing.memoryDualAuthorizationStore()),
 );

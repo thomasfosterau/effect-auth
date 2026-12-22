@@ -229,6 +229,7 @@ import {
 } from "./Failures.ts";
 import { bearerToken } from "./Bearer.ts";
 import { scimGroupLayer } from "./ScimGroup.ts";
+import { ssfGroupLayer } from "./SsfGroup.ts";
 export { internalServerError } from "./Failures.ts";
 
 export {
@@ -5220,6 +5221,7 @@ export const groupLayers = (
     tokensGroupLayer(config, multiSession),
     deviceAuthorizationsGroupLayer(config, multiSession),
     scimGroupLayer,
+    ssfGroupLayer,
   ).pipe(
     // The protocol middleware the JSON:API endpoints declare: content
     // negotiation, schema errors as error documents, and the create's

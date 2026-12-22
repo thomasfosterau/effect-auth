@@ -112,6 +112,58 @@ const sideTables = [
   `CREATE INDEX auth_account_lockouts_last_attempt_at_idx ON auth_account_lockouts (last_attempt_at)`,
 ];
 
+/**
+ * The Shared Signals tables, which the core's `./sql` never had. `IF NOT
+ * EXISTS`, since `Preset.migrate` also runs them on a database an earlier
+ * release's {@link statements} moved before these tables were declared.
+ *
+ * @internal
+ */
+export const sharedSignals: ReadonlyArray<string> = [
+  `CREATE TABLE IF NOT EXISTS auth_ssf_streams (
+    id TEXT PRIMARY KEY NOT NULL,
+    receiver_id TEXT NOT NULL,
+    audience TEXT NOT NULL,
+    status TEXT NOT NULL,
+    status_reason TEXT,
+    events_requested TEXT,
+    endpoint_url TEXT NOT NULL,
+    authorization_header TEXT,
+    description TEXT,
+    verified_at BIGINT,
+    created_at BIGINT NOT NULL,
+    updated_at BIGINT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS auth_ssf_streams_receiver_id_idx ON auth_ssf_streams (receiver_id)`,
+  `CREATE TABLE IF NOT EXISTS auth_ssf_stream_subjects (
+    stream_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    included INTEGER NOT NULL,
+    PRIMARY KEY (stream_id, user_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS auth_ssf_stream_subjects_user_idx ON auth_ssf_stream_subjects (user_id)`,
+  `CREATE TABLE IF NOT EXISTS auth_ssf_pending_sets (
+    id TEXT PRIMARY KEY NOT NULL,
+    stream_id TEXT NOT NULL,
+    claims TEXT NOT NULL,
+    attempts INTEGER NOT NULL,
+    next_attempt_at BIGINT NOT NULL,
+    created_at BIGINT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS auth_ssf_pending_sets_stream_id_idx ON auth_ssf_pending_sets (stream_id)`,
+  `CREATE INDEX IF NOT EXISTS auth_ssf_pending_sets_next_attempt_at_idx ON auth_ssf_pending_sets (next_attempt_at)`,
+  `CREATE INDEX IF NOT EXISTS auth_ssf_pending_sets_created_at_idx ON auth_ssf_pending_sets (created_at)`,
+  `CREATE TABLE IF NOT EXISTS auth_ssf_received_sets (
+    issuer TEXT NOT NULL,
+    jti TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    expires_at BIGINT NOT NULL,
+    PRIMARY KEY (issuer, jti)
+  )`,
+  `CREATE INDEX IF NOT EXISTS auth_ssf_received_sets_expires_idx ON auth_ssf_received_sets (expires_at)`,
+];
+
 // SQLite stores any integer in an INTEGER column and changes no default in
 // place; the stores write both defaulted columns on every insert.
 const pgOnly = [
@@ -158,6 +210,7 @@ export const statements = (dialect: Dialect): ReadonlyArray<string> =>
         ...deviceAuthorizations,
         ...challengesPg,
         ...sideTables,
+        ...sharedSignals,
         ...pgOnly,
         ...versionStatements,
       ]
@@ -166,6 +219,7 @@ export const statements = (dialect: Dialect): ReadonlyArray<string> =>
         ...deviceAuthorizations,
         ...challengesSqlite,
         ...sideTables,
+        ...sharedSignals,
         ...versionStatements,
       ];
 

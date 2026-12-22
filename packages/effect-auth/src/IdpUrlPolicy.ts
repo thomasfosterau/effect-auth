@@ -61,7 +61,7 @@ const reservedAddress = (blocked: boolean): Option.Option<string> =>
   blocked ? Option.some("a private or reserved address") : Option.none();
 
 /** Why a host is internal, or `None` for a public one. */
-const internalHost = (hostname: string): Option.Option<string> => {
+export const internalHost = (hostname: string): Option.Option<string> => {
   const host = hostname.toLowerCase().replace(/\.+$/, "");
   if (host.startsWith("[") && host.endsWith("]")) {
     const address = host.slice(1, -1);

@@ -214,7 +214,8 @@ can collide (`Auth.Types.Session` is the record, and no module is called
   `Jwt.ts` (ES256, ES384, PS256, RS256 or EdDSA + JWKS over `effect/jose`, signed through `Signer.ts`, a KMS or HSM seam), `OidcProvider.ts` (act as an OIDC identity
   provider), `RateLimit.ts`/`RateLimitPersistence.ts`, `ClientIP.ts`,
   `OneTimeToken.ts`, `Scim.ts` (SCIM 2.0, see
-  [guides/scim.md](guides/scim.md)), `Saml.ts` (the `SamlVerifier` seam that
+  [guides/scim.md](guides/scim.md)), `sharedsignals/` (CAEP and RISC events in and out, see
+  [guides/shared-signals.md](guides/shared-signals.md)), `Saml.ts` (the `SamlVerifier` seam that
   the `./saml` subpath implements), `Delivery.ts` (the `EmailSender` /
   `SmsSender` seams the delivery adapters implement), `DeliveryScheduler.ts`
   (the host seam that runs the sends of the flows that hide whether an

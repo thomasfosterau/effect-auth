@@ -224,6 +224,7 @@ describe("afterSessionsEnded", () => {
         [evicted, other, kept, signedOut].map(({ session }) => ({
           scope: "sessions",
           sessionIds: [session.id],
+          userId: ada.id,
         })),
       );
 

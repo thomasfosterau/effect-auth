@@ -387,9 +387,11 @@ export const make = (
     > => {
       if (verificationMode === "link") {
         return Effect.flatMap(requireLinks, (service) =>
-          resend
-            ? service.resendVerification(userId, email, { offResponsePath })
-            : Effect.asVoid(service.createVerification(userId, email, { offResponsePath })),
+          Effect.asVoid(
+            resend
+              ? service.resendVerification(userId, email, { offResponsePath })
+              : service.createVerification(userId, email, { offResponsePath }),
+          ),
         );
       }
       const send = Effect.flatMap(requireCodes, (service) =>

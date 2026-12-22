@@ -121,6 +121,16 @@ describe("OutboundHttp.send", () => {
     }),
   );
 
+  it.effect("reads an answer with no body as an empty one", () =>
+    Effect.gen(function* () {
+      const result = yield* Effect.promise(() =>
+        sendVia(() => Promise.resolve(new Response(null, { status: 202 })), "https://a.test/"),
+      );
+      assert(Result.isSuccess(result), "the request succeeds");
+      expect(result.success).toMatchObject({ status: 202, body: "" });
+    }),
+  );
+
   it.effect("never sends a request whose URL the policy refuses", () =>
     Effect.gen(function* () {
       let sent = false;

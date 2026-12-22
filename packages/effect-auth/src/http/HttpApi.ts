@@ -14,6 +14,12 @@ import {
 import * as S from "./HttpApiSchema.ts";
 import * as E from "./JsonApiErrors.ts";
 import * as R from "./Resources.ts";
+import {
+  SsfConfigurationDocument,
+  SsfStatusView,
+  SsfStreamConfiguration,
+  SsfStreamInput,
+} from "../sharedsignals/StreamConfiguration.ts";
 
 /**
  * The auth HTTP contract.
@@ -2284,6 +2290,87 @@ export const scimGroup = HttpApiGroup.make("scim")
   )
   .prefix("/scim/v2");
 
+/** The failures of the Shared Signals endpoints a receiver's bearer token authenticates. */
+const ssfErrors = [
+  S.BadRequestError,
+  S.UnauthorizedError,
+  S.NotFoundError,
+  S.TooManyRequestsError,
+  S.InternalError,
+] as const;
+
+const SsfStreamIdQuery = { stream_id: S.TokenInput };
+
+/**
+ * The Shared Signals Framework 1.0: the transmitter's discovery document and
+ * stream management, authenticated by a receiver's bearer token, and the
+ * endpoint a transmitter pushes this application's events to (RFC 8935),
+ * authenticated by each token's signature. `404` unless the application
+ * provides `SsfTransmitter` or `SsfReceiver` respectively.
+ */
+export const ssfGroup = HttpApiGroup.make("ssf").add(
+  HttpApiEndpoint.get("ssfConfiguration", "/.well-known/ssf-configuration", {
+    success: SsfConfigurationDocument,
+    error: [S.NotFoundError],
+  }),
+  HttpApiEndpoint.post("ssfCreateStream", "/ssf/streams", {
+    payload: SsfStreamInput,
+    success: SsfStreamConfiguration.pipe(HttpApiSchema.status(201)),
+    error: [...ssfErrors, S.ConflictError],
+  }),
+  // One stream with `stream_id`, else the receiver's streams.
+  HttpApiEndpoint.get("ssfReadStreams", "/ssf/streams", {
+    query: { stream_id: Schema.optionalKey(S.TokenInput) },
+    success: Schema.Union([SsfStreamConfiguration, Schema.Array(SsfStreamConfiguration)]),
+    error: ssfErrors,
+  }),
+  HttpApiEndpoint.patch("ssfUpdateStream", "/ssf/streams", {
+    payload: S.SsfStreamUpdatePayload,
+    success: SsfStreamConfiguration,
+    error: ssfErrors,
+  }),
+  HttpApiEndpoint.put("ssfReplaceStream", "/ssf/streams", {
+    payload: S.SsfStreamUpdatePayload,
+    success: SsfStreamConfiguration,
+    error: ssfErrors,
+  }),
+  HttpApiEndpoint.delete("ssfDeleteStream", "/ssf/streams", {
+    query: SsfStreamIdQuery,
+    success: HttpApiSchema.NoContent,
+    error: ssfErrors,
+  }),
+  HttpApiEndpoint.get("ssfReadStatus", "/ssf/status", {
+    query: SsfStreamIdQuery,
+    success: SsfStatusView,
+    error: ssfErrors,
+  }),
+  HttpApiEndpoint.post("ssfUpdateStatus", "/ssf/status", {
+    payload: S.SsfStatusPayload,
+    success: SsfStatusView,
+    error: ssfErrors,
+  }),
+  HttpApiEndpoint.post("ssfAddSubject", "/ssf/subjects/add", {
+    payload: S.SsfSubjectPayload,
+    success: HttpApiSchema.Empty(200),
+    error: ssfErrors,
+  }),
+  HttpApiEndpoint.post("ssfRemoveSubject", "/ssf/subjects/remove", {
+    payload: S.SsfSubjectPayload,
+    success: HttpApiSchema.NoContent,
+    error: ssfErrors,
+  }),
+  HttpApiEndpoint.post("ssfVerifyStream", "/ssf/verification", {
+    payload: S.SsfVerificationPayload,
+    success: HttpApiSchema.NoContent,
+    error: ssfErrors,
+  }),
+  HttpApiEndpoint.post("ssfReceiveEvent", "/ssf/events", {
+    payload: S.SecurityEventTokenPayload,
+    success: HttpApiSchema.Empty(202),
+    error: [S.SsfDeliveryRefusal, S.NotFoundError, S.TooManyRequestsError, S.InternalError],
+  }),
+);
+
 /** The complete auth API, annotated with OpenAPI document metadata. */
 export const AuthApi = HttpApi.make("AuthApi")
   .add(authGroup)
@@ -2321,14 +2408,15 @@ export const AuthApi = HttpApi.make("AuthApi")
   .add(tokensGroup)
   .add(deviceAuthorizationsGroup)
   .add(scimGroup)
+  .add(ssfGroup)
   .annotateMerge(
     OpenApi.annotations({
       title: "effect-auth",
       version: "1.0.0",
       description:
         "HTTP protocol for effect-auth: email/password, sessions, email verification and " +
-        "password reset, magic link, email OTP, multi-factor authentication, and SCIM 2.0 " +
-        "provisioning.",
+        "password reset, magic link, email OTP, multi-factor authentication, SCIM 2.0 " +
+        "provisioning and Shared Signals events.",
     }),
   );
 

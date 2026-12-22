@@ -109,10 +109,11 @@ export interface LayerOptions extends Aggregates.LayerOptions {
 /**
  * Every store over `tables` (the preset's `auth_*` tables by default, or
  * `Portable.defineTables(...)` under other names), as the core `Sql.layer`
- * provides them. `OrganizationDomainStore`, `DualAuthorizationStore` and
- * `DeviceAuthorizationStore` stay outside it, as they do there; add their
- * layers beside it. Users, API keys and organizations are written through their
- * `Auth.Domain` aggregates ({@link "./Aggregates.ts"}).
+ * provides them. `OrganizationDomainStore`, `DualAuthorizationStore`,
+ * `DeviceAuthorizationStore` and the Shared Signals stores
+ * (`SharedSignalsStores`) stay outside it, since an application opts into
+ * each; add their layers beside it. Users, API keys and organizations are
+ * written through their `Auth.Domain` aggregates ({@link "./Aggregates.ts"}).
  */
 export const layer = (
   tables: Portable.Tables = Portable.tables,
@@ -183,6 +184,13 @@ export const migrate = <E>(
       // when migration files (`FromSql.statements`) did.
       if (yield* hasPresetTables) {
         yield* addVersionColumns();
+        // The baseline records every declared table as present, so one an
+        // earlier release's `FromSql.statements` did not make is made here.
+        const client = yield* SqlClient.SqlClient;
+        yield* Effect.forEach(FromSql.sharedSignals, (statement) => client.unsafe(statement), {
+          concurrency: 1,
+          discard: true,
+        });
         yield* migrator.baseline(database);
       }
     }
@@ -301,6 +309,8 @@ export interface PurgeExpiredResult {
   readonly emailOtpFailures: number;
   readonly rateLimits: number;
   readonly accountLockouts: number;
+  /** Records of Shared Signals events past the age their `jti` is checked at. */
+  readonly ssfReceivedSets: number;
 }
 
 /** {@link PurgeExpiredOptions.otpFailureRetention}'s default. */
@@ -325,7 +335,8 @@ const retention = (name: string, input: Duration.Input | undefined, fallback: Du
  * Delete every expired row of the preset's tables, as the core
  * `Sql.purgeExpired` does over its own: sessions, OAuth states, WebAuthn
  * challenges, pending second factors, email-verification and password-reset
- * tokens, magic links and email OTPs once `expires_at` is before now; rate
+ * tokens, magic links, email OTPs and records of received Shared Signals
+ * events once `expires_at` is before now; rate
  * limits once their window and block have both passed; email-OTP failure
  * budgets once their latest failure is `otpFailureRetention` old; and
  * account-lockout counters once their lock has ended, or, never locked, once
@@ -458,6 +469,12 @@ export const purgeExpired = (
         ),
       ),
     );
+    const ssfReceivedSets = yield* sweep(
+      "ssfReceivedSets",
+      t.ssfReceivedSets,
+      [t.ssfReceivedSets.issuer, t.ssfReceivedSets.jti],
+      expiredAt(t.ssfReceivedSets.expiresAt),
+    );
     return {
       sessions,
       oauthStates,
@@ -470,5 +487,6 @@ export const purgeExpired = (
       emailOtpFailures,
       rateLimits,
       accountLockouts,
+      ssfReceivedSets,
     };
   });

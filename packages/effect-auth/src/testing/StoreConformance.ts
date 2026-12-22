@@ -10,6 +10,7 @@ import type * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as HashSet from "effect/HashSet";
 import * as Order from "effect/Order";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
@@ -90,6 +91,12 @@ import {
   type ClientCertificateBinding,
   ClientCertificateStore,
 } from "../ClientCertificateStore.ts";
+import {
+  type SsfPendingSet,
+  SsfReplayStore,
+  type SsfStream,
+  SsfStreamStore,
+} from "../sharedsignals/StreamStore.ts";
 import type * as Types from "../Types.ts";
 import { UserServiceStore } from "../User.ts";
 import { UserStore } from "../UserStore.ts";
@@ -5161,6 +5168,369 @@ export const accountActivityStoreConformance = <E = never, R = never>(
             ),
             [],
           );
+        }),
+    },
+  ]);
+
+// ---------------------------------------------------------------------------
+// Shared Signals
+// ---------------------------------------------------------------------------
+
+const makeStream = (offset = 0): SsfStream => ({
+  id: uuid(),
+  receiverId: uuid(),
+  audience: "https://receiver.example",
+  status: "enabled",
+  statusReason: "resumed by the operator",
+  eventsRequested: ["https://schemas.example/a", "https://schemas.example/b"],
+  endpointUrl: "https://receiver.example/events",
+  authorizationHeader: "v2.sealed",
+  description: "Conformance stream",
+  createdAt: instant(offset),
+  updatedAt: instant(offset),
+});
+
+const makePendingSet = (streamId: string, offset = 0): SsfPendingSet => {
+  const id = uuid();
+  return {
+    id,
+    streamId,
+    claims: { jti: id, iat: 1, events: { "https://schemas.example/a": { nested: [1, null] } } },
+    attempts: 0,
+    nextAttemptAt: instant(offset),
+    createdAt: instant(offset),
+  };
+};
+
+/**
+ * The `SsfStreamStore` contract: streams round-trip and are replaced whole, a
+ * verification is recorded once per interval, a claim leases each due SET of
+ * an enabled stream to one worker, and deletes keep to what they name.
+ *
+ * @since 0.20.0
+ * @category suites
+ */
+export const ssfStreamStoreConformance = <E = never, R = never>(
+  options?: ConformanceOptions<E, R>,
+): ConformanceSuite<E, R | SsfStreamStore> =>
+  suite<E, R, SsfStreamStore>("SsfStreamStore", options, [
+    {
+      name: "a stream reads back whole, bare or full, and an unknown id is null",
+      run: () =>
+        Effect.gen(function* () {
+          const store = yield* SsfStreamStore;
+          const full = makeStream();
+          const bare = Struct.omit(makeStream(), [
+            "statusReason",
+            "eventsRequested",
+            "authorizationHeader",
+            "description",
+          ]);
+          const none = { ...makeStream(), eventsRequested: [] };
+          yield* expectEqual("create", yield* store.create(full), full);
+          yield* store.create(bare);
+          yield* store.create(none);
+          yield* expectEqual("get", yield* store.get(full.id), full);
+          yield* expectEqual("get of a bare stream", yield* store.get(bare.id), bare);
+          yield* expectEqual("an empty eventsRequested", yield* store.get(none.id), none);
+          yield* expectEqual("get of an unknown id", yield* store.get(uuid()), null);
+        }),
+    },
+    {
+      name: "update replaces the stream whole and never creates one",
+      run: () =>
+        Effect.gen(function* () {
+          const store = yield* SsfStreamStore;
+          const stream = yield* store.create(makeStream());
+          const paused: SsfStream = {
+            ...Struct.omit(stream, ["statusReason", "eventsRequested", "description"]),
+            status: "paused",
+            endpointUrl: "https://receiver.example/moved",
+            updatedAt: instant(1000),
+          };
+          yield* expectEqual("update", yield* store.update(paused), paused);
+          yield* expectEqual("get", yield* store.get(stream.id), paused);
+          const unknown = makeStream();
+          yield* expectEqual("update of an unknown id", yield* store.update(unknown), null);
+          yield* expectEqual("the unknown id", yield* store.get(unknown.id), null);
+        }),
+    },
+    {
+      name: "listByReceiver is that receiver's, oldest first; listActive leaves out disabled",
+      run: () =>
+        Effect.gen(function* () {
+          const store = yield* SsfStreamStore;
+          const newer = makeStream(2000);
+          const older = { ...makeStream(1000), receiverId: newer.receiverId };
+          const disabled: SsfStream = { ...makeStream(), status: "disabled" };
+          const paused: SsfStream = { ...makeStream(), status: "paused" };
+          yield* Effect.forEach([newer, older, disabled, paused], store.create, {
+            concurrency: 1,
+          });
+          yield* expectEqual("listByReceiver", yield* store.listByReceiver(newer.receiverId), [
+            older,
+            newer,
+          ]);
+          const mine = HashSet.make(newer.id, older.id, disabled.id, paused.id);
+          const active = Arr.map(yield* store.listActive, (stream) => stream.id);
+          yield* expectEqual(
+            "listActive",
+            Arr.sort(
+              Arr.filter(active, (id) => HashSet.has(mine, id)),
+              Order.String,
+            ),
+            Arr.sort([newer.id, older.id, paused.id], Order.String),
+          );
+        }),
+    },
+    {
+      name: "recordVerification records once per interval, and an update leaves it alone",
+      run: () =>
+        Effect.gen(function* () {
+          const store = yield* SsfStreamStore;
+          const stream = yield* store.create(makeStream());
+          const record = (at: number) =>
+            store.recordVerification({
+              streamId: stream.id,
+              at: instant(at),
+              notAfter: instant(at - 1000),
+            });
+          const burst = yield* Effect.forEach([0, 0, 0], record, { concurrency: "unbounded" });
+          yield* expectEqual("one of a burst", burst.filter((won) => won).length, 1);
+          yield* store.update({ ...stream, updatedAt: instant(500) });
+          yield* expectEqual("inside the interval", yield* record(999), false);
+          yield* expectEqual("at the interval", yield* record(1000), true);
+          yield* expectEqual(
+            "an unknown stream",
+            yield* store.recordVerification({
+              streamId: uuid(),
+              at: instant(),
+              notAfter: instant(),
+            }),
+            false,
+          );
+        }),
+    },
+    {
+      name: "putSubject replaces the user's row, and deleteByUserId forgets only that user",
+      run: (newUser) =>
+        Effect.gen(function* () {
+          const store = yield* SsfStreamStore;
+          const stream = yield* store.create(makeStream());
+          const userId = yield* newUser();
+          const otherId = yield* newUser();
+          const row = {
+            streamId: stream.id,
+            userId,
+            subject: { format: "email" as const, email: "ada@example.com" },
+            included: true,
+          };
+          yield* store.putSubject(row);
+          yield* expectEqual("getSubject", yield* store.getSubject(stream.id, userId), row);
+          const removed = {
+            ...row,
+            subject: { format: "iss_sub" as const, iss: "https://idp.example", sub: "ada" },
+            included: false,
+          };
+          yield* store.putSubject(removed);
+          yield* store.putSubject({ ...row, userId: otherId });
+          yield* expectEqual("replaced", yield* store.getSubject(stream.id, userId), removed);
+          yield* expectEqual("another stream", yield* store.getSubject(uuid(), userId), null);
+          yield* store.deleteByUserId(userId);
+          yield* store.deleteByUserId(yield* newUser());
+          yield* expectEqual("the deleted user", yield* store.getSubject(stream.id, userId), null);
+          yield* expectEqual("the other user", yield* store.getSubject(stream.id, otherId), {
+            ...row,
+            userId: otherId,
+          });
+        }),
+    },
+    {
+      name: "claimDue leases the due SETs of enabled streams, oldest first, up to the limit",
+      run: () =>
+        Effect.gen(function* () {
+          const store = yield* SsfStreamStore;
+          const stream = yield* store.create(makeStream());
+          const paused = yield* store.create({ ...makeStream(), status: "paused" });
+          // Older than any other case's, so a limit takes these first.
+          const base = -10_000_000;
+          const second = makePendingSet(stream.id, base + 2);
+          const first = makePendingSet(stream.id, base + 1);
+          const third = makePendingSet(stream.id, base + 3);
+          const later = { ...makePendingSet(stream.id, base), nextAttemptAt: instant(base + 100) };
+          const held = makePendingSet(paused.id, base);
+          yield* Effect.forEach([second, first, third, later, held], store.enqueue, {
+            concurrency: 1,
+          });
+          const leaseUntil = instant(base + 50);
+          const claim = (now: number, limit: number) =>
+            store.claimDue({ now: instant(base + now), leaseUntil, limit });
+          yield* expectEqual("the first claim", yield* claim(10, 2), [
+            { ...first, nextAttemptAt: leaseUntil },
+            { ...second, nextAttemptAt: leaseUntil },
+          ]);
+          yield* expectEqual("the rest", yield* claim(10, 10), [
+            { ...third, nextAttemptAt: leaseUntil },
+          ]);
+          yield* expectEqual("everything leased", yield* claim(10, 10), []);
+          yield* expectEqual("an expired lease", (yield* claim(50, 1)).length, 1);
+          yield* store.update({ ...paused, status: "enabled" });
+          yield* expectEqual("a resumed stream's", yield* claim(10, 10), [
+            { ...held, nextAttemptAt: leaseUntil },
+          ]);
+          yield* Effect.forEach([stream.id, paused.id], store.delete, { concurrency: 1 });
+        }),
+    },
+    {
+      name: "of concurrent claims, one takes each SET",
+      run: () =>
+        Effect.gen(function* () {
+          const store = yield* SsfStreamStore;
+          const stream = yield* store.create(makeStream());
+          const base = -20_000_000;
+          yield* Effect.forEach(
+            Arr.range(1, 6),
+            (n) => store.enqueue(makePendingSet(stream.id, base + n)),
+            { concurrency: 1, discard: true },
+          );
+          const claims = yield* Effect.forEach(
+            Arr.range(1, 4),
+            () =>
+              store.claimDue({ now: instant(base + 10), leaseUntil: instant(base + 99), limit: 6 }),
+            { concurrency: "unbounded" },
+          );
+          const taken = Arr.map(Arr.flatten(claims), (set) => set.id);
+          yield* expectEqual("SETs claimed", taken.length, 6);
+          yield* expectEqual("distinct SETs", Arr.dedupe(taken).length, 6);
+          yield* store.delete(stream.id);
+        }),
+    },
+    {
+      name: "reschedule moves a pending SET, and never recreates a completed one",
+      run: () =>
+        Effect.gen(function* () {
+          const store = yield* SsfStreamStore;
+          const stream = yield* store.create(makeStream());
+          const base = -30_000_000;
+          const set = makePendingSet(stream.id, base);
+          yield* store.enqueue(set);
+          const reschedule = store.reschedule({
+            id: set.id,
+            attempts: 3,
+            nextAttemptAt: instant(base + 100),
+          });
+          const claim = (now: number) =>
+            store.claimDue({
+              now: instant(base + now),
+              leaseUntil: instant(base + 1000),
+              limit: 10,
+            });
+          yield* expectEqual("reschedule", yield* reschedule, true);
+          yield* expectEqual("before it is due", yield* claim(99), []);
+          yield* expectEqual("once due", yield* claim(100), [
+            { ...set, attempts: 3, nextAttemptAt: instant(base + 1000) },
+          ]);
+          yield* store.complete(set.id);
+          yield* store.complete(set.id);
+          yield* expectEqual("reschedule of a completed SET", yield* reschedule, false);
+          yield* expectEqual("after completing", yield* claim(5000), []);
+        }),
+    },
+    {
+      name: "delete, dropPending and purgePending take what they name and nothing else",
+      run: (newUser) =>
+        Effect.gen(function* () {
+          const store = yield* SsfStreamStore;
+          const gone = yield* store.create(makeStream());
+          const kept = yield* store.create(makeStream());
+          const userId = yield* newUser();
+          const subject = { format: "opaque" as const, id: "s-1" };
+          const base = -40_000_000;
+          const pendingOf = (streamId: string) => makePendingSet(streamId, base);
+          yield* Effect.forEach(
+            [gone.id, kept.id],
+            (streamId) =>
+              Effect.andThen(
+                store.putSubject({ streamId, userId, subject, included: true }),
+                store.enqueue(pendingOf(streamId)),
+              ),
+            { concurrency: 1, discard: true },
+          );
+          const isPending = (streamId: string) =>
+            Effect.map(
+              store.claimDue({ now: instant(base), leaseUntil: instant(base), limit: 100 }),
+              Arr.some((set) => set.streamId === streamId),
+            );
+          yield* store.delete(gone.id);
+          yield* store.delete(uuid());
+          yield* expectEqual("the deleted stream", yield* store.get(gone.id), null);
+          yield* expectEqual("its subject", yield* store.getSubject(gone.id, userId), null);
+          yield* expectEqual("the other stream", yield* store.get(kept.id), kept);
+          yield* expectEqual("the other's SET", yield* isPending(kept.id), true);
+          yield* store.create(gone);
+          yield* expectEqual("the deleted stream's SET", yield* isPending(gone.id), false);
+          yield* store.enqueue(pendingOf(gone.id));
+          yield* store.dropPending(gone.id);
+          yield* expectEqual("a dropped SET", yield* isPending(gone.id), false);
+          yield* expectEqual("the SET not dropped", yield* isPending(kept.id), true);
+          yield* expectEqual("none that old", yield* store.purgePending(instant(base)), 0);
+          yield* expectEqual("one purged", yield* store.purgePending(instant(base + 1)), 1);
+          yield* expectEqual("the purged SET", yield* isPending(kept.id), false);
+        }),
+    },
+  ]);
+
+/**
+ * The `SsfReplayStore` contract: a record is kept by `(issuer, jti)`, the
+ * first one stands, and a purge deletes only what has expired.
+ *
+ * @since 0.20.0
+ * @category suites
+ */
+export const ssfReplayStoreConformance = <E = never, R = never>(
+  options?: ConformanceOptions<E, R>,
+): ConformanceSuite<E, R | SsfReplayStore> =>
+  suite<E, R, SsfReplayStore>("SsfReplayStore", options, [
+    {
+      name: "the first record of an issuer's jti stands, and other issuers' are apart",
+      run: () =>
+        Effect.gen(function* () {
+          const store = yield* SsfReplayStore;
+          const issuer = `https://${uuid()}.example`;
+          const jti = uuid();
+          const first = digest();
+          // Far ahead, so a store that prunes by the clock keeps it.
+          const expiresAt = DateTime.makeUnsafe("9999-01-01T00:00:00.000Z");
+          yield* expectEqual("before", yield* store.get(issuer, jti), null);
+          yield* store.record({ issuer, jti, digest: first, expiresAt });
+          yield* store.record({ issuer, jti, digest: digest(), expiresAt });
+          yield* expectEqual("get", yield* store.get(issuer, jti), first);
+          yield* expectEqual("another issuer", yield* store.get(`${issuer}/2`, jti), null);
+        }),
+    },
+    {
+      name: "purgeExpired deletes the records expired before the instant, and counts them",
+      run: () =>
+        Effect.gen(function* () {
+          const store = yield* SsfReplayStore;
+          const issuer = `https://${uuid()}.example`;
+          const base = DateTime.makeUnsafe({ year: 9000 });
+          const at = (offset: number) => DateTime.add(base, { milliseconds: offset });
+          yield* store.purgeExpired(at(0));
+          yield* Effect.forEach(
+            [0, 1],
+            (offset) =>
+              store.record({
+                issuer,
+                jti: `j${offset}`,
+                digest: digest(),
+                expiresAt: at(offset),
+              }),
+            { concurrency: 1, discard: true },
+          );
+          yield* expectEqual("purged", yield* store.purgeExpired(at(1)), 1);
+          yield* expectEqual("the expired one", yield* store.get(issuer, "j0"), null);
+          yield* expectThat("the live one stays", Option.isSome(yield* store.get(issuer, "j1")));
         }),
     },
   ]);

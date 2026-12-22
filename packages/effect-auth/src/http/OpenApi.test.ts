@@ -149,14 +149,22 @@ const EXPECTED_PATHS = [
   "/scim/v2/ServiceProviderConfig",
   "/scim/v2/ResourceTypes",
   "/scim/v2/Schemas",
+  // Shared Signals (its own group, SSF 1.0 and RFC 8935).
+  "/.well-known/ssf-configuration",
+  "/ssf/streams",
+  "/ssf/status",
+  "/ssf/subjects/add",
+  "/ssf/subjects/remove",
+  "/ssf/verification",
+  "/ssf/events",
 ];
 
 const JSON_API = "application/vnd.api+json";
 
 /**
- * The endpoints whose wire format another specification fixes (the `auth` and
- * `scim` groups): RFC 8628, the SSO bindings, W3C DBSC, RFC 7517, OAuth 2.0 /
- * OIDC, RFC 7591 / 7592, RFC 8414 and SCIM 2.0.
+ * The endpoints whose wire format another specification fixes (the `auth`,
+ * `scim` and `ssf` groups): RFC 8628, the SSO bindings, W3C DBSC, RFC 7517,
+ * OAuth 2.0 / OIDC, RFC 7591 / 7592, RFC 8414, SCIM 2.0 and SSF 1.0.
  */
 const RFC_TIER_PATHS = [
   "/device/code",
@@ -192,10 +200,17 @@ const RFC_TIER_PATHS = [
   "/scim/v2/ServiceProviderConfig",
   "/scim/v2/ResourceTypes",
   "/scim/v2/Schemas",
+  "/.well-known/ssf-configuration",
+  "/ssf/streams",
+  "/ssf/status",
+  "/ssf/subjects/add",
+  "/ssf/subjects/remove",
+  "/ssf/verification",
+  "/ssf/events",
 ];
 
 /** The groups that make up the RFC tier. */
-const RFC_TIER_TAGS = HashSet.make("auth", "scim");
+const RFC_TIER_TAGS = HashSet.make("auth", "scim", "ssf");
 
 /** Whether an operation belongs to the RFC tier. */
 const isRfc = (operation: OpenApi.OpenAPISpecOperation) =>
@@ -329,6 +344,7 @@ describe("getOpenApiSpec", () => {
       "application/json",
       "application/samlmetadata+xml",
       "application/scim+json",
+      "application/secevent+jwt",
       "application/x-www-form-urlencoded",
     ]);
     // SCIM speaks `application/scim+json` throughout.

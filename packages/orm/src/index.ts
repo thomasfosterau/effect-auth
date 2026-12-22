@@ -61,6 +61,8 @@ export * as Preset from "./Preset.ts";
 export * as RateLimitStore from "./RateLimitStore.ts";
 /** @since 0.13.0 */
 export * as SessionStore from "./SessionStore.ts";
+/** @since 0.20.0 */
+export * as SharedSignalsStores from "./SharedSignalsStores.ts";
 /** @since 0.15.0 */
 export * as SignUpUserStores from "./SignUpUserStores.ts";
 /** @since 0.13.0 */

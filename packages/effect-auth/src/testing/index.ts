@@ -76,6 +76,8 @@ export {
   phoneOtpStoreConformance,
   sessionStoreConformance,
   ssoSessionStoreConformance,
+  ssfReplayStoreConformance,
+  ssfStreamStoreConformance,
   trustedDeviceStoreConformance,
   clientCertificateStoreConformance,
   userServiceStoreConformance,

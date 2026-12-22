@@ -355,6 +355,32 @@ describe("JwtService", () => {
     }),
   );
 
+  it.effect("signs a security event token as its claims alone, which verify refuses", () =>
+    Effect.gen(function* () {
+      const claims = {
+        iss: baseConfig.issuer,
+        aud: "https://api.example.com",
+        jti: "event-1",
+        // A SET has none: here so that only the `typ` can refuse it.
+        exp: Math.floor(DateTime.toEpochMillis(yield* DateTime.now) / 1000) + 60,
+        events: { "urn:example:event": {} },
+      };
+      const { signed, result } = yield* run(
+        Effect.gen(function* () {
+          const service = yield* Jwt.make(baseConfig);
+          const token = yield* service.signSecurityEvent(claims);
+          return { signed: token, result: yield* Effect.result(service.verify(token)) };
+        }),
+      );
+
+      const [header, payload] = jwsSegments(signed.split("."));
+      expect(jweHeader(header)).toMatchObject({ typ: "secevent+jwt" });
+      expect(decodeJsonObject(Buffer.from(payload, "base64url").toString("utf8"))).toEqual(claims);
+      assert(Result.isFailure(result));
+      expect(result.failure.message).toContain("Token type");
+    }),
+  );
+
   it.effect("refuses a token with no typ or another typ, and accepts application/at+jwt", () =>
     Effect.gen(function* () {
       const results = yield* run(

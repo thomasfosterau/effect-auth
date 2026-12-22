@@ -223,10 +223,17 @@ export const make = (
     const generateSessionId = (): Effect.Effect<string> => randomBase64UrlToken(crypto);
 
     /** Report sessions ended before their expiry to `afterSessionsEnded`. */
-    const sessionsEnded = (sessionIds: ReadonlyArray<string>): Effect.Effect<void> =>
+    const sessionsEnded = (
+      sessionIds: ReadonlyArray<string>,
+      userId: Option.Option<string>,
+    ): Effect.Effect<void> =>
       Arr.isReadonlyArrayEmpty(sessionIds)
         ? Effect.void
-        : notifyAfter(hooks.afterSessionsEnded, { scope: "sessions", sessionIds });
+        : notifyAfter(hooks.afterSessionsEnded, {
+            scope: "sessions",
+            sessionIds,
+            ...(Option.isSome(userId) && { userId: userId.value }),
+          });
 
     /**
      * Store `session`, holding its user to `maxSessionsPerUser`: in one store
@@ -265,7 +272,10 @@ export const make = (
             }),
           { concurrency: 1, discard: true },
         );
-        return yield* sessionsEnded(Arr.map(outcome.value, (evicted) => evicted.id));
+        return yield* sessionsEnded(
+          Arr.map(outcome.value, (evicted) => evicted.id),
+          Option.some(session.userId),
+        );
       });
     };
 
@@ -514,9 +524,23 @@ export const make = (
             sessionStore.get,
           );
           yield* hooks.beforeSignOut({ sessionId: storedId });
+          // Read for the hook alone, so a failed read never stops a sign-out.
+          const ended = yield* sessionStore
+            .get(storedId)
+            .pipe(
+              Effect.catch((error) =>
+                Effect.logWarning(
+                  "[effect-auth] reading a session being signed out failed",
+                  error,
+                ).pipe(Effect.as(Option.none<Types.Session>())),
+              ),
+            );
           yield* sessionStore.delete(storedId);
           // First: a failing `afterSignOut` must not hide that the session ended.
-          yield* sessionsEnded([storedId]);
+          yield* sessionsEnded(
+            [storedId],
+            Option.map(ended, (session) => session.userId),
+          );
           yield* hooks.afterSignOut({ sessionId: storedId });
         }).pipe(
           Effect.withSpan(Obs.spanNames.signOut),
@@ -545,7 +569,7 @@ export const make = (
         const held = sessions.some((session) => session.id === storedSessionId);
         if (held) {
           yield* sessionStore.delete(storedSessionId);
-          yield* sessionsEnded([storedSessionId]);
+          yield* sessionsEnded([storedSessionId], Option.some(userId));
         }
         return held;
       }),
@@ -558,7 +582,11 @@ export const make = (
         const others = sessions.filter((session) => session.id !== keepSessionId);
         yield* Effect.forEach(
           others,
-          (session) => Effect.andThen(sessionStore.delete(session.id), sessionsEnded([session.id])),
+          (session) =>
+            Effect.andThen(
+              sessionStore.delete(session.id),
+              sessionsEnded([session.id], Option.some(userId)),
+            ),
           { concurrency: 1, discard: true },
         );
       }),
