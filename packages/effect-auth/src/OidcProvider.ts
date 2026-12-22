@@ -22,6 +22,7 @@ import * as Result from "effect/Result";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
+import * as R from "effect/Record";
 import * as Str from "effect/String";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as MutableHashSet from "effect/MutableHashSet";
@@ -31,7 +32,7 @@ import { Base64Url, Hex } from "effect/encoding";
 import { AuthError, ErrorCode, type ImpersonationForbiddenError } from "./Errors.ts";
 import { guardCurrentSession } from "./Impersonation.ts";
 import { randomBase64UrlToken } from "./RandomToken.ts";
-import { JwtService } from "./Jwt.ts";
+import { type AlgorithmClaims, JwtService } from "./Jwt.ts";
 import * as Obs from "./Observability.ts";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
 import type { RateLimitConfig } from "./RateLimit.ts";
@@ -76,6 +77,8 @@ import * as Exchange from "./OidcTokenExchange.ts";
 import type { OidcActClaim, OidcActor, OidcGrantType } from "./OidcTokenExchange.ts";
 import * as Pushed from "./OidcPushedRequest.ts";
 import type { OidcAuthorizationParameters } from "./OidcPushedRequest.ts";
+import * as Responses from "./OidcResponseTypes.ts";
+import type { OidcFormPost, OidcResponseMode, OidcResponseType } from "./OidcResponseTypes.ts";
 import type * as Entity from "./Entity.ts";
 import type * as Policy from "./Policy.ts";
 
@@ -88,6 +91,8 @@ export {
 export type { OidcActClaim, OidcActor, OidcGrantType } from "./OidcTokenExchange.ts";
 export { memoryOidcPushedRequestStore, OidcPushedRequestStore } from "./OidcPushedRequest.ts";
 export type { OidcAuthorizationParameters, OidcPushedRequest } from "./OidcPushedRequest.ts";
+export { OIDC_RESPONSE_MODES, OIDC_RESPONSE_TYPES } from "./OidcResponseTypes.ts";
+export type { OidcFormPost, OidcResponseMode, OidcResponseType } from "./OidcResponseTypes.ts";
 
 /** Failure to register a client or process an authorization request. */
 export class OidcProviderError extends Schema.TaggedError<
@@ -216,7 +221,11 @@ export interface OidcClient {
    * token exchange are only for a client that names them.
    */
   readonly grantTypes?: readonly string[];
-  /** RFC 7591 `response_types` the client registered for. */
+  /**
+   * RFC 7591 `response_types` the client registered for. The authorization
+   * endpoint refuses any other with `unsupported_response_type`; when absent,
+   * the client may use `code` alone.
+   */
   readonly responseTypes?: readonly string[];
   /**
    * Space-separated scopes the client registered for. When present the
@@ -304,6 +313,10 @@ export interface OidcAuthorizationCode {
   readonly dpopJkt?: string;
   /** On a `pending_consent`: the pushed request its answer spends. */
   readonly requestUriHash?: string;
+  /** On a `pending_consent`: what its answer hands the client. Absent, a code. */
+  readonly responseType?: OidcResponseType;
+  /** On a `pending_consent`: how its answer reaches the client. Absent, the query. */
+  readonly responseMode?: OidcResponseMode;
   readonly expiresAt: DateTime.Utc;
   readonly createdAt: DateTime.Utc;
 }
@@ -489,6 +502,11 @@ export interface RegisterOidcClientInput {
   readonly grantTypes?: ReadonlyArray<OidcGrantType>;
   /** Space-separated scopes the client is held to; default any it may be granted. */
   readonly scope?: string;
+  /**
+   * The response types the client may use (default `code`): one of the others
+   * needs `OidcProviderConfig.legacyResponseTypes` too.
+   */
+  readonly responseTypes?: ReadonlyArray<OidcResponseType>;
 }
 
 /** Result of registering a client: the plaintext secret is shown exactly once. */
@@ -511,6 +529,11 @@ export interface UpdateOidcClientInput {
   readonly metadata?: Types.JsonObject;
   readonly grantTypes?: ReadonlyArray<OidcGrantType>;
   readonly scope?: string;
+  /**
+   * The response types the client may use (default `code`): one of the others
+   * needs `OidcProviderConfig.legacyResponseTypes` too.
+   */
+  readonly responseTypes?: ReadonlyArray<OidcResponseType>;
 }
 
 // -----------------------------------------------------------------------------
@@ -527,7 +550,10 @@ export const OIDC_TOKEN_ENDPOINT_AUTH_METHODS = [
 /** How a client authenticates at the token endpoint: one of `OIDC_TOKEN_ENDPOINT_AUTH_METHODS`. */
 export type OidcTokenEndpointAuthMethod = (typeof OIDC_TOKEN_ENDPOINT_AUTH_METHODS)[number];
 
-/** Grant types a dynamically registered client may ask for. */
+/**
+ * Grant types a dynamically registered client may ask for, and, under
+ * `OidcProviderConfig.legacyResponseTypes`, `implicit`.
+ */
 export const OIDC_DYNAMIC_GRANT_TYPES = ["authorization_code", "refresh_token"] as const;
 
 /**
@@ -542,8 +568,11 @@ export const OIDC_APPLICATION_TYPES = ["web", "native"] as const;
 /** One of {@link OIDC_APPLICATION_TYPES}. */
 export type OidcApplicationType = (typeof OIDC_APPLICATION_TYPES)[number];
 
-/** Response types a dynamically registered client may ask for. */
-export const OIDC_DYNAMIC_RESPONSE_TYPES = ["code"] as const;
+/**
+ * Response types a dynamically registered client may ask for: any but `code`
+ * only under `OidcProviderConfig.legacyResponseTypes`.
+ */
+export const OIDC_DYNAMIC_RESPONSE_TYPES = Responses.OIDC_RESPONSE_TYPES;
 
 /**
  * RFC 7591 §2 client metadata, camelCase (the HTTP layer decodes the
@@ -800,9 +829,11 @@ export interface OidcPushResult {
 
 /**
  * Outcome of an authorization request. All variants carry a `redirectTo` URL
- * the HTTP layer answers with a `302`:
+ * the HTTP layer answers with a `302`, unless there is a `formPost`, which it
+ * answers with a page that posts the form (OAuth 2.0 Form Post Response Mode):
  *
- * - `code`: success — `redirect_uri?code=...&state=...`
+ * - `code`: success — `redirect_uri?code=...&state=...`, or the tokens the
+ *   response type names
  * - `consent`: user consent required — the configured consent page, with a
  *   `consent_code` to post back to the consent endpoint
  * - `sign_in`: the user must sign in, choose an account or register first
@@ -811,14 +842,19 @@ export interface OidcPushResult {
  *   `redirect_uri?error=...&state=...`
  */
 export type OidcAuthorizeResult =
-  | { readonly type: "code"; readonly redirectTo: string }
+  | { readonly type: "code"; readonly redirectTo: string; readonly formPost?: OidcFormPost }
   | { readonly type: "consent"; readonly redirectTo: string; readonly consentCode: string }
   | {
       readonly type: "sign_in";
       readonly redirectTo: string;
       readonly prompt: "login" | "select_account" | "create";
     }
-  | { readonly type: "error"; readonly redirectTo: string; readonly error: string };
+  | {
+      readonly type: "error";
+      readonly redirectTo: string;
+      readonly error: string;
+      readonly formPost?: OidcFormPost;
+    };
 
 /** A parsed `POST /oauth2/token` request (snake_case per RFC 6749). */
 export interface OidcTokenRequest {
@@ -955,6 +991,11 @@ export interface TrustedOidcClient {
   readonly grantTypes?: ReadonlyArray<OidcGrantType>;
   /** Space-separated scopes the client is held to; default any it may be granted. */
   readonly scope?: string;
+  /**
+   * The response types the client may use (default `code`). Any other needs
+   * `OidcProviderConfig.legacyResponseTypes`, or the build dies.
+   */
+  readonly responseTypes?: ReadonlyArray<OidcResponseType>;
 }
 
 /**
@@ -1182,6 +1223,22 @@ export interface OidcProviderConfig {
    */
   readonly par?: OidcParConfig;
   /**
+   * Turn on the implicit and hybrid response types (`id_token`,
+   * `id_token token`, `code id_token`, `code token`, `code id_token token`),
+   * answered in the URL's fragment, for the clients whose `responseTypes` name
+   * them. Off by default, and best left off: OAuth 2.1 drops them and RFC 9700
+   * advises against them, since a token in a front-channel response can leak
+   * or be injected. Use `code` with PKCE unless a client can't.
+   */
+  readonly legacyResponseTypes?: boolean;
+  /**
+   * Accept `response_mode=form_post`, for any response type: the browser posts
+   * the response to the redirect URI, so it stays out of URLs, histories and
+   * logs. After a consent page, that page posts it (`formPost` in the answer to
+   * the consent). Off by default.
+   */
+  readonly formPostResponseMode?: boolean;
+  /**
    * `"fapi2"` holds every client to the authorization-server rules of the FAPI
    * 2.0 Security Profile: pushed requests only (`par` is on whether set or
    * not), `private_key_jwt` with the issuer as `aud`, DPoP-bound tokens, ES256
@@ -1358,8 +1415,8 @@ export class OidcProviderService extends Context.Service<
 
     /**
      * Resolve a pending consent request. Accepting records the consent and
-     * issues an authorization code; denying redirects with
-     * `error=access_denied`. The `userId` must match the pending request. An
+     * issues what the request's response type names; denying answers
+     * `error=access_denied`. A `formPost` is for the consent page to post. The `userId` must match the pending request. An
      * impersonation session in context is refused, as in {@link authorize}.
      */
     readonly consent: (
@@ -1367,7 +1424,7 @@ export class OidcProviderService extends Context.Service<
       consentCode: string,
       accept: boolean,
     ) => Effect.Effect<
-      { readonly redirectTo: string },
+      { readonly redirectTo: string; readonly formPost?: OidcFormPost },
       OidcProviderError | AuthError | ImpersonationForbiddenError
     >;
 
@@ -1498,15 +1555,22 @@ export class OidcProviderService extends Context.Service<
 /** SHA-256 hex digest used for every OIDC secret at rest (tokens, codes, secrets). */
 export const hashOidcSecret = hashToken;
 
+/** Where an authorization response goes, how, and the client's `state` to hand back. */
+interface ResponseTarget {
+  readonly mode: OidcResponseMode;
+  readonly redirectUri: string;
+  readonly state?: string;
+}
+
 /**
  * An authorization response to the client's redirect URI, success or error,
  * carrying the issuer as `iss` (RFC 9207 §2) against mix-up attacks.
  */
 const authorizationResponse = (
   issuer: string,
-  redirectUri: string,
-  params: Record<string, string>,
-): string => buildRedirect(redirectUri, { ...params, iss: issuer });
+  { mode, redirectUri, state }: ResponseTarget,
+  params: Readonly<Record<string, string>>,
+) => Responses.deliver(mode, redirectUri, { ...params, ...definedKeys({ state }), iss: issuer });
 
 /** RFC 8707 §2: a resource indicator is an absolute URI without a fragment. */
 const isResourceUri = (uri: string): boolean =>
@@ -1612,7 +1676,10 @@ const profileRules = (fapi2: boolean) =>
 /** Die unless `config` can hold to the profile it names. */
 const checkProfile = (
   config: OidcProviderConfig,
-  facts: Omit<Pushed.Fapi2Facts, "requirePKCE" | "clientsWithoutKeys" | "plainHttpRedirect">,
+  facts: Omit<
+    Pushed.Fapi2Facts,
+    "requirePKCE" | "legacyResponseTypes" | "clientsWithoutKeys" | "plainHttpRedirect"
+  >,
 ) => {
   const clients = config.trustedClients ?? [];
   const problems =
@@ -1620,6 +1687,7 @@ const checkProfile = (
       ? Pushed.fapi2Problems({
           ...facts,
           requirePKCE: config.requirePKCE ?? true,
+          legacyResponseTypes: config.legacyResponseTypes ?? false,
           clientsWithoutKeys: Arr.filter(clients, (client) => client.jwks === undefined).map(
             (client) => client.clientId,
           ),
@@ -1638,6 +1706,27 @@ const checkProfile = (
           message: `OidcProviderConfig.profile "fapi2" does not allow: ${problems.join("; ")}`,
         }),
       );
+};
+
+/** What `config` lets the authorization endpoint answer; dies for a client that names more. */
+const responseSupport = (config: OidcProviderConfig) => {
+  const support: Responses.Support = {
+    legacy: config.legacyResponseTypes ?? false,
+    formPost: config.formPostResponseMode ?? false,
+  };
+  const beyond = Arr.findFirst(
+    config.trustedClients ?? [],
+    (client) => !support.legacy && Arr.some(client.responseTypes ?? [], Responses.isLegacy),
+  );
+  return Option.match(beyond, {
+    onNone: () => Effect.succeed(support),
+    onSome: (client) =>
+      Effect.die(
+        new OidcProviderConfigError({
+          message: `The responseTypes of client ${client.clientId} need OidcProviderConfig.legacyResponseTypes`,
+        }),
+      ),
+  });
 };
 
 const pairwiseKeyOf = (pairwise: OidcProviderConfig["pairwiseSubjects"]) =>
@@ -1662,6 +1751,7 @@ const MAX_REQUEST_URI_LIFETIME_MS = 10 * 60 * 1000;
 const authorizeParameters = (request: OidcAuthorizeRequest): Record<string, string> =>
   definedKeys({
     response_type: request.responseType,
+    response_mode: request.responseMode,
     client_id: request.clientId,
     redirect_uri: request.redirectUri,
     scope: request.scope,
@@ -1704,35 +1794,35 @@ const withInteraction = (url: string, base: string, interaction: string): string
   return URL.canParse(url) ? resumed.toString() : `${resumed.pathname}${resumed.search}`;
 };
 
-/** An authorization error sent back to the client. */
-const authorizationError = (
-  issuer: string,
-  request: OidcAuthorizeRequest,
-  error: string,
-): OidcAuthorizeResult => ({
-  type: "error",
-  error,
-  redirectTo: authorizationResponse(issuer, request.redirectUri, {
-    error,
-    ...(request.state !== undefined && { state: request.state }),
-  }),
-});
-
-/** The error for a kind of request the provider, or this client's registration, doesn't cover. */
-const unsupportedRequest = (
+/**
+ * What `request` asks to be handed, or the error for a kind of request the
+ * provider, or this client's registration, doesn't cover.
+ */
+const readResponseType = (
+  support: Responses.Support,
   client: OidcClient,
   request: OidcAuthorizeRequest,
-): Option.Option<string> => {
+): Result.Result<OidcResponseType, string> => {
   // Ignoring a request object would drop what it asks for (§6).
-  if (request.request !== undefined) return Option.some("request_not_supported");
+  if (request.request !== undefined) return Result.fail("request_not_supported");
   // One of the provider's own never gets here: it is read first.
-  if (request.requestUri !== undefined) return Option.some("request_uri_not_supported");
-  // A dynamically registered client is held to the response_types it
-  // registered for; statically registered clients carry none.
-  return request.responseType === "code" &&
-    (client.responseTypes === undefined || client.responseTypes.includes("code"))
-    ? Option.none()
-    : Option.some("unsupported_response_type");
+  if (request.requestUri !== undefined) return Result.fail("request_uri_not_supported");
+  return Result.flatMap(
+    Result.fromOption(
+      Option.filter(
+        Responses.allowedType(support, client.responseTypes ?? ["code"], request),
+        // The authorization endpoint sees no proof to bind a token to.
+        (type) => !(client.dpopBoundAccessTokens === true && Responses.issuedBy(type).accessToken),
+      ),
+      () => "unsupported_response_type",
+    ),
+    (type) =>
+      Responses.refusesMode(support, request) ||
+      // OIDC Core §3.2.2.1 and §3.3.2.11: what stops an ID token being injected.
+      (Responses.issuedBy(type).idToken && (request.nonce ?? "") === "")
+        ? Result.fail("invalid_request")
+        : Result.succeed(type),
+  );
 };
 
 /** A claim value released by the userinfo endpoint and the id_token profile claims. */
@@ -2218,6 +2308,7 @@ export const make = (
                   backchannelLogoutUri: c.backchannelLogoutUri,
                   grantTypes: c.grantTypes,
                   scope: c.scope,
+                  responseTypes: c.responseTypes,
                 }),
               } satisfies OidcClient,
             ] as const;
@@ -2252,6 +2343,7 @@ export const make = (
       ),
     );
     const pushedRequests = yield* pushedRequestsOf(config);
+    const responses = yield* responseSupport(config);
     yield* checkProfile(config, {
       codeExpiresIn,
       parRequired: Option.exists(pushedRequests, ({ required }) => required),
@@ -2476,15 +2568,20 @@ export const make = (
           Effect.asSome(Effect.map(flow.sidFor(client.clientId, id), (sid) => ({ id, sid }))),
       });
 
-    /** Issue a code, remembering `client` for the end of the session it is granted in. */
-    const issueGrant = (client: OidcClient, fields: CodeFields) =>
-      Effect.gen(function* () {
-        const { session, userId } = fields;
-        if (session !== undefined && Option.isSome(logout)) {
-          yield* logout.value.remember(client, { userId, session });
-        }
-        return yield* issueCode("authorization_code", fields);
-      });
+    /** How the answer to `request` reaches its client. */
+    const targetOf = (request: OidcAuthorizeRequest): ResponseTarget => ({
+      mode: Responses.modeOf(responses, request),
+      redirectUri: request.redirectUri,
+      ...definedKeys({ state: request.state }),
+    });
+
+    /** An authorization error sent back to the client. */
+    const refuseTo = (target: ResponseTarget, error: string) =>
+      ({
+        type: "error",
+        error,
+        ...authorizationResponse(config.issuer, target, { error }),
+      }) satisfies OidcAuthorizeResult;
 
     /**
      * Whether `id_token_hint` names `subject`. `None` for a hint this provider
@@ -2530,7 +2627,7 @@ export const make = (
       Effect.gen(function* () {
         const prompts = SignIn.parsePrompts(request.prompt);
         const refuse = (error: string) =>
-          Option.some(authorizationError(config.issuer, request, error));
+          Option.some<OidcAuthorizeResult>(refuseTo(targetOf(request), error));
         if (!SignIn.validSignInParameters(prompts, Option.fromUndefinedOr(request.maxAge))) {
           return refuse("invalid_request");
         }
@@ -2631,9 +2728,10 @@ export const make = (
         readonly claims: Option.Option<OidcGrantedClaims>;
         readonly sid: Option.Option<string>;
       },
+      algorithmClaims?: AlgorithmClaims,
     ) =>
       Effect.gen(function* () {
-        const signed = yield* jwt.signIdToken({
+        const idTokenClaims = {
           sub: yield* subjectFor(grant.client, user.id),
           ...(yield* claimsFor(
             grant.client,
@@ -2649,8 +2747,8 @@ export const make = (
             onSome: authenticationClaims,
           }),
           ...(Option.isSome(grant.sid) && { sid: grant.sid.value }),
-        });
-        return signed.token;
+        };
+        return (yield* jwt.signIdToken(idTokenClaims, algorithmClaims)).token;
       }).pipe(
         Effect.catchTag("JwtError", (e) =>
           Effect.fail(new OidcTokenError({ error: "server_error", description: e.message })),
@@ -3054,6 +3152,85 @@ export const make = (
         } satisfies OidcTokenResult;
       });
 
+    /** The access token `type` hands over in the authorization response, if any. */
+    const frontChannelToken = (type: OidcResponseType, fields: CodeFields) =>
+      Effect.gen(function* () {
+        if (!Responses.issuedBy(type).accessToken) return Option.none<OidcTokenResult>();
+        const { claims, clientId, resource, scopes, userId } = fields;
+        return Option.some<OidcTokenResult>(
+          yield* issueAccessToken(Option.none(), {
+            clientId,
+            userId,
+            scopes,
+            familyId: yield* randomToken(),
+            expiresAt: DateTime.add(yield* DateTime.now, { milliseconds: accessTokenExpiresIn }),
+            ...definedKeys({ audience: resource, claims }),
+          }),
+        );
+      });
+
+    /**
+     * Answer a granted request with all that `type` names. `client` is
+     * remembered for the end of the session the grant is made in.
+     */
+    const answerGrant = (
+      client: OidcClient,
+      type: OidcResponseType,
+      fields: CodeFields,
+      target: ResponseTarget,
+    ) =>
+      Effect.gen(function* () {
+        const { session, userId } = fields;
+        const issues = Responses.issuedBy(type);
+        // The token endpoint reads the user again for a code; tokens handed over here can't wait.
+        const user = Responses.isLegacy(type) ? yield* activeUser(userId) : Option.none();
+        if (Responses.isLegacy(type) && Option.isNone(user)) {
+          return refuseTo(target, "access_denied");
+        }
+        if (session !== undefined && Option.isSome(logout)) {
+          yield* logout.value.remember(client, { userId, session });
+        }
+        const code = issues.code
+          ? Option.some(yield* issueCode("authorization_code", fields))
+          : Option.none<string>();
+        const token = yield* frontChannelToken(type, fields);
+        const accessToken = Option.map(token, (issued) => issued.accessToken);
+        const idToken = yield* Effect.transposeOption(
+          Option.map(
+            Option.filter(user, () => issues.idToken),
+            (holder) =>
+              mintIdToken(
+                holder,
+                {
+                  client,
+                  scopes: fields.scopes,
+                  ...definedKeys({ nonce: fields.nonce }),
+                  authentication: Option.fromUndefinedOr(fields.authentication),
+                  claims: Option.fromUndefinedOr(fields.claims),
+                  sid: Option.map(Option.fromUndefinedOr(session), ({ sid }) => sid),
+                },
+                Responses.bindingClaims(digest, { code, accessToken }),
+              ),
+          ),
+        );
+        return {
+          type: "code",
+          ...authorizationResponse(config.issuer, target, {
+            ...R.getSomes({ code, access_token: accessToken, id_token: idToken }),
+            ...Option.match(token, {
+              onNone: () => ({}),
+              onSome: ({ expiresIn, scope, tokenType }) => ({
+                token_type: tokenType,
+                expires_in: `${expiresIn}`,
+                scope,
+              }),
+            }),
+          }),
+        } satisfies OidcAuthorizeResult;
+      }).pipe(
+        Effect.catchTag("OidcTokenError", ({ error }) => Effect.succeed(refuseTo(target, error))),
+      );
+
     /**
      * The `client_credentials` grant (OAuth 2.1 §4.2): a token that acts for
      * the client itself. Scopes about a user mean nothing on it, so they are
@@ -3363,9 +3540,14 @@ export const make = (
     };
 
     /** Whether the request's PKCE and DPoP bindings are well formed and all there. */
-    const bindingsValid = (client: OidcClient, request: OidcAuthorizationParameters) => {
+    const bindingsValid = (
+      client: OidcClient,
+      request: OidcAuthorizationParameters,
+      type: OidcResponseType,
+    ) => {
       const { codeChallenge, codeChallengeMethod, dpopJkt } = request;
       if (dpopJkt !== undefined && !Pushed.isThumbprint(dpopJkt)) return false;
+      if (!Responses.issuedBy(type).code) return true;
       // PKCE: mandatory for public clients, and for everyone unless
       // `requirePKCE` is turned off.
       if (codeChallenge === undefined) {
@@ -3382,11 +3564,17 @@ export const make = (
       client: OidcClient,
       request: OidcAuthorizeRequest,
     ): Result.Result<
-      { readonly scopes: ReadonlyArray<string>; readonly claims: Claims.RequestedClaims },
+      {
+        readonly type: OidcResponseType;
+        readonly scopes: ReadonlyArray<string>;
+        readonly claims: Claims.RequestedClaims;
+      },
       string
     > => {
-      const unsupported = unsupportedRequest(client, request);
-      if (Option.isSome(unsupported)) return Result.fail(unsupported.value);
+      const read = readResponseType(responses, client, request);
+      if (Result.isFailure(read)) return Result.fail(read.failure);
+      const type = read.success;
+      const issues = Responses.issuedBy(type);
       const resource = Option.fromUndefinedOr(request.resource);
       // RFC 8707 §2: a resource the server does not know is refused.
       if (
@@ -3395,9 +3583,16 @@ export const make = (
       ) {
         return Result.fail("invalid_target");
       }
-      const scopes = parseScopes(request.scope);
-      if (!scopesAllowed(client, scopes, resource)) return Result.fail("invalid_scope");
-      if (!bindingsValid(client, request)) return Result.fail("invalid_request");
+      const asked = parseScopes(request.scope);
+      if (
+        !scopesAllowed(client, asked, resource) ||
+        (issues.idToken && !asked.includes("openid"))
+      ) {
+        return Result.fail("invalid_scope");
+      }
+      // OIDC Core §11: without a code there is no refresh token to ask for.
+      const scopes = issues.code ? asked : Arr.filter(asked, (s) => s !== "offline_access");
+      if (!bindingsValid(client, request, type)) return Result.fail("invalid_request");
       const mayAsk = (scope: string) =>
         allowedScopes.includes(scope) &&
         (client.scope === undefined || parseScopes(client.scope).includes(scope));
@@ -3407,7 +3602,7 @@ export const make = (
           : Option.some(Claims.noClaims);
       return Option.match(claims, {
         onNone: () => Result.fail("invalid_request"),
-        onSome: (asked) => Result.succeed({ scopes, claims: asked }),
+        onSome: (requested) => Result.succeed({ type, scopes, claims: requested }),
       });
     };
 
@@ -3699,6 +3894,50 @@ export const make = (
         return yield* Effect.void;
       });
 
+    /** RFC 7591 §2: a client's grant and response types, which must agree. */
+    const checkedResponseTypes = Effect.fnUntraced(function* (metadata: OidcClientMetadata) {
+      const grantTypes = metadata.grantTypes ?? ["authorization_code"];
+      const grantable = [...OIDC_DYNAMIC_GRANT_TYPES, ...(responses.legacy ? ["implicit"] : [])];
+      const badGrant = Arr.findFirst(grantTypes, (grant) => !Arr.contains(grantable, grant));
+      if (Option.isSome(badGrant)) {
+        return yield* invalidMetadata(`Unsupported grant_type: ${badGrant.value}`);
+      }
+      const supported = Responses.supportedTypes(responses);
+      const responseTypes = yield* Effect.forEach(
+        metadata.responseTypes ?? ["code"],
+        (value) =>
+          Option.filter(Responses.parseResponseType(value), (type) =>
+            Arr.contains(supported, type),
+          ).pipe(
+            Effect.fromOption,
+            Effect.mapError(() => invalidMetadata(`Unsupported response_type: ${value}`)),
+          ),
+        { concurrency: 1 },
+      );
+      const issued = Arr.map(responseTypes, Responses.issuedBy);
+      const usesCode = Arr.some(issued, ({ code }) => code);
+      if (usesCode !== grantTypes.includes("authorization_code")) {
+        return yield* invalidMetadata(
+          usesCode
+            ? "grant_types must include authorization_code"
+            : "response_types must include code",
+        );
+      }
+      if (Arr.some(responseTypes, Responses.isLegacy) && !grantTypes.includes("implicit")) {
+        return yield* invalidMetadata("grant_types must include implicit");
+      }
+      if (Arr.isReadonlyArrayEmpty(responseTypes)) {
+        return yield* invalidMetadata("response_types must not be empty");
+      }
+      if (
+        metadata.dpopBoundAccessTokens === true &&
+        Arr.some(issued, ({ accessToken }) => accessToken)
+      ) {
+        return yield* invalidMetadata("dpop_bound_access_tokens excludes the token response types");
+      }
+      return { grantTypes, responseTypes };
+    });
+
     /**
      * Validate RFC 7591 metadata and fill in the spec defaults. Anything the
      * provider cannot honour is rejected rather than silently narrowed, so a
@@ -3708,8 +3947,13 @@ export const make = (
       metadata: OidcClientMetadata,
     ): Effect.Effect<NormalizedOidcClientMetadata, OidcRegistrationError> =>
       Effect.gen(function* () {
+        const { grantTypes, responseTypes } = yield* checkedResponseTypes(metadata);
         const applicationType = yield* checkRegisteredRedirectUris(
-          metadata,
+          // OIDC Registration §2: a client is `web` by default, and a web client
+          // sent tokens in the front channel takes them at https URLs alone.
+          Arr.some(responseTypes, Responses.isLegacy)
+            ? { applicationType: "web", ...metadata }
+            : metadata,
           dcr?.allowedRedirectUriSchemes ?? [],
         );
 
@@ -3724,32 +3968,6 @@ export const make = (
         }
         const sector = yield* checkedSector(metadata);
         const logoutUris = yield* checkedLogout(metadata);
-
-        const grantTypes = metadata.grantTypes ?? ["authorization_code"];
-        const badGrant = Arr.findFirst(
-          grantTypes,
-          (grant) => !OIDC_DYNAMIC_GRANT_TYPES.some((supported) => supported === grant),
-        );
-        if (Option.isSome(badGrant)) {
-          return yield* invalidMetadata(`Unsupported grant_type: ${badGrant.value}`);
-        }
-        if (!grantTypes.includes("authorization_code")) {
-          return yield* invalidMetadata("grant_types must include authorization_code");
-        }
-
-        const responseTypes = metadata.responseTypes ?? ["code"];
-        const badResponseType = Arr.findFirst(
-          responseTypes,
-          (responseType) =>
-            !OIDC_DYNAMIC_RESPONSE_TYPES.some((supported) => supported === responseType),
-        );
-        if (Option.isSome(badResponseType)) {
-          return yield* invalidMetadata(`Unsupported response_type: ${badResponseType.value}`);
-        }
-        // RFC 7591 §2: the two lists must agree — authorization_code needs `code`.
-        if (!responseTypes.includes("code")) {
-          return yield* invalidMetadata("response_types must include code");
-        }
 
         const scope = metadata.scope ?? dcr?.defaultScope ?? allowedScopes.join(" ");
         const scopes = parseScopes(scope);
@@ -3938,9 +4156,12 @@ export const make = (
         registration_endpoint: `${config.issuer}/register`,
       }),
       scopes_supported: [...supportedScopes],
-      response_types_supported: ["code"],
-      response_modes_supported: ["query"],
-      grant_types_supported: [...Exchange.OIDC_GRANT_TYPES],
+      response_types_supported: [...Responses.supportedTypes(responses)],
+      response_modes_supported: [...Responses.supportedModes(responses)],
+      grant_types_supported: [
+        ...Exchange.OIDC_GRANT_TYPES,
+        ...(responses.legacy ? ["implicit"] : []),
+      ],
       token_endpoint_auth_methods_supported: [...authMethodsSupported],
       revocation_endpoint: revocationEndpoint,
       revocation_endpoint_auth_methods_supported: [...authMethodsSupported],
@@ -4127,6 +4348,7 @@ export const make = (
             backchannelLogoutUri: input.backchannelLogoutUri,
             grantTypes: input.grantTypes,
             scope: input.scope,
+            responseTypes: input.responseTypes,
           }),
           createdAt: now,
           updatedAt: now,
@@ -4180,7 +4402,11 @@ export const make = (
           ...(input.skipConsent !== undefined && { skipConsent: input.skipConsent }),
           ...(input.disabled !== undefined && { disabled: input.disabled }),
           ...(input.metadata !== undefined && { metadata: input.metadata }),
-          ...definedKeys({ grantTypes: input.grantTypes, scope: input.scope }),
+          ...definedKeys({
+            grantTypes: input.grantTypes,
+            scope: input.scope,
+            responseTypes: input.responseTypes,
+          }),
           updatedAt: yield* DateTime.now,
         });
       }),
@@ -4218,13 +4444,13 @@ export const make = (
               });
             }
 
-            const errorRedirect = (error: string) =>
-              authorizationError(config.issuer, request, error);
+            const target = targetOf(request);
+            const errorRedirect = (error: string) => refuseTo(target, error);
 
             if (Option.isSome(problem)) return errorRedirect(problem.value);
             const checked = readGrantRequest(client, request);
             if (Result.isFailure(checked)) return errorRedirect(checked.failure);
-            const { claims, scopes } = checked.success;
+            const { claims, scopes, type } = checked.success;
             const signIn = yield* signInFor(client, user, request, claims);
             if (Option.isSome(signIn)) return signIn.value;
 
@@ -4278,6 +4504,8 @@ export const make = (
               }
               const consentCode = yield* issueCode("pending_consent", {
                 ...codeFields,
+                responseType: type,
+                responseMode: target.mode,
                 ...definedKeys({ requestUriHash: Option.getOrUndefined(pushed) }),
               });
               return {
@@ -4296,14 +4524,7 @@ export const make = (
             }
 
             if (!(yield* spendPushed(pushed))) return errorRedirect("invalid_request_uri");
-            const code = yield* issueGrant(client, codeFields);
-            return {
-              type: "code",
-              redirectTo: authorizationResponse(config.issuer, request.redirectUri, {
-                code,
-                ...(request.state !== undefined && { state: request.state }),
-              }),
-            } satisfies OidcAuthorizeResult;
+            return yield* answerGrant(client, type, codeFields, target);
           }).pipe(Effect.withSpan(Obs.spanNames.oidcAuthorize)),
       ),
 
@@ -4321,7 +4542,7 @@ export const make = (
             Effect.catchTag("AuthError", () => Effect.succeedNone),
           );
           if (Option.exists(client, (c) => c.redirectUris.includes(request.redirectUri))) {
-            return authorizationError(config.issuer, request, refusal.value);
+            return refuseTo(targetOf(request), refusal.value);
           }
         }
         const page = SignIn.requiredSignIn({
@@ -4376,14 +4597,12 @@ export const make = (
               });
             }
 
-            if (!accept) {
-              return {
-                redirectTo: authorizationResponse(config.issuer, pending.redirectUri, {
-                  error: "access_denied",
-                  ...(pending.state !== undefined && { state: pending.state }),
-                }),
-              };
-            }
+            const target: ResponseTarget = {
+              mode: pending.responseMode ?? "query",
+              redirectUri: pending.redirectUri,
+              ...definedKeys({ state: pending.state }),
+            };
+            if (!accept) return refuseTo(target, "access_denied");
 
             const now = yield* DateTime.now;
             const existing = yield* consentStore.get(userId, pending.clientId);
@@ -4405,19 +4624,18 @@ export const make = (
               expiresAt: _e,
               createdAt: _c,
               requestUriHash: _pushed,
+              responseType = "code",
+              responseMode: _mode,
               ...fields
             } = pending;
-            const client = yield* getClient(pending.clientId);
-            const code = yield* Option.match(client, {
-              onNone: () => issueCode("authorization_code", fields),
-              onSome: (found) => issueGrant(found, fields),
+            const client = Option.filter(
+              yield* getClient(pending.clientId),
+              ({ disabled }) => !disabled,
+            );
+            return yield* Option.match(client, {
+              onNone: () => Effect.succeed(refuseTo(target, "unauthorized_client")),
+              onSome: (found) => answerGrant(found, responseType, fields, target),
             });
-            return {
-              redirectTo: authorizationResponse(config.issuer, pending.redirectUri, {
-                code,
-                ...(pending.state !== undefined && { state: pending.state }),
-              }),
-            };
           }).pipe(Effect.withSpan(Obs.spanNames.oidcConsent)),
       ),
 

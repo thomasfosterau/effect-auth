@@ -574,6 +574,53 @@ const provider = OidcProviderService.layer({
 - One that is unknown, expired, used or another client's is a `400` naming `invalid_request_uri`, never a redirect. A parameter beside it that differs from what was pushed is `invalid_request`.
 - `required: true` refuses every request that was not pushed.
 
+### Implicit and hybrid response types
+
+Use `code` with PKCE. OAuth 2.1 drops the types that hand a token over in the authorization response, and RFC 9700 advises against them, because a token in a URL can leak or be injected. For an existing client that can't change, two settings turn them on: the provider's, and that client's own list.
+
+```ts
+OidcProviderService.layer({
+  ...config,
+  legacyResponseTypes: true,
+  trustedClients: [
+    {
+      clientId: "legacy-portal",
+      clientSecret,
+      name: "Portal",
+      redirectUris: ["https://portal.example.com/callback"],
+      responseTypes: ["code id_token"],
+    },
+  ],
+});
+```
+
+- The types are `id_token`, `id_token token`, `code id_token`, `code token` and `code id_token token`. A client asking for one its `responseTypes` doesn't list gets `unsupported_response_type`; without the list it may use `code` alone. A dynamically registered client also needs the `implicit` grant.
+- The response, or the error, goes in the URL's fragment. `response_mode=query` is refused for these types.
+- An ID token needs the `openid` scope and a `nonce`, and carries `at_hash` and `c_hash` for the access token and code beside it.
+- No refresh token is issued at this endpoint. A client held to DPoP can't be given an access token there.
+
+### Posting the response
+
+`formPostResponseMode: true` accepts `response_mode=form_post` for any response type, `code` included: a page posts the response to the redirect URI, so it stays out of URLs, browser history and logs. The client must accept a cross-site `POST`, so a cookie it keeps its `state` in needs `SameSite=None; Secure`.
+
+When the user answered your consent page, that page does the posting. The answer to `POST /oauth2/consent` then has `formPost`:
+
+```ts
+const { redirectTo, formPost } = await auth.oidc.consent({ consentCode, accept: true });
+if (formPost === undefined) {
+  location.assign(redirectTo);
+} else {
+  const form = document.createElement("form");
+  form.method = "post";
+  form.action = formPost.action;
+  for (const [name, value] of Object.entries(formPost.fields)) {
+    form.append(Object.assign(document.createElement("input"), { type: "hidden", name, value }));
+  }
+  document.body.append(form);
+  form.submit();
+}
+```
+
 ### The FAPI 2.0 profile
 
 `profile: "fapi2"` holds the whole provider to the authorization-server rules of the FAPI 2.0 Security Profile, for APIs such as banking and health records:
@@ -581,6 +628,7 @@ const provider = OidcProviderService.layer({
 - `par` is on and required, whether you set it or not.
 - Every client is a trusted client with `jwks`, authenticates with `private_key_jwt`, and names the issuer, as a single string, as the assertion's `aud`.
 - Every token is DPoP-bound. Assertions and proofs are signed with ES256 or EdDSA; RS256 is refused.
+- No implicit or hybrid response types.
 - No `http` redirect URI, except a native app's loopback address.
 - A code lives 60 seconds at most, which becomes the default.
 - A refresh token is not rotated: it works until it expires or is revoked.
@@ -603,4 +651,4 @@ Two deliberate deviations from RFC 7592 §3.1: the read response omits `client_s
 
 Neither a metadata-document client nor introspection stores anything. The provider needs an `OidcClientStore`, `OidcCodeStore`, `OidcConsentStore` and `OidcTokenStore`; the package ships only in-memory ones (`/testing`), so write yours against your database and run the [store conformance suite](./byo-stores.md) on them.
 
-Dynamic registration writes through `OidcClientStore`. Clients created this way carry a few extra optional fields (`registrationAccessTokenHash`, `tokenEndpointAuthMethod`, `grantTypes`, `responseTypes`, `scope`, `dynamicallyRegistered`, `applicationType`, `jwks` or `jwksUri` for a `private_key_jwt` client, and `dpopBoundAccessTokens`), and a token record carries `jkt` when DPoP-bound `audience` when restricted to a resource, and `exchangedFrom` and `actor` when exchanged (a client's own token has no `userId`), and a code `resource`, `dpopJkt` when bound to a DPoP key and `requestUriHash` while a pushed request awaits consent, so a custom store implementation must round-trip them for RFC 7592 and the per-client grant/scope checks to work.
+Dynamic registration writes through `OidcClientStore`. Clients created this way carry a few extra optional fields (`registrationAccessTokenHash`, `tokenEndpointAuthMethod`, `grantTypes`, `responseTypes`, `scope`, `dynamicallyRegistered`, `applicationType`, `jwks` or `jwksUri` for a `private_key_jwt` client, and `dpopBoundAccessTokens`), and a token record carries `jkt` when DPoP-bound `audience` when restricted to a resource, and `exchangedFrom` and `actor` when exchanged (a client's own token has no `userId`), and a code `resource`, `dpopJkt` when bound to a DPoP key and `requestUriHash` while a pushed request awaits consent, and `responseType` and `responseMode` while any request does, so a custom store implementation must round-trip them for RFC 7592 and the per-client grant/scope checks to work.

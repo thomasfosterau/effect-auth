@@ -221,6 +221,18 @@ export interface IdTokenClaims {
 }
 
 /**
+ * Claims that depend on the algorithm an `id_token` is signed with, such as
+ * `at_hash` and `c_hash` (OIDC Core §3.3.2.11): answered once the key is known.
+ *
+ * @since 0.20.0
+ */
+export type AlgorithmClaims = (
+  algorithm: Jwk.AsymmetricAlgorithm,
+) => Effect.Effect<Types.JsonObject>;
+
+const noAlgorithmClaims: AlgorithmClaims = () => Effect.succeed({});
+
+/**
  * What an OIDC Logout Token names (OIDC Back-Channel Logout §2.4), handed to
  * {@link JwtService.signLogoutToken}, which adds the rest.
  *
@@ -279,10 +291,12 @@ export class JwtService extends Context.Service<
      * Sign an OIDC `id_token` with the same keys. The header is
      * `{ alg, kid, typ: "JWT" }`, so {@link verify} refuses the result; the
      * payload is exactly `claims` plus `iat` and `exp`, never
-     * `definePayload` or the configured `audience`.
+     * `definePayload` or the configured `audience`, and what
+     * `algorithmClaims` answers for the signing key's algorithm.
      */
     readonly signIdToken: (
       claims: IdTokenClaims,
+      algorithmClaims?: AlgorithmClaims,
     ) => Effect.Effect<JwtSignResult, JwtError | Errors.AuthError>;
 
     /**
@@ -847,10 +861,13 @@ export const makeWithSigner = (
       typ: string,
       payload: Types.JsonObject,
       exp: number,
+      algorithmClaims: AlgorithmClaims = noAlgorithmClaims,
     ) {
       const token = yield* Effect.flatMap(asJwtError(signer.activeKey), (key) =>
         CryptoProfile.allowsJwsAlgorithm(profile, key.algorithm)
-          ? asJwtError(Signer.signCompact(signer, key, payload, typ))
+          ? Effect.flatMap(algorithmClaims(key.algorithm), (more) =>
+              asJwtError(Signer.signCompact(signer, key, { ...payload, ...more }, typ)),
+            )
           : Effect.fail(
               new JwtError({
                 code: Errors.ErrorCode.JWT_ALGORITHM_NOT_ALLOWED,
@@ -908,11 +925,12 @@ export const makeWithSigner = (
         }),
       ),
 
-      signIdToken: Effect.fn("JwtService.signIdToken")((claims: IdTokenClaims) =>
-        Effect.gen(function* () {
-          const times = lifetime(yield* Clock.currentTimeMillis);
-          return yield* signToken("JWT", { ...claims, ...times }, times.exp);
-        }),
+      signIdToken: Effect.fn("JwtService.signIdToken")(
+        (claims: IdTokenClaims, algorithmClaims?: AlgorithmClaims) =>
+          Effect.gen(function* () {
+            const times = lifetime(yield* Clock.currentTimeMillis);
+            return yield* signToken("JWT", { ...claims, ...times }, times.exp, algorithmClaims);
+          }),
       ),
 
       signLogoutToken: Effect.fn("JwtService.signLogoutToken")((claims: LogoutTokenClaims) =>

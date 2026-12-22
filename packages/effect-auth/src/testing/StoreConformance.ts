@@ -3997,6 +3997,8 @@ const makeOidcCode = (userId: string): OidcAuthorizationCode => ({
   session: { id: digest(), sid: digest() },
   dpopJkt: digest(),
   requestUriHash: digest(),
+  responseType: "code id_token",
+  responseMode: "form_post",
   expiresAt: instant(60 * 1000),
   createdAt: instant(),
 });
@@ -4006,6 +4008,7 @@ const makePushedRequest = (): OidcPushedRequest => ({
   clientId: "conformance-client",
   parameters: {
     responseType: "code",
+    responseMode: "form_post",
     redirectUri: "https://client.example.com/callback",
     scope: "openid",
     codeChallenge: digest(),

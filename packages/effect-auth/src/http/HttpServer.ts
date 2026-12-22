@@ -150,13 +150,16 @@ import {
   type OidcIntrospection,
   type OidcTokenError,
   type OidcAuthorizeRequest,
+  type OidcAuthorizeResult,
   type OidcPushedAuthorizeRequest,
   type OidcTokenPresentation,
   type OidcRegistrationError,
   type RegisterOidcClientInput,
   type UpdateOidcClientInput,
 } from "../OidcProvider.ts";
+import { parseResponseType } from "../OidcResponseTypes.ts";
 import { isGrantType } from "../OidcTokenExchange.ts";
+import { formPostResponse } from "./FormPost.ts";
 import {
   type RegisterProviderInput,
   type RegisterSamlProviderInput,
@@ -1200,6 +1203,10 @@ const oauthClientResource = (c: OidcClient): R.OAuthClient =>
         postLogoutRedirectUris: c.postLogoutRedirectUris,
         backchannelLogoutUri: c.backchannelLogoutUri,
         grantTypes: c.grantTypes?.filter(isGrantType),
+        responseTypes:
+          c.responseTypes === undefined
+            ? undefined
+            : Arr.getSomes(Arr.map(c.responseTypes, parseResponseType)),
         scope: c.scope,
       }),
       clientType: c.type,
@@ -2128,6 +2135,7 @@ type OidcAuthorizeQuery = Schema.Struct.Type<typeof S.OidcAuthorizeParameters>;
 /** The authorization parameters of a query or a pushed form, `redirect_uri` and `response_type` apart. */
 const authorizationParameters = (query: OidcAuthorizeQuery) =>
   definedKeys({
+    responseMode: query.response_mode,
     scope: query.scope,
     state: query.state,
     codeChallenge: query.code_challenge,
@@ -2143,6 +2151,12 @@ const authorizationParameters = (query: OidcAuthorizeQuery) =>
     resource: query.resource,
     dpopJkt: query.dpop_jkt,
   });
+
+/** Send the browser on with an authorization response, or have it post one. */
+const authorizationAnswer = (result: OidcAuthorizeResult) =>
+  "formPost" in result && result.formPost !== undefined
+    ? formPostResponse(result.formPost)
+    : HttpServerResponse.redirect(result.redirectTo, { status: 302 });
 
 /** The authorization request of a query, answered `400` when it could never be answered with a redirect. */
 const readAuthorizeRequest = (
@@ -4022,6 +4036,7 @@ const oauthClientInput = (
     postLogoutRedirectUris: a.postLogoutRedirectUris,
     backchannelLogoutUri: a.backchannelLogoutUri ?? undefined,
     grantTypes: a.grantTypes,
+    responseTypes: a.responseTypes,
     scope: a.scope,
   }),
   ...(a.clientType !== undefined && { type: a.clientType }),
@@ -4039,7 +4054,11 @@ const oauthClientUpdate = (a: S.OidcClientUpdatePayload): UpdateOidcClientInput 
   ...(a.backchannelLogoutUri !== undefined && {
     backchannelLogoutUri: Option.fromNullOr(a.backchannelLogoutUri),
   }),
-  ...definedKeys({ grantTypes: a.grantTypes, scope: a.scope }),
+  ...definedKeys({
+    grantTypes: a.grantTypes,
+    responseTypes: a.responseTypes,
+    scope: a.scope,
+  }),
   ...(a.skipConsent !== undefined && { skipConsent: a.skipConsent }),
   ...(a.disabled !== undefined && { disabled: a.disabled }),
   ...(a.metadata !== undefined && { metadata: a.metadata }),
@@ -5369,7 +5388,7 @@ export const authGroupLayer = (
             const anonymous = yield* oidc.service
               .authorizeAnonymous(authorizeRequest)
               .pipe(oidcProviderFailures);
-            return HttpServerResponse.redirect(anonymous.redirectTo, { status: 302 });
+            return authorizationAnswer(anonymous);
           }
           // A code would hand a client tokens and a consent that outlive the
           // impersonation.
@@ -5381,7 +5400,7 @@ export const authGroupLayer = (
               sessionId: session.resolved.session.id,
             })
             .pipe(actingAs(session.resolved.session), oidcCallerFailures);
-          return HttpServerResponse.redirect(result.redirectTo, { status: 302 });
+          return authorizationAnswer(result);
         }),
       )
       .handle("oidcAuthorizePost", ({ payload, request }) =>
@@ -5468,7 +5487,7 @@ export const authGroupLayer = (
           const result = yield* oidc.service
             .consent(resolved.user.id, payload.consentCode, payload.accept)
             .pipe(actingAs(resolved.session), oidcCallerFailures);
-          return { redirectTo: result.redirectTo };
+          return { redirectTo: result.redirectTo, ...definedKeys({ formPost: result.formPost }) };
         }),
       )
       .handle("oidcToken", ({ payload, request }) =>

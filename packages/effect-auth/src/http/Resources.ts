@@ -10,6 +10,7 @@
 import * as Schema from "effect/Schema";
 import { Relationship, Resource } from "@thomasfosterau/effect-jsonapi";
 import { Attributes } from "../Types.ts";
+import { OIDC_RESPONSE_TYPES } from "../OidcResponseTypes.ts";
 import { OIDC_GRANT_TYPES } from "../OidcTokenExchange.ts";
 import {
   ApiKeyRateLimit,
@@ -660,9 +661,9 @@ export type ApiKey = typeof ApiKey.Type;
  * `OidcProvider.OidcClient`, its `clientId` as the id. The secret's hash, the
  * rest of the RFC 7591 registration metadata and the registrar are never on
  * the wire; a confidential client's secret is shown once, in the `meta` of the
- * answer to `POST /oauth-clients`. `grantTypes` and `scope` are absent on a
- * client held to neither. `type` is fixed at creation, and `disabled` is set
- * only by an update.
+ * answer to `POST /oauth-clients`. `grantTypes`, `responseTypes` and `scope`
+ * are absent on a client held to none. `type` is fixed at creation, and
+ * `disabled` is set only by an update.
  *
  * @since 0.3.0
  * @category resources
@@ -682,6 +683,10 @@ export const OAuthClient = Resource.make("oauth-clients", {
       create: "optional",
     }),
     grantTypes: Resource.attribute(Schema.Array(Schema.Literals(OIDC_GRANT_TYPES)), {
+      resource: "optional",
+      create: "optional",
+    }),
+    responseTypes: Resource.attribute(Schema.Array(Schema.Literals(OIDC_RESPONSE_TYPES)), {
       resource: "optional",
       create: "optional",
     }),
