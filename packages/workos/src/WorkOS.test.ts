@@ -696,6 +696,33 @@ describe("AuthKit", () => {
       ),
     ),
   );
+
+  it.effect("fails an SSO logout rather than report one it did not do", () =>
+    Effect.promise(() =>
+      run(() =>
+        Effect.gen(function* () {
+          const { session } = yield* signUpAndIn();
+          assert(session !== undefined);
+          const sso = yield* Auth.Sso.SsoService;
+          const refusals = yield* Effect.all(
+            [
+              Effect.flip(
+                sso.samlLogoutRequest("conn_1", { samlRequest: "PHg+", binding: "post" }),
+              ),
+              Effect.flip(sso.oidcBackchannelLogout("conn_1", "a.b.c")),
+              Effect.flip(sso.samlLogout(session)),
+            ],
+            { concurrency: 1 },
+          );
+          expect(Arr.map(refusals, ({ _tag }) => _tag)).toEqual([
+            "SsoError",
+            "SsoError",
+            "AuthError",
+          ]);
+        }),
+      ),
+    ),
+  );
 });
 
 describe("Authorization", () => {
