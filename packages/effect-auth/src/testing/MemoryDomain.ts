@@ -72,6 +72,16 @@ const memoryModel = <
           });
         });
 
+      /** The rows `where` matches. */
+      const matching = (where: Domain.Records.Where<State, Lookup>) =>
+        Effect.map(Ref.get(rows), (all) =>
+          Arr.filter(Arr.fromIterable(HashMap.values(all)), ({ state }) =>
+            Arr.every(Struct.keys(where), (field) =>
+              Arr.some(Arr.ensure(where[field]), (wanted) => Eq.equals(state[field], wanted)),
+            ),
+          ),
+        );
+
       return Context.make(model.aggregate.Repository, {
         load: (id) => Effect.map(Ref.get(rows), HashMap.get(id)),
         save: ({ id, expected, state }) =>
@@ -91,23 +101,27 @@ const memoryModel = <
       }).pipe(
         Context.add(model.Records, {
           find: (where) =>
-            Effect.map(Ref.get(rows), (all) =>
-              Arr.filter(
-                Arr.map(Arr.fromIterable(HashMap.values(all)), ({ state }) => state),
-                (state) =>
-                  Arr.every(Struct.keys(where), (field) => Eq.equals(state[field], where[field])),
+            Effect.map(
+              matching(where),
+              Arr.map(({ state }) => state),
+            ),
+          erase: (where) =>
+            Effect.flatMap(
+              matching(where),
+              Effect.forEach(
+                ({ state: { id }, version }) => {
+                  const check = checkVersion(id, Option.some(version));
+                  return memory
+                    .write(Effect.andThen(check, Ref.update(rows, HashMap.remove(id))))
+                    .pipe(
+                      // An erase checks no constraint.
+                      Effect.catchTag("ConstraintViolated", Effect.die),
+                      Effect.as({ id, version }),
+                    );
+                },
+                { concurrency: 1 },
               ),
             ),
-          erase: (id, expected) => {
-            const check = checkVersion(id, Option.some(expected));
-            return check.pipe(
-              Effect.andThen(
-                memory.write(Effect.andThen(check, Ref.update(rows, HashMap.remove(id)))),
-              ),
-              // An erase checks no constraint.
-              Effect.catchTag("ConstraintViolated", Effect.die),
-            );
-          },
         }),
       );
     }),

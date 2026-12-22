@@ -662,6 +662,9 @@ importers:
       '@thomasfosterau/effect-auth':
         specifier: workspace:^
         version: link:../effect-auth
+      '@thomasfosterau/effect-domain':
+        specifier: 'catalog:'
+        version: 0.2.0(@effect/platform-node@4.2.1(effect@4.2.1)(redis@6.3.0))(effect@4.2.1)
     devDependencies:
       '@effect/docgen':
         specifier: 'catalog:'

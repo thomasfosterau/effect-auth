@@ -121,6 +121,29 @@ const pgOnly = [
   `ALTER TABLE auth_organizations ALTER COLUMN metadata SET DEFAULT '{}'`,
 ];
 
+/** The tables an `Auth.Domain` aggregate is stored in, which carry its version. */
+const versionedTables = [
+  "auth_users",
+  "auth_api_keys",
+  "auth_organizations",
+  "auth_organization_members",
+  "auth_organization_invitations",
+  "auth_teams",
+  "auth_team_members",
+  "auth_organization_roles",
+];
+
+/**
+ * The statements that add the version columns, the last of {@link statements}.
+ * Run them alone on a database an effect-auth-orm before 0.20 moved with
+ * migration files.
+ *
+ * @since 0.20.0
+ */
+export const versionStatements: ReadonlyArray<string> = versionedTables.map(
+  (table) => `ALTER TABLE ${table} ADD COLUMN version BIGINT NOT NULL DEFAULT 0`,
+);
+
 /**
  * The statements that move a database at `Sql.migrate`'s latest layout onto
  * {@link Portable.tables}, for a migration file (D1, Alchemy). Run them once,
@@ -130,8 +153,21 @@ const pgOnly = [
  */
 export const statements = (dialect: Dialect): ReadonlyArray<string> =>
   dialect === "pg"
-    ? [...tokens, ...deviceAuthorizations, ...challengesPg, ...sideTables, ...pgOnly]
-    : [...tokens, ...deviceAuthorizations, ...challengesSqlite, ...sideTables];
+    ? [
+        ...tokens,
+        ...deviceAuthorizations,
+        ...challengesPg,
+        ...sideTables,
+        ...pgOnly,
+        ...versionStatements,
+      ]
+    : [
+        ...tokens,
+        ...deviceAuthorizations,
+        ...challengesSqlite,
+        ...sideTables,
+        ...versionStatements,
+      ];
 
 const fail = (cause: unknown) =>
   new Auth.Errors.AuthError({ message: "effect-orm migration from ./sql failed", cause });

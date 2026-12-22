@@ -36,8 +36,7 @@ import {
 } from "@thomasfosterau/effect-orm";
 import * as AccountActivityStore from "./AccountActivityStore.ts";
 import * as AccountLockoutStore from "./AccountLockoutStore.ts";
-import * as AdminUserStore from "./AdminUserStore.ts";
-import * as ApiKeyStore from "./ApiKeyStore.ts";
+import * as Aggregates from "./Aggregates.ts";
 import * as AuditStore from "./AuditStore.ts";
 import { type LayerOptions as DatabaseLayerOptions, layerEffect, OrmDatabase } from "./Database.ts";
 import * as EmailOtpStore from "./EmailOtpStore.ts";
@@ -48,14 +47,11 @@ import { queryRunner } from "./internal.ts";
 import * as MagicLinkStore from "./MagicLinkStore.ts";
 import * as MultiFactorStore from "./MultiFactorStore.ts";
 import * as OAuthStores from "./OAuthStores.ts";
-import * as OrganizationStores from "./OrganizationStores.ts";
 import * as PendingMultiFactorStore from "./PendingMultiFactorStore.ts";
 import * as Portable from "./Portable.ts";
 import * as RateLimitStore from "./RateLimitStore.ts";
 import * as SessionStore from "./SessionStore.ts";
-import * as SignUpUserStores from "./SignUpUserStores.ts";
 import * as TokenStore from "./TokenStore.ts";
-import * as UserServiceStore from "./UserServiceStore.ts";
 import * as UserStore from "./UserStore.ts";
 import * as WebAuthnStores from "./WebAuthnStores.ts";
 
@@ -101,7 +97,7 @@ export type Stores =
   | Auth.AuditLog.AuditStore;
 
 /** Options for {@link layer}. */
-export interface LayerOptions {
+export interface LayerOptions extends Aggregates.LayerOptions {
   /**
    * Offer the `SessionStore` without `createWithinLimit`, for a database whose
    * transactions are not atomic across reads (D1). A per-user session cap is
@@ -115,7 +111,8 @@ export interface LayerOptions {
  * `Portable.defineTables(...)` under other names), as the core `Sql.layer`
  * provides them. `OrganizationDomainStore`, `DualAuthorizationStore` and
  * `DeviceAuthorizationStore` stay outside it, as they do there; add their
- * layers beside it.
+ * layers beside it. Users, API keys and organizations are written through their
+ * `Auth.Domain` aggregates ({@link "./Aggregates.ts"}).
  */
 export const layer = (
   tables: Portable.Tables = Portable.tables,
@@ -132,8 +129,7 @@ export const layer = (
   return Layer.mergeAll(
     sessions,
     UserStore.layer(tables),
-    UserServiceStore.layer(tables),
-    EmailPasswordStore.layer(tables),
+    Aggregates.layer(tables, options),
     EmailPasswordStore.passwordResetUserLayer(tables),
     RateLimitStore.layer(tables),
     TokenStore.layer(tables),
@@ -141,18 +137,12 @@ export const layer = (
     WebAuthnStores.credentialLayer(tables),
     OAuthStores.oauthStateLayer(tables),
     OAuthStores.oauthAccountLayer({ oauthAccounts: tables.oauthAccounts, ...users }),
-    SignUpUserStores.oauthUserLayer(tables),
     MagicLinkStore.layer(tables),
-    SignUpUserStores.magicLinkUserLayer(tables),
     EmailOtpStore.layer(tables),
-    SignUpUserStores.emailOtpUserLayer(tables),
     MultiFactorStore.layer(tables),
     PendingMultiFactorStore.layer(tables),
     IdentifierStore.layer(tables),
     AccountLockoutStore.layer(tables),
-    ApiKeyStore.layer(tables),
-    AdminUserStore.layer(tables),
-    OrganizationStores.organizationLayer(tables),
     AccountActivityStore.layer({ accountActivity: tables.accountActivity, ...users }),
     AuditStore.layer(tables),
   );
@@ -191,7 +181,10 @@ export const migrate = <E>(
       // FromSql leaves a database without the old tables as it is, so the
       // preset's tables are here before `apply` only when it moved them, or
       // when migration files (`FromSql.statements`) did.
-      if (yield* hasPresetTables) yield* migrator.baseline(database);
+      if (yield* hasPresetTables) {
+        yield* addVersionColumns();
+        yield* migrator.baseline(database);
+      }
     }
     yield* migrator.apply(database);
   }).pipe(
@@ -220,6 +213,25 @@ const hasTable = (name: string): Effect.Effect<boolean, SqlError.SqlError, SqlCl
   });
 
 const hasPresetTables = hasTable(Portable.defaultPortableTableNames.tokens);
+
+/**
+ * Files written before the aggregates left the tables without their version
+ * columns, which a baseline would then record as there.
+ */
+const addVersionColumns = Effect.fn("Preset.addVersionColumns")(function* () {
+  const client = yield* SqlClient.SqlClient;
+  const users = Portable.defaultPortableTableNames.users;
+  const found = yield* client.onDialectOrElse({
+    pg: () =>
+      client`SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass(${users}) AND attname = 'version' AND NOT attisdropped`,
+    orElse: () => client`SELECT 1 FROM pragma_table_info(${users}) WHERE name = 'version'`,
+  });
+  if (Arr.isReadonlyArrayNonEmpty(found)) return;
+  yield* Effect.forEach(FromSql.versionStatements, (statement) => client.unsafe(statement), {
+    concurrency: 1,
+    discard: true,
+  }).pipe(client.withTransaction);
+});
 
 /** The preset's tables, by SQL name, sorted. */
 export const tableNames: ReadonlyArray<string> = Arr.sort(

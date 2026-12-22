@@ -48,6 +48,10 @@
       "types": "./dist/AdminUserStore.d.ts",
       "import": "./dist/AdminUserStore.js"
     },
+    "./Aggregates": {
+      "types": "./dist/Aggregates.d.ts",
+      "import": "./dist/Aggregates.js"
+    },
     "./ApiKeyStore": {
       "types": "./dist/ApiKeyStore.d.ts",
       "import": "./dist/ApiKeyStore.js"
@@ -176,7 +180,8 @@
     "docs": "docgen"
   },
   "dependencies": {
-    "@thomasfosterau/effect-auth": "workspace:^"
+    "@thomasfosterau/effect-auth": "workspace:^",
+    "@thomasfosterau/effect-domain": "catalog:"
   },
   "devDependencies": {
     "@effect/docgen": "catalog:",
