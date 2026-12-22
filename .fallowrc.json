@@ -16,7 +16,7 @@
     "packages/effect-auth/src/sql/index.ts",
     "packages/effect-auth/src/saml/index.ts",
     "packages/effect-auth/src/password/Scrypt.ts",
-    "packages/{alchemy-cloudflare,alchemy-postgres,argon2,better-auth,drizzle,orm,resend,svelte,sveltekit,twilio,workos}/src/index.ts",
+    "packages/{alchemy-cloudflare,alchemy-postgres,argon2,better-auth,cedar,drizzle,orm,resend,svelte,sveltekit,twilio,workos}/src/index.ts",
     "packages/*/src/**/PgliteTemplate.setup.ts",
     "packages/*/src/**/*.test.ts",
     "packages/svelte/scripts/postbuild.mjs",
@@ -95,7 +95,7 @@
       },
       {
         "name": "vendor-adapters",
-        "patterns": ["packages/argon2/**"]
+        "patterns": ["packages/argon2/**", "packages/cedar/**"]
       },
       {
         "name": "backend-adapter-integration-tests",

@@ -6,6 +6,7 @@ packages:
 catalogMode: strict
 
 catalog:
+  "@cedar-policy/cedar-wasm": 4.16.0
   "@changesets/cli": ^3.0.3
   "@effect/docgen": ^4.1.5
   "@effect/language-service": ^0.87.5
@@ -78,6 +79,9 @@ catalogs:
     "@thomasfosterau/effect-orm-pg": ^0.6.0
     "@thomasfosterau/effect-orm-sqlite": ^0.6.0
     effect: ^4.2.1
+  cedar-peers:
+    # 4.10 is the first release whose JSON policies take `has` with a path (`attr: ["a", "b"]`).
+    "@cedar-policy/cedar-wasm": ^4.10.0
   drizzle-peers:
     drizzle-orm: ">=1.0.0-rc.5 <2"
   alchemy-peers:

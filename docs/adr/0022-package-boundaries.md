@@ -65,6 +65,8 @@ Applied:
 - `effect-auth-workos` is a backend adapter over WorkOS User Management's HTTP API. It brings no
   dependency, which rule 1 would make a core subpath. It is a package so that its release can wait
   on a check against a live WorkOS environment without holding the core.
+- `effect-auth-cedar` peers on `@cedar-policy/cedar-wasm` (several megabytes of WebAssembly), so it
+  is a package. The core keeps only the `PolicyEvaluator` seam it implements.
 
 ## Consequences
 

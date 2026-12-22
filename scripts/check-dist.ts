@@ -63,6 +63,7 @@ const allTargets: ReadonlyArray<Target> = [
   { dir: "effect-auth", peers: ["@thomasfosterau/effect-jsonapi", "@node-saml/node-saml"] },
   { dir: "argon2" },
   { dir: "better-auth", peers: ["better-auth"] },
+  { dir: "cedar", peers: ["@cedar-policy/cedar-wasm"] },
   { dir: "sveltekit" },
   { dir: "workos" },
   { dir: "drizzle", peers: ["drizzle-orm"] },

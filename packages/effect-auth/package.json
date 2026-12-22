@@ -257,6 +257,10 @@
       "types": "./dist/Policy.d.ts",
       "import": "./dist/Policy.js"
     },
+    "./PolicyEvaluator": {
+      "types": "./dist/PolicyEvaluator.d.ts",
+      "import": "./dist/PolicyEvaluator.js"
+    },
     "./PolicyStore": {
       "types": "./dist/PolicyStore.d.ts",
       "import": "./dist/PolicyStore.js"

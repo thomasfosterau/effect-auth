@@ -62,6 +62,7 @@ import {
 } from "./Authorizer.ts";
 import * as Entity from "./Entity.ts";
 import * as Policy from "./Policy.ts";
+import * as PolicyEvaluator from "./PolicyEvaluator.ts";
 
 // ---------------------------------------------------------------------------
 // Options
@@ -117,7 +118,8 @@ const toPolicies = <E>(
 ): ReadonlyArray<Policy.Policy<E>> => Arr.ensure(policies);
 
 /**
- * Resolve the slice and run the pure kernel. `EntityResolver` is optional (an
+ * Resolve the slice and run the pure kernel (or the `PolicyEvaluator` in
+ * context). `EntityResolver` is optional (an
  * empty slice still decides context-only and ownerless policies); a resolver
  * *failure* is fail-closed — it denies, matching the kernel's posture for
  * evaluation errors.
@@ -132,6 +134,7 @@ const decide = <E>(
 ): Effect.Effect<boolean> =>
   Effect.gen(function* () {
     const resolver = yield* Effect.serviceOption(EntityResolver);
+    const evaluator = yield* Effect.serviceOption(PolicyEvaluator.PolicyEvaluator);
     const resolved = yield* Option.isNone(resolver)
       ? Effect.succeedSome(Entity.emptySlice)
       : resolver.value.resolve(requestRefs(policies, request)).pipe(
@@ -146,7 +149,7 @@ const decide = <E>(
       });
       return false;
     }
-    const decision = yield* Policy.decide(policies, request, resolved.value);
+    const decision = yield* PolicyEvaluator.decide(evaluator, policies, request, resolved.value);
     yield* auditSystemDecision(request, decision);
     return decision.allowed;
   });

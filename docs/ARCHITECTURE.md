@@ -130,7 +130,8 @@ can collide (`Auth.Types.Session` is the record, and no module is called
 - **Authorization** (root — a first-class feature, not a cluster): the
   policy kernel `Entity.ts` / `Condition.ts` / `Policy.ts` /
   `AuthorizationModel.ts` / `PolicyStore.ts`,
-  the `Authorizer.ts` shell, `System.ts` (non-human principals: the reserved
+  the `Authorizer.ts` shell, `PolicyEvaluator.ts` (the seam that lets another
+  engine, such as `effect-auth-cedar`'s, decide its declarative policies), `System.ts` (non-human principals: the reserved
   `System` entity type, provided and granted explicitly, [ADR 0019](adr/0019-system-principals.md)),
   `Protected.ts` (schema-embedded field guards),
   `OrganizationEntities.ts` (the organization → entity-graph bridge), and
@@ -369,7 +370,7 @@ Any design change that would weaken timing-safety, entropy, cookie flags, CSRF/t
 
 - **Core**: the `effect` peer and one dependency, `@thomasfosterau/effect-connect`, whose email and SMS contracts `Delivery.ts` bridges to ([ADR-0025](adr/0025-delivery-through-effect-connect.md)); every consumer installs it. The WebAuthn wire formats (CBOR, `clientDataJSON`, authenticator data, attestation objects, COSE public keys) are parsed in-repo by `multifactor/WebAuthnCodec.ts`. Randomness and digests go through `effect/crypto`'s `SecureRandom.SecureRandom` and `Digest.Digest` services (default implementation: `PlatformCrypto.layer`, backed by the platform Web Crypto API); JWS and JWE go through `effect/jose`; direct `node:crypto` usage is corralled into `password/Scrypt.ts` (the opt-in scrypt verifier), which takes `Buffer` from `node:buffer`, never the global. That keeps the core running on Cloudflare Workers with `nodejs_compat` from compatibility date 2023-01-01, before the flag set Node globals; `Workerd.test.ts` runs the core's crypto inside a real workerd. Native dependencies never enter core: its Argon2id hasher (`password/Argon2.ts`) derives through the `Kdf` service the application provides, and the WebAssembly Argon2id for Workers lives in `@thomasfosterau/effect-auth-argon2`.
 - **Optional peers of the core**, each reached from one subpath only: `@thomasfosterau/effect-jsonapi` (`./http`, and `./client/testing` through it) and `@node-saml/node-saml` (`./saml`, Node-only). `effect/sql`, behind `./sql`, ships in `effect`.
-- **Packages** hold the code that brings a dependency the core lacks (ADR-0022): `-drizzle` (`drizzle-orm`), `-alchemy-cloudflare` (`alchemy`, `@alchemy.run/cloudflare`), `-alchemy-postgres` (`alchemy`, `@effect/sql-pg`), `-argon2` (the Argon2 wasm of `@thomasfosterau/argon2`) and the Svelte binding (`svelte`). `-resend` and `-twilio` (plain `fetch`) stay packages because the owner decides vendor-adapter merges case by case, and `-sveltekit` is the server side of a framework. The browser client, the SQL stores and the SAML verifier, once packages of their own, are core subpaths.
+- **Packages** hold the code that brings a dependency the core lacks (ADR-0022): `-drizzle` (`drizzle-orm`), `-alchemy-cloudflare` (`alchemy`, `@alchemy.run/cloudflare`), `-alchemy-postgres` (`alchemy`, `@effect/sql-pg`), `-argon2` (the Argon2 wasm of `@thomasfosterau/argon2`), `-cedar` (`@cedar-policy/cedar-wasm`) and the Svelte binding (`svelte`). `-resend` and `-twilio` (plain `fetch`) stay packages because the owner decides vendor-adapter merges case by case, and `-sveltekit` is the server side of a framework. The browser client, the SQL stores and the SAML verifier, once packages of their own, are core subpaths.
 
 ## References
 
