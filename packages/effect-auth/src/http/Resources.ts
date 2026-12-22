@@ -885,6 +885,11 @@ export const Passkey = Resource.make("passkeys", {
       create: false,
       update: false,
     }),
+    prfEnabled: Resource.attribute(Schema.Boolean, {
+      resource: "optional",
+      create: false,
+      update: false,
+    }),
   },
   relationships: {
     user: Relationship.one(() => User),

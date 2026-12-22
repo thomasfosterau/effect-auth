@@ -134,6 +134,7 @@ const EXPECTED_PATHS = [
   "/.well-known/openid-configuration",
   "/.well-known/oauth-authorization-server",
   "/.well-known/jwks.json",
+  "/.well-known/webauthn",
   // SCIM 2.0 provisioning (its own group, mounted under /scim/v2).
   "/scim/v2/Users",
   "/scim/v2/Users/{id}",
@@ -171,6 +172,7 @@ const RFC_TIER_PATHS = [
   "/.well-known/openid-configuration",
   "/.well-known/oauth-authorization-server",
   "/.well-known/jwks.json",
+  "/.well-known/webauthn",
   "/scim/v2/Users",
   "/scim/v2/Users/{id}",
   "/scim/v2/Groups",

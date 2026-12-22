@@ -434,6 +434,9 @@ export const PasskeyDescriptor = Schema.Struct({
 });
 export type PasskeyDescriptor = typeof PasskeyDescriptor.Type;
 
+/** The authenticator kinds a browser should offer first. */
+const Hints = Schema.Array(Schema.Literals(["security-key", "client-device", "hybrid"]));
+
 /** A WebAuthn requirement level: `residentKey` and `userVerification`. */
 const Requirement = Schema.Literals(["required", "preferred", "discouraged"]);
 
@@ -461,10 +464,12 @@ export const PasskeyCreationOptions = Schema.Struct({
   timeout: Schema.Finite,
   extensions: Schema.optionalKey(
     Schema.Struct({
-      credentialProtectionPolicy: Schema.Literal("userVerificationRequired"),
-      enforceCredentialProtectionPolicy: Schema.Boolean,
+      credentialProtectionPolicy: Schema.optionalKey(Schema.Literal("userVerificationRequired")),
+      enforceCredentialProtectionPolicy: Schema.optionalKey(Schema.Boolean),
+      prf: Schema.optionalKey(Schema.Record(Schema.String, Schema.Never)),
     }),
   ),
+  hints: Schema.optionalKey(Hints),
 });
 export type PasskeyCreationOptions = typeof PasskeyCreationOptions.Type;
 
@@ -481,12 +486,25 @@ export const PasskeyRequestOptions = Schema.Struct({
   userVerification: Requirement,
   timeout: Schema.Finite,
   allowCredentials: Schema.Array(PasskeyDescriptor),
+  hints: Schema.optionalKey(Hints),
 });
 export type PasskeyRequestOptions = typeof PasskeyRequestOptions.Type;
 
 /**
+ * The `/.well-known/webauthn` document (WebAuthn Level 3 §5.11): the other
+ * origins that may use the relying party's passkeys.
+ *
+ * @since 0.20.0
+ * @category schemas
+ */
+export const RelatedOriginsView = Schema.Struct({ origins: Schema.Array(Schema.String) });
+export type RelatedOriginsView = typeof RelatedOriginsView.Type;
+
+/**
  * A new credential, from `navigator.credentials.create()`: its id and its
- * response's `attestationObject` and `clientDataJSON`, base64url.
+ * response's `attestationObject` and `clientDataJSON`, base64url. `mediation`
+ * is `"conditional"` for one created without a prompt, and `prfEnabled` the
+ * client's `prf.enabled` extension result, never a PRF output.
  *
  * @since 0.13.0
  * @category schemas
@@ -495,6 +513,8 @@ export const PasskeyAttestationInput = Schema.Struct({
   id: WebAuthnInput,
   attestationObject: WebAuthnInput,
   clientDataJSON: WebAuthnInput,
+  mediation: Schema.optionalKey(Schema.Literal("conditional")),
+  prfEnabled: Schema.optionalKey(Schema.Boolean),
 });
 export type PasskeyAttestationInput = typeof PasskeyAttestationInput.Type;
 

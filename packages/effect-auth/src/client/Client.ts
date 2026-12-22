@@ -125,6 +125,19 @@ export interface PasskeyAttestation {
     readonly attestationObject: ArrayBuffer;
     readonly clientDataJSON: ArrayBuffer;
   };
+  /**
+   * The client's extension results. Only `prf.enabled` is sent to the server,
+   * never a PRF output.
+   */
+  readonly getClientExtensionResults?: () => AuthenticationExtensionsClientOutputs;
+  /** The browser's own base64url form, used instead of encoding the fields above. */
+  readonly toJSON?: () => PasskeyAttestationJson;
+}
+
+/** A {@link PasskeyAttestation}'s fields, base64url, as `PublicKeyCredential.toJSON()` writes them. */
+export interface PasskeyAttestationJson {
+  readonly id: string;
+  readonly response: { readonly attestationObject: string; readonly clientDataJSON: string };
 }
 
 /** The parts of an asserted `PublicKeyCredential` a sign-in sends to the server. */
@@ -134,6 +147,18 @@ export interface PasskeyAssertion {
     readonly authenticatorData: ArrayBuffer;
     readonly clientDataJSON: ArrayBuffer;
     readonly signature: ArrayBuffer;
+  };
+  /** The browser's own base64url form, used instead of encoding the fields above. */
+  readonly toJSON?: () => PasskeyAssertionJson;
+}
+
+/** A {@link PasskeyAssertion}'s fields, base64url, as `PublicKeyCredential.toJSON()` writes them. */
+export interface PasskeyAssertionJson {
+  readonly id: string;
+  readonly response: {
+    readonly authenticatorData: string;
+    readonly clientDataJSON: string;
+    readonly signature: string;
   };
 }
 
@@ -145,6 +170,8 @@ export interface PasskeyAssertion {
 export interface PasskeyCredentials {
   readonly create: (options: {
     readonly publicKey: PublicKeyCredentialCreationOptions;
+    /** `"conditional"` creates the passkey without a prompt, or refuses. */
+    readonly mediation?: CredentialMediationRequirement;
     readonly signal?: AbortSignal;
   }) => Promise<Option.Option<PasskeyAttestation>>;
   readonly get: (options: {
@@ -314,6 +341,14 @@ interface WireCeremony<Options> {
   readonly expiresAt: string;
 }
 
+/** What `GET /passkeys` answers: `meta` carries what the browser's Signal API needs. */
+interface PasskeyCollectionDocument extends CollectionDocument<WirePasskey> {
+  readonly meta: {
+    readonly relyingPartyId: string;
+    readonly user: { readonly id: string; readonly name: string; readonly displayName: string };
+  };
+}
+
 /** An OIDC client's attributes: JSON:API reserves `type`, so it travels as `clientType`. */
 type WireOAuthClient = Omit<Http.OidcClientView, "clientId" | "type"> & {
   readonly clientType: Http.OidcClientView["type"];
@@ -388,7 +423,45 @@ const descriptor = (credential: Http.PasskeyDescriptor): PublicKeyCredentialDesc
   }),
 });
 
+/** Whether this browser's `PublicKeyCredential` has the static method `name`. */
+const hasStatic = (
+  name:
+    | "getClientCapabilities"
+    | "isConditionalMediationAvailable"
+    | "parseCreationOptionsFromJSON"
+    | "parseRequestOptionsFromJSON"
+    | "signalAllAcceptedCredentials"
+    | "signalCurrentUserDetails"
+    | "signalUnknownCredential",
+): boolean =>
+  typeof PublicKeyCredential !== "undefined" && typeof PublicKeyCredential[name] === "function";
+
+/** A descriptor for the browser's own parser, which takes mutable arrays. */
+const descriptorJson = ({
+  type,
+  id,
+  transports,
+}: Http.PasskeyDescriptor): PublicKeyCredentialDescriptorJSON => ({
+  type,
+  id,
+  ...(transports !== undefined && { transports: [...transports] }),
+});
+
 const creationOptions = (
+  options: Http.PasskeyCreationOptions,
+): PublicKeyCredentialCreationOptions =>
+  hasStatic("parseCreationOptionsFromJSON")
+    ? PublicKeyCredential.parseCreationOptionsFromJSON({
+        ...options,
+        pubKeyCredParams: [...options.pubKeyCredParams],
+        excludeCredentials: options.excludeCredentials.map(descriptorJson),
+        extensions: { ...options.extensions },
+        hints: [...(options.hints ?? [])],
+      })
+    : decodedCreationOptions(options);
+
+/** {@link creationOptions} without the browser's own parser. */
+const decodedCreationOptions = (
   options: Http.PasskeyCreationOptions,
 ): PublicKeyCredentialCreationOptions => ({
   challenge: fromBase64Url(options.challenge),
@@ -400,9 +473,20 @@ const creationOptions = (
   attestation: options.attestation,
   timeout: options.timeout,
   ...(options.extensions !== undefined && { extensions: options.extensions }),
+  ...(options.hints !== undefined && { hints: [...options.hints] }),
 });
 
-const requestOptions = (
+const requestOptions = (options: Http.PasskeyRequestOptions): PublicKeyCredentialRequestOptions =>
+  hasStatic("parseRequestOptionsFromJSON")
+    ? PublicKeyCredential.parseRequestOptionsFromJSON({
+        ...options,
+        allowCredentials: options.allowCredentials.map(descriptorJson),
+        hints: [...(options.hints ?? [])],
+      })
+    : decodedRequestOptions(options);
+
+/** {@link requestOptions} without the browser's own parser. */
+const decodedRequestOptions = (
   options: Http.PasskeyRequestOptions,
 ): PublicKeyCredentialRequestOptions => ({
   challenge: fromBase64Url(options.challenge),
@@ -410,7 +494,22 @@ const requestOptions = (
   userVerification: options.userVerification,
   timeout: options.timeout,
   allowCredentials: options.allowCredentials.map(descriptor),
+  ...(options.hints !== undefined && { hints: [...options.hints] }),
 });
+
+/** The attestation's own `toJSON()` form, where the browser has it. */
+const attestationJson = (credential: PublicKeyCredential): Pick<PasskeyAttestation, "toJSON"> => {
+  if (typeof credential.toJSON !== "function") return {};
+  const { id, response } = credential.toJSON();
+  return "attestationObject" in response ? { toJSON: () => ({ id, response }) } : {};
+};
+
+/** The assertion's own `toJSON()` form, where the browser has it. */
+const assertionJson = (credential: PublicKeyCredential): Pick<PasskeyAssertion, "toJSON"> => {
+  if (typeof credential.toJSON !== "function") return {};
+  const { id, response } = credential.toJSON();
+  return "signature" in response ? { toJSON: () => ({ id, response }) } : {};
+};
 
 /** `navigator.credentials`, when this runtime has WebAuthn. */
 const browserCredentials = (): Option.Option<PasskeyCredentials> =>
@@ -423,14 +522,23 @@ const browserCredentials = (): Option.Option<PasskeyCredentials> =>
           const credential = await navigator.credentials.create(options);
           return credential instanceof PublicKeyCredential &&
             credential.response instanceof AuthenticatorAttestationResponse
-            ? Option.some({ rawId: credential.rawId, response: credential.response })
+            ? Option.some({
+                rawId: credential.rawId,
+                response: credential.response,
+                getClientExtensionResults: () => credential.getClientExtensionResults(),
+                ...attestationJson(credential),
+              })
             : Option.none();
         },
         get: async (options) => {
           const credential = await navigator.credentials.get(options);
           return credential instanceof PublicKeyCredential &&
             credential.response instanceof AuthenticatorAssertionResponse
-            ? Option.some({ rawId: credential.rawId, response: credential.response })
+            ? Option.some({
+                rawId: credential.rawId,
+                response: credential.response,
+                ...assertionJson(credential),
+              })
             : Option.none();
         },
       });
@@ -441,6 +549,70 @@ const ceremonyResult = <A>(result: Option.Option<A>): A =>
     result,
     () => new PasskeyError("no-credential", "The passkey prompt ended without a credential"),
   );
+
+/** The attestation as `POST /passkeys` takes it. */
+const attestationInput = (credential: PasskeyAttestation) => {
+  const { id, response } = credential.toJSON?.() ?? {
+    id: toBase64Url(credential.rawId),
+    response: {
+      attestationObject: toBase64Url(credential.response.attestationObject),
+      clientDataJSON: toBase64Url(credential.response.clientDataJSON),
+    },
+  };
+  const prfEnabled = credential.getClientExtensionResults?.().prf?.enabled;
+  // Field by field: `toJSON()` also carries the extension results, PRF outputs among them.
+  return {
+    id,
+    attestationObject: response.attestationObject,
+    clientDataJSON: response.clientDataJSON,
+    ...(prfEnabled !== undefined && { prfEnabled }),
+  };
+};
+
+/** The assertion as a `passkey` sign-in credential takes it. */
+const assertionInput = (credential: PasskeyAssertion) => {
+  const { id, response } = credential.toJSON?.() ?? {
+    id: toBase64Url(credential.rawId),
+    response: {
+      authenticatorData: toBase64Url(credential.response.authenticatorData),
+      clientDataJSON: toBase64Url(credential.response.clientDataJSON),
+      signature: toBase64Url(credential.response.signature),
+    },
+  };
+  return {
+    id,
+    authenticatorData: response.authenticatorData,
+    clientDataJSON: response.clientDataJSON,
+    signature: response.signature,
+  };
+};
+
+/**
+ * How a browser declines to create a passkey without a prompt: its conditions
+ * were not met, the authenticator already holds one, it cannot make this
+ * kind, or the call was aborted.
+ */
+const DECLINED_UPGRADE: ReadonlySet<string> = new Set([
+  "AbortError",
+  "ConstraintError",
+  "InvalidStateError",
+  "NotAllowedError",
+  "NotSupportedError",
+]);
+
+const isDeclinedUpgrade = (error: unknown): boolean =>
+  error instanceof DOMException && DECLINED_UPGRADE.has(error.name);
+
+/** Whether the server refused a sign-in because it holds no such passkey. */
+const isUnknownPasskey = (error: unknown): boolean =>
+  error instanceof AuthClientError && Option.contains(error.code, "PASSKEY_UNKNOWN");
+
+/** Run a call whose failure is not the caller's: a hint to the password manager. */
+const bestEffort = (run: () => Promise<void>): Promise<void> => run().catch(() => undefined);
+
+/** The browser's WebAuthn capabilities by name; empty when it cannot say. */
+const clientCapabilities = async (): Promise<Record<string, boolean>> =>
+  hasStatic("getClientCapabilities") ? PublicKeyCredential.getClientCapabilities() : {};
 
 const passkeyView = (resource: WireResource<WirePasskey>): Http.PasskeyView => ({
   id: resource.id,
@@ -1000,19 +1172,50 @@ export interface AuthClient {
     /**
      * Create a passkey on this device for the signed-in user: asks the server
      * for the options, runs `navigator.credentials.create()`, and sends the
-     * result back.
+     * result back. The password manager is then brought up to date
+     * ({@link syncWithAuthenticator}), so one the server refused is not offered.
      */
     readonly register: (options?: {
       readonly name?: string;
       readonly signal?: AbortSignal;
     }) => Promise<Http.PasskeyView>;
     readonly rename: (passkeyId: string, name: string) => Promise<Http.PasskeyView>;
+    /** Remove a passkey, and tell the password manager ({@link syncWithAuthenticator}). */
     readonly delete: (passkeyId: string) => Promise<void>;
+    /**
+     * Give a user who just signed in with a password a passkey without a
+     * prompt (`mediation: "conditional"` on `create`), when the browser
+     * supports it and their password manager agrees. `None`, with nothing
+     * shown, when the browser lacks the feature or declines; rejects only when
+     * the server refuses. Needs a recent sign-in, as `register` does. Abort a
+     * pending `signIn({ mediation: "conditional" })` first.
+     */
+    readonly upgrade: (options?: {
+      readonly signal?: AbortSignal;
+    }) => Promise<Option.Option<Http.PasskeyView>>;
+    /**
+     * Tell the user's password manager which passkeys the server still accepts
+     * and the user's current name, so it stops offering removed ones
+     * (`PublicKeyCredential.signalAllAcceptedCredentials` and
+     * `signalCurrentUserDetails`). `register`, `upgrade` and `delete` call it;
+     * call it too after the user changes their name or address. Makes no
+     * request in a browser without these methods, and rejects only when
+     * reading the passkeys fails.
+     */
+    readonly syncWithAuthenticator: () => Promise<void>;
+    /**
+     * What the browser's WebAuthn supports, by capability name
+     * (`conditionalCreate`, `hybridTransport`, `relatedOrigins`, …); empty when
+     * the browser has no `getClientCapabilities()`.
+     */
+    readonly capabilities: () => Promise<Record<string, boolean>>;
     /**
      * Sign in with a passkey: runs `navigator.credentials.get()` over the
      * server's challenge, then `POST /sessions`. Resolves like
      * {@link AuthClient.signIn}, with a second-factor challenge when the
-     * server still asks for one.
+     * server still asks for one. When the server no longer holds the passkey,
+     * the password manager is told to stop offering it
+     * (`PublicKeyCredential.signalUnknownCredential`).
      */
     readonly signIn: (options?: PasskeySignInOptions) => Promise<AuthResult>;
     /** Whether the browser can offer passkeys in autofill (`mediation: "conditional"`). */
@@ -1226,6 +1429,97 @@ export const createAuthClient = (options: AuthClientOptions): AuthClient => {
       Option.orElse(Option.fromUndefinedOr(options.credentials), browserCredentials),
       () => new PasskeyError("unsupported", "This browser does not support passkeys"),
     );
+
+  const listPasskeys = (): Promise<PasskeyCollectionDocument> =>
+    jsonApi<PasskeyCollectionDocument>("GET", "/passkeys");
+
+  /** Tell the password manager the user's accepted passkeys and current name. */
+  const syncWithAuthenticator = async (): Promise<void> => {
+    const accepted = hasStatic("signalAllAcceptedCredentials");
+    const details = hasStatic("signalCurrentUserDetails");
+    if (!accepted && !details) return;
+    const { data, meta } = await listPasskeys();
+    const { id: userId, name, displayName } = meta.user;
+    const rpId = meta.relyingPartyId;
+    if (accepted) {
+      await bestEffort(() =>
+        PublicKeyCredential.signalAllAcceptedCredentials({
+          rpId,
+          userId,
+          allAcceptedCredentialIds: data.map(({ id }) => id),
+        }),
+      );
+    }
+    if (details) {
+      await bestEffort(() =>
+        PublicKeyCredential.signalCurrentUserDetails({ rpId, userId, name, displayName }),
+      );
+    }
+  };
+
+  /** Start adding a passkey (`POST /passkey-registrations`). */
+  const beginRegistration = () =>
+    jsonApi<DataDocument<WireCeremony<Http.PasskeyCreationOptions>>>(
+      "POST",
+      "/passkey-registrations",
+    ).then(({ data }) => ({ id: data.id, publicKey: data.attributes.publicKey }));
+
+  /**
+   * Send a new passkey to the server (`POST /passkeys`). The password manager
+   * already holds it, so it is synced whether the server took it or not.
+   */
+  const completeRegistration = async (
+    registrationId: string,
+    credential: PasskeyAttestation,
+    attributes: { readonly name?: string; readonly mediation?: "conditional" },
+  ): Promise<Http.PasskeyView> => {
+    const { name, mediation } = attributes;
+    try {
+      const document = await jsonApi<DataDocument<WirePasskey>>("POST", "/passkeys", {
+        data: {
+          type: "passkeys",
+          attributes: {
+            ...(name !== undefined && { name }),
+            credential: {
+              ...attestationInput(credential),
+              ...(mediation !== undefined && { mediation }),
+            },
+          },
+          relationships: {
+            registration: { data: { type: "passkey-registrations", id: registrationId } },
+          },
+        },
+      });
+      return passkeyView(document.data);
+    } finally {
+      await bestEffort(syncWithAuthenticator);
+    }
+  };
+
+  /** Create a passkey with no prompt, `None` when the browser declines. */
+  const conditionalCreate = async (
+    publicKey: Http.PasskeyCreationOptions,
+    abort: { readonly signal?: AbortSignal },
+  ): Promise<Option.Option<PasskeyAttestation>> => {
+    try {
+      return await passkeyCredentials().create({
+        // Nothing prompts the user, so nothing can verify them: a browser
+        // refuses `"required"` here with a `ConstraintError`.
+        publicKey: creationOptions({
+          ...publicKey,
+          authenticatorSelection: {
+            ...publicKey.authenticatorSelection,
+            userVerification: "preferred",
+          },
+        }),
+        mediation: "conditional",
+        ...abort,
+      });
+    } catch (error) {
+      if (isDeclinedUpgrade(error)) return Option.none();
+      throw error;
+    }
+  };
 
   /** Sign in with `credential` (`POST /sessions`), notifying the session observers. */
   const signInWith = (credential: Http.SignInCredential, rememberMe?: boolean) =>
@@ -1779,45 +2073,43 @@ export const createAuthClient = (options: AuthClientOptions): AuthClient => {
     },
 
     passkeys: {
-      list: () =>
-        jsonApi<CollectionDocument<WirePasskey>>("GET", "/passkeys").then((document) =>
-          document.data.map(passkeyView),
-        ),
+      list: () => listPasskeys().then((document) => document.data.map(passkeyView)),
       register: async ({ name, signal } = {}) => {
         const credentials = passkeyCredentials();
-        const registration = await jsonApi<DataDocument<WireCeremony<Http.PasskeyCreationOptions>>>(
-          "POST",
-          "/passkey-registrations",
-        );
+        const registration = await beginRegistration();
         const credential = ceremonyResult(
           await credentials.create({
-            publicKey: creationOptions(registration.data.attributes.publicKey),
+            publicKey: creationOptions(registration.publicKey),
             ...(signal !== undefined && { signal }),
           }),
         );
-        const document = await jsonApi<DataDocument<WirePasskey>>("POST", "/passkeys", {
-          data: {
-            type: "passkeys",
-            attributes: {
-              ...(name !== undefined && { name }),
-              credential: {
-                id: toBase64Url(credential.rawId),
-                attestationObject: toBase64Url(credential.response.attestationObject),
-                clientDataJSON: toBase64Url(credential.response.clientDataJSON),
-              },
-            },
-            relationships: {
-              registration: { data: { type: "passkey-registrations", id: registration.data.id } },
-            },
-          },
+        return completeRegistration(registration.id, credential, {
+          ...(name !== undefined && { name }),
         });
-        return passkeyView(document.data);
+      },
+      upgrade: async ({ signal } = {}) => {
+        const { conditionalCreate: supported } = await clientCapabilities();
+        if (supported !== true) return Option.none();
+        const registration = await beginRegistration();
+        const credential = await conditionalCreate(registration.publicKey, {
+          ...(signal !== undefined && { signal }),
+        });
+        return Option.isNone(credential)
+          ? Option.none()
+          : Option.some(
+              await completeRegistration(registration.id, credential.value, {
+                mediation: "conditional",
+              }),
+            );
       },
       rename: (passkeyId, name) =>
         jsonApi<DataDocument<WirePasskey>>("PATCH", `/passkeys/${encodeURIComponent(passkeyId)}`, {
           data: { type: "passkeys", id: passkeyId, attributes: { name } },
         }).then((document) => passkeyView(document.data)),
-      delete: (passkeyId) => jsonApi<void>("DELETE", `/passkeys/${encodeURIComponent(passkeyId)}`),
+      delete: async (passkeyId) => {
+        await jsonApi<void>("DELETE", `/passkeys/${encodeURIComponent(passkeyId)}`);
+        await bestEffort(syncWithAuthenticator);
+      },
       signIn: async ({ mediation, signal, rememberMe } = {}) => {
         const credentials = passkeyCredentials();
         const signIn = await jsonApi<DataDocument<WireCeremony<Http.PasskeyRequestOptions>>>(
@@ -1825,28 +2117,36 @@ export const createAuthClient = (options: AuthClientOptions): AuthClient => {
           "/passkey-sign-ins",
         );
         const { publicKey } = signIn.data.attributes;
-        const credential = ceremonyResult(
-          await credentials.get({
-            publicKey: requestOptions(publicKey),
-            ...(mediation !== undefined && { mediation }),
-            ...(signal !== undefined && { signal }),
-          }),
+        const assertion = assertionInput(
+          ceremonyResult(
+            await credentials.get({
+              publicKey: requestOptions(publicKey),
+              ...(mediation !== undefined && { mediation }),
+              ...(signal !== undefined && { signal }),
+            }),
+          ),
         );
-        return signInWith(
-          {
-            method: "passkey",
-            challenge: publicKey.challenge,
-            id: toBase64Url(credential.rawId),
-            authenticatorData: toBase64Url(credential.response.authenticatorData),
-            clientDataJSON: toBase64Url(credential.response.clientDataJSON),
-            signature: toBase64Url(credential.response.signature),
-          },
-          rememberMe,
-        );
+        try {
+          return await signInWith(
+            { method: "passkey", challenge: publicKey.challenge, ...assertion },
+            rememberMe,
+          );
+        } catch (error) {
+          if (isUnknownPasskey(error) && hasStatic("signalUnknownCredential")) {
+            await bestEffort(() =>
+              PublicKeyCredential.signalUnknownCredential({
+                rpId: publicKey.rpId,
+                credentialId: assertion.id,
+              }),
+            );
+          }
+          throw error;
+        }
       },
+      syncWithAuthenticator,
+      capabilities: clientCapabilities,
       isConditionalMediationAvailable: async () =>
-        typeof PublicKeyCredential !== "undefined" &&
-        typeof PublicKeyCredential.isConditionalMediationAvailable === "function" &&
+        hasStatic("isConditionalMediationAvailable") &&
         (await PublicKeyCredential.isConditionalMediationAvailable()),
     },
 

@@ -17,6 +17,8 @@ export interface SoftAuthenticatorOptions {
   readonly userVerified?: boolean;
   /** Whether new credentials are backup eligible, as synced passkeys are. Default `false`. */
   readonly backupEligible?: boolean;
+  /** Whether new credentials report `prf.enabled` when asked for the PRF extension. Default `false`. */
+  readonly prf?: boolean;
 }
 
 /** A credential the authenticator holds. */
@@ -117,8 +119,14 @@ export const makeSoftAuthenticator = (options: SoftAuthenticatorOptions): SoftAu
       }),
     );
 
-  const create: PasskeyCredentials["create"] = async ({ publicKey }) => {
+  const create: PasskeyCredentials["create"] = async ({ publicKey, mediation }) => {
     const rpId = publicKey.rp.id ?? defaultRpId;
+    // A conditional creation shows no prompt, so it proves neither presence
+    // nor verification (WebAuthn Level 3 §5.1.3).
+    const conditional = mediation === "conditional";
+    if (conditional && publicKey.authenticatorSelection?.userVerification === "required") {
+      throw refusal("ConstraintError", "A conditional creation cannot verify the user");
+    }
     if (!publicKey.pubKeyCredParams.some((param) => param.alg === ED25519)) {
       throw refusal("NotSupportedError", "The authenticator signs only with Ed25519");
     }
@@ -144,7 +152,7 @@ export const makeSoftAuthenticator = (options: SoftAuthenticatorOptions): SoftAu
     const rawId = concat(new TextEncoder().encode("soft-passkey-"), counterBytes(issued));
     const authenticatorData = concat(
       await sha256(new TextEncoder().encode(rpId)),
-      [UP | (userVerified ? UV : 0) | backupFlag | AT],
+      [(conditional ? 0 : UP | (userVerified ? UV : 0)) | backupFlag | AT],
       counterBytes(0),
       new Uint8Array(16),
       [rawId.length >> 8, rawId.length & 0xff],
@@ -175,6 +183,9 @@ export const makeSoftAuthenticator = (options: SoftAuthenticatorOptions): SoftAu
         attestationObject: attestationObject.buffer,
         clientDataJSON: clientData("webauthn.create", publicKey.challenge).buffer,
       },
+      ...(publicKey.extensions?.prf !== undefined && {
+        getClientExtensionResults: () => ({ prf: { enabled: options.prf === true } }),
+      }),
     };
     return Option.some(attestation);
   };

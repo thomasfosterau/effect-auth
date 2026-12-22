@@ -136,31 +136,31 @@ export const makeAuth = (SqlLive: Layer.Layer<SqlClient.SqlClient>) => {
 
 `layer` is `Layer<…every store…, never, SqlClient>`. Each store is also available on its own, as an `Effect` that builds it (`make<Name>`) and as a `Layer` (`<Name>Layer`), for wiring a subset:
 
-| Store (core tag)                           | Constructor / layer                                            | Table                                                             |
-| ------------------------------------------ | -------------------------------------------------------------- | ----------------------------------------------------------------- |
-| `Auth.SessionStore.SessionStore`           | `makeSessionStore` / `SessionStoreLayer`                       | `auth_sessions`                                                   |
-| `Auth.UserStore.UserStore`                 | `makeUserStore` / `UserStoreLayer`                             | `auth_users`                                                      |
-| `Auth.User.UserServiceStore`               | `makeUserServiceStore` / `UserServiceStoreLayer`               | `auth_users`                                                      |
-| `Auth.Identifier.IdentifierStore`          | `makeIdentifierStore` / `IdentifierStoreLayer`                 | `auth_identifiers`                                                |
-| `Auth.Email.EmailPasswordStore`            | `makeEmailPasswordStore` / `EmailPasswordStoreLayer`           | `auth_users`                                                      |
-| `Auth.Email.EmailVerificationStore`        | `makeEmailVerificationStore` / `EmailVerificationStoreLayer`   | `auth_email_verifications`                                        |
-| `Auth.Email.EmailOtpStore`                 | `makeEmailOtpStore` / `EmailOtpStoreLayer`                     | `auth_email_otps`, `auth_email_otp_failures`                      |
-| `Auth.Email.EmailOtpUserStore`             | `makeEmailOtpUserStore` / `EmailOtpUserStoreLayer`             | `auth_users`                                                      |
-| `Auth.Password.PasswordResetStore`         | `makePasswordResetStore` / `PasswordResetStoreLayer`           | `auth_password_resets`                                            |
-| `Auth.Password.PasswordResetUserStore`     | `makePasswordResetUserStore` / `PasswordResetUserStoreLayer`   | `auth_users`                                                      |
-| `Auth.MagicLink.MagicLinkStore`            | `makeMagicLinkStore` / `MagicLinkStoreLayer`                   | `auth_magic_links`                                                |
-| `Auth.MagicLink.MagicLinkUserStore`        | `makeMagicLinkUserStore` / `MagicLinkUserStoreLayer`           | `auth_users`                                                      |
-| `Auth.RateLimit.RateLimitStore`            | `makeRateLimitStore` / `RateLimitStoreLayer`                   | `auth_rate_limits`                                                |
-| `Auth.MultiFactor.ChallengeStore`          | `makeChallengeStore` / `ChallengeStoreLayer`                   | `auth_webauthn_challenges`                                        |
-| `Auth.MultiFactor.CredentialStore`         | `makeCredentialStore` / `CredentialStoreLayer`                 | `auth_webauthn_credentials`, `auth_webauthn_credential_flags`     |
-| `Auth.MultiFactor.MultiFactorStore`        | `makeMultiFactorStore` / `MultiFactorStoreLayer`               | `auth_multi_factor`                                               |
-| `Auth.MultiFactor.PendingMultiFactorStore` | `makePendingMultiFactorStore` / `PendingMultiFactorStoreLayer` | `auth_pending_multi_factor`, `auth_pending_multi_factor_attempts` |
-| `Auth.OAuth.OAuthStateStore`               | `makeOAuthStateStore` / `OAuthStateStoreLayer`                 | `auth_oauth_states`, `auth_oauth_state_links`                     |
-| `Auth.OAuth.OAuthAccountStore`             | `makeOAuthAccountStore` / `OAuthAccountStoreLayer`             | `auth_oauth_accounts`                                             |
-| `Auth.OAuth.OAuthUserStore`                | `makeOAuthUserStore` / `OAuthUserStoreLayer`                   | `auth_users`                                                      |
-| `Auth.Plugins.AccountLockoutStore`         | `makeAccountLockoutStore` / `AccountLockoutStoreLayer`         | `auth_account_lockouts`                                           |
-| `Auth.ApiKey.ApiKeyStore`                  | `makeApiKeyStore` / `ApiKeyStoreLayer`                         | `auth_api_keys`                                                   |
-| `Auth.Admin.AdminUserStore`                | `makeAdminUserStore` / `AdminUserStoreLayer`                   | `auth_users`                                                      |
+| Store (core tag)                           | Constructor / layer                                            | Table                                                                                                                                  |
+| ------------------------------------------ | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `Auth.SessionStore.SessionStore`           | `makeSessionStore` / `SessionStoreLayer`                       | `auth_sessions`                                                                                                                        |
+| `Auth.UserStore.UserStore`                 | `makeUserStore` / `UserStoreLayer`                             | `auth_users`                                                                                                                           |
+| `Auth.User.UserServiceStore`               | `makeUserServiceStore` / `UserServiceStoreLayer`               | `auth_users`                                                                                                                           |
+| `Auth.Identifier.IdentifierStore`          | `makeIdentifierStore` / `IdentifierStoreLayer`                 | `auth_identifiers`                                                                                                                     |
+| `Auth.Email.EmailPasswordStore`            | `makeEmailPasswordStore` / `EmailPasswordStoreLayer`           | `auth_users`                                                                                                                           |
+| `Auth.Email.EmailVerificationStore`        | `makeEmailVerificationStore` / `EmailVerificationStoreLayer`   | `auth_email_verifications`                                                                                                             |
+| `Auth.Email.EmailOtpStore`                 | `makeEmailOtpStore` / `EmailOtpStoreLayer`                     | `auth_email_otps`, `auth_email_otp_failures`                                                                                           |
+| `Auth.Email.EmailOtpUserStore`             | `makeEmailOtpUserStore` / `EmailOtpUserStoreLayer`             | `auth_users`                                                                                                                           |
+| `Auth.Password.PasswordResetStore`         | `makePasswordResetStore` / `PasswordResetStoreLayer`           | `auth_password_resets`                                                                                                                 |
+| `Auth.Password.PasswordResetUserStore`     | `makePasswordResetUserStore` / `PasswordResetUserStoreLayer`   | `auth_users`                                                                                                                           |
+| `Auth.MagicLink.MagicLinkStore`            | `makeMagicLinkStore` / `MagicLinkStoreLayer`                   | `auth_magic_links`                                                                                                                     |
+| `Auth.MagicLink.MagicLinkUserStore`        | `makeMagicLinkUserStore` / `MagicLinkUserStoreLayer`           | `auth_users`                                                                                                                           |
+| `Auth.RateLimit.RateLimitStore`            | `makeRateLimitStore` / `RateLimitStoreLayer`                   | `auth_rate_limits`                                                                                                                     |
+| `Auth.MultiFactor.ChallengeStore`          | `makeChallengeStore` / `ChallengeStoreLayer`                   | `auth_webauthn_challenges`                                                                                                             |
+| `Auth.MultiFactor.CredentialStore`         | `makeCredentialStore` / `CredentialStoreLayer`                 | `auth_webauthn_credentials`, `auth_webauthn_credential_flags`, `auth_webauthn_credential_attestations`, `auth_webauthn_credential_prf` |
+| `Auth.MultiFactor.MultiFactorStore`        | `makeMultiFactorStore` / `MultiFactorStoreLayer`               | `auth_multi_factor`                                                                                                                    |
+| `Auth.MultiFactor.PendingMultiFactorStore` | `makePendingMultiFactorStore` / `PendingMultiFactorStoreLayer` | `auth_pending_multi_factor`, `auth_pending_multi_factor_attempts`                                                                      |
+| `Auth.OAuth.OAuthStateStore`               | `makeOAuthStateStore` / `OAuthStateStoreLayer`                 | `auth_oauth_states`, `auth_oauth_state_links`                                                                                          |
+| `Auth.OAuth.OAuthAccountStore`             | `makeOAuthAccountStore` / `OAuthAccountStoreLayer`             | `auth_oauth_accounts`                                                                                                                  |
+| `Auth.OAuth.OAuthUserStore`                | `makeOAuthUserStore` / `OAuthUserStoreLayer`                   | `auth_users`                                                                                                                           |
+| `Auth.Plugins.AccountLockoutStore`         | `makeAccountLockoutStore` / `AccountLockoutStoreLayer`         | `auth_account_lockouts`                                                                                                                |
+| `Auth.ApiKey.ApiKeyStore`                  | `makeApiKeyStore` / `ApiKeyStoreLayer`                         | `auth_api_keys`                                                                                                                        |
+| `Auth.Admin.AdminUserStore`                | `makeAdminUserStore` / `AdminUserStoreLayer`                   | `auth_users`                                                                                                                           |
 
 ```typescript
 import { Layer } from "effect";

@@ -1,7 +1,7 @@
 /**
  * `ChallengeStore` and `CredentialStore` over effect-orm. A challenge's
- * ceremony and a credential's backup flags, AAGUID and attestation are
- * columns of their rows, so each write is one statement.
+ * ceremony and a credential's backup flags, AAGUID, attestation and PRF
+ * support are columns of their rows, so each write is one statement.
  */
 
 import * as Arr from "effect/Array";
@@ -136,6 +136,7 @@ interface CredentialRow {
   readonly aaguid: Option.Option<string>;
   readonly attestationFormat: Option.Option<string>;
   readonly attestationTrust: Option.Option<string>;
+  readonly prfEnabled: Option.Option<boolean>;
 }
 
 const decodeTrust = Schema.decodeUnknownResult(
@@ -182,6 +183,7 @@ const toCredential = (
         backupState: row.backupState,
         aaguid: row.aaguid,
         attestation,
+        prfEnabled: row.prfEnabled,
       }),
     };
   });
@@ -207,6 +209,7 @@ const credentialValues = (credential: Auth.MultiFactor.WebAuthnCredential) => ({
   aaguid: writeOptional(credential.aaguid),
   attestationFormat: writeOptional(credential.attestation?.format),
   attestationTrust: writeOptional(credential.attestation?.trust),
+  prfEnabled: writeOptional(credential.prfEnabled),
 });
 
 /** `CredentialStore` over `tables`. */
@@ -231,6 +234,7 @@ export const makeCredentialStore = (
       aaguid: table.aaguid,
       attestationFormat: table.attestationFormat,
       attestationTrust: table.attestationTrust,
+      prfEnabled: table.prfEnabled,
     };
     const byId = (id: string, label: string) =>
       query(label, (db) =>

@@ -147,6 +147,7 @@ export const defineCoreTables = (
     aaguid: text().nullable(),
     attestationFormat: named(text(), "attestation_format").nullable(),
     attestationTrust: named(text(), "attestation_trust").nullable(),
+    prfEnabled: named(boolean(), "prf_enabled").nullable(),
   });
 
   const oauthStates = OrmTable.make(names.oauthStates, {

@@ -300,3 +300,31 @@ export interface PasskeyRegistrationFormProps extends AuthFormBaseProps<PasskeyV
   readonly showName?: boolean;
   readonly labels?: Partial<PasskeyRegistrationLabels>;
 }
+
+/** Every visible string `PasskeyUpgrade` renders. */
+export interface PasskeyUpgradeLabels extends Record<string, string> {
+  readonly prompt: string;
+  readonly submit: string;
+  readonly submitPending: string;
+  readonly dismiss: string;
+  readonly error: string;
+}
+
+/** @internal */
+export const PASSKEY_UPGRADE_LABELS: PasskeyUpgradeLabels = {
+  prompt: "Sign in faster next time with a passkey.",
+  submit: "Add a passkey",
+  submitPending: "Waiting for your passkey…",
+  dismiss: "Not now",
+  error: "Could not add the passkey. Please try again.",
+};
+
+/** Props for `PasskeyUpgrade`. */
+export interface PasskeyUpgradeProps extends AuthFormBaseProps<PasskeyView> {
+  /**
+   * Called when no passkey is added: the user declined the prompt, or there was
+   * nothing to offer (they hold a passkey, or the browser supports none).
+   */
+  readonly onDismiss?: () => void;
+  readonly labels?: Partial<PasskeyUpgradeLabels>;
+}

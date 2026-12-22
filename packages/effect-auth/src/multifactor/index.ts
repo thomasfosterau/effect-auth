@@ -43,6 +43,8 @@ export {
   type AttestationTrustLevel,
   type CredentialAttestation,
   type CredentialProtectionExtension,
+  type RegistrationExtensions,
+  type PublicKeyCredentialHint,
   type AttestationConveyancePreference,
   WebAuthnConfigError,
   type PublicKeyCredentialParameter,

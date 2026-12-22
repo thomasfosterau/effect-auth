@@ -1302,6 +1302,9 @@ const USER_CODE_RATE_LIMIT: RateLimitConfig = {
   blockDuration: "30 minutes",
 };
 
+/** How long `/.well-known/webauthn` may be cached: static configuration, not keys. */
+const RELATED_ORIGINS_CACHE_CONTROL = "public, max-age=3600";
+
 /** The JWT service's public keys as a JWK Set (`/jwks` and the OIDC provider's). */
 const jwksDocument = Effect.fn("HttpServer.jwksDocument")(function* () {
   const jwt = yield* resolveJwt;
@@ -2289,6 +2292,14 @@ const signInWithGoogleOneTap = (credential: { readonly idToken: string; readonly
 /** A passkey assertion that does not verify, whatever the reason: `401`. */
 const passkeyRefused = () => Effect.fail(new S.Unauthorized({ message: "Passkey sign-in failed" }));
 
+/**
+ * An assertion by a passkey no account holds, over a live challenge: the same
+ * `401` with the code `PASSKEY_UNKNOWN`, so the browser can tell its password
+ * manager to stop offering it.
+ */
+const passkeyUnknown = () =>
+  Effect.fail(new S.Unauthorized({ message: "Passkey sign-in failed", code: "PASSKEY_UNKNOWN" }));
+
 /** Sign in with a passkey assertion for a `passkey-sign-ins` challenge. */
 const signInWithPasskey = (credential: {
   readonly challenge: string;
@@ -2308,7 +2319,7 @@ const signInWithPasskey = (credential: {
       .pipe(
         Effect.catchTags({
           WebAuthnVerificationError: passkeyRefused,
-          CredentialNotFoundError: passkeyRefused,
+          CredentialNotFoundError: passkeyUnknown,
           ChallengeNotFoundError: passkeyRefused,
           ChallengeExpiredError: passkeyRefused,
           AuthError: internalServerError,
@@ -4312,6 +4323,7 @@ const passkeyResource = (credential: WebAuthnCredential): R.Passkey =>
         backupState: credential.backupState,
         aaguid: credential.aaguid,
         attestation: credential.attestation,
+        prfEnabled: credential.prfEnabled,
       }),
     },
     relationships: { user: { data: R.User.ref(credential.userId) } },
@@ -4334,7 +4346,7 @@ const passkeyRegistrationResource = (
         authenticatorSelection: registration.authenticatorSelection,
         attestation: registration.attestation,
         timeout: registration.timeout,
-        ...definedKeys({ extensions: registration.extensions }),
+        ...definedKeys({ extensions: registration.extensions, hints: registration.hints }),
       },
       expiresAt: DateTime.makeUnsafe(registration.expiresAt),
     },
@@ -4353,6 +4365,7 @@ const passkeySignInResource = (signIn: AuthenticationChallenge): R.PasskeySignIn
         userVerification: signIn.userVerification,
         timeout: signIn.timeout,
         allowCredentials: signIn.allowCredentials,
+        ...definedKeys({ hints: signIn.hints }),
       },
       expiresAt: DateTime.makeUnsafe(signIn.expiresAt),
     },
@@ -4364,14 +4377,13 @@ const passkeySignInResource = (signIn: AuthenticationChallenge): R.PasskeySignIn
  * the account's email address, else its username or phone number, else its
  * name or id.
  */
-const passkeyUserOf = (user: Types.User) =>
-  Effect.map(userIdentifiers(user), (identifiers) => {
-    const name = Option.match(Arr.head(Arr.sort(identifiers, identifierPreference)), {
-      onNone: () => user.name ?? user.id,
-      onSome: (identifier) => identifier.value,
-    });
-    return { id: user.id, name, displayName: user.name ?? name };
+const passkeyUserOf = (user: Types.User, identifiers: ReadonlyArray<Identifier>) => {
+  const name = Option.match(Arr.head(Arr.sort(identifiers, identifierPreference)), {
+    onNone: () => user.name ?? user.id,
+    onSome: (identifier) => identifier.value,
   });
+  return { id: user.id, name, displayName: user.name ?? name };
+};
 
 const IDENTIFIER_PREFERENCE: ReadonlyArray<Identifier["type"]> = ["email", "username", "phone"];
 
@@ -4455,8 +4467,8 @@ export const passkeyRegistrationsGroupLayer = (
         const { webAuthn, user, session } = yield* passkeyOwner(request, cfg);
         yield* refuseWhileImpersonating(session);
         const registration = yield* asPasskeyOwner(
-          Effect.flatMap(passkeyUserOf(user), (passkeyUser) =>
-            webAuthn.generateRegistrationChallenge(passkeyUser),
+          Effect.flatMap(userIdentifiers(user), (identifiers) =>
+            webAuthn.generateRegistrationChallenge(passkeyUserOf(user, identifiers)),
           ).pipe(actingAs(session)),
         );
         return Handlers.data(passkeyRegistrationResource(registration));
@@ -4474,7 +4486,19 @@ export const passkeysGroupLayer = (config?: CookieConfig, multiSession?: MultiSe
         Effect.gen(function* () {
           const { webAuthn, user } = yield* passkeyOwner(request, cfg);
           const credentials = yield* storeFailure(webAuthn.listCredentials(user.id));
-          return Handlers.collection(credentials.map(passkeyResource));
+          // A password manager renames its passkeys after this answer, so a
+          // failed read is a `500`, never the fallback name.
+          const identifiers = yield* IdentifierStore;
+          const { name, displayName } = passkeyUserOf(
+            user,
+            yield* storeFailure(identifiers.listByUser(user.id)),
+          );
+          return Handlers.collection(credentials.map(passkeyResource), {
+            meta: {
+              relyingPartyId: webAuthn.relyingParty.id,
+              user: { id: Base64Url.encode(user.id), name, displayName },
+            },
+          });
         }).pipe(JsonApiErrors.mapHttpErrors),
       )
       .handle("create", ({ payload, request }) =>
@@ -4491,6 +4515,10 @@ export const passkeysGroupLayer = (config?: CookieConfig, multiSession?: MultiSe
                   credentialId: base64UrlDecode(credential.id),
                   attestationObject: base64UrlDecode(credential.attestationObject),
                   clientDataJSON: base64UrlDecode(credential.clientDataJSON),
+                  ...definedKeys({
+                    mediation: credential.mediation,
+                    prfEnabled: credential.prfEnabled,
+                  }),
                 },
               )
               .pipe(actingAs(session)),
@@ -5396,6 +5424,17 @@ export const authGroupLayer = (
       .handle("oidcJwks", () =>
         // 404 when the OIDC provider is disabled.
         Effect.andThen(Effect.andThen(resolveOidcProvider, publicCacheControl), jwksDocument()),
+      )
+      .handle("webAuthnRelatedOrigins", () =>
+        Effect.gen(function* () {
+          const { service } = yield* resolveWebAuthn;
+          const { relatedOrigins } = service.relyingParty;
+          if (Arr.isReadonlyArrayEmpty(relatedOrigins)) {
+            return yield* new S.NotFound({ message: "No related origins are configured" });
+          }
+          yield* setResponseHeader("cache-control", RELATED_ORIGINS_CACHE_CONTROL);
+          return { origins: relatedOrigins };
+        }),
       ),
   ).pipe(
     // The token endpoints and `/device/code` answer a request they cannot

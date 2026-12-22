@@ -159,6 +159,7 @@ const passkeyKeys = {
   backupState: true,
   aaguid: true,
   attestation: true,
+  prfEnabled: true,
 } satisfies Record<keyof WebAuthnCredential, boolean>;
 
 const oidcClientKeys = {

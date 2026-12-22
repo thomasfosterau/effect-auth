@@ -203,7 +203,7 @@ Full surface: `create`, `list`, `get`, `update`, `delete`, `setActive`, `setDefa
 
 **API keys** — `apiKeys.{create,list,update,delete}` over `/api-keys`. The plaintext key comes back exactly once, from `create` (the server sends it in the create's `meta.key`). Creating one needs the session cookie: over a bearer credential it is `403`.
 
-**Passkeys** — `passkeys.{list,register,rename,delete,signIn,isConditionalMediationAvailable}`. `register({ name })` and `signIn()` run the whole ceremony: the server's options, then `navigator.credentials.create()` or `get()`, then the result back to the server, every binary field converted to and from base64url. `signIn` resolves like `signIn` with a password, so a passkey that did not verify the user may still answer with `secondFactor`. Both take a `signal` to abort the browser prompt. With `mediation: "conditional"` the browser offers the passkeys in the autofill of an input marked `autocomplete="username webauthn"` and the call waits until one is picked; check `isConditionalMediationAvailable()` first. A browser without WebAuthn rejects with `PasskeyError` (`reason: "unsupported"`) before any request, and a dismissed prompt with the browser's own `DOMException` (`NotAllowedError`).
+**Passkeys** — `passkeys.{list,register,upgrade,rename,delete,signIn,syncWithAuthenticator,capabilities,isConditionalMediationAvailable}`. `register({ name })` and `signIn()` run the whole ceremony: the server's options, then `navigator.credentials.create()` or `get()`, then the result back to the server, every binary field converted to and from base64url. `signIn` resolves like `signIn` with a password, so a passkey that did not verify the user may still answer with `secondFactor`. Both take a `signal` to abort the browser prompt. With `mediation: "conditional"` the browser offers the passkeys in the autofill of an input marked `autocomplete="username webauthn"` and the call waits until one is picked; check `isConditionalMediationAvailable()` first. A browser without WebAuthn rejects with `PasskeyError` (`reason: "unsupported"`) before any request, and a dismissed prompt with the browser's own `DOMException` (`NotAllowedError`).
 
 ```ts
 const available = await client.passkeys.isConditionalMediationAvailable();
@@ -215,6 +215,15 @@ button.onclick = () => {
   void client.passkeys.signIn();
 };
 ```
+
+`upgrade()` offers a passkey after a password sign-in: where the browser can create one without a prompt (`capabilities()` reports `conditionalCreate`), it registers it and resolves with `Some`; where it cannot, or declines, it resolves with `None` and nothing is shown. A server refusal rejects.
+
+```ts
+await client.signIn({ email, password });
+const passkey = await client.passkeys.upgrade();
+```
+
+In browsers with the WebAuthn Signal API, the client keeps the user's password manager in step. `register`, `upgrade` and `delete` tell it which passkeys the account accepts and its current name, and a sign-in with a passkey the server no longer holds tells it to drop that one. Call `syncWithAuthenticator()` yourself after changing the user's name or address. These are hints: a browser that refuses one never fails the call.
 
 **JWT** — `jwtToken()` mints a signed token for the current session (`POST /tokens`, so the trusted-origin check covers it); `jwks()` serves the keys that verify it.
 

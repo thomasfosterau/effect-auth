@@ -820,13 +820,14 @@ const clientDataJSON = (
   type: "webauthn.create" | "webauthn.get",
   challenge: Uint8Array,
   crossOrigin?: boolean,
+  origin = "https://example.com",
 ): Uint8Array =>
   new Uint8Array(
     Buffer.from(
       encodeClientDataJSON({
         type,
         challenge: Buffer.from(challenge).toString("base64url"),
-        origin: "https://example.com",
+        origin,
         ...definedKeys({ crossOrigin }),
       }),
       "utf8",
@@ -1301,7 +1302,7 @@ const assertion = (
   privateKey: CryptoKey,
   credentialId: Uint8Array,
   challenge: Uint8Array,
-  options: { readonly flags?: number; readonly counter?: number } = {},
+  options: { readonly flags?: number; readonly counter?: number; readonly origin?: string } = {},
 ) =>
   Effect.gen(function* () {
     const rpIdHash = yield* Effect.tryPromise({
@@ -1313,7 +1314,7 @@ const assertion = (
       new Uint8Array([options.flags ?? UP | UV]),
       signCounter(options.counter ?? 1),
     );
-    const clientData = clientDataJSON("webauthn.get", challenge);
+    const clientData = clientDataJSON("webauthn.get", challenge, undefined, options.origin);
     const signature = yield* Effect.tryPromise({
       try: () => signAssertion(-7, privateKey, authenticatorData, clientData),
       catch: (cause) => new SignAssertionError({ cause }),
@@ -2409,6 +2410,7 @@ const registerWith = (
   attestationObj: Uint8Array,
   credentialId: Uint8Array,
   overrides: Partial<WebAuthnConfig> = {},
+  reported: Pick<RegistrationResponse, "mediation" | "prfEnabled"> = {},
 ) =>
   withService(
     (service) =>
@@ -2419,6 +2421,7 @@ const registerWith = (
             credentialId,
             attestationObject: attestationObj,
             clientDataJSON: clientDataJSON("webauthn.create", reg.challenge),
+            ...reported,
           }),
         );
       }),
@@ -2586,6 +2589,208 @@ describe("WebAuthn extension outputs and authenticator policy", () => {
       );
       assert(Exit.isFailure(exit));
       expect(Cause.squash(exit.cause)).toBeInstanceOf(WebAuthn.WebAuthnConfigError);
+    }),
+  );
+});
+
+const RELATED = "https://example.com.au";
+
+const signInFrom = (origin: string, overrides: Partial<WebAuthnConfig>) =>
+  Effect.gen(function* () {
+    const { privateKey, credentialId } = yield* Effect.promise(() => register(UP | UV | AT));
+    return yield* withService(
+      (service) =>
+        Effect.gen(function* () {
+          const login = yield* service.generateAuthenticationChallenge();
+          const response = yield* assertion(privateKey, credentialId, login.challenge, {
+            origin,
+          });
+          return yield* Effect.result(service.verifyAuthentication(login.challenge, response));
+        }),
+      overrides,
+    );
+  });
+
+const optionsOf = (overrides: Partial<WebAuthnConfig>) =>
+  withService(
+    (service) =>
+      Effect.all(
+        [
+          service.generateRegistrationChallenge(testUser),
+          service.generateAuthenticationChallenge(),
+        ],
+        { concurrency: 1 },
+      ),
+    overrides,
+  );
+
+const created = (flags: number) =>
+  Effect.promise(async () => {
+    const { cose } = await buildKey(-7);
+    const credentialId = globalThis.crypto.getRandomValues(new Uint8Array(20));
+    return { credentialId, object: await attestationObject(cose, credentialId, flags) };
+  });
+
+const recorded = (reported: Pick<RegistrationResponse, "prfEnabled">) =>
+  Effect.gen(function* () {
+    const { credentialId, object } = yield* created(UP | UV | AT);
+    const result = yield* registerWith(object, credentialId, { prf: true }, reported);
+    assert(Result.isSuccess(result));
+    return result.success.credential.prfEnabled;
+  });
+
+/** The message a ceremony was refused with. */
+const refusalMessage = <A>(result: Result.Result<A, { readonly message: string }>): string => {
+  assert(Result.isFailure(result), "the ceremony was accepted");
+  return result.failure.message;
+};
+
+// Unit: the service against signed fixtures, over the in-memory stores.
+describe("WebAuthn Level 3 options", () => {
+  beforeEach(() => {
+    MutableHashMap.clear(mockChallengeStore.challenges);
+    MutableHashMap.clear(mockCredentialStore.credentials);
+  });
+
+  it.effect("accepts an assertion from a related origin, and from no other", () =>
+    Effect.gen(function* () {
+      const overrides = { relatedOrigins: [RELATED] };
+      expect(Result.isSuccess(yield* signInFrom(RELATED, overrides))).toBe(true);
+      expect(Result.isSuccess(yield* signInFrom("https://example.com", overrides))).toBe(true);
+      expect(refusalMessage(yield* signInFrom("https://example.net", overrides))).toBe(
+        "Invalid origin: https://example.net",
+      );
+      expect(refusalMessage(yield* signInFrom(RELATED, {}))).toBe(`Invalid origin: ${RELATED}`);
+    }),
+  );
+
+  it.effect.each(["http://example.org", "https://example.org/", "https://example.org/a", "org"])(
+    "refuses to build with the related origin %s",
+    (origin) =>
+      Effect.gen(function* () {
+        const exit = yield* Effect.exit(
+          withService(() => Effect.void, { relatedOrigins: [RELATED, origin] }),
+        );
+        assert(Exit.isFailure(exit));
+        const defect = Cause.squash(exit.cause);
+        assert.instanceOf(defect, WebAuthn.WebAuthnConfigError);
+        expect(defect.message).toContain(origin);
+        expect(defect.message).not.toContain(RELATED);
+      }),
+  );
+
+  it.effect("sends the hints in both ceremonies, and none by default", () =>
+    Effect.gen(function* () {
+      const hints = ["security-key", "hybrid"] as const;
+      expect(Arr.map(yield* optionsOf({ hints }), (options) => options.hints)).toStrictEqual([
+        hints,
+        hints,
+      ]);
+      expect(Arr.some(yield* optionsOf({}), (options) => "hints" in options)).toBe(false);
+    }),
+  );
+
+  it.effect("accepts a registration without UP or UV only when it was conditional", () =>
+    Effect.gen(function* () {
+      const { credentialId, object } = yield* created(AT);
+      expect(refusalMessage(yield* registerWith(object, credentialId))).toBe("User not present");
+      expect(
+        Result.isSuccess(
+          yield* registerWith(object, credentialId, {}, { mediation: "conditional" }),
+        ),
+      ).toBe(true);
+    }),
+  );
+
+  it.effect("still verifies the user when a conditionally created passkey signs in", () =>
+    Effect.gen(function* () {
+      const { privateKey, cose } = yield* Effect.promise(() => buildKey(-7));
+      const credentialId = globalThis.crypto.getRandomValues(new Uint8Array(20));
+      const object = yield* Effect.promise(() => attestationObject(cose, credentialId, AT));
+      yield* registerWith(object, credentialId, {}, { mediation: "conditional" });
+
+      expect(refusalMessage(yield* signIn(privateKey, credentialId, 0))).toBe("User not present");
+      expect(refusalMessage(yield* signIn(privateKey, credentialId, UP))).toBe(
+        "User verification is required",
+      );
+      expect(Result.isSuccess(yield* signIn(privateKey, credentialId, UP | UV))).toBe(true);
+    }),
+  );
+
+  it.effect("asks for PRF and records whether the passkey supports it", () =>
+    Effect.gen(function* () {
+      const asked = yield* withService(
+        (service) => service.generateRegistrationChallenge(testUser),
+        { prf: true },
+      );
+      expect(asked.extensions).toMatchObject({ prf: {} });
+
+      expect(yield* recorded({ prfEnabled: true })).toBe(true);
+      expect(yield* recorded({ prfEnabled: false })).toBe(false);
+      expect(yield* recorded({})).toBe(false);
+    }),
+  );
+
+  it.effect("records PRF support the authenticator reports itself", () =>
+    Effect.gen(function* () {
+      const { cose } = yield* Effect.promise(() => buildKey(-7));
+      const credentialId = globalThis.crypto.getRandomValues(new Uint8Array(20));
+      const cborTrue = [0xf5];
+      const object = yield* Effect.promise(() =>
+        attestationWithExtensions(
+          cose,
+          credentialId,
+          new Uint8Array(cborMap([[cborText("hmac-secret"), cborTrue]])),
+        ),
+      );
+      const result = yield* registerWith(object, credentialId, { prf: true });
+      assert(Result.isSuccess(result));
+      expect(result.success.credential.prfEnabled).toBe(true);
+    }),
+  );
+
+  it.effect("refuses a PRF result it did not ask for", () =>
+    Effect.gen(function* () {
+      const { credentialId, object } = yield* created(UP | UV | AT);
+      const result = yield* registerWith(object, credentialId, {}, { prfEnabled: true });
+      assert(Result.isFailure(result));
+      expect(result.failure.message).toBe("Unrequested client extension output: prf");
+      expect(MutableHashMap.size(mockCredentialStore.credentials)).toBe(0);
+    }),
+  );
+
+  it.effect("accepts an hmac-secret output on an assertion only under prf", () =>
+    Effect.gen(function* () {
+      const { privateKey, credentialId } = yield* Effect.promise(() => register(UP | UV | AT));
+      const signInWithOutput = (overrides: Partial<WebAuthnConfig>) =>
+        withService(
+          (service) =>
+            Effect.gen(function* () {
+              const login = yield* service.generateAuthenticationChallenge();
+              const response = yield* assertion(privateKey, credentialId, login.challenge, {
+                flags: UP | UV | ED,
+              });
+              const authenticatorData = concatBytes(
+                response.authenticatorData,
+                extensionMap("hmac-secret"),
+              );
+              const signature = yield* Effect.promise(() =>
+                signAssertion(-7, privateKey, authenticatorData, response.clientDataJSON),
+              );
+              return yield* Effect.result(
+                service.verifyAuthentication(login.challenge, {
+                  ...response,
+                  authenticatorData,
+                  signature,
+                }),
+              );
+            }),
+          overrides,
+        );
+      expect(refusalMessage(yield* signInWithOutput({}))).toBe(
+        "Unrequested authenticator extension output: hmac-secret",
+      );
+      expect(Result.isSuccess(yield* signInWithOutput({ prf: true }))).toBe(true);
     }),
   );
 });
