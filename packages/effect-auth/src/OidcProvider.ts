@@ -644,7 +644,7 @@ export interface OidcDynamicRegistrationInfo {
   readonly rateLimit: RateLimitConfig;
 }
 
-/** A parsed `GET /oauth2/authorize` request (snake_case per RFC 6749). */
+/** A parsed `/oauth2/authorize` request (snake_case per RFC 6749). */
 export interface OidcAuthorizeRequest {
   readonly responseType: string;
   readonly clientId: string;
@@ -680,6 +680,10 @@ export interface OidcAuthorizeRequest {
   readonly uiLocales?: string;
   /** RFC 8707: the protected resource the tokens are for, one of `config.resources`. */
   readonly resource?: string;
+  /** A request object (OIDC Core §6.1), refused with `request_not_supported`. */
+  readonly request?: string;
+  /** A request object by reference (§6.2), refused with `request_uri_not_supported`. */
+  readonly requestUri?: string;
   /**
    * The URL that resumes this request after sign-in. Default: the
    * authorization endpoint with this request's parameters.
@@ -1200,11 +1204,13 @@ export class OidcProviderService extends Context.Service<
      * `name`/`picture` with the `profile` scope). A DPoP-bound token is
      * accepted only under the `DPoP` scheme with a fresh proof by its key,
      * and an unbound one only as a bearer token (RFC 9449 §7.1); the
-     * presentation defaults to `Bearer`.
+     * presentation defaults to `Bearer`. A DPoP proof names `method`, the
+     * request's (default `GET`).
      */
     readonly userinfo: (
       accessToken: string,
       presentation?: OidcTokenPresentation,
+      method?: "GET" | "POST",
     ) => Effect.Effect<Types.JsonObject, OidcProviderError | AuthError>;
 
     /**
@@ -1382,6 +1388,22 @@ const authorizationError = (
     ...(request.state !== undefined && { state: request.state }),
   }),
 });
+
+/** The error for a kind of request the provider, or this client's registration, doesn't cover. */
+const unsupportedRequest = (
+  client: OidcClient,
+  request: OidcAuthorizeRequest,
+): Option.Option<string> => {
+  // Ignoring a request object would drop what it asks for (§6).
+  if (request.request !== undefined) return Option.some("request_not_supported");
+  if (request.requestUri !== undefined) return Option.some("request_uri_not_supported");
+  // A dynamically registered client is held to the response_types it
+  // registered for; statically registered clients carry none.
+  return request.responseType === "code" &&
+    (client.responseTypes === undefined || client.responseTypes.includes("code"))
+    ? Option.none()
+    : Option.some("unsupported_response_type");
+};
 
 /** A claim value released by the userinfo endpoint and the id_token profile claims. */
 type OidcClaimValue = string | number | boolean;
@@ -3180,17 +3202,8 @@ export const make = (
             const errorRedirect = (error: string) =>
               authorizationError(config.issuer, request, error);
 
-            if (request.responseType !== "code") {
-              return errorRedirect("unsupported_response_type");
-            }
-            // A dynamically registered client is held to the response_types it
-            // registered for; statically registered clients carry none.
-            if (
-              client.responseTypes !== undefined &&
-              !client.responseTypes.includes(request.responseType)
-            ) {
-              return errorRedirect("unsupported_response_type");
-            }
+            const unsupported = unsupportedRequest(client, request);
+            if (Option.isSome(unsupported)) return errorRedirect(unsupported.value);
 
             // RFC 8707 §2: a resource the server does not know is refused.
             if (
@@ -3695,13 +3708,17 @@ export const make = (
       }),
 
       userinfo: Effect.fn("OidcProviderService.userinfo")(
-        (accessToken: string, presentation: OidcTokenPresentation = { scheme: "Bearer" }) =>
+        (
+          accessToken: string,
+          presentation: OidcTokenPresentation = { scheme: "Bearer" },
+          method: "GET" | "POST" = "GET",
+        ) =>
           Effect.gen(function* () {
             const { client, record, user } = yield* acceptAccessToken(
               accessToken,
               Option.none(),
               presentation,
-              { method: "GET", url: userinfoEndpoint },
+              { method, url: userinfoEndpoint },
             );
             // OIDC Core §5.3: userinfo answers only a token granted `openid`.
             if (!record.scopes.includes("openid")) return yield* invalidToken();
@@ -3739,7 +3756,10 @@ export const make = (
         userinfo_endpoint: userinfoEndpoint,
         subject_types_supported: [Option.isSome(pairwiseKey) ? "pairwise" : "public"],
         claims_parameter_supported: true,
-        id_token_signing_alg_values_supported: ["ES256", "EdDSA"],
+        id_token_signing_alg_values_supported: [...jwt.signingAlgorithms],
+        // Spelled out: an omitted `request_uri_parameter_supported` means true.
+        request_parameter_supported: false,
+        request_uri_parameter_supported: false,
         claims_supported: [
           "sub",
           "email",

@@ -32,6 +32,7 @@
         "scripts/check-dist.ts",
         "scripts/check-pins.ts",
         "scripts/generate-confusables.ts",
+        "scripts/oidc-conformance.ts",
         "scripts/release.ts"
       ],
       "entryPointRole": "support"

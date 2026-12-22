@@ -21,6 +21,11 @@ import {
   memorySessionStore,
   memoryUserUpdates,
   memoryMultiFactorStore,
+  memoryJwtKeyStore,
+  memoryOidcClientStore,
+  memoryOidcCodeStore,
+  memoryOidcConsentStore,
+  memoryOidcTokenStore,
 } from "../../testing/MemoryStores.ts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -138,7 +143,40 @@ export interface ServerFixtureOptions {
     readonly verifier: Auth.ClientCertificate.ClientCertificateConfig;
     readonly signIn?: Auth.ClientCertificate.ClientCertificateSignInConfig;
   };
+  /**
+   * Mount the OIDC provider with this config, over in-memory stores and a
+   * `JwtService` signing with `jwtAlgorithm` (default its own default).
+   */
+  readonly oidcProvider?: Auth.OidcProvider.OidcProviderConfig & {
+    readonly jwtAlgorithm?: Auth.Jwt.JwtAlgorithm;
+  };
 }
+
+/** The OIDC provider over `core`, when `options.oidcProvider` asks for it. */
+const oidcProviderServices = <ROut, E, RIn>(
+  options: ServerFixtureOptions,
+  core: Layer.Layer<ROut, E, RIn>,
+) => {
+  if (options.oidcProvider === undefined) return Layer.empty;
+  const { jwtAlgorithm, ...config } = options.oidcProvider;
+  return Layer.provideMerge(
+    Auth.OidcProvider.OidcProviderService.layer(config),
+    Layer.mergeAll(
+      core,
+      Auth.Jwt.JwtService.layer({
+        issuer: config.issuer,
+        ...(jwtAlgorithm !== undefined && { algorithm: jwtAlgorithm }),
+      }).pipe(Layer.provide(Layer.succeed(Auth.Jwt.JwtKeyStore)(memoryJwtKeyStore()))),
+      Layer.succeed(Auth.OidcProvider.OidcClientStore)(memoryOidcClientStore()),
+      Layer.succeed(Auth.OidcProvider.OidcCodeStore)(memoryOidcCodeStore()),
+      Layer.succeed(Auth.OidcProvider.OidcTokenStore)(memoryOidcTokenStore()),
+      Layer.succeed(Auth.OidcProvider.OidcConsentStore)(memoryOidcConsentStore()),
+      Layer.succeed(Auth.OidcProvider.OidcJwtReplayStore)(
+        Auth.OidcProvider.memoryOidcJwtReplayStore(),
+      ),
+    ),
+  );
+};
 
 /** The replay store `sessionDpop` and `deviceBoundSessions` need, when the fixture is asked for either. */
 const keyBindingLayer = (options: ServerFixtureOptions) =>
@@ -675,6 +713,7 @@ export const makeServerFixture = (options: ServerFixtureOptions = {}) => {
     options.apiKeys === true ? apiKeyLayer : Layer.empty,
     options.passkeys === undefined || options.passkeys === false ? Layer.empty : passkeyLayer,
     clientCertificateLayer,
+    oidcProviderServices(options, core),
     options.layer ?? Layer.empty,
     keyBindingLayer(options),
     options.deviceBoundSessions === undefined

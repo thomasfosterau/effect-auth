@@ -1,6 +1,6 @@
 /**
  * JSON Web Tokens on `effect/jose`: short-lived, asymmetrically signed JWTs
- * (`ES256` by default, or `ES384`, `PS256` or `EdDSA`) that services verify against the published
+ * (`ES256` by default, or `ES384`, `PS256`, `RS256` or `EdDSA`) that services verify against the published
  * JWKS. Private keys are stored as JWE under a root-secret key. Serve
  * `getJwks` at your issuer's `/.well-known/jwks.json`.
  *
@@ -66,13 +66,17 @@ export class JwtError extends Schema.TaggedError<JwtError, { readonly brand: uni
  *
  * @since 0.13.0
  */
-export const JWT_ALGORITHMS = ["ES256", "ES384", "PS256", "EdDSA"] as const;
+export const JWT_ALGORITHMS = ["ES256", "ES384", "PS256", "RS256", "EdDSA"] as const;
 
 /**
- * Supported signing algorithms: ECDSA over P-256 or P-384, RSASSA-PSS with
- * SHA-256 (a 2048-bit key), or Ed25519.
+ * Supported signing algorithms: ECDSA over P-256 or P-384, RSASSA-PSS or
+ * RSASSA-PKCS1-v1_5 with SHA-256 (a 2048-bit key), or Ed25519. `RS256` is for
+ * relying parties that verify nothing else, which OIDC Core allows, and for
+ * OpenID certification, which requires it.
  */
 export type JwtAlgorithm = (typeof JWT_ALGORITHMS)[number];
+
+const DEFAULT_ALGORITHM: JwtAlgorithm = "ES256";
 
 /** The supported signing algorithms, as read from `JWT_ALGORITHM`. */
 const JwtAlgorithm = Schema.Literals(JWT_ALGORITHMS);
@@ -222,6 +226,15 @@ export interface IdTokenClaims {
 export class JwtService extends Context.Service<
   JwtService,
   {
+    /**
+     * What new tokens may be signed with, for a discovery document: the
+     * configured algorithm (call {@link rotateKey} after changing it, since
+     * the active key signs until then), or, over a {@link Signer.Signer}, whose
+     * keys are known only when asked for, every {@link JWT_ALGORITHMS} entry
+     * the crypto profile allows.
+     */
+    readonly signingAlgorithms: ReadonlyArray<Jwk.AsymmetricAlgorithm>;
+
     /**
      * Sign an access JWT for a user. The header is
      * `{ alg, kid, typ: "at+jwt" }` ({@link ACCESS_TOKEN_TYPE}); the
@@ -411,7 +424,7 @@ const toJwtError = (error: JoseJwt.JwtError): JwtError =>
 
 /**
  * Generate a fresh signing key pair for the given algorithm: ECDSA over
- * P-256 for `ES256` and P-384 for `ES384`, a 2048-bit RSA key for `PS256`,
+ * P-256 for `ES256` and P-384 for `ES384`, a 2048-bit RSA key for `PS256` and `RS256`,
  * Ed25519 for `EdDSA`, with a random key id.
  */
 export const generateKeyPair = (
@@ -512,7 +525,7 @@ export const keyStoreSigner = (
   | RootSecret.RootSecret
 > =>
   Effect.gen(function* () {
-    const algorithm = options.algorithm ?? "ES256";
+    const algorithm = options.algorithm ?? DEFAULT_ALGORITHM;
     yield* CryptoProfile.requireJwsAlgorithm("JwtConfig.algorithm", algorithm);
     const encryption = options.encryptPrivateKey;
     const cipher =
@@ -831,6 +844,10 @@ export const makeWithSigner = (
       });
 
     return {
+      signingAlgorithms: Arr.filter(JWT_ALGORITHMS, (algorithm) =>
+        CryptoProfile.allowsJwsAlgorithm(profile, algorithm),
+      ),
+
       sign: Effect.fn("JwtService.sign")((user: Types.User, extraClaims?: Types.JsonObject) =>
         Effect.gen(function* () {
           yield* guardCurrentSession;
@@ -897,7 +914,13 @@ export const make = (
   | Kdf.Kdf
   | RootSecret.RootSecret
 > =>
-  makeWithSigner(config).pipe(Effect.provideServiceEffect(Signer.Signer, keyStoreSigner(config)));
+  makeWithSigner(config).pipe(
+    Effect.provideServiceEffect(Signer.Signer, keyStoreSigner(config)),
+    Effect.map((service) => ({
+      ...service,
+      signingAlgorithms: [config.algorithm ?? DEFAULT_ALGORITHM],
+    })),
+  );
 
 // ---------------------------------------------------------------------------
 // Remote JWKS verification
@@ -923,7 +946,7 @@ export interface RemoteJwksConfig {
    */
   readonly clockSkewLeeway?: Duration.Input;
   /**
-   * The algorithms a token may be signed with (default: `RS256` and every
+   * The algorithms a token may be signed with (default: every
    * {@link JWT_ALGORITHMS} entry).
    */
   readonly algorithms?: ReadonlyArray<Jwk.AsymmetricAlgorithm>;
@@ -999,7 +1022,7 @@ export const remoteJwksVerifier = (
     const signature = yield* Signature.Signature;
     const algorithms = yield* CryptoProfile.allowedJwsAlgorithms(
       "RemoteJwksConfig.algorithms",
-      config.algorithms ?? ["RS256", ...JWT_ALGORITHMS],
+      config.algorithms ?? JWT_ALGORITHMS,
     );
     const options: JoseJwt.VerifyWithKeySetOptions = {
       ...(config.tokenType !== false && { typ: config.tokenType ?? ACCESS_TOKEN_TYPE }),

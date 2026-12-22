@@ -1351,6 +1351,35 @@ export const OidcRedirectView = Schema.Struct({
 export type OidcRedirectView = typeof OidcRedirectView.Type;
 
 /**
+ * The OIDC authorization request, as the query of a `GET` or the form of a
+ * `POST` to `/oauth2/authorize`. `request` and `request_uri` are read only to
+ * refuse them (OIDC Core §6).
+ */
+export const OidcAuthorizeParameters = {
+  response_type: Schema.optional(Schema.String),
+  client_id: Schema.optional(Schema.String),
+  redirect_uri: Schema.optional(Schema.String),
+  scope: Schema.optional(Schema.String),
+  state: Schema.optional(Schema.String),
+  code_challenge: Schema.optional(Schema.String),
+  code_challenge_method: Schema.optional(Schema.String),
+  nonce: Schema.optional(Schema.String),
+  prompt: Schema.optional(Schema.String),
+  max_age: Schema.optional(Schema.String),
+  id_token_hint: Schema.optional(Schema.String),
+  claims: Schema.optional(Schema.String),
+  login_hint: Schema.optional(Schema.String),
+  acr_values: Schema.optional(Schema.String),
+  ui_locales: Schema.optional(Schema.String),
+  // Set by the provider itself on the URL that resumes a request after sign-in.
+  interaction: Schema.optional(Schema.String),
+  // RFC 8707: one protected resource per request.
+  resource: Schema.optional(Schema.String),
+  request: Schema.optional(Schema.String),
+  request_uri: Schema.optional(Schema.String),
+};
+
+/**
  * Token endpoint request (RFC 6749 snake_case). Accepted as JSON or
  * `application/x-www-form-urlencoded`; client credentials may instead come
  * from a Basic Authorization header.

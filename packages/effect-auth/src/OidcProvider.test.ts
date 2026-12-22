@@ -2642,6 +2642,8 @@ describe("HTTP OIDC provider endpoints", () => {
       // No RP-initiated logout endpoint is served, so none is advertised.
       expect(doc["end_session_endpoint"]).toBeUndefined();
       expect(doc["code_challenge_methods_supported"]).toEqual(["S256"]);
+      expect(doc["id_token_signing_alg_values_supported"]).toEqual(["ES256"]);
+      expect(doc["request_uri_parameter_supported"]).toBe(false);
     }),
   );
 
@@ -3217,6 +3219,107 @@ describe("HTTP OIDC provider endpoints", () => {
       // The interaction is spent: the same URL asks for a sign-in again.
       const replayed = locationOf(yield* resumed(fx.makeSession(userId)));
       expect(replayed.pathname).toBe("/login");
+    }),
+  );
+
+  it.effect("answers a cross-site POST to the authorization endpoint with its GET", () =>
+    Effect.gen(function* () {
+      const fx = makeHttpFixture({
+        trustedClients: [
+          {
+            clientId: "rp",
+            name: "RP",
+            redirectUris: ["https://rp.test/cb"],
+            clientSecret: Redacted.make("rp-secret"),
+            skipConsent: true,
+          },
+        ],
+      });
+      const sessionId = fx.makeSession(fx.seedUser("post@idp.test"));
+      const crossSite = (path: string, form: Record<string, string>) =>
+        Effect.promise(() =>
+          fx.handler(
+            new Request(`http://idp.test${path}`, {
+              method: "POST",
+              headers: { origin: "https://rp.test", "sec-fetch-site": "cross-site" },
+              body: new URLSearchParams(form),
+            }),
+          ),
+        );
+      const posted = yield* crossSite("/oauth2/authorize", {
+        response_type: "code",
+        client_id: "rp",
+        redirect_uri: "https://rp.test/cb",
+        scope: "openid",
+        state: "a b&c",
+      });
+      expect(posted.status).toBe(303);
+      const next = new URL(posted.headers.get("location") ?? "", "http://idp.test");
+      expect(next.origin + next.pathname).toBe("http://idp.test/oauth2/authorize");
+      const callback = locationOf(
+        yield* Effect.promise(() =>
+          fx.handler(get(next.pathname, R.fromEntries(next.searchParams), { sessionId })),
+        ),
+      );
+      expect(callback.searchParams.get("state")).toBe("a b&c");
+
+      const issued = yield* crossSite("/oauth2/token", {
+        grant_type: "authorization_code",
+        client_id: "rp",
+        client_secret: "rp-secret",
+        redirect_uri: "https://rp.test/cb",
+        code: searchParam(callback, "code"),
+      });
+      const { access_token: accessToken } = yield* Effect.promise(() =>
+        jsonBody(issued, Schema.Struct({ access_token: Schema.String })),
+      );
+      // RFC 6750 §2.2: userinfo takes the token as a form parameter too.
+      expect((yield* crossSite("/oauth2/userinfo", { access_token: accessToken })).status).toBe(
+        200,
+      );
+      expect((yield* crossSite("/oauth2/userinfo", {})).status).toBe(401);
+      const bearer = yield* Effect.promise(() =>
+        fx.handler(
+          new Request("http://idp.test/oauth2/userinfo", {
+            method: "POST",
+            headers: { authorization: `Bearer ${accessToken}` },
+          }),
+        ),
+      );
+      expect(bearer.status).toBe(200);
+    }),
+  );
+
+  it.effect("refuses a request object rather than ignore it", () =>
+    Effect.gen(function* () {
+      const fx = makeHttpFixture({
+        trustedClients: [
+          { clientId: "rp", name: "RP", type: "native", redirectUris: ["https://rp.test/cb"] },
+        ],
+      });
+      const sessionId = fx.makeSession(fx.seedUser("object@idp.test"));
+      const errorFor = (extra: Record<string, string>) =>
+        Effect.map(
+          Effect.promise(() =>
+            fx.handler(
+              get(
+                "/oauth2/authorize",
+                {
+                  response_type: "code",
+                  client_id: "rp",
+                  redirect_uri: "https://rp.test/cb",
+                  ...extra,
+                },
+                { sessionId },
+              ),
+            ),
+          ),
+          (res) => locationOf(res).searchParams.get("error"),
+        );
+      expect(yield* errorFor({ request: "e30.e30." })).toBe("request_not_supported");
+      expect(yield* errorFor({ request_uri: "https://rp.test/r" })).toBe(
+        "request_uri_not_supported",
+      );
     }),
   );
 

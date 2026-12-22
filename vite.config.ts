@@ -319,6 +319,18 @@ export default defineConfig({
         },
       },
       {
+        // A plain Node script around the published test fixture: it polls the
+        // conformance suite, whose modules share one browser session and run in
+        // turn, and passes the suite's JSON through.
+        files: ["scripts/oidc-conformance.ts"],
+        rules: {
+          "effect/no-service-constructor-imports": "off",
+          "effect/no-unknown-parameters": "off",
+          "effect/use-clock-service": "off",
+          "eslint/no-await-in-loop": "off",
+        },
+      },
+      {
         // Code that imports nothing from `effect` at runtime: the Svelte
         // binding (`effect` types only), the browser client's runtime is
         // plain `fetch` with no Effect in the bundle (`client/Client.ts`), and
@@ -563,6 +575,12 @@ export default defineConfig({
         ],
       },
       "check:dist": { command: "vpx scripts/check-dist.ts", cache: false },
+      // Needs the suite's containers (.github/oidc-conformance/compose.yml); CI's `oidc-conformance` job.
+      "test:oidc-conformance": {
+        command: "vpx scripts/oidc-conformance.ts",
+        dependsOn: ["@thomasfosterau/effect-auth#build"],
+        cache: false,
+      },
       // A changeset naming a private package is never consumed, so the
       // Release workflow would open an empty version PR on every trunk push.
       "check:changesets": { command: "vpx scripts/release.ts changesets", cache: false },
