@@ -1,6 +1,6 @@
 # Sign-in methods
 
-Passwords, multi-factor, passkeys, OAuth, managed users, Cloudflare Access, email verification and message delivery.
+Passwords, multi-factor, passkeys, OAuth, managed users, Cloudflare Access, email verification and message delivery. Signing in with a mobile driving licence or another credential in the user's wallet has [its own guide](digital-credentials.md).
 
 ## Passwords
 

@@ -250,8 +250,9 @@ export class SecondFactorGate extends Context.Service<
  * `redeemOneTimeTokenForSession` (`"one-time-token"`), the sign-in that
  * follows an email verification (`"email-verification"`), OAuth, SSO (OIDC
  * and SAML), Google One Tap, FedCM (`"fedcm"`), passkeys (`"passkey"`, for a host that issues
- * the session itself after `WebAuthnService.verifyAuthentication`) and
- * smartcard certificates (`"client-certificate"`).
+ * the session itself after `WebAuthnService.verifyAuthentication`),
+ * smartcard certificates (`"client-certificate"`) and wallet credentials
+ * (`"digital-credential"`).
  */
 export type SignInMethod =
   | "email-password"
@@ -266,7 +267,8 @@ export type SignInMethod =
   | "google-one-tap"
   | "fedcm"
   | "passkey"
-  | "client-certificate";
+  | "client-certificate"
+  | "digital-credential";
 
 /**
  * The sign-in methods the {@link SecondFactorGate} lets through on their

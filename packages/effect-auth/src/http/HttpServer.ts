@@ -33,6 +33,8 @@ import type {
   ResendTooSoonError,
   UserNotFoundError,
 } from "../Errors.ts";
+import type { DigitalCredentialError } from "../digitalcredentials/DigitalCredentialError.ts";
+import type { DigitalCredentialResponse } from "../digitalcredentials/DigitalCredentialVerifier.ts";
 import * as Impersonation from "../Impersonation.ts";
 import { isShallowJson } from "../JsonDepth.ts";
 import { CurrentSession } from "../SessionContext.ts";
@@ -230,6 +232,11 @@ import {
 } from "./Failures.ts";
 import { bearerToken } from "./Bearer.ts";
 import { scimGroupLayer } from "./ScimGroup.ts";
+import {
+  digitalCredentialLinksGroupLayer,
+  digitalCredentialRequestsGroupLayer,
+  resolveWalletSignIn,
+} from "./DigitalCredentialsGroup.ts";
 import { ssfGroupLayer } from "./SsfGroup.ts";
 import { fedCmGroupLayer } from "./FedCmGroup.ts";
 import { fedCmSignInsGroupLayer, signInWithFedCm } from "./FedCmSignInsGroup.ts";
@@ -2673,6 +2680,29 @@ const signInWithClientCertificate = () =>
     );
   });
 
+/** A wallet presentation that does not sign anyone in, whatever the reason: `401`, the reason logged. */
+const walletRefused = ({ message, reason }: DigitalCredentialError) =>
+  Effect.andThen(
+    Effect.logWarning(`[effect-auth] wallet sign-in refused (${reason}): ${message}`),
+    Effect.fail(new S.Unauthorized({ message: "Wallet sign-in failed" })),
+  );
+
+/** Sign in with a wallet's answer to a `digital-credential-requests`. */
+const signInWithWallet = (credential: {
+  readonly state: string;
+  readonly response: DigitalCredentialResponse;
+}) =>
+  Effect.flatMap(resolveWalletSignIn, (wallets) =>
+    wallets.signIn(credential.state, credential.response).pipe(
+      Effect.catchTags({
+        DigitalCredentialError: walletRefused,
+        AuthError: internalServerError,
+        ...hookFailures,
+      }),
+      Effect.map(passwordless("digital-credential")),
+    ),
+  );
+
 /** Sign in with the credential a `POST /sessions` carries. */
 const signInWith = (
   { credential, rememberMe }: typeof SignInDocument.Type.data.attributes,
@@ -2690,6 +2720,7 @@ const signInWith = (
       passkey: signInWithPasskey,
       fedcm: (fedCm) => Effect.map(signInWithFedCm(fedCm), passwordless("fedcm")),
       "client-certificate": signInWithClientCertificate,
+      "digital-credential": signInWithWallet,
     }),
   );
 
@@ -3099,11 +3130,7 @@ const reauthenticationProof = (
   proof: S.ReauthenticationPayload["proof"],
   emailOtpAttempt: { readonly attemptId?: string },
 ): ReauthenticationProof =>
-  proof.method === "password"
-    ? { method: "password", password: proof.password }
-    : proof.method === "email-otp"
-      ? { method: "email-otp", code: proof.code, ...emailOtpAttempt }
-      : { method: proof.method, code: proof.code };
+  proof.method === "email-otp" ? { ...proof, ...emailOtpAttempt } : proof;
 
 /**
  * Layer implementing the `reauthentications` group: the signed-in user
@@ -5214,8 +5241,10 @@ export const groupLayers = (
   signUpAttributes?: ReadonlyArray<string>,
   ssoRedirect?: SsoRedirectConfig,
   publicDocumentCacheControl?: string,
-) =>
-  Layer.mergeAll(
+) => {
+  const cfg = resolveCookieConfig(config, multiSession);
+  const caller = (request: HttpServerRequest.HttpServerRequest) => requireSession(request, cfg);
+  return Layer.mergeAll(
     authGroupLayer(config, multiSession, ssoRedirect, publicDocumentCacheControl),
     sessionsGroupLayer(config, multiSession),
     identifiersGroupLayer(config, multiSession),
@@ -5246,6 +5275,8 @@ export const groupLayers = (
     passkeyRegistrationsGroupLayer(config, multiSession),
     passkeysGroupLayer(config, multiSession),
     passkeySignInsGroupLayer,
+    digitalCredentialRequestsGroupLayer(caller),
+    digitalCredentialLinksGroupLayer(caller),
     oauthClientsGroupLayer(config, multiSession),
     ssoProvidersGroupLayer(config, multiSession),
     ssoAuthorizationsGroupLayer(config, multiSession),
@@ -5260,6 +5291,7 @@ export const groupLayers = (
     // `Location` header.
     Layer.provideMerge(JsonApiMiddleware.layer),
   );
+};
 
 /** RFC 8628 §3.4's `grant_type`. */
 const DEVICE_CODE_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:device_code";

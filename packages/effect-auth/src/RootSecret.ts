@@ -37,7 +37,9 @@ export type Purpose =
   | "client-network"
   | "audit-checkpoint"
   | "device-bound-session"
-  | "ssf-authorization-header";
+  | "ssf-authorization-header"
+  | "digital-credential-request"
+  | "digital-credential-subject";
 
 const PURPOSES: ReadonlyArray<Purpose> = [
   "otp-pepper",
@@ -51,6 +53,8 @@ const PURPOSES: ReadonlyArray<Purpose> = [
   "audit-checkpoint",
   "device-bound-session",
   "ssf-authorization-header",
+  "digital-credential-request",
+  "digital-credential-subject",
 ];
 
 /** The shortest root secret accepted, in UTF-8 bytes: 256 bits of hex or base64 text. */
@@ -608,6 +612,22 @@ export const pepperCandidates: Effect.Effect<
 > = Effect.map(
   macsWith("otp-pepper"),
   (sign) => (secret: string) => Effect.map(sign(encoder.encode(secret)), Arr.map(pepperText)),
+);
+
+/**
+ * Every digest a wallet credential's subject may be linked under, the current
+ * key's first: hex HMAC under the `digital-credential-subject` key, so a link
+ * row never holds the document number it was made from.
+ *
+ * @since 0.21.0
+ */
+export const credentialSubjectDigests: Effect.Effect<
+  (subject: string) => Effect.Effect<Arr.NonEmptyReadonlyArray<string>>,
+  never,
+  RootSecret | Mac.Mac
+> = Effect.map(
+  macsWith("digital-credential-subject"),
+  (sign) => (subject: string) => Effect.map(sign(encoder.encode(subject)), Arr.map(pepperText)),
 );
 
 /** One password pepper key: its public id, its suite and the HMAC under it. */

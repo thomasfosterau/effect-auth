@@ -30,6 +30,7 @@ const entryPoints = {
   ".": () => import("./index.ts"),
   "./Ladder": () => import("./Ladder.ts"),
   "./Email": () => import("./email/index.ts"),
+  "./DigitalCredentials": () => import("./digitalcredentials/index.ts"),
   "./http": () => import("./http/index.ts"),
   "./OAuth": () => import("./oauth/index.ts"),
   "./SharedSignals": () => import("./sharedsignals/index.ts"),

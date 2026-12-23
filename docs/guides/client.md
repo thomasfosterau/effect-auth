@@ -225,6 +225,8 @@ const passkey = await client.passkeys.upgrade();
 
 In browsers with the WebAuthn Signal API, the client keeps the user's password manager in step. `register`, `upgrade` and `delete` tell it which passkeys the account accepts and its current name, and a sign-in with a passkey the server no longer holds tells it to drop that one. Call `syncWithAuthenticator()` yourself after changing the user's name or address. These are hints: a browser that refuses one never fails the call.
 
+**Wallet credentials** — `digitalCredentials.{isSupported,signIn,link,reauthenticate,list,delete}`. `signIn({ request })` and `link({ request })` run the whole exchange: the server's request, the browser's wallet prompt, then the answer. A browser with no Digital Credentials API, or a prompt that ends with nothing, rejects with a `WalletError` ([guide](./digital-credentials.md)).
+
 **JWT** — `jwtToken()` mints a signed token for the current session (`POST /tokens`, so the trusted-origin check covers it); `jwks()` serves the keys that verify it.
 
 **Admin** — `admin.{listUsers,setRole,banUser,unbanUser,removeUser,revokeSessions,impersonate,stopImpersonating}` over `/admin/users`, `/user-bans` and `/impersonations`, and the operator's domain calls `admin.attestDomain({ organizationId, domain })` (`POST /admin/organization-domains`, resolving with the claim, `verified`, its `attestedBy` the signed-in admin) `admin.lookupDomain(domain)` (`GET /admin/organization-domains?filter[domain]=`, every organization's claim on the domain, in any state, each with its `attestedBy`) and `admin.releaseDomain(domainId)` (`DELETE /admin/organization-domains/:id`, releasing any organization's claim, whatever its state; resolves with nothing). Only these operator calls carry `attestedBy`: a tenant's `organization.listDomains`, `addDomain` and `verifyDomain` never do. The actor must satisfy the server's admin rule (its `AdminService`'s `AdminConfig`, else role `admin`); everyone else gets `403`. `unbanUser` resolves with nothing (the lifted ban is a `204`). `impersonate`/`stopImpersonating` swap the session cookie, so the observed session refetches; `stopImpersonating` answers `404` on a session that is not an impersonation.
@@ -271,7 +273,7 @@ try {
 }
 ```
 
-The proof is `{ method: "password", password }`, `{ method: "totp", code }`, or `{ method: "email-otp", code }` with a code from `client.emailOtp.send({ email, purpose: "sign-in" })` to the account's verified address.
+The proof is `{ method: "password", password }`, `{ method: "totp", code }`, or `{ method: "email-otp", code }` with a code from `client.emailOtp.send({ email, purpose: "sign-in" })` to the account's verified address. `client.digitalCredentials.reauthenticate({ request })` proves it with a linked wallet credential.
 
 ## 7. Plugins
 

@@ -287,11 +287,15 @@ export const decodeCBOR = (
   data: Uint8Array,
 ): Result.Result<readonly [CBORValue, number], CBORParseError> => decodeItem(data, 0, 0);
 
-/** Decode a single CBOR data item, rejecting any trailing bytes. */
+/**
+ * Decode a single CBOR data item, rejecting any trailing bytes, nested at most
+ * `maxDepth` levels (an mdoc nests deeper than WebAuthn's structures).
+ */
 export const decodeCBORNoLeftoverBytes = (
   data: Uint8Array,
+  maxDepth: number = MAX_CBOR_DEPTH,
 ): Result.Result<CBORValue, CBORParseError> =>
-  Result.flatMap(decodeCBOR(data), ([value, size]) =>
+  Result.flatMap(decodeItem(data, 0, MAX_CBOR_DEPTH - maxDepth), ([value, size]) =>
     size === data.byteLength
       ? Result.succeed(value)
       : cborFailure(`${data.byteLength - size} leftover bytes`),

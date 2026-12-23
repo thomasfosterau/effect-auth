@@ -13,6 +13,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Match from "effect/Match";
 import * as Option from "effect/Option";
+import type { DigitalCredentialResponse } from "./digitalcredentials/DigitalCredentialVerifier.ts";
+import { WalletSignInService } from "./digitalcredentials/WalletSignIn.ts";
 import { EmailOtpService } from "./email/EmailOtp.ts";
 import { EmailPasswordStore } from "./email/EmailPassword.ts";
 import * as Errors from "./Errors.ts";
@@ -35,7 +37,8 @@ import { requirePermittedMethods } from "./UserStanding.ts";
  * `MultiFactorService`, an email code `EmailOtpService` and an
  * `IdentifierStore` (the code is one `send(email, "sign-in")` mailed to the
  * account's verified address), a passkey `WebAuthnService` (an assertion over
- * a challenge from `generateAuthenticationChallenge(userId)`).
+ * a challenge from `generateAuthenticationChallenge(userId)`), a wallet
+ * credential `WalletSignInService`.
  *
  * @since 0.13.0
  * @category models
@@ -53,6 +56,12 @@ export type ReauthenticationProof =
       readonly method: "passkey";
       readonly challenge: Uint8Array;
       readonly response: AuthenticationResponse;
+    }
+  | {
+      readonly method: "digital-credential";
+      /** The state `WalletSignInService.begin` answered for `"reauthenticate"`. */
+      readonly state: string;
+      readonly response: DigitalCredentialResponse;
     };
 
 /**
@@ -122,6 +131,7 @@ const make = (): Effect.Effect<typeof ReauthenticationService.Service, never, Se
     const emailOtp = yield* Effect.serviceOption(EmailOtpService);
     const identifiers = yield* Effect.serviceOption(Identifier.IdentifierStore);
     const webAuthn = yield* Effect.serviceOption(WebAuthnService);
+    const wallets = yield* Effect.serviceOption(WalletSignInService);
     const users = yield* Effect.serviceOption(UserStore);
 
     // Tells `afterAuthenticationFailure` of a wrong password, as a sign-in does.
@@ -194,6 +204,14 @@ const make = (): Effect.Effect<typeof ReauthenticationService.Service, never, Se
       return "passkey" as const;
     });
 
+    const checkWallet = (userId: string, state: string, response: DigitalCredentialResponse) =>
+      Option.isNone(wallets)
+        ? Effect.fail(invalidProof())
+        : wallets.value.check(userId, state, response).pipe(
+            Effect.catchTag("DigitalCredentialError", () => Effect.fail(invalidProof())),
+            Effect.as("digital-credential" as const),
+          );
+
     const check = (
       userId: string,
       proof: ReauthenticationProof,
@@ -204,6 +222,7 @@ const make = (): Effect.Effect<typeof ReauthenticationService.Service, never, Se
           totp: (p) => checkTotp(userId, p.code),
           "email-otp": (p) => checkEmailOtp(userId, p.code, p),
           passkey: (p) => checkPasskey(userId, p.challenge, p.response),
+          "digital-credential": (p) => checkWallet(userId, p.state, p.response),
         }),
       );
 

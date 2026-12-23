@@ -1007,3 +1007,61 @@ export const FedCmSignIn = Resource.make("fedcm-sign-ins", {
  * @category resources
  */
 export type FedCmSignIn = typeof FedCmSignIn.Type;
+
+/**
+ * A request for a wallet credential (`digital-credential-requests`): the id
+ * is the state to hand back with the wallet's answer, single-use, and
+ * `requests` the value for `navigator.credentials.get({ digital: { requests } })`.
+ *
+ * @since 0.21.0
+ * @category resources
+ */
+export const DigitalCredentialRequest = Resource.make("digital-credential-requests", {
+  id: Schema.String,
+  attributes: {
+    requests: Resource.readOnlyAttribute(
+      Schema.Array(
+        Schema.Struct({
+          protocol: Schema.Literals(["openid4vp-v1-unsigned", "org-iso-mdoc"]),
+          data: Schema.JsonObject,
+        }),
+      ),
+    ),
+    expiresAt: instant,
+  },
+});
+
+/**
+ * The decoded `digital-credential-requests` resource object.
+ *
+ * @since 0.21.0
+ * @category resources
+ */
+export type DigitalCredentialRequest = typeof DigitalCredentialRequest.Type;
+
+/**
+ * A wallet credential linked to an account (`digital-credential-links`):
+ * `DigitalCredentials.WalletLink`, its `userId` as the `user` relationship.
+ * It carries no claim. `issuerId` is the application's own name for the issuer.
+ *
+ * @since 0.21.0
+ * @category resources
+ */
+export const DigitalCredentialLink = Resource.make("digital-credential-links", {
+  id: Schema.String,
+  attributes: {
+    issuerId: Resource.readOnlyAttribute(Schema.String),
+    createdAt: instant,
+  },
+  relationships: {
+    user: Relationship.one(() => User),
+  },
+});
+
+/**
+ * The decoded `digital-credential-links` resource object.
+ *
+ * @since 0.21.0
+ * @category resources
+ */
+export type DigitalCredentialLink = typeof DigitalCredentialLink.Type;
