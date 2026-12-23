@@ -102,6 +102,10 @@ as a design rule:
   Google One Tap on the same code) and as the identity provider (`OidcProviderConfig.fedCm`).
   [The guide](guides/fedcm.md) covers setup and browser support.
   The IdP Registration API and other proposals no browser ships are left out.
+- **Wallet credentials (mDL, SD-JWT VC):** planned beyond Better Auth, which has none, and
+  shipped in core as `./DigitalCredentials`: verification, sign-in, step-up, HTTP and client
+  ([guide](guides/digital-credentials.md)). Still planned: signed requests, for wallets that
+  answer only a registered verifier. Issuing credentials (OpenID4VCI) is not.
 
 ### 2.5 Authorization as a first-class pillar
 

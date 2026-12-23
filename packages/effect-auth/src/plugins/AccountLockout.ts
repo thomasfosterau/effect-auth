@@ -20,11 +20,14 @@ import * as Hooks from "../Hooks.ts";
 import * as Types from "../Types.ts";
 
 /**
- * Whether the lock leaves `method` alone: a possession proof, a passkey
- * or a smartcard certificate (an unguessable signature in the TLS handshake).
+ * Whether the lock leaves `method` alone: a possession proof, or an
+ * unguessable signature (a passkey, a smartcard certificate, a wallet credential).
  */
 const isLockExempt = (method: Hooks.AuthenticationMethod): boolean =>
-  Hooks.isPossessionMethod(method) || method === "passkey" || method === "client-certificate";
+  Hooks.isPossessionMethod(method) ||
+  method === "passkey" ||
+  method === "client-certificate" ||
+  method === "digital-credential";
 
 /** Per-identifier lockout state. `lockedUntil` is epoch-ms when present. */
 export interface AccountLockoutRecord {

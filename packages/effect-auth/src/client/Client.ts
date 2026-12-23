@@ -118,6 +118,53 @@ export interface AuthClientOptions {
   readonly credentials?: PasskeyCredentials;
   /** The browser's FedCM prompt, default `navigator.credentials` (tests pass their own). */
   readonly fedCmPrompt?: FedCmPrompt;
+  /**
+   * What {@link AuthClient.digitalCredentials} asks for a wallet credential,
+   * default the browser's Digital Credentials API (tests pass their own).
+   */
+  readonly wallet?: WalletCredentials;
+}
+
+/** A wallet's answer, as the browser's `DigitalCredential` carries it. */
+export interface WalletAnswer {
+  readonly protocol: string;
+  /** An object, or its JSON text in some browsers. */
+  readonly data: unknown;
+}
+
+/**
+ * The Digital Credentials API's one call, as `navigator.credentials.get({ digital })`
+ * runs it. `None` is a prompt that produced no credential; a refusal rejects
+ * with the browser's `DOMException`.
+ */
+export interface WalletCredentials {
+  readonly get: (options: {
+    readonly requests: Http.Resources.DigitalCredentialRequest["attributes"]["requests"];
+    readonly signal?: AbortSignal;
+  }) => Promise<Option.Option<WalletAnswer>>;
+}
+
+/**
+ * A wallet prompt that could not run: the browser has no Digital Credentials
+ * API (`reason: "unsupported"`), or the prompt ended without a credential the
+ * server can read (`reason: "no-credential"`).
+ */
+export class WalletError extends Error {
+  override readonly name = "WalletError";
+  readonly reason: "unsupported" | "no-credential";
+
+  constructor(reason: "unsupported" | "no-credential", message: string) {
+    super(message);
+    this.reason = reason;
+  }
+}
+
+/** Options for asking a wallet for a credential. */
+export interface WalletPromptOptions {
+  /** The name of the request policy, configured on the server. */
+  readonly request: string;
+  /** Abort the prompt, as when the page moves on. */
+  readonly signal?: AbortSignal;
 }
 
 /** The parts of a new `PublicKeyCredential` a registration sends to the server. */
@@ -419,11 +466,16 @@ type WireApiKey = Omit<Http.ApiKeyView, "id" | "userId">;
 
 type WirePasskey = Omit<Http.PasskeyView, "id" | "userId">;
 
+type WireWalletLink = Omit<Http.DigitalCredentialLinkView, "id" | "userId">;
+
 /** A `passkey-registrations` or `passkey-sign-ins` ceremony's options. */
 interface WireCeremony<Options> {
   readonly publicKey: Options;
   readonly expiresAt: string;
 }
+
+/** A `digital-credential-requests`: what to show the wallet. */
+type WireWalletRequest = Pick<Http.Resources.DigitalCredentialRequest["attributes"], "requests">;
 
 /** What `GET /passkeys` answers: `meta` carries what the browser's Signal API needs. */
 interface PasskeyCollectionDocument extends CollectionDocument<WirePasskey> {
@@ -705,6 +757,50 @@ const redirectInstead = (
   return { type: "redirecting", url };
 };
 
+/** `navigator.credentials` over the Digital Credentials API, when this browser has it. */
+const browserWallet = (): Option.Option<WalletCredentials> =>
+  typeof navigator === "undefined" ||
+  navigator.credentials === undefined ||
+  !("DigitalCredential" in globalThis)
+    ? Option.none()
+    : Option.some({
+        get: async ({ requests, signal }) => {
+          // TypeScript's DOM library has no `digital` member yet.
+          const options: CredentialRequestOptions & { readonly digital: unknown } = {
+            digital: { requests },
+            mediation: "required",
+            ...(signal !== undefined && { signal }),
+          };
+          const credential = await navigator.credentials.get(options);
+          return credential !== null &&
+            "protocol" in credential &&
+            typeof credential.protocol === "string" &&
+            "data" in credential
+            ? Option.some({ protocol: credential.protocol, data: credential.data })
+            : Option.none();
+        },
+      });
+
+/** The encrypted response in a wallet's answer, the one part every protocol sends. */
+const walletResponse = ({ protocol, data }: WalletAnswer) => {
+  const answer: unknown = typeof data === "string" ? parseJson(data) : data;
+  return typeof answer === "object" &&
+    answer !== null &&
+    "response" in answer &&
+    typeof answer.response === "string"
+    ? Option.some({ protocol, data: { response: answer.response } })
+    : Option.none();
+};
+
+/** `text` parsed as JSON, `undefined` when it is not. */
+const parseJson = (text: string): unknown => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+};
+
 /** A ceremony's credential, or a {@link PasskeyError} when it produced none. */
 const ceremonyResult = <A>(result: Option.Option<A>): A =>
   Option.getOrThrowWith(
@@ -777,6 +873,14 @@ const clientCapabilities = async (): Promise<Record<string, boolean>> =>
   hasStatic("getClientCapabilities") ? PublicKeyCredential.getClientCapabilities() : {};
 
 const passkeyView = (resource: WireResource<WirePasskey>): Http.PasskeyView => ({
+  id: resource.id,
+  userId: related(resource, "user"),
+  ...resource.attributes,
+});
+
+const walletLinkView = (
+  resource: WireResource<WireWalletLink>,
+): Http.DigitalCredentialLinkView => ({
   id: resource.id,
   userId: related(resource, "user"),
   ...resource.attributes,
@@ -1036,7 +1140,8 @@ export interface AuthClient {
 
   /**
    * Prove who you are again (`POST /reauthentications`) with a password, a
-   * TOTP code or an email code, so the session may make a sensitive change
+   * TOTP code, an email code or a wallet credential
+   * ({@link AuthClient.digitalCredentials}), so the session may make a sensitive change
    * (a passkey, an API key, signing out other sessions) for the next few
    * minutes. Call it when one of those rejects with status `403` and code
    * `REAUTHENTICATION_REQUIRED`, then retry. A wrong proof rejects with
@@ -1395,6 +1500,37 @@ export interface AuthClient {
     readonly isConditionalMediationAvailable: () => Promise<boolean>;
   };
 
+  /**
+   * Wallet credentials (a mobile driving licence, an SD-JWT VC) through the
+   * browser's Digital Credentials API. 404 when the server mounts no
+   * `WalletSignInService`. Each call asks the server for a request under a
+   * policy it names, shows the wallet, and sends the encrypted answer back;
+   * one the server refuses rejects with an {@link AuthClientError}.
+   */
+  readonly digitalCredentials: {
+    /** Whether this browser has the Digital Credentials API. */
+    readonly isSupported: () => boolean;
+    /**
+     * Sign in with a linked credential. Resolves like {@link AuthClient.signIn},
+     * with a second-factor challenge when the account has one enrolled.
+     */
+    readonly signIn: (
+      options: WalletPromptOptions & { readonly rememberMe?: boolean },
+    ) => Promise<AuthResult>;
+    /**
+     * Link a credential to the signed-in user's account. Needs a recent
+     * sign-in, as registering a passkey does; `409` when another account
+     * holds the credential.
+     */
+    readonly link: (options: WalletPromptOptions) => Promise<Http.DigitalCredentialLinkView>;
+    /** {@link AuthClient.reauthenticate} with a credential the account can sign in with. */
+    readonly reauthenticate: (options: WalletPromptOptions) => Promise<Http.StatusResponse>;
+    /** The signed-in user's linked credentials, which carry no claim. */
+    readonly list: () => Promise<readonly Http.DigitalCredentialLinkView[]>;
+    /** Unlink a credential. Needs a recent sign-in, as {@link link} does. */
+    readonly delete: (linkId: string) => Promise<void>;
+  };
+
   /** Administration. The actor must satisfy the server's `isAdmin`; 403 otherwise. */
   readonly admin: {
     readonly listUsers: (payload: Http.AdminListUsersPayload) => Promise<Http.AdminUserListView>;
@@ -1606,6 +1742,42 @@ export const createAuthClient = (options: AuthClientOptions): AuthClient => {
     Option.getOrThrowWith(
       Option.orElse(Option.fromUndefinedOr(options.credentials), browserCredentials),
       () => new PasskeyError("unsupported", "This browser does not support passkeys"),
+    );
+
+  const walletCredentials = () =>
+    Option.orElse(Option.fromUndefinedOr(options.wallet), browserWallet);
+
+  /** Ask the wallet under a server policy; what it answered, with the state it answers. */
+  const presentWallet = async (
+    purpose: "sign-in" | "link" | "reauthenticate",
+    { request: policy, signal }: WalletPromptOptions,
+  ) => {
+    const wallet = Option.getOrThrowWith(
+      walletCredentials(),
+      () => new WalletError("unsupported", "This browser cannot ask a wallet for a credential"),
+    );
+    const { data } = await jsonApi<DataDocument<WireWalletRequest>>(
+      "POST",
+      "/digital-credential-requests",
+      { data: { type: "digital-credential-requests", attributes: { request: policy, purpose } } },
+    );
+    const answer = await wallet.get({
+      requests: data.attributes.requests,
+      ...(signal !== undefined && { signal }),
+    });
+    const response = Option.getOrThrowWith(
+      Option.flatMap(answer, walletResponse),
+      () => new WalletError("no-credential", "The wallet prompt ended without a credential"),
+    );
+    return { state: data.id, response };
+  };
+
+  /** `POST /reauthentications`, which moves the session's last proof. */
+  const reauthenticate = (payload: Http.ReauthenticationPayload): Promise<Http.StatusResponse> =>
+    mutating(() =>
+      jsonApi<void>("POST", "/reauthentications", {
+        data: { type: "reauthentications", attributes: payload },
+      }).then(() => ({ status: true })),
     );
 
   const listPasskeys = (): Promise<PasskeyCollectionDocument> =>
@@ -1944,12 +2116,7 @@ export const createAuthClient = (options: AuthClientOptions): AuthClient => {
         jsonApi<void>("DELETE", `/identifiers/${encodeURIComponent(identifierId)}`),
     },
 
-    reauthenticate: (payload) =>
-      mutating(() =>
-        jsonApi<void>("POST", "/reauthentications", {
-          data: { type: "reauthentications", attributes: payload },
-        }).then(() => ({ status: true })),
-      ),
+    reauthenticate,
 
     changeEmail: {
       request: (payload) =>
@@ -2350,6 +2517,37 @@ export const createAuthClient = (options: AuthClientOptions): AuthClient => {
       isConditionalMediationAvailable: async () =>
         hasStatic("isConditionalMediationAvailable") &&
         (await PublicKeyCredential.isConditionalMediationAvailable()),
+    },
+
+    digitalCredentials: {
+      isSupported: () => Option.isSome(walletCredentials()),
+      signIn: async (prompt) =>
+        signInWith(
+          { method: "digital-credential", ...(await presentWallet("sign-in", prompt)) },
+          prompt.rememberMe,
+        ),
+      link: async (prompt) => {
+        const attributes = await presentWallet("link", prompt);
+        const document = await jsonApi<DataDocument<WireWalletLink>>(
+          "POST",
+          "/digital-credential-links",
+          { data: { type: "digital-credential-links", attributes } },
+        );
+        return walletLinkView(document.data);
+      },
+      reauthenticate: async (prompt) =>
+        reauthenticate({
+          proof: {
+            method: "digital-credential",
+            ...(await presentWallet("reauthenticate", prompt)),
+          },
+        }),
+      list: () =>
+        jsonApi<CollectionDocument<WireWalletLink>>("GET", "/digital-credential-links").then(
+          (document) => document.data.map(walletLinkView),
+        ),
+      delete: (linkId) =>
+        jsonApi<void>("DELETE", `/digital-credential-links/${encodeURIComponent(linkId)}`),
     },
 
     admin: {

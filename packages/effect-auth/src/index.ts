@@ -126,6 +126,8 @@ export * as FedCm from "./FedCm.ts";
 export * as GoogleOneTap from "./GoogleOneTap.ts";
 /** Cloudflare Access sign-in. */
 export * as CloudflareAccess from "./CloudflareAccess.ts";
+/** Wallet credentials (mDL, SD-JWT VC) over the Digital Credentials API: verification, sign-in and step-up. */
+export * as DigitalCredentials from "./digitalcredentials/index.ts";
 /** Smartcard (PIV/CAC) client-certificate sign-in. */
 export * as ClientCertificate from "./ClientCertificate.ts";
 /** The bindings that map a smartcard certificate to a user. */

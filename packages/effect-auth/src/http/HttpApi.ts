@@ -104,6 +104,8 @@ const SignInMeta = Schema.Struct({
  *   and the nonce, a `fedcm-sign-ins` id.
  * - `client-certificate`: the smartcard certificate the TLS-terminating
  *   proxy forwards with the request; the body carries nothing else.
+ * - `digital-credential`: a wallet's answer to a `digital-credential-requests`
+ *   whose purpose is `sign-in`.
  */
 export const SignInCredential = Schema.Union([
   Schema.Struct({
@@ -154,6 +156,7 @@ export const SignInCredential = Schema.Union([
     nonce: S.TokenInput,
   }),
   Schema.Struct({ method: Schema.Literal("client-certificate") }),
+  Schema.Struct({ method: Schema.Literal("digital-credential"), ...S.WalletPresentation }),
 ]);
 export type SignInCredential = typeof SignInCredential.Type;
 
@@ -705,8 +708,8 @@ export const emailChangesGroup = Group.make(
  * `reauthentications`: the signed-in user proves who they are again, so the
  * session may make a sensitive change for the next few minutes (ADR-0027).
  *
- * - `POST /reauthentications`: a password, a TOTP code or an email code;
- *   `204`, the session's `authenticatedAt` moved to now. A wrong proof, or
+ * - `POST /reauthentications`: a password, a TOTP code, an email code or a
+ *   linked wallet credential; `204`, the session's `authenticatedAt` moved to now. A wrong proof, or
  *   one the account cannot give, `400` (`INVALID_CREDENTIALS`); an
  *   impersonation or a device grant's session `403`.
  *
@@ -1594,6 +1597,89 @@ const PasskeysMeta = Schema.Struct({
   user: Schema.Struct({ id: Schema.String, name: Schema.String, displayName: Schema.String }),
 });
 
+/** The body of `POST /digital-credential-requests`. */
+export const DigitalCredentialRequestDocument = writeDocument(
+  "digital-credential-requests",
+  Schema.Struct({
+    /** The name of the request policy, configured on the server. */
+    request: S.NameInput,
+    purpose: Schema.Literals(["sign-in", "link", "reauthenticate"]),
+  }),
+);
+export type DigitalCredentialRequestDocument = typeof DigitalCredentialRequestDocument.Type;
+
+/** The body of `POST /digital-credential-links`: the wallet's answer to a `link` request. */
+export const DigitalCredentialLinkDocument = writeDocument(
+  "digital-credential-links",
+  Schema.Struct(S.WalletPresentation),
+);
+export type DigitalCredentialLinkDocument = typeof DigitalCredentialLinkDocument.Type;
+
+/**
+ * `digital-credential-requests`: `POST /digital-credential-requests` asks for
+ * a wallet credential under a named policy; `201` with the `requests` for
+ * `navigator.credentials.get({ digital })`, the state to hand back as the id.
+ * A `POST /sessions` or `POST /reauthentications` with a `digital-credential`
+ * completes it, or a `POST /digital-credential-links`, by its `purpose`;
+ * every purpose but `sign-in` needs a session (`401`). A policy that does not
+ * exist or can't serve the purpose, or a page whose origin may not ask,
+ * `400`. `404` when wallet credentials are not enabled.
+ */
+export const digitalCredentialRequestsGroup = Group.make(
+  R.DigitalCredentialRequest,
+  HttpApiEndpoint.post("create", "/digital-credential-requests", {
+    payload: jsonApiPayload(DigitalCredentialRequestDocument),
+    success: MediaType.asJsonApi(Document.DataDocument(R.DigitalCredentialRequest), 201),
+    error: [
+      E.BadRequest.wire,
+      E.Unauthorized.wire,
+      E.Forbidden.wire,
+      E.NotFound.wire,
+      E.TooManyRequests.wire,
+      E.InternalServerError.wire,
+    ],
+  })
+    .middleware(Middleware.ContentNegotiation)
+    .middleware(Middleware.SchemaErrors),
+);
+
+/** The errors of the wallet link routes. */
+const walletLinkErrors = [
+  E.BadRequest,
+  E.Unauthorized,
+  E.Forbidden,
+  E.NotFound,
+  E.Conflict,
+  E.InternalServerError,
+] as const;
+
+/**
+ * `digital-credential-links`: the wallet credentials linked to the signed-in
+ * user's account.
+ *
+ * - `GET /digital-credential-links`: the list, with no claim of any.
+ * - `POST /digital-credential-links`: links the credential presented; `201`.
+ *   A presentation that does not verify, `400`; one another account holds,
+ *   `409`. Like every credential change it needs a session signed in or
+ *   re-authenticated within five minutes (`403` `REAUTHENTICATION_REQUIRED`)
+ *   and refuses an impersonation and an account with no verified identifier.
+ * - `DELETE /digital-credential-links/:id`: unlinks one, re-authentication as
+ *   for linking. Another user's answers `404`, as an unknown id does.
+ *
+ * `404` when wallet credentials are not enabled.
+ */
+export const digitalCredentialLinksGroup = Group.make(
+  R.DigitalCredentialLink,
+  Endpoint.list(R.DigitalCredentialLink, {
+    errors: [E.Unauthorized, E.Forbidden, E.NotFound, E.InternalServerError],
+  }),
+  Endpoint.create(R.DigitalCredentialLink, {
+    payload: DigitalCredentialLinkDocument,
+    errors: walletLinkErrors,
+  }),
+  Endpoint.delete(R.DigitalCredentialLink, { errors: walletLinkErrors }),
+);
+
 /** The errors of the passkey routes. */
 const passkeyErrors = [
   E.BadRequest,
@@ -2471,6 +2557,8 @@ export const AuthApi = HttpApi.make("AuthApi")
   .add(passkeyRegistrationsGroup)
   .add(passkeysGroup)
   .add(passkeySignInsGroup)
+  .add(digitalCredentialRequestsGroup)
+  .add(digitalCredentialLinksGroup)
   .add(oauthClientsGroup)
   .add(ssoProvidersGroup)
   .add(ssoAuthorizationsGroup)

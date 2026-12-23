@@ -19,6 +19,8 @@
     "src/testing/SameOriginBrowser.ts",
     "src/testing/Sha256.ts",
     "src/testing/TestCrypto.ts",
+    "src/testing/TestWallet.ts",
+    "src/testing/WalletResponses.ts",
     "src/testing/TestDbsc.ts",
     "src/testing/TestDpop.ts",
     "src/testing/TestEpoch.ts",

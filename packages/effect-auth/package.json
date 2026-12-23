@@ -125,6 +125,10 @@
       "types": "./dist/DeviceBoundSession.d.ts",
       "import": "./dist/DeviceBoundSession.js"
     },
+    "./DigitalCredentials": {
+      "types": "./dist/digitalcredentials/index.d.ts",
+      "import": "./dist/digitalcredentials/index.js"
+    },
     "./Domain": {
       "types": "./dist/domain/index.d.ts",
       "import": "./dist/domain/index.js"

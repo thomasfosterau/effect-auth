@@ -132,6 +132,7 @@ const postRule = (
  * | `POST /backup-code-sets` (regenerate backup codes)             | 10 req  | 15 min | 30 min |
  * | `POST /google-one-tap-nonces`                                  | 20 req  | 10 min | 30 min |
  * | `POST /fedcm-sign-ins`                                         | 20 req  | 10 min | 30 min |
+ * | `POST /digital-credential-requests`                            | 20 req  | 10 min | 30 min |
  * | `POST /device/code`                                            | 10 req  | 10 min | 30 min |
  * | `POST /device/token` (polling)                                 | 300 req | 15 min | 15 min |
  * | `POST /device-authorizations/lookups`                          | 20 req  | 10 min | 30 min |
@@ -190,6 +191,7 @@ export const defaultEndpointRules: ReadonlyArray<EndpointRateLimitRule> = [
   postRule("/google-one-tap-nonces", 20, 10 * MINUTE_MS, 30 * MINUTE_MS),
   postRule("/passkey-sign-ins", 20, 10 * MINUTE_MS, 30 * MINUTE_MS),
   postRule("/fedcm-sign-ins", 20, 10 * MINUTE_MS, 30 * MINUTE_MS),
+  postRule("/digital-credential-requests", 20, 10 * MINUTE_MS, 30 * MINUTE_MS),
   postRule("/device/code", 10, 10 * MINUTE_MS, 30 * MINUTE_MS),
   // A device polls every few seconds until the user decides.
   postRule("/device/token", 300, 15 * MINUTE_MS, 15 * MINUTE_MS),

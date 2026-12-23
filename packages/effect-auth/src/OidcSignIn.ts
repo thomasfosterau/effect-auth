@@ -69,6 +69,7 @@ const METHOD_REFERENCES: R.ReadonlyRecord<string, ReadonlyArray<string>> = {
   password: ["pwd"],
   passkey: ["pop"],
   "client-certificate": ["sc"],
+  "digital-credential": ["pop"],
   "phone-otp": ["otp", "sms"],
   "email-otp": ["otp"],
   totp: ["otp", "mfa"],

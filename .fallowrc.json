@@ -8,6 +8,7 @@
     "packages/effect-auth/src/email/index.ts",
     "packages/effect-auth/src/http/index.ts",
     "packages/effect-auth/src/oauth/index.ts",
+    "packages/effect-auth/src/digitalcredentials/index.ts",
     "packages/effect-auth/src/sharedsignals/index.ts",
     "packages/effect-auth/src/password/index.ts",
     "packages/effect-auth/src/plugins/index.ts",

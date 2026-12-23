@@ -149,6 +149,15 @@ export interface ServerFixtureOptions {
     readonly signIn?: Auth.ClientCertificate.ClientCertificateSignInConfig;
   };
   /**
+   * Mount wallet credentials: `DigitalCredentialVerifier` with `verifier` for
+   * {@link FIXTURE_ORIGIN} and `WalletSignInService` with `signIn`, over
+   * in-memory stores (`walletLinks`).
+   */
+  readonly wallets?: {
+    readonly verifier: Omit<Auth.DigitalCredentials.DigitalCredentialVerifierConfig, "origins">;
+    readonly signIn?: Auth.DigitalCredentials.WalletSignInConfig;
+  };
+  /**
    * Mount the OIDC provider with this config, over in-memory stores and a
    * `JwtService` signing with `jwtAlgorithm` (default its own default). With
    * `logout` and a `logoutSender`, clients are told when a session ends.
@@ -279,6 +288,41 @@ const clientCertificateServices = <ROut, E, RIn>(
           ),
         ),
       ).pipe(Layer.provide(Auth.PlatformCrypto.layer));
+
+/** The wallet sign-in service over `core`, when `options.wallets` asks for it. */
+const walletServices = <ROut, E, RIn>(
+  options: ServerFixtureOptions,
+  core: Layer.Layer<ROut, E, RIn>,
+  sessionStore: typeof Auth.SessionStore.SessionStore.Service,
+  links: MutableHashMap.MutableHashMap<string, Auth.OAuth.OAuthAccount>,
+) =>
+  options.wallets === undefined
+    ? Layer.empty
+    : Auth.ReauthenticationService.ReauthenticationService.layer.pipe(
+        Layer.provideMerge(
+          Auth.DigitalCredentials.WalletSignInService.layer(options.wallets.signIn),
+        ),
+        Layer.provide(
+          Layer.mergeAll(
+            core,
+            Layer.orDie(
+              Auth.DigitalCredentials.DigitalCredentialVerifier.layer({
+                ...options.wallets.verifier,
+                origins: [FIXTURE_ORIGIN],
+              }),
+            ),
+            Layer.succeed(Auth.SessionStore.SessionStore)(sessionStore),
+            Layer.succeed(Auth.OAuth.OAuthAccountStore)(memoryOAuthAccountStore(undefined, links)),
+          ),
+        ),
+        Layer.provide(
+          Layer.succeed(
+            Auth.OidcProvider.OidcJwtReplayStore,
+            Auth.OidcProvider.memoryOidcJwtReplayStore(),
+          ),
+        ),
+        Layer.provide(Auth.PlatformCrypto.layer),
+      );
 
 /**
  * The origin the fixture's passkeys belong to: give it to
@@ -765,6 +809,9 @@ export const makeServerFixture = (options: ServerFixtureOptions = {}) => {
     clientCertificateBindings,
   );
 
+  const walletLinks = MutableHashMap.empty<string, Auth.OAuth.OAuthAccount>();
+  const walletLayer = walletServices(options, core, sessionStore, walletLinks);
+
   // The same store carries the per-recipient send caps.
   const services: Layer.Layer<Http.AuthServices> = Layer.mergeAll(
     core,
@@ -773,6 +820,7 @@ export const makeServerFixture = (options: ServerFixtureOptions = {}) => {
     options.apiKeys === true ? apiKeyLayer : Layer.empty,
     options.passkeys === undefined || options.passkeys === false ? Layer.empty : passkeyLayer,
     clientCertificateLayer,
+    walletLayer,
     oidcProviderLayer,
     fedCmServices(options, core, {
       getUser: (userId) =>
@@ -835,6 +883,8 @@ export const makeServerFixture = (options: ServerFixtureOptions = {}) => {
     passkeyCredentials,
     /** The smartcard bindings `clientCertificates` stores, by id. */
     clientCertificateBindings,
+    /** The wallet credentials `wallets` linked. */
+    walletLinks,
     identifierRecords,
     registerUsername,
     /** Change-email verifications the server "sent" (newest last). */

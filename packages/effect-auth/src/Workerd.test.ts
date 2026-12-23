@@ -79,6 +79,9 @@ import { appleClientSecret } from "./oauth/index.ts";
 import { pbkdf2Hasher } from "./password/index.ts";
 import { scryptHasher } from "./password/Scrypt.ts";
 import { memoryJwtKeyStore } from "./testing/index.ts";
+import * as DigitalCredentials from "./digitalcredentials/index.ts";
+import { memoryOidcJwtReplayStore, OidcJwtReplayStore } from "./OidcProvider.ts";
+import * as TestWallet from "./testing/TestWallet.ts";
 
 const enc = (text) => new TextEncoder().encode(text);
 const runCrypto = (effect) => Effect.runPromise(PlatformCrypto.provide(effect));
@@ -237,6 +240,79 @@ const es256Malformed = async () => {
   };
 };
 
+// Both credential formats, each over its own protocol: ECDH, HPKE and the
+// Concat KDF, a certificate chain, COSE and JWS.
+const wallet = () => {
+  const origin = "https://app.example";
+  const purpose = { purpose: "workerd" };
+  return Effect.runPromise(
+    Effect.gen(function* () {
+      const issuer = yield* TestWallet.makeTestIssuer(Date.now());
+      const given = { given_name: "Ada" };
+      const config = {
+        origins: [origin],
+        formats: [
+          DigitalCredentials.mdoc({
+            issuers: [{ id: "utopia", certificates: [issuer.root] }],
+            revocation: "none",
+          }),
+          DigitalCredentials.sdJwtVc({
+            issuers: [{ id: "example", issuer: "https://issuer.example", jwks: [issuer.jwk] }],
+            revocation: "none",
+          }),
+        ],
+        requests: {
+          name: {
+            credentials: [
+              DigitalCredentials.mdocCredential({
+                id: "mdl",
+                doctype: DigitalCredentials.MDL_DOCTYPE,
+                claims: [[DigitalCredentials.MDL_NAMESPACE, "given_name"]],
+              }),
+              DigitalCredentials.sdJwtVcCredential({
+                id: "pid",
+                types: ["https://credentials.example/pid"],
+                claims: [["given_name"]],
+              }),
+            ],
+          },
+        },
+      };
+      const present = Effect.gen(function* () {
+        const verifier = yield* DigitalCredentials.DigitalCredentialVerifier;
+        const begin = verifier.begin("name", purpose);
+        const first = yield* begin;
+        const iso = first.requests[1];
+        const licence = yield* TestWallet.issueMdoc(issuer, { elements: given });
+        const mdoc = yield* verifier.complete(
+          first.state,
+          TestWallet.answerIso(iso, origin, TestWallet.deviceResponse(licence, iso, { origin })),
+          purpose,
+        );
+        const second = yield* begin;
+        const card = yield* TestWallet.issueSdJwt(issuer, { claims: given });
+        const sdJwt = yield* verifier.complete(
+          second.state,
+          TestWallet.answerOpenid4vp(
+            second.requests[0],
+            "pid",
+            TestWallet.presentSdJwt(card, second.requests[0], { origin, now: Date.now() }),
+          ),
+          purpose,
+        );
+        return { mdoc: mdoc.credential.issuerId, sdJwt: sdJwt.credential.issuerId };
+      });
+      return yield* Effect.provide(
+        present,
+        DigitalCredentials.DigitalCredentialVerifier.layer(config).pipe(
+          Layer.provide(Layer.sync(OidcJwtReplayStore, memoryOidcJwtReplayStore)),
+          Layer.provide(Layer.orDie(RootSecret.RootSecret.layer("0123456789abcdef".repeat(4)))),
+        ),
+      );
+    }).pipe(PlatformCrypto.provide, Effect.scoped),
+  );
+};
+
 // A compact JWS Node sends, verified against its public JWK: RFC 7515
 // Appendix A.3, a signature neither runtime produced.
 const verifyCompact = ({ jws, jwk }) => verifiesCompact("ES256", jws, jwk);
@@ -275,6 +351,7 @@ const run = async (probe) => ({
   aes: await attempt(aes),
   der: await attempt(der),
   es256Malformed: await attempt(es256Malformed),
+  wallet: await attempt(wallet),
   offline: await attempt(() => offline(probe)),
 });
 
@@ -479,6 +556,7 @@ const Run = Schema.Struct({
       isLongAccepted: Schema.Boolean,
     }),
   ),
+  wallet: Attempt(Schema.Struct({ mdoc: Schema.String, sdJwt: Schema.String })),
   offline: Attempt(Schema.Finite),
 });
 
@@ -601,6 +679,10 @@ describe.each(DATE_NAMES)("workerd at its %s compatibility date", (date) => {
   it("runs with or without the Buffer global", () => {
     // The minimum date predates the globals nodejs_compat sets from 2024-09-23.
     expect(run.bufferGlobal).toBe(date === "minimum" ? "undefined" : "function");
+  });
+
+  it("verifies a wallet's mdoc and SD-JWT VC", () => {
+    expect(valueOf(run.wallet)).toEqual({ mdoc: "utopia", sdJwt: "example" });
   });
 
   const JWS_RUNS = {

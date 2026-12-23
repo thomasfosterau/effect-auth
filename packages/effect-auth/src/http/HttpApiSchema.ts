@@ -394,6 +394,30 @@ export const ChangeEmailRequestPayload = Schema.Struct({
 export type ChangeEmailRequestPayload = typeof ChangeEmailRequestPayload.Type;
 
 /**
+ * The longest encrypted wallet response a request may carry: 1 MiB, room for
+ * a portrait. `Http.make`'s `maxBodySize` (64 KiB by default) bounds it first.
+ *
+ * @since 0.21.0
+ * @category constants
+ */
+export const MAX_WALLET_RESPONSE_LENGTH = 1024 * 1024;
+
+/**
+ * What a wallet answered to a `digital-credential-requests`: its `state` (the
+ * request's id) and the browser's `DigitalCredential`.
+ *
+ * @since 0.21.0
+ * @category schemas
+ */
+export const WalletPresentation = {
+  state: TokenInput,
+  response: Schema.Struct({
+    protocol: TokenInput,
+    data: Schema.Struct({ response: boundedString(MAX_WALLET_RESPONSE_LENGTH) }),
+  }),
+};
+
+/**
  * Request body for `POST /reauthentications`: a fresh proof of who the
  * signed-in user is. An email code is one `POST /otp-challenges` (channel
  * `email`, purpose `sign-in`) sent to the account's verified address.
@@ -403,6 +427,8 @@ export const ReauthenticationPayload = Schema.Struct({
     Schema.Struct({ method: Schema.Literal("password"), password: Schema.String }),
     Schema.Struct({ method: Schema.Literal("totp"), code: TokenInput }),
     Schema.Struct({ method: Schema.Literal("email-otp"), code: TokenInput }),
+    /** For a `digital-credential-requests` whose purpose is `reauthenticate`. */
+    Schema.Struct({ method: Schema.Literal("digital-credential"), ...WalletPresentation }),
   ]),
 });
 export type ReauthenticationPayload = typeof ReauthenticationPayload.Type;
@@ -573,6 +599,22 @@ export const PasskeyView = Schema.Struct({
   attestation: Schema.optional(PasskeyAttestation),
 });
 export type PasskeyView = typeof PasskeyView.Type;
+
+/**
+ * A wallet credential linked to an account as a client sees it.
+ * `createdAt` is epoch milliseconds.
+ *
+ * @since 0.21.0
+ * @category schemas
+ */
+export const DigitalCredentialLinkView = Schema.Struct({
+  id: Schema.String,
+  userId: Schema.String,
+  /** The application's own name for the issuer. */
+  issuerId: Schema.String,
+  createdAt: Schema.Finite,
+});
+export type DigitalCredentialLinkView = typeof DigitalCredentialLinkView.Type;
 
 /** Request body for confirming an email change by token. */
 export const ChangeEmailConfirmPayload = Schema.Struct({

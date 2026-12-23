@@ -174,7 +174,8 @@ export interface VerifyEmailArgs {
  * sign-in, and `EmailOtpService.check` for every purpose) or SMS
  * (`"phone-otp"`), magic-link sign-in (`"magic-link"`), passkey sign-in
  * (`"passkey"`: `WebAuthnService.verifyAuthentication`), smartcard sign-in
- * (`"client-certificate"`: `ClientCertificateSignInService.signIn`), and the redemption
+ * (`"client-certificate"`: `ClientCertificateSignInService.signIn`), a wallet
+ * credential (`"digital-credential"`: `WalletSignInService`), and the redemption
  * of a second-factor challenge (`"second-factor"`: TOTP, a backup code, or
  * the OTP second factor).
  */
@@ -186,6 +187,7 @@ export type AuthenticationMethod =
   | "magic-link"
   | "passkey"
   | "client-certificate"
+  | "digital-credential"
   | "second-factor";
 
 /**
@@ -760,7 +762,7 @@ const authenticationBucket = (
     Match.when(Match.is("email-otp", "phone-otp"), () =>
       pick("oneTimeCode", handleSubject(attempt)),
     ),
-    Match.when(Match.is("magic-link", "passkey", "client-certificate"), () =>
+    Match.when(Match.is("magic-link", "passkey", "client-certificate", "digital-credential"), () =>
       Option.none<AuthenticationBucket>(),
     ),
     Match.exhaustive,

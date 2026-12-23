@@ -12,9 +12,18 @@ import {
   makeCookieJarFetch,
   makeServerFixture,
 } from "../client/testing/fixture.ts";
+import * as DigitalCredentials from "../digitalcredentials/index.ts";
 import { FUZZ_TIMEOUT_MS, failingJsonSeeds, jsonMembers } from "../testing/Fuzz.ts";
 import { type RequestSample, requestSamples } from "../testing/OpenApiSamples.ts";
 import type * as Types from "../Types.ts";
+
+/** RFC 7515 Appendix A.3's key, an issuer that signs nothing here. */
+const ISSUER_JWK = {
+  kty: "EC",
+  crv: "P-256",
+  x: "f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU",
+  y: "x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0",
+};
 
 const PASSWORD = "correct horse battery staple";
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Json));
@@ -52,6 +61,29 @@ const server = () =>
     organization: true,
     apiKeys: true,
     passkeys: true,
+    wallets: {
+      verifier: {
+        formats: [
+          DigitalCredentials.sdJwtVc({
+            issuers: [{ id: "issuer", issuer: "https://issuer.test", jwks: [ISSUER_JWK] }],
+            revocation: "none",
+          }),
+        ],
+        requests: {
+          // What a sample holds for text it has no better value for.
+          abcdefgh12: {
+            credentials: [
+              DigitalCredentials.sdJwtVcCredential({
+                id: "pid",
+                types: ["https://issuer.test/pid"],
+                claims: [["number"]],
+                account: { subject: [["number"]] },
+              }),
+            ],
+          },
+        },
+      },
+    },
     multiSession: {},
     signUpAttributes: ["locale"],
     // A refused request logs why, which is thousands of lines here.

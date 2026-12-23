@@ -6117,6 +6117,7 @@ const LIMITED_ENDPOINTS: ReadonlyArray<readonly [method: string, path: string, m
   ["GET", "/fedcm/client-metadata", 120],
   ["POST", "/fedcm/assertion", 120],
   ["POST", "/fedcm/disconnect", 120],
+  ["POST", "/digital-credential-requests", 20],
   ["POST", "/device/code", 10],
   ["POST", "/device/token", 300],
   ["POST", "/device-authorizations/lookups", 20],
