@@ -1,5 +1,95 @@
 # @thomasfosterau/effect-auth
 
+## 0.21.0
+
+### Minor Changes
+
+- cf74a5d: Consent, Shared Signals and SCIM each close a gap the security audit found.
+  
+  **OIDC consent is recorded per resource.** With several `resources` (RFC 8707), a user who approved a scope at one was not asked when the same client wanted it at another. `OidcConsent` gains `resources`, the consent page gets the `resource` it is asking about, and a request naming a resource the user has not approved asks again.
+  
+  Migration: keep the new field in your `OidcConsentStore` (a nullable JSON column will do) and run `Testing.oidcConsentStoreConformance`. A record without it covers only requests that name no resource, so those users are asked once more.
+  
+  **Shared Signals events that arrive out of order no longer lift a newer ban.** Under `onAccountDisabled: "ban"`, the ban records when its event happened (`attributes.banEventAt`), and an older `account-enabled` is ignored.
+  
+  **The Shared Signals stream limit is atomic.** Breaking for a custom `SsfStreamStore`: `create(stream, maxPerReceiver)` now takes the limit, checks it and inserts in one atomic step, and answers an `Option`, `None` at the limit. `effect-auth-orm`'s store does.
+  
+  **SCIM keeps an organization's last owner.** Deactivating the last active owner is a `409` when the organization does not manage them. A managed one is still deactivated, since the directory decides who left, and a warning is logged.
+- f6bfa79: The last notes of the security audit are fixed.
+  
+  - **Device-bound sessions are rate limited by default**: `POST /device-bound-sessions` and `POST /device-bound-sessions/refresh` share 300 requests a minute for each address.
+  - **A cached session is held to `deviceBoundSessions.required`**: a snapshot of a session that was never bound stops working when the registration window ends, not at the cache's `maxAge`. Binding a session clears its snapshot from the browser.
+  - **`tokenExchangePolicy` can refuse a DPoP-bound token presented without its key**: the context holds `subjectBound` and `subjectKeyProved`.
+  - **Remote key sets are capped at 1,000 URLs** for each service, dropping the least recently used, so URLs that tenants and registered clients choose cannot grow memory without end.
+  - **Read scopes no longer fail the query** where `readScopeWhere` compares a boolean on SQLite, or where it or drizzle's `readScopeFilter` compares an `INTEGER` column on PostgreSQL with a fraction or a number past 32 bits.
+- 874dec5: Sign in with FedCM, the browser's own prompt, on both sides ([guide](https://github.com/thomasfosterau/effect-auth/blob/trunk/docs/guides/fedcm.md)).
+  
+  - **As the site:** `FedCm.FedCmService` signs users in with any FedCM identity provider (`FedCm.google` is a preset), over `POST /fedcm-sign-ins` and a `fedcm` credential on `POST /sessions`. In the browser, `client.fedCm.signIn()` runs the prompt and falls back to the provider's redirect without FedCM.
+  - **As the identity provider:** `OidcProviderConfig.fedCm` serves `/.well-known/web-identity` and the `/fedcm/*` endpoints, and sign-in and sign-out answer `Set-Login`, which the client passes on to the browser. It needs an `OidcConsentStore` with the new optional `listByUserId`, and consents may carry `claims`: persist both in your own store.
+  - `GoogleOneTapService` runs on the same code with its API unchanged, except that a fault in the nonce store is now an `AuthError` (a `500`) instead of a `GoogleOneTapError` with `ONE_TAP_TOKEN_INVALID`.
+  - `"fedcm"` joins `SignInMethod`, so an exhaustive match over it needs a case.
+- c4627a2: **Breaking:** the HTTP tier resolves its cookie settings once. Every exported `*GroupLayer` is now a layer value that reads the new `HttpCookieConfig` service, where most were functions of `(cookie, multiSession)`, and `groupLayers` takes one options object.
+  
+  - `Http.groupLayers(cookie, multiSession, signUpAttributes, sso, publicDocumentCacheControl)` becomes `Http.groupLayers({ cookie, multiSession, signUpAttributes, sso, publicDocumentCacheControl })`.
+  - `Http.sessionsGroupLayer(cookie, multiSession)` becomes `Http.sessionsGroupLayer`, with `Http.HttpCookieConfig.layer(cookie, multiSession)` provided once to every group you mount.
+  - `usersGroupLayer` reads the `SignUpAttributes` reference, and `authGroupLayer` reads `SsoRedirect` and `PublicDocumentCacheControl`. `groupLayers` provides all three from its options.
+  
+  `Http.make` and `Http.makeAsync` are unchanged.
+- d2b954f: Add `./bcrypt`: `bcryptHashers` verifies `$2a$`, `$2b$` and `$2y$` hashes imported from an older system. List them in a `MultiAlgorithmVerifier` beside your hasher, and each user's next sign-in replaces their bcrypt hash. It needs the optional peer `@thomasfosterau/bcrypt`. The [guide](https://github.com/thomasfosterau/effect-auth/blob/trunk/docs/guides/bcrypt-migration.md) has the steps.
+- c932b63: `OrganizationService` and `OrganizationStore` are split by concern, so an app implements and mocks only what it uses. Everything stays in `Auth.Organization` (`./Organization`).
+  
+  **Breaking:**
+  
+  - `OrganizationService.layer(config)` is now `Auth.Organization.layer(config)`, with the same config. It provides six services; call each method on the one that has it now:
+    - `OrganizationService`: create, update, delete, read and list organizations, `setDefaultRole`
+    - `MembershipService`: members, their roles, `checkPermission`, `requirePermission`, `requireMembership`
+    - `InvitationService`: invitations
+    - `TeamService`: teams and team members
+    - `OrgRoleService`: custom roles
+    - `OrganizationDomainService`: domain claims and `provisionJitMembership`
+  - `OrganizationStore` keeps the organizations; `MemberStore`, `InvitationStore`, `TeamStore` and `OrgRoleStore` have the rest, with the same methods. Offer an implementation of all of them with `Layer.succeedContext(Auth.Organization.organizationStores(stores))`. An app without teams, custom roles or invitations provides that store's `disabled` layer instead.
+  - `Auth.Organization.make` is gone; build the layers. `organizationEntityResolver` takes `{ organizations, members, teams }`.
+  - The span of each method carries its new service's name.
+  
+  `requirePermission` and `requireMembership` now answer the membership they checked. `MembershipService` also offers the rules the other services apply: `requireGrant`, `requireHolds`, `rolePermissions`, `staticRolePermissions`, `ensureCapacity` and `createMembership`.
+  
+  The effect-orm, drizzle and core `/sql` layers keep their names and provide all five stores. Over HTTP, an operation answers `404` when the service it needs is not provided.
+- d0d37e8: Fixes from a security audit:
+  
+  - **OIDC provider:** an authorization code presented twice at the same moment now revokes every token issued for it. Each presentation recorded a token family of its own, so the refused one could hide the family of the one that succeeded, whose tokens then stayed valid. `OidcTokenStore.create` must replace a record with the same `tokenHash`: a store that only inserts should upsert (`oidcTokenStoreConformance` checks it).
+  - **OIDC provider:** the consent page is sent the `resource` a request names. Show it: it is the server the token will work at.
+  - **OIDC provider:** redirects to the provider's own endpoints keep the prefix the handler is mounted under, and a request path that starts with `//` no longer yields a redirect to another host.
+  - **SAML:** a response's `InResponseTo` and `Destination` are read from its root tag, never from an XML comment before it, which could make a response answer a request it was not issued for.
+  - **SSO:** `SsoService.handleCallback` and `POST /sso/callback` take `providerId` and `iss`, and refuse a callback whose state was issued for another connection or whose issuer is not the connection's. Pass them, with a redirect URI per connection, to stop an identity provider mix-up.
+  - **HTTP API and Shared Signals:** JSON nested more than 100 levels deep is refused with a `400` (or `invalid_request` for a security event token) instead of failing the server with a `500`.
+  - **Resource server:** the URL a DPoP proof is checked against takes its host from the configured resource, even for a request path that starts with `//`.
+- cf6f5e7: Closes races in which a write made from an earlier read undid a security change, and bounds the work a forwarded certificate chain can cause.
+  
+  - **Breaking for `ApiKeyStore` implementers:** `update` is now `update(id, changes)`, writes only the fields `changes` names, and answers `None` for an unknown key. It used to replace the whole record, so renaming a key while it was being used restored the use, and renaming it while it was being disabled re-enabled it. `applyApiKeyChanges` is the new contract as a pure function, and `apiKeyStoreConformance` checks it. The `EditApiKey` command of the API key aggregate carries `changes` instead of `key`.
+  - A dynamically registered OIDC client that updates itself no longer undoes an operator's disable or delete that lands while its `sector_identifier_uri` or the registration policy is being checked.
+  - The in-memory stores for SCIM connections, organization domains, passkeys, one-time-code second factors and OIDC clients no longer create a record that is gone on `update`. A SCIM request in flight brought back a connection revoked meanwhile, with its token.
+  - `PendingMultiFactorStoreKV`: a failed attempt being counted no longer brings back a challenge that was redeemed or deleted meanwhile.
+  - On SQLite, a read scope's "every element is within" test refuses a list holding a JSON `null`, as the kernel and PostgreSQL do. It used to let the row through. `ReadScope.Row` arrays may now hold `null`.
+  - A certificate path search verifies at most 100 signatures. CA certificates that all issue one another made it try every ordering of them, in a forwarded client certificate chain or a passkey attestation.
+  - The DER reader no longer overflows the stack on an element with thousands of children, nor takes quadratic time over a long object identifier or a long list of names.
+- 0ab861f: **Breaking for custom stores:** three service writes no longer write back a whole record they read earlier, so a change that lands in between is kept. Each store below gains a required method; the conformance suites in `/testing` check them.
+  
+  - `SessionStore.setAttributes(sessionId, { set, unlessPresent? })` merges attributes into the stored session. Overlapping `setSessionAttributes` calls both land, and a session can no longer lose its device key to one, or be bound twice. `setSessionAttributes` now fails with `SessionNotFoundError` for a session revoked meanwhile.
+  - `CredentialStore.rename(credentialId, name)` writes only a passkey's name, so a rename no longer rolls back the signature counter of a sign-in that landed meanwhile.
+  - `OrganizationDomainStore.recordVerification(checked, result)` records a DNS check only while the claim is as it was checked. `verifyDomain` no longer overwrites an operator's attestation, and answers the claim as it now stands.
+- cf7749d: Wallet credentials: verify a mobile driving licence (ISO 18013-5 mdoc) or an SD-JWT VC that a user presents from their wallet, through the browser's Digital Credentials API over OpenID4VP or ISO 18013-7.
+  
+  - **`./DigitalCredentials`** (`Auth.DigitalCredentials`): `DigitalCredentialVerifier` asks for the claims a named policy lists and verifies the answer against a trust list you configure. `mdoc` and `sdJwtVc` are the two formats; `CredentialFormat` is the seam for another.
+  - **`WalletSignInService`** links a credential to an account, signs in with it (behind the second-factor gate) and takes it as step-up evidence. It stores a keyed digest of the credential's subject and no claim.
+  - **HTTP**: `POST /digital-credential-requests`, `GET` and `POST /digital-credential-links`, `DELETE /digital-credential-links/:id`, and a `digital-credential` credential for `POST /sessions` and `POST /reauthentications`. All answer `404` until the service is provided.
+  - **Client**: `client.digitalCredentials` (`isSupported`, `signIn`, `link`, `reauthenticate`, `list`, `delete`).
+  
+  The [guide](https://github.com/thomasfosterau/effect-auth/blob/trunk/docs/guides/digital-credentials.md) covers setting up a trust list.
+
+### Patch Changes
+
+- a78f3bf: `normalizeDomain` and `normalizeEmail` are idempotent: a domain with a capital the URL parser refuses (Georgian `Ⴀ` to `Ⴥ`) now converts to punycode like its lower-case spelling, instead of being kept as lower-case Unicode. An identifier already stored in that Unicode form no longer matches, so re-normalize any such rows.
+
 ## 0.20.0
 
 ### Minor Changes

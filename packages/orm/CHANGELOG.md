@@ -1,5 +1,68 @@
 # @thomasfosterau/effect-auth-orm
 
+## 0.21.0
+
+### Minor Changes
+
+- cf74a5d: Consent, Shared Signals and SCIM each close a gap the security audit found.
+  
+  **OIDC consent is recorded per resource.** With several `resources` (RFC 8707), a user who approved a scope at one was not asked when the same client wanted it at another. `OidcConsent` gains `resources`, the consent page gets the `resource` it is asking about, and a request naming a resource the user has not approved asks again.
+  
+  Migration: keep the new field in your `OidcConsentStore` (a nullable JSON column will do) and run `Testing.oidcConsentStoreConformance`. A record without it covers only requests that name no resource, so those users are asked once more.
+  
+  **Shared Signals events that arrive out of order no longer lift a newer ban.** Under `onAccountDisabled: "ban"`, the ban records when its event happened (`attributes.banEventAt`), and an older `account-enabled` is ignored.
+  
+  **The Shared Signals stream limit is atomic.** Breaking for a custom `SsfStreamStore`: `create(stream, maxPerReceiver)` now takes the limit, checks it and inserts in one atomic step, and answers an `Option`, `None` at the limit. `effect-auth-orm`'s store does.
+  
+  **SCIM keeps an organization's last owner.** Deactivating the last active owner is a `409` when the organization does not manage them. A managed one is still deactivated, since the directory decides who left, and a warning is logged.
+- c932b63: `OrganizationService` and `OrganizationStore` are split by concern, so an app implements and mocks only what it uses. Everything stays in `Auth.Organization` (`./Organization`).
+  
+  **Breaking:**
+  
+  - `OrganizationService.layer(config)` is now `Auth.Organization.layer(config)`, with the same config. It provides six services; call each method on the one that has it now:
+    - `OrganizationService`: create, update, delete, read and list organizations, `setDefaultRole`
+    - `MembershipService`: members, their roles, `checkPermission`, `requirePermission`, `requireMembership`
+    - `InvitationService`: invitations
+    - `TeamService`: teams and team members
+    - `OrgRoleService`: custom roles
+    - `OrganizationDomainService`: domain claims and `provisionJitMembership`
+  - `OrganizationStore` keeps the organizations; `MemberStore`, `InvitationStore`, `TeamStore` and `OrgRoleStore` have the rest, with the same methods. Offer an implementation of all of them with `Layer.succeedContext(Auth.Organization.organizationStores(stores))`. An app without teams, custom roles or invitations provides that store's `disabled` layer instead.
+  - `Auth.Organization.make` is gone; build the layers. `organizationEntityResolver` takes `{ organizations, members, teams }`.
+  - The span of each method carries its new service's name.
+  
+  `requirePermission` and `requireMembership` now answer the membership they checked. `MembershipService` also offers the rules the other services apply: `requireGrant`, `requireHolds`, `rolePermissions`, `staticRolePermissions`, `ensureCapacity` and `createMembership`.
+  
+  The effect-orm, drizzle and core `/sql` layers keep their names and provide all five stores. Over HTTP, an operation answers `404` when the service it needs is not provided.
+- cf6f5e7: Closes races in which a write made from an earlier read undid a security change, and bounds the work a forwarded certificate chain can cause.
+  
+  - **Breaking for `ApiKeyStore` implementers:** `update` is now `update(id, changes)`, writes only the fields `changes` names, and answers `None` for an unknown key. It used to replace the whole record, so renaming a key while it was being used restored the use, and renaming it while it was being disabled re-enabled it. `applyApiKeyChanges` is the new contract as a pure function, and `apiKeyStoreConformance` checks it. The `EditApiKey` command of the API key aggregate carries `changes` instead of `key`.
+  - A dynamically registered OIDC client that updates itself no longer undoes an operator's disable or delete that lands while its `sector_identifier_uri` or the registration policy is being checked.
+  - The in-memory stores for SCIM connections, organization domains, passkeys, one-time-code second factors and OIDC clients no longer create a record that is gone on `update`. A SCIM request in flight brought back a connection revoked meanwhile, with its token.
+  - `PendingMultiFactorStoreKV`: a failed attempt being counted no longer brings back a challenge that was redeemed or deleted meanwhile.
+  - On SQLite, a read scope's "every element is within" test refuses a list holding a JSON `null`, as the kernel and PostgreSQL do. It used to let the row through. `ReadScope.Row` arrays may now hold `null`.
+  - A certificate path search verifies at most 100 signatures. CA certificates that all issue one another made it try every ordering of them, in a forwarded client certificate chain or a passkey attestation.
+  - The DER reader no longer overflows the stack on an element with thousands of children, nor takes quadratic time over a long object identifier or a long list of names.
+- 0ab861f: **Breaking for custom stores:** three service writes no longer write back a whole record they read earlier, so a change that lands in between is kept. Each store below gains a required method; the conformance suites in `/testing` check them.
+  
+  - `SessionStore.setAttributes(sessionId, { set, unlessPresent? })` merges attributes into the stored session. Overlapping `setSessionAttributes` calls both land, and a session can no longer lose its device key to one, or be bound twice. `setSessionAttributes` now fails with `SessionNotFoundError` for a session revoked meanwhile.
+  - `CredentialStore.rename(credentialId, name)` writes only a passkey's name, so a rename no longer rolls back the signature counter of a sign-in that landed meanwhile.
+  - `OrganizationDomainStore.recordVerification(checked, result)` records a DNS check only while the claim is as it was checked. `verifyDomain` no longer overwrites an operator's attestation, and answers the claim as it now stands.
+
+### Patch Changes
+
+- Updated dependencies [cf74a5d]
+- Updated dependencies [f6bfa79]
+- Updated dependencies [874dec5]
+- Updated dependencies [c4627a2]
+- Updated dependencies [a78f3bf]
+- Updated dependencies [d2b954f]
+- Updated dependencies [c932b63]
+- Updated dependencies [d0d37e8]
+- Updated dependencies [cf6f5e7]
+- Updated dependencies [0ab861f]
+- Updated dependencies [cf7749d]
+  - @thomasfosterau/effect-auth@0.21.0
+
 ## 0.20.0
 
 ### Minor Changes
