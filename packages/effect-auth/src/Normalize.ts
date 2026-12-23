@@ -22,22 +22,29 @@ const urlHostname: (domain: string) => Option.Option<string> = Option.liftThrowa
   (domain: string) => new URL(`http://${domain}/`).hostname,
 );
 
+// The parser maps most capitals itself but refuses a few (Georgian Ⴀ-Ⴥ), so a
+// refused value is asked about again in lower case. Not lower-cased up front:
+// `toLowerCase` writes a word-final Σ as ς, which is a different domain from
+// the parser's σ.
+const domainHostname = (domain: string): Option.Option<string> =>
+  urlHostname(domain).pipe(Option.orElse(() => urlHostname(lowerNfc(domain))));
+
 /**
  * Trim surrounding whitespace and convert a domain to its ASCII (punycode)
  * form under UTS 46 (IDNA 2008): `Exämple.COM` becomes `xn--exmple-cua.com`,
  * and a full-width `ｅxample.com` becomes `example.com`.
  *
  * The mapping is the WHATWG URL host parser's, which every runtime ships. A
- * value it refuses (an invalid label, an address literal) is lower-cased and
- * NFC-normalised instead, so it still compares exactly and matches no valid
- * domain.
+ * value it refuses even in lower case (an invalid label, an address literal) is
+ * lower-cased and NFC-normalised instead, so it still compares exactly and
+ * matches no valid domain. Normalising twice gives the same answer as once.
  *
  * @since 0.9.0
  */
 export const normalizeDomain = (domain: string): string => {
   const trimmed = domain.trim();
   if (PRINTABLE_ASCII.test(trimmed) || NOT_A_DOMAIN.test(trimmed)) return lowerNfc(trimmed);
-  return urlHostname(trimmed).pipe(
+  return domainHostname(trimmed).pipe(
     Option.filter((host) => !IPV4.test(host)),
     Option.getOrElse(() => lowerNfc(trimmed)),
   );

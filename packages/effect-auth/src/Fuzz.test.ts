@@ -95,11 +95,14 @@ describe("mutated text", () => {
     Effect.gen(function* () {
       expect(
         yield* failingSeeds(
-          ["Ada@Exämple.com", "a@[1.2.3.4]", "x@xn--bcher-kva.de"],
+          ["Ada@Exämple.com", "a@[1.2.3.4]", "x@xn--bcher-kva.de", "x@\u10C2.com"],
           (text: string) =>
             Effect.sync(() => {
               decodePunycode(text);
-              return normalizeEmail(text).isWellFormed() || !text.isWellFormed();
+              const email = normalizeEmail(text);
+              return (
+                normalizeEmail(email) === email && (email.isWellFormed() || !text.isWellFormed())
+              );
             }),
         ),
       ).toEqual([]);
