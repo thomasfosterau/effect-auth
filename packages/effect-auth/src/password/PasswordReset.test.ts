@@ -38,7 +38,7 @@ import type { Session, User, SessionConfig } from "../Types.ts";
 import { inlineDeliveryScheduler } from "../testing/Delivery.ts";
 import { looseCollationIdentifierStore } from "../testing/LooseCollation.ts";
 import { memorySessionStore } from "../testing/MemoryStores.ts";
-import type { SessionTouch } from "../SessionStore.ts";
+import type { SessionAttributesUpdate, SessionTouch } from "../SessionStore.ts";
 import { TrustedDeviceStore } from "../TrustedDevice.ts";
 
 /** The no-op hooks, with the detached sends run in place so a test reads them on return. */
@@ -81,6 +81,8 @@ const sessionStore = {
       return session;
     }),
 
+  setAttributes: (sessionId: string, update: SessionAttributesUpdate) =>
+    memorySessionStore(sessions).setAttributes(sessionId, update),
   touch: (sessionId: string, touch: SessionTouch) =>
     memorySessionStore(sessions).touch(sessionId, touch),
   delete: (sessionId: string) =>

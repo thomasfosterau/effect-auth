@@ -811,8 +811,23 @@ export class CredentialStore extends Context.Service<
     getByCredentialId: (
       credentialId: string,
     ) => Effect.Effect<Option.Option<WebAuthnCredential>, Errors.AuthError>;
-    /** Update a credential (e.g., its name). A sign-in writes through `recordAuthentication`. */
+    /**
+     * Write a credential whole. For seeding and imports: the service renames
+     * through `rename` and records a sign-in through `recordAuthentication`,
+     * so neither writes back a counter or backup flag it read before.
+     */
     update: (credential: WebAuthnCredential) => Effect.Effect<WebAuthnCredential, Errors.AuthError>;
+    /**
+     * Write only the credential's `name`. Answers the credential as stored
+     * after the write, or `None` when no such credential exists; it never
+     * creates one.
+     *
+     * @since 0.21.0
+     */
+    rename: (
+      credentialId: string,
+      name: string,
+    ) => Effect.Effect<Option.Option<WebAuthnCredential>, Errors.AuthError>;
     /**
      * Record a sign-in as one compare-and-set: write only the counter and
      * the backup flags, and only while {@link counterAdvances} holds against
@@ -1762,20 +1777,21 @@ export const make = (
         credentialId: string,
         name: string,
       ) {
-        const foundCredential = yield* credentialStore.get(credentialId);
-        if (Option.isNone(foundCredential)) {
-          return yield* new Errors.CredentialNotFoundError({
-            message: "Credential not found",
-            credentialId,
-          });
-        }
-        const credential = foundCredential.value;
+        const notFound = () =>
+          new Errors.CredentialNotFoundError({ message: "Credential not found", credentialId });
+        const credential = yield* Effect.fromOption(
+          yield* credentialStore.get(credentialId),
+          notFound,
+        );
         if (credential.userId !== userId) {
           return yield* new Errors.AuthError({
             message: "Not authorized to rename this credential",
           });
         }
-        return yield* credentialStore.update({ ...credential, name });
+        return yield* Effect.fromOption(
+          yield* credentialStore.rename(credentialId, name),
+          notFound,
+        );
       }),
     };
   });

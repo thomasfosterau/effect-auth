@@ -7209,15 +7209,16 @@ const registerDeviceBoundSession = (
     }
     const verified = yield* spendDeviceProof(deps, proof, session.id, Option.none());
     if (Option.isNone(verified)) return deviceBindingRefusal(400, "The proof was refused");
-    const stored = yield* deps.store.get(session.id);
-    if (Option.isNone(stored)) return deviceBindingRefusal(401, "No session to bind");
-    yield* deps.store.update({
-      ...stored.value,
-      attributes: {
-        ...stored.value.attributes,
-        [Types.DEVICE_BOUND_KEY_ATTRIBUTE]: verified.value.key,
-      },
+    // Of two registrations for one session, only the first binds its key.
+    const bound = yield* deps.store.setAttributes(session.id, {
+      set: { [Types.DEVICE_BOUND_KEY_ATTRIBUTE]: verified.value.key },
+      unlessPresent: Types.DEVICE_BOUND_KEY_ATTRIBUTE,
     });
+    if (Option.isNone(bound)) {
+      return Option.isNone(yield* deps.store.get(session.id))
+        ? deviceBindingRefusal(401, "No session to bind")
+        : deviceBindingRefusal(400, "This session is already bound");
+    }
     return yield* deviceBindingAnswer(deps, cfg, session.id);
   }).pipe(
     Effect.catchTag("AuthError", (error) =>

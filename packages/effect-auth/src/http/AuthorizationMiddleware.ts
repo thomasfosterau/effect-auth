@@ -19,7 +19,7 @@
  * import { Condition, Entity, Policy } from "@thomasfosterau/effect-auth"
  * import { Hooks } from "@thomasfosterau/effect-auth/Hooks"
  * import { SessionService } from "@thomasfosterau/effect-auth/SessionService"
- * import { SessionStore } from "@thomasfosterau/effect-auth/SessionStore"
+ * import { applySessionAttributes, SessionStore } from "@thomasfosterau/effect-auth/SessionStore"
  * import { UserStore } from "@thomasfosterau/effect-auth/UserStore"
  * import { type Session, type User } from "@thomasfosterau/effect-auth/Types"
  * import * as DateTime from "effect/DateTime"
@@ -89,6 +89,14 @@
  *         const touched = { ...session, ...touch }
  *         sessions.set(id, touched)
  *         return Option.some(touched)
+ *       }),
+ *     setAttributes: (id, update) =>
+ *       Effect.sync(() => {
+ *         const written = Option.flatMap(Option.fromUndefinedOr(sessions.get(id)), (session) =>
+ *           applySessionAttributes(session, update),
+ *         )
+ *         if (Option.isSome(written)) sessions.set(id, written.value)
+ *         return written
  *       }),
  *     delete: (id) => Effect.sync(() => void sessions.delete(id)),
  *     deleteByUserId: (userId) =>

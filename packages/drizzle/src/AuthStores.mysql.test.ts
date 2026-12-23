@@ -485,6 +485,27 @@ describe("MySQL / SessionStore.createWithinLimit", () => {
   );
 });
 
+describe("MySQL / SessionStore.setAttributes", () => {
+  it.effect("compares the bag's stored text byte for byte, then re-reads", () =>
+    Effect.gen(function* () {
+      const at = "2030-01-01 00:00:00.000";
+      const proxy = recording([["s-1", "u-1", at, at, at, { a: 1 }, '{"a": 1}']]);
+      yield* Effect.gen(function* () {
+        const store = yield* Auth.SessionStore.SessionStore;
+        yield* store.setAttributes("s-1", { set: { b: 2 } });
+      }).pipe(
+        Effect.provide(SessionStore.layer(tables).pipe(Layer.provide(databaseLayer(proxy.db)))),
+      );
+      expect(proxy.sent.map((statement) => statement.sql)).toEqual([
+        "select `id`, `user_id`, `expires_at`, `created_at`, `last_activity_at`, `attributes`, coalesce(cast(`attributes` as char), '') from `effect_auth_sessions` where `effect_auth_sessions`.`id` = ? limit ?",
+        "update `effect_auth_sessions` set `attributes` = ? where ((`effect_auth_sessions`.`id` = ?) and (cast(coalesce(cast(`effect_auth_sessions`.`attributes` as char), '') as binary) = cast(? as binary)))",
+        "select `id`, `user_id`, `expires_at`, `created_at`, `last_activity_at`, `attributes` from `effect_auth_sessions` where `effect_auth_sessions`.`id` = ? limit ?",
+      ]);
+      expect(proxy.sent[1]?.params).toEqual(['{"a":1,"b":2}', "s-1", '{"a": 1}']);
+    }),
+  );
+});
+
 const withActivity = <A>(
   db: ReturnType<typeof recording>["db"],
   use: (

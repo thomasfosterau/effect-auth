@@ -78,7 +78,7 @@ import {
   OidcTokenStore,
 } from "../OidcProvider.ts";
 import { type PhoneOtpPurpose, type PhoneOtpRecord, PhoneOtpStore } from "../PhoneOtp.ts";
-import { planSessionLimit, SessionStore } from "../SessionStore.ts";
+import { applySessionAttributes, planSessionLimit, SessionStore } from "../SessionStore.ts";
 import { AccountActivityStore, type IdleAccount } from "../AccountActivityStore.ts";
 import {
   type ClientCertificateBinding,
@@ -302,6 +302,16 @@ export const memorySessionStore = (
         MutableHashMap.set(sessions, session.id, session);
       return session;
     }),
+  setAttributes: (sessionId, update) =>
+    Effect.sync(() =>
+      MutableHashMap.get(sessions, sessionId).pipe(
+        Option.flatMap((session) => applySessionAttributes(session, update)),
+        Option.map((session) => {
+          MutableHashMap.set(sessions, sessionId, session);
+          return session;
+        }),
+      ),
+    ),
   touch: (sessionId, touch) =>
     Effect.sync(() =>
       MutableHashMap.get(sessions, sessionId).pipe(
@@ -519,6 +529,14 @@ export const memoryCredentialStore = (
       MutableHashMap.modify(credentials, credential.id, () => credential);
       return credential;
     }),
+  rename: (credentialId, name) =>
+    Effect.sync(() =>
+      Option.map(MutableHashMap.get(credentials, credentialId), (credential) => {
+        const renamed = { ...credential, name };
+        MutableHashMap.set(credentials, credentialId, renamed);
+        return renamed;
+      }),
+    ),
   recordAuthentication: (credentialId, use) =>
     Effect.sync(() =>
       Option.flatMap(MutableHashMap.get(credentials, credentialId), (credential) =>

@@ -28,7 +28,7 @@ import { SessionService } from "./SessionService.ts";
 import { Hooks } from "./Hooks.ts";
 import type * as Types from "./Types.ts";
 import { memoryDeviceAuthorizationStore, memorySessionStore } from "./testing/MemoryStores.ts";
-import type { SessionTouch } from "./SessionStore.ts";
+import type { SessionAttributesUpdate, SessionTouch } from "./SessionStore.ts";
 import { atTestEpoch } from "./testing/TestEpoch.ts";
 
 const records = MutableHashMap.empty<string, DeviceAuthorizationRecord>();
@@ -49,6 +49,8 @@ const sessionStore: typeof SessionStore.Service = {
       MutableHashMap.set(sessions, session.id, session);
       return session;
     }),
+  setAttributes: (sessionId: string, update: SessionAttributesUpdate) =>
+    memorySessionStore(sessions).setAttributes(sessionId, update),
   touch: (sessionId: string, touch: SessionTouch) =>
     memorySessionStore(sessions).touch(sessionId, touch),
   delete: (sessionId) => Effect.sync(() => void MutableHashMap.remove(sessions, sessionId)),

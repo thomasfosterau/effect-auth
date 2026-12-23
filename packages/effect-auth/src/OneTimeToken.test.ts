@@ -26,7 +26,7 @@ import { SessionStore } from "./SessionStore.ts";
 import type * as Types from "./Types.ts";
 import { UserStore } from "./UserStore.ts";
 import { memorySessionStore } from "./testing/MemoryStores.ts";
-import type { SessionTouch } from "./SessionStore.ts";
+import type { SessionAttributesUpdate, SessionTouch } from "./SessionStore.ts";
 
 const oneTimeTokens = MutableHashMap.empty<string, OneTimeTokenRecord>();
 
@@ -296,6 +296,8 @@ describe("redeemOneTimeTokenForSession", () => {
           get: (id) => Effect.sync(() => MutableHashMap.get(sessions, id)),
           update: (session) =>
             Effect.sync(() => (MutableHashMap.set(sessions, session.id, session), session)),
+          setAttributes: (sessionId: string, update: SessionAttributesUpdate) =>
+            memorySessionStore(sessions).setAttributes(sessionId, update),
           touch: (sessionId: string, touch: SessionTouch) =>
             memorySessionStore(sessions).touch(sessionId, touch),
           delete: (id) => Effect.sync(() => void MutableHashMap.remove(sessions, id)),

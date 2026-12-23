@@ -54,7 +54,7 @@ import {
   type OidcConsent,
   type OidcToken,
 } from "./OidcProvider.ts";
-import type { SessionTouch } from "./SessionStore.ts";
+import type { SessionAttributesUpdate, SessionTouch } from "./SessionStore.ts";
 import { MultiFactorStore, type MultiFactorRecord } from "./multifactor/MultiFactor.ts";
 import { memoryMultiFactorStore } from "./testing/MemoryStores.ts";
 
@@ -80,6 +80,8 @@ const sessionStore = {
       return session;
     }),
 
+  setAttributes: (sessionId: string, update: SessionAttributesUpdate) =>
+    memorySessionStore(sessions).setAttributes(sessionId, update),
   touch: (sessionId: string, touch: SessionTouch) =>
     memorySessionStore(sessions).touch(sessionId, touch),
   delete: (sessionId: string) =>

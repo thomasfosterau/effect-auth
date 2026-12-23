@@ -29,7 +29,7 @@ import type * as Types from "../Types.ts";
 import { UserStore } from "../UserStore.ts";
 import * as Testing from "./index.ts";
 import { memorySessionStore } from "./MemoryStores.ts";
-import type { SessionTouch } from "../SessionStore.ts";
+import type { SessionAttributesUpdate, SessionTouch } from "../SessionStore.ts";
 
 const sessionStore = (): typeof SessionStore.Service => {
   const sessions = MutableHashMap.empty<string, Types.Session>();
@@ -38,6 +38,8 @@ const sessionStore = (): typeof SessionStore.Service => {
       Effect.sync(() => (MutableHashMap.set(sessions, session.id, session), session)),
     get: (id) => Effect.sync(() => MutableHashMap.get(sessions, id)),
     update: (session) => memorySessionStore(sessions).update(session),
+    setAttributes: (sessionId: string, update: SessionAttributesUpdate) =>
+      memorySessionStore(sessions).setAttributes(sessionId, update),
     touch: (sessionId: string, touch: SessionTouch) =>
       memorySessionStore(sessions).touch(sessionId, touch),
     delete: (id) => Effect.sync(() => void MutableHashMap.remove(sessions, id)),

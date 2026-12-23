@@ -7,7 +7,7 @@
  * the parent, so an interrupted one leaves a parent a retry finishes.
  */
 
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull } from "drizzle-orm";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -661,6 +661,37 @@ export const makeOrganizationDomainStore = (
         query("organizationDomain.update", (db) =>
           db.update(schema.table).set(values(value)).where(eq(column.id, value.id)).execute(),
         ).pipe(Effect.as(value)),
+      recordVerification: (checked, result) =>
+        Effect.gen(function* () {
+          const label = "organizationDomain.recordVerification";
+          const matched = yield* affectedRows(
+            label,
+            query(label, (db) =>
+              db
+                .update(schema.table)
+                .set(
+                  writeValues(schema, {
+                    verificationState: result.verificationState,
+                    verifiedAt:
+                      result.verificationState === "verified" ? instant(result.verifiedAt) : null,
+                  }),
+                )
+                .where(
+                  and(
+                    eq(column.id, checked.id),
+                    eq(column.verificationState, checked.verificationState),
+                    checked.verificationToken === undefined
+                      ? isNull(column.verificationToken)
+                      : eq(column.verificationToken, checked.verificationToken),
+                  ),
+                )
+                .execute(),
+            ),
+          );
+          return matched > 0
+            ? Option.map(yield* domains.one(label, eq(column.id, checked.id)), toDomain)
+            : Option.none();
+        }),
       delete: (domainId) => domains.remove("organizationDomain.delete", eq(column.id, domainId)),
     } satisfies typeof Auth.Organization.OrganizationDomainStore.Service;
   });

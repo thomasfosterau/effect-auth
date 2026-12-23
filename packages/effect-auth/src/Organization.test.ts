@@ -3355,6 +3355,34 @@ describe("OrganizationService - domains", () => {
     }),
   );
 
+  it.effect("a DNS check that ends after the operator attested the claim leaves it verified", () =>
+    Effect.gen(function* () {
+      const { organization, claim } = yield* runService({}, (service) =>
+        Effect.gen(function* () {
+          const created = yield* service.createOrganization("owner-1", {
+            name: "Acme",
+            slug: "acme",
+          });
+          return {
+            organization: created,
+            claim: yield* service.addDomain("owner-1", created.id, { domain: "acme.test" }),
+          };
+        }),
+      );
+      const attested = runService({}, (service) =>
+        service.attestDomain(organization.id, "acme.test", { attestedBy: "admin-1" }),
+      );
+      const slowVerifier: typeof DomainVerifier.Service = {
+        verify: () => attested.pipe(Effect.orDie, Effect.as(false)),
+      };
+      const answered = yield* runServiceWithVerifier({}, slowVerifier, (service) =>
+        service.verifyDomain("owner-1", organization.id, claim.id),
+      );
+      expect(answered).toMatchObject({ verificationState: "verified", attestedBy: "admin-1" });
+      expect(Option.getOrUndefined(MutableHashMap.get(domainRecords, claim.id))).toEqual(answered);
+    }),
+  );
+
   it.effect("never lets an organization owner self-attest a domain", () =>
     Effect.gen(function* () {
       // What an untyped caller (or a caller built against the old input) sends.

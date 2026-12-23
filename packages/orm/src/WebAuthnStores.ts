@@ -255,6 +255,10 @@ export const makeCredentialStore = (
         query("credential.update", (db) =>
           db.update(table).set(credentialValues(credential)).where(eq(table.id, credential.id)),
         ).pipe(Effect.as(credential)),
+      rename: (credentialId, name) =>
+        query("credential.rename", (db) =>
+          db.update(table).set({ name }).where(eq(table.id, credentialId)).returning(column),
+        ).pipe(Effect.flatMap(one("credential.rename"))),
       // The compare-and-set is `counterAdvances`: a higher counter, or zero
       // from an authenticator that keeps none.
       recordAuthentication: (credentialId, use) =>

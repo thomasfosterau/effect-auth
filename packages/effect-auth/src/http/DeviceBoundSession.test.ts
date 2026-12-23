@@ -1,9 +1,16 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as Arr from "effect/Array";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as MutableHashMap from "effect/MutableHashMap";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { makeServerFixture } from "../client/testing/fixture.ts";
+import * as DeviceBoundSession from "../DeviceBoundSession.ts";
+import * as PlatformCrypto from "../PlatformCrypto.ts";
+import { testRootSecretLayer } from "../testing/RootSecret.ts";
 import { dbscKey, dbscProof, type DbscKey } from "../testing/TestDbsc.ts";
 import { DEVICE_BOUND_KEY_ATTRIBUTE } from "../Types.ts";
 import { BEARER_TOKEN_HEADER, type AuthWebHandlerOptions } from "./HttpServer.ts";
@@ -186,6 +193,31 @@ describe("HTTP device-bound sessions (W3C DBSC)", () => {
     const proof = dbscProof(dbscKey(), parameter(registration ?? "", "challenge") ?? "", "header");
     expect((await register(server.handler, `${session}; ${boundCookie}`, proof)).status).toBe(400);
     expect((await register(server.handler, session, proof)).status).toBe(401);
+  });
+
+  it("binds one key when two registrations of a session race", async () => {
+    const server = fixture(true);
+    const { session, registration } = await signUp(server.handler);
+    const [id = ""] = [...server.sessions].map(([key]) => key);
+    const offered = parameter(registration ?? "", "challenge") ?? "";
+    const another = await Effect.runPromise(
+      Clock.currentTimeMillis.pipe(
+        Effect.flatMap((now) => DeviceBoundSession.challenge(id, now - 1000)),
+        Effect.provide(Layer.merge(testRootSecretLayer, PlatformCrypto.layer)),
+      ),
+    );
+    const keys = [dbscKey(), dbscKey()] as const;
+    const answers = await Promise.all([
+      register(server.handler, session, dbscProof(keys[0], offered, "header")),
+      register(server.handler, session, dbscProof(keys[1], another, "header")),
+    ]);
+    const winners = keys.filter((_, index) => answers[index]?.status === 200);
+    expect(winners).toHaveLength(1);
+    expect(
+      Option.getOrUndefined(MutableHashMap.get(server.sessions, id))?.attributes[
+        DEVICE_BOUND_KEY_ATTRIBUTE
+      ],
+    ).toEqual(winners[0]?.jwk);
   });
 
   it("refreshes the bound cookie through a challenge answered by the bound key", async () => {
