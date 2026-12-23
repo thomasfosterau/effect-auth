@@ -15,7 +15,7 @@
  * import { AuthMiddleware, CurrentUser, layer as authLayer } from "@thomasfosterau/effect-auth/http"
  * import { Hooks } from "@thomasfosterau/effect-auth/Hooks"
  * import { SessionService } from "@thomasfosterau/effect-auth/SessionService"
- * import { SessionStore } from "@thomasfosterau/effect-auth/SessionStore"
+ * import { applySessionAttributes, SessionStore } from "@thomasfosterau/effect-auth/SessionStore"
  * import { UserStore } from "@thomasfosterau/effect-auth/UserStore"
  * import { type Session, type User } from "@thomasfosterau/effect-auth/Types"
  * import * as DateTime from "effect/DateTime"
@@ -38,6 +38,14 @@
  *         const touched = { ...session, ...touch }
  *         sessions.set(id, touched)
  *         return Option.some(touched)
+ *       }),
+ *     setAttributes: (id, update) =>
+ *       Effect.sync(() => {
+ *         const written = Option.flatMap(Option.fromUndefinedOr(sessions.get(id)), (session) =>
+ *           applySessionAttributes(session, update),
+ *         )
+ *         if (Option.isSome(written)) sessions.set(id, written.value)
+ *         return written
  *       }),
  *     delete: (id) => Effect.sync(() => void sessions.delete(id)),
  *     deleteByUserId: (userId) =>
@@ -463,7 +471,7 @@ type SchemeHandlerArgs<Scheme extends keyof AuthMiddleware["Service"]> = Paramet
  * import { AuthMiddleware, CurrentUser, layer } from "@thomasfosterau/effect-auth/http"
  * import { Hooks } from "@thomasfosterau/effect-auth/Hooks"
  * import { SessionService } from "@thomasfosterau/effect-auth/SessionService"
- * import { SessionStore } from "@thomasfosterau/effect-auth/SessionStore"
+ * import { applySessionAttributes, SessionStore } from "@thomasfosterau/effect-auth/SessionStore"
  * import { UserStore } from "@thomasfosterau/effect-auth/UserStore"
  * import { type Session, type User } from "@thomasfosterau/effect-auth/Types"
  * import * as DateTime from "effect/DateTime"
@@ -484,6 +492,14 @@ type SchemeHandlerArgs<Scheme extends keyof AuthMiddleware["Service"]> = Paramet
  *         const touched = { ...session, ...touch }
  *         sessions.set(id, touched)
  *         return Option.some(touched)
+ *       }),
+ *     setAttributes: (id, update) =>
+ *       Effect.sync(() => {
+ *         const written = Option.flatMap(Option.fromUndefinedOr(sessions.get(id)), (session) =>
+ *           applySessionAttributes(session, update),
+ *         )
+ *         if (Option.isSome(written)) sessions.set(id, written.value)
+ *         return written
  *       }),
  *     delete: (id) => Effect.sync(() => void sessions.delete(id)),
  *     deleteByUserId: (userId) =>
@@ -765,7 +781,7 @@ export const makeAuthMiddleware = (config?: CookieConfig): ConfiguredAuthMiddlew
  * import { Hooks } from "@thomasfosterau/effect-auth/Hooks"
  * import { MaybeCurrentSession } from "@thomasfosterau/effect-auth/SessionContext"
  * import { SessionService } from "@thomasfosterau/effect-auth/SessionService"
- * import { SessionStore } from "@thomasfosterau/effect-auth/SessionStore"
+ * import { applySessionAttributes, SessionStore } from "@thomasfosterau/effect-auth/SessionStore"
  * import { UserStore } from "@thomasfosterau/effect-auth/UserStore"
  * import { type Session, type User } from "@thomasfosterau/effect-auth/Types"
  * import * as DateTime from "effect/DateTime"
@@ -786,6 +802,14 @@ export const makeAuthMiddleware = (config?: CookieConfig): ConfiguredAuthMiddlew
  *         const touched = { ...session, ...touch }
  *         sessions.set(id, touched)
  *         return Option.some(touched)
+ *       }),
+ *     setAttributes: (id, update) =>
+ *       Effect.sync(() => {
+ *         const written = Option.flatMap(Option.fromUndefinedOr(sessions.get(id)), (session) =>
+ *           applySessionAttributes(session, update),
+ *         )
+ *         if (Option.isSome(written)) sessions.set(id, written.value)
+ *         return written
  *       }),
  *     delete: (id) => Effect.sync(() => void sessions.delete(id)),
  *     deleteByUserId: (userId) =>
