@@ -1025,6 +1025,10 @@ export const memoryOidcConsentStore = (
           consent
         ),
       ),
+    listByUserId: (userId) =>
+      Effect.sync(() =>
+        Arr.filter(MutableHashMap.values(consents), (consent) => consent.userId === userId),
+      ),
     delete: (userId, clientId) =>
       Effect.sync(() => void MutableHashMap.remove(consents, key(userId, clientId))),
     deleteByUserId: (userId) =>

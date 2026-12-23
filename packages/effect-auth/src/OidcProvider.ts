@@ -50,7 +50,7 @@ import {
   tokenMatcher,
 } from "./TokenHash.ts";
 import { isInGoodStanding } from "./UserStanding.ts";
-import type * as Types from "./Types.ts";
+import * as Types from "./Types.ts";
 import { lifetime } from "./Lifetime.ts";
 import { amortizedPrune } from "./AmortizedPrune.ts";
 import { idpUrlPolicy } from "./IdpUrlPolicy.ts";
@@ -71,6 +71,8 @@ import {
   OidcLogoutSender,
   OidcSessionClientStore,
 } from "./OidcLogout.ts";
+import * as FedCm from "./OidcFedCm.ts";
+import type { OidcFedCm, OidcFedCmConfig } from "./OidcFedCm.ts";
 import * as LogoutFlow from "./OidcLogoutFlow.ts";
 import * as SessionState from "./OidcSessionState.ts";
 import { buildRedirect } from "./OidcUrls.ts";
@@ -89,6 +91,15 @@ export {
   OIDC_RESOURCE_ENTITY,
   OIDC_TOKEN_EXCHANGE_ACTION,
 } from "./OidcTokenExchange.ts";
+export { OidcFedCmError } from "./OidcFedCm.ts";
+export type {
+  OidcFedCm,
+  OidcFedCmAssertionRequest,
+  OidcFedCmClient,
+  OidcFedCmClientMetadata,
+  OidcFedCmConfig,
+  OidcFedCmDisconnectRequest,
+} from "./OidcFedCm.ts";
 export type { OidcActClaim, OidcActor, OidcGrantType } from "./OidcTokenExchange.ts";
 export { memoryOidcPushedRequestStore, OidcPushedRequestStore } from "./OidcPushedRequest.ts";
 export type { OidcAuthorizationParameters, OidcPushedRequest } from "./OidcPushedRequest.ts";
@@ -466,6 +477,11 @@ export interface OidcConsent {
   readonly userId: string;
   readonly clientId: string;
   readonly scopes: readonly string[];
+  /**
+   * Claims the user agreed to share one by one, beyond what `scopes` cover: the
+   * fields a FedCM prompt named.
+   */
+  readonly claims?: readonly string[];
   readonly createdAt: DateTime.Utc;
   readonly updatedAt: DateTime.Utc;
 }
@@ -479,6 +495,10 @@ export class OidcConsentStore extends Context.Service<
       clientId: string,
     ) => Effect.Effect<Option.Option<OidcConsent>, AuthError>;
     readonly upsert: (consent: OidcConsent) => Effect.Effect<OidcConsent, AuthError>;
+    /** Every consent `userId` granted. Only `OidcProviderConfig.fedCm` needs it. */
+    readonly listByUserId?: (
+      userId: string,
+    ) => Effect.Effect<ReadonlyArray<OidcConsent>, AuthError>;
     readonly delete: (userId: string, clientId: string) => Effect.Effect<void, AuthError>;
     /**
      * Delete every consent `userId` granted, for every client; a no-op when
@@ -1300,6 +1320,16 @@ export interface OidcProviderConfig {
    */
   readonly formPostResponseMode?: boolean;
   /**
+   * Let browsers sign users in to clients through their own account chooser
+   * (FedCM), with an ID token the client's page gets from
+   * `navigator.credentials.get()`. The prompt records the user's consent, for
+   * the fields it named. Needs an https issuer, a `loginPage` on its origin and
+   * an `OidcConsentStore` with `listByUserId`. Off unless set. The browser
+   * reads `/.well-known/web-identity` at the root of the registrable domain,
+   * so route that URL to the auth handler.
+   */
+  readonly fedCm?: OidcFedCmConfig;
+  /**
    * `"fapi2"` holds every client to the authorization-server rules of the FAPI
    * 2.0 Security Profile: pushed requests only (`par` is on whether set or
    * not), `private_key_jwt` with the issuer as `aud`, DPoP-bound tokens, ES256
@@ -1592,6 +1622,9 @@ export class OidcProviderService extends Context.Service<
      * is slow or fails is logged. `Plugins.OidcLogoutPlugin` calls it.
      */
     readonly sessionsEnded: (event: SessionsEndedEvent) => Effect.Effect<void, AuthError>;
+
+    /** The FedCM endpoints; `None` unless `config.fedCm` turned them on. */
+    readonly fedCm: Option.Option<OidcFedCm>;
 
     /**
      * The issuer identifier, sent as `iss` on every authorization response
@@ -2273,6 +2306,24 @@ const logoutStore = (config: OidcLogoutConfig) =>
     ),
   );
 
+/** The consent store FedCM lists a user's consents from; dies for a configuration it can't serve. */
+const fedCmConsents = (config: OidcProviderConfig, store: typeof OidcConsentStore.Service) => {
+  const { listByUserId } = store;
+  const problem = FedCm.configProblem({
+    issuer: config.issuer,
+    loginPage: config.loginPage,
+    fapi2: config.profile === "fapi2",
+    listsConsents: listByUserId !== undefined,
+  });
+  return Option.isSome(problem) || listByUserId === undefined
+    ? Effect.die(
+        new OidcProviderConfigError({
+          message: `OidcProviderConfig.fedCm ${Option.getOrElse(problem, () => "is misconfigured")}`,
+        }),
+      )
+    : Effect.succeed({ ...store, listByUserId });
+};
+
 const invalidMetadata = (description: string) =>
   new OidcRegistrationError({ error: "invalid_client_metadata", description });
 
@@ -2907,6 +2958,66 @@ export const make = (
           Effect.fail(new OidcTokenError({ error: "server_error", description: e.message })),
         ),
       );
+
+    /** Whether `client`'s registration and the provider let it ask for `scope`. */
+    const mayAskFor = (client: OidcClient, scope: string) =>
+      allowedScopes.includes(scope) &&
+      (client.scope === undefined || parseScopes(client.scope).includes(scope));
+
+    const fedCm = yield* Option.match(Option.fromUndefinedOr(config.fedCm), {
+      onNone: () => Effect.succeedNone,
+      onSome: (fedCmConfig) =>
+        Effect.map(fedCmConsents(config, consentStore), (consents) =>
+          Option.some(
+            FedCm.make<OidcClient>({
+              config: fedCmConfig,
+              issuer: config.issuer,
+              loginPage: config.loginPage,
+              activeClient,
+              activeUser,
+              identifiersOf: identifierStore.listByUser,
+              profileOf: (user) =>
+                Claims.profileClaimsOf(
+                  user,
+                  config.profileClaims?.(user) ?? {},
+                  Claims.releasedBy(["profile"], []),
+                ),
+              subjectFor,
+              mayAsk: mayAskFor,
+              consents,
+              issue: ({ claims, client, nonce, session, user }) =>
+                Effect.gen(function* () {
+                  const granted = yield* grantSession(client, Option.some(session.id));
+                  if (Option.isSome(granted) && Option.isSome(logout)) {
+                    yield* logout.value.remember(client, {
+                      userId: user.id,
+                      session: granted.value,
+                    });
+                  }
+                  return yield* mintIdToken(user, {
+                    client,
+                    scopes: [],
+                    nonce,
+                    authentication: Option.some(
+                      reportedAuthentication(Types.sessionAuthentication(session)),
+                    ),
+                    claims: Option.some({ idToken: claims, userinfo: [] }),
+                    sid: Option.map(granted, ({ sid }) => sid),
+                  });
+                }).pipe(
+                  Effect.catchTag("OidcTokenError", ({ description = "", error }) =>
+                    Effect.fail(
+                      new FedCm.OidcFedCmError({
+                        error: "server_error",
+                        message: `${error} ${description}`,
+                      }),
+                    ),
+                  ),
+                ),
+            }),
+          ),
+        ),
+    });
 
     /** Mint access (+ refresh) tokens and the id_token for a grant. */
     const issueTokens = (grant: {
@@ -3747,9 +3858,7 @@ export const make = (
       // OIDC Core §11: without a code there is no refresh token to ask for.
       const scopes = issues.code ? asked : Arr.filter(asked, (s) => s !== "offline_access");
       if (!bindingsValid(client, request, type)) return Result.fail("invalid_request");
-      const mayAsk = (scope: string) =>
-        allowedScopes.includes(scope) &&
-        (client.scope === undefined || parseScopes(client.scope).includes(scope));
+      const mayAsk = (scope: string) => mayAskFor(client, scope);
       const claims =
         request.claims !== undefined && scopes.includes("openid")
           ? Claims.parseClaims(request.claims, mayAsk)
@@ -4842,6 +4951,10 @@ export const make = (
                 ...consentScopesOf(pending),
               ]),
               createdAt: Option.match(existing, { onNone: () => now, onSome: (c) => c.createdAt }),
+              ...Option.match(existing, {
+                onNone: () => ({}),
+                onSome: ({ claims }) => definedKeys({ claims }),
+              }),
               updatedAt: now,
             });
 
@@ -5257,6 +5370,8 @@ export const make = (
           onSome: (flow) => flow.sessionsEnded(event),
         }),
       ),
+
+      fedCm,
 
       getMetadata: () => ({
         ...authorizationServerMetadata(),

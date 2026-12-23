@@ -281,6 +281,9 @@ catalogs:
     jsdom:
       specifier: ^31.0.1
       version: 31.0.1
+    playwright-core:
+      specifier: ^1.63.0
+      version: 1.66.1
     semver:
       specifier: ^7.8.6
       version: 7.8.6
@@ -368,6 +371,9 @@ importers:
       fallow:
         specifier: 'catalog:'
         version: 3.48.0
+      playwright-core:
+        specifier: 'catalog:'
+        version: 1.66.1
       semver:
         specifier: 'catalog:'
         version: 7.8.6
@@ -3798,6 +3804,11 @@ packages:
     resolution: {integrity: sha512-qcJu88Q2IWqJsDD529JKMdwGm/dvInW4HvQnRwiH9JtihJvzGOscDtHE3x1pBKeUOTysQ8kVmLnJ2kJu7yhcGA==}
     engines: {node: '>=12'}
 
+  playwright-core@1.66.1:
+    resolution: {integrity: sha512-lP5efAl+gYWinAxY57w9Nmrx84KG5xTxwNkMp+wygEFVXHLLjSIoVqRqW0DgJlLcTdr4qOKjyiyMb3tLHxJBAg==}
+    engines: {node: '>=20'}
+    hasBin: true
+
   pngjs@7.0.0:
     resolution: {integrity: sha512-LKWqWJRhstyYo9pGvgor/ivk2w94eSjE3RGVuzLGlr3NmD8bf7RcYGze1mNdEHRP6TRP6rMuDHk5t44hnTRyow==}
     engines: {node: '>=14.19.0'}
@@ -6668,6 +6679,8 @@ snapshots:
   picocolors@1.1.1: {}
 
   picomatch@4.0.7: {}
+
+  playwright-core@1.66.1: {}
 
   pngjs@7.0.0: {}
 

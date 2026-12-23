@@ -1883,7 +1883,8 @@ export const googleOneTapNonceStoreKV: Effect.Effect<
 });
 
 /**
- * `GoogleOneTapNonceStore` layer backed by `KeyValueStore`.
+ * `GoogleOneTapNonceStore` layer backed by `KeyValueStore`. It is also
+ * `FedCm.FedCmNonceStore`, which is the same service.
  */
 export const GoogleOneTapNonceStoreKV: Layer.Layer<
   GoogleOneTapNonceStore,

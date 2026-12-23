@@ -24,7 +24,7 @@ import {
   type OidcSessionClient,
   type OidcSessionClientStore,
 } from "./OidcLogout.ts";
-import { buildRedirect } from "./OidcUrls.ts";
+import { buildRedirect, webOrigin } from "./OidcUrls.ts";
 import * as OutboundHttp from "./OutboundHttp.ts";
 import type * as Types from "./Types.ts";
 
@@ -73,12 +73,6 @@ const refusedLogoutUri = (
   }
   return uri.includes("#") ? Option.some("it must have no fragment") : urlPolicy(uri);
 };
-
-/** The scheme, host and port of an http(s) `uri`; `None` for any other. */
-const webOrigin = (uri: string): Option.Option<string> =>
-  URL.canParse(uri) && /^https?:$/.test(new URL(uri).protocol)
-    ? Option.some(new URL(uri).origin)
-    : Option.none();
 
 /**
  * Why `uri` cannot be the `frontchannel_logout_uri` of a client with these

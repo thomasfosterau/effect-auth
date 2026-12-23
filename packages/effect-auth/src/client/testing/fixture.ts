@@ -21,6 +21,7 @@ import {
   memorySessionStore,
   memoryUserUpdates,
   memoryMultiFactorStore,
+  memoryOAuthAccountStore,
   memoryJwtKeyStore,
   memoryOidcClientStore,
   memoryOidcCodeStore,
@@ -34,6 +35,8 @@ import * as MutableHashMap from "effect/MutableHashMap";
 import * as MutableHashSet from "effect/MutableHashSet";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
+import { FetchHttpClient } from "effect/http";
+import * as KeyValueStore from "effect/persistence/KeyValueStore";
 
 const HOUR = 60 * 60 * 1000;
 
@@ -154,7 +157,36 @@ export interface ServerFixtureOptions {
     readonly jwtAlgorithm?: Auth.Jwt.JwtAlgorithm;
     readonly logoutSender?: typeof Auth.OidcLogout.OidcLogoutSender.Service;
   };
+  /**
+   * Mount FedCM sign-in with this config, over in-memory stores. `fetch`
+   * answers the providers' key sets, as another fixture's `handler` can.
+   */
+  readonly fedCm?: Auth.FedCm.FedCmConfig & { readonly fetch: typeof globalThis.fetch };
 }
+
+/** The FedCM sign-in service over `core`, when `options.fedCm` asks for it. */
+const fedCmServices = <ROut, E, RIn>(
+  { fedCm }: ServerFixtureOptions,
+  core: Layer.Layer<ROut, E, RIn>,
+  userStore: typeof Auth.OAuth.OAuthUserStore.Service,
+) =>
+  fedCm === undefined
+    ? Layer.empty
+    : Auth.FedCm.FedCmService.layer(fedCm).pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            core,
+            Layer.succeed(Auth.OAuth.OAuthAccountStore)(memoryOAuthAccountStore()),
+            Layer.succeed(Auth.OAuth.OAuthUserStore)(userStore),
+            Auth.KeyValueStores.GoogleOneTapNonceStoreKV.pipe(
+              Layer.provide(KeyValueStore.layerMemory),
+            ),
+            FetchHttpClient.layer.pipe(
+              Layer.provide(Layer.succeed(FetchHttpClient.Fetch, fedCm.fetch)),
+            ),
+          ),
+        ),
+      );
 
 /** The OIDC provider over `stores`, when `options.oidcProvider` asks for it. */
 const oidcProviderServices = <ROut, E, RIn>(
@@ -742,6 +774,15 @@ export const makeServerFixture = (options: ServerFixtureOptions = {}) => {
     options.passkeys === undefined || options.passkeys === false ? Layer.empty : passkeyLayer,
     clientCertificateLayer,
     oidcProviderLayer,
+    fedCmServices(options, core, {
+      getUser: (userId) =>
+        Effect.fromOption(MutableHashMap.get(usersById, userId)).pipe(
+          Effect.mapError(
+            () => new Auth.Errors.UserNotFoundError({ message: "User not found", userId }),
+          ),
+        ),
+      createUser: (input) => Effect.sync(() => ({ user: createUser(input), created: true })),
+    }),
     options.layer ?? Layer.empty,
     keyBindingLayer(options),
     options.deviceBoundSessions === undefined

@@ -120,6 +120,8 @@ export * as Scim from "./Scim.ts";
 export * as SharedSignals from "./sharedsignals/index.ts";
 /** The SAML 2.0 contracts that `@thomasfosterau/effect-auth/saml` implements. */
 export * as Saml from "./Saml.ts";
+/** Sign-in through the browser's FedCM prompt. */
+export * as FedCm from "./FedCm.ts";
 /** Google One Tap sign-in. */
 export * as GoogleOneTap from "./GoogleOneTap.ts";
 /** Cloudflare Access sign-in. */

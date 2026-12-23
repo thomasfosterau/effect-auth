@@ -116,6 +116,8 @@ export interface AuthClientOptions {
    * `./client/testing`).
    */
   readonly credentials?: PasskeyCredentials;
+  /** The browser's FedCM prompt, default `navigator.credentials` (tests pass their own). */
+  readonly fedCmPrompt?: FedCmPrompt;
 }
 
 /** The parts of a new `PublicKeyCredential` a registration sends to the server. */
@@ -209,6 +211,88 @@ export interface PasskeySignInOptions {
   readonly signal?: AbortSignal;
   readonly rememberMe?: boolean;
 }
+
+/** An identity provider as `navigator.credentials.get({ identity })` takes it. */
+export interface FedCmIdentityProvider {
+  readonly configURL: string;
+  readonly clientId: string;
+  /** Read by browsers that predate `params.nonce`. */
+  readonly nonce: string;
+  readonly params: Http.FedCmProviderView["params"] & { readonly nonce: string };
+  readonly fields?: ReadonlyArray<string>;
+  readonly loginHint?: string;
+  readonly domainHint?: string;
+}
+
+/** What {@link FedCmPrompt} is asked: `navigator.credentials.get()`'s options for FedCM. */
+export interface FedCmPromptOptions {
+  readonly identity: {
+    readonly providers: ReadonlyArray<FedCmIdentityProvider>;
+    readonly mode: "active" | "passive";
+    readonly context?: "signin" | "signup" | "use" | "continue";
+  };
+  readonly mediation?: CredentialMediationRequirement;
+  readonly signal?: AbortSignal;
+}
+
+/** The parts of an `IdentityCredential` a sign-in uses. */
+export interface FedCmCredential {
+  readonly token: string;
+  /** Which provider the user picked; browsers that offer only one may leave it out. */
+  readonly configURL?: string;
+}
+
+/**
+ * The browser's FedCM prompt. `None` when it ended without a credential; a
+ * refusal (the user closing it, no signed-in account) rejects with the
+ * browser's `DOMException`.
+ */
+export type FedCmPrompt = (options: FedCmPromptOptions) => Promise<Option.Option<FedCmCredential>>;
+
+/**
+ * A FedCM sign-in that could not run: the browser has no FedCM and there was
+ * no redirect to fall back to (`reason: "unsupported"`), the server offers no
+ * provider asked for (`reason: "no-provider"`), or the prompt ended without a
+ * credential (`reason: "no-credential"`).
+ */
+export class FedCmClientError extends Error {
+  override readonly name = "FedCmClientError";
+  readonly reason: "unsupported" | "no-provider" | "no-credential";
+
+  constructor(reason: "unsupported" | "no-provider" | "no-credential", message: string) {
+    super(message);
+    this.reason = reason;
+  }
+}
+
+/** Options for a FedCM sign-in. */
+export interface FedCmSignInOptions {
+  /** The providers to offer, by id, default every one the server configured. An active prompt takes one. */
+  readonly providers?: ReadonlyArray<string>;
+  /**
+   * `"active"` (the default) answers a click on a sign-in button, and falls
+   * back to the provider's redirect in a browser without FedCM. `"passive"`
+   * offers the sign-in as the page loads, and never navigates.
+   */
+  readonly mode?: "active" | "passive";
+  /** The wording of the prompt's title. */
+  readonly context?: "signin" | "signup" | "use" | "continue";
+  /** Offer only the account with this `login_hints` entry. */
+  readonly loginHint?: string;
+  /** Offer only accounts with this `domain_hints` entry. */
+  readonly domainHint?: string;
+  /** `"required"` after a sign-out, so the user is asked again. */
+  readonly mediation?: CredentialMediationRequirement;
+  readonly signal?: AbortSignal;
+  readonly rememberMe?: boolean;
+  /** How the fallback leaves the page, default `window.location.assign`. */
+  readonly navigate?: (url: string) => void;
+}
+
+/** A finished FedCM sign-in, or the navigation that replaces it. */
+export type FedCmSignInResult =
+  | { readonly type: "signed-in"; readonly result: AuthResult }
+  | { readonly type: "redirecting"; readonly url: string };
 
 /** Internals exposed to plugins during {@link AuthClientPlugin.install}. */
 export interface AuthClientPluginContext {
@@ -542,6 +626,84 @@ const browserCredentials = (): Option.Option<PasskeyCredentials> =>
             : Option.none();
         },
       });
+
+/**
+ * Pass a response's `Set-Login` on to the browser, which reads the header itself
+ * only on a document. Best effort: a browser without the Login Status API has
+ * no FedCM to tell either.
+ */
+const applyLoginStatus = (response: Response): void => {
+  const status = response.headers.get("set-login");
+  if (status === null || typeof navigator === "undefined" || !("login" in navigator)) return;
+  // SAFETY: the Login Status API, which TypeScript's DOM library does not declare yet.
+  const login = navigator.login as { setStatus: (status: string) => Promise<void> | void };
+  Promise.resolve(login.setStatus(status)).catch(() => undefined);
+};
+
+/** `navigator.credentials`' FedCM prompt, when this browser has one. */
+const browserFedCmPrompt = (): Option.Option<FedCmPrompt> =>
+  typeof navigator === "undefined" ||
+  navigator.credentials === undefined ||
+  !("IdentityCredential" in globalThis)
+    ? Option.none()
+    : Option.some(async (options) => {
+        const credential = await navigator.credentials.get(options);
+        if (credential === null || !("token" in credential)) return Option.none();
+        const { token } = credential;
+        const configURL = "configURL" in credential ? credential.configURL : undefined;
+        return typeof token === "string"
+          ? Option.some({ token, ...(typeof configURL === "string" && { configURL }) })
+          : Option.none();
+      });
+
+/** `providers` cut to the ones asked for by id, in the server's order. */
+const offeredProviders = (
+  providers: ReadonlyArray<Http.FedCmProviderView>,
+  ids?: ReadonlyArray<string>,
+): ReadonlyArray<Http.FedCmProviderView> => {
+  const offered =
+    ids === undefined ? providers : providers.filter((provider) => ids.includes(provider.id));
+  if (offered.length === 0) {
+    throw new FedCmClientError("no-provider", "No such FedCM provider is configured");
+  }
+  return offered;
+};
+
+/** The prompt's options for `providers` and the server's `nonce`. */
+const fedCmPromptOptions = (
+  providers: ReadonlyArray<Http.FedCmProviderView>,
+  nonce: string,
+  { context, domainHint, loginHint, mediation, mode = "active", signal }: FedCmSignInOptions,
+): FedCmPromptOptions => ({
+  identity: {
+    providers: providers.map(({ clientId, configUrl, fields, params }) => ({
+      configURL: configUrl,
+      clientId,
+      nonce,
+      params: { ...params, nonce },
+      ...(fields !== undefined && { fields }),
+      ...(loginHint !== undefined && { loginHint }),
+      ...(domainHint !== undefined && { domainHint }),
+    })),
+    mode,
+    ...(context !== undefined && { context }),
+  },
+  ...(mediation !== undefined && { mediation }),
+  ...(signal !== undefined && { signal }),
+});
+
+/** Send a browser without FedCM through the first provider's redirect, when a click asked to sign in. */
+const redirectInstead = (
+  providers: ReadonlyArray<Http.FedCmProviderView>,
+  { mode = "active", navigate = (url) => window.location.assign(url) }: FedCmSignInOptions,
+): FedCmSignInResult => {
+  const url = providers.find((provider) => provider.redirectUrl !== undefined)?.redirectUrl;
+  if (mode === "passive" || url === undefined) {
+    throw new FedCmClientError("unsupported", "This browser does not support FedCM");
+  }
+  navigate(url);
+  return { type: "redirecting", url };
+};
 
 /** A ceremony's credential, or a {@link PasskeyError} when it produced none. */
 const ceremonyResult = <A>(result: Option.Option<A>): A =>
@@ -946,6 +1108,17 @@ export interface AuthClient {
   };
 
   /**
+   * Sign-in through the browser's FedCM prompt. 404 when the server configures
+   * no FedCM provider. After a sign-out, call
+   * `navigator.credentials.preventSilentAccess()` so the browser asks again.
+   */
+  readonly fedCm: {
+    /** Whether this browser has FedCM; without it `signIn` falls back to a redirect. */
+    readonly isSupported: () => boolean;
+    readonly signIn: (options?: FedCmSignInOptions) => Promise<FedCmSignInResult>;
+  };
+
+  /**
    * Device authorization grant (RFC 8628). `code`/`token` are called by the
    * input-constrained device with its registered `client_id`, in RFC 8628's
    * wire format; a refusal rejects with the RFC error code (`invalid_client`,
@@ -1347,6 +1520,7 @@ export const createAuthClient = (options: AuthClientOptions): AuthClient => {
       },
       ...(body !== undefined && { body: JSON.stringify(body) }),
     });
+    applyLoginStatus(response);
     if (!response.ok) {
       let message = response.statusText || `HTTP ${response.status}`;
       let code = Option.none<string>();
@@ -1422,6 +1596,10 @@ export const createAuthClient = (options: AuthClientOptions): AuthClient => {
   };
 
   const pluginContext: AuthClientPluginContext = { request, mutating };
+
+  /** The FedCM prompt, when this runtime has one. */
+  const fedCmPrompt = (): Option.Option<FedCmPrompt> =>
+    Option.orElse(Option.fromUndefinedOr(options.fedCmPrompt), browserFedCmPrompt);
 
   /** The WebAuthn ceremonies, or a {@link PasskeyError} when this runtime has none. */
   const passkeyCredentials = (): PasskeyCredentials =>
@@ -1857,6 +2035,30 @@ export const createAuthClient = (options: AuthClientOptions): AuthClient => {
         ),
       signIn: ({ credential, nonce }) =>
         signInWith({ method: "google-one-tap", idToken: credential, nonce }),
+    },
+
+    fedCm: {
+      isSupported: () => Option.isSome(fedCmPrompt()),
+      signIn: async (signInOptions = {}) => {
+        const { data } = await jsonApi<
+          DataDocument<{ readonly providers: ReadonlyArray<Http.FedCmProviderView> }>
+        >("POST", "/fedcm-sign-ins");
+        const providers = offeredProviders(data.attributes.providers, signInOptions.providers);
+        const prompt = fedCmPrompt();
+        if (Option.isNone(prompt)) return redirectInstead(providers, signInOptions);
+        const credential = Option.getOrThrowWith(
+          await prompt.value(fedCmPromptOptions(providers, data.id, signInOptions)),
+          () =>
+            new FedCmClientError("no-credential", "The FedCM prompt ended without a credential"),
+        );
+        const picked =
+          providers.find(({ configUrl }) => configUrl === credential.configURL) ?? providers[0];
+        const result = await signInWith(
+          { method: "fedcm", provider: picked?.id ?? "", token: credential.token, nonce: data.id },
+          signInOptions.rememberMe,
+        );
+        return { type: "signed-in", result };
+      },
     },
 
     device: {

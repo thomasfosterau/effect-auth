@@ -69,6 +69,7 @@ const EXPECTED_PATHS = [
   "/password-resets",
   "/password-resets/redemptions",
   "/google-one-tap-nonces",
+  "/fedcm-sign-ins",
   "/device-sessions",
   "/device-sessions/active",
   "/device-sessions/{id}",
@@ -149,6 +150,13 @@ const EXPECTED_PATHS = [
   "/scim/v2/ServiceProviderConfig",
   "/scim/v2/ResourceTypes",
   "/scim/v2/Schemas",
+  // FedCM (its own group, https://w3c-fedid.github.io/FedCM/).
+  "/.well-known/web-identity",
+  "/fedcm/config.json",
+  "/fedcm/accounts",
+  "/fedcm/client-metadata",
+  "/fedcm/assertion",
+  "/fedcm/disconnect",
   // Shared Signals (its own group, SSF 1.0 and RFC 8935).
   "/.well-known/ssf-configuration",
   "/ssf/streams",
@@ -163,8 +171,8 @@ const JSON_API = "application/vnd.api+json";
 
 /**
  * The endpoints whose wire format another specification fixes (the `auth`,
- * `scim` and `ssf` groups): RFC 8628, the SSO bindings, W3C DBSC, RFC 7517,
- * OAuth 2.0 / OIDC, RFC 7591 / 7592, RFC 8414, SCIM 2.0 and SSF 1.0.
+ * `fedcm`, `scim` and `ssf` groups): RFC 8628, the SSO bindings, W3C DBSC, RFC 7517,
+ * OAuth 2.0 / OIDC, RFC 7591 / 7592, RFC 8414, SCIM 2.0, SSF 1.0 and FedCM.
  */
 const RFC_TIER_PATHS = [
   "/device/code",
@@ -207,10 +215,16 @@ const RFC_TIER_PATHS = [
   "/ssf/subjects/remove",
   "/ssf/verification",
   "/ssf/events",
+  "/.well-known/web-identity",
+  "/fedcm/config.json",
+  "/fedcm/accounts",
+  "/fedcm/client-metadata",
+  "/fedcm/assertion",
+  "/fedcm/disconnect",
 ];
 
 /** The groups that make up the RFC tier. */
-const RFC_TIER_TAGS = HashSet.make("auth", "scim", "ssf");
+const RFC_TIER_TAGS = HashSet.make("auth", "fedcm", "scim", "ssf");
 
 /** Whether an operation belongs to the RFC tier. */
 const isRfc = (operation: OpenApi.OpenAPISpecOperation) =>

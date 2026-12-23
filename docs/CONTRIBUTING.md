@@ -29,6 +29,8 @@ effect-auth is a pnpm workspace of eleven `@thomasfosterau/effect-auth*` package
 
 `vp run test:oidc-conformance` runs the OpenID Foundation conformance suite's Config, Basic, Implicit, Hybrid, Form Post, RP-Initiated, Back-Channel and Front-Channel Logout and Session Management OP plans against the OIDC provider, once `docker compose -f .github/oidc-conformance/compose.yml up -d` has started the suite. CI runs it in its own job, outside `vp run ci`.
 
+`vp run test:fedcm-browser` signs in with FedCM in a real Chrome (or the browser `CHROMIUM_PATH` names), against the OIDC provider and the browser client. CI runs it in its own job too.
+
 The alchemy runtime suites (`test:alchemy`) run last in `vp run ci`; alchemy-postgres's server cases need `DATABASE_URL`.
 
 [Fallow](https://github.com/fallow-rs/fallow) checks dead code, duplication, complexity and the package boundaries (`.fallowrc.json`). `vp run fallow:audit` audits your change against `origin/trunk` (after a coverage run, which it reads); `vp run fallow` summarises the whole tree. Use it to guide your work; its findings are advice, not law.

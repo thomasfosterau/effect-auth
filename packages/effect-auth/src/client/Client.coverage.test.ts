@@ -1620,3 +1620,37 @@ describe("api keys, JWT, admin, SSO and OIDC wiring", () => {
       }),
   );
 });
+
+const signOutAnswering = (headers: Record<string, string>) =>
+  createAuthClient({
+    baseUrl: BASE,
+    fetch: () => Promise.resolve(new Response(null, { status: 204, headers })),
+  }).signOut();
+const refuseStatus = () => Promise.reject(new TypeError("not allowed here"));
+
+describe("FedCM login status", () => {
+  it.effect("passes the server's Set-Login on to the browser, and nothing without one", () =>
+    Effect.gen(function* () {
+      const setStatus = vi.fn<(status: string) => Promise<void>>(() => Promise.resolve());
+      vi.stubGlobal("navigator", { login: { setStatus } });
+      yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllGlobals()));
+
+      yield* Effect.promise(() => signOutAnswering({}));
+      expect(setStatus).not.toHaveBeenCalled();
+
+      yield* Effect.promise(() => signOutAnswering({ "set-login": "logged-out" }));
+      expect(setStatus.mock.calls).toEqual([["logged-out"]]);
+    }),
+  );
+
+  it.effect("signs out all the same when the browser refuses the status or has no such API", () =>
+    Effect.gen(function* () {
+      yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllGlobals()));
+      vi.stubGlobal("navigator", { login: { setStatus: refuseStatus } });
+      yield* Effect.promise(() => signOutAnswering({ "set-login": "logged-out" }));
+
+      vi.stubGlobal("navigator", {});
+      yield* Effect.promise(() => signOutAnswering({ "set-login": "logged-out" }));
+    }),
+  );
+});

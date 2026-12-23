@@ -96,6 +96,13 @@ as a design rule:
   framework support is a docs problem: [the frameworks guide](guides/frameworks.md) covers Next.js, Nuxt, Astro, Hono and Express. **Reversed for SvelteKit** ([ADR-0021](adr/0021-sveltekit-server-adapter.md)): three apps on SvelteKit each re-wrote the same `handle` hook and form-action glue,
   and the copies drifted, so `packages/sveltekit` now ships them. Other frameworks stay deferred.
 
+### 2.4.1 Identity features beyond Better Auth
+
+- **FedCM** (shipped): the browser's sign-in prompt, as the relying party (`FedCm`, with
+  Google One Tap on the same code) and as the identity provider (`OidcProviderConfig.fedCm`).
+  [The guide](guides/fedcm.md) covers setup and browser support.
+  The IdP Registration API and other proposals no browser ships are left out.
+
 ### 2.5 Authorization as a first-class pillar
 
 Decision: effect-auth is a batteries-included **auth** library — authorization is a

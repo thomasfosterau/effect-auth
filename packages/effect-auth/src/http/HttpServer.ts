@@ -231,6 +231,14 @@ import {
 import { bearerToken } from "./Bearer.ts";
 import { scimGroupLayer } from "./ScimGroup.ts";
 import { ssfGroupLayer } from "./SsfGroup.ts";
+import { fedCmGroupLayer } from "./FedCmGroup.ts";
+import { fedCmSignInsGroupLayer, signInWithFedCm } from "./FedCmSignInsGroup.ts";
+import {
+  confirmFedCmLogin,
+  fedCmCookieName,
+  renewFedCmLogin,
+  withFedCmLogin,
+} from "./FedCmLogin.ts";
 export { internalServerError } from "./Failures.ts";
 
 export {
@@ -1901,6 +1909,7 @@ const clearSessionCookies = (
   Effect.gen(function* () {
     yield* setResponseCookie(cfg.name, "", clearCookieOptions(cfg));
     yield* renewBrowserState(cfg);
+    yield* renewFedCmLogin(cfg, Option.none());
     if (Option.isSome(cfg.cache)) {
       yield* setResponseCookie(dataCookieName(cfg), "", clearCookieOptions(cfg));
     }
@@ -1991,8 +2000,9 @@ export const sessionsGroupLayer = (config?: CookieConfig, multiSession?: MultiSe
       .handle("get", ({ params, query, request }) =>
         Effect.gen(function* () {
           // A device's machine session may read itself.
-          const { resolved, cacheHit } = yield* resolveAnySession(request, cfg);
+          const { resolved, cacheHit, token } = yield* resolveAnySession(request, cfg);
           yield* noStore;
+          yield* confirmFedCmLogin(request, cfg, { session: resolved.session, token });
           const withUser = query.include?.includes("user") === true;
           if (params.id !== CURRENT && params.id !== resolved.session.id) {
             const sessionManager = yield* SessionService;
@@ -2678,6 +2688,7 @@ const signInWith = (
       anonymous: () => signInAnonymously(),
       "google-one-tap": signInWithGoogleOneTap,
       passkey: signInWithPasskey,
+      fedcm: (fedCm) => Effect.map(signInWithFedCm(fedCm), passwordless("fedcm")),
       "client-certificate": signInWithClientCertificate,
     }),
   );
@@ -3526,6 +3537,7 @@ export const deviceSessionsGroupLayer = (
             sessionCookieOptions(cfg, active.session.expiresAt),
           );
           yield* renewBrowserState(cfg);
+          yield* renewFedCmLogin(cfg, Option.some({ ...active, persistent: true }));
           // The cached session data describes the previous account.
           return yield* Option.isNone(cfg.cache)
             ? Effect.void
@@ -5213,6 +5225,7 @@ export const groupLayers = (
     emailVerificationsGroupLayer(config, multiSession),
     passwordResetsGroupLayer,
     googleOneTapNoncesGroupLayer,
+    fedCmSignInsGroupLayer,
     emailChangesGroupLayer(config, multiSession),
     reauthenticationsGroupLayer(config, multiSession),
     accountDeletionsGroupLayer(config, multiSession),
@@ -5240,6 +5253,7 @@ export const groupLayers = (
     deviceAuthorizationsGroupLayer(config, multiSession),
     scimGroupLayer,
     ssfGroupLayer,
+    fedCmGroupLayer(fedCmCookieName(resolveCookieConfig(config, multiSession))),
   ).pipe(
     // The protocol middleware the JSON:API endpoints declare: content
     // negotiation, schema errors as error documents, and the create's
@@ -6144,6 +6158,11 @@ const decorateSessionResponse = (
         browserStateCookieOptions(cfg),
       );
     }
+    response = yield* withFedCmLogin(
+      response,
+      cfg,
+      Option.some({ session, token, persistent: rememberMe !== false }),
+    );
     // Multi-session: append the new session to the device's session list (the
     // primary cookie remains the active session), capped to `maximumSessions`.
     if (Option.isSome(cfg.multiSession)) {
@@ -6219,6 +6238,11 @@ const reissueSessionCredentials = (
           cfg.name,
           fromCookie.issued.token,
           sessionCookieOptions(cfg, fromCookie.issued.session.expiresAt),
+        );
+        next = yield* withFedCmLogin(
+          next,
+          cfg,
+          Option.some({ ...fromCookie.issued, persistent: true }),
         );
       }
       const listed = readDeviceSessionIds(request, cfg);
@@ -6712,7 +6736,9 @@ const referenceResponse = (): Response =>
  * own proof and never acts on the session cookie: the token and revocation
  * endpoints and dynamic registration authenticate the client in the request
  * itself, userinfo
- * takes an access token, the authorization and end-session endpoints only
+ * takes an access token, the FedCM endpoints answer only the browser's own
+ * requests (`Sec-Fetch-Dest: webidentity`) for an origin the client
+ * registered, the authorization and end-session endpoints only
  * redirect a posted request to their own `GET`, and the
  * SAML ACS, which the IdP's page form-POSTs from the IdP's origin, needs the
  * pre-login cookie (`SameSite=None`) and a signed response. The SAML single
@@ -6732,6 +6758,8 @@ const isOriginExempt = (method: string, path: string): boolean =>
     path === "/oauth2/authorize" ||
     path === "/oauth2/end-session" ||
     path === "/oauth2/userinfo" ||
+    path === "/fedcm/assertion" ||
+    path === "/fedcm/disconnect" ||
     path === "/register" ||
     /^\/sso\/(saml\/(acs|slo)|oidc\/backchannel-logout)\/[^/]+$/.test(path));
 

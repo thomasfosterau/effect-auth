@@ -100,6 +100,8 @@ const SignInMeta = Schema.Struct({
  * - `google-one-tap`: a Google-signed id token and the nonce from
  *   `POST /google-one-tap-nonces`.
  * - `passkey`: an assertion for a `passkey-sign-ins` challenge.
+ * - `fedcm`: the token an identity provider gave the browser's FedCM prompt,
+ *   and the nonce, a `fedcm-sign-ins` id.
  * - `client-certificate`: the smartcard certificate the TLS-terminating
  *   proxy forwards with the request; the body carries nothing else.
  */
@@ -142,6 +144,14 @@ export const SignInCredential = Schema.Union([
     authenticatorData: S.WebAuthnInput,
     clientDataJSON: S.WebAuthnInput,
     signature: S.WebAuthnInput,
+  }),
+  Schema.Struct({
+    method: Schema.Literal("fedcm"),
+    /** The provider that issued the token, by its id in the `fedcm-sign-ins`. */
+    provider: S.IdentifierInput,
+    token: S.TokenInput,
+    /** The `fedcm-sign-ins` id. */
+    nonce: S.TokenInput,
   }),
   Schema.Struct({ method: Schema.Literal("client-certificate") }),
 ]);
@@ -1661,6 +1671,22 @@ export const passkeySignInsGroup = Group.make(
 );
 
 /**
+ * `fedcm-sign-ins`: `POST /fedcm-sign-ins` starts a sign-in through the
+ * browser's FedCM prompt; `201` with the nonce as the id and the providers to
+ * offer. A `POST /sessions` with a `fedcm` credential completes it. `404` when
+ * no FedCM provider is configured.
+ */
+export const fedCmSignInsGroup = Group.make(
+  R.FedCmSignIn,
+  HttpApiEndpoint.post("create", "/fedcm-sign-ins", {
+    success: MediaType.asJsonApi(Document.DataDocument(R.FedCmSignIn), 201),
+    error: [E.NotFound.wire, E.TooManyRequests.wire, E.InternalServerError.wire],
+  })
+    .middleware(Middleware.ContentNegotiation)
+    .middleware(Middleware.SchemaErrors),
+);
+
+/**
  * `oauth-clients`: the OIDC provider's registered clients. Every call needs
  * the server's admin rule (the mounted `AdminService`'s `AdminConfig`, else
  * role `admin`; `403` otherwise); `404` when the provider is not enabled.
@@ -2371,6 +2397,48 @@ export const ssfGroup = HttpApiGroup.make("ssf").add(
   }),
 );
 
+/** A JSON document whose members the FedCM specification fixes. */
+const FedCmDocument = Schema.Record(Schema.String, Schema.Json);
+
+/**
+ * The identity provider's FedCM endpoints, which only the browser calls
+ * (`Sec-Fetch-Dest: webidentity`, else `400`). The accounts, assertion and
+ * disconnect endpoints answer for the user of the FedCM cookie, `401` with
+ * none; the last two refuse with FedCM's `{ error: { error } }`. `404` unless
+ * the provider is configured with `fedCm`.
+ *
+ * @since 0.21.0
+ */
+export const fedCmGroup = HttpApiGroup.make("fedcm").add(
+  HttpApiEndpoint.get("webIdentity", "/.well-known/web-identity", {
+    success: FedCmDocument,
+    error: [S.NotFoundError, S.BadRequestError],
+  }),
+  HttpApiEndpoint.get("config", "/fedcm/config.json", {
+    success: FedCmDocument,
+    error: [S.NotFoundError, S.BadRequestError],
+  }),
+  HttpApiEndpoint.get("accounts", "/fedcm/accounts", {
+    success: FedCmDocument,
+    error: [S.NotFoundError, S.BadRequestError, S.UnauthorizedError, S.InternalError],
+  }),
+  HttpApiEndpoint.get("clientMetadata", "/fedcm/client-metadata", {
+    query: { client_id: S.UrlInput },
+    success: FedCmDocument,
+    error: [S.NotFoundError, S.BadRequestError, S.InternalError],
+  }),
+  HttpApiEndpoint.post("assertion", "/fedcm/assertion", {
+    payload: S.FedCmAssertionPayload,
+    success: FedCmDocument,
+    error: [S.NotFoundError, S.BadRequestError, S.InternalError],
+  }),
+  HttpApiEndpoint.post("disconnect", "/fedcm/disconnect", {
+    payload: S.FedCmDisconnectPayload,
+    success: FedCmDocument,
+    error: [S.NotFoundError, S.BadRequestError, S.InternalError],
+  }),
+);
+
 /** The complete auth API, annotated with OpenAPI document metadata. */
 export const AuthApi = HttpApi.make("AuthApi")
   .add(authGroup)
@@ -2382,6 +2450,7 @@ export const AuthApi = HttpApi.make("AuthApi")
   .add(emailVerificationsGroup)
   .add(passwordResetsGroup)
   .add(googleOneTapNoncesGroup)
+  .add(fedCmSignInsGroup)
   .add(emailChangesGroup)
   .add(reauthenticationsGroup)
   .add(accountDeletionsGroup)
@@ -2409,6 +2478,7 @@ export const AuthApi = HttpApi.make("AuthApi")
   .add(deviceAuthorizationsGroup)
   .add(scimGroup)
   .add(ssfGroup)
+  .add(fedCmGroup)
   .annotateMerge(
     OpenApi.annotations({
       title: "effect-auth",
