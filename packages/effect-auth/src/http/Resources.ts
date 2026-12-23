@@ -13,6 +13,7 @@ import { Attributes } from "../Types.ts";
 import { OIDC_RESPONSE_TYPES } from "../OidcResponseTypes.ts";
 import { OIDC_GRANT_TYPES } from "../OidcTokenExchange.ts";
 import {
+  FedCmProviderView,
   ApiKeyRateLimit,
   PasskeyAttestation,
   PasskeyCreationOptions,
@@ -983,3 +984,26 @@ export const PasskeySignIn = Resource.make("passkey-sign-ins", {
  * @category resources
  */
 export type PasskeySignIn = typeof PasskeySignIn.Type;
+
+/**
+ * A FedCM sign-in (`fedcm-sign-ins`): the id is the nonce to pass to the
+ * browser's prompt, and `providers` the identity providers to offer. A
+ * `POST /sessions` with a `fedcm` credential completes it.
+ *
+ * @since 0.21.0
+ * @category resources
+ */
+export const FedCmSignIn = Resource.make("fedcm-sign-ins", {
+  id: Schema.String,
+  attributes: {
+    providers: Resource.readOnlyAttribute(Schema.Array(FedCmProviderView)),
+  },
+});
+
+/**
+ * The decoded `fedcm-sign-ins` resource object.
+ *
+ * @since 0.21.0
+ * @category resources
+ */
+export type FedCmSignIn = typeof FedCmSignIn.Type;

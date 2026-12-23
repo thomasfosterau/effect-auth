@@ -72,6 +72,7 @@ import {
   type OAuthProviderConfig,
 } from "./oauth/OAuth.ts";
 import * as OAuth from "./oauth/OAuth.ts";
+import { linkSubject } from "./SubjectLink.ts";
 import type * as Types from "./Types.ts";
 import { isEmailAddress, normalizeDomain, normalizeEmail } from "./Normalize.ts";
 import { lifetime } from "./Lifetime.ts";
@@ -1075,43 +1076,6 @@ export const make = (
      * proof of control over the address.
      */
     /**
-     * Record that `subject` at `provider` is `user`. The link keeps no
-     * provider token. A concurrent first sign-in that linked the subject to
-     * the same user is a success; to anyone else, a refusal.
-     */
-    const linkSubject = (
-      links: typeof OAuthAccountStore.Service,
-      provider: SsoProvider,
-      subject: string,
-      user: Types.User,
-      email: string,
-    ) =>
-      Effect.gen(function* () {
-        const now = yield* DateTime.now;
-        const linkProvider = stateProviderName(provider.id);
-        yield* links
-          .create({
-            id: yield* randomId(),
-            userId: user.id,
-            provider: linkProvider,
-            providerId: subject,
-            email,
-            accessToken: "",
-            createdAt: now,
-            updatedAt: now,
-          })
-          .pipe(
-            Effect.catchTag("AuthError", (error) =>
-              Effect.flatMap(links.get(linkProvider, subject), (raced) =>
-                Option.exists(raced, (link) => link.userId === user.id)
-                  ? Effect.void
-                  : Effect.fail(error),
-              ),
-            ),
-          );
-      });
-
-    /**
      * The user `subject` is linked to at `provider`, refused like any other
      * sign-in when the connection no longer manages them. `None` when the
      * subject is not linked or links are not stored.
@@ -1272,13 +1236,13 @@ export const make = (
       }
 
       if (Option.isSome(subjectLinks)) {
-        yield* linkSubject(
-          subjectLinks.value.store,
-          provider,
-          subjectLinks.value.subject,
-          user,
+        yield* linkSubject(subjectLinks.value.store, {
+          id: yield* randomId(),
+          provider: stateProviderName(provider.id),
+          subject: subjectLinks.value.subject,
+          userId: user.id,
           email,
-        );
+        });
       }
 
       // Provision organization membership on first login when configured.

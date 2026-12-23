@@ -35,6 +35,7 @@
     "alchemy": "catalog:",
     "effect": "catalog:",
     "fallow": "catalog:",
+    "playwright-core": "catalog:",
     "semver": "catalog:",
     "typescript": "catalog:",
     "vite": "catalog:",

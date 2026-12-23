@@ -329,10 +329,10 @@ export default defineConfig({
         },
       },
       {
-        // A plain Node script around the published test fixture: it polls the
+        // Plain Node scripts around the published test fixture: one polls the
         // conformance suite, whose modules share one browser session and run in
-        // turn, and passes the suite's JSON through.
-        files: ["scripts/oidc-conformance.ts"],
+        // turn, and passes the suite's JSON through; the other drives Chromium.
+        files: ["scripts/fedcm-browser.ts", "scripts/oidc-conformance.ts"],
         rules: {
           "effect/no-service-constructor-imports": "off",
           "effect/no-unknown-parameters": "off",
@@ -606,6 +606,12 @@ export default defineConfig({
       // Needs the suite's containers (.github/oidc-conformance/compose.yml); CI's `oidc-conformance` job.
       "test:oidc-conformance": {
         command: "vpx scripts/oidc-conformance.ts",
+        dependsOn: ["@thomasfosterau/effect-auth#build"],
+        cache: false,
+      },
+      // Needs Chrome or Chromium; CI's `fedcm-browser` job.
+      "test:fedcm-browser": {
+        command: "vpx scripts/fedcm-browser.ts",
         dependsOn: ["@thomasfosterau/effect-auth#build"],
         cache: false,
       },

@@ -90,6 +90,27 @@ jobs:
         if: failure()
         run: docker compose -f .github/oidc-conformance/compose.yml logs --tail 200 server
 
+  fedcm-browser:
+    name: fedcm-browser
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@18364cd6654b7cbd8e66ce9e864c858e19681f28 # v1.23.1
+        with:
+          version-file: pnpm-workspace.yaml
+          node-version: lts
+          cache: true
+          run-install: true
+      # The runner image ships Chrome, so nothing downloads a browser.
+      - name: Sign in with FedCM in Chrome
+        run: vp run test:fedcm-browser
+
   zizmor:
     name: zizmor
     runs-on: ubuntu-latest

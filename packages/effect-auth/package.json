@@ -145,6 +145,10 @@
       "types": "./dist/Errors.d.ts",
       "import": "./dist/Errors.js"
     },
+    "./FedCm": {
+      "types": "./dist/FedCm.d.ts",
+      "import": "./dist/FedCm.js"
+    },
     "./GoogleOneTap": {
       "types": "./dist/GoogleOneTap.d.ts",
       "import": "./dist/GoogleOneTap.js"

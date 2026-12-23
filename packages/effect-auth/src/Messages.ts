@@ -186,6 +186,15 @@ const catalog: Catalog = {
   [ErrorCode.ONE_TAP_ACCOUNT_UNAVAILABLE]: "This account is unavailable",
   [ErrorCode.ONE_TAP_EMAIL_IN_USE]: "A user with this email already exists",
 
+  [ErrorCode.FEDCM_PROVIDER_UNKNOWN]: "This identity provider is not available",
+  [ErrorCode.FEDCM_TOKEN_INVALID]: "The identity provider's token is invalid or has expired",
+  [ErrorCode.FEDCM_NONCE_UNKNOWN]: "Unknown or already-used nonce",
+  [ErrorCode.FEDCM_NONCE_EXPIRED]: "The nonce has expired",
+  [ErrorCode.FEDCM_EMAIL_UNVERIFIED]:
+    "The identity provider did not attest a verified email address",
+  [ErrorCode.FEDCM_ACCOUNT_UNAVAILABLE]: "This account is unavailable",
+  [ErrorCode.FEDCM_EMAIL_IN_USE]: "This email is already associated with an account",
+
   [ErrorCode.SSO_PROVIDER_NOT_FOUND]: "No SSO connection was found",
   [ErrorCode.SSO_SELECTOR_REQUIRED]: "An email address, domain or SSO connection is required",
   [ErrorCode.SSO_PROTOCOL_MISMATCH]: "This does not apply to the SSO connection's protocol",

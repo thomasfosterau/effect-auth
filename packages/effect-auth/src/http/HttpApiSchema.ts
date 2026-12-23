@@ -495,6 +495,25 @@ export const PasskeyRequestOptions = Schema.Struct({
 export type PasskeyRequestOptions = typeof PasskeyRequestOptions.Type;
 
 /**
+ * An identity provider to offer in the browser's FedCM prompt, one entry of
+ * the `identity.providers` that `navigator.credentials.get()` takes.
+ *
+ * @since 0.21.0
+ * @category schemas
+ */
+export const FedCmProviderView = Schema.Struct({
+  /** Names the provider in the `fedcm` credential of `POST /sessions`. */
+  id: Schema.String,
+  configUrl: Schema.String,
+  clientId: Schema.String,
+  fields: Schema.optionalKey(Schema.Array(Schema.String)),
+  params: Schema.optionalKey(Types.JsonObject),
+  /** Where the provider's redirect sign-in starts, for a browser without FedCM. */
+  redirectUrl: Schema.optionalKey(Schema.String),
+});
+export type FedCmProviderView = typeof FedCmProviderView.Type;
+
+/**
  * The `/.well-known/webauthn` document (WebAuthn Level 3 §5.11): the other
  * origins that may use the relying party's passkeys.
  *
@@ -980,6 +999,36 @@ export const OidcBackchannelLogoutPayload = Schema.Struct({
   logout_token: Schema.String,
 }).pipe(HttpApiSchema.asFormUrlEncoded());
 export type OidcBackchannelLogoutPayload = typeof OidcBackchannelLogoutPayload.Type;
+
+/**
+ * What the browser posts to the FedCM ID assertion endpoint. The booleans are
+ * `"true"` and `"false"`, `fields` and `disclosure_shown_for` are
+ * comma-separated, and `params` is the client's own JSON, its `nonce` in it.
+ *
+ * @since 0.21.0
+ */
+export const FedCmAssertionPayload = Schema.Struct({
+  client_id: UrlInput,
+  account_id: IdentifierInput,
+  nonce: Schema.optionalKey(TokenInput),
+  params: Schema.optionalKey(TokenInput),
+  fields: Schema.optionalKey(NameInput),
+  disclosure_shown_for: Schema.optionalKey(NameInput),
+  disclosure_text_shown: Schema.optionalKey(NameInput),
+  is_auto_selected: Schema.optionalKey(NameInput),
+}).pipe(HttpApiSchema.asFormUrlEncoded());
+export type FedCmAssertionPayload = typeof FedCmAssertionPayload.Type;
+
+/**
+ * What the browser posts to the FedCM disconnect endpoint.
+ *
+ * @since 0.21.0
+ */
+export const FedCmDisconnectPayload = Schema.Struct({
+  client_id: UrlInput,
+  account_hint: IdentifierInput,
+}).pipe(HttpApiSchema.asFormUrlEncoded());
+export type FedCmDisconnectPayload = typeof FedCmDisconnectPayload.Type;
 
 /**
  * SP metadata is XML, not JSON: an `EntityDescriptor` document served as

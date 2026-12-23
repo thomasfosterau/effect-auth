@@ -131,6 +131,7 @@ const postRule = (
  * | `POST`, `PATCH`, `DELETE /multi-factor-enrollments[/current]`  | 10 req  | 15 min | 30 min |
  * | `POST /backup-code-sets` (regenerate backup codes)             | 10 req  | 15 min | 30 min |
  * | `POST /google-one-tap-nonces`                                  | 20 req  | 10 min | 30 min |
+ * | `POST /fedcm-sign-ins`                                         | 20 req  | 10 min | 30 min |
  * | `POST /device/code`                                            | 10 req  | 10 min | 30 min |
  * | `POST /device/token` (polling)                                 | 300 req | 15 min | 15 min |
  * | `POST /device-authorizations/lookups`                          | 20 req  | 10 min | 30 min |
@@ -142,6 +143,7 @@ const postRule = (
  * | `GET`, `POST /oauth2/authorize`                                | 120 req | 1 min  | 1 min  |
  * | `GET`, `POST /oauth2/end-session`                              | 60 req  | 1 min  | 1 min  |
  * | `POST /oauth2/end-session/confirm`                             | 60 req  | 1 min  | 1 min  |
+ * | `/fedcm/{accounts,client-metadata,assertion,disconnect}`       | 120 req | 1 min  | 1 min  |
  * | `POST /oauth2/token`                                           | 60 req  | 1 min  | 5 min  |
  * | `POST /oauth2/par`                                             | 60 req  | 1 min  | 5 min  |
  * | `POST /oauth2/revoke`                                          | 60 req  | 1 min  | 5 min  |
@@ -187,6 +189,7 @@ export const defaultEndpointRules: ReadonlyArray<EndpointRateLimitRule> = [
   // Unauthenticated endpoints that write a store row or call out.
   postRule("/google-one-tap-nonces", 20, 10 * MINUTE_MS, 30 * MINUTE_MS),
   postRule("/passkey-sign-ins", 20, 10 * MINUTE_MS, 30 * MINUTE_MS),
+  postRule("/fedcm-sign-ins", 20, 10 * MINUTE_MS, 30 * MINUTE_MS),
   postRule("/device/code", 10, 10 * MINUTE_MS, 30 * MINUTE_MS),
   // A device polls every few seconds until the user decides.
   postRule("/device/token", 300, 15 * MINUTE_MS, 15 * MINUTE_MS),
@@ -226,6 +229,14 @@ export const defaultEndpointRules: ReadonlyArray<EndpointRateLimitRule> = [
     blockDuration: MINUTE_MS,
   },
   postRule("/oauth2/end-session/confirm", 60, MINUTE_MS, MINUTE_MS),
+  // Reads a session, writes a consent, or looks a client up by an id anyone may send.
+  {
+    path: /^\/fedcm\/(accounts|client-metadata|assertion|disconnect)$/,
+    methods: ["GET", "POST"],
+    maxRequests: 120,
+    window: MINUTE_MS,
+    blockDuration: MINUTE_MS,
+  },
   postRule("/oauth2/token", 60, MINUTE_MS, 5 * MINUTE_MS),
   // RFC 9126 verifies the client's secret and writes a row on each call.
   postRule("/oauth2/par", 60, MINUTE_MS, 5 * MINUTE_MS),

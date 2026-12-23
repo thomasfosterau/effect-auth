@@ -3670,9 +3670,22 @@ export const oidcTokenStoreConformance = <E = never, R = never>(
     ),
   ]);
 
+/** What a consent grants, without its dates. */
+const grantOf = ({ claims, clientId, scopes }: OidcConsent) => ({ claims, clientId, scopes });
+
+const makeOidcConsent = (userId: string): OidcConsent => ({
+  userId,
+  clientId: uuid(),
+  scopes: ["openid", "email"],
+  claims: ["name"],
+  createdAt: instant(),
+  updatedAt: instant(),
+});
+
 /**
- * The `OidcConsentStore` per-user delete: `deleteByUserId` removes the
- * consents that user granted, for every client, and only theirs.
+ * The `OidcConsentStore` contract: a consent keeps its scopes and claims,
+ * `deleteByUserId` removes the consents that user granted, for every client,
+ * and only theirs, and `listByUserId`, where the store has it, lists them.
  *
  * @since 0.5.0
  * @category suites
@@ -3680,19 +3693,36 @@ export const oidcTokenStoreConformance = <E = never, R = never>(
 export const oidcConsentStoreConformance = <E = never, R = never>(
   options?: ConformanceOptions<E, R>,
 ): ConformanceSuite<E, R | OidcConsentStore> =>
-  perUserDeleteSuite("OidcConsentStore", options, OidcConsentStore, {
-    records: "consents",
-    make: (userId): OidcConsent => ({
-      userId,
-      clientId: uuid(),
-      scopes: ["openid", "email"],
-      createdAt: instant(),
-      updatedAt: instant(),
-    }),
-    write: (store, consent) => store.upsert(consent),
-    read: (store, consent) => store.get(consent.userId, consent.clientId),
-    purge: (store, userId) => store.deleteByUserId(userId),
-  });
+  suite<E, R, OidcConsentStore>("OidcConsentStore", options, [
+    perUserDeleteCase<OidcConsentStore, typeof OidcConsentStore.Service, OidcConsent, E, R>(
+      OidcConsentStore,
+      {
+        records: "consents",
+        make: makeOidcConsent,
+        write: (store, consent) => store.upsert(consent),
+        read: (store, consent) => store.get(consent.userId, consent.clientId),
+        purge: (store, userId) => store.deleteByUserId(userId),
+      },
+    ),
+    {
+      name: "keeps a consent's scopes and claims, and lists the user's own",
+      run: (newUser) =>
+        Effect.gen(function* () {
+          const store = yield* OidcConsentStore;
+          const mine = makeOidcConsent(yield* newUser());
+          yield* store.upsert(mine);
+          yield* store.upsert(makeOidcConsent(yield* newUser()));
+          const stored = yield* store.get(mine.userId, mine.clientId);
+          yield* expectEqual(
+            "the stored consent",
+            Option.map(stored, grantOf),
+            Option.some(grantOf(mine)),
+          );
+          const listed = yield* store.listByUserId?.(mine.userId) ?? Effect.succeed([mine]);
+          yield* expectEqual("the user's consents", listed.map(grantOf), [grantOf(mine)]);
+        }),
+    },
+  ]);
 
 const makeSessionClient = (userId: string, sessionId = digest()): OidcSessionClient => ({
   sid: digest(),

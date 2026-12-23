@@ -542,7 +542,7 @@ const userObject = (raw: Types.JsonObject, user: unknown): Types.JsonObject =>
  * to `issuer`, or one of them), `aud` (containing `audience`; a token for
  * several audiences must name `audience` as its `azp`, and any `azp` must be
  * `audience`), `exp`, a `nbf` not in the future, and, when supplied,
- * `nonce`. Returns the decoded claims.
+ * `nonce` (equal to it, or to one of them). Returns the decoded claims.
  */
 export const verifyIdToken = (
   idToken: string,
@@ -551,7 +551,7 @@ export const verifyIdToken = (
     readonly jwksEndpoint: string;
     readonly issuer: string | ReadonlyArray<string>;
     readonly audience: string;
-    readonly nonce?: string;
+    readonly nonce?: string | ReadonlyArray<string>;
     readonly now?: number;
   },
 ): Effect.Effect<Types.JsonObject, OAuthProviderError, HttpClient.HttpClient> =>
@@ -641,14 +641,13 @@ const fetchIdTokenJwk = (
     return jwk.value;
   });
 
+/** Whether a claim is the expected value, or one of them. */
+const isOneOf = (claim: unknown, expected: string | ReadonlyArray<string>) =>
+  P.isString(claim) && Arr.ensure(expected).includes(claim);
+
 /** `iss` is the expected issuer, or one of them. */
-const issuerFailure = (payload: Types.JsonObject, params: IdTokenParams) => {
-  const iss = payload["iss"];
-  const issuers = P.isString(params.issuer) ? [params.issuer] : params.issuer;
-  return P.isString(iss) && issuers.includes(iss)
-    ? Option.none()
-    : Option.some("id_token issuer mismatch");
-};
+const issuerFailure = (payload: Types.JsonObject, params: IdTokenParams) =>
+  isOneOf(payload["iss"], params.issuer) ? Option.none() : Option.some("id_token issuer mismatch");
 
 /**
  * `aud` names the client, and (OIDC Core 3.1.3.7) a token for several
@@ -686,7 +685,7 @@ const idTokenClaimFailure = (
     Option.orElse(() => audienceFailure(payload, params)),
     Option.orElse(() => lifetimeFailure(payload, now)),
     Option.orElse(() =>
-      params.nonce !== undefined && payload["nonce"] !== params.nonce
+      params.nonce !== undefined && !isOneOf(payload["nonce"], params.nonce)
         ? Option.some("id_token nonce mismatch")
         : Option.none(),
     ),
