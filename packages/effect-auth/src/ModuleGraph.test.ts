@@ -102,6 +102,13 @@ describe("module graph", () => {
     expect(reachesModule(externalSpecifiers, "@node-saml/node-saml")).toBe(false);
     expect(reachesModule(externalSpecifiers, "xml-crypto")).toBe(false);
   });
+
+  // `@thomasfosterau/bcrypt` is an optional peer that only `./bcrypt` imports.
+  it("root barrel does not reach @thomasfosterau/bcrypt", async () => {
+    const { externalSpecifiers } = await walkModuleGraph(entryFile);
+
+    expect(reachesModule(externalSpecifiers, "@thomasfosterau/bcrypt")).toBe(false);
+  });
 });
 
 describe("the saml subpath", () => {

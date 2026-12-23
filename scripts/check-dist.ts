@@ -58,9 +58,13 @@ interface Target {
 const allTargets: ReadonlyArray<Target> = [
   // effect-jsonapi is the optional peer of the `./http` entry, and of
   // the `./client/testing` entry through it; `@node-saml/node-saml` is the
-  // optional peer of the `./saml` entry. Both are installed at their floors so
-  // those entries import like the rest.
-  { dir: "effect-auth", peers: ["@thomasfosterau/effect-jsonapi", "@node-saml/node-saml"] },
+  // optional peer of the `./saml` entry, and `@thomasfosterau/bcrypt` of the
+  // `./bcrypt` entry. All are installed at their floors so those entries
+  // import like the rest.
+  {
+    dir: "effect-auth",
+    peers: ["@thomasfosterau/effect-jsonapi", "@node-saml/node-saml", "@thomasfosterau/bcrypt"],
+  },
   { dir: "argon2" },
   { dir: "better-auth", peers: ["better-auth"] },
   { dir: "cedar", peers: ["@cedar-policy/cedar-wasm"] },

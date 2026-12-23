@@ -14,6 +14,7 @@ import * as Result from "effect/Result";
 import * as Struct from "effect/Struct";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
+import { Digest, Kdf } from "effect/crypto";
 import { Hooks, makePlugin, composePlugins } from "../Hooks.ts";
 import * as PlatformCrypto from "../PlatformCrypto.ts";
 import * as Errors from "../Errors.ts";
@@ -31,6 +32,7 @@ import { SessionStore } from "../SessionStore.ts";
 import { UserStore } from "../UserStore.ts";
 import { MultiAlgorithmVerifier, PasswordHasher } from "../password/Password.ts";
 import * as Password from "../password/index.ts";
+import * as Bcrypt from "../password/Bcrypt.ts";
 import * as Scrypt from "../password/Scrypt.ts";
 import type { Session, User, SessionConfig } from "../Types.ts";
 import { UserService, UserServiceStore } from "../User.ts";
@@ -43,6 +45,28 @@ import { AccountManagementStore } from "../AccountManagementStore.ts";
 import { ApiKeyStore } from "../ApiKey.ts";
 import type { SessionAttributesUpdate, SessionTouch } from "../SessionStore.ts";
 import { TrustedDeviceStore } from "../TrustedDevice.ts";
+
+/**
+ * The core's Argon2id hasher over a `Kdf` that derives with one round of
+ * PBKDF2, so it runs on a Node.js without `crypto.argon2`: the stored PHC
+ * string and `needsRehash` are the real ones.
+ */
+const argon2idOverStub = Effect.service(PasswordHasher).pipe(
+  Effect.provide(
+    Password.argon2idHasherLayer().pipe(
+      Layer.provide(
+        Layer.succeed(Kdf.Kdf, {
+          derive: (_algorithm, secret, options) =>
+            PlatformCrypto.kdf().derive(
+              Kdf.pbkdf2({ hash: Digest.sha256, iterations: 1 }),
+              secret,
+              options,
+            ),
+        }),
+      ),
+    ),
+  ),
+);
 
 const users = MutableHashMap.empty<string, User>();
 const identifierRecords = MutableHashMap.empty<string, Identifier>();
@@ -1283,6 +1307,47 @@ describe("EmailPasswordService — migration and security hardening", () => {
         assert(updatedHash !== undefined, "the user has a password hash");
         expect(updatedHash.startsWith("scrypt$")).toBe(true);
       }),
+  );
+
+  it.effect("signs in with an imported bcrypt hash and stores an Argon2id hash afterwards", () =>
+    Effect.gen(function* () {
+      const testContext = yield* Effect.promise(() => makeTestContext());
+
+      const user: User = {
+        id: "user-bcrypt",
+        createdAt: yield* DateTime.now,
+        updatedAt: yield* DateTime.now,
+        attributes: {},
+      };
+      MutableHashMap.set(users, user.id, user);
+      seedEmailIdentifier(user.id, "bcrypt@example.com", true);
+      const imported = "$2b$04$EGdrhbKUv8Oc9vGiXX0HQOxSg445d458Muh7DAHskb6QbtCvdxcie";
+      MutableHashMap.set(passwordHashes, user.id, imported);
+
+      const argon2id = yield* argon2idOverStub;
+      const ctx = Context.merge(
+        Context.merge(testContext, Context.make(PasswordHasher, argon2id)),
+        Context.make(
+          MultiAlgorithmVerifier,
+          Password.multiAlgorithmVerifier([argon2id, ...Bcrypt.bcryptHashers()]),
+        ),
+      );
+      const signIn = (password: string) =>
+        Effect.exit(
+          Effect.gen(function* () {
+            const service = yield* EmailPassword.make();
+            return yield* service.signIn({ email: "bcrypt@example.com", password });
+          }).pipe(Effect.provide(ctx), Effect.provide(Hooks.Default)),
+        );
+      const storedHash = () => Option.getOrUndefined(MutableHashMap.get(passwordHashes, user.id));
+
+      expectFailTag(yield* signIn("wrong-password"), "InvalidCredentialsError");
+      expect(storedHash()).toBe(imported);
+
+      expect(Exit.isSuccess(yield* signIn("correctbatteryhorsestapler"))).toBe(true);
+      expect(storedHash()).toMatch(/^\$argon2id\$/);
+      expect(Exit.isSuccess(yield* signIn("correctbatteryhorsestapler"))).toBe(true);
+    }),
   );
 
   it.effect(

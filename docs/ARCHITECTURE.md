@@ -23,7 +23,8 @@ The settled API conventions — naming, export shapes, store contracts, error ta
 6. **Minimal dependencies**: the core library depends on `effect` only (plus
    `node:crypto` for scrypt, which it doesn't cover — see Dependencies
    below). A subpath that needs a third-party library takes it as an optional
-   peer (`./saml`'s `@node-saml/node-saml`, `./http`'s effect-jsonapi); any
+   peer (`./saml`'s `@node-saml/node-saml`, `./http`'s effect-jsonapi, `./bcrypt`'s
+   `@thomasfosterau/bcrypt`); any
    other dependency lives in a companion package ([ADR-0022](adr/0022-package-boundaries.md)).
 
 ## The service pattern
@@ -242,9 +243,10 @@ exist for consumers who want a narrower import. The HTTP tier is published only 
 reaches `effect/http-api`; `ModuleGraph.test.ts` holds that line. The same
 goes for `effect-auth/client`, `effect-auth/client/atoms`,
 `effect-auth/client/testing`,
-`effect-auth/sql` and `effect-auth/saml`: subpaths only, never reached from
-the root, so the root graph loads neither `effect/sql` nor
-`@node-saml/node-saml` (`ModuleGraph.test.ts` checks both).
+`effect-auth/sql`, `effect-auth/saml` and `effect-auth/bcrypt`: subpaths only,
+never reached from the root, so the root graph loads none of `effect/sql`,
+`@node-saml/node-saml` and `@thomasfosterau/bcrypt` (`ModuleGraph.test.ts`
+checks them).
 
 `effect-auth/testing` is the one subpath with no root namespace: server-side
 test helpers (`runAs`, `runAsViewer`, over `SessionContext`), kept off the
@@ -279,7 +281,7 @@ Two mechanisms, by boundary (DESIGN.md D4):
 
 ### Password Security
 
-- PBKDF2-SHA256 with 600,000 iterations (OWASP) by default; scrypt as an opt-in Node-only verifier (`./scrypt`, `password/Scrypt.ts`); Argon2id in core over `effect/crypto`'s `Kdf` (`NodeCrypto.layerKdf`: Node.js 24.7+, Bun 1.4+), and on Workers via `@thomasfosterau/effect-auth-argon2` (WASM: the RustCrypto `argon2` crate as built by `@thomasfosterau/argon2`, compiled at module scope so it runs on Workers); a multi-algorithm verifier supports migration between algorithms.
+- PBKDF2-SHA256 with 600,000 iterations (OWASP) by default; scrypt as an opt-in Node-only verifier (`./scrypt`, `password/Scrypt.ts`); bcrypt as an opt-in verifier for imported hashes (`./bcrypt`, `password/Bcrypt.ts`); Argon2id in core over `effect/crypto`'s `Kdf` (`NodeCrypto.layerKdf`: Node.js 24.7+, Bun 1.4+), and on Workers via `@thomasfosterau/effect-auth-argon2` (WASM: the RustCrypto `argon2` crate as built by `@thomasfosterau/argon2`, compiled at module scope so it runs on Workers); a multi-algorithm verifier supports migration between algorithms.
 - Random salt per password; timing-safe comparison; plaintext never stored.
 
 ### Session Security
@@ -378,7 +380,7 @@ Any design change that would weaken timing-safety, entropy, cookie flags, CSRF/t
 ## Dependencies
 
 - **Core**: the `effect` peer and two dependencies every consumer installs: `@thomasfosterau/effect-connect`, whose email and SMS contracts `Delivery.ts` bridges to ([ADR-0025](adr/0025-delivery-through-effect-connect.md)), and `@thomasfosterau/effect-domain`, which `domain/` declares its aggregates with ([ADR-0029](adr/0029-aggregates-on-effect-domain.md)). The WebAuthn wire formats (CBOR, `clientDataJSON`, authenticator data, attestation objects, COSE public keys) are parsed in-repo by `multifactor/WebAuthnCodec.ts`. Randomness and digests go through `effect/crypto`'s `SecureRandom.SecureRandom` and `Digest.Digest` services (default implementation: `PlatformCrypto.layer`, backed by the platform Web Crypto API); JWS and JWE go through `effect/jose`; direct `node:crypto` usage is corralled into `password/Scrypt.ts` (the opt-in scrypt verifier), which takes `Buffer` from `node:buffer`, never the global. That keeps the core running on Cloudflare Workers with `nodejs_compat` from compatibility date 2023-01-01, before the flag set Node globals; `Workerd.test.ts` runs the core's crypto inside a real workerd. Native dependencies never enter core: its Argon2id hasher (`password/Argon2.ts`) derives through the `Kdf` service the application provides, and the WebAssembly Argon2id for Workers lives in `@thomasfosterau/effect-auth-argon2`.
-- **Optional peers of the core**, each reached from one subpath only: `@thomasfosterau/effect-jsonapi` (`./http`, and `./client/testing` through it) and `@node-saml/node-saml` (`./saml`, Node-only). `effect/sql`, behind `./sql`, ships in `effect`.
+- **Optional peers of the core**, each reached from one subpath only: `@thomasfosterau/effect-jsonapi` (`./http`, and `./client/testing` through it), `@node-saml/node-saml` (`./saml`, Node-only) and `@thomasfosterau/bcrypt` (`./bcrypt`). `effect/sql`, behind `./sql`, ships in `effect`.
 - **Packages** hold the code that brings a dependency the core lacks (ADR-0022): `-drizzle` (`drizzle-orm`), `-alchemy-cloudflare` (`alchemy`, `@alchemy.run/cloudflare`), `-alchemy-postgres` (`alchemy`, `@effect/sql-pg`), `-argon2` (the Argon2 wasm of `@thomasfosterau/argon2`), `-cedar` (`@cedar-policy/cedar-wasm`) and the Svelte binding (`svelte`). `-resend` and `-twilio` (plain `fetch`) stay packages because the owner decides vendor-adapter merges case by case, and `-sveltekit` is the server side of a framework. The browser client, the SQL stores and the SAML verifier, once packages of their own, are core subpaths.
 
 ## References

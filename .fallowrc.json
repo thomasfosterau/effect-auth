@@ -20,6 +20,7 @@
     "packages/effect-auth/src/sql/index.ts",
     "packages/effect-auth/src/saml/index.ts",
     "packages/effect-auth/src/password/Scrypt.ts",
+    "packages/effect-auth/src/password/Bcrypt.ts",
     "packages/{alchemy-cloudflare,alchemy-postgres,argon2,better-auth,cedar,drizzle,orm,resend,svelte,sveltekit,twilio,workos}/src/index.ts",
     "packages/*/src/**/PgliteTemplate.setup.ts",
     "packages/*/src/**/*.test.ts",
