@@ -305,6 +305,36 @@ export interface OrganizationDomain {
 }
 
 /**
+ * What a DNS check found, for {@link OrganizationDomainStore}'s
+ * `recordVerification`.
+ *
+ * @since 0.21.0
+ * @category models
+ */
+export type DomainVerificationResult =
+  | { readonly verificationState: "verified"; readonly verifiedAt: DateTime.Utc }
+  | { readonly verificationState: "failed" };
+
+/**
+ * {@link OrganizationDomainStore}'s `recordVerification` as a pure function
+ * over the stored claim: the claim after the write, or `None` when it is no
+ * longer the one that was `checked`.
+ *
+ * @since 0.21.0
+ * @category utils
+ */
+export const applyDomainVerification = (
+  stored: OrganizationDomain,
+  checked: OrganizationDomain,
+  result: DomainVerificationResult,
+): Option.Option<OrganizationDomain> =>
+  stored.id === checked.id &&
+  stored.verificationState === checked.verificationState &&
+  stored.verificationToken === checked.verificationToken
+    ? Option.some({ ...stored, ...result })
+    : Option.none();
+
+/**
  * Storage for {@link OrganizationDomain} claims.
  *
  * A separate contract from {@link OrganizationStore} so apps that never use
@@ -352,9 +382,24 @@ export class OrganizationDomainStore extends Context.Service<
     readonly listByDomain: (
       domain: string,
     ) => Effect.Effect<ReadonlyArray<OrganizationDomain>, Errors.AuthError>;
+    /** Write a claim whole: the operator's attestation, which overrides whatever is stored. */
     readonly update: (
       domain: OrganizationDomain,
     ) => Effect.Effect<OrganizationDomain, Errors.AuthError>;
+    /**
+     * Record what a DNS check of `checked` found: write only the state and
+     * `verifiedAt`, in one atomic step, and only while the stored claim still
+     * has the state and token `checked` was read with. Answers the claim as
+     * stored after the write, or `None` when nothing was written (released, or
+     * changed while the check waited on DNS).
+     * {@link applyDomainVerification} is the contract as a pure function.
+     *
+     * @since 0.21.0
+     */
+    readonly recordVerification: (
+      checked: OrganizationDomain,
+      result: DomainVerificationResult,
+    ) => Effect.Effect<Option.Option<OrganizationDomain>, Errors.AuthError>;
     /** Release a claim. A no-op for unknown ids. */
     readonly delete: (domainId: string) => Effect.Effect<void, Errors.AuthError>;
   }
@@ -397,6 +442,16 @@ export const memoryOrganizationDomainStore = (
       ),
     ),
   update: (domain) => Effect.sync(() => (MutableHashMap.set(records, domain.id, domain), domain)),
+  recordVerification: (checked, result) =>
+    Effect.sync(() =>
+      MutableHashMap.get(records, checked.id).pipe(
+        Option.flatMap((stored) => applyDomainVerification(stored, checked, result)),
+        Option.tap((recorded) => {
+          MutableHashMap.set(records, recorded.id, recorded);
+          return Option.some(recorded);
+        }),
+      ),
+    ),
   delete: (domainId) => Effect.sync(() => void MutableHashMap.remove(records, domainId)),
 });
 
@@ -2920,11 +2975,17 @@ export const make = (
         if (proved) {
           yield* requireNotVerifiedElsewhere(domainStore, organizationId, domain.domain);
         }
-        return yield* domainStore.update({
-          ...domain,
-          verificationState: proved ? "verified" : "failed",
-          ...(proved && { verifiedAt: yield* DateTime.now }),
-        });
+        const recorded = yield* domainStore.recordVerification(
+          domain,
+          proved
+            ? { verificationState: "verified", verifiedAt: yield* DateTime.now }
+            : { verificationState: "failed" },
+        );
+        // The claim changed while DNS answered (attested by the operator, or
+        // checked by another call): what is stored stands, not this result.
+        return Option.isSome(recorded)
+          ? recorded.value
+          : (yield* getManagedDomain(actorUserId, organizationId, domainId)).domain;
       }),
 
       attestDomain: Effect.fn("OrganizationService.attestDomain")(function* (

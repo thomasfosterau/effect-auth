@@ -140,7 +140,7 @@ import {
   memoryRateLimitStore,
 } from "../testing/MemoryStores.ts";
 import { memoryDeviceAuthorizationStore, memorySessionStore } from "../testing/MemoryStores.ts";
-import type { SessionTouch } from "../SessionStore.ts";
+import type { SessionAttributesUpdate, SessionTouch } from "../SessionStore.ts";
 import { definedKeys } from "../DefinedKeys.ts";
 import { asSameOriginBrowser } from "../testing/SameOriginBrowser.ts";
 
@@ -313,6 +313,8 @@ const makeFixture = (
         MutableHashMap.set(sessions, session.id, session);
         return session;
       }),
+    setAttributes: (sessionId: string, update: SessionAttributesUpdate) =>
+      memorySessionStore(sessions).setAttributes(sessionId, update),
     touch: (sessionId: string, touch: SessionTouch) =>
       memorySessionStore(sessions).touch(sessionId, touch),
     delete: (sessionId) => Effect.sync(() => void MutableHashMap.remove(sessions, sessionId)),

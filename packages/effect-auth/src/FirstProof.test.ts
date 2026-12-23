@@ -112,6 +112,7 @@ const memoryPasskeyStore = (
   getByCredentialId: (id) => Effect.sync(() => MutableHashMap.get(passkeys, id)),
   update: (credential) =>
     Effect.sync(() => (MutableHashMap.set(passkeys, credential.id, credential), credential)),
+  rename: () => Effect.die("unused"),
   recordAuthentication: () => Effect.die("unused"),
   delete: (id) => Effect.sync(() => void MutableHashMap.remove(passkeys, id)),
   listByUserId: (userId) =>

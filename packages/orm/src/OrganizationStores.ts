@@ -10,7 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Auth from "@thomasfosterau/effect-auth";
-import { and, asc, count, eq, inArray } from "@thomasfosterau/effect-orm";
+import { and, asc, count, eq, inArray, isNull } from "@thomasfosterau/effect-orm";
 import type * as Expr from "@thomasfosterau/effect-orm/Expr";
 import type * as OrmTable from "@thomasfosterau/effect-orm/Table";
 import type { CoreTables } from "./CoreTables.ts";
@@ -364,6 +364,26 @@ export const makeOrganizationDomainStore = (
         query("organizationDomain.update", (db) =>
           db.update(table).set(domainValues(value)).where(eq(table.id, value.id)),
         ).pipe(Effect.as(value)),
+      recordVerification: (checked, result) =>
+        query("organizationDomain.recordVerification", (db) =>
+          db
+            .update(table)
+            .set({
+              verificationState: result.verificationState,
+              verifiedAt:
+                result.verificationState === "verified" ? result.verifiedAt : Option.none(),
+            })
+            .where(
+              and(
+                eq(table.id, checked.id),
+                eq(table.verificationState, checked.verificationState),
+                checked.verificationToken === undefined
+                  ? isNull(table.verificationToken)
+                  : eq(table.verificationToken, checked.verificationToken),
+              ),
+            )
+            .returning(domains.columns),
+        ).pipe(Effect.map((rows) => Arr.head(domains.many(rows)))),
       delete: (domainId) =>
         query("organizationDomain.delete", (db) =>
           db.deleteFrom(table).where(eq(table.id, domainId)),

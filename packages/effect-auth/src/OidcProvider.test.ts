@@ -80,7 +80,7 @@ import {
   memorySessionStore,
   memoryRateLimitStore,
 } from "./testing/MemoryStores.ts";
-import type { SessionTouch } from "./SessionStore.ts";
+import type { SessionAttributesUpdate, SessionTouch } from "./SessionStore.ts";
 import { runPromiseHttp } from "./testing/HttpClient.ts";
 import { definedKeys } from "./DefinedKeys.ts";
 import { testJwsKeyPair, testSignJws } from "./testing/TestJws.ts";
@@ -1764,6 +1764,8 @@ const makeHttpFixture = (
     create: (s: Types.Session) => Effect.sync(() => (MutableHashMap.set(sessions, s.id, s), s)),
     get: (id: string) => Effect.sync(() => MutableHashMap.get(sessions, id)),
     update: (s: Types.Session) => Effect.sync(() => (MutableHashMap.set(sessions, s.id, s), s)),
+    setAttributes: (sessionId: string, update: SessionAttributesUpdate) =>
+      memorySessionStore(sessions).setAttributes(sessionId, update),
     touch: (sessionId: string, touch: SessionTouch) =>
       memorySessionStore(sessions).touch(sessionId, touch),
     delete: (id: string) => Effect.sync(() => void MutableHashMap.remove(sessions, id)),

@@ -256,6 +256,18 @@ export class UserSessions extends DurableObject {
     return touched;
   }
 
+  /** Merge attributes into one session's bag, in one object's read and write. */
+  async setAttributes(
+    sessionId: string,
+    update: Auth.SessionStore.SessionAttributesUpdate,
+  ): Promise<Auth.Types.Session | null> {
+    const session = await this.read(sessionId);
+    if (session === null) return null;
+    const next = Option.getOrNull(Auth.SessionStore.applySessionAttributes(session, update));
+    if (next !== null) await this.ctx.storage.put(sessionKey(sessionId), next);
+    return next;
+  }
+
   async remove(sessionId: string): Promise<void> {
     await this.ctx.storage.delete(sessionKey(sessionId));
   }
@@ -351,6 +363,11 @@ export const makeSessionStore = (
         await pointer(session.id).write(session.userId, session.expiresAt);
         return session;
       }),
+    setAttributes: (sessionId, update) =>
+      call("session.setAttributes", async () => {
+        const userId = await pointer(sessionId).read();
+        return userId === null ? null : user(userId).setAttributes(sessionId, update);
+      }).pipe(Effect.map(Option.fromNullishOr)),
     touch: (sessionId, touch) =>
       call("session.touch", async () => {
         const userId = await pointer(sessionId).read();

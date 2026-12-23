@@ -4,6 +4,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Order from "effect/Order";
+import * as R from "effect/Record";
 import type * as Types from "./Types.ts";
 import * as Errors from "./Errors.ts";
 
@@ -42,6 +43,35 @@ export interface SessionLimit {
  * @category models
  */
 export type SessionLimitOutcome = Option.Option<ReadonlyArray<Types.Session>>;
+
+/**
+ * The attributes {@link SessionStore}'s `setAttributes` writes: `set` is
+ * merged into the stored bag, every other key kept as it is stored.
+ *
+ * @since 0.21.0
+ * @category models
+ */
+export interface SessionAttributesUpdate {
+  readonly set: Types.Attributes;
+  /** Write nothing when the stored bag already holds this key. */
+  readonly unlessPresent?: string;
+}
+
+/**
+ * {@link SessionStore}'s `setAttributes` as a pure function over the stored
+ * session: the session after the write, or `None` when `unlessPresent` holds
+ * the write back.
+ *
+ * @since 0.21.0
+ * @category utils
+ */
+export const applySessionAttributes = (
+  session: Types.Session,
+  update: SessionAttributesUpdate,
+): Option.Option<Types.Session> =>
+  update.unlessPresent !== undefined && R.has(session.attributes, update.unlessPresent)
+    ? Option.none()
+    : Option.some({ ...session, attributes: { ...session.attributes, ...update.set } });
 
 const oldestFirst: Order.Order<Types.Session> = Order.combine(
   Order.mapInput(DateTime.Order, (session: Types.Session) => session.createdAt),
@@ -118,9 +148,29 @@ export class SessionStore extends Context.Service<
      * session with `session.id`. It must never create a session: when none
      * has that id (signed out or revoked since the caller read it), write
      * nothing, so a revoked session is never brought back. An `UPDATE …
-     * WHERE id`, never an upsert or a bare `set`.
+     * WHERE id`, never an upsert or a bare `set`. No service writes a session
+     * it read back through this: it would undo whatever landed in between.
      */
     readonly update: (session: Types.Session) => Effect.Effect<Types.Session, Errors.AuthError>;
+
+    /**
+     * Merge the named attributes into the stored session's bag, as it is when
+     * the write lands, and write nothing else: a key another writer changed
+     * meanwhile keeps that writer's value, and `expiresAt` and
+     * `lastActivityAt` stay as a concurrent `touch` left them. With
+     * `unlessPresent`, only while the bag does not hold that key, decided in
+     * the same step. Returns the session as stored afterwards, or `None` when
+     * nothing was written (no such session, or `unlessPresent` held it back);
+     * it never creates a session. A store that keeps the bag in one column
+     * re-reads and retries when the bag changed under it (a compare-and-set).
+     * {@link applySessionAttributes} is the contract as a pure function.
+     *
+     * @since 0.21.0
+     */
+    readonly setAttributes: (
+      sessionId: string,
+      update: SessionAttributesUpdate,
+    ) => Effect.Effect<Option.Option<Types.Session>, Errors.AuthError>;
 
     /**
      * Slide a session's expiry in one atomic step: set `lastActivityAt` and

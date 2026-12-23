@@ -22,7 +22,12 @@ import { AuditPlugin } from "./plugins/Audit.ts";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
 import { expectFailTagResult } from "./testing/ResultAssertions.ts";
 import { make } from "./SessionService.ts";
-import { SessionStore, SessionUserReader, type SessionTouch } from "./SessionStore.ts";
+import {
+  SessionStore,
+  SessionUserReader,
+  type SessionAttributesUpdate,
+  type SessionTouch,
+} from "./SessionStore.ts";
 import { memorySessionStore } from "./testing/MemoryStores.ts";
 import { UserStore } from "./UserStore.ts";
 import type { Session, User, SessionConfig } from "./Types.ts";
@@ -47,6 +52,8 @@ const mockSessionStore = {
       return session;
     }),
 
+  setAttributes: (sessionId: string, update: SessionAttributesUpdate) =>
+    memorySessionStore(mockSessionStore.sessions).setAttributes(sessionId, update),
   touch: (sessionId: string, touch: SessionTouch) =>
     memorySessionStore(mockSessionStore.sessions).touch(sessionId, touch),
 
@@ -359,6 +366,38 @@ describe("SessionService", () => {
     }),
   );
 
+  it.effect("setSessionAttributes writes only what it names, whatever landed meanwhile", () =>
+    Effect.gen(function* () {
+      const sessions = MutableHashMap.empty<string, Session>();
+      const memory = memorySessionStore(sessions);
+      const store = {
+        ...memory,
+        // Another request has written by the time this one's read answers.
+        get: (sessionId: string) => Effect.tap(memory.get(sessionId), () => Effect.yieldNow),
+        update: (session: Session) => Effect.die(`unexpected whole-record write of ${session.id}`),
+      };
+      const stored = yield* Effect.gen(function* () {
+        const manager = yield* make(sessionConfig);
+        const { session } = yield* manager.createSession("user1");
+        yield* Effect.all(
+          [
+            manager.setSessionAttributes(session.id, { theme: "dark" }),
+            manager.setSessionAttributes(session.id, { locale: "en-AU" }),
+          ],
+          { concurrency: "unbounded" },
+        );
+        return yield* memory.get(session.id);
+      }).pipe(
+        Effect.provide(Context.merge(Context.make(SessionStore, store), UserStoreTest)),
+        Effect.provide(Layer.merge(Hooks.Default, PlatformCrypto.layer)),
+      );
+      expect(Option.getOrUndefined(stored)?.attributes).toMatchObject({
+        theme: "dark",
+        locale: "en-AU",
+      });
+    }),
+  );
+
   it.effect("setSessionAttributes never changes how the session was issued", () =>
     Effect.gen(function* () {
       MutableHashMap.clear(mockSessionStore.sessions);
@@ -557,6 +596,8 @@ describe("SessionService", () => {
               MutableHashMap.set(sessions, session.id, session);
               return session;
             }),
+          setAttributes: (sessionId: string, update: SessionAttributesUpdate) =>
+            memorySessionStore(sessions).setAttributes(sessionId, update),
           touch: (sessionId: string, touch: SessionTouch) => {
             updateCallCount++;
             return memorySessionStore(sessions).touch(sessionId, touch);
@@ -717,6 +758,8 @@ describe("SessionService", () => {
               MutableHashMap.set(sessions, session.id, session);
               return session;
             }),
+          setAttributes: (sessionId: string, update: SessionAttributesUpdate) =>
+            memorySessionStore(sessions).setAttributes(sessionId, update),
           touch: (sessionId: string, touch: SessionTouch) =>
             memorySessionStore(sessions).touch(sessionId, touch),
           delete: (sessionId: string) =>

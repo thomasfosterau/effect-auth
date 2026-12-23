@@ -8,7 +8,7 @@ Archetype **Storage adapter** (`.fallowrc.json` zone `storage-adapters`, which m
 
 ## Invariants
 
-- **One store implementation serves both dialects**, through effect-orm's builders over `AnyClient` (a client over any database whose tables the mapping names). Every write that decides a race reads its answer from `RETURNING`, which both dialects have: `touch`, `setVerified`, the token stores' `consume`, `claimApproval`, `settle`, `recordUse`, the identifier release and the rate-limit compare-and-sets.
+- **One store implementation serves both dialects**, through effect-orm's builders over `AnyClient` (a client over any database whose tables the mapping names). Every write that decides a race reads its answer from `RETURNING`, which both dialects have: `touch`, `setAttributes` (a compare-and-set on the bag's stored text, since the sessions table has no version), `recordVerification`, `setVerified`, the token stores' `consume`, `claimApproval`, `settle`, `recordUse`, the identifier release and the rate-limit compare-and-sets.
 - **Rows are decoded by the columns' codecs**; `rowsAs` only restores the row type the select's `AnyColumn`s lose, and `ColumnKey` checked at the mapping's call site that each column reads back as its field's type.
 - **Reads go to the primary unless `replicaReads` is set**: a session written by one request must be readable by the next. A read right after a store's own write always takes `.primary()`.
 - **Store contract**: a miss is `Option.none()`, a delete of a missing row is a no-op, a query failure (constraint violations included) is `AuthError` with the cause. The single-table store's refusals are `IdentifierRefusedError`, as in effect-auth-drizzle.

@@ -9,12 +9,14 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Request from "effect/Request";
 import * as RequestResolver from "effect/RequestResolver";
+import * as Schema from "effect/Schema";
 import * as Auth from "@thomasfosterau/effect-auth";
-import { and, asc, eq, gte, inArray } from "@thomasfosterau/effect-orm";
+import { and, asc, eq, gte, inArray, sql } from "@thomasfosterau/effect-orm";
 import { resolveSchema, type SchemaInput, writeValues } from "./Columns.ts";
 import { type AnyClient, OrmDatabase } from "./Database.ts";
 import {
   completeById,
+  landed,
   queryRunner,
   routed,
   rowsAs,
@@ -32,6 +34,13 @@ interface SessionRow {
   readonly lastActivityAt: DateTime.Utc;
   readonly attributes: Auth.Types.JsonObject | Option.Option<Auth.Types.JsonObject>;
 }
+
+interface StoredSessionRow extends SessionRow {
+  readonly storedText: string;
+}
+
+/** How many times `setAttributes` re-reads a row another writer changed under it. */
+const ATTRIBUTE_WRITE_ATTEMPTS = 16;
 
 const toSession = (row: SessionRow): Auth.Types.Session => ({
   id: row.id,
@@ -111,6 +120,45 @@ export const make = (
         Effect.map((rows) => Option.map(Arr.head(asRows(rows)), toSession)),
       );
 
+    // The bag is one column with no version beside it, so the write is a
+    // compare-and-set on the bag's stored text, which a `json` column can be
+    // compared by too and which no codec rewrites.
+    const storedText = sql`COALESCE(CAST(${column.attributes} AS TEXT), '')`.as(Schema.String);
+    const setAttributes = (
+      sessionId: string,
+      change: Auth.SessionStore.SessionAttributesUpdate,
+      attempt: number,
+    ): Effect.Effect<Option.Option<Auth.Types.Session>, Auth.Errors.AuthError> =>
+      Effect.gen(function* () {
+        const label = "session.setAttributes";
+        const found = yield* query(label, (db) =>
+          db
+            .select({ ...column, storedText })
+            .from(table)
+            .where(eq(column.id, sessionId))
+            .limit(1)
+            .primary()
+            .asEffect(),
+        ).pipe(Effect.map((rows) => Arr.head(rowsAs<StoredSessionRow>()(rows))));
+        if (Option.isNone(found)) return Option.none();
+        const next = Auth.SessionStore.applySessionAttributes(toSession(found.value), change);
+        if (Option.isNone(next)) return Option.none();
+        const rows = yield* query(label, (db) =>
+          db
+            .update(table)
+            .set(writeValues(sessions, { attributes: next.value.attributes }))
+            .where(and(eq(column.id, sessionId), eq(storedText, found.value.storedText)))
+            .returning(column),
+        );
+        if (landed(rows)) return Option.map(Arr.head(asRows(rows)), toSession);
+        if (attempt >= ATTRIBUTE_WRITE_ATTEMPTS) {
+          return yield* new Auth.Errors.AuthError({
+            message: `effect-orm ${label} failed: the session changed under ${attempt} attempts`,
+          });
+        }
+        return yield* setAttributes(sessionId, change, attempt + 1);
+      });
+
     return {
       create: (session) =>
         query("session.create", (db) => insert(db, session)).pipe(Effect.as(session)),
@@ -132,6 +180,8 @@ export const make = (
             )
             .where(eq(column.id, session.id)),
         ).pipe(Effect.as(session)),
+
+      setAttributes: (sessionId, change) => setAttributes(sessionId, change, 1),
 
       touch: (sessionId, touch) =>
         query("session.touch", (db) =>

@@ -41,7 +41,7 @@ import {
 } from "../testing/MemoryStores.ts";
 import { AccountManagementStore } from "../AccountManagementStore.ts";
 import { ApiKeyStore } from "../ApiKey.ts";
-import type { SessionTouch } from "../SessionStore.ts";
+import type { SessionAttributesUpdate, SessionTouch } from "../SessionStore.ts";
 import { TrustedDeviceStore } from "../TrustedDevice.ts";
 
 const users = MutableHashMap.empty<string, User>();
@@ -81,6 +81,8 @@ const sessionStore = {
       return session;
     }),
 
+  setAttributes: (sessionId: string, update: SessionAttributesUpdate) =>
+    memorySessionStore(sessions).setAttributes(sessionId, update),
   touch: (sessionId: string, touch: SessionTouch) =>
     memorySessionStore(sessions).touch(sessionId, touch),
   delete: (sessionId: string) =>
@@ -1376,6 +1378,8 @@ describe("EmailPasswordService - dangling session protection", () => {
         MutableHashMap.set(localSessions, session.id, session);
         return session;
       }),
+    setAttributes: (sessionId: string, update: SessionAttributesUpdate) =>
+      memorySessionStore(localSessions).setAttributes(sessionId, update),
     touch: (sessionId: string, touch: SessionTouch) =>
       memorySessionStore(localSessions).touch(sessionId, touch),
     delete: (sessionId: string) =>

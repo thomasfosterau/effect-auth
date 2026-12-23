@@ -46,7 +46,7 @@ import * as Password from "../password/Password.ts";
 import { scryptHasher } from "../password/Scrypt.ts";
 import type { Session, User, SessionConfig } from "../Types.ts";
 import { memorySessionStore } from "../testing/MemoryStores.ts";
-import type { SessionTouch } from "../SessionStore.ts";
+import type { SessionAttributesUpdate, SessionTouch } from "../SessionStore.ts";
 import { TrustedDeviceStore } from "../TrustedDevice.ts";
 import { atTestEpoch } from "../testing/TestEpoch.ts";
 
@@ -76,6 +76,8 @@ const sessionStore = {
       return session;
     }),
 
+  setAttributes: (sessionId: string, update: SessionAttributesUpdate) =>
+    memorySessionStore(sessions).setAttributes(sessionId, update),
   touch: (sessionId: string, touch: SessionTouch) =>
     memorySessionStore(sessions).touch(sessionId, touch),
   delete: (sessionId: string) =>
