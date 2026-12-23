@@ -117,15 +117,19 @@ export const readWhole = (bytes: Uint8Array, tag: number, what: string): Read<Tl
   );
 
 /** The children of a constructed element, in order. */
-export const children = (bytes: Uint8Array, parent: Tlv): Read<ReadonlyArray<Tlv>> => {
-  const from = (offset: number, read: ReadonlyArray<Tlv>): Read<ReadonlyArray<Tlv>> =>
-    offset >= parent.end
-      ? Result.succeed(read)
-      : Result.flatMap(readTlv(bytes, offset, parent.end), (child) =>
-          from(child.end, Arr.append(read, child)),
-        );
-  return from(parent.start, []);
-};
+export const children = (bytes: Uint8Array, parent: Tlv): Read<ReadonlyArray<Tlv>> =>
+  // Unfolded, not recursive: the sender picks how many there are, and each
+  // would take a stack frame. A failed read is the last.
+  Result.all(
+    Arr.unfold(parent.start, (offset) => {
+      if (offset >= parent.end) return Option.none();
+      const child = readTlv(bytes, offset, parent.end);
+      return Option.some([
+        child,
+        Result.isSuccess(child) ? child.success.end : parent.end,
+      ] as const);
+    }),
+  );
 
 /** The one element a constructed (explicitly tagged) element wraps. */
 export const inner = (bytes: Uint8Array, outer: Tlv): Read<Tlv> =>
@@ -200,18 +204,18 @@ export const hasBit = (bits: number, index: number): boolean => (bits & (0x8000 
 
 /** An OBJECT IDENTIFIER's contents in dotted form, `2.5.29.19`. */
 export const dottedOid = (bytes: Uint8Array, tlv: Tlv): Read<string> => {
-  const arcs = contents(bytes, tlv).reduce<{
-    readonly done: ReadonlyArray<number>;
-    readonly pending: number;
-  }>(
-    (state, byte) => {
-      const value = state.pending * 128 + (byte & 0x7f);
-      return (byte & 0x80) !== 0
-        ? { done: state.done, pending: value }
-        : { done: Arr.append(state.done, value), pending: 0 };
-    },
-    { done: [], pending: 0 },
-  ).done;
+  // Pushed to rather than appended, which would copy the list for each arc.
+  const arcs: Array<number> = [];
+  let pending = 0;
+  contents(bytes, tlv).forEach((byte) => {
+    const value = pending * 128 + (byte & 0x7f);
+    if ((byte & 0x80) !== 0) {
+      pending = value;
+    } else {
+      arcs.push(value);
+      pending = 0;
+    }
+  });
   return Result.map(
     Result.fromOption(Arr.head(arcs), () => "empty object identifier"),
     (first) => {

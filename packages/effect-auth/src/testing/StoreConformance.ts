@@ -1225,24 +1225,62 @@ export const apiKeyStoreConformance = <E = never, R = never>(
         }),
     },
     {
-      name: "update writes the key's mutable fields",
+      name: "update writes every field an owner may edit, and is None for an unknown key",
       run: (newUser) =>
         Effect.gen(function* () {
           const store = yield* ApiKey.ApiKeyStore;
           const key = makeApiKey(yield* newUser(), true);
           yield* store.create(key);
-          const changed: ApiKey.ApiKey = {
+          const changes: ApiKey.ApiKeyChanges = {
+            name: "renamed",
+            enabled: false,
+            expiresAt: instant(9000),
+            permissions: { projects: ["read"] },
+            metadata: { purpose: "rotated" },
+            remaining: 3,
+            refillAmount: 2,
+            refillInterval: 4000,
+            refillMax: 7,
+            lastRefillAt: instant(5000),
+            rateLimit: { maxRequests: 11, windowMs: 1300 },
+            updatedAt: instant(5000),
+          };
+          const changed: ApiKey.ApiKey = { ...key, ...changes };
+          yield* expectEqual("update", yield* store.update(key.id, changes), changed);
+          yield* expectEqual("get after update", yield* store.get(key.id), changed);
+          const unknown = uuid();
+          yield* expectEqual(
+            "update of an unknown key",
+            yield* store.update(unknown, changes),
+            null,
+          );
+          yield* expectEqual("get of the unknown key", yield* store.get(unknown), null);
+        }),
+    },
+    {
+      name: "update leaves every field it is not given as stored, a use spent since the read included",
+      run: (newUser) =>
+        Effect.gen(function* () {
+          const store = yield* ApiKey.ApiKeyStore;
+          const key = makeApiKey(yield* newUser(), true);
+          yield* store.create(key);
+          const usedAt = instant(2000);
+          yield* store.recordUse(key.id, { usedAt });
+          yield* store.update(key.id, { enabled: false, updatedAt: instant(2500) });
+          const renamed: ApiKey.ApiKey = {
             ...key,
             name: "renamed",
             enabled: false,
-            lastUsedAt: instant(5000),
-            remaining: 3,
-            lastRefillAt: instant(5000),
-            metadata: { purpose: "rotated" },
-            updatedAt: instant(5000),
+            remaining: 9,
+            lastUsedAt: usedAt,
+            updatedAt: instant(3000),
           };
-          yield* expectEqual("update", yield* store.update(changed), changed);
-          yield* expectEqual("get after update", yield* store.get(key.id), changed);
+          yield* expectEqual(
+            "update",
+            yield* store.update(key.id, { name: "renamed", updatedAt: instant(3000) }),
+            renamed,
+          );
+          yield* expectEqual("get after update", yield* store.get(key.id), renamed);
         }),
     },
     {
@@ -1297,14 +1335,14 @@ export const apiKeyStoreConformance = <E = never, R = never>(
           const key = makeApiKey(yield* newUser(), true);
           yield* store.create(key);
           // An owner's edit lands between a verify's read and its spend.
-          const edited: ApiKey.ApiKey = {
-            ...key,
+          const edit: ApiKey.ApiKeyChanges = {
             name: "narrowed",
             permissions: { projects: ["read"] },
             expiresAt: instant(12 * 60 * 60 * 1000),
             updatedAt: instant(1500),
           };
-          yield* store.update(edited);
+          const edited: ApiKey.ApiKey = { ...key, ...edit };
+          yield* store.update(key.id, edit);
           const usedAt = instant(2000);
           const spent: ApiKey.ApiKey = {
             ...edited,

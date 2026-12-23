@@ -50,6 +50,11 @@ export class ScimConnectionStore extends Context.Service<
     readonly listByOrganization: (
       organizationId: string,
     ) => Effect.Effect<ReadonlyArray<ScimConnection>, Errors.AuthError>;
+    /**
+     * Write a connection that exists, never one that was revoked: each request
+     * stamps `lastUsedAt` through this, so an upsert here would bring a
+     * connection revoked meanwhile back, its token with it.
+     */
     readonly update: (
       connection: ScimConnection,
     ) => Effect.Effect<ScimConnection, Errors.AuthError>;

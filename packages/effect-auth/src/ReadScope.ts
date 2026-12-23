@@ -493,7 +493,7 @@ const isValueArray = (
   value: Entity.AttributeValue,
 ): value is ReadonlyArray<Entity.AttributeValue> => Array.isArray(value);
 
-const isRowArray = (value: Row[string]): value is ReadonlyArray<string | number | boolean> =>
+const isRowArray = (value: Row[string]): value is ReadonlyArray<string | number | boolean | null> =>
   Array.isArray(value);
 
 const isArrayKind = (kind: AttributeKind): kind is { readonly array: ElementKind } =>
@@ -896,8 +896,9 @@ export const compile = (
 
 /**
  * One row's attribute values, as a renderer binds them: a scalar's value, an
- * array of them for an array attribute, or `null` / `undefined` for an absent
- * attribute. An entity-valued attribute (or element) holds the entity's id.
+ * array of them for an array attribute (with any `null` element it stores), or
+ * `null` / `undefined` for an absent attribute. An entity-valued attribute (or
+ * element) holds the entity's id.
  *
  * @since 0.1.0
  * @category models
@@ -905,7 +906,7 @@ export const compile = (
 export type Row = Readonly<
   Record<
     string,
-    string | number | boolean | ReadonlyArray<string | number | boolean> | null | undefined
+    string | number | boolean | ReadonlyArray<string | number | boolean | null> | null | undefined
   >
 >;
 
@@ -928,7 +929,7 @@ const holds = (
         ? wanted.every((value) => actual.includes(value))
         : op === "containsAny"
           ? wanted.some((value) => actual.includes(value))
-          : actual.every((element) => wanted.includes(element));
+          : actual.every((element) => element !== null && wanted.includes(element));
     },
     Compare: ({ op, attribute, value }) => {
       const actual = row[attribute];

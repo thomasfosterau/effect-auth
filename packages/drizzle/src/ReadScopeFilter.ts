@@ -143,7 +143,8 @@ const arrayTest = (
         ),
         Match.when("within", (): SQL =>
           Arr.isReadonlyArrayNonEmpty(raw)
-            ? sql`NOT EXISTS (${elements} WHERE value NOT IN (${list}))`
+            ? // `NULL NOT IN (…)` is not true, so a null element is named on its own.
+              sql`NOT EXISTS (${elements} WHERE value IS NULL OR value NOT IN (${list}))`
             : sql`NOT EXISTS (${elements})`,
         ),
         Match.exhaustive,

@@ -12,7 +12,7 @@ import * as Auth from "@thomasfosterau/effect-auth";
 import { and, eq, gt, gte, isNull, or, sql } from "@thomasfosterau/effect-orm";
 import * as Expr from "@thomasfosterau/effect-orm/Expr";
 import type * as OrmTable from "@thomasfosterau/effect-orm/Table";
-import { type ApiKeyRow, mutableValues, toApiKey } from "./ApiKeyRows.ts";
+import { type ApiKeyRow, changedValues, mutableValues, toApiKey } from "./ApiKeyRows.ts";
 import { type ApiKeyTableInput, resolveApiKeyTable, writeValues } from "./Columns.ts";
 import { OrmDatabase } from "./Database.ts";
 import { queryRunner, routed, rowsAs } from "./internal.ts";
@@ -65,13 +65,16 @@ export const make = (
 
       getByHash: (keyHash) => one("apiKey.getByHash", eq(column.keyHash, keyHash)),
 
-      update: (apiKey) =>
+      // Only the columns `changes` names move, so a concurrent `recordUse`
+      // keeps what it spent.
+      update: (id, changes) =>
         query("apiKey.update", (db) =>
           db
             .update(table)
-            .set(writeValues(schema, mutableValues(apiKey)))
-            .where(eq(column.id, apiKey.id)),
-        ).pipe(Effect.as(apiKey)),
+            .set(writeValues(schema, changedValues(changes)))
+            .where(eq(column.id, id))
+            .returning(column),
+        ).pipe(Effect.map(first)),
 
       recordUse: (id, use) => {
         const refill = use.refill;

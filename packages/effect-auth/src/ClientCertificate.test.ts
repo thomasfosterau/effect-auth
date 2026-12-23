@@ -1,6 +1,8 @@
+import * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import { assert, beforeAll, describe, expect } from "vite-plus/test";
@@ -9,6 +11,7 @@ import * as ClientCertificate from "./ClientCertificate.ts";
 import * as CryptoProfile from "./CryptoProfile.ts";
 import * as PlatformCrypto from "./PlatformCrypto.ts";
 import * as SessionResolution from "./SessionResolution.ts";
+import * as X509 from "./X509.ts";
 import {
   alternativeNames,
   basicConstraints,
@@ -319,6 +322,49 @@ describe("ClientCertificateVerifier — the path", () => {
       const altered = pki.leafDer.slice();
       altered[altered.length - 2] = (altered[altered.length - 2] ?? 0) ^ 0x01;
       expect(yield* reasonOf([altered, pki.intermediateDer])).toBe("untrusted");
+    }),
+  );
+
+  it.effect("gives up on forwarded CAs that all issue one another", () =>
+    Effect.gen(function* () {
+      yield* atTestEpoch;
+      const rogue = yield* run(makeSigner("Rogue CA"));
+      const issue = (subject: Signer, serial: string, extensions: ReadonlyArray<Extension>) =>
+        run(
+          certificate({
+            subject,
+            issuer: rogue,
+            serial,
+            notBefore: NOW - DAY,
+            notAfter: NOW + DAY,
+            extensions,
+          }),
+        );
+      const clique = yield* Effect.forEach(
+        Arr.makeBy(30, (index) => `30${String(index).padStart(2, "0")}`),
+        (serial) => issue(rogue, serial, [basicConstraints(true)]),
+        { concurrency: 1 },
+      );
+      const leaf = yield* issue(pki.leaf, "4001", leafExtensions);
+      const checks = yield* Ref.make(0);
+      const certificates = Result.all(Arr.map([leaf, ...clique], X509.readCertificate));
+      assert(Result.isSuccess(certificates));
+      const [first, ...others] = certificates.success;
+      assert(first !== undefined);
+      const path = yield* X509.buildPath(first, {
+        anchors: [],
+        intermediates: others,
+        maxLength: 6,
+        signedBy: () =>
+          Effect.as(
+            Ref.update(checks, (made) => made + 1),
+            true,
+          ),
+      });
+      expect(Option.isNone(path)).toBe(true);
+      // Unbounded, this is one check for each ordering of five of the thirty.
+      expect(yield* Ref.get(checks)).toBeLessThanOrEqual(100);
+      expect(yield* reasonOf([leaf, ...clique])).toBe("untrusted");
     }),
   );
 

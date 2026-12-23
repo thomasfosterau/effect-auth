@@ -21,7 +21,7 @@ import * as Result from "effect/Result";
 import type { KeyValueStore } from "effect/persistence";
 import { type AccountToken, AccountManagementStore } from "../AccountManagement.ts";
 import type { AuditCheckpoint, AuditRecord, AuditStore } from "../AuditLog.ts";
-import { type ApiKey, ApiKeyStore, applyApiKeyUse } from "../ApiKey.ts";
+import { type ApiKey, ApiKeyStore, applyApiKeyChanges, applyApiKeyUse } from "../ApiKey.ts";
 import { memoryIdentifierStore, IdentifierStore } from "../Identifier.ts";
 import { JwtKeyStore, type JwtKeyPair } from "../Jwt.ts";
 import {
@@ -471,7 +471,14 @@ export const memoryApiKeyStore = (
   get: (id) => Effect.sync(() => MutableHashMap.get(keys, id)),
   getByHash: (keyHash) =>
     Effect.sync(() => Arr.findFirst(MutableHashMap.values(keys), (key) => key.keyHash === keyHash)),
-  update: (key) => Effect.sync(() => (MutableHashMap.set(keys, key.id, key), key)),
+  update: (id, changes) =>
+    Effect.sync(() => {
+      const updated = Option.map(MutableHashMap.get(keys, id), (stored) =>
+        applyApiKeyChanges(stored, changes),
+      );
+      if (Option.isSome(updated)) MutableHashMap.set(keys, id, updated.value);
+      return updated;
+    }),
   recordUse: (id, use) =>
     Effect.sync(() => {
       const spent = Option.flatMap(MutableHashMap.get(keys, id), (stored) =>
@@ -508,7 +515,10 @@ export const memoryCredentialStore = (
   getByCredentialId: (credentialId) =>
     Effect.sync(() => MutableHashMap.get(credentials, credentialId)),
   update: (credential) =>
-    Effect.sync(() => (MutableHashMap.set(credentials, credential.id, credential), credential)),
+    Effect.sync(() => {
+      MutableHashMap.modify(credentials, credential.id, () => credential);
+      return credential;
+    }),
   recordAuthentication: (credentialId, use) =>
     Effect.sync(() =>
       Option.flatMap(MutableHashMap.get(credentials, credentialId), (credential) =>
@@ -665,7 +675,10 @@ export const memoryOtpSecondFactorStore = (
     Effect.sync(() => (MutableHashMap.set(records, record.pendingToken, record), record)),
   get: (pendingToken) => Effect.sync(() => MutableHashMap.get(records, pendingToken)),
   update: (record) =>
-    Effect.sync(() => (MutableHashMap.set(records, record.pendingToken, record), record)),
+    Effect.sync(() => {
+      MutableHashMap.modify(records, record.pendingToken, () => record);
+      return record;
+    }),
   incrementAttempts: (pendingToken) =>
     Effect.sync(() => {
       return Option.map(MutableHashMap.get(records, pendingToken), (record) => {
@@ -919,7 +932,10 @@ export const memoryOidcClientStore = (
     Effect.sync(() => (MutableHashMap.set(clients, client.clientId, client), client)),
   getByClientId: (clientId) => Effect.sync(() => MutableHashMap.get(clients, clientId)),
   update: (client) =>
-    Effect.sync(() => (MutableHashMap.set(clients, client.clientId, client), client)),
+    Effect.sync(() => {
+      MutableHashMap.modify(clients, client.clientId, () => client);
+      return client;
+    }),
   delete: (clientId) => Effect.sync(() => void MutableHashMap.remove(clients, clientId)),
   list: Effect.sync(() => Arr.fromIterable(MutableHashMap.values(clients))),
 });

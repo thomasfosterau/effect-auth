@@ -192,7 +192,11 @@ export const makeApiKeyStore = Effect.fnUntraced(function* () {
     get: (id) => run("apiKey.get", Effect.map(find(ApiKey, { id }), Arr.head)),
     getByHash: (keyHash) =>
       run("apiKey.getByHash", Effect.map(find(ApiKey, { keyHash }), Arr.head)),
-    update: (key) => run("apiKey.update", execute(ApiKey, key.id, EditApiKey.makeEffect({ key }))),
+    update: (id, changes) =>
+      run(
+        "apiKey.update",
+        noneWhenMissing(execute(ApiKey, id, EditApiKey.makeEffect({ changes }))),
+      ),
     recordUse: (id, use) =>
       run(
         "apiKey.recordUse",

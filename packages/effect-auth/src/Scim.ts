@@ -169,7 +169,10 @@ export const memoryScimConnectionStore = (
       ),
     ),
   update: (connection) =>
-    Effect.sync(() => (MutableHashMap.set(records, connection.id, connection), connection)),
+    Effect.sync(() => {
+      MutableHashMap.modify(records, connection.id, () => connection);
+      return connection;
+    }),
   delete: (id) => Effect.sync(() => void MutableHashMap.remove(records, id)),
 });
 

@@ -396,7 +396,11 @@ export const memoryOrganizationDomainStore = (
         Order.mapInput(DateTime.Order, (record: OrganizationDomain) => record.createdAt),
       ),
     ),
-  update: (domain) => Effect.sync(() => (MutableHashMap.set(records, domain.id, domain), domain)),
+  update: (domain) =>
+    Effect.sync(() => {
+      MutableHashMap.modify(records, domain.id, () => domain);
+      return domain;
+    }),
   delete: (domainId) => Effect.sync(() => void MutableHashMap.remove(records, domainId)),
 });
 

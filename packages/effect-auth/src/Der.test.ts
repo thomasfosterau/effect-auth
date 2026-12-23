@@ -59,6 +59,26 @@ describe("dottedOid", () => {
 });
 
 describe("untrusted DER and X.509 input", () => {
+  it("children reads an element of any number of children", () => {
+    const count = 50_000;
+    const bytes = new Uint8Array(count * 2);
+    const parent: Der.Tlv = {
+      tag: Der.TAG.sequence,
+      tagNumber: 16,
+      offset: 0,
+      start: 0,
+      end: bytes.length,
+    };
+    expect(Result.map(Der.children(bytes, parent), Arr.length)).toEqual(Result.succeed(count));
+  });
+
+  it("dottedOid reads a long identifier in linear time", () => {
+    const bytes = new Uint8Array(200_000).fill(1);
+    const oid: Der.Tlv = { tag: Der.TAG.oid, tagNumber: 6, offset: 0, start: 0, end: bytes.length };
+    // The quadratic reader took minutes, past this test's timeout.
+    expect(Result.isSuccess(Der.dottedOid(bytes, oid))).toBe(true);
+  });
+
   it.prop("readTlv and children stay within their bounds", [Schema.Uint8Array], ([bytes]) => {
     const parent = Result.getSuccess(Der.readTlv(bytes, 0, bytes.length));
     expect(
