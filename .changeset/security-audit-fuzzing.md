@@ -4,7 +4,7 @@
 
 Fixes from a security audit:
 
-- **OIDC provider:** an authorization code presented twice at the same moment now revokes every token issued for it. Each presentation recorded a token family of its own, so the refused one could hide the family of the one that succeeded, whose tokens then stayed valid.
+- **OIDC provider:** an authorization code presented twice at the same moment now revokes every token issued for it. Each presentation recorded a token family of its own, so the refused one could hide the family of the one that succeeded, whose tokens then stayed valid. `OidcTokenStore.create` must replace a record with the same `tokenHash`: a store that only inserts should upsert (`oidcTokenStoreConformance` checks it).
 - **OIDC provider:** the consent page is sent the `resource` a request names. Show it: it is the server the token will work at.
 - **OIDC provider:** redirects to the provider's own endpoints keep the prefix the handler is mounted under, and a request path that starts with `//` no longer yields a redirect to another host.
 - **SAML:** a response's `InResponseTo` and `Destination` are read from its root tag, never from an XML comment before it, which could make a response answer a request it was not issued for.
