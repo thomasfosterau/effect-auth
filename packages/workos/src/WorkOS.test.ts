@@ -786,6 +786,24 @@ describe("Seal", () => {
     }),
   );
 
+  it.effect("opens no value with any one character changed, dropped or repeated", () =>
+    Effect.gen(function* () {
+      const one = yield* sealer([a]);
+      const sealed = yield* one.seal("payload");
+      const edits = Arr.flatMap(Arr.range(0, sealed.length - 1), (at) =>
+        Arr.map(["", "A", "B", "~", "=", "\0", sealed.charAt(at).repeat(2)], (by) =>
+          sealed.slice(0, at).concat(by, sealed.slice(at + 1)),
+        ),
+      );
+      const opened = yield* Effect.filter(
+        Arr.filter(edits, (edit) => edit !== sealed),
+        (edit) => Effect.map(one.open(edit), Option.isSome),
+        { concurrency: 1 },
+      );
+      expect(opened).toEqual([]);
+    }),
+  );
+
   it.effect("keeps opening a rotated-out password's cookies", () =>
     Effect.gen(function* () {
       const old = yield* (yield* sealer([a])).seal("old");

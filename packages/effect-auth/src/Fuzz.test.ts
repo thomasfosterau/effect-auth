@@ -11,6 +11,7 @@ import * as DigitalCredentials from "./digitalcredentials/index.ts";
 import * as Mdoc from "./digitalcredentials/Mdoc.ts";
 import * as WebAuthnCodec from "./multifactor/WebAuthnCodec.ts";
 import { normalizeEmail } from "./Normalize.ts";
+import { confusableEmailReason, restrictionLevel, skeleton } from "./plugins/Confusables.ts";
 import { decodePunycode } from "./plugins/Punycode.ts";
 import { wellFormedProblem } from "./saml/WellFormed.ts";
 import { failingByteSeeds, failingSeeds } from "./testing/Fuzz.ts";
@@ -115,6 +116,36 @@ describe("mutated text", () => {
               const email = normalizeEmail(text);
               return (
                 normalizeEmail(email) === email && (email.isWellFormed() || !text.isWellFormed())
+              );
+            }),
+        ),
+      ).toEqual([]);
+    }),
+  );
+});
+
+describe("mutated look-alike names", () => {
+  it.effect("skeletons are stable, and composing a name changes no answer about it", () =>
+    Effect.gen(function* () {
+      expect(
+        yield* failingSeeds(
+          [
+            "pаypal@example.com",
+            "ра́ypal@例え.jp",
+            "josé@xn--bcher-kva.de",
+            "ﬁ𝟎l@x\u200d.com",
+            "각@e\u0301.com",
+          ],
+          (text: string) =>
+            Effect.sync(() => {
+              const once = skeleton(text);
+              const [composed, decomposed] = [text.normalize("NFC"), text.normalize("NFD")];
+              return (
+                skeleton(once) === once &&
+                skeleton(composed) === skeleton(decomposed) &&
+                restrictionLevel(composed) === restrictionLevel(text) &&
+                Option.getOrUndefined(confusableEmailReason(composed)) ===
+                  Option.getOrUndefined(confusableEmailReason(decomposed))
               );
             }),
         ),

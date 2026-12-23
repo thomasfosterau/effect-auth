@@ -5,6 +5,7 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import { assert, beforeAll, describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
 import * as ClientCertificate from "./ClientCertificate.ts";
@@ -29,6 +30,7 @@ import {
   type Signer,
   unknownCritical,
 } from "./testing/X509Builder.ts";
+import { FUZZ_TIMEOUT_MS, failingByteSeeds } from "./testing/Fuzz.ts";
 import { TEST_EPOCH, atTestEpoch } from "./testing/TestEpoch.ts";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -40,6 +42,8 @@ const LEAF_POINT = "http://crl.example.gov/piv.crl";
 const FASC_N = "d4e739da739ced39ce739d836858210842108421c84210c3eb";
 const CARD_UUID = "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0";
 const SECRET = "proxy-s3cret";
+
+const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 const run = <A, E>(effect: Effect.Effect<A, E, PlatformCrypto.Services>) =>
   effect.pipe(PlatformCrypto.provide);
@@ -639,5 +643,64 @@ describe("ClientCertificateVerifier — layer", () => {
       }).pipe(Effect.provide(layer));
       expect(identity.serialNumber).toBe("1001");
     }),
+  );
+});
+
+/** Whether what `chain` proves, if anything, is what the untouched chain does. */
+const provesTheSame = (
+  chain: ReadonlyArray<Uint8Array>,
+  config: Partial<ClientCertificate.ClientCertificateConfig> = {},
+) =>
+  Effect.gen(function* () {
+    const [expected, found] = [yield* verify(), yield* verify(chain, config)];
+    assert(Result.isSuccess(expected));
+    return Result.match(found, {
+      onFailure: () => true,
+      onSuccess: ({ fingerprint, ...identity }) => {
+        const { fingerprint: original, ...issued } = expected.success;
+        return encodeJson(identity) === encodeJson(issued) && fingerprint === original;
+      },
+    });
+  });
+
+describe("ClientCertificateVerifier — mutated certificates", () => {
+  it.effect(
+    "never prove another identity, whichever certificate or CRL was edited",
+    () =>
+      Effect.gen(function* () {
+        yield* atTestEpoch;
+        expect(
+          yield* failingByteSeeds([pki.leafDer, pki.intermediateDer], (bytes: Uint8Array) =>
+            provesTheSame([bytes, pki.intermediateDer]),
+          ),
+        ).toEqual([]);
+        expect(
+          yield* failingByteSeeds([pki.intermediateDer, pki.leafDer], (bytes: Uint8Array) =>
+            provesTheSame([pki.leafDer, bytes]),
+          ),
+        ).toEqual([]);
+      }),
+    FUZZ_TIMEOUT_MS,
+  );
+
+  it.effect(
+    "never lift a revocation when the CRL that lists it was edited",
+    () =>
+      Effect.gen(function* () {
+        yield* atTestEpoch;
+        const [rootCrl] = pki.crls;
+        assert(rootCrl !== undefined);
+        const revoking = yield* currentCrl(pki.intermediate, { revoked: ["1001", "1002"] });
+        const samples = [revoking, rootCrl] as const;
+        expect(
+          yield* failingByteSeeds(samples, (bytes: Uint8Array) =>
+            Effect.map(
+              reasonOf(undefined, { revocation: { crls: [rootCrl, bytes] } }),
+              (reason) => reason !== "verified",
+            ),
+          ),
+        ).toEqual([]);
+      }),
+    FUZZ_TIMEOUT_MS,
   );
 });

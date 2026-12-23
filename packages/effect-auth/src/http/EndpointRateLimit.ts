@@ -131,8 +131,10 @@ const postRule = (
  * | `POST`, `PATCH`, `DELETE /multi-factor-enrollments[/current]`  | 10 req  | 15 min | 30 min |
  * | `POST /backup-code-sets` (regenerate backup codes)             | 10 req  | 15 min | 30 min |
  * | `POST /google-one-tap-nonces`                                  | 20 req  | 10 min | 30 min |
+ * | `POST /passkey-sign-ins`                                       | 20 req  | 10 min | 30 min |
  * | `POST /fedcm-sign-ins`                                         | 20 req  | 10 min | 30 min |
  * | `POST /digital-credential-requests`                            | 20 req  | 10 min | 30 min |
+ * | `POST /device-bound-sessions[/refresh]`                        | 300 req | 1 min  | 1 min  |
  * | `POST /device/code`                                            | 10 req  | 10 min | 30 min |
  * | `POST /device/token` (polling)                                 | 300 req | 15 min | 15 min |
  * | `POST /device-authorizations/lookups`                          | 20 req  | 10 min | 30 min |
@@ -192,6 +194,15 @@ export const defaultEndpointRules: ReadonlyArray<EndpointRateLimitRule> = [
   postRule("/passkey-sign-ins", 20, 10 * MINUTE_MS, 30 * MINUTE_MS),
   postRule("/fedcm-sign-ins", 20, 10 * MINUTE_MS, 30 * MINUTE_MS),
   postRule("/digital-credential-requests", 20, 10 * MINUTE_MS, 30 * MINUTE_MS),
+  // Verifies a signature. Every bound browser refreshes in two requests, many
+  // behind one address; a 429 leaves the browser's binding in place.
+  {
+    path: /^\/device-bound-sessions(\/refresh)?$/,
+    methods: ["POST"],
+    maxRequests: 300,
+    window: MINUTE_MS,
+    blockDuration: MINUTE_MS,
+  },
   postRule("/device/code", 10, 10 * MINUTE_MS, 30 * MINUTE_MS),
   // A device polls every few seconds until the user decides.
   postRule("/device/token", 300, 15 * MINUTE_MS, 15 * MINUTE_MS),

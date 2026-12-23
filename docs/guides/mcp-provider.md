@@ -380,11 +380,11 @@ grant_type=urn:ietf:params:oauth:grant-type:token-exchange
 &scope=pages:read
 ```
 
-- **Nothing is exchanged without `tokenExchangePolicy`**. It decides for the calling client (`OidcClient`) on the audience (`OidcResource`), with `subject`, `subjectClient`, `subjectAudience`, `scopes` and `actor` in the context. A refusal is `invalid_target`.
+- **Nothing is exchanged without `tokenExchangePolicy`**. It decides for the calling client (`OidcClient`) on the audience (`OidcResource`), with `subject`, `subjectClient`, `subjectAudience`, `subjectBound`, `subjectKeyProved`, `scopes` and `actor` in the context. A refusal is `invalid_target`.
 - **The new token holds no scope the subject token lacks.** Asking for more is `invalid_grant`; asking for none gives those of its scopes the audience takes. So a scope both services need must be one of `allowedScopes`, not one resource's own.
 - **It ends with the token it came from**: it expires no later, and is refused once that one is revoked, or its user is banned, or its client disabled.
 - An `actor_token`, an access token issued to the calling client, records who is acting: introspection answers `"act": { "sub": "mcp-worker" }`, and a later exchange with another actor nests the first inside. Without one the token acts for the user with no trace of the service but its `client_id`.
-- Only this provider's access tokens can be exchanged, for one audience at a time (`audience` is another name for `resource`), at most eight times over. A DPoP-bound token can be exchanged without its key, so a policy that permits a client trusts it with the tokens it is sent.
+- Only this provider's access tokens can be exchanged, for one audience at a time (`audience` is another name for `resource`), at most eight times over. A DPoP-bound token can be exchanged without its key, since a service that is sent one does not hold it, so a policy that permits a client trusts it with the tokens it is sent. To require the key, permit the exchange only when `subjectBound` is false or `subjectKeyProved` is true.
 
 ## 6. Worked example: two Workers
 

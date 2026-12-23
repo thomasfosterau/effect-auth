@@ -85,6 +85,25 @@ const mysqlJson = (items: ReadonlyArray<unknown>): SQL => sql`CAST(${encodeJson(
 const bindable = (dialect: Dialect, value: string | number | boolean): string | number | boolean =>
   dialect === "sqlite" && P.isBoolean(value) ? (value ? 1 : 0) : value;
 
+const INT4_MAX = 2_147_483_647;
+
+/**
+ * A scalar to compare a column with. PostgreSQL types a parameter by that
+ * column, so a number an `INTEGER` column cannot hold would fail the query; it
+ * is cast to a type that can hold it.
+ */
+const comparable = (
+  dialect: Dialect,
+  scalar: Auth.ReadScope.Scalar,
+): SQL | string | number | boolean => {
+  const { value } = scalar;
+  if (dialect !== "pg" || !(P.isTagged(scalar, "Integer") || P.isTagged(scalar, "Instant"))) {
+    return bindable(dialect, value);
+  }
+  if (!Number.isSafeInteger(value)) return sql`CAST(${value} AS NUMERIC)`;
+  return Math.abs(Number(value)) > INT4_MAX ? sql`CAST(${value} AS BIGINT)` : value;
+};
+
 const arrayTest = (
   dialect: Dialect,
   op: Auth.ReadScope.ArrayOp["op"],
@@ -168,7 +187,7 @@ export const readScopeFilter =
     const sets = binding.sets ?? {};
     const narrowed = Auth.ReadScope.withoutSets(scope, (set) => sets[set] !== undefined);
     const column = (name: string): SQLWrapper => binding.columns[name] ?? none;
-    const value = (scalar: Auth.ReadScope.Scalar) => bindable(binding.dialect, scalar.value);
+    const value = (scalar: Auth.ReadScope.Scalar) => comparable(binding.dialect, scalar);
     const guarded = (name: string, test: SQL): SQL => and(isNotNull(column(name)), test) ?? none;
     const render = (predicate: Auth.ReadScope.Predicate): SQL =>
       Match.valueTags(predicate, {

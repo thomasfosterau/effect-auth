@@ -20,6 +20,7 @@ import * as Schema from "effect/Schema";
 import { Base64Url } from "effect/encoding";
 import type { Aead, Mac, SecureRandom } from "effect/crypto";
 import * as Cipher from "./Cipher.ts";
+import { requireBoundCookie } from "./DeviceBoundSession.ts";
 import { weakSecretProblem } from "./RootSecret.ts";
 import type { AuthError } from "./Errors.ts";
 import { DEFAULT_SERVER_ONLY_ATTRIBUTES, UserService } from "./User.ts";
@@ -348,7 +349,8 @@ export const encodeSessionCacheCookie = (
  * Verify + parse a cache cookie. Answers `None` (falling back to store
  * validation) on a bad signature, a version, epoch or expiry mismatch, an
  * encryption setting the cookie was not issued under, an expired underlying
- * session, a key-bound session, a `sid` that doesn't match `primarySessionId` (or none of them,
+ * session, a key-bound session, an unbound one that
+ * `DeviceBoundSession.RequiredBinding` no longer accepts, a `sid` that doesn't match `primarySessionId` (or none of them,
  * for every id the session token may be stored under), or a user holding
  * one of the `gateAttributes` (default {@link DEFAULT_SERVER_ONLY_ATTRIBUTES} and the
  * standing keys).
@@ -369,8 +371,13 @@ export const decodeSessionCacheCookie = (
       return Option.none();
 
     const json = yield* payloadJson(encoded, cache, algorithm);
-    return Option.flatMap(Option.flatMap(json, decodePayloadJson), (payload) =>
+    const restored = Option.flatMap(Option.flatMap(json, decodePayloadJson), (payload) =>
       restoreSnapshot(payload, cache, now, primarySessionId, gateAttributes),
+    );
+    if (Option.isNone(restored)) return Option.none();
+    // Required binding ends an unbound session's time here as in the store.
+    return yield* Effect.option(
+      Effect.as(requireBoundCookie(restored.value.session), restored.value),
     );
   });
 

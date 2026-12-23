@@ -134,4 +134,20 @@ describe("RemoteJwks", () => {
         expect(yield* calls).toBe(2);
       }),
     ));
+
+  it("drops the least recently used key set past its capacity", () =>
+    run(
+      Effect.gen(function* () {
+        const sets = yield* RemoteJwks.makeKeySets(undefined, 2);
+        const { fetch, calls } = yield* scriptedFetch([[{ kid: "a" }]]);
+        const look = (url: string) =>
+          Effect.flatMap(sets.forUrl(url, fetch), (set) => set.key(pickA));
+        yield* Effect.forEach(["one", "two", "one", "three"], look, { concurrency: 1 });
+        expect(yield* calls).toBe(3);
+        yield* look("one");
+        expect(yield* calls).toBe(3);
+        yield* look("two");
+        expect(yield* calls).toBe(4);
+      }),
+    ));
 });

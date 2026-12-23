@@ -1246,8 +1246,9 @@ export interface OidcProviderConfig {
    * `oauth:token-exchange` and the resource the audience asked for
    * (`OidcResource::"<uri>"`). The context holds `scopes`, `subject` (the user
    * or client the token acts for), `subjectClient` (whom it was issued to),
-   * and, when there is one, `subjectAudience` and `actor`. Combine several
-   * rules with `Policy.all`.
+   * `subjectBound` (whether the subject token is DPoP-bound), `subjectKeyProved`
+   * (whether this request's DPoP proof is by that key) and, when there is one,
+   * `subjectAudience` and `actor`. Combine several rules with `Policy.all`.
    */
   readonly tokenExchangePolicy?: Policy.Policy;
   /** Authorization code lifetime (a number is milliseconds; default `"10 minutes"`). */
@@ -3671,7 +3672,7 @@ export const make = (
         const scopes = yield* exchangeScopes(client, request, record.scopes, target);
         const allowed = yield* Exchange.mayExchange(
           Option.fromUndefinedOr(config.tokenExchangePolicy),
-          { clientId: client.clientId, target, scopes, subject: record, actor },
+          { clientId: client.clientId, target, scopes, subject: record, provedKey: jkt, actor },
         );
         if (!allowed) {
           yield* Effect.logWarning("Token exchange refused by policy").pipe(

@@ -10,6 +10,7 @@
 import * as Effect from "effect/Effect";
 import * as Match from "effect/Match";
 import * as Arr from "effect/Array";
+import * as P from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { SqlClient, type Statement } from "effect/sql";
 import { ReadScope } from "../index.ts";
@@ -55,9 +56,9 @@ export const readScopeWhere = (
         Not: ({ predicate: inner }): Statement.Fragment => sql`NOT (${render(inner)})`,
         IsNull: ({ attribute }): Statement.Fragment => sql`${column(attribute)} IS NULL`,
         Eq: ({ attribute, value }): Statement.Fragment =>
-          sql`(${column(attribute)} IS NOT NULL AND ${column(attribute)} = ${value.value})`,
+          sql`(${column(attribute)} IS NOT NULL AND ${column(attribute)} = ${bound(sql, value)})`,
         Compare: ({ op, attribute, value }): Statement.Fragment =>
-          sql`(${column(attribute)} IS NOT NULL AND ${column(attribute)} ${sql.literal(operators[op])} ${value.value})`,
+          sql`(${column(attribute)} IS NOT NULL AND ${column(attribute)} ${sql.literal(operators[op])} ${bound(sql, value)})`,
         InSet: ({ attribute, set }): Statement.Fragment =>
           sql`(${column(attribute)} IS NOT NULL AND ${column(attribute)} IN (${sets[set] ?? none}))`,
         ArrayOp: ({ op, attribute, values }): Statement.Fragment =>
@@ -73,6 +74,31 @@ export const readScopeWhere = (
       Deny: () => none,
       Filter: ({ predicate }) => filter(predicate),
     });
+  });
+
+/** SQLite has no boolean, and its drivers refuse to bind one. */
+const sqliteValue = (value: ReadScope.Scalar["value"]): string | number =>
+  P.isBoolean(value) ? Number(value) : value;
+
+const INT4_MAX = 2_147_483_647;
+
+/**
+ * A scalar as the dialect binds it. PostgreSQL types a parameter by the column
+ * it is compared with, so a number an `INTEGER` column cannot hold would fail
+ * the query; it is cast to a type that can hold it.
+ */
+const bound = (sql: SqlClient.SqlClient, scalar: ReadScope.Scalar): Statement.Fragment =>
+  sql.onDialectOrElse({
+    pg: (): Statement.Fragment => {
+      if (!P.isTagged(scalar, "Integer") && !P.isTagged(scalar, "Instant")) {
+        return sql`${scalar.value}`;
+      }
+      if (!Number.isSafeInteger(scalar.value)) return sql`CAST(${scalar.value} AS NUMERIC)`;
+      return Math.abs(scalar.value) > INT4_MAX
+        ? sql`CAST(${scalar.value} AS BIGINT)`
+        : sql`${scalar.value}`;
+    },
+    orElse: (): Statement.Fragment => sql`${sqliteValue(scalar.value)}`,
   });
 
 const operators = { lt: "<", lte: "<=", gt: ">", gte: ">=" } as const;
@@ -109,21 +135,21 @@ const arrayOp = (
       );
     },
     orElse: (): Statement.Fragment => {
-      const bound = Arr.map(raw, (value) => (value === true ? 1 : value === false ? 0 : value));
+      const items = Arr.map(raw, sqliteValue);
       const elements = sql`SELECT 1 FROM json_each(${column})`;
       return Match.value(op).pipe(
         Match.when("containsAll", (): Statement.Fragment =>
-          sql.and(Arr.map(bound, (value) => sql`EXISTS (${elements} WHERE value = ${value})`)),
+          sql.and(Arr.map(items, (value) => sql`EXISTS (${elements} WHERE value = ${value})`)),
         ),
         Match.when("containsAny", (): Statement.Fragment =>
-          Arr.isReadonlyArrayNonEmpty(bound)
-            ? sql`EXISTS (${elements} WHERE value IN ${sql.in(bound)})`
+          Arr.isReadonlyArrayNonEmpty(items)
+            ? sql`EXISTS (${elements} WHERE value IN ${sql.in(items)})`
             : sql.literal("1 = 0"),
         ),
         Match.when("within", (): Statement.Fragment =>
-          Arr.isReadonlyArrayNonEmpty(bound)
+          Arr.isReadonlyArrayNonEmpty(items)
             ? // `NULL NOT IN (…)` is not true, so a null element is named on its own.
-              sql`NOT EXISTS (${elements} WHERE value IS NULL OR value NOT IN ${sql.in(bound)})`
+              sql`NOT EXISTS (${elements} WHERE value IS NULL OR value NOT IN ${sql.in(items)})`
             : sql`NOT EXISTS (${elements})`,
         ),
         Match.exhaustive,
