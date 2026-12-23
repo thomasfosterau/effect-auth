@@ -100,6 +100,7 @@ export type CaepAssuranceLevelChange = typeof CaepAssuranceLevelChange.Type;
  */
 export const RiscAccountDisabled = Schema.TaggedStruct(EventType.RiscAccountDisabled, {
   reason: Schema.optionalKey(Schema.String),
+  event_timestamp: Schema.optionalKey(Schema.Finite),
 });
 export type RiscAccountDisabled = typeof RiscAccountDisabled.Type;
 
@@ -108,7 +109,9 @@ export type RiscAccountDisabled = typeof RiscAccountDisabled.Type;
  *
  * @since 0.20.0
  */
-export const RiscAccountEnabled = Schema.TaggedStruct(EventType.RiscAccountEnabled, {});
+export const RiscAccountEnabled = Schema.TaggedStruct(EventType.RiscAccountEnabled, {
+  event_timestamp: Schema.optionalKey(Schema.Finite),
+});
 export type RiscAccountEnabled = typeof RiscAccountEnabled.Type;
 
 /**

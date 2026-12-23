@@ -61,6 +61,8 @@ interface OidcProviderOptions {
   /** Default an in-memory one; it does nothing without `config.logout`. */
   readonly sessionClients?: typeof OidcSessionClientStore.Service;
   readonly logoutSender?: typeof OidcLogoutSender.Service;
+  /** Default an in-memory one. */
+  readonly consents?: typeof OidcProvider.OidcConsentStore.Service;
 }
 
 /** {@link oidcProvider} as an effect, for a configuration that hashes secrets when built. */
@@ -69,7 +71,7 @@ export const makeOidcProvider = (options: OidcProviderOptions = {}) => {
     Layer.succeed(OidcProvider.OidcClientStore, memoryOidcClientStore()),
     Layer.succeed(OidcProvider.OidcCodeStore, memoryOidcCodeStore()),
     Layer.succeed(OidcProvider.OidcTokenStore, memoryOidcTokenStore()),
-    Layer.succeed(OidcProvider.OidcConsentStore, memoryOidcConsentStore()),
+    Layer.succeed(OidcProvider.OidcConsentStore, options.consents ?? memoryOidcConsentStore()),
     Layer.succeed(UserStore, {
       get: (id) => Effect.succeed(Option.liftPredicate(user, () => id === user.id)),
     }),

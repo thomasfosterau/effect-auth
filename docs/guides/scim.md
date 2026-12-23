@@ -113,6 +113,8 @@ For a member the organization does not manage, `active: false` and `DELETE /User
 - every live session, API key and OIDC grant (access and refresh tokens, consents) the user holds is revoked,
 - the account, its identifiers, its organization membership and its audit trail all stay put.
 
+An organization's last active owner is guarded too. One the organization does not manage is refused with `409`, as `OrganizationService.deactivateMember` refuses it. One it manages is deactivated all the same, since keeping someone who left signed in would be worse, and a warning is logged with the organization's id. Nobody can administer that organization until you reactivate the owner from the directory, or make another member an owner with `OrganizationStore.updateMember` from your own operator code. An owner whose account is banned or deactivated does not count as another owner.
+
 Reactivation (`PATCH {"active": true}`) is then a single write — which is what an IdP expects when somebody returns from leave, and what a hard delete would have made impossible.
 
 `SessionService` refuses a deactivated user a new session and refuses any session they still present, with no plugin to wire: `validateSession` and `createSession` fail with `UserBannedError`. The OIDC provider mints no tokens for them and its userinfo endpoint refuses them. JWTs already issued cannot be revoked and run to their expiry. `ScimDeactivatedPlugin` is now a deprecated no-op.

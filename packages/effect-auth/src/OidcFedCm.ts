@@ -138,6 +138,10 @@ interface Consent {
   readonly clientId: string;
   readonly scopes: ReadonlyArray<string>;
   readonly claims?: ReadonlyArray<string>;
+  readonly resources?: ReadonlyArray<{
+    readonly resource: string;
+    readonly scopes: ReadonlyArray<string>;
+  }>;
   readonly createdAt: DateTime.Utc;
   readonly updatedAt: DateTime.Utc;
 }
@@ -309,6 +313,10 @@ export const make = <Client extends FedCmClient>(options: {
         clientId: client.clientId,
         scopes: Arr.dedupe([...before.scopes, "openid"]),
         ...(!Arr.isReadonlyArrayEmpty(claims) && { claims }),
+        ...Option.match(existing, {
+          onNone: () => ({}),
+          onSome: ({ resources }) => definedKeys({ resources }),
+        }),
         createdAt: before.createdAt,
         updatedAt: now,
       });

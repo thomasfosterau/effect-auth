@@ -472,16 +472,35 @@ export class OidcTokenStore extends Context.Service<
   }
 >()("@effect-auth/OidcTokenStore") {}
 
-/** A user's recorded consent for a client (the union of granted scopes). */
+/**
+ * The scopes a user granted a client at one protected resource (RFC 8707).
+ *
+ * @since 0.21.0
+ */
+export interface OidcResourceConsent {
+  readonly resource: string;
+  readonly scopes: readonly string[];
+}
+
+/** A user's recorded consent for a client. */
 export interface OidcConsent {
   readonly userId: string;
   readonly clientId: string;
+  /** Every scope granted. Alone, it covers only a request that names no `resource`. */
   readonly scopes: readonly string[];
   /**
    * Claims the user agreed to share one by one, beyond what `scopes` cover: the
    * fields a FedCM prompt named.
    */
   readonly claims?: readonly string[];
+  /**
+   * What was granted at each protected resource a request named, one entry per
+   * resource. A request naming a resource without an entry asks the user
+   * again, as does every record from before this field.
+   *
+   * @since 0.21.0
+   */
+  readonly resources?: ReadonlyArray<OidcResourceConsent>;
   readonly createdAt: DateTime.Utc;
   readonly updatedAt: DateTime.Utc;
 }
@@ -1969,6 +1988,50 @@ const redirectDisplay = (redirectUri: string): Record<string, string> =>
   });
 const isLoopbackHost = (hostname: string): boolean =>
   hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]";
+
+/** The scopes `consent` holds at `resource`. */
+const grantedAt = (consent: OidcConsent, resource: string): readonly string[] =>
+  Option.match(
+    Arr.findFirst(consent.resources ?? [], (granted) => granted.resource === resource),
+    { onNone: () => [], onSome: (granted) => granted.scopes },
+  );
+
+/** The scopes `consent` covers in a request naming `resource`, or none. */
+const coveredScopes = (consent: OidcConsent, resource: Option.Option<string>) =>
+  Option.match(resource, {
+    onNone: () => consent.scopes,
+    onSome: (uri) => grantedAt(consent, uri),
+  });
+
+/**
+ * `existing` with `scopes` granted at `resource`, so consent is asked once per
+ * scope and resource.
+ */
+const withGrant = (
+  existing: Option.Option<OidcConsent>,
+  scopes: readonly string[],
+  resource: Option.Option<string>,
+): Pick<OidcConsent, "scopes" | "resources"> => {
+  const held = Option.match(existing, { onNone: () => [], onSome: (c) => c.scopes });
+  const elsewhere = Option.match(existing, { onNone: () => [], onSome: (c) => c.resources ?? [] });
+  const resources = Option.match(resource, {
+    onNone: () => elsewhere,
+    onSome: (uri) => [
+      ...Arr.filter(elsewhere, (granted) => granted.resource !== uri),
+      {
+        resource: uri,
+        scopes: Arr.dedupe([
+          ...Option.match(existing, { onNone: () => [], onSome: (c) => grantedAt(c, uri) }),
+          ...scopes,
+        ]),
+      },
+    ],
+  });
+  return {
+    scopes: Arr.dedupe([...held, ...scopes]),
+    ...(Arr.isReadonlyArrayNonEmpty(resources) && { resources }),
+  };
+};
 
 /** What the consent page shows about the client and where its code goes. */
 const clientDisplay = (client: OidcClient, redirectUri: string) => ({
@@ -4809,16 +4872,16 @@ export const make = (
             };
 
             // Consent: skipped for trusted/first-party clients, or when a prior
-            // consent already covers every requested scope (unless prompt=consent).
+            // consent already covers every requested scope at the resource the
+            // request names (unless prompt=consent).
             const consentScopes = consentScopesOf(codeFields);
             let consentNeeded = !client.skipConsent;
             if (consentNeeded && !prompts.includes("consent")) {
               const existing = yield* consentStore.get(user.id, client.clientId);
-              if (
-                Option.exists(existing, (consent) =>
-                  consentScopes.every((s) => consent.scopes.includes(s)),
-                )
-              ) {
+              const covered = Option.map(existing, (consent) =>
+                coveredScopes(consent, Option.fromUndefinedOr(codeFields.resource)),
+              );
+              if (Option.exists(covered, (held) => consentScopes.every((s) => held.includes(s)))) {
                 consentNeeded = false;
               }
             }
@@ -4849,7 +4912,7 @@ export const make = (
                   redirect_uri: request.redirectUri,
                   ...clientDisplay(client, request.redirectUri),
                   scope: consentScopes.join(" "),
-                  ...definedKeys({ resource: request.resource, state: request.state }),
+                  ...definedKeys({ resource: codeFields.resource, state: request.state }),
                 }),
               } satisfies OidcAuthorizeResult;
             }
@@ -4945,11 +5008,11 @@ export const make = (
             yield* consentStore.upsert({
               userId,
               clientId: pending.clientId,
-              // Accumulate scopes across grants so consent is asked once per scope.
-              scopes: Arr.dedupe([
-                ...Option.match(existing, { onNone: () => [], onSome: (c) => c.scopes }),
-                ...consentScopesOf(pending),
-              ]),
+              ...withGrant(
+                existing,
+                consentScopesOf(pending),
+                Option.fromUndefinedOr(pending.resource),
+              ),
               createdAt: Option.match(existing, { onNone: () => now, onSome: (c) => c.createdAt }),
               ...Option.match(existing, {
                 onNone: () => ({}),

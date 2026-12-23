@@ -8,6 +8,7 @@ import { it } from "@effect/vitest";
 import { assert, describe, expect } from "vite-plus/test";
 import { configProblem } from "./OidcFedCm.ts";
 import { type OidcProviderConfig, OidcProviderConfigError } from "./OidcProvider.ts";
+import { memoryOidcConsentStore } from "./testing/MemoryStores.ts";
 import {
   makeOidcProvider,
   REDIRECT_URI,
@@ -92,6 +93,39 @@ describe("a FedCM sign-in under pairwise subjects", () => {
       const refused = yield* Effect.flip(disconnect(user.id));
       expect(refused).toMatchObject({ error: "access_denied" });
       expect(yield* disconnect(sub)).toBe(user.id);
+    }),
+  );
+});
+
+describe("a FedCM grant", () => {
+  it.live("keeps what the user granted at each resource", () =>
+    Effect.gen(function* () {
+      const consents = memoryOidcConsentStore();
+      const service = yield* makeOidcProvider({ config: { fedCm: {} }, consents });
+      assert(Option.isSome(service.fedCm), "FedCM is on");
+      const { client } = yield* Effect.promise(() =>
+        registerClient(service, { scope: "openid profile offline_access" }),
+      );
+      const resources = [{ resource: "https://api.example/mcp", scopes: ["openid"] }];
+      yield* consents.upsert({
+        userId: user.id,
+        clientId: client.clientId,
+        scopes: ["openid"],
+        resources,
+        createdAt: DateTime.makeUnsafe(0),
+        updatedAt: DateTime.makeUnsafe(0),
+      });
+      yield* service.fedCm.value.assertion(signedIn, {
+        clientId: client.clientId,
+        accountId: user.id,
+        origin: ORIGIN,
+        nonce: "n",
+        fields: ["name"],
+        disclosedFields: ["name"],
+        autoSelected: false,
+      });
+      const stored = yield* consents.get(user.id, client.clientId);
+      expect(Option.getOrUndefined(stored)).toMatchObject({ claims: ["name"], resources });
     }),
   );
 });

@@ -34,10 +34,12 @@ import {
 import {
   isActiveMember,
   OrganizationDomainStore,
+  OrganizationOwnerRole,
   OrganizationStore,
   type Member,
   type Team,
 } from "./Organization.ts";
+import { activeOwners } from "./OrganizationOwners.ts";
 import {
   createUserWithIdentifier,
   type CreateUserResult,
@@ -48,7 +50,7 @@ import { SessionService } from "./SessionService.ts";
 import { lookupByToken, tokenDigests, tokenHasher } from "./TokenHash.ts";
 import { revokeStandingAccess } from "./Eviction.ts";
 import { userCredentialStores } from "./UserCredentials.ts";
-import { isScimDeactivated, SCIM_DEACTIVATED_ATTRIBUTE } from "./UserStanding.ts";
+import { isInGoodStanding, isScimDeactivated, SCIM_DEACTIVATED_ATTRIBUTE } from "./UserStanding.ts";
 import type * as Types from "./Types.ts";
 import { isEmailAddress, normalizeEmail } from "./Normalize.ts";
 import { definedKeys } from "./DefinedKeys.ts";
@@ -464,7 +466,10 @@ export class ScimService extends Context.Service<
 
     /**
      * `DELETE /Users/:id` — a soft disable, never a hard delete: the user is
-     * marked deactivated and every live session is revoked.
+     * marked deactivated and every live session is revoked. For a user the
+     * organization does not manage only the membership is deactivated, and
+     * `409` refuses its last active owner; a managed last owner is
+     * deactivated, with a logged warning.
      */
     readonly deactivateUser: (
       connection: ScimConnection,
@@ -804,6 +809,7 @@ export const make = (
     const users = yield* ScimUserStore;
     const identifiers = yield* Identifier.IdentifierStore;
     const orgs = yield* OrganizationStore;
+    const ownerRole = yield* OrganizationOwnerRole;
     const sessions = yield* SessionService;
     const credentials = yield* userCredentialStores;
     const crypto = yield* SecureRandom.SecureRandom;
@@ -1142,12 +1148,57 @@ export const make = (
       });
 
     /**
+     * Whether `member` is an active owner and no other active owner's account
+     * can sign in, so without them nobody can administer the organization.
+     */
+    const isLastOwner = (member: Member) =>
+      Effect.gen(function* () {
+        const owners = activeOwners(
+          yield* orgs.listMembersByOrganization(member.organizationId),
+          ownerRole,
+        );
+        if (!owners.some((owner) => owner.userId === member.userId)) return false;
+        const others = yield* Effect.filter(
+          Arr.filter(owners, (owner) => owner.userId !== member.userId),
+          (owner) =>
+            Effect.flatMap(
+              users.get(owner.userId),
+              Option.match({ onNone: () => Effect.succeed(false), onSome: isInGoodStanding }),
+            ),
+          { concurrency: 1 },
+        );
+        return Arr.isReadonlyArrayEmpty(others);
+      });
+
+    /**
+     * The directory's word is final about the users it manages, an
+     * organization's last owner included: refusing would keep someone who left
+     * signed in. It never leaves an organization without an owner by changing
+     * only the membership of a user it does not manage.
+     */
+    const guardLastOwner = (target: ScimTarget) =>
+      Effect.gen(function* () {
+        if (!(yield* isLastOwner(target.member))) return yield* Effect.void;
+        const { organizationId } = target.member;
+        if (!target.managed) {
+          return yield* new ScimError({
+            message: "The last owner of an organization cannot be deactivated",
+            status: 409,
+          });
+        }
+        return yield* Effect.logWarning(
+          "SCIM deactivated an organization's last owner; nobody can administer it until an owner is active again",
+        ).pipe(Effect.annotateLogs({ organizationId }));
+      });
+
+    /**
      * Set whether the user is active: a managed user's account, or only the
      * membership of a user the organization does not manage.
      */
     const setActive = (target: ScimTarget, active: boolean) =>
       Effect.gen(function* () {
         if (isActive(target) === active) return target;
+        if (!active) yield* guardLastOwner(target);
         if (target.managed) return withUser(target, yield* setAccountActive(target.user, active));
         const member = yield* setMembershipActive(target.member, active);
         return { ...target, member };

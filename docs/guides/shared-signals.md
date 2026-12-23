@@ -44,13 +44,15 @@ For a transmitter that is polled ([RFC 8936](https://www.rfc-editor.org/rfc/rfc8
 | ---------------------------------------------------------- | ------------------------------------------------------------------------------------ | ------------------------ |
 | CAEP `session-revoked`                                     | Revokes the session it names if the user holds it here, else all the user's sessions | `onSessionRevoked`       |
 | RISC `account-disabled`                                    | Revokes all the user's sessions; `"ban"` also bans them and revokes keys and grants  | `onAccountDisabled`      |
-| RISC `account-enabled`                                     | Lifts a ban this transmitter's `account-disabled` made, and no other                 | `onAccountEnabled`       |
+| RISC `account-enabled`                                     | Lifts a ban this transmitter's `account-disabled` made earlier, and no other         | `onAccountEnabled`       |
 | RISC `credential-compromise`, `credential-change-required` | Revokes all the user's sessions                                                      | `onCredentialCompromise` |
 | CAEP `credential-change`                                   | Nothing                                                                              | `onCredentialChange`     |
 | CAEP `assurance-level-change`                              | Nothing                                                                              | `onAssuranceLevelChange` |
 | SSF verification                                           | Accepted; answer `false` to refuse a `state` you did not send                        | `onVerification`         |
 
 Each option takes a handler, `(event, user, context) => Effect`. If it fails, the transmitter is answered a `500` and sends the event again, so make a handler safe to repeat. An event of another type, or about nobody known here, is logged and accepted.
+
+Events can arrive out of order, so a ban records when its `account-disabled` happened (`attributes.banEventAt`: the event's `event_timestamp`, else the `iat`), and an older `account-enabled` does not lift it. The other way round fails closed: an `account-disabled` that arrives after a newer `account-enabled` still bans, until the transmitter or an administrator lifts it.
 
 `"ban"` applies to administrators too. Leave it off unless you trust the transmitter to lock anyone out.
 
@@ -116,7 +118,7 @@ which is outside the prefix `Http.make` serves. Rewrite it to `/api/auth/.well-k
 
 ## Storage
 
-The stores are `SsfStreamStore` (transmitter) and `SsfReplayStore` (receiver). `layerMemory` on each suits development and tests: it forgets streams and applied events on restart. [`@thomasfosterau/effect-auth-orm`](https://github.com/thomasfosterau/effect-auth/tree/trunk/packages/orm) has both for PostgreSQL, SQLite and D1, over tables `Preset.migrate` creates. They are outside `Preset.layer`:
+The stores are `SsfStreamStore` (transmitter) and `SsfReplayStore` (receiver). `SsfStreamStore.create` takes the receiver's stream limit and must check it and insert in one atomic step. `layerMemory` on each suits development and tests: it forgets streams and applied events on restart. [`@thomasfosterau/effect-auth-orm`](https://github.com/thomasfosterau/effect-auth/tree/trunk/packages/orm) has both for PostgreSQL, SQLite and D1, over tables `Preset.migrate` creates. They are outside `Preset.layer`:
 
 ```ts
 import { Portable, Preset, SharedSignalsStores } from "@thomasfosterau/effect-auth-orm";

@@ -2,7 +2,7 @@
  * The Shared Signals stores over effect-orm: the transmitter's streams with
  * their subjects and pending SETs, and the receiver's record of applied SETs.
  * `claimDue` is one guarded `UPDATE … RETURNING`, so of concurrent claims one
- * takes each SET.
+ * takes each SET. `create` holds the receiver's stream limit in one transaction.
  */
 
 import * as Arr from "effect/Array";
@@ -13,7 +13,7 @@ import * as Option from "effect/Option";
 import * as Order from "effect/Order";
 import * as Schema from "effect/Schema";
 import * as Auth from "@thomasfosterau/effect-auth";
-import { and, asc, eq, isNull, lt, lte, ne, or, sql } from "@thomasfosterau/effect-orm";
+import { and, asc, count, eq, isNull, lt, lte, ne, or, sql } from "@thomasfosterau/effect-orm";
 import type { CoreTables } from "./CoreTables.ts";
 import { OrmDatabase } from "./Database.ts";
 import {
@@ -133,11 +133,39 @@ export const makeStreams = (
       nextAttemptAt: pending.nextAttemptAt,
       createdAt: pending.createdAt,
     };
+    // Written first and taken back when it is one too many, so the count sees
+    // it. SQLite's write lock orders two creates; PostgreSQL, where neither
+    // would see the other's row, needs a lock of its own.
+    const create = (stream: Stream, maxPerReceiver: number) =>
+      transaction(handle, "ssfStream.create", (on) =>
+        Effect.gen(function* () {
+          yield* on("ssfStream.create.lock", (db) =>
+            db.dialect.name === "sqlite"
+              ? Effect.void
+              : Effect.asVoid(
+                  db.sql`SELECT pg_advisory_xact_lock(hashtextextended(${`effect-auth/ssf-streams/${stream.receiverId}`}, 0))`,
+                ),
+          );
+          yield* on("ssfStream.create.insert", (db) =>
+            db.insert(streams).values({ id: stream.id, ...streamValues(stream) }),
+          );
+          const refused = yield* on("ssfStream.create.limit", (db) => {
+            const held = db
+              .select({ held: count() })
+              .from(streams)
+              .where(eq(streams.receiverId, stream.receiverId));
+            return db
+              .deleteFrom(streams)
+              .where(
+                and(eq(streams.id, stream.id), sql`${held} > ${maxPerReceiver}`.as(Schema.Boolean)),
+              )
+              .returning({ id: streams.id });
+          });
+          return landed(refused) ? Option.none() : Option.some(stream);
+        }),
+      );
     return {
-      create: (stream) =>
-        query("ssfStream.create", (db) =>
-          db.insert(streams).values({ id: stream.id, ...streamValues(stream) }),
-        ).pipe(Effect.as(stream)),
+      create,
       get: (id) =>
         query("ssfStream.get", (db) =>
           read(

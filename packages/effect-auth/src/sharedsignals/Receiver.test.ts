@@ -480,6 +480,61 @@ describe("what an event does", () => {
     }).pipe(Effect.provide(world({ onAccountDisabled: "ban" }))),
   );
 
+  it.effect("an account-enabled older than the ban it would lift is ignored", () =>
+    Effect.gen(function* () {
+      yield* atTestEpoch;
+      yield* seedUser("ada");
+      const banned = Effect.map(
+        attributesOf("ada"),
+        Option.map((held) => held["banned"] === true),
+      );
+      const send = (jti: string, type: string, overrides: Types.JsonObject) =>
+        receive(sign(claimsOf({ jti, ...event(type), ...overrides })));
+      const { RiscAccountDisabled: disabled, RiscAccountEnabled: enabled } = EventType;
+
+      yield* send("1", disabled, { iat: NOW_S - 60 });
+      yield* send("2", enabled, { iat: NOW_S - 61 });
+      expect(yield* banned).toEqual(Option.some(true));
+      // The event's own time counts, not when its SET was issued.
+      yield* send("3", enabled, event(enabled, { event_timestamp: NOW_S - 90 }));
+      expect(yield* banned).toEqual(Option.some(true));
+      // Disabled once more: an `account-enabled` from between the two is late.
+      yield* send("4", disabled, { iat: NOW_S - 30 });
+      yield* send("5", enabled, { iat: NOW_S - 45 });
+      expect(yield* banned).toEqual(Option.some(true));
+      // An older `account-disabled` does not move the ban back in time.
+      yield* send("6", disabled, { iat: NOW_S - 50 });
+      yield* send("7", enabled, { iat: NOW_S - 45 });
+      expect(yield* banned).toEqual(Option.some(true));
+      yield* send("8", enabled, { iat: NOW_S - 10 });
+      expect(yield* attributesOf("ada")).toEqual(Option.some({}));
+    }).pipe(Effect.provide(world({ onAccountDisabled: "ban" }))),
+  );
+
+  it.effect("an event claimed to happen after its SET was issued counts from the issue", () =>
+    Effect.gen(function* () {
+      yield* atTestEpoch;
+      yield* seedUser("ada");
+      const later = event(EventType.RiscAccountDisabled, { event_timestamp: NOW_S + 9_000_000 });
+      yield* receive(sign(claimsOf({ iat: NOW_S - 60, ...later })));
+      yield* receive(sign(claimsOf({ jti: "2", ...event(EventType.RiscAccountEnabled) })));
+      expect(yield* attributesOf("ada")).toEqual(Option.some({}));
+    }).pipe(Effect.provide(world({ onAccountDisabled: "ban" }))),
+  );
+
+  it.effect("a ban recorded without its event's time is lifted as before", () =>
+    Effect.gen(function* () {
+      yield* atTestEpoch;
+      yield* seedUser("ada");
+      yield* (yield* UserServiceStore).updateAttributes("ada", {
+        set: { banned: true, banReason: `shared-signals:${ISSUER}` },
+        updatedAt: yield* DateTime.now,
+      });
+      yield* receive(sign(claimsOf(event(EventType.RiscAccountEnabled))));
+      expect(yield* attributesOf("ada")).toEqual(Option.some({}));
+    }).pipe(Effect.provide(world({ onAccountDisabled: "ban" }))),
+  );
+
   it.effect("an administrator's ban survives account-disabled and account-enabled", () =>
     Effect.gen(function* () {
       yield* atTestEpoch;
