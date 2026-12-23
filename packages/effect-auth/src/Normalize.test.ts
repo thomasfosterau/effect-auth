@@ -132,6 +132,26 @@ describe("normalizeDomain", () => {
     expect(normalizeDomain("faß.de")).toBe("xn--fa-hia.de");
   });
 
+  it("maps a capital the URL parser refuses as it maps the lower-case letter", () => {
+    expect(normalizeDomain("\u10C2.com")).toBe(normalizeDomain("\u2D22.com"));
+    expect(normalizeDomain("\u10C2.com")).toMatch(/^xn--/);
+    expect(normalizeEmail("ada@\u10C2.com")).toBe(normalizeEmail("ada@\u2D22.com"));
+  });
+
+  it("maps a word-final capital sigma to σ, not to the different domain ς", () => {
+    expect(normalizeDomain("ΟΔΟΣ.gr")).toBe(normalizeDomain("οδοσ.gr"));
+    expect(normalizeDomain("ΟΔΟΣ.gr")).not.toBe(normalizeDomain("οδος.gr"));
+  });
+
+  it("is idempotent for every letter with a lower-case form", () => {
+    const changed = Arr.makeBy(0x1_ffff, (code) => String.fromCodePoint(code)).filter((letter) => {
+      if (letter.toLowerCase() === letter) return false;
+      const once = normalizeEmail(`a@${letter}.com`);
+      return normalizeEmail(once) !== once;
+    });
+    expect(changed).toEqual([]);
+  });
+
   it("falls back to lower case and NFC when the domain is not a valid IDN", () => {
     // Labels the URL parser would refuse, split, decode or read as an address.
     expect(normalizeDomain("Exämple%2e.com")).toBe("exämple%2e.com");
