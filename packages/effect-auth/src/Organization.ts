@@ -36,6 +36,7 @@ import { tokenHasher, tokenMatcher } from "./TokenHash.ts";
 import type * as Types from "./Types.ts";
 import { normalizeDomain, normalizeEmail } from "./Normalize.ts";
 import { lifetime } from "./Lifetime.ts";
+import { activeOwners, isActiveMember } from "./OrganizationOwners.ts";
 import { ScimConnectionStore } from "./ScimConnectionStore.ts";
 import { SsoProviderStore } from "./SsoProviderStore.ts";
 
@@ -125,11 +126,7 @@ export interface Member {
   readonly createdAt: DateTime.Utc;
 }
 
-/**
- * Whether a membership counts for authorization: `status` absent (the
- * historical shape) or `"active"`.
- */
-export const isActiveMember = (member: Member): boolean => member.status !== "inactive";
+export { isActiveMember };
 
 /**
  * The refusal of an operation that needs `permission` in an organization. A
@@ -2049,11 +2046,10 @@ export const make = (
      * deactivate its way into having nobody who can administer it.
      */
     const countOwners = (organizationId: string) =>
-      Effect.gen(function* () {
-        const members = yield* store.listMembersByOrganization(organizationId);
-        return members.filter((member) => member.role === creatorRole && isActiveMember(member))
-          .length;
-      });
+      Effect.map(
+        store.listMembersByOrganization(organizationId),
+        (members) => activeOwners(members, creatorRole).length,
+      );
 
     /**
      * Refuse custom-role writes against the protected owner role: owner

@@ -788,26 +788,28 @@ const make = (
 
       createStream: Effect.fn("SsfTransmitter.createStream")(function* (receiver, input) {
         yield* checkSupplied(receiver, input);
-        const held = yield* store.listByReceiver(receiver.id);
-        if (held.length >= MAX_STREAMS_PER_RECEIVER) {
+        const id = yield* random.uuidV4();
+        const now = yield* DateTime.now;
+        const created = yield* store.create(
+          {
+            id,
+            receiverId: receiver.id,
+            audience: receiver.audience,
+            status: "enabled",
+            ...(yield* readDelivery(id, input.delivery)),
+            ...readRest(input),
+            createdAt: now,
+            updatedAt: now,
+          },
+          MAX_STREAMS_PER_RECEIVER,
+        );
+        if (Option.isNone(created)) {
           return yield* new SsfStreamError({
             code: "stream_limit_reached",
             message: `A receiver may hold at most ${MAX_STREAMS_PER_RECEIVER} streams`,
           });
         }
-        const id = yield* random.uuidV4();
-        const now = yield* DateTime.now;
-        const stream = yield* store.create({
-          id,
-          receiverId: receiver.id,
-          audience: receiver.audience,
-          status: "enabled",
-          ...(yield* readDelivery(id, input.delivery)),
-          ...readRest(input),
-          createdAt: now,
-          updatedAt: now,
-        });
-        return configurationOf(stream);
+        return configurationOf(created.value);
       }),
 
       listStreams: Effect.fn("SsfTransmitter.listStreams")((receiver: SsfStreamReceiver) =>

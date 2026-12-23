@@ -2226,6 +2226,14 @@ const failure = async <A, E>(
   return err;
 };
 
+/** Make a member of organization A one of its owners. */
+const promote = (fx: Awaited<ReturnType<typeof makeFixture>>, userId: string) => {
+  const index = fx.members.findIndex((m) => m.organizationId === ORG_A && m.userId === userId);
+  const [member] = fx.members.slice(index, index + 1);
+  assert(member !== undefined);
+  fx.members.splice(index, 1, { ...member, role: "owner" });
+};
+
 describe("ScimService — managed users", () => {
   it.effect("answers an off-domain address alike whether or not another tenant holds it", () =>
     Effect.gen(function* () {
@@ -2388,6 +2396,53 @@ describe("ScimService — managed users", () => {
       expect(userOf(fx, eve)?.attributes[SCIM_DEACTIVATED_ATTRIBUTE]).toBeUndefined();
     }),
   );
+
+  describe("an organization's last owner", () => {
+    it.effect("is not deactivated when the organization does not manage them", () =>
+      Effect.gen(function* () {
+        const fx = yield* Effect.promise(() => makeFixture());
+        const eve = fx.seedUser(ORG_A, "eve@other.test");
+        promote(fx, eve);
+        // Ada owns it too, but her account is deactivated: she can't act.
+        const ada = yield* Effect.promise(() =>
+          fx.run(fx.service.createUser(fx.a.connection, ADA)),
+        );
+        promote(fx, ada.id);
+        yield* Effect.promise(() => fx.run(fx.service.deactivateUser(fx.a.connection, ada.id)));
+
+        const statusOf = () => fx.members.find((m) => m.userId === eve)?.status;
+        const refused = yield* Effect.promise(() =>
+          failure(fx, fx.service.deactivateUser(fx.a.connection, eve)),
+        );
+        expect(refused).toMatchObject({ status: 409 });
+        expect(refused.scimType).toBeUndefined();
+        expect(statusOf()).not.toBe("inactive");
+
+        // With another owner who can act, she may go.
+        yield* Effect.promise(() =>
+          fx.run(
+            fx.service.patchUser(fx.a.connection, ada.id, [
+              { op: "replace", path: "active", value: true },
+            ]),
+          ),
+        );
+        yield* Effect.promise(() => fx.run(fx.service.deactivateUser(fx.a.connection, eve)));
+        expect(statusOf()).toBe("inactive");
+      }),
+    );
+
+    it.effect("is deactivated when the directory manages them", () =>
+      Effect.gen(function* () {
+        const fx = yield* Effect.promise(() => makeFixture());
+        const ada = yield* Effect.promise(() =>
+          fx.run(fx.service.createUser(fx.a.connection, ADA)),
+        );
+        promote(fx, ada.id);
+        yield* Effect.promise(() => fx.run(fx.service.deactivateUser(fx.a.connection, ada.id)));
+        expect(userOf(fx, ada.id)?.attributes[SCIM_DEACTIVATED_ATTRIBUTE]).toBe(true);
+      }),
+    );
+  });
 
   it.effect("refuses another organization's provisioned user even when they are a member", () =>
     Effect.gen(function* () {

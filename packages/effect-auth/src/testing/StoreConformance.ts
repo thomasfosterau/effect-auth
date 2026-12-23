@@ -3900,9 +3900,11 @@ const makeOidcConsent = (userId: string): OidcConsent => ({
 });
 
 /**
- * The `OidcConsentStore` contract: a consent keeps its scopes and claims,
- * `deleteByUserId` removes the consents that user granted, for every client,
- * and only theirs, and `listByUserId`, where the store has it, lists them.
+ * The `OidcConsentStore` contract: a consent reads back with the claims and
+ * resources it covers, or without a field it doesn't name, and an upsert
+ * replaces it whole; `deleteByUserId` removes the consents that user granted,
+ * for every client, and only theirs, and `listByUserId`, where the store has
+ * it, lists them.
  *
  * @since 0.5.0
  * @category suites
@@ -3911,6 +3913,30 @@ export const oidcConsentStoreConformance = <E = never, R = never>(
   options?: ConformanceOptions<E, R>,
 ): ConformanceSuite<E, R | OidcConsentStore> =>
   suite<E, R, OidcConsentStore>("OidcConsentStore", options, [
+    {
+      name: "a consent keeps what it covers at each resource, and an upsert replaces it whole",
+      run: (newUser) =>
+        Effect.gen(function* () {
+          const store = yield* OidcConsentStore;
+          const bare = makeOidcConsent(yield* newUser());
+          const full: OidcConsent = {
+            ...bare,
+            scopes: ["openid", "email", "read"],
+            resources: [
+              { resource: "https://api.example/mcp", scopes: ["openid", "read"] },
+              { resource: "https://other.example/", scopes: [] },
+            ],
+            updatedAt: instant(1000),
+          };
+          const read = store.get(bare.userId, bare.clientId);
+          yield* store.upsert(bare);
+          yield* expectEqual("get without resources", yield* read, bare);
+          yield* store.upsert(full);
+          yield* expectEqual("get with resources", yield* read, full);
+          yield* store.upsert(bare);
+          yield* expectEqual("get after they were dropped", yield* read, bare);
+        }),
+    },
     perUserDeleteCase<OidcConsentStore, typeof OidcConsentStore.Service, OidcConsent, E, R>(
       OidcConsentStore,
       {
@@ -5453,6 +5479,10 @@ const makeStream = (offset = 0): SsfStream => ({
   updatedAt: instant(offset),
 });
 
+/** Store `stream`, whose receiver has room for it. */
+const storeStream = (store: typeof SsfStreamStore.Service, stream: SsfStream) =>
+  Effect.as(store.create(stream, 10), stream);
+
 const makePendingSet = (streamId: string, offset = 0): SsfPendingSet => {
   const id = uuid();
   return {
@@ -5490,9 +5520,9 @@ export const ssfStreamStoreConformance = <E = never, R = never>(
             "description",
           ]);
           const none = { ...makeStream(), eventsRequested: [] };
-          yield* expectEqual("create", yield* store.create(full), full);
-          yield* store.create(bare);
-          yield* store.create(none);
+          yield* expectEqual("create", yield* store.create(full, 10), full);
+          yield* store.create(bare, 10);
+          yield* store.create(none, 10);
           yield* expectEqual("get", yield* store.get(full.id), full);
           yield* expectEqual("get of a bare stream", yield* store.get(bare.id), bare);
           yield* expectEqual("an empty eventsRequested", yield* store.get(none.id), none);
@@ -5500,11 +5530,42 @@ export const ssfStreamStoreConformance = <E = never, R = never>(
         }),
     },
     {
+      name: "create holds the limit per receiver, a burst of concurrent creates included",
+      run: () =>
+        Effect.gen(function* () {
+          const store = yield* SsfStreamStore;
+          const { receiverId } = makeStream();
+          const create = (max: number) => store.create({ ...makeStream(), receiverId }, max);
+          const burst = yield* Effect.forEach([1, 2, 3, 4], () => create(2), {
+            concurrency: "unbounded",
+          });
+          yield* expectEqual("two of a burst", Arr.getSomes(burst).length, 2);
+          const held = Arr.map(yield* store.listByReceiver(receiverId), (stream) => stream.id);
+          yield* expectEqual(
+            "the streams kept",
+            Arr.sort(held, Order.String),
+            Arr.sort(
+              Arr.map(Arr.getSomes(burst), (stream) => stream.id),
+              Order.String,
+            ),
+          );
+          yield* expectEqual("create at the limit", yield* create(2), null);
+          const [first] = held;
+          if (first !== undefined) yield* store.delete(first);
+          yield* expectEqual("room after a delete", Option.isSome(yield* create(2)), true);
+          yield* expectEqual(
+            "another receiver's room",
+            Option.isSome(yield* store.create(makeStream(), 1)),
+            true,
+          );
+        }),
+    },
+    {
       name: "update replaces the stream whole and never creates one",
       run: () =>
         Effect.gen(function* () {
           const store = yield* SsfStreamStore;
-          const stream = yield* store.create(makeStream());
+          const stream = yield* storeStream(store, makeStream());
           const paused: SsfStream = {
             ...Struct.omit(stream, ["statusReason", "eventsRequested", "description"]),
             status: "paused",
@@ -5527,9 +5588,11 @@ export const ssfStreamStoreConformance = <E = never, R = never>(
           const older = { ...makeStream(1000), receiverId: newer.receiverId };
           const disabled: SsfStream = { ...makeStream(), status: "disabled" };
           const paused: SsfStream = { ...makeStream(), status: "paused" };
-          yield* Effect.forEach([newer, older, disabled, paused], store.create, {
-            concurrency: 1,
-          });
+          yield* Effect.forEach(
+            [newer, older, disabled, paused],
+            (stream) => storeStream(store, stream),
+            { concurrency: 1 },
+          );
           yield* expectEqual("listByReceiver", yield* store.listByReceiver(newer.receiverId), [
             older,
             newer,
@@ -5551,7 +5614,7 @@ export const ssfStreamStoreConformance = <E = never, R = never>(
       run: () =>
         Effect.gen(function* () {
           const store = yield* SsfStreamStore;
-          const stream = yield* store.create(makeStream());
+          const stream = yield* storeStream(store, makeStream());
           const record = (at: number) =>
             store.recordVerification({
               streamId: stream.id,
@@ -5579,7 +5642,7 @@ export const ssfStreamStoreConformance = <E = never, R = never>(
       run: (newUser) =>
         Effect.gen(function* () {
           const store = yield* SsfStreamStore;
-          const stream = yield* store.create(makeStream());
+          const stream = yield* storeStream(store, makeStream());
           const userId = yield* newUser();
           const otherId = yield* newUser();
           const row = {
@@ -5613,8 +5676,8 @@ export const ssfStreamStoreConformance = <E = never, R = never>(
       run: () =>
         Effect.gen(function* () {
           const store = yield* SsfStreamStore;
-          const stream = yield* store.create(makeStream());
-          const paused = yield* store.create({ ...makeStream(), status: "paused" });
+          const stream = yield* storeStream(store, makeStream());
+          const paused = yield* storeStream(store, { ...makeStream(), status: "paused" });
           // Older than any other case's, so a limit takes these first.
           const base = -10_000_000;
           const second = makePendingSet(stream.id, base + 2);
@@ -5649,7 +5712,7 @@ export const ssfStreamStoreConformance = <E = never, R = never>(
       run: () =>
         Effect.gen(function* () {
           const store = yield* SsfStreamStore;
-          const stream = yield* store.create(makeStream());
+          const stream = yield* storeStream(store, makeStream());
           const base = -20_000_000;
           yield* Effect.forEach(
             Arr.range(1, 6),
@@ -5673,7 +5736,7 @@ export const ssfStreamStoreConformance = <E = never, R = never>(
       run: () =>
         Effect.gen(function* () {
           const store = yield* SsfStreamStore;
-          const stream = yield* store.create(makeStream());
+          const stream = yield* storeStream(store, makeStream());
           const base = -30_000_000;
           const set = makePendingSet(stream.id, base);
           yield* store.enqueue(set);
@@ -5704,8 +5767,8 @@ export const ssfStreamStoreConformance = <E = never, R = never>(
       run: (newUser) =>
         Effect.gen(function* () {
           const store = yield* SsfStreamStore;
-          const gone = yield* store.create(makeStream());
-          const kept = yield* store.create(makeStream());
+          const gone = yield* storeStream(store, makeStream());
+          const kept = yield* storeStream(store, makeStream());
           const userId = yield* newUser();
           const subject = { format: "opaque" as const, id: "s-1" };
           const base = -40_000_000;
@@ -5730,7 +5793,7 @@ export const ssfStreamStoreConformance = <E = never, R = never>(
           yield* expectEqual("its subject", yield* store.getSubject(gone.id, userId), null);
           yield* expectEqual("the other stream", yield* store.get(kept.id), kept);
           yield* expectEqual("the other's SET", yield* isPending(kept.id), true);
-          yield* store.create(gone);
+          yield* store.create(gone, 10);
           yield* expectEqual("the deleted stream's SET", yield* isPending(gone.id), false);
           yield* store.enqueue(pendingOf(gone.id));
           yield* store.dropPending(gone.id);

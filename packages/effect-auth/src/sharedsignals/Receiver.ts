@@ -347,6 +347,26 @@ const toArray = (value: string | ReadonlyArray<string>): ReadonlyArray<string> =
 /** The ban reason `account-disabled` writes, so `account-enabled` lifts that ban and no other. */
 const banReasonFor = (issuer: string): string => `shared-signals:${issuer}`;
 
+/** When the event behind a ban happened (epoch ms), for an older `account-enabled` not to lift it. */
+const BAN_EVENT_AT = "banEventAt";
+
+/**
+ * When `event` happened, in epoch ms: its `event_timestamp`, never later than
+ * the SET was issued, else that issue time.
+ */
+const occurredAt = (event: { readonly event_timestamp?: number }, issuedAtMs: number): number =>
+  event.event_timestamp === undefined
+    ? issuedAtMs
+    : Math.min(event.event_timestamp * 1000, issuedAtMs);
+
+/** Whether the ban `user` is under was made by `issuer`'s `account-disabled`. */
+const holdsBanBy = (user: Types.User, issuer: string): boolean =>
+  user.attributes["banned"] === true && user.attributes["banReason"] === banReasonFor(issuer);
+
+/** When the event behind a transmitter's ban happened; one made before that was recorded has none. */
+const banEventAt = (user: Types.User): Option.Option<number> =>
+  Option.liftPredicate(user.attributes[BAN_EVENT_AT], P.isNumber);
+
 const isSetType = (typ?: Schema.Json): boolean =>
   P.isString(typ) &&
   (typ.toLowerCase() === Event.SET_TYPE || typ.toLowerCase() === Event.SET_CONTENT_TYPE);
@@ -606,12 +626,14 @@ const make = (
           )
         : revokeEverySession(user);
 
-    const ban = Effect.fnUntraced(function* (user: Types.User, issuer: string) {
+    const ban = Effect.fnUntraced(function* (user: Types.User, issuer: string, at: number) {
+      const own = holdsBanBy(user, issuer);
+      const known = Option.exists(banEventAt(user), (recorded) => recorded >= at);
       // A ban already in force stays its author's, for `account-enabled` not to lift.
-      if (!(yield* isBanned(user))) {
+      if (own ? !known : !(yield* isBanned(user))) {
         yield* users.updateAttributes(user.id, {
           remove: BAN_ATTRIBUTES,
-          set: { banned: true, banReason: banReasonFor(issuer) },
+          set: { banned: true, banReason: banReasonFor(issuer), [BAN_EVENT_AT]: at },
           updatedAt: yield* DateTime.now,
         });
       }
@@ -619,8 +641,10 @@ const make = (
       yield* revokeStandingAccess(eviction, user.id);
     });
 
-    const liftBan = (user: Types.User, issuer: string) =>
-      user.attributes["banned"] === true && user.attributes["banReason"] === banReasonFor(issuer)
+    // Deliveries can arrive out of order: an `account-enabled` older than the
+    // event behind the ban says nothing about it.
+    const liftBan = (user: Types.User, issuer: string, at: number) =>
+      holdsBanBy(user, issuer) && !Option.exists(banEventAt(user), (recorded) => recorded > at)
         ? Effect.flatMap(DateTime.now, (updatedAt) =>
             Effect.asVoid(users.updateAttributes(user.id, { remove: BAN_ATTRIBUTES, updatedAt })),
           )
@@ -631,6 +655,7 @@ const make = (
       event: Exclude<Event.SecurityEvent, Event.SsfVerification | Event.SsfStreamUpdated>,
       user: Types.User,
       context: SsfEventContext,
+      issuedAtMs: number,
     ): Effect.Effect<void, Errors.AuthError> =>
       Match.value(event).pipe(
         Match.tagsExhaustive({
@@ -643,11 +668,13 @@ const make = (
           [Event.EventType.RiscAccountDisabled]: (disabled) => {
             const action = config.onAccountDisabled ?? "revoke-sessions";
             if (P.isFunction(action)) return action(disabled, user, context);
-            return action === "ban" ? ban(user, context.issuer) : revokeEverySession(user);
+            return action === "ban"
+              ? ban(user, context.issuer, occurredAt(disabled, issuedAtMs))
+              : revokeEverySession(user);
           },
           [Event.EventType.RiscAccountEnabled]: (enabled) =>
             config.onAccountEnabled === undefined
-              ? liftBan(user, context.issuer)
+              ? liftBan(user, context.issuer, occurredAt(enabled, issuedAtMs))
               : config.onAccountEnabled(enabled, user, context),
           [Event.EventType.RiscCredentialCompromise]: (compromised) =>
             applyCompromise(compromised, user, context),
@@ -685,10 +712,14 @@ const make = (
       if (Arr.isReadonlyArrayEmpty(found)) {
         return yield* ignored(set, "no user here is its subject");
       }
-      return yield* Effect.forEach(found, (user) => applyTo(event, user, set.context), {
-        concurrency: 1,
-        discard: true,
-      }).pipe(Effect.provideService(ApplyingReceivedEvent, true));
+      return yield* Effect.forEach(
+        found,
+        (user) => applyTo(event, user, set.context, set.issuedAtMs),
+        {
+          concurrency: 1,
+          discard: true,
+        },
+      ).pipe(Effect.provideService(ApplyingReceivedEvent, true));
     });
 
     const apply = (

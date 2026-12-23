@@ -143,13 +143,20 @@ export class UserServiceStore extends Context.Service<
 export const DEFAULT_SERVER_ONLY_ATTRIBUTES: ReadonlyArray<string> = ["role"];
 
 /**
- * The ban-state attribute keys `AdminService.banUser` / `unbanUser` write and
- * `isBanned` reads: `banned`, `banReason`, `banExpires`.
+ * The ban-state attribute keys: `banned`, `banReason` and `banExpires`, which
+ * `AdminService.banUser` / `unbanUser` write and `isBanned` reads, and
+ * `banEventAt`, the epoch milliseconds of the Shared Signals event behind a
+ * ban a transmitter asked for.
  *
  * @since 0.1.0
  * @category constants
  */
-export const BAN_ATTRIBUTES: ReadonlyArray<string> = ["banned", "banReason", "banExpires"];
+export const BAN_ATTRIBUTES: ReadonlyArray<string> = [
+  "banned",
+  "banReason",
+  "banExpires",
+  "banEventAt",
+];
 
 /**
  * The user attribute `HaveIBeenPwnedPlugin`'s `checkOnSignIn: "mark"` sets

@@ -530,6 +530,66 @@ describe("OidcProviderService", () => {
     }),
   );
 
+  it.effect("asks for consent again at a resource the user has not approved (RFC 8707)", () =>
+    Effect.gen(function* () {
+      const [mcp, other] = ["https://mcp.test/mcp", "https://other.test/api"];
+      const { layer } = setup();
+      yield* Effect.gen(function* () {
+        const service = yield* OidcProvider.make({
+          ...config,
+          resources: Arr.map([mcp, other], (uri) => ({ uri, scopes: ["read", "write"] })),
+        });
+        const user = makeUser("u1");
+        const { client } = yield* service.registerClient({
+          name: "App",
+          redirectUris: ["https://rp.test/callback"],
+          skipConsent: false,
+        });
+        const ask = (scope: string, resource?: string) =>
+          service.authorize(user, {
+            responseType: "code",
+            clientId: client.clientId,
+            redirectUri: "https://rp.test/callback",
+            scope,
+            ...definedKeys({ resource }),
+          });
+        const approve = (scope: string, resource?: string) =>
+          Effect.gen(function* () {
+            const asked = yield* ask(scope, resource);
+            assert(asked.type === "consent");
+            yield* service.consent(user.id, asked.consentCode, true);
+            return new URL(asked.redirectTo).searchParams.get("resource");
+          });
+        const typeOf = (scope: string, resource?: string) =>
+          Effect.map(ask(scope, resource), (result) => result.type);
+
+        // A record from before resources were kept covers no request that names one.
+        const now = yield* DateTime.now;
+        yield* (yield* OidcConsentStore).upsert({
+          userId: user.id,
+          clientId: client.clientId,
+          scopes: ["openid", "read"],
+          createdAt: now,
+          updatedAt: now,
+        });
+        expect(yield* typeOf("openid")).toBe("code");
+        expect(yield* approve("openid read", mcp)).toBe(mcp);
+        expect(yield* typeOf("openid read", mcp)).toBe("code");
+        expect(yield* typeOf("openid read", other)).toBe("consent");
+
+        // What one resource was granted is not granted at another.
+        yield* approve("openid write", other);
+        expect(yield* typeOf("openid write", other)).toBe("code");
+        expect(yield* typeOf("openid read", other)).toBe("consent");
+        expect(yield* typeOf("openid write", mcp)).toBe("consent");
+        yield* approve("write", mcp);
+        expect(yield* typeOf("openid read write", mcp)).toBe("code");
+        expect(yield* approve("openid email")).toBeNull();
+        expect(yield* typeOf("openid read write", mcp)).toBe("code");
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
   it.effect("resolves trusted config clients without touching the store", () =>
     Effect.gen(function* () {
       const { layer } = setup();

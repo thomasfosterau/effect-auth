@@ -229,7 +229,13 @@ describe("stream management", () => {
         { concurrency: 1 },
       );
       expect(Arr.dedupe(codes)).toEqual(["invalid_request"]);
-      yield* Effect.replicateEffect(transmitter.createStream(acme, input()), 10);
+      // At once: of 12 concurrent requests, the receiver's 10 streams.
+      const burst = yield* Effect.forEach(
+        Arr.replicate(input(), 12),
+        (stream) => Effect.result(transmitter.createStream(acme, stream)),
+        { concurrency: "unbounded" },
+      );
+      expect(Arr.getSuccesses(burst)).toHaveLength(10);
       expect(yield* failureCode(transmitter.createStream(acme, input()))).toBe(
         "stream_limit_reached",
       );

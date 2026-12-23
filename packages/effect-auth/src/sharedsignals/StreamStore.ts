@@ -94,7 +94,15 @@ export interface SsfPendingSet {
 export class SsfStreamStore extends Context.Service<
   SsfStreamStore,
   {
-    readonly create: (stream: SsfStream) => Effect.Effect<SsfStream, AuthError>;
+    /**
+     * Store `stream` unless its receiver already holds `maxPerReceiver`
+     * streams; answers `None`, and stores nothing, when it does. One atomic
+     * step, so concurrent creates never pass the limit.
+     */
+    readonly create: (
+      stream: SsfStream,
+      maxPerReceiver: number,
+    ) => Effect.Effect<Option.Option<SsfStream>, AuthError>;
     readonly get: (id: string) => Effect.Effect<Option.Option<SsfStream>, AuthError>;
     /** The receiver's streams, oldest first. */
     readonly listByReceiver: (
@@ -226,15 +234,17 @@ export const memorySsfStreamStore = (): typeof SsfStreamStore.Service => {
   const subjects = MutableHashMap.empty<readonly [string, string], SsfStreamSubject>();
   const pending = MutableHashMap.empty<string, SsfPendingSet>();
   const all = () => Arr.sort(MutableHashMap.values(streams), byCreation);
+  const heldBy = (receiverId: string) =>
+    Arr.filter(all(), (stream) => stream.receiverId === receiverId);
   return {
-    create: (stream) =>
+    create: (stream, maxPerReceiver) =>
       Effect.sync(() => {
+        if (heldBy(stream.receiverId).length >= maxPerReceiver) return Option.none();
         MutableHashMap.set(streams, stream.id, stream);
-        return stream;
+        return Option.some(stream);
       }),
     get: (id) => Effect.sync(() => MutableHashMap.get(streams, id)),
-    listByReceiver: (receiverId) =>
-      Effect.sync(() => Arr.filter(all(), (stream) => stream.receiverId === receiverId)),
+    listByReceiver: (receiverId) => Effect.sync(() => heldBy(receiverId)),
     listActive: Effect.sync(() => Arr.filter(all(), (stream) => stream.status !== "disabled")),
     update: (stream) =>
       Effect.sync(() => {

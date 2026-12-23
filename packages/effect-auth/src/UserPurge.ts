@@ -17,13 +17,8 @@ import { type EmailOtpPurpose, EmailOtpStore } from "./email/EmailOtp.ts";
 import * as Errors from "./Errors.ts";
 import type { Identifier, IdentifierStore } from "./Identifier.ts";
 import { MagicLinkStore } from "./MagicLink.ts";
-import {
-  deleteMembershipFrom,
-  isActiveMember,
-  type Member,
-  OrganizationOwnerRole,
-  OrganizationStore,
-} from "./Organization.ts";
+import { deleteMembershipFrom, OrganizationOwnerRole, OrganizationStore } from "./Organization.ts";
+import { activeOwners } from "./OrganizationOwners.ts";
 import { type PhoneOtpPurpose, PhoneOtpStore } from "./PhoneOtp.ts";
 import {
   deleteCredentials,
@@ -120,9 +115,8 @@ export const ensureUserRemovable = (
   const { organizations } = stores;
   if (organizations === undefined) return Effect.void;
   const { store, ownerRole } = organizations;
-  const isOwner = (member: Member) => member.role === ownerRole && isActiveMember(member);
   return Effect.gen(function* () {
-    const owned = Arr.filter(yield* store.listMembersByUser(userId), isOwner);
+    const owned = activeOwners(yield* store.listMembersByUser(userId), ownerRole);
     yield* Effect.forEach(
       owned,
       (membership) =>
@@ -131,7 +125,10 @@ export const ensureUserRemovable = (
             yield* store.listMembersByOrganization(membership.organizationId),
             (member) => member.userId !== userId,
           );
-          if (Arr.isReadonlyArrayEmpty(others) || Arr.some(others, isOwner)) {
+          if (
+            Arr.isReadonlyArrayEmpty(others) ||
+            Arr.isReadonlyArrayNonEmpty(activeOwners(others, ownerRole))
+          ) {
             return yield* Effect.void;
           }
           const name = Option.match(yield* store.getOrganizationById(membership.organizationId), {
