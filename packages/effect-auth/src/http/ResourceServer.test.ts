@@ -6,7 +6,7 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
-import { HttpRouter, HttpServerResponse } from "effect/http";
+import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { CurrentCredential, CurrentPrincipal } from "../Authorizer.ts";
 import * as Entity from "../Entity.ts";
 import { OidcProviderService } from "../OidcProvider.ts";
@@ -158,6 +158,27 @@ describe("ResourceServer", () => {
       );
       expect(response.status).toBe(401);
       expect(challengeOf(response)).toMatch(/^DPoP /);
+    }),
+  );
+
+  it.effect("takes the host of a proof's URL from the resource, never from the path", () =>
+    Effect.gen(function* () {
+      const seen: Array<string> = [];
+      const recording = Layer.succeed(ResourceServer.AccessTokenVerifier, {
+        verify: (_token, { url }) => {
+          seen.push(url);
+          return Effect.fail(new ResourceServer.InvalidAccessToken({ message: "no" }));
+        },
+      });
+      const request = HttpServerRequest.fromWeb(
+        new Request("https://site.test//evil.test/mcp", {
+          headers: { authorization: "DPoP good" },
+        }),
+      );
+      yield* Effect.exit(ResourceServer.authenticate(config, request)).pipe(
+        Effect.provide(recording),
+      );
+      expect(seen).toEqual(["https://site.test//evil.test/mcp"]);
     }),
   );
 

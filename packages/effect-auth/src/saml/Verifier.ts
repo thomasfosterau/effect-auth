@@ -365,8 +365,8 @@ const checkSubjectConfirmation = (
     return confirmation;
   });
 
-/** The document's first start tag; {@link wellFormedProblem} has already vouched for the shape. */
-const ROOT_START_TAG = /<(?![?!])[^>]*>/;
+/** The root element's own attributes, as {@link readRoot} reads them. */
+type RootAttributes = Readonly<Record<string, string>>;
 
 /**
  * `Destination` sits on the Response element, which is only authenticated
@@ -375,11 +375,12 @@ const ROOT_START_TAG = /<(?![?!])[^>]*>/;
  * every mainstream IdP sends it on all of them), and every `Destination`
  * anywhere in the document, decoys included, must equal the ACS URL.
  */
-const checkDestination = (xml: string, acsUrl: string): Effect.Effect<void, SamlError> => {
-  const root = ROOT_START_TAG.exec(xml)?.[0] ?? "";
-  if (!/\sDestination\s*=\s*("[^"]+"|'[^']+')/.test(root)) {
-    return fail("SAML Response names no Destination");
-  }
+const checkDestination = (
+  xml: string,
+  root: RootAttributes,
+  acsUrl: string,
+): Effect.Effect<void, SamlError> => {
+  if ((root["Destination"] ?? "") === "") return fail("SAML Response names no Destination");
   const foreignDestination = Arr.findFirst(
     Arr.fromIterable(xml.matchAll(/\bDestination\s*=\s*("([^"]*)"|'([^']*)')/g)),
     (match) => {
@@ -423,9 +424,7 @@ const preflight = (input: SamlVerifyInput): Effect.Effect<string, SamlError> =>
     // node-saml's parser recovers from each error in superlinear time, on an
     // unauthenticated route, so nothing malformed reaches it.
     const malformed = wellFormedProblem(xml);
-    if (Option.isSome(malformed)) {
-      return yield* fail(malformed.value);
-    }
+    if (Option.isSome(malformed)) return yield* fail(malformed.value);
     if (ENCRYPTED_ELEMENT.test(xml)) {
       return yield* fail(
         "Encrypted SAML assertions are not supported in this version — configure the IdP for signed, unencrypted assertions over TLS",
@@ -459,6 +458,9 @@ const verify = (input: SamlVerifyInput): Effect.Effect<SamlAssertion, SamlError>
     const clockSkewMs = yield* readClockSkew(input);
 
     const xml = yield* preflight(input);
+    const read = readRoot(xml);
+    if (Result.isFailure(read)) return yield* fail(read.failure);
+    const root = read.success.attributes;
 
     // `wantAssertionsSigned: false` is only tenable when the enclosing Response
     // is signed instead; otherwise nothing in the document is authenticated.
@@ -524,7 +526,7 @@ const verify = (input: SamlVerifyInput): Effect.Effect<SamlAssertion, SamlError>
     }
 
     const confirmation = yield* checkSubjectConfirmation(assertion, input.acsUrl, clockSkewMs);
-    yield* checkDestination(xml, input.acsUrl);
+    yield* checkDestination(xml, root, input.acsUrl);
 
     // Take `InResponseTo` only from signed content, and reject a document
     // whose `InResponseTo` values disagree, with the signed one or among
@@ -533,16 +535,16 @@ const verify = (input: SamlVerifyInput): Effect.Effect<SamlAssertion, SamlError>
     // attribute counts only when the Response signature is required (and so
     // verified): otherwise anyone can wrap a signed assertion that names no
     // request in a Response naming one they minted, and pass it off as an
-    // answer to that request. Such an assertion reads as unsolicited.
+    // answer to that request. Such an assertion reads as unsolicited. It is
+    // read from the root tag alone: a comment is no part of what is signed, so
+    // one that spells the attribute can be added to a signed Response.
     const documentValues = documentInResponseTo(xml);
     const signedValues = confirmation.inResponseTo === undefined ? [] : [confirmation.inResponseTo];
     if (Arr.dedupe([...signedValues, ...documentValues]).length > 1) {
       return yield* fail("SAML response InResponseTo disagrees with the signed assertion");
     }
-    const responseInResponseTo = wantAuthnResponseSigned
-      ? Arr.head(documentValues).pipe(Option.getOrUndefined)
-      : undefined;
-    const inResponseTo = confirmation.inResponseTo ?? responseInResponseTo;
+    const responseInResponseTo = wantAuthnResponseSigned ? root["InResponseTo"] : undefined;
+    const inResponseTo = confirmation.inResponseTo ?? (responseInResponseTo || undefined);
     if (input.expectedInResponseTo !== undefined && inResponseTo !== input.expectedInResponseTo) {
       return yield* fail("SAML response does not answer the expected AuthnRequest");
     }

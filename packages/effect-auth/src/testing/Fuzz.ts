@@ -5,6 +5,10 @@
 import * as Arr from "effect/Array";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
+import * as P from "effect/Predicate";
+import * as R from "effect/Record";
+import type * as Schema from "effect/Schema";
+import type * as Types from "../Types.ts";
 
 /** A draw below `below`, from a seeded Lehmer generator. */
 type Draw = (below: number) => number;
@@ -124,11 +128,14 @@ const mutateBytes = (samples: Arr.NonEmptyReadonlyArray<Uint8Array>, seed: numbe
 /** Inputs per check; set `FUZZ_RUNS` for a longer run. */
 const fuzzRuns = Config.Int("FUZZ_RUNS").pipe(Config.withDefault(400));
 
+/** For a test of whole requests: its runs outlast the default timeout on a busy machine. */
+export const FUZZ_TIMEOUT_MS = 300_000;
+
 /** Far above what 20,000 characters take, far below exponential time. */
 const SLOW_MS = 3000;
 
 /** The seeds that `check` returns `false` for or takes too long on. */
-const failing = <E>(check: (seed: number) => Effect.Effect<boolean, E>) =>
+const failing = <E, R>(check: (seed: number) => Effect.Effect<boolean, E, R>) =>
   Effect.gen(function* () {
     const seeds = Arr.range(1, yield* fuzzRuns);
     return yield* Effect.filter(seeds, (seed) =>
@@ -146,9 +153,9 @@ const failing = <E>(check: (seed: number) => Effect.Effect<boolean, E>) =>
  * takes too long on. A typed failure is a right answer to broken input; a
  * defect fails the test by itself.
  */
-export const failingSeeds = <E>(
+export const failingSeeds = <E, R = never>(
   samples: Arr.NonEmptyReadonlyArray<string>,
-  check: (text: string) => Effect.Effect<boolean, E>,
+  check: (text: string) => Effect.Effect<boolean, E, R>,
 ) => failing((seed) => check(mutate(samples, seed)));
 
 /** {@link failingSeeds} for a binary format. */
@@ -156,3 +163,84 @@ export const failingByteSeeds = <E>(
   samples: Arr.NonEmptyReadonlyArray<Uint8Array>,
   check: (bytes: Uint8Array) => Effect.Effect<boolean, E>,
 ) => failing((seed) => check(mutateBytes(samples, seed)));
+
+/** Values that schemas and handlers go wrong at, wherever a JSON value may stand. */
+const JSON_EDGES: Arr.NonEmptyReadonlyArray<Schema.Json> = [
+  null,
+  true,
+  0,
+  -1,
+  0.5,
+  1e308,
+  Number.MAX_SAFE_INTEGER,
+  "",
+  "0",
+  "x".repeat(10_000),
+  [],
+  {},
+  [null],
+  { ["__proto__"]: { admin: true } },
+  Arr.reduce<number, Schema.Json>(Arr.range(1, 2000), [], (nested) => [nested]),
+];
+
+const editText = (text: string, draw: Draw): string =>
+  draw(2) === 0
+    ? text + pick(AWKWARD, draw)
+    : pick(EDITS, draw)(text, draw(text.length + 1), text.length, text, draw);
+
+/** Repeat an item, or edit one. */
+const editItems = (items: ReadonlyArray<Schema.Json>, draw: Draw): Schema.Json => {
+  const at = draw(items.length);
+  const again = draw(3) === 0;
+  return Arr.isReadonlyArrayEmpty(items)
+    ? [pick(JSON_EDGES, draw)]
+    : Arr.flatMap(items, (item, index) => {
+        if (index !== at) return [item];
+        return again ? [item, item] : [editJson(item, draw)];
+      });
+};
+
+/** Drop a member, add one, or edit one. */
+const editMembers = (members: Types.JsonObject, draw: Draw): Schema.Json => {
+  const entries = R.toEntries(members);
+  const at = draw(entries.length);
+  const action = draw(8);
+  if (action === 0) return R.fromEntries(Arr.filter(entries, (_, index) => index !== at));
+  if (action === 1) return { ...members, [pick(AWKWARD, draw)]: pick(JSON_EDGES, draw) };
+  return R.fromEntries(
+    Arr.map(entries, ([key, value], index) => [key, index === at ? editJson(value, draw) : value]),
+  );
+};
+
+const isItems = (value: Schema.Json): value is ReadonlyArray<Schema.Json> => Arr.isArray(value);
+const isMembers = (value: Schema.Json): value is Types.JsonObject => P.isObject(value);
+
+/** `value`'s members; none unless it is an object. */
+export const jsonMembers = (value: Schema.Json = null): Types.JsonObject =>
+  isMembers(value) ? value : {};
+
+/** One edit somewhere inside `value`, which keeps it JSON. */
+const editJson = (value: Schema.Json, draw: Draw): Schema.Json => {
+  if (draw(6) === 0) return pick(JSON_EDGES, draw);
+  if (P.isString(value)) return editText(value, draw);
+  if (isItems(value)) return editItems(value, draw);
+  return isMembers(value) ? editMembers(value, draw) : pick(JSON_EDGES, draw);
+};
+
+/**
+ * {@link failingSeeds} for JSON: one to four edits of a document's structure, so
+ * it still parses and reaches what is behind the parser. `check` also gets the
+ * sample the document came from.
+ */
+export const failingJsonSeeds = <A extends Schema.Json, E, R = never>(
+  samples: readonly [A, ...ReadonlyArray<NoInfer<A>>] | Arr.NonEmptyReadonlyArray<A>,
+  check: (value: Schema.Json, sample: A) => Effect.Effect<boolean, E, R>,
+) =>
+  failing((seed) => {
+    const draw = drawFrom(seed);
+    const sample = pick(samples, draw);
+    const mutant = Arr.reduce<number, Schema.Json>(Arr.range(0, draw(3)), sample, (value) =>
+      editJson(value, draw),
+    );
+    return check(mutant, sample);
+  });

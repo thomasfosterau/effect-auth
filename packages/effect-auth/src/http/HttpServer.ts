@@ -34,6 +34,7 @@ import type {
   UserNotFoundError,
 } from "../Errors.ts";
 import * as Impersonation from "../Impersonation.ts";
+import { isShallowJson } from "../JsonDepth.ts";
 import { CurrentSession } from "../SessionContext.ts";
 import { HttpApiBuilder } from "effect/http-api";
 import * as UrlParams from "effect/http/UrlParams";
@@ -1017,11 +1018,28 @@ const resolveOidcLogout = resolveOidcProvider.pipe(
 const redirectToOwnGet = (
   request: HttpServerRequest.HttpServerRequest,
   payload: UrlParams.CoercibleRecord,
-) => {
-  const [path = ""] = request.url.split("?");
-  const query = UrlParams.toString(UrlParams.fromInput(payload));
-  return HttpServerResponse.redirect(`${path}?${query}`, { status: 303 });
-};
+) =>
+  Effect.map(ownPath(request), (path) => {
+    const query = UrlParams.toString(UrlParams.fromInput(payload));
+    return HttpServerResponse.redirect(`${path}?${query}`, { status: 303 });
+  });
+
+/**
+ * The path the browser sent `request` to, the mount prefix included. It
+ * starts with one slash: two would send a redirect to it to another host.
+ */
+const ownPath = (request: HttpServerRequest.HttpServerRequest): Effect.Effect<string> =>
+  Effect.map(PublicRequestUrl, (url) => {
+    const [stripped = ""] = request.url.split("?");
+    return Option.match(url, { onNone: () => stripped, onSome: (href) => new URL(href).pathname });
+  }).pipe(Effect.map(Str.replace(/^\/+/, "/")));
+
+/** The path and query the browser sent `request` to: {@link ownPath} with the query. */
+const ownTarget = (request: HttpServerRequest.HttpServerRequest): Effect.Effect<string> =>
+  Effect.map(ownPath(request), (path) => {
+    const at = request.url.indexOf("?");
+    return at === -1 ? path : `${path}${request.url.slice(at)}`;
+  });
 
 // --- Encoders for the organization / API-key domain types --------------------
 
@@ -5460,7 +5478,9 @@ export const authGroupLayer = (
               code: ErrorCode.SSO_STATE_INVALID,
             });
           }
-          const result = yield* sso.service.handleCallback(payload.state, payload.code).pipe(
+          const { code, iss, providerId, state } = payload;
+          const binding = definedKeys({ iss, providerId });
+          const result = yield* sso.service.handleCallback(state, code, binding).pipe(
             Effect.catchTags({
               SsoError: detailedBadRequestFor,
               // The IdP failed, not the caller: logged, and answered generically.
@@ -5583,7 +5603,7 @@ export const authGroupLayer = (
             }),
           );
           const authorizeRequest = {
-            ...(yield* readAuthorizeRequest(query, request.url)),
+            ...(yield* readAuthorizeRequest(query, yield* ownTarget(request))),
             ...(yield* browserState(request, cfg)),
           };
           if (session === null) {
@@ -5608,7 +5628,7 @@ export const authGroupLayer = (
       .handle("oidcAuthorizePost", ({ payload, request }) =>
         Effect.gen(function* () {
           yield* resolveOidcProvider;
-          return redirectToOwnGet(request, payload);
+          return yield* redirectToOwnGet(request, payload);
         }),
       )
       .handle("oidcPushAuthorization", ({ payload, request }) =>
@@ -5666,7 +5686,7 @@ export const authGroupLayer = (
       .handle("oidcEndSessionPost", ({ payload, request }) =>
         Effect.gen(function* () {
           yield* resolveOidcLogout;
-          return redirectToOwnGet(request, payload);
+          return yield* redirectToOwnGet(request, payload);
         }),
       )
       .handle("oidcEndSessionConfirm", ({ request }) =>
@@ -6501,7 +6521,8 @@ export interface AuthWebHandlerOptions<E = never> {
    * Too Large` before its body is read; any other body is counted as it
    * streams in and refused with `413` as soon as it passes the limit, so an
    * omitted or understated `Content-Length` (a chunked body) does not bypass
-   * it. The body is read into memory before it is decoded.
+   * it. The body is read into memory before it is decoded, and a JSON one that
+   * nests more than 100 levels is refused with `400`.
    */
   readonly maxBodySize?: number;
   /**
@@ -6960,13 +6981,19 @@ const serve = <E>(
   return { handler, dispose };
 };
 
-/** Why {@link readBodyWithin} refused a body: `413` or `400`. */
-type BodyRefusal = "too-large" | "unreadable";
+/** Why {@link readBodyWithin} refused a body: `413`, or `400` for the rest. */
+type BodyRefusal = "too-large" | "too-deep" | "unreadable";
+
+/** Whether a body is JSON that nests too deeply for the schemas and stores behind the router. */
+const isDeepJson = (request: Request, bytes: Uint8Array): boolean =>
+  /\bjson\b/i.test(request.headers.get("content-type") ?? "") &&
+  !isShallowJson(new TextDecoder().decode(bytes));
 
 /**
  * The request with its body read into memory, counting the bytes as they
  * arrive: refused `"too-large"` as soon as they pass `maxBytes` (the stream
- * is cancelled, the rest never read), `"unreadable"` when the stream fails.
+ * is cancelled, the rest never read), `"too-deep"` when it is JSON nested past
+ * any real document, `"unreadable"` when the stream fails.
  */
 const readBodyWithin = (
   request: Request,
@@ -6984,13 +7011,15 @@ const readBodyWithin = (
       return received > maxBytes ? Effect.fail<BodyRefusal>("too-large") : Effect.succeed(chunk);
     }),
     Stream.runCollect,
-    Effect.map((chunks) => {
+    Effect.flatMap((chunks) => {
       const bytes = new Uint8Array(received);
       Arr.reduce(chunks, 0, (offset, chunk) => {
         bytes.set(chunk, offset);
         return offset + chunk.byteLength;
       });
-      return new Request(request, { method: request.method, body: bytes });
+      return isDeepJson(request, bytes)
+        ? Effect.fail<BodyRefusal>("too-deep")
+        : Effect.succeed(new Request(request, { method: request.method, body: bytes }));
     }),
   );
 };

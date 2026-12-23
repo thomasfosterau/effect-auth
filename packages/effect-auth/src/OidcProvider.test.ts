@@ -2876,7 +2876,7 @@ describe("HTTP OIDC provider endpoints", () => {
     const { client, clientSecret } = await registeredClient(registered);
 
     const pkce = await Effect.runPromise(generatePKCE.pipe(Effect.provide(testCryptoLayer)));
-    const authorize = await fx.handler(
+    const authorizeRequest = () =>
       get(
         "/oauth2/authorize",
         {
@@ -2888,46 +2888,51 @@ describe("HTTP OIDC provider endpoints", () => {
           code_challenge_method: "S256",
         },
         { sessionId: userSid },
-      ),
-    );
-    const code = searchParam(locationOf(authorize), "code");
+      );
+    const newCode = async () =>
+      searchParam(locationOf(await fx.handler(authorizeRequest())), "code");
+    const exchange = (code: string) =>
+      fx.handler(
+        post("/oauth2/token", {
+          grant_type: "authorization_code",
+          code,
+          redirect_uri: "https://rp.test/cb",
+          code_verifier: pkce.codeVerifier,
+          client_id: client.clientId,
+          client_secret: clientSecret,
+        }),
+      );
+    const rotate = (token: string) =>
+      fx.handler(
+        post("/oauth2/token", {
+          grant_type: "refresh_token",
+          refresh_token: token,
+          client_id: client.clientId,
+          client_secret: clientSecret,
+        }),
+      );
 
-    // RFC 6749 §4.1.2: of concurrent exchanges of one code, one gets tokens.
-    const exchanges = await Promise.all(
-      Arr.makeBy(3, () =>
-        fx.handler(
-          post("/oauth2/token", {
-            grant_type: "authorization_code",
-            code,
-            redirect_uri: "https://rp.test/cb",
-            code_verifier: pkce.codeVerifier,
-            client_id: client.clientId,
-            client_secret: clientSecret,
-          }),
-        ),
-      ),
+    // RFC 6749 §4.1.2: a code presented twice is denied, and the tokens it
+    // earned revoked, so whichever exchange answered first holds dead tokens.
+    const raced = await newCode();
+    const exchanges = await Promise.all(Arr.makeBy(3, () => exchange(raced)));
+    const earned = exchanges.filter((response) => response.status === 200);
+    expect(earned.length).toBeLessThanOrEqual(1);
+    const survivors = await Promise.all(
+      earned.map(async (response) => {
+        const { refresh_token: token } = await jsonBody(response, RefreshTokenBody);
+        return (await rotate(token)).status;
+      }),
     );
-    expect(exchanges.map((response) => response.status).toSorted((a, b) => a - b)).toEqual([
-      200, 400, 400,
-    ]);
-    const issued = exchanges.find((response) => response.status === 200);
-    assert(issued !== undefined);
+    expect(survivors).toEqual(earned.map(() => 400));
+
+    const issued = await exchange(await newCode());
+    expect(issued.status).toBe(200);
     const { refresh_token: refreshToken } = await jsonBody(issued, RefreshTokenBody);
 
     // Concurrent refreshes of one token are reuse: the family is revoked,
     // never forked.
-    const rotations = await Promise.all(
-      Arr.makeBy(3, () =>
-        fx.handler(
-          post("/oauth2/token", {
-            grant_type: "refresh_token",
-            refresh_token: refreshToken,
-            client_id: client.clientId,
-            client_secret: clientSecret,
-          }),
-        ),
-      ),
-    );
+    const rotations = await Promise.all(Arr.makeBy(3, () => rotate(refreshToken)));
     // At most one answered first, and its refresh token is dead too.
     const statuses = rotations.map((response) => response.status);
     expect(statuses.filter((status) => status === 400).length).toBeGreaterThanOrEqual(2);
@@ -2936,15 +2941,7 @@ describe("HTTP OIDC provider endpoints", () => {
     const after = await Promise.all(
       winners.map(async (winner) => {
         const { refresh_token: rotated } = await jsonBody(winner, RefreshTokenBody);
-        const response = await fx.handler(
-          post("/oauth2/token", {
-            grant_type: "refresh_token",
-            refresh_token: rotated,
-            client_id: client.clientId,
-            client_secret: clientSecret,
-          }),
-        );
-        return response.status;
+        return (await rotate(rotated)).status;
       }),
     );
     expect(after).toEqual(winners.map(() => 400));

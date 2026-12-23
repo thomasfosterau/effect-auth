@@ -422,6 +422,10 @@ export interface OidcToken {
 export class OidcTokenStore extends Context.Service<
   OidcTokenStore,
   {
+    /**
+     * Write the record, replacing the one with its `tokenHash`: concurrent
+     * redemptions of one code, and repeated replays, write one record.
+     */
     readonly create: (token: OidcToken) => Effect.Effect<OidcToken, AuthError>;
     readonly get: (tokenHash: string) => Effect.Effect<Option.Option<OidcToken>, AuthError>;
     /**
@@ -1173,9 +1177,10 @@ export interface OidcProviderConfig {
    * with `consent_code`, `client_id`, `client_name`, `redirect_uri`, `scope`,
    * `state` when given, and `dynamic_client=true` for a dynamically
    * registered client; the page posts the user's decision to the consent
-   * endpoint. `client_name` is the client's own choice, so the page must
-   * show `redirect_host` (the host of `redirect_uri`, where the code will go),
-   * say so when `localhost_redirect=true` (a loopback address, this device),
+   * endpoint. `resource`, when the request names one (RFC 8707), is the
+   * server the token will be for: show it beside the scopes. `client_name` is
+   * the client's own choice, so the page must show `redirect_host` (the host
+   * of `redirect_uri`, where the code will go), say so when `localhost_redirect=true` (a loopback address, this device),
    * and should flag a dynamic client. A client known by its metadata document
    * adds `metadata_document=true` and `client_host`. The page must refuse to
    * be framed (`Content-Security-Policy: frame-ancestors 'none'`). When
@@ -2313,6 +2318,8 @@ export const make = (
     const rotationRecordKey = (tokenHash: string) => hashSecret(`rotated:${tokenHash}`);
     /** The stand-in a redeemed authorization code leaves for its replay check. */
     const spentCodeKey = (codeHash: string) => hashSecret(`spent-code:${codeHash}`);
+    /** The family of every token an authorization code is redeemed for. */
+    const codeFamily = (codeHash: string) => hashSecret(`code-family:${codeHash}`);
     const protectedResources = Arr.map(config.resources ?? [], (entry): OidcProtectedResource =>
       P.isString(entry) ? { uri: entry, scopes: [] } : entry,
     );
@@ -4729,7 +4736,7 @@ export const make = (
                   redirect_uri: request.redirectUri,
                   ...clientDisplay(client, request.redirectUri),
                   scope: consentScopes.join(" "),
-                  ...(request.state !== undefined && { state: request.state }),
+                  ...definedKeys({ resource: request.resource, state: request.state }),
                 }),
               } satisfies OidcAuthorizeResult;
             }
@@ -4905,8 +4912,10 @@ export const make = (
               Option.fromUndefinedOr(record.resource),
             );
             // The family this code's tokens join, recorded before the spend so
-            // that a replay which finds the code gone always finds it.
-            const familyId = yield* randomToken();
+            // that a replay which finds the code gone always finds it. Derived
+            // from the code: concurrent redemptions write one record, and a
+            // family of its own in each would hide the winner's tokens.
+            const familyId = yield* codeFamily(codeHash);
             const now = yield* DateTime.now;
             yield* tokenStore.create({
               tokenHash: yield* rotationRecordKey(yield* spentCodeKey(codeHash)),

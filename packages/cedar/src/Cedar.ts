@@ -250,11 +250,18 @@ const decode = <S extends Schema.ConstraintDecoder<unknown>>(
 const decodePolicy = decode(policyJson, "policy");
 const decodePolicySet = decode(policySetJson, "policy set");
 
-const toRef = (json: typeof ref.Type): Checked<Entity.EntityRef> =>
-  Option.match(entityRefOf(json), {
-    onNone: () => unsupported("entity", "an entity needs a non-empty type and id"),
-    onSome: Result.succeed,
-  });
+/**
+ * An entity a scope names, held to what an export would write: a misspelt type
+ * matches nothing, which would leave a `forbid` silently never applying.
+ */
+const toRef =
+  (position: Position) =>
+  (json: typeof ref.Type): Checked<Entity.EntityRef> =>
+    Option.match(entityRefOf(json), {
+      onNone: () => unsupported("entity", "an entity needs a non-empty type and id"),
+      onSome: (named) =>
+        Result.map((position === "action" ? actionUid : cedarUid)(named), () => named),
+    });
 
 /** A scope, and what the kernel's scope cannot hold as conditions of its own. */
 interface ImportedScope {
@@ -279,21 +286,23 @@ const fromTypeScope = (
   if (position === "action") {
     return unsupported("action scope", "Cedar has no `is` in the action scope");
   }
-  const scope = Policy.isType(json.entity_type);
-  if (json.in === undefined) return Result.succeed(just(scope));
-  return "slot" in json.in
-    ? unsupported("is … in slot", "a kernel template's slot scope names no type")
-    : Result.map(toRef(json.in.entity), (parent) => ({
-        scope,
-        also: [inAny(scopeOperands[position], [parent])],
-      }));
+  return Result.flatMap(cedarType(json.entity_type), (type): Checked<ImportedScope> => {
+    const scope = Policy.isType(type);
+    if (json.in === undefined) return Result.succeed(just(scope));
+    return "slot" in json.in
+      ? unsupported("is … in slot", "a kernel template's slot scope names no type")
+      : Result.map(toRef(position)(json.in.entity), (parent) => ({
+          scope,
+          also: [inAny(scopeOperands[position], [parent])],
+        }));
+  });
 };
 
 const fromEntitiesScope = (
   position: Position,
   entities: Extract<ScopeJson, { readonly entities: unknown }>["entities"],
 ): Checked<ImportedScope> =>
-  Result.map(Result.all(Arr.map(entities, toRef)), (refs) =>
+  Result.map(Result.all(Arr.map(entities, toRef(position))), (refs) =>
     refs.length === 1
       ? just(Policy.inScope(Arr.getUnsafe(refs, 0)))
       : { scope: Policy.any, also: [inAny(scopeOperands[position], refs)] },
@@ -308,7 +317,7 @@ const fromScope = (position: Position, json: ScopeJson): Checked<ImportedScope> 
       : unsupported("slot", `\`${json.slot}\` is not a slot of the ${position} scope`);
   }
   if ("entities" in json) return fromEntitiesScope(position, json.entities);
-  return Result.map(toRef(json.entity), (entity) =>
+  return Result.map(toRef(position)(json.entity), (entity) =>
     just(json.op === "==" ? Policy.eq(entity) : Policy.inScope(entity)),
   );
 };
@@ -608,7 +617,7 @@ export const fromCedarPolicySet = (
     const links = yield* Result.all(
       Arr.map(set.templateLinks ?? [], ({ templateId, newId, values }) =>
         Result.gen(function* () {
-          const slots = yield* Result.all(R.map(values, toRef));
+          const slots = yield* Result.all(R.map(values, toRef("principal")));
           const { "?principal": principal, "?resource": resource, ...others } = slots;
           if (!R.isEmptyReadonlyRecord(others)) {
             return yield* unsupported("slot", "a link fills `?principal` and `?resource` only");

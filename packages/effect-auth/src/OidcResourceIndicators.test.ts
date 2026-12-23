@@ -40,6 +40,22 @@ describe("resource indicators (RFC 8707)", () => {
     expect(Exit.isSuccess(build(MCP))).toBe(true);
   });
 
+  it.effect("tells the consent page which resource the token is for", () =>
+    Effect.gen(function* () {
+      const service = oidcProvider({
+        config: {
+          resources: [MCP],
+          consentPage: "https://idp.test/consent",
+          dynamicRegistration: { skipConsent: false },
+        },
+      });
+      const { client } = yield* Effect.promise(() => registerClient(service));
+      const { redirect } = yield* exchangeCode(service, client.clientId, {}, { resource: MCP });
+      expect(redirect.origin + redirect.pathname).toBe("https://idp.test/consent");
+      expect(redirect.searchParams.get("resource")).toBe(MCP);
+    }),
+  );
+
   it.live("ignores resource when none is configured", () =>
     Effect.gen(function* () {
       const service = oidcProvider();

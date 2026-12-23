@@ -18,11 +18,14 @@
  */
 import { describe, expect } from "vite-plus/test";
 import { it } from "@effect/vitest";
+import * as Arr from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Eq from "effect/Equal";
 import { generateKeyPairSync } from "node:crypto";
 import { SignedXml } from "xml-crypto";
 import { SamlError, type SamlVerifyInput } from "../Saml.ts";
+import { FUZZ_TIMEOUT_MS, failingSeeds } from "../testing/Fuzz.ts";
 import { verifier } from "./index.ts";
 
 const IDP = "https://idp.acme.test/metadata";
@@ -479,6 +482,31 @@ describe("SamlVerifier.verify — addressing and validity", () => {
     }),
   );
 
+  it.effect("takes the Response's InResponseTo from its root tag, never from a comment", () =>
+    Effect.gen(function* () {
+      // Canonicalization drops comments, so one can be added to a signed
+      // Response without breaking its signature.
+      const bare = responseXml(assertionXml().replace(` InResponseTo="${REQUEST_ID}"`, "")).replace(
+        ` InResponseTo="${REQUEST_ID}"`,
+        "",
+      );
+      const signed = sign(sign(bare, ASSERTION_XPATH), "/*[local-name(.)='Response']");
+      const forged = [
+        signed.replace("<samlp:Status>", `<!-- InResponseTo="${REQUEST_ID}" --><samlp:Status>`),
+        `<!-- <r InResponseTo="${REQUEST_ID}"> -->${signed}`,
+      ];
+      const overrides = { wantAuthnResponseSigned: true, expectedInResponseTo: REQUEST_ID };
+      const errors = yield* Effect.forEach(
+        forged,
+        (xml) => Effect.flip(verifier.verify(input(xml, overrides))),
+        { concurrency: 1 },
+      );
+      expect(errors.map((error) => error.message)).toEqual(
+        Arr.replicate("SAML response does not answer the expected AuthnRequest", 2),
+      );
+    }),
+  );
+
   it.effect(
     "reads InResponseTo from the document, not node-saml's profile, so decoys count too",
     () =>
@@ -493,6 +521,58 @@ describe("SamlVerifier.verify — addressing and validity", () => {
         const err = yield* Effect.promise(() => flip(decoy));
         expect(err.message).toMatch(/InResponseTo disagrees/);
       }),
+  );
+});
+
+describe("SamlVerifier.verify — edited after signing", () => {
+  const signedTwice = () => sign(validResponse(), "/*[local-name(.)='Response']");
+  const forged = assertionXml({ nameId: "admin@acme.test", assertionId: "_forged" });
+  /** What an attacker can add without the key: noise canonicalization drops, and decoys. */
+  const additions = [
+    "<!--x-->",
+    "<?p x?>",
+    "<![CDATA[x]]>",
+    "&#65;",
+    ' ID="_forged"',
+    ' InResponseTo="_forged"',
+    ' Destination="https://evil.test"',
+    "<saml:NameID>admin@acme.test</saml:NameID>",
+    `<saml:Attribute Name="role"><saml:AttributeValue>admin</saml:AttributeValue></saml:Attribute>`,
+    forged,
+    `<samlp:Extensions>${forged}</samlp:Extensions>`,
+  ];
+
+  it.live.each<readonly [string, string]>([
+    ["assertion", validResponse()],
+    ["response", signedTwice()],
+  ])(
+    "a signed %s is refused or reads as it was signed",
+    ([, xml]) =>
+      Effect.gen(function* () {
+        const signed = yield* verifier.verify(input(xml));
+        const readsAsSigned = (mutant: string) =>
+          Effect.map(verifier.verify(input(mutant)), (read) => Eq.equals(read, signed));
+        // Every twentieth place an addition could start or end a name, value or tag.
+        const places = Arr.fromIterable(xml.matchAll(/[<>"]/g)).flatMap(({ index }) => [
+          index,
+          index + 1,
+        ]);
+        const altered = yield* Effect.filter(
+          additions.flatMap((addition, offset) =>
+            places
+              .filter((_, index) => index % 20 === offset)
+              .map((at) => ({ addition, at, xml: xml.slice(0, at) + addition + xml.slice(at) })),
+          ),
+          (mutant) =>
+            Effect.map(
+              Effect.orElseSucceed(readsAsSigned(mutant.xml), () => true),
+              (same) => !same,
+            ),
+        );
+        expect(altered.map(({ addition, at }) => ({ addition, at }))).toEqual([]);
+        expect(yield* failingSeeds([xml], readsAsSigned)).toEqual([]);
+      }),
+    FUZZ_TIMEOUT_MS,
   );
 });
 

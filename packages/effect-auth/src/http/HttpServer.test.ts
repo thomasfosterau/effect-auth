@@ -2987,6 +2987,32 @@ describe("request body size limit", () => {
     }),
   );
 
+  it.effect("refuses JSON nested past any real document with 400, and other bodies never", () =>
+    Effect.gen(function* () {
+      const handler = handlerFor(makeFixture());
+      const deep = `${"[".repeat(9000)}${"]".repeat(9000)}`;
+      const post = (path: string, contentType: string, body: string) =>
+        Effect.promise(() =>
+          handler(
+            new Request(`http://test${path}`, {
+              method: "POST",
+              headers: { "content-type": contentType },
+              body,
+            }),
+          ),
+        );
+      const attributes = `"attributes":{"email":"a@b.com","password":"${PW}","attributes":{"a":${deep}}}`;
+      const document = `{"data":{"type":"users",${attributes}}}`;
+      const refused = yield* post("/users", "application/vnd.api+json", document);
+      expect(refused.status).toBe(400);
+      expect(yield* Effect.promise(() => jsonBody(refused, MessageBody))).toEqual({
+        message: "Bad Request",
+      });
+      const form = yield* post("/users", "application/x-www-form-urlencoded", `a=${deep}`);
+      expect(form.status).toBe(415);
+    }),
+  );
+
   it.effect("serves a streamed body within the limit", () =>
     Effect.gen(function* () {
       const handler = handlerFor(makeFixture(), { maxBodySize: 65536 });
