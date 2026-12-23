@@ -131,6 +131,8 @@ const verifier = Password.multiAlgorithmVerifier([argon2Hasher(), Password.pbkdf
 
 Moving off this package onto the core hasher needs no migration: both write and read the same `$argon2id$v=19$…` strings, and the core's tests verify hashes this package wrote. Stored `argon2i` and `argon2d` hashes are the exception, since the core hasher reads only argon2id; keep this package in the verifier until they have been re-hashed.
 
+For users imported with bcrypt hashes, see [Importing users with bcrypt passwords](bcrypt-migration.md).
+
 ## Peppering
 
 A pepper is a secret mixed into every password before it is hashed and kept apart from the database. With one, a leak of the database alone gives an attacker nothing to crack offline; they need `AUTH_SECRET` too. It is off by default. Wrap any hasher in `Password.pepperedHasher` (or `pepperedHasherLayer`) to turn it on:

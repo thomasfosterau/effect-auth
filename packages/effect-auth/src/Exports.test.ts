@@ -17,6 +17,7 @@ const LOWERCASE = [
   "./client/testing",
   "./sql",
   "./scrypt",
+  "./bcrypt",
   "./saml",
   "./testing",
 ];

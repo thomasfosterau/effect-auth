@@ -28,6 +28,8 @@ catalog:
   "@types/better-sqlite3": ^9.6.0
   # The argon2 adapter's runtime dependency; 0.2.0 added cost parameters and verify limits.
   "@thomasfosterau/argon2": ^0.2.0
+  # `./bcrypt`'s optional peer.
+  "@thomasfosterau/bcrypt": ^0.1.1
   "@thomasfosterau/effect-connect": ^0.10.0
   # The core's aggregates and their ports (ADR-0029).
   "@thomasfosterau/effect-domain": ^0.2.0
@@ -73,6 +75,7 @@ catalogs:
   peers:
     "@thomasfosterau/effect-jsonapi": ^0.24.0 || ^0.25.0 || ^0.26.0 || ^0.27.0 || ^0.28.0 || ^0.29.0 || ^0.30.0 || ^0.31.0 || ^0.32.0
     "@node-saml/node-saml": ^5.2.0
+    "@thomasfosterau/bcrypt": ^0.1.1
     # Raised from ^4.0.0: the core uses `effect/crypto` (4.1), its `Password` module (4.1.5)
     # and its ML-DSA signatures (4.2.0), for post-quantum passkeys.
     effect: ^4.2.0
@@ -142,6 +145,7 @@ minimumReleaseAge: 1440
 minimumReleaseAgeExclude:
   - "@thomasfosterau/alchemy-github"
   - "@thomasfosterau/argon2"
+  - "@thomasfosterau/bcrypt"
   - "@thomasfosterau/effect-connect"
   - "@thomasfosterau/effect-domain"
   - "@thomasfosterau/effect-ext"
