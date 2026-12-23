@@ -25,6 +25,7 @@ import * as CryptoProfile from "../CryptoProfile.ts";
 import * as Errors from "../Errors.ts";
 import { evictionStores, revokeStandingAccess } from "../Eviction.ts";
 import { IdentifierStore } from "../Identifier.ts";
+import { isShallowJson } from "../JsonDepth.ts";
 import { isIdTokenAlgorithm, jwkSuitsAlgorithm, verifiesWithJwk } from "../JwsSignature.ts";
 import { lifetime } from "../Lifetime.ts";
 import { emailDomain, EmailPolicy, normalizeDomain } from "../Normalize.ts";
@@ -305,7 +306,16 @@ const pollFailed = authError("Polling the Shared Signals transmitter failed");
 const Jwks = Schema.Struct({ keys: Schema.Array(Schema.JsonObject) });
 const decodeJwks = Schema.decodeUnknownEffect(Jwks);
 const decodeSegment = Schema.decodeUnknownEffect(
-  Schema.StringFromBase64Url.pipe(Schema.decodeTo(Schema.fromJsonString(Schema.JsonObject))),
+  Schema.StringFromBase64Url.pipe(
+    Schema.check(
+      Schema.makeFilter(isShallowJson, {
+        identifier: "ShallowJson",
+        title: "Shallow JSON",
+        description: "JSON nested no deeper than the claims are later compared",
+      }),
+    ),
+    Schema.decodeTo(Schema.fromJsonString(Schema.JsonObject)),
+  ),
 );
 const decodeClaims = Schema.decodeUnknownEffect(Event.SetClaims);
 

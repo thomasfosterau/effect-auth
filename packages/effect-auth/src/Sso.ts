@@ -299,10 +299,16 @@ export class SsoService extends Context.Service<
      * {@link OAuthStateStore}'s atomic `consume` before the code is
      * exchanged, so a replayed callback (sequential or concurrent, after a
      * success or after a failure) fails with {@link SsoError}.
+     *
+     * Pass the connection whose redirect URI the callback arrived on, and the
+     * callback's `iss` parameter when there is one ({@link SsoCallbackBinding}):
+     * a state started at another connection, or an `iss` that is not the
+     * connection's issuer, is refused before the code is exchanged.
      */
     readonly handleCallback: (
       state: string,
       code: string,
+      binding?: SsoCallbackBinding,
     ) => Effect.Effect<SsoSignInResult, SsoError | SsoUpstreamError | AuthError | HookError>;
 
     /**
@@ -553,6 +559,40 @@ const refuseRelinked = (
         )
       : Effect.void,
   );
+
+/**
+ * What the application knows about an OIDC callback request itself, checked
+ * against the connection its `state` was started at before the code is
+ * exchanged. Without either, a hostile IdP on one connection can steer a
+ * browser that is signing in to another connection's IdP, and have that IdP's
+ * code sent to its own token endpoint (an IdP mix-up).
+ *
+ * @since 0.20.0
+ */
+export interface SsoCallbackBinding {
+  /**
+   * The connection whose `redirectUri` the callback arrived on. It protects
+   * only when each connection has a redirect URI of its own.
+   */
+  readonly providerId?: string;
+  /** The callback's `iss` parameter (RFC 9207), when the IdP sent one. */
+  readonly iss?: string;
+}
+
+/** Refuse a callback that did not come from the connection its state was started at. */
+const requireCallbackBinding = (
+  provider: OidcSsoProvider,
+  { iss, providerId }: SsoCallbackBinding = {},
+): Effect.Effect<void, SsoError> =>
+  (providerId === undefined || providerId === provider.id) &&
+  (iss === undefined || iss === provider.issuer)
+    ? Effect.void
+    : Effect.fail(
+        new SsoError({
+          code: ErrorCode.SSO_STATE_INVALID,
+          message: "The callback did not come from the SSO connection the sign-in was started at",
+        }),
+      );
 
 /** Build the OAuth provider config for an SSO connection. */
 const toOAuthConfig = (provider: OidcSsoProvider): OAuthProviderConfig => ({
@@ -1549,6 +1589,7 @@ export const make = (
       handleCallback: Effect.fn("SsoService.handleCallback")(function* (
         state: string,
         code: string,
+        binding?: SsoCallbackBinding,
       ) {
         const stateStore = hashedStates;
 
@@ -1600,6 +1641,7 @@ export const make = (
             message: "SSO state belongs to a SAML connection; use handleSamlCallback",
           });
         }
+        yield* requireCallbackBinding(provider, binding);
 
         const oauth = OAuth.provider(
           stateProviderName(provider.id),

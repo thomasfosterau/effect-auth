@@ -232,6 +232,11 @@ describe("what the kernel cannot express is refused", () => {
     ["slot", cedarPolicy({ principal: { op: "==", slot: "?principal" } })],
     ["action scope", cedarPolicy({ action: { op: "is", entity_type: "Action" } })],
     ["entity", cedarPolicy({ principal: { op: "==", entity: { type: "User", id: "" } } })],
+    // A type Cedar cannot name matches nothing: a forbid that would never apply.
+    ["entity type", cedarPolicy({ principal: { op: "==", entity: { type: "User ", id: "a" } } })],
+    ["entity type", cedarPolicy({ resource: { op: "is", entity_type: "Docu-ment" } })],
+    ["action scope", cedarPolicy({ action: { op: "==", entity: { type: "Actio", id: "a" } } })],
+    ["action scope", cedarPolicy({ action: { op: "in", entities: [readDoc, alice] } })],
     ["policy", cedarPolicy({ principal: { op: "~", entity: alice } })],
     ["policy", cedarPolicy({ principal: { op: "All", in: { entity: alice } } })],
     ["policy", cedarPolicy({ priority: 1 })],

@@ -290,11 +290,11 @@ class RootReader extends Document {
  * children whose local name is `child`, in document order. Refuses what
  * {@link wellFormedProblem} refuses, and markup inside such a child. Unlike a
  * regular expression over the document, it is not misled by a tag in a
- * comment before the root.
+ * comment before the root. Without `child`, no text is read.
  */
 export const readRoot = (
   xml: string,
-  child: string,
+  child = "",
 ): Result.Result<
   { readonly attributes: Readonly<Record<string, string>>; readonly texts: ReadonlyArray<string> },
   string

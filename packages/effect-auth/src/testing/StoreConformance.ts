@@ -3564,6 +3564,21 @@ const oidcClientTokenCase = <E, R>() => ({
     }),
 });
 
+/** Concurrent redemptions of one authorization code write one record between them. */
+const oidcTokenReplaceCase = <E, R>() => ({
+  name: "create replaces the record with its tokenHash",
+  run: (newUser: () => Effect.Effect<string, E, R>) =>
+    Effect.gen(function* () {
+      const store = yield* OidcTokenStore;
+      const userId = yield* newUser();
+      const first: OidcToken = { ...makeOidcToken(userId), familyId: uuid() };
+      const again: OidcToken = { ...first, clientId: "another-client", scopes: ["email"] };
+      yield* store.create(first);
+      yield* store.create(again);
+      yield* expectEqual("the record", yield* store.get(first.tokenHash), again);
+    }),
+});
+
 /**
  * A group delete of `OidcTokenStore` (`deleteByFamily`, `deleteByClientId`):
  * every kind of record in the group goes, a record outside it stays, and an
@@ -3641,6 +3656,7 @@ export const oidcTokenStoreConformance = <E = never, R = never>(
       store.deleteByClientId(clientId),
     ),
     oidcClientTokenCase<E, R>(),
+    oidcTokenReplaceCase<E, R>(),
     ...consumeCases<OidcTokenStore, typeof OidcTokenStore.Service, OidcToken, E, R>(
       OidcTokenStore,
       {

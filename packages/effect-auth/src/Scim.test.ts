@@ -4,6 +4,7 @@ import { it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Order from "effect/Order";
 import * as Struct from "effect/Struct";
@@ -54,6 +55,7 @@ import { SessionService } from "./SessionService.ts";
 import { type NewUserIdentifier, UserStore } from "./UserStore.ts";
 import { UserService, UserServiceStore } from "./User.ts";
 import type * as Types from "./Types.ts";
+import { FUZZ_TIMEOUT_MS, failingJsonSeeds, failingSeeds } from "./testing/Fuzz.ts";
 import { expectSpecJson } from "./testing/WireFormat.ts";
 import { ApiKeyStore, type ApiKey } from "./ApiKey.ts";
 import { OidcConsentStore, OidcTokenStore, type OidcToken } from "./OidcProvider.ts";
@@ -1630,7 +1632,13 @@ const makeHttpFixture = async (
   );
 
   const scimServiceLayer = ScimService.layer(config).pipe(Layer.provide(stores.layer));
-  const withScim: Layer.Layer<AuthServices> = Layer.mergeAll(stores.layer, base, scimServiceLayer);
+  const withScim: Layer.Layer<AuthServices> = Layer.mergeAll(
+    stores.layer,
+    base,
+    scimServiceLayer,
+    // The fuzz cases send thousands of requests, each logged.
+    Logger.layer([]),
+  );
   const withoutScim: Layer.Layer<AuthServices> = Layer.mergeAll(stores.layer, base);
 
   const service = await Effect.runPromise(Scim.make(config).pipe(Effect.provide(stores.layer)));
@@ -2569,4 +2577,80 @@ describe("ScimService — managed users", () => {
       }),
     );
   });
+});
+
+const CreatedBody = Schema.Struct({ id: Schema.String });
+
+const patchOf = (...Operations: ReadonlyArray<Types.JsonObject>): Types.JsonObject => ({
+  schemas: ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+  Operations,
+});
+describe("mutated SCIM requests", () => {
+  it.live(
+    "reach no other organization's users, and never fail the server",
+    () =>
+      Effect.gen(function* () {
+        const fx = yield* Effect.promise(() => makeHttpFixture());
+        fx.seedDomain(ORG_B, "bee.test");
+        const send = (method: string, path: string, body?: Schema.Json, token = fx.token) =>
+          Effect.promise(() =>
+            fx.handler(scimReq(method, path, { token, ...definedKeys({ body }) })),
+          );
+        const createdBy = Effect.fn("createdBy")(function* (token: string, userName: string) {
+          const response = yield* send("POST", "/Users", { ...ADA, userName }, token);
+          expect(response.status).toBe(201);
+          return (yield* Effect.promise(() => jsonBody(response, CreatedBody))).id;
+        });
+        const ada = yield* createdBy(fx.token, "ada@acme.test");
+        const bob = yield* createdBy(fx.otherToken, "bob@bee.test");
+        const groupResponse = yield* send("POST", "/Groups", {
+          schemas: ["urn:ietf:params:scim:schemas:core:2.0:Group"],
+          displayName: "Engineering",
+          members: [{ value: ada }],
+        });
+        const group = yield* Effect.promise(() => jsonBody(groupResponse, CreatedBody));
+        const readBob = Effect.flatMap(
+          send("GET", `/Users/${bob}`, undefined, fx.otherToken),
+          (r) => Effect.promise(() => r.text()),
+        );
+        const before = yield* readBob;
+        const contained = Effect.fn("contained")(function* (response: Response) {
+          const text = yield* Effect.promise(() => response.text());
+          const disclosed = response.ok && text.includes(bob);
+          return response.status < 500 && !disclosed && (yield* readBob) === before;
+        });
+
+        const users: readonly [Types.JsonObject, Types.JsonObject] = [
+          { ...ADA, userName: "new@acme.test", emails: [{ value: "bob@bee.test" }] },
+          { ...ADA, active: true },
+        ];
+        const userPatches = [
+          patchOf({ op: "Add", path: 'emails[type eq "work"].value', value: "a@acme.test" }),
+          patchOf({ op: "replace", value: { "name.givenName": "Ada", active: "true" } }),
+          patchOf({ op: "replace", path: "userName", value: "bob@bee.test" }),
+        ] as const;
+        const groupPatches = [
+          patchOf({ op: "add", path: "members", value: [{ value: ada }, { value: bob }] }),
+          patchOf({ op: "remove", path: `members[value eq "${bob}"]` }),
+          patchOf({ op: "replace", path: "displayName", value: "Sales" }),
+        ] as const;
+        const check = (method: string, path: string) => (mutant: Schema.Json) =>
+          Effect.flatMap(send(method, path, mutant), contained);
+        expect(yield* failingJsonSeeds(users, check("POST", "/Users"))).toEqual([]);
+        expect(yield* failingJsonSeeds(users, check("PUT", `/Users/${ada}`))).toEqual([]);
+        expect(yield* failingJsonSeeds(userPatches, check("PATCH", `/Users/${ada}`))).toEqual([]);
+        expect(
+          yield* failingJsonSeeds(groupPatches, check("PATCH", `/Groups/${group.id}`)),
+        ).toEqual([]);
+        expect(
+          yield* failingSeeds(['userName eq "bob@bee.test"', `id eq "${bob}"`], (filter) =>
+            Effect.flatMap(
+              send("GET", `/Users?${new URLSearchParams({ filter }).toString()}`),
+              contained,
+            ),
+          ),
+        ).toEqual([]);
+      }),
+    FUZZ_TIMEOUT_MS,
+  );
 });

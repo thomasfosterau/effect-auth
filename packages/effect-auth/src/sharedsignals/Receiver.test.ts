@@ -24,6 +24,7 @@ import { OAuthAccountStore } from "../oauth/OAuthAccount.ts";
 import { SessionService } from "../SessionService.ts";
 import { SessionStore } from "../SessionStore.ts";
 import { type OidcSsoProvider, SsoProviderStore } from "../SsoProviderStore.ts";
+import { FUZZ_TIMEOUT_MS, failingJsonSeeds, failingSeeds, jsonMembers } from "../testing/Fuzz.ts";
 import { atTestEpoch, TEST_EPOCH } from "../testing/TestEpoch.ts";
 import * as Testing from "../testing/index.ts";
 import { testJwsKeyPair, testSignJws } from "../testing/TestJws.ts";
@@ -604,6 +605,65 @@ describe("SsfReceiver.layer", () => {
       );
       expect(builds.map((exit) => Exit.hasDies(exit))).toEqual([true, true]);
     }),
+  );
+
+  it.effect("refuses claims nested too deeply to compare with a redelivery", () =>
+    Effect.gen(function* () {
+      yield* atTestEpoch;
+      const { session } = yield* seedUser("ada");
+      const deep = Arr.reduce<number, Schema.Json>(Arr.range(1, 2000), 0, (nested) => [nested]);
+      expect(yield* refusal(sign(claimsOf({ extra: deep })))).toBe("invalid_request");
+      expect(yield* sessionsOf("ada")).toEqual([session.id]);
+    }).pipe(Effect.provide(world())),
+  );
+
+  it.effect(
+    "a mutated SET never touches a user it does not name",
+    () =>
+      Effect.gen(function* () {
+        yield* atTestEpoch;
+        yield* seedUser("ada");
+        const bystander = yield* seedUser("grace");
+        const details = {
+          event_timestamp: NOW_S,
+          change_type: "revoke",
+          "new-value": "ada@new.example",
+          credential_type: "password",
+          current_status: "not-compliant",
+          previous_status: "compliant",
+          current_level: "nist-aal1",
+          state: "s",
+        };
+        const sets = [
+          claimsOf(),
+          ...R.values(EventType).map((type) => claimsOf(event(type, details))),
+          claimsOf({ sub_id: { format: "iss_sub", iss: ISSUER, sub: "ada" } }),
+          claimsOf({ sub_id: { format: "complex", user: ada } }),
+          claimsOf({ sub_id: { format: "aliases", identifiers: [ada] } }),
+        ] as const;
+        let count = 0;
+        const deliver = (mutant: Schema.Json) => {
+          count += 1;
+          const claims = jsonMembers(mutant);
+          // A `jti` seen before would end the check early.
+          return receive(
+            sign(claims["jti"] === "set-1" ? { ...claims, jti: `set-${count}` } : claims),
+          );
+        };
+        const spared = Effect.map(sessionsOf("grace"), Arr.contains(bystander.session.id));
+        expect(
+          yield* failingJsonSeeds(sets, (mutant) =>
+            Effect.andThen(
+              Effect.exit(Effect.catchTag(deliver(mutant), "SsfError", () => Effect.void)),
+              (exit) => (Exit.hasDies(exit) ? Effect.succeed(false) : spared),
+            ),
+          ),
+        ).toEqual([]);
+        expect(
+          yield* failingSeeds([sign(claimsOf())], (set) => Effect.as(receive(set), true)),
+        ).toEqual([]);
+      }).pipe(Effect.provide(world())),
+    FUZZ_TIMEOUT_MS,
   );
 
   it.effect("forgets a jti only once its SET would be too old anyway", () =>

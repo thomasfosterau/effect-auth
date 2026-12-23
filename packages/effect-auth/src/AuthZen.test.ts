@@ -22,9 +22,11 @@ import * as Condition from "./Condition.ts";
 import * as Entity from "./Entity.ts";
 import { AuthError } from "./Errors.ts";
 import * as Policy from "./Policy.ts";
+import { FUZZ_TIMEOUT_MS, failingJsonSeeds } from "./testing/Fuzz.ts";
 import { failureOf } from "./testing/ResultAssertions.ts";
 
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const decodeJson = Schema.decodeSync(Schema.fromJsonString(Schema.Json));
 
 // ---------------------------------------------------------------------------
 // The AuthZEN interop "Todo" scenario: its users, policies and decisions
@@ -935,5 +937,50 @@ describe("remote", () => {
       );
       expect(up.allowed).toBe(true);
     }),
+  );
+});
+
+describe("mutated requests", () => {
+  it.live.each<readonly [string, unknown]>([
+    ["/access/v1/evaluation", evaluation(MORTY, "can_update_todo", todo("9f", RICK))],
+    [
+      "/access/v1/evaluations",
+      {
+        subject: { type: "user", id: MORTY },
+        action: { name: "can_update_todo" },
+        context: {},
+        options: { evaluations_semantic: "deny_on_first_deny" },
+        evaluations: [{ resource: todo("9f", RICK) }, { resource: todo("9e", MORTY) }],
+      },
+    ],
+    [
+      "/access/v1/search/resource",
+      {
+        subject: { type: "user", id: MORTY },
+        action: { name: "can_read_doc" },
+        resource: { type: "doc" },
+        page: { size: 2, token: "x" },
+      },
+    ],
+  ])(
+    "%s answers without a server error",
+    ([path, sample]) =>
+      Effect.acquireUseRelease(
+        Effect.sync(() => HttpRouter.toWebHandler(app(), { disableLogger: true })),
+        ({ handler }) =>
+          Effect.gen(function* () {
+            expect(
+              yield* failingJsonSeeds([decodeJson(encodeJson(sample))], (mutant) =>
+                Effect.map(
+                  Effect.promise(() => handler(postText(path, encodeJson(mutant)))),
+                  // `501`: a type the search is not configured for.
+                  ({ status }) => status < 500 || status === 501,
+                ),
+              ),
+            ).toEqual([]);
+          }),
+        ({ dispose }) => Effect.promise(dispose),
+      ),
+    FUZZ_TIMEOUT_MS,
   );
 });

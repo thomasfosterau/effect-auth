@@ -20,6 +20,7 @@ import type * as OAuth from "./oauth/OAuth.ts";
 import { ApiKeyStore } from "./ApiKey.ts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import { HttpClient } from "effect/http";
 
 import * as Layer from "effect/Layer";
 import * as MutableHashMap from "effect/MutableHashMap";
@@ -804,6 +805,34 @@ describe("SsoService", () => {
         Effect.provide(layer),
       );
       expect(err).toBeInstanceOf(SsoError);
+    }),
+  );
+
+  it.effect("refuses a callback from another connection before exchanging its code", () =>
+    Effect.gen(function* () {
+      const { layer } = makeStores();
+      const fetched: Array<string> = [];
+      const outbound = Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make((_request, url) => {
+          fetched.push(url.href);
+          return Effect.die("the code must not leave");
+        }),
+      );
+      yield* Effect.gen(function* () {
+        const sso = yield* Sso.make();
+        const hostile = yield* sso.registerProvider("admin", ACME);
+        const refused = (binding: Sso.SsoCallbackBinding) =>
+          Effect.gen(function* () {
+            const { state } = yield* sso.signIn({ providerId: hostile.id });
+            const error = yield* Effect.flip(sso.handleCallback(state, "victims-code", binding));
+            expect(error).toMatchObject({ code: "SSO_STATE_INVALID" });
+          });
+        yield* refused({ providerId: "another-connection" });
+        yield* refused({ iss: "https://honest-idp.test" });
+        yield* refused({ providerId: hostile.id, iss: "https://honest-idp.test" });
+      }).pipe(Effect.provide(Layer.provideMerge(layer, outbound)));
+      expect(fetched).toEqual([]);
     }),
   );
 
@@ -1790,7 +1819,13 @@ describe("HTTP SSO endpoints", () => {
               name: "Worker",
             },
           },
-          () => fx.handler(callbackPost({ state, code: "auth-code" }, ssoStateCookie(signIn))),
+          () =>
+            fx.handler(
+              callbackPost(
+                { state, code: "auth-code", iss: REGISTER_BODY.issuer },
+                ssoStateCookie(signIn),
+              ),
+            ),
         ),
       );
       expect(callback.status).toBe(200);

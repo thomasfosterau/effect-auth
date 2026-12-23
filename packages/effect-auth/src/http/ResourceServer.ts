@@ -324,6 +324,14 @@ export const challengeResponse = (
     },
   });
 
+/**
+ * The URL a DPoP proof must name: the resource's origin and the request's path.
+ * Joined as text, since resolving a path that starts `//` would take its host
+ * from the request, and accept a proof made for that host.
+ */
+const requestUrl = (resource: string, path: string): string =>
+  new URL(resource).origin + (Str.startsWith("/")(path) ? path : `/${path}`);
+
 const challenge = (
   reason: ResourceServerChallenge["reason"],
   message: string,
@@ -374,7 +382,7 @@ export const authenticate = (
       .verify(token, {
         resource: config.resource,
         method: request.method,
-        url: new URL(request.url, config.resource).href,
+        url: requestUrl(config.resource, request.url),
         presentation,
       })
       .pipe(

@@ -931,10 +931,16 @@ export const SsoUrlView = Schema.Struct({
 });
 export type SsoUrlView = typeof SsoUrlView.Type;
 
-/** Request body for completing an SSO callback. */
+/**
+ * Request body for completing an SSO callback. `iss` is the callback's own
+ * parameter (RFC 9207), and `providerId` the connection whose redirect URI it
+ * arrived on: either refuses a code another connection's IdP issued.
+ */
 export const SsoCallbackPayload = Schema.Struct({
   state: TokenInput,
   code: TokenInput,
+  iss: Schema.optional(UrlInput),
+  providerId: Schema.optional(TokenInput),
 });
 export type SsoCallbackPayload = typeof SsoCallbackPayload.Type;
 

@@ -83,6 +83,8 @@ export interface ServerFixtureOptions {
   readonly organization?: boolean;
   /** Enable multi-session device lists (several accounts in one browser). */
   readonly multiSession?: { readonly maximumSessions?: number };
+  /** `Http.make`'s mount `prefix`. */
+  readonly prefix?: string;
   /**
    * The attribute keys a sign-up may set (`Http.make`'s `signUpAttributes`).
    * Default none: as in production, a sign-up keeps no attribute.
@@ -756,6 +758,7 @@ export const makeServerFixture = (options: ServerFixtureOptions = {}) => {
   const { handler } = Http.make({
     services,
     cookie: { ...options.cookie, secure: false },
+    ...(options.prefix !== undefined && { prefix: options.prefix }),
     ipRateLimit: false,
     ...(options.multiSession !== undefined && { multiSession: options.multiSession }),
     ...(options.signUpAttributes !== undefined && { signUpAttributes: options.signUpAttributes }),
