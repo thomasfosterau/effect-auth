@@ -30,6 +30,10 @@ const toJson = Schema.encodeSync(Schema.fromJsonString(Schema.Json));
 const realSetTimeout = globalThis.setTimeout;
 const nextTask = () => new Promise<void>((resolve) => realSetTimeout(resolve, 0));
 
+/** Resolves once no fake timer is pending, giving disposal as many real tasks as it takes. */
+const timersCleared = (): Promise<void> =>
+  vi.getTimerCount() === 0 ? Promise.resolve() : nextTask().then(timersCleared);
+
 const counted = (count: (input: RequestInfo | URL, init?: RequestInit) => void) => {
   const server = makeServerFixture();
   const base = makeCookieJarFetch(server.handler);
@@ -405,8 +409,10 @@ describe("background refresh", () => {
     expect(reads).toBe(baseline + 2);
 
     // The last subscriber leaving interrupts the polling fiber.
+    // The registry disposes of it on a later task: a poll before then would leave
+    // the unobserved read stale, and the next subscriber would read twice.
     unmount();
-    await nextTask();
+    await timersCleared();
     await vi.advanceTimersByTimeAsync(1000);
     expect(reads).toBe(baseline + 2);
 
