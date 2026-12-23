@@ -92,7 +92,7 @@ export type Stores =
   | Auth.Plugins.AccountLockoutStore
   | Auth.ApiKey.ApiKeyStore
   | Auth.Admin.AdminUserStore
-  | Auth.Organization.OrganizationStore
+  | Auth.Organization.OrganizationStores
   | Auth.AccountActivityStore.AccountActivityStore
   | Auth.AuditLog.AuditStore;
 

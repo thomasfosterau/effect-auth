@@ -452,16 +452,15 @@ const apiKeyStore = (tables: Portable.Tables) =>
     }),
   );
 
-/** `OrganizationStore`. */
+/** The five `OrganizationStores`. */
 const organizationStore = (tables: Portable.Tables) =>
-  Layer.effect(
-    Auth.Organization.OrganizationStore,
+  Layer.effectContext(
     Effect.gen(function* () {
       const handle = yield* OrmDatabase;
       const rows = yield* OrganizationStores.makeOrganizationStore(tables);
       const writes = yield* Auth.Domain.makeOrganizationStore();
       const domains = tables.organizationDomains;
-      return {
+      return Auth.Organization.organizationStores({
         ...rows,
         ...Struct.pick(writes, [
           "createOrganization",
@@ -489,7 +488,7 @@ const organizationStore = (tables: Portable.Tables) =>
               ),
             ),
           ).pipe(Effect.asVoid, Effect.mapError(storeFailure("organization.delete"))),
-      };
+      });
     }),
   );
 
@@ -512,7 +511,7 @@ export const layer = (
   | Auth.OAuth.OAuthUserStore
   | Auth.Admin.AdminUserStore
   | Auth.ApiKey.ApiKeyStore
-  | Auth.Organization.OrganizationStore,
+  | Auth.Organization.OrganizationStores,
   never,
   OrmDatabase
 > =>

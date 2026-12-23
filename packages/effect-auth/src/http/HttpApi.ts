@@ -1242,7 +1242,7 @@ export type DomainAttestationDocument = typeof DomainAttestationDocument.Type;
  *   unverified `manual` claim is refused.
  * - `POST /admin/organization-domains`: the operator's attestation, after
  *   checking ownership out of band, that the `organization` relationship
- *   controls `domain` (`OrganizationService.attestDomain`). Needs the
+ *   controls `domain` (`OrganizationDomainService.attestDomain`). Needs the
  *   server's admin rule (the mounted `AdminService`'s `AdminConfig`, else
  *   role `admin`), never an organization permission; `201` with the
  *   organization's claim, now `verified` with the `manual` strategy and the
@@ -1252,12 +1252,12 @@ export type DomainAttestationDocument = typeof DomainAttestationDocument.Type;
  *   `400`.
  * - `GET /admin/organization-domains?filter[domain]=…`: the operator's
  *   lookup of every organization's claim on the domain, in any state, oldest
- *   first, each with its `attester` (`OrganizationService.listDomainClaims`),
+ *   first, each with its `attester` (`OrganizationDomainService.listDomainClaims`),
  *   so a dispute can find the claim id to release. Gated as the attestation
  *   is; a missing or invalid domain answers `400`.
  * - `DELETE /admin/organization-domains/:id`: the operator's release of any
  *   organization's claim, whatever its state, for disputes
- *   (`OrganizationService.releaseDomain`). Gated as the attestation is;
+ *   (`OrganizationDomainService.releaseDomain`). Gated as the attestation is;
  *   `204`.
  *
  * The tenant endpoints answer the tenant's view, without `attester`.

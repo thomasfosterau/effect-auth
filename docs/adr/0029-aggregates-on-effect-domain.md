@@ -15,7 +15,7 @@ an organization.
    `TemplateLink`. Sessions, rate limits, one-time codes and tokens stay on their own stores: they
    are short-lived and unversioned.
 3. **The store contracts are built over the aggregates.** `Domain.layer` provides `UserStore`,
-   `UserServiceStore`, `ApiKeyStore`, `OrganizationStore` and `PolicyStore` over any backend that
+   `UserServiceStore`, `ApiKeyStore`, the organization stores and `PolicyStore` over any backend that
    fills effect-domain's `Transaction`, `Outbox` and `Repository` ports and our `Records`. A write
    is one command, decided again from fresh state when another writer got there first. Existing
    store implementations keep working, so adapters move one at a time.

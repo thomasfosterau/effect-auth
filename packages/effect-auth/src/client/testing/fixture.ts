@@ -610,7 +610,7 @@ export const makeServerFixture = (options: ServerFixtureOptions = {}) => {
   /** Domains whose DNS TXT record the stub verifier should "find". */
   const publishedDnsDomains = MutableHashSet.empty<string>();
 
-  const organizationStore: typeof Auth.Organization.OrganizationStore.Service = {
+  const organizationStore: Auth.Organization.OrganizationStoresImplementation = {
     createOrganization: (org) => Effect.sync(() => (MutableHashMap.set(orgs, org.id, org), org)),
     getOrganizationById: (id) => Effect.succeed(MutableHashMap.get(orgs, id)),
     getOrganizationBySlug: (slug) =>
@@ -727,7 +727,7 @@ export const makeServerFixture = (options: ServerFixtureOptions = {}) => {
 
   const organizationBase = Layer.mergeAll(
     core,
-    Layer.succeed(Auth.Organization.OrganizationStore)(organizationStore),
+    Layer.succeedContext(Auth.Organization.organizationStores(organizationStore)),
     Layer.succeed(Auth.Organization.OrganizationDomainStore)(
       Auth.Organization.memoryOrganizationDomainStore(domainRecords),
     ),
@@ -735,7 +735,7 @@ export const makeServerFixture = (options: ServerFixtureOptions = {}) => {
   );
   const organizationLayer = Layer.mergeAll(
     organizationBase,
-    Auth.Organization.OrganizationService.layer({
+    Auth.Organization.layer({
       // Clients resend at once; the cooldown has its own service tests.
       invitationResendCooldown: 0,
       sendInvitationEmail: ({ invitation, token }) =>

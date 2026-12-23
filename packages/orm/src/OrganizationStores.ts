@@ -1,5 +1,5 @@
 /**
- * `OrganizationStore` and `OrganizationDomainStore` over effect-orm:
+ * The organization stores and `OrganizationDomainStore` over effect-orm:
  * organizations, memberships, invitations, teams, team memberships, custom
  * roles and domain claims. The unique indexes hold what the service checks
  * before writing, under concurrency.
@@ -31,7 +31,7 @@ import {
 } from "./OrganizationRows.ts";
 import { type Query, queryRunner, routed, rowsAs, transaction } from "./internal.ts";
 
-/** What `OrganizationStore` takes. */
+/** What the organization stores take. */
 export interface OrganizationTables {
   readonly organizations: CoreTables["organizations"];
   readonly organizationMembers: CoreTables["organizationMembers"];
@@ -99,10 +99,10 @@ const makeDomainQueries = (
   tables: OrganizationDomainTables,
 ) => tableQueries<Domain>(query, read, tables.organizationDomains, domainFields);
 
-/** `OrganizationStore` over `tables`. */
+/** One implementation of the five `Auth.Organization.OrganizationStores` over `tables`. */
 export const makeOrganizationStore = (
   tables: OrganizationTables,
-): Effect.Effect<typeof Auth.Organization.OrganizationStore.Service, never, OrmDatabase> =>
+): Effect.Effect<Auth.Organization.OrganizationStoresImplementation, never, OrmDatabase> =>
   Effect.map(OrmDatabase, (handle) => {
     const query = queryRunner(handle);
     const read = routed(handle);
@@ -391,11 +391,13 @@ export const makeOrganizationDomainStore = (
     };
   });
 
-/** `OrganizationStore` as a layer. */
+/** The five `Auth.Organization.OrganizationStores` as a layer. */
 export const organizationLayer = (
   tables: OrganizationTables,
-): Layer.Layer<Auth.Organization.OrganizationStore, never, OrmDatabase> =>
-  Layer.effect(Auth.Organization.OrganizationStore, makeOrganizationStore(tables));
+): Layer.Layer<Auth.Organization.OrganizationStores, never, OrmDatabase> =>
+  Layer.effectContext(
+    Effect.map(makeOrganizationStore(tables), Auth.Organization.organizationStores),
+  );
 
 /**
  * `OrganizationDomainStore` as a layer; outside `Layers.layer`, since

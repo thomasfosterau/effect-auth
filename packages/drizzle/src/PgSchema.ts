@@ -148,7 +148,7 @@ const accountActivityColumns = () => ({
   lastSignInAt: instant("last_sign_in_at").notNull(),
 });
 
-// Organizations: `OrganizationStore` and `OrganizationDomainStore`.
+// Organizations: `OrganizationStores` and `OrganizationDomainStore`.
 
 const organizationColumns = () => ({
   id: text("id").primaryKey(),

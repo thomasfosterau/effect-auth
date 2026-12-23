@@ -17,7 +17,7 @@ account management, admin), API keys and rate limiting need:
 | `ApiKeyStore`                                        | `effect_auth_api_keys`                   | API keys by the SHA-256 hash of the key                |
 | `RateLimitStore`                                     | `effect_auth_rate_limits`                | One fixed-window counter per rate-limit key            |
 | `EmailVerificationStore`, `PasswordResetStore`       | `effect_auth_tokens`                     | Pending verification and reset tokens, by hash         |
-| `Organization.OrganizationStore`                     | `effect_auth_organizations` and six more | Organizations, members, invitations, teams, roles      |
+| the five `Organization.OrganizationStores`           | `effect_auth_organizations` and six more | Organizations, members, invitations, teams, roles      |
 | `Organization.OrganizationDomainStore`               | `effect_auth_organization_domains`       | Domain claims, one verified claim per domain           |
 | `AccountActivityStore`                               | `effect_auth_account_activity`           | Each user's last sign-in, for the idle-account sweep   |
 

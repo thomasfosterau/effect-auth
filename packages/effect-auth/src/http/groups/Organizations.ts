@@ -22,7 +22,12 @@ import {
   missingPermission,
   notAMember,
   OrganizationError,
+  InvitationService,
+  MembershipService,
+  OrganizationDomainService,
   OrganizationService,
+  OrgRoleService,
+  TeamService,
   type Organization,
   type Member,
   type Invitation,
@@ -38,8 +43,18 @@ import { type ResolvedCookieConfig, HttpCookieConfig } from "../CookieConfig.ts"
 import { requireSession } from "../RequestSession.ts";
 import { requireAdminCaller } from "../AdminCaller.ts";
 
-/** Resolve the organization service, or fail with 404. */
-const resolveOrganization = resolveOptional(OrganizationService, "Organizations are not enabled");
+/** What an operation resolves its service through: `404` when it is not mounted. */
+type Resolve<S> = ReturnType<typeof resolveOptional<never, S>>;
+
+const organizationService = resolveOptional(OrganizationService, "Organizations are not enabled");
+const membershipService = resolveOptional(MembershipService, "Organizations are not enabled");
+const invitationService = resolveOptional(InvitationService, "Invitations are not enabled");
+const domainService = resolveOptional(
+  OrganizationDomainService,
+  "Organization domains are not enabled",
+);
+const roleService = resolveOptional(OrgRoleService, "Custom roles are not enabled");
+const teamService = resolveOptional(TeamService, "Teams are not enabled");
 
 // --- Encoders for the organization / API-key domain types --------------------
 
@@ -199,36 +214,32 @@ const refusedInvitationSend = <A, R>(
   );
 
 /**
- * The organization service and the signed-in actor's id: `404` when
- * organizations are not enabled, `401` when the request carries no session.
+ * The service an operation needs and the signed-in actor's id: `404` when the
+ * service is not mounted, `401` when the request carries no session.
  */
-const organizationActor = (
+const organizationActor = <S>(
   request: HttpServerRequest.HttpServerRequest,
   cfg: ResolvedCookieConfig,
+  resolve: Resolve<S>,
 ) =>
   Effect.gen(function* () {
-    const org = yield* resolveOrganization;
+    const { service } = yield* resolve;
     const resolved = yield* requireSession(request, cfg);
-    return { org: org.service, actorId: resolved.user.id, resolved };
+    return { service, actorId: resolved.user.id, resolved };
   });
 
-/** The organization service as the signed-in actor sees it, and the actor's id. */
-type OrganizationOperation<A> = (
-  org: typeof OrganizationService.Service,
-  actorId: string,
-) => Effect.Effect<A, OrganizationError | AuthError>;
-
 /**
- * Run `operation` as the signed-in actor: `404` when organizations are not
- * enabled, `401` without a session, `403` when the service refuses.
+ * Run `operation` as the signed-in actor: `404` when its service is not
+ * mounted, `401` without a session, `403` when the service refuses.
  */
-const asOrganizationActor = <A>(
+const asOrganizationActor = <S, A>(
   request: HttpServerRequest.HttpServerRequest,
   cfg: ResolvedCookieConfig,
-  operation: OrganizationOperation<A>,
+  resolve: Resolve<S>,
+  operation: (service: S, actorId: string) => Effect.Effect<A, OrganizationError | AuthError>,
 ) =>
-  Effect.flatMap(organizationActor(request, cfg), ({ org, actorId }) =>
-    refusedForbidden(operation(org, actorId)),
+  Effect.flatMap(organizationActor(request, cfg, resolve), ({ service, actorId }) =>
+    refusedForbidden(operation(service, actorId)),
   );
 
 /**
@@ -241,26 +252,27 @@ const asOrganizationActor = <A>(
  * and a member without the permission get the same `403` and body.
  */
 const organizationTarget =
-  <A>(
+  <S, A>(
     cfg: ResolvedCookieConfig,
+    resolve: Resolve<S>,
     lookup: (
-      org: typeof OrganizationService.Service,
+      service: S,
       id: string,
     ) => Effect.Effect<Option.Option<A>, OrganizationError | AuthError>,
   ) =>
   (request: HttpServerRequest.HttpServerRequest, id: string, refusal: OrganizationError) =>
     Effect.gen(function* () {
-      const { org, actorId } = yield* organizationActor(request, cfg);
+      const { service, actorId } = yield* organizationActor(request, cfg, resolve);
       const target = yield* refusedForbidden(
         Effect.flatMap(
-          lookup(org, id),
+          lookup(service, id),
           Option.match({
             onNone: () => Effect.fail(refusal),
             onSome: Effect.succeed,
           }),
         ),
       );
-      return { org, actorId, target };
+      return { service, actorId, target };
     });
 
 /**
@@ -271,7 +283,8 @@ const organizationTarget =
 export const organizationsGroupLayer = HttpApiBuilder.group(AuthApi, "organizations", (handlers) =>
   Effect.gen(function* () {
     const cfg = yield* HttpCookieConfig;
-    const actor = (request: HttpServerRequest.HttpServerRequest) => organizationActor(request, cfg);
+    const actor = <S>(request: HttpServerRequest.HttpServerRequest, resolve: Resolve<S>) =>
+      organizationActor(request, cfg, resolve);
 
     /**
      * The organization `id` names with its members, as the signed-in actor: a
@@ -279,22 +292,24 @@ export const organizationsGroupLayer = HttpApiBuilder.group(AuthApi, "organizati
      * `403`, as the domain, role and team listings do.
      */
     const fullOrganization = (request: HttpServerRequest.HttpServerRequest, id: string) =>
-      asOrganizationActor(request, cfg, (org, actorId) => org.getFullOrganization(actorId, id));
+      asOrganizationActor(request, cfg, organizationService, (organizations, actorId) =>
+        organizations.getFullOrganization(actorId, id),
+      );
 
     return handlers
       .handle("list", ({ request }) =>
         Effect.gen(function* () {
-          const { org, resolved } = yield* actor(request);
-          const organizations = yield* storeFailure(org.listOrganizations(resolved.user.id));
-          return Handlers.collection(organizations.map(organizationResource));
+          const { service: organizations, resolved } = yield* actor(request, organizationService);
+          const joined = yield* storeFailure(organizations.listOrganizations(resolved.user.id));
+          return Handlers.collection(joined.map(organizationResource));
         }).pipe(JsonApiErrors.mapHttpErrors),
       )
       .handle("create", ({ payload, request }) =>
         Effect.gen(function* () {
-          const { org, resolved } = yield* actor(request);
+          const { service: organizations, resolved } = yield* actor(request, organizationService);
           const { name, slug, logo, metadata } = payload.data.attributes;
           const created = yield* refusedBadRequest(
-            org.createOrganization(resolved.user.id, {
+            organizations.createOrganization(resolved.user.id, {
               name,
               slug,
               ...(logo !== undefined && { logo }),
@@ -306,13 +321,17 @@ export const organizationsGroupLayer = HttpApiBuilder.group(AuthApi, "organizati
       )
       .handle("setActive", ({ payload, request }) =>
         Effect.gen(function* () {
-          const { org, actorId, resolved } = yield* actor(request);
+          const {
+            service: memberships,
+            actorId,
+            resolved,
+          } = yield* actor(request, membershipService);
           const organizationId = payload.data?.id ?? null;
           // Only an organization the actor is an active member of: a
           // stranger, a deactivated member and an unknown id get the same
           // `403`. Clearing it needs no check.
           if (organizationId !== null) {
-            yield* refusedForbidden(org.requireMembership(actorId, organizationId));
+            yield* refusedForbidden(memberships.requireMembership(actorId, organizationId));
           }
           const sessionManager = yield* SessionService;
           yield* sessionManager
@@ -333,7 +352,7 @@ export const organizationsGroupLayer = HttpApiBuilder.group(AuthApi, "organizati
       )
       .handle("update", ({ params, payload, request }) =>
         Effect.gen(function* () {
-          const { org, resolved } = yield* actor(request);
+          const { service: organizations, resolved } = yield* actor(request, organizationService);
           const { defaultRole, ...fields } = payload.data.attributes ?? {};
           const updates = {
             ...(fields.name !== undefined && { name: fields.name }),
@@ -353,14 +372,14 @@ export const organizationsGroupLayer = HttpApiBuilder.group(AuthApi, "organizati
               P.isNotUndefined,
             )
               ? yield* refusedForbidden(
-                  org.updateOrganization(resolved.user.id, params.id, updates),
+                  organizations.updateOrganization(resolved.user.id, params.id, updates),
                 )
               : undefined;
           const organization =
             defaultRole === undefined
               ? updated
               : yield* refusedForbidden(
-                  org.setDefaultRole(resolved.user.id, params.id, defaultRole),
+                  organizations.setDefaultRole(resolved.user.id, params.id, defaultRole),
                 );
           if (organization === undefined) {
             return yield* new S.NotFound({ message: "Organization not found" });
@@ -370,8 +389,8 @@ export const organizationsGroupLayer = HttpApiBuilder.group(AuthApi, "organizati
       )
       .handle("delete", ({ params, request }) =>
         Effect.gen(function* () {
-          const { org, resolved } = yield* actor(request);
-          yield* refusedForbidden(org.deleteOrganization(resolved.user.id, params.id));
+          const { service: organizations, resolved } = yield* actor(request, organizationService);
+          yield* refusedForbidden(organizations.deleteOrganization(resolved.user.id, params.id));
         }).pipe(JsonApiErrors.mapHttpErrors),
       )
       .handle("listMembers", ({ params, request }) =>
@@ -382,9 +401,9 @@ export const organizationsGroupLayer = HttpApiBuilder.group(AuthApi, "organizati
       )
       .handle("addMember", ({ params, payload, request }) =>
         Effect.gen(function* () {
-          const { org, resolved } = yield* actor(request);
+          const { service: memberships, resolved } = yield* actor(request, membershipService);
           const member = yield* refusedForbidden(
-            org.addMember(
+            memberships.addMember(
               resolved.user.id,
               params.id,
               payload.data.relationships.user.data.id,
@@ -397,8 +416,8 @@ export const organizationsGroupLayer = HttpApiBuilder.group(AuthApi, "organizati
       .handle("listInvitations", ({ params, request }) =>
         // `invitation:create`, as `invite` takes: a stranger, a member
         // without it and an unknown id all answer the same `403`.
-        asOrganizationActor(request, cfg, (org, actorId) =>
-          org.listInvitations(actorId, params.id),
+        asOrganizationActor(request, cfg, invitationService, (invitations, actorId) =>
+          invitations.listInvitations(actorId, params.id),
         ).pipe(
           Effect.map((invitations) => Handlers.collection(invitations.map(invitationResource))),
           JsonApiErrors.mapHttpErrors,
@@ -406,16 +425,16 @@ export const organizationsGroupLayer = HttpApiBuilder.group(AuthApi, "organizati
       )
       .handle("invite", ({ params, payload, request }) =>
         Effect.gen(function* () {
-          const { org, resolved } = yield* actor(request);
+          const { service: invitations, resolved } = yield* actor(request, invitationService);
           const invitation = yield* refusedInvitationSend(
-            org.inviteMember(resolved.user.id, params.id, payload.data.attributes),
+            invitations.inviteMember(resolved.user.id, params.id, payload.data.attributes),
           );
           return Handlers.data(invitationResource(invitation));
         }).pipe(JsonApiErrors.mapHttpErrors),
       )
       .handle("listDomains", ({ params, request }) =>
-        asOrganizationActor(request, cfg, (org, actorId) =>
-          org.listDomains(actorId, params.id),
+        asOrganizationActor(request, cfg, domainService, (domains, actorId) =>
+          domains.listDomains(actorId, params.id),
         ).pipe(
           Effect.map((domains) => Handlers.collection(domains.map(domainResource))),
           JsonApiErrors.mapHttpErrors,
@@ -424,16 +443,16 @@ export const organizationsGroupLayer = HttpApiBuilder.group(AuthApi, "organizati
       .handle("addDomain", ({ params, payload, request }) =>
         // The payload admits only the `dns` strategy, so the domain is
         // all there is to pass on.
-        asOrganizationActor(request, cfg, (org, actorId) =>
-          org.addDomain(actorId, params.id, { domain: payload.data.attributes.domain }),
+        asOrganizationActor(request, cfg, domainService, (domains, actorId) =>
+          domains.addDomain(actorId, params.id, { domain: payload.data.attributes.domain }),
         ).pipe(
           Effect.map((domain) => Handlers.data(domainResource(domain))),
           JsonApiErrors.mapHttpErrors,
         ),
       )
       .handle("listRoles", ({ params, request }) =>
-        asOrganizationActor(request, cfg, (org, actorId) =>
-          org.listOrgRoles(actorId, params.id),
+        asOrganizationActor(request, cfg, roleService, (roles, actorId) =>
+          roles.listOrgRoles(actorId, params.id),
         ).pipe(
           Effect.map((roles) => Handlers.collection(roles.map(orgRoleResource))),
           JsonApiErrors.mapHttpErrors,
@@ -441,32 +460,35 @@ export const organizationsGroupLayer = HttpApiBuilder.group(AuthApi, "organizati
       )
       .handle("createRole", ({ params, payload, request }) =>
         Effect.gen(function* () {
-          const { org, actorId } = yield* actor(request);
+          const { service: memberships, actorId } = yield* actor(request, membershipService);
           const { role, permissions } = payload.data.attributes;
-          yield* refusedForbidden(org.requirePermission(actorId, params.id, "role:manage"));
+          yield* refusedForbidden(memberships.requirePermission(actorId, params.id, "role:manage"));
+          const { service: roles } = yield* roleService;
           // A create never replaces: an existing definition is changed through
           // its own resource.
-          const defined = yield* refusedForbidden(org.listOrgRoles(actorId, params.id));
+          const defined = yield* refusedForbidden(roles.listOrgRoles(actorId, params.id));
           if (Arr.some(defined, (definition) => definition.role === role)) {
             return yield* new S.Conflict({
               message: `Role '${role}' is already defined; change it with PATCH /organization-roles/:id`,
             });
           }
           const created = yield* refusedForbidden(
-            org.upsertOrgRole(actorId, params.id, { role, permissions }),
+            roles.upsertOrgRole(actorId, params.id, { role, permissions }),
           );
           return Handlers.data(orgRoleResource(created));
         }).pipe(JsonApiErrors.mapHttpErrors),
       )
       .handle("listTeams", ({ params, request }) =>
-        asOrganizationActor(request, cfg, (org, actorId) => org.listTeams(actorId, params.id)).pipe(
+        asOrganizationActor(request, cfg, teamService, (teams, actorId) =>
+          teams.listTeams(actorId, params.id),
+        ).pipe(
           Effect.map((teams) => Handlers.collection(teams.map(teamResource))),
           JsonApiErrors.mapHttpErrors,
         ),
       )
       .handle("createTeam", ({ params, payload, request }) =>
-        asOrganizationActor(request, cfg, (org, actorId) =>
-          org.createTeam(actorId, params.id, { name: payload.data.attributes.name }),
+        asOrganizationActor(request, cfg, teamService, (teams, actorId) =>
+          teams.createTeam(actorId, params.id, { name: payload.data.attributes.name }),
         ).pipe(
           Effect.map((team) => Handlers.data(teamResource(team))),
           JsonApiErrors.mapHttpErrors,
@@ -489,13 +511,15 @@ export const organizationMembersGroupLayer = HttpApiBuilder.group(
     Effect.gen(function* () {
       const cfg = yield* HttpCookieConfig;
 
-      const target = organizationTarget(cfg, (org, id) => org.getMemberById(id));
+      const target = organizationTarget(cfg, membershipService, (memberships, id) =>
+        memberships.getMemberById(id),
+      );
 
       return handlers
         .handle("update", ({ params, payload, request }) =>
           Effect.gen(function* () {
             const {
-              org,
+              service: memberships,
               actorId,
               target: member,
             } = yield* target(request, params.id, missingPermission("member:update"));
@@ -505,23 +529,27 @@ export const organizationMembersGroupLayer = HttpApiBuilder.group(
             // editable), deactivate after one (so the new role is the one kept).
             const reactivated =
               status === "active" && memberStatus(member) === "inactive"
-                ? yield* refusedForbidden(org.reactivateMember(actorId, organizationId, userId))
+                ? yield* refusedForbidden(
+                    memberships.reactivateMember(actorId, organizationId, userId),
+                  )
                 : member;
             const reassigned =
               role === undefined
                 ? reactivated
                 : yield* refusedForbidden(
-                    org.updateMemberRole(actorId, organizationId, userId, role),
+                    memberships.updateMemberRole(actorId, organizationId, userId, role),
                   );
             const deactivates = status === "inactive" && memberStatus(reassigned) === "active";
             if (!deactivates && reassigned === member) {
               // Nothing changes; the answer still needs the permission a change would.
               yield* refusedForbidden(
-                org.requirePermission(actorId, organizationId, "member:update"),
+                memberships.requirePermission(actorId, organizationId, "member:update"),
               );
             }
             const settled = deactivates
-              ? yield* refusedForbidden(org.deactivateMember(actorId, organizationId, userId))
+              ? yield* refusedForbidden(
+                  memberships.deactivateMember(actorId, organizationId, userId),
+                )
               : reassigned;
             return Handlers.data(memberResource(settled));
           }).pipe(JsonApiErrors.mapHttpErrors),
@@ -529,29 +557,26 @@ export const organizationMembersGroupLayer = HttpApiBuilder.group(
         .handle("delete", ({ params, request }) =>
           Effect.gen(function* () {
             const {
-              org,
+              service: memberships,
               actorId,
               target: member,
             } = yield* target(request, params.id, missingPermission("member:delete"));
             // Your own membership: leaving, which needs no permission.
             yield* refusedForbidden(
               member.userId === actorId
-                ? org.leaveOrganization(actorId, member.organizationId)
-                : org.removeMember(actorId, member.organizationId, member.userId),
+                ? memberships.leaveOrganization(actorId, member.organizationId)
+                : memberships.removeMember(actorId, member.organizationId, member.userId),
             );
           }).pipe(JsonApiErrors.mapHttpErrors),
         )
         .handle("listTeams", ({ params, request }) =>
           Effect.gen(function* () {
-            const {
-              org,
-              actorId,
-              target: member,
-            } = yield* target(request, params.id, notAMember());
-            const teams = yield* refusedForbidden(
-              org.listTeamsForMember(actorId, member.organizationId, member.userId),
+            const { service: teams } = yield* teamService;
+            const { actorId, target: member } = yield* target(request, params.id, notAMember());
+            const joined = yield* refusedForbidden(
+              teams.listTeamsForMember(actorId, member.organizationId, member.userId),
             );
-            return Handlers.collection(teams.map(teamResource));
+            return Handlers.collection(joined.map(teamResource));
           }).pipe(JsonApiErrors.mapHttpErrors),
         );
     }),
@@ -568,7 +593,9 @@ export const organizationDomainsGroupLayer = HttpApiBuilder.group(
   (handlers) =>
     Effect.gen(function* () {
       const cfg = yield* HttpCookieConfig;
-      const target = organizationTarget(cfg, (org, id) => org.getDomainById(id));
+      const target = organizationTarget(cfg, domainService, (domains, id) =>
+        domains.getDomainById(id),
+      );
       const manage = (request: HttpServerRequest.HttpServerRequest, id: string) =>
         target(request, id, missingPermission("domain:manage"));
 
@@ -576,15 +603,25 @@ export const organizationDomainsGroupLayer = HttpApiBuilder.group(
         handlers
           .handle("delete", ({ params, request }) =>
             Effect.gen(function* () {
-              const { org, actorId, target: domain } = yield* manage(request, params.id);
-              yield* refusedForbidden(org.removeDomain(actorId, domain.organizationId, domain.id));
+              const {
+                service: domains,
+                actorId,
+                target: domain,
+              } = yield* manage(request, params.id);
+              yield* refusedForbidden(
+                domains.removeDomain(actorId, domain.organizationId, domain.id),
+              );
             }).pipe(JsonApiErrors.mapHttpErrors),
           )
           .handle("verify", ({ params, request }) =>
             Effect.gen(function* () {
-              const { org, actorId, target: domain } = yield* manage(request, params.id);
+              const {
+                service: domains,
+                actorId,
+                target: domain,
+              } = yield* manage(request, params.id);
               const verified = yield* refusedForbidden(
-                org.verifyDomain(actorId, domain.organizationId, domain.id),
+                domains.verifyDomain(actorId, domain.organizationId, domain.id),
               );
               return Handlers.data(domainResource(verified));
             }).pipe(JsonApiErrors.mapHttpErrors),
@@ -595,9 +632,9 @@ export const organizationDomainsGroupLayer = HttpApiBuilder.group(
           .handle("attest", ({ payload, request }) =>
             Effect.gen(function* () {
               const admin = yield* requireAdminCaller(request, cfg);
-              const org = yield* resolveOrganization;
+              const { service: domains } = yield* domainService;
               const attested = yield* refusedBadRequest(
-                org.service.attestDomain(
+                domains.attestDomain(
                   payload.data.relationships.organization.data.id,
                   payload.data.attributes.domain,
                   { attestedBy: admin.id },
@@ -611,9 +648,9 @@ export const organizationDomainsGroupLayer = HttpApiBuilder.group(
           .handle("lookup", ({ query, request }) =>
             Effect.gen(function* () {
               yield* requireAdminCaller(request, cfg);
-              const org = yield* resolveOrganization;
+              const { service: domains } = yield* domainService;
               const claims = yield* refusedBadRequest(
-                org.service.listDomainClaims(query.filter?.domain ?? ""),
+                domains.listDomainClaims(query.filter?.domain ?? ""),
               );
               return Handlers.collection(claims.map(operatorDomainResource));
             }).pipe(JsonApiErrors.mapHttpErrors),
@@ -624,13 +661,13 @@ export const organizationDomainsGroupLayer = HttpApiBuilder.group(
           .handle("release", ({ params, request }) =>
             Effect.gen(function* () {
               yield* requireAdminCaller(request, cfg);
-              const org = yield* resolveOrganization;
-              const found = yield* refusedBadRequest(org.service.getDomainById(params.id));
+              const { service: domains } = yield* domainService;
+              const found = yield* refusedBadRequest(domains.getDomainById(params.id));
               if (Option.isNone(found))
                 return yield* new S.NotFound({ message: "Domain not found" });
               const claim = found.value;
               return yield* refusedBadRequest(
-                org.service.releaseDomain(claim.organizationId, claim.domain),
+                domains.releaseDomain(claim.organizationId, claim.domain),
               ).pipe(Effect.asVoid);
             }).pipe(JsonApiErrors.mapHttpErrors),
           )
@@ -648,24 +685,29 @@ export const organizationRolesGroupLayer = HttpApiBuilder.group(
   (handlers) =>
     Effect.gen(function* () {
       const cfg = yield* HttpCookieConfig;
-      const lookup = organizationTarget(cfg, (org, id) => org.getOrgRoleById(id));
+      const lookup = organizationTarget(cfg, roleService, (roles, id) => roles.getOrgRoleById(id));
       const target = (request: HttpServerRequest.HttpServerRequest, id: string) =>
         lookup(request, id, missingPermission("role:manage"));
 
       return handlers
         .handle("update", ({ params, payload, request }) =>
           Effect.gen(function* () {
-            const { org, actorId, target: definition } = yield* target(request, params.id);
+            const {
+              service: roles,
+              actorId,
+              target: definition,
+            } = yield* target(request, params.id);
             const permissions = payload.data.attributes?.permissions;
             if (permissions === undefined) {
+              const { service: memberships } = yield* membershipService;
               // Nothing changes; the answer still needs the permission a change would.
               yield* refusedForbidden(
-                org.requirePermission(actorId, definition.organizationId, "role:manage"),
+                memberships.requirePermission(actorId, definition.organizationId, "role:manage"),
               );
               return Handlers.data(orgRoleResource(definition));
             }
             const updated = yield* refusedForbidden(
-              org.upsertOrgRole(actorId, definition.organizationId, {
+              roles.upsertOrgRole(actorId, definition.organizationId, {
                 role: definition.role,
                 permissions,
               }),
@@ -675,9 +717,13 @@ export const organizationRolesGroupLayer = HttpApiBuilder.group(
         )
         .handle("delete", ({ params, request }) =>
           Effect.gen(function* () {
-            const { org, actorId, target: definition } = yield* target(request, params.id);
+            const {
+              service: roles,
+              actorId,
+              target: definition,
+            } = yield* target(request, params.id);
             yield* refusedForbidden(
-              org.deleteOrgRole(actorId, definition.organizationId, definition.role),
+              roles.deleteOrgRole(actorId, definition.organizationId, definition.role),
             );
           }).pipe(JsonApiErrors.mapHttpErrors),
         );
@@ -694,30 +740,30 @@ export const teamsGroupLayer = HttpApiBuilder.group(AuthApi, "teams", (handlers)
 
     return handlers
       .handle("update", ({ params, payload, request }) =>
-        asOrganizationActor(request, cfg, (org, actorId) => {
+        asOrganizationActor(request, cfg, teamService, (teams, actorId) => {
           const name = payload.data.attributes?.name;
-          return org.updateTeam(actorId, params.id, { ...(name !== undefined && { name }) });
+          return teams.updateTeam(actorId, params.id, { ...(name !== undefined && { name }) });
         }).pipe(
           Effect.map((team) => Handlers.data(teamResource(team))),
           JsonApiErrors.mapHttpErrors,
         ),
       )
       .handle("delete", ({ params, request }) =>
-        asOrganizationActor(request, cfg, (org, actorId) =>
-          org.deleteTeam(actorId, params.id),
+        asOrganizationActor(request, cfg, teamService, (teams, actorId) =>
+          teams.deleteTeam(actorId, params.id),
         ).pipe(JsonApiErrors.mapHttpErrors),
       )
       .handle("listMembers", ({ params, request }) =>
-        asOrganizationActor(request, cfg, (org, actorId) =>
-          org.listTeamMembers(actorId, params.id),
+        asOrganizationActor(request, cfg, teamService, (teams, actorId) =>
+          teams.listTeamMembers(actorId, params.id),
         ).pipe(
           Effect.map((members) => Handlers.collection(members.map(teamMemberResource))),
           JsonApiErrors.mapHttpErrors,
         ),
       )
       .handle("addMember", ({ params, payload, request }) =>
-        asOrganizationActor(request, cfg, (org, actorId) =>
-          org.addTeamMember(actorId, params.id, payload.data.relationships.user.data.id),
+        asOrganizationActor(request, cfg, teamService, (teams, actorId) =>
+          teams.addTeamMember(actorId, params.id, payload.data.relationships.user.data.id),
         ).pipe(
           Effect.map((member) => Handlers.data(teamMemberResource(member))),
           JsonApiErrors.mapHttpErrors,
@@ -732,18 +778,18 @@ export const teamsGroupLayer = HttpApiBuilder.group(AuthApi, "teams", (handlers)
  */
 export const teamMembersGroupLayer = HttpApiBuilder.group(AuthApi, "team-members", (handlers) =>
   Effect.gen(function* () {
-    const target = organizationTarget(yield* HttpCookieConfig, (org, id) =>
-      org.getTeamMemberById(id),
+    const target = organizationTarget(yield* HttpCookieConfig, teamService, (teams, id) =>
+      teams.getTeamMemberById(id),
     );
 
     return handlers.handle("delete", ({ params, request }) =>
       Effect.gen(function* () {
         const {
-          org,
+          service: teams,
           actorId,
           target: member,
         } = yield* target(request, params.id, missingPermission("team:manage-members"));
-        yield* refusedForbidden(org.removeTeamMember(actorId, member.teamId, member.userId));
+        yield* refusedForbidden(teams.removeTeamMember(actorId, member.teamId, member.userId));
       }).pipe(JsonApiErrors.mapHttpErrors),
     );
   }),
@@ -757,29 +803,34 @@ export const teamMembersGroupLayer = HttpApiBuilder.group(AuthApi, "team-members
 export const invitationsGroupLayer = HttpApiBuilder.group(AuthApi, "invitations", (handlers) =>
   Effect.gen(function* () {
     const cfg = yield* HttpCookieConfig;
-    const actor = (request: HttpServerRequest.HttpServerRequest) => organizationActor(request, cfg);
+    const actor = <S>(request: HttpServerRequest.HttpServerRequest, resolve: Resolve<S>) =>
+      organizationActor(request, cfg, resolve);
 
     return handlers
       .handle("list", ({ request }) =>
         Effect.gen(function* () {
           // Only the caller's own verified addresses; `invitationResource`
           // never carries the token digest.
-          const { org, actorId } = yield* actor(request);
-          const invitations = yield* storeFailure(org.listInvitationsForUser(actorId));
-          return Handlers.collection(invitations.map(invitationResource));
+          const { service: invitations, actorId } = yield* actor(request, invitationService);
+          const pending = yield* storeFailure(invitations.listInvitationsForUser(actorId));
+          return Handlers.collection(pending.map(invitationResource));
         }).pipe(JsonApiErrors.mapHttpErrors),
       )
       .handle("update", ({ params, payload, request }) =>
         Effect.gen(function* () {
           yield* noReferrer;
-          const { org, actorId, resolved } = yield* actor(request);
+          const {
+            service: invitations,
+            actorId,
+            resolved,
+          } = yield* actor(request, invitationService);
           // Without the emailed token, the service takes a verified matching
           // address as the proof.
           const { status, token } = payload.data.attributes ?? {};
           const answer = { invitationId: params.id, token };
           if (status === "accepted") {
             const { member, invitation } = yield* refusedBadRequest(
-              org.acceptInvitation(
+              invitations.acceptInvitation(
                 actorId,
                 definedKeys({ ...answer, currentSessionId: resolved.session.id }),
               ),
@@ -790,12 +841,14 @@ export const invitationsGroupLayer = HttpApiBuilder.group(AuthApi, "invitations"
           }
           if (status === "rejected") {
             const rejected = yield* refusedBadRequest(
-              org.rejectInvitation(actorId, definedKeys(answer)),
+              invitations.rejectInvitation(actorId, definedKeys(answer)),
             );
             return Handlers.data(invitationResource(rejected));
           }
           if (status === "canceled") {
-            const canceled = yield* refusedForbidden(org.cancelInvitation(actorId, params.id));
+            const canceled = yield* refusedForbidden(
+              invitations.cancelInvitation(actorId, params.id),
+            );
             return Handlers.data(invitationResource(canceled));
           }
           return yield* new S.BadRequest({
@@ -805,8 +858,10 @@ export const invitationsGroupLayer = HttpApiBuilder.group(AuthApi, "invitations"
       )
       .handle("deliver", ({ params, request }) =>
         Effect.gen(function* () {
-          const { org, actorId } = yield* actor(request);
-          const invitation = yield* refusedInvitationSend(org.resendInvitation(actorId, params.id));
+          const { service: invitations, actorId } = yield* actor(request, invitationService);
+          const invitation = yield* refusedInvitationSend(
+            invitations.resendInvitation(actorId, params.id),
+          );
           return Handlers.data(invitationResource(invitation));
         }).pipe(JsonApiErrors.mapHttpErrors),
       );

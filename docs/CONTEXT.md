@@ -176,12 +176,12 @@ An Organization's claim to an email domain (`Organization.ts`'s `OrganizationDom
 `verified` or `failed`. Only a verified claim carries authority (JIT provisioning). A tenant
 verifies its claim only through DNS (a TXT record with the claim's server-minted token, checked
 by the app's `DomainVerifier`). **Operator attestation** is the other route: the application
-operator checks ownership out of band and calls `OrganizationService.attestDomain` (or the
+operator checks ownership out of band and calls `OrganizationDomainService.attestDomain` (or the
 platform-admin `POST /admin/organization-domains`), which leaves the claim verified with the
 `manual` strategy and records the attester as `attestedBy`. The operator also
 **releases** any Organization's claim, whatever its state, to settle a dispute
-(`OrganizationService.releaseDomain`, `DELETE /admin/organization-domains/:id`), after finding
-it among every claim on the domain (`OrganizationService.listDomainClaims`,
+(`OrganizationDomainService.releaseDomain`, `DELETE /admin/organization-domains/:id`), after finding
+it among every claim on the domain (`OrganizationDomainService.listDomainClaims`,
 `GET /admin/organization-domains?filter[domain]=`). Who attested a claim is shown only to
 platform admins, never to the Organization. Several
 Organizations may hold pending claims on one domain; at most one claim per domain is verified.

@@ -641,9 +641,11 @@ const storeContract = (engine: StoreEngine): void => {
           const result = yield* Effect.promise(() =>
             run(
               Effect.gen(function* () {
-                const store = yield* Auth.Organization.OrganizationStore;
+                const organizations = yield* Auth.Organization.OrganizationStore;
+                const members = yield* Auth.Organization.MemberStore;
+                const teams = yield* Auth.Organization.TeamStore;
                 const now = yield* DateTime.now;
-                const organization = yield* store.createOrganization({
+                const organization = yield* organizations.createOrganization({
                   id: crypto.randomUUID(),
                   name: "Acme",
                   slug: "acme",
@@ -657,8 +659,8 @@ const storeContract = (engine: StoreEngine): void => {
                   role: "owner",
                   createdAt: now,
                 };
-                yield* store.createMember(member);
-                const team = yield* store.createTeam({
+                yield* members.createMember(member);
+                const team = yield* teams.createTeam({
                   id: crypto.randomUUID(),
                   organizationId: organization.id,
                   name: "Core",
@@ -671,18 +673,18 @@ const storeContract = (engine: StoreEngine): void => {
                   userId: "user-1",
                   createdAt: now,
                 };
-                yield* store.addTeamMember(teamMember);
+                yield* teams.addTeamMember(teamMember);
                 return {
                   slug: yield* failureTag(
-                    store.createOrganization({ ...organization, id: crypto.randomUUID() }),
+                    organizations.createOrganization({ ...organization, id: crypto.randomUUID() }),
                   ),
                   member: yield* failureTag(
-                    store.createMember({ ...member, id: crypto.randomUUID() }),
+                    members.createMember({ ...member, id: crypto.randomUUID() }),
                   ),
                   teamMember: yield* failureTag(
-                    store.addTeamMember({ ...teamMember, id: crypto.randomUUID() }),
+                    teams.addTeamMember({ ...teamMember, id: crypto.randomUUID() }),
                   ),
-                  members: yield* store.countMembersByOrganization(organization.id),
+                  members: yield* members.countMembersByOrganization(organization.id),
                 };
               }),
             ),
@@ -701,8 +703,8 @@ const storeContract = (engine: StoreEngine): void => {
         const result = yield* Effect.promise(() =>
           run(
             Effect.gen(function* () {
-              const store = yield* Auth.Organization.OrganizationStore;
-              const first = yield* store.upsertOrgRole({
+              const orgRoles = yield* Auth.Organization.OrgRoleStore;
+              const first = yield* orgRoles.upsertOrgRole({
                 id: "role-1",
                 organizationId: "org-1",
                 role: "auditor",
@@ -710,7 +712,7 @@ const storeContract = (engine: StoreEngine): void => {
                 createdAt: DateTime.makeUnsafe(1000),
                 updatedAt: DateTime.makeUnsafe(1000),
               });
-              const replaced = yield* store.upsertOrgRole({
+              const replaced = yield* orgRoles.upsertOrgRole({
                 id: "role-2",
                 organizationId: "org-1",
                 role: "auditor",
@@ -718,7 +720,7 @@ const storeContract = (engine: StoreEngine): void => {
                 createdAt: DateTime.makeUnsafe(2000),
                 updatedAt: DateTime.makeUnsafe(2000),
               });
-              return { first, replaced, roles: yield* store.listOrgRoles("org-1") };
+              return { first, replaced, roles: yield* orgRoles.listOrgRoles("org-1") };
             }),
           ),
         );
@@ -788,39 +790,41 @@ const storeContract = (engine: StoreEngine): void => {
           const result = yield* Effect.promise(() =>
             run(
               Effect.gen(function* () {
-                const store = yield* Auth.Organization.OrganizationStore;
+                const organizations = yield* Auth.Organization.OrganizationStore;
+                const members = yield* Auth.Organization.MemberStore;
+                const teams = yield* Auth.Organization.TeamStore;
                 const user = yield* makeUser("purge-member@example.com");
                 const owner = yield* makeUser("purge-owner@example.com");
                 const now = yield* DateTime.now;
-                const organization = yield* store.createOrganization({
+                const organization = yield* organizations.createOrganization({
                   id: crypto.randomUUID(),
                   name: "Acme",
                   slug: "acme-purge",
                   metadata: {},
                   createdAt: now,
                 });
-                yield* store.createMember({
+                yield* members.createMember({
                   id: crypto.randomUUID(),
                   organizationId: organization.id,
                   userId: owner.id,
                   role: "owner",
                   createdAt: now,
                 });
-                yield* store.createMember({
+                yield* members.createMember({
                   id: crypto.randomUUID(),
                   organizationId: organization.id,
                   userId: user.id,
                   role: "member",
                   createdAt: now,
                 });
-                const team = yield* store.createTeam({
+                const team = yield* teams.createTeam({
                   id: crypto.randomUUID(),
                   organizationId: organization.id,
                   name: "Core",
                   createdAt: now,
                   updatedAt: now,
                 });
-                yield* store.addTeamMember({
+                yield* teams.addTeamMember({
                   id: crypto.randomUUID(),
                   teamId: team.id,
                   userId: user.id,
@@ -837,9 +841,9 @@ const storeContract = (engine: StoreEngine): void => {
                   user.id,
                 );
                 return {
-                  memberships: yield* store.listMembersByUser(user.id),
-                  teams: yield* store.listTeamsForMember(organization.id, user.id),
-                  remaining: yield* store.countMembersByOrganization(organization.id),
+                  memberships: yield* members.listMembersByUser(user.id),
+                  teams: yield* teams.listTeamsForMember(organization.id, user.id),
+                  remaining: yield* members.countMembersByOrganization(organization.id),
                 };
               }),
             ),

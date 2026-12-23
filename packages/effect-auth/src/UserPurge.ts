@@ -17,7 +17,13 @@ import { type EmailOtpPurpose, EmailOtpStore } from "./email/EmailOtp.ts";
 import * as Errors from "./Errors.ts";
 import type { Identifier, IdentifierStore } from "./Identifier.ts";
 import { MagicLinkStore } from "./MagicLink.ts";
-import { deleteMembershipFrom, OrganizationOwnerRole, OrganizationStore } from "./Organization.ts";
+import {
+  MemberStore,
+  OrganizationOwnerRole,
+  OrganizationStore,
+  TeamStore,
+} from "./Organization.ts";
+import { deleteMembershipFrom } from "./organization/Shared.ts";
 import { activeOwners } from "./OrganizationOwners.ts";
 import { type PhoneOtpPurpose, PhoneOtpStore } from "./PhoneOtp.ts";
 import {
@@ -50,20 +56,23 @@ const phoneOtpPurposes = R.keys({
 } satisfies Record<PhoneOtpPurpose, true>);
 
 /**
- * The organization store and the owner role, when the app has organizations:
- * the purge deletes the user's memberships and refuses to remove an
- * organization's last owner.
+ * The member store and the owner role, when the app has organizations: the
+ * purge deletes the user's memberships and refuses to remove an organization's
+ * last owner. `teams` clears the team memberships under them, and
+ * `organizations` names an organization in the refusal; one is absent only
+ * where the app does not provide that store.
  */
 export interface MembershipStores {
-  readonly organizations?: {
-    readonly store: Pick<
-      typeof OrganizationStore.Service,
-      | "getOrganizationById"
-      | "listMembersByUser"
-      | "listMembersByOrganization"
-      | "deleteMember"
-      | "listTeamsForMember"
-      | "removeTeamMember"
+  readonly memberships?: {
+    readonly members: Pick<
+      typeof MemberStore.Service,
+      "listMembersByUser" | "listMembersByOrganization" | "deleteMember"
+    >;
+    readonly teams: Option.Option<
+      Pick<typeof TeamStore.Service, "listTeamsForMember" | "removeTeamMember">
+    >;
+    readonly organizations: Option.Option<
+      Pick<typeof OrganizationStore.Service, "getOrganizationById">
     >;
     readonly ownerRole: string;
   };
@@ -84,6 +93,8 @@ export const userPurgeStores: Effect.Effect<UserPurgeStores> = Effect.map(
       magicLinks: Effect.serviceOption(MagicLinkStore),
       emailOtps: Effect.serviceOption(EmailOtpStore),
       phoneOtps: Effect.serviceOption(PhoneOtpStore),
+      members: Effect.serviceOption(MemberStore),
+      teams: Effect.serviceOption(TeamStore),
       organizations: Effect.serviceOption(OrganizationStore),
       ownerRole: OrganizationOwnerRole,
     },
@@ -95,8 +106,13 @@ export const userPurgeStores: Effect.Effect<UserPurgeStores> = Effect.map(
       magicLinks: Option.getOrUndefined(found.magicLinks),
       emailOtps: Option.getOrUndefined(found.emailOtps),
       phoneOtps: Option.getOrUndefined(found.phoneOtps),
-      organizations: Option.getOrUndefined(
-        Option.map(found.organizations, (store) => ({ store, ownerRole: found.ownerRole })),
+      memberships: Option.getOrUndefined(
+        Option.map(found.members, (members) => ({
+          members,
+          teams: found.teams,
+          organizations: found.organizations,
+          ownerRole: found.ownerRole,
+        })),
       ),
     }),
 );
@@ -112,17 +128,17 @@ export const ensureUserRemovable = (
   stores: MembershipStores,
   userId: string,
 ): Effect.Effect<void, Errors.AuthError | Errors.LastOrganizationOwnerError> => {
-  const { organizations } = stores;
-  if (organizations === undefined) return Effect.void;
-  const { store, ownerRole } = organizations;
+  const { memberships } = stores;
+  if (memberships === undefined) return Effect.void;
+  const { members, organizations, ownerRole } = memberships;
   return Effect.gen(function* () {
-    const owned = activeOwners(yield* store.listMembersByUser(userId), ownerRole);
+    const owned = activeOwners(yield* members.listMembersByUser(userId), ownerRole);
     yield* Effect.forEach(
       owned,
       (membership) =>
         Effect.gen(function* () {
           const others = Arr.filter(
-            yield* store.listMembersByOrganization(membership.organizationId),
+            yield* members.listMembersByOrganization(membership.organizationId),
             (member) => member.userId !== userId,
           );
           if (
@@ -131,9 +147,12 @@ export const ensureUserRemovable = (
           ) {
             return yield* Effect.void;
           }
-          const name = Option.match(yield* store.getOrganizationById(membership.organizationId), {
+          const organization = Option.isSome(organizations)
+            ? yield* organizations.value.getOrganizationById(membership.organizationId)
+            : Option.none();
+          const name = Option.match(organization, {
             onNone: () => membership.organizationId,
-            onSome: (organization) => organization.name,
+            onSome: (found) => found.name,
           });
           return yield* new Errors.LastOrganizationOwnerError({
             message: `This user is the last owner of the organization '${name}', which has other members; transfer its ownership first`,
@@ -150,10 +169,11 @@ const deleteMemberships = (
   stores: MembershipStores,
   userId: string,
 ): Effect.Effect<void, Errors.AuthError> => {
-  const { organizations } = stores;
-  if (organizations === undefined) return Effect.void;
-  return Effect.flatMap(organizations.store.listMembersByUser(userId), (memberships) =>
-    Effect.forEach(memberships, (member) => deleteMembershipFrom(organizations.store, member), {
+  const { memberships } = stores;
+  if (memberships === undefined) return Effect.void;
+  const { members, teams } = memberships;
+  return Effect.flatMap(members.listMembersByUser(userId), (held) =>
+    Effect.forEach(held, (member) => deleteMembershipFrom(members, teams, member), {
       concurrency: 1,
       discard: true,
     }),

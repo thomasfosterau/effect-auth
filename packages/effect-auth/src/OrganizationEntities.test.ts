@@ -5,7 +5,14 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Arr from "effect/Array";
-import { OrganizationStore, type Member, type Organization, type Team } from "./Organization.ts";
+import {
+  MemberStore,
+  OrganizationStore,
+  TeamStore,
+  type Member,
+  type Organization,
+  type Team,
+} from "./Organization.ts";
 import * as Entity from "./Entity.ts";
 import * as Policy from "./Policy.ts";
 import * as Authorizer from "./Authorizer.ts";
@@ -75,52 +82,29 @@ const teamMemberships: ReadonlyArray<{ teamId: string; userId: string }> = [
   { teamId: "team-ops", userId: "alice" },
 ];
 
-/** The read-only slice of `OrganizationStore` the resolver actually calls. */
-const store = {
-  getOrganizationById: (organizationId: string) =>
-    Effect.succeed(Arr.findFirst(organizations, (o) => o.id === organizationId)),
-  listMembersByUser: (userId: string) => Effect.succeed(members.filter((m) => m.userId === userId)),
-  getTeam: (teamId: string) => Effect.succeed(Arr.findFirst(teams, (t) => t.id === teamId)),
-  listTeamsForMember: (organizationId: string, userId: string) =>
-    Effect.succeed(
-      teamMemberships
-        .filter((tm) => tm.userId === userId)
-        .map((tm) => teams.find((t) => t.id === tm.teamId))
-        .filter((t): t is Team => t !== undefined && t.organizationId === organizationId),
-    ),
-  // Never touched by the entity projection:
-  createOrganization: () => Effect.die("unused"),
-  getOrganizationBySlug: () => Effect.die("unused"),
-  updateOrganization: () => Effect.die("unused"),
-  deleteOrganization: () => Effect.die("unused"),
-  createMember: () => Effect.die("unused"),
-  getMember: () => Effect.die("unused"),
-  getMemberById: () => Effect.die("unused"),
-  updateMember: () => Effect.die("unused"),
-  deleteMember: () => Effect.die("unused"),
-  listMembersByOrganization: () => Effect.die("unused"),
-  countMembersByOrganization: () => Effect.die("unused"),
-  createInvitation: () => Effect.die("unused"),
-  getInvitation: () => Effect.die("unused"),
-  updateInvitation: () => Effect.die("unused"),
-  listInvitationsByOrganization: () => Effect.die("unused"),
-  listInvitationsByEmail: () => Effect.die("unused"),
-  createTeam: () => Effect.die("unused"),
-  updateTeam: () => Effect.die("unused"),
-  deleteTeam: () => Effect.die("unused"),
-  listTeams: () => Effect.die("unused"),
-  addTeamMember: () => Effect.die("unused"),
-  getTeamMemberById: () => Effect.die("unused"),
-  removeTeamMember: () => Effect.die("unused"),
-  listTeamMembers: () => Effect.die("unused"),
-  upsertOrgRole: () => Effect.die("unused"),
-  getOrgRole: () => Effect.die("unused"),
-  getOrgRoleById: () => Effect.die("unused"),
-  listOrgRoles: () => Effect.die("unused"),
-  deleteOrgRole: () => Effect.die("unused"),
-} satisfies typeof OrganizationStore.Service;
+/** What the resolver reads of each store. */
+const stores = {
+  organizations: {
+    getOrganizationById: (organizationId: string) =>
+      Effect.succeed(Arr.findFirst(organizations, (o) => o.id === organizationId)),
+  },
+  members: {
+    listMembersByUser: (userId: string) =>
+      Effect.succeed(members.filter((m) => m.userId === userId)),
+  },
+  teams: {
+    getTeam: (teamId: string) => Effect.succeed(Arr.findFirst(teams, (t) => t.id === teamId)),
+    listTeamsForMember: (organizationId: string, userId: string) =>
+      Effect.succeed(
+        teamMemberships
+          .filter((tm) => tm.userId === userId)
+          .map((tm) => teams.find((t) => t.id === tm.teamId))
+          .filter((t): t is Team => t !== undefined && t.organizationId === organizationId),
+      ),
+  },
+} satisfies OrganizationEntities.OrganizationEntityStores;
 
-const resolver = OrganizationEntities.organizationEntityResolver(store);
+const resolver = OrganizationEntities.organizationEntityResolver(stores);
 
 const resolve = (refs: ReadonlyArray<Entity.EntityRef>) =>
   Effect.runPromise(resolver.resolve(refs));
@@ -324,7 +308,11 @@ describe("organization entities in policies", () => {
   it.effect("works end to end through the Authorizer layer", () =>
     Effect.gen(function* () {
       const resolverLayer = OrganizationEntities.layer.pipe(
-        Layer.provide(Layer.succeed(OrganizationStore)(store)),
+        Layer.provide([
+          Layer.mock(OrganizationStore, stores.organizations),
+          Layer.mock(MemberStore, stores.members),
+          Layer.mock(TeamStore, stores.teams),
+        ]),
       );
       const authorizerLayer = Authorizer.Authorizer.layer({
         policies: [orgAdminMayManage],

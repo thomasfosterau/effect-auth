@@ -12,7 +12,11 @@ import type * as Repository from "@thomasfosterau/effect-domain/Repository";
 import * as Transaction from "@thomasfosterau/effect-domain/Transaction";
 import { ApiKeyStore } from "../ApiKey.ts";
 import * as Errors from "../Errors.ts";
-import { OrganizationStore, type OrgRole } from "../Organization.ts";
+import {
+  organizationStores,
+  type OrganizationStoresImplementation,
+  type OrgRole,
+} from "../Organization.ts";
 import { PolicyStore } from "../PolicyStore.ts";
 import type * as Types from "../Types.ts";
 import { UserServiceStore } from "../User.ts";
@@ -249,7 +253,7 @@ const upsertRole = (orgRole: OrgRole) =>
   }).pipe(Effect.retry({ times: 1, while: isDuplicate }));
 
 /**
- * `OrganizationStore` over the organization, membership, invitation, team,
+ * The five `OrganizationStores` over the organization, membership, invitation, team,
  * team membership and custom role aggregates. Deleting an organization or a
  * team erases what is beneath it in the same transaction.
  *
@@ -260,7 +264,7 @@ export const makeOrganizationStore = Effect.fnUntraced(function* () {
   const backend = yield* Effect.context<OrganizationBackend>();
   const run = <A, E>(operation: string, effect: Effect.Effect<A, E, OrganizationBackend>) =>
     effect.pipe(orAuthError(`organization.${operation}`), Effect.provideContext(backend));
-  return OrganizationStore.of({
+  const stores: OrganizationStoresImplementation = {
     createOrganization: (organization) =>
       run("create", execute(Organization, organization.id, Organization.create(organization))),
     getOrganizationById: (id) => run("get", Effect.map(find(Organization, { id }), Arr.head)),
@@ -325,7 +329,8 @@ export const makeOrganizationStore = Effect.fnUntraced(function* () {
       run("listOrgRoles", find(OrganizationRole, { organizationId })),
     deleteOrgRole: (organizationId, role) =>
       run("deleteOrgRole", transact(erase(OrganizationRole, { organizationId, role }))),
-  });
+  };
+  return stores;
 });
 
 /**
@@ -388,6 +393,6 @@ export const layer = Layer.mergeAll(
     ),
   ),
   Layer.effect(ApiKeyStore, makeApiKeyStore()),
-  Layer.effect(OrganizationStore, makeOrganizationStore()),
+  Layer.effectContext(Effect.map(makeOrganizationStore(), organizationStores)),
   Layer.effect(PolicyStore, makePolicyStore()),
 );
