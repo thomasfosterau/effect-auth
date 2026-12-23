@@ -264,6 +264,36 @@ describe("a broken store fails its suite", () => {
     }),
   );
 
+  it.effect("an ApiKeyStore whose update writes back an earlier read fails", () =>
+    Effect.gen(function* () {
+      const failed = yield* Effect.promise(() =>
+        failures(Testing.apiKeyStoreConformance(), () => {
+          const keys = MutableHashMap.empty<string, ApiKey.ApiKey>();
+          const created = MutableHashMap.empty<string, ApiKey.ApiKey>();
+          const inner = Testing.memoryApiKeyStore(keys);
+          return Layer.succeed(ApiKey.ApiKeyStore, {
+            ...inner,
+            create: (issued) =>
+              Effect.tap(inner.create(issued), () =>
+                Effect.sync(() => MutableHashMap.set(created, issued.id, issued)),
+              ),
+            update: (id, changes) =>
+              Effect.sync(() =>
+                Option.map(MutableHashMap.get(created, id), (original) => {
+                  const updated = ApiKey.applyApiKeyChanges(original, changes);
+                  MutableHashMap.set(keys, id, updated);
+                  return updated;
+                }),
+              ),
+          });
+        }),
+      );
+      expect(failed.map((failure) => failure.name)).toEqual([
+        "update leaves every field it is not given as stored, a use spent since the read included",
+      ]);
+    }),
+  );
+
   it.effect(
     "an ApiKeyStore whose deleteByUserId keeps the keys, or deletes everyone's, fails the per-user delete case",
     () =>

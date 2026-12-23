@@ -29,12 +29,12 @@ const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 interface CorpusRow {
   readonly id: string;
   readonly classification: number | null;
-  readonly compartments: ReadonlyArray<string> | null;
+  readonly compartments: ReadonlyArray<string | null> | null;
   readonly releasableTo: ReadonlyArray<string> | null;
 }
 
 const corpus: ReadonlyArray<CorpusRow> = Arr.flatMap([null, 1, 3], (classification) =>
-  Arr.flatMap([null, [], ["A"], ["A", "B"], ["C"]], (compartments) =>
+  Arr.flatMap([null, [], ["A"], ["A", "B"], ["C"], ["A", null]], (compartments) =>
     Arr.map([null, [], ["AUS"], ["AUS", "USA"]], (releasableTo) => ({
       id: `${String(classification)}/${encodeJson(compartments)}/${encodeJson(releasableTo)}`,
       classification,
@@ -127,7 +127,8 @@ const kernel = (viewer: Auth.Entity.Entity) =>
     ),
   );
 
-const json = (value: ReadonlyArray<string> | null) => (value === null ? null : encodeJson(value));
+const json = (value: ReadonlyArray<string | null> | null) =>
+  value === null ? null : encodeJson(value);
 
 const pgDocuments = pgTable("documents", {
   id: pgText("id").primaryKey(),

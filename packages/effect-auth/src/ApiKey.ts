@@ -150,6 +150,48 @@ export const applyApiKeyUse = (key: ApiKey, use: ApiKeyUse): Option.Option<ApiKe
 };
 
 /**
+ * Fields of an API key that may be changed after creation.
+ */
+export interface ApiKeyUpdate {
+  readonly name?: string;
+  readonly enabled?: boolean;
+  readonly expiresAt?: DateTime.Utc;
+  readonly permissions?: Record<string, readonly string[]>;
+  readonly metadata?: Types.JsonObject;
+  readonly remaining?: number;
+  readonly refillAmount?: number;
+  readonly refillInterval?: number;
+  readonly refillMax?: number;
+  /** Override the refill baseline timestamp (useful for testing and admin corrections) */
+  readonly lastRefillAt?: DateTime.Utc;
+  readonly rateLimit?: {
+    readonly maxRequests: number;
+    readonly windowMs: number;
+  };
+}
+
+/**
+ * The fields {@link ApiKeyStore}'s `update` writes, and when.
+ *
+ * @since 0.21.0
+ */
+export interface ApiKeyChanges extends ApiKeyUpdate {
+  readonly updatedAt: DateTime.Utc;
+}
+
+/**
+ * The record `update` stores for `changes` to `key`: {@link ApiKeyStore}'s
+ * `update` contract as a pure function, for a store that can run it inside
+ * one atomic step of its own. An `undefined` field is left as it is.
+ *
+ * @since 0.21.0
+ */
+export const applyApiKeyChanges = (key: ApiKey, changes: ApiKeyChanges): ApiKey => ({
+  ...key,
+  ...definedKeys(changes),
+});
+
+/**
  * Storage interface for API keys
  */
 export class ApiKeyStore extends Context.Service<
@@ -159,11 +201,18 @@ export class ApiKeyStore extends Context.Service<
     readonly get: (id: string) => Effect.Effect<Option.Option<ApiKey>, Errors.AuthError>;
     readonly getByHash: (keyHash: string) => Effect.Effect<Option.Option<ApiKey>, Errors.AuthError>;
     /**
-     * Replace the stored record whole. The owner's edits go through it;
-     * a verify never does, since a write from a stale read would undo a
-     * concurrent edit.
+     * Write the fields `changes` names to key `id`, atomically, and return the
+     * record as stored after it, or `None` when no key has the id. Every other
+     * field keeps its stored value, so an owner's edit never restores a use
+     * spent meanwhile, nor re-enables a key disabled meanwhile, and a deleted
+     * key is never created again. On SQL this is one
+     * `UPDATE … WHERE … RETURNING` of those columns;
+     * {@link applyApiKeyChanges} is the same contract as a pure function.
      */
-    readonly update: (apiKey: ApiKey) => Effect.Effect<ApiKey, Errors.AuthError>;
+    readonly update: (
+      id: string,
+      changes: ApiKeyChanges,
+    ) => Effect.Effect<Option.Option<ApiKey>, Errors.AuthError>;
     /**
      * Spend one use of key `id`, atomically, and return the record
      * as stored after it, or `None` when the key may not be spent. In one
@@ -280,27 +329,6 @@ const refused = (error: string, reason: ApiKeyRefusal): ApiKeyVerifyResult => ({
   error,
   reason,
 });
-
-/**
- * Fields of an API key that may be changed after creation.
- */
-export interface ApiKeyUpdate {
-  readonly name?: string;
-  readonly enabled?: boolean;
-  readonly expiresAt?: DateTime.Utc;
-  readonly permissions?: Record<string, readonly string[]>;
-  readonly metadata?: Types.JsonObject;
-  readonly remaining?: number;
-  readonly refillAmount?: number;
-  readonly refillInterval?: number;
-  readonly refillMax?: number;
-  /** Override the refill baseline timestamp (useful for testing and admin corrections) */
-  readonly lastRefillAt?: DateTime.Utc;
-  readonly rateLimit?: {
-    readonly maxRequests: number;
-    readonly windowMs: number;
-  };
-}
 
 /**
  * API key service. Requires `ApiKeyStore`, `RateLimiter` and `UserStore`
@@ -799,21 +827,27 @@ export const make = (
         yield* guardCurrentSession;
         const apiKey = yield* getOwned(userId, keyId);
 
-        return yield* store.update({
-          ...apiKey,
-          ...(updates.name !== undefined && { name: updates.name }),
-          ...(updates.enabled !== undefined && { enabled: updates.enabled }),
-          ...(updates.expiresAt !== undefined && { expiresAt: updates.expiresAt }),
-          ...(updates.permissions !== undefined && { permissions: updates.permissions }),
-          ...(updates.metadata !== undefined && { metadata: updates.metadata }),
-          ...(updates.remaining !== undefined && { remaining: updates.remaining }),
-          ...(updates.refillAmount !== undefined && { refillAmount: updates.refillAmount }),
-          ...(updates.refillInterval !== undefined && { refillInterval: updates.refillInterval }),
-          ...(updates.refillMax !== undefined && { refillMax: updates.refillMax }),
-          ...(updates.lastRefillAt !== undefined && { lastRefillAt: updates.lastRefillAt }),
-          ...(updates.rateLimit !== undefined && { rateLimit: updates.rateLimit }),
+        const updated = yield* store.update(apiKey.id, {
+          ...definedKeys({
+            name: updates.name,
+            enabled: updates.enabled,
+            expiresAt: updates.expiresAt,
+            permissions: updates.permissions,
+            metadata: updates.metadata,
+            remaining: updates.remaining,
+            refillAmount: updates.refillAmount,
+            refillInterval: updates.refillInterval,
+            refillMax: updates.refillMax,
+            lastRefillAt: updates.lastRefillAt,
+            rateLimit: updates.rateLimit,
+          }),
           updatedAt: yield* DateTime.now,
         });
+        // Deleted since the read above.
+        return yield* Effect.mapError(
+          Effect.fromOption(updated),
+          () => new ApiKeyError({ message: "API key not found" }),
+        );
       }),
 
       delete: Effect.fn("ApiKeyService.delete")(function* (userId: string, keyId: string) {

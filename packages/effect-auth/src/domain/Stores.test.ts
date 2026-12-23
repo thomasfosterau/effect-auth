@@ -217,7 +217,7 @@ describe("api keys", () => {
     Effect.gen(function* () {
       const store = yield* ApiKeyStore;
       yield* store.create(apiKey("k"));
-      yield* store.update({ ...apiKey("k"), enabled: false });
+      yield* store.update("k", { enabled: false, updatedAt: apiKey("k").updatedAt });
       yield* store.delete("k");
       const json = yield* Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))(yield* events);
       expect(json).toContain("ApiKeyIssued");

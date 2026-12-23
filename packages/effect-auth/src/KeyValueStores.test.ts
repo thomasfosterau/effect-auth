@@ -817,6 +817,33 @@ describe("KeyValueStores", () => {
     );
   });
 
+  it.effect.each(["consume", "delete", "deleteByUserId"] as const)(
+    "a failed attempt counted during PendingMultiFactorStoreKV's %s does not bring the challenge back",
+    (removal) =>
+      onShared(
+        Effect.gen(function* () {
+          const store = yield* PendingMultiFactorStore;
+          const now = yield* DateTime.now;
+          yield* store.create({
+            token: "2fa-1",
+            userId: "user-1",
+            createdAt: now,
+            expiresAt: DateTime.add(now, { minutes: 5 }),
+          });
+          yield* Effect.all(
+            [
+              removal === "deleteByUserId"
+                ? store.deleteByUserId("user-1")
+                : store[removal]("2fa-1"),
+              Effect.ignore(store.recordFailedAttempt("2fa-1")),
+            ],
+            { concurrency: "unbounded" },
+          );
+          expect(Option.isNone(yield* store.get("2fa-1"))).toBe(true);
+        }).pipe(Effect.provide(PendingMultiFactorStoreKV)),
+      ),
+  );
+
   describe("integration: EmailVerificationService over EmailVerificationStoreKV", () => {
     it.effect("creates, resends and verifies tokens end-to-end", () =>
       Effect.gen(function* () {

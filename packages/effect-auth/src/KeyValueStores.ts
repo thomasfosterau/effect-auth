@@ -221,7 +221,12 @@ const decodeEntry = <A>(
 };
 
 /** The read-modify-writes a backend's locks serialize, one lock each. */
-type LockName = "index" | "rate-limit" | "otp-failures" | "identifier-claim";
+type LockName =
+  | "index"
+  | "rate-limit"
+  | "otp-failures"
+  | "identifier-claim"
+  | "pending-multi-factor";
 
 const backendLocks = new WeakMap<
   KeyValueStore.KeyValueStore,
@@ -243,6 +248,7 @@ const backendLock = (kv: KeyValueStore.KeyValueStore, name: LockName): Semaphore
     "rate-limit": Semaphore.makeUnsafe(1),
     "otp-failures": Semaphore.makeUnsafe(1),
     "identifier-claim": Semaphore.makeUnsafe(1),
+    "pending-multi-factor": Semaphore.makeUnsafe(1),
   };
   backendLocks.set(kv, locks);
   return locks[name];
@@ -1509,7 +1515,9 @@ export const pendingMultiFactorStoreKV: Effect.Effect<
 > = Effect.map(singleUseContext, ({ store, take }) => {
   const kv = jsonKv(store);
   const takeRecord = makeTakeRecord(store, take);
-  const attemptsLock = Semaphore.makeUnsafe(1);
+  // Counting a failure rewrites the record, so whatever removes one waits for
+  // it: a count landing later would bring the challenge back.
+  const recordLock = backendLock(store, "pending-multi-factor");
   const read = (token: string, label: string) =>
     kv.read(PendingMultiFactorRecord, pendingMultiFactorKey(token), label);
   const self = {
@@ -1531,7 +1539,7 @@ export const pendingMultiFactorStoreKV: Effect.Effect<
     get: (token) =>
       read(token, "pendingMultiFactor.get").pipe(Effect.map(Option.map(withoutAttempts))),
     recordFailedAttempt: (token) =>
-      attemptsLock.withPermit(
+      recordLock.withPermit(
         Effect.gen(function* () {
           const found = yield* read(token, "pendingMultiFactor.recordFailedAttempt");
           if (Option.isNone(found)) {
@@ -1551,30 +1559,33 @@ export const pendingMultiFactorStoreKV: Effect.Effect<
         }),
       ),
     delete: (token) =>
-      Effect.gen(function* () {
-        const existing = yield* read(token, "pendingMultiFactor.delete");
-        yield* kv.remove(pendingMultiFactorKey(token), "pendingMultiFactor.delete");
-        if (Option.isSome(existing)) {
-          yield* kv.indexRemove(
-            pendingMultiFactorUserKey(existing.value.userId),
-            token,
-            "pendingMultiFactor.delete",
-          );
-        }
-      }),
+      recordLock.withPermit(
+        Effect.gen(function* () {
+          const existing = yield* read(token, "pendingMultiFactor.delete");
+          yield* kv.remove(pendingMultiFactorKey(token), "pendingMultiFactor.delete");
+          if (Option.isSome(existing)) {
+            yield* kv.indexRemove(
+              pendingMultiFactorUserKey(existing.value.userId),
+              token,
+              "pendingMultiFactor.delete",
+            );
+          }
+        }),
+      ),
     deleteByUserId: (userId) =>
-      Effect.gen(function* () {
-        const tokens = yield* kv.readIndex(
+      recordLock.withPermit(
+        kv.clearIndex(
           pendingMultiFactorUserKey(userId),
           "pendingMultiFactor.deleteByUserId",
-        );
-        yield* Effect.forEach(
-          tokens,
-          (token) => kv.remove(pendingMultiFactorKey(token), "pendingMultiFactor.deleteByUserId"),
-          { concurrency: 1, discard: true },
-        );
-        yield* kv.remove(pendingMultiFactorUserKey(userId), "pendingMultiFactor.deleteByUserId");
-      }),
+          (tokens) =>
+            Effect.forEach(
+              tokens,
+              (token) =>
+                kv.remove(pendingMultiFactorKey(token), "pendingMultiFactor.deleteByUserId"),
+              { concurrency: 1, discard: true },
+            ),
+        ),
+      ),
   } satisfies Omit<typeof PendingMultiFactorStore.Service, "consume">;
   return {
     ...self,
@@ -1584,6 +1595,7 @@ export const pendingMultiFactorStoreKV: Effect.Effect<
         pendingMultiFactorKey(token),
         "pendingMultiFactor.consume",
       ).pipe(
+        (taking) => recordLock.withPermit(taking),
         Effect.tap((taken) =>
           Option.isSome(taken)
             ? kv.indexRemove(

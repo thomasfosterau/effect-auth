@@ -255,6 +255,7 @@ export class OidcClientStore extends Context.Service<
     readonly getByClientId: (
       clientId: string,
     ) => Effect.Effect<Option.Option<OidcClient>, AuthError>;
+    /** Write a client that exists; one deleted meanwhile is never created again. */
     readonly update: (client: OidcClient) => Effect.Effect<OidcClient, AuthError>;
     readonly delete: (clientId: string) => Effect.Effect<void, AuthError>;
     readonly list: Effect.Effect<ReadonlyArray<OidcClient>, AuthError>;
@@ -4463,9 +4464,12 @@ export const make = (
         metadata: OidcClientMetadata,
       ) {
         yield* requireDynamicRegistration;
-        const existing = yield* authenticateRegistrationAccess(clientId, registrationAccessToken);
+        yield* authenticateRegistrationAccess(clientId, registrationAccessToken);
         const normalized = yield* normalizeMetadata(metadata);
         const disposition = yield* applyRegistrationPolicy(normalized);
+        // Read again: the checks above may wait on the client's own server, and
+        // an operator may have disabled or deleted the client meanwhile.
+        const existing = yield* authenticateRegistrationAccess(clientId, registrationAccessToken);
         // RFC 7592 §2.2: the client cannot change its own authentication
         // method (that would let a public client mint itself a secret, or a
         // confidential one drop to `none`), so the registered method stands.

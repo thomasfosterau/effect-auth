@@ -2899,30 +2899,45 @@ export const makeApiKeyStore: Effect.Effect<
         "apiKey.getByHash",
         sql<ApiKeyRow>`SELECT * FROM auth_api_keys WHERE key_hash = ${keyHash}`,
       ).pipe(Effect.flatMap(decodeRow(rowToApiKey))),
-    update: (apiKey) =>
-      asVoid(
+    // Only the columns `changes` names move, so a concurrent `recordUse`
+    // keeps what it spent.
+    update: (id, changes) => {
+      const columns = [
+        ...(changes.name !== undefined ? [sql`name = ${changes.name}`] : []),
+        ...(changes.enabled !== undefined ? [sql`enabled = ${changes.enabled ? 1 : 0}`] : []),
+        ...(changes.expiresAt !== undefined
+          ? [sql`expires_at = ${DateTime.toEpochMillis(changes.expiresAt)}`]
+          : []),
+        ...(changes.permissions !== undefined
+          ? [sql`permissions = ${encodePermissions(changes.permissions)}`]
+          : []),
+        ...(changes.metadata !== undefined
+          ? [sql`metadata = ${encodeAttributes(changes.metadata)}`]
+          : []),
+        ...(changes.remaining !== undefined ? [sql`remaining = ${changes.remaining}`] : []),
+        ...(changes.refillAmount !== undefined
+          ? [sql`refill_amount = ${changes.refillAmount}`]
+          : []),
+        ...(changes.refillInterval !== undefined
+          ? [sql`refill_interval = ${changes.refillInterval}`]
+          : []),
+        ...(changes.refillMax !== undefined ? [sql`refill_max = ${changes.refillMax}`] : []),
+        ...(changes.lastRefillAt !== undefined
+          ? [sql`last_refill_at = ${DateTime.toEpochMillis(changes.lastRefillAt)}`]
+          : []),
+        ...(changes.rateLimit !== undefined
+          ? [
+              sql`rate_limit_max_requests = ${changes.rateLimit.maxRequests}`,
+              sql`rate_limit_window_ms = ${changes.rateLimit.windowMs}`,
+            ]
+          : []),
+        sql`updated_at = ${DateTime.toEpochMillis(changes.updatedAt)}`,
+      ];
+      return firstRow(
         "apiKey.update",
-        sql`UPDATE auth_api_keys SET
-              name = ${apiKey.name ?? null},
-              prefix = ${apiKey.prefix ?? null},
-              start = ${apiKey.start},
-              key_hash = ${apiKey.keyHash},
-              user_id = ${apiKey.userId},
-              enabled = ${apiKey.enabled ? 1 : 0},
-              expires_at = ${apiKey.expiresAt === undefined ? null : DateTime.toEpochMillis(apiKey.expiresAt)},
-              last_used_at = ${apiKey.lastUsedAt === undefined ? null : DateTime.toEpochMillis(apiKey.lastUsedAt)},
-              permissions = ${apiKey.permissions ? encodePermissions(apiKey.permissions) : null},
-              metadata = ${encodeAttributes(apiKey.metadata)},
-              remaining = ${apiKey.remaining ?? null},
-              refill_amount = ${apiKey.refillAmount ?? null},
-              refill_interval = ${apiKey.refillInterval ?? null},
-              refill_max = ${apiKey.refillMax ?? null},
-              last_refill_at = ${apiKey.lastRefillAt === undefined ? null : DateTime.toEpochMillis(apiKey.lastRefillAt)},
-              rate_limit_max_requests = ${apiKey.rateLimit?.maxRequests ?? null},
-              rate_limit_window_ms = ${apiKey.rateLimit?.windowMs ?? null},
-              updated_at = ${DateTime.toEpochMillis(apiKey.updatedAt)}
-            WHERE id = ${apiKey.id}`,
-      ).pipe(Effect.as(apiKey)),
+        sql<ApiKeyRow>`UPDATE auth_api_keys SET ${sql.csv(columns)} WHERE id = ${id} RETURNING *`,
+      ).pipe(Effect.flatMap(decodeRow(rowToApiKey)));
+    },
     // One `UPDATE … RETURNING`: only the usage columns move, so a
     // concurrent owner edit survives, and the `WHERE` is the whole check, so
     // of concurrent uses of a key with one use left exactly one matches.

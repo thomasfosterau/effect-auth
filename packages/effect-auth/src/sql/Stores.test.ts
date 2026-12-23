@@ -2411,11 +2411,9 @@ const storeContract = (engine: StoreEngine): void => {
                 const loaded = yield* store.get("key-1");
                 const byHash = yield* store.getByHash("hash-1");
                 const missingHash = yield* store.getByHash("no-such-hash");
-                const updated = yield* store.update({
-                  ...apiKey,
+                const updated = yield* store.update("key-1", {
                   enabled: false,
                   remaining: 9,
-                  lastUsedAt: DateTime.add(now, { milliseconds: 1000 }),
                   updatedAt: DateTime.add(now, { milliseconds: 1000 }),
                 });
                 const afterUpdate = yield* store.get("key-1");
@@ -2438,10 +2436,10 @@ const storeContract = (engine: StoreEngine): void => {
           expect(Option.getOrUndefined(result.loaded)?.refillAmount).toBe(5);
           expect(Option.getOrUndefined(result.byHash)?.id).toBe("key-1");
           expect(Option.isNone(result.missingHash)).toBe(true);
-          expect(result.updated.enabled).toBe(false);
+          expect(Option.getOrUndefined(result.updated)?.enabled).toBe(false);
           expect(Option.getOrUndefined(result.afterUpdate)?.enabled).toBe(false);
           expect(Option.getOrUndefined(result.afterUpdate)?.remaining).toBe(9);
-          expect(Option.getOrUndefined(result.afterUpdate)?.lastUsedAt).toEqual(
+          expect(Option.getOrUndefined(result.afterUpdate)?.updatedAt).toEqual(
             DateTime.add(now, { milliseconds: 1000 }),
           );
           expect(result.byUser).toHaveLength(2);

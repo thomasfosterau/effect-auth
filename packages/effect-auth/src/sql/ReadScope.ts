@@ -122,7 +122,8 @@ const arrayOp = (
         ),
         Match.when("within", (): Statement.Fragment =>
           Arr.isReadonlyArrayNonEmpty(bound)
-            ? sql`NOT EXISTS (${elements} WHERE value NOT IN ${sql.in(bound)})`
+            ? // `NULL NOT IN (…)` is not true, so a null element is named on its own.
+              sql`NOT EXISTS (${elements} WHERE value IS NULL OR value NOT IN ${sql.in(bound)})`
             : sql`NOT EXISTS (${elements})`,
         ),
         Match.exhaustive,

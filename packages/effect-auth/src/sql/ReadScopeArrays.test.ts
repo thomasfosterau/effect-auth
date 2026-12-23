@@ -3,7 +3,8 @@
  * compiled from the kernel's set operators and rendered for PostgreSQL
  * (PGlite) and SQLite (better-sqlite3). On every row, for every viewer, the
  * kernel's `Policy.decidePure`, `ReadScope.matches` and both SQL renderings
- * agree. The corpus includes NULL and empty arrays.
+ * agree. The corpus includes NULL and empty arrays,
+ * and an array holding a JSON null.
  */
 
 import type { PGlite } from "@electric-sql/pglite";
@@ -28,17 +29,18 @@ const SETUP_TIMEOUT = 60_000;
 
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
-const json = (value: ReadonlyArray<string> | null) => (value === null ? null : encodeJson(value));
+const json = (value: ReadonlyArray<string | null> | null) =>
+  value === null ? null : encodeJson(value);
 
 interface CorpusRow {
   readonly id: string;
   readonly classification: number | null;
-  readonly compartments: ReadonlyArray<string> | null;
+  readonly compartments: ReadonlyArray<string | null> | null;
   readonly releasableTo: ReadonlyArray<string> | null;
 }
 
 const corpus: ReadonlyArray<CorpusRow> = Arr.flatMap([null, 1, 3], (classification) =>
-  Arr.flatMap([null, [], ["A"], ["A", "B"], ["C"]], (compartments) =>
+  Arr.flatMap([null, [], ["A"], ["A", "B"], ["C"], ["A", null]], (compartments) =>
     Arr.map([null, [], ["AUS"], ["AUS", "USA"]], (releasableTo) => ({
       id: `${String(classification)}/${encodeJson(compartments)}/${encodeJson(releasableTo)}`,
       classification,

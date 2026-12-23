@@ -1604,6 +1604,36 @@ describe("OidcProviderService dynamic client registration", () => {
     expect(MutableHashMap.has(stores.clients, clientId)).toBe(false);
   });
 
+  it.effect(
+    "keeps an operator's disable, or delete, that lands while a client updates itself",
+    () =>
+      Effect.gen(function* () {
+        let during: Effect.Effect<unknown> = Effect.void;
+        const { service, stores } = setup({
+          policy: () =>
+            Effect.as(
+              Effect.suspend(() => during),
+              true,
+            ),
+        });
+        const registered = yield* service.registerDynamicClient(publicMetadata);
+        const { clientId } = registered.client;
+        const rename = service.updateDynamicClient(clientId, registered.registrationAccessToken, {
+          ...publicMetadata,
+          clientName: "Renamed",
+        });
+
+        during = Effect.orDie(service.updateClient(clientId, { disabled: true }));
+        expect(yield* rename).toMatchObject({ name: "Renamed", disabled: true });
+
+        during = Effect.sync(() => MutableHashMap.remove(stores.clients, clientId));
+        const refused = yield* Effect.flip(rename);
+        assert.instanceOf(refused, OidcRegistrationError);
+        expect(refused.error).toBe("invalid_token");
+        expect(MutableHashMap.has(stores.clients, clientId)).toBe(false);
+      }),
+  );
+
   it.effect("holds a dynamic client to the scopes and grants it registered for", () =>
     Effect.gen(function* () {
       const { service } = setup({ skipConsent: true });

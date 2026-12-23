@@ -485,6 +485,21 @@ describe("ScimService — connections", () => {
     }),
   );
 
+  it.effect("a request's activity stamp does not bring back a connection revoked meanwhile", () =>
+    Effect.gen(function* () {
+      const store = Scim.memoryScimConnectionStore();
+      const connection = yield* store.create({
+        id: "connection-1",
+        organizationId: ORG_A,
+        tokenHash: "digest",
+        createdAt: DateTime.makeUnsafe(0),
+      });
+      yield* store.delete(connection.id);
+      yield* store.update({ ...connection, lastUsedAt: DateTime.makeUnsafe(1) });
+      expect(Option.isNone(yield* store.getByTokenHash("digest"))).toBe(true);
+    }),
+  );
+
   it.effect("stops resolving a connection whose organization was deleted", () =>
     Effect.gen(function* () {
       const fx = yield* Effect.promise(() => makeFixture());

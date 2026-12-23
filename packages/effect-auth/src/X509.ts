@@ -13,6 +13,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as P from "effect/Predicate";
 import * as R from "effect/Record";
+import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import { type CryptoError, Digest, KeyFormat, Signature } from "effect/crypto";
 import type { Jwk } from "effect/jose";
@@ -317,21 +318,16 @@ const readGeneralName = (bytes: Uint8Array, name: Tlv): Read<Partial<Alternative
   return Result.succeed({});
 };
 
-const mergeNames = (
-  names: AlternativeNames,
-  part: Partial<AlternativeNames>,
-): AlternativeNames => ({
-  emails: [...names.emails, ...(part.emails ?? [])],
-  userPrincipalNames: [...names.userPrincipalNames, ...(part.userPrincipalNames ?? [])],
-  fascNs: [...names.fascNs, ...(part.fascNs ?? [])],
-  uris: [...names.uris, ...(part.uris ?? [])],
-});
-
 const readAlternativeNames = (bytes: Uint8Array, value: Tlv): Read<AlternativeNames> =>
   Result.gen(function* () {
     const list = yield* children(bytes, yield* ofTag(value, TAG.sequence, "alternative names"));
     const parts = yield* Result.all(Arr.map(list, (name) => readGeneralName(bytes, name)));
-    return Arr.reduce(parts, NO_NAMES, mergeNames);
+    return {
+      emails: Arr.flatMap(parts, (part) => part.emails ?? []),
+      userPrincipalNames: Arr.flatMap(parts, (part) => part.userPrincipalNames ?? []),
+      fascNs: Arr.flatMap(parts, (part) => part.fascNs ?? []),
+      uris: Arr.flatMap(parts, (part) => part.uris ?? []),
+    };
   });
 
 /** Each `DistributionPoint`'s `distributionPoint` name, encoded. */
@@ -821,14 +817,26 @@ export interface PathSearch {
 }
 
 /**
+ * The most signatures one {@link buildPath} verifies. The sender picks the
+ * intermediates, and certificates that all issue one another make a path for
+ * each ordering of them.
+ */
+const MAX_SIGNATURE_CHECKS = 100;
+
+/**
  * A path from `leaf` to one of `search.anchors`, each certificate signed by
  * the next, through `search.intermediates`; an anchor is preferred to an
- * intermediate at each step, and no certificate appears twice.
+ * intermediate at each step, and no certificate appears twice. `None` too once
+ * {@link MAX_SIGNATURE_CHECKS} signatures have not found one.
  */
-export const buildPath = (
-  leaf: Certificate,
-  search: PathSearch,
-): Effect.Effect<Option.Option<Path>> => {
+export const buildPath = Effect.fnUntraced(function* (leaf: Certificate, search: PathSearch) {
+  const checks = yield* Ref.make(0);
+  const signedBy = (signed: Certificate, issuer: Certificate) =>
+    Effect.flatMap(
+      Ref.getAndUpdate(checks, (made) => made + 1),
+      (made) =>
+        made < MAX_SIGNATURE_CHECKS ? search.signedBy(signed, issuer) : Effect.succeed(false),
+    );
   const extend = (path: Path): Effect.Effect<Option.Option<Path>> => {
     const current = path[path.length - 1];
     if (current === undefined || path.length > search.maxLength) return Effect.succeedNone;
@@ -841,21 +849,21 @@ export const buildPath = (
       );
     return Effect.filterOrElse(
       firstSome(issuersIn(search.anchors), (anchor) =>
-        Effect.map(search.signedBy(current, anchor), (ok) =>
+        Effect.map(signedBy(current, anchor), (ok) =>
           ok ? Option.some(Arr.append(path, anchor)) : Option.none(),
         ),
       ),
       Option.isSome,
       () =>
         firstSome(issuersIn(search.intermediates), (intermediate) =>
-          Effect.flatMap(search.signedBy(current, intermediate), (ok) =>
+          Effect.flatMap(signedBy(current, intermediate), (ok) =>
             ok ? extend(Arr.append(path, intermediate)) : Effect.succeedNone,
           ),
         ),
     );
   };
-  return extend([leaf]);
-};
+  return yield* extend([leaf]);
+});
 
 /** A rule of RFC 5280 path validation a path breaks, whatever the leaf is for. */
 export interface PathViolation {

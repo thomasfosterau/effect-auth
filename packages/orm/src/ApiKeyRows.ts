@@ -84,3 +84,12 @@ export const mutableValues = (apiKey: Auth.ApiKey.ApiKey) => ({
   rateLimitWindowMs: writeOptional(apiKey.rateLimit?.windowMs),
   updatedAt: apiKey.updatedAt,
 });
+
+/** The columns an owner's edit names. */
+export const changedValues = ({ rateLimit, ...plain }: Auth.ApiKey.ApiKeyChanges) => ({
+  ...plain,
+  ...(rateLimit !== undefined && {
+    rateLimitMaxRequests: rateLimit.maxRequests,
+    rateLimitWindowMs: rateLimit.windowMs,
+  }),
+});

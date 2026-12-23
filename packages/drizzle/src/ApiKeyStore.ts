@@ -92,6 +92,24 @@ const mutableValues = (apiKey: Auth.ApiKey.ApiKey) => ({
   updatedAt: instant(apiKey.updatedAt),
 });
 
+/** The columns an owner's edit names. */
+const changedValues = ({
+  expiresAt,
+  lastRefillAt,
+  rateLimit,
+  updatedAt,
+  ...plain
+}: Auth.ApiKey.ApiKeyChanges) => ({
+  ...plain,
+  ...(expiresAt !== undefined && { expiresAt: instant(expiresAt) }),
+  ...(lastRefillAt !== undefined && { lastRefillAt: instant(lastRefillAt) }),
+  ...(rateLimit !== undefined && {
+    rateLimitMaxRequests: rateLimit.maxRequests,
+    rateLimitWindowMs: rateLimit.windowMs,
+  }),
+  updatedAt: instant(updatedAt),
+});
+
 /** Build an `ApiKeyStore` over the ambient {@link DrizzleDatabase}. */
 export const make = (
   tables: ApiKeyTableInput = defaultTables,
@@ -126,14 +144,16 @@ export const make = (
 
       getByHash: (keyHash) => one("apiKey.getByHash", eq(column.keyHash, keyHash)),
 
-      update: (apiKey) =>
+      // Only the columns `changes` names move, so a concurrent `recordUse`
+      // keeps what it spent.
+      update: (id, changes) =>
         query("apiKey.update", (db) =>
           db
             .update(table)
-            .set(writeValues(schema, mutableValues(apiKey)))
-            .where(eq(column.id, apiKey.id))
+            .set(writeValues(schema, changedValues(changes)))
+            .where(eq(column.id, id))
             .execute(),
-        ).pipe(Effect.as(apiKey)),
+        ).pipe(Effect.andThen(one("apiKey.update.read", eq(column.id, id)))),
 
       recordUse: (id, use) =>
         Effect.gen(function* () {

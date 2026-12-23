@@ -890,6 +890,46 @@ describe("ApiKeyService", () => {
       }),
     );
 
+    it("keeps what lands between an owner's edit reading the key and writing it", async () => {
+      const result = await runService((service) =>
+        Effect.gen(function* () {
+          const { key, apiKey } = yield* service.create("user-1", { name: "old", remaining: 2 });
+          // The rename reads the key, then a use and a disable land.
+          const interrupted = yield* serviceOver({
+            ...apiKeyStore,
+            get: (id) =>
+              Effect.tap(apiKeyStore.get(id), () =>
+                Effect.andThen(
+                  service.verify(key),
+                  service.update("user-1", id, { enabled: false }),
+                ).pipe(Effect.orDie),
+              ),
+          });
+          yield* interrupted.update("user-1", apiKey.id, { name: "new" });
+          return yield* service.get(apiKey.id);
+        }),
+      );
+
+      expect(result).toMatchObject({ name: "new", remaining: 1, enabled: false });
+    });
+
+    it("does not bring back a key deleted while an owner's edit is in flight", async () => {
+      const result = await runService((service) =>
+        Effect.gen(function* () {
+          const { apiKey } = yield* service.create("user-1");
+          const interrupted = yield* serviceOver({
+            ...apiKeyStore,
+            get: (id) => Effect.tap(apiKeyStore.get(id), () => apiKeyStore.delete(id)),
+          });
+          const edit = yield* Effect.flip(interrupted.update("user-1", apiKey.id, { name: "new" }));
+          return { edit, stored: yield* apiKeyStore.get(apiKey.id) };
+        }),
+      );
+
+      expect(result.edit).toMatchObject({ _tag: "ApiKeyError", message: "API key not found" });
+      expect(Option.isNone(result.stored)).toBe(true);
+    });
+
     it("keeps an owner's disable that lands while a verify is in flight", async () => {
       const result = await runService((service) =>
         Effect.gen(function* () {
