@@ -2,6 +2,7 @@
  * FedCM sign-in end to end: the browser client and `Http.make` on the relying
  * party's side, and this library's own OIDC provider as the identity provider.
  */
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Option from "effect/Option";
@@ -16,8 +17,15 @@ import {
   type FedCmPrompt,
   type FedCmPromptOptions,
 } from "./client/index.ts";
-import { FIXTURE_ORIGIN, makeCookieJarFetch, makeServerFixture } from "./client/testing/fixture.ts";
+import {
+  FIXTURE_ORIGIN,
+  makeCookieJarFetch,
+  makeServerFixture,
+  type ServerFixtureOptions,
+} from "./client/testing/fixture.ts";
 import { FedCmConfigError, type FedCmProvider, google } from "./FedCm.ts";
+import { exemptFromSecondFactor } from "./email/EmailPassword.ts";
+import { generateHotp } from "./multifactor/Otp.ts";
 import type { TrustedOidcClient } from "./OidcProvider.ts";
 import { sha256Hex } from "./testing/Sha256.ts";
 
@@ -93,8 +101,10 @@ const makeRp = (
   idp: Idp,
   prompt: Option.Option<FedCmPrompt> = Option.some(pickFrom(idp)),
   autoLinkByVerifiedEmail = true,
+  more: ServerFixtureOptions = {},
 ) => {
   const server = makeServerFixture({
+    ...more,
     fedCm: {
       providers: [
         PROVIDER,
@@ -328,6 +338,42 @@ describe("FedCM sign-in", () => {
         code: "FEDCM_EMAIL_IN_USE",
       });
       yield* Effect.promise(() => rp.client.signIn(credentials));
+    }),
+  );
+
+  it.live("asks an enrolled user for the second factor, unless FedCM is exempt", () =>
+    Effect.gen(function* () {
+      const idp = makeIdp();
+      yield* Effect.promise(() => idp.ready);
+      /** A FedCM sign-in by a user of the site who has a second factor. */
+      const signInEnrolled = Effect.fnUntraced(function* (more: ServerFixtureOptions) {
+        const rp = makeRp(idp, Option.some(pickFrom(idp)), true, { features: true, ...more });
+        const { client, server } = rp;
+        yield* Effect.promise(() =>
+          client.signUp({ email: "ada@example.com", password: PASSWORD }),
+        );
+        MutableHashMap.forEach(server.identifierRecords, (identifier, id) => {
+          MutableHashMap.set(server.identifierRecords, id, { ...identifier, verified: true });
+        });
+        const { secret } = yield* Effect.promise(() =>
+          client.multiFactor.enable({ password: PASSWORD }),
+        );
+        const step = Math.floor((yield* Clock.currentTimeMillis) / 30_000);
+        const code = yield* generateHotp(secret, step);
+        yield* Effect.promise(() => client.multiFactor.confirm({ code }));
+        yield* Effect.promise(() => client.signOut());
+        const outcome = yield* Effect.promise(() => client.fedCm.signIn());
+        return { outcome, user: yield* userOf(rp) };
+      });
+
+      const gated = yield* signInEnrolled({});
+      expect(gated.outcome).toMatchObject({
+        result: { secondFactor: { token: expect.any(String) } },
+      });
+      expect(gated.user).toBeUndefined();
+
+      const exempt = yield* signInEnrolled({ layer: exemptFromSecondFactor("fedcm") });
+      expect(exempt.user).toBeDefined();
     }),
   );
 });
