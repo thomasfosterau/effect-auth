@@ -238,11 +238,14 @@ export default defineConfig({
           "packages/effect-auth/src/plugins/Captcha.ts",
           "packages/sveltekit/src/Actions.ts",
           "packages/workos/src/Schemas.ts",
-          "packages/effect-auth/src/http/HttpServer.test.ts",
+          "packages/effect-auth/src/http/groups/Account.test.ts",
+          "packages/effect-auth/src/http/groups/Sessions.test.ts",
+          "packages/effect-auth/src/http/groups/SignUp.test.ts",
           "packages/effect-auth/src/http/HttpServerModules.test.ts",
           "packages/effect-auth/src/http/ApiKeyResolution.test.ts",
           "packages/effect-auth/src/OidcProvider.test.ts",
           "packages/effect-auth/src/Scim.test.ts",
+          "packages/effect-auth/src/testing/HttpFixture.ts",
         ],
         rules: { "effect/require-is-prefix-for-boolean-schema-field": "off" },
       },
@@ -470,6 +473,18 @@ export default defineConfig({
         // component of the OpenAPI document instead of an inline body.
         files: ["packages/effect-auth/src/http/HttpApi.ts"],
         rules: { "effect/require-filter-metadata": "off" },
+      },
+      {
+        // Shared test support, linted as the suites it came from: each call
+        // builds a fresh in-memory store, so no test sees another's state, and
+        // rows are seeded with the core's own constructors. Its schemas decode
+        // response bodies in assertions and need no named types.
+        files: ["packages/effect-auth/src/testing/HttpFixture.ts"],
+        rules: {
+          "effect/no-service-constructor-imports": "off",
+          "effect/require-schema-type-alias": "off",
+          "effecttsgo/lazy-effect": "off",
+        },
       },
       {
         // The Promise-facing web handler is an entrypoint: it runs effects.

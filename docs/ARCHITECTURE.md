@@ -171,7 +171,8 @@ can collide (`Auth.Types.Session` is the record, and no module is called
   e.g. `AuditPlugin`, even though the file names dropped it).
 - **`http/` cluster** (the `./http` subpath only; not on the root barrel): `HttpApiSchema.ts`
   (wire schemas + HTTP error types), `HttpApi.ts` (the typed `AuthApi`
-  contract), `HttpServer.ts` (handlers + mountable web handler),
+  contract), `groups/` (the handlers, one module per resource
+  family), `HttpServer.ts` (the mountable web handler over them),
   `HttpClient.ts` (typed Effect client derived from the contract),
   `HttpMiddleware.ts` (`AuthMiddleware`/`OptionalAuthMiddleware` for
   consumer apps), plus `SessionCookieCache.ts` (signed session-data cookie,
@@ -265,7 +266,7 @@ Users persist state by implementing plain store interfaces (DESIGN.md D3):
 Two mechanisms, by boundary (DESIGN.md D4):
 
 - **Domain errors** are `Schema.TaggedError` classes — shared ones in `Errors.ts` (`AuthError`, `InvalidCredentialsError`, `SessionExpiredError`, …), module-local ones (`MultiFactorError`, `OrganizationError`, …) where only one module raises them. `AuthError` means _infrastructure/unexpected_ failure; flow outcomes get specific tags. Nothing subclasses `AuthError` — errors compose in unions, keeping method signatures honest.
-- **HTTP boundary errors** are `Schema.TaggedError` classes in `HttpApiSchema.ts` with fixed status codes (400/401/403/404/409/429/500). Handlers in `HttpServer.ts` map domain errors to these per endpoint; `RateLimitError` is always 429, `AuthError` is always 500, and typed flow errors carry the specific statuses (e.g. `EmailInUseError` → 409).
+- **HTTP boundary errors** are `Schema.TaggedError` classes in `HttpApiSchema.ts` with fixed status codes (400/401/403/404/409/429/500). Handlers in `http/groups/` map domain errors to these per endpoint; `RateLimitError` is always 429, `AuthError` is always 500, and typed flow errors carry the specific statuses (e.g. `EmailInUseError` → 409).
 
 ## HTTP protocol
 
