@@ -1,6 +1,6 @@
 # @thomasfosterau/effect-auth-drizzle
 
-`SessionStore`, `UserStore` and `IdentifierStore` (plus a single-table `IdentifierStore`), and `EmailPasswordStore` / `PasswordResetUserStore`, `UserServiceStore`, `ApiKeyStore`, `RateLimitStore`, the email-verification / password-reset token stores, `DeviceAuthorizationStore`, `OrganizationStore` / `OrganizationDomainStore`, the audit trail's `AuditStore` and `AccountActivityStore`, over Drizzle ORM for PostgreSQL, SQLite and MySQL, batched `Request` reads, and drizzle renderings of kernel projections (`ladderCheck`, `ownedListFilter`, `readScopeFilter`).
+`SessionStore`, `UserStore` and `IdentifierStore` (plus a single-table `IdentifierStore`), and `EmailPasswordStore` / `PasswordResetUserStore`, `UserServiceStore`, `ApiKeyStore`, `RateLimitStore`, the email-verification / password-reset token stores, `DeviceAuthorizationStore`, the five `OrganizationStores` / `OrganizationDomainStore`, the audit trail's `AuditStore` and `AccountActivityStore`, over Drizzle ORM for PostgreSQL, SQLite and MySQL, batched `Request` reads, and drizzle renderings of kernel projections (`ladderCheck`, `ownedListFilter`, `readScopeFilter`).
 
 ## Boundary
 

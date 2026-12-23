@@ -2980,7 +2980,7 @@ export const makeApiKeyStore: Effect.Effect<
 });
 
 // ---------------------------------------------------------------------------
-// OrganizationStore + OrganizationDomainStore
+// The organization stores + OrganizationDomainStore
 // ---------------------------------------------------------------------------
 
 const decodeMemberStatus = decodeColumn<Auth.Organization.MemberStatus>(
@@ -3164,7 +3164,7 @@ const rowToOrgRole =
     );
 
 /**
- * `Auth.Organization.OrganizationStore` over `auth_organizations`,
+ * The five `Auth.Organization.OrganizationStores` over `auth_organizations`,
  * `auth_organization_members`, `auth_organization_invitations`, `auth_teams`,
  * `auth_team_members` and `auth_organization_roles`; requires `SqlClient`.
  * `deleteOrganization` and `deleteTeam` delete the rows beneath first and the
@@ -3174,7 +3174,7 @@ const rowToOrgRole =
  * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
  */
 export const makeOrganizationStore: Effect.Effect<
-  typeof Auth.Organization.OrganizationStore.Service,
+  Auth.Organization.OrganizationStoresImplementation,
   never,
   SqlClient.SqlClient
 > = SqlClient.SqlClient.useSync((sql) => {
@@ -3452,7 +3452,7 @@ export const makeOrganizationStore: Effect.Effect<
         "organization.deleteOrgRole",
         sql`DELETE FROM auth_organization_roles WHERE organization_id = ${organizationId} AND role = ${role}`,
       ),
-  } satisfies typeof Auth.Organization.OrganizationStore.Service;
+  } satisfies Auth.Organization.OrganizationStoresImplementation;
 });
 
 interface OrganizationDomainRow {
@@ -4111,21 +4111,21 @@ export const AccountLockoutStoreLayer: Layer.Layer<
 export const ApiKeyStoreLayer: Layer.Layer<Auth.ApiKey.ApiKeyStore, never, SqlClient.SqlClient> =
   Layer.effect(Auth.ApiKey.ApiKeyStore, makeApiKeyStore);
 /**
- * Provides `Auth.Organization.OrganizationStore` from {@link makeOrganizationStore}; requires `SqlClient`.
+ * Provides the five `Auth.Organization.OrganizationStores` from {@link makeOrganizationStore}; requires `SqlClient`.
  *
  * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
  */
 export const OrganizationStoreLayer: Layer.Layer<
-  Auth.Organization.OrganizationStore,
+  Auth.Organization.OrganizationStores,
   never,
   SqlClient.SqlClient
-> = Layer.effect(Auth.Organization.OrganizationStore, makeOrganizationStore);
+> = Layer.effectContext(Effect.map(makeOrganizationStore, Auth.Organization.organizationStores));
 /**
  * Provides `Auth.Organization.OrganizationDomainStore` from
  * {@link makeOrganizationDomainStore}; requires `SqlClient`.
  *
  * Deliberately outside {@link layer}: providing it turns on domain claims and
- * JIT provisioning in `OrganizationService`, which an application opts into.
+ * JIT provisioning in `OrganizationDomainService`, which an application opts into.
  * @deprecated Use effect-auth-orm's `auth_*` preset (`@thomasfosterau/effect-auth-orm/Preset`); see the `./sql` module doc.
  */
 export const OrganizationDomainStoreLayer: Layer.Layer<
@@ -4273,7 +4273,7 @@ export const AdminUserStoreLayer: Layer.Layer<
  * OAuth, WebAuthn, MagicLink, EmailOtp, MultiFactor, Admin, ApiKey, ...) has
  * persistence.
  *
- * `OrganizationStore` is included; the domain claims store is not (see
+ * The organization stores are included; the domain claims store is not (see
  * {@link OrganizationDomainStoreLayer}). Stores added to core after this
  * package's restoration (OneTimeToken, TrustedDevice, PhoneOtp, OIDC
  * provider, SSO, DeviceAuthorization, ...) are not yet covered here, and core's
@@ -4310,7 +4310,7 @@ export const layer: Layer.Layer<
   | Auth.Plugins.AccountLockoutStore
   | Auth.ApiKey.ApiKeyStore
   | Auth.Admin.AdminUserStore
-  | Auth.Organization.OrganizationStore
+  | Auth.Organization.OrganizationStores
   | Auth.AccountActivityStore.AccountActivityStore
   | Auth.AuditLog.AuditStore,
   never,

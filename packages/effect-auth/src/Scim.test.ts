@@ -28,7 +28,8 @@ import {
 import {
   memoryOrganizationDomainStore,
   OrganizationDomainStore,
-  OrganizationStore,
+  organizationStores,
+  type OrganizationStoresImplementation,
   type Member,
   type OrganizationDomain,
   type Organization,
@@ -194,7 +195,7 @@ const makeStores = (
     setSessionAttributes: () => Effect.die("unused"),
   };
 
-  const orgStore: typeof OrganizationStore.Service = {
+  const orgStore: OrganizationStoresImplementation = {
     createMember: (m: Member) => Effect.sync(() => (members.push(m), m)),
     getMember: (organizationId: string, userId: string) =>
       Effect.succeed(
@@ -393,7 +394,7 @@ const makeStores = (
     Layer.succeed(IdentifierStore)(identifiers),
     Layer.succeed(UserStore)(coreUserStore),
     Layer.succeed(UserServiceStore)(userServiceStore),
-    Layer.succeed(OrganizationStore)(orgStore),
+    Layer.succeedContext(organizationStores(orgStore)),
     Layer.succeed(SessionService)(sessionManager),
     options.passwords === true ? Layer.succeed(EmailPasswordStore)(passwordStore) : Layer.empty,
     Hooks.Default,

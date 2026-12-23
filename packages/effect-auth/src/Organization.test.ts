@@ -25,7 +25,6 @@ import {
 import {
   DomainVerifier,
   OrganizationDomainStore,
-  OrganizationStore,
   defaultOrganizationRoles,
   memoryOrganizationDomainStore,
   type Invitation,
@@ -34,7 +33,20 @@ import {
   type Organization,
   type OrganizationConfig,
   type OrganizationDomain,
-  type OrganizationService,
+  InvitationService,
+  InvitationStore,
+  MemberStore,
+  OrganizationStore,
+  OrgRoleStore,
+  TeamStore,
+  MembershipService,
+  OrganizationDomainService,
+  OrganizationService,
+  organizationStores,
+  type OrganizationStores,
+  type OrganizationStoresImplementation,
+  OrgRoleService,
+  TeamService,
   type OrgRole,
   type Team,
   type TeamMember,
@@ -307,7 +319,7 @@ const organizationStore = {
 /** Everything the service needs except the optional domain half. */
 const baseContext = Context.merge(
   Context.merge(
-    Context.make(OrganizationStore, organizationStore),
+    organizationStores(organizationStore),
     Context.make(IdentifierStore, memoryIdentifierStore(identifierRecords)),
   ),
   PlatformCrypto.context(),
@@ -393,10 +405,29 @@ const userStore: typeof UserStore.Service = {
     ),
 };
 
+/** Every organization service as one object: their method names never overlap. */
+type OrganizationServices = typeof OrganizationService.Service &
+  typeof MembershipService.Service &
+  typeof InvitationService.Service &
+  typeof TeamService.Service &
+  typeof OrgRoleService.Service &
+  typeof OrganizationDomainService.Service;
+
+/** Build the services from `config` with `OrganizationModule.layer`. */
+const makeServices = (config: OrganizationConfig) =>
+  Effect.gen(function* () {
+    return {
+      ...(yield* OrganizationService),
+      ...(yield* MembershipService),
+      ...(yield* InvitationService),
+      ...(yield* TeamService),
+      ...(yield* OrgRoleService),
+      ...(yield* OrganizationDomainService),
+    } satisfies OrganizationServices;
+  }).pipe(Effect.provide(OrganizationModule.layer(config)));
+
 /** `service` with `addMember` stamping the added user as managed first. */
-const stampingAddMember = (
-  service: typeof OrganizationService.Service,
-): typeof OrganizationService.Service => ({
+const stampingAddMember = (service: OrganizationServices): OrganizationServices => ({
   ...service,
   addMember: (actorId, organizationId, userId, role) =>
     Effect.andThen(
@@ -412,7 +443,7 @@ const stampingAddMember = (
 type ProofServices = EmailPasswordStore | ApiKeyStore | SessionService;
 
 /** The stores every run's context holds. */
-type BaseServices = OrganizationStore | IdentifierStore | PlatformCrypto.Services;
+type BaseServices = OrganizationStores | IdentifierStore | PlatformCrypto.Services;
 
 /**
  * Build the service from `config` (delivering invitations into
@@ -423,12 +454,10 @@ type BaseServices = OrganizationStore | IdentifierStore | PlatformCrypto.Service
 const runServiceIn = <A, E>(
   context: Context.Context<BaseServices>,
   config: OrganizationConfig,
-  program: (
-    service: typeof OrganizationService.Service,
-  ) => Effect.Effect<A, E, BaseServices | ProofServices>,
+  program: (service: OrganizationServices) => Effect.Effect<A, E, BaseServices | ProofServices>,
 ) =>
   Effect.gen(function* () {
-    const service = yield* OrganizationModule.make({
+    const service = yield* makeServices({
       sendInvitationEmail: (delivery) => Effect.sync(() => void sentInvitations.push(delivery)),
       ...config,
     });
@@ -445,9 +474,7 @@ const runServiceIn = <A, E>(
 
 const runService = <A, E>(
   config: OrganizationConfig,
-  program: (
-    service: typeof OrganizationService.Service,
-  ) => Effect.Effect<A, E, BaseServices | ProofServices>,
+  program: (service: OrganizationServices) => Effect.Effect<A, E, BaseServices | ProofServices>,
 ) => runServiceIn(testContext, config, program);
 
 /** A {@link DomainVerifier} that answers `true` only for the domains it was given. */
@@ -467,8 +494,8 @@ const runServiceWithVerifier = <A, E>(
   config: OrganizationConfig,
   verifier: typeof DomainVerifier.Service,
   program: (
-    service: typeof OrganizationService.Service,
-  ) => Effect.Effect<A, E, OrganizationStore | IdentifierStore | ProofServices>,
+    service: OrganizationServices,
+  ) => Effect.Effect<A, E, OrganizationStores | IdentifierStore | ProofServices>,
 ) =>
   runServiceIn(Context.merge(testContext, Context.make(DomainVerifier, verifier)), config, program);
 /** A SAML connection `id` of `organizationId`. */
@@ -555,7 +582,7 @@ const missingPermission = (permission: string) =>
 
 const buildWithCreatorRole = (context: Context.Context<BaseServices>) =>
   Effect.exit(
-    OrganizationModule.make({ creatorRole: "founder" }).pipe(
+    makeServices({ creatorRole: "founder" }).pipe(
       Effect.provide(Layer.merge(Layer.succeedContext(context), proofLayer())),
       Effect.provideService(UserStore, userStore),
     ),
@@ -1951,9 +1978,9 @@ describe("OrganizationService", () => {
 const withAdmin = <A, E>(
   config: OrganizationConfig,
   program: (
-    service: typeof OrganizationService.Service,
+    service: OrganizationServices,
     organization: Organization,
-  ) => Effect.Effect<A, E, OrganizationStore | IdentifierStore>,
+  ) => Effect.Effect<A, E, OrganizationStores | IdentifierStore>,
 ) =>
   runService(config, (service) =>
     Effect.gen(function* () {
@@ -2173,9 +2200,9 @@ describe("OrganizationService - no granting beyond your own permissions", () => 
  */
 const withManager = <A, E>(
   program: (
-    service: typeof OrganizationService.Service,
+    service: OrganizationServices,
     organization: Organization,
-  ) => Effect.Effect<A, E, OrganizationStore | IdentifierStore>,
+  ) => Effect.Effect<A, E, OrganizationStores | IdentifierStore>,
 ) =>
   withAdmin({}, (service, organization) =>
     Effect.gen(function* () {
@@ -2789,7 +2816,7 @@ const inviteeEmail = () =>
 const withInvitation = <A, E>(
   verified: boolean,
   program: (
-    service: typeof OrganizationService.Service,
+    service: OrganizationServices,
     invitation: Invitation,
     sessions: readonly [IssuedSession, IssuedSession],
   ) => Effect.Effect<A, E, BaseServices | ProofServices>,
@@ -2929,7 +2956,7 @@ describe("OrganizationService - invitation tokens", () => {
   it.effect("refuses to invite when no sendInvitationEmail would carry the token", () =>
     Effect.gen(function* () {
       const result = yield* Effect.gen(function* () {
-        const service = yield* OrganizationModule.make({});
+        const service = yield* makeServices({});
         const organization = yield* service.createOrganization("owner-1", {
           name: "Acme",
           slug: "acme",
@@ -3722,7 +3749,7 @@ describe("OrganizationService - domains", () => {
 });
 
 /** An organization with an operator-attested domain, JIT off until a test turns it on. */
-const withVerifiedDomain = (service: typeof OrganizationService.Service) =>
+const withVerifiedDomain = (service: OrganizationServices) =>
   Effect.gen(function* () {
     const organization = yield* service.createOrganization("owner-1", {
       name: "Acme",
@@ -3853,7 +3880,7 @@ describe("OrganizationService - JIT provisioning", () => {
 
 const pagedStore = (
   slice: (members: ReadonlyArray<Member>, offset: number, limit: number) => ReadonlyArray<Member>,
-): typeof OrganizationStore.Service => ({
+): OrganizationStoresImplementation => ({
   ...organizationStore,
   listMembersByOrganizationPage: (organizationId, { offset, limit }) =>
     Effect.map(organizationStore.listMembersByOrganization(organizationId), (listed) =>
@@ -3875,7 +3902,7 @@ describe("OrganizationStore conformance", () => {
   const suite = Testing.organizationStoreConformance();
   it.each(suite.cases)("$name", async ({ run }) => {
     await expect(
-      Effect.runPromise(run.pipe(Effect.provideService(OrganizationStore, organizationStore))),
+      Effect.runPromise(run.pipe(Effect.provideContext(organizationStores(organizationStore)))),
     ).resolves.toBeUndefined();
   });
 
@@ -3887,7 +3914,7 @@ describe("OrganizationStore conformance", () => {
     assert(pagedCase !== undefined, "the suite has a paging case");
     const store = pagedStore((all, offset, limit) => all.slice(offset, offset + limit));
     await expect(
-      Effect.runPromise(pagedCase.run.pipe(Effect.provideService(OrganizationStore, store))),
+      Effect.runPromise(pagedCase.run.pipe(Effect.provideContext(organizationStores(store)))),
     ).resolves.toBeUndefined();
   });
 
@@ -3895,7 +3922,7 @@ describe("OrganizationStore conformance", () => {
     assert(pagedCase !== undefined, "the suite has a paging case");
     const store = pagedStore((all, _offset, limit) => all.slice(0, limit));
     await expect(
-      Effect.runPromise(pagedCase.run.pipe(Effect.provideService(OrganizationStore, store))),
+      Effect.runPromise(pagedCase.run.pipe(Effect.provideContext(organizationStores(store)))),
     ).rejects.toThrow(/listMembersByOrganizationPage/);
   });
 
@@ -3908,7 +3935,7 @@ describe("OrganizationStore conformance", () => {
       const exits = await Promise.all(
         reading.map((testCase) =>
           Effect.runPromiseExit(
-            testCase.run.pipe(Effect.provideService(OrganizationStore, forgetful)),
+            testCase.run.pipe(Effect.provideContext(organizationStores(forgetful))),
           ),
         ),
       );
@@ -3981,7 +4008,7 @@ describe("OrganizationService - role names that are prototype members", () => {
 });
 
 /** An organization owned by `owner-1`, with `admin-1` as an admin. */
-const acme = (service: typeof OrganizationService.Service) =>
+const acme = (service: OrganizationServices) =>
   Effect.gen(function* () {
     const organization = yield* service.createOrganization("owner-1", {
       name: "Acme",
@@ -4267,23 +4294,26 @@ const loosely = (value: string) =>
 describe("OrganizationService - over a store that compares loosely", () => {
   beforeEach(resetStores);
 
-  const looseContext = Context.add(testContext, OrganizationStore, {
-    ...organizationStore,
-    listInvitationsByEmail: (email: string) =>
-      Effect.sync(() =>
-        Array.from(MutableHashMap.values(invitations)).filter(
-          (invitation) => loosely(invitation.email) === loosely(email),
+  const looseContext = Context.merge(
+    testContext,
+    organizationStores({
+      ...organizationStore,
+      listInvitationsByEmail: (email: string) =>
+        Effect.sync(() =>
+          Array.from(MutableHashMap.values(invitations)).filter(
+            (invitation) => loosely(invitation.email) === loosely(email),
+          ),
         ),
-      ),
-    getOrgRole: (organizationId: string, role: string) =>
-      Effect.sync(() =>
-        Arr.findFirst(
-          MutableHashMap.values(orgRoles),
-          (orgRole) =>
-            orgRole.organizationId === organizationId && loosely(orgRole.role) === loosely(role),
+      getOrgRole: (organizationId: string, role: string) =>
+        Effect.sync(() =>
+          Arr.findFirst(
+            MutableHashMap.values(orgRoles),
+            (orgRole) =>
+              orgRole.organizationId === organizationId && loosely(orgRole.role) === loosely(role),
+          ),
         ),
-      ),
-  });
+    }),
+  );
 
   it.effect("never lists another address's invitation that the store matched loosely", () =>
     Effect.gen(function* () {
@@ -4336,5 +4366,64 @@ describe("OrganizationService - over a store that compares loosely", () => {
 
       expect(result).toBe(true);
     }),
+  );
+});
+
+describe("an application without teams, custom roles or invitations", () => {
+  beforeEach(resetStores);
+
+  it.effect("runs organizations and members over two stores and the disabled ones", () =>
+    Effect.gen(function* () {
+      const organizationService = yield* OrganizationService;
+      const memberships = yield* MembershipService;
+      const organization = yield* organizationService.createOrganization("owner-1", {
+        name: "Acme",
+        slug: "acme",
+      });
+      MutableHashMap.set(managedBy, "member-1", organization.id);
+      yield* memberships.addMember("owner-1", organization.id, "member-1", "admin");
+
+      expect(yield* memberships.checkPermission("member-1", organization.id, "member:create")).toBe(
+        true,
+      );
+      yield* memberships.removeMember("owner-1", organization.id, "member-1");
+      expect(yield* memberships.checkPermission("member-1", organization.id, "member:create")).toBe(
+        false,
+      );
+      expect(yield* organizationService.listOrganizations("member-1")).toEqual([]);
+    }).pipe(
+      Effect.provide(
+        OrganizationService.layer().pipe(
+          Layer.provideMerge(MembershipService.layer()),
+          Layer.provide([
+            Layer.succeed(OrganizationStore, organizationStore),
+            Layer.succeed(MemberStore, organizationStore),
+            InvitationStore.disabled,
+            TeamStore.disabled,
+            OrgRoleStore.disabled,
+            Layer.succeed(IdentifierStore, memoryIdentifierStore(identifierRecords)),
+            Layer.succeed(UserStore, userStore),
+          ]),
+        ),
+      ),
+    ),
+  );
+
+  it.effect("refuses a write to a disabled store, rather than losing it", () =>
+    Effect.gen(function* () {
+      const orgRolesStore = yield* OrgRoleStore;
+      const error = yield* Effect.flip(
+        orgRolesStore.upsertOrgRole({
+          id: "role-1",
+          organizationId: "org-1",
+          role: "auditor",
+          permissions: [],
+          createdAt: DateTime.makeUnsafe(0),
+          updatedAt: DateTime.makeUnsafe(0),
+        }),
+      );
+      expect(error._tag).toBe("AuthError");
+      expect(yield* orgRolesStore.listOrgRoles("org-1")).toEqual([]);
+    }).pipe(Effect.provide(OrgRoleStore.disabled)),
   );
 });

@@ -249,7 +249,7 @@ export const schemaStatements: readonly string[] = [
   `CREATE INDEX IF NOT EXISTS auth_account_lockouts_locked_idx ON auth_account_lockouts (locked_until)`,
   `CREATE INDEX IF NOT EXISTS auth_account_lockout_attempts_last_idx ON auth_account_lockout_attempts (last_attempt_at)`,
   `CREATE INDEX IF NOT EXISTS auth_email_otp_failures_last_idx ON auth_email_otp_failures (last_failure_at)`,
-  // Organizations and everything `OrganizationStore` keeps under one. The
+  // Organizations and everything the organization stores keep under one. The
   // unique indexes hold the rules the service checks before writing (one
   // slug, one membership per user, one definition per role name, one team
   // membership per user) under concurrency.

@@ -42,7 +42,11 @@ import { OidcCodeStore, OidcConsentStore, OidcTokenStore } from "./OidcProvider.
 import {
   type Member,
   type Organization,
+  MemberStore,
+  organizationStores,
+  type OrganizationStoresImplementation,
   OrganizationStore,
+  TeamStore,
   type Team,
   type TeamMember,
 } from "./Organization.ts";
@@ -73,7 +77,7 @@ const notUsed = () => Effect.fail(new AuthError({ message: "not used by these te
  * An `OrganizationStore` over plain arrays, with the organization, membership
  * and team calls the purge makes; the rest are not used here.
  */
-const memoryOrganizations = (): typeof OrganizationStore.Service => {
+const memoryOrganizations = (): OrganizationStoresImplementation => {
   const organizations = MutableHashMap.empty<string, Organization>();
   let members: ReadonlyArray<Member> = [];
   const teams = MutableHashMap.empty<string, Team>();
@@ -201,7 +205,7 @@ const stores = Layer.mergeAll(
   ),
   Layer.succeed(SsoSessionStore, memorySsoSessionStore()),
   SsfStreamStore.layerMemory,
-  Layer.effect(OrganizationStore, Effect.sync(memoryOrganizations)),
+  Layer.effectContext(Effect.sync(() => organizationStores(memoryOrganizations()))),
   Layer.succeed(AdminUserStore, {
     listUsers: notUsed,
     createUser: notUsed,
@@ -315,7 +319,7 @@ const addMember = (
   status?: Member["status"],
 ) =>
   Effect.gen(function* () {
-    return yield* (yield* OrganizationStore).createMember({
+    return yield* (yield* MemberStore).createMember({
       id: globalThis.crypto.randomUUID(),
       organizationId,
       userId,
@@ -465,15 +469,15 @@ const seed = (user: Types.User, email: string, outbox: Outbox) =>
     const organizationId = yield* createOrganization(`${email}'s organization`);
     yield* addMember(organizationId, user.id, "owner");
     const teamId = globalThis.crypto.randomUUID();
-    const organizations = yield* OrganizationStore;
-    yield* organizations.createTeam({
+    const teams = yield* TeamStore;
+    yield* teams.createTeam({
       id: teamId,
       organizationId,
       name: "Team",
       createdAt: DateTime.makeUnsafe(at),
       updatedAt: DateTime.makeUnsafe(at),
     });
-    yield* organizations.addTeamMember({
+    yield* teams.addTeamMember({
       id: globalThis.crypto.randomUUID(),
       teamId,
       userId: user.id,
@@ -531,11 +535,9 @@ const inventory = (seeded: Seeded) =>
       magicLinks: count(yield* (yield* MagicLinkStore).getByEmail(seeded.email)),
       emailOtps: count(yield* (yield* EmailOtpStore).get(seeded.email, "sign-in")),
       phoneOtps: count(yield* (yield* PhoneOtpStore).get(seeded.phone, "sign-in")),
-      memberships: (yield* (yield* OrganizationStore).listMembersByUser(id)).length,
-      teamMemberships: (yield* (yield* OrganizationStore).listTeamsForMember(
-        seeded.organizationId,
-        id,
-      )).length,
+      memberships: (yield* (yield* MemberStore).listMembersByUser(id)).length,
+      teamMemberships: (yield* (yield* TeamStore).listTeamsForMember(seeded.organizationId, id))
+        .length,
       apiKeyValid: (yield* (yield* ApiKeyService).verify(seeded.apiKey)).valid,
     };
   });
@@ -880,9 +882,7 @@ describe("the last owner of an organization that has other members is not delete
     Effect.gen(function* () {
       expect(yield* inventory(shared.doomed)).toEqual(shared.before);
       expect(shared.before).toEqual({ ...held, memberships: 2 });
-      expect(
-        (yield* (yield* OrganizationStore).listMembersByOrganization(shared.acme)).length,
-      ).toBe(2);
+      expect((yield* (yield* MemberStore).listMembersByOrganization(shared.acme)).length).toBe(2);
     });
 
   const servicePaths: ReadonlyArray<
@@ -1016,7 +1016,7 @@ describe("the last owner of an organization that has other members is not delete
             yield* addMember(seeded.acme, globalThis.crypto.randomUUID(), "owner");
             yield* (yield* AccountDeletion).deleteUser(seeded.doomed.user.id);
             expect(yield* inventory(seeded.doomed)).toEqual(nothing);
-            const left = yield* (yield* OrganizationStore).listMembersByOrganization(seeded.acme);
+            const left = yield* (yield* MemberStore).listMembersByOrganization(seeded.acme);
             expect(left.map((m) => m.role).toSorted()).toEqual(["member", "owner"]);
           }),
         ),

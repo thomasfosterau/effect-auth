@@ -27,7 +27,7 @@ import { PasswordHasher } from "../password/Password.ts";
 import { EmailVerificationService } from "../email/EmailVerification.ts";
 import { PasswordResetService, PasswordResetUserStore } from "../password/PasswordReset.ts";
 import {
-  OrganizationStore,
+  organizationStores,
   type Organization,
   type Member,
   type Invitation,
@@ -35,7 +35,7 @@ import {
   type Team,
   type TeamMember,
   type OrgRole,
-  OrganizationService,
+  MembershipService,
 } from "../Organization.ts";
 import { AdminUserStore, AdminService, type AdminConfig } from "../Admin.ts";
 import { ApiKeyStore, type ApiKey, ApiKeyService } from "../ApiKey.ts";
@@ -50,7 +50,6 @@ import { RateLimiter, RateLimitStore, type RateLimitEntry } from "../RateLimit.t
 import type * as Types from "../Types.ts";
 import { provisionedByAttributes } from "../ManagedUser.ts";
 import * as OrganizationModule from "../Organization.ts";
-import * as PlatformCrypto from "../PlatformCrypto.ts";
 import { memoryApiKeyStore, memoryRateLimitStore } from "../testing/MemoryStores.ts";
 import { expectSpecJson } from "../testing/WireFormat.ts";
 import { memorySessionStore } from "../testing/MemoryStores.ts";
@@ -70,6 +69,8 @@ const makeFixture = (
   options: {
     readonly invitationResendCooldown?: number;
     readonly apiKeyClientAttributes?: ReadonlyArray<HttpServer.ApiKeyAuthorityAttribute>;
+    /** Mount organizations and members alone: no teams, roles or invitations. */
+    readonly organizationsOnly?: boolean;
   } = {},
 ) => {
   const usersById = MutableHashMap.empty<string, Types.User>();
@@ -369,7 +370,7 @@ const makeFixture = (
     Layer.succeed(SessionStore)(sessionStore),
     Layer.succeed(UserStore)(userStore),
     Layer.succeed(UserServiceStore)(userServiceStore),
-    Layer.succeed(OrganizationStore)(orgStore),
+    Layer.succeedContext(organizationStores(orgStore)),
     Layer.succeed(AdminUserStore)(adminUserStore),
     Layer.succeed(ApiKeyStore)(apiKeyStore),
     Layer.succeed(JwtKeyStore)(jwtKeyStore),
@@ -425,23 +426,28 @@ const makeFixture = (
             }),
       ),
     );
+  const organizationConfig: OrganizationModule.OrganizationConfig = {
+    sendInvitationEmail: (delivery) => Effect.sync(() => void sentInvitations.push(delivery)),
+    invitationResendCooldown: options.invitationResendCooldown ?? 0,
+  };
+  const mountedOrganizations =
+    options.organizationsOnly === true
+      ? OrganizationModule.OrganizationService.layer(organizationConfig).pipe(
+          Layer.provideMerge(MembershipService.layer(organizationConfig)),
+        )
+      : OrganizationModule.layer(organizationConfig);
+  // `addMember` takes only managed users: stamp whoever it adds as one.
   const organizationServiceLayer = Layer.effect(
-    OrganizationService,
-    Effect.map(
-      OrganizationModule.make({
-        sendInvitationEmail: (delivery) => Effect.sync(() => void sentInvitations.push(delivery)),
-        invitationResendCooldown: options.invitationResendCooldown ?? 0,
-      }),
-      (service): typeof OrganizationService.Service => ({
-        ...service,
-        addMember: (actorId, organizationId, userId, role) =>
-          Effect.andThen(
-            stampManaged(userId, organizationId),
-            service.addMember(actorId, organizationId, userId, role),
-          ),
-      }),
-    ),
-  ).pipe(Layer.provide(Layer.merge(stage1, PlatformCrypto.layer)));
+    MembershipService,
+    Effect.map(MembershipService, (service): typeof MembershipService.Service => ({
+      ...service,
+      addMember: (actorId, organizationId, userId, role) =>
+        Effect.andThen(
+          stampManaged(userId, organizationId),
+          service.addMember(actorId, organizationId, userId, role),
+        ),
+    })),
+  ).pipe(Layer.provideMerge(mountedOrganizations), Layer.provide(stage1));
   const adminServiceLayer = AdminService.layer({ adminRoles: ["admin"] }).pipe(
     Layer.provide(stage1),
   );
@@ -744,6 +750,22 @@ const deliverInvitation: ByIdRequest = (id, sessionId) =>
   apiReq("POST", `/invitations/${id}/deliveries`, undefined, sessionId);
 
 describe("HTTP organization endpoints", () => {
+  it("answers 404 for the services an app leaves out, and serves the rest", async () => {
+    const fx = makeFixture(undefined, undefined, { organizationsOnly: true });
+    fx.seedUser("u1", "owner@test.com");
+    const sid = fx.makeSession("u1");
+    const org = await createOrganization(fx, sid);
+    const statusOf = async (path: string) =>
+      (await fx.handler(apiReq("GET", `/organizations/${org.id}${path}`, undefined, sid))).status;
+
+    expect(await statusOf("")).toBe(200);
+    expect(await statusOf("/members")).toBe(200);
+    expect(await statusOf("/teams")).toBe(404);
+    expect(await statusOf("/roles")).toBe(404);
+    expect(await statusOf("/invitations")).toBe(404);
+    expect(await statusOf("/domains")).toBe(404);
+  });
+
   it("refuses an oversized name or metadata bag with 400 and creates nothing", async () => {
     const fx = makeFixture();
     fx.seedUser("u1", "owner@test.com");

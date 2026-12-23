@@ -18,7 +18,7 @@ import { VersionConflict } from "@thomasfosterau/effect-domain/Errors";
 import { type ApiKey, ApiKeyStore } from "../ApiKey.ts";
 import * as Condition from "../Condition.ts";
 import * as Entity from "../Entity.ts";
-import { type Member, type Organization, OrganizationStore } from "../Organization.ts";
+import { type Member, type Organization, MemberStore, OrganizationStore } from "../Organization.ts";
 import * as Policy from "../Policy.ts";
 import * as PolicyStore from "../PolicyStore.ts";
 import * as Testing from "../testing/index.ts";
@@ -238,11 +238,11 @@ describe("api keys", () => {
 describe("memberships", () => {
   it.effect("names what changed: the role, a deactivation, a reactivation", () =>
     Effect.gen(function* () {
-      const store = yield* OrganizationStore;
-      yield* store.createMember(member("m"));
-      yield* store.updateMember({ ...member("m"), role: "admin" });
-      yield* store.updateMember({ ...member("m"), role: "admin", status: "inactive" });
-      yield* store.updateMember({ ...member("m"), role: "admin", status: "active" });
+      const members = yield* MemberStore;
+      yield* members.createMember(member("m"));
+      yield* members.updateMember({ ...member("m"), role: "admin" });
+      yield* members.updateMember({ ...member("m"), role: "admin", status: "inactive" });
+      yield* members.updateMember({ ...member("m"), role: "admin", status: "active" });
       expect(Arr.map(yield* events, (event) => event._tag)).toEqual([
         "MemberJoined",
         "MemberRoleChanged",
@@ -254,11 +254,11 @@ describe("memberships", () => {
 
   it.effect("a write cannot move a membership to another organization", () =>
     Effect.gen(function* () {
-      const store = yield* OrganizationStore;
-      yield* store.createMember(member("m"));
-      const error = yield* Effect.flip(store.updateMember(member("m", "globex")));
+      const members = yield* MemberStore;
+      yield* members.createMember(member("m"));
+      const error = yield* Effect.flip(members.updateMember(member("m", "globex")));
       expect(error.cause).toBeInstanceOf(Domain.MembershipMoved);
-      expect(yield* store.getMemberById("m")).toEqual(Option.some(member("m")));
+      expect(yield* members.getMemberById("m")).toEqual(Option.some(member("m")));
     }).pipe(Effect.provide(domain())),
   );
 });

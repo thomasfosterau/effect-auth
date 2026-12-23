@@ -75,7 +75,7 @@ export type AuthStores =
   | Auth.UserStore.UserStore
   | Auth.User.UserServiceStore
   | Auth.Identifier.IdentifierStore
-  | Auth.Organization.OrganizationStore
+  | Auth.Organization.OrganizationStores
   | Auth.Organization.OrganizationDomainStore;
 
 /** Application tables standing in for the dialect's API key, token and rate-limit tables. */
@@ -572,16 +572,16 @@ const organizationCases = (label: string, run: Run): void => {
       };
       const result = await run(
         Effect.gen(function* () {
-          const store = yield* Auth.Organization.OrganizationStore;
-          yield* store.upsertOrgRole(first);
-          const replaced = yield* store.upsertOrgRole({
+          const orgRoles = yield* Auth.Organization.OrgRoleStore;
+          yield* orgRoles.upsertOrgRole(first);
+          const replaced = yield* orgRoles.upsertOrgRole({
             ...first,
             id: uuid(),
             permissions: ["post:read", "post:write"],
             createdAt: utcAt(5_000),
             updatedAt: utcAt(5_000),
           });
-          return { replaced, roles: yield* store.listOrgRoles(organizationId) };
+          return { replaced, roles: yield* orgRoles.listOrgRoles(organizationId) };
         }),
       );
       const expected = {
@@ -602,9 +602,9 @@ const organizationCases = (label: string, run: Run): void => {
       };
       const exit = await run(
         Effect.gen(function* () {
-          const store = yield* Auth.Organization.OrganizationStore;
-          yield* store.createMember(member);
-          return yield* Effect.exit(store.createMember({ ...member, id: uuid() }));
+          const members = yield* Auth.Organization.MemberStore;
+          yield* members.createMember(member);
+          return yield* Effect.exit(members.createMember({ ...member, id: uuid() }));
         }),
       );
       expect(exit._tag).toBe("Failure");

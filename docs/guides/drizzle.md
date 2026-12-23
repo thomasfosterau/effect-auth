@@ -808,7 +808,7 @@ const stores = Layer.mergeAll(
   Drizzle.TokenStore.layer(tables), //                EmailVerificationStore + PasswordResetStore
   Drizzle.ApiKeyStore.layer(tables), //               ApiKeyService
   Drizzle.RateLimitStore.layer(tables), //            RateLimiter, IP/RateLimit plugins
-  Drizzle.OrganizationStore.layer(tables), //         OrganizationService
+  Drizzle.OrganizationStore.layer(tables), //         Auth.Organization.layer
   Drizzle.DeviceAuthorizationStore.layer(tables), //  DeviceAuthorizationService
   Drizzle.AccountActivityStore.layer(tables), //      AccountHygieneService, sign-in recording
 ).pipe(Layer.provide(Drizzle.Database.databaseLayer(db)));
@@ -892,7 +892,7 @@ store each).
   fails with `AuthError` on a driver that reports no affected-row count.
   `defineDeviceAuthorizationTable` maps it onto your own table. Nothing purges
   a request nobody polls again, so expired rows stay until you delete them.
-- **`OrganizationStore`** keeps organizations, memberships, invitations,
+- **`OrganizationStore`** provides the five organization stores: organizations, memberships, invitations,
   teams, team memberships and custom roles in seven `effect_auth_*` tables
   with the same unique indexes as core's `/sql` (one slug per organization,
   one membership per user and organization, one team membership per user and

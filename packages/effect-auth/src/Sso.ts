@@ -42,7 +42,8 @@ import { tokenDigests, tokenHasher } from "./TokenHash.ts";
 import { SessionService } from "./SessionService.ts";
 import {
   OrganizationDomainStore,
-  OrganizationService,
+  MemberStore,
+  OrganizationDomainService,
   OrganizationStore,
   isActiveMember,
   type Member,
@@ -771,6 +772,16 @@ const applyProviderUpdate = Effect.fn("SsoService.applyProviderUpdate")(function
   };
 });
 
+/** The organization with this id, `None` too without an `OrganizationStore`. */
+const organizationNamed = (organizationId: string) =>
+  Effect.flatMap(
+    Effect.serviceOption(OrganizationStore),
+    Option.match({
+      onNone: () => Effect.succeedNone,
+      onSome: (organizations) => organizations.getOrganizationById(organizationId),
+    }),
+  );
+
 export const make = (
   config: SsoConfig = {},
 ): Effect.Effect<
@@ -962,7 +973,7 @@ export const make = (
     /**
      * Just-in-time organization membership from the addresses this user has
      * proved: the one the IdP just attested, plus any other *verified* email
-     * identifier on the account. {@link OrganizationService} decides whether
+     * identifier on the account. {@link OrganizationDomainService} decides whether
      * each domain leads anywhere (verified claim, JIT enabled, not a member
      * yet); it is resolved optionally, so apps without the organization module
      * skip this entirely.
@@ -971,7 +982,7 @@ export const make = (
       userId: string,
       signInEmail: string,
     ) {
-      const organizations = yield* Effect.serviceOption(OrganizationService);
+      const organizations = yield* Effect.serviceOption(OrganizationDomainService);
       if (Option.isNone(organizations)) return;
 
       const owned = yield* identifiers.listByUser(userId);
@@ -996,14 +1007,14 @@ export const make = (
     const joinConnectionOrganization = Effect.fn("SsoService.joinConnectionOrganization")(
       function* (provider: SsoProvider, userId: string) {
         if (provider.organizationId === undefined) return;
-        const orgStore = yield* Effect.serviceOption(OrganizationStore);
-        if (Option.isNone(orgStore)) return;
-        const existing = yield* orgStore.value.getMember(provider.organizationId, userId);
+        const memberStore = yield* Effect.serviceOption(MemberStore);
+        if (Option.isNone(memberStore)) return;
+        const existing = yield* memberStore.value.getMember(provider.organizationId, userId);
         if (Option.isSome(existing)) return;
         const organization =
           config.defaultRole !== undefined
             ? Option.none()
-            : yield* orgStore.value.getOrganizationById(provider.organizationId);
+            : yield* organizationNamed(provider.organizationId);
         const member: Member = {
           id: yield* randomId(),
           organizationId: provider.organizationId,
@@ -1017,18 +1028,18 @@ export const make = (
           status: "active",
           createdAt: yield* DateTime.now,
         };
-        yield* orgStore.value.createMember(member);
+        yield* memberStore.value.createMember(member);
       },
     );
 
-    /** Whether `userId` is an active member of `organizationId`; `false` without an `OrganizationStore`. */
+    /** Whether `userId` is an active member of `organizationId`; `false` without a `MemberStore`. */
     const holdsActiveMembership = Effect.fn("SsoService.holdsActiveMembership")(function* (
       organizationId: string,
       userId: string,
     ) {
-      const orgStore = yield* Effect.serviceOption(OrganizationStore);
-      if (Option.isNone(orgStore)) return false;
-      const member = yield* orgStore.value.getMember(organizationId, userId);
+      const memberStore = yield* Effect.serviceOption(MemberStore);
+      if (Option.isNone(memberStore)) return false;
+      const member = yield* memberStore.value.getMember(organizationId, userId);
       return Option.exists(member, isActiveMember);
     });
 

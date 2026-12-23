@@ -35,7 +35,9 @@ import {
   isActiveMember,
   OrganizationDomainStore,
   OrganizationOwnerRole,
+  MemberStore,
   OrganizationStore,
+  TeamStore,
   type Member,
   type Team,
 } from "./Organization.ts";
@@ -353,7 +355,7 @@ export interface ScimConfig {
 /**
  * SCIM 2.0 provisioning: per-organization bearer connections, and Users and Groups mapped onto users, identifiers and organization teams.
  *
- * Requires `ScimConnectionStore`, `ScimUserStore`, `OrganizationStore`, `IdentifierStore` and `SessionService`.
+ * Requires `ScimConnectionStore`, `ScimUserStore`, `OrganizationStore`, `MemberStore`, `TeamStore`, `IdentifierStore` and `SessionService`.
  * With an `EmailPasswordStore` in its context, `createUser` adopts an
  * unverified sign-up on one of the organization's verified domains.
  */
@@ -793,6 +795,8 @@ export const make = (
   | ScimUserStore
   | Identifier.IdentifierStore
   | OrganizationStore
+  | MemberStore
+  | TeamStore
   | SessionService
   | SecureRandom.SecureRandom
   | Digest.Digest
@@ -808,7 +812,9 @@ export const make = (
     );
     const users = yield* ScimUserStore;
     const identifiers = yield* Identifier.IdentifierStore;
-    const orgs = yield* OrganizationStore;
+    const organizationStore = yield* OrganizationStore;
+    const memberStore = yield* MemberStore;
+    const teamStore = yield* TeamStore;
     const ownerRole = yield* OrganizationOwnerRole;
     const sessions = yield* SessionService;
     const credentials = yield* userCredentialStores;
@@ -839,7 +845,7 @@ export const make = (
     const provisioningRole = (organizationId: string): Effect.Effect<string, Errors.AuthError> =>
       config.defaultRole !== undefined
         ? Effect.succeed(config.defaultRole)
-        : Effect.map(orgs.getOrganizationById(organizationId), (organization) =>
+        : Effect.map(organizationStore.getOrganizationById(organizationId), (organization) =>
             Option.getOrElse(
               Option.flatMap(organization, (o) => Option.fromUndefinedOr(o.defaultRole)),
               () => "member",
@@ -887,7 +893,7 @@ export const make = (
      */
     const requireResolvedUser = (connection: ScimConnection, userId: string) =>
       Effect.gen(function* () {
-        const foundMember = yield* orgs.getMember(connection.organizationId, userId);
+        const foundMember = yield* memberStore.getMember(connection.organizationId, userId);
         if (Option.isNone(foundMember)) return yield* notFound(`User "${userId}" not found`);
         const member = foundMember.value;
         const foundUser = yield* users.get(userId);
@@ -902,7 +908,7 @@ export const make = (
 
     const requireTeam = (connection: ScimConnection, groupId: string) =>
       Effect.gen(function* () {
-        const foundTeam = yield* orgs.getTeam(groupId);
+        const foundTeam = yield* teamStore.getTeam(groupId);
         if (
           Option.isNone(foundTeam) ||
           foundTeam.value.organizationId !== connection.organizationId
@@ -914,7 +920,7 @@ export const make = (
       });
 
     const toGroupResource = (team: Team) =>
-      Effect.map(orgs.listTeamMembers(team.id), (members) => ({
+      Effect.map(teamStore.listTeamMembers(team.id), (members) => ({
         id: team.id,
         displayName: team.name,
         members: members.map((member) => ({ value: member.userId })),
@@ -953,7 +959,10 @@ export const make = (
         const foundIdentifier = yield* Identifier.lookupIdentifier(identifiers, "email", userName);
         if (Option.isNone(foundIdentifier)) return Option.none<ScimUserResource>();
         const identifier = foundIdentifier.value;
-        const foundMember = yield* orgs.getMember(connection.organizationId, identifier.userId);
+        const foundMember = yield* memberStore.getMember(
+          connection.organizationId,
+          identifier.userId,
+        );
         if (Option.isNone(foundMember)) return Option.none<ScimUserResource>();
         const member = foundMember.value;
         const resource = yield* memberResource(connection, member, domains);
@@ -1037,10 +1046,10 @@ export const make = (
       domains: ReadonlyArray<string>,
     ) =>
       Effect.gen(function* () {
-        const existingMember = yield* orgs.getMember(connection.organizationId, user.id);
+        const existingMember = yield* memberStore.getMember(connection.organizationId, user.id);
         const member: Member = Option.isSome(existingMember)
           ? existingMember.value
-          : yield* orgs.createMember({
+          : yield* memberStore.createMember({
               id: yield* randomId(),
               organizationId: connection.organizationId,
               userId: user.id,
@@ -1121,7 +1130,7 @@ export const make = (
       });
 
     /**
-     * Flip a membership's status, as `OrganizationService.deactivateMember`
+     * Flip a membership's status, as `MembershipService.deactivateMember`
      * and `reactivateMember` do: the role is parked in `previousRole` and
      * restored on reactivation.
      */
@@ -1129,14 +1138,14 @@ export const make = (
       Effect.gen(function* () {
         if (active) {
           const { previousRole, ...rest } = member;
-          return yield* orgs.updateMember({
+          return yield* memberStore.updateMember({
             ...rest,
             status: "active",
             role: previousRole ?? member.role,
           });
         }
-        const organization = yield* orgs.getOrganizationById(member.organizationId);
-        return yield* orgs.updateMember({
+        const organization = yield* organizationStore.getOrganizationById(member.organizationId);
+        return yield* memberStore.updateMember({
           ...member,
           status: "inactive",
           previousRole: member.role,
@@ -1154,7 +1163,7 @@ export const make = (
     const isLastOwner = (member: Member) =>
       Effect.gen(function* () {
         const owners = activeOwners(
-          yield* orgs.listMembersByOrganization(member.organizationId),
+          yield* memberStore.listMembersByOrganization(member.organizationId),
           ownerRole,
         );
         if (!owners.some((owner) => owner.userId === member.userId)) return false;
@@ -1258,16 +1267,16 @@ export const make = (
 
     const addTeamMemberScoped = (connection: ScimConnection, teamId: string, userId: string) =>
       Effect.gen(function* () {
-        const member = yield* orgs.getMember(connection.organizationId, userId);
+        const member = yield* memberStore.getMember(connection.organizationId, userId);
         if (Option.isNone(member)) {
           return yield* badRequest(
             `User "${userId}" is not a member of this organization`,
             "invalidValue",
           );
         }
-        const existing = yield* orgs.listTeamMembers(teamId);
+        const existing = yield* teamStore.listTeamMembers(teamId);
         if (!existing.some((entry) => entry.userId === userId)) {
-          yield* orgs.addTeamMember({
+          yield* teamStore.addTeamMember({
             id: yield* randomId(),
             teamId,
             userId,
@@ -1287,7 +1296,7 @@ export const make = (
       desiredIds: ReadonlyArray<string>,
     ) =>
       Effect.gen(function* () {
-        const existing = yield* orgs.listTeamMembers(teamId);
+        const existing = yield* teamStore.listTeamMembers(teamId);
         const missing = yield* Effect.reduce(
           existing,
           () => Arr.dedupe(desiredIds),
@@ -1295,7 +1304,7 @@ export const make = (
             Effect.as(
               Arr.contains(remaining, member.userId)
                 ? Effect.void
-                : orgs.removeTeamMember(teamId, member.userId),
+                : teamStore.removeTeamMember(teamId, member.userId),
               Arr.filter(remaining, (id) => id !== member.userId),
             ),
         );
@@ -1506,7 +1515,7 @@ export const make = (
     /** Rename a team; a team that vanished meanwhile is a `404`. */
     const renameTeam = (groupId: string, team: Team, displayName: string) =>
       Effect.gen(function* () {
-        const foundRenamed = yield* orgs.updateTeam({
+        const foundRenamed = yield* teamStore.updateTeam({
           ...team,
           name: displayName,
           updatedAt: yield* DateTime.now,
@@ -1522,8 +1531,8 @@ export const make = (
         // Only `remove` with no value at all clears the membership.
         const targets = Option.isSome(ids)
           ? ids.value
-          : Arr.map(yield* orgs.listTeamMembers(team.id), (member) => member.userId);
-        yield* Effect.forEach(targets, (userId) => orgs.removeTeamMember(team.id, userId), {
+          : Arr.map(yield* teamStore.listTeamMembers(team.id), (member) => member.userId);
+        yield* Effect.forEach(targets, (userId) => teamStore.removeTeamMember(team.id, userId), {
           concurrency: 1,
           discard: true,
         });
@@ -1605,7 +1614,7 @@ export const make = (
           if (op !== "remove") {
             return yield* badRequest(`Only \`remove\` is supported on "${path}"`, "invalidPath");
           }
-          yield* orgs.removeTeamMember(team.id, pathFilter[1] ?? pathFilter[2] ?? "");
+          yield* teamStore.removeTeamMember(team.id, pathFilter[1] ?? pathFilter[2] ?? "");
           return team;
         }
 
@@ -1654,7 +1663,9 @@ export const make = (
         const connection = foundConnection.value;
         // A connection outlives nothing it was bound to: once its
         // organization is deleted, its token provisions nobody.
-        if (Option.isNone(yield* orgs.getOrganizationById(connection.organizationId))) {
+        if (
+          Option.isNone(yield* organizationStore.getOrganizationById(connection.organizationId))
+        ) {
           return yield* unauthorized;
         }
         // Best-effort activity stamp: a failed touch must not fail the request
@@ -1778,7 +1789,7 @@ export const make = (
 
         if (parsed !== null) {
           const members = Arr.sort(
-            yield* orgs.listMembersByOrganization(organizationId),
+            yield* memberStore.listMembersByOrganization(organizationId),
             byCreatedAt,
           );
           // `externalId` is the user's own attribute: test it on the row and
@@ -1805,15 +1816,18 @@ export const make = (
         // Unfiltered: read one page of memberships, and only that page's users.
         const { startIndex, count } = pageWindow(query);
         const page = { offset: startIndex - 1, limit: count };
-        const totalResults = yield* orgs.countMembersByOrganization(organizationId);
+        const totalResults = yield* memberStore.countMembersByOrganization(organizationId);
         const members =
           count === 0
             ? []
-            : orgs.listMembersByOrganizationPage !== undefined
-              ? yield* orgs.listMembersByOrganizationPage(organizationId, page)
+            : memberStore.listMembersByOrganizationPage !== undefined
+              ? yield* memberStore.listMembersByOrganizationPage(organizationId, page)
               : Arr.take(
                   Arr.drop(
-                    Arr.sort(yield* orgs.listMembersByOrganization(organizationId), byCreatedAt),
+                    Arr.sort(
+                      yield* memberStore.listMembersByOrganization(organizationId),
+                      byCreatedAt,
+                    ),
                     page.offset,
                   ),
                   page.limit,
@@ -1943,7 +1957,7 @@ export const make = (
           return yield* badRequest("displayName is required", "invalidValue");
         }
         const now = yield* DateTime.now;
-        const team = yield* orgs.createTeam({
+        const team = yield* teamStore.createTeam({
           id: yield* randomId(),
           organizationId: connection.organizationId,
           name: displayName,
@@ -1972,7 +1986,7 @@ export const make = (
         const parsed =
           query?.filter === undefined ? null : yield* parseFilter(query.filter, ["displayName"]);
 
-        const teams = yield* orgs.listTeams(connection.organizationId);
+        const teams = yield* teamStore.listTeams(connection.organizationId);
         const ordered = Arr.sort(teams, byCreatedAt);
 
         // `displayName` is `caseExact: false` in this server's schema.
@@ -1998,7 +2012,7 @@ export const make = (
         if (displayName === "") {
           return yield* badRequest("displayName is required", "invalidValue");
         }
-        const foundRenamed = yield* orgs.updateTeam({
+        const foundRenamed = yield* teamStore.updateTeam({
           ...team,
           name: displayName,
           updatedAt: yield* DateTime.now,
@@ -2036,7 +2050,7 @@ export const make = (
         groupId: string,
       ) {
         const team = yield* requireTeam(connection, groupId);
-        yield* orgs.deleteTeam(team.id);
+        yield* teamStore.deleteTeam(team.id);
       }),
     } satisfies typeof ScimService.Service;
   });

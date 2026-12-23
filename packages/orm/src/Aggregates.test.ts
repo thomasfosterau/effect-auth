@@ -137,20 +137,21 @@ portable.forEach(({ label, database }) => {
         expect(updated.name).toBe("Ada L.");
 
         const organizations = yield* Auth.Organization.OrganizationStore;
+        const teams = yield* Auth.Organization.TeamStore;
         const domains = yield* Auth.Organization.OrganizationDomainStore;
         yield* organizations.createOrganization(organization("acme"));
         yield* Effect.forEach(
           ["t1", "t2"],
           (id) =>
             Effect.andThen(
-              organizations.createTeam({
+              teams.createTeam({
                 id,
                 organizationId: "acme",
                 name: id,
                 createdAt: at,
                 updatedAt: at,
               }),
-              organizations.addTeamMember({
+              teams.addTeamMember({
                 id: `${id}-ada`,
                 teamId: id,
                 userId: ada.id,
@@ -230,14 +231,14 @@ portable.forEach(({ label, database }) => {
       Effect.gen(function* () {
         yield* createOutbox();
         const keys = yield* Auth.ApiKey.ApiKeyStore;
-        const organizations = yield* Auth.Organization.OrganizationStore;
+        const members = yield* Auth.Organization.MemberStore;
         yield* keys.create(apiKey("k"));
         const taken = yield* Effect.flip(keys.create({ ...apiKey("k2"), keyHash: "hash-of-k" }));
         expect(taken.cause).toMatchObject({ constraint: "ApiKey.key_hash" });
 
         const member = { organizationId: "acme", userId: "ada", role: "member", createdAt: at };
-        yield* organizations.createMember({ ...member, id: "m1" });
-        const twice = yield* Effect.flip(organizations.createMember({ ...member, id: "m2" }));
+        yield* members.createMember({ ...member, id: "m1" });
+        const twice = yield* Effect.flip(members.createMember({ ...member, id: "m2" }));
         expect(twice.cause).toMatchObject({ constraint: "Membership.organization_user" });
       }).pipe(withStores),
     );

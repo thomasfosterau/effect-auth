@@ -27,15 +27,15 @@ export interface TableNames {
   readonly tokens: string;
   /** `OrganizationStore`'s organizations, unique per slug. */
   readonly organizations: string;
-  /** `OrganizationStore`'s memberships, unique per `(organization_id, user_id)`. */
+  /** `MemberStore`'s memberships, unique per `(organization_id, user_id)`. */
   readonly organizationMembers: string;
-  /** `OrganizationStore`'s invitations, by the digest of their token. */
+  /** `InvitationStore`'s invitations, by the digest of their token. */
   readonly organizationInvitations: string;
-  /** `OrganizationStore`'s teams. */
+  /** `TeamStore`'s teams. */
   readonly teams: string;
-  /** `OrganizationStore`'s team memberships, unique per `(team_id, user_id)`. */
+  /** `TeamStore`'s team memberships, unique per `(team_id, user_id)`. */
   readonly teamMembers: string;
-  /** `OrganizationStore`'s custom roles, unique per `(organization_id, role)`. */
+  /** `OrgRoleStore`'s custom roles, unique per `(organization_id, role)`. */
   readonly organizationRoles: string;
   /** `OrganizationDomainStore`'s domain claims, unique per `(organization_id, domain)`. */
   readonly organizationDomains: string;

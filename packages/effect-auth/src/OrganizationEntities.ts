@@ -65,7 +65,7 @@ import * as Match from "effect/Match";
 import * as Arr from "effect/Array";
 import * as Option from "effect/Option";
 import type * as Errors from "./Errors.ts";
-import { OrganizationStore, isActiveMember } from "./Organization.ts";
+import { MemberStore, OrganizationStore, TeamStore, isActiveMember } from "./Organization.ts";
 import * as Entity from "./Entity.ts";
 import { EntityResolver } from "./Authorizer.ts";
 
@@ -115,19 +115,31 @@ const byKey = (entities: ReadonlyArray<Entity.Entity>): ReadonlyArray<Entity.Ent
   );
 
 /**
- * An {@link EntityResolver} backed by an {@link OrganizationStore}, projecting
+ * What {@link organizationEntityResolver} reads.
+ *
+ * @since 0.21.0
+ * @category models
+ */
+export interface OrganizationEntityStores {
+  readonly organizations: Pick<typeof OrganizationStore.Service, "getOrganizationById">;
+  readonly members: Pick<typeof MemberStore.Service, "listMembersByUser">;
+  readonly teams: Pick<typeof TeamStore.Service, "getTeam" | "listTeamsForMember">;
+}
+
+/**
+ * An {@link EntityResolver} backed by the organization stores, projecting
  * users, teams and organizations as described in the module documentation.
  * Unknown references (including `Role::` and every application-defined type)
  * are omitted, which the kernel reads as "no attributes, no parents".
  */
 export const organizationEntityResolver = (
-  store: typeof OrganizationStore.Service,
+  stores: OrganizationEntityStores,
 ): typeof EntityResolver.Service => {
   const resolveOrganization = (
     organizationId: string,
   ): Effect.Effect<Option.Option<Entity.Entity>, Errors.AuthError> =>
     Effect.map(
-      store.getOrganizationById(organizationId),
+      stores.organizations.getOrganizationById(organizationId),
       Option.map((organization) =>
         Entity.entity(organizationRef(organization.id), {
           attributes: { name: organization.name, slug: organization.slug },
@@ -139,7 +151,7 @@ export const organizationEntityResolver = (
     teamId: string,
   ): Effect.Effect<Option.Option<Entity.Entity>, Errors.AuthError> =>
     Effect.map(
-      store.getTeam(teamId),
+      stores.teams.getTeam(teamId),
       Option.map((team) =>
         Entity.entity(teamRef(team.id), {
           attributes: { name: team.name, organizationId: team.organizationId },
@@ -160,7 +172,7 @@ export const organizationEntityResolver = (
    */
   const resolveUser = (userId: string): Effect.Effect<Entity.Entity, Errors.AuthError> =>
     Effect.gen(function* () {
-      const allMemberships = yield* store.listMembersByUser(userId);
+      const allMemberships = yield* stores.members.listMembersByUser(userId);
       const memberships = allMemberships.filter(isActiveMember);
       const membershipParents = Arr.flatMap(memberships, (membership) => [
         organizationRef(membership.organizationId),
@@ -168,7 +180,7 @@ export const organizationEntityResolver = (
       ]);
       const teamsPerOrganization = yield* Effect.forEach(
         memberships,
-        (membership) => store.listTeamsForMember(membership.organizationId, userId),
+        (membership) => stores.teams.listTeamsForMember(membership.organizationId, userId),
         { concurrency: 1 },
       );
       const teamParents = Arr.flatMap(teamsPerOrganization, (teams) =>
@@ -224,12 +236,20 @@ export const organizationEntityResolver = (
 };
 
 /**
- * Layer providing {@link EntityResolver} from the {@link OrganizationStore} in
- * context.
+ * Layer providing {@link EntityResolver} from the {@link OrganizationStore},
+ * {@link MemberStore} and {@link TeamStore} in context.
  */
-export const layer: Layer.Layer<EntityResolver, never, OrganizationStore> = Layer.effect(
+export const layer: Layer.Layer<
+  EntityResolver,
+  never,
+  OrganizationStore | MemberStore | TeamStore
+> = Layer.effect(
   EntityResolver,
   Effect.gen(function* () {
-    return organizationEntityResolver(yield* OrganizationStore);
+    return organizationEntityResolver({
+      organizations: yield* OrganizationStore,
+      members: yield* MemberStore,
+      teams: yield* TeamStore,
+    });
   }),
 );

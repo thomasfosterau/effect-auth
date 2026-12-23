@@ -1,5 +1,5 @@
 /**
- * Drizzle `OrganizationStore` and `OrganizationDomainStore` over a dialect's
+ * Drizzle organization stores and `OrganizationDomainStore` over a dialect's
  * {@link Tables}: organizations, memberships, invitations, teams, team
  * memberships, custom roles and domain claims. The unique indexes in the
  * tables hold what the service checks before writing, under concurrency.
@@ -244,7 +244,8 @@ const schemas = (tables: Tables) => ({
 // ---------------------------------------------------------------------------
 
 /**
- * Build an `OrganizationStore` over the ambient {@link DrizzleDatabase}.
+ * Build one implementation of the five `Auth.Organization.OrganizationStores`
+ * over the ambient {@link DrizzleDatabase}.
  *
  * `upsertOrgRole` updates the `(organization_id, role)` row, inserts when it
  * matched none, and updates again when a concurrent insert won the unique
@@ -253,7 +254,7 @@ const schemas = (tables: Tables) => ({
  */
 export const makeOrganizationStore = (
   tables: Tables = defaultTables,
-): Effect.Effect<typeof Auth.Organization.OrganizationStore.Service, never, DrizzleDatabase> =>
+): Effect.Effect<Auth.Organization.OrganizationStoresImplementation, never, DrizzleDatabase> =>
   Effect.gen(function* () {
     const query = queryRunner(yield* DrizzleDatabase);
     const s = schemas(tables);
@@ -584,14 +585,16 @@ export const makeOrganizationStore = (
           .pipe(Effect.map(Arr.map(toOrgRole))),
       deleteOrgRole: (organizationId, role) =>
         orgRoles.remove("organization.deleteOrgRole", roleKey(organizationId, role)),
-    } satisfies typeof Auth.Organization.OrganizationStore.Service;
+    } satisfies Auth.Organization.OrganizationStoresImplementation;
   });
 
-/** `OrganizationStore` backed by drizzle, on top of {@link DrizzleDatabase}. */
+/** The five `Auth.Organization.OrganizationStores` backed by drizzle, on top of {@link DrizzleDatabase}. */
 export const layer = (
   tables: Tables = defaultTables,
-): Layer.Layer<Auth.Organization.OrganizationStore, never, DrizzleDatabase> =>
-  Layer.effect(Auth.Organization.OrganizationStore, makeOrganizationStore(tables));
+): Layer.Layer<Auth.Organization.OrganizationStores, never, DrizzleDatabase> =>
+  Layer.effectContext(
+    Effect.map(makeOrganizationStore(tables), Auth.Organization.organizationStores),
+  );
 
 // ---------------------------------------------------------------------------
 // OrganizationDomainStore

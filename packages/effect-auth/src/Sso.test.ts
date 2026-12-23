@@ -58,8 +58,11 @@ import {
 import {
   memoryOrganizationDomainStore,
   OrganizationDomainStore,
-  OrganizationService,
+  layer as organizationLayer,
+  MemberStore,
   OrganizationStore,
+  organizationStores,
+  type OrganizationStoresImplementation,
   type Member,
   type Organization,
   type OrganizationDomain,
@@ -252,7 +255,7 @@ const makeStores = (
     setSessionAttributes: () => Effect.die("unused"),
   };
 
-  const orgStore: typeof OrganizationStore.Service = {
+  const orgStore: OrganizationStoresImplementation = {
     createMember: (m: Member) => Effect.sync(() => (members.push(m), m)),
     getMember: (organizationId: string, userId: string) =>
       Effect.succeed(
@@ -309,15 +312,15 @@ const makeStores = (
     Layer.succeed(UserStore)(coreUserStore),
     Layer.succeed(SessionService)(sessionManager),
     Layer.succeed(EmailPasswordStore)(emailPasswords),
-    Layer.succeed(OrganizationStore)(orgStore),
+    Layer.succeedContext(organizationStores(orgStore)),
     Layer.succeed(OrganizationDomainStore)(domainStore),
     // The organization service is what SSO asks for JIT membership; wiring it
     // here means every sign-in test walks that path (and finds nothing to do
     // unless the test claimed a domain).
-    OrganizationService.layer().pipe(
+    organizationLayer().pipe(
       Layer.provide(
         Layer.mergeAll(
-          Layer.succeed(OrganizationStore)(orgStore),
+          Layer.succeedContext(organizationStores(orgStore)),
           Layer.succeed(IdentifierStore)(identifiers),
           Layer.succeed(OrganizationDomainStore)(domainStore),
           Layer.succeed(SessionService)(sessionManager),
@@ -1624,7 +1627,7 @@ const makeHttpFixture = (
   const stateStore = kvStateStore();
   // SSO only ever calls getMember/createMember plus the organization read that
   // resolves the default role.
-  const orgStore = {
+  const memberStore = {
     createMember: (m: Member) => Effect.sync(() => (members.push(m), m)),
     getMember: (organizationId: string, userId: string) =>
       Effect.succeed(
@@ -1661,7 +1664,7 @@ const makeHttpFixture = (
   );
 
   // `SsoService` resolves its stores, `SessionService` and the crypto services
-  // when it is built; `OrganizationStore` is resolved optionally at call time.
+  // when it is built; the organization stores are resolved optionally at call time.
   // SAML is resolved optionally by `SsoService`, so the HTTP fixture installs
   // the same stub verifier the service-level tests use plus an in-memory
   // replay store — that is exactly what an app installing
@@ -1673,7 +1676,8 @@ const makeHttpFixture = (
     Layer.succeed(OAuthUserStore)(oauthUserStore),
     Layer.succeed(IdentifierStore)(identifierStore),
     Layer.succeed(UserStore)(userStore),
-    Layer.mock(OrganizationStore, orgStore),
+    Layer.mock(MemberStore, memberStore),
+    Layer.mock(OrganizationStore, { getOrganizationById: () => Effect.succeedNone }),
     Layer.succeed(SamlVerifier)(stubSamlVerifier(samlRequests)),
     Layer.succeed(SamlReplayStore)(memorySamlReplayStore()),
     testCryptoLayer,

@@ -58,7 +58,8 @@ import {
   type Member,
   type OrganizationDomain,
   OrganizationDomainStore,
-  OrganizationStore,
+  organizationStores,
+  type OrganizationStoresImplementation,
 } from "./Organization.ts";
 import type * as Types from "./Types.ts";
 import { runPromiseHttp } from "./testing/HttpClient.ts";
@@ -478,7 +479,7 @@ const cases: ReadonlyArray<Case> = [
     type: "email",
     value: EMAIL,
     run: (world) => {
-      const orgs: typeof OrganizationStore.Service = {
+      const orgs: OrganizationStoresImplementation = {
         getMember: () => Effect.succeedNone,
         getMemberById: () => Effect.succeedNone,
         createMember: (member: Member) => Effect.sync(() => (world.members.push(member), member)),
@@ -523,7 +524,7 @@ const cases: ReadonlyArray<Case> = [
           updateProfile: (userId) => Effect.die(`unexpected update of ${userId}`),
           updateAttributes: (userId) => Effect.die(`unexpected update of ${userId}`),
         }),
-        Layer.succeed(OrganizationStore)(orgs),
+        Layer.succeedContext(organizationStores(orgs)),
         // org-1 holds acme.test, so SCIM may claim the address.
         Layer.succeed(OrganizationDomainStore)(
           memoryOrganizationDomainStore(
