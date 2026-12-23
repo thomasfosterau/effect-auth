@@ -1292,6 +1292,8 @@ export const LIMITED_ENDPOINTS: ReadonlyArray<
   ["POST", "/fedcm/assertion", 120],
   ["POST", "/fedcm/disconnect", 120],
   ["POST", "/digital-credential-requests", 20],
+  ["POST", "/device-bound-sessions", 300],
+  ["POST", "/device-bound-sessions/refresh", 300],
   ["POST", "/device/code", 10],
   ["POST", "/device/token", 300],
   ["POST", "/device-authorizations/lookups", 20],

@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { makeServerFixture } from "../client/testing/fixture.ts";
 import * as DeviceBoundSession from "../DeviceBoundSession.ts";
@@ -28,10 +29,15 @@ const Instructions = Schema.Struct({
   ),
 });
 
-const fixture = (deviceBoundSessions?: AuthWebHandlerOptions["deviceBoundSessions"]) => {
+const CACHE = { enabled: true, secret: Redacted.make("a-session-cache-secret-of-32-bytes!") };
+
+const fixture = (
+  deviceBoundSessions?: AuthWebHandlerOptions["deviceBoundSessions"],
+  sessionCache?: typeof CACHE,
+) => {
   const server = makeServerFixture({
     features: true,
-    cookie: { bearerMode: true },
+    cookie: { bearerMode: true, ...(sessionCache !== undefined && { cache: sessionCache }) },
     ...(deviceBoundSessions !== undefined && { deviceBoundSessions }),
   });
   return { ...server, handler: asSameOriginBrowser(server.handler) };
@@ -167,6 +173,16 @@ describe("HTTP device-bound sessions (W3C DBSC)", () => {
     expect((await current(server.handler, `${session}; ${boundCookie}`)).status).toBe(200);
   });
 
+  it("clears the cached snapshot of the unbound session when it is bound", async () => {
+    const server = fixture(true, CACHE);
+    const { session, registration } = await signUp(server.handler);
+    const snapshot = cookieNamed(await current(server.handler, session), "_data") ?? "";
+    expect(snapshot).not.toBe("");
+    const challenge = parameter(registration ?? "", "challenge") ?? "";
+    const res = await register(server.handler, session, dbscProof(dbscKey(), challenge, "header"));
+    expect(cookieNamed(res, "_data")).toBe(`${snapshot.split("=")[0]}=`);
+  });
+
   it("refuses a bound cookie issued for another session", async () => {
     const server = fixture(true);
     const first = await bound(server.handler, dbscKey());
@@ -279,6 +295,15 @@ describe("HTTP device-bound sessions (W3C DBSC)", () => {
       expect((await current(server.handler, session)).status).toBe(200);
       age(server, 61);
       expect((await current(server.handler, session)).status).toBe(401);
+    });
+
+    it("holds a cached snapshot to the window too", async () => {
+      const server = fixture({ required: true, registrationWindow: "1 second" }, CACHE);
+      const { session } = await signUp(server.handler);
+      const snapshot = cookieNamed(await current(server.handler, session), "_data") ?? "";
+      expect((await current(server.handler, `${session}; ${snapshot}`)).status).toBe(200);
+      await Effect.runPromise(Effect.sleep("1100 millis"));
+      expect((await current(server.handler, `${session}; ${snapshot}`)).status).toBe(401);
     });
 
     it("keeps a bound session working past the window", async () => {

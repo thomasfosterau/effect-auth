@@ -151,14 +151,18 @@ export interface ExchangeDecision {
     readonly userId?: string;
     readonly clientId: string;
     readonly audience?: string;
+    /** The key the subject token is bound to (RFC 9449). */
+    readonly jkt?: string;
   };
+  /** The key the request's own DPoP proof proved. */
+  readonly provedKey: Option.Option<string>;
   readonly actor: Option.Option<Entity.EntityRef>;
 }
 
 /** Whether `policy` lets the client make the exchange; without one, no client may. */
 export const mayExchange = (
   policy: Option.Option<Policy.Policy>,
-  { actor, clientId, scopes, subject, target }: ExchangeDecision,
+  { actor, clientId, provedKey, scopes, subject, target }: ExchangeDecision,
 ): Effect.Effect<boolean> =>
   Policy.check(
     Option.toArray(policy),
@@ -171,6 +175,8 @@ export const mayExchange = (
         subject: Entity.entityValue(principalOf(subject)),
         subjectClient: Entity.entityValue(Entity.ref(OIDC_CLIENT_ENTITY, subject.clientId)),
         credentialClass: "machine",
+        subjectBound: subject.jkt !== undefined,
+        subjectKeyProved: subject.jkt !== undefined && Option.contains(provedKey, subject.jkt),
         ...definedKeys({
           subjectAudience: subject.audience,
           actor: Option.getOrUndefined(Option.map(actor, Entity.entityValue)),

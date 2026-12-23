@@ -10,16 +10,19 @@
 import type { PGlite } from "@electric-sql/pglite";
 import * as PgliteClient from "@effect/sql-pglite/PgliteClient";
 import Database from "better-sqlite3";
+import * as Arbitrary from "effect/Arbitrary";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Order from "effect/Order";
 import * as Stream from "effect/Stream";
 import * as Arr from "effect/Array";
 import * as P from "effect/Predicate";
+import * as R from "effect/Record";
 import * as Schema from "effect/Schema";
 import { Reactivity } from "effect/reactivity";
 import { SqlClient, SqlError, Statement, type SqlConnection } from "effect/sql";
-import { afterAll, assert, beforeAll, describe, expect, it } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import { afterAll, assert, beforeAll, describe, expect } from "vite-plus/test";
 import { Condition, Entity, Policy, ReadScope } from "../index.ts";
 import { definedKeys } from "../DefinedKeys.ts";
 import { readScopeWhere } from "./ReadScope.ts";
@@ -245,6 +248,8 @@ beforeAll(async () => {
   const context = await Effect.runPromise(Layer.build(sqliteLayer).pipe(Effect.scoped));
   sqlite = Layer.succeedContext(context);
   await Effect.runPromise(Effect.provide(insertAll(), sqlite));
+  await Effect.runPromise(Effect.provide(insertItems("BOOLEAN"), pg));
+  await Effect.runPromise(Effect.provide(insertItems("INTEGER"), sqlite));
 }, SETUP_TIMEOUT);
 
 afterAll(async () => {
@@ -283,4 +288,227 @@ describe("read scopes over array attributes", () => {
       expect(ops).toContain(`"${op}"`);
     });
   });
+});
+
+// ---------------------------------------------------------------------------
+// Generated conditions over every attribute kind
+// ---------------------------------------------------------------------------
+
+interface Item {
+  readonly id: string;
+  readonly owner: string | null;
+  readonly name: string | null;
+  readonly count: number | null;
+  readonly ratio: number | null;
+  readonly draft: boolean | null;
+  readonly tags: ReadonlyArray<string | null> | null;
+  readonly levels: ReadonlyArray<number> | null;
+  readonly flags: ReadonlyArray<boolean> | null;
+}
+
+const NAMES = [null, "a", "A", "", "1", "a'b", "é", "e\u0301", "true", "%"] as const;
+const COUNTS = [null, 0, 1, -1, 2_147_483_647] as const;
+const RATIOS = [null, 0.1, 1, -0.5] as const;
+const TAGS = [null, [], ["a"], ["1", "a"], ["A", null], ['"', "é"]] as const;
+const LEVELS = [null, [], [1], [0, 2]] as const;
+const FLAGS = [null, [], [true], [false, true]] as const;
+const at = <A>(values: ReadonlyArray<A>, index: number): A =>
+  Arr.getUnsafe(values, index % values.length);
+
+/** The lists' lengths are not multiples of each other, so their values meet in many ways. */
+const items: ReadonlyArray<Item> = Arr.makeBy(120, (n) => ({
+  id: `item-${n}`,
+  owner: at([null, "ada", "bob"], n),
+  name: at(NAMES, n),
+  count: at(COUNTS, Math.floor(n / 2)),
+  ratio: at(RATIOS, Math.floor(n / 3)),
+  draft: at([null, true, false], Math.floor(n / 5)),
+  tags: at(TAGS, Math.floor(n / 7)),
+  levels: at(LEVELS, Math.floor(n / 11)),
+  flags: at(FLAGS, Math.floor(n / 13)),
+}));
+
+const itemBinding: ReadScope.Binding = {
+  resourceType: "Item",
+  attributes: {
+    owner: { entity: "User" },
+    name: "Text",
+    count: "Integer",
+    ratio: "Double",
+    draft: "Boolean",
+    tags: { array: "Text" },
+    levels: { array: "Integer" },
+    flags: { array: "Boolean" },
+  },
+};
+
+/** SQLite has no boolean, so its column holds `1` / `0`. */
+const insertItems = Effect.fn("insertItems")(function* (booleans: "BOOLEAN" | "INTEGER") {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`CREATE TABLE items (id TEXT PRIMARY KEY, owner TEXT, name TEXT, count INTEGER, ratio DOUBLE PRECISION, draft ${sql.literal(booleans)}, tags TEXT, levels TEXT, flags TEXT)`;
+  const draft = (value: boolean | null) =>
+    value === null || booleans === "BOOLEAN" ? value : Number(value);
+  yield* Effect.forEach(
+    items,
+    (row) =>
+      sql`INSERT INTO items VALUES (${row.id}, ${row.owner}, ${row.name}, ${row.count}, ${row.ratio}, ${draft(row.draft)}, ${jsonOrNull(row.tags)}, ${jsonOrNull(row.levels)}, ${jsonOrNull(row.flags)})`,
+    { discard: true, concurrency: 1 },
+  );
+});
+
+const jsonOrNull = (value: ReadonlyArray<unknown> | null) =>
+  value === null ? null : encodeJson(value);
+
+const LITERALS: ReadonlyArray<Entity.AttributeValue> = [
+  "a",
+  "A",
+  "",
+  "1",
+  "a'b",
+  "é",
+  "%",
+  "ada",
+  "true",
+  0,
+  1,
+  -1,
+  2,
+  0.1,
+  0.5,
+  3_000_000_000,
+  1e300,
+  true,
+  false,
+  Entity.entityValue(Entity.ref("User", "ada")),
+  Entity.entityValue(Entity.ref("Group", "ada")),
+];
+
+const ATTRIBUTES = ["owner", "name", "count", "ratio", "draft", "tags", "levels", "flags"] as const;
+
+const oneOf = <A>(...choices: ReadonlyArray<Arbitrary.Arbitrary<A>>): Arbitrary.Arbitrary<A> =>
+  Arbitrary.flatMap(
+    Arbitrary.schema(Schema.Literals(Arr.map(choices, (_, index) => index))),
+    (index) => Arr.getUnsafe(choices, index),
+  );
+
+const literal = Arbitrary.map(
+  Arbitrary.schema(Schema.Literals(Arr.map(LITERALS, (_, index) => index))),
+  (index) => Arr.getUnsafe(LITERALS, index),
+);
+const rowAttribute = Arbitrary.map(Arbitrary.schema(Schema.Literals(ATTRIBUTES)), resource);
+// Equality with a whole array is reported inexact, never compiled.
+const scalarAttribute = Arbitrary.map(
+  Arbitrary.schema(Schema.Literals(["owner", "name", "count", "ratio", "draft"])),
+  resource,
+);
+const known = Arbitrary.map(literal, Condition.lit);
+const knownSet = Arbitrary.map(Arbitrary.array(literal, { maxLength: 3 }), Condition.lit);
+
+const leaf: Arbitrary.Arbitrary<Condition.Condition> = oneOf<Condition.Condition>(
+  Arbitrary.map(Arbitrary.all([scalarAttribute, known]), ([row, value]) =>
+    Condition.eq(row, value),
+  ),
+  Arbitrary.map(
+    Arbitrary.all([
+      Arbitrary.schema(Schema.Literals(["lt", "lte", "gt", "gte"])),
+      rowAttribute,
+      known,
+    ]),
+    ([op, left, right]) => ({ _tag: "Compare", op, left, right }),
+  ),
+  Arbitrary.map(Arbitrary.all([rowAttribute, known]), ([row, value]) =>
+    Condition.contains(row, value),
+  ),
+  Arbitrary.map(Arbitrary.all([knownSet, scalarAttribute]), ([set, row]) =>
+    Condition.contains(set, row),
+  ),
+  Arbitrary.map(Arbitrary.all([rowAttribute, knownSet]), ([row, set]) =>
+    Condition.containsAll(row, set),
+  ),
+  Arbitrary.map(Arbitrary.all([knownSet, rowAttribute]), ([set, row]) =>
+    Condition.containsAll(set, row),
+  ),
+  Arbitrary.map(Arbitrary.all([rowAttribute, knownSet]), ([row, set]) =>
+    Condition.containsAny(row, set),
+  ),
+  Arbitrary.map(Arbitrary.schema(Schema.Literals(ATTRIBUTES)), (name) =>
+    Condition.has("resource", name),
+  ),
+);
+
+const conditions = (depth: number): Arbitrary.Arbitrary<Condition.Condition> => {
+  if (depth === 0) return leaf;
+  const inner = conditions(depth - 1);
+  const several = Arbitrary.array(inner, { maxLength: 3 });
+  return oneOf<Condition.Condition>(
+    leaf,
+    Arbitrary.map(inner, Condition.not),
+    Arbitrary.map(several, (all) => Condition.and(...all)),
+    Arbitrary.map(several, (all) => Condition.or(...all)),
+  );
+};
+
+const itemPolicies = Arbitrary.map(
+  Arbitrary.all([conditions(2), Arbitrary.array(conditions(1), { maxLength: 1 })]),
+  ([permit, forbids]): ReadonlyArray<Policy.DeclarativePolicy> => [
+    Policy.permit({ id: "permit", when: permit }),
+    ...Arr.map(forbids, (when) => Policy.forbid({ id: "forbid", when })),
+  ],
+);
+
+const itemAttributes = (row: Item) =>
+  definedKeys({
+    owner: row.owner === null ? undefined : Entity.entityValue(Entity.ref("User", row.owner)),
+    name: row.name ?? undefined,
+    count: row.count ?? undefined,
+    ratio: row.ratio ?? undefined,
+    draft: row.draft ?? undefined,
+    tags: row.tags ?? undefined,
+    levels: row.levels ?? undefined,
+    flags: row.flags ?? undefined,
+  });
+
+/** The ids of the items `keep` holds for. */
+const itemIds = (keep: (row: Item) => boolean) =>
+  sorted(Arr.map(Arr.filter(items, keep), (row) => row.id));
+
+const listedItems = (scope: ReadScope.ReadScope) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const where = yield* readScopeWhere(scope, {
+      columns: R.fromEntries(Arr.map(ATTRIBUTES, (name) => [name, sql(name)] as const)),
+    });
+    const rows = yield* sql<{ readonly id: string }>`SELECT id FROM items WHERE ${where}`;
+    return sorted(Arr.map(rows, (row) => row.id));
+  });
+
+describe("read scopes over generated conditions", () => {
+  it.effect.prop(
+    "list what the kernel allows, in memory, on PostgreSQL and on SQLite",
+    [itemPolicies],
+    ([generated]) =>
+      Effect.gen(function* () {
+        const viewer = Entity.entity(Entity.ref("User", "ada"));
+        const result = ReadScope.compile(generated, itemBinding, {
+          principal: viewer.ref,
+          action: read,
+          slice: Entity.slice([viewer]),
+        });
+        assert(P.isTagged(result, "Exact"), result._tag);
+        const expected = itemIds((row) => {
+          const item = Entity.entity(Entity.ref("Item", row.id), {
+            attributes: itemAttributes(row),
+          });
+          return Policy.decidePure(
+            generated,
+            Policy.request({ principal: viewer.ref, action: read, resource: item.ref }),
+            Entity.slice([viewer, item]),
+          ).allowed;
+        });
+        expect(itemIds((row) => ReadScope.matches(result.scope, { ...row }))).toEqual(expected);
+        expect(yield* Effect.provide(listedItems(result.scope), pg)).toEqual(expected);
+        expect(yield* Effect.provide(listedItems(result.scope), sqlite)).toEqual(expected);
+      }),
+    { timeout: SETUP_TIMEOUT, arbitrary: { seed: 1331, runs: 1000 } },
+  );
 });

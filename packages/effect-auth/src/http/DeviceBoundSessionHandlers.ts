@@ -21,7 +21,7 @@ import * as Errors from "../Errors.ts";
 import * as PlatformCrypto from "../PlatformCrypto.ts";
 import { hashToken } from "../TokenHash.ts";
 import * as Types from "../Types.ts";
-import { type ResolvedCookieConfig, boundCookieName } from "./CookieConfig.ts";
+import { type ResolvedCookieConfig, boundCookieName, clearDataCookie } from "./CookieConfig.ts";
 import { DeviceBoundSessions } from "./ServerSettings.ts";
 import { sessionIds } from "./RequestSession.ts";
 
@@ -176,6 +176,8 @@ export const registerDeviceBoundSession = (
         ? deviceBindingRefusal(401, "No session to bind")
         : deviceBindingRefusal(400, "This session is already bound");
     }
+    // The snapshot of the unbound session would answer without the bound cookie.
+    yield* clearDataCookie(cfg);
     return yield* deviceBindingAnswer(deps, cfg, session.id);
   }).pipe(
     Effect.catchTag("AuthError", (error) =>

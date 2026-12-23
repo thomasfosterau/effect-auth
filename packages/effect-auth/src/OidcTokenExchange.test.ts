@@ -314,6 +314,41 @@ describe("token exchange (RFC 8693)", () => {
     }),
   );
 
+  it.live("tells the policy whether the subject token is bound, and its key proved", () =>
+    Effect.gen(function* () {
+      const service = yield* provider({
+        config: {
+          tokenExchangePolicy: Policy.permit({
+            id: "bound-tokens-need-their-key",
+            when: Condition.or(
+              Condition.eq(Condition.attr("context", "subjectBound"), Condition.lit(false)),
+              Condition.eq(Condition.attr("context", "subjectKeyProved"), Condition.lit(true)),
+            ),
+          }),
+        },
+      });
+      const key = dpopKey();
+      const proved = (by: typeof key) => ({
+        dpopProof: dpopProof(by, { htm: "POST", htu: TOKEN_ENDPOINT }),
+      });
+      const bound = yield* service.token({
+        grantType: "client_credentials",
+        ...as("bound"),
+        resource: MCP,
+        ...proved(key),
+      });
+      const request = exchangeRequest("gateway", bound.accessToken);
+      expect(yield* refusal(service, request)).toBe("invalid_target");
+      expect(yield* refusal(service, { ...request, ...proved(dpopKey()) })).toBe("invalid_target");
+      expect((yield* service.token({ ...request, ...proved(key) })).tokenType).toBe("DPoP");
+
+      const { accessToken } = yield* userToken(service);
+      expect((yield* service.token(exchangeRequest("gateway", accessToken))).tokenType).toBe(
+        "Bearer",
+      );
+    }),
+  );
+
   it.effect("lets a declarative policy decide by client, audience, scope and subject token", () =>
     Effect.gen(function* () {
       const service = yield* provider({

@@ -4,11 +4,11 @@
  * kept when a refetch fails, so neither forged `kid`s nor a stalled endpoint
  * turn every verification into a fetch. Refetches are serialised.
  */
+import * as Cache from "effect/Cache";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as SynchronizedRef from "effect/SynchronizedRef";
-import * as HashMap from "effect/HashMap";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import type * as Types from "./Types.ts";
@@ -109,24 +109,24 @@ export class KeySets extends Context.Service<
   }
 >()("@effect-auth/RemoteJwks/KeySets") {}
 
-/** A {@link KeySets} with `timing` for every URL. */
+/**
+ * How many URLs' key sets are kept. A tenant's admin or a dynamically
+ * registered client can name a URL, so the least recently used is dropped past
+ * this and fetched again when next needed.
+ */
+const MAX_KEY_SETS = 1000;
+
+/** A {@link KeySets} with `timing` for every URL, keeping at most `capacity`. */
 export const makeKeySets = (
   timing: KeySetTiming = defaultTiming,
+  capacity: number = MAX_KEY_SETS,
 ): Effect.Effect<typeof KeySets.Service> =>
   Effect.gen(function* () {
-    const sets = yield* SynchronizedRef.make(
-      HashMap.empty<string, SynchronizedRef.SynchronizedRef<State>>(),
-    );
+    const sets = yield* Cache.make({ capacity, lookup: (_url: string) => emptyState });
     return {
       // Callers share a URL's keys; each lookup refetches through its own
       // caller's `fetch`, so its failure keeps that caller's error type.
       forUrl: <E>(url: string, fetch: Effect.Effect<ReadonlyArray<Types.JsonObject>, E>) =>
-        SynchronizedRef.modifyEffect(sets, (map) =>
-          Option.match(HashMap.get(map, url), {
-            onSome: (existing) => Effect.succeed([existing, map] as const),
-            onNone: () =>
-              Effect.map(emptyState, (ref) => [ref, HashMap.set(map, url, ref)] as const),
-          }),
-        ).pipe(Effect.map((ref) => over(ref, fetch, timing))),
+        Effect.map(Cache.get(sets, url), (ref) => over(ref, fetch, timing)),
     };
   });

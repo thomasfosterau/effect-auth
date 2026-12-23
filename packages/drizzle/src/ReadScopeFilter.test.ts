@@ -92,6 +92,13 @@ const viewers: ReadonlyArray<Auth.Entity.Entity> = [
     attributes: { clearance: 3, compartments: [], citizenships: ["NZL"] },
   }),
   Entity.entity(Entity.ref("User", "uncleared")),
+  // Numbers an INTEGER column cannot hold.
+  Entity.entity(Entity.ref("User", "fractional"), {
+    attributes: { clearance: 1.5, compartments: ["A"], citizenships: ["AUS"] },
+  }),
+  Entity.entity(Entity.ref("User", "beyond-int4"), {
+    attributes: { clearance: 3_000_000_000, compartments: ["A"], citizenships: ["AUS"] },
+  }),
 ];
 
 const read = Entity.ref("Action", "read");
