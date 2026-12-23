@@ -13,7 +13,7 @@ import { HttpEffect, type HttpServerRequest, HttpServerResponse } from "effect/h
 import { OidcProviderService } from "../OidcProvider.ts";
 import * as Types from "../Types.ts";
 import { withNoStore } from "./CacheControl.ts";
-import type { ResolvedCookieConfig } from "./HttpServer.ts";
+import type { ResolvedCookieConfig } from "./CookieConfig.ts";
 
 /** The session a browser now holds, and how long its cookie should last. */
 interface BrowserSession {

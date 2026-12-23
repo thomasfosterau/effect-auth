@@ -2028,7 +2028,7 @@ const handBuiltHandler = (services: Layer.Layer<AuthServices>) => {
     Layer.provideMerge(FileSystem.layerNoop({})),
   );
   const api = HttpApiBuilder.layer(AuthApi).pipe(
-    Layer.provide(HttpServer.groupLayers({ secure: false })),
+    Layer.provide(HttpServer.groupLayers({ cookie: { secure: false } })),
     Layer.provide(platform),
   );
   return HttpRouter.toWebHandler(api.pipe(Layer.provideMerge(services)), {

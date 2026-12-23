@@ -23,7 +23,8 @@ import { SessionService } from "../SessionService.ts";
 import type * as Types from "../Types.ts";
 import { noStore } from "./CacheControl.ts";
 import { internalServerError } from "./Failures.ts";
-import { isFedCmSession } from "./FedCmLogin.ts";
+import { HttpCookieConfig } from "./CookieConfig.ts";
+import { fedCmCookieName, isFedCmSession } from "./FedCmLogin.ts";
 import { AuthApi } from "./HttpApi.ts";
 import * as S from "./HttpApiSchema.ts";
 
@@ -107,44 +108,46 @@ const disclosedFields = (payload: S.FedCmAssertionPayload): ReadonlyArray<string
     ? Arr.dedupe([...DEFAULT_FIELDS, ...listOf(payload.disclosure_shown_for)])
     : listOf(payload.disclosure_shown_for);
 
-/** Layer implementing the `fedcm` group, for the user `cookie` names. */
-export const fedCmGroupLayer = (cookie: string) => {
-  /** Answer a client's page as the signed-in user, every refusal in FedCM's shape. */
-  const answerClient = (
-    request: HttpServerRequest.HttpServerRequest,
-    clientId: string,
-    run: (
-      fedCm: OidcFedCm,
-      signedIn: Types.SessionWithUser,
-      origin: string,
-    ) => Effect.Effect<
-      Types.JsonObject,
-      OidcFedCmError | AuthError | ImpersonationForbiddenError,
-      CurrentSession
-    >,
-  ) =>
-    Effect.gen(function* () {
-      const fedCm = yield* requireFedCm(request);
-      const headers = yield* corsHeaders(fedCm, request, clientId);
-      const signedIn = yield* signedInUser(request, cookie);
-      if (Option.isNone(signedIn)) return refusal("access_denied", 401, headers);
-      return yield* run(fedCm, signedIn.value, request.headers["origin"] ?? "").pipe(
-        Effect.provideService(CurrentSession, signedIn.value.session),
-        Effect.map((body) => HttpServerResponse.jsonUnsafe(body, { headers })),
-        Effect.catchTags({
-          OidcFedCmError: (error) =>
-            Effect.as(
-              Effect.logInfo("[effect-auth] FedCM request refused", error),
-              refusal(error.error, 400, headers),
-            ),
-          ImpersonationForbiddenError: () => Effect.succeed(refusal("access_denied", 401, headers)),
-          AuthError: internalServerError,
-        }),
-      );
-    });
+/** Layer implementing the `fedcm` group, for the user the FedCM cookie names. */
+export const fedCmGroupLayer = HttpApiBuilder.group(AuthApi, "fedcm", (handlers) =>
+  Effect.gen(function* () {
+    const cookie = fedCmCookieName(yield* HttpCookieConfig);
+    /** Answer a client's page as the signed-in user, every refusal in FedCM's shape. */
+    const answerClient = (
+      request: HttpServerRequest.HttpServerRequest,
+      clientId: string,
+      run: (
+        fedCm: OidcFedCm,
+        signedIn: Types.SessionWithUser,
+        origin: string,
+      ) => Effect.Effect<
+        Types.JsonObject,
+        OidcFedCmError | AuthError | ImpersonationForbiddenError,
+        CurrentSession
+      >,
+    ) =>
+      Effect.gen(function* () {
+        const fedCm = yield* requireFedCm(request);
+        const headers = yield* corsHeaders(fedCm, request, clientId);
+        const signedIn = yield* signedInUser(request, cookie);
+        if (Option.isNone(signedIn)) return refusal("access_denied", 401, headers);
+        return yield* run(fedCm, signedIn.value, request.headers["origin"] ?? "").pipe(
+          Effect.provideService(CurrentSession, signedIn.value.session),
+          Effect.map((body) => HttpServerResponse.jsonUnsafe(body, { headers })),
+          Effect.catchTags({
+            OidcFedCmError: (error) =>
+              Effect.as(
+                Effect.logInfo("[effect-auth] FedCM request refused", error),
+                refusal(error.error, 400, headers),
+              ),
+            ImpersonationForbiddenError: () =>
+              Effect.succeed(refusal("access_denied", 401, headers)),
+            AuthError: internalServerError,
+          }),
+        );
+      });
 
-  return HttpApiBuilder.group(AuthApi, "fedcm", (handlers) =>
-    handlers
+    return handlers
       .handle("webIdentity", ({ request }) =>
         Effect.map(requireFedCm(request), ({ wellKnown }) => wellKnown),
       )
@@ -199,6 +202,6 @@ export const fedCmGroupLayer = (cookie: string) => {
             (accountId) => ({ account_id: accountId }),
           ),
         ),
-      ),
-  );
-};
+      );
+  }),
+);

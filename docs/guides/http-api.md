@@ -215,7 +215,7 @@ The Shared Signals routes, when `SsfTransmitter` or `SsfReceiver` is mounted:
 | `GET` · `POST` · `PATCH` · `PUT` · `DELETE /ssf/streams` · `GET` · `POST /ssf/status` · `POST /ssf/subjects/add` · `/ssf/subjects/remove` · `/ssf/verification` | SSF 1.0 §8 (stream management)                    | `application/json`, authenticated by a receiver's bearer token                                                           |
 | `POST /ssf/events`                                                                                                                                              | RFC 8935 (push delivery of security event tokens) | `application/secevent+jwt` in; `202` with an empty body, or `400` `{ err, description }`. `404` without an `SsfReceiver` |
 
-`Http.groupLayers` is every group of the contract with the JSON:API protocol middleware on the resource groups, for serving `AuthApi` from your own `HttpApiBuilder`.
+`Http.groupLayers` is every group of the contract with the JSON:API protocol middleware on the resource groups, for serving `AuthApi` from your own `HttpApiBuilder`. It takes the same `cookie`, `multiSession`, `signUpAttributes`, `sso` and `publicDocumentCacheControl` options as `Http.make`. Each group is also exported on its own (`Http.sessionsGroupLayer`, …): provide `Http.HttpCookieConfig.layer(cookie, multiSession)` once to the ones you mount, so they all read the same cookies.
 
 ## Auth as a separate service (`RemoteSession`)
 

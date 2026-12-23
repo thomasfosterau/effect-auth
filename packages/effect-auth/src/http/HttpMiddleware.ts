@@ -145,15 +145,14 @@ import * as S from "./HttpApiSchema.ts";
 import type * as Types from "../Types.ts";
 import { holderAuthentication, sessionCredentialClass } from "../Types.ts";
 import {
-  carryReissued,
+  type CookieConfig,
   dataCookieName,
-  internalServerError,
+  type ResolvedCookieConfig,
   resolveCookieConfig,
   sessionIdFromRequest,
-  sessionValidationFailure,
-  type CookieConfig,
-  type ResolvedCookieConfig,
-} from "./HttpServer.ts";
+} from "./CookieConfig.ts";
+import { internalServerError } from "./Failures.ts";
+import { carryReissued, sessionValidationFailure } from "./RequestSession.ts";
 import type { AuthError } from "../Errors.ts";
 import { decodeSessionCacheCookie, sessionCacheGateAttributes } from "../SessionCookieCache.ts";
 import * as PlatformCrypto from "../PlatformCrypto.ts";
