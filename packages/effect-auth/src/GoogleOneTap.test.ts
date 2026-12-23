@@ -44,7 +44,7 @@ import { GoogleOneTapError, GoogleOneTapService, GoogleOneTapNonceStore } from "
 import * as GoogleOneTap from "./GoogleOneTap.ts";
 import type * as Types from "./Types.ts";
 import { memorySessionStore } from "./testing/MemoryStores.ts";
-import type { SessionTouch } from "./SessionStore.ts";
+import type { SessionAttributesUpdate, SessionTouch } from "./SessionStore.ts";
 import { globalFetchHttpClient, runPromiseHttp } from "./testing/HttpClient.ts";
 import * as Clock from "effect/Clock";
 import * as TestClock from "effect/testing/TestClock";
@@ -649,6 +649,8 @@ const makeHttpFixture = () => {
     create: (s: Types.Session) => Effect.sync(() => (MutableHashMap.set(sessions, s.id, s), s)),
     get: (id: string) => Effect.sync(() => MutableHashMap.get(sessions, id)),
     update: (s: Types.Session) => Effect.sync(() => (MutableHashMap.set(sessions, s.id, s), s)),
+    setAttributes: (sessionId: string, update: SessionAttributesUpdate) =>
+      memorySessionStore(sessions).setAttributes(sessionId, update),
     touch: (sessionId: string, touch: SessionTouch) =>
       memorySessionStore(sessions).touch(sessionId, touch),
     delete: (id: string) => Effect.sync(() => void MutableHashMap.remove(sessions, id)),

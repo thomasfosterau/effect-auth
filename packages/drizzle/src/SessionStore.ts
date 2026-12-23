@@ -6,19 +6,31 @@
  * opens a transaction.
  */
 
-import { and, asc, eq, gte, inArray, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  type Column,
+  eq,
+  gte,
+  inArray,
+  type SQL,
+  sql,
+  type SQLWrapper,
+} from "drizzle-orm";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Request from "effect/Request";
 import * as RequestResolver from "effect/RequestResolver";
 import * as Option from "effect/Option";
 import * as Arr from "effect/Array";
+import * as Str from "effect/String";
 import * as Auth from "@thomasfosterau/effect-auth";
 import {
   resolveSchema,
   type SchemaInput,
   type SessionColumns,
   type SessionSchema,
+  type StoreColumn,
   type UserSchema,
   writeValues,
 } from "./Columns.ts";
@@ -55,6 +67,28 @@ const toSession = (row: SessionRow): Auth.Types.Session => ({
 // ---------------------------------------------------------------------------
 // Store
 // ---------------------------------------------------------------------------
+
+/** How many times `setAttributes` re-reads a row another writer changed under it. */
+const ATTRIBUTE_WRITE_ATTEMPTS = 16;
+
+/** `column`'s stored text, `''` for NULL. PostgreSQL's `char` is one character, and MySQL casts to no `text`. */
+const textOf = (column: Column): SQL<string> =>
+  Str.startsWith("MySql")(column.columnType)
+    ? sql<string>`coalesce(cast(${column} as char), '')`
+    : sql<string>`coalesce(cast(${column} as text), '')`;
+
+/** An expression as a field of a select, whose fields the stores type as columns. */
+// SAFETY: drizzle's own `select` takes an expression wherever it takes a
+// column, and `textOf` reads back as the string its cast yields.
+const asField = (expression: SQLWrapper): StoreColumn<string> =>
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion, effect/casting-awareness -- see above
+  expression as StoreColumn<string>;
+
+/** `text` equals `value`; binary on MySQL, whose collations ignore case. */
+const sameText = (column: Column, value: string): SQL =>
+  Str.startsWith("MySql")(column.columnType)
+    ? sql`cast(${textOf(column)} as binary) = cast(${value} as binary)`
+    : sql`${textOf(column)} = ${value}`;
 
 /** Build a `SessionStore` over the ambient {@link DrizzleDatabase}. */
 export const make = (
@@ -123,6 +157,48 @@ export const make = (
         }),
       );
 
+    // The bag is one column with no version beside it, so the write is a
+    // compare-and-set on the bag's stored text, in single statements: a driver
+    // without transactions (D1) runs it too.
+    const setAttributes = (
+      sessionId: string,
+      update: Auth.SessionStore.SessionAttributesUpdate,
+      attempt: number,
+    ): Effect.Effect<Option.Option<Auth.Types.Session>, Auth.Errors.AuthError> =>
+      Effect.gen(function* () {
+        const label = "session.setAttributes";
+        const found = yield* query(label, (db) =>
+          db
+            .select({ ...column, storedText: asField(textOf(column.attributes)) })
+            .from(table)
+            .where(eq(column.id, sessionId))
+            .limit(1)
+            .execute(),
+        ).pipe(Effect.map(Arr.head));
+        if (Option.isNone(found)) return Option.none();
+        const next = Auth.SessionStore.applySessionAttributes(toSession(found.value), update);
+        if (Option.isNone(next)) return Option.none();
+        const matched = yield* affectedRows(
+          label,
+          query(label, (db) =>
+            db
+              .update(table)
+              .set(writeValues(sessions, { attributes: next.value.attributes }))
+              .where(
+                and(eq(column.id, sessionId), sameText(column.attributes, found.value.storedText)),
+              )
+              .execute(),
+          ),
+        );
+        if (matched > 0) return yield* get("session.setAttributes.read", sessionId);
+        if (attempt >= ATTRIBUTE_WRITE_ATTEMPTS) {
+          return yield* new Auth.Errors.AuthError({
+            message: `drizzle ${label} failed: the session changed under ${attempt} attempts`,
+          });
+        }
+        return yield* setAttributes(sessionId, update, attempt + 1);
+      });
+
     return {
       create: (session) =>
         query("session.create", (db) => insertQuery(db, session).execute()).pipe(
@@ -147,6 +223,8 @@ export const make = (
             .where(eq(column.id, session.id))
             .execute(),
         ).pipe(Effect.as(session)),
+
+      setAttributes: (sessionId, update) => setAttributes(sessionId, update, 1),
 
       touch: (sessionId, touch) =>
         Effect.gen(function* () {

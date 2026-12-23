@@ -595,25 +595,19 @@ export const make = (
         storedSessionId: string,
         attributes: Types.Attributes,
       ) {
-        const foundSession = yield* sessionStore.get(storedSessionId);
-        if (Option.isNone(foundSession)) {
+        // The issuance attributes (credential class, device grant,
+        // impersonation marks) stay as the issuing flow wrote them, so no
+        // caller can upgrade a session or lift an impersonation.
+        const updated = yield* sessionStore.setAttributes(storedSessionId, {
+          set: R.filter(attributes, (_, key) => !SESSION_ISSUANCE_ATTRIBUTES.includes(key)),
+        });
+        if (Option.isNone(updated)) {
           return yield* new Errors.SessionNotFoundError({
             message: "Session not found",
             sessionId: storedSessionId,
           });
         }
-        const session = foundSession.value;
-        // The issuance attributes (credential class, device grant,
-        // impersonation marks) stay as the issuing flow wrote them, so no
-        // caller can upgrade a session or lift an impersonation.
-        const updated: Types.Session = {
-          ...session,
-          attributes: {
-            ...session.attributes,
-            ...R.filter(attributes, (_, key) => !SESSION_ISSUANCE_ATTRIBUTES.includes(key)),
-          },
-        };
-        return yield* sessionStore.update(updated);
+        return updated.value;
       }),
     };
   });

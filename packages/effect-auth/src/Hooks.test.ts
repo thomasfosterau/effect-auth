@@ -32,7 +32,7 @@ import {
 import { RateLimitPlugin } from "./plugins/RateLimit.ts";
 import type { Session, SessionConfig, User } from "./Types.ts";
 import { memoryRateLimitStore, memorySessionStore } from "./testing/MemoryStores.ts";
-import type { SessionTouch } from "./SessionStore.ts";
+import type { SessionAttributesUpdate, SessionTouch } from "./SessionStore.ts";
 
 const signIn = (email: string): SignInInput => ({ email, password: "secret" });
 const authResult: AuthResult = {
@@ -391,6 +391,8 @@ describe("Hooks - integration with EmailPasswordService", () => {
             MutableHashMap.set(sessions, session.id, session);
             return session;
           }),
+        setAttributes: (sessionId: string, update: SessionAttributesUpdate) =>
+          memorySessionStore(sessions).setAttributes(sessionId, update),
         touch: (sessionId: string, touch: SessionTouch) =>
           memorySessionStore(sessions).touch(sessionId, touch),
         delete: (sessionId: string) =>

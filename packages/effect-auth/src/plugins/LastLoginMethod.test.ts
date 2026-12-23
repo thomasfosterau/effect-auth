@@ -19,7 +19,7 @@ import { SessionStore } from "../SessionStore.ts";
 import { UserStore } from "../UserStore.ts";
 import type * as Types from "../Types.ts";
 import { memorySessionStore } from "../testing/MemoryStores.ts";
-import type { SessionTouch } from "../SessionStore.ts";
+import type { SessionAttributesUpdate, SessionTouch } from "../SessionStore.ts";
 
 const hasher = Password.pbkdf2Hasher({ iterations: 1000 });
 
@@ -54,6 +54,8 @@ const makeFixture = () => {
     create: (s) => Effect.sync(() => (MutableHashMap.set(sessions, s.id, s), s)),
     get: (sessionId) => Effect.sync(() => MutableHashMap.get(sessions, sessionId)),
     update: (s) => Effect.sync(() => (MutableHashMap.set(sessions, s.id, s), s)),
+    setAttributes: (sessionId: string, update: SessionAttributesUpdate) =>
+      memorySessionStore(sessions).setAttributes(sessionId, update),
     touch: (sessionId: string, touch: SessionTouch) =>
       memorySessionStore(sessions).touch(sessionId, touch),
     delete: (sessionId) => Effect.sync(() => void MutableHashMap.remove(sessions, sessionId)),

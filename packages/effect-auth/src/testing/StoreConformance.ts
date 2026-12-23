@@ -379,6 +379,100 @@ export const sessionStoreConformance = <E = never, R = never>(
         }),
     },
     {
+      name: "setAttributes merges the named attributes into the stored bag, and writes nothing else",
+      run: (newUser) =>
+        Effect.gen(function* () {
+          const store = yield* SessionStore;
+          const session = {
+            ...makeSession(yield* newUser()),
+            attributes: { device: "phone", organization: "acme" },
+          };
+          yield* store.create(session);
+          const touch = {
+            lastActivityAt: instant(60 * 1000),
+            expiresAt: instant(48 * 60 * 60 * 1000),
+          };
+          yield* store.touch(session.id, touch);
+          const updated: Types.Session = {
+            ...session,
+            ...touch,
+            attributes: { device: "laptop", organization: "acme", note: { nested: [1, null] } },
+          };
+          yield* expectEqual(
+            "setAttributes",
+            yield* store.setAttributes(session.id, {
+              set: { device: "laptop", note: { nested: [1, null] } },
+            }),
+            updated,
+          );
+          yield* expectEqual("get after setAttributes", yield* store.get(session.id), updated);
+        }),
+    },
+    {
+      name: "setAttributes with unlessPresent writes nothing while the bag holds that key",
+      run: (newUser) =>
+        Effect.gen(function* () {
+          const store = yield* SessionStore;
+          const session = makeSession(yield* newUser());
+          yield* store.create(session);
+          const bind = (value: string) =>
+            store.setAttributes(session.id, { set: { bound: value }, unlessPresent: "bound" });
+          const outcomes = yield* Effect.forEach(["a", "b", "c", "d"], bind, {
+            concurrency: "unbounded",
+          });
+          yield* expectEqual("writes that landed", Arr.getSomes(outcomes).length, 1);
+          yield* expectEqual(
+            "get after the writes",
+            yield* store.get(session.id),
+            Option.flatten(Arr.findFirst(outcomes, Option.isSome)),
+          );
+        }),
+    },
+    {
+      name: "concurrent setAttributes calls on one session all land",
+      run: (newUser) =>
+        Effect.gen(function* () {
+          const store = yield* SessionStore;
+          const session = makeSession(yield* newUser());
+          yield* store.create(session);
+          const keys = Arr.makeBy(8, (index) => `key${index}`);
+          yield* Effect.forEach(
+            keys,
+            (key, index) => store.setAttributes(session.id, { set: { [key]: index } }),
+            { concurrency: "unbounded", discard: true },
+          );
+          yield* expectEqual("get after the writes", yield* store.get(session.id), {
+            ...session,
+            attributes: {
+              ...session.attributes,
+              ...R.fromEntries(keys.map((key, index) => [key, index])),
+            },
+          });
+        }),
+    },
+    {
+      name: "setAttributes of a deleted or unknown session is null and creates nothing",
+      run: (newUser) =>
+        Effect.gen(function* () {
+          const store = yield* SessionStore;
+          const session = makeSession(yield* newUser());
+          yield* store.create(session);
+          yield* store.delete(session.id);
+          const update = { set: { device: "phone" } };
+          yield* expectEqual(
+            "setAttributes of a deleted session",
+            yield* store.setAttributes(session.id, update),
+            null,
+          );
+          yield* expectEqual("get after setAttributes", yield* store.get(session.id), null);
+          yield* expectEqual(
+            "setAttributes of an unknown id",
+            yield* store.setAttributes(digest(), update),
+            null,
+          );
+        }),
+    },
+    {
       name: "touch moves only lastActivityAt and expiresAt, keeping a concurrent update's attributes",
       run: (newUser) =>
         Effect.gen(function* () {
@@ -2515,6 +2609,70 @@ export const organizationDomainStoreConformance = <E = never, R = never>(
         }),
     },
     {
+      name: "recordVerification writes the result while the claim is as it was checked",
+      run: () =>
+        Effect.gen(function* () {
+          const store = yield* OrganizationDomainStore;
+          const pending = makeDomainClaim(uuid(), `${uuid()}.test`, instant());
+          yield* store.create(pending);
+          const failed: OrganizationDomain = { ...pending, verificationState: "failed" };
+          yield* expectEqual(
+            "a failed check",
+            yield* store.recordVerification(pending, { verificationState: "failed" }),
+            failed,
+          );
+          const proof = { verificationState: "verified", verifiedAt: instant(1) } as const;
+          const verified: OrganizationDomain = { ...pending, ...proof };
+          yield* expectEqual(
+            "a passed one",
+            yield* store.recordVerification(failed, proof),
+            verified,
+          );
+          yield* expectEqual("getById", yield* store.getById(pending.id), verified);
+        }),
+    },
+    {
+      name: "recordVerification of a claim changed or released since the check writes nothing",
+      run: () =>
+        Effect.gen(function* () {
+          const store = yield* OrganizationDomainStore;
+          const pending = makeDomainClaim(uuid(), `${uuid()}.test`, instant());
+          const { verificationToken: _token, ...rest } = pending;
+          const attested: OrganizationDomain = {
+            ...rest,
+            verificationState: "verified",
+            verificationStrategy: "manual",
+            verifiedAt: instant(1),
+          };
+          yield* store.create(pending);
+          yield* store.update(attested);
+          const failed = { verificationState: "failed" } as const;
+          yield* expectEqual(
+            "after an attestation",
+            yield* store.recordVerification(pending, failed),
+            null,
+          );
+          yield* expectEqual("getById", yield* store.getById(pending.id), attested);
+
+          const reissued = makeDomainClaim(uuid(), `${uuid()}.test`, instant());
+          yield* store.create(reissued);
+          yield* expectEqual(
+            "with another token",
+            yield* store.recordVerification({ ...reissued, verificationToken: uuid() }, failed),
+            null,
+          );
+          yield* expectEqual("getById", yield* store.getById(reissued.id), reissued);
+
+          yield* store.delete(pending.id);
+          yield* expectEqual(
+            "after a release",
+            yield* store.recordVerification(attested, failed),
+            null,
+          );
+          yield* expectEqual("getById", yield* store.getById(pending.id), null);
+        }),
+    },
+    {
       name: "getVerifiedByDomain answers only the verified claim, and the lists stay within their scope",
       run: () =>
         Effect.gen(function* () {
@@ -3172,6 +3330,27 @@ export const credentialStoreConformance = <E = never, R = never>(
             yield* store.get(legacy.id),
             recorded,
           );
+        }),
+    },
+    {
+      name: "rename writes only the name, keeping a sign-in recorded since the passkey was read",
+      run: (newUser) =>
+        Effect.gen(function* () {
+          const store = yield* CredentialStore;
+          const passkey = makePasskey(yield* newUser());
+          yield* store.create(passkey);
+          const use = { counter: passkey.counter + 5, backupEligible: true, backupState: true };
+          yield* store.recordAuthentication(passkey.id, use);
+          const renamed: WebAuthnCredential = { ...passkey, ...use, name: "Laptop" };
+          yield* expectEqual("rename", yield* store.rename(passkey.id, "Laptop"), renamed);
+          yield* expectEqual("get after rename", yield* store.get(passkey.id), renamed);
+          yield* store.delete(passkey.id);
+          yield* expectEqual(
+            "rename of a deleted passkey",
+            yield* store.rename(passkey.id, "Gone"),
+            null,
+          );
+          yield* expectEqual("get after that", yield* store.get(passkey.id), null);
         }),
     },
     {

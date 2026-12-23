@@ -60,7 +60,7 @@ import { inlineDeliveryScheduler } from "../testing/Delivery.ts";
 import { authenticateGate } from "../testing/AuthenticateGate.ts";
 import type { AuthenticateAttempt } from "../Hooks.ts";
 import { memorySessionStore } from "../testing/MemoryStores.ts";
-import type { SessionTouch } from "../SessionStore.ts";
+import type { SessionAttributesUpdate, SessionTouch } from "../SessionStore.ts";
 import { definedKeys } from "../DefinedKeys.ts";
 import { atTestEpoch } from "../testing/TestEpoch.ts";
 
@@ -103,6 +103,8 @@ const sessionStore = {
       return session;
     }),
 
+  setAttributes: (sessionId: string, update: SessionAttributesUpdate) =>
+    memorySessionStore(sessions).setAttributes(sessionId, update),
   touch: (sessionId: string, touch: SessionTouch) =>
     memorySessionStore(sessions).touch(sessionId, touch),
   delete: (sessionId: string) =>

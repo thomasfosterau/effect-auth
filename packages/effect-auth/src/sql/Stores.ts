@@ -392,6 +392,9 @@ export const makeSessionUserReader: Effect.Effect<
     ),
 }));
 
+/** How many times a write to an attribute bag re-reads a row another writer changed under it. */
+const ATTRIBUTE_WRITE_ATTEMPTS = 16;
+
 /**
  * `Auth.SessionStore.SessionStore` over the `auth_sessions` table; requires `SqlClient`.
  *
@@ -415,6 +418,34 @@ export const makeSessionStore: Effect.Effect<
         Effect.forEach(rows, (row) => rowToSession(row, label), { concurrency: 1 }),
       ),
     );
+  // A compare-and-set on the bag's stored text, like `userService.updateAttributes`.
+  const setAttributes = (
+    sessionId: string,
+    update: Auth.SessionStore.SessionAttributesUpdate,
+    attempt: number,
+  ): Effect.Effect<Option.Option<Auth.Types.Session>, Auth.Errors.AuthError> =>
+    Effect.gen(function* () {
+      const label = "session.setAttributes";
+      const read = yield* firstRow(
+        label,
+        sql<SessionRow>`SELECT * FROM auth_sessions WHERE id = ${sessionId}`,
+      );
+      if (Option.isNone(read)) return Option.none();
+      const current = yield* rowToSession(read.value, label);
+      const next = Auth.SessionStore.applySessionAttributes(current, update);
+      if (Option.isNone(next)) return Option.none();
+      const written = yield* firstRow(
+        label,
+        sql<SessionRow>`UPDATE auth_sessions SET attributes = ${encodeAttributes(next.value.attributes)} WHERE id = ${sessionId} AND COALESCE(attributes, '') = ${read.value.attributes ?? ""} RETURNING *`,
+      );
+      if (Option.isSome(written)) return Option.some(yield* rowToSession(written.value, label));
+      if (attempt >= ATTRIBUTE_WRITE_ATTEMPTS) {
+        return yield* new Auth.Errors.AuthError({
+          message: `${label} failed: the session's attributes changed under ${attempt} attempts`,
+        });
+      }
+      return yield* setAttributes(sessionId, update, attempt + 1);
+    });
   return {
     create: (session) => insert("session.create", session).pipe(Effect.as(session)),
     // The no-op write on the user's row comes first: on PostgreSQL it takes
@@ -457,6 +488,7 @@ export const makeSessionStore: Effect.Effect<
         "session.update",
         sql`UPDATE auth_sessions SET expires_at = ${dateToMs(session.expiresAt)}, last_activity_at = ${dateToMs(session.lastActivityAt)}, attributes = ${encodeAttributes(session.attributes)} WHERE id = ${session.id}`,
       ).pipe(Effect.as(session)),
+    setAttributes: (sessionId, update) => setAttributes(sessionId, update, 1),
     touch: (sessionId, touch) =>
       firstRow(
         "session.touch",
@@ -560,9 +592,6 @@ export const makeUserStore: Effect.Effect<
 // UserServiceStore
 // ---------------------------------------------------------------------------
 
-/** How many times `updateAttributes` re-reads a row another writer changed under it. */
-const USER_ATTRIBUTE_WRITE_ATTEMPTS = 16;
-
 /**
  * `Auth.User.UserServiceStore` over the `auth_users` table; requires `SqlClient`.
  * `updateProfile` is one `UPDATE … RETURNING` of the named columns;
@@ -598,7 +627,7 @@ export const makeUserServiceStore: Effect.Effect<
         sql<UserRow>`UPDATE auth_users SET attributes = ${encodeAttributes(next.attributes)}, updated_at = ${dateToMs(next.updatedAt)} WHERE id = ${userId} AND COALESCE(attributes, '') = ${read.value.attributes ?? ""} RETURNING *`,
       );
       if (Option.isSome(written)) return Option.some(yield* rowToUser(written.value, label));
-      if (attempt >= USER_ATTRIBUTE_WRITE_ATTEMPTS) {
+      if (attempt >= ATTRIBUTE_WRITE_ATTEMPTS) {
         return yield* new Auth.Errors.AuthError({
           message: `${label} failed: the user's attributes changed under ${attempt} attempts`,
         });
@@ -1261,6 +1290,14 @@ export const makeCredentialStore: Effect.Effect<
           }
           return credential;
         }),
+      ),
+    rename: (credentialId, name) =>
+      Effect.andThen(
+        asVoid(
+          "credential.rename",
+          sql`UPDATE auth_webauthn_credentials SET name = ${name} WHERE id = ${credentialId}`,
+        ),
+        getById(credentialId, "credential.rename"),
       ),
     // The counter's compare-and-set is one `UPDATE ... WHERE ... RETURNING`
     // (the condition is `counterAdvances`); the flags follow only when it
@@ -3494,6 +3531,19 @@ export const makeOrganizationDomainStore: Effect.Effect<
               attested_by = ${domain.attestedBy ?? null}
             WHERE id = ${domain.id}`,
       ).pipe(Effect.as(domain)),
+    recordVerification: (checked, result) =>
+      firstRow(
+        "organizationDomain.recordVerification",
+        sql<OrganizationDomainRow>`UPDATE auth_organization_domains SET
+              verification_state = ${result.verificationState},
+              verified_at = ${result.verificationState === "verified" ? DateTime.toEpochMillis(result.verifiedAt) : null}
+            WHERE id = ${checked.id}
+              AND verification_state = ${checked.verificationState}
+              AND COALESCE(verification_token, '') = ${checked.verificationToken ?? ""}
+            RETURNING *`,
+      ).pipe(
+        Effect.flatMap(decodeRow(rowToOrganizationDomain("organizationDomain.recordVerification"))),
+      ),
     delete: (domainId) =>
       asVoid(
         "organizationDomain.delete",

@@ -51,7 +51,7 @@ import {
 } from "./testing/Passwordless.ts";
 import { inlineDeliveryScheduler } from "./testing/Delivery.ts";
 import { memorySessionStore } from "./testing/MemoryStores.ts";
-import type { SessionTouch } from "./SessionStore.ts";
+import type { SessionAttributesUpdate, SessionTouch } from "./SessionStore.ts";
 import { definedKeys } from "./DefinedKeys.ts";
 
 /** The no-op hooks, with the detached sends run in place so a test reads them on return. */
@@ -173,6 +173,8 @@ const sessionStore: typeof SessionStore.Service = {
       MutableHashMap.set(sessions, session.id, session);
       return session;
     }),
+  setAttributes: (sessionId: string, update: SessionAttributesUpdate) =>
+    memorySessionStore(sessions).setAttributes(sessionId, update),
   touch: (sessionId: string, touch: SessionTouch) =>
     memorySessionStore(sessions).touch(sessionId, touch),
   delete: (sessionId) => Effect.sync(() => void MutableHashMap.remove(sessions, sessionId)),

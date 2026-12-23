@@ -25,6 +25,7 @@ import * as Schema from "effect/Schema";
 import { Digest, Signature } from "effect/crypto";
 import * as Cipher from "../Cipher.ts";
 import * as PlatformCrypto from "../PlatformCrypto.ts";
+import { memoryCredentialStore } from "../testing/MemoryStores.ts";
 import * as CryptoProfile from "../CryptoProfile.ts";
 import {
   applyCredentialUse,
@@ -106,6 +107,9 @@ const mockCredentialStore = {
       MutableHashMap.set(mockCredentialStore.credentials, credential.id, credential);
       return credential;
     }),
+
+  rename: (credentialId: string, name: string) =>
+    memoryCredentialStore(mockCredentialStore.credentials).rename(credentialId, name),
 
   recordAuthentication: (credentialId: string, use: WebAuthnCredentialUse) =>
     Effect.sync(() =>
@@ -619,6 +623,31 @@ describe("WebAuthn Service", () => {
       }),
       dependencies,
     ),
+  );
+
+  it.effect("renameCredential keeps a sign-in recorded after it read the passkey", () =>
+    Effect.gen(function* () {
+      const credentials = MutableHashMap.empty<string, WebAuthnCredential>();
+      const memory = memoryCredentialStore(credentials);
+      const use = { counter: 9, backupEligible: true, backupState: true };
+      const store: typeof CredentialStore.Service = {
+        ...memory,
+        get: (id) => Effect.tap(memory.get(id), () => memory.recordAuthentication(id, use)),
+      };
+      yield* memory.create({
+        id: "rename-race",
+        userId: testUser.id,
+        publicKey: new Uint8Array(65),
+        algorithm: -7,
+        counter: 4,
+        createdAt: yield* DateTime.now,
+      });
+      const service = yield* WebAuthn.make(config).pipe(
+        Effect.provide(Context.merge(dependencies, Context.make(CredentialStore, store))),
+      );
+      const renamed = yield* service.renameCredential(testUser.id, "rename-race", "Laptop");
+      expect(renamed).toMatchObject({ name: "Laptop", ...use });
+    }),
   );
 
   it.effect("renameCredential fails with AuthError when another user tries to rename", () =>
