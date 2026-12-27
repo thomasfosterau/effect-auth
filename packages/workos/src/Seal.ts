@@ -127,6 +127,8 @@ export const make = (
         if (key === undefined || bytes === undefined || bytes.length <= NONCE_LENGTH + TAG_LENGTH) {
           return Option.none();
         }
+        // The decoder ignores padding and the last character's unused bits: accept one spelling only.
+        if (Base64Url.encode(bytes) !== body) return Option.none();
         const nonce = bytes.subarray(0, NONCE_LENGTH);
         const tag = bytes.subarray(NONCE_LENGTH, NONCE_LENGTH + TAG_LENGTH);
         const ciphertext = bytes.subarray(NONCE_LENGTH + TAG_LENGTH);
