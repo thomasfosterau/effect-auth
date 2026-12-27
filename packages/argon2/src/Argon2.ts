@@ -30,7 +30,8 @@ import {
 } from "./Common.ts";
 import { hashArgon2id, verifyArgon2 } from "./Wasm.ts";
 
-const { PasswordHasher } = Password;
+// A member access, not destructuring: destructuring a namespace makes bundlers keep all of it.
+const PasswordHasher = Password.PasswordHasher;
 type HashedPassword = Password.HashedPassword;
 type PasswordHasherService = typeof Password.PasswordHasher.Service;
 
