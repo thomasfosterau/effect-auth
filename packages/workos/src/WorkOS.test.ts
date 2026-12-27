@@ -804,6 +804,24 @@ describe("Seal", () => {
     }),
   );
 
+  it.effect("opens no other spelling of the same bytes", () =>
+    Effect.gen(function* () {
+      const one = yield* sealer([a]);
+      // 35 sealed bytes leave two unused bits in the last character, so three others decode alike.
+      const sealed = yield* one.seal("payload");
+      const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+      const spellings = Arr.map(Arr.fromIterable(alphabet), (last) =>
+        sealed.slice(0, -1).concat(last),
+      );
+      const opened = yield* Effect.filter(
+        [...spellings, `${sealed}=`],
+        (value) => Effect.map(one.open(value), Option.isSome),
+        { concurrency: 1 },
+      );
+      expect(opened).toEqual([sealed]);
+    }),
+  );
+
   it.effect("keeps opening a rotated-out password's cookies", () =>
     Effect.gen(function* () {
       const old = yield* (yield* sealer([a])).seal("old");
