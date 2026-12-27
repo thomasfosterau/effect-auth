@@ -134,8 +134,14 @@ const entryPlugin: Plugin = {
   load: (id) => (id === ENTRY ? { code: WORKER_SOURCE, moduleType: "js" } : undefined),
 };
 
+interface WorkerBundle {
+  readonly code: string;
+  /** The modules that put code in the bundle. */
+  readonly modules: ReadonlyArray<string>;
+}
+
 /** Bundle the worker into one ES module; `node:*` stays external for `nodejs_compat`. */
-const bundleWorker = async (): Promise<string> => {
+const bundleWorker = async (): Promise<WorkerBundle> => {
   const bundle = await rolldown({
     input: ENTRY,
     platform: "browser",
@@ -147,7 +153,8 @@ const bundleWorker = async (): Promise<string> => {
   await bundle.close();
   const [chunk] = output;
   assert(chunk.type === "chunk", "the bundle is one chunk");
-  return chunk.code;
+  const modules = R.keys(R.filter(chunk.modules, (module) => module.renderedLength > 0));
+  return { code: chunk.code, modules };
 };
 
 const serviceConfig = ([name, { date, flags }]: readonly [string, WorkerConfig]): string => {
@@ -178,13 +185,13 @@ interface Runtime {
   readonly stop: () => Promise<void>;
 }
 
-let bundled: Promise<string> | undefined;
+let bundled: Promise<WorkerBundle> | undefined;
 
 /** Serve the bundled worker under each of `workers`, resolving once every socket listens. */
 const serve = async (workers: Readonly<Record<string, WorkerConfig>>): Promise<Runtime> => {
   bundled ??= bundleWorker();
   const workDir = await mkdtemp(join(tmpdir(), "effect-auth-argon2-workerd-"));
-  await writeFile(join(workDir, "worker.js"), await bundled);
+  await writeFile(join(workDir, "worker.js"), (await bundled).code);
   await writeFile(join(workDir, "config.capnp"), configFor(workers));
 
   const child = spawn(workerd.default, ["serve", "config.capnp", "--control-fd=3"], {
@@ -282,6 +289,18 @@ const DISALLOWED = "Wasm code generation disallowed by embedder";
 /** A stored hash demanding 4 TiB, which would grow the wasm memory past any isolate's. */
 const HUGE_M = 2 ** 32 - 1;
 const HUGE_MEMORY = (hashWasmFixtures[0]?.hash ?? "").replace("m=19456", `m=${HUGE_M}`);
+
+describe("the bundled worker", () => {
+  // The hasher is imported statically, so whatever it drags in slows every cold start.
+  it("holds none of the core's sign-in flows", async () => {
+    const modules = (await bundled)?.modules;
+
+    expect(modules).toContainEqual(expect.stringMatching(/password\/Password\./));
+    expect(modules).not.toContainEqual(
+      expect.stringMatching(/OidcProvider\.|multifactor\/|PasswordReset\./),
+    );
+  });
+});
 
 describe.each(SERVED_NAMES)("workerd, the %s worker", (name) => {
   it("refuses to compile wasm inside a request, but instantiates a compiled module", async () => {
