@@ -1,5 +1,11 @@
 # @thomasfosterau/effect-auth-svelte
 
+## 0.21.1
+
+### Patch Changes
+
+- @thomasfosterau/effect-auth@0.21.1
+
 ## 0.21.0
 
 ### Patch Changes
