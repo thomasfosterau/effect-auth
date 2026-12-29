@@ -425,7 +425,7 @@ describe.each(paths)("recipient send cap: $name", (path) => {
 /** The unverified user's verification resend, built with `build`. */
 const makeResend = (build: Build) =>
   Effect.map(
-    EmailVerification.make({ ...build, sendEmail: (to) => Effect.sync(() => void to) }),
+    EmailVerification.make({ ...build, sendEmail: (_to) => Effect.void }),
     (service) => (email: string) => service.resendVerification("user-unverified", email),
   );
 

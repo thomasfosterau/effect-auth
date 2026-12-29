@@ -35,7 +35,12 @@
 
   const handleSubmit = (event: SubmitEvent): void => {
     event.preventDefault();
-    void submission.run(() => client.magicLink.send({ email, ...captchaField(captchaToken) }), labels.error, onSuccess, onError);
+    void submission.run(
+      () => client.magicLink.send({ email, ...captchaField(captchaToken) }),
+      labels.error,
+      onSuccess,
+      onError,
+    );
   };
 </script>
 

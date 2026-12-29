@@ -67,10 +67,9 @@ const organizations = MutableHashMap.empty<string, Organization>();
 const members = MutableHashMap.empty<string, Member>();
 const invitations = MutableHashMap.empty<string, Invitation>();
 const storedInvitation = () =>
-  Option.match(Arr.head(Arr.fromIterable(MutableHashMap.values(invitations))), {
-    onNone: () => assert.fail("expected a stored invitation"),
-    onSome: (invitation) => invitation,
-  });
+  Option.getOrElse(Arr.head(Arr.fromIterable(MutableHashMap.values(invitations))), () =>
+    assert.fail("expected a stored invitation"),
+  );
 const teams = MutableHashMap.empty<string, Team>();
 const teamMembers: TeamMember[] = [];
 const orgRoles = MutableHashMap.empty<string, OrgRole>();
