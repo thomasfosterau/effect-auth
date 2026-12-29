@@ -184,10 +184,7 @@ const servicesWith = (hooks: Layer.Layer<Hooks, never, Hooks>) => {
 
 const isConfusableRefusal = (exit: Exit.Exit<unknown, unknown>) =>
   Exit.isFailure(exit) &&
-  Option.match(Exit.findErrorOption(exit), {
-    onNone: () => false,
-    onSome: (error) => error instanceof ConfusableEmailError,
-  });
+  Option.exists(Exit.findErrorOption(exit), (error) => error instanceof ConfusableEmailError);
 
 describe("ConfusablesPlugin", () => {
   it("refuses with a stable code", () => {

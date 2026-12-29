@@ -270,14 +270,12 @@ const packedCertificate = (
           Str.isNonEmpty(attribute.value) &&
           (value === undefined || attribute.value === value),
       );
-    if (
-      !(
-        has(OID.country) &&
-        has(OID.organization) &&
-        has(OID.commonName) &&
-        has(OID.organizationalUnit, "Authenticator Attestation")
-      )
-    ) {
+    if (!(
+      has(OID.country) &&
+      has(OID.organization) &&
+      has(OID.commonName) &&
+      has(OID.organizationalUnit, "Authenticator Attestation")
+    )) {
       return yield* refuse("the attestation certificate's subject is not an attestation subject");
     }
     if (isCa(certificate)) return yield* refuse("the attestation certificate is a CA");

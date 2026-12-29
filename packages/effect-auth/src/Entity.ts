@@ -178,10 +178,7 @@ export const attributeValueEquals = (a: AttributeValue, b: AttributeValue): bool
   const entriesA = R.toEntries(recordA);
   if (entriesA.length !== R.keys(recordB).length) return false;
   return Arr.every(entriesA, ([key, valueA]) =>
-    Option.match(R.get(recordB, key), {
-      onNone: () => false,
-      onSome: (valueB) => attributeValueEquals(valueA, valueB),
-    }),
+    Option.exists(R.get(recordB, key), (valueB) => attributeValueEquals(valueA, valueB)),
   );
 };
 

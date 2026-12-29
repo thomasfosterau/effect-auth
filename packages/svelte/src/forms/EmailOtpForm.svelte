@@ -14,7 +14,13 @@
   import Field from "./Field.svelte";
   import FormMessages from "./FormMessages.svelte";
   import SubmitButton from "./SubmitButton.svelte";
-  import { captchaField, isInvalid, mergeLabels, resolveClasses, routeSignInResult } from "./internal.ts";
+  import {
+    captchaField,
+    isInvalid,
+    mergeLabels,
+    resolveClasses,
+    routeSignInResult,
+  } from "./internal.ts";
   import { createSubmission } from "./submission.svelte.ts";
   import { EMAIL_OTP_LABELS, type EmailOtpFormProps } from "./props.ts";
 
@@ -46,14 +52,24 @@
 
   const handleRequest = (event: SubmitEvent): void => {
     event.preventDefault();
-    void request.run(() => client.emailOtp.send({ email, purpose, ...captchaField(captchaToken) }), labels.sendError, () => {
+    void request.run(
+      () => client.emailOtp.send({ email, purpose, ...captchaField(captchaToken) }),
+      labels.sendError,
+      () => {
         sent = true;
-      }, onError);
+      },
+      onError,
+    );
   };
 
   const handleVerify = (event: SubmitEvent): void => {
     event.preventDefault();
-    void verify.run(() => client.emailOtp.signIn({ email, otp }), labels.verifyError, routeSignInResult(onSuccess, onSecondFactor), onError);
+    void verify.run(
+      () => client.emailOtp.signIn({ email, otp }),
+      labels.verifyError,
+      routeSignInResult(onSuccess, onSecondFactor),
+      onError,
+    );
   };
 
   const restart = (): void => {

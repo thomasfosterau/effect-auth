@@ -13,12 +13,7 @@
     successMessage?: string;
   }
 
-  const {
-    classes,
-    failure,
-    succeeded = false,
-    successMessage = undefined,
-  }: Props = $props();
+  const { classes, failure, succeeded = false, successMessage = undefined }: Props = $props();
 </script>
 
 {#if Option.isSome(failure)}

@@ -45,7 +45,12 @@
       submission.fail(labels.mismatch, "confirmPassword");
       return;
     }
-    void submission.run(() => client.passwordResetConfirm({ token, newPassword }), labels.error, onSuccess, onError);
+    void submission.run(
+      () => client.passwordResetConfirm({ token, newPassword }),
+      labels.error,
+      onSuccess,
+      onError,
+    );
   };
 </script>
 

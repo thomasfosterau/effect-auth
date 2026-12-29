@@ -359,8 +359,13 @@ describe("rate limits need a RateLimiter when make is called", () => {
         let released = 0;
         const counted = Layer.effectDiscard(
           Effect.acquireRelease(
-            Effect.sync(() => void builds++),
-            () => Effect.sync(() => void released++),
+            Effect.sync(() => {
+              builds++;
+            }),
+            () =>
+              Effect.sync(() => {
+                released++;
+              }),
           ),
         );
         const fixture = makeFixture();
@@ -384,7 +389,11 @@ describe("rate limits need a RateLimiter when make is called", () => {
   it("releases the services it built when make throws", () => {
     let released = 0;
     const counted = Layer.effectDiscard(
-      Effect.acquireRelease(Effect.void, () => Effect.sync(() => void released++)),
+      Effect.acquireRelease(Effect.void, () =>
+        Effect.sync(() => {
+          released++;
+        }),
+      ),
     );
     const fixture = makeFixture();
     expect(() =>
@@ -716,7 +725,11 @@ describe("make builds services synchronously, up to their exit", () => {
   it("closes the services and rethrows when the startup check itself throws", () => {
     let released = 0;
     const counted = Layer.effectDiscard(
-      Effect.acquireRelease(Effect.void, () => Effect.sync(() => void released++)),
+      Effect.acquireRelease(Effect.void, () =>
+        Effect.sync(() => {
+          released++;
+        }),
+      ),
     );
     const boom = new TestFailure({ message: "unreadable hooks" });
     // A Hooks value whose client-address record throws when the check reads it.
@@ -813,7 +826,11 @@ describe("make builds services synchronously, up to their exit", () => {
   it("throws a typed failure of the services build from make, and releases what it built", () => {
     let released = 0;
     const counted = Layer.effectDiscard(
-      Effect.acquireRelease(Effect.void, () => Effect.sync(() => void released++)),
+      Effect.acquireRelease(Effect.void, () =>
+        Effect.sync(() => {
+          released++;
+        }),
+      ),
     );
     const failure = new BootError({ reason: "no database" });
     // provideMerge builds `counted` before the failing layer runs.
@@ -830,7 +847,11 @@ describe("make builds services synchronously, up to their exit", () => {
   it("throws a defect of the services build from make as the defect itself", () => {
     let released = 0;
     const counted = Layer.effectDiscard(
-      Effect.acquireRelease(Effect.void, () => Effect.sync(() => void released++)),
+      Effect.acquireRelease(Effect.void, () =>
+        Effect.sync(() => {
+          released++;
+        }),
+      ),
     );
     const defect = new TestFailure({ message: "services could not start" });
     const services = Layer.effectDiscard(Effect.die(defect)).pipe(
@@ -1020,7 +1041,11 @@ describe("makeAsync builds services fully before it resolves", () => {
     () =>
       Effect.gen(function* () {
         let builds = 0;
-        const counted = Layer.effectDiscard(Effect.sync(() => void builds++));
+        const counted = Layer.effectDiscard(
+          Effect.sync(() => {
+            builds++;
+          }),
+        );
         const error = yield* Effect.promise(() =>
           rejectionOf(
             HttpServer.makeAsync({
@@ -1043,7 +1068,11 @@ describe("makeAsync builds services fully before it resolves", () => {
         const slowRelease = Layer.effectDiscard(
           Effect.acquireRelease(Effect.void, () =>
             promiseOrDie(() => new Promise<void>((resolve) => setTimeout(resolve, 1))).pipe(
-              Effect.andThen(Effect.sync(() => void released++)),
+              Effect.andThen(
+                Effect.sync(() => {
+                  released++;
+                }),
+              ),
             ),
           ),
         );
@@ -1110,7 +1139,11 @@ describe("makeAsync builds services fully before it resolves", () => {
     const slowFailingRelease = Layer.effectDiscard(
       Effect.acquireRelease(Effect.void, () =>
         promiseOrDie(() => new Promise<void>((resolve) => setTimeout(resolve, 1))).pipe(
-          Effect.andThen(Effect.sync(() => void released++)),
+          Effect.andThen(
+            Effect.sync(() => {
+              released++;
+            }),
+          ),
           Effect.andThen(Effect.die(new TestFailure({ message: "release failed" }))),
         ),
       ),
@@ -1138,7 +1171,11 @@ describe("makeAsync builds services fully before it resolves", () => {
     Effect.gen(function* () {
       let released = 0;
       const counted = Layer.effectDiscard(
-        Effect.acquireRelease(Effect.void, () => Effect.sync(() => void released++)),
+        Effect.acquireRelease(Effect.void, () =>
+          Effect.sync(() => {
+            released++;
+          }),
+        ),
       );
       const boom = new TestFailure({ message: "unreadable hooks" });
       const throwingHooks = Layer.effect(
@@ -1184,9 +1221,16 @@ describe("makeAsync builds services fully before it resolves", () => {
         const counted = Layer.effectDiscard(
           Effect.acquireRelease(
             promiseOrDie(() => Promise.resolve()).pipe(
-              Effect.andThen(Effect.sync(() => void builds++)),
+              Effect.andThen(
+                Effect.sync(() => {
+                  builds++;
+                }),
+              ),
             ),
-            () => Effect.sync(() => void released++),
+            () =>
+              Effect.sync(() => {
+                released++;
+              }),
           ),
         );
         const { handler, dispose } = yield* Effect.promise(() =>
@@ -1222,7 +1266,9 @@ describe("makeAsync builds services fully before it resolves", () => {
           Effect.forever(
             Effect.andThen(
               Effect.yieldNow,
-              Effect.sync(() => void spins++),
+              Effect.sync(() => {
+                spins++;
+              }),
             ),
           ).pipe(Effect.onInterrupt(() => Effect.sync(() => void (interrupted = true)))),
         ),
@@ -1520,8 +1566,13 @@ describe("make with strict", () => {
       let interrupted = false;
       const counted = Layer.effectDiscard(
         Effect.acquireRelease(
-          Effect.sync(() => void acquired++),
-          () => Effect.sync(() => void released++),
+          Effect.sync(() => {
+            acquired++;
+          }),
+          () =>
+            Effect.sync(() => {
+              released++;
+            }),
         ),
       );
       // Never completed: only interruption ends this step.
@@ -1558,7 +1609,9 @@ describe("make with strict", () => {
         Effect.forever(
           Effect.andThen(
             Effect.yieldNow,
-            Effect.sync(() => void spins++),
+            Effect.sync(() => {
+              spins++;
+            }),
           ),
         ).pipe(Effect.onInterrupt(() => Effect.sync(() => void (interrupted = true)))),
       );

@@ -99,6 +99,7 @@ The Svelte binding is its own package, depends on the core for its `/client` and
   import { sessionStore } from "@thomasfosterau/effect-auth-svelte";
   const session = sessionStore(registry, auth);
 </script>
+
 {#if Option.isSome($session.data)}Signed in as {$session.data.value.user.email}{/if}
 ```
 

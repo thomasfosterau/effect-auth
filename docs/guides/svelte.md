@@ -84,7 +84,12 @@ A `client` prop overrides context on any single form, which is what tests and St
 `SignUpForm` collects a name unless you turn it off, and omits a blank one from the request rather than sending `""`.
 
 ```svelte
-<SignUpForm showName={false} onSuccess={({ needsEmailVerification }) => goto(needsEmailVerification ? "/check-your-email" : "/app")} />
+<SignUpForm
+  showName={false}
+  onSuccess={({ needsEmailVerification }) =>
+    goto(needsEmailVerification ? "/check-your-email" : "/app")
+  }
+/>
 ```
 
 The two password-reset forms are the two halves of the flow; the second takes the token out of the URL and checks the confirmation field in the browser, so a mismatch never reaches the server.
@@ -92,7 +97,10 @@ The two password-reset forms are the two halves of the flow; the second takes th
 ```svelte
 <PasswordResetRequestForm />
 
-<PasswordResetConfirmForm token={page.url.searchParams.get("token") ?? ""} onSuccess={() => goto("/login")} />
+<PasswordResetConfirmForm
+  token={page.url.searchParams.get("token") ?? ""}
+  onSuccess={() => goto("/login")}
+/>
 ```
 
 `MagicLinkForm` asks the server to email a link; redeeming it is a page-load concern, so the landing route calls `client.magicLink.verify({ token })` itself.
