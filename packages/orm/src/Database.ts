@@ -14,8 +14,7 @@ import type { Client, Database, Table } from "@thomasfosterau/effect-orm";
  */
 export type AnyDatabase = Database.Database<
   string,
-  // oxlint-disable-next-line effect/no-unsafe-dictionary-type -- a database's objects are tables and its indexes, which effect-orm exports no common type for
-  Record<string, Table.AnyTable | object>,
+  Record<string, Table.AnyTable | Database.Objects[string]>,
   any,
   any
 >;
