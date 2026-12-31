@@ -1,5 +1,13 @@
 # @thomasfosterau/effect-auth-alchemy-postgres
 
+## 0.21.3
+
+### Patch Changes
+
+- Updated dependencies [9f4470f]
+  - @thomasfosterau/effect-auth@0.21.3
+  - @thomasfosterau/effect-auth-orm@0.21.3
+
 ## 0.21.2
 
 ### Patch Changes
