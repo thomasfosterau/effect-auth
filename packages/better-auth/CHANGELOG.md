@@ -1,5 +1,14 @@
 # @thomasfosterau/effect-auth-better-auth
 
+## 0.21.2
+
+### Patch Changes
+
+- e357cc2: Spell out the one-letter parameter names in the declarations and doc comments, so an editor shows what each argument is. Behaviour is unchanged.
+- Updated dependencies [8ae1a50]
+- Updated dependencies [e357cc2]
+  - @thomasfosterau/effect-auth@0.21.2
+
 ## 0.21.1
 
 ### Patch Changes

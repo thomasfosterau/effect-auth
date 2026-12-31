@@ -1,5 +1,12 @@
 # @thomasfosterau/effect-auth
 
+## 0.21.2
+
+### Patch Changes
+
+- 8ae1a50: Accept `@thomasfosterau/effect-jsonapi` 0.33 to 0.36 as a peer. Behaviour is unchanged.
+- e357cc2: Spell out the one-letter parameter names in the declarations and doc comments, so an editor shows what each argument is. Behaviour is unchanged.
+
 ## 0.21.1
 
 No changes in this release.
