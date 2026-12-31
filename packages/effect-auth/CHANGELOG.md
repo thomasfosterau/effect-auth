@@ -1,5 +1,11 @@
 # @thomasfosterau/effect-auth
 
+## 0.21.3
+
+### Patch Changes
+
+- 9f4470f: Accept `@thomasfosterau/effect-jsonapi` 0.37 and 0.38 as a peer, so an app on either installs one copy. Behaviour is unchanged.
+
 ## 0.21.2
 
 ### Patch Changes
