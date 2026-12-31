@@ -1,5 +1,15 @@
 # @thomasfosterau/effect-auth-orm
 
+## 0.21.2
+
+### Patch Changes
+
+- 933ea63: Accept `@thomasfosterau/effect-orm`, `-orm-pg` and `-orm-sqlite` 0.8 and 0.9 as peers. effect-auth-orm's `AnyDatabase` now type checks against effect-orm 0.8, which narrowed what a database may hold.
+- e357cc2: Spell out the one-letter parameter names in the declarations and doc comments, so an editor shows what each argument is. Behaviour is unchanged.
+- Updated dependencies [8ae1a50]
+- Updated dependencies [e357cc2]
+  - @thomasfosterau/effect-auth@0.21.2
+
 ## 0.21.1
 
 ### Patch Changes
